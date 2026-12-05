@@ -40,7 +40,7 @@ tiff = { workspace = true, features = ["deflate", "fax", "jpeg", "lzw"] }
 tokio = { workspace = true, optional = true, features = ["sync"] }
 
 [dependencies.wgpu]
-features = ["metal", "parking_lot", "std", "vulkan", "wgsl"]
+features = ["metal", "std", "vulkan", "wgsl"]
 optional = true
 workspace = true
 
