@@ -24,7 +24,7 @@ arrayvec = { version = "0.7", default-features = false }
 bitcode = { version = "0.6", default-features = false }
 blake3 = { version = "1.8", default-features = false }
 bytemuck = { version = "1.25", default-features = false }
-cc = { version = "1.13", default-features = false }
+cc = { version = "1.14", default-features = false }
 common = { path = "common" }
 common-derive = { path = "common/common-derive" }
 criterion = { version = "0.8", default-features = false }
@@ -57,7 +57,7 @@ proc-macro2 = { version = "1.0", default-features = false }
 quote = { version = "1.0", default-features = false }
 rayon = { version = "1.12", default-features = false }
 rfd = { version = "0.18", default-features = false }
-rmcp = { version = "3.12", default-features = false }
+rmcp = { version = "3.14", default-features = false }
 ron = { version = "0.12", default-features = false }
 scenarium = { path = "scenarium" }
 serde = { version = "1.0", default-features = false }
