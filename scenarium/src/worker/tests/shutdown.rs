@@ -4,21 +4,58 @@ use std::future;
 use tokio::task;
 use tokio::time::Instant;
 
+/// Notifies as it is dropped, as a future that holds it is.
+#[derive(Debug)]
+struct NotifyOnDrop(Arc<Notify>);
+
+impl Drop for NotifyOnDrop {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
+/// A worker inside a run whose lambda never returns.
+struct StuckWorker {
+    w: TestWorker,
+    /// Notified as the lambda's future is dropped.
+    dropped: Arc<Notify>,
+}
+
+impl StuckWorker {
+    async fn start() -> Self {
+        let entered = Arc::new(Notify::new());
+        let dropped = Arc::new(Notify::new());
+        let mut graph = TestGraph::new();
+        graph.add("stuck", |node| {
+            let entered = Arc::clone(&entered);
+            let dropped = Arc::clone(&dropped);
+            node.sink().lambda(async_lambda!(
+                move |_| {
+                    entered = Arc::clone(&entered),
+                    dropped = NotifyOnDrop(Arc::clone(&dropped)),
+                } => {
+                    let _dropped = dropped;
+                    entered.notify_one();
+                    future::pending::<()>().await;
+                    Ok(())
+                }
+            ))
+        });
+        let w = TestWorker::over(graph);
+        w.send_many([w.update(), TestWorker::sinks()]);
+        timeout(PATIENCE, entered.notified())
+            .await
+            .expect("the run did not start");
+        Self { w, dropped }
+    }
+}
+
 /// `exit` drains the event tasks — dropping their futures — and publishes
 /// idle before returning, after which the worker refuses messages.
 #[tokio::test]
 async fn exit_waits_for_active_event_cleanup_and_the_idle_report() {
-    #[derive(Debug)]
-    struct EventFutureDrop(Arc<AtomicBool>);
-
-    impl Drop for EventFutureDrop {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
     let entered = Arc::new(Notify::new());
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Notify::new());
     let mut w = TestWorker::frames();
     w.graph.edit_func("Frame Event", |func| {
         let entered = Arc::clone(&entered);
@@ -27,7 +64,7 @@ async fn exit_waits_for_active_event_cleanup_and_the_idle_report() {
             let entered = Arc::clone(&entered);
             let dropped = Arc::clone(&dropped);
             async move {
-                let _drop = EventFutureDrop(dropped);
+                let _dropped = NotifyOnDrop(dropped);
                 entered.notify_one();
                 future::pending::<()>().await;
             }
@@ -41,7 +78,9 @@ async fn exit_waits_for_active_event_cleanup_and_the_idle_report() {
 
     w.worker.exit(PATIENCE).await.unwrap();
 
-    assert!(dropped.load(Ordering::SeqCst));
+    timeout(Duration::ZERO, dropped.notified())
+        .await
+        .expect("exit returned before the event's future was dropped");
     let saw_idle = w
         .drain()
         .into_iter()
@@ -124,29 +163,31 @@ async fn drop_without_exit_shuts_down_cleanly() {
 /// so, where it waited for good. Under paused time the deadline passes as soon as nothing runs.
 #[tokio::test(start_paused = true)]
 async fn exit_gives_up_on_a_lambda_that_never_returns() {
-    let entered = Arc::new(Notify::new());
-    let mut graph = TestGraph::new();
-    graph.add("stuck", |node| {
-        let entered = Arc::clone(&entered);
-        node.sink().lambda(
-            async_lambda!(move |_| { entered = Arc::clone(&entered) } => {
-                entered.notify_one();
-                future::pending::<()>().await;
-                Ok(())
-            }),
-        )
-    });
-    let mut w = TestWorker::over(graph);
-    w.send_many([w.update(), TestWorker::sinks()]);
-    timeout(PATIENCE, entered.notified())
-        .await
-        .expect("the run did not start");
-
+    let StuckWorker { mut w, .. } = StuckWorker::start().await;
     let patience = Duration::from_secs(10);
     let asked = Instant::now();
     let exited = w.worker.exit(patience).await;
     assert!(matches!(exited, Err(ExitError::TimedOut)), "{exited:?}");
     assert_eq!(asked.elapsed(), patience);
+}
+
+/// An `exit` dropped while it waits leaves the task to the worker, whose drop aborts it: the
+/// stuck lambda's future goes only then.
+#[tokio::test]
+async fn a_dropped_exit_leaves_the_task_to_the_workers_drop() {
+    let StuckWorker { mut w, dropped } = StuckWorker::start().await;
+    tokio::select! {
+        biased;
+        exited = w.worker.exit(PATIENCE) => panic!("the stuck task ended: {exited:?}"),
+        () = task::yield_now() => {}
+    }
+    timeout(Duration::ZERO, dropped.notified())
+        .await
+        .expect_err("the dropped exit aborted the task");
+    drop(w);
+    timeout(PATIENCE, dropped.notified())
+        .await
+        .expect("the dropped worker left its task running");
 }
 
 /// A func lambda's panic ends the worker, and `exit` hands it back for the host to resume.

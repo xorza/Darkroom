@@ -30,7 +30,6 @@ common-derive = { path = "common/common-derive" }
 criterion = { version = "0.8", default-features = false }
 darkroom = { path = "darkroom" }
 fits-well = { path = "fits-well" }
-futures-util = { version = "0.3", default-features = false }
 glam = { version = "0.34", default-features = false }
 hashbrown = { version = "0.17", default-features = false }
 image = { version = "0.25", default-features = false }
@@ -69,7 +68,6 @@ syn = { version = "3.0", default-features = false }
 thiserror = { version = "2.0", default-features = false }
 tiff = { version = "0.11", default-features = false }
 tokio = { version = "1.54", default-features = false }
-tokio-util = { version = "0.7", default-features = false }
 tracing = { version = "0.1", default-features = false }
 uuid = { version = "1.29", default-features = false }
 wgpu = { version = "31.0", default-features = false }

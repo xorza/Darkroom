@@ -17,7 +17,7 @@ compiled. Compile time is not measured.
 | Item | Project | Crates gone (macOS / Linux / Windows) |
 |---|---|---|
 | 3. `mundy`, then `zbus` 6 | palantir | 5 / 2 / 5, and most of the `async-*` family on Linux |
-| 5. `rmcp`, `futures-util`, `tokio-util` | Darkroom | 26 / 25 / 26 |
+| 5. `rmcp` | Darkroom | 26 / 25 / 26 |
 
 Items share crates, so the rows do not add up to the totals.
 
@@ -136,14 +136,6 @@ JSON Schema of each tool's input.
   keeps six crates for fourteen small types; schemas written by hand, a second copy of each type and
   its docs that drifts; extending `Introspect`, whose fields have no nested or recursive types,
   which a locator is.
-- **`futures-util` goes from scenarium: an event's future sits in a `Pin<Box<Option<Fut>>>`**, which
-  std alone refills and polls in safe code. A loop start then makes two allocations, not one, and a
-  fire still none. Refused: `pin-project-lite`, a dependency to save one allocation for each loop
-  start; an unsafe projection.
-- **`tokio-util` goes from scenarium: `Worker` aborts its task in its own `Drop`.** `exit` then
-  waits on the handle in place and clears it once the task is done, so an `exit` dropped halfway
-  still leaves the handle for `Drop` to abort. A `JoinHandle` taken out of the worker, as the
-  wrapped one is today, would leave the task running.
 - **Cost: the protocol is ours to follow.** The last revision broke the handshake, and the next may
   break something else. The server can stay on the two generations it knows until a client drops
   them.
@@ -153,17 +145,16 @@ Tests: the present ones, on a client of a few lines that writes JSON, run for bo
 unknown method, an unknown tool, an id in flight twice; a cancel of a waiting call and of a running
 one; a ping answered while a call runs; more requests than permits, all answered; a client that
 stops reading while the session closes; the end of input while a call runs; the derive on one type
-with every shape it accepts; the two allocations of a loop start; a worker whose `exit` is dropped.
+with every shape it accepts.
 The `tools/list` answer of `rmcp` is saved before it goes, and the new one is compared with it.
 Last, the client that `.mcp.json` serves opens a project and takes a shot.
 
 ## Order
 
-Each step is a commit of its own with its project's gate green, steps 4 and 5 one for each part, and
+Each step is a commit of its own with its project's gate green, step 5 one for each part, and
 a submodule lands before Darkroom takes it.
 
-4. `futures-util` and `tokio-util` in scenarium, then `rmcp` in the app. The first two leave the
-   build only with `rmcp`.
+4. `rmcp` in the app.
 5. `mundy`, then `zbus` 6, in palantir. Last, as it needs a check by hand on three systems.
 
 ## Kept

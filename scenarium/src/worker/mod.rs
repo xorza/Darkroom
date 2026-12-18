@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::task::JoinHandle;
 use tokio::time;
-use tokio_util::task::AbortOnDropHandle;
 
 use crate::worker::error::{ExitError, WorkerExited};
 use crate::worker::mailbox::Mailbox;
@@ -25,8 +25,8 @@ mod worker_task;
 /// it asks the task to end and aborts it.
 #[derive(Debug)]
 pub struct Worker {
-    /// `None` once [`exit`](Self::exit) has joined it.
-    task: Option<AbortOnDropHandle<()>>,
+    /// `None` once [`exit`](Self::exit) has seen it end or aborted it.
+    task: Option<JoinHandle<()>>,
     mailbox: Arc<Mailbox>,
 }
 
@@ -35,7 +35,7 @@ impl Worker {
         let mailbox = Arc::new(Mailbox::default());
         let task = WorkerTask::new(Arc::clone(&mailbox), ReportSink::new(callback));
         Self {
-            task: Some(AbortOnDropHandle::new(tokio::spawn(task.run()))),
+            task: Some(tokio::spawn(task.run())),
             mailbox,
         }
     }
@@ -64,13 +64,14 @@ impl Worker {
     /// `patience`, abort it. A cancel is coarse, the running node finishes first, and nothing
     /// stops a lambda that never returns: so the host names how long it waits, as tokio's
     /// `Runtime::shutdown_timeout` does
-    /// ([`Runtime`](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html)).
+    /// ([`Runtime`](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html)). Dropped
+    /// halfway, it leaves the task for the worker's drop to abort.
     pub async fn exit(&mut self, patience: Duration) -> Result<(), ExitError> {
-        let Some(mut task) = self.task.take() else {
+        let Some(task) = &mut self.task else {
             return Ok(());
         };
         self.mailbox.shut_down();
-        match time::timeout(patience, &mut task).await {
+        let ended = match time::timeout(patience, &mut *task).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => {
                 assert!(error.is_panic(), "only `exit` and a drop abort the task");
@@ -80,15 +81,19 @@ impl Worker {
                 task.abort();
                 Err(ExitError::TimedOut)
             }
-        }
+        };
+        self.task = None;
+        ended
     }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        // The task's handle, dropped after this, aborts it; the shutdown also cancels a lambda's
-        // work off the task, which an abort does not reach.
+        // The shutdown also cancels a lambda's work off the task, which an abort does not reach.
         self.mailbox.shut_down();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
     }
 }
 

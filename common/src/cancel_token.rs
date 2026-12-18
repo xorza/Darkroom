@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// A live token's flag is shared by all clones, so a holder on any thread can
 /// [`cancel`](Self::cancel) work another thread polls. There is no async wait: cooperative code
 /// polls [`is_cancelled`](Self::is_cancelled) at safe points, which a rayon hot loop can afford.
-/// For an awaitable cancel, use `tokio_util`'s token.
 ///
 /// A live token stays cancelled until [`reset`](Self::reset), which rearms every clone and is safe
 /// only once all work from the previous operation has joined. Ordering is `Relaxed`: the flag
