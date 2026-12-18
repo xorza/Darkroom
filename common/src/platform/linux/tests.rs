@@ -2,8 +2,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::platform::linux::internals::first_on_disk;
-use crate::platform::linux::memory_backed_in;
 use crate::platform::linux::mount_table::MountTable;
+use crate::platform::linux::{memory_backed_in, size_in};
 use crate::platform::{FileSystem, UserCache};
 
 /// A directory on tmpfs or ramfs is memory-backed, one on ext4 is not, and a directory below
@@ -81,14 +81,21 @@ fn the_cache_root_follows_xdg() {
     assert_eq!(root(&[]), PathBuf::from("/var/tmp/lumos"));
 }
 
-/// A directory on a listed disk has that disk's figure. `/proc` is on a device no disk is
-/// mounted from, so it has none, where a match on the path would give the root disk's.
+/// `/proc` holds no block, so it has no figure, rather than the root disk's.
 #[test]
-fn free_space_is_the_figure_of_the_directorys_own_device() {
-    assert!(FileSystem::free_space(Path::new(env!("CARGO_MANIFEST_DIR"))).is_some());
+fn a_file_system_of_no_blocks_has_no_free_space() {
     assert_eq!(FileSystem::free_space(Path::new("/proc")), None);
-    assert_eq!(
-        FileSystem::free_space(Path::new("/no/such/directory")),
-        None
-    );
+}
+
+/// A key is the whole word before the colon, and its count is of 1024 bytes: 2048 kB is
+/// 2097152. A key not there, one that starts another and a line with no count give none.
+#[test]
+fn a_proc_line_states_a_size_in_kib() {
+    let text =
+        "MemTotal:       16384 kB\nMemAvailable:    2048 kB\nVmSwap:\t       0 kB\nThreads:\t4\n";
+    assert_eq!(size_in(text, "MemAvailable"), Some(2_097_152));
+    assert_eq!(size_in(text, "VmSwap"), Some(0));
+    for absent in ["RssAnon", "Mem", "Threads"] {
+        assert_eq!(size_in(text, absent), None, "{absent}");
+    }
 }

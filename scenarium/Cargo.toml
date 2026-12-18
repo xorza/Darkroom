@@ -8,12 +8,10 @@ description = "A graph library for Darkroom"
 [dependencies]
 blake3 = { workspace = true, features = ["std"] }
 common = { workspace = true }
-futures-util = { workspace = true }
 hashbrown = { workspace = true, features = ["default-hasher", "inline-more", "serde"] }
 serde = { workspace = true, features = ["derive", "std"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
-tokio-util = { workspace = true, features = ["rt"] }
 tracing = { workspace = true, features = ["std"] }
 
 [dev-dependencies]

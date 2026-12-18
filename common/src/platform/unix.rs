@@ -1,5 +1,4 @@
-//! What Linux and macOS share: a scratch file unlinked while open, read-ahead advice, the free
-//! space of a file system; a rename that replaces in one step, a directory synced for its renames
+//! What Linux and macOS share: a scratch file unlinked while open, read-ahead advice; a rename that replaces in one step, a directory synced for its renames
 //! to last, metadata that states the device, the inode and the change time, and a program left
 //! running that leaves no zombie.
 
@@ -11,7 +10,6 @@ use std::path::Path;
 use std::process::Command;
 
 use memmap2::{Advice, Mmap};
-use sysinfo::{Disk, Disks};
 
 use crate::fs::PublicationMode;
 use crate::fs::file_identity::FileId;
@@ -57,23 +55,6 @@ pub(super) const SCRATCH_MAP_NEEDS_HANDLE: bool = false;
 /// refusal is not an error.
 pub(super) fn advise_sequential(map: &Mmap) {
     map.advise(Advice::Sequential).ok();
-}
-
-/// The free space of the listed disk whose mount point is on the device `path` is on. The device,
-/// not the path, ties the two: a path under a mount the list omits — a network share, a tmpfs —
-/// would otherwise match the disk mounted above it, and a macOS firmlink would match none.
-///
-/// # Panics
-///
-/// On a target sysinfo has no implementation for: a build-configuration error, not a runtime
-/// condition.
-pub(super) fn free_space(path: &Path) -> Option<u64> {
-    let device = fs::metadata(path).ok()?.dev();
-    Disks::new_with_refreshed_list()
-        .expect("sysinfo has no implementation for this platform")
-        .iter()
-        .find(|disk| fs::metadata(disk.mount_point()).is_ok_and(|mount| mount.dev() == device))
-        .map(Disk::available_space)
 }
 
 pub(super) fn symlink(original: &Path, link: &Path) -> io::Result<()> {

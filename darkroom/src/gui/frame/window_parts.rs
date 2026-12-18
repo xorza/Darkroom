@@ -18,8 +18,8 @@ pub(crate) struct StatusInputs<'a> {
     /// [`StatusLog::cur`](crate::core::status_log::StatusLog::cur)), shown until a success of its
     /// family clears it.
     pub(crate) message: Option<StatusMessage<'a>>,
-    /// This process's resident bytes (see
-    /// [`ProcessMemory`](crate::gui::state::process_memory::ProcessMemory)), rendered as the bar's
+    /// The bytes this process holds (see
+    /// [`MemorySampler`](crate::gui::state::memory_sampler::MemorySampler)), rendered as the bar's
     /// `Memory` clause.
     pub(crate) process_memory: u64,
 }

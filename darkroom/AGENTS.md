@@ -47,7 +47,11 @@ desktop for an agent or a test.
   fixture library, which cannot open a real project.
 - **MCP over stdio, nothing else on stdout**; `.mcp.json` starts the binary `cargo mcp` builds.
   Refused: a loopback HTTP server, and `cargo run`, whose build outlasts the client's timeout
-  ([MCP transports](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)).
+  ([MCP transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)).
+- **The protocol is our own code, and serves both of its generations**: six tools need five
+  methods and two notifications. Cost: a new revision is ours to follow, and the server stays on
+  the two it knows until a client drops them. Refused: `rmcp`, 25 crates more and an async
+  runtime for a server that never waits for two things at once.
 - **The process is the session**: an open replaces the project, a quit or a panic ends the
   server. Refused: sessions inside one server.
 - **A project opens in place**, as a person's Open does; `copy` opens a copy in a temp folder.

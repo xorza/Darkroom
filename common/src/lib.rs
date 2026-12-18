@@ -19,11 +19,13 @@
 //!   derives expand to `::common::…` paths through every one of them, so
 //!   [`IntrospectInteger`], [`IntrospectFloat`] and [`IntrospectError`] are
 //!   exported for generated code to name rather than for hand-written `use`s.
+//! - [`JsonSchema`], in [`json_schema`], for a tool's input as its caller writes it; derived under
+//!   the `json-schema-derive` feature.
 //! - The one route outside `common` to what the program does beyond its own memory:
 //!   [`fs`] for the file system, with atomic publication, [`FileIdentity`], [`TempDir`] and,
 //!   beside it, [`MappedFile`] and [`ScratchFile`]; [`env`](mod@env) for the environment;
 //!   [`process`] for other processes; [`thread`], [`task`] and [`BgRuntime`] for a new
-//!   thread or runtime; [`par`] for parallel work; [`SystemMemory`], [`ResidentMemory`],
+//!   thread or runtime; [`par`] for parallel work; [`SystemMemory`], [`ProcessMemory`],
 //!   [`FileSystem`] and [`UserCache`] for what the system states. The workspace's `clippy.toml`
 //!   refuses the direct calls everywhere else.
 //! - Parallel work: [`par`] starts every parallel loop, and panics when a loop's body would start
@@ -58,6 +60,7 @@ pub mod env;
 pub mod fs;
 #[cfg(feature = "internals")]
 pub mod internals;
+pub mod json_schema;
 pub mod par;
 pub mod process;
 pub mod task;
@@ -97,15 +100,18 @@ pub use libm_ext::{Libm, LibmVec2};
 pub use logging::log_ring::LogRing;
 pub use logging::logger::{LogOutput, Logger};
 pub use platform::{
-    Eviction, FileSystem, MappedFile, ResidentMemory, ScratchFile, SystemMemory, UserCache,
+    Eviction, FileSystem, MappedFile, ProcessMemory, ScratchFile, SystemMemory, UserCache,
 };
 // The derives share their traits' names in the macro namespace, so one name exports both.
+#[cfg(feature = "json-schema-derive")]
+pub use common_derive::JsonSchema;
 #[cfg(feature = "introspect-derive")]
 pub use common_derive::{Introspect, IntrospectEnum};
 pub use introspect::{
     FieldDesc, FieldKind, FieldValue, FloatKind, IntegerKind, IntegerValue, Introspect,
     IntrospectEnum, IntrospectError, IntrospectFloat, IntrospectInteger,
 };
+pub use json_schema::JsonSchema;
 pub use mutex_ext::{CondvarExt, MutexExt};
 pub use par::per_worker::PerWorker;
 #[cfg(feature = "internals")]

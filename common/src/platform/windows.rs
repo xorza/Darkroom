@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::{env, io};
 
 use memmap2::Mmap;
-use sysinfo::System;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, WIN32_ERROR};
 use windows::Win32::Storage::FileSystem::{
     DELETE, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_WRITE_THROUGH, FILE_ID_INFO,
@@ -33,6 +32,7 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -111,11 +111,11 @@ pub(super) fn free_space(path: &Path) -> Option<u64> {
 /// The host's available memory, or less where the job object this process runs in caps the
 /// memory a process of it, or the whole job, may commit, less what is committed against the cap
 /// now. A cap alone would overstate what a process that already holds memory can allocate.
-pub(super) fn available_memory(system: &System) -> u64 {
+pub(super) fn available_memory() -> u64 {
+    let mut available = host_available_memory();
     let Some(limits) = job_limits() else {
-        return system.available_memory();
+        return available;
     };
-    let mut available = system.available_memory();
     let flags = limits.BasicLimitInformation.LimitFlags;
     // Where the commit now cannot be read, the job's peak stands in: never less than it, and for
     // a process cap the peak of any process of the job, this one among them.
@@ -130,6 +130,23 @@ pub(super) fn available_memory(system: &System) -> u64 {
         available = available.min((limits.JobMemoryLimit as u64).saturating_sub(committed));
     }
     available
+}
+
+/// The physical memory the host can hand out with no page written to disk first.
+fn host_available_memory() -> u64 {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    unsafe { GlobalMemoryStatusEx(&raw mut status) }
+        .expect("GlobalMemoryStatusEx fills a status of the size it was given");
+    status.ullAvailPhys
+}
+
+/// This process's commit charge.
+pub(super) fn private_memory() -> u64 {
+    committed_by(unsafe { GetCurrentProcess() })
+        .expect("GetProcessMemoryInfo reads the process that calls it")
 }
 
 /// The limits of the job this process runs in; `None` outside any job.

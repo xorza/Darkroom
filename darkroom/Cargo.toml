@@ -29,7 +29,8 @@ serde = { workspace = true, features = ["derive", "std"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing = { workspace = true, features = ["std"] }
-zip = { workspace = true, features = ["deflate"] }
+# `deflate` adds `zopfli`, which runs above compression level 9 alone.
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 common = { workspace = true, features = ["internals"] }

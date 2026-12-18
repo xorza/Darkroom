@@ -1,10 +1,16 @@
-//! macOS: no limit on a process's memory to read, no table of memory-backed mounts, the cache
+//! macOS: the kernel's page counts and the process's footprint, no limit on a process's memory to
+//! read, a volume's capacity for what the user asks to keep, no table of memory-backed mounts, the cache
 //! under `~/Library/Caches`, and `open` for a URL.
 
-use std::io;
+use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
+use std::ptr::{self, NonNull};
+use std::{io, process};
 
-use sysinfo::System;
+use objc2_core_foundation::{
+    CFNumber, CFRetained, CFString, CFType, CFURL,
+    kCFURLVolumeAvailableCapacityForImportantUsageKey, kCFURLVolumeAvailableCapacityKey,
+};
 
 use crate::platform::unix;
 
@@ -16,23 +22,81 @@ pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 's
     unix::spawn_detached("open", [url], on_failure);
 }
 
-/// The host's available memory.
-pub(super) fn available_memory(system: &System) -> u64 {
-    reported(
-        system.available_memory(),
-        system.total_memory(),
-        system.used_memory(),
-    )
+unsafe extern "C" {
+    /// The size of the pages [`libc::host_statistics64`] counts, which a translated process's own
+    /// page size is not.
+    static vm_kernel_page_size: libc::vm_size_t;
+
+    fn mach_port_deallocate(
+        task: libc::mach_port_t,
+        name: libc::mach_port_t,
+    ) -> libc::kern_return_t;
 }
 
-/// The available memory macOS reported, or, when it reported none, the total less what is used:
-/// macOS can report none when compressed pages exceed the free, inactive and purgeable ones.
-const fn reported(available: u64, total: u64, used: u64) -> u64 {
-    if available == 0 {
-        total.saturating_sub(used)
-    } else {
-        available
-    }
+/// The host's active, inactive and free pages, as XNU counts its [available
+/// memory](https://github.com/apple-oss-distributions/xnu/blob/main/doc/vm/memorystatus_notify.md).
+pub(super) fn available_memory() -> u64 {
+    let mut counts = MaybeUninit::<libc::vm_statistics64>::uninit();
+    let mut len = libc::HOST_VM_INFO64_COUNT;
+    #[expect(
+        deprecated,
+        reason = "libc points to a crate of its own for Mach, for two calls here"
+    )]
+    let answer = unsafe {
+        let host = libc::mach_host_self();
+        let answer = libc::host_statistics64(
+            host,
+            libc::HOST_VM_INFO64,
+            counts.as_mut_ptr().cast(),
+            &raw mut len,
+        );
+        mach_port_deallocate(libc::mach_task_self(), host);
+        answer
+    };
+    assert_eq!(
+        answer,
+        libc::KERN_SUCCESS,
+        "host_statistics64 gave no page counts"
+    );
+    let counts = unsafe { counts.assume_init() };
+    let pages = u64::from(counts.active_count)
+        + u64::from(counts.inactive_count)
+        + u64::from(counts.free_count);
+    pages * unsafe { vm_kernel_page_size } as u64
+}
+
+/// The process's physical footprint, its compressed and swapped pages included.
+pub(super) fn private_memory() -> u64 {
+    let mut usage = MaybeUninit::<libc::rusage_info_v0>::uninit();
+    let pid = i32::try_from(process::id()).expect("a process id is positive");
+    let answer =
+        unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, usage.as_mut_ptr().cast()) };
+    assert_eq!(answer, 0, "proc_pid_rusage reads the process that calls it");
+    unsafe { usage.assume_init() }.ri_phys_footprint
+}
+
+/// What the volume `path` lies on can hold of what the user asks to keep, with the files the system
+/// would clear for it, as purgeable ones, counted free
+/// ([checking volume storage capacity](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity)).
+/// A volume that states none, as one that is not the system's, has its plain free space. Refused:
+/// `statvfs`, which leaves the purgeable files out and would refuse a stack that fits.
+pub(super) fn free_space(path: &Path) -> Option<u64> {
+    let url = CFURL::from_file_path(path)?;
+    volume_size(&url, unsafe {
+        kCFURLVolumeAvailableCapacityForImportantUsageKey
+    })
+    .filter(|&bytes| bytes != 0)
+    .or_else(|| volume_size(&url, unsafe { kCFURLVolumeAvailableCapacityKey }))
+}
+
+/// The size in bytes `key` names of the volume `url` lies on.
+fn volume_size(url: &CFURL, key: Option<&CFString>) -> Option<u64> {
+    let mut value: *mut CFType = ptr::null_mut();
+    unsafe { url.resource_property_for_key(key, (&raw mut value).cast(), ptr::null_mut()) }
+        .then_some(())?;
+    let value = unsafe { CFRetained::from_raw(NonNull::new(value)?) };
+    let bytes = value.downcast::<CFNumber>().ok()?.as_i64()?;
+    u64::try_from(bytes).ok()
 }
 
 /// `~/Library/Caches`, else `/var/tmp`.
@@ -85,19 +149,14 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::platform::UserCache;
-    use crate::platform::macos::reported;
 
-    /// The cache is under `~/Library/Caches`, and a reading of no available memory stands for the
-    /// total less the used: 16 GiB less 10 GiB.
+    /// The cache is under `~/Library/Caches`.
     #[test]
-    fn the_cache_and_the_memory_follow_macos() {
+    fn the_cache_follows_macos() {
         let home = |name: &str| (name == "HOME").then(|| OsString::from("/Users/u"));
         assert_eq!(
             UserCache::root(&home, "lumos"),
             PathBuf::from("/Users/u/Library/Caches/lumos")
         );
-        let gib = 1 << 30;
-        assert_eq!(reported(0, 16 * gib, 10 * gib), 6 * gib);
-        assert_eq!(reported(3 * gib, 16 * gib, 10 * gib), 3 * gib);
     }
 }

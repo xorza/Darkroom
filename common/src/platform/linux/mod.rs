@@ -1,13 +1,15 @@
-//! Linux: control groups bound the process's memory, `mountinfo` names the file systems, the
-//! XDG base directories name the cache, and `xdg-open` opens a URL.
+//! Linux: `/proc` states the host's memory and the process's, control groups bound the latter,
+//! `mountinfo` names the file systems and `statvfs` their free space, the XDG base directories name
+//! the cache, and `xdg-open` opens a URL.
 
 mod cgroup_memory;
 mod mount_table;
 
-use std::io;
+use std::ffi::CString;
+use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
-
-use sysinfo::System;
+use std::{fs, io};
 
 use crate::platform::linux::cgroup_memory::CgroupMemory;
 use crate::platform::linux::mount_table::MountTable;
@@ -22,11 +24,46 @@ pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 's
 }
 
 /// The host's available memory, or less where this process's control groups leave less.
-pub(super) fn available_memory(system: &System) -> u64 {
-    let host = system.available_memory();
+pub(super) fn available_memory() -> u64 {
+    let [host] = proc_sizes("/proc/meminfo", ["MemAvailable"]);
     CgroupMemory::of_process(&MountTable::read())
         .and_then(|groups| groups.available())
         .map_or(host, |groups| host.min(groups))
+}
+
+/// The process's anonymous pages, in memory and in swap. `status` is off by a few pages a thread,
+/// which `smaps_rollup` is not, at the cost of a walk of every page table
+/// ([proc_pid_statm(5)](https://man7.org/linux/man-pages/man5/proc_pid_statm.5.html)).
+pub(super) fn private_memory() -> u64 {
+    let [anonymous, swapped] = proc_sizes("/proc/self/status", ["RssAnon", "VmSwap"]);
+    anonymous + swapped
+}
+
+/// The sizes the lines `keys` of the `/proc` file `path` state, in bytes.
+fn proc_sizes<const N: usize>(path: &str, keys: [&str; N]) -> [u64; N] {
+    let text = fs::read_to_string(path).unwrap_or_else(|error| panic!("read {path}: {error}"));
+    keys.map(|key| size_in(&text, key).unwrap_or_else(|| panic!("{path} states no {key}")))
+}
+
+/// The bytes the line `key` of `text` states: `key:`, a count, `kB`, which is 1024 bytes here.
+fn size_in(text: &str, key: &str) -> Option<u64> {
+    let size = text
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))?;
+    let kib: u64 = size.trim().strip_suffix(" kB")?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// The blocks a user with no privilege may still take, by `statvfs`; `None` for a file system of no
+/// blocks, as `/proc`.
+pub(super) fn free_space(path: &Path) -> Option<u64> {
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stated = MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::statvfs(path.as_ptr(), stated.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let stated = unsafe { stated.assume_init() };
+    (stated.f_blocks > 0).then(|| stated.f_bavail * stated.f_frsize)
 }
 
 /// The disk-backed directory every Linux system has: `file-hierarchy(7)` names it the place for
