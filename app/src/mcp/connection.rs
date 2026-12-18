@@ -11,7 +11,7 @@
 //! reading, and neither the editor nor its window does. Refused: an error past the bound, which
 //! loses a request a moment's wait would serve.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, BufWriter, Read as _, Stdin, Stdout, Write};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -97,12 +97,21 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
 /// The requests not yet answered, and the way to the writer.
 #[derive(Debug)]
 struct Unanswered {
-    /// `None` once the server ended: no request is taken or answered after that.
-    ids: Mutex<Option<HashSet<RequestId>>>,
+    /// The requests taken in, a cancelled one until its call is done, so a request that reuses its
+    /// id never gets its answer. `None` once the server ended: no request is taken or answered
+    /// after that.
+    waits: Mutex<Option<HashMap<RequestId, Wait>>>,
     /// The requests that may still come in; the reader waits on `freed` for one.
     free: Mutex<usize>,
     freed: Condvar,
     queue: SyncSender<Outgoing>,
+}
+
+/// Whether the client still waits for a request's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    Wanted,
+    Cancelled,
 }
 
 /// One of the [`UNANSWERED_MAX`] places, given back once its answer is written or dropped.
@@ -132,7 +141,7 @@ enum Outgoing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Taken {
     Yes,
-    /// A request of its id is not yet answered.
+    /// A request of its id is not yet answered, or was cancelled and is not yet done.
     InFlight,
     /// The server ended.
     Ended,
@@ -152,7 +161,7 @@ enum Line {
 impl Unanswered {
     fn new(queue: SyncSender<Outgoing>) -> Self {
         Self {
-            ids: Mutex::new(Some(HashSet::with_capacity(UNANSWERED_MAX))),
+            waits: Mutex::new(Some(HashMap::with_capacity(UNANSWERED_MAX))),
             free: Mutex::new(UNANSWERED_MAX),
             freed: Condvar::new(),
             queue,
@@ -170,29 +179,45 @@ impl Unanswered {
 
     /// Count the request of `id` as not yet answered.
     fn take(&self, id: &RequestId) -> Taken {
-        match &mut *self.ids.lock_unpoisoned() {
+        match &mut *self.waits.lock_unpoisoned() {
             None => Taken::Ended,
-            Some(ids) if ids.contains(id) => Taken::InFlight,
-            Some(ids) => {
-                ids.insert(id.clone());
+            Some(waits) if waits.contains_key(id) => Taken::InFlight,
+            Some(waits) => {
+                waits.insert(id.clone(), Wait::Wanted);
                 Taken::Yes
             }
         }
     }
 
-    /// Stop waiting for the request of `id`, and say whether it was waited for. A call that has
-    /// not started does not run then, and one that runs is not answered.
+    /// The client no longer waits for the request of `id`: a call that has not started does not
+    /// run, and one that runs is not answered. One already answered has nothing to cancel.
+    fn cancel(&self, id: &RequestId) {
+        if let Some(waits) = &mut *self.waits.lock_unpoisoned()
+            && let Some(wait) = waits.get_mut(id)
+        {
+            *wait = Wait::Cancelled;
+        }
+    }
+
+    fn is_wanted(&self, id: &RequestId) -> bool {
+        self.waits
+            .lock_unpoisoned()
+            .as_ref()
+            .is_some_and(|waits| waits.get(id) == Some(&Wait::Wanted))
+    }
+
+    /// The request of `id` is done: free its id, and say whether its answer is wanted.
     fn release(&self, id: &RequestId) -> bool {
-        self.ids
+        self.waits
             .lock_unpoisoned()
             .as_mut()
-            .is_some_and(|ids| ids.remove(id))
+            .is_some_and(|waits| waits.remove(id) == Some(Wait::Wanted))
     }
 
     /// Drop every request not yet answered, take no more, and end the writer after the answers it
     /// has.
     fn close(&self) {
-        *self.ids.lock_unpoisoned() = None;
+        *self.waits.lock_unpoisoned() = None;
         // A writer that failed is gone already.
         self.queue.send(Outgoing::End).ok();
     }
@@ -219,20 +244,14 @@ impl Drop for Permit {
 }
 
 impl Pending {
-    /// Whether the client still waits for the answer.
-    fn is_wanted(&self) -> bool {
-        self.permit
-            .0
-            .ids
-            .lock_unpoisoned()
-            .as_ref()
-            .is_some_and(|ids| ids.contains(&self.id))
-    }
-
-    /// Answer with `body`, unless the request was cancelled.
-    fn answer(self, body: Body) {
+    /// Answer with what `work` makes, which does not run for a request cancelled before it, and is
+    /// dropped for one cancelled while it runs.
+    fn answer(self, work: impl FnOnce() -> Body) {
         let Self { id, permit } = self;
-        if permit.0.release(&id) {
+        let body = permit.0.is_wanted(&id).then(work);
+        if permit.0.release(&id)
+            && let Some(body) = body
+        {
             permit.send(Response { id: Some(id), body });
         }
     }
@@ -258,7 +277,7 @@ fn read(mut input: impl BufRead, unanswered: &Arc<Unanswered>, tasks: &Tasks) ->
         let Request { id, method, params } = match message {
             Ok(Message::Request(request)) => request,
             Ok(Message::Cancelled(id)) => {
-                unanswered.release(&id);
+                unanswered.cancel(&id);
                 continue;
             }
             Ok(Message::Other) => continue,
@@ -282,13 +301,13 @@ fn read(mut input: impl BufRead, unanswered: &Arc<Unanswered>, tasks: &Tasks) ->
         }
         let pending = Pending { id, permit };
         match protocol.step(&method, params) {
-            Step::Answer(body) => pending.answer(body),
+            Step::Answer(body) => pending.answer(|| body),
             Step::Call { generation, job } => {
                 let posted = tasks.post(move |session| {
-                    if pending.is_wanted() {
-                        let answer = session.run(job);
-                        pending.answer(Body::Tool { generation, answer });
-                    }
+                    pending.answer(|| Body::Tool {
+                        generation,
+                        answer: session.run(job),
+                    });
                 });
                 if posted.is_err() {
                     return Ok(());
@@ -380,9 +399,10 @@ mod tests {
         assert_eq!(next(), (Line::End, 0));
     }
 
-    /// A request is answered once, a cancelled one never, whether the cancel came before the call
-    /// ran or while it did, and each gives its place back. An id is taken once until then, and no
-    /// request is taken once the server ended.
+    /// A request is answered once, a cancelled one never: its work does not run when the cancel
+    /// came first, and its answer is dropped when the cancel came as it ran. Each gives its place
+    /// back. An id is taken once until its request is done, a cancelled one's too, and no request is
+    /// taken once the server ended.
     #[test]
     fn a_cancelled_request_is_not_answered() {
         let (unanswered, answers) = unanswered();
@@ -395,16 +415,20 @@ mod tests {
         };
         let body = || Body::Result(json!({}));
         let answered = pending(1);
-        let cancelled = pending(2);
+        let cancelled = [2, 3].map(pending);
         assert_eq!(unanswered.take(&RequestId::Number(1)), Taken::InFlight);
-        assert_eq!(free(), UNANSWERED_MAX - 2);
-        assert!(answered.is_wanted());
-        assert!(cancelled.is_wanted());
-        assert!(unanswered.release(&RequestId::Number(2)));
-        assert!(!cancelled.is_wanted());
-        cancelled.answer(body());
-        assert_eq!(free(), UNANSWERED_MAX - 1, "the dropped answer's place");
-        answered.answer(body());
+        assert_eq!(free(), UNANSWERED_MAX - 3);
+        let [before, during] = cancelled;
+        unanswered.cancel(&RequestId::Number(2));
+        assert_eq!(unanswered.take(&RequestId::Number(2)), Taken::InFlight);
+        before.answer(|| panic!("a cancelled request does not run"));
+        during.answer(|| {
+            unanswered.cancel(&RequestId::Number(3));
+            assert_eq!(unanswered.take(&RequestId::Number(3)), Taken::InFlight);
+            body()
+        });
+        assert_eq!(free(), UNANSWERED_MAX - 1, "the dropped answers' places");
+        answered.answer(body);
         assert_eq!(free(), UNANSWERED_MAX - 1, "the answer is not written yet");
         let Ok(Outgoing::Answer { response, permit }) = answers.try_recv() else {
             panic!("the first request is answered");
@@ -412,11 +436,13 @@ mod tests {
         assert_eq!(response.id, Some(RequestId::Number(1)));
         drop(permit);
         assert_eq!(free(), UNANSWERED_MAX);
-        assert!(answers.try_recv().is_err(), "the cancelled one is not");
-        assert_eq!(unanswered.take(&RequestId::Number(1)), Taken::Yes);
+        assert!(answers.try_recv().is_err(), "the cancelled ones are not");
+        for id in [1, 2, 3] {
+            assert_eq!(unanswered.take(&RequestId::Number(id)), Taken::Yes);
+        }
 
         unanswered.close();
-        assert_eq!(unanswered.take(&RequestId::Number(3)), Taken::Ended);
+        assert_eq!(unanswered.take(&RequestId::Number(4)), Taken::Ended);
         assert!(matches!(answers.try_recv(), Ok(Outgoing::End)));
     }
 }

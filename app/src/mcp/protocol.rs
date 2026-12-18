@@ -20,7 +20,9 @@ use crate::mcp::tool::Tool;
 
 /// The revision whose requests carry their version.
 const MODERN: &str = "2026-07-28";
-/// The revisions that open with `initialize`, the newest first.
+/// The revisions that open with `initialize`, the newest first. The batches 2025-03-26 alone has
+/// are refused, as the official SDKs read one message a line over stdio
+/// ([`deserializeMessage`](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/packages/core-internal/src/shared/stdio.ts)).
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// The keys of `_meta` a modern request must have.
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
@@ -137,6 +139,12 @@ impl Message {
             }
             Err(error) => return refused(None, ProtocolError::NotJson(error.to_string())),
         };
+        // An answer, also one to a line whose id could not be read, which has none.
+        if !object.contains_key("method")
+            && (object.contains_key("result") || object.contains_key("error"))
+        {
+            return Ok(Self::Other);
+        }
         let id = match object.remove("id").map(RequestId::deserialize) {
             None => None,
             Some(Ok(id)) => Some(id),
@@ -153,21 +161,18 @@ impl Message {
                 ProtocolError::InvalidRequest("`jsonrpc` is not \"2.0\""),
             );
         }
-        let method = match object.remove("method") {
-            Some(Value::String(method)) => method,
-            None if object.contains_key("result") || object.contains_key("error") => {
-                return Ok(Self::Other);
-            }
-            _ => {
-                return refused(
-                    id,
-                    ProtocolError::InvalidRequest("a request names a method"),
-                );
-            }
+        let Some(Value::String(method)) = object.remove("method") else {
+            return refused(
+                id,
+                ProtocolError::InvalidRequest("a request names a method"),
+            );
         };
         let params = match object.remove("params") {
             None => Map::new(),
             Some(Value::Object(params)) => params,
+            // A notification is never answered, for an error either
+            // (<https://www.jsonrpc.org/specification#notification>).
+            Some(_) if id.is_none() => return Ok(Self::Other),
             Some(_) => {
                 return refused(
                     id,
@@ -231,8 +236,9 @@ impl Protocol {
             ));
         };
         self.initialized = true;
+        let served = LEGACY.into_iter().find(|&version| version == requested);
         Ok(json!({
-            "protocolVersion": LEGACY.into_iter().find(|&version| version == requested).unwrap_or(LEGACY[0]),
+            "protocolVersion": served.unwrap_or(LEGACY[0]),
             "capabilities": { "tools": {} },
             "serverInfo": server_info(),
             "instructions": INSTRUCTIONS,
@@ -490,7 +496,9 @@ mod tests {
         for other in [
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
             r#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":[]}"#,
             r#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"error":{}}"#,
         ] {
             assert_eq!(parse(other), Ok(Message::Other), "{other}");
         }
