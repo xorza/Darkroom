@@ -28,6 +28,7 @@ use std::ops::RangeBounds;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rayon::ThreadPoolBuilder;
 use rayon::iter::{
     IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelDrainRange,
     ParallelExtend,
@@ -38,6 +39,20 @@ use rayon::slice::{
 use rayon::vec::Drain;
 
 use crate::thread;
+
+/// Start rayon's global pool, a worker a core as rayon counts them, each named `par-{idx}`. A
+/// program calls it once, first thing, so every loop of the process, a library's of its own
+/// included, runs on this one pool; a test or a bench leaves rayon to start it at the first loop,
+/// its workers unnamed.
+///
+/// # Panics
+/// When the pool already runs.
+pub fn start() {
+    ThreadPoolBuilder::new()
+        .thread_name(|idx| format!("par-{idx}"))
+        .build_global()
+        .expect("nothing uses rayon's pool before the program starts it");
+}
 
 /// The workers a parallel loop started here spreads over, the count a per-worker memory figure
 /// multiplies.

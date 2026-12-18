@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use common::{BgRuntime, ErrorChain};
+use common::{BgRuntime, BgThreads, ErrorChain};
 use scenarium::CompiledGraph;
 use scenarium::DiskStore;
 use scenarium::ProgramId;
@@ -30,6 +30,15 @@ pub(crate) mod report_mailbox;
 /// token between chunks of its work, so a cancelled node returns within one; ten seconds is past
 /// a chunk and short of a person force-quitting a window that will not close.
 const QUIT_PATIENCE: Duration = Duration::from_secs(10);
+
+/// A node's lambda may hold the worker it runs on for as long as it computes, so a second one
+/// keeps the event sources, the timers and the quit's patience going beside it. A run waits for
+/// each blocking body before the next, so one thread is the run's and the other an event source's.
+/// More would idle: loops inside a node run on `common::par`'s pool.
+const WORKER_THREADS: BgThreads = BgThreads {
+    workers: 2,
+    blocking_max: 2,
+};
 
 /// Every command here answers whether the worker took it. A send only fails once the worker task
 /// is gone, and then *no report will ever arrive*, so a caller that assumed success would leave
@@ -52,7 +61,7 @@ impl WorkerBridge {
     /// thread: it posts the result into the mailbox and wakes the host, so the next frame drains
     /// it.
     pub(crate) fn new(wake: Wake) -> Self {
-        let runtime = BgRuntime::new("darkroom-worker");
+        let runtime = BgRuntime::new("darkroom-worker", WORKER_THREADS);
         let reports = Arc::new(ReportMailbox::default());
         let posted = Arc::clone(&reports);
         // `Worker`'s `tokio::spawn` needs an ambient runtime.

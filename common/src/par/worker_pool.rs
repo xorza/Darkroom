@@ -4,6 +4,8 @@ use std::cell::Cell;
 
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
+use crate::thread;
+
 thread_local! {
     /// Whether this thread runs a [`WorkerPool::run`] body: top-level code, on a worker.
     static TOP_LEVEL: Cell<bool> = const { Cell::new(false) };
@@ -28,7 +30,7 @@ impl WorkerPool {
         let prefix = name.clone();
         let pool = ThreadPoolBuilder::new()
             .num_threads(threads)
-            .thread_name(move |idx| format!("{prefix}-{idx}"))
+            .thread_name(move |idx| thread::checked_name(format!("{prefix}-{idx}")))
             .build()
             .unwrap_or_else(|error| panic!("the OS starts the {name} pool: {error}"));
         Self { pool }

@@ -3,12 +3,12 @@
 use std::sync::OnceLock;
 
 use common::TempDir;
+use common::internals::alone;
 use glam::DVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 use lumos::{FitsFloatScale, IngestConfig, LinearImage, Transform, WarpConfig, WarpTransform};
 
 use crate::HEAP;
-use crate::alone;
 use crate::budget::Budget;
 
 /// The workers a run plans for and works on: few, so that the floors of a stage's smallest step,

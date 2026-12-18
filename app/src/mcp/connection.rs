@@ -60,7 +60,7 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
         // One past the answers, for the end.
         let (queue, answers) = mpsc::sync_channel(UNANSWERED_MAX + 1);
         let unanswered = Arc::new(Unanswered::new(queue));
-        let writer = threads::spawn("darkroom-mcp-writer", {
+        let writer = threads::spawn("mcp-writer", {
             let left = LeftOnDrop(sender.clone());
             move || {
                 let _left = left;
@@ -69,7 +69,7 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
                 }
             }
         });
-        threads::spawn("darkroom-mcp-reader", {
+        threads::spawn("mcp-reader", {
             let unanswered = Arc::clone(&unanswered);
             let tasks = session.tasks().clone();
             let left = LeftOnDrop(sender);

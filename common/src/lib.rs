@@ -83,7 +83,7 @@ mod serde;
 mod usize2;
 mod usize_rect2;
 
-pub use bg_runtime::BgRuntime;
+pub use bg_runtime::{BgRuntime, BgThreads};
 pub use buffer2::Buffer2;
 pub use cancel_token::CancelToken;
 pub use error_chain::ErrorChain;

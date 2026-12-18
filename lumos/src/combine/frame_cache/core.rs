@@ -172,7 +172,7 @@ impl CacheCore {
         for chunk in 0..chunk_count {
             let completed = thread::scope(|scope| {
                 let reading = (chunk + 1 < chunk_count).then(|| {
-                    scope.spawn("lumos-chunk-prefetch", || {
+                    scope.spawn("lumos-prefetch", || {
                         next.fill(frames, range(chunk + 1));
                     })
                 });

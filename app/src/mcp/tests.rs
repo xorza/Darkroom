@@ -1,11 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead as _, BufReader, PipeReader, PipeWriter, Write as _};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Barrier};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use common::{LogRing, TempDir, fs, thread as threads};
+use common::internals::alone::alone;
+use common::{LogRing, TempDir, fs, par, thread as threads};
 use darkroom::driver::state::Detail;
 use darkroom::driver::{DisplayKind, SessionConfig};
 use darkroom::internals::fixture;
@@ -696,4 +698,50 @@ fn a_document_that_does_not_open_is_refused() {
         refused.to_string().starts_with("the editor did not open "),
         "{refused}"
     );
+}
+
+/// The threads a served editor runs on: the pool, one worker a core, two for the document's worker,
+/// and one for each other job. A thread that joins them is a decision, taken here.
+#[test]
+fn a_served_editor_runs_on_the_threads_it_states() {
+    alone(|| {
+        let before = threads::running();
+        par::start();
+        let Connected {
+            client: _client,
+            session,
+            ..
+        } = connect(Generation::Legacy, DisplayKind::Cpu, None);
+        session.settle();
+
+        let mut expected: BTreeMap<String, usize> = (0..par::threads())
+            .map(|idx| (format!("par-{idx}"), 1))
+            .collect();
+        expected.extend(
+            [
+                ("darkroom-worker", 2),
+                ("mcp-reader", 1),
+                ("mcp-session", 1),
+                ("mcp-writer", 1),
+                ("preview", 1),
+                ("test-mcp-server", 1),
+            ]
+            .map(|(name, count)| (name.to_owned(), count)),
+        );
+        // A thread names itself as it starts to run.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let ours = loop {
+            let mut ours = threads::running();
+            for (name, count) in &before {
+                let now = ours.get_mut(name).expect("the harness's threads stay");
+                *now -= *count;
+            }
+            ours.retain(|_, count| *count > 0);
+            if ours == expected || Instant::now() > deadline {
+                break ours;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(ours, expected);
+    });
 }

@@ -114,11 +114,56 @@ pub(super) const fn memory_backed(_path: &Path) -> Option<String> {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    use std::env;
+    use std::ffi::CStr;
     use std::fs::File;
+    use std::mem::MaybeUninit;
     use std::path::PathBuf;
+    use std::{env, process};
 
     use memmap2::Mmap;
+
+    /// `PROC_PIDLISTTHREADS` of XNU's `sys/proc_info.h`, which libc leaves out: the handle of each
+    /// thread, which `PROC_PIDTHREADINFO` takes.
+    const PROC_PIDLISTTHREADS: libc::c_int = 6;
+
+    /// The bytes `proc_pidinfo` wrote of `flavor` for `arg` into `buffer`; 0 when it has none.
+    fn proc_pidinfo<T>(flavor: libc::c_int, arg: u64, buffer: &mut [MaybeUninit<T>]) -> usize {
+        let pid = i32::try_from(process::id()).expect("a process id is positive");
+        let size = i32::try_from(size_of_val(buffer)).expect("a list of threads is short");
+        let written =
+            unsafe { libc::proc_pidinfo(pid, flavor, arg, buffer.as_mut_ptr().cast(), size) };
+        usize::try_from(written).unwrap_or(0)
+    }
+
+    /// The threads the kernel lists for this process, each asked for its name.
+    pub(crate) fn thread_names() -> Vec<String> {
+        // The call fills what it is given and does not say that more is left, so a full buffer is
+        // read again at twice the size.
+        let mut handles = vec![MaybeUninit::<u64>::uninit(); 64];
+        let count = loop {
+            let len = proc_pidinfo(PROC_PIDLISTTHREADS, 0, &mut handles);
+            assert_ne!(len, 0, "proc_pidinfo lists the threads of its own process");
+            if len < size_of_val(handles.as_slice()) {
+                break len / size_of::<u64>();
+            }
+            handles.resize(handles.len() * 2, MaybeUninit::uninit());
+        };
+        handles[..count]
+            .iter()
+            .filter_map(|handle| {
+                let mut info = [MaybeUninit::<libc::proc_threadinfo>::uninit()];
+                let handle = unsafe { handle.assume_init() };
+                // Nothing for a thread that ended since the list.
+                let len = proc_pidinfo(libc::PROC_PIDTHREADINFO, handle, &mut info);
+                (len == size_of::<libc::proc_threadinfo>()).then(|| {
+                    let name = unsafe { info[0].assume_init_ref() }.pth_name;
+                    unsafe { CStr::from_ptr(name.as_ptr()) }
+                        .to_string_lossy()
+                        .into_owned()
+                })
+            })
+            .collect()
+    }
 
     /// This system offers no call that drops a file's pages from its cache here.
     pub(crate) const EVICTS: bool = false;

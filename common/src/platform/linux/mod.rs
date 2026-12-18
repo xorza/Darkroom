@@ -115,6 +115,20 @@ pub(crate) mod internals {
         first_on_disk(&MountTable::read(), resolved)
     }
 
+    /// The `comm` of each task of this process, which is never empty
+    /// ([proc_pid_comm(5)](https://man7.org/linux/man-pages/man5/proc_pid_comm.5.html)).
+    pub(crate) fn thread_names() -> Vec<String> {
+        fs::read_dir("/proc/self/task")
+            .expect("/proc lists this process's threads")
+            .filter_map(|task| {
+                let comm = task.ok()?.path().join("comm");
+                // Gone for a thread that ended since the list.
+                let name = fs::read(comm).ok()?;
+                Some(String::from_utf8_lossy(name.trim_ascii_end()).into_owned())
+            })
+            .collect()
+    }
+
     /// The first of `dirs` not memory-backed among `mounts`.
     pub(super) fn first_on_disk(
         mounts: &MountTable,

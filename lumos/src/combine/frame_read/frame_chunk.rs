@@ -126,7 +126,7 @@ impl ChunkCopy {
                 let (own_flags, rest) = mem::take(&mut flags).split_at_mut(flag_planes * stride);
                 flags = rest;
                 let range = range.clone();
-                scope.spawn("lumos-frame-reader", move || {
+                scope.spawn("lumos-reader", move || {
                     Self::fill_frames(frames, own_samples, own_flags, stride, range);
                 });
             }

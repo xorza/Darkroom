@@ -111,7 +111,7 @@ impl PreviewConverter {
     pub(super) fn new(wake: Wake) -> Self {
         let (jobs, inbox) = job_queue::queue();
         let (outbox, results) = mpsc::channel();
-        thread::spawn("darkroom-preview", move || {
+        thread::spawn("preview", move || {
             for job in inbox {
                 // The store is gone, and with it everyone who would read
                 // the result.

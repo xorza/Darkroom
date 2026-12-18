@@ -111,6 +111,16 @@ arguments after a `--`; each submodule runs its own.
 - **I/O and thread creation go through `common`**; `clippy.toml` refuses the
   direct calls elsewhere, tests included. A task on a running pool or runtime
   is not a thread and stays as it is.
+- **Every thread the program starts is stated**: each has a name of at most 15 bytes, what Linux
+  keeps of one, the owner of a tokio runtime states its thread counts, and `main` starts the one
+  rayon pool through `common::par::start`, as Bevy sizes its pools in one place
+  ([`TaskPoolOptions`](https://docs.rs/bevy/latest/bevy/app/struct.TaskPoolOptions.html)).
+  `common::thread::running` counts the process's threads by name, and a test in `app` holds the
+  served editor to exactly its own, so a new one is a decision. It reads the system's list. Refused:
+  a register of the threads `common` spawns, which misses those a library, a driver or the system
+  starts; tokio's defaults, a worker a core and 512 blocking threads
+  ([`Builder`](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html)), where one task
+  runs.
 - **A library takes bytes, readers and writers, never paths**; the caller
   opens through `common::fs`. The submodules and imaginarium's codecs are
   such libraries.

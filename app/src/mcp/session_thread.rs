@@ -120,7 +120,7 @@ impl SessionThread {
     ) -> Result<Self, DriverError> {
         let (posts, tasks) = mpsc::sync_channel(UNANSWERED_MAX);
         let (started, startup) = mpsc::sync_channel(1);
-        let thread = threads::spawn("darkroom-mcp-session", move || {
+        let thread = threads::spawn("mcp-session", move || {
             let _panics = PanicRecord::register();
             let driver = match make() {
                 Ok(driver) => driver,

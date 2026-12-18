@@ -66,7 +66,7 @@ pub(crate) fn serve_window(config: RunConfig, log: LogRing) -> ExitCode {
     let run = darkroom::run_driven(config, move |link| {
         // Detached: the server reads stdin, which nothing interrupts, so the process ends with
         // the window whatever the server is doing. The session comes back here to end first.
-        threads::spawn("darkroom-mcp", move || {
+        threads::spawn("mcp-server", move || {
             let ends = ServerEnds::new();
             let started =
                 SessionThread::start(move || Driver::window(link, log), ends.sender.clone());

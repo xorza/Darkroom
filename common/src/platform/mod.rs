@@ -321,6 +321,12 @@ pub(crate) mod internals {
         files::internals::non_unicode_name(idx)
     }
 
+    /// The name of each thread this process runs, empty for one with none. A thread that ends while
+    /// the list is read may be left out.
+    pub(crate) fn thread_names() -> Vec<String> {
+        os::internals::thread_names()
+    }
+
     /// Whether `Metadata` holds what [`Stated`] carries, the file's id and change time, which
     /// [`FileIdentity::from_metadata`] reads.
     ///

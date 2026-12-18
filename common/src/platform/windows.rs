@@ -364,15 +364,62 @@ fn raw_os_error(code: WIN32_ERROR) -> i32 {
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
     use std::env;
-    use std::ffi::OsString;
+    use std::ffi::{OsString, c_void};
     use std::fs::{self, File, Permissions};
     use std::os::windows::ffi::OsStringExt as _;
     use std::path::{Path, PathBuf};
 
     use memmap2::Mmap;
-    use windows::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_NO_MORE_FILES, ERROR_PRIVILEGE_NOT_HELD, HANDLE, HLOCAL, LocalFree,
+    };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+    };
 
     use crate::platform::windows::{raw_os_error, symlink};
+
+    /// The threads of this process in a snapshot of the system's, each asked for its description.
+    pub(crate) fn thread_names() -> Vec<String> {
+        // SAFETY: the snapshot's handle is closed below, and `entry` states its size.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }
+            .expect("the system lists its threads");
+        let mut entry = THREADENTRY32 {
+            dwSize: u32::try_from(size_of::<THREADENTRY32>()).expect("an entry is short"),
+            ..Default::default()
+        };
+        let mut names = Vec::new();
+        let mut listed = unsafe { Thread32First(snapshot, &raw mut entry) };
+        while listed.is_ok() {
+            if entry.th32OwnerProcessID == unsafe { GetCurrentProcessId() } {
+                names.extend(thread_name(entry.th32ThreadID));
+            }
+            listed = unsafe { Thread32Next(snapshot, &raw mut entry) };
+        }
+        // The list ends in an error of its own; any other would cut it short.
+        assert_eq!(listed, Err(ERROR_NO_MORE_FILES.into()));
+        unsafe { CloseHandle(snapshot) }.expect("close the snapshot");
+        names
+    }
+
+    /// The description of the thread `id`, empty for one with none; `None` once it ended.
+    fn thread_name(id: u32) -> Option<String> {
+        let thread: HANDLE =
+            unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, id) }.ok()?;
+        let name = unsafe { GetThreadDescription(thread) }.map(|text| {
+            // SAFETY: the system hands a string that ends in a nul, to free with `LocalFree`.
+            unsafe {
+                let name = String::from_utf16_lossy(text.as_wide());
+                LocalFree(Some(HLOCAL(text.0.cast::<c_void>())));
+                name
+            }
+        });
+        unsafe { CloseHandle(thread) }.expect("close the thread's handle");
+        name.ok()
+    }
 
     /// This system offers no call that drops a file's pages from its cache here.
     pub(crate) const EVICTS: bool = false;

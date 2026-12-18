@@ -128,7 +128,7 @@ impl LibraryScanner {
 /// Scan `folder` on a thread of its own, posting the library it reads and waking the window.
 fn start_scan(folder: PathBuf, wake: Wake) -> Receiver<SharedLibrary> {
     let (post, landed) = mpsc::channel();
-    thread::spawn("library scan", move || {
+    thread::spawn("library-scan", move || {
         // A scanner dropped meanwhile reads no result.
         post.send(scan(&folder)).ok();
         wake();

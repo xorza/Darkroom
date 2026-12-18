@@ -15,7 +15,7 @@ use std::env;
 use std::process::ExitCode;
 
 use common::LogRing;
-use common::{ErrorChain, process};
+use common::{ErrorChain, par, process};
 
 use crate::cli::{Command, HELP, Launch};
 
@@ -44,6 +44,7 @@ fn main() -> ExitCode {
             return ExitCode::from(USAGE_ERROR);
         }
     };
+    par::start();
     match launch {
         Launch::Window(config) => {
             darkroom::init_tracing(None);
