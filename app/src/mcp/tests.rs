@@ -519,6 +519,8 @@ fn a_close_does_not_wait_for_a_client_that_stopped_reading() {
     for _ in 1..UNANSWERED_MAX {
         client.ask("tools/list", json!({}));
     }
+    // The server is at them by now.
+    assert_eq!(client.answer().unwrap()["id"], first);
     session.close();
     assert!(
         !fs::exists(session_dir),
@@ -528,13 +530,12 @@ fn a_close_does_not_wait_for_a_client_that_stopped_reading() {
         ended(&session),
         "the session ended when its window closed; the server is ending"
     );
-    let mut answered = 0;
+    let mut answered = 1;
     while let Some(answer) = client.answer() {
         assert_eq!(answer["id"], first + answered);
         assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 6);
         answered += 1;
     }
-    assert!(answered > 0);
     assert!(matches!(
         server.join().unwrap(),
         ServerEnd::Session(Ended::Closed)
