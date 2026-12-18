@@ -57,7 +57,7 @@ proc-macro2 = { version = "1.0", default-features = false }
 quote = { version = "1.0", default-features = false }
 rayon = { version = "1.12", default-features = false }
 rfd = { version = "0.18", default-features = false }
-rmcp = { version = "3.14", default-features = false }
+rmcp = { version = "3.16", default-features = false }
 ron = { version = "0.12", default-features = false }
 scenarium = { path = "scenarium" }
 serde = { version = "1.0", default-features = false }
@@ -75,7 +75,7 @@ uuid = { version = "1.29", default-features = false }
 wgpu = { version = "31.0", default-features = false }
 windows = { version = "0.62", default-features = false }
 winresource = { version = "0.1", default-features = false }
-zip = { version = "9.9", default-features = false }
+zip = { version = "9.10", default-features = false }
 
 [workspace.lints.rust]
 meta_variable_misuse = "warn"
