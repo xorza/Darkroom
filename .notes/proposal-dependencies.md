@@ -16,8 +16,6 @@ compiled. Compile time is not measured.
 
 | Item | Project | Crates gone (macOS / Linux / Windows) |
 |---|---|---|
-| 1. Feature cuts | all | 5 / 5 / 5, and 3 more from bench and test builds |
-| 2. `bitvec` | fits-well | 5 / 5 / 5 |
 | 3. `mundy`, then `zbus` 6 | palantir | 5 / 2 / 5, and most of the `async-*` family on Linux |
 | 4. `sysinfo` | Darkroom | 2 / 1 / 3 |
 | 5. `rmcp`, `futures-util`, `tokio-util` | Darkroom | 26 / 25 / 26 |
@@ -32,59 +30,6 @@ Items share crates, so the rows do not add up to the totals.
   for Unix. Refused: hand-declared C functions and Objective-C messages for the Apple crates, unsafe
   code no compiler checks against the system's headers; a JSON parser of our own, which would take out
   `serde_json` and `zmij`, the two crates that only `app` then keeps in the build.
-
-## 1. Feature cuts
-
-- **`zip` takes `deflate-flate2-zlib-rs` in place of `deflate`.** `deflate` adds `zopfli` and
-  `bumpalo`, which run only above compression level 9; a document is written at the default level.
-- **`nalgebra` takes `alloc` in place of `std`.** `std` adds `matrixmultiply`, `rawpointer` and
-  `wide`. QR, SVD, LU and a matrix product over four random sizes, 9 × 9 to 400 × 20, gave the same
-  bits with each feature set on one aarch64 machine, and every lumos library test passes there with
-  it, the snapshots included. CI shows the same for x86-64.
-- **fits-well takes `criterion` without default features**, as the other crates do. Its defaults
-  put three `plotters` crates in every bench and test build of the workspace.
-
-## 2. `bitvec` in fits-well
-
-`bitvec` types are in the public API: `ColumnData::Bit`, `ColumnView::Bit`, `as_bit`,
-`BitColumn::row` and `WriteColumn::bits`. Lumos reads no bit column.
-
-- **A decoded `X` column stays packed, in a `BitVec` of our own**, eight bits a byte, most
-  significant first. `BitView` is its borrowed twin, a copyable view of bytes, a start bit and a bit
-  count, as Arrow's
-  [`BooleanBuffer`](https://docs.rs/arrow-buffer/latest/arrow_buffer/buffer/struct.BooleanBuffer.html)
-  is a buffer with an offset and a length in bits. They take the place of `bitvec`'s two types in
-  `ColumnData`, `ColumnView`, `as_bit` and the two conversions, each in a file of its own. Refused:
-  `Vec<bool>`, as astropy
-  ([`_convert_x`](https://github.com/astropy/astropy/blob/main/astropy/io/fits/fitsrec.py)) and
-  cfitsio ([`ffgcx`](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/c/c_user/node82.html))
-  decode it, which takes eight times the memory; keeping `bitvec`, five crates for this one column.
-- **The unused low bits of a `BitVec`'s last byte are zero**, which every way to build one keeps, so
-  its equality is its bytes' and length's, as `bit-vec` holds its last word
-  ([source](https://docs.rs/bit-vec/latest/src/bit_vec/lib.rs.html)). A `BitView` lies over a file's
-  bytes, which may break that, so its equality compares the bits it covers.
-- **Unaligned bits are handled in two places:** a view's bytes read realigned to its start, the last
-  one masked, and a `BitVec`'s append, which shifts each such byte onto its tail. A copy, an
-  equality, a cell written to a table and a decoded row all go through them, with a straight byte
-  copy when both sides start on a byte.
-- **The surface is what the crate and its tests use.** Both have `len`, `is_empty`, `get`, an index
-  and an iterator; a view also slices, and a `BitVec` also collects from `bool`s and appends a view.
-  Refused: `bitvec`'s whole slice interface, `count_ones` and the bit operators included, which an
-  iterator gives.
-- **`BitColumn::row` returns a `BitView`,** read in place as now, always from a byte's first bit
-  (FITS 4.0 §7.3.2).
-- **`WriteColumn::bits` takes each row as anything that gives `bool`s**, so an array, a `Vec<bool>`
-  and a `BitView` all do. A caller with a packed column passes `ColumnData::Bit` to `fixed`.
-- **`BitColumn[row]` goes; `row(r)` stays.** An index returns a reference, which a view made on the
-  spot cannot be. `BitColumn[(row, col)]` stays.
-- **It breaks the public API**, so the next release is a new minor version. `cargo drive surface`
-  runs with the change, and the README and the design document's "No re-export of another crate's
-  items" stop naming `bitvec`.
-
-Tests: the existing fixed, `PX` and `QX` round trips; a view at each start bit from 0 to 7 and of 0,
-1, 7, 8, 9 and 17 bits, copied, compared and appended onto a tail of each length, against the same
-bits as `bool`s; a view over bytes whose unused bits are set equal to one whose are not; unused low
-bits written as zero.
 
 ## 3. `mundy` in palantir
 
@@ -266,8 +211,6 @@ Last, the client that `.mcp.json` serves opens a project and takes a shot.
 Each step is a commit of its own with its project's gate green, steps 4 and 5 one for each part, and
 a submodule lands before Darkroom takes it.
 
-1. The feature cuts, in fits-well and Darkroom.
-2. `bitvec`, in fits-well.
 3. `sysinfo`.
 4. `futures-util` and `tokio-util` in scenarium, then `rmcp` in the app. The first two leave the
    build only with `rmcp`.

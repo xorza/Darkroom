@@ -26,7 +26,8 @@ fits-well = { workspace = true }
 glam = { workspace = true, features = ["f64", "i32", "serde", "std", "u32", "usize"] }
 imaginarium = { workspace = true }
 libraw = { workspace = true }
-nalgebra = { workspace = true, features = ["libm-force", "std"] }
+# `std` adds `matrixmultiply`, `rawpointer` and `wide`, and gives the same bits.
+nalgebra = { workspace = true, features = ["alloc", "libm-force"] }
 rayon = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 simd = { workspace = true }
