@@ -44,11 +44,6 @@ impl Definitions {
         Schema::new(Shape::Reference(name))
     }
 
-    /// The schema of the type defined as `name`.
-    pub fn get(&self, name: &str) -> Option<&Schema> {
-        self.0.get(name)?.schema.as_ref()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

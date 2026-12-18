@@ -175,7 +175,7 @@ impl ProcessMemory {
     ///
     /// # Panics
     ///
-    /// When the system gives no figure, as a Linux with no `/proc`.
+    /// When the system gives no figure, as a Linux before 4.5 or one with no `/proc`.
     pub fn used() -> u64 {
         os::private_memory()
     }

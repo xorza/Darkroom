@@ -1,6 +1,6 @@
 //! macOS: the kernel's page counts and the process's footprint, no limit on a process's memory to
-//! read, a volume's capacity for what the user asks to keep, no table of memory-backed mounts, the cache
-//! under `~/Library/Caches`, and `open` for a URL.
+//! read, a volume's capacity for what the user asks to keep, no table of memory-backed mounts, the
+//! cache under `~/Library/Caches`, and `open` for a URL.
 
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};

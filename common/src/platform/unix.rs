@@ -1,6 +1,6 @@
-//! What Linux and macOS share: a scratch file unlinked while open, read-ahead advice; a rename that replaces in one step, a directory synced for its renames
-//! to last, metadata that states the device, the inode and the change time, and a program left
-//! running that leaves no zombie.
+//! What Linux and macOS share: a scratch file unlinked while open, read-ahead advice, a rename
+//! that replaces in one step, a directory synced for its renames to last, metadata that states the
+//! device, the inode and the change time, and a program left running that leaves no zombie.
 
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata, OpenOptions};
