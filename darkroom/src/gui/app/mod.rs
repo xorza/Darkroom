@@ -49,7 +49,7 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
 use crate::gui::path_type::PathType;
-use crate::gui::state::process_memory::ProcessMemory;
+use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
 use crate::gui::theme::themes::Themes;
 
@@ -114,9 +114,9 @@ pub(crate) struct App {
     capture: Option<ViewCapture>,
     /// Throttled sampler behind the status bar's `MEM` clause. On `App` rather than `Session`
     /// because it measures the process. Sampled where consumed, not in a sweep:
-    /// [`ProcessMemory::sample`] refreshes at most once per interval, so a second record pass
+    /// [`MemorySampler::sample`] refreshes at most once per interval, so a second record pass
     /// repeats the first one's reading.
-    process_memory: ProcessMemory,
+    memory_sampler: MemorySampler,
     /// The frame's request queue, lent to [`Session::input`] and [`Session::record`] and drained of
     /// its app tier here once the pass is over. On `App` because both levels drain it: the
     /// editor takes what the document owns, and what is left is ours. Carries no state between
@@ -225,7 +225,7 @@ impl App {
             export: None,
             replace: None,
             capture: None,
-            process_memory: ProcessMemory::new(),
+            memory_sampler: MemorySampler::default(),
             requests: Requests::default(),
         };
         // The document the launch opened owes a run, as one a later open adopts does.
@@ -1018,7 +1018,7 @@ impl palantir::App for App {
                 preferences: &mut self.preferences,
                 status: StatusInputs {
                     message: self.status.cur(),
-                    process_memory: self.process_memory.sample(ui.now()),
+                    process_memory: self.memory_sampler.sample(ui.now()),
                 },
             },
         );

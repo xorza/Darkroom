@@ -43,8 +43,6 @@ disallowed-types = [
     { path = "tokio::fs::DirBuilder", reason = "go through `common::fs`, the one route to the file system", allow-invalid = true },
     { path = "memmap2::MmapOptions", reason = "map through `common::MappedFile`" },
     { path = "memmap2::MmapRaw", reason = "map through `common::MappedFile`" },
-    { path = "sysinfo::System", reason = "read the system through `common`'s `SystemMemory` and `ResidentMemory`" },
-    { path = "sysinfo::Disks", reason = "read the system through `common::FileSystem`" },
 ]
 
 disallowed-methods = [

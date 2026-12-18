@@ -23,7 +23,7 @@
 //!   [`fs`] for the file system, with atomic publication, [`FileIdentity`], [`TempDir`] and,
 //!   beside it, [`MappedFile`] and [`ScratchFile`]; [`env`](mod@env) for the environment;
 //!   [`process`] for other processes; [`thread`], [`task`] and [`BgRuntime`] for a new
-//!   thread or runtime; [`par`] for parallel work; [`SystemMemory`], [`ResidentMemory`],
+//!   thread or runtime; [`par`] for parallel work; [`SystemMemory`], [`ProcessMemory`],
 //!   [`FileSystem`] and [`UserCache`] for what the system states. The workspace's `clippy.toml`
 //!   refuses the direct calls everywhere else.
 //! - Parallel work: [`par`] starts every parallel loop, and panics when a loop's body would start
@@ -97,7 +97,7 @@ pub use libm_ext::{Libm, LibmVec2};
 pub use logging::log_ring::LogRing;
 pub use logging::logger::{LogOutput, Logger};
 pub use platform::{
-    Eviction, FileSystem, MappedFile, ResidentMemory, ScratchFile, SystemMemory, UserCache,
+    Eviction, FileSystem, MappedFile, ProcessMemory, ScratchFile, SystemMemory, UserCache,
 };
 // The derives share their traits' names in the macro namespace, so one name exports both.
 #[cfg(feature = "introspect-derive")]

@@ -39,7 +39,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use memmap2::Mmap;
-use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::fs::PublicationMode;
 use crate::fs::file_identity::FileId;
@@ -151,59 +150,34 @@ impl MappedFile {
 pub struct SystemMemory;
 
 impl SystemMemory {
-    /// Read once per run: a few tens of microseconds, against a decision every stage of the run
-    /// keeps.
+    /// Read once per run, against a decision every stage of the run keeps.
     ///
     /// # Panics
     ///
-    /// On a target sysinfo has no implementation for: a build-configuration error, not a runtime
-    /// condition.
+    /// When the system gives no figure, as a Linux before 3.14 or one with no `/proc`: a zero would
+    /// read as a full machine.
     pub fn available() -> u64 {
-        let mut system = System::new().expect("sysinfo has no implementation for this platform");
-        system.refresh_memory();
-        os::available_memory(&system)
+        os::available_memory()
     }
 }
 
-/// This process's resident set, the figure Activity Monitor and Task Manager show against it.
-///
-/// Kept rather than rebuilt per reading: sysinfo carries per-process bookkeeping across
-/// refreshes (on Linux it holds the `stat` file open), so a fresh one each time would redo that
-/// setup for a single number.
-#[derive(Debug)]
-pub struct ResidentMemory {
-    system: System,
-    pid: Pid,
-}
+/// The memory that is this process's alone, compressed or swapped out included, as Chromium counts
+/// a process's [private
+/// footprint](https://chromium.googlesource.com/chromium/src/+/HEAD/services/resource_coordinator/memory_instrumentation/queued_request_dispatcher.cc):
+/// the physical footprint on macOS, the anonymous and swapped pages on Linux, the commit charge on
+/// Windows. Refused: the resident set, which counts each mapped file's pages, the system's to drop
+/// at will, and leaves out what was compressed or swapped.
+#[derive(Debug, Clone, Copy)]
+pub struct ProcessMemory;
 
-impl ResidentMemory {
+impl ProcessMemory {
+    /// The bytes now.
+    ///
     /// # Panics
     ///
-    /// On a target sysinfo has no implementation for: a build-configuration error, not a runtime
-    /// condition.
-    pub fn new() -> Self {
-        let pid = sysinfo::get_current_pid().expect("sysinfo cannot resolve this platform's pid");
-        Self {
-            system: System::new().expect("sysinfo has no implementation for this platform"),
-            pid,
-        }
-    }
-
-    /// The resident bytes now, read from the system.
-    pub fn read(&mut self) -> u64 {
-        self.system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[self.pid]),
-            // This is the process being refreshed: there is no corpse to reap.
-            false,
-            ProcessRefreshKind::nothing().with_memory(),
-        );
-        self.system.process(self.pid).map_or(0, Process::memory)
-    }
-}
-
-impl Default for ResidentMemory {
-    fn default() -> Self {
-        Self::new()
+    /// When the system gives no figure, as a Linux with no `/proc`.
+    pub fn used() -> u64 {
+        os::private_memory()
     }
 }
 
@@ -247,7 +221,7 @@ impl FileSystem {
     /// The bytes this user may still write to the file system `path` lies on; `None` when no
     /// figure for that file system can be read, rather than another's. `path` must exist.
     pub fn free_space(path: &Path) -> Option<u64> {
-        files::free_space(path)
+        os::free_space(path)
     }
 }
 
@@ -447,16 +421,48 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use crate::platform::SystemMemory;
+    use common::TempDir;
 
-    /// Each reading takes a system of its own, so the second is as good as the first: a stale or
-    /// half-refreshed reading would show as a zero.
+    use crate::platform::{Eviction, FileSystem, ProcessMemory, ScratchFile, SystemMemory};
+
+    const MIB: usize = 1 << 20;
+
+    /// Every reading gives a figure, and the machine has more than one page to give.
     #[test]
     fn available_memory_reports_a_figure_on_every_call() {
-        assert!(
-            SystemMemory::available() > 0,
-            "no available memory reported"
-        );
-        assert!(SystemMemory::available() > 0, "second call reported none");
+        for _ in 0..2 {
+            assert!(SystemMemory::available() > MIB as u64);
+        }
+    }
+
+    /// A buffer of 64 MiB counts once it is written, and the same bytes read through a map of a
+    /// file do not. Half of them tells the two apart: the other tests of this process take and free
+    /// far less.
+    #[test]
+    fn private_memory_counts_a_buffer_and_not_a_mapped_file() {
+        let half = 32 * MIB as u64;
+        let before = ProcessMemory::used();
+        let buffer = vec![0xA5u8; 64 * MIB];
+        let held = ProcessMemory::used();
+        assert!(held > before + half, "{before} then {held}");
+
+        let dir = TempDir::new("private_memory");
+        let mut file = ScratchFile::create_new(dir.path().join("plane")).unwrap();
+        file.write_all(&buffer).unwrap();
+        drop(buffer);
+        let before = ProcessMemory::used();
+        let map = file.map(Eviction::Never).unwrap();
+        let sum: u64 = map.bytes().iter().map(|&byte| u64::from(byte)).sum();
+        assert_eq!(sum, 0xA5 * 64 * MIB as u64);
+        let mapped = ProcessMemory::used();
+        assert!(mapped < before + half, "{before} then {mapped}");
+    }
+
+    /// A folder and a file in it lie on one disk, and a path with nothing there on none.
+    #[test]
+    fn free_space_is_read_for_a_path_that_exists() {
+        let dir = TempDir::new("free_space");
+        assert!(FileSystem::free_space(dir.path()).is_some_and(|bytes| bytes > 0));
+        assert_eq!(FileSystem::free_space(&dir.path().join("missing")), None);
     }
 }

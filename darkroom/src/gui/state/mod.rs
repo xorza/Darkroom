@@ -7,6 +7,6 @@
 //! which is why it lives beside the shell rather than among the widgets that
 //! read it.
 
+pub(crate) mod memory_sampler;
 pub(crate) mod preview_store;
-pub(crate) mod process_memory;
 pub(crate) mod run_state;

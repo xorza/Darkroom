@@ -1,24 +1,20 @@
-//! This process's own memory footprint, for the status bar's `MEM` clause.
+//! This process's own memory, for the status bar's `MEM` clause.
 //!
-//! The reading is the resident set — the figure Activity Monitor and Task
-//! Manager show against the process — so what the bar reports can be checked
-//! against the OS. It counts everything the process holds: the graph cache the
-//! bar already reports, plus decoded images, GPU driver allocations, and the
-//! allocator's own retained arenas, which is why it reads well above the
-//! bar's `Cache` clause.
+//! It counts everything the process alone holds: the graph cache the bar already reports, plus
+//! decoded images, GPU driver allocations, and the allocator's own retained arenas, which is why it
+//! reads well above the bar's `Cache` clause. A frame spilled to a mapped file is not in it.
 
 use std::time::Duration;
 
-use common::ResidentMemory;
+use common::ProcessMemory;
 
 /// How long a reading is reused before the next refresh: the number moves on a human timescale,
 /// so re-entering the kernel every frame buys nothing.
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Retained, throttled sampler for this process's resident set.
-#[derive(Debug)]
-pub(crate) struct ProcessMemory {
-    resident: ResidentMemory,
+/// Retained, throttled sampler of [`ProcessMemory`].
+#[derive(Debug, Default)]
+pub(crate) struct MemorySampler {
     /// The latest reading, in bytes — `0` before the first
     /// [`Self::sample`], which is also what that call hands back inside
     /// the throttle window.
@@ -29,23 +25,15 @@ pub(crate) struct ProcessMemory {
     last_sample: Option<Duration>,
 }
 
-impl ProcessMemory {
-    pub(crate) fn new() -> Self {
-        Self {
-            resident: ResidentMemory::new(),
-            bytes: 0,
-            last_sample: None,
-        }
-    }
-
-    /// Current resident bytes at `now`, the frame's UI time, refreshing at most
+impl MemorySampler {
+    /// The bytes at `now`, the frame's UI time, refreshing at most
     /// once per [`SAMPLE_INTERVAL`]. A call inside that window repeats the last
     /// reading without touching the kernel. Both record passes of a frame share
     /// its `now`, so both render the same figure, and an offscreen session's
     /// stepped clock steps the readings too.
     pub(crate) fn sample(&mut self, now: Duration) -> u64 {
         if self.due(now) {
-            self.bytes = self.resident.read();
+            self.bytes = ProcessMemory::used();
         }
         self.bytes
     }
@@ -75,7 +63,7 @@ mod tests {
     /// declined.
     #[test]
     fn due_gates_readings_to_one_per_interval() {
-        let mut m = ProcessMemory::new();
+        let mut m = MemorySampler::default();
         let t0 = Duration::from_secs(5);
         let (interval, ms) = (SAMPLE_INTERVAL, Duration::from_millis(1));
 
@@ -113,11 +101,11 @@ mod tests {
     /// throttled call leaves it standing rather than zeroing it.
     #[test]
     fn sample_reports_a_live_reading_and_holds_it_between_refreshes() {
-        let mut m = ProcessMemory::new();
+        let mut m = MemorySampler::default();
         assert_eq!(m.bytes, 0, "no reading before the first sample");
         let t0 = Duration::from_secs(5);
         let first = m.sample(t0);
-        assert!(first > 0, "this process has a resident set");
+        assert!(first > 0, "this process holds memory");
         assert_eq!(
             m.sample(t0 + Duration::from_millis(10)),
             first,

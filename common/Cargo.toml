@@ -16,7 +16,6 @@ notify = { workspace = true, features = ["macos_fsevent"] }
 rayon = { workspace = true }
 ron = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
-sysinfo = { workspace = true, features = ["disk", "system"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 tracing = { workspace = true, features = ["std"] }
@@ -26,8 +25,12 @@ uuid = { workspace = true, features = ["serde", "std", "v4"] }
 common = { workspace = true, features = ["internals", "introspect-derive"] }
 tokio = { workspace = true, features = ["macros"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = { workspace = true, optional = true }
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
+features = ["CFBase", "CFError", "CFNumber", "CFString", "CFURL", "std"]
+workspace = true
 
 [target.'cfg(windows)'.dependencies.windows]
 features = [
@@ -36,6 +39,7 @@ features = [
     "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -44,9 +48,8 @@ features = [
 workspace = true
 
 [features]
-# `libc` drops a file's pages from the page cache, for the benches of cold reads on Linux;
 # `criterion` is the bench policy's, which every crate's benches share.
-internals = ["dep:criterion", "dep:libc"]
+internals = ["dep:criterion"]
 introspect-derive = ["dep:common-derive"]
 
 [lints]

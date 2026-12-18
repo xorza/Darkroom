@@ -17,17 +17,14 @@ compiled. Compile time is not measured.
 | Item | Project | Crates gone (macOS / Linux / Windows) |
 |---|---|---|
 | 3. `mundy`, then `zbus` 6 | palantir | 5 / 2 / 5, and most of the `async-*` family on Linux |
-| 4. `sysinfo` | Darkroom | 2 / 1 / 3 |
 | 5. `rmcp`, `futures-util`, `tokio-util` | Darkroom | 26 / 25 / 26 |
 
 Items share crates, so the rows do not add up to the totals.
 
 ## New direct dependencies
 
-- **Four crates a manifest starts to name, none new to the build:** `serde_json` in `app`, today
-  through `rmcp`; `objc2-core-foundation` in `common` on macOS, through `notify`; `objc2-app-kit` in
-  palantir on macOS, through `arboard`; `libc` in `common`, optional for benches today, always on
-  for Unix. Refused: hand-declared C functions and Objective-C messages for the Apple crates, unsafe
+- **Two crates a manifest starts to name, neither new to the build:** `serde_json` in `app`, today
+  through `rmcp`; `objc2-app-kit` in palantir on macOS, through `arboard`. Refused: hand-declared C functions and Objective-C messages for the Apple crates, unsafe
   code no compiler checks against the system's headers; a JSON parser of our own, which would take out
   `serde_json` and `zmij`, the two crates that only `app` then keeps in the build.
 
@@ -87,52 +84,6 @@ switched while the showcase runs, and the watch dropped while the app runs.
 
 Risk: this is the item with the most code that only a real desktop proves. CI cannot switch a system
 setting.
-
-## 4. `sysinfo` in common
-
-Three figures come from it: the memory available, this process's memory, and on Unix a volume's free
-space. The Windows file already asks the system for its free space.
-
-- **Available memory, macOS:** active, inactive and free pages from `host_statistics64`, the formula
-  `sysinfo` takes from
-  [XNU's documentation](https://github.com/apple-oss-distributions/xnu/blob/main/doc/vm/memorystatus_notify.md).
-  The fallback for a figure of zero goes: it covered an older formula that subtracted compressed
-  pages. The host port is released after each read.
-- **Available memory, Linux and Windows:** `MemAvailable` of `/proc/meminfo`, and `ullAvailPhys` of
-  `GlobalMemoryStatusEx`. The control-group and job-object limits stay as they are. Refused:
-  `sysinfo`'s estimate for a kernel older than 3.14, which has no `MemAvailable`. A system that
-  gives no figure panics with what was missing, as `SystemMemory::available` documents now: a zero
-  would read as a full machine.
-- **This process's memory is its private memory, on every system**, the sum Chromium reports as its
-  private footprint
-  ([`CalculatePrivateFootprintKb`](https://chromium.googlesource.com/chromium/src/+/HEAD/services/resource_coordinator/memory_instrumentation/queued_request_dispatcher.cc)):
-  `ri_phys_footprint` of `proc_pid_rusage` on macOS, `RssAnon` and `VmSwap` of `/proc/self/status`
-  on Linux, `PrivateUsage` of `GetProcessMemoryInfo` on Windows. Chromium also subtracts what its
-  processes share on macOS; this app is one process. The resident set read today also counts the
-  pages of every mapped file, which lumos's frame store makes of every spilled stack and the system
-  drops at will, and leaves out what was compressed or swapped. Refused: the resident set, as now;
-  the footprint on macOS alone, one label with two meanings. Cost: the number changes for the same
-  load, and on Windows it is the commit charge. `status` is as inexact as `statm` by a few pages a
-  thread ([proc_pid_statm(5)](https://man7.org/linux/man-pages/man5/proc_pid_statm.5.html));
-  refused: `smaps_rollup`, exact and "much slower".
-- **`ProcessMemory::used()` replaces `ResidentMemory`,** with no state, as
-  `SystemMemory::available()`: what it kept was `sysinfo`'s. Darkroom's once-a-second sampler, named
-  `ProcessMemory` today, becomes `MemorySampler`, as a type name has one meaning in the workspace.
-  Its doc comment stops saying that Activity Monitor and Task Manager show the same figure, which no
-  page of Apple's or Microsoft's found says.
-- **Free space, Linux: `statvfs`,** `f_bavail × f_frsize`, with `None` for a file system of no
-  blocks, as `/proc`. It also answers for a network share or a tmpfs, which the disk list leaves out
-  today, so a spill to a share with too little room is refused at the start, where today it fails
-  when the share fills.
-- **Free space, macOS: `volumeAvailableCapacityForImportantUsage`,** falling back to
-  `volumeAvailableCapacity` at zero, as `sysinfo` does. It counts what the system would clear to
-  make room, such as purgeable files; Apple gives it for data "based on a user request"
-  ([checking volume storage capacity](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity)).
-  Refused: `statvfs` there too, which leaves that space out and would refuse a stack that fits.
-
-Tests: the existing ones for each figure, the Linux parsers on fixed text, and a missing path; the
-private memory grows by at least the size of a buffer once it is written. Before `sysinfo` goes, its
-available memory and free space are compared with ours once on each system.
 
 ## 5. `rmcp` in the app
 
@@ -211,7 +162,6 @@ Last, the client that `.mcp.json` serves opens a project and takes a shot.
 Each step is a commit of its own with its project's gate green, steps 4 and 5 one for each part, and
 a submodule lands before Darkroom takes it.
 
-3. `sysinfo`.
 4. `futures-util` and `tokio-util` in scenarium, then `rmcp` in the app. The first two leave the
    build only with `rmcp`.
 5. `mundy`, then `zbus` 6, in palantir. Last, as it needs a check by hand on three systems.
