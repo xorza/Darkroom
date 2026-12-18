@@ -17,9 +17,20 @@ compiled. Compile time is not measured.
 | Item | Project | Crates gone (macOS / Linux / Windows) |
 |---|---|---|
 | 3. `mundy`, then `zbus` 6 | palantir | 5 / 2 / 5, and most of the `async-*` family on Linux |
-| 5. `rmcp` | Darkroom | 26 / 25 / 26 |
 
 Items share crates, so the rows do not add up to the totals.
+
+## Decisions
+
+- **The protocol's generation is each request's own**: one whose `_meta` names 2026-07-28 is served
+  as such, also after an `initialize`, and one that names none is an older one once an `initialize`
+  came ([versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/lifecycle)).
+- **`ping` answers the older generation alone**, as 2026-07-28 removed it
+  ([changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog)).
+- **`serde_json` is a dev-dependency of `common`**, whose tests hold a schema to what `serde`
+  parses. It was in the build already.
+- **A schema states no `default`**: the one `rmcp` gave, `false` for `copy`, is in the field's own
+  words. The rest of `tools/list` is the same, word for word.
 
 ## New direct dependencies
 
@@ -85,77 +96,12 @@ switched while the showcase runs, and the watch dropped while the app runs.
 Risk: this is the item with the most code that only a real desktop proves. CI cannot switch a system
 setting.
 
-## 5. `rmcp` in the app
-
-`app/src/mcp` serves six tools over stdio. Two parts of `rmcp` do work for us: the protocol, and the
-JSON Schema of each tool's input.
-
-- **Serve both generations of the protocol.** The current revision, 2026-07-28, removed the
-  `initialize` handshake: each request carries its version in `_meta`, and a server must answer
-  `server/discover` ([changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog)).
-  Clients of 2025-11-25 and earlier still open with `initialize`. The specification lets a server do
-  both and says how to tell them apart
-  ([versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/lifecycle)); `rmcp`
-  3.16 does both today. Refused: one generation alone, which ties the server to one client version.
-- **`initialize` picks the older generation for the process**, as the specification says. Before
-  one, a request with no version in `_meta` is `-32602`, and one with a version we do not serve is
-  `-32022` with the list of those we do. The older results leave out the fields that came with the
-  new revision. The time to live and the cache scope of `tools/list` stay what `rmcp` sends.
-- **Nothing the tools do not use.** The methods are `initialize`, `ping`, `server/discover`,
-  `tools/list` and `tools/call`, with the `initialized` and `cancelled` notifications. Any other
-  method is `-32601`. A bad argument is a tool result with `isError`, so the agent reads it
-  ([tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)); an unknown tool is
-  `-32602`.
-- **Threads, and no async runtime.** One thread reads stdin and answers everything but a tool call;
-  the editor's thread runs the calls in turn, as now; one thread writes stdout; the thread that
-  started them waits for the client or the session to end. Nothing here waits on two things at once,
-  so `tokio` leaves the app's manifest. Refused: tokio's stdin, which is an ordinary blocking read
-  on a thread of its own, cannot be cancelled and can hang the runtime's shutdown
-  ([`Stdin`](https://docs.rs/tokio/latest/tokio/io/struct.Stdin.html)).
-- **One bound: the requests not yet answered.** The reader takes one of 16 permits for each and
-  waits when none is left, so the client's pipe holds the rest; the permit comes back when the
-  answer is written or dropped. Both queues hold as many as there are permits, so a send never
-  waits, and a client that stops reading cannot block the editor's thread or the close of its
-  window. A line past 1 MiB, far over any tool's input, is skipped to its end and answered with
-  `-32700`. Refused: an error past the bound, which loses a request a moment's wait would serve.
-- **Cancelled means not answered.** The calls in flight are a set of ids, and a cancel takes its id
-  out. The editor's thread runs a call only if its id is still there, and answers it only if it
-  still is. An id already in flight is `-32600`.
-- **The end.** When stdin ends or a write fails, the client has left: the waiting calls drop and the
-  one that runs finishes, as the editor is one thread. When the session ends, the calls that wait
-  get the error that says why, each answer is written, and the server ends.
-- **`Tool` is an enum of the six tools**, which gives each its name, description and schema and
-  turns a name with its arguments into a job. A job answers with `Content`, a text or a PNG, and
-  base64 is a short function of our own that runs as the answer is written. The parts are `protocol`
-  (both generations, no I/O), `connection` (the threads, the permits, the ids), `tool`, `content`,
-  and `params` and `session_thread` as they are. `serde_json` stays, as a direct dependency.
-- **A `JsonSchema` derive in `common-derive`, behind a feature of its own**, reads the `serde`
-  attributes and doc comments the parameter types already carry. It refuses a `serde` attribute it
-  does not know, so a schema never differs from what is parsed without an error at compile time. Its
-  trait sits in `common`, as `Introspect`'s does. Refused: `schemars` as a direct dependency, which
-  keeps six crates for fourteen small types; schemas written by hand, a second copy of each type and
-  its docs that drifts; extending `Introspect`, whose fields have no nested or recursive types,
-  which a locator is.
-- **Cost: the protocol is ours to follow.** The last revision broke the handshake, and the next may
-  break something else. The server can stay on the two generations it knows until a client drops
-  them.
-
-Tests: the present ones, on a client of a few lines that writes JSON, run for both generations, over
-`std::io::pipe`; a version not supported and a missing one; a malformed line, a line too long, an
-unknown method, an unknown tool, an id in flight twice; a cancel of a waiting call and of a running
-one; a ping answered while a call runs; more requests than permits, all answered; a client that
-stops reading while the session closes; the end of input while a call runs; the derive on one type
-with every shape it accepts.
-The `tools/list` answer of `rmcp` is saved before it goes, and the new one is compared with it.
-Last, the client that `.mcp.json` serves opens a project and takes a shot.
-
 ## Order
 
 Each step is a commit of its own with its project's gate green, step 5 one for each part, and
 a submodule lands before Darkroom takes it.
 
-4. `rmcp` in the app.
-5. `mundy`, then `zbus` 6, in palantir. Last, as it needs a check by hand on three systems.
+4. `mundy`, then `zbus` 6, in palantir. Last, as it needs a check by hand on three systems.
 
 ## Kept
 

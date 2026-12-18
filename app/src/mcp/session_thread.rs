@@ -1,53 +1,57 @@
 //! [`SessionThread`]: the one thread the editor lives on, and the edge where a panic in it ends
 //! the session, which the server ends with, rather than unwinding through the server.
 
-use common::MutexExt;
 use std::collections::HashMap;
 use std::fmt;
 use std::mem;
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::thread::{self, JoinHandle, ThreadId};
 
-use common::LogRing;
-use common::{ErrorChain, thread as threads};
+use common::{ErrorChain, LogRing, MutexExt as _, thread as threads};
 use darkroom::driver::error::DriverError;
 use darkroom::driver::{Driver, OpenMode, SessionConfig};
-use rmcp::model::{CallToolResult, ContentBlock};
-use tokio::sync::{mpsc, oneshot};
+
+use crate::mcp::connection::UNANSWERED_MAX;
+use crate::mcp::content::{Content, ToolAnswer};
+use crate::mcp::server_end::ServerEnd;
 
 /// The last panic of each editor thread, by thread, which the panic hook writes. The hook is the
 /// process's own, so its record is a global too: installed once, in front of the hook before it.
 static PANICS: OnceLock<Mutex<HashMap<ThreadId, Option<String>>>> = OnceLock::new();
 
-/// The jobs that wait for the editor's thread. Jobs run one at a time and each call waits for its
-/// answer, so one waiting job keeps the thread busy; a call past it waits in its send. The queue
-/// is a bounded `tokio::sync::mpsc` channel, which its docs give as the bridge between sync and
-/// async code.
-const WAITING_JOBS: usize = 1;
+/// A tool's work on the session, answered with its content or the error the agent reads.
+pub(crate) struct Job(Box<RunJob>);
 
-/// Work for the editor's thread, answered with the tool's content or the error the agent reads.
-type Job = Box<dyn FnOnce(&mut Session) -> Result<Vec<ContentBlock>, ToolError> + Send>;
+type RunJob = dyn FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send;
 
-/// The thread that owns the editor; tools hand it jobs in turn. The editor's types hold `Rc`s
-/// and a GPU device, so they never leave the thread they are made on.
+/// The thread that owns the editor; the server hands it tasks in turn. The editor's types hold
+/// `Rc`s and a GPU device, so they never leave the thread they are made on.
 #[derive(Debug)]
 pub(crate) struct SessionThread {
-    // Dropped before `_thread`, which then joins: the closed channel ends the thread's loop.
-    jobs: mpsc::Sender<Request>,
-    _thread: Joined,
+    tasks: Tasks,
+    /// Joined on drop: the process does not exit while the editor's GPU device and worker are
+    /// still being torn down, which crashes the driver.
+    thread: Option<JoinHandle<()>>,
 }
 
-/// The editor's thread, joined on drop: the process does not exit while the editor's GPU
-/// device and worker are still being torn down, which crashes the driver.
+/// The way to the editor's thread. It holds a task for each request the server takes, so a post
+/// waits only beside a close or a stop.
+#[derive(Debug, Clone)]
+pub(crate) struct Tasks(SyncSender<Posted>);
+
+/// What the editor's thread takes.
+enum Posted {
+    Task(Box<dyn FnOnce(&mut Session) + Send>),
+    /// The server is done with the session.
+    Stop,
+}
+
+/// The editor's thread ended, and takes no task.
 #[derive(Debug)]
-struct Joined(Option<JoinHandle<()>>);
-
-struct Request {
-    job: Job,
-    reply: oneshot::Sender<CallToolResult>,
-}
+pub(crate) struct SessionGone;
 
 /// What the editor's thread holds between jobs: the driver until the session ends, then why it
 /// ended.
@@ -63,7 +67,7 @@ pub(crate) enum Session {
 pub(crate) struct Live {
     driver: Driver,
     /// Told when the session ends, so the server ends with it.
-    on_end: oneshot::Sender<Ended>,
+    ends: SyncSender<ServerEnd>,
 }
 
 /// Why a session ended.
@@ -81,17 +85,42 @@ pub(crate) enum Ended {
 #[derive(Debug)]
 pub(crate) struct ToolError(pub(crate) String);
 
+impl Job {
+    pub(crate) fn new(
+        run: impl FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send + 'static,
+    ) -> Self {
+        Self(Box::new(run))
+    }
+}
+
+impl fmt::Debug for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Job")
+    }
+}
+
+impl Tasks {
+    /// Run `task` on the editor's thread, after the tasks before it.
+    pub(crate) fn post(
+        &self,
+        task: impl FnOnce(&mut Session) + Send + 'static,
+    ) -> Result<(), SessionGone> {
+        self.0
+            .send(Posted::Task(Box::new(task)))
+            .map_err(|_| SessionGone)
+    }
+}
+
 impl SessionThread {
-    /// Start the editor's thread on the session `make` makes there, and the receiver told when
-    /// that session ends; or the error that kept the session from starting. It blocks until the
-    /// session starts, so an async caller runs it on a blocking thread.
+    /// Start the editor's thread on the session `make` makes there, whose end `ends` is told, or
+    /// the error that kept the session from starting. It blocks until the session starts.
     pub(crate) fn start(
         make: impl FnOnce() -> Result<Driver, DriverError> + Send + 'static,
-    ) -> Result<(Self, oneshot::Receiver<Ended>), DriverError> {
-        let (jobs, requests) = mpsc::channel(WAITING_JOBS);
-        let (started, startup) = oneshot::channel();
-        let (on_end, ended) = oneshot::channel();
-        let handle = threads::spawn("darkroom-mcp-session", move || {
+        ends: SyncSender<ServerEnd>,
+    ) -> Result<Self, DriverError> {
+        let (posts, tasks) = mpsc::sync_channel(UNANSWERED_MAX);
+        let (started, startup) = mpsc::sync_channel(1);
+        let thread = threads::spawn("darkroom-mcp-session", move || {
             let _panics = PanicRecord::register();
             let driver = match make() {
                 Ok(driver) => driver,
@@ -101,52 +130,55 @@ impl SessionThread {
                 }
             };
             started.send(Ok(())).ok();
-            serve(requests, Session::Live(Box::new(Live { driver, on_end })));
+            run(&tasks, Session::Live(Box::new(Live { driver, ends })));
         });
-        let thread = Self {
-            jobs,
-            _thread: Joined(Some(handle)),
+        let session = Self {
+            tasks: Tasks(posts),
+            thread: Some(thread),
         };
         // A thread that ends before it answers panicked, which the hook printed.
-        match startup.blocking_recv() {
-            Ok(Ok(())) => Ok((thread, ended)),
-            Ok(Err(error)) => Err(error),
-            Err(oneshot::error::RecvError { .. }) => {
-                panic!("the editor's thread panicked as the session started")
-            }
-        }
+        startup
+            .recv()
+            .expect("the editor's thread panicked as the session started")?;
+        Ok(session)
+    }
+
+    pub(crate) const fn tasks(&self) -> &Tasks {
+        &self.tasks
     }
 
     /// End the session because its window closed, and wait until its driver, with the session
     /// directory, is gone: the process ends with the window, and would leave the directory
     /// behind. A session that already ended has nothing to end.
     pub(crate) fn close(&self) {
-        let (reply, answer) = oneshot::channel();
-        let job: Job = Box::new(|session| {
-            session.end(Ended::Closed);
-            Ok(Vec::new())
-        });
-        if self.jobs.blocking_send(Request { job, reply }).is_ok() {
-            answer.blocking_recv().ok();
-        }
+        self.run_and_wait(|session| session.end(Ended::Closed));
     }
 
-    /// Run `job` on the editor's thread, after the jobs before it.
-    pub(crate) async fn run(
-        &self,
-        job: impl FnOnce(&mut Session) -> Result<Vec<ContentBlock>, ToolError> + Send + 'static,
-    ) -> CallToolResult {
-        let (reply, answer) = oneshot::channel();
-        self.jobs
-            .send(Request {
-                job: Box::new(job),
-                reply,
-            })
-            .await
-            .expect("the editor's thread lives as long as the server");
-        answer
-            .await
-            .expect("the editor's thread answers every job it takes")
+    /// Wait until the tasks posted so far have run.
+    pub(crate) fn settle(&self) {
+        self.run_and_wait(|_| {});
+    }
+
+    fn run_and_wait(&self, task: impl FnOnce(&mut Session) + Send + 'static) {
+        let (done, wait) = mpsc::sync_channel(1);
+        let posted = self.tasks.post(move |session| {
+            task(session);
+            done.send(()).ok();
+        });
+        if posted.is_ok() {
+            wait.recv().ok();
+        }
+    }
+}
+
+impl Drop for SessionThread {
+    fn drop(&mut self) {
+        // A thread that ended takes no stop.
+        self.tasks.0.send(Posted::Stop).ok();
+        if let Some(thread) = self.thread.take() {
+            // A panic on the way out already reached the hook and stderr.
+            thread.join().ok();
+        }
     }
 }
 
@@ -164,27 +196,34 @@ pub(crate) fn launch(
     Ok(driver)
 }
 
-/// Take jobs until the server drops its end, each inside the panic edge.
-fn serve(mut requests: mpsc::Receiver<Request>, mut session: Session) {
-    while let Some(Request { job, reply }) = requests.blocking_recv() {
-        let result = match panic::catch_unwind(AssertUnwindSafe(|| job(&mut session))) {
-            Ok(Ok(content)) => CallToolResult::success(content),
-            Ok(Err(ToolError(message))) => CallToolResult::error(vec![ContentBlock::text(message)]),
-            Err(_) => {
-                let panic = take_panic();
-                session.end(Ended::Panic(panic.clone()));
-                CallToolResult::error(vec![ContentBlock::text(format!(
-                    "the editor panicked: {panic}. The session is closed and the server ends with \
-                     it; report the panic."
-                ))])
-            }
-        };
-        // The server dropped the call: no one waits for its answer.
-        reply.send(result).ok();
+/// Run tasks until the server stops the session.
+fn run(tasks: &Receiver<Posted>, mut session: Session) {
+    while let Ok(Posted::Task(task)) = tasks.recv() {
+        task(&mut session);
     }
 }
 
 impl Session {
+    /// Run `job` inside the panic edge: a panic is the call's answer and the session's end.
+    pub(crate) fn run(&mut self, job: Job) -> ToolAnswer {
+        match panic::catch_unwind(AssertUnwindSafe(|| job.0(self))) {
+            Ok(Ok(content)) => ToolAnswer {
+                content,
+                is_error: false,
+            },
+            Ok(Err(ToolError(message))) => ToolAnswer::error(message),
+            Err(_) => {
+                let panic = take_panic();
+                let answer = ToolAnswer::error(format!(
+                    "the editor panicked: {panic}. The session is closed and the server ends with \
+                     it; report the panic."
+                ));
+                self.end(Ended::Panic(panic));
+                answer
+            }
+        }
+    }
+
     /// The session's driver, or the error that says how the session ended.
     pub(crate) fn driver(&mut self) -> Result<&mut Driver, ToolError> {
         match self {
@@ -226,7 +265,7 @@ impl Session {
     /// panics ends it by that panic, unless a panic ended it already: that state is broken, and
     /// the first panic is the cause. A session already ended keeps the reason it ended for.
     fn end(&mut self, why: Ended) {
-        let Live { driver, on_end } = match mem::replace(self, Self::Ended(why.clone())) {
+        let Live { driver, ends } = match mem::replace(self, Self::Ended(why.clone())) {
             Self::Live(live) => *live,
             ended @ Self::Ended(_) => {
                 *self = ended;
@@ -240,7 +279,7 @@ impl Session {
         };
         *self = Self::Ended(why.clone());
         // The server already gone: no one waits for the end.
-        on_end.send(why).ok();
+        ends.send(ServerEnd::Session(why)).ok();
     }
 }
 
@@ -301,18 +340,12 @@ fn record(info: &PanicHookInfo<'_>) {
     }
 }
 
-impl Drop for Joined {
-    fn drop(&mut self) {
-        if let Some(handle) = self.0.take() {
-            // A panic on the way out already reached the hook and stderr.
-            handle.join().ok();
-        }
-    }
-}
-
-impl fmt::Debug for Request {
+impl fmt::Debug for Posted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Request").finish_non_exhaustive()
+        f.write_str(match self {
+            Self::Task(_) => "Task",
+            Self::Stop => "Stop",
+        })
     }
 }
 

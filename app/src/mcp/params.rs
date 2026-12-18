@@ -1,8 +1,10 @@
 //! The tools' inputs as an agent writes them, and their conversion to the driver's types. The
 //! JSON shape is this crate's: the driver's types carry no schema.
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 
+use common::JsonSchema;
 use darkroom::DialogAnswer;
 use darkroom::driver::OpenMode;
 use darkroom::driver::action::{Action, Play};
@@ -13,9 +15,7 @@ use darkroom::driver::state::Detail;
 use glam::Vec2;
 use palantir::Action as PalantirAction;
 use palantir::{PointerButton, Rect, Shortcut, ShortcutMods, WheelDelta, ZoomFactor};
-use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
-use std::num::NonZeroU32;
 
 /// The longer side of a shot when the call names none: enough to read a node's labels in a
 /// whole window, at about 1,300 tokens for a 16:10 picture.
@@ -26,7 +26,6 @@ pub(crate) const UI_LIMIT: usize = 50;
 pub(crate) const RUN_TIMEOUT_S: f32 = 60.0;
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 pub(crate) struct OpenParams {
     /// The `.darkroom` or `.darkroomz` document to open, absolute or relative to the server's working directory;
     /// absent, a new unsaved document, which File ▸ Save As names.
@@ -49,7 +48,6 @@ impl OpenParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 pub(crate) struct ActParams {
     /// The steps, played in order; the editor settles after each. The first that fails stops the
     /// rest.
@@ -59,7 +57,6 @@ pub(crate) struct ActParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 pub(crate) struct StateParams {
     /// `concise` (the default): each graph's nodes and selection, the focus, the status and the
     /// undo. `detailed` adds each node's id, ports, bindings and run status, and each graph's
@@ -71,7 +68,6 @@ pub(crate) struct StateParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 pub(crate) struct UiParams {
     /// Only the widgets whose text contains this, ignoring case.
     pub(crate) filter: Option<String>,
@@ -80,7 +76,6 @@ pub(crate) struct UiParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 pub(crate) struct ShotParams {
     /// What to picture; the whole window by default.
     #[serde(default)]
@@ -90,14 +85,12 @@ pub(crate) struct ShotParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 pub(crate) struct WaitRunParams {
     /// Seconds to wait for the run, 60 by default.
     pub(crate) timeout_s: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DetailParam {
     #[default]
@@ -107,7 +100,6 @@ pub(crate) enum DetailParam {
 
 /// One step of input.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ActionParam {
     /// Move the pointer there.
@@ -153,7 +145,6 @@ pub(crate) enum ActionParam {
 
 /// A place in the window: by what the editor shows first, by text next, by position last.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LocatorParam {
     /// A node's body, by its name or its id.
@@ -181,7 +172,6 @@ pub(crate) enum LocatorParam {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SideParam {
     In,
@@ -189,7 +179,6 @@ pub(crate) enum SideParam {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ButtonParam {
     #[default]
@@ -199,7 +188,6 @@ pub(crate) enum ButtonParam {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ModParam {
     /// Cmd on macOS.
@@ -211,7 +199,6 @@ pub(crate) enum ModParam {
 
 /// A file dialog's answer.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AnswerParam {
     /// One path, for every dialog but a pick of several files.
@@ -224,7 +211,6 @@ pub(crate) enum AnswerParam {
 
 /// What a shot pictures.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RegionParam {
     #[default]

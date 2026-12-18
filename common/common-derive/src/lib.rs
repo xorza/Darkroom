@@ -1,3 +1,6 @@
+//! The derives of `common`: `Introspect` and `IntrospectEnum`, below, and `JsonSchema`, in
+//! `json_schema`.
+//!
 //! `#[derive(Introspect)]` — generic struct introspection (see
 //! `common::introspect`).
 //!
@@ -20,6 +23,7 @@
 //! `Display`/`FromStr` and no derive crate beyond this one, so any crate that
 //! already depends on `common` can describe its own config types.
 
+mod json_schema;
 mod kind;
 mod type_identity;
 
@@ -85,6 +89,16 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         }
     }
     .into())
+}
+
+/// `#[derive(JsonSchema)]`: the schema `common::json_schema` describes, of a struct with named
+/// fields or an enum, from its `serde` attributes and its doc comments.
+#[proc_macro_derive(JsonSchema)]
+pub fn derive_json_schema(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    json_schema::expand(&input)
+        .unwrap_or_else(|err| err.to_compile_error())
+        .into()
 }
 
 /// `#[derive(IntrospectEnum)]` — the variant-list + string round-trip an enum

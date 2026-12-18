@@ -24,20 +24,17 @@ name = "darkroom"
 path = "src/main.rs"
 
 [dependencies]
-common = { workspace = true }
+common = { workspace = true, features = ["json-schema-derive"] }
 darkroom = { workspace = true }
 glam = { workspace = true, features = ["serde", "std", "u32"] }
 palantir = { workspace = true }
-rmcp = { workspace = true, features = ["base64", "macros", "server", "transport-io"] }
 serde = { workspace = true, features = ["derive", "std"] }
-tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+serde_json = { workspace = true, features = ["std"] }
 tracing = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 common = { workspace = true, features = ["internals"] }
 darkroom = { workspace = true, features = ["internals"] }
-rmcp = { workspace = true, features = ["client"] }
-tokio = { workspace = true, features = ["io-util"] }
 
 # Embeds the app icon in the .exe. Not gated on `cfg(windows)`, which a build-dependency takes
 # from the host: a build for Windows from another host needs it too.

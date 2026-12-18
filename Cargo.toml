@@ -57,10 +57,10 @@ proc-macro2 = { version = "1.0", default-features = false }
 quote = { version = "1.0", default-features = false }
 rayon = { version = "1.12", default-features = false }
 rfd = { version = "0.18", default-features = false }
-rmcp = { version = "3.16", default-features = false }
 ron = { version = "0.12", default-features = false }
 scenarium = { path = "scenarium" }
 serde = { version = "1.0", default-features = false }
+serde_json = { version = "1.0", default-features = false }
 simd = { path = "simd" }
 static_assertions = { version = "1.1", default-features = false }
 statrs = { version = "0.19", default-features = false }

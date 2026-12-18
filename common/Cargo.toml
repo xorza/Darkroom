@@ -22,7 +22,8 @@ tracing = { workspace = true, features = ["std"] }
 uuid = { workspace = true, features = ["serde", "std", "v4"] }
 
 [dev-dependencies]
-common = { workspace = true, features = ["internals", "introspect-derive"] }
+common = { workspace = true, features = ["internals", "introspect-derive", "json-schema-derive"] }
+serde_json = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["macros"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -51,6 +52,7 @@ workspace = true
 # `criterion` is the bench policy's, which every crate's benches share.
 internals = ["dep:criterion"]
 introspect-derive = ["dep:common-derive"]
+json-schema-derive = ["dep:common-derive"]
 
 [lints]
 workspace = true
