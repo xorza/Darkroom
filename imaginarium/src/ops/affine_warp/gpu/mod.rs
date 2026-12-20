@@ -7,7 +7,6 @@ use crate::gpu::gpu_image::GpuImage;
 use crate::ops::affine_warp::pipeline;
 use crate::ops::affine_warp::{AffineWarp, FilterMode};
 
-/// The GPU path behind [`AffineWarp::apply_gpu`].
 pub(super) fn apply(params: &AffineWarp, gpu: &Gpu, input: &GpuImage, output: &mut GpuImage) {
     let (input_desc, output_desc) = (input.desc, output.desc);
     assert_eq!(
@@ -54,7 +53,6 @@ pub(super) fn apply(params: &AffineWarp, gpu: &Gpu, input: &GpuImage, output: &m
     );
 }
 
-/// The shader's `Params`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Params {

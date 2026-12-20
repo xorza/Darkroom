@@ -1,7 +1,5 @@
-//! Application-level node-function libraries for `scenarium`: filesystem and
-//! random utilities plus `imaginarium` image operations and `lumos` astro
-//! processing. `config_node` is the shared `common::Introspect` →
-//! config-builder bridge.
+//! Filesystem, random, image and astronomy nodes for `scenarium`. `config_node` maps
+//! `common::Introspect` fields to builder ports.
 
 #![forbid(unsafe_code)]
 

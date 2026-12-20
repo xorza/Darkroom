@@ -3,12 +3,9 @@ use thiserror::Error;
 use crate::decl::func::error::InvokeError;
 use crate::identity::program_id::ProgramId;
 
-/// An **operation-level** failure that aborts a whole plan / run: a node seed had no
-/// occurrence ([`NodeSeedNotFound`](ExecError::NodeSeedNotFound)). It's the error type of the
-/// engine's plan/execute, which the worker reports as
-/// [`WorkerError::Exec`](crate::worker::error::WorkerError::Exec). A *single node's* run
-/// failure is a [`RunError`], carried by that node's
-/// [`NodeStatus`](crate::exec::report::node_status::NodeStatus) row, never one of these.
+/// A plan or run failure reported by the worker as
+/// [`WorkerError::Exec`](crate::worker::error::WorkerError::Exec). A single node's failure
+/// is a [`RunError`] in its [`NodeStatus`](crate::exec::report::node_status::NodeStatus) row.
 #[derive(Debug, Error)]
 pub enum ExecError {
     /// An execution-node seed is absent from the installed compiled program. A stale
@@ -20,11 +17,8 @@ pub enum ExecError {
 /// A **single node's** run-time failure, reported in that node's one
 /// [`NodeStatus`](crate::exec::report::node_status::NodeStatus) row as
 /// [`NodeExecStatus::Errored`](crate::exec::report::node_status::NodeExecStatus::Errored).
-/// Distinct from [`ExecError`](enum@ExecError) (whole-operation failures): a `RunError` always
-/// concerns exactly one node, so a caller reading a node's row can't mistake a setup failure for
-/// a node's outcome.
-///
-/// It names no node or func: it is always read beside the row's own `ProgramId`.
+/// Unlike [`ExecError`](enum@ExecError), this concerns one node. It names no node or func:
+/// it is read beside the row's `ProgramId`.
 #[derive(Debug, Error)]
 pub enum RunError {
     /// The lambda failed, with the error it returned.

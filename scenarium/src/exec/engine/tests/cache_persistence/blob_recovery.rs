@@ -12,7 +12,6 @@ async fn persist_output_survives_reopen_and_invalidates_on_digest_change() {
     let dir = TempDir::new("e2e");
     let calls = Calls::default();
 
-    // First run: everything computes; `mult` is stored to disk.
     let mut e = TestEngine::over(source_mult_print(
         CacheMode {
             ram: Keep::Never,
@@ -412,7 +411,6 @@ async fn redefined_output_type_rekeys_and_recomputes() {
         g
     };
 
-    // Run 1 (Int): produce runs and stores its Int blob; consume sees 7.
     let mut e = TestEngine::over(build(false, &runs, &received)).with_disk_store(dir.path());
     e.run_sinks().await;
     assert_eq!(runs.count(), 1);

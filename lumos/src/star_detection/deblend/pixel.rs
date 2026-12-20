@@ -50,7 +50,6 @@ pub(crate) mod internals {
     use glam::USizeVec2;
 
     impl Pixel {
-        /// The pixel at `pos`.
         pub(crate) fn new(pos: USizeVec2, value: f32) -> Self {
             Self::at(
                 u32::try_from(pos.x).unwrap(),

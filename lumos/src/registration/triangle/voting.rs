@@ -15,7 +15,6 @@ pub(crate) struct PointMatch {
     pub(crate) confidence: f64,
 }
 
-/// A pair and the votes it drew.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PairVotes {
     pub(super) pair: MatchIdxs,

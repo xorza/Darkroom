@@ -3,11 +3,6 @@
 //! ±σ-clip then the crowding-aware Pearson mode `2.5·median − 1.5·mean` (median fallback on skew),
 //! with a 3×3 grid median filter — and [`mesh_spline::MeshSpline`], the natural bicubic spline
 //! that carries a mesh's statistics to every pixel, C²-continuous.
-//!
-//! The canonical robust background estimate, reused by `star_detection::bg` (full-res
-//! background+noise map for detection), `image_ops::extract_bg` (tile-centre samples
-//! feeding the gradient surface fit), and per color of a mosaic by [`color_mesh`] for the
-//! hot-pixel and cosmic-ray scans.
 
 pub(crate) mod color_mesh;
 pub(crate) mod mesh_axis;

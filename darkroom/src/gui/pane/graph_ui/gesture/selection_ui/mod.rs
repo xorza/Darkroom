@@ -58,7 +58,6 @@ impl SelectionUi {
         self.swept.clear();
     }
 
-    /// Whether a band is in flight.
     pub(crate) const fn in_flight(&self) -> bool {
         self.band.is_some()
     }

@@ -148,12 +148,8 @@ fn eight_pixels<S: Isa, T: EightPixels, const N: usize, const G: usize>(
     });
 }
 
-/// A sample type whose taps a gather reads.
-///
-/// Each implementation gathers its taps one by one, in place, and mixes a channel at a time: a
-/// closure that gathers is left out of line, as a closure cannot carry `#[inline(always)]`, and
-/// an array of the taps' channels goes through the stack on NEON, whose vector is two
-/// registers; each measured several times slower there.
+/// Gather taps inline and mix one channel at a time. Closures can leave gathers out of line, and
+/// arrays of two-register NEON vectors spill to the stack. Both measured several times slower.
 trait Gathered: Sample {
     /// The `N` channels of eight pixels, each its four taps mixed.
     fn mixed<S: Isa, const N: usize>(isa: S, pixels: &[Self], taps: Taps<S>) -> [S::F32; N];

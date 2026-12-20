@@ -1,10 +1,5 @@
-// Blend two tightly-packed buffers, one invocation per `u32` word.
-//
-// Blending is per-channel: out.c = blend(src.c, dst.c)·alpha + dst.c·(1-alpha),
-// then `hold`, with the alpha channel (if any) passed through the blend as
-// Normal and held by no clamp. So output
-// element E depends only on element E of src and dst — one invocation owns one
-// output word, no row stride, no shared-word read-modify-write, no races.
+// Each invocation owns a whole output word because each channel depends only on the matching source
+// and destination channels. Alpha uses Normal mode without clamping.
 
 struct Params {
     mode: u32,             // 0=Normal,1=Add,2=Subtract,3=Multiply,4=Screen,5=Overlay

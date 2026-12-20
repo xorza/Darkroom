@@ -1,10 +1,8 @@
-//! The viewer's half of the affine-camera algebra: texture texels → logical
-//! px → the pane-local rect a [`Viewport`] paints into, plus the two framing
-//! answers (fit, zoom-about-center) built on it.
+//! Viewer camera algebra: texture texels → logical px → the pane-local rect painted by a
+//! [`Viewport`], plus fit and zoom-about-center framing.
 //!
-//! The other half is [`ZoomRange`], the pan/zoom folding the viewer shares with the graph
-//! canvas. Everything below is a pure function of sizes and viewports, so it is tested
-//! without the widget tree.
+//! [`ZoomRange`] folds pan and zoom for both the viewer and graph canvas. These functions depend
+//! only on sizes and viewports, so they can be tested without the widget tree.
 
 use glam::{USizeVec2, UVec2, Vec2};
 use palantir::{Rect, Size};

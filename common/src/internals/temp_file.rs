@@ -3,11 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::internals;
 use std::fs;
 
-/// A temporary path, removed when the value drops, whether the test left a file, a directory or
-/// nothing there.
-///
-/// Unlike [`TempDir`](crate::TempDir) nothing is created up front: it is a name for what the code
-/// under test will write, and several fixtures turn it into a directory to make the write fail.
+/// Reserves no file or directory. On drop, removes whatever the test created at this path,
+/// including a directory used to provoke a write failure.
 #[derive(Debug)]
 pub struct TempFile(PathBuf);
 

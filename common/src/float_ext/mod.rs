@@ -5,16 +5,11 @@
 /// difference.
 const TOLERANCE_ULPS: u8 = 8;
 
-/// Same-value comparison for floats, tolerant of the noise arithmetic leaves
-/// behind.
+/// Relative comparison for changes subject to rounding error. A fixed `1e-6` tolerance misses no
+/// `f32` differences near `1e9` and hides thousandfold changes near `1e-9`.
 ///
-/// The tolerance is relative, as rounding error is proportional to the operands. A fixed absolute
-/// one is wrong at both ends: near `1e9` an `f32` cannot hold a difference of `1e-6`, so it
-/// collapses into `==`, while near `1e-9` it swallows a thousandfold difference.
-///
-/// This answers "did this value change", not "is this near zero": zero equals only zero, as a
-/// value falling out of the same computation twice has the same bits. A cancelled difference needs
-/// an absolute bound in the caller's units, `(a - b).abs() < HALF_PIXEL`.
+/// Zero equals only zero. For cancellation near zero, use an absolute bound in the caller's units,
+/// such as `(a - b).abs() < HALF_PIXEL`.
 pub trait FloatExt: Copy {
     /// Whether the two are the same value within the tolerance. NaN matches nothing, an infinity
     /// only itself.

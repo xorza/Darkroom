@@ -1,10 +1,5 @@
-//! The editable projections behind the star-detection, registration and
-//! stacking builder nodes.
-//!
-//! Unlike the per-frame configs, which derive [`Introspect`] on the lumos type itself, each of
-//! these fronts a nested config far wider than a node's worth of ports. So each is a flat
-//! projection: the handful of knobs the editor offers, expanded back over `Default`. They do not
-//! track their lumos type field-for-field, and the round-trip tests pin the subset they carry.
+//! Star detection, registration and stacking have too many nested settings for one node. Each flat
+//! projection overrides selected defaults. Round-trip tests pin that subset.
 
 use common::{Introspect, IntrospectEnum};
 use lumos::{
@@ -267,10 +262,7 @@ mod tests {
         CombineKnobs, CombineMethodChoice, DetectionKnobs, RegistrationKnobs, WeightingChoice,
     };
 
-    /// A projection is only safe if every knob writes back to the field it read
-    /// from. Round-tripping a config whose knobs all hold *distinct* values
-    /// proves that pairing for all of them at once: a knob wired to the wrong
-    /// field carries the wrong number back and the assertion names it.
+    /// Distinct values expose swapped fields on the round trip.
     #[test]
     fn detection_knobs_write_back_the_fields_they_read() {
         let mut config = StarDetectionConfig::default();

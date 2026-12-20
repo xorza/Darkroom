@@ -112,14 +112,9 @@ impl Debug for WatchState {
     }
 }
 
-/// Whether an event is a change to the directory's contents: a new file, a removal, a rename, or
-/// a data write.
-///
-/// `Create`, `Remove` and `Modify` count; `Access` and the uncategorized `Any`/`Other` do not,
-/// nor does a metadata-only `Modify` (where an access-time bump lands). `Modify(Any)` is kept:
-/// `notify`'s Windows backend reports a real write that coarsely, and dropping it would swallow
-/// genuine changes. Cost: it reports an attribute or security change the same way, so one of
-/// those fires on Windows alone, for one extra run.
+/// Ignore explicit metadata changes, including access-time updates. Keep `Modify(Any)` because
+/// `notify` on Windows also reports real writes this way. Attribute and security changes can
+/// therefore trigger an extra run.
 const fn is_content_change(kind: EventKind) -> bool {
     match kind {
         EventKind::Modify(ModifyKind::Metadata(_)) => false,

@@ -1,10 +1,5 @@
-//! [`ChannelPair`]: a change of channel count in `u8`, as one vector kernel per pair: RGBA ↔ RGB,
-//! RGB(A) → mono and mono → RGB(A).
-//!
-//! Every kernel is bit-identical to the scalar reference, a row's last partial group included,
-//! which runs through the same step. The luma kernels keep the reference's own Rec. 709 weights and
-//! its 32-bit sum, not the 8-bit approximation a 16-bit sum would force, and round the sum as
-//! [`luma::round_q16`] does.
+//! Vectorized `u8` conversions between mono, RGB and RGBA. A 32-bit sum preserves the scalar Rec.
+//! 709 weights and [`luma::round_q16`] rounding. A 16-bit sum would require approximate weights.
 
 use simd::{Isa, IsaTier, Kernel, U8_LANES, U8x32};
 

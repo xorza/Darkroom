@@ -17,13 +17,12 @@ use crate::io::load_ctx::LoadCtx;
 use crate::progress::stacking_progress::StackingStage;
 use crate::progress::stage_counter::StageCounter;
 
-/// One run's intake of its frames: the checks every frame passes and the statistics measured on
-/// it ([`FrameAdmission`]), the decode context with the machine's threads divided among the
-/// frames that decode at once, the stage's progress, and the loop that takes them, a bounded
-/// number at a time, stopping at a cancel.
+/// One run's frame intake: [`FrameAdmission`] checks and measures each frame, the decode context
+/// divides threads among concurrent decodes, and the loop takes a bounded number at a time until
+/// cancelled, reporting progress.
 ///
-/// What each entry point does with an admitted frame — store it, detect its stars and park it,
-/// drizzle it — is its own; how a frame is taken in is this, for all of them.
+/// Entry points share intake but handle admitted frames separately: store, detect and park, or
+/// drizzle them.
 #[derive(Debug)]
 pub(crate) struct FrameIntake<'a> {
     admission: FrameAdmission<'a>,

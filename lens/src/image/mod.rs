@@ -26,22 +26,12 @@ pub const IMAGE_TYPE_ID: CustomTypeId =
 
 pub(crate) const IMAGE_DATA_TYPE: DataType = DataType::Custom(IMAGE_TYPE_ID);
 
-/// An image on a graph wire, in whichever layout its producer had, with what it carries beside
-/// its samples.
+/// A CPU image keeps its producer's layout until a node needs the other one. `imaginarium` uses
+/// interleaved samples and `lumos` uses planar [`LinearImage`] data. Repacking on ownership
+/// transfer needs no lock.
 ///
-/// `imaginarium`'s ops take interleaved samples, `lumos`'s astronomical ops a planar
-/// [`LinearImage`], one `f32` plane per channel. An image carries whichever layout its producer
-/// made and repacks only where a wire crosses between the domains, so a chain inside one domain
-/// never repacks.
-///
-/// The metadata, the flags and the flat gain describe the image, not its layout, so they sit
-/// beside the samples in either layout and a repack keeps them. They cover the image's mono or RGB
-/// planes: its size, and its channels without alpha. An `imaginarium` op takes the samples alone,
-/// so its output carries none of them.
-///
-/// Repacking is a plain function of the value, where a node takes ownership of its input: no
-/// interior mutability, no lock. Both layouts are CPU-resident; device residency, when wanted,
-/// belongs here as a third arm.
+/// Metadata, flags and flat gain describe mono or RGB channels, excluding alpha. They survive
+/// repacking. An `imaginarium` operation takes samples alone and produces none of this extra data.
 #[derive(Debug)]
 pub struct Image {
     pixels: Pixels,

@@ -1,14 +1,10 @@
-//! [`Neon`]: the aarch64 [`Isa`], two 128-bit registers per vector.
+//! AArch64 guarantees NEON, so these intrinsics need no runtime check or `#[target_feature]`
+//! boundary. Loads and stores split one vector-sized array across two 128-bit registers.
 //!
-//! NEON is part of the aarch64 baseline, so a [`Neon`] needs no detection and
-//! [`IsaTier::run`](crate::IsaTier::run) no `#[target_feature]` entry, and every intrinsic here is
-//! sound to call on any operands. Loads and stores take arrays of exactly one vector's width, split
-//! into the two registers' halves.
-//!
-//! NEON's own `vmaxq`/`vminq` return NaN where either lane is NaN, which is not the compare-swap
-//! [`F32x8::max`](crate::F32x8::max) specifies, so they are built from a compare and a bit select
-//! instead; only [`F32x8::min_positive`](crate::F32x8::min_positive), whose bound is never NaN,
-//! takes `vminq`.
+//! `vmaxq` and `vminq` propagate either NaN. Use compare and select for
+//! [`F32x8::max`](crate::F32x8::max) semantics. Only
+//! [`F32x8::min_positive`](crate::F32x8::min_positive) can use `vminq` because its bound cannot be
+//! NaN.
 
 pub(crate) mod f32x8;
 pub(crate) mod f64x4;

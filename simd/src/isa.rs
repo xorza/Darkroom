@@ -12,14 +12,11 @@ use crate::mask8::Mask8;
 use crate::u8x32::{U8_LANES, U8x32};
 use crate::u16x16::{U16_LANES, U16x16};
 
-/// An instruction set, as a zero-sized token that only exists on a CPU that has it.
+/// A zero-sized token proving the CPU supports this instruction set. It constructs vectors, whose
+/// methods combine them.
 ///
-/// Its methods make vectors; the vectors' own methods ([`F32x8`], [`F64x4`], [`U8x32`],
-/// [`U16x16`], [`I32x8`]) combine them.
-///
-/// A method with a body is a composite op: the body is its definition, in plain lane loops, and
-/// `Portable` takes it as it is. A hardware Isa overrides it only where its own instructions beat
-/// the default, and every override is held to the default lane for lane by the tests.
+/// Default methods define composite operations lane by lane. `Portable` uses them directly. Tests
+/// compare each hardware override against that definition.
 pub trait Isa: Copy + Debug {
     type F32: F32x8<F64 = Self::F64, I32 = Self::I32>;
     type F64: F64x4;

@@ -176,7 +176,6 @@ impl DigestHasher {
         self
     }
 
-    /// Finalize into a [`Digest`].
     pub(super) fn finish(&self) -> Digest {
         Digest(self.0.finalize().into())
     }

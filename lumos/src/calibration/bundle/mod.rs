@@ -221,7 +221,6 @@ impl<R: Read + Seek> BundleReader<'_, R> {
         Ok(idxs)
     }
 
-    /// The `role` master at HDU `idx`.
     fn master(&mut self, idx: usize, role: MasterRole) -> Result<CfaImage, BundleError> {
         let hdu = &self.reader.hdus()[idx];
         if hdu.kind != HduKind::Image
@@ -258,7 +257,6 @@ impl<R: Read + Seek> BundleReader<'_, R> {
         })
     }
 
-    /// The defect map at HDU `idx`.
     fn defect_map(&mut self, idx: usize) -> Result<DefectMap, BundleError> {
         let header = &self.reader.hdus()[idx].header;
         if self.reader.hdus()[idx].kind != HduKind::BinTable

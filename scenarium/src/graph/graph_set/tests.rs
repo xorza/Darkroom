@@ -42,7 +42,6 @@ use crate::internals::test_graph::sets::{
 };
 use crate::library::Library;
 
-/// A compound with no ports.
 fn empty(name: &str) -> Compound {
     Compound::new(name, Interface::default())
 }
@@ -537,7 +536,6 @@ fn int_port(id: u32) -> Numbered<InputDecl> {
     Numbered::new(PortId::new(id), InputDecl::required("x", DataType::Int))
 }
 
-/// The interface of `inputs` alone.
 fn inputs(inputs: Vec<Numbered<InputDecl>>) -> Interface {
     Interface::new(Ports {
         inputs,

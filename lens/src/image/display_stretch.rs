@@ -62,7 +62,6 @@ pub struct UnknownDisplayStretch;
 impl FromStr for DisplayStretch {
     type Err = UnknownDisplayStretch;
 
-    /// One of [`DisplayStretch::name`]'s names.
     fn from_str(name: &str) -> Result<Self, UnknownDisplayStretch> {
         Self::ALL
             .into_iter()

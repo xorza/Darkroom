@@ -35,7 +35,6 @@ impl Slots {
         self.count
     }
 
-    /// The slot of the pixel at `pos` in `channel`.
     pub(crate) const fn slot(&self, channel: usize, pos: USizeVec2) -> usize {
         match &self.mosaic {
             Some(mosaic) => mosaic.slot_at(pos),

@@ -249,7 +249,6 @@ impl DocumentFixture {
         WireKey::Data(DataWire { output, input })
     }
 
-    /// Subscribe `subscriber` to `event`.
     pub(crate) fn subscribe(&mut self, event: EventPort, subscriber: NodeId) -> WireKey {
         self.document.graphs.main_mut().subscribe(event, subscriber);
         WireKey::Event(Subscription::new(event, subscriber))

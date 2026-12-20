@@ -145,7 +145,6 @@ fn usual_config(kernel: Kernel) -> DrizzleConfig {
     }
 }
 
-/// Drizzle one frame and finalize.
 fn drizzle_one(config: DrizzleConfig, frame: &DrizzleFrame<LinearImage>) -> StackProduct {
     let mut acc = DrizzleAccumulator::new(&frame.source, config, 0)
         .expect("test drizzle config must be valid");

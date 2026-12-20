@@ -22,7 +22,6 @@ pub(crate) const BLOB_TYPE: CustomTypeId =
 pub(crate) struct Blob(pub(crate) Vec<u8>);
 
 impl Blob {
-    /// `bytes` as a wire value.
     pub(crate) fn value(bytes: impl Into<Vec<u8>>) -> DynamicValue {
         DynamicValue::from_custom(Self(bytes.into()))
     }
@@ -51,7 +50,6 @@ impl CustomValue for Blob {
 #[derive(Debug, Default)]
 pub(crate) struct BlobCodec {
     pub(crate) version: u32,
-    /// Counts each decode.
     pub(crate) decodes: Calls,
     pub(crate) fault: BlobFault,
 }
@@ -84,7 +82,6 @@ impl BlobCodec {
         library
     }
 
-    /// The codecs of [`Self::library`].
     pub(crate) fn codecs(self) -> Codecs {
         Codecs::clone(self.library().codecs())
     }

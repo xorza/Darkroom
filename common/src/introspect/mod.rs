@@ -308,13 +308,9 @@ pub struct FieldDesc {
     pub required: bool,
 }
 
-/// A struct whose fields can be described and rebuilt generically. Derive with
-/// `#[derive(Introspect)]` and a stable `#[config(type_id = "…")]` UUID, plus an
-/// optional `name = "…"` for the display name (the type's own name in words otherwise,
-/// `LocalContrast` → `Local Contrast`).
-///
-/// [`Self::TYPE_ID`] is the built value's identity on the wire and on disk, so it
-/// may not change once a document has been saved with it.
+/// Derive `Introspect` with a stable `#[config(type_id = "…")]` UUID. Saved documents and wire data
+/// depend on [`Self::TYPE_ID`]. An optional `name` overrides the display name inferred from the
+/// type (`LocalContrast` → `Local Contrast`).
 pub trait Introspect: Default {
     const TYPE_ID: &'static str;
     const DISPLAY_NAME: &'static str;
@@ -327,15 +323,9 @@ pub trait Introspect: Default {
     fn from_fields(values: &[FieldValue]) -> Result<Self, IntrospectError>;
 }
 
-/// A fieldless enum usable as an introspected field — a variant list plus a
-/// string round-trip. Derive with `#[derive(IntrospectEnum)]` and a stable
-/// `#[config(type_id = "…")]` UUID, plus an optional `name = "…"` for the display
-/// name (the type's own name in words otherwise); the derive renders the variant names
-/// in `snake_case` itself, so the enum needs no other trait impl.
-///
-/// [`Self::TYPE_ID`] and the variant strings are the enum's identity on the
-/// wire and on disk: a consumer stores both. Neither may change once a
-/// document has been saved with them.
+/// Derive `IntrospectEnum` for fieldless enums with `#[config(type_id = "…")]` and an optional
+/// display `name`. The derive supplies `snake_case` variant strings. Both the strings and
+/// [`Self::TYPE_ID`] must stay stable on disk and on the wire.
 pub trait IntrospectEnum: Sized {
     const TYPE_ID: &'static str;
     const DISPLAY_NAME: &'static str;

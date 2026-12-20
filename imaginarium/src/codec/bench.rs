@@ -68,14 +68,12 @@ pub(crate) fn integration(c: &mut Criterion) {
     group.finish();
 }
 
-/// `image` encoded as `file` into a new file at `path`.
 fn save(image: &InterleavedImage, path: &Path, file: RasterFormat) {
     let mut out = BufWriter::new(fs::create(path).unwrap());
     file.encode(image, &mut out).unwrap();
     out.flush().unwrap();
 }
 
-/// The `file` image at `path`.
 fn read(path: &Path, file: RasterFormat) -> InterleavedImage {
     file.decode(BufReader::new(fs::open(path).unwrap()), u64::MAX)
         .unwrap()

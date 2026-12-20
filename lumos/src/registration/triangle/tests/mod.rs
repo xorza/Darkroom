@@ -81,7 +81,6 @@ fn cast_votes(target: &[Triangle], reference: Vec<Triangle>, config: &TriangleCo
         .vote(target, config, votes)
 }
 
-/// `votes` for the pair of reference star `reference` and target star `target`.
 const fn tally(reference: usize, target: usize, votes: usize) -> PairVotes {
     PairVotes {
         pair: MatchIdxs { reference, target },

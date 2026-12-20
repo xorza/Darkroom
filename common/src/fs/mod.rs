@@ -278,13 +278,9 @@ pub fn publish_bytes(
     publish(path, mode, |file| file.write_all(bytes))
 }
 
-/// Publish a file through an [`AtomicFile`], in one call.
-///
-/// Durable publication synchronizes the file before replacement and the
-/// directory entry after replacement. Cache publication skips those durability
-/// barriers because a lost cache entry can be rebuilt. `write` fails with its own
-/// error type, which carries this function's I/O failures too. Its handle reads
-/// as well, so it can map what it wrote before the file takes its name.
+/// Publish through [`AtomicFile`]. Durable writes sync the file before replacement and the
+/// directory entry afterward. Rebuildable caches skip both barriers. The callback can read or map
+/// its output before publication, and its error type carries I/O failures.
 pub fn publish<E: From<io::Error>>(
     path: impl AsRef<Path>,
     mode: PublicationMode,

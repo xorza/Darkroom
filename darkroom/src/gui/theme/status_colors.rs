@@ -4,13 +4,7 @@ use palantir::RgbaF32;
 
 use crate::gui::theme::palette::Palette;
 
-/// The app's semantic feedback palette: what an outcome *means*, not
-/// which surface reports it.
-///
-/// Node execution is the largest consumer, through `Theme::exec_ink`, but not the only one:
-/// `error` is also the invalid-path outline in preferences, the status-bar message and
-/// `LogLevel::Error`; `warning` is `LogLevel::Warn` and an unconnected required port; `success`
-/// is the toolbar's run glyph.
+/// Semantic feedback colors shared across surfaces.
 #[derive(Clone, Debug)]
 pub(crate) struct StatusColors {
     /// It worked / it ran.

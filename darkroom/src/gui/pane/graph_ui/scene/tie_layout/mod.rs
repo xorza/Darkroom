@@ -177,7 +177,6 @@ impl TieLayout {
         &self.bands
     }
 
-    /// The band of `tie`.
     pub(crate) fn band(&self, tie: TieId) -> Option<&Band> {
         let idx = self
             .bands
@@ -357,7 +356,6 @@ impl TieLayout {
         }
     }
 
-    /// The center of the tie at step `step` of a wire.
     fn center_of_step(&self, wire_idx: usize, step: u32) -> Vec2 {
         self.bands[self.strand_at(wire_idx, step).band as usize].center
     }

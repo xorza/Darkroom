@@ -81,10 +81,8 @@ impl TypeIdentity {
     }
 }
 
-/// A `PascalCase` type name as the Title Case words a person reads, as a variant's label is its
-/// name's words: a word starts at a capital after a lower-case letter or a digit, and at the last
-/// capital of a run followed by a lower-case letter, so an acronym stays whole (`HTTPServer` →
-/// `HTTP Server`). An acronym written as a word stays a word (`Hdr`); its type takes a `name`.
+/// Split `PascalCase` into Title Case, keeping acronym runs together (`HTTPServer` → `HTTP
+/// Server`). Use `name` to override mixed-case acronyms like `Hdr`.
 fn type_label(ident: &str) -> String {
     let chars: Vec<char> = ident.chars().collect();
     let mut label = String::with_capacity(ident.len() + chars.len() / 2);

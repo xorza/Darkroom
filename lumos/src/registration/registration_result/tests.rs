@@ -8,7 +8,6 @@ use crate::registration::registration_result::{RegistrationResult, StarMatch};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 
-/// The result of `transform` fitted to `matches`.
 fn result(transform: Transform, matches: Vec<StarMatch>) -> RegistrationResult {
     RegistrationResult::new(WarpTransform::from(transform), matches)
 }

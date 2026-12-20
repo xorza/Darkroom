@@ -30,7 +30,6 @@ impl AffineKernel {
         }
     }
 
-    /// One packed row of the kernel's format adjusted in place, on `tier`.
     #[inline]
     pub(super) fn adjust_row(self, tier: IsaTier, affine: ChannelAffine, row: &mut [u8]) {
         match self.sample_type {

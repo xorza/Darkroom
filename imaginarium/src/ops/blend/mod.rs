@@ -13,12 +13,8 @@ use crate::gpu::gpu_image::GpuImage;
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::clamp::Clamp;
 
-/// How a source channel is combined with the destination channel under it.
-///
-/// The formulas are stated on the variants because the names do not fix them:
-/// `Subtract` takes `src` *from* `dst`, and `Overlay` switches formula on the
-/// destination rather than the source. `BlendMode::blend` is the one
-/// definition every backend — scalar, SIMD and the GPU shader — evaluates.
+/// Blend modes apply to color channels. Operand order matters for `Subtract` and `Overlay`. All
+/// backends follow `BlendMode::blend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum BlendMode {
@@ -61,7 +57,6 @@ impl BlendMode {
     }
 }
 
-/// A name that is no blend mode's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no blend mode has this name")]
 pub struct UnknownBlendMode;
@@ -69,7 +64,6 @@ pub struct UnknownBlendMode;
 impl FromStr for BlendMode {
     type Err = UnknownBlendMode;
 
-    /// One of [`BlendMode::name`]'s names.
     fn from_str(name: &str) -> Result<Self, UnknownBlendMode> {
         Self::ALL
             .into_iter()
@@ -158,12 +152,9 @@ pub(crate) mod internals {
     use crate::ops::blend::BlendMode;
 
     impl BlendMode {
-        /// Combines two normalized `[0, 1]` channel values, then mixes the result
-        /// back over `dst` by `alpha`: `blended * alpha + dst * (1 - alpha)`.
-        ///
-        /// The scalar reference, which the vector kernels hold to the bit. The result is left
-        /// unclamped: [`Blend::clamp`](crate::ops::blend::Blend::clamp) holds it after, and
-        /// each storage type saturates to its own range on write.
+        /// Scalar reference on normalized channels. Mix as `blended * alpha + dst * (1 - alpha)`
+        /// before applying [`Blend::clamp`](crate::ops::blend::Blend::clamp) and storage
+        /// saturation.
         #[inline]
         pub(crate) fn blend(self, src: f32, dst: f32, alpha: f32) -> f32 {
             let blended = match self {

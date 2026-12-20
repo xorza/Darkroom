@@ -541,7 +541,6 @@ fn only_live_node(ctx: GraphCtx<'_>) -> Option<NodeId> {
     only_node(ctx).filter(|&node_id| ctx.body().find(node_id).is_some())
 }
 
-/// [`only_node`], when it is an instance.
 fn only_instance(ctx: GraphCtx<'_>) -> Option<Instance> {
     let node_id = only_node(ctx)?;
     let compound = ctx.body().find(node_id)?.compound()?;

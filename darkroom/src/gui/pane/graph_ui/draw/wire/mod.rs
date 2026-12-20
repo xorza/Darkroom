@@ -495,7 +495,6 @@ pub(crate) enum WireSet {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WireMark {
     Plain,
-    /// An endpoint glyph is hovered.
     EndpointHovered,
     /// The active breaker crosses it.
     Broken,

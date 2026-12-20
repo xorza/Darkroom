@@ -5,14 +5,9 @@ use palantir::Display;
 use palantir::widget::domain::EPS;
 use serde::{Deserialize, Serialize};
 
-/// An affine 2D camera: `local = pan + zoom * content`. One value shared by the persisted
-/// per-graph [`GraphView`](crate::core::document::graph_view::GraphView), the `GraphCtx` a canvas
-/// reads it through, and the `SetViewport` edit.
-///
-/// The graph canvas reads `pan` as a canvas-local px offset and `zoom` as a world scale factor.
-/// The image viewer reuses the algebra over a different content space: `pan` is the image's
-/// top-left offset in pane-local px, `zoom` is display px per texel, so one `ZoomRange` algebra
-/// serves both.
+/// An affine 2D camera: `local = pan + zoom * content`. On the graph canvas, `pan` is a
+/// canvas-local pixel offset and `zoom` a world scale factor. In the image viewer, `pan` is the
+/// image's pane-local pixel offset and `zoom` is display pixels per texel.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Viewport {

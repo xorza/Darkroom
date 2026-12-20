@@ -178,7 +178,6 @@ fn each_pick_builds_the_preset_it_names() {
     }
 }
 
-/// The input runs what it holds: a pick, or a wired config.
 #[test]
 fn the_input_runs_its_pick_or_its_wired_config() {
     let pick = DynamicValue::from(ConstValue::Enum("auto_stf".to_owned()));

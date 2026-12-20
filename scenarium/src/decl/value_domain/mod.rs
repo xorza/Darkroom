@@ -34,7 +34,6 @@ pub enum ValueDomain {
     Variants(Vec<ValueVariant>),
     /// An integer inside a span.
     Int(IntSpan),
-    /// A float inside a span.
     Float(FloatSpan),
 }
 

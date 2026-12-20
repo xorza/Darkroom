@@ -1,8 +1,5 @@
-//! The backends, one per instruction set, each picked here by the architecture that has it.
-//!
-//! An architecture's baseline is its one hardware Isa: NEON on aarch64, AVX2 with FMA
-//! (x86-64-v3) on x86, which `.cargo/config.toml` builds for. No CPU is checked at run time, and
-//! `Portable` is dispatched only on another architecture.
+//! Select the baseline at compile time. AArch64 uses NEON, x86_64 requires AVX2 and FMA
+//! (x86-64-v3), and other architectures dispatch to `Portable`.
 
 #[cfg(all(
     target_arch = "x86_64",

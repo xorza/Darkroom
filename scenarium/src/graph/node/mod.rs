@@ -1,11 +1,9 @@
 //! One authored node, and the vocabulary for talking about one.
 //!
-//! A [`Node`] does not store its own id, which lives only in the key that reaches it, so a node
-//! can be moved or remapped without carrying a stale identity. What it *is* is [`NodeKind`]: a
-//! node with a body, a library func or a built-in special, an instance of a compound, or one of a
-//! compound's two boundary nodes. Iterating a graph yields a
-//! [`NodeRef`](crate::graph::node_ref::NodeRef), pairing a node with the id it was found under;
-//! the lookups that *take* an id return the node alone.
+//! A [`Node`] keeps its id in the graph key, so it can move without a stale identity. Its
+//! [`NodeKind`] identifies a body, compound instance, or boundary node. Graph iteration yields
+//! a [`NodeRef`](crate::graph::node_ref::NodeRef) pairing the node with its id; lookups by id
+//! return the node alone.
 //!
 //! What a node declares resolves through a [`Scope`](crate::Scope) into a
 //! [`NodeDecl`](crate::NodeDecl); the built-in [`special`] nodes are below.

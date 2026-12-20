@@ -3,7 +3,6 @@
 use crate::gpu::compute_kernel::ComputeKernel;
 use crate::gpu::{Gpu, GpuOp};
 
-/// The op's kernel on `gpu`, compiled on its first use there.
 pub(super) fn kernel(gpu: &Gpu) -> &ComputeKernel {
     gpu.kernel(GpuOp::ContrastBrightness, |gpu| {
         ComputeKernel::new(

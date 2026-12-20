@@ -9,7 +9,6 @@ use crate::mcp::session_thread::Ended;
 pub(crate) enum ServerEnd {
     /// The client closed its end of stdin or stdout.
     ClientLeft,
-    /// The session ended.
     Session(Ended),
 }
 

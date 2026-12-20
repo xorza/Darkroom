@@ -102,13 +102,11 @@ pub(crate) enum Body {
 /// Why a line gets a JSON-RPC error.
 #[derive(Debug, PartialEq)]
 pub(crate) enum ProtocolError {
-    /// The line is not JSON.
     NotJson(String),
     /// The line is longer than the server reads.
     LineTooLong {
         max: usize,
     },
-    /// The JSON is no request.
     InvalidRequest(&'static str),
     /// The id names a request not yet answered.
     IdInFlight,
@@ -455,7 +453,6 @@ mod tests {
         serde_json::to_value(Response { id, body }).unwrap()
     }
 
-    /// `_meta` of a request of `version`.
     fn meta(version: &str) -> Value {
         json!({ "_meta": {
             "io.modelcontextprotocol/protocolVersion": version,

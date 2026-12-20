@@ -33,7 +33,6 @@ pub(crate) trait Stored<const N: usize>: Sample {
     fn unwrap_owned(pixels: ImagePixels) -> Option<Buffer2<[Self; N]>>;
 }
 
-/// Implements [`Stored`] for one variant.
 macro_rules! stored {
     ($n:literal, $t:ty, $variant:ident) => {
         impl Stored<$n> for $t {

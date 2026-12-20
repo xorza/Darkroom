@@ -12,10 +12,9 @@ use crate::gui::theme::Theme;
 /// Escape cancels a rubber band: no `SetSelection`, and the next band
 /// starts from a clean base.
 ///
-/// The cancel is resolved once per frame by the canvas and handed to each controller, so this
-/// also covers the wiring: a band that kept running after Esc would commit on release. The
-/// second band covers `base`, which lives inside `RubberBand`: a cancel that left it behind
-/// would union the abandoned drag's selection into the next one.
+/// The canvas resolves cancel once per frame and hands it to each controller. A band still
+/// running after Esc would commit on release. The second band checks `RubberBand`'s `base`:
+/// leaving it behind would add the abandoned selection to the next drag.
 #[test]
 fn escape_cancels_a_rubber_band_and_leaves_no_residue() {
     use palantir::Key;
@@ -71,10 +70,9 @@ fn escape_cancels_a_rubber_band_and_leaves_no_residue() {
 /// A Shift-band commits the union of what it swept and what was already
 /// selected, counting a node in both exactly once.
 ///
-/// The overlap pins the sweep's shape: `base` arrives sorted off the document's `BTreeSet`, the
-/// sweep appends in paint order, and a node in both lands twice. `Selection::swept`
-/// binary-searches, so an unsorted or duplicated sweep answers wrong about what paints selected,
-/// and its debug assertion fires on every frame of this drag.
+/// `base` arrives sorted from the document's `BTreeSet`, but the sweep appends in paint order
+/// and can add a node twice. `Selection::swept` binary-searches the result; an unsorted or
+/// duplicated sweep paints the wrong selection and trips its debug assertion.
 #[test]
 fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
     let fixture = DocumentFixture::probes(2);

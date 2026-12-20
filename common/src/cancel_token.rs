@@ -1,25 +1,17 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A shared, poll-only cooperative cancellation token.
+/// Poll [`is_cancelled`](Self::is_cancelled) at safe points. All clones share one flag, so any
+/// thread can [`cancel`](Self::cancel) the work. The default [`CancelToken::never`] allocates
+/// nothing.
 ///
-/// It carries its own "no cancellation" case ([`CancelToken::never`], the `Default`), so an
-/// operation takes a plain `CancelToken` rather than an `Option<CancelToken>`; a never-token costs
-/// no allocation.
-///
-/// A live token's flag is shared by all clones, so a holder on any thread can
-/// [`cancel`](Self::cancel) work another thread polls. There is no async wait: cooperative code
-/// polls [`is_cancelled`](Self::is_cancelled) at safe points, which a rayon hot loop can afford.
-///
-/// A live token stays cancelled until [`reset`](Self::reset), which rearms every clone and is safe
-/// only once all work from the previous operation has joined. Ordering is `Relaxed`: the flag
-/// publishes no other data.
+/// Call [`reset`](Self::reset) only after all previous work has joined. It rearms every clone.
+/// Relaxed ordering suffices because the flag publishes no other data.
 #[derive(Clone, Debug, Default)]
 pub struct CancelToken(State);
 
 #[derive(Clone, Debug, Default)]
 enum State {
-    /// Never cancels.
     #[default]
     Never,
     /// A live flag; clones share it.

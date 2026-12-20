@@ -277,7 +277,6 @@ pub(crate) enum SyncState {
     UpdateAvailable,
     /// The copy changed since; the library did not.
     ChangedHere,
-    /// Both changed since.
     ChangedInBoth,
 }
 

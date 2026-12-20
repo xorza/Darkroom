@@ -5,15 +5,11 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::par;
 
-/// One `S` for each worker of a pool and one for bodies run outside it, kept by its owner from one
-/// run to the next, so a loop's working set is exactly `(workers + 1) × S` and a run allocates
-/// none of it. Rayon's own `map_init`
-/// and its kin make a value for each split instead, a count no thread count bounds.
+/// Reusable scratch for each pool worker plus one slot outside the pool. Rayon's `map_init`
+/// allocates per split, so worker count alone cannot bound it.
 ///
-/// A body takes its worker's slot with [`get`](Self::get). A slot has one user at a time because
-/// a body never starts parallel work, which is all that could put a second body on its worker's
-/// stack, and [`par`] refuses that; the borrow is checked anyway, so a guard held across
-/// a parallel call, or a submodule's own parallel call, panics rather than aliases.
+/// [`par`] forbids nested loops to keep each slot exclusive. [`get`](Self::get) checks the borrow
+/// too, catching guards held across parallel calls and reentry from other libraries.
 #[derive(Debug)]
 pub struct PerWorker<S> {
     slots: Box<[Slot<S>]>,

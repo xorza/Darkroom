@@ -286,7 +286,6 @@ struct OutputBand<'a> {
 }
 
 impl<'a> OutputBand<'a> {
-    /// `rows` of `plane`.
     fn of(plane: &'a mut Buffer2<f32>, rows: Range<usize>) -> Self {
         let width = plane.width();
         Self {

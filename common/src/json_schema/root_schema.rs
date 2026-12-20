@@ -7,7 +7,6 @@ use crate::json_schema::JsonSchema;
 use crate::json_schema::definitions::Definitions;
 use crate::json_schema::schema::Schema;
 
-/// The dialect of every schema here.
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 
 /// A type's schema with every type it refers to, as one JSON document.

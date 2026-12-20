@@ -1,13 +1,5 @@
-//! What differs between operating systems, behind one API that is the same on each: files a run
-//! writes and reads back through a map, deleted while they are open; the memory the process can
-//! allocate; the user's cache directory; the file systems a directory lies on; replacing a file
-//! in one step, making a rename durable, and what the system states of a file beyond its length
-//! and modification time.
-//!
-//! Each system's side is a file of its own, picked here and nowhere else: `linux`, `macos` and
-//! `windows` for the system, `unix` and `windows` for how files behave, which the two Unix systems
-//! share. A capability a system lacks is part of the API — a documented `None` — not a branch a
-//! caller has to know about.
+//! Portable file, memory and system services. Platform selection stays here. A missing capability
+//! returns a documented `None` so callers need no platform branches.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -244,12 +236,10 @@ pub(crate) fn replace(source: &Path, destination: &Path, mode: PublicationMode) 
     files::replace(source, destination, mode)
 }
 
-/// A link at `link` to the file `original`.
 pub(crate) fn symlink(original: &Path, link: &Path) -> io::Result<()> {
     files::symlink(original, link)
 }
 
-/// A link at `link` to the folder `original`.
 pub(crate) fn symlink_dir(original: &Path, link: &Path) -> io::Result<()> {
     files::symlink_dir(original, link)
 }

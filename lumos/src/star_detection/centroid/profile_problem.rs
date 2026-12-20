@@ -61,7 +61,6 @@ impl<'a> FitData<'a> {
 /// A profile model that can be fit with L-M optimization. Its samples are pixels, so it is fit
 /// as the profile integrated over each by its [`PixelQuadrature`].
 pub(super) trait LmModel<const N: usize>: std::fmt::Debug {
-    /// The profile at a point.
     fn point(&self, x: f64, y: f64, params: &[f64; N]) -> f64;
 
     /// The quadrature the profile is integrated over a pixel by.
@@ -159,7 +158,6 @@ pub(crate) mod internals {
     /// A model's scalar value and Jacobian row: the definition each model's vector lanes mirror,
     /// and the reference the batch kernels are tested against.
     pub(crate) trait ModelJacobian<const N: usize>: LmModel<N> {
-        /// At one point.
         fn point_and_jacobian(&self, x: f64, y: f64, params: &[f64; N]) -> ModelSample<N>;
 
         /// Over the pixel centred at `(x, y)`, by the model's quadrature in its order.

@@ -15,7 +15,6 @@ fn barrel() -> RadialField {
     RadialField::new(DVec2::new(500.0, 500.0), 1e-7)
 }
 
-/// The RMS of `residuals`.
 fn rms(residuals: &[f64]) -> f64 {
     (residuals.iter().map(|r| r * r).sum::<f64>() / residuals.len() as f64).sqrt()
 }

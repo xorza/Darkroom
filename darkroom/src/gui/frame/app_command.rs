@@ -16,15 +16,8 @@ use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::path_type::PathType;
 
-/// A command a UI surface (the menu bar, the keyboard chords, the graph
-/// toolbar, a node's header chips and context menu, an inline path-picker, the
-/// Preferences tab, a viewer's toolbar) hands to `App`. The producing UI never
-/// touches the document / `Theme` / runtime services directly.
-///
-/// Everything here needs `&mut App`, a blocking dialog, or both, so none of it
-/// can run during the pass that raises it. A UI action that only rearranges
-/// panes is not one of these — it is a
-/// [`DockOperation`](palantir::DockOperation) on the frame's queue.
+/// A UI command deferred until after the pass that raises it: each needs `&mut App`, a blocking
+/// dialog, or both. Pane rearrangements use [`DockOperation`](palantir::DockOperation) instead.
 #[derive(Clone, Debug)]
 pub(crate) enum AppCommand {
     /// Document file lifecycle.

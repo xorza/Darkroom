@@ -10,7 +10,6 @@ struct Gaussian {
 }
 
 impl Gaussian {
-    /// Round, of `sigma`, at the centre.
     const fn round(sigma: f64) -> Self {
         Self {
             sigma: (sigma, sigma),
@@ -19,7 +18,6 @@ impl Gaussian {
         }
     }
 
-    /// The Gaussian sampled on a stamp of `radius`.
     fn stamp(self, radius: usize) -> Vec<f64> {
         let Self {
             sigma,

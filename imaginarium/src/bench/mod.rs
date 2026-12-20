@@ -1,19 +1,9 @@
-//! The criterion benches, which `benches/imaginarium.rs` runs: `cargo bench-all`.
+//! `atomic` benchmarks time a scalar or SIMD kernel on one row or a 512 × 512 warp tile.
+//! `integration` measures a public call on the standard frame, including allocation and GPU
+//! transfers.
 //!
-//! Two kinds, and every case is one. An `atomic` case times one kernel on the unit dispatch hands
-//! it, once for each variant: the scalar reference, and the kernel compiled for each tier this CPU
-//! has. A row kernel gets one row of the standard frame; the affine warp's kernel, which takes an
-//! image, a 512 × 512 tile. An `integration` case times a public entry point on the standard
-//! frame, on each backend it has, as a caller pays: an allocation the API makes, and on the GPU
-//! the upload and the readback.
-//!
-//! A case's id is `<kind>/<group>/<backend>/<rest…>`, with the same depth across a group: the
-//! group is the operation, named the same at both kinds, and the backend, `cpu` or `gpu`, comes
-//! first in every case, so `'/cpu/'` selects every case that opens no device and `'/gpu/'` every
-//! case that does. The rest is the variant (a tier) where a group has several, then the input.
-//! Each case states its throughput in pixels and in the pixel bytes it reads. A case builds its
-//! input in its own closure, from the scene's fixed seeds, so a filtered run builds only what it
-//! times.
+//! Filter `<kind>/<group>/<backend>/<rest…>` by `'/cpu/'` to avoid opening a GPU. Each case builds
+//! only its own seeded inputs and reports pixels and input bytes.
 
 pub(crate) mod fixture;
 pub(crate) mod scene;

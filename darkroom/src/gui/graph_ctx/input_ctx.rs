@@ -36,7 +36,6 @@ impl<'a> InputCtx<'a> {
         InputPort::new(self.node.node_id, self.declared.id)
     }
 
-    /// The node the port is on.
     pub(crate) const fn node(self) -> NodeCtx<'a> {
         self.node
     }

@@ -349,7 +349,6 @@ impl RuntimeHost {
         });
     }
 
-    /// Stop the event loop.
     pub(crate) fn stop_event_loop(&self) {
         self.dispatch(WorkerBridge::stop_event_loop);
     }

@@ -291,12 +291,10 @@ fn card(
         });
 }
 
-/// The row of the `kind` port at `idx`.
 fn port_wid(kind: PortKind, idx: usize) -> WidgetId {
     WidgetId::from_hash(("darkroom.inspector.port", kind, idx))
 }
 
-/// The card captioned `caption`.
 fn card_wid(caption: &'static str) -> WidgetId {
     WidgetId::from_hash(("darkroom.inspector.card", caption))
 }

@@ -97,7 +97,6 @@ impl ProgramBuilder {
         self.try_plan(seeds).expect("the fixture program plans")
     }
 
-    /// Plan every sink.
     pub(crate) fn plan_sinks(&self) -> RunSchedule {
         self.plan(&RunSeeds::sinks())
     }

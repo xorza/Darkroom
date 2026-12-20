@@ -114,10 +114,8 @@ async fn load_and_save_round_trip_exact_pixels() {
     assert_eq!(cpu.bytes(), [0, 255, 51, 0, 255, 51]);
 }
 
-/// Source and destination are two independent wires, so a size or format mismatch is the user's
-/// graph: the node fails with an input error naming the destination, instead of the blend kernel's
-/// assert taking the worker down. An alpha past [0, 1], NaN included, fails naming the alpha,
-/// as the mix would extrapolate beyond both images; both ends run.
+/// Validate independent wires before the kernel can assert. Alpha must be finite and in `[0, 1]` to
+/// avoid extrapolation.
 #[tokio::test]
 async fn blend_refuses_a_mismatched_destination_and_an_alpha_out_of_range() {
     let library = image_library().build();

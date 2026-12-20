@@ -148,7 +148,6 @@ struct Clip {
     reach: f64,
 }
 
-/// The median of `values`, through `scratch`.
 fn median_of(scratch: &mut Vec<f64>, values: impl Iterator<Item = f64>) -> f64 {
     scratch.clear();
     scratch.extend(values);

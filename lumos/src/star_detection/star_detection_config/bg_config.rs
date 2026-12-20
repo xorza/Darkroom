@@ -29,7 +29,6 @@ impl IterativeRefinement {
 }
 
 impl IterativeRefinement {
-    /// Validate the configuration.
     pub(super) fn validate(&self) -> Result<(), InvalidConfigField> {
         let Self {
             iterations,

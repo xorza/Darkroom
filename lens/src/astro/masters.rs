@@ -1,7 +1,4 @@
-//! `Masters` — a [`lumos::CalibrationMasters`] bundle (master dark / flat /
-//! bias / flat-dark + defect map) wrapped as a scenarium [`CustomValue`] so
-//! a "build masters" node can hand it to a "stack lights" node on a wire.
-//! `Display` reports which masters the bundle carries, and how many pixels its defect map names.
+//! Carry [`lumos::CalibrationMasters`] from master creation to light stacking as a [`CustomValue`].
 
 use std::fmt;
 use std::fmt::{Display, Formatter};

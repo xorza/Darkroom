@@ -11,14 +11,12 @@ use crate::worker::batch_intent::BatchIntent;
 use crate::worker::error::WorkerExited;
 use crate::worker::protocol::WorkerMessage;
 
-/// The one input of a worker: the host's messages, the events its loop fires, a cancel and a
-/// shutdown, each merged under one lock into the [`BatchIntent`] the worker takes whole, so no
-/// rule needs to order one input against another. Bounded by construction: one graph op, node
-/// lists bounded by the program, one entry per event. Built as the tokio `Notify` docs build a
-/// channel: the one stored permit loses no wake with one consumer. Refused: a bounded channel,
-/// whose full queue the host would handle for edits the worker merges anyway; `watch`, whose
-/// receiver cannot take and reset the merged state; the fired events on a channel of their own,
-/// whose order against a post no rule decides.
+/// The worker merges host messages, loop events, cancellation and shutdown under one lock into
+/// a [`BatchIntent`]. It holds one graph op, node lists bounded by the program, and one entry
+/// per event. Like the channel in tokio's `Notify` docs, its stored permit loses no wake with
+/// one consumer. A bounded channel would make the host handle a full queue for edits merged
+/// anyway; `watch` cannot take and reset the state. A separate event channel would need an
+/// ordering rule against posts.
 #[derive(Debug)]
 pub(crate) struct Mailbox {
     pending: Mutex<Pending>,

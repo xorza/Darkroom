@@ -45,7 +45,6 @@ impl BilinearKernel {
             })
     }
 
-    /// Output row `y` of a warp by `map` from `input`, on `tier`.
     #[inline]
     fn warp_row(
         self,
@@ -132,10 +131,8 @@ pub(super) fn apply_scalar(
     }
 }
 
-/// Channel values interpolate in their native range (`u8` 0..=255, `u16` 0..=65535, `f32`
-/// unchanged), as the GPU shader does, and narrow back by [`Sample::from_f32`], ties to even as
-/// WGSL `round`. Normalizing to `[0, 1]` first would only add a divide, a multiply and a second
-/// rounding. Float output is written unclamped.
+/// Interpolate in native units as the shader does. Normalizing first would add a second rounding.
+/// [`Sample::from_f32`] rounds integer ties to even like WGSL `round` and leaves floats unclamped.
 fn apply_typed<T, const N: usize>(
     warp: &AffineWarp,
     input: &InterleavedImage,
@@ -165,7 +162,6 @@ fn apply_typed<T, const N: usize>(
         });
 }
 
-/// Writes the low `N` lanes back into the output pixel's channels.
 #[inline]
 fn write_pixel<T, const N: usize>(out: &mut [T], rgba: [f32; 4])
 where

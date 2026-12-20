@@ -8,7 +8,6 @@ use crate::ops::contrast_brightness::ContrastBrightness;
 use crate::ops::contrast_brightness::channel_affine::ChannelAffine;
 use crate::ops::contrast_brightness::pipeline;
 
-/// The GPU path behind [`ContrastBrightness::apply_gpu`].
 pub(super) fn apply(params: ContrastBrightness, gpu: &Gpu, image: &mut GpuImage) {
     let affine = ChannelAffine::new(params, image.desc.color_format());
     let uniform = Params {

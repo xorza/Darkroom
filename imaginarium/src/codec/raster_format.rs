@@ -40,11 +40,8 @@ impl RasterFormat {
         })
     }
 
-    /// The image `input` holds in this format, decoded as it is read: a file whoever owns the
-    /// reading opened, or bytes in a [`Cursor`](std::io::Cursor). A header stating more than
-    /// `max_bytes` of samples is refused before they are allocated, as the image crate's
-    /// `Limits::max_alloc` refuses one: a few bytes of a corrupt or hostile file can state
-    /// gigabytes.
+    /// Decode from a reader. Like the image crate's `Limits::max_alloc`, reject headers claiming
+    /// more than `max_bytes` of samples before allocating.
     pub fn decode(
         self,
         mut input: impl BufRead + Seek,

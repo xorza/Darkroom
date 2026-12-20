@@ -52,7 +52,6 @@ struct ScoredHypothesis {
     inliers: Vec<usize>,
 }
 
-/// Result of RANSAC estimation.
 #[derive(Debug, Clone)]
 pub(super) struct RansacResult {
     /// Best transformation found.

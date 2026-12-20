@@ -20,7 +20,6 @@ use glam::USizeVec2;
 
 /// A color filter a demosaic reads a mosaic through, anchored at the mosaic's first pixel.
 pub(crate) trait MosaicPattern: Copy + Sync {
-    /// The color of the photosite at `pos`.
     fn color_at(&self, pos: USizeVec2) -> CfaColor;
 }
 

@@ -70,17 +70,14 @@ impl InterleavedDesc {
         self.size.pixel_count()
     }
 
-    /// The samples of every channel of every pixel.
     pub const fn sample_count(&self) -> usize {
         self.size.pixel_count() * self.color_format.channel_count.count()
     }
 
-    /// Total packed byte length: `height * row_byte_len`.
     pub const fn byte_len(&self) -> usize {
         self.size.height * self.row_byte_len()
     }
 
-    /// Bytes per (packed) row: `width * bytes_per_pixel`.
     pub const fn row_byte_len(&self) -> usize {
         self.size.width * self.color_format.byte_len()
     }

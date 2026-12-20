@@ -143,7 +143,6 @@ mod tests {
     use super::*;
     use palantir::ColorScheme;
 
-    /// The fill a look paints.
     fn fill(look: &WidgetLook) -> RgbaF32 {
         look.chrome.paint.fill.as_solid().expect("a solid fill")
     }

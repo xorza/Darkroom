@@ -28,7 +28,6 @@ pub enum FilterMode {
 pub struct AffineWarp {
     /// The transform from input pixels to output pixels.
     pub transform: Affine2,
-    /// The filter mode for sampling.
     pub filter: FilterMode,
 }
 
@@ -54,7 +53,6 @@ impl AffineWarp {
         Self::default()
     }
 
-    /// Applies a scale transformation.
     #[must_use]
     pub fn scale(mut self, scale: Vec2) -> Self {
         self.transform *= Affine2::from_scale(scale);
@@ -76,24 +74,20 @@ impl AffineWarp {
         self
     }
 
-    /// Applies a translation transformation.
     #[must_use]
     pub fn translate(mut self, translation: Vec2) -> Self {
         self.transform *= Affine2::from_translation(translation);
         self
     }
 
-    /// Sets the filter mode.
     #[must_use]
     pub const fn filter(mut self, filter: FilterMode) -> Self {
         self.filter = filter;
         self
     }
 
-    /// Whether the transform and its inverse both map pixels to pixels: every
-    /// coefficient is finite, the determinant is normal, and the inverse is
-    /// finite. A transform built from untrusted values is checked with this
-    /// before it is applied.
+    /// Requires finite coefficients, a normal determinant and a finite inverse. Check untrusted
+    /// transforms before applying them.
     pub fn is_invertible(&self) -> bool {
         self.transform.is_finite()
             && self.transform.matrix2.determinant().is_normal()

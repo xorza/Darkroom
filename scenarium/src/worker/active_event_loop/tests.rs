@@ -48,7 +48,6 @@ fn start_single_event_loop(lambda: EventLambda) -> SingleLoop {
     }
 }
 
-/// The fired events the mailbox holds.
 fn fired(mailbox: &Mailbox) -> Vec<ProgramEvent> {
     let mut intent = BatchIntent::default();
     match mailbox.take_into(&mut intent) {

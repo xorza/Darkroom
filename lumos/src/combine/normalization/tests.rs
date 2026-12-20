@@ -162,7 +162,6 @@ fn reference_selection_uses_lowest_channel_noise_in_one_domain() {
     assert_eq!(select(scaled, &[1.0, 1.0]), 1);
 }
 
-/// `samples`, of noise variance `noise_variance`, as one side of a pair.
 fn side(samples: &[f32], noise_variance: f64) -> PairSide<'_> {
     PairSide::new(
         samples,

@@ -13,16 +13,11 @@ where
 {
     fn step<V: Isa>(isa: V, group: &[A; S], out: &mut [B; D]);
 
-    /// [`Self::step`] over each group of `src` and `dst`, then once over the partial group left,
-    /// into a scratch group of which only the new part is copied out: the source is the row's last
-    /// whole group, overlapping the one before, or, in a row shorter than a group, the row padded
-    /// with the default value. `src` and `dst` hold the same count of groups, and the same part of
-    /// one group past them.
+    /// `src` and `dst` must span the same whole and fractional groups. For a tail, align the
+    /// last group to the row end, overlapping the previous group. Pad rows shorter than one group.
     ///
-    /// The scratch keeps each destination byte stored once. A store over bytes an earlier store
-    /// still holds waits for that one to reach the cache: an overlapping last group stored in
-    /// place doubled the time of an `u8 → u16` frame on one Apple core, a memory-bound row each
-    /// paying a cache miss.
+    /// Copy only new bytes from scratch. Overlapping destination stores can stall on prior writes
+    /// and doubled `u8 → u16` frame time on one Apple core.
     #[inline(always)]
     fn run_row<V: Isa>(isa: V, src: &[A], dst: &mut [B]) {
         let (groups, _) = src.as_chunks::<S>();

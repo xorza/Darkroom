@@ -149,13 +149,9 @@ fn converting_to_the_same_format_copies() {
     }
 }
 
-/// Characterization snapshot: per source format, one digest of its conversion to every other
-/// format, so a change to any conversion names the source it moved. It pins what the code does,
-/// not what is right; a change that moves it states why. The source is the shared test pattern
-/// (every byte value, or floats on `[0, 1)` including exact halves of a step) plus, for float
-/// sources, values outside `[0, 1]` and both infinities, which the narrowing clamps. No NaN: its
-/// payload after a float copy is unspecified. Every tier is bit-exact with the scalar reference,
-/// so the digests hold on any host.
+/// One digest per source format captures all destination conversions. Explain any snapshot change.
+/// The pattern includes exact ties, out-of-range floats and infinities. Exclude NaNs because
+/// copying can change their payloads.
 #[test]
 fn conversion_snapshot() {
     /// FNV-1a, 64-bit: a stable digest that needs no dependency.

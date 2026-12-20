@@ -137,13 +137,11 @@ enum Outgoing {
     End,
 }
 
-/// Whether a request is taken in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Taken {
     Yes,
     /// A request of its id is not yet answered, or was cancelled and is not yet done.
     InFlight,
-    /// The server ended.
     Ended,
 }
 
@@ -317,7 +315,6 @@ fn read(mut input: impl BufRead, unanswered: &Arc<Unanswered>, tasks: &Tasks) ->
     }
 }
 
-/// Read the next line of `input` into `line`.
 fn read_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Line> {
     // One byte past the longest line, which its end takes when it fits.
     const READ_BYTES: u64 = LINE_BYTES_MAX as u64 + 1;

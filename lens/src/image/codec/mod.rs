@@ -206,7 +206,6 @@ impl CustomValueCodec for ImageCodec {
     }
 }
 
-/// The planes of an image of `desc`, read from `reader`.
 fn read_planes(reader: &mut dyn Read, desc: InterleavedDesc) -> Result<PlanarImage, CodecError> {
     let layout = match desc.color_format() {
         ColorFormat::MONO_F32 => ChannelLayout::Mono,

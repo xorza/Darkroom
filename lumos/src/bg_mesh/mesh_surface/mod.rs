@@ -262,7 +262,6 @@ impl SurfaceReader<'_> {
         &self.scratch.row
     }
 
-    /// The value at `pos`.
     pub(crate) fn at(&mut self, pos: USizeVec2) -> f32 {
         self.surface.at(pos, &mut self.scratch)
     }

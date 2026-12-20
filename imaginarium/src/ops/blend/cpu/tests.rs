@@ -133,15 +133,8 @@ fn alpha_zero_returns_dst_and_alpha_one_returns_src() {
     }
 }
 
-/// Every tier's kernel agrees with the scalar reference exactly: the kernels evaluate the same
-/// expression in the same order and the same units, down to dividing where the reference
-/// divides.
-///
-/// A step is eight `u8` pixels or two `f32` ones. Width 1 is shorter than either step, 3 is
-/// shorter than a `u8` step and one past an `f32` one, 17 is whole steps and one pixel, 64 whole
-/// steps alone. The float images carry NaN, the infinities, out-of-range values and a negative
-/// zero, which every backend must pass through as the reference does, under every clamp, and a
-/// NaN alpha reaches the integer paths.
+/// A step covers eight `u8` or two `f32` pixels. Widths 1, 3, 17 and 64 exercise short rows, tails
+/// and whole steps. Include exceptional floats and a NaN alpha even for integer paths.
 #[test]
 fn every_tier_matches_the_scalar_reference() {
     for tier in IsaTier::supported() {

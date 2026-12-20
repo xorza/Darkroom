@@ -46,7 +46,6 @@ pub(crate) struct Palette {
     pub(crate) text: RgbaF32,
     /// De-emphasized ink.
     pub(crate) text_muted: RgbaF32,
-    /// Disabled ink.
     pub(crate) text_disabled: RgbaF32,
     /// Control fill one step up from the surface behind it — the hover tier.
     pub(crate) element_mid: RgbaF32,
@@ -65,7 +64,6 @@ pub(crate) struct Palette {
     /// The light square of the checker behind a transparent image, a transparency reference the
     /// same in every theme.
     pub(crate) checker_light: RgbaF32,
-    /// The dark square of that checker.
     pub(crate) checker_dark: RgbaF32,
     /// Color for an untyped (`Any`) input port.
     pub(crate) input_port: RgbaF32,
@@ -74,7 +72,6 @@ pub(crate) struct Palette {
     pub(crate) event_port: RgbaF32,
     /// Port and event label ink.
     pub(crate) port_label: RgbaF32,
-    /// A text link.
     pub(crate) link: RgbaF32,
     /// Persist-to-disk cache chip.
     pub(crate) badge_cache: RgbaF32,

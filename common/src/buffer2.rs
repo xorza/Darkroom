@@ -1,7 +1,5 @@
-//! `Buffer2<T>` — a generic 2D buffer over `Vec<T>` with `(x, y)`, linear, and
-//! range indexing plus `Deref` to `[T]`. An interleaved image stores
-//! `Buffer2<[T; N]>`; a planar one, one `Buffer2<T>` per channel, and
-//! [`Buffer2::interleave`] / [`Buffer2::deinterleave`] move between the two.
+//! Row-major buffers with coordinate, linear and range indexing. [`Buffer2::interleave`] and
+//! [`Buffer2::deinterleave`] convert between channel planes and packed pixels.
 
 use std::ops::{Deref, DerefMut, Index, IndexMut, Range};
 use std::{array, slice, vec};
@@ -12,11 +10,8 @@ use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use crate::par;
 use crate::usize2::USize2;
 
-/// `width × height` values in row-major order.
-///
-/// Every indexed access is bounds-checked in release against the whole buffer;
-/// that `x < width` — which keeps a column from spilling into the next row — is
-/// checked in debug builds, where a per-pixel accessor can afford it.
+/// `width × height` values in row-major order. Release builds check the linear index only. Debug
+/// builds also catch columns that spill into the next row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Buffer2<T> {
     pixels: Vec<T>,

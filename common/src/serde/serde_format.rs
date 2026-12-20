@@ -57,11 +57,8 @@ impl SerdeFormat {
     }
 }
 
-/// [`fmt::Write`] over a byte buffer.
-///
-/// RON's serializer writes text through [`fmt::Write`], and the caller's buffer is where that
-/// text goes, so the bridge appends to it with no `String` between. Writing never fails, so no
-/// error is lost by the bridge.
+/// Let RON write directly into the caller's byte buffer. Appending bytes is infallible, so the
+/// [`fmt::Write`] adapter loses no errors.
 #[derive(Debug)]
 struct Utf8Writer<'a>(&'a mut Vec<u8>);
 

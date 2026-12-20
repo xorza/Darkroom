@@ -20,7 +20,6 @@ fn rotation_about_centre(angle_deg: f64, offset: DVec2) -> Transform {
     ))
 }
 
-/// Stars at `poss`, each with position σ `sigma`.
 fn stars(poss: &[DVec2], sigma: f64) -> Vec<Star> {
     poss.iter()
         .map(|&p| Star {

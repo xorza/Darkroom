@@ -98,9 +98,7 @@ pub(super) enum Rank {
     WordStart,
     /// The name holds it elsewhere.
     Name,
-    /// The category holds it.
     Category,
-    /// The description holds it.
     Description,
 }
 

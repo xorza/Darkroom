@@ -82,7 +82,6 @@ impl<'a> FrameSpill<'a> {
         self.file(format_args!("_c{channel}.bin"))
     }
 
-    /// Path of the flags plane.
     pub(crate) fn flags_path(&self) -> PathBuf {
         self.file("_flags.bin")
     }
@@ -107,7 +106,6 @@ impl<'a> FrameSpill<'a> {
         .map_err(|source| FrameStoreError::WriteFile { path, source })
     }
 
-    /// Path of the [`Commit`].
     fn commit_path(&self) -> PathBuf {
         self.file(".commit")
     }
@@ -234,7 +232,6 @@ pub(crate) struct KeptGain {
 }
 
 impl KeptGain {
-    /// The kept gain of `gain`.
     pub(crate) fn of(gain: &FlatGain) -> Self {
         Self {
             key: gain.key(),

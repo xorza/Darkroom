@@ -347,7 +347,6 @@ fn near_black_pixels_keep_their_ratio() {
     assert!((ratio - 10.0).abs() <= 0.1, "{ratio}");
 }
 
-/// A pixel with no positive intensity is black on mono and on color alike.
 #[test]
 fn no_positive_intensity_is_black_on_mono_and_color() {
     let size = USize2::new(16, 16);

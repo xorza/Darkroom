@@ -41,7 +41,6 @@ pub(crate) enum KernelPlan {
 }
 
 impl KernelPlan {
-    /// The plan of `sampling`.
     pub(crate) fn new(sampling: DrizzleSampling) -> Self {
         let (shape, scale, pixfrac) = match sampling {
             DrizzleSampling::Drops {

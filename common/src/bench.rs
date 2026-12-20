@@ -50,10 +50,8 @@ impl Scale {
     /// The samples of a [`Scale::Slow`] group: the fewest criterion takes.
     const SLOW_SAMPLES: u32 = 10;
 
-    /// The iterations each sample of a [`Scale::Slow`] group takes at the measured iteration.
-    /// Criterion's flat sampling warns of a sample of one iteration, which it takes wherever the
-    /// measurement time is at most the samples times the iteration: at two, only a case that runs
-    /// at twice the measured iteration or slower takes one.
+    /// Criterion warns when a flat sample fits only one iteration. Budgeting for two leaves room
+    /// for an iteration up to twice as slow as measured.
     const SLOW_ITERATIONS: u32 = 2;
 
     /// Sets the sampling of the cases `group` registers from here on.
@@ -82,10 +80,8 @@ impl Scale {
     }
 }
 
-/// The batch for a routine that changes an input of `bytes` in place or consumes it, so takes a
-/// fresh copy each iteration: as many copies as fit in 128 KiB, at least one. Criterion builds a
-/// batch's copies before it times them, so a batch that outgrows the cache times the routine on
-/// inputs memory has to bring back.
+/// Batch fresh inputs within 128 KiB, with at least one per batch. Criterion prepares copies before
+/// timing, so larger batches can end up measuring cache misses.
 pub const fn fresh_copies(bytes: usize) -> BatchSize {
     let copies = (128 * 1024) / if bytes == 0 { 1 } else { bytes };
     BatchSize::NumIterations(if copies == 0 { 1 } else { copies as u64 })

@@ -118,8 +118,7 @@ impl ExtractBg {
         Ok(())
     }
 
-    /// Fit one channel's background surface. A divide needs a positive model mean to normalize
-    /// the model by, so it is an error otherwise.
+    /// A divide requires a positive model mean for normalization.
     fn fit_plane(
         &self,
         plane: &Buffer2<f32>,
@@ -143,9 +142,8 @@ impl ExtractBg {
         Ok(surface)
     }
 
-    /// Fit the surface, then iteratively reject samples whose residual exceeds
-    /// `rejection_sigma·σ` and refit (σ = MAD-scaled residual spread). Rejects tiles sitting on
-    /// nebulosity or unrejected stars.
+    /// Reject residuals above `rejection_sigma·σ` to exclude nebulosity and stars; σ is the
+    /// MAD-scaled residual spread.
     fn fit_surface<'a>(
         &self,
         samples: &[Sample],
@@ -153,7 +151,6 @@ impl ExtractBg {
     ) -> Result<Polynomial<'a>, OpError> {
         let mut active: Vec<Sample> = samples.to_vec();
         let mut polynomial = Polynomial::fit(terms, &active)?;
-        // Reused by every refit rather than reallocated per iteration.
         let mut scratch: Vec<f64> = Vec::new();
         for _ in 0..self.iterations {
             let residuals: Vec<f64> = active
@@ -182,9 +179,7 @@ impl ExtractBg {
         Ok(polynomial)
     }
 
-    /// Remove a fitted surface from its channel, in place. The model is evaluated on the fly inside
-    /// the removal pass ([`Surface::remove`]) — a degree ≤ 4 polynomial needs no full-resolution
-    /// model plane.
+    /// A degree ≤ 4 polynomial needs no full-resolution model plane.
     fn remove_from(&self, plane: &mut Buffer2<f32>, surface: &Surface) {
         let mean = surface.mean() as f32;
         match self.mode {
@@ -294,7 +289,7 @@ struct Polynomial<'a> {
 }
 
 impl<'a> Polynomial<'a> {
-    /// The least-squares fit of `terms` to `samples`, by the SVD of the design matrix.
+    /// Uses the SVD of the design matrix.
     fn fit(terms: &'a [Monomial], samples: &[Sample]) -> Result<Self, OpError> {
         let (m, k) = (samples.len(), terms.len());
         let a = DMatrix::from_fn(m, k, |r, c| {
@@ -313,7 +308,6 @@ impl<'a> Polynomial<'a> {
         })
     }
 
-    /// The polynomial at normalized `(x, y)`.
     fn at(&self, x: f64, y: f64) -> f64 {
         self.terms
             .iter()
@@ -384,8 +378,6 @@ impl Surface {
         b
     }
 
-    /// Rewrite every pixel as `remove(pixel, model)`, evaluating the surface on the fly,
-    /// parallel over rows.
     fn remove(&self, plane: &mut Buffer2<f32>, remove: impl Fn(f32, f32) -> f32 + Sync) {
         let (w, degree) = (self.size.width, self.degree);
         par::chunks_mut(plane.pixels_mut(), w)

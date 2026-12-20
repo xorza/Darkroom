@@ -1,10 +1,6 @@
-//! [`Avx2Fma`]: the `x86_64` [`Isa`], one 256-bit register per vector.
-//!
-//! AVX2 and FMA are the x86 baseline, x86-64-v3: the crate does not build for x86 without them
-//! (see `backend`), so a token needs no detection and [`IsaTier::run`](crate::IsaTier::run) no
-//! `#[target_feature]` entry,
-//! and every intrinsic here is sound to call on any operands. Loads and stores take arrays of
-//! exactly one vector's width.
+//! [`Avx2Fma`] uses one 256-bit register per vector. The build requires AVX2 and FMA, so these
+//! intrinsics need no runtime check or `#[target_feature]` boundary. Loads and stores take arrays
+//! exactly one vector wide.
 
 pub(crate) mod f32x8;
 pub(crate) mod f64x4;

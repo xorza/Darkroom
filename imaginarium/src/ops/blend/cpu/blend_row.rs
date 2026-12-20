@@ -1,13 +1,8 @@
-//! [`BlendRow`]: the blend of one row pair, as one vector kernel per sample type.
+//! Blend packed channels in parallel, selecting `src` for RGBA alpha lanes so they use `Normal`.
 //!
-//! A vector holds the channels as they lie in the row, and every lane takes the mode; in an RGBA
-//! row a select then restores `src` in each pixel's alpha lane, which `Normal` blends. Every step
-//! is the scalar reference's, operation for operation, so a kernel is bit-identical to it: the
-//! integer paths *divide* by the full scale, as [`Sample::to_unit`] does, where multiplying by
-//! the reciprocal would be cheaper but disagrees for 126 of the 256 byte values, and the alpha
-//! mix rounds its multiplies and its add apart. Refused: a `div_scale` on `F32x8`, exact and the
-//! faster quotient for a conversion, which measured 1.00–1.16× slower here on a mobile AMD CPU: the blend
-//! keeps the float pipes busy, and the divider runs beside them.
+//! Match [`Sample::to_unit`] by dividing. Reciprocal multiplication differs for 126 byte values.
+//! Round the alpha products and sum separately. Exact `div_scale` measured 1.00–1.16× slower on a
+//! mobile AMD CPU because division overlaps the other arithmetic here.
 
 use simd::{
     F32_LANES, F32x8, I32_LANES, I32x8, Isa, Kernel, Mask8, U8_LANES, U8x32, U16_LANES, U16x16,
@@ -17,7 +12,6 @@ use crate::color::sample::Sample;
 use crate::interleaved::row_groups;
 use crate::ops::blend::{Blend, BlendMode};
 
-/// One row pair of `T` samples blended into `out`, all three one row.
 #[derive(Debug)]
 pub(super) struct BlendRow<'a, T> {
     pub(super) params: Blend,
@@ -37,7 +31,6 @@ pub(super) enum Alpha {
 }
 
 impl<'a, T: Sample> BlendRow<'a, T> {
-    /// The rows of an image of `T` samples, as bytes.
     pub(super) fn new(
         params: Blend,
         alpha: Alpha,
@@ -55,7 +48,6 @@ impl<'a, T: Sample> BlendRow<'a, T> {
     }
 }
 
-/// Thirty-two bytes a step: four vectors of eight.
 impl Kernel for BlendRow<'_, u8> {
     type Output = ();
 
@@ -74,7 +66,6 @@ impl Kernel for BlendRow<'_, u8> {
     }
 }
 
-/// Sixteen words a step: two vectors of eight.
 impl Kernel for BlendRow<'_, u16> {
     type Output = ();
 
@@ -172,10 +163,8 @@ impl<F: F32x8> Splat<F> {
         self.blend_rounded(isa, src, dst)
     }
 
-    /// `BlendMode::blend` of normalized channels, `Normal` in the alpha lanes, held to the clamp.
-    ///
-    /// `max` and `min` are compare-selects, `a > b ? a : b` and `a > b ? b : a`, which the
-    /// reference's hold spells out, so each takes a NaN or a signed zero to the same side.
+    /// Match the reference's compare-select operand order so NaNs and signed zeros land on the same
+    /// side of each clamp.
     #[inline(always)]
     fn blend(self, src: F, dst: F) -> F {
         let blended = match self.mode {

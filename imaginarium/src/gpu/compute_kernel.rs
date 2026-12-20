@@ -10,12 +10,8 @@ const PACKED_WGSL: &str = include_str!("packed.wgsl");
 /// Threads per workgroup, as `WORKGROUP_SIZE` in `packed.wgsl`.
 const WORKGROUP_SIZE: u32 = 256;
 
-/// A compute shader over one uniform block and storage buffers: binding 0 is the
-/// uniform, bindings 1.. the buffers, read-only except the last, which it writes.
-///
-/// Each invocation owns one element of work by its linear index, and dispatch lays the
-/// workgroups out in 2-D, so a job of any size stays within the device's per-dimension
-/// workgroup limit (65 535 by default — 24 MP of `RGB_F32` is 72 M words).
+/// Binding 0 holds uniforms. Only the last storage buffer is writable. Dispatch in two dimensions
+/// to stay within the workgroup limit per axis (65,535 by default) even for large images.
 #[derive(Debug)]
 pub(crate) struct ComputeKernel {
     pipeline: wgpu::ComputePipeline,

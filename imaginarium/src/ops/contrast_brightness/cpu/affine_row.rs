@@ -1,8 +1,5 @@
-//! [`AffineRow`]: [`ChannelAffine`] over one row in place, as one vector kernel per sample type.
-//!
-//! A vector holds the channels as they lie in the row, and every lane takes an affine: the
-//! channel's, or in an RGBA row's alpha lanes one that keeps the value. The multiply and the add
-//! round apart, as the reference's do, so every kernel is bit-identical to it.
+//! Apply [`ChannelAffine`] in place to packed rows. Alpha lanes use the identity transform. Round
+//! multiplication and addition separately to match the scalar reference.
 
 use simd::{F32_LANES, F32x8, I32_LANES, I32x8, Isa, Kernel, U8_LANES, U8x32, U16_LANES, U16x16};
 
@@ -10,7 +7,6 @@ use crate::color::sample::Sample;
 use crate::interleaved::row_groups;
 use crate::ops::contrast_brightness::channel_affine::ChannelAffine;
 
-/// One row of `T` samples adjusted in place.
 #[derive(Debug)]
 pub(super) struct AffineRow<'a, T> {
     pub(super) affine: ChannelAffine,
@@ -18,7 +14,6 @@ pub(super) struct AffineRow<'a, T> {
     pub(super) row: &'a mut [T],
 }
 
-/// What an [`AffineRow`] does to the fourth channel of each pixel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Alpha {
     /// No pixel has an alpha channel: every channel is a color.
@@ -28,7 +23,6 @@ pub(super) enum Alpha {
 }
 
 impl<'a, T: Sample> AffineRow<'a, T> {
-    /// A row of an image of `T` samples, as bytes.
     pub(super) fn new(affine: ChannelAffine, alpha: Alpha, row: &'a mut [u8]) -> Self {
         Self {
             affine,
@@ -38,7 +32,6 @@ impl<'a, T: Sample> AffineRow<'a, T> {
     }
 }
 
-/// Thirty-two bytes a step, through four vectors of `f32`.
 impl Kernel for AffineRow<'_, u8> {
     type Output = ();
 
@@ -58,7 +51,6 @@ impl Kernel for AffineRow<'_, u8> {
     }
 }
 
-/// Sixteen words a step, through two vectors of `f32`.
 impl Kernel for AffineRow<'_, u16> {
     type Output = ();
 
@@ -89,10 +81,8 @@ impl Kernel for AffineRow<'_, f32> {
     }
 }
 
-/// The affine's constants, lane by lane, set once per row. An alpha lane takes `x · 1 + (−0)`,
-/// which keeps every value as it is, a signed zero and a NaN included: a select of the input there
-/// would let the compiler turn the select and its store into a masked store, which measured six
-/// times slower on a mobile AMD CPU.
+/// Use `x · 1 + (−0)` to preserve alpha, including signed zero and NaNs. Selecting the input
+/// instead led to masked stores that ran six times slower on a mobile AMD CPU.
 #[derive(Debug, Clone, Copy)]
 struct Lanes<F: F32x8> {
     scale: F,

@@ -1,22 +1,4 @@
-//! Math utilities.
-//!
-//! # Modules
-//!
-//! - [`sum`]: Sum, accumulate, and scale operations
-//! - [`statistics`]: Median, MAD, and sigma-clipped statistics
-//! - [`wavelet`]: The à trous (starlet) B3-spline transform
-//! - [`lanczos`]: The windowed-sinc resampling kernel
-//! - [`fwhm`]: FWHM/sigma conversion for Gaussian profiles
-//! - [`floor_i32`]: `floor` to an `i32`
-//! - [`normal`]: The standard normal's density, cdf and quantile
-//! - [`students_t`]: Student's t upper quantile at whole degrees of freedom
-//! - [`lm_controller`]: Levenberg–Marquardt for small dense least-squares problems
-//! - [`lstsq`]: Linear least squares by the SVD, with one rank rule
-//! - [`pixel_quadrature`]: Gauss–Legendre quadrature over one pixel
-//! - [`pixel_gaussian`]: A Gaussian's mean over a pixel, in closed form
-//! - [`plane_moments`]: The least-squares plane through samples at integer offsets, exact
-//! - [`dmat3`]: A 3×3 `f64` matrix
-//! - [`grid`]: The nodes of a sampling grid over a frame's pixels
+//! Mathematical primitives for image processing.
 
 pub(crate) mod dmat3;
 pub(crate) mod floor_i32;

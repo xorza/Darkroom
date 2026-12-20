@@ -15,10 +15,9 @@ pub struct Unreadable {
 }
 
 impl Unreadable {
-    /// Take every permission away from `path`: mode `000` on Unix. `None` where the system has no
-    /// such fixture, as Windows, and when the process bypasses permission checks (root,
-    /// `CAP_DAC_OVERRIDE`), so no path can be unreadable to it: the permissions are restored at
-    /// once, and the test that wanted the fixture says so and skips.
+    /// Remove all permissions (Unix mode `000`). Return `None` on unsupported systems or if the
+    /// process can still read the path (root or `CAP_DAC_OVERRIDE`), restoring permissions
+    /// immediately.
     #[expect(
         clippy::print_stderr,
         reason = "a test that skips says so on the test output"

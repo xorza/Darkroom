@@ -78,7 +78,6 @@ pub(crate) mod internals {
         kernel
     }
 
-    /// Every row of `input` convolved with `kernel`, into `output`.
     pub(crate) fn convolve_rows(input: &Buffer2<f32>, output: &mut Buffer2<f32>, kernel: &[f32]) {
         par::chunks_mut(output.pixels_mut(), input.width())
             .enumerate()

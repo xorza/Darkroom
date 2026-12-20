@@ -54,7 +54,6 @@ impl FitModel {
     }
 }
 
-/// The final fit of one model.
 #[derive(Debug)]
 pub(crate) struct FinalFit {
     /// The warp, the pairs it was fitted to with their residuals in target pixels, and their RMS.

@@ -21,7 +21,6 @@ pub struct LocalGeometry {
 }
 
 impl LocalGeometry {
-    /// The decomposition of `jacobian`.
     pub(crate) fn of(jacobian: DMat2) -> Self {
         let [a, c] = jacobian.x_axis.to_array();
         let [b, d] = jacobian.y_axis.to_array();

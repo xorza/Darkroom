@@ -1,30 +1,15 @@
-//! Vector kernels written once, for every CPU.
+//! Write each [`Kernel`] once, generic over an [`Isa`] token. [`Kernel::dispatch`] selects
+//! [`IsaTier::widest`] at compile time. The baseline is AVX2 with FMA on x86_64 (required at build
+//! time), NEON on aarch64 and `Portable` lane loops elsewhere.
 //!
-//! A kernel implements [`Kernel`]. Its body is generic over an [`Isa`] — a zero-sized token for an
-//! instruction set — and [`Kernel::dispatch`] runs it on [`IsaTier::widest`]: its architecture's
-//! baseline, `Avx2Fma` (x86-64-v3) on `x86_64` and `Neon` on aarch64, or `Portable` lane loops on
-//! any other CPU. No CPU is checked at run time: the x86 build refuses to compile without AVX2 and
-//! FMA.
+//! Logical vectors are always 256 bits, one AVX2 register or two NEON registers. Tails and
+//! reductions therefore share a lane order. Results match bit for bit across backends except for
+//! NaN signs and payloads. Tests compare hardware overrides to `Portable` operation by operation.
 //!
-//! Every Isa has the same logical width — [`F32_LANES`] f32 lanes, [`F64_LANES`] f64 lanes,
-//! [`U8_LANES`] bytes — whatever its registers hold: AVX2 keeps a vector in one register, NEON in
-//! two. The lane split, the tails, the reduction order and every crossover are therefore one
-//! choice rather than one per CPU, and every op is specified to the bit. A kernel built from these
-//! ops alone computes the same values on every Isa — the same bits, save a NaN's sign and payload,
-//! which IEEE 754 leaves to the hardware.
-//!
-//! An op is the one place an Isa differs. A vector type's ops are each Isa's own instructions. An
-//! op over several vectors or a pixel layout has a body in [`Isa`], its definition in plain lane
-//! loops, which `Portable` takes as it is; a hardware Isa overrides it where its instructions beat
-//! that, as NEON's structure loads or x86's byte shuffles do. The tests hold each hardware Isa to
-//! `Portable` op by op, so a kernel never branches on the Isa, and an override never changes a
-//! result.
-//!
-//! Kernels hold no `unsafe`: loads take a `&[f32; 8]` from `as_chunks` or a checked slice.
-//! Everything [`Kernel::run`] reaches is `#[inline(always)]`, as a kernel is monomorphized in its
-//! caller's crate and an op left out of line costs a call per vector. A closure cannot carry the
-//! attribute, so a kernel calls a gather or a load in place, not through a closure it calls more
-//! than once, which the compiler may leave out of line.
+//! Kernels use safe loads from fixed-size arrays obtained through `as_chunks` or checked slices.
+//! Inline operations reached by [`Kernel::run`] with `#[inline(always)]` to avoid a cross-crate
+//! call per vector. Call repeated loads and gathers directly because closures cannot carry that
+//! attribute.
 
 #[expect(
     clippy::disallowed_types,

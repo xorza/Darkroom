@@ -212,7 +212,6 @@ impl Serialize for Properties<'_> {
     }
 }
 
-/// The schema of `null`.
 struct Null;
 
 impl Serialize for Null {

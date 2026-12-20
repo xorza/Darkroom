@@ -36,7 +36,6 @@ impl BreakerUi {
         self.stroke.reset();
     }
 
-    /// Whether a scribble is in flight.
     pub(crate) const fn in_flight(&self) -> bool {
         self.stroke.in_flight()
     }

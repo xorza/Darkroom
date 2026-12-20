@@ -7,8 +7,7 @@ use std::task::{Context, Poll, ready};
 
 use crate::runtime::shared_any_state::SharedAnyState;
 
-/// An event's implementation. Every event has one: it is an argument of
-/// [`FuncBuilder::event`](crate::FuncBuilder::event).
+/// An event's implementation.
 #[derive(Clone)]
 pub struct EventLambda(Arc<dyn Fn(SharedAnyState) -> EventFires + Send + Sync>);
 

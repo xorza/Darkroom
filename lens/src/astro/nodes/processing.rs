@@ -1,8 +1,5 @@
-//! Per-frame astronomical processing nodes.
-//!
-//! Each takes an image and its config: one input that holds a preset or a
-//! wired detailed config, or for an op with a few plain knobs those knobs as
-//! inputs of their own.
+//! Per-frame nodes accept a preset or wired config. Simple operations expose their controls
+//! directly.
 
 use std::{fmt, mem};
 

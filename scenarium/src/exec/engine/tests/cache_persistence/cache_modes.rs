@@ -437,7 +437,6 @@ async fn missing_codec_skips_disk_cache_instead_of_panicking() {
     let dir = TempDir::new("missing-codec");
     let recompute = Calls::default();
 
-    // Run 1 (codec present): computes and writes the Blob to disk.
     let mut e = TestEngine::over(build(true, &recompute)).with_disk_store(dir.path());
     e.run_sinks().await;
     assert_eq!(recompute.count(), 1, "the cold run computes");

@@ -176,7 +176,6 @@ fn rgb_planes<T: Sample, const N: usize>(pixels: &Buffer2<[T; N]>) -> PlanarImag
     PlanarImage::new_rgb(pixels.channel_planes::<f32, 3>(T::to_unit))
 }
 
-/// Why an image of `desc` has no `N` planes of `T`.
 const fn planes_refused<T: Stored<N>, const N: usize>(desc: InterleavedDesc) -> PlanesError {
     PlanesError::Mismatch {
         color_format: desc.color_format(),

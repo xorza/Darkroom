@@ -21,7 +21,6 @@ pub struct ImageError {
 }
 
 impl ImageError {
-    /// The load of `path` that failed for `kind`.
     pub(crate) fn new(path: &Path, kind: impl Into<LoadError>) -> Self {
         Self {
             path: path.to_path_buf(),

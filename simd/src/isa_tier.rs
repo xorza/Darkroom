@@ -11,13 +11,9 @@ use crate::backend::neon::Neon;
 use crate::backend::portable::Portable;
 use crate::kernel::Kernel;
 
-/// One Isa of this architecture, holding its token. An `IsaTier` exists only for an Isa this CPU
-/// runs, so running a kernel on one needs no further check.
-///
-/// The one list of Isas: [`Kernel::dispatch`] takes [`IsaTier::widest`], and the tests walk every
-/// tier the CPU has, so an Isa cannot be dispatched to without being tested. Its Isas differ by
-/// architecture, so they are a private enum: a caller has the same API on every CPU and no
-/// variant to match on.
+/// A supported instruction set with its token. [`Kernel::dispatch`] and tests share the same tier
+/// list, so every dispatch target gets tested. Private variants keep the API uniform across
+/// architectures.
 #[derive(Debug, Clone, Copy)]
 pub struct IsaTier(Tier);
 

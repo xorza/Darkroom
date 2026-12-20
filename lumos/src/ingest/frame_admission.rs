@@ -39,7 +39,6 @@ pub(crate) struct FrameAdmission<'a> {
 }
 
 impl<'a> FrameAdmission<'a> {
-    /// The admission of `frame_count` frames of `desc`.
     pub(crate) fn new(desc: PlanarDesc, frame_count: usize, cancel: &'a CancelToken) -> Self {
         Self {
             desc,

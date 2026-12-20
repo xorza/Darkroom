@@ -10,10 +10,8 @@ use crate::internals::gpu::test_gpu;
 use crate::internals::image_diff::assert_matches_cpu;
 use crate::ops::affine_warp::{AffineWarp, FilterMode};
 
-/// Every format against the CPU reference. Nearest sampling picks a pixel on a rounding
-/// boundary, which a few ULP of position can move, so it runs only where every sample
-/// position is exact — the identity and a doubling; bilinear is continuous in the
-/// position and runs under a rotation and a shrink as well.
+/// A few ULP can change the nearest pixel, so test nearest only at exact positions (identity and
+/// doubling). Bilinear sampling is continuous and also covers rotation and shrinking.
 #[test]
 fn gpu_matches_cpu() {
     let Some(gpu) = test_gpu() else {

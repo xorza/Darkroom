@@ -44,7 +44,6 @@ struct ResolveCase<'a> {
     expected: &'a [PointMatch],
 }
 
-/// `reference` paired with `target` at `confidence`.
 const fn resolved(reference: usize, target: usize, confidence: f64) -> PointMatch {
     PointMatch {
         idxs: MatchIdxs { reference, target },

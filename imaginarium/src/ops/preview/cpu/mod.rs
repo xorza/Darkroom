@@ -49,12 +49,8 @@ fn target(params: &Preview) -> USize2 {
     USize2::new(params.size.width.max(1), params.size.height.max(1))
 }
 
-/// A source sample type: the sum a footprint accumulates in, and how a footprint's sum turns
-/// into an output byte.
-///
-/// Integer samples sum exactly in `u64` and narrow by an exact rational rounding; `f32` sums in
-/// `f64`. Either way the byte is the footprint mean narrowed as [`Sample::convert`] narrows a
-/// single value — so a one-pixel footprint is exactly the format conversion.
+/// Match [`Sample::convert`] for one-pixel footprints. Use exact `u64` sums and rational rounding
+/// for integers, and `f64` sums for float samples.
 trait PreviewSample: Sample {
     type Sum: Copy + Default + AddAssign + PartialEq;
     fn widen(self) -> Self::Sum;
@@ -228,7 +224,6 @@ fn typed<T: PreviewSample, const N: usize>(
     })
 }
 
-/// The preview of `N` `f32` planes of `size`.
 fn planar<const N: usize>(planes: [&[f32]; N], size: USize2, target: USize2) -> InterleavedImage {
     fill(size, target, |rows, cols| {
         let mut sum = [0.0f64; N];

@@ -49,7 +49,6 @@ pub(super) struct CornerLattice {
     rows: [LatticeRow; 2],
 }
 
-/// One lattice row of a [`CornerLattice`].
 #[derive(Debug, Default)]
 struct LatticeRow {
     /// `k + 1` for a point mapped for lattice row `k`, 0 for one not mapped this frame.

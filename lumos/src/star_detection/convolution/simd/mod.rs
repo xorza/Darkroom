@@ -32,7 +32,6 @@ impl<'a> RowRing<'a> {
         Self { rows, size }
     }
 
-    /// Image row `n`.
     #[inline]
     fn row(self, n: usize) -> &'a [f32] {
         let width = self.size.width;

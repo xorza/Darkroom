@@ -48,7 +48,6 @@ fn distortion_map_translation() {
     );
 }
 
-/// `DistortionMap::get` returns None for out-of-bounds indices.
 #[test]
 fn distortion_map_get_out_of_bounds() {
     let source = square_source_4();
@@ -84,7 +83,6 @@ fn distortion_map_interpolation() {
     assert_near(d_mid, shift, EXACT_PX);
 }
 
-/// `DistortionMap` with non-uniform distortion: verify gradient.
 #[test]
 fn distortion_map_non_uniform_gradient() {
     let mut source = Vec::new();

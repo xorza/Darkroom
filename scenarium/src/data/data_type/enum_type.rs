@@ -45,7 +45,6 @@ impl EnumType {
         &self.variants
     }
 
-    /// Whether `name` is one of the variants.
     pub(crate) fn has_variant(&self, name: &str) -> bool {
         self.variants.iter().any(|variant| variant == name)
     }

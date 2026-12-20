@@ -12,7 +12,6 @@ use crate::graph::subscription::Subscription;
 use crate::identity::program_id::ProgramId;
 use crate::identity::{EventPort, GraphId, InputPort, NodeId, OutputPort};
 
-/// Every graph validation returns this.
 pub(crate) type ValidationResult<T> = Result<T, GraphValidationError>;
 
 /// Why a [`DetachedNode`](crate::DetachedNode) record was refused.

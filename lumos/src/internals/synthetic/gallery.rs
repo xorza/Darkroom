@@ -58,7 +58,6 @@ fn demo_field(size: USize2, bg: BgField, seed: u64) -> Scene {
     )
 }
 
-/// A checkerboard of `cell_size` cells alternating `value_a` and `value_b`.
 fn checkerboard(size: USize2, cell_size: usize, [value_a, value_b]: [f32; 2]) -> Buffer2<f32> {
     let mut pixels = vec![0.0f32; size.pixel_count()];
     for y in 0..size.height {

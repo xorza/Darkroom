@@ -38,7 +38,6 @@ use crate::core::edit::step::set_subscription::SetSubscription;
 use crate::core::edit::step::set_ties::SetTies;
 use crate::core::edit::step::undo_step::UndoStep;
 
-/// `step` on the main graph.
 const fn main(step: GraphStep) -> UndoStep {
     UndoStep::Graph {
         graph: GraphId::Main,

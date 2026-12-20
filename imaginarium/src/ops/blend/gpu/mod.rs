@@ -7,7 +7,6 @@ use crate::gpu::packed_layout::PackedLayout;
 use crate::ops::blend::Blend;
 use crate::ops::blend::pipeline;
 
-/// The GPU path behind [`Blend::apply_gpu`].
 pub(super) fn apply(
     params: Blend,
     gpu: &Gpu,

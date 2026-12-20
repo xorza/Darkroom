@@ -25,7 +25,6 @@ pub(crate) struct Gradient {
 }
 
 impl Gradient {
-    /// Add the gradient to `pixels`.
     pub(crate) fn add_to(self, pixels: &mut Buffer2<f32>) {
         let Self {
             start: level_start,
@@ -78,7 +77,6 @@ impl Vignette {
         self.center + (self.edge - self.center) * t
     }
 
-    /// Add the vignette to `pixels`.
     pub(crate) fn add_to(self, pixels: &mut Buffer2<f32>) {
         let size = pixels.size();
         for y in 0..size.height {

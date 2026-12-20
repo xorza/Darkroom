@@ -1,10 +1,5 @@
-//! A dedicated background tokio runtime: the one route to building one outside `common`, as
-//! `clippy.toml` holds.
-//!
-//! An owner builds one, `enter`s it just long enough to construct its tokio-spawning inner
-//! value, then holds it for its `Drop` — dropping the runtime shuts down the threads that value's
-//! tasks run on. The wrapper exists to make that drop order a property of the type rather than a
-//! comment on a field: declared after the value, so it drops after it.
+//! The workspace builds background Tokio runtimes here. The runtime must outlive the value
+//! constructed inside it, since dropping it stops that value's tasks. Field order enforces this.
 
 use tokio::runtime::{Builder, Runtime};
 
@@ -28,10 +23,10 @@ pub struct BgRuntime {
 }
 
 impl BgRuntime {
-    /// Build a fresh multi-thread runtime with all drivers enabled, its `threads` named `name`.
-    /// The counts are the owner's to state: tokio's own are a worker a core and 512 blocking
-    /// threads ([`Builder`](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html)).
-    /// The OS failing to start it panics, naming it, as a thread that cannot start does.
+    /// Starts a named Tokio runtime with all drivers enabled. Explicit counts avoid Tokio's
+    /// defaults of one worker per core and 512 blocking threads
+    /// ([`Builder`](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html)). Panics on
+    /// startup failure.
     pub fn new(name: impl Into<String>, threads: BgThreads) -> Self {
         let name = thread::checked_name(name);
         let runtime = Builder::new_multi_thread()

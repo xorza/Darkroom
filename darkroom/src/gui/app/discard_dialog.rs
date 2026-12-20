@@ -142,11 +142,8 @@ impl DiscardOutcome {
 /// Render the modal over the current frame. `file_name` names the document in the prompt (`None`
 /// for a never-saved one) and `tail` finishes the sentence for the guarded transition.
 ///
-/// The question in bold over what a discard costs in the muted ink, as macOS's alert sets its
-/// message over its informative text; then the commands on a footer band, the checkbox at its
-/// left, as Windows' task dialog seats its verification checkbox beside the buttons. The buttons
-/// sit at the right in one order on every platform, Save last in the accent, and Save takes the
-/// focus as the dialog opens, so Return presses it, as a dialog's default button does.
+/// The message follows macOS alerts; the footer checkbox follows Windows task dialogs. Save is
+/// the default button, so Return activates it.
 fn show(ui: &mut Ui, theme: &Theme, file_name: Option<&str>, tail: &str) -> DiscardOutcome {
     let title = match file_name {
         Some(name) => ui.fmt(format_args!("Save changes to “{name}” before {tail}?")),
@@ -226,11 +223,9 @@ fn show(ui: &mut Ui, theme: &Theme, file_name: Option<&str>, tail: &str) -> Disc
                         }
                     });
             });
-        // Save holds the focus as the dialog opens, so Return presses it.
         if resp.opened {
             ui.set_focus(save_wid());
         }
-        // Esc / backdrop click dismisses the modal — treat as Cancel.
         if resp.close == Some(OverlayClose::Dismissed) {
             choice = DiscardChoice::Cancel;
         }

@@ -5,13 +5,8 @@ use common::USize2;
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::planar::planar_image::PlanarImage;
 
-/// A downscaled `RGBA_U8` preview of an image in one fused pass: area-average downscale and
-/// format conversion at once.
-///
-/// Each output pixel box-averages the source pixels in its footprint, which reads every source
-/// pixel once and, unlike bilinear's 4 taps, does not alias when shrinking. Mono and RGB sources
-/// get an opaque alpha. A source with alpha weighs each pixel's color by its alpha, so a transparent
-/// pixel lends a footprint no color.
+/// Box-average and convert to `RGBA_U8` in one pass to avoid undersampling during reduction. Mono
+/// and RGB get opaque alpha. Alpha-weighted color excludes fully transparent pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct Preview {
     pub size: USize2,

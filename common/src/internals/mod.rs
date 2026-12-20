@@ -78,10 +78,9 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Where a test's temporaries go: [`FileSystem::disk_temp_dir`]. On disk, not on the tmpfs `/tmp`
-/// of current Linux distributions: a frame-sized fixture there spends RAM, and lumos's frame store refuses
-/// to spill to a memory-backed directory at all. Straight in the temporary directory, without a
-/// root of its own, which a second user of a shared `/var/tmp` could not write into.
+/// Use [`FileSystem::disk_temp_dir`] directly. A private root under a shared temp directory can
+/// exclude other users. A tmpfs would charge fixtures to RAM and prevent the frame store from
+/// spilling.
 pub(crate) fn temp_root() -> &'static Path {
     static ROOT: LazyLock<PathBuf> = LazyLock::new(|| {
         FileSystem::disk_temp_dir().expect("a temporary directory on disk: set `TMPDIR` to one")

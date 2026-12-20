@@ -108,7 +108,6 @@ fn relative_to(value: &str, folder: &Path) -> Option<String> {
     })
 }
 
-/// Whether `map` changes any path of `document`.
 fn any_path<T>(document: &Document, mut map: impl FnMut(&str) -> Option<T>) -> bool {
     let mut any = false;
     document.for_each_path(|_, value| any |= map(value).is_some());

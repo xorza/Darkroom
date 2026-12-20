@@ -231,7 +231,6 @@ impl Preferences {
         })
     }
 
-    /// Write the preferences to `path`.
     fn save_to(&self, path: &Path) -> Result<(), PreferencesSaveError> {
         let bytes = SerdeFormat::Ron.serialize(self)?;
         // A first run has no configuration directory, and publication needs it to place its

@@ -14,7 +14,6 @@ use crate::gui::pane::graph_ui::internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 
-/// Modifiers with Ctrl and Shift as given.
 fn held(ctrl: bool, shift: bool) -> Modifiers {
     let mut mods = Modifiers::NONE;
     mods.set(Modifiers::CTRL, ctrl);
@@ -178,7 +177,6 @@ fn a_line_across_a_tie_joins_it() {
     assert_eq!(*to, [ItemId::Tie(tie)].into_iter().collect());
 }
 
-/// A line across nothing ties nothing.
 #[test]
 fn a_line_across_nothing_ties_nothing() {
     let Crossed { mut h, .. } = crossed(false);

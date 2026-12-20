@@ -10,10 +10,8 @@ use crate::identity::FuncId;
 /// A digest of a func's ports: each input's and output's id and type, and each event's id, in
 /// order.
 ///
-/// A saved node names its func by id alone and its wiring names ports by id, so no document holds
-/// this. It keys what a run keeps of a node across installs and processes: its cached values and
-/// its state. A func whose ports changed, a port added, moved or retyped, keys none of what the
-/// previous ports produced. A port's name decides nothing a run reads, so a rename keeps the key.
+/// Keys cached values and state across installs and processes. Port changes invalidate the key;
+/// renames do not.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct FuncSignature([u8; 32]);
 
@@ -47,7 +45,6 @@ impl FuncSignature {
         Self(*hasher.finalize().as_bytes())
     }
 
-    /// The digest's bytes, for a fold that keys on the signature.
     pub(crate) const fn bytes(&self) -> &[u8; 32] {
         &self.0
     }

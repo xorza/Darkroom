@@ -1,43 +1,13 @@
-//! Shared leaf utilities: the pieces more than one crate in the workspace
-//! needs and none of them owns. It depends on nothing in-tree, so everything
-//! here has to make sense without knowing what a node graph or an image is.
+//! Shared utilities independent of the graph and image crates.
 //!
-//! The published surface is narrower than the export list looks: most names are reached through a
-//! handful of entry points rather than imported:
+//! Workspace I/O and thread creation go through `common`, enforced by `clippy.toml`. [`par`]
+//! rejects nested parallel loops so [`PerWorker`] scratch stays exclusive.
 //!
-//! - [`CancelToken`] — cooperative cancellation, shared across worker threads.
-//! - [`SerdeFormat`] and its [`serialize`](SerdeFormat::serialize) /
-//!   [`deserialize`](SerdeFormat::deserialize) — the one format-tagged codec
-//!   every document and sidecar in the workspace is written with;
-//!   [`serialize_into`](SerdeFormat::serialize_into) appends to a buffer the
-//!   caller keeps.
-//!   [`SerializeError`] and [`DeserializeError`] appear in those signatures;
-//!   nothing imports them to construct one.
-//! - [`Introspect`] / [`IntrospectEnum`] and the [`FieldDesc`] … [`FieldValue`]
-//!   vocabulary — generic struct description, which is how a config struct
-//!   becomes editor UI. Under the `introspect-derive` feature the matching
-//!   derives expand to `::common::…` paths through every one of them, so
-//!   [`IntrospectInteger`], [`IntrospectFloat`] and [`IntrospectError`] are
-//!   exported for generated code to name rather than for hand-written `use`s.
-//! - [`JsonSchema`], in [`json_schema`], for a tool's input as its caller writes it; derived under
-//!   the `json-schema-derive` feature.
-//! - The one route outside `common` to what the program does beyond its own memory:
-//!   [`fs`] for the file system, with atomic publication, [`FileIdentity`], [`TempDir`] and,
-//!   beside it, [`MappedFile`] and [`ScratchFile`]; [`env`](mod@env) for the environment;
-//!   [`process`] for other processes; [`thread`], [`task`] and [`BgRuntime`] for a new
-//!   thread or runtime; [`par`] for parallel work; [`SystemMemory`], [`ProcessMemory`],
-//!   [`FileSystem`] and [`UserCache`] for what the system states. The workspace's `clippy.toml`
-//!   refuses the direct calls everywhere else.
-//! - Parallel work: [`par`] starts every parallel loop, and panics when a loop's body would start
-//!   another; [`PerWorker`] is the scratch such a body takes.
+//! [`SerdeFormat`] handles documents and sidecars. [`Introspect`] maps config fields to editor
+//! controls, and [`JsonSchema`] describes tool inputs. Their derives use the `introspect-derive`
+//! and `json-schema-derive` features respectively.
 //!
-//! [`ErrorChain`] is how every report prints an error: the error and each cause under it.
-//! [`Id`], [`FloatExt`], [`Libm`] and [`is_debug`] stand on their own, as do [`Buffer2`], the row-major 2D
-//! grid, and its geometry: [`USize2`] and [`USizeRect2`], with points as `glam`'s `USizeVec2`.
-//! `glam` is re-exported whole, as those signatures name its types.
-//! `TempFile` and the `internals` module are test scaffolding, gated behind
-//! the `internals` feature so they never enter a release build, as is `bench`, the policy every
-//! crate's benches share: a case's kind and the sampling of its group.
+//! `internals` enables test fixtures and shared benchmark policy.
 
 #![deny(unsafe_code)]
 // The one `thread_local!` is test-only: `WorkerPool` marks the worker whose body is top-level code.

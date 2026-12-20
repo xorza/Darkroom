@@ -3,15 +3,12 @@
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_input::CanvasInput;
 
-/// The graph canvas before its geometry is settled: the graph, plus what this
-/// frame's input means on it.
+/// The graph canvas and this frame's input before geometry settles.
 ///
-/// The level of the context chain, between the [`GraphCtx`] and the
-/// [`CanvasCtx`](crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx), which adds the geometry. The
-/// three input steps that run *before*
+/// Between [`GraphCtx`] and [`CanvasCtx`](crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx),
+/// which adds geometry. Pan/zoom, group drag and tie knob input run before
 /// [`CanvasGeometry::rebuild`](crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry::rebuild)
-/// — pan/zoom, the group drag's advance and the tie knob's turn — take this, so they read the
-/// frame's input without a geometry someone is still writing.
+/// and use this context to avoid reading geometry while it is being written.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct UnsettledCtx<'a> {
     graph_ctx: GraphCtx<'a>,

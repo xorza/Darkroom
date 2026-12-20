@@ -7,9 +7,8 @@ use crate::image::error::FrameDescError;
 
 /// The longest side a frame may have, 2³⁰ px — tens of thousands of times a large sensor's.
 ///
-/// Pixel addressing in the resampler and the detector runs in `i32` lanes, and a side this far
-/// under `i32::MAX` leaves every coordinate, and a kernel's reach past either edge, inside that
-/// range. The decoders refuse a larger image before it is one.
+/// The resampler and detector address pixels in `i32` lanes. This limit leaves coordinates and
+/// kernel reach past either edge within range. Decoders refuse larger images.
 pub const MAX_SIDE: usize = 1 << 30;
 
 /// The descriptor of a frame of `size` and `layout`, or why there is none: no planar image has

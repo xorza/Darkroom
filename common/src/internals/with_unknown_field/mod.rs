@@ -13,10 +13,8 @@ pub struct WithUnknownField {
 }
 
 impl WithUnknownField {
-    /// `text`, pretty RON, once for each struct with named fields it holds, in the order they
-    /// open: a struct opens on a line that ends in `(` and whose next line of code, past blank
-    /// lines and comments, names a field, as a pretty writer lays one out. A tuple or a newtype
-    /// struct, whose next line names none, takes no field.
+    /// Yield one copy of pretty RON per named struct, in opening order. The first code line after
+    /// `(` must name a field, which excludes tuples and newtypes.
     pub fn each_struct(text: &str) -> Vec<Self> {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         (0..lines.len())

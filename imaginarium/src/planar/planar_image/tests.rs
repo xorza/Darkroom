@@ -113,10 +113,8 @@ fn a_fourth_plane_is_refused() {
     );
 }
 
-/// Every format planes hold goes into `f32` planes and back into its own format byte for byte,
-/// borrowed and taken: `u8` and `u16` values survive `f32` exactly. A format with alpha is
-/// refused, and its named drop gives the planes of its color channels. Every format's planes are
-/// those of its `f32` conversion, bit for bit.
+/// `f32` represents every `u8` and `u16` sample value precisely enough for a byte-exact round trip.
+/// Sources with alpha require explicit removal.
 #[test]
 fn each_format_round_trips_through_the_planes_or_is_refused() {
     for format in ColorFormat::ALL {

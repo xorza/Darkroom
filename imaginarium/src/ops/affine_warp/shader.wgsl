@@ -1,8 +1,5 @@
-// Affine resampling of a tightly-packed image, one invocation per output pixel.
-//
-// Channel values interpolate in their own units, as on the CPU, and narrow back
-// through `pack`. Sub-word elements are ORed into the output, which the host
-// clears first; a pixel's elements may share a word with its neighbours'.
+// One invocation per output pixel. Interpolate in native units. Adjacent pixels can share a word,
+// so OR sub-word samples into host-cleared output.
 
 struct Params {
     // Inverse transform: output pixel centre → input position.

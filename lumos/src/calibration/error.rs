@@ -228,7 +228,6 @@ impl From<AdmissionError> for MasterStackError {
     }
 }
 
-/// A cancelled stack.
 impl From<Cancelled> for MasterStackError {
     fn from(cancelled: Cancelled) -> Self {
         Self::Stack(cancelled.into())

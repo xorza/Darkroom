@@ -1,7 +1,4 @@
-//! Image registration module for astronomical image alignment.
-//!
-//! This module provides star-based image registration using triangle matching
-//! and RANSAC for robust transformation estimation.
+//! Star-based image registration using triangle matching and RANSAC.
 //!
 //! # Quick Start
 //!
@@ -12,7 +9,6 @@
 //! # -> Result<(), Box<dyn std::error::Error>> {
 //! let registrar = Registrar::checked(RegistrationConfig::default())?;
 //!
-//! // Register stars from two images
 //! let result = registrar.register(ref_stars, target_stars)?;
 //! println!(
 //!     "Matched {} stars, RMS = {:.2}px",
@@ -20,7 +16,6 @@
 //!     result.rms_error_px()
 //! );
 //!
-//! // Reproject the target onto the reference's grid, into a new image
 //! let aligned = WarpConfig::default().warp(target_image, result.warp());
 //! # Ok(())
 //! # }

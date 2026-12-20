@@ -13,7 +13,6 @@ use common::Libm;
 /// Scores a hypothesis's residuals by the truncated Welsch loss of the module docs.
 #[derive(Debug)]
 pub(super) struct WelschScorer {
-    /// `σ²_max`.
     max_sigma_sq: f64,
     /// The loss of a point past the threshold.
     outlier_loss: f64,

@@ -28,7 +28,6 @@ fn filter_config() -> FilterConfig {
     }
 }
 
-/// `n` clean stars of FWHM `fwhm`.
 fn clean(n: usize, fwhm: f32) -> Vec<Star> {
     (0..n)
         .map(|_| Star::at(DVec2::ZERO).with_fwhm(fwhm))

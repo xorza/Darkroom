@@ -7,10 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A fresh, empty directory, removed with everything under it when the value drops.
-///
-/// Holding the directory in a value ties its lifetime to its owner's: an owner that made its own
-/// path had to remember to clean up on every exit, the panicking one included.
+/// An empty directory removed recursively on drop, including during unwinding.
 #[derive(Debug)]
 pub struct TempDir(PathBuf);
 
@@ -46,13 +43,12 @@ impl Drop for TempDir {
     }
 }
 
-/// The next name in `parent` for `tag`: the process id separates processes, and the counter the
-/// names one process asks for. [`TempDir`] and the test `TempFile` share it, so the two cannot
-/// pick one name.
+/// The process ID separates processes. A shared counter keeps [`TempDir`] and test `TempFile` names
+/// distinct within one process.
 ///
 /// # Panics
 ///
-/// When `tag` holds a character [`TempDir::create_in`] refuses.
+/// When `tag` contains a character [`TempDir::create_in`] refuses.
 pub(crate) fn candidate(parent: &Path, tag: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     assert!(

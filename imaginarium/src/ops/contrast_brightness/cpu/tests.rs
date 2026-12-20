@@ -10,7 +10,6 @@ use crate::ops::contrast_brightness::{ContrastBrightness, cpu};
 use common::USize2;
 use simd::IsaTier;
 
-/// Builds a single-row image from raw channel bytes.
 fn image_from_channels(format: ColorFormat, width: usize, bytes: Vec<u8>) -> InterleavedImage {
     let desc = InterleavedDesc::new(USize2::new(width, 1), format);
     assert_eq!(
@@ -186,10 +185,8 @@ fn alpha_survives_every_alpha_format() {
     }
 }
 
-/// Brightness ±1 saturates every color channel of an integer format at its maximum or at zero
-/// under every clamp, and moves an `f32` channel by exactly ±1 to where its clamp holds it: past
-/// 1 and below 0 under `None`, at 0 from below under `Black`, within `[0, 1]` under
-/// `BlackAndWhite`. Alpha is exempt.
+/// Brightness ±1 saturates integer colors under every clamp. Float colors shift by ±1 before
+/// clamping. Alpha stays unchanged.
 #[test]
 fn extreme_brightness_saturates_integers_and_moves_floats() {
     for (format, clamp) in ColorFormat::ALL
@@ -244,13 +241,10 @@ fn channel_values(image: &InterleavedImage) -> Vec<f32> {
     }
 }
 
-/// Contrast-only, brightness-only, combined, and clamp-heavy.
 const PARAM_SWEEP: [(f32, f32); 4] = [(2.0, 0.0), (1.0, 0.2), (1.5, 0.1), (0.5, -0.8)];
 
-/// Every tier's kernel agrees with the scalar reference bit for bit, floats included: both
-/// evaluate the same affine in the same order. Width 3 is shorter than any step, 17 whole steps
-/// and a partial one. The float images carry NaN, the infinities, out-of-range values and a
-/// negative zero, in the alpha lanes too, which a kernel keeps as they are, under every clamp.
+/// Width 3 is shorter than any step, while 17 leaves a tail. Exceptional floats in alpha must
+/// survive every clamp.
 #[test]
 fn every_tier_matches_the_scalar_reference() {
     for tier in IsaTier::supported() {
@@ -292,7 +286,6 @@ fn every_tier_matches_the_scalar_reference() {
     }
 }
 
-/// The scalar reference over every row of `input`, past the kernels.
 fn scalar(op: ContrastBrightness, input: &InterleavedImage) -> InterleavedImage {
     let mut output = input.clone();
     let format = input.desc().color_format();

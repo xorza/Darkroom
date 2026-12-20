@@ -167,7 +167,6 @@ impl SyntheticStar {
         (f64::from(self.amplitude) * self.profile.shape_at(f64::from(dx), f64::from(dy))) as f32
     }
 
-    /// This star as its pixels record it.
     pub(crate) fn pixels(self) -> StarPixels {
         StarPixels {
             star: self,

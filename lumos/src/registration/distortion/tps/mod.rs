@@ -170,7 +170,6 @@ impl ThinPlateSpline {
         self.norm.denormalize(DVec2::new(tx, ty))
     }
 
-    /// [`Self::transform`] of every point.
     fn transform_points(&self, points: &[DVec2]) -> Vec<DVec2> {
         points.iter().map(|&p| self.transform(p)).collect()
     }

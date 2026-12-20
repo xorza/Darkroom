@@ -907,7 +907,6 @@ fn repair_ties(view: &mut GraphView, held: &CoreGraph, push: &mut impl FnMut(Vie
     });
 }
 
-/// Whether `graph` holds `node_id` as a preview node.
 fn is_preview_node(graph: &CoreGraph, node_id: NodeId) -> bool {
     graph
         .find(node_id)

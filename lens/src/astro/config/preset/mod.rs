@@ -1,8 +1,4 @@
-//! The preset a processing node offers on its config input.
-//!
-//! The input carries a detailed config's wire type and a picker over a
-//! fieldless enum: unwired, it holds a pick; wired, the config. One input, so
-//! a run and the editor read it the same way.
+//! A single config input accepts a preset when unwired and a detailed config over a wire.
 
 use std::fmt;
 

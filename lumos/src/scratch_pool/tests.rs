@@ -37,8 +37,6 @@ impl Scratch for Row {
     }
 }
 
-/// An acquire from an empty pool builds; a dropped lease is shelved and the next acquire hands
-/// back that same allocation, contents and all; two leases at once are two allocations.
 #[test]
 fn a_dropped_lease_is_the_next_acquire() {
     let pool: ScratchPool<Buffer2<f32>> = ScratchPool::new(SMALL);
@@ -127,7 +125,6 @@ fn a_value_of_another_shape_is_never_shelved() {
     assert_eq!(pool.pooled(), 0);
 }
 
-/// A lease holds its share of the pool, so it outlives the pool handle it came from.
 #[test]
 fn a_lease_outlives_its_pool_handle() {
     let pool: ScratchPool<Row> = ScratchPool::default();
@@ -136,7 +133,6 @@ fn a_lease_outlives_its_pool_handle() {
     assert!(lease.0.is_empty());
 }
 
-/// `clear` drops the free values, so the next acquire builds afresh.
 #[test]
 fn clear_takes_values_out_of_the_pool() {
     let mut pool: ScratchPool<Row> = ScratchPool::new(2);
@@ -149,7 +145,6 @@ fn clear_takes_values_out_of_the_pool() {
     assert_eq!(pool.acquire().0, [0, 0], "built afresh after the clear");
 }
 
-/// A `Shapeless` type pools at the unit shape: built by `Default`, reused as it was left.
 #[test]
 fn shapeless_scratch_is_reused_as_it_was_left() {
     #[derive(Debug, Default)]

@@ -1,9 +1,5 @@
-//! Windows: a scratch file deleted when its last handle closes, the free space of a volume, the
-//! memory limits of the job object the process runs in, the cache under `%LOCALAPPDATA%`, and the
-//! shell's open of a URL;
-//! a replace in one step that holds when the destination is open and needs no directory sync, and
-//! the file's id and change time, which come from its handle, as `Metadata` does not expose them;
-//! the console of the terminal that started a GUI binary.
+//! Windows platform services. File identity and change time require a handle because `Metadata`
+//! omits them.
 
 use std::ffi::c_void;
 use std::fs::{File, Metadata, OpenOptions};

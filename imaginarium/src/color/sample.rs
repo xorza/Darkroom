@@ -18,7 +18,6 @@ pub(crate) trait Sample: Pod + Default + Debug + PartialEq + Send + Sync + 'stat
     const TYPE: SampleType;
     /// The value that stands for one: full intensity, and an opaque alpha.
     const FULL_SCALE: Self;
-    /// [`Self::FULL_SCALE`] as an `f32`.
     const FULL_SCALE_F32: f32;
 
     /// The stored value itself, exact for every integer of `u8` and `u16`.
@@ -196,10 +195,8 @@ mod tests {
         assert_eq!(f32::from_unit(1.5), 1.5);
     }
 
-    /// The f64 product is what the rule asks for: in `f32`, `x · 255` can round onto `k + ½` for
-    /// an input whose true product lies just past it, and ties-to-even then picks the wrong side.
-    /// `0x3C20_A0A1` is one: its true product is `2.50000009…`, which rounds to 3, while the `f32`
-    /// product is exactly 2.5, which ties to 2.
+    /// For `0x3C20_A0A1`, the true product with 255 is `2.50000009…` and rounds to 3. Multiplying
+    /// in `f32` gives exactly 2.5, which ties to 2.
     #[test]
     fn the_product_is_exact() {
         let x = f32::from_bits(0x3C20_A0A1);

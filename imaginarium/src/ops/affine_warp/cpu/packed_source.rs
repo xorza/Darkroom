@@ -12,7 +12,6 @@ use crate::interleaved::interleaved_image::InterleavedImage;
 /// `T` side by side.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PackedSource<'a, T> {
-    /// The samples, which a vector kernel gathers a tap's channels from.
     pub(super) pixels: &'a [T],
     pub(super) size: USize2,
 }
@@ -48,7 +47,6 @@ impl<'a, T: Sample> PackedSource<'a, T> {
         px
     }
 
-    /// The pixel nearest `pos`.
     #[inline]
     pub(super) fn nearest<const N: usize>(self, pos: Vec2) -> [f32; 4] {
         // `round_ties_even` matches WGSL `round`, which rounds halves to even.
@@ -57,7 +55,6 @@ impl<'a, T: Sample> PackedSource<'a, T> {
         self.read::<N>(x, y)
     }
 
-    /// The four pixels about `pos`, blended by its fraction.
     #[inline]
     pub(super) fn bilinear<const N: usize>(self, pos: Vec2) -> [f32; 4] {
         let fx0 = pos.x.floor();

@@ -12,10 +12,8 @@ use crate::logging::log_line::LogLine;
 use crate::logging::log_ring::LogRing;
 use crate::{ErrorChain, env};
 
-/// Takes `tracing` events and `log` records alike, the `log` records of palantir and wgpu among
-/// them: writes those its filter passes as lines to its output, and keeps every warning and error
-/// in its ring. Keeps no span: it refuses them all, as nothing in the workspace opens one and the
-/// spans of `ort` and `rmcp` carry nothing the lines show.
+/// Writes filtered `tracing` events and `log` records, retaining warnings and errors in the ring.
+/// Spans from `ort` and `rmcp` add nothing to the log lines.
 #[derive(Clone, Debug)]
 pub struct Logger {
     output: Option<Output>,
@@ -44,14 +42,13 @@ struct Output {
 }
 
 impl Logger {
-    /// Installs a logger as the process's `tracing` subscriber and `log` logger, filtered by
-    /// `RUST_LOG`, or by `fallback` when it is unset or names no directive, writing to `to` and
-    /// filling `ring`. A `RUST_LOG` the filter cannot read is reported once the logger is in, and
-    /// `fallback` filters in its place. A second install leaves the first in place.
+    /// Install once for both `tracing` and `log`. Use `fallback` when `RUST_LOG` is absent, empty
+    /// or invalid. Report a parse failure after installation. Later calls leave the first logger in
+    /// place.
     ///
     /// # Panics
     ///
-    /// Panics if `fallback` is not a filter, which is a constant at each call.
+    /// If `fallback` is invalid.
     pub fn install_from_env(fallback: &str, to: LogOutput, ring: Option<LogRing>) {
         let from_env = LogFilter::from_env_value(env::var_os("RUST_LOG"));
         let filter = match &from_env {

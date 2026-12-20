@@ -21,7 +21,6 @@ impl Themes {
         }
     }
 
-    /// The theme of `scheme`.
     pub(crate) const fn get(&self, scheme: ColorScheme) -> &Theme {
         match scheme {
             ColorScheme::Light => &self.light,

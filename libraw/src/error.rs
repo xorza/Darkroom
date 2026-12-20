@@ -7,10 +7,8 @@ use common::glam::USizeVec2;
 
 use crate::sys;
 
-/// Why LibRaw did not open, unpack or process a file.
-///
-/// Every variant describes the file or what LibRaw made of it: LibRaw hands the container's values
-/// through, so a truncated, corrupt or unusual file can produce any of them.
+/// Open, unpack and processing errors. LibRaw passes through container values, so malformed files
+/// can trigger any of these failures.
 #[derive(Debug, thiserror::Error)]
 pub enum LibrawError {
     /// LibRaw could not allocate its state.

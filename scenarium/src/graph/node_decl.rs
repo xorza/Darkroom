@@ -20,7 +20,6 @@ use crate::identity::{PortId, TriggerPort};
 pub enum NodeDecl<'a> {
     /// A library func or a special node's built-in.
     Func(&'a Func),
-    /// An instance of the compound.
     Instance(&'a CompoundDecl),
     /// The boundary node on `side` of `owner`'s graph.
     Boundary {

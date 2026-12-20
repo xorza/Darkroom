@@ -13,7 +13,6 @@ fn img(w: usize, h: usize, fmt: ColorFormat, bytes: Vec<u8>) -> InterleavedImage
 /// A source's format, width, height and bytes, the target, and the preview's bytes.
 type Row = (ColorFormat, usize, usize, Vec<u8>, USize2, Vec<u8>);
 
-/// `values` as the bytes of `T` samples.
 fn bytes_of<T: bytemuck::Pod>(values: &[T]) -> Vec<u8> {
     bytemuck::cast_slice(values).to_vec()
 }
@@ -184,7 +183,6 @@ fn test_same_size_is_the_conversion() {
     }
 }
 
-/// Every format reduces to a valid, correctly-sized `RGBA_U8` preview.
 #[test]
 fn test_all_formats_to_rgba8() {
     for format in ColorFormat::ALL {

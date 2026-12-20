@@ -69,10 +69,7 @@ fn write_to_folds_every_field_in_a_fixed_layout() {
     assert_eq!(folded(&identity), expected);
 }
 
-/// A rewrite that keeps the length and sets the mtime back keeps both, and moves the change
-/// time, which no call sets; a permission change moves it as well, and a file renamed into place
-/// moves the id. The system stamps the change time from a clock as coarse as Windows' 15.6 ms
-/// tick, so each step waits 20 ms past the last.
+/// Allow 20 ms between changes for clocks as coarse as the 15.6 ms Windows tick.
 #[test]
 fn a_rewrite_that_restores_the_mtime_moves_the_identity() {
     use std::fs::File;

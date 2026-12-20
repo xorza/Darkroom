@@ -25,10 +25,7 @@ impl OutputDemand {
     }
 }
 
-/// Everything a lambda is handed for one call: the shared context, its own persistent and
-/// event state, the resolved inputs, what the run demands of each output, and the buffer to
-/// write them into. One bundle rather than six ordered borrows, so adding invocation state
-/// doesn't rewrite every registered lambda.
+/// Invocation state is bundled so additions do not rewrite every registered lambda.
 ///
 /// `inputs` is `&mut` so a lambda can `std::mem::take` a value it wants to own — the
 /// executor never reads them again after the invoke, and a taken `Custom` value is uniquely
@@ -58,8 +55,7 @@ impl<T> AsyncLambdaFn for T where
 
 pub type AsyncLambda = dyn AsyncLambdaFn;
 
-/// A func's implementation. Every func has one: it is an argument of
-/// [`Func::builder`](crate::Func::builder), so no declaration can lack it.
+/// A func's implementation.
 #[derive(Clone)]
 pub struct FuncLambda(Arc<AsyncLambda>);
 

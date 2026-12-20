@@ -78,7 +78,6 @@ pub(crate) fn make_grid(cols: usize, rows: usize, spacing: f64) -> Vec<DVec2> {
     points
 }
 
-/// `points` through `transform`.
 pub(crate) fn apply_all(transform: &Transform, points: &[DVec2]) -> Vec<DVec2> {
     points.iter().map(|&p| transform.apply(p)).collect()
 }

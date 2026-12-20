@@ -102,7 +102,6 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
     );
 }
 
-/// The standing of a copy, from each arrangement of the three digests.
 #[test]
 fn a_copys_standing_reads_off_three_digests() {
     let digest = |name: &str| {

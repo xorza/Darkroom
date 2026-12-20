@@ -1,11 +1,10 @@
 //! The keywords that carry an image's [`SampleDomain`](crate::SampleDomain), quantization σ and
 //! saturation record through a lumos-written FITS file.
 //!
-//! The samples go out already normalized, with the scale they were normalized by as `BSCALE`, so
-//! every FITS reader gets the source's values back in the stated `BUNIT`. The rest of the domain is
-//! what no reader can recover from the data. Every field is written, the origin of an assumed
-//! scale included, so a reload gives back the same domain and a saved master stays commensurate
-//! with the frames it was made from.
+//! Normalized samples carry their divisor as `BSCALE`, letting FITS readers recover source values
+//! in the stated `BUNIT`. The remaining domain cannot be recovered from the data. Every field,
+//! including the origin of an assumed scale, is written so a reloaded master remains commensurate
+//! with its source frames.
 
 use fits_well::header::{Header, Keyword};
 use fits_well::image::Scaling;

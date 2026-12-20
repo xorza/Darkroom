@@ -101,17 +101,8 @@ pub fn derive_json_schema(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// `#[derive(IntrospectEnum)]` — the variant-list + string round-trip an enum
-/// field needs to be an `Introspect` field. The enum must be fieldless (unit
-/// variants only).
-///
-/// The strings are `snake_case` renderings of the variant names, generated
-/// here rather than delegated to `Display`/`FromStr`. They are the enum's
-/// **persisted** form — a consumer stores them in saved documents — so owning
-/// them keeps a `Display` impl written for humans, or a `serialize_all`
-/// attribute on some other derive, from silently changing what is on disk.
-/// Renaming a variant still changes its string; that is the one rename this
-/// derive cannot absorb.
+/// Derives `IntrospectEnum` for fieldless enums. Saved documents use `snake_case` variant names,
+/// independent of `Display` and other derives. Renaming a variant changes its persisted value.
 #[proc_macro_derive(IntrospectEnum, attributes(config))]
 pub fn derive_introspect_enum(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

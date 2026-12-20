@@ -87,7 +87,6 @@ fn no_two_commands_share_a_chord() {
         seen.push(label);
     }
     // File 5, the history 2, the selection's 7, the camera 5, Preferences, Close Tab, Run and
-    // Add Node, then Backspace.
     assert_eq!(seen.len(), 5 + 2 + 7 + 5 + 4 + 1);
 }
 

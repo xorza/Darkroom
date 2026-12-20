@@ -841,7 +841,6 @@ fn direction_ratio<V: F32x8>(a: V, b: V, floor: V) -> V {
     a / (a + b)
 }
 
-/// The color of a frame of `pattern` at Bayer phase `phase`.
 #[inline(always)]
 const fn phase_color(pattern: BayerPattern, phase: usize) -> usize {
     pattern.color_at(USizeVec2::new(phase % 2, phase / 2)).idx()

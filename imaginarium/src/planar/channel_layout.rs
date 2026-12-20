@@ -11,7 +11,6 @@ pub enum ChannelLayout {
 }
 
 impl ChannelLayout {
-    /// How many planes the layout holds.
     pub const fn count(self) -> usize {
         match self {
             Self::Mono => 1,
@@ -33,7 +32,6 @@ impl TryFrom<usize> for ChannelLayout {
     }
 }
 
-/// The interleaved channels of the layout's planes.
 impl From<ChannelLayout> for ChannelCount {
     fn from(layout: ChannelLayout) -> Self {
         match layout {

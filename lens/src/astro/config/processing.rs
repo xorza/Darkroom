@@ -1,15 +1,8 @@
-//! Which per-frame processing configs the editor can build, and the projections
-//! for the ones whose shape it cannot edit directly.
+//! Per-frame builder ports come from [`Introspect`] fields in lumos. The derived `TYPE_ID` persists
+//! in documents, while `DISPLAY_NAME` only labels the wire.
 //!
-//! Most are the lumos config itself: it derives [`Introspect`], so the builder node's ports are
-//! its fields and a field added in lumos adds a port here. Their wire identity, a `TYPE_ID` that
-//! ships in saved documents and is fixed for the life of the type, and a `DISPLAY_NAME` that only
-//! labels the wire, is declared by their own derive in lumos.
-//!
-//! A config the field model can't express, one whose enum variants carry data, which
-//! [`IntrospectEnum`] does not describe, gets a projection: a flat struct of the knobs the editor
-//! offers, with a one-way conversion back into the real config. A projection is deliberately
-//! narrower than the type it builds.
+//! [`IntrospectEnum`] cannot express variants with data. For those configs the editor exposes a
+//! flat subset of controls and converts it back to the full config.
 
 use common::{Introspect, IntrospectEnum};
 use lumos::{BgMode, ColorMode, ExtractBg, Scnr, ScnrProtection, Stretch, StretchMethod};
@@ -127,11 +120,8 @@ mod tests {
         T::fields().into_iter().map(|field| field.name).collect()
     }
 
-    /// A builder node's ports are its config's fields, in declaration order,
-    /// and a saved graph binds them by position — so reordering or renaming a
-    /// field in lumos silently rewires every document that used the node.
-    /// Pinned here because the config types live in another crate: this is
-    /// what makes the coupling visible from the side that depends on it.
+    /// Declaration order controls the editor's port order. Saved bindings use IDs derived from
+    /// field names.
     #[test]
     fn builder_ports_follow_the_lumos_field_order() {
         assert_eq!(

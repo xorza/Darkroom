@@ -35,7 +35,6 @@ impl WireUi {
         self.state = None;
     }
 
-    /// Whether a wire is in flight.
     pub(crate) const fn in_flight(&self) -> bool {
         self.state.is_some()
     }

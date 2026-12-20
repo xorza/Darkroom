@@ -19,7 +19,6 @@ pub(crate) struct InlineIds<const N: usize> {
 }
 
 impl<const N: usize> InlineIds<N> {
-    /// The empty list.
     pub(crate) const EMPTY: Self = Self {
         len: 0,
         ids: [NodeId::nil(); N],

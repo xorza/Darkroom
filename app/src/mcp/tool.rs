@@ -23,7 +23,6 @@ use crate::mcp::params::{
 };
 use crate::mcp::session_thread::{Job, Session, ToolError};
 
-/// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tool {
     Act,

@@ -90,7 +90,6 @@ impl GraphCtxFixture {
         self.graph_ctx_of(GraphId::Main, display)
     }
 
-    /// [`Self::graph_ctx_on`] for `graph` of the document.
     pub(crate) fn graph_ctx_of(&self, graph: GraphId, display: Display) -> GraphCtx<'_> {
         let Self {
             open,

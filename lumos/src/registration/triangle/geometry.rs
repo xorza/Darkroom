@@ -21,7 +21,6 @@ pub(super) struct Triangle {
     /// Invariant ratios: `(sides[0]/sides[2], sides[1]/sides[2])`, the point a triangle is
     /// matched at.
     pub(super) ratios: DVec2,
-    /// Orientation of the triangle.
     pub(super) orientation: Orientation,
 }
 

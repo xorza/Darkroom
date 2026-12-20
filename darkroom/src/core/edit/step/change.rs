@@ -2,11 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What a slot held before an edit and what the edit leaves in it.
-///
-/// Every [`UndoStep`](crate::core::edit::step::undo_step::UndoStep) is an anchor plus one or
-/// more of these, and writing a step picks the half a [`Direction`] names. Both halves in one
-/// value make a mismatched step unconstructible.
+/// A slot's values before and after an edit, kept together for replay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Change<T> {
     /// What the slot held before — what a revert puts back.

@@ -1,15 +1,10 @@
-//! [`Elements`]: a change of sample type at an unchanged channel count, as one vector kernel per
-//! pair of sample types.
+//! Sample conversion at fixed channel count, bit-identical to [`Sample::convert`] including row
+//! tails.
 //!
-//! Every kernel is bit-identical to [`Sample::convert`], the scalar reference, a row's last partial
-//! group included, which runs through the same step. That is why the widening kernels take the
-//! quotient by the source type's full scale as [`Isa::div_full_scale`], as the divide rounds it:
-//! the reciprocal's product alone, `x * (1.0 / 255.0)`, is doubly rounded and disagrees with
-//! `x / 255.0` for 126 of the 256 byte values, and `x * (1.0 / 65535.0)` for 512 of the 65 536
-//! word values. For the same reason the float narrowing kernels multiply in `f64`, as the
-//! reference does: in `f32`, `x · 255` rounds onto `k + ½` for 128 inputs on `[0, 1]` whose true
-//! product lies just past the tie, and `x · 65535` for 32 640. The `u16 → u8` kernel computes
-//! `round(v / 257)` exactly in integers.
+//! [`Isa::div_full_scale`] avoids double rounding. Multiplying by a reciprocal disagrees with
+//! division for 126 byte values and 512 word values. Narrow in `f64` because `f32` products create
+//! false ties for 128 inputs at scale 255 and 32,640 at scale 65535. Integer `u16 → u8` computes
+//! `round(v / 257)` exactly.
 
 use simd::{
     F32_LANES, F32x8, FullScale, Halves, I32_LANES, I32x8, Isa, IsaTier, Kernel, U8_LANES, U8x32,
@@ -71,7 +66,6 @@ impl ElementPair {
         })
     }
 
-    /// One packed row, `src` into `dst`, on `tier`.
     #[inline]
     pub(crate) fn convert_row(self, tier: IsaTier, src: &[u8], dst: &mut [u8]) {
         match self {
@@ -164,7 +158,6 @@ impl GroupStep<u16, f32, U16_LANES, U16_LANES> for Elements<'_, u16, f32> {
     }
 }
 
-/// [`scaled`] at 255, into bytes.
 impl GroupStep<f32, u8, U8_LANES, U8_LANES> for Elements<'_, f32, u8> {
     #[inline(always)]
     fn step<V: Isa>(isa: V, group: &[f32; U8_LANES], out: &mut [u8; U8_LANES]) {
@@ -180,7 +173,6 @@ impl GroupStep<f32, u8, U8_LANES, U8_LANES> for Elements<'_, f32, u8> {
     }
 }
 
-/// [`scaled`] at 65535, into words.
 impl GroupStep<f32, u16, U16_LANES, U16_LANES> for Elements<'_, f32, u16> {
     #[inline(always)]
     fn step<V: Isa>(isa: V, group: &[f32; U16_LANES], out: &mut [u16; U16_LANES]) {
@@ -194,10 +186,8 @@ impl GroupStep<f32, u16, U16_LANES, U16_LANES> for Elements<'_, f32, u16> {
     }
 }
 
-/// Eight samples on `[0, 1]` scaled by `full_scale` in `f64`, for the Isa's clamped round, which
-/// is [`Sample::from_unit`]'s: the product clamped to `[0, full_scale]` — a NaN product to zero —
-/// and rounded to nearest, ties to even. Clamping before the round is the reference's round
-/// before its saturating cast, the bounds being integers.
+/// Scale in `f64` and round ties to even as in [`Sample::from_unit`]. Integer bounds make clamping
+/// before rounding equivalent to saturation afterward. NaN maps to zero.
 #[inline(always)]
 fn scaled<F: F32x8>(values: F, full_scale: F::F64) -> Halves<F::F64> {
     let halves = values.widen();

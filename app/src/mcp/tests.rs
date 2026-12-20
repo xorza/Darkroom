@@ -77,7 +77,6 @@ impl Client {
         (len > 0).then(|| serde_json::from_str(&line).unwrap())
     }
 
-    /// The result of `method` with `params`.
     fn request(&mut self, method: &str, params: Value) -> Value {
         let id = self.ask(method, params);
         let mut answer = self.answer().expect("the server answers");
@@ -193,7 +192,6 @@ fn run(
     answered
 }
 
-/// The text of `answer`, an error.
 fn error_text(answer: &ToolAnswer) -> &str {
     assert!(answer.is_error);
     only_text(answer)

@@ -32,7 +32,6 @@ fn uniform_draws_distinct_indices_and_restores_the_shuffle() {
     }
 }
 
-/// A uniform draw of every pair is a permutation of them.
 #[test]
 fn uniform_draw_of_every_pair_is_a_permutation() {
     let mut sampler = sampler(&[1.0; 5], 5);

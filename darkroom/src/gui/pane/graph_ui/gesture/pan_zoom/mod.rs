@@ -19,7 +19,6 @@ use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::widgets::zoom_range::ZoomRange;
 
-/// The canvas's zoom range.
 const CANVAS_ZOOM: ZoomRange = ZoomRange { min: 0.1, max: 5.0 };
 
 /// Breathing room (logical px) left on every side when fitting content to the viewport.

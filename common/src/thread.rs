@@ -1,7 +1,5 @@
-//! Threads: the one route to spawning one outside `common`, as `clippy.toml` holds. Every thread
-//! has a name, so a debugger, a profiler and a panic message say whose it is. The OS failing to
-//! start a thread is no case a caller handles: it panics, naming the thread, as
-//! `std::thread::spawn` does.
+//! Named threads for diagnostics and profiling. Like `std::thread::spawn`, startup failure panics.
+//! The message identifies the thread.
 
 #[cfg(feature = "internals")]
 use std::collections::BTreeMap;
@@ -29,10 +27,9 @@ pub(crate) fn checked_name(name: impl Into<String>) -> String {
     name
 }
 
-/// The threads this process runs now, counted by name: the system's own list, so it holds the
-/// threads a library, a driver or the system started too. A thread with no name counts under the
-/// empty one; on Linux there is none, as a thread starts with the name of the one that started it.
-/// A new thread sets its own name, so it counts under its first until it runs.
+/// Count all process threads by name, including those started by libraries and drivers. Unnamed
+/// threads use the empty string. Linux threads inherit the creator's name until they run and set
+/// their own.
 #[cfg(feature = "internals")]
 pub fn running() -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();

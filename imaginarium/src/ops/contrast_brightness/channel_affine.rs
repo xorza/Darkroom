@@ -2,16 +2,9 @@ use crate::color::color_format::{ColorFormat, SampleType};
 use crate::color::sample::Sample;
 use crate::ops::contrast_brightness::ContrastBrightness;
 
-/// The per-channel affine `value * scale + offset` that contrast/brightness reduces to in a
-/// storage type's own units, held to `[low, high]`: an integer store then saturates it to
-/// `[0, max]`, and `f32` keeps it.
-///
-/// Folding brightness and the mid-point recentering into one offset is what
-/// lets a row be a single multiply-add. The scalar reference and every vector
-/// kernel evaluate exactly this expression in exactly this order, so they agree
-/// bit for bit rather than within a rounding tolerance; the GPU takes the scale,
-/// offset and max as its uniforms, and the clamp by its shader code in place of
-/// `low` and `high`.
+/// Fold brightness and midpoint adjustment into one offset in storage units. For bitwise agreement,
+/// scalar and SIMD round the multiply and add separately before clamping. The GPU gets the
+/// coefficients as uniforms and the clamp in shader code.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ChannelAffine {
     pub(crate) scale: f32,
@@ -48,7 +41,6 @@ pub(crate) mod internals {
     use crate::ops::clamp::internals::hold;
     use crate::ops::contrast_brightness::channel_affine::ChannelAffine;
 
-    /// The scalar reference, which the tests hold every kernel to.
     impl ChannelAffine {
         /// One channel value adjusted: the affine, [`hold`] to `[low, high]`, then narrowed by the
         /// crate's rounding rule, which saturates an integer to `[0, max]` and keeps an `f32`.

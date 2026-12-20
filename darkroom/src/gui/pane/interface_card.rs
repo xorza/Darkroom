@@ -270,7 +270,6 @@ fn trigger_section(ui: &mut Ui, theme: &Theme, trigger: Option<&EventDecl>) -> O
     edit
 }
 
-/// An event's row.
 fn event_row(event: &Numbered<EventDecl>) -> PortRow<'_> {
     PortRow {
         port: event.id,

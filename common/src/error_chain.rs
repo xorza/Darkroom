@@ -3,18 +3,12 @@
 use std::error::Error;
 use std::fmt;
 
-/// An error and each cause [`Error::source`] reaches under it, joined by `": "`, as anyhow's
-/// `{:#}` and std's unstable `std::error::Report` print a chain. Every error of the workspace
-/// names its cause in `source` alone, so a report that prints the error by itself leaves out what
-/// the layers under it said.
+/// Formats the [`Error::source`] chain with `": "` separators, like anyhow's `{:#}`. Workspace
+/// errors report causes through `source` alone.
 ///
-/// A foreign error can print its cause and return it as its source too, as `tiff::TiffError::IoError`
-/// does. A layer whose text ends with its cause's text, after a space, a colon or nothing, drops
-/// that end, and a layer left with no text of its own drops out, as snafu's `CleanedErrorText`
-/// cleans a chain, so each message prints once. The boundary keeps a word that only ends like its
-/// cause, as "reload" over "load", whole.
-/// That comparison formats each layer of a chain into a `String`; an error with no source prints
-/// straight through, so a reader that displays a leaf every frame allocates nothing.
+/// Some foreign errors also print their cause. As in snafu's `CleanedErrorText`, strip a repeated
+/// cause at a word boundary and skip empty layers, preserving words like “reload” above “load”.
+/// Comparing layers requires strings, but a leaf prints without allocating.
 #[derive(Clone, Copy, Debug)]
 pub struct ErrorChain<'a>(&'a dyn Error);
 

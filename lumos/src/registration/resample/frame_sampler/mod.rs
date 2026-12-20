@@ -108,7 +108,6 @@ pub(crate) struct RowOutput<'o, 'r> {
     pub(crate) flags: Option<&'o mut [u8]>,
 }
 
-/// The quality of one output pixel.
 #[derive(Debug, Clone, Copy, Default)]
 struct PixelQuality {
     coverage: f32,

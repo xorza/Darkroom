@@ -38,7 +38,6 @@ impl Luma for f32 {
 /// A row converter: one packed source row of `width` pixels into one packed destination row.
 pub(crate) type ScalarRowFn = fn(src: &[u8], dst: &mut [u8], width: usize);
 
-/// The scalar row converter for a pair of formats.
 pub(crate) const fn row_converter(from: ColorFormat, to: ColorFormat) -> ScalarRowFn {
     match from.sample_type {
         SampleType::U8 => row_converter_from::<u8>(from.channel_count, to),

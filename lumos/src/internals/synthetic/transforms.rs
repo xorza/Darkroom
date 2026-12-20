@@ -64,7 +64,6 @@ pub(crate) fn poss_to_stars(poss: &[DVec2], fwhm: f32) -> Vec<Star> {
         .collect()
 }
 
-/// Add positional noise to Stars.
 pub(crate) fn add_star_noise(stars: &[Star], noise_amplitude: f64, seed: u64) -> Vec<Star> {
     let mut rng = TestRng::new(seed);
     stars

@@ -1,10 +1,5 @@
-//! A safe wrapper over LibRaw: a camera RAW file opened from memory, its sensor data unpacked,
-//! what LibRaw states of it as plain Rust values, and LibRaw's own processing.
-//!
-//! Every `unsafe` call into LibRaw sits in this crate: [`Libraw`] owns the handle, and its
-//! methods read LibRaw's state into [`SensorLayout`], [`ImageData`], [`ColorData`], [`Capture`]
-//! and [`CodecFacts`]. What a reader makes of those values — a mosaic, a black level, a refusal —
-//! is the reader's.
+//! Open camera RAW files from memory, unpack sensor data and run LibRaw processing. [`Libraw`] owns
+//! the handle and exposes its state as plain Rust values. All unsafe calls stay inside this crate.
 
 mod capture;
 mod codec_facts;

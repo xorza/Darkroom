@@ -159,19 +159,13 @@ fn test_filter_modes_differ_on_upscale() {
         .filter(FilterMode::Bilinear)
         .apply_cpu(&input, &mut bilinear);
 
-    // Nearest replicates source samples; bilinear ramps between them.
     assert_eq!(nearest.bytes(), &[0, 0, 100, 100]);
     assert_ne!(nearest.bytes(), bilinear.bytes());
 }
 
-/// Every kernel is bit-identical to the scalar reference on every tier: it finds each position
-/// and tap as the reference does and interpolates in the same order and the same native units,
-/// so there is nothing to round differently.
-///
-/// The rotation hits interior, edge and out-of-bounds taps, the image's last pixel among them,
-/// whose reads run past the end; the scales sample into an output of another size, the upscale
-/// every edge pixel. The widths leave a partial group of every kernel, and 3 is shorter than
-/// any. Mono, which has no kernel, takes the reference itself.
+/// Rotation exercises edge taps, including reads beyond the final pixel. Scaling changes the output
+/// size. The widths cover partial groups and rows shorter than one group. Mono uses the scalar
+/// reference.
 #[test]
 fn every_tier_matches_the_scalar_reference() {
     let rotation = AffineWarp::new().rotate_around(0.7, Vec2::new(18.5, 9.5));

@@ -1,19 +1,13 @@
 //! The identity of one held gesture.
 
-/// One gesture a pointer holds open across frames: a drag from press to release, or a run of
-/// wheel or pinch input.
-///
-/// The undo history folds a gesture's frames into one entry while their ids match, so a held
-/// drag costs one Ctrl+Z, and two drags of the same node stay two. [`DocumentQueue::open_gesture`]
-/// mints each id once. The default is the id before the first one minted, so no gesture carries
-/// it.
+/// Identifies a gesture across frames so undo folds it into one entry. The default precedes
+/// every id minted by [`DocumentQueue::open_gesture`] and identifies no gesture.
 ///
 /// [`DocumentQueue::open_gesture`]: crate::core::edit::document_queue::DocumentQueue::open_gesture
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GestureId(u64);
 
 impl GestureId {
-    /// The id after this one.
     pub(crate) const fn next(self) -> Self {
         Self(self.0 + 1)
     }

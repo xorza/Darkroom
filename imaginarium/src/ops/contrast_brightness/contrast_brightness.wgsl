@@ -1,14 +1,5 @@
-// Contrast/brightness over a tightly-packed buffer, one invocation per `u32` word.
-//
-// Each invocation owns exactly one output word and builds it from the matching
-// input word — pointwise, so element E of the output depends only on element E
-// of the input (same word position). No row stride, no shared-word
-// read-modify-write, no data races. Element layout follows the packed pixel
-// bytes; `alpha_channel` (or NO_ALPHA) marks the channel copied through.
-//
-// Formula: out = in * scale + offset in the storage type's own units — the CPU's
-// `ChannelAffine`, whose values the uniform carries — then `hold`, which `pack`
-// saturates for an integer type and an f32 keeps.
+// One invocation owns a packed word, so neighboring writes cannot race. Apply the CPU's
+// ChannelAffine in storage units, then clamp and pack. Pass the alpha channel through unchanged.
 
 struct Params {
     scale: f32,

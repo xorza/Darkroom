@@ -9,7 +9,6 @@ use crate::gui::theme::palette::Palette;
 /// [`Theme::card_chrome`](crate::gui::theme::Theme::card_chrome) puts them together.
 #[derive(Clone, Debug)]
 pub(crate) struct CardTheme {
-    /// Body fill.
     pub(crate) fill: RgbaF32,
     /// Resting outline. Transparent: the resting shadow carries the edge, and the stroke slot is
     /// reserved for the selection, breaker and missing colors.

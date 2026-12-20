@@ -1,7 +1,5 @@
-//! A multi-step pipeline, showing what callers own, since the ops manage no residency: upload
-//! once, run a chain of GPU ops without ever going back to the CPU, and read back once at the
-//! end. Keeping the data on the device across steps is the caller's choice — nothing does it
-//! automatically — and step 2 shows the round trip you pay when you *do* need the CPU.
+//! The caller controls GPU residency. Keep intermediate results on the device between operations.
+//! Step 2 shows the extra round trip for CPU access.
 
 #![expect(
     clippy::print_stdout,

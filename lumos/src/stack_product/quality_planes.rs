@@ -2,10 +2,9 @@
 
 /// Which ancillary per-pixel planes a combine should produce.
 ///
-/// Each one is a full image-sized allocation — per channel for all but coverage — that the
-/// combine writes whether or not anything reads it. A 60 MP RGB stack pays roughly 240 MB per
-/// plane per channel, so a caller that only wants the combined image (a calibration master, a
-/// quick preview) says so rather than paying for planes it discards.
+/// Each plane is a full image-sized allocation, per channel except coverage. A 60 MP RGB stack
+/// costs roughly 240 MB per plane per channel. Callers needing only the image, such as calibration
+/// masters and previews, can avoid allocating and writing unused planes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QualityPlanes {
     /// Per-pixel coverage.

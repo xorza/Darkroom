@@ -637,7 +637,6 @@ async fn reuse_survives_failed_upstream_rerun() {
 
     let mut run = prog.runs().resolved();
 
-    // Run 1: A=5, B=C=6, everything computes.
     run.go().await;
     assert_eq!(run.ran_count(), 3);
     assert_eq!(run.output_i64(b, 0), Some(6));

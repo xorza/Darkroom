@@ -40,7 +40,6 @@ pub(crate) struct PublishedPlane<T = f32> {
 pub(crate) struct PlaneDigest(#[serde(with = "common::hex_bytes")] [u8; 32]);
 
 impl PlaneDigest {
-    /// The digest of `bytes`.
     pub(crate) fn of(bytes: &[u8]) -> Self {
         Self(blake3::hash(bytes).into())
     }
@@ -99,7 +98,6 @@ impl<T: Pod> StoredPlane<T> {
         }
     }
 
-    /// Every sample, as bytes.
     pub(crate) fn bytes(&self) -> &[u8] {
         match self {
             Self::Memory(buffer) => bytemuck::cast_slice(buffer.pixels()),

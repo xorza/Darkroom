@@ -5,10 +5,8 @@ use std::fmt::{Display, Formatter};
 
 /// Which of a frame's planes a validation failure is about.
 ///
-/// Names the plane in a validation error, and picks the range each one must satisfy: coverage is a
-/// fraction of a pixel that had support, confidence an interpolation's noise factor with no upper
-/// bound. Carrying the kind rather than its label is what keeps that rule out of a string
-/// comparison.
+/// Coverage is the fraction of a pixel with support; confidence is an interpolation's noise
+/// factor and has no upper bound. The kind selects the validation range without comparing labels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FramePlane {
     /// One of the image's color planes.

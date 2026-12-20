@@ -30,7 +30,6 @@ pub(crate) trait LmProblem<const N: usize> {
     /// The normal equations and χ² at `params`.
     fn normal_equations(&self, params: &[f64; N]) -> NormalEquations<N>;
 
-    /// χ² at `params`.
     fn chi2(&self, params: &[f64; N]) -> f64;
 
     /// Project `params` back into the region the model is defined on, after a step.

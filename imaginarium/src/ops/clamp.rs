@@ -2,13 +2,11 @@
 
 use std::str::FromStr;
 
-/// Which ends of the nominal `[0, max]` range an op holds its result to, as Nuke's Grade node
-/// offers a black and a white clamp. An integer store saturates to the range whatever the choice;
-/// an `f32` store keeps what the clamp leaves.
+/// Clamp to selected ends of `[0, max]`. Integer stores always saturate. Float stores preserve the
+/// result.
 ///
-/// [`Self::DEFAULT`] is [`Self::Black`], as Nuke's Grade has it: a value below black is no light,
-/// and a background an op takes below it takes that much from every pixel a later Add meets. A
-/// value past white stays, as a linear image holds its highlights there.
+/// Like Nuke's Grade, [`Self::DEFAULT`] uses [`Self::Black`] so negative backgrounds cannot darken
+/// a later Add and linear highlights survive above white.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Clamp {
@@ -21,7 +19,6 @@ pub enum Clamp {
 }
 
 impl Clamp {
-    /// The clamp an op takes unless told otherwise.
     pub const DEFAULT: Self = Self::Black;
 
     /// Every clamp, in the picker's order.
@@ -70,7 +67,6 @@ impl Default for Clamp {
     }
 }
 
-/// A name that is no clamp's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no clamp has this name")]
 pub struct UnknownClamp;
@@ -78,7 +74,6 @@ pub struct UnknownClamp;
 impl FromStr for Clamp {
     type Err = UnknownClamp;
 
-    /// One of [`Clamp::name`]'s names.
     fn from_str(name: &str) -> Result<Self, UnknownClamp> {
         Self::ALL
             .into_iter()

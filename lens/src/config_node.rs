@@ -1,14 +1,5 @@
-//! Generic config-builder nodes: the scenarium bridge over [`common`]'s struct introspection.
-//!
-//! [`ConfigValue::builder`] turns any [`common::Introspect`] config type into a `Func` whose
-//! inputs are the type's fields (mapped from [`common::FieldDesc`] to scenarium [`DataType`]s)
-//! and whose output is the built config as a wireable [`ConfigValue`], so a consuming node takes
-//! either a quick preset or a detailed config wired from a builder node.
-//!
-//! The introspection itself lives in `common` and is GUI-agnostic; this module only maps it to
-//! node ports and `DynamicValue`s. A config type carries its own wire identity, the `TYPE_ID`
-//! and `DISPLAY_NAME` its `Introspect` derive declares, and where its shape does not fit the
-//! field model, the astro module's `config` declares a flat projection instead.
+//! [`ConfigValue::builder`] turns [`common::Introspect`] fields into node inputs and emits the
+//! built config on a typed wire. Astro configs that exceed the field model use flat projections.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -54,10 +45,7 @@ pub(crate) const fn config_data_type<T: Introspect>() -> DataType {
 }
 
 impl<T: Introspect + Clone + fmt::Debug + Send + Sync + 'static> ConfigValue<T> {
-    /// The node that builds a `T`: one labeled input per introspected field
-    /// and a single `Config` output of [`config_data_type::<T>`]. Registers
-    /// `T`'s output type on `library`, so the editor can render it. The caller
-    /// adds the node, under its own category.
+    /// Register `T`'s output type for the editor. The caller adds the node under its own category.
     pub(crate) fn builder(library: &mut LibraryBuilder, spec: NodeSpec) -> FuncBuilder {
         library.add_custom_type(wire_type_id::<T>(), CustomType::new(T::DISPLAY_NAME));
         let fields = FieldInputs::<T>::new(library);
@@ -133,14 +121,9 @@ pub(crate) fn declare_fields<T: Introspect>(builder: FuncBuilder) -> FuncBuilder
     })
 }
 
-/// The number of the port a field named `name` declares: a hash of its Rust name, so a field
-/// moved or added keeps every other field's port, and a saved binding lands on the field it was
-/// made on. A field renamed is a new port, and a saved binding on the old one is refused and
-/// reported at load. A number another port of the func holds is refused when the func is built,
-/// as is 0, which is no port's number.
-///
-/// Refused: numbering the fields by their order, where a field moved or removed rebinds every
-/// later one; an explicit number on each field, a hundred attributes to keep unique by hand.
+/// Hash the Rust field name so adding or moving a field preserves other bindings without
+/// hand-assigned IDs. A rename creates a new port, and loading reports the old binding. Func
+/// construction rejects collisions and zero.
 fn field_number(name: &str) -> u32 {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"lens-config-field-port-v1");

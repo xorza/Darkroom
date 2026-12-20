@@ -39,7 +39,6 @@ impl ExtensionChunks {
         self.shape.get(2).copied().unwrap_or(1)
     }
 
-    /// The samples of one plane.
     pub(super) fn plane_len(&self) -> usize {
         self.shape[0] * self.shape[1]
     }

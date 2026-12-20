@@ -16,7 +16,6 @@ use crate::gui::command::{Availability, Command};
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 
-/// One row of a menu.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MenuRow {
     Command(Command),

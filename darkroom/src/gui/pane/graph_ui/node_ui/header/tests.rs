@@ -243,7 +243,6 @@ fn each_cache_row_sets_its_choice_and_the_disk_row_flushes_when_it_turns_on() {
     }
 }
 
-/// Clear cache evicts the node's caches and edits nothing.
 #[test]
 fn clear_cache_evicts_and_edits_nothing() {
     let pick = pick(CacheMode::ALWAYS, CLEAR);

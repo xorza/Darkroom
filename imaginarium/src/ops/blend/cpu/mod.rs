@@ -29,7 +29,6 @@ impl BlendKernel {
         }
     }
 
-    /// One row pair of the kernel's format blended into `out`, on `tier`.
     #[inline]
     pub(super) fn blend_row(
         self,
@@ -57,7 +56,6 @@ pub(super) fn apply(
     apply_on(IsaTier::widest(), params, src, dst, output);
 }
 
-/// [`apply`] on `tier`, one rayon job per row.
 fn apply_on(
     tier: IsaTier,
     params: Blend,

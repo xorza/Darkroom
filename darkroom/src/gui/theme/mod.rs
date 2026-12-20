@@ -103,7 +103,6 @@ pub(crate) struct Theme {
     /// The colors belonging to no single widget.
     pub(crate) colors: AppColors,
 
-    /// The text inks.
     pub(crate) ink: Inks,
 
     /// What a node's head says about itself.

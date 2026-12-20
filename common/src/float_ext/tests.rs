@@ -17,10 +17,7 @@ fn tolerance_tracks_magnitude() {
         "15 ULP is over 953.674"
     );
     assert!(!1e9_f32.approximately_eq(1.001e9), "a real difference");
-    // An absolute tolerance of 1e-6 could not see any of that: at 1e9 an f32
-    // cannot represent a difference below 64 in the first place, so the test
-    // collapsed into `==`. At unit magnitude that same tolerance is sane —
-    // which is the contradiction one fixed number cannot resolve.
+    // At 1e9 adjacent f32 values differ by 64. A fixed 1e-6 tolerance there reduces to equality.
     assert!(!1.0_f32.approximately_eq(1.0 + 64.0));
 }
 

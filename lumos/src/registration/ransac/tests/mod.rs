@@ -8,7 +8,6 @@ use crate::registration::ransac::ransac_config::ScaleRange;
 use crate::registration::ransac::*;
 use crate::registration::tests::helpers::{apply_all, exact_fit_tolerance, make_grid};
 
-/// An estimator for `max_sigma` under `config`.
 fn estimator(max_sigma: f64, config: RansacConfig) -> RansacEstimator {
     RansacEstimator::new(config, max_sigma)
 }

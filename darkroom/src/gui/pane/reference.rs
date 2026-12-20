@@ -111,7 +111,6 @@ fn does_wid(grid_row: u16) -> WidgetId {
     WidgetId::from_hash(("darkroom.reference.does", grid_row))
 }
 
-/// The keys of the row at `grid_row`.
 fn keys_wid(grid_row: u16) -> WidgetId {
     WidgetId::from_hash(("darkroom.reference.keys", grid_row))
 }

@@ -66,7 +66,6 @@ impl PlanarDesc {
         self.layout
     }
 
-    /// How many planes the image holds.
     pub const fn channel_count(&self) -> usize {
         self.layout.count()
     }

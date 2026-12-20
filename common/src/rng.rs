@@ -177,7 +177,6 @@ mod tests {
         assert_ne!(Rng::from_entropy(), Rng::from_entropy());
     }
 
-    /// An empty range is refused.
     #[test]
     #[should_panic(expected = "an index of the empty range 4..4")]
     fn an_empty_range_is_refused() {

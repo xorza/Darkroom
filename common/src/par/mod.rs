@@ -40,13 +40,11 @@ use rayon::vec::Drain;
 
 use crate::thread;
 
-/// Start rayon's global pool, a worker a core as rayon counts them, each named `par-{idx}`. A
-/// program calls it once, first thing, so every loop of the process, a library's of its own
-/// included, runs on this one pool; a test or a bench leaves rayon to start it at the first loop,
-/// its workers unnamed.
+/// Start the global rayon pool once at program startup, with one `par-{idx}` worker per core as
+/// counted by rayon. Tests and benches let rayon start unnamed workers lazily.
 ///
 /// # Panics
-/// When the pool already runs.
+/// If the pool is already running.
 pub fn start() {
     ThreadPoolBuilder::new()
         .thread_name(|idx| format!("par-{idx}"))
@@ -117,18 +115,14 @@ pub fn extend<T: Send>(target: &mut Vec<T>, items: impl IntoParallelIterator<Ite
     target.par_extend(items);
 }
 
-/// Runs `job` over `0..len` with one slot bound to each in-flight index, at most
-/// `slots.len()` at a time, and splices the results back into index order.
+/// Run `job` over `0..len` with up to `slots.len()` jobs in flight. Results retain index order.
 ///
-/// Each slot is a plain thread of its own, not a pool task, so a job is a whole stage of work (a
-/// frame's decode, a frame's warp) whose loops run in parallel too: nothing nests on a worker's
-/// stack, and a slot finishes when its own job does. Each slot takes the next index the moment it
-/// frees up: batching the indices instead would make every batch wait on its slowest member. A
-/// failure stops the slots from taking indices past it; those already running finish. Of several
-/// failures the one at the lowest index is returned, the failure a sequential map would return.
+/// Each slot has a dedicated thread so jobs can start parallel loops safely. Free slots take the
+/// next index without waiting for a batch. After a failure, no new indices beyond it start. Running
+/// jobs finish, and the lowest failing index determines the error, as in a sequential map.
 ///
 /// # Panics
-/// With no slot, or in a parallel loop's body.
+/// With no slots or inside a parallel loop.
 pub fn slots<S, R, E>(
     len: usize,
     slots: &mut [S],
@@ -194,9 +188,8 @@ where
         .collect())
 }
 
-/// [`slots`] with each of `items` moved into its job, so a caller frees each input as soon as its
-/// output exists rather than holding every input and every output at once. What stays resident of
-/// an item once its job took it is one lock and an empty `Option`.
+/// Like [`slots`], moving each input into its job so it can be freed as soon as the output is
+/// ready. Only a lock and an empty `Option` remain per consumed input.
 ///
 /// # Panics
 /// As [`slots`] does.

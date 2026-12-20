@@ -142,7 +142,6 @@ pub(super) fn tie_body(graph: GraphId, tie: TieId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.tie", graph, "body", tie))
 }
 
-/// The knob of a selected `tie`.
 pub(super) fn tie_knob(graph: GraphId, tie: TieId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.tie", graph, "knob", tie))
 }

@@ -64,10 +64,8 @@ fn borrowing_is_free_in_the_matching_layout_and_repacks_in_the_other() {
     assert_eq!(planar.interleaved().bytes(), interleaved_bytes());
 }
 
-/// An input already produced by another astro node is planar, so `Image::take_planar` hands its
-/// planes straight on — no repack between astro nodes, which is the whole point of the graph
-/// carrying planar frames. A shared one still has to be copied, and pointer identity of the
-/// plane allocation tells the two apart. Either way the metadata and the flags come along.
+/// Plane pointer identity distinguishes ownership transfer from the copy required for a shared
+/// image.
 #[test]
 fn a_planar_input_is_taken_without_repacking_and_a_shared_one_is_cloned() {
     let desc = PlanarDesc::new((4, 3), ChannelLayout::Mono);

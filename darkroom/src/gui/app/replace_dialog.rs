@@ -13,7 +13,6 @@ use crate::gui::widgets::support;
 /// The most the port list shows before it scrolls, in logical px.
 const LIST_MAX_HEIGHT: f32 = 320.0;
 
-/// A replace waiting on its dialog.
 #[derive(Debug)]
 pub(super) struct ReplaceDialog {
     plan: ReplacePlan,

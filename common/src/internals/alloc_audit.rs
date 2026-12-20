@@ -1,12 +1,5 @@
-//! [`CountingAllocator`]: a per-thread counting allocator, and the window an allocation gate
-//! measures inside. A test binary installs it as its `#[global_allocator]`.
-//!
-//! Per-thread because cargo runs tests in parallel in one process: a global counter would fold
-//! other tests' setup allocations in. Only the auditing thread counts, and only inside
-//! [`allocations`].
-//!
-//! The metric is heap operations on the measured path, not residency: a pass that reuses its
-//! buffers performs none, one that rebuilds them one per buffer however small.
+//! Install [`CountingAllocator`] as the test binary's `#[global_allocator]`. [`allocations`] counts
+//! heap operations on the auditing thread only, so parallel tests cannot inflate the count.
 
 #![expect(
     clippy::disallowed_types,

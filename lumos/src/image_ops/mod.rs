@@ -1,19 +1,8 @@
 //! Run the display/processing ops on the crate's planar [`crate::LinearImage`] — one
 //! `Buffer2<f32>` per channel, the same storage stacking and star detection use.
 //!
-//! - ops with genuine per-channel 2D structure ([`crate::image_ops::denoise`]'s wavelets,
-//!   [`crate::image_ops::extract_bg`]'s surface fit) take their plane straight from the
-//!   image and need no adapter at all;
-//! - per-pixel ops reach the samples through the image's own mutators: `planes_mut` for work that
-//!   treats every sample alike, `map_rgb` for work that needs a whole pixel at once (SCNR, the
-//!   color-preserving stretch), and `remap_intensity` for the display enhancers.
-//!
-//! Every path to the samples goes through the image's mutators, which drop the metadata's
-//! quantization σ and mosaic noise: neither describes the samples an op leaves.
-//!
-//! The submodules below are the image operations themselves (each an op-named config struct with an
-//! in-place `apply`), plus their shared support, [`error`] (the `OpError` contract). The
-//! multiscale primitive `denoise` and `hdr` build on is [`crate::math::wavelet`].
+//! Image mutators drop quantization σ and mosaic noise metadata because the transformed samples
+//! no longer have those properties.
 //!
 //! A convention rather than a trait, deliberately. A trait would turn nine inherent `apply`
 //! methods into trait methods, so every downstream call site would need it in scope, to save the

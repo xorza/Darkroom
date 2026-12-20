@@ -10,19 +10,11 @@ use serde::{Deserialize, Serialize};
 use crate::platform;
 use crate::platform::Stated;
 
-/// A file's length and modification time, and where the system states them its id and its change
-/// time: the identity every cache that is keyed on a source file compares, instead of the file's
-/// contents.
+/// Cache key from file length, modification time and, where available, file ID and change time.
 ///
-/// Length and modification time alone miss a rewrite that keeps both: `cp -p`, `rsync -t` and a
-/// re-export set the modification time back. The change time is the system's own, and no tool sets
-/// it; a rewrite through another file renamed into place moves the id. Either also moves on a
-/// change of the metadata alone — a `chmod`, a new link — which a cache then takes for a change of
-/// the file: a rebuild, never a wrong read.
-///
-/// The times are as fine as the filesystem's and no finer. On a filesystem with coarse
-/// timestamps (FAT keeps 2 s) an edit that keeps the length and lands within one tick of the
-/// previous write keeps the identity too.
+/// Tools such as `cp -p` can preserve length and modification time. Change time catches rewrites
+/// and the ID catches replacements. Metadata changes alone can trigger a harmless rebuild.
+/// Same-length edits within one filesystem tick (2 s on FAT) can still go undetected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FileIdentity {
     pub len: u64,
@@ -53,12 +45,8 @@ impl FileIdentity {
         Self::stated(&observed.metadata, observed.stated)
     }
 
-    /// The identity `metadata` holds: on Unix all of it, on Windows, whose `Metadata` states no id
-    /// or change time, the length and modification time alone. Two identities compared are to come
-    /// from the same call.
-    ///
-    /// Fails when the filesystem reports no modification time. Length alone is not an identity — a
-    /// same-length edit would keep it — so the file is refused rather than half-identified.
+    /// Compare identities from the same constructor. Unix supplies all fields, Windows `Metadata`
+    /// only length and modification time. Fails if modification time is unavailable.
     pub fn from_metadata(metadata: &Metadata) -> io::Result<Self> {
         Self::stated(metadata, platform::stated(metadata))
     }
@@ -95,11 +83,7 @@ impl FileIdentity {
     }
 }
 
-/// Signed nanoseconds between `time` and the Unix epoch.
-///
-/// Separate from [`FileIdentity::from_metadata`] because the pre-epoch arm is the reason it exists,
-/// and a test cannot set a real file's mtime to 1969 without a syscall this crate has no
-/// dependency for.
+/// Signed offset so pre-epoch timestamps remain distinct.
 fn epoch_offset_ns(time: SystemTime) -> i128 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(after) => i128::try_from(after.as_nanos()).expect("a time offset in ns fits i128"),

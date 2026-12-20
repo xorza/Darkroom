@@ -41,12 +41,9 @@ mod tests {
     #[test]
     fn the_border_fill_floor_is_exclusive() {
         for (fraction, contributes) in [
-            // No support at all, and the fill just above it, are both out.
             (0.0, false),
             (f32::MIN_POSITIVE, false),
             (PixelCoverage::MIN_CONTRIBUTING, false),
-            // A tenth of a percent over the floor is data — the floor keeps out fill, not faint
-            // support.
             (PixelCoverage::MIN_CONTRIBUTING * 1.001, true),
             (0.5, true),
             (1.0, true),

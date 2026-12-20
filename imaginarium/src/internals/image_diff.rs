@@ -7,14 +7,11 @@ use crate::color::color_format::SampleType;
 use crate::color::sample::Sample;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// The largest per-channel difference between two images: normalized to `[0, 1]`
-/// for the integer formats, absolute for float.
-///
-/// Both differences are taken in `f64`, so an `f32` pair never loses precision
-/// to a rounded subtraction before the comparison.
+/// Largest channel difference in `f64`, normalized for integers and absolute for floats.
+/// Subtracting in `f64` avoids rounding an `f32` difference before comparison.
 ///
 /// # Panics
-/// Panics unless the two images share a descriptor.
+/// Unless the descriptors match.
 pub(crate) fn max_pixel_diff(first: &InterleavedImage, second: &InterleavedImage) -> f64 {
     first.desc().assert_same(second.desc(), "img1/img2");
 
@@ -40,12 +37,11 @@ where
         .reduce(|| 0.0, f64::max)
 }
 
-/// Whether two images hold the same pixel data: identical bytes, except that any NaN matches
-/// any NaN — Rust leaves the sign and payload of a NaN an operation produces unspecified, and a
-/// vector kernel may combine two NaNs in the other operand order.
+/// Compare bytes, treating all NaNs as equal because operand order can change their unspecified
+/// sign and payload.
 ///
 /// # Panics
-/// Panics unless the two images share a descriptor.
+/// Unless the descriptors match.
 pub(crate) fn pixels_equal(first: &InterleavedImage, second: &InterleavedImage) -> bool {
     first.desc().assert_same(second.desc(), "img1/img2");
     if !first.desc().color_format().sample_type.is_float() {

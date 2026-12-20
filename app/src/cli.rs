@@ -48,9 +48,7 @@ Options:
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     Launch(Launch),
-    /// Print [`HELP`].
     Help,
-    /// Print the version.
     Version,
 }
 

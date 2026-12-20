@@ -303,7 +303,6 @@ mod tests {
         Auto,
     }
 
-    /// A name that is no [`Pick`].
     #[derive(Debug)]
     struct UnknownPick;
 

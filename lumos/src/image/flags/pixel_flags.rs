@@ -401,7 +401,6 @@ impl BlockOrs {
     }
 }
 
-/// OR `source` into `target`, element by element.
 fn or_into(target: &mut [u8], source: &[u8]) {
     for (target, &source) in target.iter_mut().zip(source) {
         *target |= source;

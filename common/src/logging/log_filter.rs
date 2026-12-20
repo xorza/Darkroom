@@ -6,12 +6,10 @@ use std::ffi::OsString;
 use tracing::Level;
 use tracing::level_filters::LevelFilter;
 
-/// `RUST_LOG`'s comma-separated directives, `level`, `target` or `target=level`, read as
-/// `tracing-subscriber`'s `EnvFilter` and `env_logger` read them: a target matches every target
-/// it begins, so `wgpu=warn` holds `wgpu_core` too; the longest matching directive decides, a
-/// later one replacing an earlier of its target; a bare target logs at every level, and a target
-/// no directive names logs at the bare level, or not at all without one. Refused: `EnvFilter`'s
-/// span and field directives, as nothing in the workspace opens a span.
+/// Comma-separated `RUST_LOG` directives follow `env_logger` and `tracing-subscriber` prefix rules.
+/// The longest matching target wins (`wgpu` matches `wgpu_core`), with the last directive breaking
+/// ties. A bare target enables every level. A bare level sets the default, otherwise unmatched
+/// targets stay off. Span and field filters are unused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LogFilter {
     default: LevelFilter,
@@ -120,10 +118,6 @@ mod tests {
 
     use crate::logging::log_filter::{LogFilter, LogFilterError};
 
-    /// `info,rmcp=warn`: `rmcp` and its modules from warn, the rest from info. A target matches
-    /// every target it begins (`wgpu` holds `wgpu_core`), the longest directive decides, and a
-    /// later directive replaces an earlier of its target; a bare target logs at every level and
-    /// leaves the rest off; names read in any case.
     #[test]
     fn the_longest_matching_directive_decides() {
         let filter = LogFilter::parse("info, rmcp=warn").unwrap();
