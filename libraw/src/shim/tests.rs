@@ -8,6 +8,7 @@ fn linked_library_matches_bindings() {
     let expected = (sys::LIBRAW_MAJOR_VERSION << 16)
         | (sys::LIBRAW_MINOR_VERSION << 8)
         | sys::LIBRAW_PATCH_VERSION;
+    // SAFETY: `libraw_versionNumber` takes no argument.
     let linked = unsafe { sys::libraw_versionNumber() };
     assert_eq!(u32::try_from(linked).unwrap(), expected);
     assert_eq!(expected, 0x00_16_03, "0.22.3");
@@ -19,6 +20,8 @@ fn linked_library_matches_bindings() {
 fn the_shims_read_a_sensor_dump_as_plain() {
     const SIDE: u16 = 24;
     let mut bytes = vec![0x10u8; usize::from(SIDE) * usize::from(SIDE) * 2];
+    // SAFETY: the handle is checked non-null, `bytes` outlives it, and every output is a local the
+    // call writes.
     unsafe {
         let raw = sys::libraw_init(0);
         assert!(!raw.is_null());
@@ -61,6 +64,7 @@ fn the_shims_read_a_sensor_dump_as_plain() {
 /// harmless either way.
 #[test]
 fn the_build_carries_openmp_where_the_toolchain_links_it() {
+    // SAFETY: both shims take plain integers.
     unsafe {
         libraw_lumos_set_decode_threads(2);
         assert_eq!(libraw_lumos_openmp() != 0, crate::OPENMP);

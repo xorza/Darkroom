@@ -44,10 +44,12 @@ use crate::platform::{Observed, Stated};
 /// logs and a panic's message reach it. A parent that handed a pipe, as an MCP client does, keeps
 /// it. A launch from Explorer has no console to join, which the call's failure answers.
 pub(super) fn attach_parent_console() {
+    // SAFETY: `GetStdHandle` takes no pointer.
     let handed = |which| unsafe { GetStdHandle(which) }.is_ok();
     if handed(STD_OUTPUT_HANDLE) || handed(STD_ERROR_HANDLE) {
         return;
     }
+    // SAFETY: `AttachConsole` takes no pointer.
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.ok();
 }
 
@@ -55,6 +57,7 @@ pub(super) fn attach_parent_console() {
 /// in a query stay part of it, where `cmd /C start` reads them as its own
 /// ([ShellExecuteW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecutew)).
 pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 'static) {
+    // SAFETY: every argument is a live wide string or null, as `ShellExecuteW` takes them.
     let instance = unsafe {
         ShellExecuteW(
             None,
@@ -96,6 +99,7 @@ pub(super) const fn advise_sequential(_map: &Mmap) {}
 /// The bytes free to this user on the volume `path` lies on, disk quota counted.
 pub(super) fn free_space(path: &Path) -> Option<u64> {
     let mut available = 0;
+    // SAFETY: the path is a live wide string, and `available` is a local the call writes.
     unsafe { GetDiskFreeSpaceExW(&HSTRING::from(path), Some(&raw mut available), None, None) }
         .ok()?;
     Some(available)
@@ -113,6 +117,7 @@ pub(super) fn available_memory() -> u64 {
     // Where the commit now cannot be read, the job's peak stands in: never less, and for a
     // process cap the peak of any process of the job.
     if flags.contains(JOB_OBJECT_LIMIT_PROCESS_MEMORY) {
+        // SAFETY: `GetCurrentProcess` takes no argument and returns a pseudo-handle.
         let committed = committed_by(unsafe { GetCurrentProcess() })
             .unwrap_or(limits.PeakProcessMemoryUsed as u64);
         available = available.min((limits.ProcessMemoryLimit as u64).saturating_sub(committed));
@@ -130,12 +135,14 @@ fn host_available_memory() -> u64 {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
+    // SAFETY: `status` is a local whose `dwLength` states its size, as the call needs.
     unsafe { GlobalMemoryStatusEx(&raw mut status) }
         .expect("GlobalMemoryStatusEx fills a status of the size it was given");
     status.ullAvailPhys
 }
 
 pub(super) fn private_memory() -> u64 {
+    // SAFETY: `GetCurrentProcess` takes no argument and returns a pseudo-handle.
     committed_by(unsafe { GetCurrentProcess() })
         .expect("GetProcessMemoryInfo reads the process that calls it")
 }
@@ -143,6 +150,7 @@ pub(super) fn private_memory() -> u64 {
 /// The limits of the job this process runs in; `None` outside any job.
 fn job_limits() -> Option<JOBOBJECT_EXTENDED_LIMIT_INFORMATION> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    // SAFETY: `limits` is a local of the size the call is told, which it fills.
     unsafe {
         QueryInformationJobObject(
             None,
@@ -161,6 +169,7 @@ fn committed_by(process: HANDLE) -> Option<u64> {
         cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
         ..Default::default()
     };
+    // SAFETY: `counters` is a local whose `cb` states its size, as the call needs.
     unsafe {
         GetProcessMemoryInfo(
             process,
@@ -176,6 +185,7 @@ fn committed_by(process: HANDLE) -> Option<u64> {
 fn job_committed() -> Option<u64> {
     // The list's header is two `u32`s, one `usize` here, and its ids follow; a list sized for one
     // id reports how many the job holds.
+    // SAFETY: the call writes at most the byte size of `buffer`, which it is told.
     let query = |buffer: &mut Vec<usize>| unsafe {
         QueryInformationJobObject(
             None,
@@ -188,17 +198,23 @@ fn job_committed() -> Option<u64> {
     let mut buffer = vec![0usize; 2];
     query(&mut buffer).ok();
     let header = buffer.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+    // SAFETY: `buffer` is initialized and at least the list's header in size, and `usize` aligns
+    // it.
     let assigned = unsafe { (*header).NumberOfAssignedProcesses } as usize;
     buffer = vec![0usize; 1 + assigned.max(1)];
     query(&mut buffer).ok()?;
     let header = buffer.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+    // SAFETY: `buffer` is initialized and at least the list's header in size, and `usize` aligns
+    // it.
     let listed = unsafe { (*header).NumberOfProcessIdsInList } as usize;
     buffer[1..=listed.min(buffer.len() - 1)]
         .iter()
         .map(|&id| {
             let process =
+                // SAFETY: `OpenProcess` takes no pointer; a failure is handled.
                 unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id as u32) }.ok()?;
             let committed = committed_by(process);
+            // SAFETY: `process` is a handle this function opened and closes once.
             unsafe { CloseHandle(process) }.ok();
             committed
         })
@@ -235,6 +251,7 @@ pub(super) fn replace(source: &Path, destination: &Path, mode: PublicationMode) 
     if mode == PublicationMode::Durable {
         flags |= MOVEFILE_WRITE_THROUGH;
     }
+    // SAFETY: both paths are live wide strings.
     let Err(error) = (unsafe { MoveFileExW(&HSTRING::from(source), &destination, flags) }) else {
         return Ok(());
     };
@@ -263,6 +280,7 @@ fn rename_posix(source: &Path, destination: &HSTRING, mode: PublicationMode) -> 
     let size = offset_of!(FILE_RENAME_INFO, FileName) + name_len + size_of::<u16>();
     let mut buffer = vec![0u64; size.div_ceil(size_of::<u64>())];
     let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: `buffer` is aligned for and as large as the header and the name that follows it.
     unsafe {
         (*info).Anonymous.Flags =
             FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
@@ -319,6 +337,7 @@ pub(super) fn observe(path: &Path) -> io::Result<Observed> {
 
 fn query<T: Default>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS) -> Option<T> {
     let mut info = T::default();
+    // SAFETY: `info` is a local of the size the call is told, which it fills.
     let answered = unsafe {
         GetFileInformationByHandleEx(
             HANDLE(file.as_raw_handle()),
@@ -373,21 +392,27 @@ pub(crate) mod internals {
             ..Default::default()
         };
         let mut names = Vec::new();
+        // SAFETY: `entry` is a local whose `dwSize` states its size, and `snapshot` is live.
         let mut listed = unsafe { Thread32First(snapshot, &raw mut entry) };
         while listed.is_ok() {
+            // SAFETY: `GetCurrentProcessId` takes no argument.
             if entry.th32OwnerProcessID == unsafe { GetCurrentProcessId() } {
                 names.extend(thread_name(entry.th32ThreadID));
             }
+            // SAFETY: `entry` is a local whose `dwSize` states its size, and `snapshot` is live.
             listed = unsafe { Thread32Next(snapshot, &raw mut entry) };
         }
         assert_eq!(listed, Err(ERROR_NO_MORE_FILES.into()));
+        // SAFETY: `snapshot` is a handle this function opened and closes once.
         unsafe { CloseHandle(snapshot) }.expect("close the snapshot");
         names
     }
 
     fn thread_name(id: u32) -> Option<String> {
         let thread: HANDLE =
+            // SAFETY: `OpenThread` takes no pointer; a failure is handled.
             unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, id) }.ok()?;
+        // SAFETY: `thread` is a live handle.
         let name = unsafe { GetThreadDescription(thread) }.map(|text| {
             // SAFETY: the system hands a string that ends in a nul, to free with `LocalFree`.
             unsafe {
@@ -396,6 +421,7 @@ pub(crate) mod internals {
                 name
             }
         });
+        // SAFETY: `thread` is a handle this function opened and closes once.
         unsafe { CloseHandle(thread) }.expect("close the thread's handle");
         name.ok()
     }

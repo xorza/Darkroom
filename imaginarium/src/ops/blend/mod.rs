@@ -121,12 +121,12 @@ impl Blend {
     /// # Panics
     /// Panics unless all three images share a descriptor.
     pub fn apply_cpu(
-        &self,
+        self,
         src: &InterleavedImage,
         dst: &InterleavedImage,
         output: &mut InterleavedImage,
     ) {
-        cpu::apply(*self, src, dst, output);
+        cpu::apply(self, src, dst, output);
     }
 
     /// Blends `src` over `dst` into `output` on the GPU, as [`Self::apply_cpu`] does.
@@ -134,8 +134,8 @@ impl Blend {
     /// # Panics
     /// Panics unless all three images share a descriptor.
     #[cfg(feature = "wgpu")]
-    pub fn apply_gpu(&self, gpu: &Gpu, src: &GpuImage, dst: &GpuImage, output: &mut GpuImage) {
-        gpu::apply(*self, gpu, src, dst, output);
+    pub fn apply_gpu(self, gpu: &Gpu, src: &GpuImage, dst: &GpuImage, output: &mut GpuImage) {
+        gpu::apply(self, gpu, src, dst, output);
     }
 }
 

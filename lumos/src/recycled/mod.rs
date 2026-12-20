@@ -47,6 +47,9 @@ fn emptied<T, U>(vec: Vec<T>) -> Vec<U> {
     let mut vec = ManuallyDrop::new(vec);
     vec.clear();
     let (pointer, capacity) = (vec.as_mut_ptr(), vec.capacity());
+    // SAFETY: the allocation came from a `Vec<T>` of `capacity`, `U` has `T`'s size and alignment
+    // as the assertion above holds, and the length is 0, so nothing of `U` is read before it is
+    // written.
     unsafe { Vec::from_raw_parts(pointer.cast::<U>(), 0, capacity) }
 }
 

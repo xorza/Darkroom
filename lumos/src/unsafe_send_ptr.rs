@@ -9,7 +9,11 @@
 /// `&UnsafeSendPtr` (which is Sync) rather than the inner pointer field.
 #[derive(Debug)]
 pub(crate) struct UnsafeSendPtr<T>(*mut T);
+// SAFETY: the pointer is only dereferenced where its owner keeps the threads to disjoint elements,
+// and `T: Send` lets each element cross threads.
 unsafe impl<T: Send> Send for UnsafeSendPtr<T> {}
+// SAFETY: shared access hands out only the pointer; each dereference is the caller's, under the
+// same disjointness.
 unsafe impl<T: Send> Sync for UnsafeSendPtr<T> {}
 
 impl<T> Clone for UnsafeSendPtr<T> {

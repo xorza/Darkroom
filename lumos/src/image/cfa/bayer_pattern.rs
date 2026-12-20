@@ -21,7 +21,7 @@ pub enum BayerPattern {
 impl MosaicPattern for BayerPattern {
     #[inline(always)]
     fn color_at(&self, pos: USizeVec2) -> CfaColor {
-        self.color_at(pos)
+        Self::color_at(*self, pos)
     }
 }
 
@@ -77,7 +77,7 @@ impl BayerPattern {
     }
 
     #[inline(always)]
-    pub const fn color_at(&self, pos: USizeVec2) -> CfaColor {
+    pub const fn color_at(self, pos: USizeVec2) -> CfaColor {
         use CfaColor::{Blue, Green, Red};
         let phase = ((pos.y & 1) << 1) | (pos.x & 1);
         match self {

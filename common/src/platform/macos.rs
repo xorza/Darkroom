@@ -39,6 +39,8 @@ pub(super) fn available_memory() -> u64 {
         deprecated,
         reason = "libc points to a crate of its own for Mach, for two calls here"
     )]
+    // SAFETY: `counts` is a local of the size `len` states, which the call fills, and the host
+    // port it reads through is released after.
     let answer = unsafe {
         let host = libc::mach_host_self();
         let answer = libc::host_statistics64(
@@ -55,10 +57,13 @@ pub(super) fn available_memory() -> u64 {
         libc::KERN_SUCCESS,
         "host_statistics64 gave no page counts"
     );
+    // SAFETY: `host_statistics64` returned success, so it filled `counts`.
     let counts = unsafe { counts.assume_init() };
     let pages = u64::from(counts.active_count)
         + u64::from(counts.inactive_count)
         + u64::from(counts.free_count);
+    // SAFETY: `vm_kernel_page_size` is set by the system before the program starts and never
+    // written after.
     pages * unsafe { vm_kernel_page_size } as u64
 }
 
@@ -66,8 +71,10 @@ pub(super) fn private_memory() -> u64 {
     let mut usage = MaybeUninit::<libc::rusage_info_v0>::uninit();
     let pid = i32::try_from(process::id()).expect("a process id is positive");
     let answer =
+        // SAFETY: `usage` is a local of the size `RUSAGE_INFO_V0` names, which the call fills.
         unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, usage.as_mut_ptr().cast()) };
     assert_eq!(answer, 0, "proc_pid_rusage reads the process that calls it");
+    // SAFETY: `proc_pid_rusage` returned 0, so it filled `usage`.
     unsafe { usage.assume_init() }.ri_phys_footprint
 }
 
@@ -78,17 +85,22 @@ pub(super) fn private_memory() -> u64 {
 /// `statvfs`, which leaves the purgeable files out and would refuse a stack that fits.
 pub(super) fn free_space(path: &Path) -> Option<u64> {
     let url = CFURL::from_file_path(path)?;
+    // SAFETY: the key is an immutable CoreFoundation constant.
     volume_size(&url, unsafe {
         kCFURLVolumeAvailableCapacityForImportantUsageKey
     })
     .filter(|&bytes| bytes != 0)
+    // SAFETY: the key is an immutable CoreFoundation constant.
     .or_else(|| volume_size(&url, unsafe { kCFURLVolumeAvailableCapacityKey }))
 }
 
 fn volume_size(url: &CFURL, key: Option<&CFString>) -> Option<u64> {
     let mut value: *mut CFType = ptr::null_mut();
+    // SAFETY: `value` is a local the call writes an owned (+1) reference or null into, and no error
+    // is asked for.
     unsafe { url.resource_property_for_key(key, (&raw mut value).cast(), ptr::null_mut()) }
         .then_some(())?;
+    // SAFETY: a non-null `value` is an owned (+1) reference, which `CFRetained` now releases.
     let value = unsafe { CFRetained::from_raw(NonNull::new(value)?) };
     let bytes = value.downcast::<CFNumber>().ok()?.as_i64()?;
     u64::try_from(bytes).ok()
@@ -124,6 +136,7 @@ pub(crate) mod internals {
         let pid = i32::try_from(process::id()).expect("a process id is positive");
         let size = i32::try_from(size_of_val(buffer)).expect("a list of threads is short");
         let written =
+            // SAFETY: `buffer` holds `size` bytes, which the call fills at most.
             unsafe { libc::proc_pidinfo(pid, flavor, arg, buffer.as_mut_ptr().cast(), size) };
         usize::try_from(written).unwrap_or(0)
     }
@@ -144,11 +157,15 @@ pub(crate) mod internals {
             .iter()
             .filter_map(|handle| {
                 let mut info = [MaybeUninit::<libc::proc_threadinfo>::uninit()];
+                // SAFETY: `PROC_PIDLISTTHREADS` wrote the first `count` handles.
                 let handle = unsafe { handle.assume_init() };
                 // Nothing for a thread that ended since the list.
                 let len = proc_pidinfo(libc::PROC_PIDTHREADINFO, handle, &mut info);
                 (len == size_of::<libc::proc_threadinfo>()).then(|| {
+                    // SAFETY: `proc_pidinfo` wrote a whole `proc_threadinfo`, as the length check
+                    // above says.
                     let name = unsafe { info[0].assume_init_ref() }.pth_name;
+                    // SAFETY: the system nul-terminates `pth_name`.
                     unsafe { CStr::from_ptr(name.as_ptr()) }
                         .to_string_lossy()
                         .into_owned()

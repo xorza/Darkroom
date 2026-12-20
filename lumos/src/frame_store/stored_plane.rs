@@ -54,7 +54,7 @@ impl<T: Pod> StoredPlane<T> {
             fs::PublicationMode::Cache,
             |file: &mut File| -> io::Result<()> {
                 file.write_all(bytemuck::cast_slice(pixels))?;
-                // A published file is replaced only by a rename, never written in place.
+                // SAFETY: a published file is replaced only by a rename, never written in place.
                 mapped = Some(unsafe { MappedFile::of_file(file) }?);
                 Ok(())
             },
@@ -72,6 +72,8 @@ impl<T: Pod> StoredPlane<T> {
     /// Memory-map a plane file [`Self::publish`] wrote.
     pub(crate) fn map(path: &Path) -> Result<Self, FrameStoreError> {
         let file =
+            // SAFETY: a plane file is written whole by `Self::publish` and replaced only by a
+            // rename.
             unsafe { MappedFile::open(path) }.map_err(|source| FrameStoreError::MemoryMap {
                 path: path.to_path_buf(),
                 source,

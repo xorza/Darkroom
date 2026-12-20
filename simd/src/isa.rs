@@ -85,6 +85,10 @@ pub trait Isa: Copy + Debug {
     /// Eight bytes, each zero-extended to an `i32` lane: one load where [`U8x32::widen`] twice
     /// takes four shuffles.
     #[inline(always)]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "a load reads its lanes from memory, as every load of the Isa takes them"
+    )]
     fn load_u8_as_i32(self, bytes: &[u8; I32_LANES]) -> Self::I32 {
         self.load_i32(&bytes.map(i32::from))
     }

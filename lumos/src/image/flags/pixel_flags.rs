@@ -275,6 +275,8 @@ impl Strip {
     )]
     unsafe fn row(&self, y: usize) -> &mut [u8] {
         debug_assert!(y < self.size.height && self.columns.end <= self.size.width);
+        // SAFETY: the caller upholds this function's contract; `y` and the columns lie inside the
+        // plane, as the assert above checks in a debug build.
         unsafe {
             slice::from_raw_parts_mut(
                 self.plane
@@ -334,7 +336,7 @@ impl BlockOrs {
     /// [`Self::or_row`] down the columns of `strip`, a row being one element of the sequence.
     fn or_columns(&mut self, strip: &Strip, soft: u8, reach: Reach) {
         let (width, height) = (strip.columns.len(), strip.size.height);
-        // Each row borrowed below is dropped before the next is.
+        // SAFETY: each row borrowed below is dropped before the next is.
         let row = |y: usize| unsafe { strip.row(y) };
         let block = reach.len();
         let Self { prefix, suffix } = self;

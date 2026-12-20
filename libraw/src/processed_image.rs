@@ -34,6 +34,7 @@ impl ProcessedImage<'_> {
     /// [`LibrawError::ProcessedShape`] for no pixels or samples of other than 16 bits,
     /// [`LibrawError::ProcessedSize`] when the image holds fewer bytes than its shape needs.
     pub fn samples(&self) -> Result<ProcessedSamples<'_>, LibrawError> {
+        // SAFETY: `image` is LibRaw's live allocation until `drop` frees it.
         let header = unsafe { self.image.as_ref() };
         let (width, height) = (usize::from(header.width), usize::from(header.height));
         let (colors, bits) = (usize::from(header.colors), usize::from(header.bits));
@@ -61,8 +62,11 @@ impl ProcessedImage<'_> {
             clippy::cast_ptr_alignment,
             reason = "LibRaw aligns its 16-bit samples, as the assert below checks"
         )]
+        // SAFETY: `image` is LibRaw's live allocation.
         let data = unsafe { (&raw const (*self.image.as_ptr()).data).cast::<u16>() };
         debug_assert!(data.is_aligned(), "LibRaw aligns its 16-bit samples");
+        // SAFETY: LibRaw wrote `data_size` bytes from `data`, which the check above holds to at
+        // least `len` samples, and frees them only in `drop`.
         let samples = unsafe { slice::from_raw_parts(data, len) };
         Ok(ProcessedSamples {
             samples,
@@ -74,6 +78,7 @@ impl ProcessedImage<'_> {
 
 impl Drop for ProcessedImage<'_> {
     fn drop(&mut self) {
+        // SAFETY: `image` came from `libraw_dcraw_make_mem_image` and is freed once.
         unsafe { sys::libraw_dcraw_clear_mem(self.image.as_ptr()) };
     }
 }

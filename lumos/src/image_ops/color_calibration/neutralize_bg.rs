@@ -24,7 +24,7 @@ impl NeutralizeBg {
     ///
     /// # Errors
     /// [`OpError::NoData`] when every pixel of the image holds a fill.
-    pub fn apply(&self, image: &mut LinearImage) -> Result<(), OpError> {
+    pub fn apply(self, image: &mut LinearImage) -> Result<(), OpError> {
         if !image.is_rgb() {
             return Ok(());
         }

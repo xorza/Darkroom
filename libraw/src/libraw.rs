@@ -52,6 +52,8 @@ impl Libraw {
     /// refuses the file.
     pub fn open(file: Vec<u8>, cancel: &CancelToken) -> Result<Self, LibrawError> {
         let libraw = Self::init(file, cancel)?;
+        // SAFETY: the handle is live, and `file` outlives it: the handle closes in `drop`, before
+        // the fields drop.
         let code = unsafe {
             sys::libraw_open_buffer(
                 libraw.handle.as_ptr(),
@@ -63,12 +65,15 @@ impl Libraw {
     }
 
     fn init(file: Vec<u8>, cancel: &CancelToken) -> Result<Self, LibrawError> {
+        // SAFETY: `libraw_init` takes no pointer, and a null result is handled.
         let handle = NonNull::new(unsafe { sys::libraw_init(0) }).ok_or(LibrawError::Init)?;
         let hooks = Box::new(Hooks {
             cancel: cancel.clone(),
             corrupt: AtomicBool::new(false),
         });
         let user_data = (&raw const *hooks).cast_mut().cast::<c_void>();
+        // SAFETY: the handle is live, and `user_data` points at the boxed `Hooks`, whose address
+        // holds until the handle closes in `drop`.
         unsafe {
             sys::libraw_set_dataerror_handler(handle.as_ptr(), Some(record_data_error), user_data);
             sys::libraw_set_progress_handler(handle.as_ptr(), Some(poll_cancel), user_data);
@@ -93,11 +98,14 @@ impl Libraw {
     /// mosaic is read from live in LibRaw's own memory. LibRaw's own processing reads the file
     /// again, so it refuses a handle whose file is gone.
     pub fn release_file(&mut self) {
+        // SAFETY: the handle is live, and LibRaw lets go of `file` before the buffer is freed.
         unsafe { sys::libraw_recycle_datastream(self.handle.as_ptr()) };
         self.file = Vec::new();
     }
 
     const fn data(&self) -> &sys::libraw_data_t {
+        // SAFETY: the handle points at LibRaw's state, live until `drop`, and no call through
+        // `&self` writes it.
         unsafe { self.handle.as_ref() }
     }
 
@@ -166,6 +174,8 @@ impl Libraw {
         let handle = self.handle.as_ptr();
         let mut info = sys::libraw_decoder_info_t::default();
         let (mut enc_type, mut image_levels) = (0, 0);
+        // SAFETY: the handle is live, the outputs are locals LibRaw writes, and a non-null decoder
+        // name is a C string LibRaw holds as long as the handle.
         let (name, floating_point, fuji_lossless, crx) = unsafe {
             sys::libraw_get_decoder_info(handle, &raw mut info);
             let name = if info.decoder_name.is_null() {
@@ -199,10 +209,12 @@ impl Libraw {
     /// reads.
     pub fn camera_clock(&self) -> Option<String> {
         let mut text: [c_char; 20] = [0; 20];
+        // SAFETY: the handle is live, and the shim writes at most `text.len()` bytes into `text`.
         let written = unsafe {
             shim::libraw_lumos_camera_clock(self.handle.as_ptr(), text.as_mut_ptr(), text.len())
         };
         (written != 0).then(|| {
+            // SAFETY: a nonzero `written` means the shim wrote a nul-terminated string into `text`.
             unsafe { CStr::from_ptr(text.as_ptr()) }
                 .to_string_lossy()
                 .into_owned()
@@ -211,6 +223,7 @@ impl Libraw {
 
     /// Whether the sensor is a Fuji SuperCCD, its photosites 45° to the rows.
     pub fn super_ccd(&self) -> bool {
+        // SAFETY: the handle is live.
         unsafe { shim::libraw_lumos_fuji_width(self.handle.as_ptr()) != 0 }
     }
 
@@ -222,6 +235,7 @@ impl Libraw {
     /// past values the format cannot hold.
     pub fn unpack(&mut self, threads: usize) -> Result<(), LibrawError> {
         let threads = c_int::try_from(threads.max(1)).unwrap_or(c_int::MAX);
+        // SAFETY: the handle is live, and `&mut self` keeps any other call off it.
         let code = unsafe {
             shim::libraw_lumos_set_decode_threads(threads);
             sys::libraw_unpack(self.handle.as_ptr())
@@ -241,6 +255,8 @@ impl Libraw {
         let data = self.data();
         let image = NonNull::new(data.rawdata.raw_image)?;
         let len = usize::from(data.sizes.raw_height) * self.raw_pitch() / 2;
+        // SAFETY: a non-null `raw_image` is LibRaw's buffer of `raw_height` rows of `raw_pitch`
+        // bytes, unchanged while `self` is borrowed.
         Some(unsafe { slice::from_raw_parts(image.as_ptr(), len) })
     }
 
@@ -254,6 +270,8 @@ impl Libraw {
             !self.file.is_empty(),
             "LibRaw's processing reads the file, which was released"
         );
+        // SAFETY: the handle is live, and `&mut self` makes this the one reference into LibRaw's
+        // state.
         let output = unsafe { &mut self.handle.as_mut().params };
         output.gamm[0] = params.gamma[0];
         output.gamm[1] = params.gamma[1];
@@ -270,12 +288,14 @@ impl Libraw {
         if let Some(quality) = params.quality {
             output.user_qual = quality;
         }
+        // SAFETY: the handle is live, and it still holds the file, as the assert above checks.
         let code = unsafe { sys::libraw_dcraw_process(self.handle.as_ptr()) };
         if let Some(code) = LibrawCode::of(code) {
             return Err(LibrawError::Process(code));
         }
         let mut code = 0;
         let image =
+            // SAFETY: the handle is live, and `code` is a local LibRaw writes.
             unsafe { sys::libraw_dcraw_make_mem_image(self.handle.as_ptr(), &raw mut code) };
         let image = NonNull::new(image).map(|image| ProcessedImage {
             image,
@@ -292,7 +312,8 @@ impl Libraw {
 
 impl Drop for Libraw {
     fn drop(&mut self) {
-        // Runs ahead of the fields, as LibRaw needs: it may still point into `file` and `hooks`.
+        // SAFETY: the handle is live and closes once. This runs ahead of the fields, as LibRaw
+        // needs: it may still point into `file` and `hooks`.
         unsafe { sys::libraw_close(self.handle.as_ptr()) };
     }
 }
@@ -309,6 +330,8 @@ impl fmt::Debug for Libraw {
 /// LibRaw's data-error callback: records the error in the [`Hooks`] `user_data` points at, and
 /// writes nothing to stderr, unlike LibRaw's default.
 unsafe extern "C" fn record_data_error(user_data: *mut c_void, _file: *const c_char, _offset: i64) {
+    // SAFETY: LibRaw passes back the `user_data` `init` set, the boxed `Hooks`, live while the
+    // handle is open and only read here, through atomics.
     let hooks = unsafe { &*user_data.cast::<Hooks>() };
     hooks.corrupt.store(true, Ordering::Relaxed);
 }
@@ -320,6 +343,8 @@ unsafe extern "C" fn poll_cancel(
     _iteration: c_int,
     _expected: c_int,
 ) -> c_int {
+    // SAFETY: LibRaw passes back the `user_data` `init` set, the boxed `Hooks`, live while the
+    // handle is open and only read here.
     let hooks = unsafe { &*user_data.cast::<Hooks>() };
     c_int::from(hooks.cancel.is_cancelled())
 }
@@ -348,6 +373,8 @@ pub mod internals {
     impl Libraw {
         /// Set the orientation LibRaw saved at unpack, which its processing turns by.
         pub const fn set_saved_flip(&mut self, flip: i32) {
+            // SAFETY: the handle is live, and `&mut self` makes this the one reference into
+            // LibRaw's state.
             unsafe { self.handle.as_mut().rawdata.sizes.flip = flip };
         }
 
@@ -366,6 +393,7 @@ pub mod internals {
                 .collect();
             let mut libraw = Self::init(file, cancel)?;
             let len = libraw.file.len() as u32;
+            // SAFETY: the handle is live, and `file` holds `len` bytes and outlives the handle.
             let code = unsafe {
                 sys::libraw_open_bayer(
                     libraw.handle.as_ptr(),
@@ -388,6 +416,8 @@ pub mod internals {
                 return Err(LibrawError::Open(code));
             }
             if let Some(mask) = dump.mask {
+                // SAFETY: the handle is live, and `&mut self` makes this the one reference into
+                // LibRaw's state.
                 unsafe { libraw.handle.as_mut().sizes.mask[0] = mask };
             }
             Ok(libraw)
@@ -418,6 +448,8 @@ mod tests {
             for offset in 0..4 {
                 scope.spawn("libraw-test", move || {
                     let user_data = (&raw const *shared).cast_mut().cast::<c_void>();
+                    // SAFETY: `user_data` points at `hooks`, which outlives the scope, and the
+                    // callback only reads it through atomics.
                     unsafe { record_data_error(user_data, ptr::null(), offset) };
                 });
             }

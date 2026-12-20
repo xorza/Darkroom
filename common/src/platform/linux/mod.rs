@@ -55,9 +55,11 @@ fn size_in(text: &str, key: &str) -> Option<u64> {
 pub(super) fn free_space(path: &Path) -> Option<u64> {
     let path = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stated = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a nul-terminated string, and `stated` is a local the call fills.
     if unsafe { libc::statvfs(path.as_ptr(), stated.as_mut_ptr()) } != 0 {
         return None;
     }
+    // SAFETY: `statvfs` returned 0, so it filled `stated`.
     let stated = unsafe { stated.assume_init() };
     (stated.f_blocks > 0).then(|| stated.f_bavail * stated.f_frsize)
 }
@@ -133,6 +135,7 @@ pub(crate) mod internals {
     pub(crate) const EVICTS: bool = true;
 
     fn page_size() -> usize {
+        // SAFETY: `sysconf` takes no pointer.
         let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         usize::try_from(size).expect("the page size is positive")
     }
@@ -151,7 +154,10 @@ pub(crate) mod internals {
         // A failed call leaves pages in memory, which the count after reports.
         file.sync_data().ok();
         let start = map.as_ptr().cast::<c_void>().cast_mut();
+        // SAFETY: `start` and `map.len()` span the live mapping, and dropping its pages leaves the
+        // mapping valid: they read back from the file.
         unsafe { libc::madvise(start, map.len(), libc::MADV_DONTNEED) };
+        // SAFETY: `posix_fadvise` takes the open descriptor and no pointer.
         unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
         resident_share(map) == Some(0.0)
     }
@@ -164,6 +170,8 @@ pub(crate) mod internals {
         }
         let mut residency = vec![0u8; pages];
         let start = map.as_ptr().cast::<c_void>().cast_mut();
+        // SAFETY: `start` and `map.len()` span the live mapping, and `residency` holds a byte for
+        // each of its pages.
         let answered = unsafe { libc::mincore(start, map.len(), residency.as_mut_ptr()) } == 0;
         answered
             .then(|| residency.iter().filter(|&&page| page & 1 == 1).count() as f64 / pages as f64)

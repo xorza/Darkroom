@@ -120,6 +120,7 @@ impl Tile {
         }
         .dispatch();
         self.homogeneity_sums(&own);
+        // SAFETY: the caller upholds `demosaic`'s contract, which `blend` shares.
         unsafe { self.blend(xtrans, &own, out) };
     }
 
@@ -728,6 +729,8 @@ impl Tile {
                 }
                 let pixel = xtrans.native(USizeVec2::new(col + left, row + top));
                 let values = [0, 1, 2].map(|channel| avg[channel] / avg[3]);
+                // SAFETY: this tile owns the pixel, inside the frame `out` covers, as `blend`'s
+                // contract states.
                 unsafe { out.write_pixel(pixel, values) };
             }
         }

@@ -58,6 +58,8 @@ impl ScratchFile {
     /// The file mapped back, with its handle kept open for `MappedFile::evict` when `eviction`
     /// allows it.
     pub fn map(self, eviction: Eviction) -> io::Result<MappedFile> {
+        // SAFETY: the scratch file is this process's alone, and nothing writes it once it is
+        // mapped.
         let map = unsafe { Mmap::map(&self.file) }?;
         let keep_handle = match eviction {
             Eviction::Never => files::SCRATCH_MAP_NEEDS_HANDLE,
@@ -94,6 +96,8 @@ impl MappedFile {
     /// rename meet this.
     pub unsafe fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let file = File::open(path)?;
+        // SAFETY: the caller upholds this function's contract: nothing changes the file while it is
+        // mapped.
         let map = unsafe { Mmap::map(&file) }?;
         Ok(Self::new(map, None))
     }
@@ -105,6 +109,8 @@ impl MappedFile {
     ///
     /// As [`Self::open`]: nothing changes the file while it is mapped.
     pub unsafe fn of_file(file: &File) -> io::Result<Self> {
+        // SAFETY: the caller upholds this function's contract: nothing changes the file while it is
+        // mapped.
         let map = unsafe { Mmap::map(file) }?;
         Ok(Self::new(map, None))
     }

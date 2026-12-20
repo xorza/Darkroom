@@ -21,8 +21,8 @@ impl Preview {
     ///
     /// The target is clamped to at least 1×1. A target larger than the source in a dimension
     /// samples that axis nearest: a preview never upscales.
-    pub fn to_rgba8(&self, input: &InterleavedImage) -> InterleavedImage {
-        cpu::generate(self, input)
+    pub fn to_rgba8(self, input: &InterleavedImage) -> InterleavedImage {
+        cpu::generate(&self, input)
     }
 
     /// [`Self::to_rgba8`] of `f32` planes, read where they lie rather than interleaved first.

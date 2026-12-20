@@ -189,6 +189,7 @@ impl<T: Scratch> Drop for Pooled<T> {
     /// indexed as an image it is not. Release assert on it, once per lease, except while unwinding,
     /// where a second panic would abort.
     fn drop(&mut self) {
+        // SAFETY: `value` is taken once, here, and never touched again.
         let value = unsafe { ManuallyDrop::take(&mut self.value) };
         if !value.has_shape(self.shape) {
             assert!(

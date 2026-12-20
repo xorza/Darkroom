@@ -46,9 +46,13 @@ pub(super) fn install(deliver: impl Fn(PathBuf) + 'static) {
         .delegate()
         .expect("winit registered its application delegate in EventLoop::new");
 
+    // SAFETY: every Objective-C object is an `AnyObject`, and `delegate` keeps it alive past this
+    // borrow.
     let object: &AnyObject = unsafe { &*Retained::as_ptr(&delegate).cast::<AnyObject>() };
     let class = object.class();
 
+    // SAFETY: `class` is the delegate's live class, the encoding `v@:@@` matches `OpenUrls`'s
+    // signature, which the transmute only erases for the call, and the selector takes that type.
     let added = unsafe {
         ffi::class_addMethod(
             ptr::from_ref(class).cast_mut(),

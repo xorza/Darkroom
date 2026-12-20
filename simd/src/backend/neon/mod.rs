@@ -6,6 +6,12 @@
 //! [`F32x8::min_positive`](crate::F32x8::min_positive) can use `vminq` because its bound cannot be
 //! NaN.
 
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "AArch64 guarantees NEON, and each load or store takes an array one vector wide: the \
+              argument every block here rests on"
+)]
+
 pub(crate) mod f32x8;
 pub(crate) mod f64x4;
 pub(crate) mod i32x8;

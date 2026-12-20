@@ -105,6 +105,8 @@ impl OutputPlanes {
     /// `idx + values.len()`.
     #[inline(always)]
     pub(super) const unsafe fn write_row(self, channel: usize, idx: usize, values: &[f32]) {
+        // SAFETY: the caller upholds this function's contract: the planes cover the frame, and no
+        // other tile writes these pixels.
         unsafe {
             self.planes[channel]
                 .get()
@@ -138,6 +140,8 @@ impl OutputPlanes {
             } else {
                 self.unbalanced(channel, value)
             };
+            // SAFETY: the caller upholds this function's contract: the planes cover the frame, and
+            // no other tile writes the pixel.
             unsafe { self.planes[channel].get().add(idx).write(value) };
         }
     }

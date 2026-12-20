@@ -91,19 +91,24 @@ impl LiveHeap {
     }
 }
 
+// SAFETY: every method returns what `System` returns for the same arguments, so `System`'s contract
+// holds.
 unsafe impl GlobalAlloc for LiveHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         self.resized(0, layout.size());
+        // SAFETY: the caller upholds this method's `GlobalAlloc` contract, which is `System`'s.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         self.resized(0, layout.size());
+        // SAFETY: the caller upholds this method's `GlobalAlloc` contract, which is `System`'s.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         self.resized(layout.size(), 0);
+        // SAFETY: the caller upholds this method's `GlobalAlloc` contract, which is `System`'s.
         unsafe { System.dealloc(pointer, layout) }
     }
 
@@ -112,6 +117,7 @@ unsafe impl GlobalAlloc for LiveHeap {
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         self.resized(0, size);
         self.resized(layout.size(), 0);
+        // SAFETY: the caller upholds this method's `GlobalAlloc` contract, which is `System`'s.
         unsafe { System.realloc(pointer, layout, size) }
     }
 }

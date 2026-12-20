@@ -166,6 +166,7 @@ trait_duplication_in_bounds = "warn"
 try_err = "warn"
 type_repetition_in_bounds = "warn"
 unchecked_time_subtraction = "allow"
+undocumented_unsafe_blocks = "warn"
 unimplemented = "warn"
 unnecessary_safety_comment = "warn"
 unnecessary_safety_doc = "warn"
@@ -179,9 +180,6 @@ wildcard_dependencies = "warn"
 wildcard_imports = "allow"
 
 [workspace.lints.rustdoc]
-broken_intra_doc_links = "warn"
-private_intra_doc_links = "warn"
-redundant_explicit_links = "warn"
 unescaped_backticks = "warn"
 
 [profile.dev]
@@ -215,13 +213,13 @@ split-debuginfo = "off"
 
 [profile.bench]
 debug = "line-tables-only"
-strip = "none"
 
 [profile.release-dev]
 codegen-units = 16
 debug = "line-tables-only"
 incremental = true
 inherits = "release"
+lto = false
 
 # The MCP server catches a panic at its harness thread's edge, so a logic error reaches the client
 # as an error that names it before the server ends with the session (`darkroom/AGENTS.md`, "The

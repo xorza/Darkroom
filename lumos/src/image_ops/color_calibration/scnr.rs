@@ -95,6 +95,10 @@ impl Scnr {
     ///
     /// # Errors
     /// [`OpError::Config`] if the strength is outside `[0, 1]`.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "every frame op's `apply` takes `&self`, as the node library's `FrameOp` calls it"
+    )]
     pub fn apply(&self, image: &mut LinearImage) -> Result<(), OpError> {
         self.validate()?;
         let Self {

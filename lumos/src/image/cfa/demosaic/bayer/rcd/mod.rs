@@ -138,6 +138,8 @@ pub(crate) fn demosaic(
             margin: INTERPOLATED_BORDER,
         },
         new_tile: || Tile::new(bayer.pattern()),
+        // SAFETY: the driver hands each run its own place, the frame tiled without overlap, and an
+        // `out` that covers the frame.
         run: |tile: &mut Tile, place, out| unsafe { tile.demosaic(bayer, place, out) },
     };
     bayer.demosaic(kernel, cancel)

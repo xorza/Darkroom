@@ -114,6 +114,8 @@ pub(crate) fn demosaic(
     let kernel = TileKernel {
         tiling: passes.tiling(),
         new_tile: || Tile::new(passes.directions()),
+        // SAFETY: the driver hands each run its own place, the frame tiled without overlap, and an
+        // `out` that covers the frame.
         run: |tile: &mut Tile, place, out| unsafe {
             let job = TileJob {
                 xtrans,

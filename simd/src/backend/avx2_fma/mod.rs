@@ -2,6 +2,12 @@
 //! intrinsics need no runtime check or `#[target_feature]` boundary. Loads and stores take arrays
 //! exactly one vector wide.
 
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "the build requires AVX2 and FMA, and each load or store takes an array one vector \
+              wide: the argument every block here rests on"
+)]
+
 pub(crate) mod f32x8;
 pub(crate) mod f64x4;
 pub(crate) mod i32x8;

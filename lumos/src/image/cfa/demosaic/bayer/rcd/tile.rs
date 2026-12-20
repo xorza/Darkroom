@@ -225,6 +225,8 @@ impl Tile {
                     }
                 }
                 let idx = (top + row) * frame_width + left + border;
+                // SAFETY: this tile owns the row's pixels from `idx`, inside the frame `out`
+                // covers, as `demosaic`'s contract states.
                 unsafe { out.write_row(channel, idx, &self.line[border..width - border]) };
             }
         }

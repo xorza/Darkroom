@@ -255,6 +255,7 @@ fn a_tile_writes_nothing_that_reads_another_tiles_leftovers() {
                 let out = OutputPlanes::new(&mut planes, [1.0; 3]);
                 let mut tile = Tile::new(pattern);
                 tile.poison(poison);
+                // SAFETY: `out` covers the frame, and this one tile is the only writer.
                 unsafe { tile.demosaic(&MosaicView::new(&data, pattern), place, out) };
                 planes
             };
