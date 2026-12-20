@@ -62,7 +62,7 @@ const PATT: [[i8; 16]; 2] = [
 impl MosaicPattern for XTransPattern {
     #[inline(always)]
     fn color_at(&self, pos: USizeVec2) -> CfaColor {
-        self.color_at(pos)
+        Self::color_at(self, pos)
     }
 }
 
