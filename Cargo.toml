@@ -24,7 +24,7 @@ arrayvec = { version = "0.7", default-features = false }
 bitcode = { version = "0.6", default-features = false }
 blake3 = { version = "1.8", default-features = false }
 bytemuck = { version = "1.25", default-features = false }
-cc = { version = "1.14", default-features = false }
+cc = { version = "1.15", default-features = false }
 common = { path = "common" }
 common-derive = { path = "common/common-derive" }
 criterion = { version = "0.8", default-features = false }
@@ -67,7 +67,7 @@ statrs = { version = "0.19", default-features = false }
 syn = { version = "3.0", default-features = false }
 thiserror = { version = "2.0", default-features = false }
 tiff = { version = "0.11", default-features = false }
-tokio = { version = "1.54", default-features = false }
+tokio = { version = "1.55", default-features = false }
 tracing = { version = "0.1", default-features = false }
 uuid = { version = "1.29", default-features = false }
 wgpu = { version = "31.0", default-features = false }
