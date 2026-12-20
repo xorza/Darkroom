@@ -34,7 +34,6 @@ zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 common = { workspace = true, features = ["internals"] }
-darkroom = { workspace = true, features = ["internals"] }
 imaginarium = { workspace = true, features = ["internals"] }
 palantir = { workspace = true, features = ["internals"] }
 scenarium = { workspace = true, features = ["internals"] }

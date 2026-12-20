@@ -83,9 +83,12 @@ use in each of the three folders.
 
 ## Test code
 
-`internals` is the one feature for what only tests and benches build. A crate
-with it dev-depends on itself with it, and every dev-dependency on such a
-crate turns it on, so every test, bench and example build has it. Code a bench
+`internals` is the one feature for what only tests and benches build. Every
+alias that builds a test, a bench or an example turns it on, by
+`--all-features` or `--features internals`, and every dev-dependency on such a
+crate turns it on, so every test, bench and example build has it. No crate
+dev-depends on itself: the edge made cargo build each crate's unit tests after
+its library, 4 s of a 29 s build in a measurement of a larger workspace. Code a bench
 or another crate's test reaches is gated `#[cfg(feature = "internals")]`; a
 reach-in only the crate's own tests call is gated `#[cfg(test)]`. Never
 `any(test, feature = "internals")`: a wrong gate shows as dead code in a

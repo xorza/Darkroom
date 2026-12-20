@@ -439,7 +439,6 @@ name = "common"
 version = "0.1.0"
 dependencies = [
  "bitcode",
- "common",
  "common-derive",
  "criterion",
  "glam",
@@ -666,7 +665,6 @@ dependencies = [
  "blake3",
  "common",
  "criterion",
- "darkroom",
  "glam",
  "imaginarium",
  "lens",
@@ -1238,7 +1236,6 @@ dependencies = [
  "criterion",
  "glam",
  "image",
- "imaginarium",
  "pollster",
  "rayon",
  "serde",
@@ -1466,7 +1463,6 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "common",
- "libraw",
  "libz-sys",
  "thiserror 2.0.21",
 ]
@@ -1547,7 +1543,6 @@ dependencies = [
  "image",
  "imaginarium",
  "libraw",
- "lumos",
  "nalgebra",
  "ort",
  "rayon",
@@ -2890,7 +2885,6 @@ dependencies = [
  "common",
  "hashbrown 0.17.2",
  "ron",
- "scenarium",
  "serde",
  "thiserror 2.0.21",
  "tokio",
@@ -3040,7 +3034,6 @@ name = "simd"
 version = "0.1.0"
 dependencies = [
  "libm",
- "simd",
 ]
 
 [[package]]

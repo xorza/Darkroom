@@ -19,7 +19,6 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 common = { workspace = true, features = ["internals"] }
-libraw = { workspace = true, features = ["internals"] }
 
 [build-dependencies]
 cc = { workspace = true }

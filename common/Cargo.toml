@@ -22,7 +22,6 @@ tracing = { workspace = true, features = ["std"] }
 uuid = { workspace = true, features = ["serde", "std", "v4"] }
 
 [dev-dependencies]
-common = { workspace = true, features = ["internals", "introspect-derive", "json-schema-derive"] }
 serde_json = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["macros"] }
 

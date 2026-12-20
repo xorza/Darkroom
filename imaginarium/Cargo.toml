@@ -46,7 +46,6 @@ workspace = true
 
 [dev-dependencies]
 common = { workspace = true, features = ["internals"] }
-imaginarium = { workspace = true, features = ["internals"] }
 
 [features]
 internals = ["common/internals", "dep:criterion", "simd/internals"]

@@ -45,7 +45,6 @@ fits-well = { workspace = true, features = ["internals"] }
 image = { workspace = true, features = ["png"] }
 imaginarium = { workspace = true, features = ["internals"] }
 libraw = { workspace = true, features = ["internals"] }
-lumos = { workspace = true, features = ["internals"] }
 simd = { workspace = true, features = ["internals"] }
 statrs = { workspace = true }
 

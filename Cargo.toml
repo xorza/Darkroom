@@ -188,6 +188,7 @@ unescaped_backticks = "warn"
 debug = "line-tables-only"
 lto = "off"
 opt-level = 1
+split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = false

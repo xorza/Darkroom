@@ -10,7 +10,6 @@ workspace.
 
 [dev-dependencies]
 libm = { workspace = true }
-simd = { workspace = true, features = ["internals"] }
 
 [features]
 # The portable backend on aarch64, which never dispatches to it, and the tier walk the tests and
