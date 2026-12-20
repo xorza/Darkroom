@@ -8,14 +8,13 @@ use crate::exec::compile::compiled_graph::ExecBinding;
 use crate::graph::manifest::Manifest;
 use crate::identity::PortId;
 
-/// The output pool is range-addressed: when a consumer precedes its producer
-/// in insertion order, lowering claims the producer's *index* early while
-/// output ranges are assigned in emit order — an index-order sequential fill
-/// would hand the two producers each other's slots.
+/// The output pool is range-addressed: when a consumer precedes its producer in insertion order,
+/// lowering claims the producer's index early while ranges are assigned in emit order, so an
+/// index-order sequential fill would hand the two producers each other's slots.
 #[test]
 fn a_wire_addresses_its_producer_range_when_the_consumer_precedes_it() {
-    // Declared consumer-first, then the *other* producer, then the one it
-    // binds — so `make_str` claims its index before its range is assigned.
+    // Declared consumer-first, then the other producer, then the one it binds, so `make_str`
+    // claims its index before its range is assigned.
     let mut g = TestGraph::new();
     g.add("sink", |n| n.sink().input(DataType::Any));
     g.add("make_int", |n| n.returns(1i64));
@@ -31,8 +30,8 @@ fn a_wire_addresses_its_producer_range_when_the_consumer_precedes_it() {
     assert!(!compiled.node("make_int").outputs.range().contains(&slot));
 }
 
-/// An install may carry an evolved library: changed inputs and lambdas must
-/// replace their prior compiled forms under the reused lowered node.
+/// An install may carry an evolved library: changed inputs and lambdas replace their prior
+/// compiled forms under the reused lowered node.
 #[tokio::test]
 async fn update_with_evolved_func_recompiles_and_runs_new_lambda() {
     use crate::async_lambda;
@@ -73,13 +72,12 @@ async fn update_with_evolved_func_recompiles_and_runs_new_lambda() {
     );
 }
 
-/// A func that grows an **output** must not leave its previous, shorter
-/// snapshot resident.
+/// A func that grows an **output** must not leave its previous, shorter snapshot resident.
 ///
-/// The grown-input case above re-keys the digest, which retires the old value. Growing an output
-/// need not: the id is unchanged, so the stale `produced_under` still equals the stale
-/// stamp, and the RAM-retention check would keep a snapshot one value short of the port
-/// list. The install retires it, so the next run recomputes both outputs.
+/// Growing an input re-keys the digest, retiring the old value. Growing an output does not: the id
+/// is unchanged, so the stale `produced_under` still equals the stale stamp, and the RAM-retention
+/// check would keep a snapshot one value short. The install retires it, so the next run
+/// recomputes both outputs.
 #[tokio::test]
 async fn update_with_a_grown_output_list_retires_the_shorter_snapshot() {
     use crate::async_lambda;
@@ -95,8 +93,8 @@ async fn update_with_a_grown_output_list_retires_the_shorter_snapshot() {
     };
 
     let mut g = TestGraph::new();
-    // RAM-cached, so the snapshot is *meant* to survive an install — which
-    // is what makes the stale one survive too.
+    // RAM-cached, so the snapshot is meant to survive an install, which is also what lets the
+    // stale one survive.
     g.add("generate", |n| {
         n.pure()
             .cache(CacheMode::ALWAYS)
@@ -109,8 +107,7 @@ async fn update_with_a_grown_output_list_retires_the_shorter_snapshot() {
     let mut e = TestEngine::over(g);
     e.run_sinks().await;
 
-    // The same declaration gains an output; installing it is where the retained snapshot must be
-    // retired.
+    // The same declaration gains an output; the install must retire the retained snapshot.
     e.edit(|g| {
         g.edit_func("generate", |func| {
             func.ports.outputs.push(Numbered::new(
@@ -129,9 +126,8 @@ async fn update_with_a_grown_output_list_retires_the_shorter_snapshot() {
     assert_eq!(e.output_i64("generate", 1), Some(2));
 }
 
-/// A node the library lost is detached at reconcile with its wiring, and the
-/// rest still runs: the required input it fed reports missing, as with a
-/// disabled producer.
+/// A node the library lost is detached at reconcile with its wiring, and the rest still runs: the
+/// required input it fed reports missing, as with a disabled producer.
 #[tokio::test]
 async fn a_detached_producer_leaves_its_consumer_missing_an_input() {
     let mut g = TestGraph::sample();

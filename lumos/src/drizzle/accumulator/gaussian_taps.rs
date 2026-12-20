@@ -5,12 +5,12 @@ use simd::{F32_LANES, F32x8, Isa, Kernel, Math};
 /// The weights of the `2·radius + 1` taps of one axis of a Gaussian drop, into `out`:
 /// `exp(−(d² − d₀²)/2σ²)` for `d = step + d₀`, `step` from `−radius` to `radius`, with `d₀`
 /// (`nearest`) the offset of the drop's nearest output pixel. The nearest tap is 1 and every other
-/// one below it, so the sum stays at least 1 however narrow the drop and however far off a pixel
-/// centre it lands, where `exp(−d²/2σ²)` underflows to a sum of 0; the factor `exp(d₀²/2σ²)` it
-/// leaves on every tap of the axis cancels in the drop's normalization.
+/// one below it, so the sum stays at least 1 however narrow the drop or far off a pixel centre it
+/// lands, where `exp(−d²/2σ²)` underflows to a sum of 0; the factor `exp(d₀²/2σ²)` it leaves on
+/// every tap cancels in the drop's normalization.
 ///
-/// Every lane, the partial last vector's too, takes [`Math::exp_f32`], within ε, so a tap's weight
-/// does not depend on where in the axis it falls.
+/// Every lane, the partial last vector's too, takes [`Math::exp_f32`], so a tap's weight does not
+/// depend on where in the axis it falls.
 #[derive(Debug)]
 pub(super) struct GaussianTaps<'a> {
     pub(super) radius: isize,
@@ -58,9 +58,8 @@ mod tests {
     use crate::drizzle::accumulator::gaussian_taps::GaussianTaps;
 
     /// Every tier against `Portable`, the model `exp_f32` is specified on, at radii that leave no
-    /// partial vector, one, and several; and the weights themselves: the nearest tap exactly 1, and
-    /// each other one within 2ε of `libm`'s `expf` on the same f32 argument, the route it replaces,
-    /// at σ 1, `d₀ = 0.3`: each is within ε of the exact exponential.
+    /// partial vector, one, and several; the nearest tap is exactly 1, and each other is within 2ε
+    /// of `libm`'s `expf` on the same f32 argument, at σ 1, `d₀ = 0.3`.
     #[test]
     fn the_taps_are_the_shifted_gaussian_on_every_tier() {
         let (nearest, inv_2sigma_sq) = (0.3, 0.5);

@@ -6,12 +6,9 @@ use palantir::{Modifiers, PointerButton, Response, ShortcutMods};
 use crate::gui::widgets::format::gesture_keys::GestureKeys;
 
 /// What this frame's input means on the canvas, resolved once at the top of
-/// [`GraphUi::input`](crate::gui::pane::graph_ui::GraphUi::input) and read
-/// back by every controller after it: which bare-canvas gesture latched, and what
-/// Esc does. It lives on the input stage alone.
-///
-/// Read there rather than per controller, as controllers polling separately grew different
-/// guards around the same key.
+/// [`GraphUi::input`](crate::gui::pane::graph_ui::GraphUi::input) and read back by every controller
+/// after it. Read there because controllers polling separately grew different guards around the
+/// same key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CanvasInput {
     pub(crate) gesture: Option<CanvasGesture>,
@@ -19,44 +16,34 @@ pub(crate) struct CanvasInput {
 }
 
 impl CanvasInput {
-    /// Whether this frame's Esc cancels whatever gesture is in flight.
     pub(crate) const fn cancelled(self) -> bool {
         !matches!(self.escape, Escape::Unpressed)
     }
 }
 
-/// Which bare-canvas gesture a fresh press or click latches this frame. Resolved once by
-/// [`CanvasGesture::classify`], so each controller under
-/// [`gesture`](crate::gui::pane::graph_ui::gesture) consumes only its own variant and none keeps
-/// itself disjoint from the others by hand.
+/// Which bare-canvas gesture a fresh press or click latches this frame, so each controller under
+/// [`gesture`](crate::gui::pane::graph_ui::gesture) consumes only its own variant.
 ///
-/// Covers the *latch* frame only: continuation of an in-flight gesture is tracked by each
-/// controller's own state, and scroll and pinch coexist with everything (handled in
-/// `CameraGesture::input`, not here).
+/// Covers the *latch* frame only: an in-flight gesture is tracked by its controller, and scroll and
+/// pinch coexist with everything (`CameraGesture::input`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum CanvasGesture {
-    /// Middle-button drag → viewport pan.
     Pan,
-    /// Plain LMB-drag (no modifier) → rubber-band selection.
     Select,
-    /// Ctrl+LMB-drag or RMB-drag → wire breaker. Carries the button that latched it, since the
-    /// breaker polls that same button for continuation and release.
+    /// Ctrl+LMB-drag or RMB-drag → wire breaker. Carries the latching button, which the breaker
+    /// polls for continuation and release.
     Breaker(PointerButton),
-    /// The breaker's chord plus Shift → tie line: Shift+RMB-drag, or Ctrl+Shift+LMB-drag on a
-    /// trackpad. `darkroom/AGENTS.md`, "Wire ties", "The tie line is Shift+RMB-drag", holds the
-    /// decision. Carries the button, as the breaker does.
+    /// The breaker's chord plus Shift → tie line. `darkroom/AGENTS.md`, "Wire ties", "The tie line
+    /// is Shift+RMB-drag", holds the decision. Carries the button, as the breaker does.
     Tie(PointerButton),
-    /// RMB-click or LMB double-click on empty canvas (no drag) → new-node popup.
     NewNode,
-    /// LMB-click (no drag) → clear selection.
     Deselect,
 }
 
 impl CanvasGesture {
     /// The bare-canvas gesture of the outer canvas's response `resp` with `modifiers` held.
-    /// Drag-starts are checked before clicks; `None` when nothing latched — an idle canvas, or a
-    /// press a node or port captured, as a node widget captures its own press and the canvas
-    /// sees only presses that missed every one.
+    /// Drag-starts are checked before clicks; `None` when nothing latched, including a press a node
+    /// or port captured.
     pub(crate) const fn classify(resp: &Response, modifiers: Modifiers) -> Option<Self> {
         if resp.middle.drag.started() {
             return Some(Self::Pan);
@@ -81,8 +68,8 @@ impl CanvasGesture {
                 },
             );
         }
-        // A double-click sets `clicked` and `double_clicked` on one frame, so it precedes the
-        // plain click's `Deselect`; the first click of the pair already cleared the selection.
+        // A double-click sets `clicked` and `double_clicked` on one frame, so it precedes the plain
+        // click's `Deselect`.
         if resp.right.clicked() || resp.left.double_clicked() {
             return Some(Self::NewNode);
         }
@@ -93,8 +80,8 @@ impl CanvasGesture {
     }
 }
 
-/// What a bare-canvas gesture is reached by and what it does, in the words the reference and
-/// the status bar show.
+/// What a bare-canvas gesture is reached by and what it does, as the reference and the status bar
+/// show.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GestureHint {
     pub(crate) keys: GestureKeys,
@@ -102,7 +89,6 @@ pub(crate) struct GestureHint {
 }
 
 impl CanvasGesture {
-    /// Every gesture the bare canvas takes, a two-button one once a button.
     pub(crate) const ALL: [Self; 8] = [
         Self::Select,
         Self::Deselect,
@@ -114,8 +100,7 @@ impl CanvasGesture {
         Self::Tie(PointerButton::Right),
     ];
 
-    /// The gesture's keys and what it does. Beside [`Self::classify`], which it puts into words,
-    /// so the two change together.
+    /// The gesture's keys and what it does. Beside [`Self::classify`], so the two change together.
     pub(crate) const fn hint(self) -> GestureHint {
         const SHIFT: ShortcutMods = ShortcutMods::SHIFT;
         const CTRL: ShortcutMods = ShortcutMods::CTRL;
@@ -138,15 +123,13 @@ impl CanvasGesture {
     }
 }
 
-/// What this frame's Esc does on the canvas: it cancels whatever gesture is in flight, and
-/// with nothing in flight as the frame starts, it also clears the selection.
+/// What this frame's Esc does on the canvas: cancels a gesture in flight, else clears the
+/// selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Escape {
     #[default]
     Unpressed,
-    /// Pressed while a gesture, a menu or the palette was in flight.
     Cancels,
-    /// Pressed with nothing in flight.
     Deselects,
 }
 
@@ -160,8 +143,7 @@ mod tests {
 
     use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 
-    /// Each gesture's hint names the button and the modifiers that latch it: a drag of that
-    /// button under those modifiers classifies back to the gesture.
+    /// Each gesture's hint names the button and modifiers that classify back to the gesture.
     #[test]
     fn a_drag_gestures_hint_is_what_latches_it() {
         let dragged = PointerButtonState {
@@ -199,9 +181,7 @@ mod tests {
         }
     }
 
-    /// Every arm, each from the one button edge that latches it: a drag start beats a click, the
-    /// modifiers pick the drag's gesture, and a double click opens the palette over the plain
-    /// click's deselect.
+    /// Every arm, each from the one button edge that latches it.
     #[test]
     fn each_press_latches_its_gesture_by_precedence() {
         let dragged = PointerButtonState {

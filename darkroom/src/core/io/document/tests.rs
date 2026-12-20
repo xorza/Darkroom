@@ -27,9 +27,9 @@ use crate::core::runtime_library::RuntimeLibrary;
 
 /// A document round-trips in each format its extension names, and a load reads the form the
 /// bytes show, so a misnamed file still opens. The plain file is the document's pretty RON text;
-/// the zipped one holds that text as its one deflated entry. The document holds every kind of view state: placements keyed by `NodeId`, a wire
-/// and a subscription through two ties in route order, a pinned angle, a selection of a node
-/// and a tie, and a dock split in two groups.
+/// the zipped one holds that text as its one deflated entry. The document holds every kind of
+/// view state: placements keyed by `NodeId`, a wire and a subscription through two ties in route
+/// order, a pinned angle, a selection of a node and a tie, and a dock split in two groups.
 #[test]
 fn document_round_trips_in_either_format() {
     let dir = TempDir::new("darkroom-document-roundtrip");
@@ -74,7 +74,6 @@ fn document_round_trips_in_either_format() {
         save(&document, &Library::default(), path, SavedPaths::Relative).expect("save document");
         assert_eq!(load(path).expect("load document").document, document);
     }
-    // A load reads the form the bytes show, so a zipped file named as plain RON still opens.
     let misnamed = dir.join("misnamed.darkroom");
     fs::copy(&zipped, &misnamed).unwrap();
     assert_eq!(load(&misnamed).unwrap().document, document);
@@ -192,10 +191,9 @@ fn load_rejects_malformed_documents_and_archives() {
     ));
 }
 
-/// A load refuses a field no type of the file holds, wherever it stands, so a document of
-/// another shape fails on the field it names rather than opening with that field's data gone:
-/// each checked-in document loads, then each of its structs takes such a field in turn, and each
-/// load fails on it, at its line.
+/// A load refuses a field no type of the file holds, wherever it stands: each checked-in document
+/// loads, then each of its structs takes such a field in turn, and each load fails on it, at its
+/// line.
 #[test]
 fn a_field_the_file_does_not_hold_fails_the_load() {
     const DOCUMENTS: [&str; 3] = [
@@ -239,8 +237,8 @@ fn write_test_archive(path: &Path, name: &str, contents: &[u8]) {
     archive.finish().unwrap();
 }
 
-/// The one size predicate a load and a save share admits the limit itself and
-/// refuses the first byte over it.
+/// The one size predicate a load and a save share admits the limit itself and refuses the first
+/// byte over it.
 #[test]
 fn document_size_limit_rejects_the_first_byte_over_the_boundary() {
     assert!(fits(MAX_DOCUMENT_BYTES));
@@ -248,8 +246,8 @@ fn document_size_limit_rejects_the_first_byte_over_the_boundary() {
 }
 
 /// A document of path inputs: a Load Image node at `one`, a Stack Lights node at `many`, an
-/// unset Load Image node, a ghost node whose record binds `ghost node`, and a compound whose Load Image node
-/// is at `inner`. Its main graph's node ids, in that order.
+/// unset Load Image node, a ghost node whose record binds `ghost node`, and a compound whose Load
+/// Image node is at `inner`. Its main graph's node ids, in that order.
 fn paths_document(one: &str, many: &[&str], ghost: &str, inner: &str) -> (Document, [NodeId; 4]) {
     let library = RuntimeLibrary::new(&MlModelPaths::default());
     let func = |name: &str| library.cur().by_name(name).unwrap().clone();
@@ -334,9 +332,10 @@ fn stored(path: &Path, nodes: [NodeId; 4]) -> Vec<String> {
 
 /// A save writes each path inside the document's folder relative to it, `/` between its parts,
 /// and the folder itself as `.`; a path outside, one reached through `..`, and an unset one stay
-/// as they are, and a ghost node's path and a compound's are written as the main graph's are. A load reads them against the
-/// folder of the file it reads: a copy in another folder names the copy's files. Saved absolute, the file holds the
-/// document's own paths; and a save to a folder below leaves the old folder's paths absolute.
+/// as they are, and a ghost node's path and a compound's are written as the main graph's are. A
+/// load reads them against the folder of the file it reads: a copy in another folder names the
+/// copy's files. Saved absolute, the file holds the document's own paths; a save to a folder
+/// below leaves the old folder's paths absolute.
 #[test]
 fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     let dir = TempDir::new("darkroom-document-paths");

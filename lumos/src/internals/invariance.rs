@@ -1,10 +1,10 @@
 //! Checks that a stage's decisions do not depend on the scale or the zero point of its data.
 //!
-//! Every decode path lands on `[0, 1]`, but what one unit is worth differs by orders of magnitude:
-//! 16-bit data in a 32-bit integer FITS arrives `2¹⁶` times smaller than the same data in a 16-bit
-//! one. A stage that compares a spread with a fixed number decides differently on the two. The
-//! check runs a stage under several affine maps of one input and compares each output with the
-//! identity output, mapped the way the stage promises to map it.
+//! Every decode path lands on `[0, 1]`, but one unit's worth differs by orders of magnitude:
+//! 16-bit data in a 32-bit integer FITS arrives `2¹⁶` times smaller than in a 16-bit one, so a
+//! stage comparing a spread with a fixed number decides differently. The check runs a stage under
+//! several affine maps of one input and compares each output with the identity output, mapped the
+//! way the stage promises to map it.
 
 use std::fmt::Debug;
 
@@ -55,8 +55,6 @@ impl Affine {
         },
     ];
 
-    /// Round `x` to the grid every case is exact on.
-    ///
     /// # Panics
     /// When `|x|` reaches the grid limit, where a case could round.
     pub(crate) fn quantize(x: f32) -> f32 {
@@ -67,8 +65,6 @@ impl Affine {
         (x * GRID).round() / GRID
     }
 
-    /// Map one sample.
-    ///
     /// # Panics
     /// When the result rounds, which means `x` did not come from [`Self::quantize`].
     pub(crate) fn apply(self, x: f32) -> f32 {
@@ -121,7 +117,6 @@ impl Affine {
     }
 }
 
-/// One case where a stage's output was not the mapped identity output.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Mismatch<T> {
     pub(crate) case: Affine,
@@ -133,8 +128,8 @@ pub(crate) struct Mismatch<T> {
 mod tests {
     use super::*;
 
-    /// The grid holds every case exactly, at its edges too: the largest magnitude below the limit,
-    /// and the finest step.
+    /// The grid holds every case exactly at its edges: the largest magnitude below the limit and
+    /// the finest step.
     #[test]
     fn every_case_is_exact_on_the_grid() {
         let step = 1.0 / GRID;
@@ -152,9 +147,9 @@ mod tests {
         }
     }
 
-    /// A value off the grid is caught rather than compared after rounding: `0.25 + 2⁻²⁵` is an f32,
-    /// but under the pedestal case it becomes `0.75 + 2⁻²⁵`, finer than the `2⁻²⁴` step of an f32
-    /// near 0.75.
+    /// A value off the grid is caught rather than compared after rounding: `0.25 + 2⁻²⁵` is an
+    /// f32, but under the pedestal case it becomes `0.75 + 2⁻²⁵`, finer than the `2⁻²⁴` step near
+    /// 0.75.
     #[test]
     #[should_panic(expected = "rounds")]
     fn an_off_grid_value_is_refused() {

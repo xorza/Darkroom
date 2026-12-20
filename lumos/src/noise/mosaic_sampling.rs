@@ -54,7 +54,6 @@ impl Pair {
 }
 
 impl<E: Fn(usize) -> bool> MosaicSampling<E> {
-    /// The index and color of every sampled photosite.
     pub(super) fn for_each_photosite(&self, mut visit: impl FnMut(usize, usize)) {
         let USize2 { width, .. } = self.size;
         for y in CfaType::from(self.mosaic).sampled_rows(self.size, self.per_color) {
@@ -67,7 +66,6 @@ impl<E: Fn(usize) -> bool> MosaicSampling<E> {
         }
     }
 
-    /// How many photosites of each color [`Self::for_each_photosite`] visits.
     pub(super) fn photosite_counts(&self) -> [usize; 3] {
         let mut counts = [0; 3];
         self.for_each_photosite(|_, color| counts[color] += 1);
@@ -100,7 +98,6 @@ impl<E: Fn(usize) -> bool> MosaicSampling<E> {
         }
     }
 
-    /// How many pairs of each color [`Self::for_each_pair`] visits.
     pub(super) fn pair_counts(&self) -> ArrayVec<usize, 3> {
         let mut counts: ArrayVec<usize, 3> = (0..self.mosaic.color_count()).map(|_| 0).collect();
         self.for_each_pair(|pair| counts[pair.color] += 1);
@@ -113,10 +110,10 @@ impl<E: Fn(usize) -> bool> MosaicSampling<E> {
     ///
     /// A smoothing kernel on a mosaic mixes colors, so the multiresolution estimator does not
     /// apply. The difference of a photosite and the nearest same-color photosite to its right
-    /// cancels any signal that changes slowly over that distance, and leaves the two noises: `√2·σ`
-    /// for white noise. MAD makes the stars and the hits a minority that does not count. A color
-    /// recurs within [`CfaType::MAX_PERIOD`] photosites on every row that holds it, so the
-    /// neighbour is at most six away.
+    /// cancels any slowly changing signal and leaves the two noises, `√2·σ` for white noise. MAD
+    /// makes the stars and hits a minority that does not count. A color recurs within
+    /// [`CfaType::MAX_PERIOD`] photosites on every row that holds it, so the neighbour is at most
+    /// six away.
     pub(crate) fn noise(&self, mosaic: &Buffer2<f32>) -> ArrayVec<f32, 3> {
         debug_assert_eq!(mosaic.size(), self.size, "the mosaic sampled");
         let mut differences: ArrayVec<Vec<f32>, 3> = self
@@ -130,10 +127,10 @@ impl<E: Fn(usize) -> bool> MosaicSampling<E> {
         differences.iter_mut().map(|color| sigma(color)).collect()
     }
 
-    /// Each color's background under the flat `gain` divided `mosaic` by: the noise of
-    /// [`Self::noise`] measured over each of the color's gain bins on its own, a pair at the mean
-    /// of its two photosites' gain, and fitted by [`bg_from_gain::fit`]; unflattened, of
-    /// [`Self::noise`], for a mosaic no flat divided.
+    /// Each color's background under the flat `gain` divided `mosaic` by: [`Self::noise`] measured
+    /// over each of the color's gain bins on its own, a pair at the mean of its two photosites'
+    /// gain, and fitted by [`bg_from_gain::fit`]; unflattened, of [`Self::noise`], for a mosaic no
+    /// flat divided.
     pub(crate) fn bgs(
         &self,
         mosaic: &Buffer2<f32>,
@@ -169,8 +166,7 @@ impl<E: Fn(usize) -> bool> MosaicSampling<E> {
             .collect()
     }
 
-    /// The most bytes an estimate over the mosaic holds: every pair of every color, as
-    /// [`Self::bgs`] holds them, each with its gain bin.
+    /// The most bytes an estimate holds: every pair of every color, as [`Self::bgs`] holds them.
     pub(super) fn noise_heap_bytes(&self) -> usize {
         self.pair_counts()
             .into_iter()

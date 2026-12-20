@@ -14,11 +14,11 @@ use simd::IsaTier;
 use crate::interleaved::conversion::vector_conversion::VectorConversion;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// Convert `from` into `to`'s format, through a vector kernel when the pair has one.
+/// Converts `from` into `to`'s format, through a vector kernel when the pair has one.
 ///
 /// # Panics
-/// Unless the two images share dimensions and differ in format — an equal format is a copy,
-/// which the caller makes.
+/// Unless the two images share dimensions and differ in format; an equal format is a copy
+/// the caller makes.
 pub(crate) fn convert_image(from: &InterleavedImage, to: &mut InterleavedImage) {
     let (from_desc, to_desc) = (from.desc(), to.desc());
     assert_eq!(

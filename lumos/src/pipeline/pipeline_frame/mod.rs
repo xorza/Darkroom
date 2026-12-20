@@ -8,9 +8,8 @@ use crate::image::metadata::image_metadata::ImageMetadata;
 
 /// A calibrated frame waiting to be registered, held wherever the memory tier put it.
 ///
-/// The two variants are the whole difference between the all-RAM and the memory-bounded runs:
-/// the pipeline body downstream is identical, because the warp reads either from RAM — a spilled
-/// frame read back whole first ([`Self::into_resident`]).
+/// The two variants are the whole difference between the all-RAM and the memory-bounded runs: the
+/// warp reads either from RAM, a spilled frame read back whole first ([`Self::into_resident`]).
 #[derive(Debug)]
 pub(super) enum PipelineFrame {
     Resident(LinearImage),
@@ -19,7 +18,7 @@ pub(super) enum PipelineFrame {
 
 impl PipelineFrame {
     /// The frame in RAM, as the warp reads it. A parked frame is read back whole, so the warp's
-    /// transform-order reads hit memory the plan charges for, not pages of a map it does not count.
+    /// reads hit memory the plan charges for, not pages of a map it does not count.
     pub(super) fn into_resident(self) -> LinearImage {
         match self {
             Self::Resident(image) => image,

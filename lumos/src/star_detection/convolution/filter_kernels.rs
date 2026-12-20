@@ -20,8 +20,8 @@ pub(crate) struct MatchedFilter {
     pub(crate) angle: f32,
 }
 
-/// Maximum deviation of `axis_ratio` from 1.0 to use the faster separable
-/// (circular) kernel path instead of full 2D elliptical convolution.
+/// Maximum deviation of `axis_ratio` from 1.0 that still takes the faster separable (circular)
+/// path instead of full 2D elliptical convolution.
 const CIRCULAR_KERNEL_THRESHOLD: f32 = 0.01;
 
 /// How closely an elliptical kernel's weights are each its profile's mean over a pixel, relative to
@@ -40,8 +40,8 @@ pub(crate) struct PixelRule {
     pub(crate) order: usize,
 }
 
-/// The matched filter's kernel weights, kept from frame to frame: the row and column kernels of
-/// a separable filter, or the 2D kernel in `rows`.
+/// The matched filter's kernel weights, kept from frame to frame: the row and column kernels of a
+/// separable filter, or the 2D kernel in `rows`.
 #[derive(Debug, Default)]
 pub(crate) struct FilterKernels {
     rows: Vec<f32>,
@@ -58,7 +58,7 @@ pub(crate) struct EllipticalGaussian {
 }
 
 /// What the matched filter convolves with: a Gaussian of `[σx, σy]` along the pixel axes, filtered
-/// in a row pass and a column pass, or an ellipse at another angle, filtered with a 2D kernel.
+/// in a row and a column pass, or an ellipse at another angle, filtered with a 2D kernel.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum KernelShape {
     Separable(Vec2),
@@ -67,7 +67,7 @@ pub(crate) enum KernelShape {
 
 impl KernelShape {
     /// The shape `filter` convolves with. An ellipse along the pixel axes is a product of two 1D
-    /// profiles, and takes them exactly; at any other angle an axis ratio this close to 1 takes the
+    /// profiles and takes them exactly; at any other angle an axis ratio this close to 1 takes the
     /// separable circular kernel.
     pub(crate) fn of(filter: MatchedFilter) -> Self {
         let MatchedFilter {
@@ -105,7 +105,6 @@ pub(crate) struct MatchedKernel<'a> {
     inv_norm: f32,
 }
 
-/// The weights of a [`MatchedKernel`]: a row pass and a column pass, or one 2D kernel.
 #[derive(Debug, Clone, Copy)]
 enum MatchedShape<'a> {
     Separable { rows: &'a [f32], cols: &'a [f32] },
@@ -115,8 +114,8 @@ enum MatchedShape<'a> {
 impl FilterKernels {
     /// The matched filter's kernel for `filter`, its weights filled into this set.
     ///
-    /// It convolves the residual — the image less its sky, so the convolution carries no pedestal
-    /// — with a Gaussian kernel matching the expected PSF as the pixels record it: each weight is
+    /// It convolves the residual (the image less its sky, so the convolution carries no pedestal)
+    /// with a Gaussian kernel matching the expected PSF as the pixels record it: each weight is
     /// the PSF's mean over its pixel. The output is normalized by `sqrt(sum(K^2))`, which keeps
     /// white noise at its σ; the detection plane measures the σ its output has anyway, which holds
     /// for noise of any correlation.
@@ -128,10 +127,9 @@ impl FilterKernels {
     ///
     /// An ellipse whose axes lie along the pixel axes is a product of two 1D profiles, and so is
     /// its pixel mean, so it filters in a row pass and a column pass, out to `3σ` of the wider both
-    /// ways. At any other angle the kernel is 2D: Geusebroek, van den
-    /// Boomgaard and Smeulders (2003) split a rotated Gaussian into an axis pass and a skewed one,
-    /// but the skewed pass interpolates between pixels, and the kernel is then no longer the PSF's
-    /// pixel mean.
+    /// ways. At any other angle the kernel is 2D: Geusebroek, van den Boomgaard and Smeulders
+    /// (2003) split a rotated Gaussian into an axis pass and a skewed one, but the skewed pass
+    /// interpolates between pixels, and the kernel is then no longer the PSF's pixel mean.
     pub(crate) fn matched(&mut self, filter: MatchedFilter) -> MatchedKernel<'_> {
         debug_assert!(
             filter.axis_ratio > 0.0 && filter.axis_ratio <= 1.0,
@@ -172,7 +170,6 @@ impl FilterKernels {
 }
 
 impl MatchedKernel<'_> {
-    /// The rows above and below an output row that its taps read.
     pub(crate) const fn radius(self) -> usize {
         match self.shape {
             MatchedShape::Separable { cols, .. } => cols.len() / 2,
@@ -194,9 +191,9 @@ impl MatchedKernel<'_> {
         }
     }
 
-    /// Output row `y` of an image of `size` into `output`, from `ring`, whole rows of
+    /// Output row `y` of an image of `size` into `output`, from `ring`: whole rows of
     /// [`Self::ring_row`]s, image row `n` in slot `n` modulo its slots, holding every row the taps
-    /// read: mirrored at the image's edges, and scaled back to the input's noise.
+    /// read, mirrored at the image's edges and scaled back to the input's noise.
     pub(crate) fn output_row(self, ring: &[f32], size: USize2, y: usize, output: &mut [f32]) {
         debug_assert_eq!(output.len(), size.width, "one output row");
         let input = RowRing::new(ring, size);
@@ -238,7 +235,7 @@ impl EllipticalGaussian {
 
     /// The fewest cells per pixel, and the order for them, whose pixel means are within
     /// [`KERNEL_MEAN_TOLERANCE`]: a cell of width `1/s` sees the profile `s` times wider, so the
-    /// rule that reaches `s·σ` integrates it. `None` past [`MAX_PIXEL_SUBDIVISION`]: an ellipse too
+    /// rule that reaches `s·σ` integrates it. `None` past [`MAX_PIXEL_SUBDIVISION`], an ellipse too
     /// thin across the pixel axes to be any star's.
     pub(crate) fn pixel_rule(self) -> Option<PixelRule> {
         let sigma = self.axis_sigma();

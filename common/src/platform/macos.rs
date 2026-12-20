@@ -1,6 +1,5 @@
 //! macOS: the kernel's page counts and the process's footprint, no limit on a process's memory to
-//! read, a volume's capacity for what the user asks to keep, no table of memory-backed mounts, the
-//! cache under `~/Library/Caches`, and `open` for a URL.
+//! read, a volume's capacity, no table of memory-backed mounts, and `open` for a URL.
 
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
@@ -14,17 +13,15 @@ use objc2_core_foundation::{
 
 use crate::platform::unix;
 
-/// Nothing to join: a binary here is never cut off from its terminal.
 pub(super) const fn attach_parent_console() {}
 
-/// Open `url` with `open`, which Launch Services answers.
 pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 'static) {
     unix::spawn_detached("open", [url], on_failure);
 }
 
 unsafe extern "C" {
-    /// The size of the pages [`libc::host_statistics64`] counts, which a translated process's own
-    /// page size is not.
+    /// The size of the pages [`libc::host_statistics64`] counts, which a translated process's
+    /// own page size is not.
     static vm_kernel_page_size: libc::vm_size_t;
 
     fn mach_port_deallocate(
@@ -65,7 +62,6 @@ pub(super) fn available_memory() -> u64 {
     pages * unsafe { vm_kernel_page_size } as u64
 }
 
-/// The process's physical footprint, its compressed and swapped pages included.
 pub(super) fn private_memory() -> u64 {
     let mut usage = MaybeUninit::<libc::rusage_info_v0>::uninit();
     let pid = i32::try_from(process::id()).expect("a process id is positive");
@@ -89,7 +85,6 @@ pub(super) fn free_space(path: &Path) -> Option<u64> {
     .or_else(|| volume_size(&url, unsafe { kCFURLVolumeAvailableCapacityKey }))
 }
 
-/// The size in bytes `key` names of the volume `url` lies on.
 fn volume_size(url: &CFURL, key: Option<&CFString>) -> Option<u64> {
     let mut value: *mut CFType = ptr::null_mut();
     unsafe { url.resource_property_for_key(key, (&raw mut value).cast(), ptr::null_mut()) }
@@ -99,7 +94,6 @@ fn volume_size(url: &CFURL, key: Option<&CFString>) -> Option<u64> {
     u64::try_from(bytes).ok()
 }
 
-/// `~/Library/Caches`, else `/var/tmp`.
 pub(super) fn user_cache_root(var: &dyn Fn(&str) -> Option<PathBuf>) -> PathBuf {
     var("HOME").map_or_else(
         || PathBuf::from("/var/tmp"),
@@ -107,7 +101,7 @@ pub(super) fn user_cache_root(var: &dyn Fn(&str) -> Option<PathBuf>) -> PathBuf 
     )
 }
 
-/// None to read: macOS has no tmpfs, and a RAM disk is a disk image it does not list as one.
+/// macOS has no tmpfs, and a RAM disk is a disk image it does not list as one.
 pub(super) const fn memory_backed(_path: &Path) -> Option<String> {
     None
 }
@@ -126,7 +120,6 @@ pub(crate) mod internals {
     /// thread, which `PROC_PIDTHREADINFO` takes.
     const PROC_PIDLISTTHREADS: libc::c_int = 6;
 
-    /// The bytes `proc_pidinfo` wrote of `flavor` for `arg` into `buffer`; 0 when it has none.
     fn proc_pidinfo<T>(flavor: libc::c_int, arg: u64, buffer: &mut [MaybeUninit<T>]) -> usize {
         let pid = i32::try_from(process::id()).expect("a process id is positive");
         let size = i32::try_from(size_of_val(buffer)).expect("a list of threads is short");
@@ -135,7 +128,6 @@ pub(crate) mod internals {
         usize::try_from(written).unwrap_or(0)
     }
 
-    /// The threads the kernel lists for this process, each asked for its name.
     pub(crate) fn thread_names() -> Vec<String> {
         // The call fills what it is given and does not say that more is left, so a full buffer is
         // read again at twice the size.
@@ -165,20 +157,16 @@ pub(crate) mod internals {
             .collect()
     }
 
-    /// This system offers no call that drops a file's pages from its cache here.
     pub(crate) const EVICTS: bool = false;
 
-    /// Nothing: see [`EVICTS`].
     pub(crate) const fn evict(_map: &Mmap, _file: &File) -> bool {
         false
     }
 
-    /// `None`: not read on this system.
     pub(crate) const fn resident_share(_map: &Mmap) -> Option<f64> {
         None
     }
 
-    /// The system's temporary directory, which is on disk: macOS has no tmpfs.
     #[expect(
         clippy::unnecessary_wraps,
         reason = "the API is the same on every system, and Linux can find no directory on disk"
@@ -195,7 +183,6 @@ mod tests {
 
     use crate::platform::UserCache;
 
-    /// The cache is under `~/Library/Caches`.
     #[test]
     fn the_cache_follows_macos() {
         let home = |name: &str| (name == "HOME").then(|| OsString::from("/Users/u"));

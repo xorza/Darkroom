@@ -18,24 +18,20 @@ struct Tap {
 /// A color filter array as a lattice: the color of a photosite, and for every phase of the
 /// pattern the neighbours under the same filter nearest first, in one flat table.
 ///
-/// The same filter is the same color, and on a Bayer sensor the same phase too: its two greens,
-/// one in the red rows (Gr) and one in the blue rows (Gb), are read through different neighbours
-/// and amplifier paths and can sit at different levels, so a green taken from the other phase would
-/// carry that imbalance into its repair. A Bayer photosite's neighbours are thus the stride-2
-/// lattice through it, as its red and blue already were.
+/// The same filter is the same phase too on a Bayer sensor: its two greens, Gr in the red rows and
+/// Gb in the blue rows, are read through different neighbours and amplifier paths and can sit at
+/// different levels, so a green taken from the other phase would carry that imbalance into its
+/// repair. A Bayer photosite's neighbours are thus the stride-2 lattice through it.
 ///
-/// Every consumer that needs a photosite's same-color surroundings reads them here: the defect and
-/// null repair, the cosmic-ray scans, and the deinterleave a 2-periodic pattern allows. A count of
-/// neighbours always takes whole groups of equal distance: cutting a group by scan order would
-/// favour one direction over the others at the same distance, which is how the X-Trans repair came
-/// to lean up and to the left.
+/// Every consumer that needs a photosite's same-color surroundings reads them here: defect and
+/// null repair, the cosmic-ray scans, and the deinterleave. A count of neighbours always takes
+/// whole groups of equal distance, as cutting a group by scan order would favour one direction,
+/// which is how the X-Trans repair came to lean up and to the left.
 #[derive(Debug)]
 pub(crate) struct CfaLattice {
     period: usize,
-    /// The neighbours a median takes, before the tie group it lands in completes.
     count: usize,
-    /// The taps of phase `p` are `taps[starts[p]..starts[p + 1]]`, by distance and then by a fixed
-    /// order that does not matter, since groups are never cut.
+    /// The taps of phase `p` are `taps[starts[p]..starts[p + 1]]`, by distance then a fixed order.
     taps: Vec<Tap>,
     starts: Vec<u32>,
 }
@@ -45,8 +41,8 @@ pub(crate) struct CfaLattice {
 const MASKED_HEADROOM: usize = 2;
 
 /// The square every stencil is cut from, in pixels either side. Its inscribed disc of whole shells
-/// holds [`MASKED_HEADROOM`] times every count: X-Trans red and blue, 2 of each 9 photosites,
-/// need 48, which a disc of radius 8.3 holds.
+/// holds [`MASKED_HEADROOM`] times every count: X-Trans red and blue, 2 of each 9 photosites, need
+/// 48, which a disc of radius 8.3 holds.
 const SEARCH_RADIUS: i32 = 12;
 
 impl CfaLattice {
@@ -57,8 +53,8 @@ impl CfaLattice {
             CfaType::Mosaic(Mosaic::XTrans(_)) => 24,
         };
         let radius = SEARCH_RADIUS;
-        // The pattern is periodic, so a neighbour's color is its phase's: shifting by whole
-        // periods keeps every position non-negative.
+        // The pattern is periodic, so a neighbour's color is its phase's: shifting by whole periods
+        // keeps every position non-negative.
         let shift = (radius.unsigned_abs() as usize).div_ceil(period) * period;
         let mut taps = Vec::new();
         let mut starts = Vec::with_capacity(period * period + 1);
@@ -111,12 +107,11 @@ impl CfaLattice {
         &self.taps[self.starts[phase] as usize..self.starts[phase + 1] as usize]
     }
 
-    /// The median of `pos`'s nearest neighbours in `plane` under its filter that the plane's
-    /// mask does not name, so a defect is never repaired from another: 8 with their ties for mono
-    /// and Bayer, which on a Bayer sensor are the four at 2 and the four at 2√2 of its own phase,
-    /// and 24 with their ties for X-Trans; fewer where the frame's edge cuts the window, or where
-    /// more than the [`MASKED_HEADROOM`] allows is masked. `None` when none is valid: the pixel
-    /// has nothing to be repaired from.
+    /// The median of `pos`'s nearest neighbours in `plane` under its filter that the plane's mask
+    /// does not name, so a defect is never repaired from another: 8 with their ties for mono and
+    /// Bayer (on Bayer the four at 2 and the four at 2√2 of its own phase), and 24 with their ties
+    /// for X-Trans; fewer where the frame's edge cuts the window or more than the
+    /// [`MASKED_HEADROOM`] allows is masked. `None` when none is valid.
     pub(crate) fn median(
         &self,
         plane: MaskedPlane<'_>,
@@ -152,8 +147,7 @@ impl CfaLattice {
     }
 }
 
-/// The neighbours one [`CfaLattice::median`] took, nearest first: scratch a caller keeps across
-/// medians.
+/// The neighbours one [`CfaLattice::median`] took, nearest first: scratch a caller keeps.
 #[derive(Debug, Default)]
 pub(crate) struct Gathered {
     values: Vec<f32>,
@@ -183,9 +177,9 @@ mod tests {
         offsets
     }
 
-    /// The nearest eight: mono's are the 8-connected ring; every Bayer photosite's, a green's as a
-    /// red's, are the stride-2 ring of its own phase at distances 2 and 2√2. A green's four
-    /// diagonal greens at √2 are the other phase, and not among them.
+    /// The nearest eight: mono's are the 8-connected ring; every Bayer photosite's are the stride-2
+    /// ring of its own phase at distances 2 and 2√2. A green's four diagonal greens at √2 are the
+    /// other phase, and not among them.
     #[test]
     fn the_nearest_eight_are_the_nearest_rings() {
         let ring = |step: i32, diagonal: i32| {
@@ -251,9 +245,9 @@ mod tests {
         }
     }
 
-    /// With each filter held at its own constant — each X-Trans color, each Bayer phase, so Gr and
-    /// Gb differ — every pixel's median is its filter's value, interior or border: a neighbour
-    /// under another filter, a Gb beside a Gr included, would mix them.
+    /// With each filter held at its own constant (each X-Trans color, each Bayer phase, so Gr and
+    /// Gb differ) every pixel's median is its filter's value, interior or border: a neighbour under
+    /// another filter, a Gb beside a Gr included, would mix them.
     #[test]
     fn the_median_reads_only_its_own_filter() {
         for cfa in [
@@ -284,8 +278,8 @@ mod tests {
     }
 
     /// A defect is never repaired from another. A 3 × 3 mono frame with the centre defective, four
-    /// neighbours at 10 and four at 1000: unmasked the median is (10 + 1000)/2 = 505; with the
-    /// four high ones masked, 10; with all eight masked, none: nothing to repair from.
+    /// neighbours at 10 and four at 1000: unmasked the median is (10 + 1000)/2 = 505; with the four
+    /// high ones masked, 10; with all eight masked, none.
     #[test]
     fn the_median_skips_masked_neighbours() {
         let lattice = CfaLattice::new(&CfaType::Mono);
@@ -334,7 +328,7 @@ mod tests {
     }
 
     /// At the corner (0, 0) of a 4 × 4 RGGB frame the red neighbours inside are (2, 0), (0, 2) and
-    /// (2, 2) — the window clips the rest — so the median of 50, 60 and 70 is 60. The Gr at (1, 0)
+    /// (2, 2), the window clipping the rest, so the median of 50, 60 and 70 is 60. The Gr at (1, 0)
     /// has its own phase's (3, 0), (1, 2) and (3, 2) inside, at 20, 40 and 30, so its median is 30;
     /// its diagonal Gb neighbours (0, 1) and (2, 1), at 1000, would make it 40.
     #[test]

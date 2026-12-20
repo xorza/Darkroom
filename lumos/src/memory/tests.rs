@@ -17,13 +17,11 @@ use crate::stack_product::quality_planes::QualityPlanes;
 
 const MIB: u64 = 1024 * 1024;
 const GB: u64 = 1024 * MIB;
-/// The detector's planes these plans are written for. The planner's arithmetic is what they pin;
-/// the detector's own count is pinned against the planner in
-/// `star_detection::tests::pool_working_set`.
+/// The detector's planes these plans are written for; its own count is pinned against the
+/// planner in `star_detection::tests::pool_working_set`.
 const DETECTOR_PLANES: usize = 7;
 const FRAME_96MB: usize = 6240 * 4160 * size_of::<f32>();
 
-/// The stages of [`found_reference`], by index.
 const PREPARE: usize = 0;
 const WARP: usize = 1;
 
@@ -117,12 +115,12 @@ fn a_stage_runs_as_wide_as_its_budget_leaves() {
     }
 }
 
-/// A stack decoded straight into the combine fits when its frames, one decode's statistics scratch
-/// and the combine's resident output all fit. Ten 4 MiB frames are 40 MiB, one scratch frame
-/// makes the decode peak 44, and two output planes make the combine peak 48: 48 MiB usable is
-/// the boundary, and output planes the frames alone leave room for still spill the run. The
-/// normalization is done before the output is allocated, so the larger of the two counts: two
-/// planes of it beside two of output fit as two of output alone, a third does not.
+/// A stack decoded straight into the combine fits when its frames, one decode's statistics
+/// scratch and the combine's resident output all fit. Ten 4 MiB frames are 40 MiB, one scratch
+/// frame makes the decode peak 44, and two output planes make the combine peak 48: 48 MiB usable
+/// is the boundary. The normalization is done before the output is allocated, so the larger of
+/// the two counts: two planes of it beside two of output fit as two of output alone, a third does
+/// not.
 ///
 /// A masked frame's quality planes are resident, the scratch is one plain frame on top: 30 MiB
 /// resident, 31 MiB at the decode's peak.
@@ -163,10 +161,9 @@ fn a_decoded_stack_charges_its_frames_scratch_and_output() {
     );
 }
 
-/// The combine's output planes are charged beside the warped frames, not only the decode and
-/// warp peaks: at `QualityPlanes::STANDARD` an RGB output is 3 × (image, weight, variance) +
-/// coverage = 10 planes and a flag byte a pixel, ¼ plane, which flips a set the warp stage alone
-/// would keep in RAM.
+/// The combine's output planes are charged beside the warped frames: at `QualityPlanes::STANDARD`
+/// an RGB output is 3 × (image, weight, variance) + coverage = 10 planes and a flag byte a pixel,
+/// ¼ plane, which flips a set the warp stage alone would keep in RAM.
 ///
 /// Mono, five frames, one worker: the decode peaks at 5 frames + its 1P statistics copy and the 7P
 /// detector = 13P; the warp at 5 × 3¼P warped + its 1P source = 17¼P; and the combine at 16¼P + the
@@ -332,8 +329,7 @@ fn combine_rows_match_budget_arithmetic() {
 }
 
 /// The planes the boundary arithmetic below is written in: a mono frame keeps and peaks at its one
-/// plane. Both demosaics keep 3 and peak at 4 (the frame and the output) and the tile buffers of
-/// each of the run's workers.
+/// plane; both demosaics keep 3 and peak at 4, plus the tile buffers of each worker.
 #[test]
 fn demosaic_costs_in_planes() {
     let plane_bytes = plane(10);
@@ -356,8 +352,8 @@ fn demosaic_costs_in_planes() {
             }
         );
     }
-    // A warped frame is its output, two quality planes and a quarter-plane of flags: 3¼P mono,
-    // 5¼P color, 13 and 21 quarter planes.
+    // A warped frame is its output, two quality planes and a quarter-plane of flags: 3¼P mono, 5¼P
+    // color, 13 and 21 quarter planes.
     let quarter = plane_bytes / 4;
     assert_eq!(warped(plane_bytes, plane_bytes), 13 * quarter);
     assert_eq!(warped(plane_bytes, 3 * plane_bytes), 21 * quarter);
@@ -469,9 +465,9 @@ fn ram_tier_respects_algorithm_specific_boundaries() {
 }
 
 /// For every frame size, count, worker count and budget, each stage's width keeps its projected
-/// peak — what the tier keeps beside it plus `width ×` what one unit in work adds — within the
-/// budget, unless not even its floor fits, which the width then reports as its overcommit. Swept for
-/// the pipeline's stages over each demosaic and the fixed decodes, and for stacks decoded straight
+/// peak (what the tier keeps beside it plus `width ×` what one unit adds) within the budget,
+/// unless not even its floor fits, which the width reports as its overcommit. Swept over the
+/// pipeline's stages for each demosaic and the fixed decodes, and over stacks decoded straight
 /// into the combine.
 #[test]
 fn a_plan_never_overshoots_its_budget() {
@@ -570,7 +566,7 @@ fn plane(mib: u64) -> usize {
     (mib * MIB) as usize
 }
 
-/// What each demosaic holds for a frame whose planes are `plane_bytes`, from the demosaics' own
+/// What each demosaic holds for a frame of `plane_bytes` planes, from the demosaics' own
 /// accounting, on a one-row frame and four workers.
 fn demosaic(cfa_type: CfaType, plane_bytes: usize) -> Footprint {
     Demosaic::of(cfa_type, MarkesteijnPasses::One).footprint(

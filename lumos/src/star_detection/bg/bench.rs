@@ -1,5 +1,4 @@
-//! The sky and its noise over a whole frame, as the detector's first stage measures them: each
-//! tile's clipped statistics, the median filter over the tiles, and the spline between them.
+//! The sky and its noise over a whole frame: tile statistics, median filter and spline.
 
 use common::bench::{Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};

@@ -14,27 +14,25 @@ use crate::ingest::error::AdmissionError;
 use crate::ingest::frame_check::FrameCheck;
 use crate::ingest::set_facts::SetFacts;
 
-/// The checks every decoded frame of a run passes before it is parked, in one order — its geometry
-/// against the run's, its facts against frame 0's once they are known, then its samples — and the
-/// statistics measured on it before the warp, with a demosaiced frame's noise taken from its
-/// mosaic.
+/// The checks every decoded frame of a run passes before it is parked, in one order (geometry
+/// against the run's, facts against frame 0's once known, then samples), and the statistics
+/// measured on it before the warp, with a demosaiced frame's noise taken from its mosaic.
 ///
-/// Frames decode beside each other, so frame 0 publishes its facts when they are checked, and a
-/// later frame is compared with them only when they are already known: a mismatched set stops
-/// before the rest of it decodes. A frame admitted before they were known passes unchecked, so
-/// when a parallel run fails at a frame, the intake asks [`Self::first_mismatch`] below it, and
-/// names the failure a sequential admission names. The full comparison of the set, in index
-/// order, runs once every frame is in (`SetFacts::check_set`). Refused: admitting frame 0 alone
-/// first, about 20% more wall time for each run; no check before the set is in, which decodes a
-/// whole mismatched set before it fails.
+/// Frames decode beside each other, so frame 0 publishes its facts when checked, and a later frame
+/// is compared with them only when already known, so a mismatched set stops before the rest of it
+/// decodes. A frame admitted earlier passes unchecked, so when a parallel run fails at a frame,
+/// the intake asks [`Self::first_mismatch`] below it and names the failure a sequential admission
+/// names. The full comparison, in index order, runs once every frame is in
+/// (`SetFacts::check_set`). Refused: admitting frame 0 alone first, about 20% more wall time per
+/// run; no check before the set is in, which decodes a whole mismatched set before it fails.
 #[derive(Debug)]
 pub(crate) struct FrameAdmission<'a> {
     desc: PlanarDesc,
     cancel: &'a CancelToken,
-    /// Each frame's facts once they passed, by frame index: one writer each. Frame 0's are the
-    /// set's, every later frame's checked against them.
+    /// Each frame's facts once they passed, by frame index, one writer each. Frame 0's are the
+    /// set's.
     facts: Box<[OnceLock<FrameFacts>]>,
-    /// Whether each frame's spread is measured too: see [`FrameStats::measure_as`].
+    /// See [`FrameStats::measure_as`].
     spreads: Spreads,
 }
 
@@ -48,7 +46,6 @@ impl<'a> FrameAdmission<'a> {
         }
     }
 
-    /// This admission, measuring each frame's spread beside its other statistics.
     pub(crate) const fn measuring_spread(mut self) -> Self {
         self.spreads = Spreads::Measured;
         self
@@ -58,7 +55,6 @@ impl<'a> FrameAdmission<'a> {
         self.desc
     }
 
-    /// Check frame `idx` and measure it.
     pub(crate) fn admit(
         &self,
         idx: usize,
@@ -67,8 +63,8 @@ impl<'a> FrameAdmission<'a> {
         self.admit_measured(idx, image, None)
     }
 
-    /// Check frame `idx` and take `measured`, what a decode cache measured of this very image,
-    /// rather than measuring it again — again only for a spread `measured` lacks.
+    /// Check frame `idx` and take `measured`, what a decode cache measured of this image; only a
+    /// spread `measured` lacks is measured again.
     pub(crate) fn admit_measured(
         &self,
         idx: usize,
@@ -95,9 +91,8 @@ impl<'a> FrameAdmission<'a> {
         Ok(Admitted { stats, facts })
     }
 
-    /// Check the facts of frame `idx` against frame 0's, once they are known, and publish them:
-    /// for a decoded frame before its samples are checked, and for a frame read back from a kept
-    /// cache, whose samples were checked when it was written.
+    /// Check the facts of frame `idx` against frame 0's, once known, and publish them. Used for a
+    /// decoded frame before its samples are checked, and for a frame read back from a kept cache.
     pub(crate) fn check_facts(&self, idx: usize, facts: &FrameFacts) -> Result<(), AdmissionError> {
         if idx != 0
             && let Some(first) = self.facts[0].get()
@@ -110,9 +105,8 @@ impl<'a> FrameAdmission<'a> {
         Ok(())
     }
 
-    /// The first frame below `below` whose facts differ from frame 0's, as a sequential
-    /// admission names it: a frame admitted before frame 0 published its facts passed unchecked.
-    /// `None` when every frame below that passed agrees, or frame 0 has not passed.
+    /// The first frame below `below` whose facts differ from frame 0's, as a sequential admission
+    /// names it. `None` when every frame below agrees, or frame 0 has not passed.
     pub(crate) fn first_mismatch(&self, below: usize) -> Option<AdmissionError> {
         let first = SetFacts::of_first(self.facts.first()?.get()?);
         (1..below).find_map(|idx| first.check(idx, self.facts[idx].get()?).err())
@@ -135,7 +129,6 @@ mod tests {
     use crate::ingest::frame_admission::FrameAdmission;
     use crate::internals::images::mono_image;
 
-    /// A 2×2 frame that stores its rows in `row_order`.
     fn frame(row_order: RowOrder) -> LinearImage {
         let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
         let mut image = LinearImage::from_interleaved(desc, vec![1.0; 4]);
@@ -152,7 +145,6 @@ mod tests {
         image
     }
 
-    /// The frame a row-order mismatch with frame 0 names.
     fn mismatched(error: &AdmissionError) -> usize {
         match error {
             AdmissionError::RowOrderMismatch {
@@ -166,8 +158,7 @@ mod tests {
 
     /// Frames 1 and 3 store their rows bottom-up against frame 0's top-down, and frame 1 is
     /// admitted before frame 0, as a parallel run can: it passes unchecked, and frame 3 fails.
-    /// Below frame 3, the first mismatch is frame 1, which a sequential admission names; below
-    /// frame 1 there is none, and before frame 0 passed nothing can be checked.
+    /// Below frame 3, the first mismatch is frame 1; below frame 1 there is none.
     #[test]
     fn a_frame_admitted_before_frame_0_is_checked_below_a_failure() {
         let cancel = CancelToken::new();
@@ -186,8 +177,8 @@ mod tests {
         assert!(admission.first_mismatch(1).is_none());
     }
 
-    /// A frame 0 read back from a kept cache, whose facts alone are checked, publishes them as a
-    /// decoded one does: frame 2, decoded bottom-up, fails at once against its top-down order.
+    /// A frame 0 read back from a kept cache publishes its facts as a decoded one does: frame 2,
+    /// decoded bottom-up, fails at once against its top-down order.
     #[test]
     fn a_reused_frame_0_states_the_sets_facts() {
         let cancel = CancelToken::new();
@@ -200,9 +191,8 @@ mod tests {
         assert_eq!(mismatched(&failed), 2);
     }
 
-    /// An admission takes what a decode cache measured of the image: a median the cache recorded
-    /// as 7 stays 7 on a frame of 0.5. One that measures spreads, which the record lacks, measures
-    /// the frame again, and reads 0.5.
+    /// An admission takes what a decode cache measured: a median recorded as 7 stays 7 on a frame
+    /// of 0.5. One that measures spreads, which the record lacks, measures again and reads 0.5.
     #[test]
     fn a_measured_frame_is_taken_unless_it_lacks_a_spread() {
         let image = mono_image(USize2::new(8, 8), vec![0.5; 64]);

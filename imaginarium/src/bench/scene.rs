@@ -12,15 +12,12 @@ use crate::color::sample::Sample;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// The standard frame: 6000 × 4000, an APS-C camera's 24 MP, as the lumos benches use.
 pub(crate) const FRAME: USize2 = USize2::new(6000, 4000);
-/// The side of the tile an atomic case hands a kernel that takes an image.
 pub(crate) const TILE: usize = 512;
 
-/// `size` pixels of sky in `format` from `seed`: in each color channel 0.1 with
-/// white noise of σ 0.01, one pixel in fifty a star up to 1 above it in every color channel, all
-/// clamped to `[0, 1]`; alpha opaque. Each pixel draws from its own `split_mix` stream, so rows
-/// fill in parallel and a 24 MP frame takes a fraction of a second.
+/// `size` pixels of sky in `format` from `seed`: each color channel 0.1 plus white noise of
+/// σ 0.01, one pixel in fifty a star up to 1 above it, clamped to `[0, 1]`; alpha opaque.
+/// Each pixel draws from its own `split_mix` stream, so rows fill in parallel.
 pub(crate) fn sky(format: ColorFormat, size: USize2, seed: u64) -> InterleavedImage {
     match format.sample_type {
         SampleType::U8 => typed_sky::<u8>(format, size, seed),
@@ -66,7 +63,6 @@ impl SplitMix {
         z ^ (z >> 31)
     }
 
-    /// A draw on `[0, 1)` from the output's top 24 bits, every one exact in an `f32`.
     fn unit(&mut self) -> f32 {
         (self.next() >> 40) as f32 / (1u32 << 24) as f32
     }

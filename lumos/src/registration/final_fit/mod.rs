@@ -2,12 +2,12 @@
 //! weighted by its positional variance and robustly, under a gate that shrinks with the fit.
 //!
 //! RANSAC's consensus is the brightest stars a sample agreed on, judged at a noise scale of half
-//! the FWHM. The fit the frame is warped by deserves every star and every star's precision: each
-//! pass matches the full catalogs through the current transform, weights each pair by the inverse
-//! of its variance `|det J|·σ_ref² + σ_target²` from the stars' position σ, takes a Cauchy weight
-//! on its normalized residual, and refits; the gate starts at the recovery radius and then
-//! follows the residuals' own scale. Saturated stars, whose flat tops centre poorly, take no part.
-//! A SIP correction is fitted together with the transform in every pass, never after it.
+//! the FWHM. The final fit uses every star and its precision: each pass matches the full catalogs
+//! through the current transform, weights each pair by the inverse of its variance
+//! `|det J|·σ_ref² + σ_target²`, takes a Cauchy weight on its normalized residual, and refits. The
+//! gate starts at the recovery radius and then follows the residuals' own scale. Saturated stars,
+//! whose flat tops centre poorly, take no part. A SIP correction is fitted together with the
+//! transform in every pass, never after it.
 
 pub(crate) mod fit_catalogs;
 mod homography_refinement;
@@ -27,7 +27,6 @@ pub(crate) enum FitModel {
 }
 
 impl FitModel {
-    /// The transform's model.
     pub(crate) fn transform_type(self) -> TransformType {
         match self {
             Self::Plain(transform_type) => transform_type,
@@ -35,7 +34,7 @@ impl FitModel {
         }
     }
 
-    /// The model's free parameters: the transform's, and the SIP correction's two per term.
+    /// The transform's free parameters plus the SIP correction's two per term.
     pub(super) fn parameter_count(self) -> usize {
         self.transform_type().parameter_count()
             + match self {
@@ -44,7 +43,7 @@ impl FitModel {
             }
     }
 
-    /// The pairs the model needs: the transform's minimal sample, or the SIP fit's floor.
+    /// The transform's minimal sample, or the SIP fit's floor.
     fn required_pairs(self) -> usize {
         let minimal = self.transform_type().min_points();
         match self {
@@ -59,12 +58,11 @@ pub(crate) struct FinalFit {
     /// The warp, the pairs it was fitted to with their residuals in target pixels, and their RMS.
     pub(crate) result: RegistrationResult,
     /// The variance, in square pixels, the residuals held past their stars' position σ: a floor
-    /// every pair shares — the seeing's jitter, a distortion the model leaves — that the fit added
-    /// to each pair's variance; 0 where the position σ explains the residuals.
+    /// every pair shares (seeing's jitter, a distortion the model leaves) that the fit added to
+    /// each pair's variance; 0 where the position σ explains the residuals.
     pub(crate) excess_variance: f64,
 }
 
-/// Why a final fit produced no transform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinalFitFailure {
     /// Fewer pairs passed the gate than the transform needs.

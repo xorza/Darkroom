@@ -16,18 +16,15 @@ pub(crate) struct Viewport {
 }
 
 impl Viewport {
-    /// Invert the camera: a point in the surface's local space to the point of *content* under
-    /// it. The graph canvas calls its content space "world": node positions, wire endpoints and
-    /// the cull region live in it.
+    /// Invert the camera: a point in the surface's local space to the content point under it.
+    /// The graph canvas calls its content space "world".
     pub(crate) fn to_world(self, local: Vec2) -> Vec2 {
         (local - self.pan) / self.zoom
     }
 
     /// This camera as a surface on `display` draws it: the pan landed where the display lands a
     /// translation ([`Display::land_translation`]), and a zoom within palantir's [`EPS`] of 1 at
-    /// exactly 1, the tolerance its text draws a scale of 1 at. The stored camera stays exact, so
-    /// a zoom about the pointer keeps its pivot, as palantir's scroll keeps its offset exact and
-    /// draws it landed.
+    /// exactly 1. The stored camera stays exact, so a zoom about the pointer keeps its pivot.
     pub(crate) fn landed(self, display: Display) -> Self {
         let zoom = if (self.zoom - 1.0).abs() < EPS {
             1.0
@@ -40,16 +37,14 @@ impl Viewport {
         }
     }
 
-    /// Whether this is a *persistable graph* camera, as `GraphViewValidationError::InvalidViewport`
-    /// reports. Only the document's own viewport round-trips through serde; the image viewer's is
-    /// rebuilt from the pane every session and never validated.
+    /// Whether this is a persistable graph camera, as `GraphViewValidationError::InvalidViewport`
+    /// reports. The image viewer's is rebuilt each session and never validated.
     pub(crate) fn is_valid(self) -> bool {
         self.pan.is_finite() && self.zoom.is_finite() && self.zoom > 0.0
     }
 }
 
 impl Default for Viewport {
-    /// Origin pan, 1:1 zoom.
     fn default() -> Self {
         Self {
             pan: Vec2::ZERO,
@@ -65,7 +60,6 @@ mod tests {
 
     use crate::core::document::viewport::Viewport;
 
-    /// The display a harness at `scale` snapping as `pixel_snap` says hands its frames.
     fn display(scale: f32, pixel_snap: bool) -> Display {
         Harness::builder(UVec2::new(64, 64))
             .system_scale(SystemScale::new(scale).unwrap())

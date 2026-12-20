@@ -1,6 +1,5 @@
-//! Registration of star catalogs whose correspondence is known: every model, exact and noisy
-//! positions, missing and spurious stars, partial overlap, large rotations and scales, and the
-//! smallest catalogs that register.
+//! Registration of star catalogs whose correspondence is known: every model, noise, missing and
+//! spurious stars, partial overlap, large rotations and scales, and the smallest catalogs.
 
 use common::Libm;
 use glam::DVec2;
@@ -27,10 +26,9 @@ use crate::star_detection::star::Star;
 
 /// How far an exact fit may stray, in pixels, anywhere on the field.
 ///
-/// On exact positions the consensus set is every true pair and the refit solves it exactly but for
-/// rounding: Hartley-normalized coordinates keep the solve's condition number in the hundreds, and
-/// f64 rounding of coordinates up to 3000 px is 4.5e-13 px, so the fit is good to ~1e-10 px. Seven
-/// orders below what a wrong model or a lost pair leaves.
+/// On exact positions the consensus set is every true pair and the refit is exact but for rounding:
+/// Hartley-normalized coordinates keep the condition number in the hundreds, and f64 rounding of
+/// coordinates up to 3000 px is 4.5e-13 px, so the fit is good to ~1e-10 px.
 const EXACT_FIT_PX: f64 = 1e-10;
 
 /// One registration of a synthetic catalog against a known reference → target transform.
@@ -42,20 +40,16 @@ struct Scenario {
     stars: usize,
     side: f64,
     seed: u64,
-    /// Uniform position noise on the target, in `[−noise, noise]` px per axis.
     noise: f64,
-    /// Share of the target's true stars dropped.
     missing: f64,
-    /// False detections appended to the target.
     spurious: usize,
     /// Keep only target stars inside `[50, side − 50]²`, as a frame of the same size would.
     overlap: bool,
-    /// Lift RANSAC's rotation and scale plausibility limits.
     unconstrained: bool,
     min_matches: usize,
 }
 
-/// The two catalogs, and which target star is the image of which reference star.
+/// The two catalogs and the true pairs between them.
 #[derive(Debug)]
 struct Catalogs {
     reference: Vec<Star>,
@@ -143,16 +137,15 @@ impl Scenario {
     /// Register, and hold the result to the truth.
     ///
     /// The matched pairs are exactly the true ones: every star with an image, none of the spurious
-    /// ones (appended after the true images, so any target index past them is a false match), and
-    /// no star whose image left the frame. The noise here is at most 0.5 px per axis, inside the
-    /// 3.03 px recovery radius of `FWHM_NORMAL`, so noise loses no pair either.
+    /// ones (appended after the true images), and no star whose image left the frame. The noise
+    /// here is at most 0.5 px per axis, inside the 3.03 px recovery radius of `FWHM_NORMAL`.
     ///
-    /// The fit is held to [`EXACT_FIT_PX`] on exact positions. With noise of amplitude `a` — so
-    /// `σ = a/√3` per axis — a least-squares fit's error at a point is `σ·√h` for the point's
+    /// The fit is held to [`EXACT_FIT_PX`] on exact positions. With noise of amplitude `a`, so
+    /// `σ = a/√3` per axis, a least-squares fit's error at a point is `σ·√h` for the point's
     /// leverage `h`. For `n` pairs spread uniformly over a square and points inside its bounds,
     /// `h ≤ (1 + 3u² + 3v²)/n ≤ 7/n` for a model linear in the coordinates, and the homography's
-    /// linearized `u², uv` terms raise that to 21/n. Five σ per axis, √2 for the distance: the fit
-    /// is checked over the box the paired reference stars span, where that holds.
+    /// linearized `u², uv` terms raise that to 21/n. Five σ per axis, √2 for the distance, checked
+    /// over the box the paired reference stars span.
     fn check(&self) {
         let catalogs = self.catalogs();
         let result = Registrar::new(self.config())
@@ -206,8 +199,7 @@ fn run(scenarios: &[Scenario]) {
 }
 
 /// Every model recovers its own transform exactly, and an over-parameterized model recovers a
-/// simpler one: a similarity of Euclidean data has scale 1, an affine of similarity data is that
-/// similarity.
+/// simpler one: a similarity of Euclidean data has scale 1.
 #[test]
 fn every_model_recovers_an_exact_transform() {
     use TransformType::*;
@@ -443,9 +435,8 @@ fn large_rotations_and_scales_register() {
     ]);
 }
 
-/// A meridian flip turns the field by 180°, and an alt-az session turns it by any angle: under the
-/// default limits, which set no rotation limit, both register exactly, for a rigid and a similarity
-/// model.
+/// A meridian flip turns the field by 180° and an alt-az session by any angle: under the default
+/// limits, which set no rotation limit, both register exactly for a rigid and a similarity model.
 #[test]
 fn a_meridian_flip_registers_under_the_default_limits() {
     use TransformType::*;
@@ -483,9 +474,8 @@ fn a_meridian_flip_registers_under_the_default_limits() {
     ]);
 }
 
-/// A mirrored field turns every triangle the other way, so no true triangle pair agrees: what
-/// matches is chance, too few pairs to stand, and the field is refused, under the affine model that
-/// could map it too.
+/// A mirrored field turns every triangle the other way, so no true triangle pair agrees and the
+/// field is refused, under the affine model that could map it too.
 #[test]
 fn a_mirrored_field_is_refused() {
     let scenario = Scenario::new(
@@ -575,8 +565,8 @@ fn missing_and_spurious_stars_are_left_out() {
     ]);
 }
 
-/// A target that sees only part of the reference field: the reference catalog is passed whole, and
-/// the match holds exactly the stars both frames contain.
+/// A target that sees only part of the reference field: the match holds exactly the stars both
+/// frames contain.
 #[test]
 fn partial_overlap_matches_only_the_shared_stars() {
     use TransformType::*;
@@ -696,8 +686,7 @@ fn noisy_positions_fit_within_their_noise() {
 }
 
 /// The smallest catalogs that register: six stars for a translation and eight for a similarity,
-/// at `min_matches` 3 — and three stars, below a similarity's gate of four, are refused before
-/// any matching.
+/// at `min_matches` 3; three stars, below a similarity's gate of four, are refused before matching.
 #[test]
 fn the_smallest_catalogs_register_and_three_stars_do_not() {
     let small = |name, model, truth, stars| Scenario {
@@ -749,8 +738,7 @@ fn the_smallest_catalogs_register_and_three_stars_do_not() {
 
 /// A fit is held to `min_matches` after the final fit, not only the matcher. Twelve matches of
 /// which three agree on a translation: RANSAC fits the three exactly, the RMS is zero, and the
-/// final fit has no star within reach of the others — so the fit rests on 3 pairs where 8 are
-/// asked for.
+/// final fit has no star within reach of the others, so it rests on 3 pairs where 8 are asked.
 #[test]
 fn a_fit_on_fewer_inliers_than_min_matches_is_refused() {
     let shift = DVec2::new(4.0, -2.0);

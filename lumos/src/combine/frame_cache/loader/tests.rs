@@ -107,11 +107,10 @@ fn set_mtime(path: &Path, nanos_past_epoch: u64) {
 }
 
 /// A first call decodes and commits; a second maps what the first committed. Each of these decodes
-/// again instead: a plane zeroed behind its commit, as a power loss can leave one; a source made
-/// read-only, which moves its change time alone; a rewrite of the source that keeps its length and
-/// moves its mtime by 100 ns; and one that keeps both, its mtime set back. The kernel stamps the
-/// change time from a clock as coarse as a few milliseconds, so each change of the source waits
-/// 20 ms past the last.
+/// again instead: a plane zeroed behind its commit, as a power loss can leave one; a read-only
+/// source, which moves its change time alone; a rewrite that keeps the length and moves the mtime
+/// by 100 ns; and one that keeps both, its mtime set back. The kernel stamps the change time from a
+/// clock as coarse as a few milliseconds, so each change of the source waits 20 ms past the last.
 #[test]
 fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     let temp_dir = TempDir::new("lumos_cache_frame_reuse");
@@ -293,13 +292,13 @@ impl FrameStep<LinearImage> for AddOne {
 
 /// A kept cache serves a second run, resident or spilled, whether the plan needs frame 0 itself (a
 /// float TIFF, which has no header to peek) or not (a FITS file): every frame's planes come back
-/// from the first run's files, frame 0's for the plan too, so no frame is decoded or written
-/// again, and the stack's metadata comes with them.
+/// from the first run's files, so nothing is decoded or written again, and the stack's metadata
+/// comes with them.
 ///
 /// A run through a step reads and writes the cache too, but its decodes alone. The first run here
-/// adds one to each frame, 0.25 + 1 and 0.5 + 1 at pixel 1, and still commits the frames as they
-/// decode, 0.25 and 0.5 there. Pixel 0 of each kept frame is then edited to 0.125: the run with no
-/// step reads 0.125, and a run through the step reads it too, plus one, 1.125.
+/// adds one to each frame (0.25 + 1 and 0.5 + 1 at pixel 1) and still commits the frames as they
+/// decode (0.25 and 0.5 there). Pixel 0 of each kept frame is then edited to 0.125: the run with no
+/// step reads 0.125, and a run through the step reads 1.125.
 #[test]
 fn a_kept_cache_is_reused_by_the_next_run() {
     let temp_dir = TempDir::new("lumos_cache_kept_run");
@@ -492,10 +491,9 @@ fn stages_charge_the_decode_the_normalization_and_the_combine() {
     );
 }
 
-/// A set whose second frame disagrees with the first — on sample domain, row order or CFA
-/// pattern — is refused by both load tiers before the third frame decodes: the third path names
-/// no file, so reaching it would report a load error instead. One worker thread keeps the order
-/// fixed.
+/// A set whose second frame disagrees with the first (sample domain, row order or CFA pattern) is
+/// refused by both load tiers before the third frame decodes: the third path names no file, so
+/// reaching it would report a load error instead. One worker thread keeps the order fixed.
 #[test]
 fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
     use crate::combine::error::StackError;

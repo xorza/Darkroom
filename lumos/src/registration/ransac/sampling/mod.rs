@@ -1,15 +1,13 @@
 //! Choosing which correspondences a hypothesis is built from.
 //!
-//! Uniform random sampling wastes iterations on pairs the triangle vote already found
-//! unconvincing. Two guided phases come first — the top quarter by confidence, then the top half,
-//! each sampled weighted by confidence — so a good hypothesis is usually found early, and sampling
-//! is uniform over every pair after them.
+//! Uniform random sampling wastes iterations on pairs the triangle vote found unconvincing. Two
+//! guided phases come first, the top quarter by confidence then the top half, each sampled
+//! weighted by confidence, so a good hypothesis is usually found early. Sampling is uniform after
+//! them.
 //!
-//! The guided phases have a fixed length, and the adaptive stop counts only the uniform iterations
-//! after them. The stop's guarantee — an all-inlier sample drawn with the configured confidence —
-//! is a statement about uniform sampling of the whole set. Counted over guided iterations it would
-//! end a run whose samples never left the top quarter, and a larger consensus among the other pairs
-//! would never be drawn.
+//! The adaptive stop counts only the uniform iterations: its guarantee, an all-inlier sample drawn
+//! with the configured confidence, is a statement about uniform sampling of the whole set. Counted
+//! over guided iterations it would end a run whose samples never left the top quarter.
 
 use common::Libm;
 use common::Rng;
@@ -35,8 +33,8 @@ struct GuidedPhase {
 pub(super) struct Sampler {
     rng: Rng,
     sample_size: usize,
-    /// Each guided phase's pool, and its iterations: the configured length, held to the distinct
-    /// samples the pool holds, as more would draw a sample again.
+    /// Each guided phase's pool and iterations: the configured length, held to the distinct samples
+    /// the pool holds, as more would draw a sample again.
     phases: [GuidedPhase; GUIDED_POOL_FRACTIONS.len()],
     /// The pairs by descending confidence, ties in index order.
     by_confidence: Vec<usize>,
@@ -84,7 +82,6 @@ impl Sampler {
         }
     }
 
-    /// The iterations the guided phases take, which the adaptive stop does not count.
     pub(super) fn guided_iterations(&self) -> usize {
         self.phases.iter().map(|phase| phase.iterations).sum()
     }
@@ -104,8 +101,8 @@ impl Sampler {
 
     /// A weighted sample of distinct pairs from the `pool_size` most confident, by Algorithm A-Res
     /// (Efraimidis and Spirakis 2006): each pair draws the key `u^(1/w)` and the largest keys win.
-    /// `select_nth_unstable` partitions them out in O(n) rather than sorting. A pool no larger
-    /// than a sample is taken whole.
+    /// `select_nth_unstable` partitions them in O(n). A pool no larger than a sample is taken
+    /// whole.
     fn weighted(&mut self, pool_size: usize, sample: &mut Vec<usize>) {
         let k = self.sample_size;
         let pool = &self.by_confidence[..pool_size];
@@ -125,8 +122,8 @@ impl Sampler {
     }
 
     /// A uniform sample of distinct pairs by a partial Fisher-Yates shuffle, O(k): the head of
-    /// `shuffle` is shuffled, read, and its swaps undone, so `shuffle` is `0..n` again for the next
-    /// draw without being rebuilt.
+    /// `shuffle` is shuffled, read, and its swaps undone, so `shuffle` is `0..n` again without a
+    /// rebuild.
     fn uniform(&mut self, sample: &mut Vec<usize>) {
         let n = self.by_confidence.len();
         let k = self.sample_size;
@@ -150,8 +147,8 @@ impl Sampler {
 }
 
 /// Iterations in each guided phase: enough to draw an all-inlier sample of `sample_size` with the
-/// configured confidence from a pool at least half inliers — the pools a guided phase is worth its
-/// cost on — and at least one, so a phase always draws.
+/// configured confidence from a pool at least half inliers, the pools a guided phase is worth its
+/// cost on, and at least one.
 fn guided_phase_iterations(sample_size: usize, config: &RansacConfig) -> usize {
     adaptive_iterations(0.5, sample_size, config.confidence, config.max_iterations)
 }
@@ -192,7 +189,7 @@ pub(super) fn adaptive_iterations(
 }
 
 /// The distinct samples of `size` a pool of `pool` holds, `C(pool, size)`, saturating: a phase that
-/// long already draws each of them about once.
+/// long already draws each about once.
 fn distinct_samples(pool: usize, size: usize) -> usize {
     debug_assert!(size <= pool);
     (0..size).fold(1usize, |count, taken| {

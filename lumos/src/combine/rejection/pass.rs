@@ -86,11 +86,11 @@ impl Pass<'_> {
     }
 
     /// The σ the frames' noise models give the kept samples at `centre`: the root mean square of
-    /// each one's model variance there, the photon noise of the signal above the sky included
-    /// where the frame states its gain. 0 when the combine gathered no noise.
+    /// each one's model variance there, the photon noise of the signal above the sky included where
+    /// the frame states its gain. 0 when the combine gathered no noise.
     ///
-    /// The floor under every σ a pass measures: a spread measured from a few samples can fall far
-    /// below the noise the frames are known to carry, and an outlier cannot lower the model.
+    /// The floor under every σ a pass measures: a spread from a few samples can fall far below the
+    /// noise the frames carry, and an outlier cannot lower the model.
     pub(super) fn model_sigma(&self, centre: f32) -> f32 {
         let Some(noise) = self.noise else {
             return 0.0;

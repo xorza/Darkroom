@@ -1,7 +1,7 @@
 //! What a decoder decided, recorded alongside the samples it produced.
 //!
-//! [`ImageProvenance`] is the record; the enums below are its fields, each naming one axis of the
-//! decision — which source and how it became samples, what color interpretation, which demosaic.
+//! [`ImageProvenance`] is the record; the enums below are its fields, one per axis of the
+//! decision.
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
@@ -12,16 +12,13 @@ use serde::{Deserialize, Serialize};
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::metadata::fits_transfer_provenance::FitsTransferProvenance;
 
-/// The source the samples came from, and how its decoder made samples of what it stored. Each
-/// container has one decoder, so a pairing no load makes cannot be stated.
+/// The source the samples came from, and how its decoder made samples of what it stored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SourceProvenance {
-    /// A FITS file read by fits-well, its samples divided into the pipeline's `[0, 1]` domain. The
-    /// physical values the file declared are recoverable through the image's
-    /// [`SampleDomain`](crate::SampleDomain).
+    /// A FITS file read by fits-well, its samples divided into the pipeline's `[0, 1]` domain,
+    /// recoverable through the image's [`SampleDomain`](crate::SampleDomain).
     Fits(FitsTransferProvenance),
-    /// A camera RAW read by LibRaw, its sensor samples above black divided into the same domain by
-    /// `maximum − black`.
+    /// A camera RAW read by LibRaw, its samples above black divided by `maximum − black`.
     CameraRaw,
     /// A raster read by imaginarium.
     Raster {
@@ -31,7 +28,6 @@ pub enum SourceProvenance {
 }
 
 impl SourceProvenance {
-    /// The decoder that read the source.
     pub const fn decoder(&self) -> DecoderProvenance {
         match self {
             Self::Fits(_) => DecoderProvenance::FitsWell,
@@ -78,35 +74,30 @@ pub enum DemosaicProvenance {
     /// No demosaic: a CFA drizzle put each photosite into the channel of its color alone.
     CfaDrizzle,
     /// No demosaic: the green photosites as they are, the others filled from their green
-    /// neighbours — a plane to register on, not a color image.
+    /// neighbours; a plane to register on, not a color image.
     GreenProxy,
 }
 
 /// Which end of the image the first stored row belongs to.
 ///
-/// FITS declares this with `ROWORDER`, and the rows are decoded in file order whatever it says —
-/// Siril's rule that "`ROWORDER` shall not be used to unflip the image data for stacking", which
-/// keeps a frame's samples where the file put them. Only the Bayer phase is corrected for it, in
-/// `read_cfa` of the FITS metadata reader, and a written frame states its source's order, so a
-/// reader that orients its display by `ROWORDER` shows it as its source did.
+/// FITS declares this with `ROWORDER`, and the rows are decoded in file order whatever it says,
+/// following Siril's rule that "`ROWORDER` shall not be used to unflip the image data for
+/// stacking". Only the Bayer phase is corrected for it, in `read_cfa` of the FITS metadata reader,
+/// and a written frame states its source's order.
 ///
-/// The consequence is that two frames of one target declaring different orders load as vertically
-/// mirrored images. Registration cannot reconcile that — triangle matching rejects a mirrored field
-/// outright by default, and a similarity transform could not express the reflection anyway — so the
-/// order is recorded here and frames are held to agreeing on it.
+/// Two frames of one target declaring different orders load as vertically mirrored images, which
+/// registration cannot reconcile (triangle matching rejects a mirrored field by default, and a
+/// similarity transform cannot express a reflection), so frames are held to agreeing on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RowOrder {
-    /// The first stored row is the top of the image.
     TopDown,
-    /// The first stored row is the bottom — the image is stored upside-down relative to display.
+    /// The first stored row is the bottom: the image is stored upside-down relative to display.
     BottomUp,
 }
 
 impl RowOrder {
-    /// The FITS `ROWORDER` value for this order.
-    ///
-    /// The one spelling: what the writer emits, what the reader compares against, and what an error
-    /// message prints.
+    /// The FITS `ROWORDER` value for this order: the one spelling the writer emits, the reader
+    /// compares and errors print.
     pub(crate) const fn keyword(self) -> &'static str {
         match self {
             Self::TopDown => "TOP-DOWN",
@@ -129,8 +120,7 @@ pub struct ImageProvenance {
     /// Whether this load path itself clipped samples.
     pub clipped: bool,
     pub demosaic: DemosaicProvenance,
-    /// Which end of the image the first stored row belongs to, as the source declared it. The rows
-    /// were not reordered to match — see [`RowOrder`].
+    /// The source's declared row order; the rows were not reordered to match. See [`RowOrder`].
     pub row_order: RowOrder,
 }
 
@@ -141,8 +131,7 @@ mod tests {
 
     use crate::image::metadata::image_provenance::{RasterTransfer, SourceProvenance};
 
-    /// imaginarium's format is the provenance's own field: it writes by its variant name and
-    /// reads back as itself.
+    /// imaginarium's format writes by its variant name and reads back as itself.
     #[test]
     fn a_raster_source_round_trips_through_ron() {
         let source = SourceProvenance::Raster {

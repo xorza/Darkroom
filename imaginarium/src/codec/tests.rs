@@ -21,7 +21,6 @@ fn lena_reads_as_packed_rgba() {
     assert_eq!(img.bytes().len(), 895 * 4 * 551);
 }
 
-/// `image` encoded as `format` and decoded back.
 fn round_trip(
     image: &InterleavedImage,
     format: RasterFormat,
@@ -101,8 +100,8 @@ fn mono_alpha_png_widens_to_rgba() {
     assert_eq!(reloaded.bytes(), &[10, 10, 10, 200, 30, 30, 30, 40]);
 }
 
-/// A TIFF of a color type or a sample type no format holds is refused with the one it states: a
-/// CMYK file, and a gray file of `u32` samples.
+/// A TIFF of a color or sample type no format holds is refused with the one it states: a
+/// CMYK file and a gray file of `u32` samples.
 #[test]
 fn a_tiff_no_format_holds_is_refused() {
     fn tiff(write: impl FnOnce(&mut TiffEncoder<&mut Cursor<Vec<u8>>>)) -> CodecError {
@@ -131,9 +130,9 @@ fn a_tiff_no_format_holds_is_refused() {
     );
 }
 
-/// An uncompressed little-endian TIFF of one strip a plane, written tag by tag: `planes` holds one
-/// strip for a chunky file and one per sample for a planar one, and `extra` is the
-/// `ExtraSamples` value of a pixel with one more sample than its photometric names.
+/// An uncompressed little-endian TIFF of one strip a plane, written tag by tag: `planes`
+/// holds one strip for a chunky file and one per sample for a planar one, and `extra` is
+/// the `ExtraSamples` value of a pixel with one more sample than its photometric names.
 fn raw_tiff(
     size: [u32; 2],
     bits: &[u16],
@@ -232,10 +231,10 @@ fn raw_tiff(
     Cursor::new(file)
 }
 
-/// A TIFF whose samples are no format's is refused rather than read into one: a gray file of
-/// 12-bit samples, and one of 1-bit samples ten to a row, by their width; a planar RGB file, whose
-/// first plane alone the decoder reads, 2 samples of the 6 a 2 × 1 RGB image has. An RGB file
-/// with a fourth sample of no stated meaning reads, the decoder leaving that sample out.
+/// A TIFF whose samples are no format's is refused: a gray file of 12-bit samples, one of
+/// 1-bit samples ten to a row, and a planar RGB file whose first plane alone the decoder
+/// reads, 2 samples of the 6 a 2 × 1 RGB image has. An RGB file with a fourth sample of no
+/// stated meaning reads, the decoder leaving that sample out.
 #[test]
 fn a_tiff_of_samples_no_format_lays_out_is_refused() {
     let decode = |file| RasterFormat::Tiff.decode(file, u64::MAX).unwrap_err();
@@ -271,9 +270,9 @@ fn a_tiff_of_samples_no_format_lays_out_is_refused() {
     assert_eq!(extra.bytes(), &[1, 2, 3, 5, 6, 7]);
 }
 
-/// A header stating more samples than the cap is refused before they are allocated, the cap one
-/// byte short of them: a 4 × 2 RGB `u8` TIFF states 24 bytes and a 4 × 2 gray PNG 8; each reads
-/// at the cap.
+/// A header stating more samples than the cap is refused before allocating, the cap one
+/// byte short: a 4 × 2 RGB `u8` TIFF states 24 bytes and a 4 × 2 gray PNG 8; each reads at
+/// the cap.
 #[test]
 fn a_header_past_the_cap_is_refused() {
     let tiff = || raw_tiff([4, 2], &[8, 8, 8], 2, &[&[7; 24]], None);

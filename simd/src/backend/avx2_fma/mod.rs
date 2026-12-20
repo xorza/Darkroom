@@ -234,7 +234,6 @@ impl Isa for Avx2Fma {
         }
     }
 
-    /// Three channels through `store_rgb_u8`, four through `store_rgba_u8`.
     #[inline(always)]
     fn store_interleaved_u8<const C: usize, const G: usize>(
         self,
@@ -511,7 +510,6 @@ fn widened_at(table: *const u16, start: usize) -> __m256 {
     widened(unsafe { _mm_loadu_si128(table.add(start).cast()) })
 }
 
-/// Eight words widened, as `[words 0–3 | words 4–7]`.
 #[inline(always)]
 fn widened(words: __m128i) -> __m256 {
     unsafe { _mm256_castsi256_ps(_mm256_cvtepu16_epi32(words)) }
@@ -605,7 +603,6 @@ fn gather3(sources: [__m256i; 3], tables: &[[u8; 16]; 3]) -> __m256i {
     }
 }
 
-/// A shuffle index that writes zero.
 const ZERO: u8 = 0x80;
 
 /// The shuffle that groups four RGBA pixels by channel: `r0 r1 r2 r3 g0 … a3`, its own inverse.
@@ -632,7 +629,6 @@ const DROP_FOURTH: [u8; 16] = [
 /// The shuffle that spreads four pixels of three bytes to four bytes each, the fourth zero.
 const SPREAD_THREE: [u8; 16] = [0, 1, 2, ZERO, 3, 4, 5, ZERO, 6, 7, 8, ZERO, 9, 10, 11, ZERO];
 
-/// The fourth byte of each of four pixels.
 const FOURTH_BYTES: [u8; 16] = [0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF];
 
 /// For a quad of three-byte pixels: the shuffles that put bytes 0 and 2, then byte 1 twice, of

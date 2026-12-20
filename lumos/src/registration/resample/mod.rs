@@ -44,28 +44,27 @@ mod warp_kernel;
 /// every output pixel whose sample gave it weight.
 ///
 /// `confidence[p]` is the inverse white-noise variance factor implied by the normalized
-/// interpolation coefficients: an interpolated sample averages several source pixels, so its white
-/// noise is `σ²/confidence`. The combine divides each sample's noise model by it, for rejection and
-/// the variance plane, and does not weight the mean by it, as Siril, PixInsight and DSS do not. The
-/// smaller variance was bought with resolution, the noise it leaves is correlated between
-/// neighbours, and weighting by it would discount the unwarped reference — at confidence 1 — by
-/// about 0.79 against a Lanczos3 frame and 0.41 against a bilinear one, and beat with the
-/// sub-pixel phase across a rotated field. The price: the mean's weights no longer make each
-/// weighted variance equal, `wᵢvᵢ = 1`, at a warped pixel.
+/// interpolation coefficients: an interpolated sample's white noise is `σ²/confidence`. The
+/// combine divides each sample's noise model by it and does not weight the mean by it, as Siril,
+/// PixInsight and DSS do not: the noise it leaves is correlated between neighbours, and weighting
+/// by it would discount the unwarped reference (confidence 1) by about 0.79 against a Lanczos3
+/// frame and 0.41 against a bilinear one, and beat with the sub-pixel phase across a rotated
+/// field. The price: the weights no longer make each weighted variance equal, `wᵢvᵢ = 1`, at a
+/// warped pixel.
 ///
-/// Every field is written in full by a warp, so a result can take the next frame without clearing.
-/// Reusing one set per worker avoids a fresh plane's first-touch page faults on every frame:
-/// measured ~22% of a 16 MP warp, ~0.1 ms per MiB of plane.
+/// A warp writes every field in full, so a result can take the next frame without clearing.
+/// Reusing one set per worker avoids a fresh plane's first-touch page faults: measured ~22% of a
+/// 16 MP warp, ~0.1 ms per MiB of plane.
 #[derive(Debug)]
 pub struct WarpResult {
-    /// The aligned image. Its flags are the carried flags — saturation and the flat's floor — of
-    /// the source pixels each output pixel's sample gave weight, for a source that carries any.
+    /// The aligned image. Its flags are the carried flags of the source pixels each output
+    /// pixel's sample gave weight.
     pub image: LinearImage,
     pub coverage: Buffer2<f32>,
     pub confidence: Buffer2<f32>,
 }
 
-/// What a warp works in beside its result: each worker's row scratch, and each frame's flag planes.
+/// What a warp works in beside its result: each worker's row scratch and each frame's flag planes.
 #[derive(Debug, Default)]
 pub(crate) struct WarpScratch {
     rows: ScratchPool<RowScratch>,
@@ -73,16 +72,14 @@ pub(crate) struct WarpScratch {
 }
 
 impl WarpScratch {
-    /// The bytes one warp of a `size` frame on `workers` holds here at the most, its flag planes
-    /// and their growth's block ORs: a row's scratch is a few bytes a pixel of one row, which a
-    /// plan counts nowhere.
+    /// The most bytes one warp of a `size` frame on `workers` holds here: its flag planes and
+    /// their growth's block ORs. A row's scratch is not counted.
     pub(crate) const fn heap_bytes(size: USize2, workers: usize) -> usize {
         FlagScratch::heap_bytes(size, workers)
     }
 }
 
-/// What one row of a warp works in: the row's source positions, and the tap axes of the pixel it
-/// is sampling.
+/// What one row of a warp works in: the row's source positions and the tap axes of its pixel.
 #[derive(Debug, Default)]
 pub(crate) struct RowScratch {
     poss: RowPoss,
@@ -91,7 +88,6 @@ pub(crate) struct RowScratch {
 
 impl Shapeless for RowScratch {}
 
-/// One output row's quality: its coverage and confidence, and its flags when the frame carries any.
 #[derive(Debug)]
 struct QualityRow<'a> {
     coverage: &'a mut [f32],
@@ -99,7 +95,6 @@ struct QualityRow<'a> {
     flags: Option<&'a mut [u8]>,
 }
 
-/// A warp to run: its transform, and how it samples.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Warp<'a> {
     pub(crate) transform: &'a WarpTransform,
@@ -107,7 +102,6 @@ pub(crate) struct Warp<'a> {
 }
 
 impl WarpResult {
-    /// A set for frames of `desc`, every plane zeroed.
     pub(crate) fn new(desc: PlanarDesc) -> Self {
         Self {
             image: LinearImage::new(
@@ -120,12 +114,11 @@ impl WarpResult {
         }
     }
 
-    /// Warp `image` by `warp` into this result, overwriting all three planes completely and
-    /// replacing the flags and the metadata, in `scratch`.
+    /// Warp `image` by `warp` into this result, overwriting all three planes and replacing the
+    /// flags and the metadata, in `scratch`.
     ///
-    /// One pass over the output rows: each row's source positions are evaluated once — a SIP
-    /// correction is the expensive part of a non-linear warp — and every channel, the quality maps
-    /// and a flagged frame's validity and flags sample at them.
+    /// Each row's source positions are evaluated once (a SIP correction is the expensive part of a
+    /// non-linear warp) and every channel, the quality maps and the flags sample at them.
     pub(crate) fn warp_into(
         &mut self,
         image: &SourceImage<'_>,
@@ -236,8 +229,8 @@ impl WarpResult {
     }
 }
 
-/// A warped frame on its way to its tier: the resident tier keeps the set as the frame, and the
-/// spilled one hands it back for the next frame's warp.
+/// A warped frame on its way to its tier: the resident tier keeps the set as the frame, the
+/// spilled one hands it back for the next warp.
 impl FrameBuffers for WarpResult {
     type Samples = PlanarImage;
 

@@ -34,7 +34,6 @@ fn to_planar_moves_the_planes_of_an_already_planar_image() {
 #[test]
 fn crossing_to_the_interleaved_domain_repacks_in_pixel_order() {
     let image = Image::from(planar_master());
-    // Reading dimensions is not a repack.
     assert_eq!(
         image.desc(),
         imaginarium::InterleavedDesc::new(USize2::new(2, 1), imaginarium::ColorFormat::RGB_F32)
@@ -113,8 +112,8 @@ fn a_planar_input_is_taken_without_repacking_and_a_shared_one_is_cloned() {
     );
 }
 
-/// The other side of the boundary: an input from the `imaginarium` domain is interleaved, so it
-/// does convert — once, here, rather than inside every op.
+/// An input from the `imaginarium` domain is interleaved, so it converts once, here, not inside
+/// every op.
 #[test]
 fn an_interleaved_input_deinterleaves_at_the_domain_boundary() {
     // 2x1 RGB: pixels (0.125, 0.25, 0.375) and (0.5, 0.625, 0.75).

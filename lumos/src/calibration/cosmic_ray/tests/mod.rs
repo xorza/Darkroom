@@ -28,13 +28,13 @@ use crate::math::statistics;
 use crate::math::statistics::median_mad::MedianMad;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 
-/// 64×64: flat sky + deterministic Gaussian noise (σ≈0.003) + three well-sampled stars
-/// (FWHM≈3 px). Unclamped, because the tests inject cosmic rays above the ceiling afterwards.
 /// `image` cleaned by a detector of its own: what one frame of a run's first light meets.
 fn reject(image: &mut CfaImage, config: &CosmicRayConfig) -> Result<usize, CosmicRayError> {
     CosmicRayDetector::new().reject(image, config)
 }
 
+/// 64×64: flat sky + deterministic Gaussian noise (σ≈0.003) + three well-sampled stars (FWHM≈3 px).
+/// Unclamped, because the tests inject cosmic rays above the ceiling afterwards.
 fn synthetic_field() -> SkyField {
     let sky = Sky {
         level: 0.05,
@@ -66,7 +66,6 @@ fn removes_cosmic_rays_preserves_stars() {
         centers: star_cores,
     } = synthetic_field();
     let size = data.size();
-    // Single-pixel CRs at empty positions + a short horizontal streak.
     let crs = [
         USizeVec2::new(10, 10),
         USizeVec2::new(54, 12),
@@ -87,7 +86,6 @@ fn removes_cosmic_rays_preserves_stars() {
     let count = reject(&mut img, &CosmicRayConfig::default()).unwrap();
     let out = img.data().pixels();
 
-    // Every injected CR is removed (the spike drops back toward sky, ≪ 0.95).
     for &p in crs.iter().chain(&streak) {
         assert!(
             out[size.idx_of(p)] < 0.2,
@@ -97,7 +95,6 @@ fn removes_cosmic_rays_preserves_stars() {
             out[size.idx_of(p)]
         );
     }
-    // Star cores are untouched — the fine-structure test must not flag PSF-broadened peaks.
     for (&p, &orig) in star_cores.iter().zip(&star_vals) {
         assert!(
             (out[size.idx_of(p)] - orig).abs() < 1e-6,
@@ -109,8 +106,7 @@ fn removes_cosmic_rays_preserves_stars() {
     }
     // The 7 injected, and the two pixels the growth takes beside them: (13, 54) beside (12, 54),
     // and (51, 49) diagonal to (50, 50), each inside its hit's box and clearing
-    // `growth_fraction · detection_sigma`. The growth tests no contrast, as astroscrappy's does
-    // not.
+    // `growth_fraction · detection_sigma`. The growth tests no contrast, as astroscrappy's.
     assert_eq!(count, 9);
 }
 
@@ -127,8 +123,7 @@ fn clean_field_few_false_positives() {
 
 #[test]
 fn sigclip_controls_sensitivity() {
-    // A modest spike (~15σ): a sensitive detection_sigma flags it, a strict one doesn't (A→X, B→Y,
-    // X≠Y).
+    // A modest spike (~15σ): a sensitive detection_sigma flags it, a strict one doesn't.
     let SkyField {
         pixels: mut data, ..
     } = synthetic_field();
@@ -172,7 +167,6 @@ fn measured_and_stated_gains_both_catch_a_bright_cr() {
         },
     ] {
         let mut img = cfa_from_plane(data.clone(), CfaType::Mono);
-        // A 12-bit ADC: one step is 1/4095 of a sample unit.
         img.metadata
             .derived
             .set_quantization_sigma(Some(QUANTIZATION_SIGMA_PER_STEP / 4095.0));
@@ -194,8 +188,8 @@ fn measured_and_stated_gains_both_catch_a_bright_cr() {
 
 #[test]
 fn bayer_removes_cosmic_rays_preserves_star() {
-    // Bayer deinterleave path: a well-sampled star + CRs spread across all four 2×2 phases. The
-    // CRs go; the star core survives (each phase plane's mono detector protects it).
+    // Bayer deinterleave path: a well-sampled star + CRs across all four 2×2 phases. The CRs go;
+    // the star core survives.
     let size = USize2::new(48, 48);
     let sky = Sky {
         level: 0.05,
@@ -217,7 +211,6 @@ fn bayer_removes_cosmic_rays_preserves_star() {
     );
     let core = USizeVec2::new(24, 24);
     let star = data[size.idx_of(core)];
-    // Each CR sits in a different (x%2, y%2) phase, exercising all four planes.
     let crs = [
         USizeVec2::new(8, 8),
         USizeVec2::new(9, 12),
@@ -248,10 +241,9 @@ fn bayer_removes_cosmic_rays_preserves_star() {
     // (9, 12) and (35, 39) beside (37, 37), each a diagonal neighbour in its CR's phase plane,
     // inside the 2×2 subsample block that lifts its significance past
     // `growth_fraction · detection_sigma`. The noise is the local sky σ of each color, which the
-    // star does not inflate as it inflated the whole-plane MAD, so (8, 8) grows as the others do.
+    // star does not inflate, so (8, 8) grows as the others do.
     assert_eq!(count, 7);
-    // Every in-painted photosite is flagged at its mosaic position, and nothing else is: the four
-    // phase planes map back without crossing.
+    // Every in-painted photosite is flagged at its mosaic position, and nothing else is.
     let flags = img.flags().unwrap();
     let repaired = QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED);
     assert_eq!(flags.count(QualityFlags::COSMIC_RAY), 7);
@@ -268,10 +260,10 @@ fn bayer_removes_cosmic_rays_preserves_star() {
 #[test]
 fn bayer_tight_star_eaten_is_a_known_limitation() {
     // A documented limitation, pinned so a fix flips it loudly. A *tight* star (FWHM≈2.35 px in
-    // the mosaic → ~1.2 px in each half-res Bayer phase plane) is undersampled there: median₃
+    // the mosaic, ~1.2 px in each half-res Bayer phase plane) is undersampled there: median₃
     // erases its core like a cosmic ray, so F→0 and the detector cannot tell the core from a CR at
-    // any `contrast_limit`. The module doc steers such data to stack-time σ-rejection. Contrast
-    // `bayer_removes_cosmic_rays_...`, whose well-sampled FWHM≈5.9 px star survives.
+    // any `contrast_limit`. Contrast `bayer_removes_cosmic_rays_...`, whose well-sampled FWHM≈5.9
+    // px star survives.
     let size = USize2::new(48, 48);
     let sky = Sky {
         level: 0.05,
@@ -281,7 +273,6 @@ fn bayer_tight_star_eaten_is_a_known_limitation() {
         }),
         clamp: false,
     };
-    // σ = 1.0 → FWHM ≈ 2.35 px in the mosaic.
     let SkyField {
         pixels: mut data, ..
     } = SkyField::render(
@@ -300,7 +291,6 @@ fn bayer_tight_star_eaten_is_a_known_limitation() {
     let mut img = cfa_from_plane(data, CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)));
     reject(&mut img, &CosmicRayConfig::default()).unwrap();
     let out = img.data().pixels();
-    // CR rejection still works — the injected CRs are removed.
     for &p in &crs {
         assert!(
             out[size.idx_of(p)] < 0.2,
@@ -321,8 +311,8 @@ fn bayer_tight_star_eaten_is_a_known_limitation() {
 
 /// An independently written reference for [`PixelRepair::apply`], asserting the property that makes
 /// the pass order-independent: it writes only masked pixels and reads only unmasked ones, so no
-/// replacement can observe another, which dropping the frame copy depends on. A pixel with no
-/// unmasked neighbour within the 5×5 window widens it a ring at a time to 15×15, then takes `sky`.
+/// replacement can observe another. A pixel with no unmasked neighbour within the 5×5 window
+/// widens it a ring at a time to 15×15, then takes `sky`.
 fn repair_via_snapshot(pixels: &Buffer2<f32>, mask: &BitBuffer2, sky: f32) -> Buffer2<f32> {
     let size = pixels.size();
     let src = pixels;
@@ -371,14 +361,12 @@ fn a_repair_matches_a_snapshot_reference() {
 
     let mut mask = BitBuffer2::new_default(size);
     let at = |x, y| size.idx_of(USizeVec2::new(x, y));
-    // Isolated hit.
     mask.set(at(6, 6), true);
-    // Adjacent 2x2 block: the case that would expose an order-dependent read, since each of the
-    // four sits inside the others' 5x5 windows.
+    // Adjacent 2x2 block: each of the four sits inside the others' 5x5 windows, which would
+    // expose an order-dependent read.
     for (x, y) in [(2, 9), (3, 9), (2, 10), (3, 10)] {
         mask.set(at(x, y), true);
     }
-    // Corner, to exercise the clamped window.
     mask.set(at(0, 0), true);
     // A hit whose entire 5x5 is masked: the window widens to the first ring with an unmasked
     // pixel. For (9, 2) that is reach 3, rows y −1 to 5 (−1 clamped to 0) and columns x 6 to 12
@@ -417,7 +405,6 @@ fn a_repair_matches_a_snapshot_reference() {
     assert_eq!(got[at(9, 2)], 66.0);
     assert_ne!(got[at(6, 6)], pixels[at(6, 6)]);
 
-    // With every pixel masked no ring holds a measurement, and each takes its local sky.
     let mut everything = BitBuffer2::new_default(size);
     everything.fill(true);
     let got = repair(&pixels, &everything);
@@ -500,7 +487,6 @@ fn validate_rejects_each_field_out_of_range() {
     assert_eq!(edge.validate(), Ok(()));
 }
 
-/// A stated gain on a frame that records no unit for it is refused, and the pass reports why.
 #[test]
 fn a_stated_gain_needs_a_unit_on_the_frame() {
     let mut image = cfa_from_plane(synthetic_field().pixels, CfaType::Mono);
@@ -517,10 +503,10 @@ fn a_stated_gain_needs_a_unit_on_the_frame() {
 }
 
 /// A faint hit on a steep sky gradient is caught: the noise is each pixel's local σ about the
-/// mesh's tile planes, which the gradient does not inflate. A 128 × 128 mono frame
-/// with the sky rising from 0.05 to 0.45 across it and white noise of σ 0.002; a hit of +0.04,
-/// 20σ, at (70, 70). The whole frame's MAD reads the gradient, about 0.1 in σ, and against that the
-/// hit is under half a σ: a whole-frame noise model would never flag it.
+/// mesh's tile planes, which the gradient does not inflate. A 128 × 128 mono frame with the sky
+/// rising from 0.05 to 0.45 across it and white noise of σ 0.002; a hit of +0.04, 20σ, at
+/// (70, 70). The whole frame's MAD reads the gradient, about 0.1 in σ, and against that the hit
+/// is under half a σ: a whole-frame noise model would never flag it.
 #[test]
 fn a_faint_hit_on_a_gradient_is_caught() {
     let size = USize2::new(128, 128);
@@ -603,15 +589,13 @@ fn the_mask_grows_in_astroscrappys_two_rings() {
         .filter(|&idx| masks.accumulated.get(idx))
         .collect();
     assert_eq!(flagged, [at(2, 1), at(3, 1), at(4, 1), at(2, 2)]);
-    // A second pass finds nothing new: every pixel it would take is held already.
     assert_eq!(masks.detect_and_grow(planes, &cfg, None), 0);
 }
 
 /// Every window median is the value `median_mut` picks from the pixel's replicated window, to the
 /// bit: at each radius the detector uses, on frames narrower than one group of eight and wider,
-/// with the values `total_cmp` orders apart from the rest — NaN of both signs, both infinities,
-/// both zeros and subnormals — among random ones, so the groups of eight and the edge pixels both
-/// meet them.
+/// with the values `total_cmp` orders apart from the rest (NaN of both signs, both infinities,
+/// both zeros and subnormals) among random ones.
 #[test]
 fn window_medians_match_the_sorted_window_to_the_bit() {
     let mut rng = TestRng::new(31);
@@ -633,7 +617,6 @@ fn window_medians_match_the_sorted_window_to_the_bit() {
                 if pick < 0.1 {
                     special[(rng.next_f32() * special.len() as f32) as usize % special.len()]
                 } else if pick < 0.2 {
-                    // Repeats, so equal values meet in a window.
                     0.5
                 } else {
                     rng.next_f32() - 0.5
@@ -787,10 +770,9 @@ fn an_xtrans_mosaic_is_refused_untouched() {
     );
 }
 
-/// Recomputing only the rows a repair can move gives what recomputing every row gives, bit for bit:
-/// a 96² field of noise about a sky of 0.1 with stars and hits of one to nine pixels, which the
-/// detect-and-repair loop takes several passes over, cleaned both ways to the same samples and the
-/// same pixels found.
+/// Recomputing only the rows a repair can move gives what recomputing every row gives, bit for
+/// bit: a 96² field of noise about a sky of 0.1 with stars and hits of one to nine pixels, cleaned
+/// both ways to the same samples and the same pixels found.
 #[test]
 fn the_local_recompute_is_the_full_one() {
     use crate::calibration::cosmic_ray::mono::Recompute;
@@ -851,8 +833,7 @@ fn the_local_recompute_is_the_full_one() {
 }
 
 /// A detector kept from frame to frame cleans each as a fresh one does, bit for bit, whatever came
-/// before it: a mono plane, then a Bayer mosaic of another size, then the mono plane again — the
-/// buffers it keeps reshape to each frame, and nothing of the last detection leaks into the next.
+/// before it: a mono plane, then a Bayer mosaic of another size, then the mono plane again.
 #[test]
 fn a_kept_detector_cleans_each_frame_as_a_fresh_one_does() {
     let frame = |size: USize2, cfa_type: CfaType| {

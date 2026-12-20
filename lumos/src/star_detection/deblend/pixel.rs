@@ -13,7 +13,6 @@ pub(crate) struct Pixel {
 }
 
 impl Pixel {
-    /// The pixel at column `x` of row `y`, as a labeling run states them.
     pub(crate) const fn at(x: u32, y: u32, value: f32) -> Self {
         Self {
             pos: UVec2::new(x, y),

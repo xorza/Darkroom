@@ -8,9 +8,7 @@ use crate::gui::theme::palette::Palette;
 /// The graph canvas: its ground, and the dotted grid ruled across it.
 #[derive(Clone, Debug)]
 pub(crate) struct CanvasTheme {
-    /// Ground fill behind the whole graph.
     pub(crate) bg: RgbaF32,
-    /// Backdrop grid dot color.
     pub(crate) dot: RgbaF32,
     /// World-space base spacing between dots, the spacing scale's `lg`, so the grid falls on the
     /// 4 px grid. Wrapped by a power-of-2 multiplier as the user zooms so the field never
@@ -26,7 +24,6 @@ pub(crate) struct CanvasTheme {
     /// as long as a port's side and as wide as a wire.
     pub(crate) cut_bar_length: f32,
     pub(crate) cut_bar_width: f32,
-    /// The scribble that cuts wires.
     pub(crate) breaker_stroke: RgbaF32,
     /// A wire's width, and every mark drawn at wire weight: the drag preview and the breaker
     /// scribble that cuts them, so the blade reads at the weight of what it severs.

@@ -38,8 +38,7 @@ impl<T: fmt::Debug> fmt::Display for ConfigValue<T> {
     }
 }
 
-/// The custom [`DataType`] a `T` config travels on (distinct per `T`, so wiring
-/// is type-checked).
+/// The custom [`DataType`] a `T` config travels on, distinct per `T`.
 pub(crate) const fn config_data_type<T: Introspect>() -> DataType {
     DataType::Custom(wire_type_id::<T>())
 }
@@ -60,8 +59,7 @@ impl<T: Introspect + Clone + fmt::Debug + Send + Sync + 'static> ConfigValue<T> 
     }
 }
 
-/// `T`'s introspected fields as a node's inputs, one labeled input per field
-/// that starts at the field's default, and the `T` those inputs hold.
+/// `T`'s fields as a node's inputs, each starting at its default, and the `T` they hold.
 #[derive(Debug)]
 pub(crate) struct FieldInputs<T> {
     kinds: Arc<[FieldKind]>,
@@ -78,8 +76,7 @@ impl<T> Clone for FieldInputs<T> {
 }
 
 impl<T: Introspect> FieldInputs<T> {
-    /// `T`'s fields, with their enum types registered on `library`, so the
-    /// editor can render them.
+    /// `T`'s fields, with their enum types registered on `library`.
     pub(crate) fn new(library: &mut LibraryBuilder) -> Self {
         let fields = T::fields();
         for field in &fields {
@@ -136,9 +133,7 @@ fn field_number(name: &str) -> u32 {
     u32::from_le_bytes(*bytes)
 }
 
-/// Map an introspected field kind to a scenarium port type. Enum fields map to
-/// `DataType::Enum(id)`; their metadata is registered separately by
-/// [`register_field_enum`].
+/// Maps a field kind to a port type; enum metadata is registered by [`register_field_enum`].
 fn data_type(kind: &FieldKind) -> DataType {
     match kind {
         FieldKind::Int(_) => DataType::Int,
@@ -151,8 +146,7 @@ fn data_type(kind: &FieldKind) -> DataType {
     }
 }
 
-/// Register the enum type(s) a `kind` references on `library`. One enum can
-/// appear across several config builders; `add_enum` takes the identical
+/// Registers the enum types a `kind` references on `library`. `add_enum` takes an identical
 /// registration again and panics on conflicting metadata.
 fn register_field_enum(library: &mut LibraryBuilder, kind: &FieldKind) {
     match kind {

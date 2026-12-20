@@ -7,9 +7,9 @@ use crate::ops::clamp::Clamp;
 use crate::ops::contrast_brightness::ContrastBrightness;
 use common::USize2;
 
-/// Every format under the identity, a contrast and brightness that saturate part of the
-/// range, and a pure brightness shift, each under every clamp, against the CPU reference, each in
-/// place on a fresh upload — one kernel for all.
+/// Every format under the identity, a contrast and brightness that saturate part of the range,
+/// and a pure brightness shift, each under every clamp, against the CPU reference, in place on a
+/// fresh upload.
 #[test]
 fn gpu_matches_cpu() {
     let Some(gpu) = test_gpu() else {

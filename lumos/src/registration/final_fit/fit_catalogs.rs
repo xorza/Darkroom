@@ -1,5 +1,4 @@
-//! [`FitCatalogs`]: the catalogs as the final fit reads them, and the passes that fit a model
-//! over them.
+//! [`FitCatalogs`]: the catalogs as the final fit reads them, and the passes that fit over them.
 
 use common::Libm;
 use glam::DVec2;
@@ -16,26 +15,26 @@ use crate::registration::warp_transform::WarpTransform;
 use crate::star_detection::star::Star;
 
 /// The median of a Rayleigh distribution of unit σ, `√(2 ln 2)`: what the median of 2-D residual
-/// lengths reads, in units of their per-axis σ, when the noise is what the position σ claims.
+/// lengths reads, in units of per-axis σ, when the noise is what the position σ claims.
 const RAYLEIGH_MEDIAN: f64 = 1.177_410_022_515_474_7;
 
 /// Holland and Welsch's (1977) tuning constant for the Cauchy loss, 95% efficient at the normal.
 pub(super) const CAUCHY_TUNING: f64 = 2.3849;
 
-/// The passes the fit may take. Each refit moves the weights and the gate by less than the last;
-/// the cap only stops a fit whose matched set keeps trading one marginal pair.
+/// The passes the fit may take. Each refit moves the weights and gate less than the last; the cap
+/// only stops a fit that keeps trading one marginal pair.
 const MAX_PASSES: usize = 50;
 
 /// Two passes whose predictions differ by less than this, in pixels, are the same fit: a centroid
 /// is good to a thousandth of a pixel at best.
 const CONVERGED_PX: f64 = 1e-9;
 
-/// The halvings the excess variance's bisection takes: past 64 its bracket is narrower than the
+/// The halvings of the excess variance's bisection: past 64 its bracket is narrower than the
 /// rounding of any variance it bounds.
 const EXCESS_BISECTIONS: usize = 64;
 
-/// The catalogs as the final fit reads them: each star's position and positional variance, and the
-/// usable target stars in a tree.
+/// Each star's position and positional variance as the final fit reads them, and the usable target
+/// stars in a tree.
 #[derive(Debug)]
 pub(crate) struct FitCatalogs {
     reference: Vec<DVec2>,
@@ -50,7 +49,6 @@ pub(crate) struct FitCatalogs {
     target_idx: Vec<usize>,
 }
 
-/// Where the pass accepts a pair.
 #[derive(Debug, Clone, Copy)]
 enum Gate {
     /// Within this many pixels of the prediction: the first pass, from the hypothesis.
@@ -59,18 +57,16 @@ enum Gate {
     Excess(f64),
 }
 
-/// One candidate pair of a pass.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     idxs: MatchIdxs,
-    /// The residual's length, in pixels.
     distance: f64,
     /// The pair's formal variance, its stars' position σ carried through the warp.
     variance: f64,
 }
 
 impl FitCatalogs {
-    /// The catalogs of `reference` and `target`, the target holding at least one unsaturated star.
+    /// The catalogs of `reference` and `target`; the target holds at least one unsaturated star.
     pub(crate) fn new(reference: &[Star], target: &[Star]) -> Self {
         let variance = |star: &Star| star.pos_sigma * star.pos_sigma;
         let (target_points, target_idx): (Vec<DVec2>, Vec<usize>) = target
@@ -91,7 +87,6 @@ impl FitCatalogs {
         }
     }
 
-    /// The residual of `pair` under `warp`, over the pair's σ, its variance raised by `excess`.
     pub(crate) fn normalized_residual(
         &self,
         warp: &WarpTransform,
@@ -104,7 +99,7 @@ impl FitCatalogs {
     }
 
     /// The variance of `pair`'s residual under `warp`, in target pixels: the reference star's
-    /// position variance carried through the warp's local area scale, and the target's own.
+    /// variance carried through the warp's local area scale, plus the target's own.
     fn pair_variance(&self, warp: &WarpTransform, pair: MatchIdxs) -> f64 {
         warp.jacobian(self.reference[pair.reference])
             .determinant()
@@ -113,7 +108,7 @@ impl FitCatalogs {
             + self.target_variance[pair.target]
     }
 
-    /// Every usable reference star's nearest usable target under `warp`, that `gate` admits, each
+    /// Every usable reference star's nearest usable target under `warp` that `gate` admits, each
     /// target taken by the reference star nearest it in units of σ.
     fn candidates(&self, warp: &WarpTransform, gate: Gate, out: &mut Vec<Candidate>) {
         out.clear();
@@ -166,9 +161,9 @@ impl FitCatalogs {
     /// prediction by [`CONVERGED_PX`].
     ///
     /// The excess adds to each pair's variance, where one scale would multiply it: a floor every
-    /// star shares — the seeing's jitter between frames, a distortion the model leaves — does not
-    /// shrink with a star's SNR, so a scale fitted to the faint stars gates out the best-measured
-    /// ones, three in ten under a 0.03 px floor at σ 0.01 px.
+    /// star shares (seeing's jitter, a distortion the model leaves) does not shrink with a star's
+    /// SNR, so a scale fitted to the faint stars gates out the best-measured ones, three in ten
+    /// under a 0.03 px floor at σ 0.01 px.
     pub(crate) fn fit(
         &self,
         hypothesis: Transform,
@@ -247,10 +242,9 @@ impl FitCatalogs {
 }
 
 /// The variance, in square pixels, the residuals of `candidates` hold past their pairs' own: the
-/// least `σₑ²` whose raised σ puts the median residual at the Rayleigh median, as one of unit σ
-/// reads; 0 where the pairs' own σ explains it. The median of `dᵢ/√(vᵢ + σₑ²)` falls as `σₑ²`
-/// grows, so a bisection over `[0, max dᵢ²]`, whose top puts every ratio at most 1, below the
-/// Rayleigh median 1.18, finds it.
+/// least `σₑ²` whose raised σ puts the median residual at the Rayleigh median; 0 where the pairs'
+/// own σ explains it. The median of `dᵢ/√(vᵢ + σₑ²)` falls as `σₑ²` grows, so a bisection over
+/// `[0, max dᵢ²]`, whose top puts every ratio below the Rayleigh median 1.18, finds it.
 fn excess_variance(candidates: &[Candidate], scratch: &mut Vec<f64>) -> f64 {
     let mut median_at = |excess: f64| {
         scratch.clear();

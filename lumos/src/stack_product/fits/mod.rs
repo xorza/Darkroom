@@ -2,8 +2,8 @@
 //! primary HDU, `MASK` and `UNCERT` beside it, and `COVERAGE`, `WEIGHT` and `DISPERSION` after.
 //!
 //! `CCDData.read` takes the image in its `BUNIT`, the mask, and the inverse variance as an
-//! `InverseVariance` uncertainty, each plane's `BSCALE` putting it in the units of the image as
-//! astropy scales it. Lumos reads every plane back as it wrote it, bit for bit.
+//! `InverseVariance` uncertainty, each plane's `BSCALE` putting it in the image's units as astropy
+//! scales it. Lumos reads every plane back as it wrote it, bit for bit.
 
 pub(crate) mod error;
 mod report_keywords;
@@ -47,10 +47,9 @@ use common::USize2;
 /// calibration's and the drizzle's present for a run that had them. 4: the calibration group counts
 /// the settings it could not compare and the flats of another filter.
 const PRODUCT_VERSION: i64 = 4;
-/// The `UTYPE` astropy names an inverse-variance uncertainty by: its class's name.
+/// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 
-/// The primary header's keyword that names a stack product, and states its version.
 const PRODUCT_KEYWORD: Keyword = Keyword::new("LUMPRODV");
 /// The keyword astropy's `CCDData` reads an uncertainty's kind from.
 const UNCERTAINTY_TYPE: Keyword = Keyword::new("UTYPE");
@@ -60,13 +59,12 @@ const FULL_COVERAGE: Keyword = Keyword::new("LUMCOVU");
 /// The primary header's keyword for what the frame weights the `WEIGHT` plane sums were, present
 /// with the plane alone.
 const WEIGHT_KIND: Keyword = Keyword::new("LUMWGTK");
-/// Each [`WeightKind`] by the value [`WEIGHT_KIND`] names it with.
 const WEIGHT_KINDS: [(WeightKind, &str); 2] = [
     (WeightKind::Count, "COUNT"),
     (WeightKind::InverseVariance, "INVERSE_VARIANCE"),
 ];
 
-/// The planes after the flags and gain, in the order the file holds them: `CCDData`'s two first.
+/// The planes after the flags and gain, in file order: `CCDData`'s two first.
 const PLANES: [LumosExtension; 5] = [
     LumosExtension::Mask,
     LumosExtension::Uncertainty,
@@ -75,15 +73,14 @@ const PLANES: [LumosExtension; 5] = [
     LumosExtension::Dispersion,
 ];
 
-/// Write `product` to `path` as one checksummed FITS file — see [`write`](fn@write).
+/// Writes `product` to `path` as one checksummed FITS file, durably.
 pub(crate) fn save(path: &Path, product: &StackProduct) -> Result<(), WriteError> {
     fs::publish(path, fs::PublicationMode::Durable, |file| {
         write(product, file)
     })
 }
 
-/// Write `product` to `out` as one checksummed FITS file, each HDU streamed from the planes the
-/// product holds.
+/// Write `product` to `out` as one checksummed FITS file, each HDU streamed.
 pub(crate) fn write(product: &StackProduct, out: impl Write + Seek) -> Result<(), WriteError> {
     let image = &product.image;
     let mut primary = linear::hdu(image, product.cfa_type)?;
@@ -158,7 +155,6 @@ pub(crate) fn write(product: &StackProduct, out: impl Write + Seek) -> Result<()
     Ok(())
 }
 
-/// Read the stack product at `path`, under `ctx`'s options.
 pub(crate) fn load(path: &Path, ctx: &LoadCtx) -> Result<StackProduct, ProductError> {
     fs::open(path)
         .map_err(ReadFailure::from)
@@ -185,7 +181,6 @@ impl<E: Into<FitsLoadError>> From<E> for ReadFailure {
     }
 }
 
-/// The stack product `source` holds, under `ctx`'s options.
 pub(crate) fn read(source: impl Read + Seek, ctx: &LoadCtx) -> Result<StackProduct, ReadFailure> {
     Cancelled::check(&ctx.cancel)?;
     let mut reader = FitsReader::open(source)?;
@@ -281,7 +276,6 @@ pub(crate) fn read(source: impl Read + Seek, ctx: &LoadCtx) -> Result<StackProdu
     })
 }
 
-/// A quality plane's HDU in the file being read.
 #[derive(Debug)]
 struct Found {
     extension: LumosExtension,
@@ -301,7 +295,6 @@ struct QualityPlanesRead {
     dispersion: Option<StoredPlanes<f32>>,
 }
 
-/// The value [`WEIGHT_KIND`] names `kind` with.
 fn weight_kind_name(kind: WeightKind) -> &'static str {
     WEIGHT_KINDS
         .into_iter()
@@ -355,7 +348,6 @@ fn map_hdu<'a>(
     )
 }
 
-/// An image's width and height, then its `channels` when it has more than one.
 fn image_shape(size: USize2, channels: usize) -> ArrayVec<usize, 3> {
     [size.width, size.height]
         .into_iter()
@@ -363,7 +355,6 @@ fn image_shape(size: USize2, channels: usize) -> ArrayVec<usize, 3> {
         .collect()
 }
 
-/// The `extension` plane of `image` in `shape`, its samples from `source`.
 fn plane_hdu<S: PlaneSource>(
     extension: LumosExtension,
     shape: ArrayVec<usize, 3>,
@@ -435,7 +426,6 @@ fn check_mask(mask: Option<StoredPlanes<u8>>, image: &LinearImage) -> Result<(),
     }
 }
 
-/// The planes `stored` holds, one or three of `size`: [`check_plane`] admitted only those.
 fn quality_map(stored: StoredPlanes<f32>, size: USize2) -> QualityMap {
     let mut planes = stored
         .into_iter()

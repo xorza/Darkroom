@@ -1,42 +1,30 @@
-//! Non-linear **stretching**: map a linear, stacked image — faint signal sitting just above a
-//! near-black background, stars 10⁴–10⁵× brighter — to a display image with strong contrast
-//! across that range. The curve is steep near the background (expanding the thin slice of nebula
-//! signal) and shallow in the highlights (compressing star cores so they don't saturate).
+//! Non-linear **stretching**: map a linear, stacked image (faint signal just above a near-black
+//! background, stars 10⁴–10⁵× brighter) to a display image with strong contrast across that range.
 //!
-//! Input is treated as linear and **already in the pipeline's `[0, 1]` domain** — the decoders
-//! establish that, and it is the one place a frame's scale is decided (see
-//! [`crate::FitsFloatScale`] for the single input whose header may not settle it). Nothing here
-//! measures the frame's own range: a per-frame range would make the stretch depend on content the
-//! decoders deliberately refuse to derive a scale from.
-//!
-//! Excursions outside the domain are still expected and handled — calibration leaves sub-background
-//! pixels negative, and a stack's bright stars exceed 1 — so every curve clamps its output, and the
-//! result is always a valid display image in `[0, 1]`. A NaN sample shows as black, in the vector
-//! paths and the scalar ones alike.
+//! Input is linear and **already in the pipeline's `[0, 1]` domain**; the decoders decide a frame's
+//! scale (see [`crate::FitsFloatScale`]) and nothing here measures the frame's own range.
+//! Excursions outside the domain are expected (calibration leaves negative pixels, stacked stars
+//! exceed 1), so every curve clamps its output to `[0, 1]`. A NaN sample shows as black.
 //!
 //! Every curve first moves its black point to 0 and keeps white at 1, `(x − black) / (1 − black)`.
 //! The automatic methods put it `shadow_sigmas` normalized MADs below the median, PixInsight
 //! AutoSTF's black point; an explicit curve takes it as a parameter.
 //!
 //! Three curve families:
-//! - **STF / MTF auto-stretch** (PixInsight/Siril): after the black point, the Midtones Transfer
-//!   Function `MTF(m,x) = (m−1)x / ((2m−1)x − m)` — a rational (Möbius) curve, *not* a gamma curve.
-//!   The midtones `m` puts the median on the target. Fully automatic; the standard "screen
-//!   stretch".
+//! - **STF / MTF auto-stretch** (PixInsight/Siril): the Midtones Transfer Function
+//!   `MTF(m,x) = (m−1)x / ((2m−1)x − m)`, a rational (Möbius) curve, *not* a gamma curve. The
+//!   midtones `m` puts the median on the target.
 //! - **Normalized arcsinh** (Lupton et al. 2004): `f(x) = asinh(x/β) / asinh(1/β)`, linear near
-//!   black (faint detail, low noise gain) and logarithmic in the highlights (compressed cores),
-//!   with `β` chosen automatically from the background level.
-//! - **Generalized Hyperbolic Stretch (GHS)**: an explicit *designer* curve — a hyperbolic base
-//!   mirrored about a symmetry point with linear shadow/highlight protection, spanning the
+//!   black and logarithmic in the highlights, with `β` chosen automatically from the background.
+//! - **Generalized Hyperbolic Stretch (GHS)**: an explicit curve, a hyperbolic base mirrored about
+//!   a symmetry point with linear shadow/highlight protection, spanning the
 //!   exponential/logarithmic/hyperbolic family via one parameter `b` (`b ≈ −1.4` ≈ arcsinh).
 //!
 //! All default to **color-preserving** application: the curve runs on the combined intensity
-//! `I = (r+g+b)/3` and every channel is scaled by `f(I)/I`, so hue/saturation and star color are
-//! preserved and only intensity is remapped. The ratio is formed after the black point, as Lupton
-//! et al. and PixInsight's ArcsinhStretch form it: on data that still holds the sky, a faint
-//! nebula's color is a small excess over a grey pedestal and comes out nearly grey. A per-channel
-//! stretch instead ties an object's color to its brightness and burns bright star cores toward
-//! white.
+//! `I = (r+g+b)/3` and every channel is scaled by `f(I)/I`, so hue and star color are kept. The
+//! ratio is formed after the black point, as Lupton et al. and PixInsight's ArcsinhStretch form
+//! it. A per-channel stretch instead ties an object's color to its brightness and burns bright
+//! star cores toward white.
 
 use arrayvec::ArrayVec;
 use common::IntrospectEnum;
@@ -67,8 +55,7 @@ const MIDTONES_MAX: f32 = 1.0 - 1e-4;
 #[derive(Debug, Clone, Copy)]
 pub enum StretchMethod {
     /// Screen-Transfer-Function (MTF) auto-stretch. Black point `= median − shadow_sigmas·σ`
-    /// (σ the normalized MAD), and the midtones balance is chosen so the rescaled median lands on
-    /// `target_bg`.
+    /// (σ the normalized MAD); the midtones balance puts the rescaled median on `target_bg`.
     AutoStf { shadow_sigmas: f32, target_bg: f32 },
     /// Normalized arcsinh after the same black point as [`Self::AutoStf`], with softening `β`
     /// chosen so the rescaled median maps to `target_bg`.
@@ -76,10 +63,10 @@ pub enum StretchMethod {
     /// Normalized arcsinh after `black_point`, with an explicit softening `β` (smaller = stronger
     /// stretch).
     Asinh { black_point: f32, beta: f32 },
-    /// Generalized Hyperbolic Stretch after `black_point` — an explicit *designer* curve. `d` is
-    /// the stretch strength (0 = identity); `b` selects the curve family (`0` exponential, `b < 0`
-    /// logarithmic-like with `b ≈ −1.4` ≈ asinh, `b > 0` hyperbolic); `sp` is the symmetry point
-    /// (most contrast); `lp`/`hp` are the shadow/highlight protection points (linear outside them).
+    /// Generalized Hyperbolic Stretch after `black_point`. `d` is the stretch strength (0 =
+    /// identity); `b` selects the curve family (`0` exponential, `b < 0` logarithmic-like with
+    /// `b ≈ −1.4` ≈ asinh, `b > 0` hyperbolic); `sp` is the symmetry point (most contrast);
+    /// `lp`/`hp` are the shadow/highlight protection points (linear outside them).
     Ghs {
         black_point: f32,
         d: f32,
@@ -91,7 +78,7 @@ pub enum StretchMethod {
 }
 
 /// How a stretch curve is applied across the channels of a color image. No effect on a mono
-/// image — with one channel, both modes stretch it identically.
+/// image.
 ///
 /// `type_id` is this enum's identity to an introspecting consumer; that
 /// consumer stores it, so it is fixed for the life of the type.
@@ -99,12 +86,11 @@ pub enum StretchMethod {
 #[config(type_id = "ca1be21f-2096-410c-8bc2-33e96d9b12be")]
 pub enum ColorMode {
     /// Stretch the combined intensity `I = (r+g+b)/3` and scale each channel by `f(I)/I`.
-    /// Preserves hue/saturation and star color; recommended for a final image.
+    /// Preserves hue and star color; recommended for a final image.
     ColorPreserving,
-    /// Stretch each channel independently. For an **auto** method each channel derives its own
-    /// parameters from its own statistics, which neutralizes the background toward gray but ties
-    /// color to brightness; an explicit method (`Asinh`/`Ghs`) applies the same fixed curve to
-    /// every channel (no neutralization). For a quick screen preview.
+    /// Stretch each channel independently. An **auto** method derives each channel's parameters
+    /// from its own statistics, which neutralizes the background but ties color to brightness; an
+    /// explicit method applies the same curve to every channel. For a quick screen preview.
     PerChannel,
 }
 
@@ -156,8 +142,7 @@ impl Stretch {
         self.validate()?;
         match self.color {
             ColorMode::ColorPreserving => {
-                // Auto methods derive the curve from the combined intensity (one curve for the
-                // image).
+                // Auto methods derive one curve from the combined intensity.
                 let curve = match explicit_curve(self.method) {
                     Some(curve) => curve,
                     None => build_curve(&mut image.intensity().statistic_values(), self.method)?,
@@ -223,24 +208,20 @@ impl Default for Stretch {
     }
 }
 
-/// `Ok(())` if `t` is a valid target background in `(0, 1)`.
 fn ensure_target_bg(t: f32) -> Result<(), InvalidConfigField> {
     ConfigField::new("target_background", t)
         .finite_and("finite and in (0, 1)", |value| value > 0.0 && value < 1.0)
 }
 
-/// `Ok(())` if `black` is a valid black point in `[0, 1)`: one at white leaves no range to map.
+/// A black point at white leaves no range to map.
 fn ensure_black_point(black: f32) -> Result<(), InvalidConfigField> {
     ConfigField::new("black_point", black)
         .finite_and("finite and in [0, 1)", |value| (0.0..1.0).contains(&value))
 }
 
 /// Per-channel stretch: each channel gets its own auto curve from its own statistics (explicit
-/// methods share one curve across channels), applied to its own plane. Channels are independent, so
-/// nothing here reads a value another channel already changed.
-///
-/// Every channel's curve is built before any channel is written, so a channel whose background is
-/// out of reach leaves the whole image untouched.
+/// methods share one curve), applied to its own plane. Every curve is built before any channel is
+/// written, so an unreachable background leaves the whole image untouched.
 fn apply_per_channel_image(image: &mut LinearImage, method: StretchMethod) -> Result<(), OpError> {
     let mut curves = ArrayVec::<Curve, 3>::new();
     for channel in 0..image.channel_count() {
@@ -255,8 +236,8 @@ fn apply_per_channel_image(image: &mut LinearImage, method: StretchMethod) -> Re
     Ok(())
 }
 
-/// Curves that need no image statistics — built straight from their parameters. Returns `None` for
-/// the auto methods, which [`build_curve`] derives from a sample set instead.
+/// Curves that need no image statistics. `None` for the auto methods, which [`build_curve`]
+/// derives from a sample set.
 fn explicit_curve(method: StretchMethod) -> Option<Curve> {
     match method {
         StretchMethod::Asinh { black_point, beta } => Some(Curve {
@@ -286,7 +267,6 @@ struct BlackPoint {
 }
 
 impl BlackPoint {
-    /// `black` in `[0, 1)`; 0 maps every value to itself.
     fn new(black: f32) -> Self {
         debug_assert!((0.0..1.0).contains(&black), "black point {black}");
         Self {
@@ -301,7 +281,7 @@ impl BlackPoint {
     }
 }
 
-/// The background an automatic method measures: its median, and its spread in Gaussian units.
+/// The background an automatic method measures: its median and its spread in Gaussian units.
 #[derive(Debug, Clone, Copy)]
 struct Bg {
     median: f32,
@@ -309,8 +289,7 @@ struct Bg {
 }
 
 impl Bg {
-    /// The STF curve for this background: the black point `shadow_sigmas·sigma` below the median,
-    /// and the midtones that put the median on `target`.
+    /// The STF curve for this background.
     fn stf_curve(self, shadow_sigmas: f32, target: f32) -> Result<Curve, OpError> {
         let unreachable = || OpError::UnreachableBg {
             method: AutoStretch::Stf,
@@ -325,8 +304,7 @@ impl Bg {
         })
     }
 
-    /// The auto-asinh curve for this background: the black point [`Self::stf_curve`] takes, and
-    /// the softening that puts the median on `target`.
+    /// The auto-asinh curve for this background.
     fn auto_asinh_curve(self, shadow_sigmas: f32, target: f32) -> Result<Curve, OpError> {
         let unreachable = || OpError::UnreachableBg {
             method: AutoStretch::Asinh,
@@ -342,7 +320,7 @@ impl Bg {
     }
 }
 
-/// An automatic method's black point, and the background median after it.
+/// An automatic method's black point and the background median after it.
 #[derive(Debug, Clone, Copy)]
 struct AutoBg {
     black: BlackPoint,
@@ -350,9 +328,8 @@ struct AutoBg {
 }
 
 impl AutoBg {
-    /// The black point `shadow_sigmas` times the background's σ below its median, held at 0 from
-    /// below; `unreachable` when the black point reaches white, or the median sits at or below it
-    /// or at white: nothing for a curve to place.
+    /// The black point `shadow_sigmas` σ below the median, held at 0 from below. `unreachable`
+    /// when the black point reaches white or the median sits at or below it or at white.
     fn new(
         bg: Bg,
         shadow_sigmas: f32,
@@ -372,20 +349,18 @@ impl AutoBg {
     }
 }
 
-/// A prepared tone curve, selected once from the [`StretchMethod`], on values after the black
-/// point. Implementors clamp their output to `[0, 1]`, so any input (including a raw stack's
-/// above-unity highlights) yields a valid display value, and map NaN to 0.
+/// A prepared tone curve on values after the black point. Implementors clamp their output to
+/// `[0, 1]` and map NaN to 0.
 trait ToneCurve: Copy + Sync {
     fn eval(&self, x: f32) -> f32;
 }
 
-/// `x` held to `[0, 1]`, NaN to 0: `f32::max` takes the operand that is not NaN.
+/// `x` held to `[0, 1]`, NaN to 0 (`f32::max` takes the operand that is not NaN).
 #[inline]
 const fn unit(x: f32) -> f32 {
     x.max(0.0).min(1.0)
 }
 
-/// `MTF(midtones, ·)`, the STF's curve after its black point.
 #[derive(Debug, Clone, Copy)]
 struct MtfCurve {
     midtones: f32,
@@ -395,8 +370,8 @@ impl MtfCurve {
     /// The curve that puts the rescaled `median` on `target`; `None` when no midtones balance in
     /// `[MIDTONES_MIN, MIDTONES_MAX]` does.
     fn new(median: f32, target: f32) -> Option<Self> {
-        // MTF's Möbius self-inverse identity: MTF(MTF(t, x0), x0) = t, so the midtones balance
-        // that maps the rescaled median onto the target background is just MTF(target, median).
+        // MTF is its own inverse in `m`: MTF(MTF(t, x0), x0) = t, so the midtones that map the
+        // rescaled median onto the target is MTF(target, median).
         let midtones = mtf(target, median);
         (MIDTONES_MIN..=MIDTONES_MAX)
             .contains(&midtones)
@@ -411,10 +386,10 @@ impl ToneCurve for MtfCurve {
     }
 }
 
-/// Normalized arcsinh: `asinh(x · inv_beta) · inv_norm`, which its kernels clamp to `[0, 1]` for a
-/// raw stack's above-unity highlights and a subtraction's negative pixels. The curve, its norm and
-/// the solver's softening all take `asinh` by the kernels' steps ([`AsinhOf`]): `x = 1` maps to 1
-/// within ε, and a background lands on its target to the solver's resolution.
+/// Normalized arcsinh: `asinh(x · inv_beta) · inv_norm`, clamped to `[0, 1]` by its kernels. The
+/// curve, its norm and the solver's softening all take `asinh` by the kernels' steps
+/// ([`AsinhOf`]): `x = 1` maps to 1 within ε, and a background lands on its target to the
+/// solver's resolution.
 #[derive(Debug, Clone, Copy)]
 struct AsinhCurve {
     inv_beta: f32,
@@ -434,14 +409,13 @@ impl AsinhCurve {
         }
     }
 
-    /// The curve at `x` before its clamp, which takes what it gives below 0 to 0.
     fn curved(self, x: f32) -> f32 {
         AsinhOf(x * self.inv_beta).dispatch() * self.inv_norm
     }
 }
 
-/// The parameters of a Generalized Hyperbolic Stretch: the stretch strength `d`, the curve family
-/// `b`, the symmetry point `sp`, and the shadow and highlight protection points `lp` and `hp`.
+/// The parameters of a Generalized Hyperbolic Stretch: strength `d`, family `b`, symmetry point
+/// `sp`, and shadow and highlight protection points `lp` and `hp`.
 #[derive(Debug, Clone, Copy)]
 struct GhsShape {
     d: f32,
@@ -452,14 +426,12 @@ struct GhsShape {
 }
 
 impl GhsShape {
-    /// The base hyperbolic function `T(u)` for `u ≥ 0` by the kernels' steps
-    /// ([`GhsShape::base_lanes`]).
+    /// The base hyperbolic function `T(u)` for `u ≥ 0`, by the kernels' steps.
     fn base(self, u: f32) -> f32 {
         GhsBaseOf { shape: self, u }.dispatch()
     }
 
-    /// The derivative `T'(u)` of [`Self::base`] by the kernels' steps
-    /// ([`GhsShape::slope_lanes`]).
+    /// The derivative `T'(u)` of [`Self::base`], by the kernels' steps.
     fn base_slope(self, u: f32) -> f32 {
         GhsSlopeOf { shape: self, u }.dispatch()
     }
@@ -467,7 +439,7 @@ impl GhsShape {
 
 /// Generalized Hyperbolic Stretch: the base curve [`GhsShape::base`] mirrored about `sp`, with
 /// linear shadow (`< lp`) and highlight (`> hp`) protection, normalized to map `[0, 1] → [0, 1]`.
-/// C¹ and monotonic. Four base evaluations are precomputed here; the kernels do one per sample.
+/// C¹ and monotonic. Four base evaluations are precomputed; the kernels do one per sample.
 #[derive(Debug, Clone, Copy)]
 struct GhsCurve {
     shape: GhsShape,
@@ -484,7 +456,7 @@ struct GhsCurve {
 
 impl GhsCurve {
     /// The curve of `shape`; `None` where it is the identity: `d = 0`, or a `d` so small that the
-    /// curve's range underflows, which the normalization would divide by.
+    /// curve's range underflows.
     fn new(shape: GhsShape) -> Option<Self> {
         let GhsShape { d, sp, lp, hp, .. } = shape;
         let t_sp_lp = shape.base(sp - lp);
@@ -508,9 +480,8 @@ impl GhsCurve {
     }
 }
 
-/// The curve chosen for a stretch: its black point, then its tone curve.
-/// [`apply_color_preserving_image`] / [`apply_curve_plane`] match the tone exactly once and then
-/// run a monomorphized loop, so the choice is never re-decided per pixel.
+/// The curve chosen for a stretch: its black point, then its tone curve. The tone is matched once
+/// and then runs a monomorphized loop, never re-decided per pixel.
 #[derive(Debug, Clone, Copy)]
 struct Curve {
     black: BlackPoint,
@@ -526,7 +497,6 @@ enum Tone {
     Ghs(GhsCurve),
 }
 
-/// The identity tone: each sample clamped to `[0, 1]`.
 #[derive(Debug, Clone, Copy)]
 struct IdentityCurve;
 
@@ -538,7 +508,7 @@ impl ToneCurve for IdentityCurve {
 }
 
 /// Midtones Transfer Function: a rational (Möbius) interpolation through `(0,0)`, `(m,0.5)`,
-/// `(1,1)`. `m = 0.5` is the identity; `m < 0.5` brightens midtones. Not a gamma curve.
+/// `(1,1)`. `m = 0.5` is the identity; `m < 0.5` brightens midtones.
 #[inline]
 fn mtf(m: f32, x: f32) -> f32 {
     if x <= 0.0 {
@@ -550,14 +520,13 @@ fn mtf(m: f32, x: f32) -> f32 {
     }
 }
 
-/// Choose the arcsinh softening `β` so a background of `median` maps to `target_bg`;
-/// `None` when no `β` does.
+/// Choose the arcsinh softening `β` so a background of `median` maps to `target_bg`; `None` when
+/// no `β` does.
 ///
-/// `g(β) = asinh(median/β) / asinh(1/β)` is monotonically decreasing in `β`, ranging from ~1 as
-/// `β → 0` (strong, log-like) to `median` as `β → ∞` (near-linear), so a reachable target lies in
-/// `(median, 1)`. Bisect `log₁₀ β` over `[−30, 5]` — wide enough for medians down to ~1e-20 — and
-/// then check the result, because a target past the range's end converges onto the bound rather
-/// than onto the target.
+/// `g(β) = asinh(median/β) / asinh(1/β)` decreases monotonically in `β` from ~1 as `β → 0` to
+/// `median` as `β → ∞`, so a reachable target lies in `(median, 1)`. Bisect `log₁₀ β` over
+/// `[−30, 5]` (wide enough for medians down to ~1e-20), then check the result: a target past the
+/// range's end converges onto the bound rather than onto the target.
 fn solve_asinh_beta(median: f32, target_bg: f32) -> Option<f32> {
     if !(median > 0.0 && median < target_bg) {
         return None;
@@ -573,14 +542,12 @@ fn solve_asinh_beta(median: f32, target_bg: f32) -> Option<f32> {
         }
     }
     let beta = 10.0f32.libm_powf(f32::midpoint(lo, hi));
-    // A reachable target is met to the f32 accuracy of the curve (a few ulp, ~1e-6); a target past
-    // the range's end misses by far more than this.
+    // A reachable target is met to the f32 accuracy of the curve (~1e-6); one past the range's end
+    // misses by far more.
     ((g(beta) - target_bg).abs() <= 1e-4).then_some(beta)
 }
 
-/// Build a curve for a statistics-driven (auto) method from a (reorderable) sample set. The
-/// explicit methods are resolved by [`explicit_curve`] before any samples are materialized, so they
-/// never reach here.
+/// Build a curve for a statistics-driven (auto) method from a (reorderable) sample set.
 fn build_curve(samples: &mut [f32], method: StretchMethod) -> Result<Curve, OpError> {
     if samples.is_empty() {
         return Err(OpError::NoData);
@@ -605,7 +572,6 @@ fn build_curve(samples: &mut [f32], method: StretchMethod) -> Result<Curve, OpEr
     }
 }
 
-/// Stretch one plane. Resolves the curve type once, then runs a monomorphized loop.
 fn apply_curve_plane(plane: &mut [f32], curve: Curve) {
     match curve.tone {
         Tone::Identity => map_plane(plane, curve.black, IdentityCurve),
@@ -635,9 +601,8 @@ fn map_plane<C: ToneCurve>(plane: &mut [f32], black: BlackPoint, curve: C) {
     });
 }
 
-/// Map one pixel under color-preserving stretch: every channel after the black point, `curve` on
-/// their combined intensity, and the pixel moved to that intensity with its hue kept
-/// ([`Rgb::with_intensity`]).
+/// Map one pixel under color-preserving stretch: `curve` on the combined intensity, the pixel
+/// moved to it with hue kept ([`Rgb::with_intensity`]).
 fn color_preserve_pixel<C: ToneCurve>(px: Rgb, black: BlackPoint, curve: &C) -> Rgb {
     let px = Rgb {
         r: black.rescale(px.r),
@@ -647,10 +612,8 @@ fn color_preserve_pixel<C: ToneCurve>(px: Rgb, black: BlackPoint, curve: &C) -> 
     px.with_intensity(curve.eval(px.intensity()))
 }
 
-/// Color-preserving stretch. Resolves the curve type once.
-///
-/// On a mono image the combined intensity *is* the single channel, so "scale each channel by
-/// `f(I)/I`" reduces to the curve on that plane.
+/// Color-preserving stretch. On a mono image the combined intensity is the single channel, so it
+/// reduces to the curve on that plane.
 fn apply_color_preserving_image(image: &mut LinearImage, curve: Curve) {
     if !image.is_rgb() {
         for plane in image.planes_mut() {
@@ -668,7 +631,7 @@ fn apply_color_preserving_image(image: &mut LinearImage, curve: Curve) {
 }
 
 /// A color-preserving tone with a vector kernel on an **RGB** image, band-parallel across the
-/// three planes. The kernel lives in [`simd`].
+/// three planes.
 fn apply_color_preserving_tone<T: VectorTone + Sync>(
     image: &mut LinearImage,
     black: BlackPoint,
@@ -692,16 +655,14 @@ mod internals {
         AsinhCurve, Curve, GhsCurve, GhsShape, IdentityCurve, Tone, ToneCurve, unit,
     };
 
-    /// The scalar curve the kernels are held to: the kernels' `asinh` on one value, then their
-    /// scale and clamp.
+    /// The scalar curve the kernels are held to: the kernels' `asinh`, then their scale and clamp.
     impl ToneCurve for AsinhCurve {
         fn eval(&self, x: f32) -> f32 {
             unit(self.curved(x))
         }
     }
 
-    /// The scalar curve the kernels are held to: the kernels' base on one value, the branch
-    /// taken by compares.
+    /// The scalar curve the kernels are held to: the kernels' base, the branch taken by compares.
     impl ToneCurve for GhsCurve {
         fn eval(&self, x: f32) -> f32 {
             let GhsShape { sp, lp, hp, .. } = self.shape;
@@ -721,7 +682,6 @@ mod internals {
     }
 
     impl Curve {
-        /// The curve at `x`, its black point first.
         pub(super) fn eval(&self, x: f32) -> f32 {
             let x = self.black.rescale(x);
             match self.tone {

@@ -68,9 +68,9 @@ fn whole(
 
 /// A band at a time is the whole plane bit for bit, whatever the band's height: every source, with
 /// and without the median, under no matched filter, a circular one, one along the axes and an
-/// ellipse off them, which takes the 2D kernel. The frames are wider than tall, square, as narrow
-/// as the median allows and narrower, and shorter than the kernel, whose ring is then the whole
-/// image, so every edge the taps mirror at is crossed by some band.
+/// off-axis ellipse (the 2D kernel). The frames are wider than tall, square, as narrow as the
+/// median allows and narrower, and shorter than the kernel, so every edge the taps mirror at is
+/// crossed by some band.
 #[test]
 fn a_band_at_a_time_is_the_whole_plane_bit_for_bit() {
     let filters = [

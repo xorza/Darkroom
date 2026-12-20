@@ -20,8 +20,7 @@ fn node() -> ProgramId {
     ProgramId::from(NodeId::from_u128(7))
 }
 
-/// A demand mask over `output_count` outputs with `produced` marked demanded and the rest
-/// skipped — the shape the run loop hands the decoder.
+/// A demand mask over `output_count` outputs with `produced` marked demanded, the rest skipped.
 fn demand(output_count: usize, produced: &[usize]) -> Vec<OutputDemand> {
     let mut demand = vec![OutputDemand::Skip; output_count];
     for &idx in produced {
@@ -46,10 +45,9 @@ fn encoded(digest: Digest, outputs: &[DynamicValue], library: &Library) -> Vec<u
     writer.into_inner()
 }
 
-/// One small blob's exact bytes, written out by hand from the layout rather than from the
-/// format's own constants. They move only when the layout changes on purpose, which must also
-/// bump `FORMAT_VERSION`; any other failure is accidental drift, which would make every blob on
-/// disk unreadable or read with the wrong meaning.
+/// One small blob's exact bytes, written by hand from the layout rather than the format's own
+/// constants. They move only when the layout changes on purpose, which must also bump
+/// `FORMAT_VERSION`; any other failure is accidental drift.
 #[test]
 fn a_small_blob_has_the_pinned_layout() {
     let library = BlobCodec::versioned(7, Calls::default()).library();
@@ -99,8 +97,7 @@ fn a_small_blob_has_the_pinned_layout() {
     assert_eq!(bytes, expected);
 }
 
-/// A blob holds the path it was written for, and a reader for another node finds no value in it,
-/// as for another digest: a name two paths share serves neither the other's value.
+/// A blob holds the path it was written for; a reader for another node finds no value in it.
 #[test]
 fn a_blob_of_another_node_serves_nothing() {
     let library = BlobCodec::versioned(7, Calls::default()).library();
@@ -276,7 +273,7 @@ fn custom_decoder_is_bounded_and_must_consume_its_payload() {
     ));
     assert_eq!(underread_calls.count(), 1);
 
-    // The decoder reads none of the custom payload, and its last byte changed: the whole payload
+    // The decoder reads none of the custom payload and its last byte changed: the whole payload
     // is still hashed, so the change is named, not the short read.
     let mut changed_tail = bytes;
     changed_tail[header_len(outputs.len()) + 2] ^= 1;
@@ -298,9 +295,8 @@ fn custom_decoder_is_bounded_and_must_consume_its_payload() {
     );
 }
 
-/// A payload is held to the hash its descriptor states: one flipped bit, or a tail of zeros as a
-/// write cut short by a power loss leaves, is refused, naming the output, though every value
-/// still decodes.
+/// A payload is held to the hash its descriptor states: a flipped bit, or a zero tail as a power
+/// loss leaves, is refused naming the output, though every value still decodes.
 #[test]
 fn a_payload_that_no_longer_hashes_as_written_is_refused() {
     let digest = Digest([8; 32]);
@@ -455,9 +451,8 @@ fn malformed_header_lengths_tags_and_const_values_are_rejected() {
         );
     }
 
-    // A boolean of 2: under the hash it was written with, the change is what is named, though
-    // the decode fails on it too; under a hash of the bytes as they stand, as a writer that
-    // wrote it would state, the decode's own refusal is.
+    // A boolean of 2: under the hash it was written with, the change is named; under a hash of
+    // the bytes as they stand, the decode's own refusal is.
     let body = header_len(1);
     let mut invalid_bool = original.clone();
     invalid_bool[body + 1] = 2;

@@ -14,7 +14,6 @@ pub(crate) struct DarkComparisonKeywords {
     /// The reading the temperatures were compared on, [`SENSOR`], [`CAMERA`] or [`NONE`]: present
     /// exactly when a comparison is recorded.
     reading: &'static str,
-    /// Whether the exposures were compared.
     exposure: &'static str,
     /// The reading the temperatures differed on, then the frame's and the dark's, in °C: present
     /// when the two differ past the tolerance.

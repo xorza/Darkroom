@@ -18,22 +18,19 @@ use crate::gui::state::preview_store::{
     PREVIEW_TEXTURE_DIM, capped_target, native_size, rgba8_raster,
 };
 
-/// One background thread for the pixel work of a preview — reading an image
-/// back to the CPU, downscaling it and converting it to RGBA8 — so that no
-/// frame pays for it. A full-sensor frame takes hundreds of milliseconds of it;
-/// the main thread only registers the finished raster.
+/// One background thread for the pixel work of a preview (reading an image back to the CPU,
+/// downscaling it, converting it to RGBA8), so no frame pays for it; a full-sensor frame takes
+/// hundreds of milliseconds. The main thread only registers the finished raster.
 ///
-/// Each finished job wakes the host, so a result lands on the next frame even
-/// when nothing else would draw one. The thread ends when the store drops its
-/// [`Jobs`].
+/// Each finished job wakes the host. The thread ends when the store drops its [`Jobs`].
 #[derive(Debug)]
 pub(crate) struct PreviewConverter {
     jobs: Jobs,
     results: Receiver<Converted>,
 }
 
-/// Which publish of a node a job converts, so a result can tell whether it is
-/// still the newest. Minted by the store, never reused.
+/// Which publish of a node a job converts, so a result can tell whether it is still the newest.
+/// Minted by the store, never reused.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Ticket(u64);
 
@@ -43,7 +40,6 @@ impl Ticket {
     }
 }
 
-/// One conversion, the publish it belongs to, and the stretch it converts under.
 #[derive(Debug)]
 pub(super) struct Job {
     pub(super) program_id: ProgramId,
@@ -54,14 +50,15 @@ pub(super) struct Job {
 
 #[derive(Debug)]
 pub(super) enum Work {
-    /// A freshly published value: an image's thumbnail, or a non-image's text.
     Thumbnail(DynamicValue),
-    /// The full-resolution raster of an image whose thumbnail is resident,
-    /// at `texels` — its native size capped to the device's texture limit.
-    Full { source: DynamicValue, texels: UVec2 },
+    /// The full-resolution raster of an image whose thumbnail is resident, at `texels`: its native
+    /// size capped to the device's texture limit.
+    Full {
+        source: DynamicValue,
+        texels: UVec2,
+    },
 }
 
-/// A finished [`Job`].
 #[derive(Debug)]
 pub(crate) struct Converted {
     pub(super) program_id: ProgramId,
@@ -71,19 +68,14 @@ pub(crate) struct Converted {
 
 #[derive(Debug)]
 pub(super) enum Outcome {
-    /// What a freshly published value shows on its card.
     Card(Card),
-    /// A viewer's full-resolution raster, or why it has none.
     Full(Result<Raster, DrawablePreviewError>),
 }
 
-/// What a published value shows on its card.
 #[derive(Debug, Clone)]
 pub(crate) enum Card {
-    /// A non-image value, formatted.
     Text(String),
-    /// An image: its thumbnail, and the source a viewer's full raster is
-    /// converted from later, under the same stretch.
+    /// An image: its thumbnail, and the source a viewer's full raster is later converted from.
     Image {
         thumbnail: Thumbnail,
         source: DynamicValue,
@@ -95,11 +87,9 @@ pub(crate) enum Card {
         source: DynamicValue,
         stretch: DisplayStretch,
     },
-    /// An image no texture can hold.
     Failed(DrawablePreviewError),
 }
 
-/// A preview card's raster, and the source figures it was cut from.
 #[derive(Debug, Clone)]
 pub(crate) struct Thumbnail {
     pub(super) raster: Raster,
@@ -113,8 +103,7 @@ impl PreviewConverter {
         let (outbox, results) = mpsc::channel();
         thread::spawn("preview", move || {
             for job in inbox {
-                // The store is gone, and with it everyone who would read
-                // the result.
+                // The store is gone, and with it everyone who would read the result.
                 if outbox.send(job.run()).is_err() {
                     return;
                 }
@@ -124,7 +113,6 @@ impl PreviewConverter {
         Self { jobs, results }
     }
 
-    /// Where the store queues jobs.
     pub(super) const fn jobs(&self) -> &Jobs {
         &self.jobs
     }
@@ -169,8 +157,8 @@ impl Job {
     }
 }
 
-/// What a published `value` shows on its card under `stretch`. The source moves into the
-/// card only after the pixels are read, since the image borrows it.
+/// What a published `value` shows on its card under `stretch`. The source moves into the card only
+/// after the pixels are read, since the image borrows it.
 fn card(value: DynamicValue, stretch: DisplayStretch) -> Card {
     let thumbnail = {
         let Some(image) = value.as_custom::<Image>() else {
@@ -217,7 +205,6 @@ pub(crate) mod internals {
 
     #[cfg(test)]
     impl Ticket {
-        /// How many publishes the store has minted up to this one.
         pub(crate) const fn count(self) -> u64 {
             self.0
         }
@@ -225,8 +212,7 @@ pub(crate) mod internals {
 
     #[cfg(test)]
     impl PreviewConverter {
-        /// The next result, waiting for it — what a test or a bench does
-        /// where production waits for the next frame.
+        /// The next result, waiting for it, as production waits for the next frame.
         pub(crate) fn wait(&self) -> Converted {
             self.results
                 .recv()
@@ -234,8 +220,8 @@ pub(crate) mod internals {
         }
     }
 
-    /// `value`'s card, converted linearly on the calling thread — for a bench that lands one
-    /// conversion every frame and times the landing alone.
+    /// `value`'s card, converted linearly on the calling thread, for a bench that times the landing
+    /// alone.
     pub(crate) fn convert_here(value: DynamicValue) -> Card {
         card(value, DisplayStretch::Linear)
     }
@@ -252,8 +238,7 @@ mod tests {
         Card, Converted, Outcome, PreviewConverter, Ticket,
     };
 
-    /// A converter whose thread is gone hands out the result the thread sent first, then panics:
-    /// a dead thread cannot leave its previews converting with no report.
+    /// A converter whose thread is gone hands out the result the thread sent first, then panics.
     #[test]
     #[should_panic(expected = "the preview converter thread panicked")]
     fn a_dead_converter_thread_panics_after_its_results() {

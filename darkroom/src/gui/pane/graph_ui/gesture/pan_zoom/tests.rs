@@ -9,8 +9,7 @@ use crate::gui::pane::graph_ui::internals::CanvasHarness;
 #[test]
 fn node_bounds_uses_cached_sizes_and_falls_back_to_points() {
     // Regression for "Show all leaves nodes offscreen": node extents must come from the
-    // cross-frame size cache, as a culled node records no response the frame the button is
-    // pressed. Three nodes:
+    // cross-frame size cache, as a culled node records no response. Three nodes:
     //   a: (0,0) 150×80      — on-screen, size cached
     //   b: (1000,500) 200×100 — culled, but its size is still cached
     //   c: (-50,300) never measured — contributes a point
@@ -23,28 +22,24 @@ fn node_bounds_uses_cached_sizes_and_falls_back_to_points() {
     geometry.seed_node_size(a, Size::new(150.0, 80.0));
     geometry.seed_node_size(b, Size::new(200.0, 100.0));
 
-    // Union: min = c's x / a's y = (-50, 0); max = b's far corner
-    // (1000+200, 500+100) = (1200, 600) → size (1250, 600). Without
-    // the cache, b would count as a point and max.x would be 1000 —
-    // its whole 200×100 body left outside the fit.
+    // Union: min = c's x / a's y = (-50, 0); max = b's far corner (1000+200, 500+100) =
+    // (1200, 600) → size (1250, 600). Without the cache, b would count as a point and max.x would
+    // be 1000.
     let all = node_bounds(&geometry, scene.graph_ctx(), Bounded::All).unwrap();
     assert_eq!(all.min, Vec2::new(-50.0, 0.0));
     assert_eq!(all.size, Size::new(1250.0, 600.0));
 
-    // `Bounded::Selected` filters to exactly the selected node's rect.
     let scene = scene.with_selection([b]);
     let sel = node_bounds(&geometry, scene.graph_ctx(), Bounded::Selected).unwrap();
     assert_eq!(sel.min, Vec2::new(1000.0, 500.0));
     assert_eq!(sel.size, Size::new(200.0, 100.0));
 
-    // Empty graph → nothing to frame.
     let empty = GraphCtxFixture::over(DocumentFixture::default());
     assert!(node_bounds(&geometry, empty.graph_ctx(), Bounded::All).is_none());
 }
 
-/// Fitting puts the bounds' center on the pane's center, at the tighter
-/// axis's scale, never past 1:1 and never under the minimum zoom. Every value
-/// here is exact in f32, so the asserts are exact too.
+/// Fitting puts the bounds' center on the pane's center, at the tighter axis's scale, never past
+/// 1:1 and never under the minimum zoom. Every value is exact in f32, so the asserts are exact.
 #[test]
 fn fit_target_centers_at_the_tighter_scale() {
     let pane = Vec2::new(800.0, 600.0);
@@ -91,8 +86,8 @@ fn fit_target_centers_at_the_tighter_scale() {
 
 /// The canvas draws through the camera landed on the display, and keeps the stored one exact. At
 /// 2× a stored pan of (10.3, 20.3) draws at (10.5, 20.5): the probe at (40, 40) lands its body at
-/// the canvas's corner + (50.5, 60.5), on whole physical px, (101, 121) past it. The context the
-/// canvas reads hands that landed camera, and the document still holds (10.3, 20.3).
+/// the canvas's corner + (50.5, 60.5), on whole physical px, (101, 121) past it. The document
+/// still holds (10.3, 20.3).
 #[test]
 fn the_canvas_draws_a_fractional_pan_on_whole_physical_px() {
     let stored = Viewport {
@@ -149,7 +144,6 @@ fn a_zoom_step_lands_on_the_next_rung() {
     };
     let cases = [
         (1.0, ZoomStep::In, Some(SQRT_2)),
-        // Between two rungs: up to the next, not by a factor.
         (1.2, ZoomStep::In, Some(SQRT_2)),
         (1.2, ZoomStep::Out, Some(1.0)),
         (SQRT_2, ZoomStep::Out, Some(1.0)),
@@ -169,11 +163,9 @@ fn a_zoom_step_lands_on_the_next_rung() {
         if let Some(to) = to {
             let center = pane * 0.5;
             let moved = to.to_world(center) - from.to_world(center);
-            // f32 pan math over a pane of hundreds of pixels: under a thousandth of a pixel.
             assert!(moved.length() < 1e-3, "{zoom} {step:?}: {moved}");
         }
     }
-    // Two opposite steps return.
     let there = step_target(at(1.0), ZoomStep::In, pane).unwrap();
     let back = step_target(there, ZoomStep::Out, pane).unwrap();
     assert_eq!(back.zoom, 1.0);
@@ -182,9 +174,9 @@ fn a_zoom_step_lands_on_the_next_rung() {
 
 /// A drag of the zoom control doubles the zoom per 200 px along `x − y`, about the pane's center:
 /// from zoom 1 and pan 0 in an 800 × 600 pane, 200 px right gives zoom 2 and pan
-/// (400, 300) − (400, 300) · 2 = (−400, −300); 100 px right and 100 up, the same `x − y` of 200,
-/// gives the same; 200 px down halves it, pan (400, 300) − (400, 300) · ½ = (200, 150). Travel
-/// past the range stops at its end, 5 for 2^25 and 0.1 for 2^−25.
+/// (400, 300) − (400, 300) · 2 = (−400, −300); 100 px right and 100 up, the same `x − y`, gives
+/// the same; 200 px down halves it, pan (400, 300) − (400, 300) · ½ = (200, 150). Travel past the
+/// range stops at its end, 5 for 2^25 and 0.1 for 2^−25.
 #[test]
 fn a_zoom_scrub_doubles_per_two_hundred_pixels_about_the_center() {
     let pane = Vec2::new(800.0, 600.0);

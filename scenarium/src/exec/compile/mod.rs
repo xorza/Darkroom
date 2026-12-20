@@ -1,30 +1,25 @@
-//! Phase 1 of the pipeline, split off the engine so hosts compile on their own
-//! thread: walk the authoring document — its [`GraphSet`] — straight into a self-contained
-//! [`CompiledGraph`] the worker installs as-is.
+//! Phase 1 of the pipeline: walks the authoring document, its [`GraphSet`], into a
+//! self-contained [`CompiledGraph`] the worker installs as-is.
 //!
-//! A compile has no expected failure. The host reconciles a document against
-//! the library at load and admits each edit after, so the set a compile
-//! gets holds only nodes that resolve and wiring
-//! [`GraphSet::validate_with`] accepts — which the compile asserts up front.
+//! A compile has no expected failure. The host reconciles a document against the library at load
+//! and admits each edit after, so the set holds only nodes that resolve and wiring
+//! [`GraphSet::validate_with`] accepts, which the compile asserts up front.
 //!
-//! The walk is a copy with three jobs it is the only place to do: expanding each
-//! instance into its compound's nodes, resolving each binding to the producer it
-//! names across every boundary between, and interning every id-named reference
-//! into the dense index space.
+//! The walk expands each instance into its compound's nodes, resolves each binding to the
+//! producer it names across every boundary, and interns every id-named reference into the dense
+//! index space.
 //!
 //! # Decisions
 //!
-//! - **One release assert checks the contract.** [`Compiler::compile`] is
-//!   public API off the hot path, so it asserts [`GraphSet::validate_with`] in
-//!   every build: a host's bug stops on the host's thread naming the bad node
-//!   or binding, not in a lambda on the worker that misreads an input. The
-//!   checks inside the walk and the planner's cycle check stay
-//!   `debug_assert!`. Refused: a `CompileError`, as a graph the host keeps has
-//!   no expected way to fail.
+//! - **One release assert checks the contract.** [`Compiler::compile`] is public API off the hot
+//!   path, so it asserts [`GraphSet::validate_with`] in every build: a host's bug stops on the
+//!   host's thread naming the bad node or binding, not in a lambda on the worker. Checks inside
+//!   the walk and the planner's cycle check stay `debug_assert!`. Refused: a `CompileError`, as a
+//!   graph the host keeps has no expected way to fail.
 //!
 //! - **The compile flattens; plan and execute see no hierarchy.** An instance and a boundary
 //!   node emit nothing, and each node inside an instance is a program node of its own, named by
-//!   its [`ProgramId`]: so each caches, reports and is seeded as any node is. A binding that
+//!   its [`ProgramId`], so each caches, reports and is seeded as any node is. A binding that
 //!   reaches an instance or a boundary node is replaced by what the other side holds until it
 //!   names a func's output, a constant or nothing, so a passthrough costs nothing and output
 //!   demand prunes across the boundary. As Unreal expands each macro instance "into a unique set
@@ -34,24 +29,20 @@
 //!
 //! - **An instance's cache mode caches the values that leave it.** Its bits join the cache mode
 //!   of each program node inside it that its compound's `Outputs` node reads, at that instance's
-//!   path, across any passthrough inside, so two instances of one compound cache apart and the
-//!   nodes inside keep their own. A value that only passes through from outside is cached, or
-//!   not, where it is made. As a Houdini asset caches its output with a File Cache node at its end, not each
-//!   node inside. Refused: an override of every node inside, which caches intermediates nothing
-//!   outside reads and discards what each node chose; a mode on the compound, which every
-//!   instance would share.
+//!   path, so two instances of one compound cache apart and the nodes inside keep their own. A
+//!   value that only passes through from outside is cached where it is made. As a Houdini asset
+//!   caches its output with a File Cache node at its end, not each node inside. Refused: an
+//!   override of every node inside, which caches intermediates nothing outside reads; a mode on
+//!   the compound, which every instance would share.
 //!
 //! **The sort comes first.** The placement gathers the nodes of many graphs, a frame at a time, so
-//! its order is not one an artifact may depend on. Sorting the program ids *before* emitting
-//! anything settles the dense index space up front: a node's `NodeIdx` is its position in that sort, so a binding can name its
-//! producer's index the moment the walk resolves it. Stable identity crosses into the dense index
-//! space in one direction only — [`NodeId`]/[`OutputPort`](crate::identity::OutputPort)
-//! in, `NodeIdx`/`OutputAddr` out.
+//! its order is not one an artifact may depend on. Sorting the program ids before emitting
+//! anything settles the dense index space up front: a node's `NodeIdx` is its position in that
+//! sort, so a binding can name its producer's index the moment the walk resolves it. Stable
+//! identity crosses into the dense index space in one direction only:
+//! [`NodeId`]/[`OutputPort`](crate::identity::OutputPort) in, `NodeIdx`/`OutputAddr` out.
 //!
-//! The program is immutable for the life of the install, so each step below produces its part
-//! complete rather than reserving space for a later pass.
-//!
-//! This is phase 1 of the three [`exec`](crate::exec) describes.
+//! The program is immutable for the life of the install, so each step produces its part complete.
 
 pub(crate) mod compiled_graph;
 pub(crate) mod consumer_cone;
@@ -82,20 +73,19 @@ use crate::identity::program_id::ProgramId;
 use crate::identity::{CompoundId, EventPort, GraphId, InputPort, NodeId, PortId};
 use crate::library::Library;
 
-/// One program node awaiting placement: its id, which the sort keys on, the graph it was
-/// authored in, and the one fact about it a *subscription* may need before the walk reaches the
-/// node itself.
+/// One program node awaiting placement: its id, which the sort keys on, the graph it was authored
+/// in, and whether it is disabled.
 #[derive(Debug, Clone, Copy)]
 struct PendingNode {
     program_id: ProgramId,
     graph: GraphId,
-    /// The node is disabled, or lies inside a disabled instance: it fires no events and receives
-    /// none, which a subscription is checked against before its subscriber is emitted.
+    /// The node is disabled, or lies inside a disabled instance: it fires and receives no events,
+    /// which a subscription is checked against before its subscriber is emitted.
     disabled: bool,
 }
 
-/// One graph the placement has yet to expand: the main graph, or a compound's under the
-/// instance that places it.
+/// One graph the placement has yet to expand: the main graph, or a compound's under the instance
+/// that places it.
 #[derive(Debug, Clone, Copy)]
 struct Frame {
     level: Level,
@@ -116,12 +106,11 @@ impl Level {
         path: InstancePath::MAIN,
     };
 
-    /// The program id of `node_id` of this level's graph.
     fn program_id(self, node_id: NodeId) -> ProgramId {
         ProgramId::of(self.path, node_id)
     }
 
-    /// The level inside instance `node_id` of this level's graph, which places compound `graph`.
+    /// The level inside instance `node_id`, which places compound `graph`.
     fn enter(self, node_id: NodeId, graph: GraphId) -> Self {
         Self {
             graph,
@@ -130,8 +119,8 @@ impl Level {
     }
 }
 
-/// An instance with a cache mode the placement met: the level inside it, and the compound whose
-/// `Outputs` node names the values that leave it.
+/// An instance with a cache mode: the level inside it, and the compound whose `Outputs` node names
+/// the values that leave it.
 #[derive(Debug, Clone, Copy)]
 struct CachedInstance {
     inside: Level,
@@ -139,37 +128,30 @@ struct CachedInstance {
     cache: CacheMode,
 }
 
-/// How many ports the program will hold, totalled by the placement from the same declarations the
-/// walk is about to read, so each variable-length pool is allocated once instead of doubling its
-/// way to a size the placement already knew.
+/// How many ports the program will hold, totalled by the placement so each variable-length pool is
+/// allocated once.
 #[derive(Debug, Default, Clone, Copy)]
 struct PortTotals {
     inputs: usize,
     outputs: usize,
     events: usize,
-    /// The authored subscriptions: a capacity hint for the flattened ones, which a trigger that
-    /// crosses a boundary fans out and a disabled subscriber drops, so it is no count to assert.
+    /// The authored subscriptions: a capacity hint only, as a trigger that crosses a boundary fans
+    /// out and a disabled subscriber drops.
     subscribers: usize,
 }
 
 /// The compile entry point, owning the placement buffers the walk would otherwise allocate per
 /// compile.
 ///
-/// The buffers are kept between compiles for their capacity alone: each is refilled before it is
-/// read, so a compile observes nothing of the last one. Hosts keep one per compile site, and what
-/// a compile then allocates is the artifact: its columns, each sized from the placement and filled
-/// once, but the subscriber pool, sized from the authored subscriptions, which a trigger that
-/// crosses a boundary can outgrow; and the event list each node appends.
-///
-/// The [`CompiledGraph`] cannot be reused, since the engine, its runtime cache, and the GUI hold
-/// handles to the previous one while the next compile runs — so it is always fresh and can be
-/// shared with the worker in an [`Arc`].
+/// The buffers are kept between compiles for their capacity alone; each is refilled before it is
+/// read. Hosts keep one per compile site. The [`CompiledGraph`] is always fresh, since the engine,
+/// its runtime cache and the GUI hold handles to the previous one while the next compile runs, so
+/// it can be shared with the worker in an [`Arc`].
 #[derive(Debug, Default)]
 pub struct Compiler {
-    /// Every program node, sorted into the dense index space — *the* placement, read by the walk
-    /// in both directions. A node's `NodeIdx` is its position here, and being sorted by id it
-    /// answers the reverse too ([`idx`](Self::idx)). The artifact's id column is a projection of
-    /// this.
+    /// Every program node, sorted into the dense index space: *the* placement, read by the walk in
+    /// both directions. A node's `NodeIdx` is its position here, and being sorted by id it answers
+    /// the reverse too ([`idx`](Self::idx)).
     placed: Vec<PendingNode>,
     /// The graphs the placement has yet to expand.
     frames: Vec<Frame>,
@@ -187,8 +169,7 @@ pub struct Compiler {
     triggered_ids: Vec<ProgramId>,
     /// The events [`Self::collect_triggered`] has yet to follow, each at its level.
     event_stack: Vec<(Level, EventPort)>,
-    /// The events it followed, by the program id of their node, so a loop through boundaries
-    /// ends.
+    /// The events it followed, by node program id, so a loop through boundaries ends.
     event_seen: HashSet<(ProgramId, PortId)>,
 }
 
@@ -220,8 +201,7 @@ struct Source<'a> {
 
 impl Compiler {
     /// Compile `graphs` against `library` into a func-only program. Pure CPU on the caller's
-    /// thread; the result is installed into an engine (`ExecEngine::install`), typically across
-    /// the worker channel.
+    /// thread.
     ///
     /// # Panics
     ///
@@ -241,19 +221,14 @@ impl Compiler {
 
     /// The walk itself, over a document [`Self::compile`] has already validated.
     ///
-    /// The artifact is stood up empty at its final size and written in place, so a field is named
-    /// once, where its capacity is settled, and nothing outside this call can observe it
-    /// part-built.
-    ///
-    /// `library` is a compile-time input like the graphs: every port, lambda, and flag a node
-    /// needs is copied out here (the lambdas are `Arc`s, a refcount bump), which makes the
-    /// artifact self-contained.
+    /// The artifact is stood up empty at its final size and written in place, so nothing outside
+    /// this call can observe it part-built. Everything a node needs from `library` is copied out
+    /// (the lambdas are `Arc`s), which makes the artifact self-contained.
     fn walk(&mut self, source: Source<'_>) -> CompiledGraph {
         let totals = self.place_nodes(source);
         self.join_instance_caches(source);
 
-        // Sized from the placement, so each `append` below is a copy into space the artifact
-        // already owns.
+        // Sized from the placement, so each `append` below copies into space already owned.
         let mut compiled = CompiledGraph {
             program_ids: Col::with_capacity(self.placed.len()),
             e_nodes: Col::with_capacity(self.placed.len()),
@@ -280,8 +255,8 @@ impl Compiler {
                 .find(node_id)
                 .expect("the placement names this graph's nodes");
 
-            // The placement keeps the nodes with a body alone, a func and a special node, which
-            // both resolve to a `&Func` spec.
+            // The placement keeps nodes with a body alone, a func and a special node, which both
+            // resolve to a `&Func` spec.
             let (NodeKind::Body { cache, .. }, NodeDecl::Func(func)) = (
                 node.kind,
                 source.graphs.scope(source.library, level.graph).decl(node),
@@ -289,10 +264,9 @@ impl Compiler {
                 unreachable!("the placement keeps only the nodes with a body");
             };
 
-            // Every port is read fresh from the func each build, so the artifact is the library's
-            // as given, in its order: the program addresses a port by position, and each binding
-            // is found by the id the declaration gives the port. Each input is resolved as it is
-            // appended, so it is whole on entering the pool.
+            // Every port is read fresh from the func each build, in its order: the program
+            // addresses a port by position, and each binding is found by the id the declaration
+            // gives the port. Each input is resolved as it is appended.
             let node_inputs = compiled
                 .inputs
                 .append(func.inputs().iter().map(|func_input| {
@@ -316,7 +290,7 @@ impl Compiler {
                 .append(func.outputs().iter().map(|output| output.data_type));
 
             // Each event lands with the nodes it triggers, across any boundary between, resolved
-            // through the placement, which already covers nodes the walk has not reached.
+            // through the placement.
             let mut node_events = Vec::with_capacity(func.events().len());
             for (event, lambda) in func.events().iter().zip(func.event_lambdas()) {
                 self.collect_triggered(source, level, EventPort::new(node_id, event.id));
@@ -346,8 +320,8 @@ impl Compiler {
                 behavior: func.behavior(),
                 cache: if func.behavior() == FuncBehavior::Pure && func.outputs().is_empty() {
                     // A pure sink holds no values, only the digest it last ran under, so keeping
-                    // it costs nothing: in RAM always, and a run whose digest it already holds
-                    // reuses it rather than repeating its effect.
+                    // it costs nothing, and a run with the same digest reuses it rather than
+                    // repeating its effect.
                     CacheMode::ALWAYS
                 } else {
                     cache.join(self.joined_cache[pos])
@@ -361,8 +335,8 @@ impl Compiler {
             });
         }
 
-        // The placement counted these from the same declarations the walk read, so a mismatch is
-        // the two disagreeing about the library.
+        // The placement counted these from the same declarations, so a mismatch is the two
+        // disagreeing about the library.
         debug_assert_eq!(compiled.inputs.len(), totals.inputs);
         debug_assert_eq!(compiled.output_types.len(), totals.outputs);
         debug_assert_eq!(compiled.events.len(), totals.events);
@@ -373,9 +347,8 @@ impl Compiler {
     /// Settle the dense index space: expand every instance into the nodes of its compound, keep
     /// each node with a body, and sort them by program id.
     ///
-    /// Id order rather than `Graph::iter`'s, so the artifact is deterministic. A program id is
-    /// unique by construction, so the sort cannot produce a duplicate. The returned pool totals
-    /// ride along because this pass already holds every declaration the walk will read.
+    /// Id order rather than `Graph::iter`'s, so the artifact is deterministic. The returned pool
+    /// totals ride along because this pass already holds every declaration the walk will read.
     fn place_nodes(&mut self, source: Source<'_>) -> PortTotals {
         let Self {
             placed,
@@ -418,8 +391,7 @@ impl Compiler {
                     }
                     NodeKind::Instance { compound, cache } => {
                         let inside = frame.level.enter(node.node_id, GraphId::Compound(compound));
-                        // Joined only where it keeps more than the default the nodes inside
-                        // keep already.
+                        // Joined only where it keeps more than the default the nodes inside keep.
                         if cache != CacheMode::default() {
                             cached_instances.push(CachedInstance {
                                 inside,
@@ -458,8 +430,8 @@ impl Compiler {
     }
 
     /// Fill [`Self::joined_cache`]: each cached instance's mode joins the program node inside it
-    /// that each binding on its `Outputs` node lowers to; a constant, nothing, or a wire that
-    /// passes through from outside caches nothing.
+    /// that each binding on its `Outputs` node lowers to. A constant, nothing, or a wire passing
+    /// through from outside caches nothing.
     fn join_instance_caches(&mut self, source: Source<'_>) {
         let mut joined = mem::take(&mut self.joined_cache);
         joined.clear();
@@ -484,11 +456,10 @@ impl Compiler {
     }
 
     /// Fill [`Self::triggered`] with the program nodes `event` at `level` triggers, sorted and each
-    /// once: a subscription to a func's trigger triggers that node; one to an instance's is
-    /// followed inside, to what each of the compound's `Inputs` nodes fires as the trigger; one to
-    /// the `Outputs` node's is followed out, to what the instance fires under its id. As a
-    /// binding is followed across boundaries ([`Self::lower`]), so a passthrough costs nothing.
-    /// An event met twice is followed once, so a loop through boundaries ends.
+    /// once. A subscription to a func's trigger triggers that node; one to an instance's is
+    /// followed inside, to what each of the compound's `Inputs` nodes fires; one to the `Outputs`
+    /// node's is followed out, to what the instance fires under its id, as a binding is followed
+    /// across boundaries ([`Self::lower`]). An event met twice is followed once.
     fn collect_triggered(&mut self, source: Source<'_>, level: Level, event: EventPort) {
         let Self {
             triggered_ids: triggered,
@@ -563,9 +534,7 @@ impl Compiler {
 
     /// Where `program_id` landed in the dense index space.
     ///
-    /// A binary search rather than a map beside it: the sort left `placed` ordered by id. Every id
-    /// the walk resolves names a node with a body the placement expanded, so a miss is a compile
-    /// bug.
+    /// A binary search, as the sort left `placed` ordered by id. A miss is a compile bug.
     fn idx(&self, program_id: ProgramId) -> NodeIdx {
         let pos = self
             .placed
@@ -577,14 +546,11 @@ impl Compiler {
     /// What an input of a node at `level` lowers to: its constant, the program node output it is
     /// wired to, or nothing.
     ///
-    /// A wire from an instance or an `Inputs` node names no program node, so it is followed
-    /// across the boundary to what the other side holds under the same port id: into the
-    /// compound, to the binding on its `Outputs` node, or out of it, to the binding on the
-    /// instance. A wire to a func's output lands on that output's position. Each step follows a
-    /// wire back toward its producer, and the document holds no cycle, so the walk ends at a
-    /// func's output, a constant or nothing. A passthrough costs nothing, and output demand
-    /// prunes across the boundary as anywhere else. As Unreal expands each macro instance "into a
-    /// unique set of nodes during compilation".
+    /// A wire from an instance or an `Inputs` node names no program node, so it is followed across
+    /// the boundary to what the other side holds under the same port id: into the compound, to the
+    /// binding on its `Outputs` node, or out of it, to the binding on the instance. A wire to a
+    /// func's output lands on that output's position. The document holds no cycle, so the walk
+    /// ends at a func's output, a constant or nothing.
     fn lower<'s>(
         &self,
         source: Source<'s>,

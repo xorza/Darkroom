@@ -5,13 +5,12 @@ use std::fmt::{Display, Formatter};
 
 use crate::gui::widgets::format;
 
-/// A byte magnitude, 1024-based, that renders on demand rather than into a `String`: bare `B`
-/// under 1 KiB, then `KiB`/`MiB` at one decimal and `GiB` at two. The unit names are IEC
-/// 80000-13's, as `KB` names 1000: `AGENTS.md`, "Names", "Bytes are KiB, MiB and GiB". The status
-/// bar and each node body's memory readout format through it, so both show identical figures.
+/// A byte magnitude, 1024-based, that renders on demand rather than into a `String`: bare `B` under
+/// 1 KiB, then `KiB`/`MiB` at one decimal and `GiB` at two. The unit names are IEC 80000-13's, as
+/// `KB` names 1000: `AGENTS.md`, "Names", "Bytes are KiB, MiB and GiB". The status bar and each
+/// node body's memory readout format through it, so both show identical figures.
 ///
-/// `Display` for the same reason [`Elapsed`](crate::gui::widgets::format::elapsed::Elapsed) is:
-/// every reader is a per-frame readout that feeds a formatter, which needs no heap allocation.
+/// `Display` for the same reason [`Elapsed`](crate::gui::widgets::format::elapsed::Elapsed) is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bytes(u64);
 

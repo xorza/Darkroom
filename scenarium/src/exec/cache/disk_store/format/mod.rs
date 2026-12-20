@@ -1,16 +1,16 @@
-//! Indexed binary format for node-output cache blobs: a fixed prefix, one descriptor per
-//! output, then the outputs' payloads back to back.
+//! Indexed binary format for node-output cache blobs: a fixed prefix, one descriptor per output,
+//! then the outputs' payloads back to back.
 //!
 //! Every payload's length and blake3 hash stand in its descriptor, and a read holds the payload
 //! to both. A blob is published by a rename with no sync, and `rename` promises only that the name
 //! "will be atomically replaced" ([rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html)),
-//! not that the data reached the disk, so a blob with unwritten blocks after a power loss would
-//! otherwise decode as a valid value: a pixel payload has no redundancy of its own. Refused: a sync
-//! before the rename, which still misses a later corruption.
+//! not that the data reached the disk, so unwritten blocks after a power loss would otherwise
+//! decode as a valid value: a pixel payload has no redundancy of its own. Refused: a sync before
+//! the rename, which still misses a later corruption.
 //!
 //! The header's length is fixed by the output count, so the writer reserves it, streams each
-//! payload once through a counter and a hasher, then seeks back and writes the finished header:
-//! one seek a blob. Refused: the header after the body, a layout change to save that seek.
+//! payload once through a counter and a hasher, then seeks back and writes the header: one seek a
+//! blob. Refused: the header after the body, a layout change to save that seek.
 
 use std::io::{self, Read, Seek, SeekFrom, Take, Write};
 
@@ -68,8 +68,8 @@ struct BlobHeader {
     descs: Vec<OutputDesc>,
 }
 
-/// What a codec writes a payload through: counts and hashes it, so its length and hash are
-/// never read back from the stream.
+/// What a codec writes a payload through: counts and hashes it, so length and hash are never read
+/// back.
 #[derive(Debug)]
 struct PayloadWriter<'a, W> {
     writer: &'a mut W,
@@ -125,9 +125,8 @@ impl<'a, R: Read> PayloadReader<'a, R> {
     }
 
     /// Hold what the decoder made of the payload to the payload's descriptor. What the decoder
-    /// left unread is hashed too, so a payload whose bytes changed is named so, whatever the
-    /// decoder read of it and whether it failed on them; then the decoder's own failure, then a
-    /// decoder that stopped short.
+    /// left unread is hashed too, so a changed payload is named so whether or not the decoder
+    /// failed on it; then the decoder's own failure, then a decoder that stopped short.
     fn finish<T>(
         mut self,
         decoded: FormatResult<T>,
@@ -249,9 +248,8 @@ impl<R: Read> BlobReader<'_, R> {
     }
 
     /// Whether this blob can serve `demand` under its digest: [`read`](Self::read) stopped after
-    /// its header check. Reads the fixed prefix plus one descriptor per output, so a reuse verdict
-    /// costs one small sequential read instead of decoding the body. Sharing `read_header` keeps a
-    /// probe's verdict and the later read's from drifting apart.
+    /// its header check, one small sequential read instead of decoding the body. Sharing
+    /// `read_header` keeps the probe's and the read's verdicts from drifting apart.
     pub(super) fn covers_demand(&mut self, demand: &[OutputDemand]) -> FormatResult<bool> {
         Ok(self.read_header(demand)?.is_some())
     }
@@ -289,10 +287,9 @@ impl<R: Read> BlobReader<'_, R> {
         Ok(Some(values))
     }
 
-    /// The blob's descriptors, or `None` when it cannot serve `demand` — a different digest, a
-    /// different arity, a codec version the library no longer has, or a demanded output the blob
-    /// left `Unbound`. Undemanded outputs may be missing, so a narrow snapshot is reusable by a
-    /// run that wants less than the one which wrote it.
+    /// The blob's descriptors, or `None` when it cannot serve `demand`: a different digest or
+    /// arity, a codec version the library no longer has, or a demanded output left `Unbound`.
+    /// Undemanded outputs may be missing, so a narrow snapshot serves a run that wants less.
     fn read_header(&mut self, demand: &[OutputDemand]) -> FormatResult<Option<BlobHeader>> {
         let mut descs = Vec::new();
         let prefix = self.scan_header(|idx, desc| {
@@ -374,8 +371,8 @@ impl<R: Read> BlobReader<'_, R> {
     }
 }
 
-/// The first custom type among `outputs` that `codecs` cannot encode — the
-/// verdict [`BlobWriter::write`] would reach, answered before anything is written.
+/// The first custom type among `outputs` that `codecs` cannot encode: the verdict
+/// [`BlobWriter::write`] would reach, answered before anything is written.
 pub(super) fn unsupported_type(outputs: &[DynamicValue], codecs: &Codecs) -> Option<CustomTypeId> {
     outputs.iter().find_map(|value| match value {
         DynamicValue::Custom(value) if codecs.get(value.custom_type_id()).is_none() => {
@@ -590,8 +587,7 @@ fn checked_header_len(output_count: usize) -> Option<usize> {
 pub(crate) mod internals {
     use crate::exec::cache::disk_store::format::FORMAT_VERSION;
 
-    /// Rewrite `blob`'s format version to the one before the current: the header an earlier build
-    /// wrote, which every read refuses.
+    /// Rewrite `blob`'s format version to the one before the current, as an earlier build wrote.
     pub(crate) fn age_format(blob: &mut [u8]) {
         let older = FORMAT_VERSION - 1;
         blob[8..12].copy_from_slice(&older.to_le_bytes());

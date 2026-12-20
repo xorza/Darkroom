@@ -5,14 +5,13 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::image::error::FrameDescError;
 
-/// The longest side a frame may have, 2³⁰ px — tens of thousands of times a large sensor's.
+/// The longest side a frame may have, 2³⁰ px, tens of thousands of times a large sensor's.
 ///
-/// The resampler and detector address pixels in `i32` lanes. This limit leaves coordinates and
-/// kernel reach past either edge within range. Decoders refuse larger images.
+/// The resampler and detector address pixels in `i32` lanes; this leaves coordinates and kernel
+/// reach past either edge in range. Decoders refuse larger images.
 pub const MAX_SIDE: usize = 1 << 30;
 
-/// The descriptor of a frame of `size` and `layout`, or why there is none: no planar image has
-/// them, or a side is past [`MAX_SIDE`].
+/// The descriptor of a frame of `size` and `layout`, or why there is none.
 pub const fn checked(size: USize2, layout: ChannelLayout) -> Result<PlanarDesc, FrameDescError> {
     let desc = match PlanarDesc::checked(size, layout) {
         Ok(desc) => desc,
@@ -24,20 +23,17 @@ pub const fn checked(size: USize2, layout: ChannelLayout) -> Result<PlanarDesc, 
     Ok(desc)
 }
 
-/// Bytes a frame's flag plane holds: one per pixel, whatever its channel count.
+/// Bytes a frame's flag plane holds: one per pixel.
 pub(crate) const fn flag_plane_byte_len(desc: PlanarDesc) -> usize {
     desc.pixel_count()
 }
 
-/// Bytes a frame of `desc` holds as it decodes: its `f32` planes and its flag plane. The flag
-/// plane is charged to every frame, since a decoder that flags saturation, and a calibration that
-/// flags its repairs, give one to most frames.
+/// Bytes a frame of `desc` holds as it decodes: its `f32` planes and its flag plane, charged to
+/// every frame as most get one.
 pub(crate) const fn decoded_byte_len(desc: PlanarDesc) -> usize {
     desc.byte_len() + flag_plane_byte_len(desc)
 }
 
-/// Asserts that `desc` is a frame's.
-///
 /// # Panics
 /// When a side of `desc` is past [`MAX_SIDE`].
 pub(crate) fn assert_frame(desc: PlanarDesc) {
@@ -56,7 +52,7 @@ mod tests {
     use crate::image::error::FrameDescError;
     use crate::image::frame_desc::{self, MAX_SIDE};
 
-    /// A planar descriptor's own rule comes first, then the side limit, on either side.
+    /// A planar descriptor's own rule comes first, then the side limit.
     #[test]
     fn checked_names_the_first_rule_broken() {
         let past = MAX_SIDE + 1;

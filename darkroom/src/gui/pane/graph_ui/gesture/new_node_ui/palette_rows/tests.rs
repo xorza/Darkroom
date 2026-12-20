@@ -6,8 +6,8 @@ use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{
     PaletteRows, PaletteSources, Rank, name_matches,
 };
 
-/// Four rows over three categories, deliberately out of order and mixing
-/// case so the fold and the raw-order fallback both have to fire.
+/// Four rows over three categories, out of order and mixed case, so the fold and the raw-order
+/// fallback both fire.
 fn library() -> Library {
     let mut library = Library::default();
     for spec in ["Zoom/crop", "blur/Sharpen", "Blur/gaussian", "blur/box"] {
@@ -62,17 +62,16 @@ fn owned(runs: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// With no query the palette groups by sorting, so the kept order *is* the layout: categories
-/// folded-alphabetically, rows the same inside each, and every category one contiguous run
-/// under its caption. With one, the matches are one run with no caption. Each filtering
-/// replaces the last one whole.
+/// With no query the kept order is the layout: categories folded-alphabetically, rows the same
+/// inside each, every category one contiguous run under its caption. With one, the matches are one
+/// run with no caption. Each filtering replaces the last whole.
 #[test]
 fn no_query_groups_by_category_and_a_query_lists_one_run() {
     let library = library();
     let mut rows = PaletteRows::default();
 
-    // "Blur" and "blur" fold alike, so they sort adjacently — and stay
-    // two runs, because the fallback orders them by the raw name.
+    // "Blur" and "blur" fold alike, so they sort adjacently, and stay two runs because the
+    // fallback orders them by the raw name.
     assert_eq!(
         shape(&mut rows, &library, ""),
         owned(&[
@@ -103,10 +102,10 @@ fn no_query_groups_by_category_and_a_query_lists_one_run() {
     assert_eq!(rows.len(), 0);
 }
 
-/// A query ranks the matches: a name that starts with it, then a name a word of which does,
-/// then a name that holds it, then a category, then a description; a tie sorts by category,
-/// then name. "stre" puts Stream before Auto Stretch before Build Stretch Config, then the
-/// Contrast row whose description says "stretch".
+/// A query ranks the matches: a name that starts with it, then a name a word of which does, then a
+/// name that holds it, then a category, then a description; a tie sorts by category, then name.
+/// "stre" puts Stream before Auto Stretch before Build Stretch Config, then the Contrast row whose
+/// description says "stretch".
 #[test]
 fn a_query_ranks_name_start_then_word_start_then_name_then_category_then_description() {
     let mut library = Library::default();
@@ -162,30 +161,25 @@ fn a_query_ranks_name_start_then_word_start_then_name_then_category_then_descrip
 
 #[test]
 fn name_matches_is_case_insensitive_substring_with_empty_query_wildcard() {
-    // Empty query is the "show everything" wildcard.
     assert!(name_matches("Gaussian Blur", ""));
     assert!(name_matches("", ""));
-    // Case-insensitive substring anywhere in the name. Caller passes an
-    // already-lowercased query, so only the name is folded here.
+    // Case-insensitive substring anywhere in the name; the query arrives lowercased.
     assert!(name_matches("Gaussian Blur", "blur"));
     assert!(name_matches("Gaussian Blur", "gauss"));
     assert!(name_matches("Gaussian Blur", "an bl"));
-    // Non-substring and wrong-fragment queries reject.
     assert!(!name_matches("Gaussian Blur", "sharpen"));
     assert!(!name_matches("Blur", "blurry"));
-    // A non-lowercased query never matches a lowercased name, so a caller who forgets to fold
-    // gets no false positives, on both sides of the ASCII fast path.
+    // A non-lowercased query never matches a lowercased name, on both sides of the ASCII fast
+    // path.
     assert!(!name_matches("blur", "BLUR"));
     assert!(!name_matches("Grün", "GRÜN"));
-    // Non-ASCII names fold by the Unicode rules, not byte-wise.
     assert!(name_matches("Grün", "grün"));
     assert!(name_matches("Ölfilter", "ölfil"));
     assert!(!name_matches("Grün", "grun"));
-    // An ASCII name never matches a non-ASCII query.
     assert!(!name_matches("Blur", "blür"));
-    // The name folds `char` by `char`, as the query did: a final capital
-    // sigma folds to `σ` on both sides, where a whole-string fold would
-    // turn the name's into `ς` and miss a query typed in capitals.
+    // The name folds `char` by `char`, as the query did: a final capital sigma folds to `σ` on
+    // both sides, where a whole-string fold would turn the name's into `ς` and miss a query typed
+    // in capitals.
     assert!(name_matches("ΟΔΟΣ", "οδοσ"));
     assert!(name_matches("ΜΕΓΑΛΟΣ ΔΡΟΜΟΣ", "λοσ δρ"));
 }
@@ -240,10 +234,10 @@ fn the_documents_compounds_list_and_an_unused_one_is_marked() {
     );
 }
 
-/// A dropped wire lists one row for each port of an entry that takes it, in declared order, and
-/// none for an entry with no such port: an `Int` output lands on `Mix`'s `Int` and `Any` inputs,
-/// not its `String` one nor any of `Text`'s; a `String` input is fed by `Name`'s `String` output
-/// alone, and a const-only one by none. A pick's wire lands on the port its row names.
+/// A dropped wire lists one row for each port of an entry that takes it, in declared order: an
+/// `Int` output lands on `Mix`'s `Int` and `Any` inputs, not its `String` one nor any of `Text`'s;
+/// a `String` input is fed by `Name`'s `String` output alone, a const-only one by none. A pick's
+/// wire lands on the port its row names.
 #[test]
 fn a_dropped_wire_lists_the_ports_that_take_it() {
     use scenarium::{

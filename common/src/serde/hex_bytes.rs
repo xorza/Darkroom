@@ -1,12 +1,10 @@
 //! `#[serde(with = "common::hex_bytes")]` for a field of bytes, a digest or a byte string: a text
-//! format holds it as lowercase hex digits, two a byte, as blake3, git and `Cargo.lock` write a
-//! digest, so a person reads it and a diff shows it on one line; a binary format holds the field
-//! as its own type does, so a binary layout does not move.
+//! format holds it as lowercase hex, two digits a byte, as blake3, git and `Cargo.lock` write a
+//! digest; a binary format holds the field as its own type does, so a binary layout does not move.
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Write `bytes` as hex digits in a text format, as its own type does in a binary one.
 pub fn serialize<T, S>(bytes: &T, serializer: S) -> Result<S::Ok, S::Error>
 where
     T: AsRef<[u8]> + Serialize + ?Sized,
@@ -19,8 +17,8 @@ where
     }
 }
 
-/// Read what [`serialize`] wrote. Hex digits of either case are read; a count of bytes the field
-/// cannot hold is refused.
+/// Read what [`serialize`] wrote. Digits of either case are read; a byte count the field cannot
+/// hold is refused.
 pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
 where
     T: Deserialize<'de> + TryFrom<Vec<u8>>,
@@ -76,9 +74,9 @@ mod tests {
         string: Vec<u8>,
     }
 
-    /// RON holds each field as lowercase hex, two digits a byte, the empty string for no bytes;
-    /// bitcode holds them as the types do; both read back. Upper-case digits read too, while an
-    /// odd count of digits, a letter past `f`, and a digest of the wrong length are refused.
+    /// RON holds each field as lowercase hex, the empty string for no bytes; bitcode holds them
+    /// as the types do; both read back. Upper-case digits read too, while an odd count of digits,
+    /// a letter past `f`, and a digest of the wrong length are refused.
     #[test]
     fn bytes_are_hex_in_text_and_themselves_in_binary() {
         let fields = Fields {

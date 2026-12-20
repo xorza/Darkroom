@@ -1,15 +1,14 @@
 use super::*;
 
-/// The sample fixture with nothing retained — every node on
-/// `CacheMode::NEVER`, which is what these tests are about.
+/// The sample fixture with every node on `CacheMode::NEVER`, which these tests are about.
 fn uncached() -> TestGraph {
     let mut g = TestGraph::sample();
     g.cache_all(CacheMode::NEVER);
     g
 }
 
-/// Seeding `sum` runs exactly its cone (`get_a`, `get_b`, `sum`) without
-/// overriding any node's `CacheMode::NEVER` retention policy.
+/// Seeding `sum` runs exactly its cone (`get_a`, `get_b`, `sum`) without overriding any node's
+/// `CacheMode::NEVER` retention.
 #[tokio::test]
 async fn seeded_run_executes_only_the_cone_without_retaining_outputs() {
     let mut g = uncached();
@@ -37,8 +36,7 @@ async fn seeded_run_executes_only_the_cone_without_retaining_outputs() {
 /// A second seeded run obeys `CacheMode::NEVER` and recomputes the cone.
 #[tokio::test]
 async fn second_seeded_run_obeys_none_cache_mode() {
-    // One counter behind both sources, so it reads as "how many source
-    // invocations did this run cost".
+    // One counter behind both sources: how many source invocations this run cost.
     let calls = Calls::default();
     let mut g = TestGraph::new();
     g.add("a", |n| n.counted(1i64, &calls));
@@ -64,8 +62,8 @@ async fn second_seeded_run_obeys_none_cache_mode() {
     assert!(run.holding_ram().is_empty());
 }
 
-/// Node seeds combine with a sink run without retaining `CacheMode::NEVER`
-/// values — and the seed overrides `disabled` for that run.
+/// Node seeds combine with a sink run without retaining `CacheMode::NEVER` values, and the seed
+/// overrides `disabled` for that run.
 #[tokio::test]
 async fn node_seed_combines_with_a_sink_run_without_retaining() {
     let mut e = TestEngine::over(uncached());
@@ -96,10 +94,9 @@ async fn node_seed_combines_with_a_sink_run_without_retaining() {
     assert!(run.holding_ram().is_empty());
 }
 
-/// A seed that doesn't resolve against the compiled program (deleted or
-/// stale node) fails the run because the miss is inconsistent caller state,
-/// not something to silently skip. Every body panics if reached, so the
-/// failure is proven to happen before any of them fires.
+/// A seed that doesn't resolve against the compiled program (deleted or stale node) fails the run,
+/// as the miss is inconsistent caller state. Every body panics if reached, proving the failure
+/// happens before any fires.
 #[tokio::test]
 async fn unresolvable_node_seed_fails_the_run() {
     let mut g = TestGraph::sample();

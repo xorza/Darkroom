@@ -14,8 +14,7 @@ use crate::math::wavelet;
 use common::USize2;
 use glam::USizeVec2;
 
-/// A smooth radial brightness dome — bright center (~1.0), dark corners (~0.1). The large-scale
-/// brightness HDR is meant to compress.
+/// A smooth radial brightness dome, bright center (~1.0), dark corners (~0.1).
 fn dome(size: USize2) -> Vec<f32> {
     let (cx, cy) = (
         (size.width as f32 - 1.0) / 2.0,
@@ -51,8 +50,8 @@ fn hdr_amount_zero_is_identity() {
 
 #[test]
 fn hdr_compresses_large_scale_contrast() {
-    // The dome lives in the residual (scales=3 → residual captures >8 px structure); compressing it
-    // shrinks the center-vs-corner contrast while keeping it monotone.
+    // The dome lives in the residual (scales=3 captures >8 px structure); compressing it shrinks
+    // the center-vs-corner contrast while keeping it monotone.
     let size = USize2::new(128, 128);
     let px = dome(size);
     let ci = size.idx_of(USizeVec2::new(size.width / 2, size.height / 2));
@@ -92,8 +91,7 @@ fn hdr_amount_controls_compression() {
 
 #[test]
 fn hdr_preserves_fine_detail() {
-    // Dome + a 1-px ±0.03 checkerboard texture: the dome (residual) compresses, the texture (finest
-    // detail layer) is preserved.
+    // Dome + a 1-px ±0.03 checkerboard: the dome (residual) compresses, the texture is preserved.
     let size = USize2::new(128, 128);
     let mut px = dome(size);
     for (i, p) in px.iter_mut().enumerate() {
@@ -111,7 +109,6 @@ fn hdr_preserves_fine_detail() {
     .apply(&mut img)
     .unwrap();
     let out = img.channel(0).to_vec();
-    // Adjacent-pixel contrast along a dark row (corner side, no clipping) is the fine texture.
     let tex_in: f32 = (0..size.width - 1).map(|x| (px[x + 1] - px[x]).abs()).sum();
     let tex_out: f32 = (0..size.width - 1)
         .map(|x| (out[x + 1] - out[x]).abs())
@@ -122,7 +119,6 @@ fn hdr_preserves_fine_detail() {
     );
 }
 
-/// The starlet residual of `plane` over `scales`, as `Hdr::compress` smooths it.
 fn residual(plane: &Buffer2<f32>, scales: usize) -> Buffer2<f32> {
     let mut c_cur = plane.clone();
     let mut c_next = Buffer2::new_default(plane.size());
@@ -133,8 +129,7 @@ fn residual(plane: &Buffer2<f32>, scales: usize) -> Buffer2<f32> {
     c_cur
 }
 
-/// What compressing a linear base by subtraction gives: `I − amount·(residual − mean)`, the
-/// approach the log domain replaces.
+/// What compressing a linear base by subtraction gives: `I − amount·(residual − mean)`.
 fn linear_hdr(px: &Buffer2<f32>, scales: usize, amount: f32) -> Vec<f32> {
     let residual = residual(px, scales);
     let mean = (residual.iter().map(|&v| f64::from(v)).sum::<f64>() / residual.len() as f64) as f32;
@@ -145,8 +140,8 @@ fn linear_hdr(px: &Buffer2<f32>, scales: usize, amount: f32) -> Vec<f32> {
 }
 
 /// The literal reference: materialize every detail layer of the log intensity, flatten the
-/// residual toward its mean, re-sum and exponentiate — the computation `Hdr::compress` collapses
-/// algebraically. Every input here is above the log floor.
+/// residual toward its mean, re-sum and exponentiate, which `Hdr::compress` collapses
+/// algebraically. Every input is above the log floor.
 fn reference_hdr(px: &Buffer2<f32>, scales: usize, amount: f32) -> Vec<f32> {
     let size = px.size();
     let mut c_cur = Buffer2::new(size, px.iter().map(|v| v.libm_ln()).collect());
@@ -187,8 +182,8 @@ fn hdr_matches_explicit_pyramid_reference() {
     // The log plane lies in [ln 0.1, 0], under 2.31 in size. The reference rounds each of its three
     // layer differences, their two sums, the residual's flattening twice and the final sum, each
     // by up to an ulp of 2.31 (2ε of it); the collapse rounds a handful of times on its own. Each
-    // absolute error δ of the log is a relative δ of the output, which is at most 1, and `exp`
-    // and the clamp add 2ε: under (10·2·2.31 + 2)ε ≈ 48ε absolute.
+    // absolute error δ of the log is a relative δ of the output (at most 1), and `exp` and the
+    // clamp add 2ε: under (10·2·2.31 + 2)ε ≈ 48ε absolute.
     assert_close_slice!(
         out.pixels(),
         expected,
@@ -198,11 +193,11 @@ fn hdr_matches_explicit_pyramid_reference() {
 }
 
 /// A flat plane has no large-scale contrast to compress: whatever the amount, it comes back as
-/// itself. Its log residual is `ln 0.2` to the smoothing's rounding, so its mean is too — when the
-/// mean is taken in f64. A sequential f32 fold over these 262 144 samples drifts by about n·ε/2
-/// = 1.6% of ln 0.2, which `amount` = 0.9 would carry into every pixel; the smoothing's own
-/// rounding is a few ulps of |ln 0.2| = 1.61, two of which move the factor by 2·2ε·1.61, held here
-/// with the product's rounding to 8ε relative.
+/// itself. Its log residual is `ln 0.2` to the smoothing's rounding, so its mean is too when taken
+/// in f64. A sequential f32 fold over these 262 144 samples drifts by about n·ε/2 = 1.6% of
+/// ln 0.2, which `amount` = 0.9 would carry into every pixel; the smoothing's own rounding is a
+/// few ulps of |ln 0.2| = 1.61, two of which move the factor by 2·2ε·1.61, held here with the
+/// product's rounding to 8ε relative.
 #[test]
 fn a_flat_plane_comes_back_as_itself() {
     let size = USize2::new(512, 512);
@@ -242,8 +237,8 @@ fn the_mean_leaves_fills_out() {
     ));
 }
 
-/// On color the compression stays in display range on its own — the remap divides by a channel
-/// past white rather than clipping it — on a dome whose red runs twice its intensity.
+/// On color the compression stays in display range on its own (the remap divides by a channel past
+/// white rather than clipping it), on a dome whose red runs twice its intensity.
 #[test]
 fn hdr_keeps_color_in_range() {
     let size = USize2::new(96, 96);
@@ -280,8 +275,8 @@ fn scales_change_the_output_up_to_the_frame_limit() {
 
 /// A faint halo beside a bright core keeps its light. The core, a disk of radius 6 at 1.0 on a sky
 /// of 0.02, fills the residual around it, so a halo pixel 8 px from its centre sits far below its
-/// local base. Subtracting the compressed base takes such a pixel below black — the control shows
-/// it — while the log domain scales it by a positive factor: every pixel comes out above 0.
+/// local base. Subtracting the compressed base takes such a pixel below black (the control shows
+/// it), while the log domain scales it by a positive factor.
 #[test]
 fn a_halo_pixel_stays_above_black() {
     let size = USize2::new(64, 64);
@@ -310,12 +305,10 @@ fn a_halo_pixel_stays_above_black() {
 }
 
 /// A near-black pixel keeps its ratio to its neighbour: both take the factor of the base around
-/// them, so 1e-3 beside 1e-4 in a dark corner stays near ten times brighter. Their bases differ
-/// only through their own logs, which the composite kernel weighs near its centre; the output
-/// ratio is `10·exp(−amount·Δ)` for the difference `Δ` of their log residuals, to the roundings
-/// of the two factors and the quotient (8ε), and here 0.8% from 10. Subtraction instead lifts both
-/// by the same amount, which turns the noise of a near-black region into bright speckle: the
-/// control's ratio is near 1.
+/// them, so 1e-3 beside 1e-4 in a dark corner stays near ten times brighter. The output ratio is
+/// `10·exp(−amount·Δ)` for the difference `Δ` of their log residuals, to the roundings of the two
+/// factors and the quotient (8ε), and here 0.8% from 10. Subtraction instead lifts both by the
+/// same amount, turning near-black noise into bright speckle: the control's ratio is near 1.
 #[test]
 fn near_black_pixels_keep_their_ratio() {
     let size = USize2::new(64, 64);

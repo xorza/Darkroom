@@ -3,8 +3,7 @@
 //! A dataless primary HDU tagged with the format and version, one image extension per present
 //! master, each followed by a `LUMFLAGS` extension when its flags hold more than `NO_DATA`, and a
 //! binary table for the defect map. Every extension is named by
-//! [`CalibrationComponent::extname`], which is also what the reader recognizes it by, and every
-//! HDU carries a checksum the loader verifies before trusting a byte of it.
+//! [`CalibrationComponent::extname`], and every HDU carries a checksum the loader verifies.
 
 pub(crate) mod error;
 
@@ -44,11 +43,9 @@ const DEFECT_FORMAT: &str = "DEFMAP";
 /// Stamped in the primary and the defect table headers; a reader refuses any other. A bundle holds
 /// no flat-dark.
 const BUNDLE_VERSION: i64 = 7;
-/// A defect row's `KIND`.
 const HOT: u8 = 0;
 const COLD: u8 = 1;
 
-/// Where each component's HDU sits in a bundle being read.
 #[derive(Debug, Default)]
 struct BundleIdxs {
     masters: CalibrationSet<Option<usize>>,
@@ -64,7 +61,6 @@ pub(crate) fn save(path: &Path, masters: &CalibrationMasters) -> Result<(), Bund
     Ok(())
 }
 
-/// `masters` as a bundle into `out`, its defect map as `defects` encodes it.
 fn write(
     masters: &CalibrationMasters,
     defects: Option<&EncodedDefectMap>,
@@ -101,12 +97,10 @@ fn write(
 }
 
 pub(crate) fn load(path: &Path, ctx: &LoadCtx) -> Result<CalibrationMasters, BundleError> {
-    // Streamed, not mapped: a bundle is the user's file, and one rewritten in place while it is
-    // read must fail the load, not fault the process.
+    // Streamed, not mapped: a bundle rewritten in place mid-read must fail the load, not fault.
     read(fs::open(path)?, ctx)
 }
 
-/// The bundle `source` holds.
 pub(crate) fn read(
     source: impl Read + Seek,
     ctx: &LoadCtx,
@@ -150,7 +144,6 @@ fn bundle_primary_header() -> Result<Header, WriteError> {
     Ok(header)
 }
 
-/// A bundle being read: its file's HDUs, and the load's context.
 #[derive(Debug)]
 struct BundleReader<'a, R> {
     reader: StreamReader<R>,
@@ -179,8 +172,7 @@ impl<R: Read + Seek> BundleReader<'_, R> {
         Ok(())
     }
 
-    /// Refuse the bundle unless every HDU's checksums verify, before any of its bytes is read as a
-    /// master.
+    /// Refuse the bundle unless every HDU's checksums verify, before any byte is read as a master.
     fn verify_checksums(&mut self) -> Result<(), BundleError> {
         for hdu in 0..self.reader.hdus().len() {
             let report = self.reader.verify_checksum(hdu)?;
@@ -191,7 +183,6 @@ impl<R: Read + Seek> BundleReader<'_, R> {
         Ok(())
     }
 
-    /// Where each component's HDU sits.
     fn idxs(&self) -> Result<BundleIdxs, BundleError> {
         // Each master finds its own flags when it is read; this refuses one that names none.
         flags_extension::check_claims(self.reader.hdus()).map_err(BundleError::Flags)?;

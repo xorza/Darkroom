@@ -6,31 +6,27 @@ use scenarium::NodeId;
 use crate::gui::node_key::NodeKey;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::PortLayer;
 
-/// One in-flight wire drag: the glyph the press latched (`from`, a key in
-/// layer `A`) and the compatible glyph currently under the pointer (`snap`, a
-/// key in layer `B`).
+/// One in-flight wire drag: the glyph the press latched (`from`, a key in layer `A`) and the
+/// compatible glyph under the pointer (`snap`, a key in layer `B`).
 ///
-/// Identity-only: both ends resolve their position out of `CanvasGeometry` every frame, so a
-/// drag survives node moves and relayouts. The direction of an event drag flips the two
-/// domains, hence separate `A` and `B`: a trigger-started drag is a
-/// `GlyphDrag<TriggerPort, EventPort>` and an event-started one the reverse.
+/// Identity-only: both ends resolve their position out of `CanvasGeometry` every frame, so a drag
+/// survives node moves and relayouts. An event drag flips the two domains, hence separate `A` and
+/// `B`: a trigger-started drag is a `GlyphDrag<TriggerPort, EventPort>`, an event-started one the
+/// reverse.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct GlyphDrag<A, B> {
-    /// The glyph the press latched. Fixed for the drag's whole life.
     pub(crate) from: A,
-    /// Compatible glyph currently under the pointer: the preview's snap end, the forced hover
-    /// highlight, and what a release commits against.
+    /// Compatible glyph under the pointer: the preview's snap end, the forced hover highlight, and
+    /// what a release commits against.
     pub(crate) snap: Option<B>,
 }
 
 impl<A: NodeKey, B: NodeKey> GlyphDrag<A, B> {
-    /// A drag off `from` with nothing snapped yet.
     pub(crate) const fn new(from: A) -> Self {
         Self { from, snap: None }
     }
 
-    /// Latch on the glyph that began a drag this frame, when `accepts` takes
-    /// it; `None` when no press landed on one.
+    /// Latches on the glyph that began a drag this frame, when `accepts` takes it.
     pub(crate) fn latch(layer: &PortLayer<A>, accepts: impl FnOnce(A) -> bool) -> Option<Self> {
         layer
             .started_drag()
@@ -38,24 +34,22 @@ impl<A: NodeKey, B: NodeKey> GlyphDrag<A, B> {
             .map(Self::new)
     }
 
-    /// The node the fixed end hangs off, whose disappearance (undo, a breaker
-    /// swipe) ends the gesture.
+    /// The node the fixed end hangs off, whose disappearance (undo, a breaker swipe) ends the
+    /// gesture.
     pub(crate) fn node(self) -> NodeId {
         self.from.node()
     }
 
-    /// Whether the press that latched this drag is still held.
-    /// `PortLayer::dragging` rolls up `drag_delta().is_some() ||
-    /// drag_started()`, so its transition to `false` is the release edge.
+    /// Whether the press that latched this drag is still held; `PortLayer::dragging` going false
+    /// is the release edge.
     pub(crate) fn held(self, layer: &PortLayer<A>) -> bool {
         layer.dragging(self.from)
     }
 
-    /// The moving end of the preview curve: the snapped glyph's center once the drag has a target,
-    /// else `pointer`, the bare pointer in canvas-world coords (see
-    /// [`world_pointer`](crate::gui::pane::graph_ui::canvas::world_pointer)). `None` on a frame
-    /// where neither resolves (pointer off-window, or a snap target that hasn't measured yet),
-    /// and the preview doesn't paint that frame.
+    /// The moving end of the preview curve: the snapped glyph's center once there is a target,
+    /// else `pointer` in canvas-world coords (see
+    /// [`world_pointer`](crate::gui::pane::graph_ui::canvas::world_pointer)). `None` when neither
+    /// resolves (pointer off-window, or a snap target not yet measured); the preview doesn't paint.
     pub(crate) fn free_end(self, pointer: Option<Vec2>, layer: &PortLayer<B>) -> Option<Vec2> {
         match self.snap {
             Some(key) => layer.center(key),
@@ -70,8 +64,8 @@ mod tests {
 
     use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
 
-    /// A drag off either end of an event wire resolves the same owning node, and a fresh drag
-    /// has no target yet: the snap scan fills it in each frame.
+    /// A drag off either end of an event wire resolves the same owning node, and a fresh drag has
+    /// no target yet.
     #[test]
     fn a_drag_resolves_its_node_from_either_end() {
         let node = NodeId::unique();

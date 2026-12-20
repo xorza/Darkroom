@@ -19,13 +19,11 @@ pub(crate) struct FuncDecl {
     pub(crate) name: String,
     pub(crate) category: String,
     pub(crate) sink: bool,
-    /// The [`CacheMode`] a new node of this func copies; existing nodes keep their own.
     pub(crate) default_cache_mode: CacheMode,
     pub(crate) behavior: FuncBehavior,
     pub(crate) description: Option<String>,
     pub(crate) ports: Ports,
     pub(crate) events: Vec<Numbered<EventDecl>>,
-    /// One per event, in `events`' order: what fires each.
     pub(crate) event_lambdas: Vec<EventLambda>,
     pub(crate) lambda: FuncLambda,
 }

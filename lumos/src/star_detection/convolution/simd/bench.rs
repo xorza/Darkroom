@@ -70,7 +70,6 @@ pub(crate) fn atomic(c: &mut Criterion) {
     });
 }
 
-/// One row of the residual and the matched filter's 1D kernel.
 #[derive(Debug)]
 struct Inputs<'a> {
     row: &'a [f32],

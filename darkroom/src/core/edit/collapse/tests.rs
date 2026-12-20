@@ -9,7 +9,6 @@ use crate::core::edit::collapse::{CollapseRefusal, collapse, expand};
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::open_document::OpenDocument;
 
-/// A chain `a → b → c` of probes, each named after its letter, with `c` also reading `a`.
 fn chain() -> DocumentFixture {
     let mut fixture = DocumentFixture::probes(3);
     let ids: Vec<_> = (0..3).map(|i| fixture.node(i)).collect();
@@ -31,8 +30,8 @@ fn chain() -> DocumentFixture {
     fixture
 }
 
-/// The main graph's wiring by node title, resolved against `library`: each wire as
-/// `source.port -> consumer.port`, sorted, for comparing graphs whose ids differ.
+/// The main graph's wiring by node title: each wire as `source.port -> consumer.port`, sorted,
+/// for comparing graphs whose ids differ.
 fn wiring(document: &Document, library: &Library) -> Vec<String> {
     let graph = document.graphs.main();
     let scope = document.graphs.scope(library, GraphId::Main);
@@ -62,10 +61,9 @@ fn wiring(document: &Document, library: &Library) -> Vec<String> {
     wires
 }
 
-/// Collapsing `b` of the chain makes a compound of one input and one output, of the probe's
-/// type, and an instance between `a` and `c`, all in one history entry; expanding that instance
-/// puts `b` back between them under a fresh id, so the wiring reads as before and both graphs
-/// compile.
+/// Collapsing `b` of the chain makes a compound of one input and one output and an instance
+/// between `a` and `c`, in one history entry; expanding it puts `b` back under a fresh id, so the
+/// wiring reads as before and both graphs compile.
 #[test]
 fn collapse_then_expand_gives_back_the_wiring_but_for_ids() {
     let fixture = chain();

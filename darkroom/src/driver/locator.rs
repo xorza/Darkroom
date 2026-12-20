@@ -10,7 +10,6 @@ use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 
-/// How many candidates a `NotFound` lists.
 const NEAREST: usize = 10;
 
 /// A place in the window, by what the editor shows: palantir's locator with the editor's places.
@@ -119,7 +118,6 @@ fn visible(rect: Option<Rect>) -> Option<Rect> {
     rect.filter(|rect| !rect.is_paint_empty())
 }
 
-/// The nodes of `graph` named `node` by their title or their id, in the document's order.
 fn node_ids(app: &App, graph: GraphId, node: &str) -> Vec<NodeId> {
     let graphs = &app.open_document().document().graphs;
     let scope = graphs.scope(app.library(), graph);

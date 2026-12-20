@@ -3,21 +3,20 @@
 //! A worker that blocks in a rayon call runs other queued jobs on its own stack, so a parallel
 //! loop started inside another loop's body puts that body's state under unrelated work: per-worker
 //! scratch stops being exclusive and every per-worker memory figure is wrong. Rayon has no way to
-//! isolate the inner work (oneTBB's `this_task_arena::isolate` is the reference answer), so the
-//! rule is that a loop body never starts parallel work.
+//! isolate the inner work (oneTBB's `this_task_arena::isolate` is the reference answer), so a
+//! loop body never starts parallel work.
 //!
 //! Each entry point checks the rule. Top-level code never runs on a pool worker: callers are the
 //! application's own threads, and [`slots`] runs its jobs on plain threads, as Polars moves
 //! blocking work off its pool. So a caller on a worker is a loop's body, and the entry point
-//! panics. A loop rayon does not split, one of one item, runs its body on the caller's own thread,
-//! where a parallel loop passes: that thread is no worker, so it waits on the loop without taking
-//! other jobs. The entry points return rayon's own iterators, which every adapter after them
-//! keeps.
+//! panics. A loop rayon does not split, one of one item, runs its body on the caller's own
+//! thread, which is no worker and so waits without taking other jobs; a parallel loop passes
+//! there.
 //!
-//! A check at run time, not a token: a `Par` value that every function on a path to a loop takes
-//! would refuse nesting at compile time, but it threads a parameter through every signature and
-//! the public API. A second pool does not isolate either: a worker that waits on another pool
-//! still runs its own pool's jobs.
+//! A check at run time, not a token: a `Par` value taken by every function on a path to a loop
+//! would refuse nesting at compile time, but threads a parameter through every signature. A
+//! second pool does not isolate either: a worker that waits on another pool still runs its own
+//! pool's jobs.
 
 pub(super) mod per_worker;
 #[cfg(feature = "internals")]
@@ -40,8 +39,8 @@ use rayon::vec::Drain;
 
 use crate::thread;
 
-/// Start the global rayon pool once at program startup, with one `par-{idx}` worker per core as
-/// counted by rayon. Tests and benches let rayon start unnamed workers lazily.
+/// Start the global rayon pool at program startup, with one `par-{idx}` worker per core as counted
+/// by rayon. Tests and benches let rayon start unnamed workers lazily.
 ///
 /// # Panics
 /// If the pool is already running.
@@ -52,8 +51,7 @@ pub fn start() {
         .expect("nothing uses rayon's pool before the program starts it");
 }
 
-/// The workers a parallel loop started here spreads over, the count a per-worker memory figure
-/// multiplies.
+/// The workers a parallel loop spreads over, the count a per-worker memory figure multiplies.
 pub fn threads() -> usize {
     rayon::current_num_threads()
 }
@@ -188,8 +186,7 @@ where
         .collect())
 }
 
-/// Like [`slots`], moving each input into its job so it can be freed as soon as the output is
-/// ready. Only a lock and an empty `Option` remain per consumed input.
+/// Like [`slots`], moving each input into its job so it is freed as soon as the output is ready.
 ///
 /// # Panics
 /// As [`slots`] does.
@@ -218,7 +215,7 @@ where
 }
 
 /// The check every entry point here runs, for a wrapper around another crate's function that
-/// starts parallel work of its own and cannot call this module.
+/// starts parallel work of its own.
 ///
 /// # Panics
 /// On a pool worker, where only a parallel loop's body runs.
@@ -238,8 +235,8 @@ fn outside_body() -> bool {
     rayon::current_thread_index().is_none()
 }
 
-/// What one slot of [`slots`] finished with: the values of the indices it took, and the failure
-/// that stopped it, if one did.
+/// What one slot of [`slots`] finished with: the values of its indices, and the failure that
+/// stopped it, if any.
 #[derive(Debug)]
 struct SlotOutcome<R, E> {
     values: Vec<Indexed<R>>,
@@ -255,7 +252,6 @@ impl<R, E> Default for SlotOutcome<R, E> {
     }
 }
 
-/// A job's value or failure, and the index it ran for.
 #[derive(Debug)]
 struct Indexed<T> {
     idx: usize,

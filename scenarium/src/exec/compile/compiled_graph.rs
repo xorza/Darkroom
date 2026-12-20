@@ -1,13 +1,9 @@
-//! The compile artifact: the lowered graph — topology + code — plus every
-//! question a host asks of one.
+//! The compile artifact: the lowered graph, topology plus code, and every question a host asks of
+//! one.
 //!
-//! Built once by the [`Compiler`](crate::exec::compile::Compiler)'s walk — no mutators, and no
-//! pass that fills a field in afterwards — then installed as runtime state; deliberately not a
-//! persistence format. Mutable state is split between the per-run schedule/executor and the
-//! cross-run runtime cache.
-//!
-//! Self-contained: everything a run needs was copied out of the
-//! [`Library`](crate::library::Library) at compile.
+//! Built once by the [`Compiler`](crate::exec::compile::Compiler)'s walk, with no mutators, then
+//! installed as runtime state; deliberately not a persistence format. Self-contained: everything
+//! a run needs was copied out of the [`Library`](crate::library::Library) at compile.
 //!
 //! **One program node, one execution node, one [`ProgramId`].** An authored node outside every
 //! instance is one program node; one inside a compound is one per instance, each under its own
@@ -56,36 +52,34 @@ pub(crate) struct ExecEvent {
     pub(crate) lambda: EventLambda,
 }
 
-/// Topology + code for one lowered node. Immutable across runs; mutable per-run
-/// state lives in `NodeIdx`-aligned columns, and cross-run cache slots are
-/// keyed by the node's program id.
+/// Topology + code for one lowered node. Immutable across runs; per-run state lives in
+/// `NodeIdx`-aligned columns, and cross-run cache slots are keyed by program id.
 ///
 /// Everything here is `Copy` but the lambda, an `Arc`, so taking one off a declaration is a
-/// refcount bump and the library stays readable behind it — which is what `Clone` is for.
-/// Refused: a hot and a cold half, the constants in a side column: at the 65 536-node bound the
-/// columns are about 12 MiB, and no pass is bound by them.
+/// refcount bump, which is what `Clone` is for. Refused: a hot and a cold half, the constants in
+/// a side column: at the 65 536-node bound the columns are about 12 MiB, and no pass is bound by
+/// them.
 #[derive(Debug, Clone)]
 pub(crate) struct ExecNode {
     pub(crate) sink: bool,
-    /// The authoring node is disabled. Ambient planning excludes it; an
-    /// explicit node seed overrides it for that run.
+    /// The authoring node is disabled. Ambient planning excludes it; an explicit node seed
+    /// overrides it for that run.
     pub(crate) disabled: bool,
     /// Copied from the node's func. Only `Pure` is content-cacheable; the digest of an `Impure`
-    /// node (or any node downstream of one) is `None`.
+    /// node, or any node downstream of one, is `None`.
     pub(crate) behavior: FuncBehavior,
 
-    /// The authoring node's cache mode, copied at lowering. Its two bits
+    /// The authoring node's cache mode. Its two bits
     /// ([`caches_in_ram`](crate::decl::cache_mode::CacheMode::caches_in_ram) /
-    /// [`persists_to_disk`](crate::decl::cache_mode::CacheMode::persists_to_disk)) gate RAM retention
-    /// and the disk load/store; disk is honored only when the node has a content digest and a disk
-    /// root is configured — see the `digest` and `disk_store` modules.
+    /// [`persists_to_disk`](crate::decl::cache_mode::CacheMode::persists_to_disk)) gate RAM
+    /// retention and the disk load/store; disk is honored only when the node has a content digest
+    /// and a disk root is configured.
     pub(crate) cache: CacheMode,
 
     /// `Some` for a built-in [`SpecialNode`] (lowered from a
     /// [`BodySource::Special`](crate::graph::node::BodySource::Special) node). The planner
-    /// recognizes the kind — a subscribed `RunSinks` promotes a fired event
-    /// into a full sinks run — and it marks the node's interface as coming
-    /// from the hardcoded spec rather than the library.
+    /// recognizes the kind, so a subscribed `RunSinks` promotes a fired event into a full sinks
+    /// run, and the node's interface comes from the hardcoded spec, not the library.
     pub(crate) special: Option<SpecialNode>,
 
     pub(crate) inputs: Span<InputIdx>,
@@ -97,30 +91,27 @@ pub(crate) struct ExecNode {
     pub(crate) lambda: FuncLambda,
 }
 
-/// The compile artifact: the lowered, immutable program — lambdas, bindings,
-/// and bound-path stamping metadata. Self-contained: executing it
-/// needs neither the authoring graph nor the library.
+/// The compile artifact: the lowered, immutable program. Self-contained: executing it needs
+/// neither the authoring graph nor the library.
 ///
 /// [`Default`] is the empty artifact an engine holds before anything is installed.
 #[derive(Debug, Default)]
 pub struct CompiledGraph {
-    /// The dense node column — every per-run column and set aligns to it. Ordered by
-    /// `ProgramId`, so compiled artifacts are deterministic however the authoring graphs were
-    /// walked.
+    /// The dense node column, which every per-run column and set aligns to. Ordered by
+    /// `ProgramId`, so artifacts are deterministic however the authoring graphs were walked.
     pub(crate) e_nodes: Col<NodeIdx, ExecNode>,
-    /// `NodeIdx` → program id, for the host boundary (reports, seeds, eviction, cache slots) —
-    /// **sorted**, so it answers the reverse direction too. See [`node`](Self::node).
+    /// `NodeIdx` to program id, for the host boundary. **Sorted**, so it answers the reverse
+    /// direction too; see [`node`](Self::node).
     pub(crate) program_ids: Col<NodeIdx, ProgramId>,
     pub(crate) inputs: Col<InputIdx, ExecInput>,
     pub(crate) events: Col<EventIdx, ExecEvent>,
     /// Every event's subscribers, one event's run after another.
     pub(crate) subscribers: Col<SubscriberIdx, NodeIdx>,
     /// Each output port's declared type, every node's run after another, which each node's
-    /// `outputs` addresses: what a run holds a lambda's values to, and its length the length of
-    /// each per-run output column.
+    /// `outputs` addresses: what a run holds a lambda's values to, and the length of each
+    /// per-run output column.
     pub(crate) output_types: Col<OutputIdx, DataType>,
-    /// The library's disk codecs when this was compiled, used by the cache to encode and decode
-    /// this program's values.
+    /// The library's disk codecs when this was compiled, used to encode and decode its values.
     pub(crate) codecs: Arc<Codecs>,
 }
 
@@ -133,25 +124,23 @@ impl Index<NodeIdx> for CompiledGraph {
 }
 
 impl CompiledGraph {
-    /// Where a program node landed, or `None` if this artifact holds no
-    /// compiled work for it.
+    /// Where a program node landed, or `None` if this artifact holds no compiled work for it.
     ///
-    /// The one place the host's ids cross into the dense space. A binary search rather than a
-    /// side index: the compile places nodes in id order, so `program_ids` is already arranged for
-    /// this lookup.
+    /// The one place the host's ids cross into the dense space. A binary search, as the compile
+    /// places nodes in id order.
     pub(crate) fn node(&self, program_id: ProgramId) -> Option<NodeIdx> {
         self.program_ids.search_sorted(&program_id)
     }
 
-    /// Whether this artifact holds compiled work for a program node — answers both "can this
-    /// node seed a run" and "does a report naming this node belong to this install".
+    /// Whether this artifact holds compiled work for a program node: whether it can seed a run and
+    /// whether a report naming it belongs to this install.
     pub fn contains(&self, program_id: ProgramId) -> bool {
         self.node(program_id).is_some()
     }
 
-    /// Each program node inside the instances `path` names, the nodes of nested instances
-    /// included, in id order: one contiguous run of the sorted ids, as every id that begins with
-    /// the path sorts after the path and before any id past it.
+    /// Each program node inside the instances `path` names, nested instances included, in id
+    /// order: one contiguous run of the sorted ids, as every id beginning with the path sorts
+    /// after it and before any id past it.
     pub fn program_ids_within(&self, path: InstancePath) -> impl Iterator<Item = ProgramId> {
         let ids = self.program_ids.iter().as_slice();
         let prefix = path.ids();
@@ -160,20 +149,18 @@ impl CompiledGraph {
         ids[start..start + len].iter().copied()
     }
 
-    /// Whether any program node persists its value to disk, so a run of this program has a disk
-    /// store to write to.
+    /// Whether any program node persists its value to disk.
     pub fn persists_to_disk(&self) -> bool {
         self.e_nodes
             .iter()
             .any(|e_node| e_node.cache.persists_to_disk())
     }
 
-    /// Every node that reads `seeds`' outputs, transitively, plus the seeds themselves — in this
-    /// artifact's id order. Seeds this artifact holds no work for contribute nothing.
+    /// Every node that reads `seeds`' outputs, transitively, plus the seeds themselves, in id
+    /// order. Seeds this artifact holds no work for contribute nothing.
     ///
-    /// Exactly the set a [`WorkerMessage::EvictCache`] clears, so a host that requests an eviction
-    /// learns what it reaches. Allocates its scratch per call: the questions that ask this are
-    /// user actions, not per-run work.
+    /// Exactly the set a [`WorkerMessage::EvictCache`] clears. Allocates its scratch per call:
+    /// callers are user actions, not per-run work.
     ///
     /// [`WorkerMessage::EvictCache`]: crate::WorkerMessage::EvictCache
     pub fn consumer_cone(&self, seeds: impl IntoIterator<Item = ProgramId>) -> Vec<ProgramId> {
@@ -184,13 +171,12 @@ impl CompiledGraph {
             .collect()
     }
 
-    /// Move `col`, aligned to `prev`, onto this program's dense node space,
-    /// pairing entries by stable id: an entry whose node both programs hold moves
-    /// to its new index through `carry`, one whose node this program dropped is
-    /// dropped, and a node this program adds gets `fresh`.
+    /// Move `col`, aligned to `prev`, onto this program's dense node space, pairing entries by
+    /// stable id: an entry whose node both programs hold moves to its new index through `carry`,
+    /// one whose node this program dropped is dropped, and a node this program adds gets `fresh`.
     ///
-    /// A merge walk rather than a map: both id columns are sorted, and a map would allocate for
-    /// a walk of microseconds per install.
+    /// A merge walk rather than a map: both id columns are sorted, and a map would allocate for a
+    /// walk of microseconds per install.
     pub(crate) fn realign<T>(
         &self,
         prev: &Self,
@@ -215,8 +201,8 @@ impl CompiledGraph {
         }
     }
 
-    /// Each output `node_idx`'s inputs are wired to, in input order; a constant or an unbound
-    /// input is none.
+    /// Each output `node_idx`'s inputs are wired to, in input order; a constant or unbound input
+    /// is none.
     pub(crate) fn wires(&self, node_idx: NodeIdx) -> impl Iterator<Item = OutputAddr> + '_ {
         self.inputs[self[node_idx].inputs]
             .iter()
@@ -244,8 +230,8 @@ pub(crate) mod internals {
     use crate::internals::portless_func_ref;
 
     impl ExecNode {
-        /// An enabled, impure, uncached node with no ports, no func id yet and
-        /// a body that does nothing — what a hand-built fixture starts from.
+        /// An enabled, impure, uncached node with no ports, no func id yet and a no-op body: a
+        /// hand-built fixture's start.
         pub(crate) fn bare() -> Self {
             Self {
                 sink: false,
@@ -263,11 +249,9 @@ pub(crate) mod internals {
     }
 
     impl CompiledGraph {
-        /// Append one node, assigning the next dense index — the fixture form of the placement a
-        /// compile performs.
-        ///
-        /// Ascending ids, because [`node`](CompiledGraph::node) binary-searches `program_ids`.
-        /// Ascending also means unique.
+        /// Append one node, assigning the next dense index. Ids ascend, because
+        /// [`node`](CompiledGraph::node) binary-searches `program_ids`; ascending also means
+        /// unique.
         pub(crate) fn push(&mut self, id: ProgramId, e_node: ExecNode) -> NodeIdx {
             assert!(
                 self.program_ids.iter().last().is_none_or(|last| *last < id),
@@ -279,9 +263,8 @@ pub(crate) mod internals {
             node_idx
         }
 
-        /// A program of portless nodes under `program_ids` — enough for a host
-        /// test that only resolves program ids against a program. Sorted on
-        /// the way in, like the real walk.
+        /// A program of portless nodes under `program_ids`, sorted on the way in like the real
+        /// walk.
         pub fn bare(program_ids: impl IntoIterator<Item = ProgramId>) -> Self {
             let mut program_ids: Vec<ProgramId> = program_ids.into_iter().collect();
             program_ids.sort_unstable();
@@ -293,8 +276,7 @@ pub(crate) mod internals {
         }
     }
 
-    /// Id lookups for a unit test that stood a program up by hand. Production paths carry
-    /// `NodeIdx`, so nothing outside a test pays the search.
+    /// Id lookups for a unit test that stood a program up by hand. Production carries `NodeIdx`.
     #[cfg(test)]
     impl CompiledGraph {
         pub(crate) fn by_id(&self, id: ProgramId) -> &ExecNode {

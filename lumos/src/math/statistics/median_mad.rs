@@ -5,12 +5,11 @@ use serde::{Deserialize, Serialize};
 use crate::math::statistics;
 use crate::math::statistics::float::Float;
 
-/// A sample's location and spread — what one pass over the values measures.
+/// A sample's location and spread, what one pass over the values measures.
 ///
-/// The spread is always the raw MAD, in the data's own units; [`Self::sigma`] rescales on
-/// demand. Carrying the MAD rather than an already-scaled sigma is what keeps "median and MAD"
-/// and "median and sigma" one type instead of two, and applies the Gaussian factor exactly once,
-/// where the caller needs Gaussian units. The count is what that factor depends on.
+/// The spread is the raw MAD in the data's own units; [`Self::sigma`] rescales on demand. That
+/// keeps "median and MAD" and "median and sigma" one type and applies the Gaussian factor exactly
+/// once, where the caller needs Gaussian units. The count is what the factor depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MedianMad<F = f32> {
     pub(crate) median: F,

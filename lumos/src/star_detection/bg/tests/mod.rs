@@ -20,7 +20,6 @@ use crate::star_detection::resources::DetectionResources;
 use crate::star_detection::star_detection_config::bg_config::{BgConfig, IterativeRefinement};
 use common::USize2;
 
-/// The background and noise maps of `pixels` at `tile_size`.
 fn estimate(pixels: &Buffer2<f32>, tile_size: usize) -> BgEstimate {
     bg_map::estimate(
         pixels,
@@ -32,8 +31,8 @@ fn estimate(pixels: &Buffer2<f32>, tile_size: usize) -> BgEstimate {
 }
 
 /// A constant frame maps to its own value at every pixel and to no noise, bit for bit: every tile
-/// reads the value, the spline's rise between equal nodes is 0, and its curvature terms are 0 —
-/// over one tile, one row or column of tiles, a tile clamped to a small frame, and many.
+/// reads the value and the spline's rise and curvature terms are 0, over one tile, one row or
+/// column of tiles, a tile clamped to a small frame, and many.
 #[test]
 fn constant_skies_come_back_exactly() {
     for (width, height, tile_size, value) in [
@@ -63,12 +62,11 @@ fn constant_skies_come_back_exactly() {
     }
 }
 
-/// A plane sky comes back as itself at every pixel, past the outer tile centres too and over the
-/// partial tiles a frame not a multiple of the tile leaves: each tile's samples are point-symmetric
-/// about its centre, so its sky is the plane there; the 3×3 median keeps a plane; and the natural
-/// spline through a plane's nodes is that plane, its end intervals continuing it. What is left is
-/// f32 rounding — of the samples, the spline's rise and its products, twice over (y, then x) —
-/// held to 8ε of the largest value.
+/// A plane sky comes back as itself at every pixel, past the outer tile centres and over partial
+/// tiles: each tile's samples are point-symmetric about its centre, so its sky is the plane there;
+/// the 3×3 median keeps a plane; and the natural spline through a plane's nodes is that plane. What
+/// is left is f32 rounding of the samples, the spline's rise and its products, twice over (y, then
+/// x), held to 8ε of the largest value.
 #[test]
 fn plane_skies_come_back_exactly() {
     for (width, height, tile_size, gradient) in [
@@ -96,17 +94,15 @@ fn plane_skies_come_back_exactly() {
     }
 }
 
-/// The natural cubic spline through `(xs, ys)`, in f64.
 #[derive(Debug)]
 struct ReferenceSpline<'a> {
     xs: &'a [f64],
     ys: &'a [f64],
-    /// The second derivative at each knot.
     m: Vec<f64>,
 }
 
 impl<'a> ReferenceSpline<'a> {
-    /// The second derivatives by the textbook tridiagonal system:
+    /// The second derivatives by the textbook tridiagonal system
     /// `h₋·m₋ + 2(h₋ + h₊)·m + h₊·m₊ = 6·(slope₊ − slope₋)`, `m` 0 at both ends.
     fn through(xs: &'a [f64], ys: &'a [f64]) -> Self {
         let n = xs.len();
@@ -128,7 +124,6 @@ impl<'a> ReferenceSpline<'a> {
         Self { xs, ys, m }
     }
 
-    /// The spline at `x`, the end intervals' cubics continued past the outer knots.
     fn at(&self, x: f64) -> f64 {
         let Self { xs, ys, m } = self;
         let k = xs[1..xs.len() - 1]
@@ -147,12 +142,11 @@ impl<'a> ReferenceSpline<'a> {
 /// Along one axis, five tiles of 32 px hold a checkerboard `vᵢ ± aᵢ`, the same across the other
 /// axis: each tile's median and mean are `vᵢ`, its MAD `aᵢ`, so its sky is `vᵢ` and its σ
 /// `sigma_of_mad(aᵢ, 1024)`, exactly (dyadic values, exact sums). Both sequences rise, which the
-/// 3×3 median keeps. The maps along that axis are then the natural cubic splines through those tile
-/// values at the tile centres 15.5 + 32i — checked against an independent f64 spline at every
-/// pixel, the end intervals' extrapolation included, and constant across. The noise map is that
-/// spline clipped to the tile σ's range, which its extrapolation leaves at both ends. The f32
-/// spline differs from the f64 one by the rounding of its solve and evaluation, a few ulps of the
-/// values: ≤ 2.6e-8 measured, held to 4ε of the largest sky, 0.75.
+/// 3×3 median keeps. The maps along that axis are the natural cubic splines through those tile
+/// values at the tile centres 15.5 + 32i, checked against an independent f64 spline at every
+/// pixel, extrapolation included. The noise map is that spline clipped to the tile σ's range. The
+/// f32 spline differs by the rounding of its solve and evaluation: ≤ 2.6e-8 measured, held to 4ε
+/// of the largest sky, 0.75.
 #[test]
 fn maps_follow_the_natural_spline_through_the_tile_skies() {
     const SKY: [f32; 5] = [0.25, 0.3125, 0.375, 0.5, 0.75];
@@ -216,10 +210,9 @@ fn outliers_in_under_half_a_tile_leave_the_sky_exact() {
     assert!(bg.bg.plane().pixels().iter().all(|&v| v == 0.2));
 }
 
-/// `refine` masks what stands above the sky, dilated, and measures the sky again from the rest, and
-/// without a refinement configured returns the estimate untouched. On
-/// the unfiltered residual the detection plane's σ is the sky's, so the mask stands where the sky's
-/// own threshold does.
+/// `refine` masks what stands above the sky, dilated, and measures the sky again from the rest;
+/// without a refinement configured it returns the estimate untouched. On the unfiltered residual
+/// the detection plane's σ is the sky's, so the mask stands where the sky's own threshold does.
 ///
 /// Every 32×32 tile holds a checkerboard `v ± a` (v = 0.25, a = 1/64) with a 4×4 core 8 above it
 /// and a 2-px halo 2a above it around the core. Unmasked, each tile counts 480 pixels at v − a and

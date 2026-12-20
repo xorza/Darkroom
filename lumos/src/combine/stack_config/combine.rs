@@ -7,18 +7,18 @@ use crate::stack_product::quality_planes::QualityPlanes;
 /// How the samples at one pixel become one value.
 ///
 /// A small-sample fallback exists only beside a rejection, whose statistics it stands in for, and
-/// it never rejects itself: both by the variants. Refused: a mean with `Rejection::None`, a "no
-/// rejection" spelled inside the rejection; a fallback typed as a combine method, which admits a
-/// rejecting one. The constructors are the presets; the normalization and the weighting belong to
-/// the role of the frames, which [`StackConfig`](crate::StackConfig)'s presets carry.
+/// never rejects itself: both by the variants. Refused: a mean with `Rejection::None`, and a
+/// fallback typed as a combine method, which admits a rejecting one. The constructors are the
+/// presets; normalization and weighting belong to the frames' role, which
+/// [`StackConfig`](crate::StackConfig)'s presets carry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Combine {
-    /// The median of the samples: implicit outlier rejection, weighted by nothing.
+    /// The median of the samples: implicit outlier rejection, unweighted.
     Median,
     /// The weighted mean of every sample.
     Mean,
-    /// The weighted mean of the samples `rejection` keeps, or, at a pixel fewer than its `small_n`
-    /// floor of frames reached, its fallback.
+    /// The weighted mean of the samples `rejection` keeps, or `small_n`'s fallback at a pixel
+    /// fewer frames reached.
     RejectedMean {
         rejection: Rejection,
         small_n: Option<SmallN>,
@@ -26,8 +26,7 @@ pub enum Combine {
 }
 
 impl Combine {
-    /// The weighted mean of what `rejection` keeps, below the frames its statistics need falling
-    /// back as [`Rejection::small_n`] says.
+    /// The weighted mean of what `rejection` keeps, falling back as [`Rejection::small_n`] says.
     pub const fn rejected(rejection: Rejection) -> Self {
         Self::RejectedMean {
             rejection,
@@ -65,9 +64,8 @@ impl Combine {
         Self::rejected(Rejection::gesd())
     }
 
-    /// The planes of `requested` this combine can produce, so the request reaching the reducer is
-    /// exactly what it will write: inverse variance and dispersion belong to a weighted mean, and a
-    /// median is not a linear combination.
+    /// The planes of `requested` this combine can produce: inverse variance and dispersion belong
+    /// to a weighted mean, and a median is not a linear combination.
     pub(crate) const fn planes(self, requested: QualityPlanes) -> QualityPlanes {
         let weighted_mean = !matches!(self, Self::Median);
         QualityPlanes {

@@ -11,8 +11,8 @@ use crate::memory::budget::Budget;
 use crate::memory::run_plan::RunPlan;
 
 /// Where a whole run keeps its frames: every one resident, or every one through the frame store's
-/// memory maps. Chosen once from the run's [`RunPlan`], and the one value every stage that stores a
-/// frame or sizes a combine chunk reads, so no two of them can disagree.
+/// memory maps. Chosen once from the run's [`RunPlan`] and read by every stage that stores a frame
+/// or sizes a combine chunk, so none can disagree.
 #[derive(Debug)]
 pub(crate) enum StorageTier {
     /// Every plane in RAM: the combine walks whole planes and needs no budget. `planned_peak_bytes`
@@ -93,7 +93,6 @@ impl StorageTier {
         })
     }
 
-    /// The peak the run's plan expects, when it had one.
     pub(crate) const fn planned_peak_bytes(&self) -> Option<u64> {
         match self {
             Self::Resident { planned_peak_bytes } => *planned_peak_bytes,
@@ -101,7 +100,6 @@ impl StorageTier {
         }
     }
 
-    /// The scratch a spilled tier writes to.
     pub(crate) const fn scratch(&self) -> Option<&RunScratch> {
         match self {
             Self::Resident { .. } => None,

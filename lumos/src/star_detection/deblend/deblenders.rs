@@ -10,9 +10,9 @@ use crate::star_detection::deblend::region::Region;
 /// One [`DeblendBuffers`] for each worker, kept from frame to frame, and the regions they split a
 /// frame's components into, gathered back into the components' order.
 ///
-/// A set a component was deblended in holds its regions, each beside its component's place, so a
-/// frame's working set is one set a worker however rayon splits the components: a set leased for
-/// each split would count the splits, which follow the schedule.
+/// A set holds the regions of the components it deblended, each beside its component's place, so a
+/// frame's working set is one set a worker however rayon splits the components. A set leased per
+/// split would follow the schedule.
 #[derive(Debug, Default)]
 pub(crate) struct Deblenders {
     sets: PerWorker<DeblendBuffers>,

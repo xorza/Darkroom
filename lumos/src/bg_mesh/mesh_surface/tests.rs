@@ -7,7 +7,6 @@ use crate::bg_mesh::mesh_workspace::{MedianFilter, MeshParams};
 use crate::bg_mesh::tile_stats::TileComponent;
 use glam::USizeVec2;
 
-/// Tiles of 32 px, two σ-clip passes and the 3×3 median.
 const PARAMS: MeshParams = MeshParams {
     tile_size: 32,
     sigma_clip_max_iterations: 2,

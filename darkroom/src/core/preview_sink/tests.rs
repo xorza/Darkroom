@@ -39,8 +39,8 @@ async fn invoking_publishes_the_latest_value_per_node() {
     let func = func(Arc::clone(&sink));
     let first = NodeId::from_u128(1);
 
-    // Built by hand rather than through `FuncInvoker`: the test reads the
-    // input slot back after the call, which the invoker does not hand out.
+    // Built by hand, not through `FuncInvoker`, which does not hand out the input slot read back
+    // after the call.
     let invoke = async |value: i64| {
         let mut ctx = CtxManager::default();
         ctx.set_cur_program(ProgramId::from(first));
@@ -71,8 +71,7 @@ async fn invoking_publishes_the_latest_value_per_node() {
         "the later value wins"
     );
 
-    // The drained map's storage goes back to the sink with the next drain,
-    // which finds nothing.
+    // The drained map's storage goes back to the sink with the next drain, which finds nothing.
     drained.clear();
     sink.drain_into(&mut drained);
     assert!(drained.is_empty(), "a drain empties the sink");

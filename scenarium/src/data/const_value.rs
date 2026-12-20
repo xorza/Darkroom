@@ -39,8 +39,7 @@ impl Eq for ConstValue {}
 impl ConstValue {
     /// The scalar coercion class, value side: the three kinds
     /// [`as_f64`](Self::as_f64)/[`as_i64`](Self::as_i64)/[`as_bool`](Self::as_bool) convert
-    /// freely between. `DataType::is_numeric_scalar` is the type side, and
-    /// [`DataType::accepts_const`](crate::DataType) reads this one.
+    /// freely between. `DataType::is_numeric_scalar` is the type side.
     pub(crate) const fn is_numeric_scalar(&self) -> bool {
         matches!(self, Self::Float(_) | Self::Int(_) | Self::Bool(_))
     }
@@ -63,12 +62,12 @@ impl ConstValue {
         }
     }
 
-    /// Scalar truthiness: **any** nonzero value reads as `true`, per the
-    /// coercion class on `DataType::compatible_with`.
+    /// Scalar truthiness: any nonzero value reads as `true`, per the coercion class on
+    /// `DataType::compatible_with`.
     ///
     /// The float arm compares against zero exactly: a tolerance would be a second, narrower
     /// definition of zero that reads small-but-real magnitudes (`f64::MIN_POSITIVE`, a converged
-    /// residual) as `false`. NaN is not zero and so reads as `true`.
+    /// residual) as `false`. NaN is not zero, so it reads as `true`.
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(value) => Some(*value),
@@ -99,8 +98,7 @@ impl ConstValue {
         }
     }
 
-    /// The paths this value names, one variant or many; a single path answers as a one-element
-    /// slice.
+    /// The paths this value names; a single path answers as a one-element slice.
     pub fn as_fs_paths(&self) -> Option<&[String]> {
         match self {
             Self::FsPath(path) => Some(slice::from_ref(path)),
@@ -109,10 +107,9 @@ impl ConstValue {
         }
     }
 
-    /// The literal's canonical text, rendered on demand: unquoted and full-precision, the form an
-    /// editor shows and parses back; the one text of a constant, as no rounding may show a nonzero
-    /// value as zero. A renderer rather than a `String` so a per-frame reader writes into a buffer
-    /// it already holds.
+    /// The literal's canonical text: unquoted and full-precision, the form an editor shows and
+    /// parses back, so no rounding shows a nonzero value as zero. A renderer rather than a
+    /// `String` so a per-frame reader writes into a buffer it already holds.
     pub const fn value_text(&self) -> ValueText<'_> {
         ValueText(self)
     }
@@ -217,8 +214,7 @@ mod tests {
         assert_eq!(ConstValue::String("x".into()).as_f64(), None);
         assert_eq!(ConstValue::String("hi".into()).as_string(), Some("hi"));
         assert_eq!(ConstValue::Enum("Add".into()).as_enum(), Some("Add"));
-        // `as_fs_paths` spans both variants, while `as_fs_path` stays exact about which it was
-        // handed.
+        // `as_fs_paths` spans both variants; `as_fs_path` stays exact about which it was handed.
         let one_path = ConstValue::FsPath("x".into());
         assert_eq!(one_path.as_fs_path(), Some("x"));
         assert_eq!(

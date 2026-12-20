@@ -1,8 +1,7 @@
 //! A preview node's body content: the value wired into it.
 //!
-//! Takes the slot an ordinary node's footer occupies: a preview has no output, so no cached
-//! output to report. It is a row inside a normal node body, so selection, dragging, the
-//! breaker, and the input wire all come from the node machinery.
+//! Takes the slot an ordinary node's footer occupies, as a preview has no output; selection,
+//! dragging, the breaker and the input wire come from the node machinery.
 
 use palantir::{
     Align, Configure, CursorIcon, Fit, ImagePaint, Justify, Panel, Sense, Shape, SizeSpec, Sizing,
@@ -27,8 +26,7 @@ const PREVIEW_CONTENT_HEIGHT: f32 = 152.0;
 /// preview wired to nothing both mean "there is no value yet".
 const EMPTY_LABEL: &str = "No value yet";
 
-/// Draw one preview node's value area, plus the image info footer when there is
-/// an image to describe.
+/// Draws one preview node's value area, plus the image info footer when there is an image.
 pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     let node_ctx = record.node;
     let theme = node_ctx.theme();
@@ -54,10 +52,9 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
                     ImagePaint::new(image.preview.handle.clone()).fit(Fit::Contain),
                 );
             } else {
-                // `message` is complementary to `image`, so this covers a
-                // formatted non-image value and a value that failed to prepare
-                // alike, in the body ink; `EMPTY_LABEL` covers having nothing at all, in the muted
-                // ink every empty state takes.
+                // `message` complements `image`: it covers a formatted non-image value and a value
+                // that failed to prepare, in the body ink; `EMPTY_LABEL` covers having nothing, in
+                // the muted ink every empty state takes.
                 let (text, style) = match stored.and_then(StoredContent::message) {
                     Some(message) => (
                         fmt!(ui, "{message}"),
@@ -79,9 +76,8 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     if content.hovered() {
         ui.request_cursor(CursorIcon::Pointer);
     }
-    // The card's one action: show this node's value at full resolution, in the viewer that
-    // follows the active preview. Navigation rather than a graph edit, as the pane arrangement
-    // is the dock's.
+    // The card's one action: show this node's value at full resolution in the viewer that follows
+    // the active preview. Navigation, not a graph edit, as the pane arrangement is the dock's.
     if content.clicked() {
         let program_id = program_id.expect("an image is stored only under a program node");
         record.stage.out.push_show_preview(program_id);
@@ -91,8 +87,7 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     }
 }
 
-/// The image's info footer: resolution, pixel format, and
-/// original source size, styled like a node body's
+/// The image's info footer: resolution, pixel format and original source size, styled like
 /// [`node_footer`](crate::gui::pane::graph_ui::node_ui::node_footer).
 fn info_row(ui: &mut Ui, theme: &Theme, image: &DrawablePreview, words: Visibility) {
     Panel::hstack()
@@ -126,8 +121,8 @@ fn info_row(ui: &mut Ui, theme: &Theme, image: &DrawablePreview, words: Visibili
 mod tests {
     use scenarium::GraphId;
 
-    /// Clicking a preview card's image asks the dock for that node's viewer
-    /// tab — the canvas's one view-tier request.
+    /// Clicking a preview card's image asks the dock for that node's viewer tab, the canvas's one
+    /// view-tier request.
     #[test]
     fn clicking_a_preview_card_asks_for_its_viewer_tab() {
         use std::sync::Arc;

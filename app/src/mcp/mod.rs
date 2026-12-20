@@ -24,8 +24,8 @@ use crate::mcp::server_end::{ServerEnd, ServerEnds};
 use crate::mcp::session_thread::{Ended, SessionThread};
 
 /// Serve the editor in an offscreen window of `size` physical pixels at `scale`, on `document`
-/// or a new one, until the client leaves or the editor ends, its logs kept in `log`. The process
-/// is the session: `darkroom/AGENTS.md`, "The editor harness", "The process is the session".
+/// or a new one, until the client leaves or the editor ends, its logs kept in `log`. See
+/// `darkroom/AGENTS.md`, "The process is the session".
 pub(crate) fn serve_headless(
     document: Option<PathBuf>,
     size: UVec2,
@@ -58,9 +58,8 @@ pub(crate) fn serve_headless(
 }
 
 /// Run the editor's window `config` describes on this, the main thread, and serve it from another
-/// until the window closes, its logs kept in `log`. The server ends when the client leaves or the
-/// session ends; the window stays for the person at it, whose edits a quit from the server would
-/// discard.
+/// until the window closes, its logs kept in `log`. The window stays when the server ends, as a
+/// quit from the server would discard the person's edits.
 pub(crate) fn serve_window(config: RunConfig, log: LogRing) -> ExitCode {
     let (sessions, session) = mpsc::sync_channel(1);
     let run = darkroom::run_driven(config, move |link| {

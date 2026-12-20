@@ -34,10 +34,9 @@ pub(crate) fn atomic(c: &mut Criterion) {
             BatchSize::PerIteration,
         );
     });
-    // Warm: every page of the frame in the page cache, as it is when the frames fit the memory the
-    // system has left. Cold: every page on the disk, as when the frames outgrow it, the frame's
-    // pages dropped from the page cache before each pass. One frame takes one of the combine's
-    // reader threads.
+    // Warm: every page of the frame in the page cache, as when the frames fit the memory left.
+    // Cold: every page on the disk, as when the frames outgrow it, dropped from the page cache
+    // before each pass. One frame takes one of the combine's reader threads.
     for (variant, cold) in [("read/warm", false), ("read/cold", true)] {
         if cold && !MappedFile::EVICTS {
             continue;
@@ -77,8 +76,7 @@ struct Warped {
 }
 
 impl Warped {
-    /// `field` with whole coverage and unit confidence: the values change nothing a write or a read
-    /// does.
+    /// `field` with whole coverage and unit confidence, which change nothing a write or read does.
     fn of(field: Field) -> Self {
         let dir = TempDir::new("lumos-bench-spill");
         let scratch = RunScratch::create_evictable(dir.path()).unwrap();

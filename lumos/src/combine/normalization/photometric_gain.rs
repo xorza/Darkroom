@@ -1,17 +1,17 @@
 //! Fitting one frame's scale against another's when both are noisy.
 //!
 //! Ordinary least squares assumes the x-axis is exact, which biases the slope toward zero when it
-//! is not — and here both axes are sky measurements carrying the same kind of error. Deming
-//! regression takes each side's noise variance and solves for the slope that accounts for both.
+//! is not, and here both axes are sky measurements. Deming regression takes each side's noise
+//! variance and solves for the slope that accounts for both.
 //!
-//! The slope is constrained by the pixels with a lever arm — stars — so the inlier window must
-//! keep them. A window sized by the residual spread alone does not: that spread is sky noise,
-//! and a star at 0.5 whose seed gain is 5% off sits 0.025 away, far outside a few sky σ, leaving
-//! the fit on flat sky where the slope is barely determined. The window here is each pair's
-//! expected residual instead — sky noise plus the seed's gain scatter times the pair's distance
-//! from the median — and the seed is the median ratio over the lever-arm pairs themselves, so a
-//! star is kept unless its ratio is out of line with the others' (a saturated or variable one),
-//! and a satellite trail or a mis-registered corner is still cut.
+//! The slope is constrained by the pixels with a lever arm (stars), so the inlier window must keep
+//! them. A window sized by the residual spread alone does not: that spread is sky noise, and a star
+//! at 0.5 whose seed gain is 5% off sits 0.025 away, far outside a few sky σ, leaving the fit on
+//! flat sky where the slope is barely determined. The window here is each pair's expected residual
+//! instead, sky noise plus the seed's gain scatter times the pair's distance from the median. The
+//! seed is the median ratio over the lever-arm pairs themselves, so a star is kept unless its ratio
+//! is out of line with the others' (a saturated or variable one), and a satellite trail or a
+//! mis-registered corner is still cut.
 
 use common::CancelToken;
 

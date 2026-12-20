@@ -7,15 +7,14 @@
     )
 )]
 
-//! Thin-Plate Spline (TPS) distortion modeling.
-//!
-//! Smooth RBF interpolation that minimizes "bending energy":
+//! Thin-Plate Spline (TPS) distortion modeling: smooth RBF interpolation that minimizes bending
+//! energy, for non-radial or non-uniform distortion.
 //!
 //! ```text
 //! f(x,y) = a₀ + a₁x + a₂y + Σᵢ wᵢ U(||(x,y) - (xᵢ,yᵢ)||)
 //! ```
 //!
-//! where U(r) = r² log(r). Use when distortion is non-radial or non-uniform.
+//! where U(r) = r² log(r).
 
 mod distortion_map;
 
@@ -25,8 +24,8 @@ use nalgebra::{DMatrix, DVector};
 
 use crate::registration::point_normalization::PointNormalization;
 
-/// The pivot below which the spline's system is singular. Its coordinates are normalized to about
-/// `[-1, 1]`, so its entries are of order 1, and a pivot 1e-12 of that is a rank's rounding.
+/// The pivot below which the spline's system is singular. Coordinates are normalized to about
+/// `[-1, 1]`, so entries are of order 1 and a pivot 1e-12 of that is a rank's rounding.
 const SINGULAR_THRESHOLD: f64 = 1e-12;
 
 /// Configuration for thin-plate spline fitting.
@@ -36,28 +35,23 @@ const SINGULAR_THRESHOLD: f64 = 1e-12;
 /// positions want λ > 0.
 #[derive(Debug, Clone, Copy)]
 struct TpsConfig {
-    /// Regularization parameter (λ). Higher values produce smoother interpolation that passes
-    /// less close to the control points.
+    /// Regularization parameter (λ). Higher values smooth more and pass less close to the control
+    /// points.
     regularization: f64,
 }
 
-/// Thin-plate spline for 2D coordinate transformation.
-///
-/// This implements a smooth, non-rigid transformation that can model
-/// local distortions in optical systems.
+/// Thin-plate spline for 2D coordinate transformation, modeling local distortions in optical
+/// systems.
 #[derive(Debug, Clone)]
 struct ThinPlateSpline {
-    /// Control points in normalized coordinates
     control_points: Vec<DVec2>,
-    /// Weights for the radial basis functions (x-direction)
     weights_x: Vec<f64>,
-    /// Weights for the radial basis functions (y-direction)
     weights_y: Vec<f64>,
-    /// Affine coefficients for x: a0 + a1*x + a2*y (in normalized space)
+    /// Affine coefficients for x: a0 + a1*x + a2*y, in normalized space.
     affine_x: [f64; 3],
-    /// Affine coefficients for y: b0 + b1*x + b2*y (in normalized space)
+    /// Affine coefficients for y: b0 + b1*x + b2*y, in normalized space.
     affine_y: [f64; 3],
-    /// Coordinate normalization the control points and coefficients are expressed in
+    /// Coordinate normalization the control points and coefficients are expressed in.
     norm: PointNormalization,
 }
 
@@ -76,7 +70,7 @@ impl ThinPlateSpline {
         }
 
         // Coordinates in [-1, 1] condition the system: the kernel r²·ln(r) amplifies scale
-        // differences (r = 7200 gives ~4.6e8 while the affine terms are O(6000)).
+        // differences (r = 7200 gives ~4.6e8 against affine terms of O(6000)).
         let norm = compute_normalization(source_points);
 
         let src_norm: Vec<DVec2> = source_points.iter().map(|&p| norm.normalize(p)).collect();
@@ -86,13 +80,11 @@ impl ThinPlateSpline {
         // [K + λI  P] [w]   [v]
         // [Pᵀ      0] [a] = [0]
         // with K[i,j] = U(‖p_i − p_j‖), P[i,:] = [1, x_i, y_i], w the RBF weights and a the
-        // affine coefficients.
-        // Row-major and contiguous, as the solver takes it; a row of `Vec`s would allocate per row.
+        // affine coefficients. Row-major and contiguous, as the solver takes it.
         let matrix_size = n + 3;
         let mut matrix = vec![0.0; matrix_size * matrix_size];
         let at = |row: usize, col: usize| row * matrix_size + col;
 
-        // K, the upper-left n×n block.
         for i in 0..n {
             for j in 0..n {
                 matrix[at(i, j)] = if i == j {
@@ -103,7 +95,6 @@ impl ThinPlateSpline {
             }
         }
 
-        // P, the upper-right n×3 block, and Pᵀ, the lower-left 3×n.
         for i in 0..n {
             let p = src_norm[i];
             matrix[at(i, n)] = 1.0;
@@ -121,7 +112,6 @@ impl ThinPlateSpline {
             })
         };
 
-        // One factorization by partial pivoting, solved per axis.
         let lu = DMatrix::from_row_slice(matrix_size, matrix_size, &matrix).lu();
         if lu
             .u()
@@ -150,13 +140,11 @@ impl ThinPlateSpline {
         })
     }
 
-    /// The spline at `p`, in pixels.
     fn transform(&self, p: DVec2) -> DVec2 {
         self.transform_normalized(self.norm.normalize(p))
     }
 
-    /// The spline at `pn`, a point already in the normalized coordinates the fit is held in, in
-    /// pixels.
+    /// The spline at `pn`, a point already in the fit's normalized coordinates, in pixels.
     fn transform_normalized(&self, pn: DVec2) -> DVec2 {
         let affine_coeffs_x = DVec2::new(self.affine_x[1], self.affine_x[2]);
         let affine_coeffs_y = DVec2::new(self.affine_y[1], self.affine_y[2]);
@@ -174,10 +162,7 @@ impl ThinPlateSpline {
         points.iter().map(|&p| self.transform(p)).collect()
     }
 
-    /// Compute the bending energy of the spline.
-    ///
-    /// Lower values indicate smoother interpolation. This is useful for
-    /// comparing different TPS fits or for choosing regularization parameters.
+    /// The bending energy of the spline; lower is smoother.
     fn bending_energy(&self) -> f64 {
         let n = self.control_points.len();
         let mut energy = 0.0;
@@ -205,14 +190,10 @@ impl ThinPlateSpline {
         &self.control_points
     }
 
-    /// Compute the residuals at the control points.
-    ///
-    /// Returns the distance between the transformed source points
-    /// and the original target points. With zero regularization,
-    /// these should be very close to zero.
+    /// The distance between the transformed source points and the target points; near zero with
+    /// zero regularization.
     fn compute_residuals(&self, target_points: &[DVec2]) -> Vec<f64> {
-        // The control points are held normalized, so they are evaluated as they are, without a
-        // round trip through pixels.
+        // Control points are held normalized, so no round trip through pixels.
         self.control_points
             .iter()
             .zip(target_points.iter())
@@ -222,7 +203,7 @@ impl ThinPlateSpline {
 }
 
 /// Fit the coordinate normalization to a set of points: the bounding-box midpoint as center,
-/// half the larger box dimension as scale (so normalized coords are in ~[-1, 1]).
+/// half the larger box dimension as scale, so normalized coordinates are in ~[-1, 1].
 fn compute_normalization(points: &[DVec2]) -> PointNormalization {
     let mut min = DVec2::new(f64::MAX, f64::MAX);
     let mut max = DVec2::new(f64::MIN, f64::MIN);
@@ -238,9 +219,7 @@ fn compute_normalization(points: &[DVec2]) -> PointNormalization {
     PointNormalization::new(center, scale)
 }
 
-/// TPS radial basis function: U(r) = r² log(r)
-///
-/// For r = 0, we define U(0) = 0 (the limit as r → 0).
+/// TPS radial basis function: U(r) = r² log(r), with U(0) = 0 (the limit as r → 0).
 #[inline]
 fn tps_kernel(r: f64) -> f64 {
     if r < 1e-10 { 0.0 } else { r * r * r.libm_ln() }

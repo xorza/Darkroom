@@ -13,7 +13,6 @@ use crate::star_detection::centroid::stamp::{MAX_STAMP_SIZE, StampAt};
 #[derive(Debug)]
 pub(super) struct WindowedStamp<'a> {
     residual: &'a Buffer2<f32>,
-    /// The stamp's top-left pixel.
     origin: USizeVec2,
     size: usize,
     pos: DVec2,
@@ -22,8 +21,7 @@ pub(super) struct WindowedStamp<'a> {
     col_offsets: [f64; MAX_STAMP_SIZE],
 }
 
-/// One row of a [`WindowedStamp`]: its pixels, their window weight along y and offset from the
-/// centre.
+/// One row of a [`WindowedStamp`]: its pixels, window weight along y and offset from the centre.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct WindowedRow<'a> {
     pub(super) pixels: &'a [f32],
@@ -32,7 +30,7 @@ pub(super) struct WindowedRow<'a> {
 }
 
 /// The windowed moments of the signal about a stamp's centre: `Σw·v` and its first and second
-/// moments in the offsets from the centre.
+/// moments in the offsets.
 #[derive(Debug, Default)]
 pub(super) struct Moments {
     weight: f64,
@@ -74,7 +72,6 @@ impl<'a> WindowedStamp<'a> {
         })
     }
 
-    /// Each row of the stamp, top to bottom.
     pub(super) fn rows(&self) -> impl Iterator<Item = WindowedRow<'a>> + '_ {
         (self.origin.y..self.origin.y + self.size).map(|y| {
             let dy = y as f64 - self.pos.y;
@@ -86,12 +83,10 @@ impl<'a> WindowedStamp<'a> {
         })
     }
 
-    /// Each column's window weight along x, left to right.
     pub(super) fn col_weights(&self) -> &[f64] {
         &self.col_weights[..self.size]
     }
 
-    /// Each column's offset from the centre, left to right.
     pub(super) fn col_offsets(&self) -> &[f64] {
         &self.col_offsets[..self.size]
     }
@@ -126,17 +121,14 @@ impl Moments {
         (moments.weight > 0.0).then_some(moments)
     }
 
-    /// `Σw·v`, positive.
     pub(super) const fn weight(&self) -> f64 {
         self.weight
     }
 
-    /// The windowed mean offset from the centre.
     pub(super) fn mean(&self) -> DVec2 {
         DVec2::new(self.x, self.y) / self.weight
     }
 
-    /// The windowed second moments about the stamp's centre.
     pub(super) const fn about_centre(&self) -> Cov2 {
         Cov2 {
             xx: self.xx / self.weight,
@@ -145,7 +137,6 @@ impl Moments {
         }
     }
 
-    /// The windowed covariance about the windowed mean.
     pub(super) fn about_mean(&self) -> Cov2 {
         let mean = self.mean();
         let centre = self.about_centre();

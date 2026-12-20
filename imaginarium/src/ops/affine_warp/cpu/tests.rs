@@ -14,13 +14,11 @@ fn image_f32(size: USize2, fmt: ColorFormat, values: &[f32]) -> InterleavedImage
     InterleavedImage::new_with_data(InterleavedDesc::new(size, fmt), bytes).unwrap()
 }
 
-/// Identity transform is a bit-exact copy for every format and both filters:
-/// bilinear at integer source coordinates collapses to the source pixel.
+/// Identity is a bit-exact copy for every format and both filters.
 #[test]
 fn test_identity_is_exact_all_formats() {
     for &filter in &[FilterMode::Nearest, FilterMode::Bilinear] {
         for format in ColorFormat::ALL {
-            // Non-power-of-two dimensions to exercise edge rows/columns.
             let input = create_test_image(format, USize2::new(13, 7), 0);
             let mut output = InterleavedImage::new_zeroed(input.desc());
 
@@ -121,8 +119,7 @@ fn test_rgba_alpha_is_interpolated() {
     assert_eq!(out, &[0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
 }
 
-/// A transform that maps every output pixel outside the input yields zeros
-/// (including alpha), for every format.
+/// A transform that maps every output pixel outside the input yields zeros, alpha included.
 #[test]
 fn test_fully_out_of_bounds_is_zero_all_formats() {
     for format in ColorFormat::ALL {
@@ -140,8 +137,7 @@ fn test_fully_out_of_bounds_is_zero_all_formats() {
     }
 }
 
-/// Nearest and bilinear produce different results when upsampling a gradient,
-/// confirming the filter parameter actually changes behavior.
+/// Nearest and bilinear differ when upsampling a gradient.
 #[test]
 fn test_filter_modes_differ_on_upscale() {
     let input = image_u8(USize2::new(2, 1), ColorFormat::MONO_U8, vec![0, 100]);

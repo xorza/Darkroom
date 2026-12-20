@@ -93,8 +93,7 @@ pub use serde::{DeserializeError, SerializeError};
 pub use usize_rect2::USizeRect2;
 pub use usize2::USize2;
 
-/// Whether this build has debug assertions on: the one switch every debug-only self-check in the
-/// workspace is gated on.
+/// Whether this build has debug assertions on: the one switch every debug-only self-check uses.
 pub const fn is_debug() -> bool {
     cfg!(debug_assertions)
 }

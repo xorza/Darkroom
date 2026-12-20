@@ -18,11 +18,10 @@ use crate::mcp::connection::UNANSWERED_MAX;
 use crate::mcp::content::{Content, ToolAnswer};
 use crate::mcp::server_end::ServerEnd;
 
-/// The last panic of each editor thread, by thread, which the panic hook writes. The hook is the
-/// process's own, so its record is a global too: installed once, in front of the hook before it.
+/// The last panic of each editor thread, written by the panic hook. The hook is the process's own,
+/// so its record is global too: installed once, in front of the hook before it.
 static PANICS: OnceLock<Mutex<HashMap<ThreadId, Option<String>>>> = OnceLock::new();
 
-/// A tool's work on the session, answered with its content or the error the agent reads.
 pub(crate) struct Job(Box<RunJob>);
 
 type RunJob = dyn FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send;
@@ -42,14 +41,11 @@ pub(crate) struct SessionThread {
 #[derive(Debug, Clone)]
 pub(crate) struct Tasks(SyncSender<Posted>);
 
-/// What the editor's thread takes.
 enum Posted {
     Task(Box<dyn FnOnce(&mut Session) + Send>),
-    /// The server is done with the session.
     Stop,
 }
 
-/// The editor's thread ended, and takes no task.
 #[derive(Debug)]
 pub(crate) struct SessionGone;
 
@@ -62,7 +58,6 @@ pub(crate) enum Session {
     Ended(Ended),
 }
 
-/// A session that has not ended.
 #[derive(Debug)]
 pub(crate) struct Live {
     driver: Driver,
@@ -70,14 +65,10 @@ pub(crate) struct Live {
     ends: SyncSender<ServerEnd>,
 }
 
-/// Why a session ended.
 #[derive(Clone, Debug)]
 pub(crate) enum Ended {
-    /// The editor panicked, with this message and location.
     Panic(String),
-    /// An action asked the editor to quit, as File ▸ Quit or Ctrl+Q do.
     Quit,
-    /// The window the session drove closed.
     Closed,
 }
 
@@ -100,7 +91,6 @@ impl fmt::Debug for Job {
 }
 
 impl Tasks {
-    /// Run `task` on the editor's thread, after the tasks before it.
     pub(crate) fn post(
         &self,
         task: impl FnOnce(&mut Session) + Send + 'static,
@@ -147,14 +137,12 @@ impl SessionThread {
         &self.tasks
     }
 
-    /// End the session because its window closed, and wait until its driver, with the session
-    /// directory, is gone: the process ends with the window, and would leave the directory
-    /// behind. A session that already ended has nothing to end.
+    /// End the session because its window closed, and wait until its driver and session directory
+    /// are gone: the process ends with the window and would leave the directory behind.
     pub(crate) fn close(&self) {
         self.run_and_wait(|session| session.end(Ended::Closed));
     }
 
-    /// Wait until the tasks posted so far have run.
     pub(crate) fn settle(&self) {
         self.run_and_wait(|_| {});
     }
@@ -196,7 +184,6 @@ pub(crate) fn launch(
     Ok(driver)
 }
 
-/// Run tasks until the server stops the session.
 fn run(tasks: &Receiver<Posted>, mut session: Session) {
     while let Ok(Posted::Task(task)) = tasks.recv() {
         task(&mut session);
@@ -256,14 +243,13 @@ impl Session {
         Ok(driver)
     }
 
-    /// End the session an action quit, as a window closes when its editor quits.
     pub(crate) fn quit(&mut self) {
         self.end(Ended::Quit);
     }
 
     /// End a live session for `why`, and tell the server once its driver is dropped. A drop that
-    /// panics ends it by that panic, unless a panic ended it already: that state is broken, and
-    /// the first panic is the cause. A session already ended keeps the reason it ended for.
+    /// panics ends it by that panic unless the session ended already; that state is broken and the
+    /// first panic is the cause.
     fn end(&mut self, why: Ended) {
         let Live { driver, ends } = match mem::replace(self, Self::Ended(why.clone())) {
             Self::Live(live) => *live,

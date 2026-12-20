@@ -11,12 +11,10 @@ use common::USize2;
 use glam::USizeVec2;
 
 /// The color filter over a sensor's photosites, anchored at the origin of the image data it
-/// accompanies. The one sensor-pattern type: a frame with no filter is [`CfaType::Mono`].
+/// accompanies. A frame with no filter is [`CfaType::Mono`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CfaType {
-    /// No CFA pattern (monochrome sensor)
     Mono,
-    /// A mosaic of color filters
     Mosaic(Mosaic),
 }
 
@@ -25,8 +23,7 @@ impl CfaType {
     pub(crate) const MAX_PERIOD: usize = 6;
 
     /// The color slot of the photosite at `pos`: its
-    /// [`CfaColor::idx`](crate::image::cfa::cfa_color::CfaColor::idx) under a mosaic, and 0,
-    /// the one slot, on a mono sensor.
+    /// [`CfaColor::idx`](crate::image::cfa::cfa_color::CfaColor::idx) under a mosaic, 0 on mono.
     #[inline(always)]
     pub const fn slot_at(&self, pos: USizeVec2) -> usize {
         match self {
@@ -35,7 +32,6 @@ impl CfaType {
         }
     }
 
-    /// The mosaic of colors, `None` on a mono sensor.
     pub const fn mosaic(self) -> Option<Mosaic> {
         match self {
             Self::Mono => None,
@@ -43,7 +39,6 @@ impl CfaType {
         }
     }
 
-    /// The pattern's period on each axis: `slot_at` repeats every `period` pixels.
     pub(crate) const fn period(&self) -> usize {
         match self {
             Self::Mono => 1,
@@ -53,8 +48,7 @@ impl CfaType {
 
     /// The rows of a `size` mosaic a statistic samples so each color keeps at most about
     /// `per_color` samples: whole periods of the pattern's rows, one period in every `step`. A
-    /// step over single rows would skip whole rows of the pattern wherever it shares a factor with
-    /// the period, and with them every photosite of a color only those rows hold.
+    /// step over single rows would skip every photosite of a color that only some rows hold.
     pub(crate) fn sampled_rows(
         &self,
         size: USize2,
@@ -65,13 +59,11 @@ impl CfaType {
         (0..size.height).filter(move |y| (y / period).is_multiple_of(step))
     }
 
-    /// The number of distinct color channels: 1 for mono, 3 for a mosaic.
     pub const fn color_count(&self) -> usize {
         self.color_layout().count()
     }
 
-    /// The planes the pattern's colors make: one for a mono sensor, red, green and blue for a
-    /// mosaic.
+    /// The planes the pattern's colors make: one for mono, red, green and blue for a mosaic.
     pub const fn color_layout(&self) -> ChannelLayout {
         match self {
             Self::Mono => ChannelLayout::Mono,
@@ -79,8 +71,7 @@ impl CfaType {
         }
     }
 
-    /// How many photosites of each color, by [`Self::slot_at`]'s index, a sensor of `size`
-    /// holds.
+    /// How many photosites of each color, by [`Self::slot_at`]'s index, a sensor of `size` holds.
     pub(crate) fn photosites_per_color(&self, size: USize2) -> ArrayVec<usize, 3> {
         (0..self.color_count())
             .map(|color| ColorRaster::new(self, size, color).count())

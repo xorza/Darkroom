@@ -14,10 +14,8 @@ fn light(positive: f32, negative: f32) -> LobeSums {
     }
 }
 
-/// Each branch of PixInsight's rule at threshold 0.3, on weights `wₚ = 1.6`, `wₙ = −0.6`
-/// (total 1), by hand:
-/// - `r = 0.5/2 = 0.25 ≤ 0.3`: the plain kernel, `(2 − 0.5)/1 = 1.5`, without asking for the
-///   lobe weights.
+/// Each branch of PixInsight's rule at threshold 0.3, on weights `wₚ = 1.6`, `wₙ = −0.6` (total 1):
+/// - `r = 0.5/2 = 0.25 ≤ 0.3`: the plain kernel, `(2 − 0.5)/1 = 1.5`, without the lobe weights.
 /// - `r = 1/2 = 0.5`: `c = 1 − (0.2/0.7)² = 45/49`, so `(2 − 45/49)/(1.6 − 0.6·45/49)` =
 ///   `(53/49)/(51.4/49)` = `53/51.4`.
 /// - `r = 2.5/2 ≥ 1`: the positive lobes' mean, `2/1.6 = 1.25`.

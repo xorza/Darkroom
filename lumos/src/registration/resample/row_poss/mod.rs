@@ -14,16 +14,15 @@ use common::USize2;
 /// A row of a model without SIP is affine in `x` in its numerators and, for a homography, its
 /// denominator, so the row's `y` terms are taken once and each pixel adds its `x` terms. The
 /// arithmetic is [`WarpTransform::apply`]'s, operation for operation, so the positions are the
-/// same bits. A SIP correction is not affine in `x`, but along one row it is a polynomial in `x`
-/// alone ([`SipPolynomial::row`](crate::registration::distortion::sip::SipPolynomial::row)).
+/// same bits. A SIP correction is a polynomial in `x` alone along one row
+/// ([`SipPolynomial::row`](crate::registration::distortion::sip::SipPolynomial::row)).
 #[derive(Debug, Default)]
 pub(super) struct RowPoss {
     poss: Vec<Option<SourcePos>>,
 }
 
 impl RowPoss {
-    /// Fill with the positions output row `y` samples in a `source`-sized image, the output frame
-    /// the source's size.
+    /// Fill with the positions output row `y` samples in a `source`-sized image.
     pub(super) fn fill(&mut self, y: usize, transform: &WarpTransform, source: USize2) {
         let width = source.width;
         self.poss.clear();

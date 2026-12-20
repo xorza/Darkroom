@@ -20,7 +20,6 @@ pub struct Logger {
     ring: Option<LogRing>,
 }
 
-/// Where a [`Logger`] writes its lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogOutput {
     /// The process's stderr, colored when it is a terminal and `NO_COLOR` is unset or empty
@@ -129,7 +128,6 @@ impl Output {
         Self { filter, to, color }
     }
 
-    /// A clock before 1970 writes the epoch's time.
     fn write(&self, level: Level, target: &str, line: &LogLine) {
         let since_epoch = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -162,7 +160,6 @@ impl Subscriber for Logger {
         Some(self.max_level())
     }
 
-    /// Never called: [`Self::enabled`] refuses every span.
     fn new_span(&self, _span: &Attributes<'_>) -> Id {
         Id::from_u64(1)
     }

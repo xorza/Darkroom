@@ -1,5 +1,5 @@
-//! One node's blob: where it lives, the digest it is stored under, and every
-//! read, probe and write of it.
+//! One node's blob: where it lives, the digest it is stored under, and every read, probe and
+//! write of it.
 
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write as _};
@@ -23,10 +23,10 @@ use crate::identity::program_id::ProgramId;
 /// Where one node's blob lives, the node it holds values of, and the digest it must be stored
 /// under: every read, probe and write of that blob goes through here.
 ///
-/// Each operation is one closure on the blocking pool over `std` I/O, and takes the target by
-/// value into it: a `tokio::fs::File` hops to the pool for each read of at most 2 MiB and copies
-/// it once more, and a codec's many small reads and writes would each pay that hop. Refused:
-/// buffering the `tokio` file, which keeps the hop per refill.
+/// Each operation is one closure on the blocking pool over `std` I/O, taking the target by value:
+/// a `tokio::fs::File` hops to the pool per read and copies once more, and a codec's many small
+/// reads and writes would each pay that hop. Refused: buffering the `tokio` file, which keeps the
+/// hop per refill.
 #[derive(Debug)]
 pub(crate) struct BlobTarget {
     pub(super) path: PathBuf,
@@ -58,11 +58,9 @@ impl OpenBlob {
 }
 
 impl BlobTarget {
-    /// Whether this blob can serve `demand` — the reuse verdict without the decode. Header-only
-    /// (magic, version, digest, arity, codec versions, per-output coverage), so it can be answered
-    /// before the run commits to reusing the node; [`read`](Self::read) decodes the body later.
-    /// Any read or framing failure reads as "cannot serve" — the node then runs and republishes
-    /// the blob.
+    /// Whether this blob can serve `demand`: the reuse verdict without the decode. Header-only
+    /// (magic, version, digest, arity, codec versions, per-output coverage). Any read or framing
+    /// failure reads as "cannot serve", and the node then runs and republishes the blob.
     pub(crate) async fn covers_demand(
         self,
         codecs: Arc<Codecs>,
@@ -80,10 +78,9 @@ impl BlobTarget {
         .expect("a blob operation ends before its runtime")
     }
 
-    /// The values that serve `demand`, or `None`. The header is read again, beside the body, so
-    /// the load holds the file as it is now and not as the probe saw it. A blob that would not
-    /// decode, or whose payload no longer hashes as written, is removed, so the next run
-    /// recomputes rather than meet it again.
+    /// The values that serve `demand`, or `None`. The header is read again beside the body, so the
+    /// load holds the file as it is now. A blob that would not decode, or whose payload no longer
+    /// hashes as written, is removed so the next run recomputes.
     pub(crate) async fn read(
         self,
         codecs: Arc<Codecs>,
@@ -95,8 +92,8 @@ impl BlobTarget {
     }
 
     fn read_blocking(&self, codecs: &Codecs, demand: &[OutputDemand]) -> Option<OutputSnapshot> {
-        // This runs after something already promised the blob is there, so a filesystem that will
-        // not answer is worth reporting; a plain absence still is not.
+        // Something already promised the blob is there, so an unanswering filesystem is worth
+        // reporting; a plain absence is not.
         let mut blob = match self.open() {
             Ok(Some(blob)) => blob,
             Ok(None) => return None,
@@ -128,12 +125,10 @@ impl BlobTarget {
     /// blob when the caller has no reuse verdict.
     ///
     /// Values holding a type `codecs` cannot encode are
-    /// [`Unsupported`](StoreOutcome::Unsupported) before any I/O: the verdict
-    /// is the values' alone, so no file is opened, created or written for it.
+    /// [`Unsupported`](StoreOutcome::Unsupported) before any I/O.
     ///
-    /// Answers rather than logs: this runs after every node of every run, and also from a flush a
-    /// user clicked for, so only the caller knows whether a skipped or failed write is worth
-    /// telling a human — see [`StoreOutcome`].
+    /// Answers rather than logs: this also runs from a user-requested flush, so only the caller
+    /// knows whether a skipped or failed write is worth telling a human; see [`StoreOutcome`].
     pub(crate) async fn store(
         self,
         codecs: Arc<Codecs>,
@@ -158,8 +153,7 @@ impl BlobTarget {
             return Ok(StoreOutcome::AlreadyCovered);
         }
         let path = || self.path.clone();
-        // The directory is created only when a write finds it missing (the first write under a new
-        // root, or after the root was removed), so every other write costs no directory syscall.
+        // Created only when a write finds it missing, so other writes cost no directory syscall.
         let file = match AtomicFile::new(&self.path, PublicationMode::Cache) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 self.create_dir()?;
@@ -201,12 +195,11 @@ impl BlobTarget {
         Ok(StoreOutcome::Published)
     }
 
-    /// Delete a blob whose body would not decode, so the next run recomputes instead of meeting
-    /// the same unreadable frame.
+    /// Delete a blob whose body would not decode, so the next run recomputes.
     ///
-    /// A probe is header-only, so a blob with an intact header and a corrupt body goes on passing
-    /// the reuse check — every run would prune the producer cone and fail the same decode. A
-    /// removal that fails is therefore reported: nothing here can force the unlink through.
+    /// A probe is header-only, so a blob with an intact header and a corrupt body keeps passing the
+    /// reuse check and every run fails the same decode. A removal that fails is reported, as
+    /// nothing here can force the unlink through.
     fn delete(&self) {
         if let Err(error) = fs::remove_file(&self.path)
             && error.kind() != io::ErrorKind::NotFound
@@ -219,7 +212,6 @@ impl BlobTarget {
         }
     }
 
-    /// Create the directory the blob lives in.
     fn create_dir(&self) -> Result<(), StoreError> {
         let Some(parent) = self
             .path
@@ -236,9 +228,8 @@ impl BlobTarget {
 
     /// Open the blob and measure it, the one way every reader above starts.
     ///
-    /// `Ok(None)` is the ordinary absence — nothing written under this target yet — while `Err`
-    /// is a filesystem that would not answer. Both mean "cannot serve"; only whether that is
-    /// worth reporting differs, and that is the caller's to decide.
+    /// `Ok(None)` is the ordinary absence; `Err` is a filesystem that would not answer. Both mean
+    /// "cannot serve"; whether to report is the caller's call.
     fn open(&self) -> io::Result<Option<OpenBlob>> {
         let file = match fs::open(&self.path) {
             Ok(file) => file,

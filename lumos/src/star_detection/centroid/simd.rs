@@ -6,19 +6,18 @@
 //! kernels integrate the profile over it by the fit's [`PixelQuadrature`]: the value and the
 //! Jacobian row are the weighted sums over the nodes, `wᵢ·wⱼ` fused into each, in the order
 //! [`PixelQuadrature::integrate`] sums them. Both kernels take the residual from that one
-//! evaluation, so the χ² the step test reads and the χ² the normal equations carry agree; the χ²
-//! kernel leaves the Jacobian unused, and the compiler drops it.
+//! evaluation, so the χ² the step test reads and the one the normal equations carry agree; the χ²
+//! kernel leaves the Jacobian unused and the compiler drops it.
 //!
-//! An unweighted fit is a fit at unit weight, without the multiplies: `fma(1·j, j, h)` and
-//! `fma(j, j, h)` are one value. The last, partial vector pads its samples with zeros and its
-//! weights with zeros, so the padding lanes add exact zeros wherever the model is finite there.
+//! An unweighted fit is a fit at unit weight without the multiplies: `fma(1·j, j, h)` and
+//! `fma(j, j, h)` are one value. The last, partial vector pads samples and weights with zeros, so
+//! the padding lanes add exact zeros wherever the model is finite there.
 
 use crate::math::lm_controller::NormalEquations;
 use crate::math::pixel_quadrature::{MAX_ORDER, PixelQuadrature};
 use crate::star_detection::centroid::profile_problem::FitData;
 use simd::{F64_LANES, F64x4, Isa, Kernel};
 
-/// One vector of a stamp's samples: positions and values.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Lanes<V> {
     pub(super) x: V,
@@ -26,29 +25,24 @@ pub(super) struct Lanes<V> {
     pub(super) z: V,
 }
 
-/// The model at one vector of points: its value `f`, and the whole Jacobian row `∂f/∂p`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Sample<V, const N: usize> {
     pub(super) value: V,
     pub(super) jacobian: [V; N],
 }
 
-/// A model of `N` parameters at fixed values, as the batch kernels evaluate it.
 pub(super) trait BatchModel<const N: usize>: Copy {
-    /// The model's per-step constants, splat across one Isa's lanes.
     type Profile<S: Isa>: LaneProfile<S, N>;
 
     fn profile<S: Isa>(self, isa: S) -> Self::Profile<S>;
 }
 
-/// A model evaluated lane by lane on one Isa.
 pub(super) trait LaneProfile<S: Isa, const N: usize>: Copy {
     /// The value and the Jacobian row at four points. Every implementation is
     /// `#[inline(always)]`.
     fn sample(self, isa: S, x: S::F64, y: S::F64) -> Sample<S::F64, N>;
 }
 
-/// A [`PixelQuadrature`]'s nodes and weights, splat across one Isa's lanes.
 #[derive(Debug, Clone, Copy)]
 struct PixelNodes<V> {
     order: usize,
@@ -77,7 +71,6 @@ impl<V: F64x4> PixelNodes<V> {
         nodes
     }
 
-    /// `profile` integrated over the pixels centred at `[x, y]`.
     #[inline(always)]
     fn integrate<S: Isa<F64 = V>, P: LaneProfile<S, N>, const N: usize>(
         &self,
@@ -106,7 +99,6 @@ impl<V: F64x4> PixelNodes<V> {
     }
 }
 
-/// The normal equations for one Levenberg-Marquardt step over the whole stamp.
 #[derive(Debug)]
 pub(super) struct NormalEquationsKernel<'a, M, const N: usize> {
     pub(super) model: M,
@@ -132,7 +124,6 @@ impl<M: BatchModel<N>, const N: usize> Kernel for NormalEquationsKernel<'_, M, N
     }
 }
 
-/// The (weighted) residual sum of squares over the whole stamp.
 #[derive(Debug)]
 pub(super) struct Chi2Kernel<'a, M, const N: usize> {
     pub(super) model: M,
@@ -155,12 +146,10 @@ impl<M: BatchModel<N>, const N: usize> Kernel for Chi2Kernel<'_, M, N> {
     }
 }
 
-/// A kernel's per-vector step, fed every sample of a stamp by [`LaneSink::feed`].
 trait LaneSink<S: Isa> {
-    /// Take one vector of samples at `weight` per lane; `None` is unit weight.
     fn sample(&mut self, isa: S, lanes: Lanes<S::F64>, weight: Option<S::F64>);
 
-    /// Every sample of `data`, [`F64_LANES`] at a time, the last, partial vector zero-padded.
+    /// Every sample of `data`, [`F64_LANES`] at a time, the last vector zero-padded.
     #[inline(always)]
     fn feed(&mut self, isa: S, data: FitData<'_>) {
         let (x, x_tail) = data.x.as_chunks::<F64_LANES>();
@@ -205,7 +194,6 @@ fn load<S: Isa>(isa: S, [x, y, z]: [&[f64; F64_LANES]; 3]) -> Lanes<S::F64> {
     }
 }
 
-/// χ² alone: `Σ w·r²`.
 #[derive(Debug)]
 struct Chi2Sum<P, V, const N: usize> {
     profile: P,
@@ -229,8 +217,8 @@ impl<S: Isa, P: LaneProfile<S, N>, const N: usize> LaneSink<S> for Chi2Sum<P, S:
     }
 }
 
-/// The normal equations' running sums, lane by lane: χ², the gradient `Σ w·j·r`, and the upper
-/// triangle of the Hessian `Σ w·jᵀj`.
+/// The normal equations' running sums, lane by lane: χ², the gradient `Σ w·j·r`, and the Hessian's
+/// upper triangle `Σ w·jᵀj`.
 #[derive(Debug)]
 struct NormalSums<P, V, const N: usize> {
     profile: P,
@@ -241,7 +229,6 @@ struct NormalSums<P, V, const N: usize> {
 }
 
 impl<P, V: F64x4, const N: usize> NormalSums<P, V, N> {
-    /// The lanes folded, and the Hessian's lower triangle mirrored from the upper.
     #[inline(always)]
     fn finish(self) -> NormalEquations<N> {
         let mut equations = NormalEquations {
@@ -294,7 +281,6 @@ pub(crate) mod internals {
     use crate::star_detection::centroid::simd::{BatchModel, Chi2Kernel, NormalEquationsKernel};
     use simd::IsaTier;
 
-    /// Every entry's bits, Hessian then gradient then χ².
     fn bits<const N: usize>(equations: &NormalEquations<N>) -> Vec<u64> {
         equations
             .hessian
@@ -366,7 +352,6 @@ pub(crate) mod internals {
         }
     }
 
-    /// The first `n` samples of `stamp`, at the first `n` of `weights`.
     fn prefix<'a>(stamp: FitData<'a>, n: usize, weights: Option<&'a [f64]>) -> FitData<'a> {
         FitData::new(
             [&stamp.x[..n], &stamp.y[..n], &stamp.z[..n]],

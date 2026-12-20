@@ -1,13 +1,10 @@
-//! The [`RunSinks`](crate::graph::node::special::SpecialNode::RunSinks) special
-//! node: an event sink with no data ports. When an event it subscribes to fires, the engine
-//! seeds the run with *every* sink node, re-running the whole graph, rather than its own
-//! (empty) data cone.
+//! The [`RunSinks`](crate::graph::node::special::SpecialNode::RunSinks) special node: an event
+//! sink with no data ports. When an event it subscribes to fires, the engine seeds the run with
+//! *every* sink node, re-running the whole graph.
 //!
-//! It is a `sink` because a func has a trigger only as a sink (the editor renders one for sinks
-//! alone, and `collect_roots` seeds runs from them). A normal sink
-//! subscriber runs its own upstream cone; this one has none, so the planner promotes its firing
-//! into a full sink run (see `exec::schedule::RunSchedule::collect_roots`). Its lambda is a
-//! no-op, but the node still runs so it lights up in the editor like any other sink.
+//! It is a `sink` because a func has a trigger only as a sink. The planner promotes its firing
+//! into a full sink run (see `exec::schedule::RunSchedule::collect_roots`); its lambda is a
+//! no-op, but the node still runs so it lights up in the editor.
 
 use std::sync::LazyLock;
 

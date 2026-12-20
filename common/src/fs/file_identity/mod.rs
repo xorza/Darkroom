@@ -38,8 +38,8 @@ pub struct FileId {
 }
 
 impl FileIdentity {
-    /// The identity of the file `path` names, following a symlink to its target, with everything
-    /// the system states of it.
+    /// The identity of the file `path` names, following a symlink, with everything the system
+    /// states of it.
     pub fn of(path: &Path) -> io::Result<Self> {
         let observed = platform::observe(path)?;
         Self::stated(&observed.metadata, observed.stated)
@@ -60,8 +60,8 @@ impl FileIdentity {
         })
     }
 
-    /// Every field in a fixed little-endian layout, a field the system did not state as a `0` byte
-    /// and one it did as a `1` before its value: what a digest keyed on the identity folds.
+    /// Every field in a fixed little-endian layout, an unstated field a `0` byte and a stated one a
+    /// `1` before its value: what a digest keyed on the identity folds.
     pub fn write_to(&self, mut write: impl FnMut(&[u8])) {
         write(&self.len.to_le_bytes());
         write(&self.mtime_ns.to_le_bytes());

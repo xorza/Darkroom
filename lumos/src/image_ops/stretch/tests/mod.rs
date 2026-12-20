@@ -18,8 +18,8 @@ fn median_of(v: &[f32]) -> f32 {
 }
 
 /// How far f32 `MTF(m, x) = (m − 1)x / ((2m − 1)x − m)` can sit from its exact value `v`: two
-/// roundings above the line, three in the denominator — which cancels by
-/// `κ = (|2m − 1|·x + m) / |(2m − 1)x − m|` — and the division, half an ulp each: `(3κ + 3)·ε/2`.
+/// roundings above the line, three in the denominator (which cancels by
+/// `κ = (|2m − 1|·x + m) / |(2m − 1)x − m|`) and the division, half an ulp each: `(3κ + 3)·ε/2`.
 fn mtf_bound(m: f32, x: f32, v: f32) -> f32 {
     let kappa = ((2.0 * m - 1.0).abs() * x + m) / ((2.0 * m - 1.0) * x - m).abs();
     (3.0 * kappa + 3.0) * f32::EPSILON / 2.0 * v
@@ -60,8 +60,7 @@ fn mtf_monotonic_increasing() {
 }
 
 /// The midtones balance that maps `x0` onto `t` is `MTF(t, x0)`: `MTF(MTF(t, x0), x0) = t`. The
-/// identity holds in f64 to its rounding; the f32 composition is the f64 one at the f32 `m` to
-/// [`mtf_bound`].
+/// f32 composition is the f64 one at the f32 `m` to [`mtf_bound`].
 #[test]
 fn mtf_self_inverse_identity() {
     let mtf64 = |m: f64, x: f64| ((m - 1.0) * x) / ((2.0 * m - 1.0) * x - m);
@@ -99,18 +98,17 @@ fn asinh_endpoints_and_monotonic() {
     }
 }
 
-/// The curve `asinh(x/β) / asinh(1/β)` in f64, at the f32 `β` the curve was built from.
 fn asinh_reference(beta: f32, x: f32) -> f64 {
     let beta = f64::from(beta);
     (f64::from(x) / beta).libm_asinh() / (1.0 / beta).libm_asinh()
 }
 
-/// The f32 curve rounds `1/β` and `x · (1/β)` (2ε on the numerator's argument, ε on the norm's,
-/// which `asinh` does not magnify), takes the kernels' `asinh` twice (2ε each), the reciprocal of
-/// the norm and the product (ε each): 9ε.
+/// The f32 curve rounds `1/β` and `x · (1/β)` (2ε on the numerator's argument, ε on the norm's),
+/// takes the kernels' `asinh` twice (2ε each), the reciprocal of the norm and the product (ε
+/// each): 9ε.
 const ASINH_EVAL_BOUND: f32 = 9.0 * f32::EPSILON;
 
-/// A smaller `β` lifts a faint value higher, and a large one nears the identity — at β = 1000,
+/// A smaller `β` lifts a faint value higher, and a large one nears the identity: at β = 1000,
 /// `x(1 + (1 − x²)/(6β²))` is 0.5 + 6e-8 at 0.5, inside one ulp. Hand-computed at β = 0.01:
 /// `f(0.1) = asinh(10)/asinh(100) = 2.998223/5.298342 = 0.565879`.
 #[test]
@@ -133,12 +131,11 @@ fn asinh_beta_controls_strength() {
     assert!((asinh_reference(0.01, 0.1) - 0.565_879).abs() < 1e-6);
 }
 
-/// Every reachable median lands on its target, down to the near-zero sky a background
-/// subtraction leaves. The solver bisects on the curve itself, and ends on adjacent f32 exponents
-/// `m = log₁₀ β` whose curves bracket the target; the result is one of the two. `|d ln g / d ln β|
-/// ≤ 1`, so one ulp of `m` moves the exact curve by at most `ln 10 · ulp(m)` relative, and `10^m`
-/// rounds on each side (2ε); each of the two f32 curves is within [`ASINH_EVAL_BOUND`] of its exact
-/// one: together `ln 10 · ulp(m) + 20ε` relative.
+/// Every reachable median lands on its target, down to the near-zero sky a background subtraction
+/// leaves. The solver bisects on the curve itself and ends on adjacent f32 exponents `m = log₁₀ β`
+/// whose curves bracket the target. `|d ln g / d ln β| ≤ 1`, so one ulp of `m` moves the exact
+/// curve by at most `ln 10 · ulp(m)` relative, and `10^m` rounds on each side (2ε); each f32 curve
+/// is within [`ASINH_EVAL_BOUND`] of its exact one: together `ln 10 · ulp(m) + 20ε` relative.
 #[test]
 fn solve_beta_hits_target_background() {
     for &(median, target) in &[
@@ -161,8 +158,7 @@ fn solve_beta_hits_target_background() {
 }
 
 /// A background at or below zero gives a brightening curve nothing to lift, and a median at or
-/// above the target cannot be brought down by one: both auto stretches report it instead of
-/// returning a curve that silently misses the target.
+/// above the target cannot be brought down by one: both auto stretches report it.
 #[test]
 fn auto_stretches_report_an_unreachable_background() {
     for median in [0.0f32, -0.001, 0.25, 0.9] {
@@ -172,10 +168,10 @@ fn auto_stretches_report_an_unreachable_background() {
         );
     }
     // Both auto curves fail at each check of their black point: at white (1.5 − 1.5σ is past 1),
-    // and the median at or below it, or at white. STF fails too on a midtones balance past its
-    // limits — 1e-5 over a black of 0 needs `MTF(0.2, 1e-5) ≈ 4e-5 < MIDTONES_MIN`, and 0.99999
-    // one near 1 — where auto asinh fails on a median at or past its target, 0.99999, and reaches
-    // 1e-5 with a small `β`.
+    // and the median at or below it, or at white. STF also fails on a midtones balance past its
+    // limits (1e-5 over a black of 0 needs `MTF(0.2, 1e-5) ≈ 4e-5 < MIDTONES_MIN`, and 0.99999 one
+    // near 1), where auto asinh fails on a median at or past its target, 0.99999, and reaches 1e-5
+    // with a small `β`.
     for (median, sigma, asinh_fails) in [
         (1.5f32, 0.001f32, true),
         (0.0, 0.001, true),
@@ -208,7 +204,6 @@ fn auto_stretches_report_an_unreachable_background() {
         }
     }
 
-    // Through `apply`: the image is left as it was.
     let original = vec![-0.001f32, 0.0, 0.001, -0.002];
     let mut image = mono_image(USize2::new(2, 2), original.clone());
     assert!(matches!(
@@ -225,8 +220,7 @@ fn stf_params_hand_computed() {
     //   rescaled median = (0.1-0.08)/(1-0.08) = 0.0217391
     //   midtones = MTF(0.25, 0.0217391) = 0.0625
     //   eval(0.1) = MTF(0.0625, 0.0217391) = 0.25   (self-inverse: median maps to target)
-    //
-    // Each value takes a few f32 roundings along the way; 16ε of it holds them.
+    // A few f32 roundings along the way; 16ε holds them.
     let c = Bg {
         median: 0.1,
         sigma: 0.02,
@@ -276,7 +270,6 @@ fn the_auto_black_point_is_autostfs() {
 
 #[test]
 fn ghs_endpoints_and_monotonic_across_b_family() {
-    // Every b case (b=-1 log, b=0 exp, b>0 hyperbolic, general b<0) must map 0->0, 1->1, monotone.
     for &b in &[-2.0f32, -1.4, -1.0, -0.3, 0.0, 0.5, 1.0, 3.0] {
         for &d in &[0.5f32, 2.0, 6.0] {
             let c = GhsCurve::new(GhsShape {
@@ -302,7 +295,6 @@ fn ghs_endpoints_and_monotonic_across_b_family() {
     }
 }
 
-/// The textbook GHS base `T(u)` in f64, per `b` branch.
 fn ghs_reference_t(d: f64, b: f64, u: f64) -> f64 {
     if b == 0.0 {
         1.0 - (-d * u).libm_exp()
@@ -315,7 +307,6 @@ fn ghs_reference_t(d: f64, b: f64, u: f64) -> f64 {
     }
 }
 
-/// The textbook slope `T′(u)` of [`ghs_reference_t`].
 fn ghs_reference_tp(d: f64, b: f64, u: f64) -> f64 {
     if b == 0.0 {
         d * (-d * u).libm_exp()
@@ -328,7 +319,7 @@ fn ghs_reference_tp(d: f64, b: f64, u: f64) -> f64 {
     }
 }
 
-/// The textbook GHS of `shape`, in f64: the base `T` and its slope per `b` branch, the mirror about
+/// The textbook GHS of `shape` in f64: the base `T` and slope per `b` branch, the mirror about
 /// `sp`, the linear tails past `lp` and `hp`, normalized to [0, 1].
 fn ghs_reference(shape: GhsShape, x: f64) -> f64 {
     let [d, b, sp, lp, hp] = [shape.d, shape.b, shape.sp, shape.lp, shape.hp].map(f64::from);
@@ -348,10 +339,10 @@ fn ghs_reference(shape: GhsShape, x: f64) -> f64 {
     ((raw(x) - raw(0.0)) / (raw(1.0) - raw(0.0))).clamp(0.0, 1.0)
 }
 
-/// The f32 curve against the f64 textbook one at every 1/400 of [0, 1], through both limits of
-/// `b` — at them, and 2e-6 and 1e-5 off them, where the textbook forms cancel in f32 by up to 21%
-/// — and across `d` and the protection points. The f64 forms are accurate to ~1e-10 there; the
-/// f32 curve rounds each base value to a few ε and divides by a range of order one, held to 64ε.
+/// The f32 curve against the f64 textbook one at every 1/400 of [0, 1], through both limits of `b`
+/// (at them, and 2e-6 and 1e-5 off them, where the textbook forms cancel in f32 by up to 21%) and
+/// across `d` and the protection points. The f64 forms are accurate to ~1e-10 there; the f32 curve
+/// rounds each base value to a few ε and divides by a range of order one, held to 64ε.
 #[test]
 fn ghs_matches_an_f64_reference_through_both_limits() {
     let bound = 64.0 * f64::from(f32::EPSILON);
@@ -391,10 +382,10 @@ fn ghs_matches_an_f64_reference_through_both_limits() {
 
 /// The slope the linear tails take is the base's derivative. Away from the limits of `b`, the
 /// textbook slope is the central difference of the textbook base in f64 (step 1e-5: truncation
-/// `h²·T‴/6` under 1e-8 of it for these `d`, rounding `ε·T/h` under 1e-10) — near them the
-/// textbook forms themselves cancel, by `1/|b + 1|`, too much for a difference. And at every `b`
-/// the f32 base and slope are the textbook ones, each at the scale its branch fixes — `1/d` at
-/// `b = −1`, 1 elsewhere, which normalization divides out — to 16ε relative.
+/// `h²·T‴/6` under 1e-8 of it for these `d`, rounding `ε·T/h` under 1e-10); near them the textbook
+/// forms cancel by `1/|b + 1|`, too much for a difference. At every `b` the f32 base and slope are
+/// the textbook ones, each at the scale its branch fixes (`1/d` at `b = −1`, 1 elsewhere), to 16ε
+/// relative.
 #[test]
 fn ghs_slope_is_the_derivative_of_the_base() {
     let h = 1e-5;
@@ -436,8 +427,7 @@ fn ghs_slope_is_the_derivative_of_the_base() {
     }
 }
 
-/// `d = 0` is no curve at all: the stretch takes the identity tone, which keeps every sample in
-/// `[0, 1]` and clamps the rest.
+/// `d = 0` is no curve at all: the stretch takes the identity tone.
 #[test]
 fn ghs_identity_when_d_zero() {
     let shape = GhsShape {
@@ -475,8 +465,8 @@ fn ghs_identity_when_d_zero() {
 const GHS_EVAL_BOUND: f32 = 8.0 * f32::EPSILON;
 
 /// `b = 0`, `sp = lp = 0`, `hp = 1`, `d = 2` reduces to `f(x) = (1 − e^(−2x)) / (1 − e^(−2))`:
-/// `f(0.5) = 0.632121/0.864665 = 0.731059`, `f(0.25) = 0.393469/0.864665 = 0.455054`. The f64
-/// reference is that closed form, and the curve meets it to [`GHS_EVAL_BOUND`].
+/// `f(0.5) = 0.632121/0.864665 = 0.731059`, `f(0.25) = 0.393469/0.864665 = 0.455054`, the f64
+/// reference, met to [`GHS_EVAL_BOUND`].
 #[test]
 fn ghs_exponential_b0_hand_computed() {
     let shape = GhsShape {
@@ -504,7 +494,7 @@ fn ghs_exponential_b0_hand_computed() {
 }
 
 /// The tails are straight: `f(0) = 0`, so `f(lp/2) = f(lp)/2`, and `f(1) = 1`, so
-/// `f(0.9) = (f(0.8) + 1)/2` — two evaluations' [`GHS_EVAL_BOUND`] apart at most.
+/// `f(0.9) = (f(0.8) + 1)/2`, to two evaluations' [`GHS_EVAL_BOUND`].
 #[test]
 fn ghs_protection_tails_are_linear() {
     let c = GhsCurve::new(GhsShape {
@@ -564,8 +554,7 @@ fn ghs_clamps_out_of_range_input() {
 
 #[test]
 fn ghs_d_controls_strength() {
-    // With the symmetry point at the faint-signal level, stronger d lifts signal above sp higher
-    // (below sp the antisymmetric curve instead compresses toward black).
+    // With the symmetry point at the faint-signal level, stronger d lifts signal above sp higher.
     let weak = GhsCurve::new(GhsShape {
         d: 1.0,
         b: 0.0,
@@ -643,7 +632,7 @@ fn color_preserving_keeps_channel_ratio_and_caps_highlights() {
 
 #[test]
 fn per_channel_neutralizes_color_preserving_keeps_it() {
-    // Background that is redder (R≈0.20) than green/blue (≈0.05), plus one white star.
+    // Background redder (R≈0.20) than green/blue (≈0.05), plus one white star.
     let r = vec![0.20, 0.21, 0.19, 0.20, 0.50];
     let g = vec![0.05, 0.06, 0.04, 0.05, 0.50];
     let b = vec![0.05, 0.06, 0.04, 0.05, 0.50];
@@ -712,10 +701,9 @@ fn end_to_end_mono_auto_stf_brightens_background_to_target() {
 }
 
 /// Past [`MAX_STATISTIC_SAMPLES`] pixels the auto stretches sample with a stride: 1001 × 1000 takes
-/// every second pixel. The samples read from the planes are those of the intensity plane. A pixel
-/// holding a fill is left out and the stride runs over the others: of a 2 000 001-pixel image with
-/// its first pixel flagged `NO_DATA`, the 2 000 000 others are sampled every second one, from
-/// pixel 1.
+/// every second pixel. A pixel holding a fill is left out and the stride runs over the others: of
+/// a 2 000 001-pixel image with its first pixel flagged `NO_DATA`, the 2 000 000 others are sampled
+/// every second one, from pixel 1.
 #[test]
 fn subsampled_intensity_is_the_intensity_plane_subsampled() {
     let size = USize2::new(1001, 1000);
@@ -739,7 +727,7 @@ fn subsampled_intensity_is_the_intensity_plane_subsampled() {
     assert_eq!(image.intensity().statistic_values(), values);
 }
 
-/// An image every pixel of which holds a fill has nothing for an auto stretch to measure.
+/// An image of fills alone has nothing for an auto stretch to measure.
 #[test]
 fn an_auto_stretch_of_no_data_is_refused() {
     let size = USize2::new(2, 1);
@@ -759,9 +747,9 @@ fn default_config_is_color_preserving_auto_asinh() {
 }
 
 /// Faint Hα, (0.055, 0.05, 0.05) on a sky of 0.05, keeps its hue: the ratio is formed after the
-/// black point, so with the black point on the sky what is left is pure red — green and blue come
-/// out 0 exactly. Formed on the data with the sky in it, the same pixel comes out at the ratio
-/// 0.055 : 0.05, near grey.
+/// black point, so with the black point on the sky what is left is pure red, and green and blue
+/// come out 0 exactly. Formed with the sky in it, the same pixel comes out at 0.055 : 0.05, near
+/// grey.
 #[test]
 fn faint_h_alpha_keeps_its_hue() {
     let stretch = |black_point: f32| {
@@ -786,7 +774,7 @@ fn faint_h_alpha_keeps_its_hue() {
 
 /// The automatic black point sits below the sky, so a faint red pixel keeps its excess over it:
 /// the output channels stand as `c − black`. The sky runs 0.049, 0.05, 0.051 under a pixel of
-/// (0.055, 0.05, 0.05), which gives a median of 0.05 and a MAD of 0.001; the black point is the
+/// (0.055, 0.05, 0.05), giving a median of 0.05 and a MAD of 0.001; the black point is the
 /// production statistics' median less 2.8 normalized MADs of the intensities, and the output ratio
 /// meets `(0.055 − black) / (0.05 − black)` to the roundings of the rescale (2ε per channel) and
 /// the one gain (ε each): 6ε.
@@ -822,7 +810,6 @@ fn the_auto_black_point_keeps_a_faint_color() {
     assert!(expected > 1.5, "the excess is a real color: {expected}");
 }
 
-/// A NaN sample is black on every scalar curve, as on the vector paths.
 #[test]
 fn a_nan_sample_is_black_on_every_curve() {
     assert_eq!(MtfCurve { midtones: 0.2 }.eval(f32::NAN), 0.0);

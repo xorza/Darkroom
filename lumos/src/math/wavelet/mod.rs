@@ -1,10 +1,9 @@
 //! Isotropic undecimated ("à trous" / **starlet**) wavelet transform: a B3-spline separable
-//! convolution with `2^j` hole spacing per scale. Redundant, shift-invariant, flux-conserving, and
-//! exact-reconstructing — `image == residual + Σ layers`, where the detail `w_{j+1} = c_j −
-//! c_{j+1}` telescopes out of successive smooths.
+//! convolution with `2^j` hole spacing per scale. Redundant, shift-invariant, flux-conserving and
+//! exact-reconstructing: `image == residual + Σ layers`, where the detail `w_{j+1} = c_j − c_{j+1}`
+//! telescopes out of successive smooths.
 //!
-//! Shared multiscale primitive: `denoise` (thresholds the details) and `hdr` (compresses the
-//! coarse residual) **stream** [`atrous_smooth`] over a rolling pair of planes and exploit the
+//! `denoise` and `hdr` **stream** [`atrous_smooth`] over a rolling pair of planes and use the
 //! telescoping identity, so the layer pyramid is never materialized.
 
 use common::{Buffer2, PerWorker, par};
@@ -13,15 +12,14 @@ use rayon::prelude::*;
 use common::USize2;
 use simd::{F32_LANES, F32x8, Isa, Kernel};
 
-/// B3-spline low-pass filter `[1, 4, 6, 4, 1] / 16` — the separable à trous smoothing kernel.
+/// B3-spline low-pass filter `[1, 4, 6, 4, 1] / 16`.
 const B3: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
 
 /// One starlet smoothing step: separable B3-spline à trous convolution with hole spacing `step`,
 /// `src → dst`, its rows in parallel.
 ///
 /// Each output row is its five source rows convolved down the columns into a row of scratch, then
-/// convolved along that row. Consecutive rows share their source rows, which so come from cache:
-/// the frame is read once and written once, with no plane between the passes.
+/// along that row. Consecutive rows share source rows, so the frame is read once and written once.
 pub(crate) fn atrous_smooth(src: &Buffer2<f32>, dst: &mut Buffer2<f32>, step: usize) {
     let width = src.width();
     debug_assert_eq!((dst.width(), dst.height()), (width, src.height()));
@@ -52,7 +50,6 @@ pub(crate) fn atrous_smooth_serial(
     }
 }
 
-/// Output row `y` of a smoothing step at `step` into `out`, through `col`.
 fn smooth_row(src: &Buffer2<f32>, step: usize, y: usize, col: &mut [f32], out: &mut [f32]) {
     let height = src.height();
     let taps = if y >= 2 * step && y + 2 * step < height {
@@ -167,7 +164,6 @@ fn five_taps<S: Isa>(isa: S, taps: [&[f32]; 5], out: &mut [f32]) {
     }
 }
 
-/// The five B3 weights, each in every lane.
 #[derive(Debug, Clone, Copy)]
 struct Weights<V> {
     w0: V,
@@ -178,7 +174,6 @@ struct Weights<V> {
 }
 
 impl<V: F32x8> Weights<V> {
-    /// The taps of the vector of each run starting at `at`, in [`five_taps`]'s order.
     #[inline(always)]
     fn taps<S: Isa<F32 = V>>(self, isa: S, taps: [&[f32]; 5], at: usize) -> V {
         let [a, b, c, d, e] = taps;
@@ -203,7 +198,7 @@ fn reflected_taps(row: &[f32], x: usize, step: usize) -> f32 {
 }
 
 /// Mirror-reflect an index into `[0, n)` (whole-sample symmetric, no edge repeat), folding
-/// arbitrary out-of-range values so even the coarsest hole step is safe on small images.
+/// out-of-range values so even the coarsest hole step is safe on small images.
 #[inline]
 fn reflect(i: isize, n: isize) -> usize {
     debug_assert!(n >= 1);

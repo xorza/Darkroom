@@ -1,5 +1,5 @@
-//! [`FuncBuilder`]: a func declaration in progress, checked and sealed into a
-//! [`Func`] by [`checked`](FuncBuilder::checked).
+//! [`FuncBuilder`]: a func declaration in progress, sealed into a [`Func`] by
+//! [`checked`](FuncBuilder::checked).
 
 use common::ErrorChain;
 
@@ -12,8 +12,8 @@ use crate::decl::func::{Func, FuncBehavior};
 use crate::decl::ports::{EventDecl, InputDecl, Numbered, OutputDecl};
 use crate::identity::PortId;
 
-/// A func declaration in progress, started by [`Func::builder`]. Its setters are the one way to
-/// write a declaration; [`checked`](Self::checked) seals it.
+/// A func declaration in progress, started by [`Func::builder`]; [`checked`](Self::checked) seals
+/// it.
 #[derive(Clone, Debug)]
 pub struct FuncBuilder {
     pub(super) decl: FuncDecl,
@@ -46,15 +46,14 @@ impl FuncBuilder {
         self
     }
 
-    /// Set the [`CacheMode`] that new nodes of this func adopt; defaults to [`CacheMode::AUTO`].
     #[must_use]
     pub const fn default_cache_mode(mut self, mode: CacheMode) -> Self {
         self.decl.default_cache_mode = mode;
         self
     }
 
-    /// Add an input port under the number `number`, which this func never gives another input
-    /// and never changes once shipped: a saved node's wiring names the port by it.
+    /// Add an input port under `number`, which this func never gives another input and never
+    /// changes once shipped: a saved node's wiring names the port by it.
     #[must_use]
     pub fn input(mut self, number: u32, input: InputDecl) -> Self {
         self.decl
@@ -64,7 +63,7 @@ impl FuncBuilder {
         self
     }
 
-    /// Add an output port under the number `number`, as [`Self::input`] numbers an input.
+    /// Add an output port under `number`, as [`Self::input`] numbers an input.
     #[must_use]
     pub fn output(mut self, number: u32, output: OutputDecl) -> Self {
         self.decl
@@ -74,8 +73,7 @@ impl FuncBuilder {
         self
     }
 
-    /// Add an event under the number `number`, as [`Self::input`] numbers an input, fired by
-    /// `event_lambda`.
+    /// Add an event under `number`, as [`Self::input`] numbers an input, fired by `event_lambda`.
     #[must_use]
     pub fn event(mut self, number: u32, event: EventDecl, event_lambda: EventLambda) -> Self {
         self.decl
@@ -85,8 +83,7 @@ impl FuncBuilder {
         self
     }
 
-    /// Check the declaration and seal it, with the signature of its ports: the rules of
-    /// [`FuncValidationError`], held apart from any graph.
+    /// Check the declaration and seal it with its ports' signature; see [`FuncValidationError`].
     pub fn checked(self) -> Result<Func, FuncValidationError> {
         self.decl.check()?;
         let signature = FuncSignature::of(&self.decl.ports, &self.decl.events);
@@ -96,11 +93,11 @@ impl FuncBuilder {
         })
     }
 
-    /// [`Self::checked`], panicking on its error, which names the declaration.
+    /// [`Self::checked`], panicking on its error, which names the declaration: an invalid func is
+    /// a bug in the code that declared it.
     ///
     /// # Panics
-    /// If the declaration is invalid: a func that could never be instantiated coherently is a bug
-    /// in the code that declared it.
+    /// If the declaration is invalid.
     pub fn build(self) -> Func {
         let name = self.decl.name.clone();
         self.checked().unwrap_or_else(|error| {

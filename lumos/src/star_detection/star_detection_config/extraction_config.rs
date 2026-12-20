@@ -4,18 +4,12 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 
 /// Pixel connectivity for connected component labeling.
-///
-/// Determines which pixels are considered neighbors when grouping
-/// above-threshold pixels into connected components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Connectivity {
-    /// 4-connectivity: only horizontal and vertical neighbors.
-    /// Pixels at (x±1, y) and (x, y±1) are connected.
-    /// Diagonal pixels are NOT connected.
+    /// 4-connectivity: only horizontal and vertical neighbors; diagonals are NOT connected.
     Four,
-    /// 8-connectivity: includes diagonal neighbors.
-    /// All 8 surrounding pixels are connected.
-    /// This is the default, matching SExtractor, photutils, and SEP.
+    /// 8-connectivity: includes diagonal neighbors. The default, matching SExtractor, photutils
+    /// and SEP.
     #[default]
     Eight,
 }
@@ -54,13 +48,10 @@ pub(super) const MAX_DEBLEND_THRESHOLD_COUNT: usize = 256;
 pub struct ExtractionConfig {
     /// Detection threshold in local background-noise standard deviations.
     pub sigma_threshold: f32,
-    /// Pixel connectivity used to form candidate regions.
     pub connectivity: Connectivity,
-    /// How components are split into stars.
     pub deblend: Deblend,
     /// Minimum separation between deblended peaks in pixels.
     pub deblend_min_separation: usize,
-    /// Minimum candidate-region area in pixels.
     pub min_area: usize,
     /// Maximum candidate-region area in pixels; `None` bounds none, as SExtractor's
     /// `DETECT_MAXAREA 0`. A bright star's footprint above the threshold grows with its peak — a

@@ -12,8 +12,7 @@ use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::port_ref::PortKind;
 
 /// Composing a context does not ask whether anyone is looking: the document, the library and the
-/// run resolve either way. An empty graph has no nodes on a Graph tab, as a fresh document's canvas
-/// has, and a populated one reads back with every pane showing something else.
+/// run resolve either way.
 #[test]
 fn a_context_reads_the_graph_whichever_tab_shows() {
     let empty_but_shown = GraphCtxFixture::over(DocumentFixture::default());
@@ -100,11 +99,9 @@ fn a_missing_func_reads_as_a_deletable_ghost_node() {
     );
 }
 
-/// The ports a node shows that no declaration gives it: a ghost node's saved ports, in its
-/// func's order, each input with the ghost it holds; and on a live node each port its ghost
-/// wiring names that the node no longer declares, an output once however many ghost wires read
-/// it, by its saved name where a save kept one. Ghost rows sit under the declared ones, and the
-/// footer counts each ghost that touches the node.
+/// The ports a node shows that no declaration gives it: a ghost node's saved ports in its func's
+/// order, and on a live node each port its ghost wiring names that it no longer declares, an
+/// output once however many ghost wires read it, by its saved name where a save kept one.
 #[test]
 fn a_node_shows_the_ghost_ports_its_ghosts_name() {
     use scenarium::{
@@ -261,8 +258,8 @@ fn a_node_shows_the_ghost_ports_its_ghosts_name() {
             (EventPort::new(a, PortId::new(5)), None)
         ]
     );
-    // A ghost trigger where a ghost subscription ends on a node that has no trigger: the ghost node,
-    // and `b`, whose `probe` is no sink; never on the emitter.
+    // A ghost trigger where a ghost subscription ends on a node that has no trigger: the ghost
+    // node, and `b`, whose `probe` is no sink; never on the emitter.
     assert!(node.ghost_triggered());
     assert!(graph_ctx.node(b).unwrap().ghost_triggered());
     assert!(!producer.ghost_triggered());

@@ -1,7 +1,7 @@
-//! Field codecs for [`Graph`](crate::graph::Graph)'s tables and a set's compounds. A map built by
-//! repeated `insert` keeps the last value for a repeated key, so a corrupt document would load as
-//! a quietly different graph. Each codec decodes entry by entry and rejects the collision, since
-//! validation could only assert after the evidence was gone.
+//! Field codecs for [`Graph`](crate::graph::Graph)'s tables and a set's compounds. A map built
+//! by repeated `insert` keeps the last value of a repeated key, so a corrupt document would load
+//! as a quietly different graph. Each codec rejects the collision while decoding, as validation
+//! could only assert after the evidence was gone.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -73,9 +73,8 @@ pub(super) fn deserialize_wiring_changes<'de, D: Deserializer<'de>>(
     unique_pairs(deserializer, "wiring change of graph")
 }
 
-/// The node table, decoded as a map like the derive would, but refusing a repeated id: two
-/// entries under one id are two different nodes, and keeping the last silently rebinds every
-/// wire naming that id. Only here do both entries still exist.
+/// The node table, decoded as a map but refusing a repeated id: keeping the last would
+/// silently rebind every wire naming that id.
 pub(super) fn deserialize_nodes<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<NodeId, Node>, D::Error> {
@@ -85,10 +84,8 @@ pub(super) fn deserialize_nodes<'de, D: Deserializer<'de>>(
     })
 }
 
-/// The compound table, decoded as a map refusing a repeated id, as [`deserialize_nodes`] does
-/// for nodes: two compounds under one id are two definitions every instance of either names. A
-/// compound under the nil id is refused too: no set may hold one, and unlike a node, which a load
-/// moves to the ghosts, it has no graph to be repaired in.
+/// The compound table, decoded as [`deserialize_nodes`] does, refusing a repeated id. A
+/// compound under the nil id is refused too: unlike a node, it has no graph to be repaired in.
 pub(super) fn deserialize_compounds<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<CompoundId, Compound>, D::Error> {
@@ -102,8 +99,7 @@ pub(super) fn deserialize_compounds<'de, D: Deserializer<'de>>(
     Ok(compounds)
 }
 
-/// The ghost nodes, decoded as a map refusing a repeated id: two ghost nodes under one id are
-/// two nodes, and keeping the last loses the other's settings.
+/// The ghost nodes, decoded as a map refusing a repeated id.
 pub(super) fn deserialize_ghost_nodes<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<NodeId, GhostNode>, D::Error> {

@@ -1,11 +1,10 @@
-//! The frontend-agnostic engine: the document model, the edit pipeline and
-//! the evaluation worker. The GUI (`crate::gui`) is its consumer, and this
-//! layer never imports from it.
+//! The frontend-agnostic engine: the document model, the edit pipeline and the evaluation worker.
+//! The GUI (`crate::gui`) consumes it; this layer never imports from it.
 //!
-//! It renders nothing, but it stores palantir's data types, because the document and the
-//! preferences save them: the pane arrangement is a [`palantir::DockState`], edited through
-//! [`palantir::DockOperation`], the viewer's sampling preference a [`palantir::ImageFilter`], the
-//! interface size a `UserScale`. Nothing that draws is used here.
+//! It renders nothing, but stores palantir's data types because the document and the preferences
+//! save them: the pane arrangement ([`palantir::DockState`], edited through
+//! [`palantir::DockOperation`]), the viewer's [`palantir::ImageFilter`] and the interface
+//! `UserScale`.
 
 pub(crate) mod clip;
 pub(crate) mod document;

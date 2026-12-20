@@ -9,7 +9,6 @@ use std::fs;
 pub struct TempFile(PathBuf);
 
 impl TempFile {
-    /// A path nothing occupies. `tag` names the fixture asking.
     pub fn new(tag: &str) -> Self {
         Self(internals::unique_temp_path(tag))
     }
@@ -27,7 +26,6 @@ impl TempFile {
         self.0.exists()
     }
 
-    /// The path as a string, for the fixtures that bind one as a literal.
     pub fn to_str(&self) -> String {
         self.0.to_string_lossy().into_owned()
     }

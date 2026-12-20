@@ -62,8 +62,7 @@ fn convolve_row_scalar_average() {
 /// width across the alignments where the last vector lands on the mirrored edge. A row needs more
 /// than `2r` samples for the mirror to stay inside it.
 ///
-/// Every lane accumulates the taps in the scalar order with an unfused multiply then add, so each
-/// is the scalar result bit for bit: the tolerance is zero.
+/// Every lane sums in the scalar order, so the tolerance is zero.
 #[test]
 fn convolve_row_matches_scalar() {
     for radius in 1..=8 {
@@ -94,14 +93,12 @@ fn convolve_row_matches_scalar() {
     }
 }
 
-/// The impulse response is the kernel *reversed*, which is what pins the tap order.
+/// The impulse response is the kernel *reversed*, which pins the tap order.
 ///
-/// `ConvolveRow` correlates rather than convolves — `convolve_pixel_scalar` sums
-/// `input[x + k - radius] · kernel[k]`, so an impulse at `p` puts `kernel[2r - t]` at column
-/// `p - r + t`. That is the usual image-processing convention and production only ever passes
-/// symmetric Gaussians, so it makes no difference there. It is why the kernel here is asymmetric:
-/// a palindrome could not tell the two tap orders apart, and the parity sweep only says the
-/// implementations agree. One tap meets the impulse, so each output is that weight exactly.
+/// `ConvolveRow` correlates rather than convolves: an impulse at `p` puts `kernel[2r - t]` at
+/// column `p - r + t`. Production only passes symmetric Gaussians, so it makes no difference there.
+/// The kernel here is asymmetric because a palindrome could not tell the two tap orders apart. One
+/// tap meets the impulse, so each output is that weight exactly.
 #[test]
 fn convolve_row_impulse_response_is_the_reversed_kernel() {
     let width = 64;
@@ -111,9 +108,8 @@ fn convolve_row_impulse_response_is_the_reversed_kernel() {
     let mut input = vec![0.0f32; width];
     input[centre] = 1.0;
 
-    // Both implementations, because an interior impulse takes the vector path — checking only
-    // `ConvolveRow` would leave the scalar reference's own tap order unpinned, and the parity
-    // sweep cannot tell which of the two is right.
+    // Both implementations, because an interior impulse takes the vector path: checking only
+    // `ConvolveRow` would leave the scalar reference's tap order unpinned.
     let mut simd = vec![0.0f32; width];
     let mut scalar = vec![0.0f32; width];
     ConvolveRow {
@@ -158,7 +154,6 @@ fn mirror_idx_in_bounds() {
 
 #[test]
 fn mirror_idx_negative() {
-    // Negative indices should reflect: -1 -> 1, -2 -> 2, etc.
     let len = 10;
     assert_eq!(mirror_idx(-1, len), 1);
     assert_eq!(mirror_idx(-2, len), 2);
@@ -167,7 +162,6 @@ fn mirror_idx_negative() {
 
 #[test]
 fn mirror_idx_overflow() {
-    // Indices >= len should reflect: len -> len-2, len+1 -> len-3, etc.
     let len = 10;
     assert_eq!(mirror_idx(10, len), 8); // 2*10-2-10 = 8
     assert_eq!(mirror_idx(11, len), 7); // 2*10-2-11 = 7
@@ -190,7 +184,6 @@ fn mirror_index_far_out_of_bounds() {
     for i in -20..30 {
         let idx = mirror_idx(i, len);
         assert!(idx < len, "mirror_index({i}, {len})");
-        // Mirroring is symmetric about 0 and periodic.
         assert_eq!(idx, mirror_idx(-i, len), "{i}");
         assert_eq!(idx, mirror_idx(i + 8, len), "{i}");
     }
@@ -218,8 +211,7 @@ fn convolve_cols_uniform_input() {
 
 #[test]
 fn convolve_cols_impulse_response() {
-    // As in the row case: an impulse at (4, 8) puts `kernel[2r − t]` at row `8 − r + t` of its
-    // column, exactly, and nothing anywhere else. The kernel is asymmetric so the tap order shows.
+    // As for rows: an impulse at (4, 8) puts `kernel[2r − t]` at row `8 − r + t` of its column.
     let width = 8;
     let height = 16;
     let mut input = Buffer2::new_filled((width, height), 0.0f32);
@@ -242,9 +234,8 @@ fn convolve_cols_impulse_response() {
     }
 }
 
-/// Every tier's column pass against the scalar reference, on images whose rows are the sweep's
-/// shapes: the whole output, so the mirrored top and bottom rows are compared with the interior.
-/// Bit for bit, as for rows.
+/// Every tier's column pass against the scalar reference, bit for bit, on images whose rows are the
+/// sweep's shapes. The whole output is compared, mirrored rows included.
 #[test]
 fn convolve_cols_matches_scalar() {
     for radius in [1, 2, 3, 5] {
@@ -276,10 +267,9 @@ fn convolve_cols_matches_scalar() {
     }
 }
 
-/// Every tier's 2D row against the scalar reference, for each odd kernel size through nine, on the
-/// two mirrored rows at each edge and one interior row. Bit for bit, as for rows; the weights rise
-/// across the kernel, so no reflection of it is itself. Widths below a vector run in the
-/// tap's scalar tail.
+/// Every tier's 2D row against the scalar reference, bit for bit, for each odd kernel size through
+/// nine, on the two mirrored rows at each edge and one interior row. The weights rise across the
+/// kernel, so no reflection of it is itself. Widths below a vector run in the tap's scalar tail.
 #[test]
 fn convolve_2d_row_matches_scalar() {
     for ksize in [3, 5, 7, 9] {

@@ -36,19 +36,16 @@ use crate::star_detection::star_detector::detection_result::DetectionResult;
 #[derive(Debug)]
 pub(super) struct AlignStackRun<'a> {
     pub(super) config: &'a AlignStackConfig,
-    /// The registration configuration, checked where the run was built.
     pub(super) registrar: Registrar,
     pub(super) ingest: IngestRun<'a>,
 }
 
-/// The detected lights, and the memory decisions the register-warp stage reads.
 #[derive(Debug)]
 struct DetectedLights {
     lights: Vec<DetectedLight>,
     stage: StagePlan,
 }
 
-/// How each light is taken in: admitted to the set, then its stars detected.
 #[derive(Debug)]
 struct LightIntake<'a> {
     intake: FrameIntake<'a>,
@@ -79,7 +76,7 @@ impl LightIntake<'_> {
         })
     }
 
-    /// The detection funnel — candidates → deblended → centroided → kept — shows how confidently
+    /// The detection funnel (candidates → deblended → centroided → kept) shows how confidently
     /// light `idx` resolved into usable stars.
     fn log(&self, idx: usize, result: &DetectionResult) {
         let diagnostics = &result.diagnostics;
@@ -122,9 +119,9 @@ impl AlignStackRun<'_> {
     /// Plan the run, then decode or take each light, check and measure it, detect its stars and
     /// park it where the tier says, as many at once as the plan allows.
     ///
-    /// The statistics are measured before the warp correlates neighbouring pixels, and while the
-    /// frame is in hand: a spilled frame would otherwise be read back for them. A demosaiced
-    /// light's noise is the one its demosaic measured on the mosaic.
+    /// The statistics are measured before the warp correlates neighbouring pixels, while the frame
+    /// is in hand: a spilled frame would otherwise be read back for them. A demosaiced light's
+    /// noise is the one its demosaic measured on the mosaic.
     fn detect(&self, lights: LightSource<'_>) -> Result<DetectedLights, AlignStackError> {
         let Self { config, ingest, .. } = self;
         let count = lights.len();
@@ -152,8 +149,8 @@ impl AlignStackRun<'_> {
         );
 
         // Bounded by the plan, which charges each in-flight light its decode and the detector's
-        // whole working set. The RAW decode is the one step that cannot stop midway, so the bound
-        // is also what a cancel has to drain.
+        // whole working set. The RAW decode cannot stop midway, so the bound is also what a cancel
+        // drains.
         let intake = self.intake(shape.desc, count, slots);
         let mut workers = LightWorker::slots(&self.config.detection, slots);
         let lights = match lights {
@@ -192,7 +189,7 @@ impl AlignStackRun<'_> {
     /// Register every light to the chosen reference, warp it, and combine the survivors.
     ///
     /// Every route checked each light's dimensions against the first before detection: `warp`
-    /// reprojects into the *source* frame's grid, so a mismatch here would reach the combine as
+    /// reprojects into the *source* frame's grid, so a mismatch would reach the combine as
     /// differently-sized planes.
     fn register_warp_and_stack(
         &self,
@@ -247,8 +244,8 @@ impl AlignStackRun<'_> {
         // Counted once a light is parked; the reference is not registered, so not among them.
         let registering =
             StageCounter::new(&self.ingest.progress, StackingStage::Registering, count - 1);
-        // Taking each detected light by value frees its input image as soon as the warped output
-        // exists, so this stage never holds the complete input and warped sets simultaneously.
+        // Taking each detected light by value frees its input as soon as the warped output exists,
+        // so this stage never holds the complete input and warped sets at once.
         let mut warped: Vec<Option<WarpResult>> = (0..warp_width).map(|_| None).collect();
         let parked = par::slots_owned(frames, &mut warped, |warped, idx, frame| {
             let parked = registrar.park(warped, idx, frame)?;
@@ -275,11 +272,10 @@ impl AlignStackRun<'_> {
         .combine(self)
     }
 
-    /// Stack `files` against the light at index `reference` in one pass: the reference is
-    /// prepared and detected first and alone, then each worker takes a light through its
-    /// preparation, its detection, its registration, its warp and its store, so a light is
-    /// written once and no prepared set is ever parked. The pass reports as one stage, a light
-    /// counted once it is parked.
+    /// Stack `files` against the light at index `reference` in one pass: the reference is prepared
+    /// and detected first and alone, then each worker takes a light through its preparation,
+    /// detection, registration, warp and store, so a light is written once and no prepared set is
+    /// parked. The pass reports as one stage, a light counted once it is parked.
     fn stack_in_one_pass(
         &self,
         files: &LightFiles<'_>,
@@ -371,7 +367,6 @@ impl AlignStackRun<'_> {
         .combine(self)
     }
 
-    /// The intake of `count` lights of `desc`, `slots` of them decoded at once.
     fn intake(&self, desc: PlanarDesc, count: usize, slots: usize) -> LightIntake<'_> {
         LightIntake {
             intake: FrameIntake::new(

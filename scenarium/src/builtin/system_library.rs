@@ -124,13 +124,13 @@ mod tests {
 
     #[tokio::test]
     async fn concat_stringifies_each_side_then_joins_a_before_b() {
-        // Each side converts through `to_value_string` (unquoted, full-precision)
-        // and the two texts join with no separator, A first.
+        // Each side converts through `to_value_string` (unquoted, full precision) and the two
+        // texts join with no separator, A first.
         assert_eq!(run_concat(42i64.into(), " items".into()).await, "42 items");
         assert_eq!(run_concat(1.5f64.into(), true.into()).await, "1.5true");
-        // Two strings join verbatim — no quotes, no gap.
+        // Two strings join verbatim, no quotes, no gap.
         assert_eq!(run_concat("foo".into(), "bar".into()).await, "foobar");
-        // Order matters: swapping operands swaps the halves.
+        // Swapping operands swaps the halves.
         assert_eq!(run_concat("bar".into(), "foo".into()).await, "barfoo");
     }
 }

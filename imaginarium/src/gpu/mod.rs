@@ -23,9 +23,9 @@ pub(crate) enum GpuOp {
     AffineWarp,
 }
 
-/// Each op's kernel, compiled on its first use: a slot for each [`GpuOp`], which the match in
-/// [`Kernels::slot`] reaches, so a new op is a compile error until it has one. Refused: an array
-/// sized by a hand-kept count and indexed by `op as usize`, which a new op outran at run time.
+/// Each op's kernel, compiled on first use: a slot per [`GpuOp`], reached by the match in
+/// [`Kernels::slot`], so a new op is a compile error until it has one. Refused: an array
+/// sized by a hand-kept count and indexed by `op as usize`.
 #[derive(Debug, Default)]
 struct Kernels {
     contrast_brightness: OnceLock<ComputeKernel>,
@@ -44,9 +44,9 @@ impl Kernels {
 }
 
 impl Gpu {
-    /// Opens a device with wgpu's downlevel limits, which every supported adapter meets, raised
-    /// to the adapter's own buffer limits: a 24 MP `RGBA_F32` frame is 384 MB, and asking for more
-    /// than the adapter has would fail the device.
+    /// Opens a device with wgpu's downlevel limits, raised to the adapter's own buffer
+    /// limits: a 24 MP `RGBA_F32` frame is 384 MB, and asking for more than the adapter has
+    /// would fail the device.
     pub fn new() -> Result<Self, GpuError> {
         let instance = Self::instance();
 
@@ -77,7 +77,6 @@ impl Gpu {
         })
     }
 
-    /// `op`'s kernel, compiled by `compile` on this device the first time it is asked for.
     pub(crate) fn kernel(
         &self,
         op: GpuOp,
@@ -86,14 +85,12 @@ impl Gpu {
         self.kernels.slot(op).get_or_init(|| compile(self))
     }
 
-    /// Polls the device, blocking until all pending operations complete.
     pub(crate) fn wait(&self) {
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("polling the device");
     }
 
-    /// The instance every device opens through: every backend, narrowed by the environment.
     fn instance() -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all().with_env(),
@@ -101,7 +98,6 @@ impl Gpu {
         })
     }
 
-    /// The largest buffer this device binds as storage — the largest image it can process.
     pub(crate) fn max_buffer_byte_len(&self) -> u64 {
         let limits = self.device.limits();
         bindable_byte_len(
@@ -111,8 +107,8 @@ impl Gpu {
     }
 }
 
-/// The largest buffer a device of these limits binds, at most `u32::MAX` bytes: the shaders index
-/// a buffer's bytes in a `u32`, which wraps past it, and Metal reports buffers past 4 GiB.
+/// The largest buffer a device of these limits binds, at most `u32::MAX` bytes: the shaders
+/// index a buffer's bytes in a `u32`, and Metal reports buffers past 4 GiB.
 const fn bindable_byte_len(max_buffer_size: u64, max_binding_size: u64) -> u64 {
     let device = if max_buffer_size < max_binding_size {
         max_buffer_size
@@ -131,8 +127,8 @@ pub(crate) mod internals {
     use crate::gpu::Gpu;
 
     impl Gpu {
-        /// Whether the host has an adapter [`Gpu::new`] could open, found by listing them
-        /// without opening a device.
+        /// Whether the host has an adapter [`Gpu::new`] could open, found without opening
+        /// a device.
         pub(crate) fn adapter_exists() -> bool {
             let adapters = Self::instance().enumerate_adapters(wgpu::Backends::all());
             !pollster::block_on(adapters).is_empty()

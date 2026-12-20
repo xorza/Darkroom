@@ -7,9 +7,9 @@ use crate::math::lm_controller::{LmController, LmProblem, NormalEquations};
 /// Weighted correspondences in normalized coordinates, as the least-squares problem
 /// `Σ wᵢ·|tᵢ − H(rᵢ)|²` over the eight free entries of `H`, its last held at 1.
 ///
-/// The algebraic (DLT) solution minimizes a residual with no geometric meaning, which weights the
-/// pairs by how far they sit from the projective line at infinity; Hartley and Zisserman refine it
-/// on the reprojection error, which is the noise the positions carry.
+/// The algebraic (DLT) solution minimizes a residual with no geometric meaning, weighting pairs by
+/// their distance from the projective line at infinity; Hartley and Zisserman refine it on the
+/// reprojection error, which is the noise the positions carry.
 #[derive(Debug)]
 pub(super) struct HomographyRefinement<'a> {
     pub(super) reference: &'a [DVec2],
@@ -17,7 +17,6 @@ pub(super) struct HomographyRefinement<'a> {
     pub(super) weights: &'a [f64],
 }
 
-/// One correspondence through `h`: the projected point and the denominator `w`.
 #[derive(Debug, Clone, Copy)]
 struct Projection {
     point: DVec2,

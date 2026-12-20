@@ -13,14 +13,11 @@ use crate::gui::widgets::support;
 /// The run time's width floor in figures: `Elapsed` writes at most 7, which
 /// `every_run_time_fits_the_reserved_width` pins.
 ///
-/// A node is `Hug` above a min width, so a change in the footer's measured width moves the
-/// node's right edge and with it the output ports its wires anchor to. A live timer
-/// re-formats every frame, so without a floor a running node twitches its outgoing wires each
-/// time the digit count changes (`9.99s` → `10.00s`). In the inspector's chip the same floor
-/// keeps the title beside it still.
-///
-/// A floor rather than a fixed width: every value up to `999999s` measures identically, and
-/// the rare longer one still renders rather than clipping.
+/// A node is `Hug` above a min width, so a change in the footer's measured width moves the node's
+/// right edge and the output ports its wires anchor to. A live timer re-formats every frame, so
+/// without a floor a running node twitches its wires when the digit count changes (`9.99s` →
+/// `10.00s`). The same floor keeps the title beside the inspector's chip still. A floor rather than
+/// a fixed width, so a rare longer value still renders rather than clipping.
 const RUN_TIME_GLYPHS: u8 = 7;
 
 /// The last run's word on a node, in its status ink: a check and the time when it ran, the
@@ -54,7 +51,6 @@ impl<'a> RunStatus<'a> {
         self
     }
 
-    /// Record the status as one group, its parts `space.xs` apart.
     pub(crate) fn show(self, ui: &mut Ui, theme: &Theme) {
         let Self { status, failure } = self;
         let color = theme.exec_ink(status);
@@ -89,7 +85,6 @@ impl<'a> RunStatus<'a> {
     }
 }
 
-/// `icon` at the inline icon size, in `color`.
 fn status_icon(ui: &mut Ui, theme: &Theme, icon: Icon, color: RgbaF32) {
     let side = theme.icon.inline.icon;
     Panel::zstack()

@@ -38,9 +38,8 @@ pub(crate) fn upper_quantile(df: NonZeroU32, tail: f64) -> f64 {
 }
 
 /// [`upper_quantile`] past two degrees: the expansion's start, then Newton's steps on
-/// `ln P(|T| > t)` against `ln t`, which the tail's power law `P ~ C·t^(−ν)` makes nearly a line,
-/// so a start far out converges in a few steps. Every quantity is a log, so a tail far past the
-/// density's underflow still places its quantile.
+/// `ln P(|T| > t)` against `ln t`, which the tail's power law `P ~ C·t^(−ν)` makes nearly a line.
+/// Every quantity is a log, so a tail far past the density's underflow still places its quantile.
 fn newton(df: u32, tail: f64) -> f64 {
     let nu = f64::from(df);
     let target = (2.0 * tail).libm_ln();
@@ -67,10 +66,9 @@ fn newton(df: u32, tail: f64) -> f64 {
     unreachable!("Newton's steps from the expansion converge on a t quantile at {df} df, {tail}");
 }
 
-/// A `t` at `ν` degrees, by the logs of `x = ν/(ν + t²) = 1/(1 + r²)` and
-/// `1 − x = 1/(1 + 1/r²)`, `r = t/√ν`, which the incomplete beta reads: each a `ln_1p` with no
-/// cancellation, so `a·ln x` keeps its digits at many degrees, and its square taken only where it
-/// cannot overflow.
+/// A `t` at `ν` degrees, by the logs of `x = ν/(ν + t²) = 1/(1 + r²)` and `1 − x = 1/(1 + 1/r²)`,
+/// `r = t/√ν`, which the incomplete beta reads: each a `ln_1p` with no cancellation, so `a·ln x`
+/// keeps its digits at many degrees, and its square taken only where it cannot overflow.
 #[derive(Debug, Clone, Copy)]
 struct Point {
     nu: f64,
@@ -104,9 +102,9 @@ impl Point {
     }
 
     /// `ln P(|T| > t)`, the regularized incomplete beta `I_x(ν/2, ½)`. Its continued fraction runs
-    /// where it converges fast, `x < (a + 1)/(a + b + 2)`, which is the tail itself, so a small
-    /// tail keeps its digits; elsewhere the complement `1 − I_{1−x}(½, ν/2)`, where the tail is
-    /// large (*Numerical Recipes* §6.4, `betai`). `ln_scale` is the log of [`density_scale`].
+    /// where it converges fast, `x < (a + 1)/(a + b + 2)`, the tail itself, so a small tail keeps
+    /// its digits; elsewhere the complement `1 − I_{1−x}(½, ν/2)` (*Numerical Recipes* §6.4,
+    /// `betai`). `ln_scale` is the log of [`density_scale`].
     fn ln_two_sided_tail(self, ln_scale: f64) -> f64 {
         let (a, b) = (self.nu / 2.0, 0.5);
         // `ln(x^a·(1 − x)^b / B(a, b))`, with `1/B(ν/2, ½) = √ν·` the density's constant.

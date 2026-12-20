@@ -61,14 +61,12 @@ impl WeightedPairs {
         Some(WarpTransform::with_sip(transform, sip))
     }
 
-    /// The pairs as the estimators take them.
     fn pairs(&self) -> Pairs<'_> {
         Pairs::weighted(&self.reference, &self.target, &self.weights)
     }
 
     /// The `model` minimizing `Σ wᵢ·|M(rᵢ) − tᵢ|²` ([`Pairs::estimate`]); `None` when the pairs do
-    /// not determine it. A homography's algebraic (DLT) solution is refined on the reprojection
-    /// error.
+    /// not determine it. A homography's DLT solution is refined on the reprojection error.
     pub(super) fn fit(&self, model: TransformType) -> Option<Transform> {
         match model {
             TransformType::Homography if self.len() >= model.min_points() => self.homography(),

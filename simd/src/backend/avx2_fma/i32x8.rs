@@ -7,7 +7,6 @@ use crate::backend::avx2_fma::f32x8::Avx2F32;
 use crate::backend::avx2_fma::u16x16::Avx2U16;
 use crate::i32x8::{I32_LANES, I32x8};
 
-/// Eight `i32` lanes in one `__m256i`.
 #[derive(Debug, Clone, Copy)]
 pub struct Avx2I32(pub(super) __m256i);
 

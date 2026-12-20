@@ -1,13 +1,13 @@
 //! The pixels every registered frame actually covers.
 //!
-//! Normalization compares frames against each other, so it can only measure where all of them have
-//! real data: the intersection of the pixels each frame contributes at, by the same [`FrameGate`]
-//! the combine gathers by. Held as one bit per pixel and accumulated 64 predicate results at a
-//! time, so intersecting is one read-modify-write per word rather than per pixel.
+//! Normalization compares frames, so it can only measure where all of them have real data: the
+//! intersection of the pixels each frame contributes at, by the same [`FrameGate`] the combine
+//! gathers by. Held as one bit per pixel and accumulated 64 predicate results at a time, so
+//! intersecting is one read-modify-write per word.
 //!
-//! Confidence needs no pass of its own: it is positive wherever coverage is, so intersecting
-//! `confidence > 0` could only ever remove a pixel the coverage floor had already removed. That is
-//! also what lets a slot's noise variance divide by the confidence at these pixels.
+//! Confidence needs no pass of its own: it is positive wherever coverage is, so it could only
+//! remove a pixel the coverage floor already removed. That also lets a slot's noise variance divide
+//! by the confidence at these pixels.
 
 use std::slice;
 
@@ -142,9 +142,8 @@ impl CommonDomain {
             Cancelled::check(cancel)?;
             let base = chunk * CancelToken::POLL_CHUNK;
             let end = base + chunk_values.len();
-            // The mask is one row, so word `w` covers pixels `64w..64w + 64`, and a chunk starts on
-            // a word: its words are read once each instead of a bit lookup per pixel, and a full
-            // word's pixels go on as one run.
+            // A chunk starts on a word, so its words are read once each instead of a bit lookup per
+            // pixel, and a full word's pixels go on as one run.
             let words = &self.valid.row_words(0)[base / WORD_BITS..end.div_ceil(WORD_BITS)];
             for (offset, &word) in words.iter().enumerate() {
                 let word_base = offset * WORD_BITS;
@@ -173,8 +172,7 @@ impl CommonDomain {
         let retained = sample_count.min(SAMPLE_LIMIT);
         let mut idxs = Vec::with_capacity(retained);
         let mut rank = 0;
-        // The mask is one row, so word `w` covers pixels `64w..64w + 64`; the cancel poll runs per
-        // word group rather than per pixel.
+        // The cancel poll runs per word group rather than per pixel.
         for (group, words) in self
             .valid
             .row_words(0)
@@ -234,9 +232,6 @@ impl ChannelCoverage<'_> {
 
 /// Intersect `words`, the mask over `pixels` pixels from a word's start, with the pixels `is_valid`
 /// names by their index from that start; past the last pixel a word's bits are cleared.
-///
-/// Accumulates 64 predicate results into a word before touching the mask, so this is one
-/// read-modify-write per 64 pixels rather than per pixel.
 fn intersect_span(words: &mut [u64], pixels: usize, is_valid: impl Fn(usize) -> bool) {
     for (w, word) in words.iter_mut().enumerate() {
         let base = w * WORD_BITS;
@@ -258,11 +253,11 @@ mod tests {
     use crate::bit_buffer2::BitBuffer2;
     use crate::combine::normalization::common_domain::CommonDomain;
 
-    /// The common-domain mask is one bit per pixel, not one byte, [`CommonDomain::heap_bytes`] is
-    /// what it holds, and it holds no pixel past the plane.
+    /// The mask is one bit per pixel, not one byte; [`CommonDomain::heap_bytes`] is what it holds,
+    /// and it holds no pixel past the plane.
     ///
-    /// Nothing else would notice a revert to `Vec<bool>`: the combine would still be correct and
-    /// simply hold eight times the mask, 36 MiB against 4.5 MiB at 6144².
+    /// A revert to `Vec<bool>` would stay correct and hold eight times the mask, 36 MiB against 4.5
+    /// MiB at 6144².
     #[test]
     fn common_domain_mask_stays_one_bit_per_pixel() {
         for pixels in [1024 * 1024usize, 6144 * 6144] {

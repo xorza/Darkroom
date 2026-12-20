@@ -11,8 +11,8 @@ use crate::image::intensity::IntensityBand;
 use crate::image_ops::hdr::LOG_FLOOR;
 
 /// `ln I` of each pixel's intensity `I` in a band, held to `[LOG_FLOOR, f32::MAX]` first, the
-/// domain of [`Math::ln_f32`]: a NaN intensity takes the floor's log and an infinite one the
-/// largest finite value's.
+/// domain of [`Math::ln_f32`]: a NaN takes the floor's log and an infinite one the largest finite
+/// value's.
 #[derive(Debug)]
 pub(super) struct LogIntensity<'a> {
     pub(super) intensity: IntensityBand<'a>,
@@ -87,7 +87,6 @@ fn load<S: Isa>(isa: S, band: IntensityBand<'_>, start: usize) -> S::F32 {
     }
 }
 
-/// The whole vector of `plane` from `start`.
 #[inline(always)]
 fn chunk(plane: &[f32], start: usize) -> &[f32; F32_LANES] {
     plane[start..]
@@ -95,7 +94,7 @@ fn chunk(plane: &[f32], start: usize) -> &[f32; F32_LANES] {
         .expect("a whole vector from start")
 }
 
-/// [`load`] of the band's last partial vector, from `start` to its end, its missing lanes 0.
+/// [`load`] of the band's last partial vector, its missing lanes 0.
 #[inline(always)]
 fn load_partial<S: Isa>(isa: S, band: IntensityBand<'_>, start: usize) -> S::F32 {
     match band {

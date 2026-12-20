@@ -2,23 +2,20 @@
 //!
 //! FITS WCS headers carry SIP's polynomials (Shupe et al. 2005) from pixels to intermediate world
 //! coordinates. This uses their form between two frames instead: it corrects reference pixels
-//! before the linear transform to a target frame, holds the coefficients in coordinates normalized
-//! about the model's reference point, `SipModel::origin`, and has no inverse polynomial
-//! (`AP`/`BP`). It is not a WCS
-//! SIP solution, and no header is written from it.
+//! before the linear transform, holds the coefficients in coordinates normalized about
+//! `SipModel::origin`, and has no inverse polynomial (`AP`/`BP`). It is not a WCS SIP solution.
 //!
 //! # Model
 //!
-//! Pixel coordinates (u, v) relative to a reference point are corrected by a 2D
-//! polynomial before the linear transform, up to an affine map:
+//! Pixel coordinates (u, v) relative to a reference point are corrected by a 2D polynomial before
+//! the linear transform, up to an affine map:
 //!
 //! ```text
 //! u' = u + Σ A_pq * u^p * v^q    (for 2 ≤ p+q ≤ order)
 //! v' = v + Σ B_pq * u^p * v^q    (for 2 ≤ p+q ≤ order)
 //! ```
 //!
-//! Linear terms (p+q < 2) are excluded because they are already captured by
-//! the linear transform.
+//! Linear terms (p+q < 2) are excluded because the linear transform captures them.
 //!
 //! # Coefficient counts by order
 //!
@@ -82,12 +79,9 @@ impl SipConfig {
 
 /// SIP polynomial distortion correction.
 ///
-/// Stores the forward correction polynomials: given pixel coordinates (u, v)
-/// relative to the reference point, computes the distortion correction
-/// (du, dv) to apply before the linear transform.
-///
-/// Internally, coordinates are normalized for numerical stability. The
-/// coefficients are stored in normalized space.
+/// Holds the forward correction polynomials: the correction (du, dv) of pixel coordinates (u, v)
+/// relative to the reference point, applied before the linear transform. Coefficients are stored in
+/// normalized coordinates for numerical stability.
 #[derive(Debug, Clone)]
 pub struct SipPolynomial {
     norm: PointNormalization,
@@ -96,14 +90,12 @@ pub struct SipPolynomial {
     coeffs_v: ArrayVec<f64, MAX_TERMS>,
 }
 
-/// A SIP correction's order and the origin its polynomial is taken about.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SipModel {
     pub(crate) order: SipOrder,
     pub(crate) origin: DVec2,
 }
 
-/// Matched pairs as the SIP fits take them, each with its weight.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SipPairs<'a> {
     pub(crate) reference: &'a [DVec2],
@@ -111,15 +103,13 @@ pub(crate) struct SipPairs<'a> {
     pub(crate) weights: &'a [f64],
 }
 
-/// A transform and the SIP correction fitted together with it.
 #[derive(Debug, Clone)]
 pub(crate) struct SipFit {
     pub(crate) transform: Transform,
     pub(crate) sip: SipPolynomial,
 }
 
-/// The pairs a SIP fit solves over, and the polynomial's terms and the normalization they are
-/// evaluated in.
+/// The pairs a SIP fit solves over, with the polynomial's terms and normalization.
 #[derive(Debug)]
 struct SipSystem<'a> {
     pairs: SipPairs<'a>,
@@ -127,8 +117,8 @@ struct SipSystem<'a> {
     norm: PointNormalization,
 }
 
-/// A joint fit's solution in pixels: the warp `A·r + t₀ + H(u)`, as its linear part `A`, its
-/// constant `t₀`, and the coefficients `h` of `H`, one per term.
+/// A joint fit's solution in pixels: the warp `A·r + t₀ + H(u)` as its linear part `A`, constant
+/// `t₀` and per-term coefficients `h` of `H`.
 #[derive(Debug)]
 struct JointSolution {
     linear: DMat2,
@@ -138,14 +128,14 @@ struct JointSolution {
 
 impl SipPolynomial {
     /// A transform of `model` and its correction `sip`, fitted together to the joint optimum, as
-    /// astrometry.net's `fit_sip_wcs` does: a correction `c` carried through a linear part `A` adds
+    /// astrometry.net's `fit_sip_wcs` does. A correction `c` carried through a linear part `A` adds
     /// `A·c`, so with `H = A·c` the warp `A·r + t₀ + H(u)` is linear in everything but a rotation's
     /// angle, and `c` is `A⁻¹·H`.
     ///
     /// A translation holds `A = I`, a similarity `A = [a −b; b a]`, an affine map frees `A`. A
     /// rotation's angle is in closed form ([`SipSystem::fit_rotation`]). A homography has no SIP
-    /// fit: see [`LinearModel`].
-    /// `None` when the pairs do not determine the fit, or its linear part is singular.
+    /// fit: see [`LinearModel`]. `None` when the pairs do not determine the fit, or its linear
+    /// part is singular.
     pub(crate) fn fit_with(
         model: LinearModel,
         pairs: SipPairs<'_>,
@@ -160,7 +150,6 @@ impl SipPolynomial {
         }
     }
 
-    /// Apply the SIP correction to a point.
     pub fn correct(&self, p: DVec2) -> DVec2 {
         p + self.correction_at(p)
     }
@@ -173,9 +162,8 @@ impl SipPolynomial {
     /// [`Self::correct`] and [`Self::jacobian`] at `p` from one set of powers, as a Newton step
     /// takes both.
     ///
-    /// The correction is `s·P((p − p₀)/s)` in the normalized coordinates the polynomial is held in,
-    /// so the scale cancels and its derivative is `P`'s: `∂(uᵖvᵠ)/∂u = p·uᵖ⁻¹vᵠ`, from the same
-    /// [`MonomialPowers`] [`evaluate_basis`] reads. Columns are the images of the x and y steps.
+    /// The correction is `s·P((p − p₀)/s)` in normalized coordinates, so the scale cancels and its
+    /// derivative is `P`'s: `∂(uᵖvᵠ)/∂u = p·uᵖ⁻¹vᵠ`. Columns are the images of the x and y steps.
     pub(crate) fn local(&self, p: DVec2) -> SipLocal {
         let powers = MonomialPowers::at(self.norm.normalize(p));
         let mut value = DVec2::ZERO;
@@ -200,9 +188,8 @@ impl SipPolynomial {
     /// The correction along pixel row `y`, as two polynomials in `u` alone.
     ///
     /// With `v` fixed, `Σ cₚᵩ·uᵖ·vᵠ` is `Σₚ (Σᵩ cₚᵩ·vᵠ)·uᵖ`: the inner sums are taken once per row,
-    /// and each pixel costs one Horner pass of `order` steps per axis instead of every monomial.
-    /// Exact as algebra; the reordered sums round differently from [`Self::correct`] in the last
-    /// bits.
+    /// so each pixel costs one Horner pass of `order` steps per axis. Exact as algebra; rounds
+    /// differently from [`Self::correct`] in the last bits.
     pub(crate) fn row(&self, y: f64) -> SipRow {
         let v = self.norm.normalize(DVec2::new(0.0, y)).y;
         let order = self.order.get();
@@ -223,7 +210,6 @@ impl SipPolynomial {
         }
     }
 
-    /// Compute the correction vector at a point (without applying it).
     fn correction_at(&self, p: DVec2) -> DVec2 {
         let terms = self.order.terms();
         let mut basis = [0.0; MAX_TERMS];
@@ -249,8 +235,7 @@ impl<'a> SipSystem<'a> {
         }
     }
 
-    /// The solved warp and its correction `A⁻¹·H`, the transform typed as the `model` it was
-    /// fitted as.
+    /// The solved warp and its correction `A⁻¹·H`, with the transform typed as the fitted `model`.
     fn assemble(&self, model: LinearModel, solution: JointSolution) -> Option<SipFit> {
         let JointSolution {
             linear,
@@ -297,8 +282,7 @@ impl<'a> SipSystem<'a> {
         })
     }
 
-    /// The weighted design of the constant and the terms, one row a pair: what a held linear part
-    /// leaves to solve.
+    /// The weighted design of the constant and the terms, one row a pair.
     fn constant_and_terms(&self) -> DMatrix<f64> {
         let k = self.order.term_count();
         let mut design = DMatrix::zeros(self.pairs.reference.len(), 1 + k);
@@ -320,8 +304,7 @@ impl<'a> SipSystem<'a> {
         design
     }
 
-    /// With the pixel linear part held at `linear`, the constant and the terms by one weighted
-    /// solve per axis on `t − A·r`.
+    /// With the pixel linear part held at `linear`, one weighted solve per axis on `t − A·r`.
     fn fit_fixed(&self, model: LinearModel, linear: DMat2) -> Option<SipFit> {
         let mut rhs = DMatrix::zeros(self.pairs.reference.len(), 2);
         for (row, ((&r, &t), &w)) in self
@@ -344,11 +327,11 @@ impl<'a> SipSystem<'a> {
 
     /// The rotation's joint fit, its angle in closed form. With the angle held, the constant and
     /// the terms are a weighted linear solve shared by both axes, so the profiled χ² is
-    /// `Σw|P(R(θ)·r − t)|²`, `P` the weighted projector off the constant and the terms; it commutes
-    /// with the rotation, which keeps `|P·r|`, so with `r̃ = P·r` and `t̃ = P·t` the χ² is a constant
-    /// less `2·(C·cos θ + S·sin θ)`, `C = Σw·r̃·t̃` and `S = Σw·r̃ × t̃`, least at `θ = atan2(S, C)`:
-    /// the Procrustes rotation (Schönemann 1966) of the vectors the correction leaves. One solve
-    /// serves the angle and the rest: the solution for `t − R·r` is `t`'s less `R` times `r`'s.
+    /// `Σw|P(R(θ)·r − t)|²`, `P` the weighted projector off the constant and the terms. `P`
+    /// commutes with the rotation, so with `r̃ = P·r` and `t̃ = P·t` the χ² is a constant less
+    /// `2·(C·cos θ + S·sin θ)`, `C = Σw·r̃·t̃` and `S = Σw·r̃ × t̃`, least at `θ = atan2(S, C)`:
+    /// the Procrustes rotation (Schönemann 1966). The solution for `t − R·r` is `t`'s less `R`
+    /// times `r`'s, so one solve serves the angle and the rest.
     fn fit_rotation(&self) -> Option<SipFit> {
         let n = self.pairs.reference.len();
         let mut rhs = DMatrix::zeros(n, 4);
@@ -383,8 +366,8 @@ impl<'a> SipSystem<'a> {
         })
     }
 
-    /// The fit of `model` with its linear part held at `linear`, its constant row 0 of `solved`
-    /// and its terms the rows after.
+    /// The fit of `model` with its linear part held at `linear`: constant in row 0 of `solved`,
+    /// terms after.
     fn held(
         &self,
         model: LinearModel,
@@ -401,8 +384,8 @@ impl<'a> SipSystem<'a> {
         )
     }
 
-    /// `A = [a −b; b a]`: the two shared coefficients couple the axes, so both rows of every pair
-    /// enter one solve.
+    /// `A = [a −b; b a]`: the two shared coefficients couple the axes, so one solve takes both
+    /// rows.
     fn fit_similarity(&self) -> Option<SipFit> {
         let k = self.order.term_count();
         let n = self.pairs.reference.len();
@@ -452,8 +435,7 @@ impl<'a> SipSystem<'a> {
         )
     }
 
-    /// A free `A`: one weighted solve per axis of the full polynomial, constant and linear terms
-    /// included.
+    /// A free `A`: one weighted solve per axis of the full polynomial, linear terms included.
     fn fit_affine(&self) -> Option<SipFit> {
         let k = self.order.term_count();
         let n = self.pairs.reference.len();
@@ -532,8 +514,8 @@ impl SipRow {
     }
 }
 
-/// The powers `u⁰..u^MAX_ORDER` and `v⁰..v^MAX_ORDER` of one normalized point, built by repeated
-/// multiplication: two multiplies per order.
+/// The powers `u⁰..u^MAX_ORDER` and `v⁰..v^MAX_ORDER` of one normalized point, by repeated
+/// multiplication.
 #[derive(Debug, Clone, Copy)]
 struct MonomialPowers {
     u: [f64; MAX_ORDER + 1],
@@ -580,7 +562,7 @@ pub(crate) mod internals {
 
     impl SipModel {
         /// The correction this model fits under `transform` from `reference` onto `target`, every
-        /// pair weighed alike: the fixture a warp test starts from.
+        /// pair weighed alike.
         pub(crate) fn fitted_under(
             self,
             transform: &Transform,
@@ -652,8 +634,8 @@ pub(crate) mod internals {
                 let root = w.sqrt();
                 evaluate_basis(self.norm.normalize(r), self.order.terms(), &mut basis[..k]);
                 let jacobian = transform.jacobian(r);
-                // A correction held in normalized units is `scale` times larger in pixels, so the
-                // residual is divided by the scale instead of every column multiplied by it.
+                // Normalized correction is `scale` times smaller than in pixels: divide the
+                // residual by the scale instead of multiplying every column.
                 let residual = self.norm.normalize_delta(t - transform.apply(r));
                 for (col, &value) in basis[..k].iter().enumerate() {
                     design[(2 * i, col)] = root * jacobian.x_axis.x * value;
@@ -674,14 +656,12 @@ pub(crate) mod internals {
 
     impl SipPolynomial {
         /// The correction `sip` that `transform` warps the pairs best by: the weighted least
-        /// squares of `T(r) + J(r)·c(r) − t` in target pixels. Exact for an affine `T`, whose
-        /// `T(r + c)` is `T(r) + J·c`; first order for a homography. `None` when the pairs do not
-        /// determine it.
+        /// squares of `T(r) + J(r)·c(r) − t` in target pixels. Exact for an affine `T`, first order
+        /// for a homography. `None` when the pairs do not determine it.
         ///
-        /// A conformal `T` — translation, rotation, similarity — has `JᵀJ = s²·I`, so the residual
-        /// separates exactly into the reference frame, `c − J⁻¹·(t − T(r))` at weight `w·s²`, and
-        /// the u and v coefficients solve apart. Any other `T` couples them through `J`, and the
-        /// system carries both.
+        /// A conformal `T` has `JᵀJ = s²·I`, so the residual separates exactly into the reference
+        /// frame, `c − J⁻¹·(t − T(r))` at weight `w·s²`, and the u and v coefficients solve apart.
+        /// Any other `T` couples them through `J`.
         pub(crate) fn fit_under(
             transform: &Transform,
             pairs: SipPairs<'_>,
@@ -719,14 +699,13 @@ pub(crate) mod internals {
                 .collect()
         }
 
-        /// The largest correction over a grid of `grid_spacing` across `size`, its far edges
-        /// included.
+        /// The largest correction over a grid of `grid_spacing` across `size`, far edges included.
         #[expect(
             clippy::cast_sign_loss,
             reason = "a size over a positive grid spacing is non-negative"
         )]
         pub(crate) fn max_grid_correction(&self, size: USize2, grid_spacing: f64) -> f64 {
-            // Integer-stepped to avoid float accumulation drift skipping the boundary band.
+            // Integer-stepped so float drift cannot skip the boundary band.
             let nx = (size.width as f64 / grid_spacing).floor() as usize;
             let ny = (size.height as f64 / grid_spacing).floor() as usize;
             let mut max_mag = 0.0f64;

@@ -11,11 +11,11 @@ use crate::core::preview_sink::{self, PreviewSink};
 
 #[derive(Debug)]
 pub(crate) struct RuntimeLibrary {
-    /// The registry as last composed. Replaced whole on a recompose, never edited.
+    /// The registry as last composed, replaced whole on a recompose.
     cur: ScenariumLibrary,
     model_paths: MlModelPaths,
-    /// Where the preview func's lambda publishes. Captured by every recomposed snapshot, so
-    /// values in flight survive a settings change rebuilding the registry.
+    /// Where the preview func's lambda publishes. Captured by every recomposed snapshot, so values
+    /// in flight survive a rebuild.
     pub(crate) previews: Arc<PreviewSink>,
 }
 
@@ -41,15 +41,14 @@ impl RuntimeLibrary {
         self.cur = compose(&self.model_paths, &self.previews);
     }
 
-    /// The registry as last composed.
     pub(crate) const fn cur(&self) -> &ScenariumLibrary {
         &self.cur
     }
 }
 
 fn compose(model_paths: &MlModelPaths, previews: &Arc<PreviewSink>) -> ScenariumLibrary {
-    // A model path binds into each new node as its default, and a document holds absolute paths:
-    // a relative one is taken against the working directory, where a run would have read it.
+    // A model path binds into each new node as its default, and a document holds absolute paths,
+    // so a relative one is taken against the working directory, where a run would have read it.
     let absolute = |path: &Option<PathBuf>| {
         path.as_ref()
             .map(|path| path::absolute(path).unwrap_or_else(|_| path.clone()))
@@ -83,8 +82,8 @@ mod tests {
     use crate::core::runtime_library::compose;
 
     /// Every shipped func and type id is distinct across the merged libraries: `merge` refuses a
-    /// repeated id, so composing them all is the check, and the counts show none was dropped. The
-    /// ids are constants saved graphs bind to, so a collision would load one node as another.
+    /// repeated id, and the counts show none was dropped. Saved graphs bind to the ids, so a
+    /// collision would load one node as another.
     #[test]
     fn every_func_and_type_id_is_unique_across_the_libraries() {
         let paths = MlModelPaths::default();
@@ -98,7 +97,6 @@ mod tests {
             astro_library(&paths),
         ];
         let library = compose(&paths, &Arc::default());
-        // The preview func, and the enum type of its Display.
         let (preview, display) = (1, 1);
         assert_eq!(
             library.iter().count(),
@@ -110,10 +108,9 @@ mod tests {
         );
     }
 
-    /// Every type name a person reads is Title Case: each word starts with a capital or a digit,
-    /// and none holds a lower-case letter before a capital, the mark of a Rust identifier. The
-    /// names checked are the built-ins', every custom and enum type's, and every file kind a port
-    /// takes. The failure lists each name that breaks the rule.
+    /// Every type name a person reads is Title Case: each word starts with a capital or a digit
+    /// and none holds a lower-case letter before a capital, the mark of a Rust identifier.
+    /// Checked: built-ins, custom and enum types, and every file kind a port takes.
     #[test]
     fn every_type_name_is_title_case() {
         let library = compose(&MlModelPaths::default(), &Arc::default());
@@ -155,10 +152,9 @@ mod tests {
         assert_eq!(broken, Vec::<&str>::new());
     }
 
-    /// No model is set by default, so no input of the library declares a path default: a new ML
-    /// node starts at the empty path its pick button fills. A model set by a relative path binds
-    /// into a new node absolute, taken against the working directory, as a document holds its
-    /// paths; one left unset still declares nothing.
+    /// No input of the library declares a model path default: a new ML node starts at the empty
+    /// path its pick button fills. A model set by a relative path binds into a new node absolute,
+    /// taken against the working directory.
     #[test]
     fn a_model_path_default_is_absolute_and_an_unset_one_is_none() {
         let path_defaults = |paths: &MlModelPaths| -> Vec<PathBuf> {

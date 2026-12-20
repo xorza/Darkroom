@@ -1,7 +1,7 @@
-//! The node body's footer: one strip under the ports with the last run's status at the left and
-//! the RAM and VRAM the node's cached output holds at the right, over a bar of their split; a
-//! node that failed says why beside its cross. Recorded on every node, "Not run" before its first
-//! run, so a run's end changes no node's height.
+//! The node body's footer: a strip under the ports with the last run's status at the left and the
+//! RAM and VRAM the cached output holds at the right, over a bar of their split; a failed node says
+//! why beside its cross. Recorded on every node, "Not run" before its first run, so a run's end
+//! changes no node's height.
 
 use palantir::{
     Block, Chrome, Configure, Corners, Panel, RgbaF32, Sense, SizeSpec, Sizing, Text, TextWrap, Ui,
@@ -65,8 +65,8 @@ pub(super) fn show(ui: &mut Ui, node_ctx: NodeCtx<'_>, words: Visibility) {
         });
 }
 
-/// How many ghosts touch the node, in the warning ink, where any do: the footer says the node
-/// keeps wiring it cannot run, with no frame, which a run's status owns.
+/// How many ghosts touch the node, in the warning ink, where any do: the node keeps wiring it
+/// cannot run. No frame, which a run's status owns.
 fn ghost_count(ui: &mut Ui, theme: &Theme, count: usize) {
     if count == 0 {
         return;
@@ -85,9 +85,9 @@ fn ghost_count(ui: &mut Ui, theme: &Theme, count: usize) {
     );
 }
 
-/// The failure's first line in the error ink, cut to the card's width with the whole message
-/// as its tooltip: the node says why it failed without growing to the message's length. An
-/// instance names the node inside that failed before it.
+/// The failure's first line in the error ink, cut to the card's width with the whole message as its
+/// tooltip, so the node says why without growing. An instance names the node inside that failed
+/// before it.
 fn error_line(ui: &mut Ui, theme: &Theme, culprit: Option<&str>, message: &str) {
     let first = message.lines().next().unwrap_or(message);
     let style = support::colored_text(ui, theme.status.error, theme.font.caption);
@@ -132,8 +132,7 @@ impl Pool {
         .filter(|pool| pool.bytes > 0)
     }
 
-    /// A colored dot, an uppercase micro-label, and the byte figure. The value takes the node's
-    /// default text color; the label is muted.
+    /// A colored dot, an uppercase micro-label and the byte figure; the label is muted.
     fn meter(self, ui: &mut Ui, theme: &Theme) {
         Panel::hstack()
             .id_salt(("node_mem_meter", self.label))
@@ -150,7 +149,6 @@ impl Pool {
             });
     }
 
-    /// The pool's segment of the proportion bar, weighted by its bytes.
     fn bar_segment(self, ui: &mut Ui) {
         Block::new()
             .id_salt(("node_mem_seg", self.label))
@@ -183,9 +181,8 @@ mod tests {
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::theme::Theme;
 
-    /// A failed node's footer is one row: the cross and the message's first line, the whole
-    /// message its tooltip, one label line tall inside the band's padding, with no "Failed"
-    /// beside a message that says why.
+    /// A failed node's footer is one row: the cross and the message's first line, the whole message
+    /// its tooltip, one label line tall inside the band's padding, no "Failed".
     #[test]
     fn a_failed_node_says_why_on_one_row() {
         use std::io;
@@ -265,8 +262,8 @@ mod tests {
 
     /// A node whose rows are narrower than the card's minimum width takes that width, and its
     /// footer and output port reach its right edge: the footer spans the body inside its 2 px
-    /// stroke, and the output's circle is centered on the edge. The probe is narrower than 320 px,
-    /// so a minimum of that is what sizes it.
+    /// stroke, the output's circle is centered on the edge. The probe is narrower than 320 px, so
+    /// that minimum sizes it.
     #[test]
     fn a_node_at_its_minimum_width_fills_it_to_the_right_edge() {
         use scenarium::PortId;

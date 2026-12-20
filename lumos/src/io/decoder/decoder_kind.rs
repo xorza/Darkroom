@@ -2,11 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Which decoder produced a cached frame's planes.
-///
-/// A RAW frame decodes to a demosaiced image or to its undemosaiced sensor plane, and both can have
-/// the same size on disk. Without this in the key, a mosaic load would map a demosaiced channel as
-/// its sensor plane.
+/// Which decoder produced a cached frame's planes. A RAW frame decodes to a demosaiced image or an
+/// undemosaiced sensor plane of the same size, so the key needs this to tell them apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum DecoderKind {
     /// [`LoadCtx::linear`](crate::LoadCtx::linear).

@@ -53,13 +53,12 @@ use crate::gui::theme::tint_scale::TintScale;
 use crate::gui::theme::type_colors::TypeColors;
 use crate::gui::theme::viewer_theme::ViewerTheme;
 
-/// Visual palette + layout dimensions for darkroom's UI, owned by `App` and handed to every UI
-/// subtree through [`crate::gui::frame::app_ctx::AppCtx`], so call sites read one source instead
-/// of hard-coded constants. Layout fields live here too, so a theme swap restyles geometry as
-/// well as color.
+/// Visual palette and layout dimensions for darkroom's UI, owned by `App` and handed to every UI
+/// subtree through [`crate::gui::frame::app_ctx::AppCtx`]. Layout lives here too, so a theme swap
+/// restyles geometry as well as color.
 ///
-/// One per scheme, built from that scheme's baked-in [`Palette`] on every launch; there is no
-/// theme file. [`Themes`](themes::Themes) holds the pair.
+/// One per scheme, built at launch from that scheme's baked-in [`Palette`]; there is no theme file.
+/// [`Themes`](themes::Themes) holds the pair.
 #[derive(Clone, Debug)]
 pub(crate) struct Theme {
     /// Font sizes by hierarchy tier: [`TEXT`].
@@ -74,55 +73,40 @@ pub(crate) struct Theme {
     /// Line widths by what the line is: [`STROKE`].
     pub(crate) stroke: StrokeSteps,
 
-    /// Icon boxes by where the icon sits.
     pub(crate) icon: IconScale,
 
-    /// Shadows by how far a surface sits above the canvas.
     pub(crate) elevation: ElevationScale,
 
-    /// The strengths a wash takes.
     pub(crate) tint: TintScale,
 
-    /// The graph canvas and its dotted backdrop.
     pub(crate) canvas: CanvasTheme,
 
-    /// A wire tie's band.
     pub(crate) tie: TieTheme,
     pub(crate) viewer: ViewerTheme,
 
-    /// Elevated rounded surfaces — node bodies and inspector cards.
     pub(crate) card: CardTheme,
 
-    /// A node's ports: circles, label ink, column geometry.
     pub(crate) port: PortTheme,
 
-    /// The semantic feedback palette — success / info / busy / warning /
-    /// error.
     pub(crate) status: StatusColors,
 
-    /// The colors belonging to no single widget.
     pub(crate) colors: AppColors,
 
     pub(crate) ink: Inks,
 
-    /// What a node's head says about itself.
     pub(crate) badge: BadgeColors,
 
-    /// Data-type → wire/port hue roster (see [`TypeColors`]).
     pub(crate) type_colors: TypeColors,
 
-    /// The inline const editor that hugs a `Binding::Const` input port, at rest and with the
-    /// pointer over its node.
     pub(crate) const_editor: ConstEditorLooks,
 
-    /// palantir's text edit stripped to its bare surface, no padding, margin, border or fill, so a
-    /// field's `Hug` height equals the plain text it replaces and a row does not reshape on the
-    /// swap: a node title's rename, the palette's search field.
+    /// palantir's text edit stripped to its bare surface (no padding, margin, border or fill), so a
+    /// field's `Hug` height equals the plain text it replaces: a node title's rename, the palette's
+    /// search field.
     pub(crate) flat_text_edit: TextEditTheme,
 
-    /// palantir's text edit with every state's border in the error color: a field whose value is
-    /// broken, as a preferences path that names no file. Precomputed, so a broken field costs no
-    /// theme clone per frame.
+    /// palantir's text edit with every state's border in the error color, for a field whose value
+    /// is broken. Precomputed, so a broken field costs no theme clone per frame.
     pub(crate) field_error: TextEditTheme,
 
     /// A floating toolbar's pill: the surround's color at [`PILL_ALPHA`].
@@ -136,17 +120,15 @@ pub(crate) struct Theme {
     /// is watched, as the zoom, holds its width. Precomputed, as `field_error` is.
     pub(crate) mono_button: ButtonTheme,
 
-    /// The palantir widget theme, set on the `Ui` once at startup by [`crate::gui::app::App::new`]
-    /// so every palantir widget reads a darkroom-tuned palette.
+    /// The palantir widget theme, set on the `Ui` once at startup by [`crate::gui::app::App::new`].
     pub(crate) palantir: palantir::Theme,
 }
 
 /// [`Theme::row_height`] in body sizes.
 const ROW_HEIGHT_EM: f32 = 2.0;
 
-/// How a selectable card's outline resolves, highest first: a breaker hit
-/// reads as the alarm, else the selection halo, else the neutral resting
-/// border.
+/// How a selectable card's outline resolves, highest first: a breaker hit, the selection halo, the
+/// neutral resting border.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CardTier {
     Broken,
@@ -156,11 +138,10 @@ pub(crate) enum CardTier {
 
 impl Theme {
     /// The color a port of `data_type` paints at rest, and the wires touching it; see
-    /// [`PortTheme::paint`]. The built-in scalars and the
-    /// lens image type, the dominant payload on a darkroom canvas, take a fixed hue each from
-    /// [`TypeColors`]; another custom or enum type lands on a ramp slot by its type id, so
-    /// distinct types read distinct and stay stable. `Any`, which only an input declares, has no
-    /// type identity and takes the untyped input color.
+    /// [`PortTheme::paint`]. The built-in scalars and the lens image type take a fixed hue each
+    /// from [`TypeColors`]; another custom or enum type lands on a ramp slot by its type id, so
+    /// distinct types read distinct and stay stable. `Any`, which only an input declares, takes the
+    /// untyped input color.
     ///
     /// The hue of a type as if registered: a port's color goes through
     /// [`GraphCtx::port_color`](crate::gui::graph_ctx::GraphCtx::port_color), which gives a type
@@ -195,10 +176,9 @@ impl Theme {
         }
     }
 
-    /// The frame a node's body takes for its last-run `status`, or `None` for its resting
-    /// shadow. Only what asks for attention takes one — a node in progress, one the run could
-    /// not feed, and the node that failed — so a good run leaves the canvas quiet, and a
-    /// failure frames its cause alone, not each node it stopped.
+    /// The frame a node's body takes for its last-run `status`, or `None` for its resting shadow.
+    /// Only a status that asks for attention takes one (in progress, not fed, failed), so a good
+    /// run leaves the canvas quiet and a failure frames its cause alone.
     pub(crate) const fn exec_frame(&self, status: &ExecStatus) -> Option<RgbaF32> {
         match status {
             ExecStatus::None
@@ -213,18 +193,17 @@ impl Theme {
 
     /// How far a port circle of `radius` is pulled out of its column so its center lands on the
     /// node body's outer edge: past the column inset (`port.col_pad_x`) and the body's stroke
-    /// ([`CardTheme::border_width`], which folds into the body's content padding), then out
-    /// by `radius`, so the dot straddles the edge evenly. An enlarged port, a required input's
-    /// bigger circle, passes its own radius.
+    /// ([`CardTheme::border_width`], which folds into the body's content padding), then out by
+    /// `radius`. An enlarged port passes its own radius.
     #[inline]
     fn port_overhang_for(&self, radius: f32) -> f32 {
         radius + self.port.col_pad_x + self.card.border_width
     }
 
     /// The margin that hangs a port glyph of `radius` on the body's edge on `kind`'s side, its
-    /// center on the edge, and takes back the glyph's width and its cell's `space.xs` gap, so the
-    /// label beside it starts at the column inset whatever the glyph's size, and where a row has
-    /// no glyph: every label then lines up with the header's and footer's text.
+    /// center on the edge. It takes back the glyph's width and its cell's `space.xs` gap, so the
+    /// label beside it starts at the column inset whatever the glyph's size, and where a row has no
+    /// glyph.
     pub(crate) fn port_margin(&self, kind: PortKind, radius: f32) -> Spacing {
         let overhang = self.port_overhang_for(radius);
         let back = overhang - 2.0 * radius - self.space.xs;
@@ -241,9 +220,9 @@ impl Theme {
             .with_shadow(self.elevation.resting)
     }
 
-    /// The corner radius of a strip seated flush inside a card's stroke, a footer: the card's
-    /// radius less the stroke, else the strip's corner leaves a wedge of fill showing between it
-    /// and a selection-lit stroke.
+    /// The corner radius of a footer strip seated flush inside a card's stroke: the card's radius
+    /// less the stroke, else the strip's corner leaves a wedge of fill between it and a
+    /// selection-lit stroke.
     #[inline]
     pub(crate) fn card_inner_radius(&self) -> f32 {
         (self.radius.card - self.card.border_width).max(0.0)
@@ -279,8 +258,7 @@ impl Theme {
         color::wash(ink, strength, self.card.fill)
     }
 
-    /// The inset of a pane's content from its edges, every pane's: the inspector's and the
-    /// preferences'.
+    /// The inset of a pane's content from its edges, shared by the inspector and preferences.
     #[inline]
     pub(crate) fn pane_padding(&self) -> Spacing {
         Spacing::all(self.space.lg)
@@ -302,11 +280,9 @@ impl Theme {
         self.font.body * ROW_HEIGHT_EM
     }
 
-    /// Border color for a selectable card in `tier`. Its width is
-    /// [`CardTheme::border_width`] in every tier, so selecting (or
-    /// breaking) a card never resizes it — only the color changes. A caller
-    /// with an extra tier of its own (e.g. a node body's "missing" ghost node state)
-    /// special-cases that tier around this call instead of forcing it in here.
+    /// Border color for a selectable card in `tier`. Its width is [`CardTheme::border_width`] in
+    /// every tier, so selecting or breaking a card never resizes it. A caller with a tier of its
+    /// own (a node body's "missing" ghost state) special-cases it around this call.
     #[inline]
     pub(crate) const fn card_border(&self, tier: CardTier) -> RgbaF32 {
         match tier {
@@ -316,11 +292,9 @@ impl Theme {
         }
     }
 
-    /// Assemble the full theme from `p` — the darkroom peer of
-    /// `palantir::Theme::from_parts`. Dimensions are palette-independent;
-    /// every color and every sub-recipe (the palantir widget theme, the
-    /// const editor, inline rename) cascades from `p` rather than
-    /// being hand-assembled, so a palette edit reaches the whole app.
+    /// Assemble the full theme from `p`, the darkroom peer of `palantir::Theme::from_parts`.
+    /// Dimensions are palette-independent; every color and sub-recipe cascades from `p`, so a
+    /// palette edit reaches the whole app.
     fn build(p: &Palette) -> Self {
         let colors = AppColors::from_palette(p);
         let (font, space, radius, stroke) = (TEXT, SPACE, RADIUS, STROKE);
@@ -328,9 +302,8 @@ impl Theme {
         let elevation = ElevationScale::new(p);
         let tint = TintScale::DEFAULT;
         let ink = Inks::from_palette(p);
-        // The palantir half is derived here rather than stored on `Palette`:
-        // it is a projection of the same roles, and a second copy of them
-        // could drift from the one the darkroom rosters read.
+        // The palantir half is derived here, not stored on `Palette`: it projects the same roles,
+        // and a second copy could drift from the one the rosters read.
         let pal = palantir_bridge::palette(p);
         let card = CardTheme::from_palette(p);
         let status = StatusColors::from_palette(p);
@@ -475,7 +448,6 @@ fn monospaced(base: &ButtonTheme) -> ButtonTheme {
 }
 
 impl Theme {
-    /// Ayu Graphite in `scheme`, read from its baked-in palette.
     pub(crate) fn new(scheme: ColorScheme) -> Self {
         Self::build(&Palette::load(scheme))
     }

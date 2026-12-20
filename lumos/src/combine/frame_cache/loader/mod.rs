@@ -69,9 +69,8 @@ impl LoadedCache {
         // otherwise one frame is decoded first, and its decode is the one its turn takes.
         let peek = stack(files.peek(&run.ctx))?;
         let desc = peek.info.desc;
-        // Frames of a set share a source, so one frame stands for all of them — including whether
-        // they carry the two quality planes a masked frame does, which `FrameInfo::decoded`
-        // charges for.
+        // Frames of a set share a source, so one frame stands for all, including whether they carry
+        // the two quality planes a masked frame does (`FrameInfo::decoded` charges for them).
         let budget = run.budget;
         // A spilled frame writes only its planes: its gain is the run's. A frame the decode cache
         // maps is spilled already.
@@ -214,10 +213,10 @@ struct FrameStore<'a, D: Decoder, S> {
 }
 
 impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameStore<'_, D, S> {
-    /// Frame `idx` in its tier: with a decode cache, the planes it holds committed for this
-    /// source and decoder, or a decode written there and committed; without one, a decode through
-    /// the step, which the tier keeps. A frame through the step is not what its source decodes
-    /// to, so it goes to the tier whatever the cache.
+    /// Frame `idx` in its tier: with a decode cache, the planes committed for this source and
+    /// decoder, or a decode written there and committed; without one, a decode through the step. A
+    /// frame through the step is not what its source decodes to, so it goes to the tier whatever
+    /// the cache.
     fn frame<E: From<StackError> + From<S::Error>>(&self, idx: usize) -> Result<LoadedFrame, E> {
         if let Some(kept) = self.kept {
             return Ok(self.kept_frame(kept, idx)?);

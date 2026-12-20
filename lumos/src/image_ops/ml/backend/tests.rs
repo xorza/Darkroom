@@ -7,8 +7,7 @@ use crate::image_ops::ml::backend::*;
 use common::USize2;
 
 /// A plane whose every sample names its pixel and channel: `c/4 + (x + y·w)/(4·w·h)`, inside
-/// `[c/4, c/4 + 1/4)` so nothing reaches the clamp, and distinct at f32 resolution — a wrong tile
-/// origin, a wrong row stride or a swapped channel reads a different value.
+/// `[c/4, c/4 + 1/4)` so nothing reaches the clamp, and distinct at f32 resolution.
 fn ramp(size: USize2, channel: usize) -> Buffer2<f32> {
     let count = size.pixel_count();
     let pixels = (0..count)
@@ -44,9 +43,8 @@ fn a_tile_reads_from_its_own_origin_with_each_channel_in_its_own_model_slot() {
 
 #[test]
 fn a_mono_master_replicates_into_all_three_model_channels() {
-    // The net is RGB-only, so a mono master must arrive as R=G=B rather than leaving two
-    // channels at zero — and the clamp is what keeps a sub-background or star-core sample in
-    // the [0,1] domain the model was trained on.
+    // The net is RGB-only, so a mono master must arrive as R=G=B, and the clamp keeps a
+    // sub-background or star-core sample in the [0,1] domain the model was trained on.
     let side = WINDOW;
     let plane = Buffer2::from_fn((side, side), |at| match (at.x, at.y) {
         (0, 0) => -0.25,
@@ -84,8 +82,7 @@ fn tile_starts_step_by_the_stride_and_end_flush() {
 
 /// The feather weight is the distance from the nearer tile edge over the 64-px ramp, floored at
 /// [`FEATHER_MIN`]: the first two pixels take the floor (1/64 is under 0.02), 2 px in takes 2/64,
-/// 32 px ½, and from 64 px in the full weight — symmetric about the tile centre. Every ratio is
-/// dyadic, so exact.
+/// 32 px ½, and from 64 px in the full weight. Every ratio is dyadic, so exact.
 #[test]
 fn feather_ramps_from_either_edge() {
     for (i, weight) in [
@@ -108,9 +105,8 @@ fn feather_ramps_from_either_edge() {
 
 /// A model that returns its input, run over every tile of a frame two tiles a side, blends back to
 /// the input. Each pixel is `Σ v·wₖ / Σ wₖ` over at most four tiles: four products, three sums
-/// above and three below the line, and the division round by half an ulp each — 5.5ε of `v`.
-/// Mono averages its three equal channels first, two sums and a product more: 8ε bounds both. The
-/// blend lands in the frame's planes, which keep the frame's metadata.
+/// above and three below the line, and the division round by half an ulp each, 5.5ε of `v`. Mono
+/// averages its three equal channels first, two sums and a product more: 8ε bounds both.
 #[test]
 fn an_identity_model_reproduces_the_input() {
     let size = USize2::new(700, 600);
@@ -151,9 +147,8 @@ fn an_identity_model_reproduces_the_input() {
 }
 
 /// The stride covers the frame at full weight or is refused before any tile runs: 0 never
-/// advances, and past 512 − 2·64 = 384 a band between tiles lies only on their feather ramps. 1
-/// and 384 are the edges that run. At 384 the full-weight cores, positions 64 to 447 of each
-/// window, meet: the next core starts at 384 + 64 = 448.
+/// advances, and past 512 − 2·64 = 384 a band between tiles lies only on their feather ramps. At
+/// 384 the full-weight cores, positions 64 to 447 of each window, meet: the next starts at 448.
 #[test]
 fn the_stride_must_cover_the_frame() {
     assert_eq!(MAX_STRIDE, 384);
@@ -184,8 +179,8 @@ fn the_stride_must_cover_the_frame() {
     }
 }
 
-/// The whole-frame blend the band replaced: every tile's feathered sums over the frame, normalized
-/// once every tile is in, a mono frame the mean of the three channels.
+/// The whole-frame blend the band replaced: every tile's feathered sums, normalized once all are
+/// in.
 fn whole_frame_blend(
     image: &LinearImage,
     stride: usize,
@@ -238,9 +233,9 @@ fn whole_frame_blend(
 }
 
 /// A band of [`WINDOW`] rows blends what the whole frame blended, bit for bit, read in place or
-/// written apart: each pixel gathers the same tiles' sums in the same order. A model that squares
-/// its input and adds a tenth of the tile's count makes every overlap matter; 600 × 1100 at 384
-/// runs tile rows at 0, 384 and 588, so a band row is reused and the last tile row is short.
+/// written apart. A model that squares its input and adds a tenth of the tile's count makes every
+/// overlap matter; 600 × 1100 at 384 runs tile rows at 0, 384 and 588, so a band row is reused and
+/// the last tile row is short.
 #[test]
 fn a_band_blends_what_the_whole_frame_blended() {
     let size = USize2::new(600, 1100);

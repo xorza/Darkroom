@@ -1,9 +1,8 @@
 //! Cosmic-ray rejection on a Bayer mosaic, by way of the mono detector.
 //!
-//! A Bayer mosaic is 2×2-periodic, so every pixel sharing a `(x % 2, y % 2)` phase is behind the
-//! same filter and the four phases form dense same-color planes. Deinterleaving them turns the
-//! problem back into four mono detections, whose dense neighbours really are same-color in the
-//! mosaic. Pattern-independent: phase alone fixes the color, so no `BayerPattern` is needed.
+//! A Bayer mosaic is 2×2-periodic, so the pixels sharing a `(x % 2, y % 2)` phase form a dense
+//! same-color plane, and deinterleaving turns the problem into four mono detections. Phase alone
+//! fixes the color, so no `BayerPattern` is needed.
 
 use common::Buffer2;
 
@@ -20,8 +19,8 @@ use common::USize2;
 /// sampled to the phase, two.
 const PHASE_MASKS: usize = 2;
 
-/// What a detection reads beside the mosaic: its configuration, the frame's noise model, the
-/// background of each photosite and the photosites kept out of it.
+/// What a detection reads beside the mosaic: its configuration, the frame's noise model, each
+/// photosite's background and the photosites kept out.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BayerDetection<'a> {
     pub(super) config: &'a CosmicRayConfig,
@@ -31,17 +30,13 @@ pub(super) struct BayerDetection<'a> {
 }
 
 /// The Bayer detector: a mono detector, the buffers each phase is deinterleaved and kept out in,
-/// and the mask of the photosites the four repaired.
-///
-/// The detector and the buffers are reused across all four phases. `(0, 0)` is the largest phase
-/// and runs first, so no later one grows any allocation.
+/// and the mask of the photosites the four repaired. All are reused across the four phases;
+/// `(0, 0)` is the largest and runs first, so no later one grows an allocation.
 #[derive(Debug)]
 pub(super) struct BayerDetector {
     mono: MonoDetector,
     plane: Buffer2<f32>,
-    /// The frame's [`KeptOut`] sampled to the phase at hand.
     plane_kept_out: KeptOut,
-    /// The photosites the phases repaired, the mosaic's size.
     found: BitBuffer2,
 }
 
@@ -57,7 +52,7 @@ impl BayerDetector {
 
     /// The bytes a detection on a `size` mosaic allocates beside it: the mask of what it repaired,
     /// and the largest phase plane, the mono detector's scratch over it and the phase's
-    /// [`PHASE_MASKS`] — of which nothing when even that phase is too small to scan.
+    /// [`PHASE_MASKS`]; nothing of the latter when even that phase is too small to scan.
     pub(super) const fn heap_bytes(size: USize2) -> usize {
         let [first, ..] = BayerPhase::ALL;
         let phase = first.size(size);
@@ -71,13 +66,12 @@ impl BayerDetector {
         BitBuffer2::heap_bytes(size) + scanned
     }
 
-    /// The mono detector the phases run through, for a frame of no pattern.
     pub(super) const fn mono(&mut self) -> &mut MonoDetector {
         &mut self.mono
     }
 
-    /// Clean every phase of `data` in place; the mask of every photosite it in-painted, the
-    /// mosaic's size, which the detector holds until its next detection.
+    /// Clean every phase of `data` in place; returns the mask of every photosite in-painted,
+    /// which the detector holds until its next detection.
     pub(super) fn reject(
         &mut self,
         data: &mut Buffer2<f32>,

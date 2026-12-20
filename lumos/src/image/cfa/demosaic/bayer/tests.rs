@@ -65,8 +65,7 @@ fn flip_horizontal_swaps_columns_and_is_its_own_inverse() {
 
 #[test]
 fn flip_both_axes() {
-    // Flipping both axes is equivalent to 180° rotation
-    // RGGB → flip_v → GBRG → flip_h → BGGR
+    // Flipping both axes is a 180° rotation: RGGB → flip_v → GBRG → flip_h → BGGR
     assert_eq!(
         BayerPattern::Rggb.flip_vertical().flip_horizontal(),
         BayerPattern::Bggr
@@ -82,8 +81,7 @@ fn cancelled_token_bails_the_demosaic() {
     let data = Buffer2::new_filled((20, 20), 0.5f32);
     let bayer = MosaicView::new(&data, BayerPattern::Rggb);
 
-    // A live, tripped token bails at the first between-stage check rather than
-    // running the whole demosaic.
+    // A live, tripped token bails at the first between-stage check.
     let cancel = CancelToken::new();
     cancel.cancel();
     assert!(
@@ -91,7 +89,6 @@ fn cancelled_token_bails_the_demosaic() {
         "a tripped cancel token must abort the demosaic"
     );
 
-    // An un-cancelled token completes normally.
     assert!(rcd::demosaic(&bayer, &CancelToken::never()).is_ok());
 }
 
@@ -117,17 +114,15 @@ fn parallel_rcd_matches_single_thread_bit_for_bit() {
     assert_eq!(run(1), run(parallel_threads));
 }
 
-/// What a few f32 roundings of each RCD step leave of a value: 2⁻²¹, eight units in its last
-/// place. On a field RCD reconstructs exactly in exact arithmetic — a constant, a linear ramp, the
-/// two sides of an edge — every output stays within it.
+/// What a few f32 roundings of each RCD step leave of a value: 2⁻²¹, eight units in its last place.
+/// On a field RCD reconstructs exactly in exact arithmetic (a constant, a linear ramp, the two
+/// sides of an edge) every output stays within it.
 const ROUNDING: f32 = 1.0 / (1 << 21) as f32;
 
-/// Demosaic `data` under `pattern`, with no margins.
 fn demosaic(data: &Buffer2<f32>, pattern: BayerPattern) -> [Vec<f32>; 3] {
     rcd::demosaic(&MosaicView::new(data, pattern), &CancelToken::never()).unwrap()
 }
 
-/// A mosaic of `size` under `pattern` sampling each pixel's own color of `scene`.
 fn mosaic(
     size: USize2,
     pattern: BayerPattern,
@@ -136,13 +131,11 @@ fn mosaic(
     Buffer2::from_fn(size, |at| scene(at, pattern.color_at(at).idx()))
 }
 
-/// A constant color per channel — uniform grey and two distinct (R, G, B) — through every phase
-/// comes back as itself at every pixel, the interpolated border included, and each native sample
-/// exactly.
-///
-/// The ratio correction is level-free, so a constant color comes back to a few f32 roundings of
-/// each step: 2⁻²¹ of the value, eight units in the last place, holds them. The border averages
-/// equal neighbours and is exact up to rounding.
+/// A constant color per channel (uniform grey and two distinct (R, G, B)) through every phase comes
+/// back as itself at every pixel, the interpolated border included, and each native sample
+/// exactly. The ratio correction is level-free, so it comes back to a few f32 roundings of each
+/// step: 2⁻²¹ of the value, eight units in the last place. The border averages equal neighbours
+/// and is exact up to rounding.
 #[test]
 fn constant_color_reconstructs_on_every_phase() {
     let size = USize2::new(40, 36);
@@ -169,8 +162,8 @@ fn constant_color_reconstructs_on_every_phase() {
 
 /// From [`INTERPOLATED_BORDER`] in, a frame demosaics bit for bit as the same pixels inside a
 /// larger frame: no stage reads a value it did not compute from the frame's own samples, and the
-/// tiles' seams, which lie elsewhere on the pixels in each, change nothing. Both frames span three
-/// tiles each way. Random samples, so no stencil can hide behind equal neighbours.
+/// tiles' seams change nothing. Both frames span three tiles each way. Random samples, so no
+/// stencil can hide behind equal neighbours.
 #[test]
 fn rcd_beyond_the_border_matches_a_larger_frame() {
     let large = USize2::new(300, 280);
@@ -206,11 +199,11 @@ fn rcd_beyond_the_border_matches_a_larger_frame() {
 }
 
 /// Every native sample comes out as it went in, bit for bit, and every output is finite: through
-/// RCD in each Bayer phase, and through `CfaImage::demosaic` — RCD and Markesteijn at each pass
-/// count — under a camera white balance of red 2.13 and blue 1.71 over green, on a frame of 130
-/// that both kernels tile as well as fill at its border. The kernels read the samples balanced and
-/// write each native one from the input, so no `(x·g)/g` round trip rounds it, and an
-/// interpolated sample is balanced back by its own color's gain.
+/// RCD in each Bayer phase, and through `CfaImage::demosaic` (RCD and Markesteijn at each pass
+/// count) under a camera white balance of red 2.13 and blue 1.71 over green, on a frame of 130
+/// that both kernels tile as well as fill at its border. The kernels write each native sample from
+/// the input, so no `(x·g)/g` round trip rounds it, and an interpolated sample is balanced back by
+/// its own color's gain.
 #[test]
 fn rcd_all_patterns_preserve_native_samples_and_stay_finite() {
     let ramp = |size: USize2| -> Buffer2<f32> {
@@ -287,9 +280,9 @@ fn rcd_all_patterns_preserve_native_samples_and_stay_finite() {
 }
 
 /// A signed horizontal ramp through zero comes back as the ramp in every channel. Inside the
-/// border the ratio correction blends to its additive form where the low-pass sum cancels, which
-/// keeps the error at f32 rounding of the ramp's slope sums (2e-4 on values up to 2); the
-/// border averages symmetric neighbours of a linear ramp, which is exact.
+/// border the ratio correction blends to its additive form where the low-pass sum cancels, keeping
+/// the error at f32 rounding of the ramp's slope sums (2e-4 on values up to 2); the border
+/// averages symmetric neighbours of a linear ramp, which is exact.
 #[test]
 fn signed_linear_gradient_crossing_zero_is_reconstructed_without_spikes() {
     let size = USize2::new(32, 24);
@@ -315,12 +308,10 @@ fn signed_linear_gradient_crossing_zero_is_reconstructed_without_spikes() {
 }
 
 /// RCD is translation invariant: a Bayer phase is the RGGB mosaic shifted by a column, a row, or
-/// both, so demosaicing the shifted crop under its own pattern must reproduce the RGGB result at
-/// every pixel away from the borders, bit for bit.
-///
-/// The scene has diagonal structure, so the P/Q (diagonal) direction choice matters at every
-/// red and blue site; a flat field or a horizontal ramp would make P and Q equal and hide a
-/// direction filter computed at the wrong sites.
+/// both, so demosaicing the shifted crop under its own pattern must reproduce the RGGB result away
+/// from the borders, bit for bit. The scene has diagonal structure, so the P/Q direction choice
+/// matters at every red and blue site; a flat field or a horizontal ramp would make P and Q equal
+/// and hide a direction filter computed at the wrong sites.
 #[test]
 fn rcd_is_the_same_on_every_bayer_phase() {
     // Each image interpolates its own outer `INTERPOLATED_BORDER` pixels, and a crop shifted by one
@@ -384,7 +375,7 @@ fn rcd_is_the_same_on_every_bayer_phase() {
 
 /// RCD interpolates along an edge, not across it: inside the border, every pixel of every channel
 /// on either side of a horizontal or a vertical edge keeps its side's value to [`ROUNDING`], the
-/// two rows or columns at the edge among them, where interpolating across it — as bilinear does —
+/// two rows or columns at the edge among them, where interpolating across it, as bilinear does,
 /// would mix in a quarter of the other side, 0.15 here.
 #[test]
 fn rcd_interpolates_along_an_edge() {
@@ -424,8 +415,8 @@ fn rcd_interpolates_along_an_edge() {
 }
 
 /// A linear ramp `0.1 + 0.015x + 0.01y` comes back as itself inside the border in every channel
-/// and phase: each RCD step is exact on a linear field — a ratio `g·2c/(c + s)` of a neighbour one
-/// pixel off and low-pass values two apart is `(v ± b)·2v/(2v ± 2b) = v` — so only rounding is
+/// and phase: each RCD step is exact on a linear field (a ratio `g·2c/(c + s)` of a neighbour one
+/// pixel off and low-pass values two apart is `(v ± b)·2v/(2v ± 2b) = v`), so only rounding is
 /// left.
 #[test]
 fn rcd_reproduces_a_linear_ramp_inside_the_border() {
@@ -479,9 +470,8 @@ fn rcd_returns_a_flat_field_at_any_level() {
     }
 }
 
-/// RCD is odd: every step is a ratio, a difference, an absolute value or a square, so the
-/// negated mosaic demosaics to the negated output, bit for bit — a signed field, as calibration
-/// leaves the background, is treated as its mirror is.
+/// RCD is odd: every step is a ratio, a difference, an absolute value or a square, so the negated
+/// mosaic demosaics to the negated output, bit for bit.
 #[test]
 fn rcd_is_odd() {
     let size = USize2::new(40, 32);

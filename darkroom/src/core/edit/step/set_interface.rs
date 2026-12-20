@@ -21,7 +21,6 @@ pub(crate) struct SetInterface {
     views: Vec<ViewTies>,
 }
 
-/// The ties an interface edit changes in one graph's view.
 #[derive(Debug, Serialize, Deserialize)]
 struct ViewTies {
     graph: GraphId,
@@ -66,7 +65,6 @@ impl SetInterface {
         Self { change, views }
     }
 
-    /// Whether the edit changes nothing: the same interface, which drops nothing.
     pub(crate) fn is_noop(&self) -> bool {
         self.change.before() == self.change.after()
     }

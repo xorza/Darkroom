@@ -16,9 +16,8 @@ fn region_inverts_the_canvas_transform() {
     assert_eq!(r.min, Vec2::new(-66.0, -41.0));
     assert_eq!(r.size, Size::new(432.0, 332.0));
 
-    // Different pan/zoom → different world rect (params matter):
-    // zoom 0.5 halves world density, so the same screen shows 4x the
-    // area; pan 0 pins world min at the margin only.
+    // Different pan/zoom gives a different world rect: zoom 0.5 shows 4x the area; pan 0 pins world
+    // min at the margin only.
     let vp = Viewport {
         pan: Vec2::ZERO,
         zoom: 0.5,
@@ -72,8 +71,8 @@ fn wire_cull_uses_the_control_hull() {
     assert!(!region.keeps_rect(level(-50.0, 150.0, -1.0).hull()));
     // Entirely right of the view.
     assert!(!region.keeps_rect(flat(200.0, 300.0).hull()));
-    // Endpoints outside the view, but a handle drags the hull in —
-    // the curve can bow into the viewport, so it must not cull.
+    // Endpoints outside the view, but a handle drags the hull in: the curve can bow into the
+    // viewport.
     let bowed = Wire {
         p0: Vec2::new(150.0, -50.0),
         p1: Vec2::new(50.0, -50.0),

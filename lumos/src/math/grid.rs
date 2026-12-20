@@ -17,7 +17,7 @@ mod tests {
     use crate::math::grid;
 
     /// Every `step` from 0, then the last pixel once: 100 at 30 adds 99 after 90; 91 at 30 ends on
-    /// 90, its last pixel, which is not repeated; a step of 1 is every pixel; one pixel is node 0.
+    /// 90, not repeated; a step of 1 is every pixel; one pixel is node 0.
     #[test]
     fn nodes_end_on_the_last_pixel_once() {
         let nodes = |length, step| grid::nodes(length, step).collect::<Vec<_>>();

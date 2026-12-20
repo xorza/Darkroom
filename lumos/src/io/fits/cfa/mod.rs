@@ -76,10 +76,10 @@ pub(crate) fn write(image: &CfaImage, out: impl Write + Seek) -> Result<(), Writ
     frame_file::write(&primary, image, out)
 }
 
-/// The HDU of `cfa`, with the per-HDU `hdu_metadata`: its mosaic, `NO_DATA` backed out as NaN, the
-/// standard's own blank, which every FITS reader understands. Without it the samples under those
-/// pixels — a decoder fill, or the same-color median `CfaImage::repair_nulls` put there — would
-/// reload as measurements in a reader that does not know the `LUMFLAGS` extension.
+/// The HDU of `cfa` with its per-HDU `hdu_metadata`: its mosaic, `NO_DATA` backed out as NaN, the
+/// standard's own blank. Without it the samples under those pixels (a decoder fill, or the median
+/// `CfaImage::repair_nulls` put there) would reload as measurements in a reader that does not
+/// know the `LUMFLAGS` extension.
 pub(crate) fn hdu<'a>(
     cfa: &'a CfaImage,
     hdu_metadata: CfaFitsHduMetadata<'_>,

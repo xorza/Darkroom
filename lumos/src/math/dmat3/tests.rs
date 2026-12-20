@@ -17,7 +17,6 @@ fn every_constructor_and_accessor_round_trips() {
         from_rows([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]),
     ] {
         assert_eq!(*m.as_array(), DATA);
-        // Indexing is row-major over the same flat storage.
         for (i, expected) in DATA.iter().enumerate() {
             assert_eq!(m[i], *expected, "index {i}");
         }

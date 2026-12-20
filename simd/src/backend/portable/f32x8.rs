@@ -12,7 +12,6 @@ use crate::f64x4::F64_LANES;
 use crate::frexp::Frexp;
 use crate::halves::Halves;
 
-/// Eight f32 lanes held as an array.
 #[derive(Debug, Clone, Copy)]
 pub struct PortableF32(pub(super) [f32; F32_LANES]);
 

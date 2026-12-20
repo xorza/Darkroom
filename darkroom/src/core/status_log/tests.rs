@@ -6,8 +6,7 @@ fn error_slot_tracks_the_last_failure_and_history_keeps_both() {
 
     assert_eq!(log.cur(), None);
 
-    // A failure lands in both the slot and the history; a later failure
-    // replaces the slot.
+    // A failure lands in both the slot and the history; a later failure replaces the slot.
     log.error(StatusFamily::Document, "save failed: a".into());
     log.error(StatusFamily::Run, "compile failed: b".into());
     assert_eq!(log.cur(), Some(error("compile failed: b")));
@@ -17,8 +16,8 @@ fn error_slot_tracks_the_last_failure_and_history_keeps_both() {
     );
 }
 
-/// A success clears its own family's failure and nothing else: a finished
-/// run leaves a failed save on the bar, and a save clears it.
+/// A success clears its own family's failure and nothing else: a finished run leaves a failed
+/// save on the bar, and a save clears it.
 #[test]
 fn a_success_clears_only_its_own_familys_failure() {
     let mut log = StatusLog::default();
@@ -39,8 +38,7 @@ fn a_success_clears_only_its_own_familys_failure() {
     log.succeeded(StatusFamily::Run);
     assert_eq!(log.cur(), None);
 
-    // A warning parks in the same slot, painted as a warning, and its
-    // family's success clears it too.
+    // A warning parks in the same slot, painted as a warning, and its family's success clears it.
     log.warn(StatusFamily::Document, "the load made 2 repair(s)".into());
     assert_eq!(
         log.cur(),

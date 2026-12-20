@@ -45,9 +45,8 @@ pub(super) fn apply(params: ContrastBrightness, image: &mut InterleavedImage) {
     apply_on(IsaTier::widest(), params, image);
 }
 
-/// [`apply`] on `tier`, one rayon job per row. Rows carry no padding, so coarser jobs would be
-/// correct too, but they measure slower: on a hybrid core CPU the small jobs are what lets
-/// work-stealing keep the efficiency cores from holding up a frame.
+/// [`apply`] on `tier`, one rayon job per row. Coarser jobs measure slower: on a hybrid core CPU
+/// small jobs keep the efficiency cores from holding up a frame.
 fn apply_on(tier: IsaTier, params: ContrastBrightness, image: &mut InterleavedImage) {
     let format = image.desc().color_format();
     let affine = ChannelAffine::new(params, format);

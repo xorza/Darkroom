@@ -31,8 +31,8 @@ fn a_bias_free_dark_of_another_exposure_scales_by_the_ratio() {
         }
     );
     assert_eq!(matched.factor(), 2.5);
-    // The same pair with the bias still in the dark cannot be scaled, nor can a dark of 0 s,
-    // whose ratio 300 / 0 has no finite value.
+    // The same pair with the bias still in the dark cannot be scaled, nor can a dark of 0 s
+    // (300 / 0 has no finite value).
     for (dark, bias) in [(120.0, DarkBias::Held), (0.0, DarkBias::Removed)] {
         assert_eq!(
             DarkMatch::new(
@@ -120,9 +120,9 @@ fn a_dark_of_another_temperature_is_recorded_not_refused() {
 }
 
 /// The camera body's temperature stands in only where the two do not both state the sensor's:
-/// two bodies at 21 and 21.5 °C match on it, at 21 and 23 °C differ on it, and two sensors
-/// that agree decide alone though their bodies are 5 °C apart. A sensor reading on one side
-/// only is no pair, so the bodies are compared.
+/// two bodies at 21 and 21.5 °C match on it, at 21 and 23 °C differ on it, and two sensors that
+/// agree decide alone though their bodies are 5 °C apart. A sensor reading on one side only is no
+/// pair, so the bodies are compared.
 #[test]
 fn the_camera_temperature_matches_only_where_the_sensors_do_not() {
     let with_body = |ccd_temp, camera_temp| CaptureConditions {

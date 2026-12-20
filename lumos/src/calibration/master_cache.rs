@@ -1,5 +1,4 @@
-//! [`MasterCache`]: where a master build keeps a role's master between runs, and the
-//! [`MasterKey`] it keeps it under.
+//! [`MasterCache`]: where a master build keeps a role's master between runs, under a [`MasterKey`].
 
 use std::fmt;
 use std::path::Path;
@@ -11,13 +10,13 @@ use crate::calibration::master_role::MasterRole;
 use crate::image::cfa::cfa_image::CfaImage;
 
 /// What one role's master is stacked from, as a digest: each frame's name and identity, how lumos
-/// stacks it, and the keys of the masters taken from each frame — a flat's bias and flat-dark. A
+/// stacks it, and the keys of the masters taken from each frame (a flat's bias and flat-dark). A
 /// master stacked before its subtractor changed, by an older lumos, under other decode options, or
 /// from a frame since rewritten has another key, and is stacked again.
 ///
 /// The frames' identities are read before the stack reads them, so a frame changed while it was
-/// stacked keys its old content, and the next build stacks the role again rather than reuse the
-/// master. It displays as 64 hex digits, for a key in text.
+/// stacked keys its old content, and the next build stacks the role again. It displays as 64 hex
+/// digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MasterKey([u8; 32]);
 
@@ -53,8 +52,7 @@ impl fmt::Display for MasterKey {
     }
 }
 
-/// One role's master as a cache sees it: the role, the frames it is stacked from, and the key it
-/// is kept under.
+/// One role's master as a cache sees it: the role, its frames, and the key it is kept under.
 #[derive(Debug, Clone, Copy)]
 pub struct MasterSlot<'a> {
     pub role: MasterRole,
@@ -65,12 +63,10 @@ pub struct MasterSlot<'a> {
 /// Where [`CalibrationMasters::build`](crate::CalibrationMasters::build) keeps a role's master
 /// between runs: read before the role is stacked, written once it is. A cache never fails a build:
 /// a miss or an entry that does not read is `None`, and the role is stacked; a store that cannot
-/// keep the master is the implementor's to report, as the build has its master either way.
+/// keep the master is the implementor's to report.
 pub trait MasterCache: Sync + fmt::Debug {
-    /// The master kept for `slot`, or `None`.
     fn load(&self, slot: &MasterSlot<'_>) -> Option<CfaImage>;
 
-    /// Keep `master`, stacked for `slot`, for a later build.
     fn store(&self, slot: &MasterSlot<'_>, master: &CfaImage);
 }
 
@@ -86,8 +82,8 @@ mod tests {
     use crate::ingest::ingest_config::IngestConfig;
 
     /// A key moves with each thing a master is stacked from: a frame rewritten to another length,
-    /// the frames' order, the recipe's role, and a subtracted master's key; and it holds for the
-    /// frames as they are. A frame that cannot be read has no key.
+    /// the frames' order, the recipe's role, and a subtracted master's key. A frame that cannot be
+    /// read has no key.
     #[test]
     fn a_key_moves_with_what_a_master_is_stacked_from() {
         let dir = TempDir::new("lumos-master-key");

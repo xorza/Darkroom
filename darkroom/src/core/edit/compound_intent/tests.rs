@@ -15,7 +15,6 @@ use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
 use crate::core::edit::error::{EditRefusal, IntentError};
 use crate::core::edit::step::undo_step::UndoStep;
 
-/// Commit `intent`, returning its steps.
 fn commit(
     document: &mut Document,
     library: &Library,
@@ -26,7 +25,6 @@ fn commit(
     Ok(steps)
 }
 
-/// Revert `steps` newest first, as an undo does.
 fn revert(document: &mut Document, steps: &[UndoStep]) {
     for step in steps.iter().rev() {
         step.revert(document);
@@ -44,8 +42,8 @@ fn inputs(decls: Vec<Numbered<InputDecl>>) -> Interface {
     })
 }
 
-/// A definition comes in with its side and goes out with it, and an undo of each puts the
-/// document back; a removal while a node places the compound is refused, naming how many do.
+/// A definition comes in and goes out with its side, and an undo of each restores the document;
+/// a removal while a node places the compound is refused, naming how many do.
 #[test]
 fn a_definition_comes_and_goes_with_its_side_unless_placed() {
     let DocumentFixture {
@@ -96,9 +94,9 @@ fn a_definition_comes_and_goes_with_its_side_unless_placed() {
     assert_eq!(document, empty);
 }
 
-/// A reorder of the interface drops nothing and changes no view. A removed port takes the wire
-/// on the instance in the main graph and the wire from the boundary node inside, each with its
-/// route and the tie only it held, and an undo brings both back in both graphs.
+/// A reorder of the interface drops nothing and changes no view. A removed port takes the wire on
+/// the instance and the wire from the boundary node inside, each with its route and the tie only
+/// it held, and an undo brings both back.
 #[test]
 fn an_interface_edit_drops_wires_and_their_ties_in_every_graph_and_undo_restores_them() {
     let mut fixture = DocumentFixture::default();
@@ -194,8 +192,8 @@ fn an_interface_edit_drops_wires_and_their_ties_in_every_graph_and_undo_restores
 }
 
 /// A rename takes the name trimmed, and an undo puts the old one back; a name another compound
-/// holds takes the next free number, as Make Unique names a copy; a blank name, or the name the
-/// compound has, writes nothing; a compound gone since writes nothing either.
+/// holds takes the next free number; a blank name, the current name, or a compound gone since
+/// writes nothing.
 #[test]
 fn a_rename_takes_a_free_name_and_undoes() {
     let DocumentFixture {

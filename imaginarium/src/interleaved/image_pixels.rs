@@ -1,5 +1,6 @@
-//! Runtime-format interleaved storage owned by
-//! [`InterleavedImage`](crate::interleaved::interleaved_image::InterleavedImage).
+//! Runtime-format interleaved storage owned by an [`InterleavedImage`].
+//!
+//! [`InterleavedImage`]: crate::interleaved::interleaved_image::InterleavedImage
 
 use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
 use crate::color::sample::Sample;
@@ -8,7 +9,6 @@ use glam::USizeVec2;
 
 use crate::color::pixel_sample::{Channels, PixelSample};
 
-/// Tightly packed pixels of one of the nine formats, typed.
 #[derive(Debug, Clone)]
 #[expect(
     non_camel_case_types,
@@ -26,7 +26,6 @@ pub(crate) enum ImagePixels {
     RGBA_F32(Buffer2<[f32; 4]>),
 }
 
-/// The variant a typed pixel buffer is stored in, and back.
 pub(crate) trait Stored<const N: usize>: Sample {
     fn wrap(pixels: Buffer2<[Self; N]>) -> ImagePixels;
     fn unwrap(pixels: &ImagePixels) -> Option<&Buffer2<[Self; N]>>;
@@ -103,7 +102,6 @@ fn build_for(format: ColorFormat, builder: impl Build) -> ImagePixels {
     }
 }
 
-/// All-zero pixels.
 #[derive(Debug)]
 struct Zeroed {
     size: USize2,
@@ -190,7 +188,6 @@ impl ImagePixels {
         with_pixels!(self, pixels => pixels.size())
     }
 
-    /// The pixel at `pos`, or `None` outside the image.
     pub(crate) fn sample(&self, pos: USizeVec2) -> Option<PixelSample> {
         fn at<T: Sample, const N: usize>(
             pixels: &Buffer2<[T; N]>,
@@ -211,7 +208,6 @@ impl ImagePixels {
         with_pixels!(self, pixels => bytemuck::cast_slice_mut(pixels.pixels_mut()))
     }
 
-    /// The pixel bytes, keeping the allocation of a `u8` format.
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         fn bytes<T: bytemuck::Pod, const N: usize>(pixels: Buffer2<[T; N]>) -> Vec<u8> {
             bytemuck::try_cast_vec(pixels.into_vec())

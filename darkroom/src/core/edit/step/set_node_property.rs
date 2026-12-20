@@ -9,10 +9,7 @@ use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
 
 /// One node property, before and after, in a variant of the one property it is about, so a
-/// revert writes a disable flag over a disable flag and never a cache mode over one.
-///
-/// Emitted by the header badges: the disable badge flips `Disabled`, the cache chips each flip one
-/// bit of `RuntimeCache`.
+/// revert never writes a cache mode over a disable flag.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetNodeProperty {
     pub(crate) node_id: NodeId,
@@ -57,7 +54,6 @@ impl Reversible for SetNodeProperty {
         true
     }
 
-    /// A disabled flag and a cache mode are both read by a compile.
     fn facts(&self) -> EditFacts {
         EditFacts {
             program: true,

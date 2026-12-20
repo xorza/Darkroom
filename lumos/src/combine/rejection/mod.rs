@@ -179,10 +179,9 @@ impl Rejection {
     /// the noise models' σ at the pass's centre, from `noise`.
     ///
     /// Passes run until one rejects nothing, or until the method's cap. When a pass proposes fewer
-    /// than `min_survivors` samples, the driver keeps the `min_survivors` samples of the window
-    /// before it that sit nearest the pass's centre, and stops: a pixel never loses every sample,
-    /// and the samples it keeps are the ones the method trusted most. A pass with a band for each
-    /// sample reorders the window so its survivors stay one ascending run.
+    /// than `min_survivors` samples, the driver keeps the `min_survivors` samples of the previous
+    /// window nearest the pass's centre and stops, so a pixel never loses every sample. A pass with
+    /// a band for each sample reorders the window so its survivors stay one ascending run.
     pub(super) fn surviving_window(
         &self,
         scratch: &mut ScratchBuffers,

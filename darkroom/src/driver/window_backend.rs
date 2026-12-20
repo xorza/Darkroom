@@ -28,7 +28,6 @@ impl WindowBackend {
         Self { link, remote }
     }
 
-    /// The remote that plays and reads the window, as palantir's driver verbs take it.
     pub(crate) const fn remote(&mut self) -> &mut Remote<App> {
         &mut self.remote
     }
@@ -47,9 +46,9 @@ impl WindowBackend {
             .map_err(|error| DriverError::played("the query", error))
     }
 
-    /// Play `action` as palantir's remote plays it, settling after each step it takes, the
-    /// previews converting included ([`App::is_busy`](palantir::App::is_busy)). A step that quits
-    /// the editor ends with [`DriverError::Quit`].
+    /// Play `action` as palantir's remote plays it, settling after each step, the previews
+    /// converting included ([`App::is_busy`](palantir::App::is_busy)). A step that quits the
+    /// editor ends with [`DriverError::Quit`].
     pub(crate) fn play(&mut self, action: &Play) -> Result<u32, DriverError> {
         let played = self
             .remote
@@ -68,8 +67,8 @@ impl WindowBackend {
             .map_err(|error| DriverError::played("the widget list", error))
     }
 
-    /// Lose the window host's device between two frames; the host opens a new one before the
-    /// next frame, which the next settle waits for.
+    /// Lose the window host's device between two frames; the next settle waits for the host's new
+    /// one.
     pub(crate) fn lose_device(&mut self) -> Result<(), DriverError> {
         self.remote
             .lose_device()

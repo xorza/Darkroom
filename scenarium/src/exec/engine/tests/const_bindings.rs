@@ -1,11 +1,8 @@
 use super::*;
 
-/// The same const value must not re-key the node, and a different one must
-/// — checked across four consecutive runs, with the sources wired to
-/// `unreachable!` so any walk past the consts fails loudly. The delivered
-/// values are pinned alongside the schedule: a const binding must reach the
-/// lambda as the authored number, and a re-key must recompute from the new
-/// one rather than replay the old product.
+/// The same const value must not re-key the node, and a different one must, across four runs,
+/// with the sources wired to `unreachable!` so any walk past the consts fails loudly. A const
+/// binding reaches the lambda as the authored number, and a re-key recomputes from the new one.
 #[tokio::test]
 async fn const_binding_invokes_only_once() {
     let mut g = TestGraph::sample();
@@ -41,12 +38,12 @@ async fn const_binding_invokes_only_once() {
     assert_eq!(e.run_sinks().await.ran(), ["Print"]);
 }
 
-/// A const on an input drops the producer that fed it out of the run, and
-/// switching back to a bind puts it back — each edit re-keying the consumer.
+/// A const on an input drops its producer out of the run, and switching back to a bind puts it
+/// back, each edit re-keying the consumer.
 #[tokio::test]
 async fn const_excludes_upstream_node_and_rebinding_restores_it() {
     let mut e = TestEngine::over(TestGraph::sample());
-    // Replace sum[0] (get_a) with a const — get_a is no longer needed.
+    // Replace sum[0] (get_a) with a const: get_a is no longer needed.
     e.edit(|g| g.constant("sum", 0, 33i64));
 
     assert_eq!(e.run_sinks().await.ran(), ["get_b", "sum", "mult", "Print"]);
@@ -56,16 +53,16 @@ async fn const_excludes_upstream_node_and_rebinding_restores_it() {
 
     assert_eq!(e.run_sinks().await.ran(), ["sum", "mult", "Print"]);
 
-    // Switch sum[0] from const back to a bind — sum must re-execute, and its producer is served
-    // from the value it cached two runs ago rather than re-run.
+    // Switch sum[0] back to a bind: sum must re-execute, and its producer is served from the value
+    // it cached two runs ago.
     e.edit(|g| g.wire("get_b", "sum"));
 
     assert_eq!(e.run_sinks().await.ran(), ["sum", "mult", "Print"]);
 }
 
-/// Changing which *kind* of binding an input carries re-keys the consumer
-/// each time: bind → const/none re-executes it, as does const → bind. A
-/// producer that has already been computed feeds the recompute from cache.
+/// Changing which kind of binding an input carries re-keys the consumer each time: bind to
+/// const/none re-executes it, as does const to bind. An already computed producer feeds the
+/// recompute from cache.
 #[tokio::test]
 async fn input_binding_change_recomputes_and_reuses_cached_upstream() {
     let mut e = TestEngine::over(TestGraph::sample());
@@ -81,8 +78,8 @@ async fn input_binding_change_recomputes_and_reuses_cached_upstream() {
     // Stable on rerun.
     assert_eq!(e.run_sinks().await.ran(), ["Print"]);
 
-    // Switch mult[0] back to a bind from the *cached* get_b — mult re-executes, but its producer
-    // is served from cache.
+    // Switch mult[0] back to a bind from the cached get_b: mult re-executes, its producer is
+    // served from cache.
     e.edit(|g| g.wire("get_b", "mult"));
     assert_eq!(e.run_sinks().await.ran(), ["mult", "Print"]);
 }

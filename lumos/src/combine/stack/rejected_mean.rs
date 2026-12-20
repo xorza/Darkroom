@@ -1,5 +1,5 @@
-//! [`RejectedMean`]: a pixel's samples rejected, then averaged — or, at a pixel too few frames
-//! reached for the rejection, combined by the small-sample fallback.
+//! [`RejectedMean`]: a pixel's samples rejected, then averaged, or combined by the small-sample
+//! fallback at a pixel too few frames reached.
 
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::pixel_samples::PixelSamples;
@@ -10,10 +10,9 @@ use crate::combine::stack_config::small_n::{Fallback, SmallN};
 use crate::math::sum;
 
 /// What a [`Combine::RejectedMean`](crate::Combine::RejectedMean) reduces each pixel to: its
-/// samples rejected by `rejection`, which keeps at least `min_survivors` of them, then averaged by
-/// their weights, with `quality` reported beside the value. A pixel with fewer samples than
-/// `small_n` asks for is combined by its fallback instead: a rejection's statistics on so few
-/// samples are not to be trusted, whatever the frame count of the stack.
+/// samples rejected by `rejection`, which keeps at least `min_survivors`, then averaged by their
+/// weights, with `quality` beside the value. A pixel with fewer samples than `small_n` asks for is
+/// combined by its fallback, whatever the stack's frame count.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RejectedMean {
     pub(crate) rejection: Rejection,
@@ -23,8 +22,7 @@ pub(crate) struct RejectedMean {
 }
 
 impl RejectedMean {
-    /// The reducer of each pixel, its constants resolved once: the band's corrections and the
-    /// fallback below the samples the rejection needs.
+    /// The reducer of each pixel, its constants resolved once.
     ///
     /// The quality planes of a pixel the band decided state the variance of the clipped mean, which
     /// choosing the survivors from the data makes `1/tv` times the survivors' as fixed
@@ -35,10 +33,8 @@ impl RejectedMean {
     /// few, the conservative side.
     ///
     /// Only the mean is weighted; the rejection decides survivors from the values alone, as
-    /// `ImageIntegration`, Siril and DSS do: which samples disagree is a question about the
-    /// normalized values, not about how much each frame is trusted. It also keeps GESD a valid
-    /// test: its critical values come from the t-distribution for `n` iid observations, and there
-    /// is no weighted form of them.
+    /// `ImageIntegration`, Siril and DSS do. It also keeps GESD a valid test: its critical values
+    /// come from the t-distribution for `n` iid observations, and there is no weighted form.
     pub(crate) fn reducer(
         self,
     ) -> impl Fn(PixelSamples<'_>, &mut ScratchBuffers) -> CombinedSample + Sync + Copy {

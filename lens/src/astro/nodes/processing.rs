@@ -129,8 +129,8 @@ where
     .build()
 }
 
-/// A node over a `T` of a few plain knobs: the image, and `T`'s fields as
-/// inputs of their own, each starting at the op's default, the config run by `op`.
+/// A node over a `T` of a few plain knobs: the image, and `T`'s fields as inputs at the op's
+/// defaults, the config run by `op`.
 fn fields_func<T>(library: &mut LibraryBuilder, spec: NodeSpec, op: FrameOp<T>) -> Func
 where
     T: Introspect + Clone + fmt::Debug + Send + Sync + 'static,

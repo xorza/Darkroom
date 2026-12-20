@@ -3,9 +3,8 @@
 
 use super::*;
 
-/// Every way of asking a graphless worker to do something — sink seeds, an
-/// event seed naming a node it has never held, starting the event loop, and
-/// the two combined in one batch — is silently nothing.
+/// Every way of asking a graphless worker to do something, sink seeds, an event seed naming a node
+/// it never held, starting the event loop, and these combined in one batch, is silently nothing.
 #[tokio::test]
 async fn every_seed_is_a_silent_noop() {
     let stale_event = || WorkerMessage::FireEvents {

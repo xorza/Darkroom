@@ -68,11 +68,10 @@ fn drop_waits_for_worker_idle_before_runtime_shutdown() {
         );
         thread::yield_now();
     }
-    // A report is posted *before* its wake fires, so seeing one says nothing about its wake
-    // having landed. Settling the count against every report posted, merged away or not, makes
-    // the drop delta below mean the shutdown wake rather than a straggler from the run. It does
-    // settle: the FPS event is disabled at 0 Hz, so its lambda parks forever and no further
-    // report is produced until shutdown.
+    // A report is posted before its wake fires, so seeing one says nothing about its wake having
+    // landed. Settling the count against every report posted makes the drop delta below mean the
+    // shutdown wake, not a straggler. It does settle: the FPS event is disabled at 0 Hz, so its
+    // lambda parks forever and no further report is produced until shutdown.
     let delivered = bridge.reports.posts();
     let settle_by = Instant::now() + Duration::from_secs(5);
     while wake_count.load(Ordering::SeqCst) < delivered {
@@ -159,8 +158,8 @@ fn an_arriving_report_records_its_error_and_its_cancel() {
 }
 
 /// A worker that panicked takes the editor down with its own panic: dropping the bridge resumes
-/// it. The wake holds a sender its receiver sees close once the worker task, and the callback
-/// that holds the wake with it, is gone, which proves the panic ended the task without a wait.
+/// it. The wake's sender closes once the worker task and its callback are gone, which proves the
+/// panic ended the task without a wait.
 #[test]
 fn dropping_the_bridge_resumes_the_worker_panic() {
     use std::panic::{self, AssertUnwindSafe};

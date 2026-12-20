@@ -26,9 +26,8 @@ impl RefinedBg {
     /// sources on the convolved data, at 2σ, with a circular footprint. Without a refinement the
     /// first estimate is the sky, with no sources.
     ///
-    /// `iterations` is at least one by its type, and it has to be: the loop is what writes the
-    /// source mask this returns, and a mask leased from the pool holds whatever its last holder
-    /// left.
+    /// `iterations` is at least one by its type, which the loop needs: it writes the source mask
+    /// this returns, and a mask leased from the pool holds whatever its last holder left.
     pub(crate) fn measure(
         pixels: &Buffer2<f32>,
         spec: PlaneSpec<'_>,

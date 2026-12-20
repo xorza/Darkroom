@@ -40,12 +40,12 @@ impl PlannedNormalization {
     /// Each slot is measured over at most [`SAMPLE_LIMIT`] of its pixels. Over the pixels the
     /// frames share, the run holds the domain's mask, one more per color of a mosaic, each slot's
     /// sample indices and the reference's samples, and each job in work a median's histogram, a
-    /// frame's samples and one transient copy of them — for its median, its seed's ratios, or a
-    /// fit's residuals. A set every frame covers whole holds the same less the masks and the
+    /// frame's samples and one transient copy of them (for its median, its seed's ratios, or a
+    /// fit's residuals). A set every frame covers whole holds the same less the masks and the
     /// histograms. Pair by pair, each job holds its pair's mask, indices, both frames' samples and
-    /// a histogram, and for a fitted gain the transient copy. A job never waits on a nested
-    /// parallel loop, so no more of them are alive than there are workers. The ratio of medians
-    /// needs no samples where the sources' medians describe the pixels combined, so nothing then.
+    /// a histogram, and for a fitted gain the transient copy. Jobs never wait on a nested parallel
+    /// loop, so no more are alive than there are workers. The ratio of medians needs no samples
+    /// where the sources' medians describe the pixels combined.
     ///
     /// [`SAMPLE_LIMIT`]: crate::frame_store::stratified_samples::SAMPLE_LIMIT
     pub(crate) fn heap_bytes(self) -> usize {

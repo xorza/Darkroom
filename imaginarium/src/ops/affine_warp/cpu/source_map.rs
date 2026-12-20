@@ -4,8 +4,8 @@ use glam::{Affine2, Vec2};
 
 /// The output-to-input map of a warp: output pixel `(x, y)`, at its centre `(x + ½, y + ½)`,
 /// samples the input at `(a · px + c · py) + tx − ½` across and `(b · px + d · py) + ty − ½`
-/// down, each product and sum rounded apart in this order, as glam's `Affine2::transform_point2`
-/// takes it. The vector kernels compute these same expressions lane by lane.
+/// down, each product and sum rounded apart in this order, as glam's
+/// `Affine2::transform_point2` takes it. The vector kernels compute the same expressions.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SourceMap {
     /// `(a, b)`: the input step of one output pixel across.
@@ -25,8 +25,6 @@ impl SourceMap {
         }
     }
 
-    /// The input position output pixel `(x, y)` samples, in pixels from the first pixel's
-    /// centre.
     #[inline]
     pub(super) fn position(self, x: usize, y: usize) -> Vec2 {
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);

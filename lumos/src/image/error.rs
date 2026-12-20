@@ -27,10 +27,10 @@ pub enum XTransPatternError {
         col % 3
     )]
     GreenPeriod { row: usize, col: usize },
-    /// Markesteijn's hexagons are built around a solitary green, a green whose four neighbours are
-    /// none of them green, which the layout's 3×3 cell of greens must hold exactly one of. With
-    /// greens that repeat every three, a layout has one exactly when every hexagon fills: of the
-    /// layouts that pass every other check, an enumeration of them all finds no third kind.
+    /// Markesteijn's hexagons are built around a solitary green, a green with no green among its
+    /// four neighbours, of which the layout's 3×3 cell of greens must hold exactly one. With
+    /// greens repeating every three, a layout has one exactly when every hexagon fills; an
+    /// enumeration of the layouts passing every other check finds no third kind.
     #[error("invalid X-Trans greens: no solitary green to build the demosaic's hexagons around")]
     Hexagons,
 }
@@ -45,8 +45,8 @@ pub enum FrameDescError {
     SidePastMax { size: USize2 },
 }
 
-/// Why a record is no [`FlatGain`](crate::image::flat_gain::FlatGain): what a damaged kept frame
-/// reads as, a miss rather than a gain that covers other pixels.
+/// Why a record is no [`FlatGain`](crate::image::flat_gain::FlatGain): a damaged kept frame reads
+/// as a miss, not a gain covering other pixels.
 #[derive(Debug, thiserror::Error)]
 #[error("a flat gain record of {channels} channels, {bins} bin sets, or nodes off its grid")]
 pub(crate) struct InvalidFlatGain {
@@ -56,23 +56,21 @@ pub(crate) struct InvalidFlatGain {
 
 /// A frame whose pixel grid disagrees with the one the run was set up for.
 ///
-/// Loading, alignment, the combine cache and drizzle accumulation share this one error. A mismatch
-/// of another kind keeps a typed variant on its module's error: a stored plane knows only its
-/// length, a pixel-weight map has no channels, a calibration master is measured against the sensor.
+/// Loading, alignment, the combine cache and drizzle accumulation share this error. A mismatch
+/// of another kind keeps a variant on its module's error: a stored plane knows only its length, a
+/// pixel-weight map has no channels, a calibration master is measured against the sensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("frame {idx} is {actual}, expected {expected}")]
 pub struct FrameDimensionMismatch {
-    /// Position of the offending frame in the input set.
     pub idx: usize,
-    /// The geometry every frame has to match — frame 0's, or the accumulator's.
+    /// The geometry every frame has to match: frame 0's, or the accumulator's.
     pub expected: PlanarDesc,
-    /// What this frame turned out to be.
     pub actual: PlanarDesc,
 }
 
 impl FrameDimensionMismatch {
-    /// The error with each frame index it holds, a position in the list it was raised over, read
-    /// through `inputs` into the caller's own numbering of those frames.
+    /// The error with its frame index, a position in the list it was raised over, mapped through
+    /// `inputs` into the caller's numbering.
     pub(crate) const fn renumbered(self, inputs: &[usize]) -> Self {
         Self {
             idx: inputs[self.idx],
@@ -80,8 +78,8 @@ impl FrameDimensionMismatch {
         }
     }
 
-    /// `Ok(())` when `actual` matches, else the rejection of frame `idx`: the Result-returning
-    /// counterpart to `assert_eq!` for frame geometry, in
+    /// `Ok(())` when `actual` matches, else the rejection of frame `idx`; the `Result` form of
+    /// `assert_eq!`, in
     /// [`ConfigField::must_be`](crate::config_field::ConfigField::must_be)'s shape.
     pub(crate) fn check(idx: usize, expected: PlanarDesc, actual: PlanarDesc) -> Result<(), Self> {
         if actual == expected {

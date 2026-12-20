@@ -39,8 +39,7 @@ use crate::stack_product::quality_planes::QualityPlanes;
 /// weighting and output planes the set's role asks for.
 ///
 /// There is no default: the policy depends on what the frames are, so every configuration starts
-/// from a role preset — [`Self::light`], [`Self::flat`] or [`Self::bias_or_dark`] — and changes
-/// what it needs.
+/// from a role preset ([`Self::light`], [`Self::flat`] or [`Self::bias_or_dark`]).
 ///
 /// # Examples
 ///
@@ -71,22 +70,16 @@ use crate::stack_product::quality_planes::QualityPlanes;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StackConfig {
-    /// How the samples at a pixel combine.
     pub combine: Combine,
-    /// Frame weighting strategy.
     pub weighting: Weighting,
-    /// Frame normalization before stacking.
     pub normalization: Normalization,
-    /// Which ancillary per-pixel planes the combine produces. The presets take
-    /// [`QualityPlanes::STANDARD`], which makes the master measurable; each plane is a full
-    /// image-sized allocation, so a caller that discards them should say so.
+    /// Which ancillary per-pixel planes the combine produces. Each is a full image-sized
+    /// allocation, so a caller that discards them should say so.
     pub quality: QualityPlanes,
-    /// The fewest samples a pixel keeps when the combine leaves samples out. A flagged sample
-    /// (saturated, repaired, cosmic ray, defect, flat floor) is left out only while this many
-    /// unflagged samples remain at its pixel; otherwise every sample stays. Rejection never leaves
-    /// fewer: a pixel with no more samples than this is not rejected from, and a pass that would
-    /// keep fewer keeps this many nearest its centre instead. PixInsight keeps 3, Siril 4. At
-    /// least 1.
+    /// The fewest samples a pixel keeps when the combine leaves samples out, at least 1. A flagged
+    /// sample (saturated, repaired, cosmic ray, defect, flat floor) is left out only while this
+    /// many unflagged samples remain at its pixel. Rejection never leaves fewer: a pass that would
+    /// keep fewer keeps this many nearest its centre. PixInsight keeps 3, Siril 4.
     pub min_survivors: usize,
 }
 
@@ -99,7 +92,7 @@ impl StackConfig {
 
     /// Preset for light frames: σ-clip at [`Self::LIGHT_SIGMA`], global normalization, noise
     /// weighting. Frames of one field differ in sky level and transparency, so lights are put on
-    /// one scale and weighted by their noise, as Siril, PixInsight and DSS do by default.
+    /// one scale and weighted by their noise, as Siril, PixInsight and DSS do.
     pub const fn light() -> Self {
         Self {
             combine: Combine::sigma_clip(Self::LIGHT_SIGMA),
@@ -110,9 +103,8 @@ impl StackConfig {
         }
     }
 
-    /// Preset for bias and dark frames: Winsorized σ=3.0, no normalization, equal weights. One
-    /// preset, because both measure a level that every frame shares, with nothing between frames
-    /// to normalize.
+    /// Preset for bias and dark frames: Winsorized σ=3.0, no normalization, equal weights. Both
+    /// measure a level every frame shares, so there is nothing to normalize.
     pub const fn bias_or_dark() -> Self {
         Self {
             combine: Combine::winsorized(3.0),
@@ -126,13 +118,12 @@ impl StackConfig {
     /// Preset for flat frames: σ-clip σ=3.0, multiplicative normalization, equal weights.
     pub const fn flat() -> Self {
         // σ=3.0 matches the bias-or-dark preset and ccdproc's `combine` default (3σ low/high);
-        // flats are smooth, so a permissive cut just trims clear outliers (dust shadows move
-        // between flats).
+        // flats are smooth, so a permissive cut only trims clear outliers.
         Self {
             combine: Combine::RejectedMean {
                 rejection: Rejection::sigma_clip(3.0),
-                // Stricter than the default floor: a master flat from fewer than 8 frames uses the
-                // median, since σ-clip statistics on so few smooth flats aren't worth the noise.
+                // Stricter than the default floor: σ-clip statistics on fewer than 8 smooth flats
+                // aren't worth the noise.
                 small_n: Some(SmallN::median_below(8)),
             },
             weighting: Weighting::Equal,
@@ -142,8 +133,7 @@ impl StackConfig {
         }
     }
 
-    /// Validate every parameter: the survivor floor, the rejection's, and its small-sample floor,
-    /// which the median's tabled variance factor bounds.
+    /// Validate every parameter: the survivor floor, the rejection's, and its small-sample floor.
     pub(crate) fn validate(&self) -> Result<(), InvalidConfigField> {
         ConfigField::count("min_survivors", self.min_survivors)
             .must_be("at least 1", self.min_survivors >= 1)?;
@@ -159,32 +149,17 @@ impl StackConfig {
         Ok(())
     }
 
-    /// Stack multiple images from disk into a single result.
+    /// Stack images from disk into a single result. To stack frames already in memory, use
+    /// [`Self::stack_images`].
     ///
-    /// This is the main entry point for stacking frames stored as files. To stack frames already
-    /// held in memory, use [`Self::stack_images`].
-    ///
-    /// # Arguments
-    ///
-    /// * `paths` - Paths to input images
-    /// * `ingest` - How the frames are decoded, the memory the run plans against, and where it
-    ///   spills
-    ///
-    /// # Returns
-    ///
-    /// A [`StackProduct`] whose coverage is the fraction of frames with geometric support at each
-    /// pixel. Its per-channel weight map describes the surviving samples; `variance` is available
-    /// for mean output and absent for median output.
+    /// Returns a [`StackProduct`] whose coverage is the fraction of frames with geometric support
+    /// at each pixel. Its per-channel weight map describes the surviving samples; `variance` is
+    /// present for mean output and absent for median output.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - No paths are provided
-    /// - The configuration is invalid
-    /// - Image loading fails
-    /// - Image dimensions don't match
-    /// - A decoded image contains a non-finite sample
-    /// - Cache directory creation fails (for disk-backed storage)
+    /// No paths, an invalid configuration, a failed load, mismatched dimensions, a non-finite
+    /// decoded sample, or a failed cache directory creation for disk-backed storage.
     ///
     /// # Examples
     ///
@@ -219,19 +194,15 @@ impl StackConfig {
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, StackError> {
         let paths: Vec<&Path> = paths.iter().map(AsRef::as_ref).collect();
-        // Files on disk carry no coverage, so the combine treats every pixel as fully covered.
-        // The cancel token rides on the cache from construction, so the load loop polls it too.
+        // Files on disk carry no coverage, so every pixel counts as fully covered. The cancel
+        // token rides on the cache from construction, so the load loop polls it too.
         self.combine_cached(FrameOrigin::Files, paths.len(), || {
             FrameCache::from_paths(&paths, self.planned(), IngestRun::new(ingest, monitor))
         })
     }
 
-    /// Stack frames already held in memory into a single result.
-    ///
-    /// The in-memory counterpart to [`Self::stack_paths`]: skips the disk round-trip when the
-    /// caller already owns the decoded frames (e.g. straight off calibration or warping). The
-    /// frames are consumed. Pass [`ProgressMonitor::unattended()`] when you neither follow nor
-    /// cancel the run.
+    /// Stack frames already held in memory into a single result, consuming them. Pass
+    /// [`ProgressMonitor::unattended()`] when you neither follow nor cancel the run.
     ///
     /// Each [`StackFrame`] may carry per-pixel `coverage` and `confidence`. Coverage gates
     /// inclusion; confidence divides the sample's noise variance, for rejection and the variance
@@ -264,8 +235,7 @@ impl StackConfig {
         })
     }
 
-    /// What a run's memory plan reads of this configuration: the normalization and the planes the
-    /// combine holds.
+    /// What a run's memory plan reads of this configuration.
     pub(crate) const fn planned(&self) -> PlannedCombine {
         PlannedCombine {
             normalization: self.normalization,
@@ -273,12 +243,10 @@ impl StackConfig {
         }
     }
 
-    /// The single gate every combine of `frame_count` frames from `origin` passes through, so
-    /// validation happens in exactly one place.
+    /// The single gate every combine of `frame_count` frames from `origin` passes through.
     ///
-    /// `build` is deferred so that validation runs before a potentially long load, and so the
-    /// cache, whose spilled planes hold their disk space, drops at the end of this scope on every
-    /// path.
+    /// `build` is deferred so that validation runs before a potentially long load, and the cache,
+    /// whose spilled planes hold disk space, drops at the end of this scope on every path.
     pub(crate) fn combine_cached<E: From<StackError>>(
         &self,
         origin: FrameOrigin,
@@ -311,17 +279,14 @@ impl StackConfig {
         Ok(self.combine(&cache)?)
     }
 
-    /// Combine the cached frames into one stacked product.
-    ///
-    /// Coverage gates a frame's contribution at a pixel while confidence divides its noise model; a
-    /// frame with neither plane contributes everywhere at unit confidence.
+    /// Combine the cached frames into one stacked product. Coverage gates a frame's contribution
+    /// at a pixel while confidence divides its noise model.
     ///
     /// # Errors
     ///
     /// [`StackError::Cancelled`] if the cache's token was set. The chunk walk abandons the output
-    /// between chunks rather than unwinding, so a cancelled run still produces a `StackProduct` —
-    /// one holding zeros wherever it stopped. An error keeps the partial image from being mistaken
-    /// for a stack, which trusting each caller to consult the token did not.
+    /// between chunks, leaving zeros wherever it stopped; the error keeps that partial image from
+    /// being mistaken for a stack.
     pub(crate) fn combine(&self, cache: &FrameCache) -> Result<StackProduct, StackError> {
         let Self {
             combine,
@@ -358,8 +323,8 @@ impl StackConfig {
             Combine::Median => None,
         };
 
-        // A median is not a linear combination, so it has no variance to report whatever the caller
-        // asked for. Resolving here means the reducer never allocates a plane it would drop.
+        // A median is not a linear combination, so it has no variance to report; resolving here
+        // keeps the reducer from allocating a plane it would drop.
         let planes = combine.planes(requested);
         let quality = SampleQuality::of(planes);
 

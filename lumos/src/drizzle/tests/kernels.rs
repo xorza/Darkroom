@@ -22,7 +22,6 @@ struct OnePixel {
 }
 
 impl OnePixel {
-    /// An image of `bg` with this pixel set.
     fn on(self, size: USize2, bg: f32) -> LinearImage {
         let mut pixels = vec![bg; size.pixel_count()];
         pixels[size.idx_of(self.at)] = self.value;
@@ -81,13 +80,12 @@ fn constant_or_fill_violation(
     (covered == 0).then(|| "nothing was covered".to_owned())
 }
 
-/// A constant reads back as itself wherever enough weight landed, and as the fill everywhere else:
-/// every kernel, under an identity, a sub-pixel shift and a rotation, for a positive and a negative
-/// constant — background-subtracted data sits around zero, and a clamp would bias it upwards.
+/// A constant reads back as itself wherever enough weight landed and as the fill elsewhere: every
+/// kernel, under an identity, a sub-pixel shift and a rotation, for a positive and a negative
+/// constant (background-subtracted data sits around zero, and a clamp would bias it up).
 ///
 /// The gate is half the deepest weight: where a rotated Lanczos window cancels to a sliver at the
-/// edge, the ratio would amplify its rounding without limit, and the gate is what production has
-/// for that.
+/// edge, the ratio would amplify its rounding without limit.
 #[test]
 fn a_constant_reads_back_wherever_weight_landed() {
     const GATE: f32 = 0.5;
@@ -125,9 +123,8 @@ fn a_constant_reads_back_wherever_weight_landed() {
 }
 
 /// Two frames of 2 and 6, of noise 1 and 1/2 so of weights 1 and 4, combine to `(2·1 + 6·4) / 5` =
-/// 5.2 wherever they landed, every kernel: both deposit through the same geometry, which divides out, and the
-/// combine multiplies each frame's weight by its drops'. The point kernel at scale 2 leaves three
-/// cells in four to the fill.
+/// 5.2 wherever they landed, for every kernel: both deposit through the same geometry, which
+/// divides out. The point kernel at scale 2 leaves three cells in four to the fill.
 #[test]
 fn two_frames_combine_to_their_weighted_mean() {
     let size = USize2::new(12, 12);
@@ -564,11 +561,10 @@ fn a_frame_of_zero_pixel_weights_is_not_gathered() {
 
 /// A radial drop that hangs off the output grid loses the part that missed it.
 ///
-/// The alternative — normalizing by the taps that survived clipping — would keep every input pixel
-/// depositing its whole weight, so a border pixel would claim the same depth as an interior one
-/// while only a fraction of its drop landed. The compact kernels drop the overhang, and the ratio
-/// image is unaffected either way (flux and weight fall together), so the weight map is where the
-/// two conventions differ.
+/// Normalizing by the taps that survived clipping would let a border pixel claim the same depth as
+/// an interior one while only a fraction of its drop landed. The compact kernels drop the
+/// overhang; the ratio image is unaffected either way (flux and weight fall together), so the
+/// weight map is where the conventions differ.
 #[test]
 fn radial_drops_lose_the_flux_that_misses_the_grid() {
     const SIDE: i64 = 8;

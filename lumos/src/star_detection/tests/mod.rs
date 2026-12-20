@@ -2,15 +2,11 @@
 //!
 //! # Where a star-detection test goes
 //!
-//! One question decides it: **does the test call several stages together, or one function?**
-//!
-//! - One function — `bg_map::estimate`, `gaussian_convolve`, `measure_star` — goes in that
-//!   module's own `tests/`, beside the unit tests for the same code. It does not belong here
-//!   however realistic its fixture is.
-//! - Several stages — `detect_stars_test`, which runs thresholding, labeling and deblending as the
-//!   detect stage does, or the whole `StarDetector::detect` — goes here, in
-//!   [`stage_effects`] when the field is built to stress one stage's contribution, or in
-//!   [`pipeline_tests`] when it grades overall detection quality on a kind of field.
+//! A test that calls one function (`bg_map::estimate`, `gaussian_convolve`, `measure_star`) goes
+//! in that module's own `tests/`, however realistic its fixture. A test that calls several stages
+//! together (`detect_stars_test`, or the whole `StarDetector::detect`) goes here: in
+//! [`stage_effects`] when the field is built to stress one stage, or in [`pipeline_tests`] when it
+//! grades overall detection quality on a kind of field.
 //!
 //! [`metric_curves`] and [`subpixel_accuracy`] are the graded forward-model tests: they assert the
 //! *shape* of the detector's response through `metrics` rather than a pass/fail threshold.
@@ -40,15 +36,15 @@ use crate::star_detection::star_detector::StarDetector;
 use common::USize2;
 
 /// How near a detection must lie to a source to be that source's: one FWHM of the scenarios' 4-px
-/// PSF, past which a centroid is not a measurement of the source.
+/// PSF, past which a centroid does not measure the source.
 const MATCH_RADIUS: f64 = 4.0;
 
-/// How far a source must stand from every other one, and from the frame's edge, for the stage tests
+/// How far a source must stand from every other one and from the frame's edge for the stage tests
 /// to hold the detector to an exact count around it: 3 FWHM at the scenarios' 4 px, where a star
 /// has fallen to 2⁻³⁶ of its peak and a neighbour can neither blend with it nor share its region.
 const ISOLATION: f64 = 12.0;
 
-/// The `points` at least [`ISOLATION`] from each other, from every one of `others`, and from the
+/// The `points` at least [`ISOLATION`] from each other, from every one of `others` and from the
 /// edge of a `size` frame.
 fn isolated(points: &[DVec2], others: &[DVec2], size: USize2) -> Vec<DVec2> {
     let far = |a: DVec2, b: DVec2| a.distance(b) >= ISOLATION;
@@ -69,13 +65,12 @@ fn isolated(points: &[DVec2], others: &[DVec2], size: USize2) -> Vec<DVec2> {
         .collect()
 }
 
-/// How many of `poss` lie within `radius` of `at`.
 fn near(at: DVec2, poss: &[DVec2], radius: f64) -> usize {
     poss.iter().filter(|&&p| p.distance(at) <= radius).count()
 }
 
-/// Detection config for synthetic (already-linear) frames: the CFA matched filter is disabled
-/// so the measured FWHM stays accurate.
+/// Detection config for synthetic (already-linear) frames: the CFA matched filter is disabled so
+/// the measured FWHM stays accurate.
 fn synthetic_config() -> StarDetectionConfig {
     let mut config = StarDetectionConfig::default();
     config.fwhm.mode = None;
@@ -83,12 +78,10 @@ fn synthetic_config() -> StarDetectionConfig {
     config
 }
 
-/// True source positions of a rendered frame.
 fn truth_poss(frame: &SimFrame) -> Vec<DVec2> {
     frame.truth.sources.iter().map(|s| s.pos).collect()
 }
 
-/// Detect on `frame.image` with `config` and return the detected star positions.
 fn detected_poss(frame: &SimFrame, config: &StarDetectionConfig) -> Vec<DVec2> {
     StarDetector::new(config.clone())
         .detect(&frame.image)
@@ -98,21 +91,19 @@ fn detected_poss(frame: &SimFrame, config: &StarDetectionConfig) -> Vec<DVec2> {
         .collect()
 }
 
-/// A compact forward-model detection scenario shared by the pipeline and stage tests.
-///
-/// Defaults to a clean, brightly-detected uniform field; override fields per test. `frame()`
-/// renders it, with the cosmic-ray and Bayer artifacts, into a `SimFrame` whose `image` and
-/// `truth.sources` the tests grade against.
+/// A compact forward-model detection scenario shared by the pipeline and stage tests, defaulting
+/// to a clean, brightly-detected uniform field. `frame()` renders it, with the cosmic-ray and
+/// Bayer artifacts, into a `SimFrame` whose `image` and `truth.sources` the tests grade against.
 #[derive(Debug, Clone)]
 pub(super) struct Scenario {
     pub(super) size: USize2,
     pub(super) star_count: usize,
-    /// Log-uniform total-flux range; higher = brighter / easier to detect.
+    /// Log-uniform total-flux range; higher is brighter.
     pub(super) flux: (f32, f32),
     pub(super) fwhm: f32,
     pub(super) psf: Option<PsfModel>,
     pub(super) bg: BgField,
-    /// Sensor full well (electrons) — lower deepens shot noise.
+    /// Sensor full well in electrons; lower deepens shot noise.
     pub(super) full_well_e: f32,
     pub(super) read_noise_e: f32,
     pub(super) placement: Placement,
@@ -121,7 +112,7 @@ pub(super) struct Scenario {
     pub(super) seed: u64,
 }
 
-/// The scenario of no override is [`star_field`]'s field: its flux, sky, margin and camera.
+/// The scenario of no override is [`star_field`]'s field.
 impl Default for Scenario {
     fn default() -> Self {
         let camera = Camera::realistic(STAR_FIELD_FWHM);
@@ -166,8 +157,7 @@ impl Scenario {
         };
         let mut frame = render(&scene, &camera, &Observation::reference(self.seed));
 
-        // Artifacts off the light path, applied to the pixels post-render; the truth records where
-        // the cosmic rays landed.
+        // Artifacts off the light path, applied post-render; the truth records the cosmic rays.
         if self.cosmic_rays > 0 || self.bayer {
             let mut px = frame.image.channel(0).clone();
             if self.cosmic_rays > 0 {
@@ -193,8 +183,7 @@ impl Scenario {
     }
 }
 
-/// The default scenario renders exactly [`star_field`]: one field definition for the tests and
-/// the benches.
+/// The default scenario renders exactly [`star_field`]: one field definition for tests and benches.
 #[test]
 fn the_default_scenario_is_the_star_field() {
     let scenario = Scenario::default();

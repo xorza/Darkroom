@@ -9,13 +9,12 @@ use crate::graph::node_decl::NodeDecl;
 use crate::identity::{CompoundId, GraphId};
 use crate::library::Library;
 
-/// What the nodes of one graph resolve against: the library's funcs, the set's compounds, and,
-/// for a compound's own graph, the interface its boundary nodes show. Made by
+/// What the nodes of one graph resolve against: the library's funcs, the set's compounds and,
+/// for a compound's own graph, its interface. Made by
 /// [`GraphSet::scope`](crate::GraphSet::scope).
 ///
-/// The library stays the host's registry of funcs, fixed for a process; the compounds are the
-/// document's. Refused: writing a func for each compound into the library, which the load
-/// contract takes as fixed.
+/// Refused: writing a func for each compound into the library, which the load contract takes as
+/// fixed.
 #[derive(Clone, Copy, Debug)]
 pub struct Scope<'a> {
     library: &'a Library,
@@ -58,8 +57,7 @@ impl<'a> Scope<'a> {
     }
 
     /// What `node`'s title reads: its own name, else its declaration's, as Blender's group node
-    /// shows its group's name while its label is empty, so a renamed func or compound reads
-    /// renamed on each node nobody named; empty for a node that resolves to nothing here.
+    /// does; empty for a node that resolves to nothing here.
     pub fn title(self, node: &'a Node) -> &'a str {
         match &node.name {
             Some(name) => name,
@@ -72,10 +70,9 @@ impl<'a> Scope<'a> {
     ///
     /// # Panics
     ///
-    /// If this scope does not resolve the node. A graph holds only nodes that
-    /// resolve — [`GraphSet::reconcile`](crate::GraphSet::reconcile) keeps the
-    /// rest as ghost nodes at load — so a miss is a broken contract; a node that may not
-    /// resolve is asked through [`Self::resolve`].
+    /// If this scope does not resolve the node. A graph holds only nodes that resolve
+    /// ([`GraphSet::reconcile`](crate::GraphSet::reconcile) keeps the rest as ghost nodes), so a
+    /// node that may not resolve is asked through [`Self::resolve`].
     pub fn decl(&self, node: &Node) -> NodeDecl<'a> {
         match self.resolve(node) {
             Ok(decl) => decl,
@@ -86,10 +83,9 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// What `node` declares, or why it declares nothing here: no func or compound under its id,
-    /// or a boundary node outside a compound. A declaration whose ports changed since the node
-    /// was authored still resolves: the node's wiring names ports by id, and the load admits
-    /// each binding against the ports as they are.
+    /// What `node` declares, or why it declares nothing here. A declaration whose ports changed
+    /// since the node was authored still resolves; the load admits each binding against the
+    /// ports as they are.
     pub fn resolve(&self, node: &Node) -> Result<NodeDecl<'a>, Unresolved> {
         match node.kind {
             NodeKind::Body {

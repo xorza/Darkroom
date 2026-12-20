@@ -6,9 +6,8 @@ use crate::image::cfa::cfa_type::CfaType;
 use common::USize2;
 use glam::USizeVec2;
 
-/// The photosites of one color of a mosaic over an image, in raster order: how many there are,
-/// and the pixel index of each by its rank among them, in closed form — the pattern repeats, so a
-/// rank needs no walk over the pixels before it.
+/// The photosites of one color of a mosaic over an image, in raster order: how many there are and
+/// the pixel index of each by its rank among them, in closed form since the pattern repeats.
 #[derive(Debug, Clone)]
 pub(crate) struct ColorRaster {
     width: usize,
@@ -23,7 +22,6 @@ pub(crate) struct ColorRaster {
 }
 
 impl ColorRaster {
-    /// The photosites of `color` of a `cfa_type` mosaic over an image of `size`.
     pub(crate) fn new(cfa_type: &CfaType, size: USize2, color: usize) -> Self {
         let period = cfa_type.period();
         let cols: ArrayVec<ArrayVec<u8, { CfaType::MAX_PERIOD }>, { CfaType::MAX_PERIOD }> = (0
@@ -56,12 +54,10 @@ impl ColorRaster {
         }
     }
 
-    /// How many photosites of the color the image holds.
     pub(crate) const fn count(&self) -> usize {
         self.count
     }
 
-    /// The pixel index of the photosite of rank `rank` among the color's, in raster order.
     pub(crate) fn idx(&self, rank: usize) -> usize {
         debug_assert!(rank < self.count, "rank {rank} of {}", self.count);
         let mut row = rank / self.period_count * self.period;

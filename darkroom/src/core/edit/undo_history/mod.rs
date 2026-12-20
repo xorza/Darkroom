@@ -1,19 +1,18 @@
 //! Bitcode-packed undo/redo history in one byte buffer.
 //!
-//! Every entry, undoable *and* redoable, lives packed back-to-back in a single `bytes: Vec<u8>`,
-//! with a parallel `entries` table of byte ranges. A `cursor` splits the applied entries
-//! (`entries[..cursor]`, undoable) from the undone ones (`entries[cursor..]`, redoable), so
-//! undo/redo are a cursor step plus one deserialize. A fresh edit discards the redoable tail,
-//! appends, and trims the oldest entries off the front to honor a byte budget.
+//! Every entry, undoable and redoable, lives packed back-to-back in one `bytes: Vec<u8>`, with a
+//! parallel `entries` table of byte ranges. A `cursor` splits the applied entries
+//! (`entries[..cursor]`) from the undone ones (`entries[cursor..]`), so undo/redo are a cursor
+//! step plus one deserialize. A fresh edit discards the redoable tail, appends, and trims the
+//! oldest entries off the front to honor a byte budget.
 //!
 //! Front eviction is O(1): a `head` marks the first live byte, so dropping the oldest entry
-//! advances `head` and pops the front of the `VecDeque` of ranges, with no memmove. The dead
-//! `[0, head)` prefix is reclaimed lazily by a `drain` once it grows past the budget, so that one
-//! memmove amortizes over a whole budget of evictions.
+//! advances `head` with no memmove. The dead `[0, head)` prefix is reclaimed lazily by a `drain`
+//! once it grows past the budget, so that one memmove amortizes over a budget of evictions.
 //!
 //! A held gesture is the one entry not packed yet. Its frames fold into one decoded step in
-//! place, packed once when the gesture is sealed: by the next edit, an undo or a redo. A drag
-//! frame therefore encodes nothing, and a gesture that ends where it started records nothing.
+//! place, packed once when the gesture is sealed: by the next edit, an undo or a redo. A gesture
+//! that ends where it started records nothing.
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -25,8 +24,8 @@ use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::step::undo_step::UndoStep;
 
 /// The newest entry, while its gesture is still held: decoded, so each frame folds into it in
-/// place. Its steps are what the gesture did in order (a preview spawn, then the drag that places
-/// it), each frame folding into the last step where it can.
+/// place. Its steps are what the gesture did in order, each frame folding into the last step
+/// where it can.
 #[derive(Debug)]
 struct OpenGesture {
     id: GestureId,
@@ -47,23 +46,21 @@ pub(crate) struct UndoHistory {
     /// The held gesture's entry, applied and newer than every packed one.
     /// While it is open there is no undone tail: opening it discarded that.
     open: Option<OpenGesture>,
-    /// Live-byte budget (`len - head`). When a push overflows it the oldest entries are dropped
-    /// off the front; the just-pushed entry always survives, even when it alone exceeds the
-    /// budget. Bounds history by memory rather than entry count, since one entry (a removal
-    /// carrying a whole node and its wiring) can dwarf many small ones. Physical `bytes` peaks at
-    /// ~2× this between compactions.
+    /// Live-byte budget (`len - head`). When a push overflows it the oldest entries are dropped;
+    /// the just-pushed entry always survives, even when it alone exceeds the budget. Bounds
+    /// history by memory rather than entry count, since one entry can dwarf many small ones.
+    /// Physical `bytes` peaks at ~2x this between compactions.
     max_bytes: usize,
 }
 
 impl UndoHistory {
-    /// Whether [`UndoHistory::redo`] would replay an entry: an undone tail exists. An open
-    /// gesture leaves none.
+    /// Whether [`UndoHistory::redo`] would replay an entry; an open gesture leaves none.
     pub(crate) fn can_redo(&self) -> bool {
         self.cursor < self.entries.len()
     }
 
-    /// Whether [`UndoHistory::undo`] would take an entry back: a packed one,
-    /// or the open gesture unless sealing it would drop it.
+    /// Whether [`UndoHistory::undo`] would take an entry back: a packed one, or the open gesture
+    /// unless sealing it would drop it.
     pub(crate) fn can_undo(&self) -> bool {
         self.cursor > 0
             || self
@@ -85,12 +82,9 @@ impl UndoHistory {
     }
 
     /// Record a batch of just-applied steps as one undo entry and leave `steps` empty, its
-    /// capacity kept.
-    ///
-    /// `gesture` names the held gesture the whole batch is part of. Its steps
-    /// join the gesture's entry, each folding into the entry's last step where
-    /// that is a frame of the same kind; any other batch seals that entry
-    /// first.
+    /// capacity kept. `gesture` names the held gesture the batch is part of: its steps join the
+    /// gesture's entry, each folding into the entry's last step where that is a frame of the same
+    /// kind. Any other batch seals that entry first.
     pub(crate) fn push(&mut self, steps: &mut Vec<UndoStep>, gesture: Option<GestureId>) {
         if steps.is_empty() {
             return;
@@ -98,7 +92,6 @@ impl UndoHistory {
         if let Some(id) = gesture {
             if self.open.as_ref().is_none_or(|open| open.id != id) {
                 self.seal();
-                // A fresh edit makes the undone tail unreachable; drop it.
                 self.discard_redo();
                 self.open = Some(OpenGesture {
                     id,
@@ -176,9 +169,8 @@ impl UndoHistory {
         true
     }
 
-    /// Drop the redoable tail (`entries[cursor..]`) and its bytes, which a new edit makes
-    /// unreachable. Truncates from the end, so no memmove; if that empties the live region,
-    /// reclaim the dead prefix too.
+    /// Drop the redoable tail (`entries[cursor..]`) and its bytes. Truncates from the end, so no
+    /// memmove; if that empties the live region, reclaim the dead prefix too.
     fn discard_redo(&mut self) {
         if self.cursor < self.entries.len() {
             let cut = self.entries[self.cursor].start;

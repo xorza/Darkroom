@@ -11,11 +11,11 @@ const SIDE: usize = 64;
 const STARS: usize = 6;
 
 /// A fresh detector under `config` over three frames holds exactly what it holds over four: the
-/// first frames leave the scratch the detector keeps warm — the labeling's two row vectors swap
-/// from row to row, so each reaches the longest row's runs only once it has held it — and a buffer
-/// kept per frame beyond that would raise the fourth frame's peak. On one worker: the deblender
-/// keeps a warm scratch for each of its jobs that ran at once, so on more its heap follows the
-/// schedule rather than the frame count.
+/// first frames leave the scratch the detector keeps warm (the labeling's two row vectors swap from
+/// row to row, so each reaches the longest row's runs only once it has held it), and a buffer kept
+/// per frame beyond that would raise the fourth frame's peak. On one worker: the deblender keeps a
+/// warm scratch for each of its jobs that ran at once, so on more its heap follows the schedule
+/// rather than the frame count.
 fn holds_the_same_heap_for_any_frame_count(config: &StarDetectionConfig) {
     let session = Session::on_workers("lumos_budget_detection", 1);
     let frame = StarField::new(SIDE, STARS, 0xDE7E).frame(0);

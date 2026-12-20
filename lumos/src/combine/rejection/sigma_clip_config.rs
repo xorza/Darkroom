@@ -12,18 +12,16 @@ use crate::error::InvalidConfigField;
 /// Each pass keeps the samples within `sigma` of the median, in the unit `scale` names.
 /// Asymmetric bounds reject one side harder, for example bright satellite trails and cosmic rays.
 ///
-/// A later pass measures the robust scale with the rejected samples in their places: the window
-/// is fitted against the normal scores of every sample, as linear fit does, so the tails the
-/// earlier passes cut do not shrink σ. The survivors' MAD measured as a complete sample instead
-/// rejects 5.5% of ten clean samples at 2.5σ over three passes; this rejects 3.7%, and 0.8% under
-/// the frames' noise floor, against the Gaussian tail share of 1.24%. Siril clips about the median
-/// by the survivors' standard deviation and repeats until a pass rejects nothing.
+/// A later pass measures the robust scale with the rejected samples in their places, so the tails
+/// earlier passes cut do not shrink σ. Measuring the survivors' MAD as a complete sample instead
+/// rejects 5.5% of ten clean samples at 2.5σ over three passes; this rejects 3.7%, against the
+/// Gaussian tail share of 1.24%. Siril clips about the median by the survivors' standard deviation
+/// and repeats until a pass rejects nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SigmaClipConfig {
     /// How far either side of the median a value may sit, in sigma.
     pub sigma: SigmaBounds,
-    /// The most passes to run, the first included. The clip stops earlier when a pass rejects
-    /// nothing.
+    /// The most passes to run; the clip stops earlier when a pass rejects nothing.
     pub max_iterations: u32,
     pub scale: RejectionScale,
 }
@@ -42,7 +40,7 @@ impl SigmaClipConfig {
         scale: RejectionScale::Robust,
     };
 
-    /// Validate the clip thresholds and pass count: the cap leaves at least one pass to run.
+    /// Validate the thresholds and that the cap leaves at least one pass.
     pub(crate) fn validate(self) -> Result<(), InvalidConfigField> {
         self.sigma.validate()?;
         ConfigField::new("max_iterations", self.max_iterations)

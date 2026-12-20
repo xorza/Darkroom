@@ -6,7 +6,6 @@ use crate::backend::portable::f32x8::PortableF32;
 use crate::f32x8::F32_LANES;
 use crate::mask8::Mask8;
 
-/// [`PortableF32`]'s comparison result, one flag per lane.
 #[derive(Debug, Clone, Copy)]
 pub struct PortableMask(pub(super) [bool; F32_LANES]);
 

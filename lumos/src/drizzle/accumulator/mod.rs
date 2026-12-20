@@ -35,18 +35,16 @@ use crate::recycled::Recycled;
 use crate::scratch_pool::ScratchPool;
 use common::USize2;
 
-/// A frame is mono or RGB — the two shapes `LinearImage` has — or a mosaic of at most three
-/// colors, so it never carries more planes, and the output never more channels.
+/// A frame is mono or RGB, or a mosaic of at most three colors, so it never carries more planes,
+/// and the output never more channels.
 pub(super) const MAX_CHANNELS: usize = 3;
-/// Output bands per rayon worker — enough for work-stealing to even out bands that different
+/// Output bands per rayon worker, enough for work-stealing to even out bands that different
 /// amounts of the input reach.
 const BANDS_PER_WORKER: usize = 4;
 
-/// Every output plane restricted to one contiguous span of the grid: a band of rows while a frame
-/// is scattered in.
+/// Every output plane restricted to one contiguous span of the grid: a band of rows.
 #[derive(Debug)]
 struct PlaneSpan<'a> {
-    /// Weighted flux per channel.
     data: ArrayVec<&'a mut [f32], MAX_CHANNELS>,
     /// `Σw` and `Σw²`: one plane every channel shares, or one per color of a mosaic.
     weight: ArrayVec<&'a mut [f32], MAX_CHANNELS>,
@@ -54,57 +52,54 @@ struct PlaneSpan<'a> {
     flags: Option<&'a mut [u8]>,
 }
 
-/// The drizzle of a run's frames, built once from the run's shape and kernel: its grid, its
-/// kernel's constants and the scratch every frame's scatter reuses.
+/// The drizzle of a run's frames, built once from the run's shape and kernel: its grid, kernel
+/// constants and the scratch every frame's scatter reuses.
 #[derive(Debug)]
 pub(crate) struct Drizzler {
     input_desc: PlanarDesc,
     deposit: Deposit,
     grid: OutputGrid,
     plan: KernelPlan,
-    /// The input pixels each band scans, recomputed per frame.
     scans: Vec<BandScan>,
-    /// The allocation of the bands each frame is scattered by, empty between frames.
     bands: Recycled<OutputBand<'static>>,
     radial: ScratchPool<RadialScratch>,
     lattice: ScratchPool<CornerLattice>,
 }
 
-/// The drops scattered onto the output grid: `Σw·x` per channel, `Σw` and `Σw²`, and the flags the
-/// drops carried.
+/// The drops scattered onto the output grid: `Σw·x` per channel, `Σw` and `Σw²`, and the flags
+/// the drops carried.
 #[derive(Debug)]
 pub(crate) struct OutputSums {
     /// Accumulated weighted flux values (`Σ fluxᵢ·wᵢ`), one Buffer2 per output channel.
     data: ArrayVec<Buffer2<f32>, MAX_CHANNELS>,
-    /// Accumulated drizzle weight `Σ wᵢ` per output pixel. The per-pixel `wᵢ` is purely geometric
-    /// × pixel weight, so one plane serves every channel a drop reaches; a mosaic's photosites
-    /// reach one channel each, so it keeps one per color.
+    /// Accumulated drizzle weight `Σ wᵢ` per output pixel: geometric × pixel weight, so one plane
+    /// serves every channel a drop reaches; a mosaic's photosites reach one channel each, so it
+    /// keeps one per color.
     weight: ArrayVec<Buffer2<f32>, MAX_CHANNELS>,
-    /// `Σ wᵢ²` per output pixel, in the planes of `weight`, whose ratio to `(Σwᵢ)²` is the drops'
-    /// Kish size.
+    /// `Σ wᵢ²` per output pixel, in the planes of `weight`; its ratio to `(Σwᵢ)²` is the Kish
+    /// size.
     weight_sq: ArrayVec<Buffer2<f32>, MAX_CHANNELS>,
     /// The [`QualityFlags::RESAMPLE_CARRIED`] flags each output pixel's drops carried; allocated
     /// when a frame carrying any arrives.
     flags: Option<Buffer2<u8>>,
 }
 
-/// One frame drizzled on its own, as the combine reads it: where its drops landed, each channel
-/// their weighted mean `Σw·x/Σw`, with their summed weight `Σw` and their Kish size `(Σw)²/Σw²` —
-/// one pair every channel shares, or one per color of a mosaic — and the flags they carried.
-/// Where no drop landed in a channel, or the drops' weights sum to none, its pixels, weight and
-/// size are 0, and nowhere else.
+/// One frame drizzled on its own, as the combine reads it: each channel the weighted mean
+/// `Σw·x/Σw` of the drops that landed, with their summed weight `Σw` and Kish size `(Σw)²/Σw²`
+/// (one pair every channel shares, or one per color of a mosaic) and the flags they carried.
+/// Where no drop landed in a channel, or the weights sum to none, its pixels, weight and size are
+/// 0, and nowhere else.
 #[derive(Debug)]
 pub(crate) struct DrizzledPlanes {
     pub(crate) pixels: ArrayVec<Buffer2<f32>, MAX_CHANNELS>,
     pub(crate) drops: ArrayVec<DropPlanes<Buffer2<f32>>, MAX_CHANNELS>,
     pub(crate) flags: Option<PixelFlags>,
-    /// Input pixels whose position the warp's SIP correction could not invert.
     pub(crate) unconverged_points: usize,
 }
 
 impl Drizzler {
-    /// The drizzle of frames shaped as `image` — of its dimensions, and its samples reaching the
-    /// output as its own do — onto `grid` by `plan`.
+    /// The drizzle of frames shaped as `image` (its dimensions, its samples reaching the output as
+    /// its own do) onto `grid` by `plan`.
     pub(crate) fn new(image: &Frame<impl Samples>, plan: KernelPlan, grid: OutputGrid) -> Self {
         let input_desc = image.desc();
         Self {
@@ -119,11 +114,7 @@ impl Drizzler {
         }
     }
 
-    /// Frame `idx` drizzled on its own: see [`DrizzledPlanes`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::scatter`].
+    /// Frame `idx` drizzled on its own: see [`DrizzledPlanes`]. Errors as [`Self::scatter`].
     pub(crate) fn drizzle(
         &mut self,
         frame: &DrizzleFrame<Frame<impl Samples>>,
@@ -134,7 +125,6 @@ impl Drizzler {
         Ok(sums.into_planes(self.deposit, unconverged_points))
     }
 
-    /// Nothing scattered yet, on the grid.
     pub(crate) fn sums(&self) -> OutputSums {
         let output = self.grid.size();
         let planes = |count: usize| -> ArrayVec<_, MAX_CHANNELS> {
@@ -153,8 +143,8 @@ impl Drizzler {
     ///
     /// # Errors
     ///
-    /// Returns an error when the frame's pixel weights are of another size than it, negative or
-    /// not finite. `sums` is unchanged on error.
+    /// The frame's pixel weights are of another size than it, negative or not finite. `sums` is
+    /// unchanged on error.
     pub(crate) fn scatter(
         &mut self,
         frame: &DrizzleFrame<Frame<impl Samples>>,
@@ -165,7 +155,7 @@ impl Drizzler {
         self.scatter_in_bands(frame, idx, sums, band_rows)
     }
 
-    /// [`Self::scatter`] over output bands of `band_rows` rows each. The result does not depend
+    /// [`Self::scatter`] over output bands of `band_rows` rows each; the result does not depend
     /// on the band height, which the band-invariance test holds to.
     fn scatter_in_bands(
         &mut self,
@@ -235,15 +225,13 @@ impl Drizzler {
         Ok(unconverged)
     }
 
-    /// Refuse a frame whose pixel weights do not fit it; debug-assert what admission already
-    /// checked of frame `idx`.
+    /// Refuse a frame whose pixel weights do not fit it; debug-assert what admission checked.
     fn validate(
         &self,
         frame: &DrizzleFrame<Frame<impl Samples>>,
         idx: usize,
     ) -> Result<(), DrizzleError> {
-        // Admitted before it reached here, as every frame of a drizzle is: of the set's shape and
-        // pattern, its samples finite.
+        // Admitted before it reached here, as every frame of a drizzle is.
         debug_assert_eq!(
             frame.source.desc(),
             self.input_desc,
@@ -291,12 +279,9 @@ impl Drizzler {
         Ok(())
     }
 
-    /// How many output rows one band covers.
-    ///
-    /// Several per worker so rayon can steal: a band's cost varies with how much of the input
-    /// actually reaches it, which is not uniform once the transform rotates. Not tuned against the
-    /// margin — over-scanning at a band boundary is nearly free (see `FrameSource::band_scan`), so
-    /// there is nothing to trade off against balance.
+    /// How many output rows one band covers: several per worker so rayon can steal, since a band's
+    /// cost varies with how much of the input reaches it. Not tuned against the margin:
+    /// over-scanning at a band boundary is nearly free (see `FrameSource::band_scan`).
     fn balanced_band_rows(output_height: usize) -> usize {
         let target = par::threads() * BANDS_PER_WORKER;
         output_height.div_ceil(target.max(1)).max(1)
@@ -305,7 +290,7 @@ impl Drizzler {
 
 impl OutputSums {
     /// The sums as one drizzled frame of `deposit`'s planes, whose scatter left
-    /// `unconverged_points` input pixels unplaced: see [`DrizzledPlanes`].
+    /// `unconverged_points` input pixels unplaced.
     pub(crate) fn into_planes(self, deposit: Deposit, unconverged_points: usize) -> DrizzledPlanes {
         let Self {
             mut data,
@@ -318,9 +303,8 @@ impl OutputSums {
             .zip(weight_sq)
             .map(|(mut weight, mut confidence)| {
                 // In place, `Σw²` becoming the Kish size. A pixel whose drops sum to no positive
-                // weight — a Lanczos lobe's — or whose size underflows holds nothing the combine
-                // could divide its noise by, so it is one no drop reached: the weight and the size
-                // are 0 together, which is the pairing `FrameQuality` documents.
+                // weight (a Lanczos lobe's) or whose size underflows is one no drop reached: the
+                // weight and the size are 0 together, the pairing `FrameQuality` documents.
                 par::iter_mut(weight.pixels_mut())
                     .zip(par::iter_mut(confidence.pixels_mut()))
                     .for_each(|(weight, confidence)| {
@@ -353,7 +337,6 @@ impl OutputSums {
     }
 }
 
-/// Each of `planes` cut into the spans of `len` samples the bands own, in band order.
 fn band_chunks(
     planes: &mut [Buffer2<f32>],
     len: usize,
@@ -364,7 +347,6 @@ fn band_chunks(
         .collect()
 }
 
-/// The next band's span of each plane [`band_chunks`] cut.
 fn next_band<'a>(
     chunks: &mut ArrayVec<ChunksMut<'a, f32>, MAX_CHANNELS>,
 ) -> ArrayVec<&'a mut [f32], MAX_CHANNELS> {
@@ -388,25 +370,20 @@ pub(crate) mod internals {
     use crate::stack_product::run_report::RunReport;
     use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
 
-    /// The single-pass drizzle a test holds the per-frame one to: every frame added scattered into
-    /// one set of sums.
+    /// The single-pass drizzle a test holds the per-frame one to: every frame scattered into one
+    /// set of sums.
     #[derive(Debug)]
     pub(crate) struct DrizzleAccumulator {
         drizzler: Drizzler,
         sums: OutputSums,
         config: DrizzleConfig,
-        /// The run's index of the next frame added, which an error names.
         next_frame: usize,
         unconverged_points: usize,
     }
 
     impl DrizzleAccumulator {
         /// An empty accumulator for frames shaped as `image`, whose first frame is the run's frame
-        /// `first_frame`.
-        ///
-        /// # Errors
-        ///
-        /// Returns an error when `config` is invalid.
+        /// `first_frame`. Errors when `config` is invalid.
         pub(crate) fn new(
             image: &Frame<impl Samples>,
             config: DrizzleConfig,
@@ -426,11 +403,7 @@ pub(crate) mod internals {
             })
         }
 
-        /// Scatter `frame` into the sums.
-        ///
-        /// # Errors
-        ///
-        /// As [`Drizzler::scatter`].
+        /// Scatter `frame` into the sums; errors as [`Drizzler::scatter`].
         pub(crate) fn add_frame(
             &mut self,
             frame: &DrizzleFrame<Frame<impl Samples>>,
@@ -449,8 +422,8 @@ pub(crate) mod internals {
         }
 
         /// Add `image` as an otherwise default frame, panicking on the mismatches a fixture must
-        /// not have. `transform` maps input pixels onto the reference — the direction fixtures are
-        /// written in — so the frame carries its inverse, the warp registration would report.
+        /// not have. `transform` maps input pixels onto the reference, so the frame carries its
+        /// inverse, the warp registration would report.
         pub(crate) fn add_image(
             &mut self,
             image: Frame<impl Samples>,
@@ -465,8 +438,7 @@ pub(crate) mod internals {
             .expect("test frame must be coherent with the accumulator");
         }
 
-        /// [`Self::add_frame`] with the output band height pinned, so a test can compare band
-        /// heights.
+        /// [`Self::add_frame`] with the output band height pinned.
         pub(crate) fn add_frame_with_band_rows(
             &mut self,
             frame: &DrizzleFrame<LinearImage>,
@@ -479,16 +451,13 @@ pub(crate) mod internals {
             self.next_frame += 1;
         }
 
-        /// `Σw` per output pixel as deposited, in the plane every channel shares.
-        ///
-        /// # Panics
-        /// For a mosaic's accumulator, whose weights are per color.
+        /// `Σw` per output pixel as deposited, in the plane every channel shares. Panics for a
+        /// mosaic's accumulator, whose weights are per color.
         pub(crate) fn accumulated_weights(&self) -> &Buffer2<f32> {
             assert_eq!(self.sums.weight.len(), 1, "the weights are per color");
             &self.sums.weight[0]
         }
 
-        /// `Σ flux·w` over channel `channel`'s accumulated plane, summed in f64.
         pub(crate) fn accumulated_flux_sum(&self, channel: usize) -> f64 {
             self.sums.data[channel]
                 .pixels()
@@ -499,8 +468,7 @@ pub(crate) mod internals {
 
         /// Every frame added, drizzled into one grid at once: each pixel `Σw·x/Σw`, held at the
         /// fill value below the gate the config's `min_weight_fraction` sets against the deepest
-        /// pixel of its weight plane, beside its weight `Σw`, gated alike. The single-pass
-        /// drizzle, which the combine of frames drizzled one at a time is held to.
+        /// pixel of its weight plane, beside its weight `Σw`, gated alike.
         pub(crate) fn finalize(self) -> StackProduct {
             let fill_value = self.config.fill_value;
             let gate = self.config.min_weight_fraction;

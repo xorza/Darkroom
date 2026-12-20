@@ -1,12 +1,11 @@
-//! [`ConfigField`]: a configuration field's value, checked against the range its algorithm
-//! accepts.
+//! [`ConfigField`]: a configuration field's value, checked against the range its algorithm accepts.
 
 use crate::error::InvalidConfigField;
 
 /// A configuration field's value, with the name an [`InvalidConfigField`] reports it by.
 ///
-/// Each check is the Result-returning counterpart to `assert!` for config validation: `expected`
-/// completes the sentence "`<field>` must be …".
+/// Each check is the Result-returning counterpart to `assert!`; `expected` completes the sentence
+/// "`<field>` must be …".
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConfigField {
     field: &'static str,
@@ -14,7 +13,6 @@ pub(crate) struct ConfigField {
 }
 
 impl ConfigField {
-    /// `value` of `field`, named as [`InvalidConfigField::field`] says.
     pub(crate) fn new(field: &'static str, value: impl Into<f64>) -> Self {
         Self {
             field,
@@ -22,8 +20,7 @@ impl ConfigField {
         }
     }
 
-    /// [`Self::new`] for a count, which `usize` has no lossless conversion to `f64` for — see
-    /// [`exact`].
+    /// [`Self::new`] for a count, which has no lossless conversion to `f64`; see [`exact`].
     pub(crate) fn count(field: &'static str, count: usize) -> Self {
         Self {
             field,
@@ -31,7 +28,6 @@ impl ConfigField {
         }
     }
 
-    /// `Ok(())` when `accepted` holds, else the rejection of the value.
     pub(crate) const fn must_be(
         self,
         expected: &'static str,
@@ -50,8 +46,7 @@ impl ConfigField {
     }
 
     /// [`Self::must_be`] for a float field, whose bound is almost always "finite, and …".
-    /// `accepted` states only that second half; finiteness is enforced here so no call site
-    /// repeats it.
+    /// `accepted` states only the second half; finiteness is enforced here.
     pub(crate) fn finite_and(
         self,
         expected: &'static str,
@@ -65,7 +60,7 @@ impl ConfigField {
         self.finite_and("finite", |_| true)
     }
 
-    /// [`Self::must_be`] for a bound that is itself a config value — `expected` names the other
+    /// [`Self::must_be`] for a bound that is itself a config value: `expected` names the other
     /// field and `bound` carries what it held, so the message can state both.
     pub(crate) fn must_be_against(
         self,
@@ -113,7 +108,6 @@ mod tests {
         );
         assert_eq!(plain.bound, None);
 
-        // A count widens exactly, and prints without a fractional part.
         let counted = ConfigField::count("tile_size", 300)
             .must_be("between 16 and 256", false)
             .unwrap_err();

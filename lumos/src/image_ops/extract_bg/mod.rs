@@ -1,16 +1,14 @@
-//! Gradient / background extraction — model the smoothly-varying unwanted background (light
-//! pollution, sky glow, moon glow, residual vignetting) on the **linear** master and remove it,
-//! without eroding large-scale real signal.
+//! Gradient / background extraction: model the smoothly varying unwanted background (light
+//! pollution, sky glow, residual vignetting) on the **linear** master and remove it, without
+//! eroding large-scale real signal.
 //!
-//! The **safe default** over a tiled mesh or thin-plate splines: a robust tiled sky estimate fed
-//! to a **low-order 2D polynomial** surface, fit by least squares with iterative outlier rejection,
-//! then removed per channel. Low order is *why* it can't eat large nebulosity — a degree ≤ 4
-//! surface physically cannot represent small-scale structure, only the broad gradient.
+//! A robust tiled sky estimate feeds a **low-order 2D polynomial** surface, fit by least squares
+//! with iterative outlier rejection and removed per channel. A degree ≤ 4 surface cannot represent
+//! small-scale structure, which is why it can't eat large nebulosity.
 //!
-//! Distinct from background *neutralization* (`color_calibration::neutralize_bg`, which
-//! only equalizes per-channel offsets): this removes a **spatial surface**, per channel (light
-//! pollution is colored), and runs on the linear master *before* color calibration and the
-//! stretch.
+//! Unlike `color_calibration::neutralize_bg`, which only equalizes per-channel offsets, this
+//! removes a **spatial surface** per channel (light pollution is colored), on the linear master
+//! before color calibration and the stretch.
 
 use arrayvec::ArrayVec;
 use common::Libm;
@@ -42,38 +40,33 @@ use common::USize2;
 )]
 pub enum BgMode {
     /// `out = in − (model − mean(model))`. For **additive** gradients (light pollution, sky/moon
-    /// glow) — the usual choice. Removes the variation and keeps the sky level. Adds no noise (a
-    /// smooth surface is noiseless) and preserves real flux differences.
+    /// glow), the usual choice. Keeps the sky level and adds no noise.
     Subtract,
     /// `out = in / (model / mean(model))`, divisor floored. For **multiplicative** residuals
     /// (vignetting the master flat missed, differential absorption).
     Divide,
 }
 
-/// Model and remove the smooth background of an image in place, **per channel**. Operates on linear
-/// data: the output background sits at each channel's mean sky level (`Subtract`) or keeps it
-/// (`Divide`), with the gradient gone.
+/// Model and remove the smooth background of an image in place, **per channel**, on linear data.
 #[derive(Debug, Clone, Introspect)]
 #[config(
     type_id = "47a71876-5db9-45f9-a21d-cc2ce40a80f2",
     name = "Extract Background"
 )]
 pub struct ExtractBg {
-    /// Sample-tile size in px. Each tile yields one robust sky sample. Larger → smoother, less able
-    /// to absorb extended real signal; should be far larger than stars and smaller than the
-    /// gradient.
+    /// Sample-tile size in px, one robust sky sample each. Larger → smoother, less able to absorb
+    /// extended real signal; should be far larger than stars and smaller than the gradient.
     pub tile_size: usize,
-    /// Polynomial degree (1–4). Capped at 4 (Siril: beyond 4 the fit is unstable). Low order is the
-    /// primary guard against subtracting nebulosity.
+    /// Polynomial degree (1–4). Capped at 4 (Siril: beyond 4 the fit is unstable).
     pub degree: usize,
     pub mode: BgMode,
     /// Sample tiles whose residual from the fitted surface exceeds this many robust σ are rejected
-    /// (they sit on nebulosity or unrejected stars), then the surface is refit.
+    /// (nebulosity or unrejected stars), then the surface is refit.
     pub rejection_sigma: f32,
-    /// Refit passes (each rejects residual outliers and refits). 0 = a single unrefined fit.
+    /// Refit passes. 0 = a single unrefined fit.
     pub iterations: usize,
-    /// Minimum normalized divisor in [`BgMode::Divide`] — caps noise amplification at
-    /// `1/floor`× where the model is dark (same hazard as flat-fielding).
+    /// Minimum normalized divisor in [`BgMode::Divide`], capping noise amplification at `1/floor`×
+    /// where the model is dark.
     pub divide_floor: f32,
 }
 
@@ -91,10 +84,8 @@ impl Default for ExtractBg {
 }
 
 impl ExtractBg {
-    /// Model and remove the smooth background of `image` in place, per channel.
-    ///
-    /// Every channel's model is fitted before any is removed, so a channel that fails leaves the
-    /// image as it was.
+    /// Model and remove the smooth background of `image` in place, per channel. Every channel's
+    /// model is fitted before any is removed, so a failing channel leaves the image as it was.
     ///
     /// # Errors
     /// [`OpError::Config`] on out-of-range parameters; [`OpError::TooFewSamples`] when the image
@@ -118,7 +109,6 @@ impl ExtractBg {
         Ok(())
     }
 
-    /// A divide requires a positive model mean for normalization.
     fn fit_plane(
         &self,
         plane: &Buffer2<f32>,
@@ -142,8 +132,7 @@ impl ExtractBg {
         Ok(surface)
     }
 
-    /// Reject residuals above `rejection_sigma·σ` to exclude nebulosity and stars; σ is the
-    /// MAD-scaled residual spread.
+    /// Reject residuals above `rejection_sigma·σ`; σ is the MAD-scaled residual spread.
     fn fit_surface<'a>(
         &self,
         samples: &[Sample],
@@ -179,14 +168,13 @@ impl ExtractBg {
         Ok(polynomial)
     }
 
-    /// A degree ≤ 4 polynomial needs no full-resolution model plane.
     fn remove_from(&self, plane: &mut Buffer2<f32>, surface: &Surface) {
         let mean = surface.mean() as f32;
         match self.mode {
             BgMode::Subtract => {
                 // The model's mean stays as the sky pedestal, as Siril does: without it the sky
                 // sits at ≈0 and an auto stretch has no background to place. Each channel keeps
-                // its own level, like `Divide`; neutralizing the sky color is a separate op.
+                // its own level; neutralizing the sky color is a separate op.
                 surface.remove(plane, |p, m| p - (m - mean));
             }
             BgMode::Divide => {
@@ -211,7 +199,6 @@ impl ExtractBg {
     }
 }
 
-/// One tile's sky sample, at the tile centre, with coordinates normalized to `[-1, 1]`.
 #[derive(Debug, Clone, Copy)]
 struct Sample {
     x: f64,
@@ -219,13 +206,12 @@ struct Sample {
     z: f64,
 }
 
-/// One [`Sample`] per measured tile, from the shared [`crate::bg_mesh::BgMesh`] SExtractor-style
-/// sky estimate (per-tile ±σ-clip → Pearson mode), which star detection reads its sky from. Its
-/// grid 3×3 median filter is **off** here, where the detector's is on: it would bias a real
-/// gradient's boundary tiles, and outlier tiles are instead rejected by the surface fit's
-/// residual clip. The mask is the pixels holding a fill, and a tile of fills alone gives no
-/// sample: the mesh fills it from its neighbours, which would weigh them twice. A star/bright-
-/// signal mask from the star detector belongs in that slot too.
+/// One [`Sample`] per measured tile, from the shared [`crate::bg_mesh::BgMesh`] sky estimate. Its
+/// grid median filter is **off** here (on for star detection): it would bias a real gradient's
+/// boundary tiles, and outlier tiles are rejected by the surface fit's residual clip. The mask is
+/// the pixels holding a fill; a tile of fills alone gives no sample, as the mesh would fill it
+/// from its neighbours and weigh them twice. A star/bright-signal mask from the star detector
+/// belongs in that slot too.
 fn collect_samples(
     channel: &Buffer2<f32>,
     fills: Option<&BitBuffer2>,
@@ -261,7 +247,6 @@ fn collect_samples(
     samples
 }
 
-/// One monomial of the surface, by the exponent of each coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Monomial {
     x: u8,
@@ -269,7 +254,6 @@ struct Monomial {
 }
 
 impl Monomial {
-    /// Every monomial `x^i·y^j` with `i + j ≤ degree`, by total degree, then by `i`.
     fn up_to(degree: usize) -> Vec<Self> {
         let mut terms = Vec::new();
         for total in 0..=u8::try_from(degree).expect("the degree is at most 4") {
@@ -281,7 +265,6 @@ impl Monomial {
     }
 }
 
-/// A polynomial in the normalized coordinates: its monomials and their coefficients.
 #[derive(Debug)]
 struct Polynomial<'a> {
     terms: &'a [Monomial],
@@ -289,7 +272,6 @@ struct Polynomial<'a> {
 }
 
 impl<'a> Polynomial<'a> {
-    /// Uses the SVD of the design matrix.
     fn fit(terms: &'a [Monomial], samples: &[Sample]) -> Result<Self, OpError> {
         let (m, k) = (samples.len(), terms.len());
         let a = DMatrix::from_fn(m, k, |r, c| {
@@ -317,7 +299,6 @@ impl<'a> Polynomial<'a> {
     }
 }
 
-/// Map a pixel/centre coordinate to `[-1, 1]` (conditioning for the least-squares fit).
 fn norm(c: f64, n: usize) -> f64 {
     if n > 1 {
         2.0 * c / (n as f64 - 1.0) - 1.0
@@ -326,12 +307,10 @@ fn norm(c: f64, n: usize) -> f64 {
     }
 }
 
-/// The fitted polynomial surface, packed for fast on-the-fly evaluation.
-///
-/// Rather than re-evaluate the bivariate polynomial per pixel (a `powi` per term), the coefficients
-/// are packed into a `(degree+1)²` matrix `C[i][j]`. For each row `y` the powers `y^j` collapse `C`
-/// into a 1-D polynomial in `x` (`b[i] = Σ_j C[i][j]·y^j`), which every pixel in the row evaluates
-/// by Horner — `degree` fused multiply-adds, no `powi`, and no full-resolution model plane.
+/// The fitted polynomial surface, packed for fast evaluation. The coefficients form a
+/// `(degree+1)²` matrix `C[i][j]`; for each row `y` the powers `y^j` collapse `C` into a 1-D
+/// polynomial in `x` (`b[i] = Σ_j C[i][j]·y^j`) that every pixel in the row evaluates by Horner,
+/// with no `powi` and no full-resolution model plane.
 #[derive(Debug)]
 struct Surface {
     /// Row-major `C[i*d1 + j]` for the monomials `x^i·y^j`; `(degree+1)² ≤ 25`.
@@ -362,7 +341,6 @@ impl Surface {
         }
     }
 
-    /// Collapse the y dimension for row `y`: `b[i] = Σ_j C[i][j]·y^j`.
     fn row_coeffs(&self, y: usize) -> [f64; 5] {
         let d1 = self.degree + 1;
         let ny = norm(y as f64, self.size.height);
@@ -395,8 +373,7 @@ impl Surface {
             });
     }
 
-    /// Mean of the surface over the pixel grid, exact in `O(w + h)`: the monomials are
-    /// separable, so `mean = Σ C[i][j] · mean_x(x^i) · mean_y(y^j)`.
+    /// Mean of the surface over the pixel grid, exact in `O(w + h)`: the monomials are separable.
     fn mean(&self) -> f64 {
         let d1 = self.degree + 1;
         let mx = axis_moments(self.size.width, d1);
@@ -411,8 +388,7 @@ impl Surface {
     }
 }
 
-/// Per-axis moments `mean(t^i)` for `i < d1` of the normalized coordinate over an
-/// `n`-pixel axis.
+/// Per-axis moments `mean(t^i)` for `i < d1` of the normalized coordinate over an `n`-pixel axis.
 fn axis_moments(n: usize, d1: usize) -> [f64; 5] {
     let mut moments = [0.0f64; 5];
     for k in 0..n {

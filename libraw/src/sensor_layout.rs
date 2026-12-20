@@ -12,9 +12,7 @@ use crate::sys;
 pub struct SensorLayout {
     /// Extent of the source buffer, which spans the masked margins as well as `active`.
     pub raw: USize2,
-    /// Extent of the visible window.
     pub active: USize2,
-    /// Top-left corner of the window within the source buffer.
     pub margin: USizeVec2,
 }
 

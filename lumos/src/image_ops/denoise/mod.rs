@@ -1,19 +1,18 @@
 //! Denoising: à trous (starlet) wavelet thresholding of the linear master.
 //!
-//! [`Denoise`] decomposes each channel into a redundant, shift-invariant multiscale (starlet)
-//! pyramid — a B3-spline à trous transform — and zeroes (hard) or shrinks (soft) the coefficients
-//! below `k·σ_j`. The kept coefficients plus the untouched coarse residual reconstruct a denoised
-//! channel.
+//! [`Denoise`] decomposes each channel into a shift-invariant B3-spline à trous pyramid and zeroes
+//! (hard) or shrinks (soft) the coefficients below `k·σ_j`. The kept coefficients plus the
+//! untouched coarse residual reconstruct the denoised channel.
 //!
 //! `σ_j` is the channel's white noise σ_I times scale `j`'s response to white noise
-//! ([`wavelet::white_noise_sigma`]): what pure noise of σ_I leaves in that scale, the threshold
-//! Starck & Murtagh's multiresolution support uses. A σ read off each scale's own coefficients
-//! instead counts the nebulae and gradients there as noise at the coarse scales, and thresholds
-//! faint filaments away. σ_I is the multiresolution estimate of the channel, or the stack's own
-//! variance at each pixel when [`Denoise::apply_with_variance`] has it.
+//! ([`wavelet::white_noise_sigma`]), the threshold Starck & Murtagh's multiresolution support
+//! uses. A σ read off each scale's own coefficients would count nebulae and gradients as noise at
+//! coarse scales and threshold faint filaments away. σ_I is the multiresolution estimate of the
+//! channel, or the stack's own variance at each pixel when [`Denoise::apply_with_variance`] has
+//! it.
 //!
-//! A **linear-domain** operation: run after stacking and color calibration, before the stretch (the
-//! stretch's non-uniform gain would distort the noise statistics this relies on).
+//! A **linear-domain** operation, run before the stretch, whose non-uniform gain would distort
+//! the noise statistics this relies on.
 
 use std::mem;
 
@@ -74,9 +73,9 @@ impl Threshold {
 #[derive(Debug, Clone, Copy, Introspect)]
 #[config(type_id = "ab942729-dc49-4518-aae4-9008bd33cea1")]
 pub struct Denoise {
-    /// Number of wavelet scales `J`. Each scale `j` targets structure ~`2^j` px wide; more scales
-    /// reach larger noise (mottle) at the cost of touching more real extended signal. Clamped to
-    /// what the image size supports.
+    /// Number of wavelet scales `J`; scale `j` targets structure ~`2^j` px wide. More scales reach
+    /// larger mottle at the cost of touching real extended signal. Clamped to what the image size
+    /// supports.
     pub scales: usize,
     /// Threshold in units of each scale's noise σ. `k = 3` keeps only coefficients with a <0.27%
     /// chance of being pure noise; higher `k` smooths more aggressively.
@@ -109,13 +108,12 @@ impl Denoise {
     }
 
     /// [`Self::apply`] with the threshold at each pixel scaled by the stack's own σ there, the
-    /// root of its variance plane: low-coverage edges, noisier than the middle, are smoothed as
-    /// much as their noise needs. A pixel of zero variance, which no frame reached, is left as it
-    /// is.
+    /// root of its variance plane: low-coverage edges are smoothed as much as their noise needs. A
+    /// pixel of zero variance, which no frame reached, is left as it is.
     ///
-    /// The threshold of a coefficient takes the variance at its own pixel, which is the variance of
-    /// its neighbours too where the plane changes slowly. Drizzle spreads one input pixel over
-    /// several output pixels, so a drizzled stack's noise correlates between neighbours and its
+    /// A coefficient's threshold takes the variance at its own pixel, which holds for its
+    /// neighbours where the plane changes slowly. Drizzle spreads one input pixel over several
+    /// output pixels, so a drizzled stack's noise correlates between neighbours and its
     /// coefficients carry less noise than this assumes.
     ///
     /// # Errors
@@ -169,10 +167,10 @@ impl Denoise {
         Ok(())
     }
 
-    /// Denoise one channel in place over `scales` scales. Reconstructs `c_J + Σ thresh(w_j)`
-    /// without ever materializing all planes: it starts from the original (`c_0`) and subtracts
-    /// only the *removed* noise per scale, so the coarse residual `c_J` is preserved implicitly
-    /// (the telescoping sum `c_0 = c_J + Σ w_j`).
+    /// Denoise one channel in place over `scales` scales: reconstructs `c_J + Σ thresh(w_j)`
+    /// without materializing all planes, starting from the original (`c_0`) and subtracting only
+    /// the *removed* noise per scale, so the coarse residual `c_J` is preserved
+    /// (`c_0 = c_J + Σ w_j`).
     fn denoise_channel(&self, channel: Channel<'_>, scales: usize, scratch: &mut DenoiseScratch) {
         let Channel {
             samples: plane,

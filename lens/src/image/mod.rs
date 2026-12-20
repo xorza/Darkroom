@@ -1,6 +1,5 @@
-//! The `image` domain — `imaginarium`-backed nodes and types. This module is
-//! also the home of [`Image`], the scenarium [`CustomValue`] every image-carrying
-//! port passes.
+//! The `image` domain: `imaginarium`-backed nodes and types, and [`Image`], the [`CustomValue`]
+//! every image port passes.
 
 mod codec;
 pub(crate) mod display_stretch;
@@ -40,7 +39,7 @@ pub struct Image {
     flat_gain: Option<FrameGain>,
 }
 
-/// The layouts an [`Image`]'s samples can be in — one or the other, never both and never neither.
+/// The layouts an [`Image`]'s samples can be in.
 #[derive(Debug)]
 enum Pixels {
     /// One `f32` plane per channel: what the `lumos` astro ops read and write.
@@ -50,14 +49,12 @@ enum Pixels {
 }
 
 impl Image {
-    /// A required image input to process, named `name`.
     pub(crate) fn input(name: &str) -> InputDecl {
         InputDecl::required(name, IMAGE_DATA_TYPE).description("Image to process.")
     }
 
-    /// The interleaved pixels of a required image input, owned: moved out
-    /// when the value is their last holder and copied when it is not,
-    /// repacked from planes either way if that is what they are.
+    /// The interleaved pixels of a required image input, owned: moved out when the value is
+    /// their last holder and copied when it is not, repacked from planes if need be.
     pub(crate) fn take_interleaved(value: DynamicValue) -> imaginarium::InterleavedImage {
         match value.into_custom::<Self>() {
             Ok(image) => image.into_interleaved(),
@@ -66,8 +63,7 @@ impl Image {
     }
 
     /// [`take_interleaved`](Self::take_interleaved)'s planar counterpart, with the metadata, the
-    /// flags and the flat gain: an already-planar last holder is moved untouched, the case an
-    /// all-astro chain hits at every node. An image with a side past
+    /// flags and the flat gain. A planar last holder is moved untouched. An image with a side past
     /// [`frame_desc::MAX_SIDE`] is no `lumos` frame, and is refused.
     pub(crate) fn take_planar(value: DynamicValue) -> Result<LinearImage, FrameDescError> {
         match value.into_custom::<Self>() {
@@ -76,8 +72,8 @@ impl Image {
         }
     }
 
-    /// Takes the interleaved form, repacking from planes if that is what this holds. The metadata,
-    /// the flags and the flat gain stay behind: the `imaginarium` ops take samples alone.
+    /// Takes the interleaved form, repacking from planes if need be. The metadata, flags and flat
+    /// gain stay behind.
     fn into_interleaved(self) -> imaginarium::InterleavedImage {
         match self.pixels {
             Pixels::Interleaved(image) => image,
@@ -85,8 +81,7 @@ impl Image {
         }
     }
 
-    /// Takes the planes, deinterleaving if that is what this holds, with the metadata, the flags
-    /// and the flat gain. Planes are moved into the image, not copied.
+    /// Takes the planes, deinterleaving if need be, with the metadata, flags and flat gain.
     fn into_planar(self) -> Result<LinearImage, FrameDescError> {
         frame_desc_of(self.desc())?;
         let pixels = match self.pixels {
@@ -113,9 +108,8 @@ impl Image {
         }))
     }
 
-    /// The interleaved samples, borrowed when this image already holds them and repacked when it
-    /// does not: for readers that only get a `&Image`, such as the nodes that write a new image
-    /// and the previewer.
+    /// The interleaved samples, borrowed when held and repacked when not, for readers that only
+    /// get a `&Image`.
     pub fn interleaved(&self) -> Cow<'_, imaginarium::InterleavedImage> {
         match &self.pixels {
             Pixels::Interleaved(image) => Cow::Borrowed(image),
@@ -123,8 +117,7 @@ impl Image {
         }
     }
 
-    /// [`Self::interleaved`]'s planar counterpart: the planes, borrowed when this image already
-    /// holds them and deinterleaved, an alpha channel dropped, when it does not.
+    /// [`Self::interleaved`]'s planar counterpart; an alpha channel is dropped when deinterleaving.
     pub(crate) fn planar(&self) -> Cow<'_, PlanarImage> {
         match &self.pixels {
             Pixels::Planar(planes) => Cow::Borrowed(planes),
@@ -133,8 +126,7 @@ impl Image {
     }
 
     /// The `RGBA_U8` preview of this image at `size` — see [`imaginarium::Preview`] — through
-    /// `stretch`. Linear reads the pixels where they lie, planes without interleaving them
-    /// first; Auto stretches a planar copy of the whole image, so its statistics are the
+    /// `stretch`. Auto stretches a planar copy of the whole image, so its statistics are the
     /// image's own at any `size`, and the card and the viewer agree.
     ///
     /// # Errors
@@ -172,7 +164,6 @@ impl Image {
         }
     }
 
-    /// Dimensions and format, without repacking either way.
     pub fn desc(&self) -> imaginarium::InterleavedDesc {
         match &self.pixels {
             Pixels::Interleaved(image) => image.desc(),
@@ -187,8 +178,7 @@ fn frame_desc_of(desc: imaginarium::InterleavedDesc) -> Result<PlanarDesc, Frame
     frame_desc::checked(desc.size(), plane_layout(desc.color_format()))
 }
 
-/// The planes an image of `format` has, which its flags and its flat gain cover: mono or RGB, an
-/// alpha channel left out.
+/// The planes an image of `format` has, which its flags and flat gain cover: alpha left out.
 fn plane_layout(format: imaginarium::ColorFormat) -> ChannelLayout {
     ChannelLayout::try_from(format.without_alpha().channel_count.count())
         .expect("a format without alpha is mono or RGB")
@@ -199,8 +189,8 @@ impl CustomValue for Image {
         IMAGE_TYPE_ID
     }
 
-    /// The samples, the flag plane and a flat gain the image holds alone, the same sum in either
-    /// layout. Metadata is negligible against a plane.
+    /// The samples, flag plane and flat gain held alone, the same sum in either layout. Metadata
+    /// is negligible.
     fn ram_bytes(&self) -> RamUsage {
         let samples = match &self.pixels {
             Pixels::Planar(planes) => planes.desc().byte_len(),
@@ -219,7 +209,6 @@ impl Display for Image {
     }
 }
 
-/// Interleaved samples, which carry no metadata, flags or flat gain.
 impl From<imaginarium::InterleavedImage> for Image {
     fn from(image: imaginarium::InterleavedImage) -> Self {
         Self {
@@ -231,7 +220,6 @@ impl From<imaginarium::InterleavedImage> for Image {
     }
 }
 
-/// Planes, which carry no metadata, flags or flat gain, in the layout the `lumos` nodes publish.
 impl From<PlanarImage> for Image {
     fn from(pixels: PlanarImage) -> Self {
         Self {
@@ -243,7 +231,6 @@ impl From<PlanarImage> for Image {
     }
 }
 
-/// The planes and what they carry beside them, each moved.
 impl From<LinearImage> for Image {
     fn from(image: LinearImage) -> Self {
         let FrameParts {

@@ -7,9 +7,8 @@ use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::tie::Tie;
 use crate::core::document::wire_key::{DataWire, WireKey};
 
-/// Every `NodeId`-keyed cache sweeps against one rule, and the two narrowings of it are strict
-/// subsets, so a node that is gone is gone by all of them at once. Catches the predicates
-/// diverging again.
+/// Every `NodeId`-keyed cache sweeps against one rule, and its two narrowings are strict subsets,
+/// so a node that is gone is gone by all of them at once.
 #[test]
 fn node_liveness_is_one_rule_with_two_declared_narrowings() {
     let mut fixture = DocumentFixture::default();
@@ -65,9 +64,8 @@ fn node_liveness_is_one_rule_with_two_declared_narrowings() {
     );
 }
 
-/// A removal closes the node's viewer tab and an inspector pinned to it: every removal, by an
-/// edit, an undo or a redo, goes through `remove_node`, so no tab outlives its node. The
-/// selection's inspector stays, as it names no node.
+/// A removal closes the node's viewer tab and an inspector pinned to it, whether by an edit, an
+/// undo or a redo. The selection's inspector stays, as it names no node.
 #[test]
 fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
     let mut fixture = DocumentFixture::sample();
@@ -141,8 +139,8 @@ fn the_active_preview_goes_with_its_node() {
 }
 
 /// A sidebar opened where the main graph's pane is not the dock's root is sized as one opened at
-/// the root: with Preferences split off below the main graph at half, the inspector's split off
-/// the main graph's right holds the fixed 450 px, and the root keeps its half.
+/// the root: with Preferences split off below at half, the inspector's split holds the fixed
+/// 450 px and the root keeps its half.
 #[test]
 fn a_sidebar_below_the_root_keeps_its_width() {
     let main = TabRef::Graph(GraphId::Main);
@@ -182,10 +180,9 @@ fn a_sidebar_below_the_root_keeps_its_width() {
 }
 
 /// A tab shows in its home: a sidebar tab with none open splits off the right of the main graph's
-/// group at a fixed 450 px, a viewer goes above an inspector and an inspector below a viewer, Preferences
-/// joins the main graph's strip, and a tab already open is made visible where it is. The group
-/// that had the focus keeps it and keeps its tab: an inspector shown while a viewer sits behind
-/// Main in one strip leaves Main in front.
+/// group at a fixed 450 px, a viewer goes above an inspector and an inspector below a viewer,
+/// Preferences joins the main graph's strip, and a tab already open is made visible where it is.
+/// The group that had the focus keeps it and its tab.
 #[test]
 fn a_tab_shows_in_its_home_and_the_focus_stays() {
     let main = TabRef::Graph(GraphId::Main);
@@ -256,12 +253,11 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
     assert_eq!(document.layout.focused(), group(&document, main));
 }
 
-/// The load repairs the view and the layout around the graph, in order,
-/// and reports each repair: a bad viewport resets, a placement for no node
-/// goes, a non-finite position and a missing placement go to the origin, an
-/// active graph the set lacks makes the main graph active, and a viewer on a
-/// node that is no preview node closes. A selected node that lacked a
-/// placement stays selected, as it is placed first.
+/// The load repairs the view and the layout around the graph, in order, and reports each repair:
+/// a bad viewport resets, a placement for no node goes, a non-finite position and a missing
+/// placement go to the origin, an active graph the set lacks makes the main graph active, and a
+/// viewer on a node that is no preview node closes. A selected node that lacked a placement
+/// stays selected, as it is placed first.
 #[test]
 fn reconcile_repairs_the_view_and_the_layout() {
     let mut fixture = DocumentFixture::default();
@@ -331,14 +327,13 @@ fn reconcile_repairs_the_view_and_the_layout() {
     );
 }
 
-/// The load repairs the ties and the routes, in order, and reports each
-/// repair. Routes go in wire order: on `w1 = a.1 → b.1`, through `[t1, ghost,
-/// t1]`, the step to no tie and the repeat go; the route keyed by `a.1 → b.2`,
-/// a wire the graph does not hold, goes; on `w3 = a.1 → b.3`, through
-/// `[ghost]`, the step goes and the route left empty with it. Then ties in id
-/// order: `t1` at NaN moves to the origin, `t2` pinned to 400° turns itself,
-/// `t3`, which no route names, goes, and so does `t4`, which only the dropped
-/// route named. Last, the selected `t3` leaves the selection.
+/// The load repairs the ties and the routes, in order, and reports each repair. Routes go in wire
+/// order: on `w1 = a.1 → b.1`, through `[t1, ghost, t1]`, the step to no tie and the repeat go;
+/// the route keyed by `a.1 → b.2`, a wire the graph does not hold, goes; on `w3 = a.1 → b.3`,
+/// through `[ghost]`, the step goes and the empty route with it. Then ties in id order: `t1` at
+/// NaN moves to the origin, `t2` pinned to 400° turns itself, `t3`, which no route names, goes,
+/// and so does `t4`, which only the dropped route named. Last, the selected `t3` leaves the
+/// selection.
 #[test]
 fn reconcile_repairs_the_ties() {
     let mut fixture = DocumentFixture::default();
@@ -471,9 +466,8 @@ fn validation_holds_paths_absolute() {
 }
 
 /// The load gives each compound a side and drops a side for none: a compound with no side gets
-/// one placed in a row, one placement per node; a side whose `through` names no instance of its
-/// compound shows it through none; a tab on a graph the set lacks closes, while the active
-/// compound and its tab stay.
+/// one placed in a row; a side whose `through` names no instance of its compound shows it through
+/// none; a tab on a graph the set lacks closes, while the active compound and its tab stay.
 #[test]
 fn reconcile_keeps_one_side_per_compound() {
     let mut fixture = DocumentFixture::default();
@@ -585,9 +579,8 @@ fn removing_an_instance_clears_what_showed_through_it() {
         .expect("nothing names the removed instance");
 }
 
-/// Entering a compound shows it through the path given, opens its tab once however often it is
-/// entered, and makes it the active graph; a path that names no instance of it, or a compound
-/// the set lacks, enters nothing.
+/// Entering a compound shows it through the path given, opens its tab once, and makes it the
+/// active graph; a path that names no instance of it, or a compound the set lacks, enters nothing.
 #[test]
 fn entering_a_compound_opens_its_one_tab_through_its_instance() {
     let mut fixture = DocumentFixture::default();
@@ -629,8 +622,8 @@ fn entering_a_compound_opens_its_one_tab_through_its_instance() {
     document.validate().unwrap();
 }
 
-/// An undo brings the one graph it wrote to the front when a tab shows it, and hands back the
-/// graph no tab shows; an edit of no one graph brings nothing.
+/// An undo brings the graph it wrote to the front when a tab shows it, and hands back the graph
+/// no tab shows; an edit of no one graph brings nothing.
 #[test]
 fn an_undo_brings_its_graph_forward_or_names_it() {
     use crate::core::edit::edit_facts::Touched;
@@ -672,8 +665,7 @@ fn an_undo_brings_its_graph_forward_or_names_it() {
     }
 }
 
-/// Picking a graph's tab makes that graph active, as input on its pane; picking a tab that
-/// shows no graph leaves the active graph as it was.
+/// Picking a graph's tab makes that graph active; a tab that shows no graph leaves it as it was.
 #[test]
 fn the_active_graph_follows_the_focused_panes_tab() {
     let mut fixture = DocumentFixture::default();
@@ -701,9 +693,8 @@ fn the_active_graph_follows_the_focused_panes_tab() {
     assert_eq!(document.active, GraphId::Main);
 }
 
-/// The unused compounds are those no node places, then those only they place, in an order whose
-/// removals each hold: `outer` places `inner`, and nothing places `outer`; `kept` is placed in
-/// the main graph.
+/// The unused compounds are those no node places, then those only they place: `outer` places
+/// `inner`, and nothing places `outer`; `kept` is placed in the main graph.
 #[test]
 fn unused_compounds_come_outermost_first() {
     let mut fixture = DocumentFixture::default();
@@ -725,8 +716,8 @@ fn unused_compounds_come_outermost_first() {
     assert_eq!(fixture.document.unused_compounds(), [outer, inner]);
 }
 
-/// The path walks reach a compound's constants: the check names a relative path there by its
-/// graph, and a mapping rewrites it.
+/// The path walks reach a compound's constants: the check names a relative path by its graph,
+/// and a mapping rewrites it.
 #[test]
 fn a_compound_path_is_checked_and_mapped() {
     use scenarium::ConstValue;

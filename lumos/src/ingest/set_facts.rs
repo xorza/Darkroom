@@ -9,21 +9,19 @@ use crate::ingest::error::AdmissionError;
 /// The facts a frame set must agree on — sample domain, row order and CFA pattern — each held by
 /// the first frame that states it, and checked in that order.
 ///
-/// A frame that states no domain or row order — synthesized rather than decoded — is skipped for
-/// that fact rather than taken as agreeing: there is nothing to compare, and refusing on it would
-/// refuse every in-memory fixture. The CFA pattern every frame states, `None` being "no mosaic".
+/// A frame that states no domain or row order (synthesized, not decoded) is skipped for that fact
+/// rather than taken as agreeing, as refusing would refuse every in-memory fixture. Every frame
+/// states a CFA pattern, `None` being "no mosaic".
 ///
 /// Scale and unit get a reference each, because a frame can state a scale and no unit, and
-/// [`SampleDomain::units_agree`] is blind across that gap, so it is not transitive. Comparing
-/// everything with frame 0 alone would let a `Jy/beam` frame and a `count/s` frame through
-/// whenever frame 0 stated no unit; here the first frame to state a unit owns that half.
+/// [`SampleDomain::units_agree`] is blind across that gap, so it is not transitive. Comparing with
+/// frame 0 alone would let a `Jy/beam` and a `count/s` frame through when frame 0 stated no unit.
 #[derive(Debug)]
 pub(crate) struct SetFacts {
     scale: Option<Stated<SampleDomain>>,
     unit: Option<Stated<SampleDomain>>,
     row_order: Option<Stated<RowOrder>>,
-    /// The sensor pattern every frame states, `None` for frames no sensor pattern is under: the
-    /// first frame's.
+    /// The first frame's sensor pattern, `None` for frames with none.
     cfa_type: Stated<Option<CfaType>>,
 }
 
@@ -35,8 +33,7 @@ struct Stated<T> {
 }
 
 impl SetFacts {
-    /// The facts frame 0 states, which every later frame is held to: a set has facts once it
-    /// has a frame.
+    /// The facts frame 0 states, which every later frame is held to.
     pub(super) fn of_first(facts: &FrameFacts) -> Self {
         let mut set = Self {
             scale: None,
@@ -51,8 +48,8 @@ impl SetFacts {
         set
     }
 
-    /// Check a whole set's facts, frame by frame in index order, each against the facts the
-    /// frames before it stated: the frames agree, or the first that does not is named.
+    /// Check a whole set's facts in index order, each frame against those before it; the first
+    /// that disagrees is named.
     ///
     /// # Panics
     ///
@@ -67,8 +64,7 @@ impl SetFacts {
     }
 
     /// Check frame `idx` against the facts stated before it, then record the ones it states
-    /// first. The caller admits frames in index order, so the frame each fact is held to is the
-    /// lowest index that states it.
+    /// first. Frames come in index order, so each fact is held to the lowest index that states it.
     fn admit(&mut self, idx: usize, facts: &FrameFacts) -> Result<(), AdmissionError> {
         self.check(idx, facts)?;
         self.record(idx, facts);

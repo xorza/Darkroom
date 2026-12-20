@@ -88,8 +88,8 @@ mod tests {
 
     use crate::data::data_type::file_kind::FileKind;
 
-    /// A kind is within another when the other holds each of its extensions, and no extensions is
-    /// every file. A registration holds each extension to one spelling.
+    /// A kind is within another when the other holds each of its extensions; no extensions is
+    /// every file.
     #[test]
     fn a_file_kind_is_within_the_kinds_that_hold_its_extensions() {
         let image = FileKind::new("Image", ["png", "jpg"]);

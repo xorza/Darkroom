@@ -15,7 +15,6 @@ use crate::star_detection::star_detector::detection_result::DetectionDiagnostics
 pub(super) struct DetectedFrame<I = PipelineFrame> {
     pub(super) image: I,
     pub(super) stars: Vec<Star>,
-    /// The light's statistics, measured on its pixels as decoded.
     pub(super) admitted: Admitted,
 }
 
@@ -27,7 +26,6 @@ pub(super) struct DetectedLight<I = PipelineFrame> {
 }
 
 impl DetectedFrame<LinearImage> {
-    /// The light kept in RAM.
     pub(super) fn resident(self) -> DetectedFrame {
         let Self {
             image,

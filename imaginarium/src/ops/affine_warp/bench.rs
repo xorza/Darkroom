@@ -22,16 +22,16 @@ use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::affine_warp::cpu::BilinearKernel;
 use crate::ops::affine_warp::{AffineWarp, FilterMode, cpu};
 
-/// The slowest GPU case's iteration as measured on a mobile AMD iGPU (bilinear RGBA f32, 326 ms):
-/// the round trip copies the frame to the device and back.
+/// The slowest GPU case's iteration on a mobile AMD iGPU (bilinear RGBA f32, 326 ms): the
+/// round trip copies the frame to the device and back.
 #[cfg(feature = "wgpu")]
 const GPU_ITERATION: Duration = Duration::from_millis(330);
 
 const FILTERS: [FilterMode; 2] = [FilterMode::Nearest, FilterMode::Bilinear];
 
-/// `atomic/affine_warp/cpu/<variant>/<filter>/<format>`: one 512 × 512 tile through the scalar
-/// reference and, for a warp with a kernel, that kernel on each tier this CPU has. The rows fan
-/// out on rayon, as dispatch hands them. Per output pixel, reading the tile.
+/// `atomic/affine_warp/cpu/<variant>/<filter>/<format>`: one 512 × 512 tile through the
+/// scalar reference and, for a warp with a kernel, that kernel on each tier this CPU has.
+/// Rows fan out on rayon, as dispatch hands them. Per output pixel, reading the tile.
 pub(crate) fn atomic(c: &mut Criterion) {
     let mut group = Kind::Atomic.group(c, "affine_warp", Scale::Millis);
     for format in ColorFormat::ALL {
@@ -62,9 +62,9 @@ pub(crate) fn atomic(c: &mut Criterion) {
     group.finish();
 }
 
-/// `integration/affine_warp/<backend>/<filter>/<format>`: the op on the standard frame. On the CPU
-/// into a caller's output; on the GPU the upload, the op and the readback. Per output pixel,
-/// reading the frame.
+/// `integration/affine_warp/<backend>/<filter>/<format>`: the op on the standard frame: on
+/// the CPU into a caller's output, on the GPU the upload, op and readback. Per output
+/// pixel, reading the frame.
 pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
     let mut group = Kind::Integration.group(c, "affine_warp", Scale::Millis);
     for format in ColorFormat::ALL {
@@ -108,7 +108,6 @@ pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
     group.finish();
 }
 
-/// A rotation by π/6 about the centre of an image of `size`, sampled by `filter`.
 fn rotation(size: USize2, filter: FilterMode) -> AffineWarp {
     let centre = Vec2::new(size.width as f32 / 2.0, size.height as f32 / 2.0);
     AffineWarp::new()

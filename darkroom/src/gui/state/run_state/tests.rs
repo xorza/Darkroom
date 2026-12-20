@@ -47,8 +47,8 @@ fn run_state(nodes: impl IntoIterator<Item = ProgramId>) -> RunState {
     }
 }
 
-/// The projection covers exactly the cone the eviction reaches: a node outside
-/// it keeps its RAM figure and its preview, because its value is still cached.
+/// Eviction projects exactly the cone it reaches: a node outside it keeps its RAM figure and its
+/// preview, because its value is still cached.
 #[test]
 fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else() {
     let evicted_node = node_id(1);
@@ -76,8 +76,8 @@ fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else()
 
     state.clear_cache_projections(&[evicted_node]);
 
-    // The global total deduplicates shared values, so it cannot be projected
-    // from the per-node figures and reads as unknown until the next run.
+    // The global total deduplicates shared values, so it cannot be projected from per-node figures
+    // and reads as unknown until the next run.
     assert_eq!(state.cache_ram, RamUsage::default());
     assert_eq!(state.ram(evicted_node), RamUsage::default());
     assert_eq!(
@@ -101,11 +101,9 @@ fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else()
 }
 
 /// `clear` drops everything derived from the open document and keeps everything describing the
-/// *worker*.
-///
-/// Node ids are persisted, so keeping the document half would reattach old statuses and previews
-/// to a reopened document; dropping the worker half would turn an in-flight run's next report,
-/// resolved through `compiled`, into a panic.
+/// *worker*. Node ids are persisted, so keeping the document half would reattach old statuses and
+/// previews to a reopened document; dropping the worker half would turn an in-flight run's next
+/// report, resolved through `compiled`, into a panic.
 #[test]
 fn clear_drops_the_document_half_and_keeps_the_worker_half() {
     let node = node_id(1);
@@ -129,9 +127,8 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
     assert!(state.logs(node).is_empty());
     assert!(state.previews.is_empty());
 
-    // The worker half: the acknowledged program still resolves later reports,
-    // the run is still reported as in flight, and the cache still holds what
-    // it holds.
+    // The worker half: the acknowledged program still resolves later reports, the run is still in
+    // flight, and the cache still holds what it holds.
     assert!(
         state
             .compiled
@@ -142,7 +139,6 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
     assert!(state.activity.is_executing(), "the run is still in flight");
     assert_eq!(state.cache_ram, RamUsage { cpu: 24, gpu: 0 });
 
-    // And that program still attributes a report, rather than panicking.
     state.apply_report(
         WorkerReport::Progress {
             program_id: node,
@@ -153,9 +149,8 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
     assert_eq!(state.status(node), ExecStatus::Executed(0.5));
 }
 
-/// The cache readout follows the worker's own measurements and nothing else: an install carries
-/// the resident set left after reconciling, and a clear means the cache is gone, so the status
-/// bar does not keep naming a closed document's cache.
+/// The cache readout follows the worker's own measurements and nothing else: an install carries the
+/// resident set left after reconciling, and a clear means the cache is gone.
 #[test]
 fn install_and_clear_reports_carry_the_cache_reading() {
     let node = node_id(1);
@@ -167,8 +162,7 @@ fn install_and_clear_reports_carry_the_cache_reading() {
         .previews
         .seed(node, StoredContent::Text("stale".into()));
 
-    // An install that dropped every cached node reports an empty cache, and
-    // the readout follows it down.
+    // An install that dropped every cached node reports an empty cache, and the readout follows.
     let replacement = Arc::new(CompiledGraph::bare([node_id(2)]));
     state.apply_report(
         WorkerReport::Installed {
@@ -191,7 +185,6 @@ fn install_and_clear_reports_carry_the_cache_reading() {
         "an install is not a run: it corrects the cache figure and nothing else"
     );
 
-    // A non-empty install is taken just as literally.
     state.apply_report(
         WorkerReport::Installed {
             compiled: replacement,
@@ -201,8 +194,7 @@ fn install_and_clear_reports_carry_the_cache_reading() {
     );
     assert_eq!(state.cache_ram, RamUsage { cpu: 7, gpu: 3 });
 
-    // A cleared worker holds no program and no cache, and the document half
-    // goes with them.
+    // A cleared worker holds no program and no cache, and the document half goes with them.
     state.apply_report(WorkerReport::Cleared, &mut log);
     assert_eq!(state.cache_ram, RamUsage::default());
     assert!(state.compiled.is_none());
@@ -246,13 +238,12 @@ fn progress_marks_the_attributed_node_running_then_finished() {
         "progress reports the failure before its message"
     );
 
-    // A node no event mentioned stays None.
     assert_eq!(rs.status(node_id(99)), ExecStatus::None);
 }
 
-/// The completed snapshot is the authority: it clears the previous run before writing, so a
-/// node the new run does not report loses its old status, and one it reports carries its detail
-/// inside the status, which live progress replaces together with it.
+/// The completed snapshot is the authority: it clears the previous run before writing, so a node
+/// the new run does not report loses its old status, and one it reports carries its detail inside
+/// the status.
 #[test]
 fn completed_snapshot_replaces_the_previous_run() {
     let executed = node_id(1);
@@ -269,8 +260,7 @@ fn completed_snapshot_replaces_the_previous_run() {
 
     // Second run: only `errored` is reported, and it failed.
     rs.apply_report(completed_status(&[], &[node_id(2)]), &mut log);
-    // The failure message rides along with the status — the inspector
-    // shows it instead of a bare "errored".
+    // The failure message rides along with the status.
     assert_eq!(
         rs.status(errored),
         ExecStatus::Errored(Some("test error".to_owned()))
@@ -281,8 +271,7 @@ fn completed_snapshot_replaces_the_previous_run() {
         "the previous run's verdict does not survive a snapshot that omits the node"
     );
 
-    // A live re-run succeeds before any snapshot: the message goes with the
-    // status it belonged to, rather than lingering under the new one.
+    // A live re-run succeeds before any snapshot: the message goes with the status it belonged to.
     rs.apply_report(
         WorkerReport::Progress {
             program_id: errored,
@@ -346,10 +335,9 @@ fn completed_snapshot_replaces_the_previous_run() {
     );
 }
 
-/// A failed run leaves no results to show, so an execution error clears the
-/// last run's statuses. A flush that wrote nothing fails no run, so the statuses the last
-/// completed run left stand. A completed run and a failed one each end a run; the flush ends
-/// none. A run has ended since a count once the count passed it and no run executes.
+/// A failed run leaves no results to show, so an execution error clears the last run's statuses. A
+/// flush that wrote nothing fails no run, so the last completed run's statuses stand. A completed
+/// run and a failed one each end a run; the flush ends none.
 #[test]
 fn only_a_failed_run_clears_the_last_run_statuses() {
     let node = node_id(1);
@@ -379,9 +367,9 @@ fn only_a_failed_run_clears_the_last_run_statuses() {
     assert_eq!(rs.runs_ended(), 2);
 }
 
-/// A node a failure before it stopped reads as skipped, not as failed, so the one node that
-/// failed stands out as the cause; the outcome counts each kind and names that node, the first
-/// failed one in the run's order, which the rows are in.
+/// A node a failure before it stopped reads as skipped, not failed, so the one node that failed
+/// stands out as the cause; the outcome counts each kind and names the first failed node in the
+/// run's order.
 #[test]
 fn a_skipped_node_is_not_a_failure_and_the_outcome_names_the_cause() {
     let [ran, failed, later_failed, skipped_a, skipped_b] = [1, 2, 3, 4, 5].map(node_id);
@@ -469,8 +457,8 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
     );
 }
 
-/// The run reports of one cycle of a live event loop: it executes, `node` makes progress, and
-/// the run ends in `end`, back in the loop.
+/// The run reports of one cycle of a live event loop: it executes, `node` makes progress, and the
+/// run ends in `end`.
 fn event_run(node: ProgramId, end: WorkerReport) -> [WorkerReport; 4] {
     [
         WorkerReport::Activity(WorkerActivity::Executing),
@@ -508,7 +496,7 @@ fn installed(nodes: &[ProgramId]) -> WorkerReport {
 }
 
 /// The runs of a live event loop: two that fail and two that end, a structural error, then three
-/// more, so each merge rule and the barrier meet the runs on each side of them.
+/// more, so each merge rule and the barrier meet runs on each side of them.
 fn event_loop_stream([a, b]: [ProgramId; 2]) -> Vec<WorkerReport> {
     let mut stream = vec![installed(&[a, b])];
     stream.extend(event_run(a, completed_status(&[(a, 1.0)], &[])));
@@ -523,11 +511,10 @@ fn event_loop_stream([a, b]: [ProgramId; 2]) -> Vec<WorkerReport> {
 }
 
 /// Each prefix of [`event_loop_stream`] folds through the mailbox to what folding each of its
-/// reports leaves: the nodes, the activity, the RAM, the outcome, the status line and the count of
-/// runs ended. The whole stream keeps 8 of its 30 reports: on each side of the barrier, the last
-/// `Completed`, the error after it and the last `Activity`, with the `Installed` and the barrier:
-/// the run 3 `Completed` drops the run 1 one, the run 4 error the run 2 one, and the run 7 error
-/// the run 5 one, which leaves 3 superseded runs.
+/// reports leaves. The whole stream keeps 8 of its 30 reports: on each side of the barrier, the
+/// last `Completed`, the error after it and the last `Activity`, with the `Installed` and the
+/// barrier: the run 3 `Completed` drops the run 1 one, the run 4 error the run 2 one, and the run 7
+/// error the run 5 one, which leaves 3 superseded runs.
 #[test]
 fn a_merged_report_stream_folds_as_the_whole_stream() {
     let nodes = [1, 2].map(node_id);
@@ -577,9 +564,9 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
     }
 }
 
-/// A long event loop behind a hidden window keeps the install and the last run alone: 100 runs
-/// that each complete leave the `Installed`, the last `Completed` and the last `Activity`, and
-/// carry the other 99 runs as a count.
+/// A long event loop behind a hidden window keeps the install and the last run alone: 100 runs that
+/// each complete leave the `Installed`, the last `Completed` and the last `Activity`, and carry the
+/// other 99 runs as a count.
 #[test]
 fn a_long_event_loop_keeps_its_last_run_alone() {
     let [a, b] = [1, 2].map(node_id);
@@ -602,13 +589,13 @@ fn a_long_event_loop_keeps_its_last_run_alone() {
     ));
 }
 
-/// Each row folds into every instance its path lies inside, outermost first. Two instances of
-/// one compound, `i1` and `i2`, each hold `a`, `b` and the nested instance `n` holding `c`. In
-/// `i1` all execute: `i1` reads `Executed(1.0 + 2.0 + 0.5 = 3.5)`, `i1/n` `Executed(0.5)`. In
-/// `i2` `b` fails: `i2` reads `Errored`, with its executed time `1.25 + 0.25 = 1.5` summed all
-/// the same, while `i2/n`, which holds no failure, reads `Executed(0.25)`. A progress row that
-/// lands after folds again: `a` starting in `i1` turns `i1` `Running` and leaves `i1/n` as it
-/// was. Two rows of one frame fold the instance once, after both.
+/// Each row folds into every instance its path lies inside, outermost first. Two instances of one
+/// compound, `i1` and `i2`, each hold `a`, `b` and the nested instance `n` holding `c`. In `i1` all
+/// execute: `i1` reads `Executed(1.0 + 2.0 + 0.5 = 3.5)`, `i1/n` `Executed(0.5)`. In `i2` `b`
+/// fails: `i2` reads `Errored` with its executed time `1.25 + 0.25 = 1.5` still summed, while
+/// `i2/n`, which holds no failure, reads `Executed(0.25)`. A progress row that lands after folds
+/// again: `a` starting in `i1` turns `i1` `Running` and leaves `i1/n` as it was. Two rows of one
+/// frame fold the instance once, after both.
 #[test]
 fn each_row_folds_into_every_instance_above_it() {
     let [i1, i2, a, b, n, c] = [1, 2, 3, 4, 5, 6].map(NodeId::from_u128);
@@ -683,10 +670,9 @@ fn each_row_folds_into_every_instance_above_it() {
     ));
 }
 
-/// An instance takes the status among its nodes that asks most for a look — `Errored` over
-/// `Skipped` over `MissingInputs` over `Running` over `Executed` over `Cached` — with its
-/// executed time summed under any of them, the earliest of two starts, and missing inputs that
-/// name none of its own ports.
+/// An instance takes the status among its nodes that asks most for a look: `Errored` over `Skipped`
+/// over `MissingInputs` over `Running` over `Executed` over `Cached`. Its executed time sums under
+/// any of them, it takes the earliest of two starts, and missing inputs name none of its own ports.
 #[test]
 fn an_instance_takes_the_status_that_asks_most_for_a_look() {
     let late = Instant::now();

@@ -1,7 +1,4 @@
-//! Real data registration tests.
-//!
-//! These tests load the RAW light frames of the bundled dataset, run star detection, and
-//! register them to verify the pipeline end to end.
+//! Registration of the bundled dataset's RAW light frames, detected and registered end to end.
 
 use std::time::Instant;
 
@@ -58,7 +55,7 @@ fn register_two_lights() {
         result2.stars.len()
     );
 
-    // Register image 2 to image 1 WITHOUT SIP first (baseline).
+    // Image 2 to image 1 without SIP, as the baseline.
     let reg_config = RegistrationConfig {
         model: TransformModel::Plain(ModelChoice::Auto),
         ..RegistrationConfig::default()
@@ -91,8 +88,8 @@ fn register_two_lights() {
         result.warp().linear().local_geometry(DVec2::ZERO).stretch
     );
 
-    // Now fit SIP on the SAME inliers from the SAME RANSAC run for fair comparison. A match
-    // indexes the star slices `register` was handed.
+    // SIP on the same inliers from the same RANSAC run, for a fair comparison. A match indexes
+    // the star slices `register` was handed.
     let inlier_ref: Vec<DVec2> = result
         .matches()
         .iter()

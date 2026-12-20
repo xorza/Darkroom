@@ -97,9 +97,8 @@ pub(crate) mod internals {
         T::from_f32(held * T::FULL_SCALE_F32)
     }
 
-    /// Blends one pixel in place: `params.mode` over the leading `color_count` channels,
-    /// and — where the format carries alpha, so `color_count` is one short of the pixel —
-    /// a plain alpha mix over the last one, which carries no mode of its own.
+    /// Blends one pixel in place: `params.mode` over the leading `color_count` channels, and a
+    /// plain alpha mix over the last where the format carries alpha.
     #[inline]
     fn blend_pixel<T: Sample>(
         params: Blend,

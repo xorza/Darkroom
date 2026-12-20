@@ -15,14 +15,12 @@ use glam::USizeVec2;
 /// centres.
 ///
 /// Bilinear rather than the bicubic [`MeshSurface`](crate::bg_mesh::mesh_surface::MeshSurface)
-/// star detection reads: its readers take one pixel at a time in no row order — a hot pixel's cut,
-/// a cosmic-ray candidate's noise — where the spline solves a whole row of tiles for each, and a
-/// local level for a k-σ cut needs no continuous slope.
+/// star detection reads: its readers take one pixel at a time in no row order, where the spline
+/// solves a whole row of tiles for each, and a k-σ cut needs no continuous slope.
 ///
-/// Each color's tiles measure that color's photosites alone, so a flat-fielded frame whose colors
-/// sit at different levels gives each its own sky, and a color's noise is not inflated by the
-/// others' offsets. The 3×3 median over the tiles keeps a tile that a cluster of hot pixels or a
-/// bright object spoiled from reaching its neighbours.
+/// Each color's tiles measure that color's photosites alone, so colors at different levels each
+/// get their own sky and noise. The 3×3 median over the tiles keeps a tile spoiled by hot pixels
+/// or a bright object from reaching its neighbours.
 #[derive(Debug)]
 pub(crate) struct ColorMesh {
     colors: ArrayVec<Buffer2<TileStats>, 3>,
@@ -46,8 +44,6 @@ struct Span {
 }
 
 impl ColorMesh {
-    /// The mesh of `plane` under `cfa`, in tiles of `tile_size`, leaving out the pixels its mask
-    /// names.
     pub(crate) fn measure(plane: MaskedPlane<'_>, cfa: &CfaType, tile_size: usize) -> Self {
         let MaskedPlane {
             pixels,
@@ -66,7 +62,6 @@ impl ColorMesh {
             let mosaic = cfa.mosaic().map(|mosaic| ColorSites { mosaic, color });
             let grid = workspace.measure(pixels, excluded, mosaic, params);
             colors.push(grid.stats.clone());
-            // Every color's grid has the one layout of the frame.
             if x.is_empty() {
                 x = spans(pixels.width(), &grid.centers_x);
                 y = spans(pixels.height(), &grid.centers_y);
@@ -75,8 +70,8 @@ impl ColorMesh {
         Self { colors, x, y }
     }
 
-    /// The sky and noise of `color` at `pos`, bilinear between the four nearest tile centres,
-    /// and continued linearly past the outer ones.
+    /// The sky and noise of `color` at `pos`, bilinear between the four nearest tile centres and
+    /// continued linearly past the outer ones.
     pub(crate) fn at(&self, color: usize, pos: USizeVec2) -> LocalBg {
         let tiles = &self.colors[color];
         let x = self.x[pos.x];

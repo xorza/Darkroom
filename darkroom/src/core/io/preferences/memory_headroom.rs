@@ -20,11 +20,9 @@ pub(crate) enum MemoryHeadroom {
     Gib(u32),
 }
 
-/// One GiB in bytes.
 const GIB: u64 = 1 << 30;
 
 impl MemoryHeadroom {
-    /// The headroom in bytes, where `available` bytes were allocatable at launch.
     pub(crate) const fn bytes(self, available: u64) -> u64 {
         match self {
             Self::Auto => {

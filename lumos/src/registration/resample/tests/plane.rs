@@ -19,12 +19,11 @@ use common::USize2;
 /// there, and outside the source it reads 0.
 ///
 /// Nearest, bilinear and bicubic weigh the centre tap 1 and the rest exactly 0, so they copy it
-/// exactly, clamp or none: the clamp sees no negative lobe, and splits the value into its parts
-/// above and below zero, one of which is zero. A Lanczos table entry at a nonzero integer is the
-/// f32 kernel's rounding residue, not 0: its window lets through `leak = Σ|L(k)|, k ≠ 0` per axis
-/// of every other tap's difference from the centre, `((1 + leak)² − 1)·range` in all, on top of
-/// the `SIZE² + 3` roundings of each sum against the window's absolute sum. At the edges the
-/// window keeps its in-bounds taps, the centre among them.
+/// exactly, clamp or none. A Lanczos table entry at a nonzero integer is the f32 kernel's rounding
+/// residue, not 0: its window lets through `leak = Σ|L(k)|, k ≠ 0` per axis of every other tap's
+/// difference from the centre, `((1 + leak)² − 1)·range` in all, on top of the `SIZE² + 3`
+/// roundings of each sum against the window's absolute sum. At the edges the window keeps its
+/// in-bounds taps, the centre among them.
 #[test]
 fn integer_shifts_copy_the_source() {
     let size = USize2::new(24, 20);
@@ -76,9 +75,9 @@ fn integer_shifts_copy_the_source() {
     }
 }
 
-/// A homography's horizon maps to infinity: the column on it reads 0 and has no coverage,
-/// and nothing anywhere turns non-finite — at the horizon itself, and a hair short of it, where the
-/// position is finite but past `i32::MAX`.
+/// A homography's horizon maps to infinity: the column on it reads 0 and has no coverage, and
+/// nothing turns non-finite, at the horizon itself or a hair short of it, where the position is
+/// finite but past `i32::MAX`.
 #[test]
 fn a_homography_horizon_reads_zero_and_no_coverage() {
     const WIDTH: usize = 16;

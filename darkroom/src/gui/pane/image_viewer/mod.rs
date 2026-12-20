@@ -2,21 +2,16 @@
 //! preview, and one a pin holds on a node ([`TabRef::Viewer`]), as the inspector follows the
 //! selection and pins a node. As Blender's compositor shows one Viewer node behind its tree
 //! ([backdrop](https://docs.blender.org/manual/en/3.6/compositing/sidebar.html)). Refused: a tab
-//! a preview, which piles tabs up. Each visible viewer
-//! borrows its node's registered texture from the centralized preview
-//! store and keeps only navigation state, so opening or restoring a tab shows an
-//! already-received value without an editor-driven notification path.
+//! a preview, which piles tabs up. A viewer borrows its node's texture from the preview store and
+//! keeps only navigation state.
 //!
-//! The full RGBA8 texture is converted by the store on demand, the first time a
-//! viewer asks for it while recording, and the image gives its source up to
-//! the conversion. A pane records only while its tab is the visible one, so a
-//! viewer stacked behind another holds no full-resolution texture until it is
-//! activated. One activated mid-record frames itself at full size in the pass
-//! that puts it on screen, with the thumbnail standing in until the conversion lands.
+//! The store converts the full RGBA8 texture on demand, when a viewer first asks for it while
+//! recording; the image gives its source up to the conversion. A pane records only while its tab is
+//! visible, so a viewer behind another holds no full texture until activated; one activated
+//! mid-record frames itself at full size in that pass, the thumbnail standing in until the
+//! conversion lands.
 //!
-//! [`camera`] is the affine algebra between texels, logical px and the pane, [`glyph`] the
-//! drawn vocabulary, and [`toolbar`] the floating toolbar the panel stamps out. This file
-//! is [`ImageViewer`]: the state one viewer tab keeps across frames, and the record pass.
+//! This file is [`ImageViewer`]: the state one viewer tab keeps across frames, and the record pass.
 //!
 //! [`TabRef::Viewer`]: crate::core::document::tab_ref::TabRef::Viewer
 
@@ -63,17 +58,14 @@ use crate::gui::widgets::pill;
 use crate::gui::widgets::support;
 use crate::gui::widgets::zoom_range::{self, ScrollFrame};
 
-/// One image-viewer tab's state: what it shows and how it's framed. Lives in the
-/// `MainWindow`'s per-node viewer map, keyed by the [`ProgramId`] its tab binds to; never
-/// persisted.
+/// One image-viewer tab's state: what it shows and how it's framed; never persisted.
 #[derive(Debug)]
 pub(crate) struct ImageViewer {
-    /// The preview node this viewer shows; keys the pane's widget id.
     program_id: ProgramId,
     source_size: Option<UVec2>,
-    /// Explicit viewport once the user pans/zooms; `None` = fit-to-pane, recomputed each
-    /// frame. The image's top-left offset in pane-local logical px plus the zoom (physical
-    /// display px per texture texel).
+    /// Explicit viewport once the user pans/zooms; `None` is fit-to-pane, recomputed each frame.
+    /// The image's top-left offset in pane-local logical px plus the zoom (physical display px per
+    /// texture texel).
     view: Option<Viewport>,
     /// Pan-drag bookkeeping: the viewport pan at drag start.
     pan_anchor: Option<Vec2>,
@@ -85,44 +77,36 @@ pub(crate) struct ImageViewer {
     downsample: ImageDownsample,
 }
 
-/// Drawn when a viewer's node has published nothing yet and no run has said why. An invitation
-/// rather than a diagnosis, which is why [`ShownSource::Nothing`] is its own state and not a
-/// message.
+/// Drawn when a viewer's node has published nothing yet and no run has said why. An invitation, not
+/// a diagnosis, so [`ShownSource::Nothing`] is its own state and not a message.
 const NOTHING_YET_HINT: &str = "Run the graph to see this image.";
 
-/// Drawn for nothing published when the last run skipped the node: it ran, so the invitation
-/// above would say the wrong thing.
+/// Drawn when the last run skipped the node, so the invitation above would be wrong.
 const STOPPED_BEFORE_HINT: &str = "The last run stopped before this node.";
 
-/// Drawn for nothing published when the node failed in the last run.
 const FAILED_HINT: &str = "This node failed in the last run.";
 
-/// Drawn for nothing published when the last run could not feed the node an input.
 const MISSING_INPUT_HINT: &str = "The last run could not feed this node an input.";
 
-/// Drawn for nothing published while the node runs.
 const RUNNING_HINT: &str = "Running\u{2026}";
 
 /// Drawn for nothing published after the node ran: its value is still on its way, or it
 /// published none.
 const NO_IMAGE_YET_HINT: &str = "The last run has published no image yet.";
 
-/// What [`StoredContent`] means to a viewer: a texture to paint, why there
-/// isn't one, or nothing published yet.
-///
-/// Three states, so not a `Result`: "no value yet" is neither a texture nor a failure. No
-/// lifetime: a texture handle is refcounted and a reason is owned.
+/// What [`StoredContent`] means to a viewer: a texture to paint, why there isn't one, or nothing
+/// published yet. Three states, so not a `Result`: "no value yet" is neither a texture nor a
+/// failure.
 #[derive(Clone, Debug)]
 enum ShownSource {
     Nothing,
     Image(FullView),
-    /// Why this value has no picture. Carries the reason, not its wording, so the pane
-    /// decides how to say it; a good non-image value is [`DrawablePreviewError::NotAnImage`].
+    /// Why this value has no picture: the reason, not its wording. A good non-image value is
+    /// [`DrawablePreviewError::NotAnImage`].
     NoImage(DrawablePreviewError),
 }
 
 impl ShownSource {
-    /// Read the store's entry for this viewer's node.
     fn resolve(source: Option<&StoredContent>, ui: &Ui) -> Self {
         match source {
             None => Self::Nothing,
@@ -148,7 +132,6 @@ impl ShownSource {
         }
     }
 
-    /// The line drawn in place of an image; `status` says why nothing was published.
     const fn hint(&self, status: &ExecStatus) -> Option<PreviewMessage<'_>> {
         match self {
             Self::Image(_) => None,
@@ -165,7 +148,6 @@ impl ShownSource {
     }
 }
 
-/// The pane a viewer draws into this frame, and what it draws from.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ViewerPane<'a> {
     pub(crate) theme: &'a Theme,
@@ -174,15 +156,12 @@ pub(crate) struct ViewerPane<'a> {
     pub(crate) previews: &'a PreviewStore,
     /// The node's last-run status, which says why a viewer with nothing to show has nothing.
     pub(crate) status: &'a ExecStatus,
-    /// The pane's size, `None` before it was ever arranged.
     pub(crate) size: Option<Vec2>,
     /// Whether the viewer follows the active preview, so its pin holds this one in a tab.
     pub(crate) pinnable: bool,
-    /// The shown preview's Display, which the stretch toggle edits.
     pub(crate) display: PreviewDisplay,
 }
 
-/// A preview node's Display: the node that holds it, and the stretch it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PreviewDisplay {
     pub(crate) node: NodeAddr,
@@ -190,7 +169,6 @@ pub(crate) struct PreviewDisplay {
 }
 
 impl PreviewDisplay {
-    /// Preview node `program_id`'s Display in `document`.
     pub(crate) fn of(document: &Document, program_id: ProgramId) -> Self {
         let graph = document
             .graphs
@@ -211,7 +189,6 @@ pub(crate) struct ViewerWrites<'a> {
     pub(crate) out: &'a mut Requests,
 }
 
-/// A frame that has an image to show, in its pane.
 #[derive(Debug, Clone, Copy)]
 struct Shown<'a> {
     pane: ViewerPane<'a>,
@@ -219,7 +196,6 @@ struct Shown<'a> {
 }
 
 impl ImageViewer {
-    /// An empty viewer for `program_id`.
     pub(crate) const fn new(program_id: ProgramId) -> Self {
         Self {
             program_id,
@@ -231,7 +207,6 @@ impl ImageViewer {
         }
     }
 
-    /// The preview node this viewer shows.
     pub(crate) const fn program_id(&self) -> ProgramId {
         self.program_id
     }
@@ -241,16 +216,12 @@ impl ImageViewer {
         self.pan_anchor = None;
     }
 
-    /// The framing to draw with: the user's explicit viewport, else the recomputed fit; the
-    /// single source for the draw rect, the zoom readout, and the gesture/button math.
+    /// The framing to draw with: the explicit viewport, else the recomputed fit; the single source
+    /// for the draw rect, zoom readout and gesture math. Only the fit needs `pane`, so a zoomed
+    /// viewer doesn't draw at fit for a frame first.
     ///
-    /// Only the fit needs `pane`: an explicit viewport answers on a pass where the pane has
-    /// never been arranged, so a zoomed viewer does not draw at fit for a frame first.
-    ///
-    /// `None` means no explicit viewport and no pane to fit into. [`Fit::Contain`] is the
-    /// right picture there, as [`camera::fit_viewport`] matches it, so nothing is owed a later
-    /// pass. Registered images have non-zero dims by construction, so the fit has a valid
-    /// divisor.
+    /// `None` means no explicit viewport and no pane to fit into; [`Fit::Contain`] is the right
+    /// picture there, as [`camera::fit_viewport`] matches it.
     fn effective_view(
         &self,
         ui: &Ui,
@@ -268,9 +239,8 @@ impl ImageViewer {
         }
     }
 
-    /// Draw the viewer into the whole tab content: apply last frame's pan/zoom gestures, then
-    /// paint the image (or message), header, and controls, which edit the shared viewer
-    /// preferences in place, as the Preferences tab's do.
+    /// Draws the viewer into the whole tab content: applies last frame's gestures, then paints the
+    /// image (or message), header and controls.
     pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
@@ -285,10 +255,9 @@ impl ImageViewer {
             size: pane,
             ..
         } = pane_view;
-        // A full texture no one asked for is asked for here, which scopes the conversion: this
-        // runs from the record of a pane that is drawn, so only a viewer on screen costs one. The
-        // thumbnail stands in until it lands, and the converter wakes the host when it does, so
-        // the pane owes itself no later frame.
+        // A full texture no one asked for is asked for here, which scopes the conversion to viewers
+        // on screen. The thumbnail stands in until it lands, and the converter wakes the host, so
+        // no later frame is owed.
         let source = ShownSource::resolve(previews.get(self.program_id), ui);
         if let ShownSource::Image(FullView::Unasked(_)) = source {
             out.push_app(AppCommand::View(ViewCommand::ConvertFull {
@@ -299,7 +268,6 @@ impl ImageViewer {
         self.sync_source(source.image().map(|view| view.image().texels));
         self.apply_gestures(ui, source.image().map(FullView::image), pane);
 
-        // The checker draws over the theme's backdrop.
         let fill = glyph::flat_fill(theme, preferences.bg).unwrap_or(theme.canvas.bg);
         Panel::zstack()
             .id(pane_wid(self.program_id))
@@ -370,8 +338,8 @@ impl ImageViewer {
         handle.clone()
     }
 
-    /// The screen-fixed checkerboard backdrop across the whole pane, from one tiled 2×2
-    /// texture; `Nearest` keeps the squares crisp.
+    /// The screen-fixed checkerboard backdrop across the pane, from one tiled 2×2 texture;
+    /// `Nearest` keeps the squares crisp.
     fn draw_checker(&mut self, ui: &mut Ui, theme: &Theme, pane: Vec2) {
         let handle = self.checker_tile(ui, theme);
         ui.add_shape(
@@ -384,8 +352,8 @@ impl ImageViewer {
     }
 
     /// The row along the pane's top: the readout at the left, cut with an ellipsis where it would
-    /// reach the control panel at the right. One row lays both out, so the readout yields to the
-    /// panel in the frame they share.
+    /// reach the control panel. One row lays both out, so the readout yields in the frame they
+    /// share.
     fn top_row(
         &mut self,
         ui: &mut Ui,
@@ -407,7 +375,6 @@ impl ImageViewer {
             });
     }
 
-    /// The top-left readout, a [`HeaderReadout`].
     fn header(&self, ui: &mut Ui, shown: Shown<'_>) {
         let readout = HeaderReadout {
             title: shown.pane.title,
@@ -427,8 +394,8 @@ impl ImageViewer {
     }
 
     /// The pixel under the pointer, in a pill of its own at the pane's bottom left, as Nuke's
-    /// viewer writes it along its foot: apart from the header, which a narrow pane cuts, and
-    /// whose width it would move with every pixel.
+    /// viewer writes it along its foot: apart from the header, which a narrow pane cuts and whose
+    /// width it would move.
     fn probe_readout(&self, ui: &mut Ui, shown: Shown<'_>) {
         let Some(probe) = self
             .effective_view(ui, shown.view.image(), shown.pane.size)
@@ -474,10 +441,9 @@ impl ImageViewer {
     }
 
     /// The floating control panel in the pane's top-right corner, the viewer twin of the graph
-    /// toolbar. The top pill frames the view (fit, 100%); the column below edits the shared
-    /// appearance preferences: the backdrop radios and the sampling toggle. Drawn after the
-    /// image so the buttons hit-test above the pane's gesture surface. Framing clicks land
-    /// next frame, as responses lag the record by one frame.
+    /// toolbar: the top pill frames the view (fit, 100%), the column below edits the shared
+    /// backdrop and sampling preferences. Drawn after the image so buttons hit-test above the
+    /// gesture surface; framing clicks land next frame.
     fn controls(
         &mut self,
         ui: &mut Ui,
@@ -539,10 +505,9 @@ impl ImageViewer {
             });
     }
 
-    /// Fold last frame's pane gestures into the viewport: left/middle-drag
-    /// and scroll pan, command-scroll and pinch zoom about the cursor,
-    /// double-click resets to fit. The fit viewport materializes into an
-    /// explicit one on the first adjusting gesture.
+    /// Folds last frame's gestures into the viewport: drag and scroll pan, command-scroll and pinch
+    /// zoom about the cursor, double-click resets to fit. The fit materializes into an explicit
+    /// viewport on the first adjusting gesture.
     fn apply_gestures(&mut self, ui: &Ui, shown: Option<&DrawableImage>, pane: Option<Vec2>) {
         let Some(shown) = shown else {
             return;
@@ -574,15 +539,12 @@ impl ImageViewer {
     }
 }
 
-/// The viewer's top-left readout: source node, native dimensions and pixel format, then
-/// whether the texture is capped below the source, whether the full texture is still
-/// converting, and the zoom.
+/// The viewer's top-left readout: source node, native dimensions and pixel format, then whether the
+/// texture is capped below the source, whether the full texture is still converting, and the zoom.
 ///
-/// Rendered on demand rather than assembled into a `String`: `fmt!` puts the finished line
-/// straight into the record pass's text arena every frame.
+/// Rendered on demand: `fmt!` puts the finished line into the record pass's text arena every frame.
 #[derive(Debug)]
 struct HeaderReadout<'a> {
-    /// Never empty — [`node_label`] supplies the fallback.
     title: &'a str,
     shown: &'a FullView,
     /// `None` only while a fit-mode viewer waits for its first arranged pane.
@@ -656,7 +618,6 @@ pub(crate) fn nothing_to_show(ui: &mut Ui, theme: &Theme) {
         });
 }
 
-/// Drawn by the following viewer while no preview is active.
 const NOTHING_ACTIVE_HINT: &str = "Press a preview to show its image here.";
 
 /// Display label for a viewer tab / pane header: the node's title through
@@ -685,17 +646,14 @@ fn logical_size(image: &DrawableImage, ui: &Ui) -> Vec2 {
     image.texels.as_vec2() / ui.display().scale_factor()
 }
 
-/// The header readout of `program_id`'s viewer.
 fn header_wid(program_id: ProgramId) -> WidgetId {
     WidgetId::from_hash(("darkroom.image_viewer.header", program_id))
 }
 
-/// The pill at a viewer's bottom left that names the pixel under the pointer.
 fn probe_wid(program_id: ProgramId) -> WidgetId {
     WidgetId::from_hash(("darkroom.image_viewer.probe", program_id))
 }
 
-/// The row along a viewer's top that holds its readout and its control panel.
 fn top_row_wid(program_id: ProgramId) -> WidgetId {
     WidgetId::from_hash(("darkroom.image_viewer.top_row", program_id))
 }
@@ -710,7 +668,6 @@ pub(crate) mod internals {
     use super::*;
 
     impl ImageViewer {
-        /// Shrink the shown image with `downsample`.
         pub(crate) const fn set_downsample(&mut self, downsample: ImageDownsample) {
             self.downsample = downsample;
         }

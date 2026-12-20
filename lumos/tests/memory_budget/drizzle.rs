@@ -80,8 +80,7 @@ fn a_flat_divided_drizzle_stays_within_its_budget() {
                     }
                 })
                 .collect();
-            // A few stars over little sky give a color too faint a spread to normalize by, which
-            // the memory under test does not need.
+            // A few stars over little sky give a color too faint a spread to normalize by.
             let drizzle = DrizzleConfig {
                 stack: StackConfig {
                     normalization: Normalization::None,

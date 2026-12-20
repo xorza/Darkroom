@@ -1,6 +1,5 @@
 //! [`GraphLoad`]: the repair of one graph at a load, each step reading the graph under its scope
 //! and writing it in one method.
-//!
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -27,12 +26,11 @@ use crate::graph::{Detaching, Graph, RefusedWiring};
 use crate::identity::{InputPort, NodeId};
 use crate::library::func_redirect::FuncRedirect;
 
-/// What each node of one graph declared before this load: the saved declaration of a ghost node
-/// the load attached, else its func's in the file's manifest.
+/// What each node of one graph declared before this load: a re-attached ghost node's saved
+/// declaration, else its func's in the file's manifest.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Before<'a> {
     pub(crate) manifest: &'a Manifest,
-    /// The saved declaration of each ghost node this load attached, by node.
     pub(crate) returned: &'a HashMap<NodeId, SavedDecl>,
 }
 
@@ -44,24 +42,21 @@ impl<'a> Before<'a> {
     }
 }
 
-/// A node a rule across graphs refuses, and which.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Refusal {
     pub(crate) node_id: NodeId,
     pub(crate) reason: DetachReason,
 }
 
-/// Which ghosts a [`GraphLoad::restore`] makes live of those the scope admits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Restore {
-    /// Every one: a load's.
+    /// Every one, as a load restores.
     All,
     /// Those that touch the node, as an edit of one node restores no other.
     Touching(NodeId),
 }
 
-/// One graph of a set under repair: the graph, the scope it resolves against, and the repairs
-/// each step reports.
+/// One graph of a set under repair: the graph, its scope, and the repairs each step reports.
 #[derive(Debug)]
 pub(crate) struct GraphLoad<'a> {
     pub(crate) graph: &'a mut Graph,
@@ -69,8 +64,8 @@ pub(crate) struct GraphLoad<'a> {
     pub(crate) repairs: &'a mut Vec<Repair>,
 }
 
-/// The constants a load drops as the default their port declared, and the saved port each other
-/// ghost holds for each end: what [`GraphLoad::note_ghosts`] reads before it writes.
+/// What [`GraphLoad::note_ghosts`] reads before it writes: the constants dropped as their port's
+/// default, and the saved port each other ghost holds for each end.
 #[derive(Debug, Default)]
 struct GhostNotes {
     defaults: Vec<InputPort>,
@@ -93,13 +88,12 @@ struct SubscriptionNote {
 }
 
 impl GraphLoad<'_> {
-    /// Repair what no declaration decides: a node under the nil id, a ghost node under a live
+    /// Repairs what no declaration decides: a node under the nil id, a ghost node under a live
     /// node's id, and wiring that names a node the graph holds as neither, or a ghost the live
     /// table still holds the key of.
     ///
-    /// Live wiring first, so a ghost is weighed against the live wiring that stays: a live
-    /// binding that names a missing node goes, and a ghost on the same input stays, as a load
-    /// drops no wiring whose two nodes the graph keeps.
+    /// Live wiring first, so a ghost is weighed against the live wiring that stays. A load drops
+    /// no wiring whose two nodes the graph keeps.
     pub(crate) fn repair_structure(&mut self) {
         let graph = &mut *self.graph;
         let repairs = &mut *self.repairs;
@@ -138,8 +132,8 @@ impl GraphLoad<'_> {
                 return true;
             };
             if ends.into_iter().flatten().all(held) {
-                // A ghost of the same binding keeps the ports it saved; one of another goes, as
-                // an input holds one binding.
+                // A ghost of the same binding keeps its saved ports; another goes, as an input
+                // holds one binding.
                 match ghost_wiring.bindings.entry(*port) {
                     Entry::Occupied(saved) if saved.get().binding() == *binding => {}
                     Entry::Occupied(mut saved) => {
@@ -222,9 +216,9 @@ impl GraphLoad<'_> {
         });
     }
 
-    /// Move each node and ghost node of a func the scope's library redirects to the func its
-    /// redirects end at, in node-id order, its wiring through their remap; a ghost node's saved
-    /// declaration, else `manifest`, names the ports of the func it was. Report each.
+    /// Moves each node and ghost node of a redirected func to the func its redirects end at, in
+    /// node-id order, its wiring through their remap, and reports each. A ghost node's saved
+    /// declaration, else `manifest`, names the ports of the func it was.
     pub(crate) fn redirect(&mut self, manifest: &Manifest) {
         let library = self.scope.library();
         let graph = &mut *self.graph;
@@ -239,8 +233,8 @@ impl GraphLoad<'_> {
             .collect();
         redirected.sort_unstable_by_key(|(node_id, _)| *node_id);
         for (node_id, redirect) in redirected {
-            // A ghost node's func was missing at its save, so the file listed none for it: it
-            // holds what its func declared itself.
+            // A ghost node's func was missing at its save, so the file lists none: it holds its
+            // own declaration.
             let before = graph
                 .ghost_node(node_id)
                 .and_then(|ghost| ghost.saved.clone())
@@ -261,7 +255,7 @@ impl GraphLoad<'_> {
         }
     }
 
-    /// Attach each ghost node the scope resolves, in node-id order, the node alone, and report
+    /// Attaches each ghost node the scope resolves, in node-id order, the node alone, and reports
     /// each. Its wiring stays among the ghosts until [`Self::restore`] finds the graph can hold
     /// it. Hands back each ghost node as it was, for what it declared before.
     pub(crate) fn reattach(&mut self) -> BTreeMap<NodeId, GhostNode> {
@@ -278,8 +272,7 @@ impl GraphLoad<'_> {
         reattached
     }
 
-    /// Add the boundary node a compound's graph lacks on each side, under a fresh id; the main
-    /// graph has none.
+    /// Adds the boundary node a compound's graph lacks on each side, under a fresh id.
     pub(crate) fn add_missing_boundaries(&mut self) {
         if self.scope.owner().is_none() {
             return;
@@ -294,9 +287,9 @@ impl GraphLoad<'_> {
         }
     }
 
-    /// Make a ghost node of each node the scope does not let this graph hold, in node-id order:
-    /// each node it does not resolve, and in a compound's graph each `Outputs` node past the
-    /// lowest id. Each keeps what `manifest` says its func declared.
+    /// Makes a ghost node of each node the scope does not let this graph hold, in node-id order:
+    /// each unresolved node, and in a compound's graph each `Outputs` node past the lowest id.
+    /// Each keeps what `manifest` says its func declared.
     pub(crate) fn detach_unresolved(&mut self, manifest: &Manifest) {
         let scope = self.scope;
         let graph = &*self.graph;
@@ -321,9 +314,8 @@ impl GraphLoad<'_> {
         self.detach(manifest, refused);
     }
 
-    /// Make a ghost node of each node of `refused`, with what it declared: its declaration
-    /// where it resolves, as a node refused for a rule across graphs does, else its func's
-    /// saved one in `manifest`.
+    /// Makes a ghost node of each node of `refused`, with its declaration where it resolves, else
+    /// its func's saved one in `manifest`.
     ///
     /// # Panics
     /// If the graph holds a node of `refused` as no node.
@@ -353,8 +345,8 @@ impl GraphLoad<'_> {
         self.graph.detach_into_ghosts(detaching, self.repairs);
     }
 
-    /// Make a ghost of each binding and subscription the scope refuses, then of each wire that
-    /// closes a data cycle, and report each. A subscription no library can bring back
+    /// Makes a ghost of each binding and subscription the scope refuses, then of each wire that
+    /// closes a data cycle, and reports each. A subscription no library can bring back
     /// ([`Graph::impossible`]) is removed.
     pub(crate) fn ghost_refused(&mut self) {
         let refused = self.graph.refused_wiring(self.scope);
@@ -399,9 +391,8 @@ impl GraphLoad<'_> {
         }
     }
 
-    /// Take out each ghost subscription no library can let this graph hold
-    /// ([`Graph::impossible`]), and report each: a file can hold one, and no ghost of it ever
-    /// comes back.
+    /// Takes out and reports each ghost subscription no library can let this graph hold
+    /// ([`Graph::impossible`]); a file can hold one, and it never comes back.
     pub(crate) fn drop_impossible_ghosts(&mut self) {
         let graph = &mut *self.graph;
         let repairs = &mut *self.repairs;
@@ -423,9 +414,8 @@ impl GraphLoad<'_> {
         }
     }
 
-    /// Make each ghost of `which` the scope admits live, the loop check aside, each in the order
-    /// the graph keeps it, a wire only while it closes no data cycle among the wires live before
-    /// it, and report each.
+    /// Makes each ghost of `which` the scope admits live, in the graph's order, and reports each.
+    /// A wire goes live only while it closes no data cycle among the wires live before it.
     pub(crate) fn restore(&mut self, which: Restore) {
         let scope = self.scope;
         let graph = &*self.graph;
@@ -473,12 +463,10 @@ impl GraphLoad<'_> {
         }
     }
 
-    /// Settle the ghosts the graph still keeps against what each node declared `before`: a
-    /// constant on an input of a node of the graph that is the default the input declared goes,
-    /// as nobody set it, and is reported; each other ghost holds the saved port of each end no
-    /// declaration the graph can read gives, a node's or a ghost node's saved one, taken from
-    /// `before` where the ghost has none yet. Hands back the inputs whose default went, in port
-    /// order.
+    /// Settles the ghosts the graph still keeps against what each node declared `before`. A
+    /// constant that is its input's declared default goes and is reported, as nobody set it; each
+    /// other ghost holds the saved port of each end no readable declaration gives, taken from
+    /// `before` where it has none yet. Hands back the inputs whose default went, in port order.
     pub(crate) fn note_ghosts(&mut self, before: Before<'_>) -> Vec<InputPort> {
         let scope = self.scope;
         let notes = {
@@ -545,7 +533,7 @@ impl GraphLoad<'_> {
                     })
                 };
                 // A trigger's saved name is the interface event it passed out, which no file's
-                // declaration knows: it goes once the node shows the trigger again.
+                // declaration knows; it goes once the node shows the trigger again.
                 let trigger = graph
                     .nodes
                     .get(&subscription.trigger.node_id)
@@ -603,10 +591,9 @@ impl GraphLoad<'_> {
         notes.defaults
     }
 
-    /// Bind each input of the graph's nodes that holds nothing to its default, where its node did
-    /// not declare the port `before` or [`Self::note_ghosts`] dropped the default as a ghost, in
-    /// `dropped`, and report each. A node `before` knows nothing of takes none, as nothing says
-    /// which of its ports are new.
+    /// Binds each empty input to its default, where its node did not declare the port `before` or
+    /// [`Self::note_ghosts`] dropped the default as a ghost (`dropped`), and reports each. A node
+    /// `before` knows nothing of takes none, as nothing says which of its ports are new.
     pub(crate) fn seed_defaults(&mut self, before: Before<'_>, dropped: &[InputPort]) {
         debug_assert!(dropped.is_sorted(), "dropped defaults come in port order");
         let scope = self.scope;

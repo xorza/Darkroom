@@ -7,10 +7,9 @@ use crate::graph::compound::CompoundDecl;
 use crate::graph::node::Boundary;
 use crate::identity::{PortId, TriggerPort};
 
-/// What a node resolves to through a [`Scope`](crate::Scope): the ports it shows and is wired
-/// by, and a body if it runs. A func is a declaration with a body; an instance and a boundary
-/// node show the ports their compound's interface gives them and have none, as the compile
-/// removes them.
+/// What a node resolves to through a [`Scope`](crate::Scope): the ports it shows and is wired by,
+/// and a body if it runs. An instance and a boundary node show the ports their compound's
+/// interface gives them and have no body, as the compile removes them.
 ///
 /// As MaterialX, where a `nodedef` declares the ports and an implementation, code or a nodegraph,
 /// stands behind it ([node definitions](https://kwokcb.github.io/MaterialX_Learn/documents/node_definitions.html)).
@@ -18,10 +17,8 @@ use crate::identity::{PortId, TriggerPort};
 /// an id, a behavior and a cache mode it has no value for.
 #[derive(Clone, Copy, Debug)]
 pub enum NodeDecl<'a> {
-    /// A library func or a special node's built-in.
     Func(&'a Func),
     Instance(&'a CompoundDecl),
-    /// The boundary node on `side` of `owner`'s graph.
     Boundary {
         side: Boundary,
         owner: &'a CompoundDecl,
@@ -29,7 +26,6 @@ pub enum NodeDecl<'a> {
 }
 
 impl<'a> NodeDecl<'a> {
-    /// The name the declaration gives a new node.
     pub fn name(self) -> &'a str {
         match self {
             Self::Func(func) => func.name(),
@@ -63,7 +59,7 @@ impl<'a> NodeDecl<'a> {
     }
 
     /// The events the node fires: a func's, an instance's interface events, and the `Inputs`
-    /// node's interface trigger, which it fires inside.
+    /// node's interface trigger.
     pub fn events(self) -> &'a [Numbered<EventDecl>] {
         match self {
             Self::Func(func) => func.events(),
@@ -79,14 +75,13 @@ impl<'a> NodeDecl<'a> {
         }
     }
 
-    /// The event under `id`, if the node fires one.
     pub fn event(self, id: PortId) -> Option<&'a Numbered<EventDecl>> {
         self.events().iter().find(|event| event.id == id)
     }
 
-    /// The triggers the node shows: its own, for a sink func, which a subscription runs, and for
-    /// an instance whose interface declares a trigger, which a subscription passes into; one per
-    /// interface event for the `Outputs` node, which passes each out.
+    /// The triggers the node shows: its own for a sink func, or an instance whose interface
+    /// declares a trigger, which a subscription passes into; one per interface event for the
+    /// `Outputs` node, which passes each out.
     pub fn triggers(self) -> NodeTriggers<'a> {
         match self {
             Self::Func(func) if func.sink() => NodeTriggers::Own,
@@ -104,7 +99,6 @@ impl<'a> NodeDecl<'a> {
         }
     }
 
-    /// The func, for a node with a body.
     pub const fn func(self) -> Option<&'a Func> {
         match self {
             Self::Func(func) => Some(func),
@@ -113,8 +107,8 @@ impl<'a> NodeDecl<'a> {
     }
 
     /// Whether the output under `port` holds only a constant: the `Inputs` node's mirror of a
-    /// const-only interface input, which an instance binds to a constant alone. So a const-only
-    /// input inside the compound may take a wire from it.
+    /// const-only interface input, so a const-only input inside the compound may take a wire from
+    /// it.
     pub fn output_is_const(self, port: PortId) -> bool {
         match self {
             Self::Boundary {
@@ -134,14 +128,12 @@ impl<'a> NodeDecl<'a> {
 #[derive(Clone, Copy, Debug)]
 pub enum NodeTriggers<'a> {
     None,
-    /// Its own, under [`TriggerPort::NODE`].
     Own,
     /// The `Outputs` node's, one per interface event, each under the event's id and named as it.
     PerEvent(&'a [Numbered<EventDecl>]),
 }
 
 impl NodeTriggers<'_> {
-    /// Whether the node shows a trigger under `id`.
     pub fn contains(self, id: PortId) -> bool {
         match self {
             Self::None => false,
@@ -152,7 +144,6 @@ impl NodeTriggers<'_> {
 }
 
 impl NodeDecl<'_> {
-    /// This declaration as a document remembers it.
     pub fn saved(self) -> SavedDecl {
         SavedDecl {
             name: self.name().to_owned(),

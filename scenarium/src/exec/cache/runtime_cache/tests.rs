@@ -29,16 +29,14 @@ fn keyed(digest: Option<Digest>) -> Stamp {
     digest.map_or(Stamp::Unkeyed, Stamp::Keyed)
 }
 
-/// Make `slot` hold [`out`] produced under `digest`, which is also its
-/// current digest — a resident hit, on a slot an install already owns.
+/// Make `slot` hold [`out`] produced under `digest`, also its current digest: a resident hit.
 fn make_resident(slot: &mut RuntimeSlot, digest: Digest) {
     slot.set_stamp(Stamp::Keyed(digest));
     slot.load_output(OutputSnapshot::new(out()), Some(digest));
 }
 
-/// A slot holding `values`, keyed by `stamped` and recorded as produced
-/// under `produced_under` — the two digests every residency test varies
-/// independently, since a hit is exactly the case where they agree.
+/// A slot holding `values`, keyed by `stamped` and produced under `produced_under`, the two
+/// digests every residency test varies independently.
 fn resident_slot(
     stamped: Option<Digest>,
     produced_under: Option<Digest>,
@@ -50,16 +48,14 @@ fn resident_slot(
     slot
 }
 
-/// A slot with a digest but no value: a node that has never produced.
 fn keyed_slot(stamped: Option<Digest>) -> RuntimeSlot {
     let mut slot = RuntimeSlot::default();
     slot.set_stamp(keyed(stamped));
     slot
 }
 
-/// One node per `(cache, behavior)` pair, each declaring a single `Int` output: the output
-/// matters because `release_dead_outputs` compares a resident snapshot's length against the
-/// node's declared port count.
+/// One node per `(cache, behavior)` pair, each declaring a single `Int` output, which
+/// `release_dead_outputs` compares a resident snapshot's length against.
 fn program_of(nodes: impl IntoIterator<Item = (CacheMode, FuncBehavior)>) -> CompiledGraph {
     let mut prog = ProgramBuilder::default();
     for (cache, behavior) in nodes {
@@ -73,13 +69,11 @@ fn program_of(nodes: impl IntoIterator<Item = (CacheMode, FuncBehavior)>) -> Com
     prog.into_program()
 }
 
-/// `count` `Pure` nodes retained in RAM — what the residency fixtures assume.
 fn ram_program(count: usize) -> CompiledGraph {
     program_of((0..count).map(|_| (CacheMode::ALWAYS, FuncBehavior::Pure)))
 }
 
-/// Install `program` and fill the slots it opens, in index order. The only way a test gets slots:
-/// the column and the program its indices mean are written together.
+/// Install `program` and fill the slots it opens, in index order. The only way a test gets slots.
 fn install(
     cache: &mut RuntimeCache,
     program: &CompiledGraph,
@@ -91,11 +85,9 @@ fn install(
     }
 }
 
-/// Recompile: move the slots from the program they belong to onto `next`,
-/// handing back the newly installed one so a chain of reinstalls always names
-/// the program it is leaving — what
-/// [`ExecEngine::install`](crate::exec::engine::ExecEngine) does
-/// with the two it holds at the swap.
+/// Recompile: move the slots onto `next`, handing back the newly installed program so a chain of
+/// reinstalls always names the one it is leaving, as
+/// [`ExecEngine::install`](crate::exec::engine::ExecEngine) does.
 fn reinstall(cache: &mut RuntimeCache, prev: &CompiledGraph, next: CompiledGraph) -> CompiledGraph {
     cache.reconcile(prev, &next);
     next
@@ -122,9 +114,8 @@ async fn eviction_clears_only_the_output_cache() {
     );
 }
 
-/// `is_resident_hit` is the resident-cache definition: a slot hits iff it has a
-/// current digest, holds values, and those values were produced under that
-/// exact digest. The four cases below are the full truth table.
+/// `is_resident_hit`: a slot hits iff it has a current digest, holds values, and those were
+/// produced under that exact digest. The four cases below are the full truth table.
 #[test]
 fn is_hit_requires_current_digest_values_and_matching_node_digest() {
     let d = Digest([7u8; 32]);
@@ -140,13 +131,13 @@ fn is_hit_requires_current_digest_values_and_matching_node_digest() {
         &mut cache,
         &ram_program(4),
         [
-            // 0: impure cone (no current digest) — never hits, even holding values.
+            // 0: impure cone (no current digest): never hits, even holding values.
             resident_slot(None, Some(d), out()),
-            // 1: has a current digest but no cached values.
+            // 1: a current digest but no values.
             keyed_slot(Some(d)),
-            // 2: values present, but produced under a *different* digest (stale).
+            // 2: values produced under a different digest (stale).
             resident_slot(Some(d), Some(other), out()),
-            // 3: values produced under the current digest — the only hit.
+            // 3: values produced under the current digest: the only hit.
             resident_slot(Some(d), Some(d), out()),
         ],
     );
@@ -284,9 +275,8 @@ fn reconcile_applies_ram_mode_downgrades_without_waiting_for_a_run() {
             true,
         ),
     ];
-    // One program per install: the values are produced under the first, where
-    // every node retains in RAM, and the second is the recompile that downgrades
-    // each node to its case's mode.
+    // One program per install: values are produced under the first, where every node retains in
+    // RAM; the second downgrades each node to its case's mode.
     let build = |modes: [CacheMode; 4]| program_of(modes.map(|mode| (mode, FuncBehavior::Pure)));
 
     let mut cache = RuntimeCache::default();
@@ -309,8 +299,8 @@ fn reconcile_applies_ram_mode_downgrades_without_waiting_for_a_run() {
     }
 }
 
-/// A recompile that changes a node's implementation keeps its resident value: validity is
-/// digest-keyed, and the digest folds the func identity.
+/// A recompile that changes a node's implementation keeps its resident value: the digest folds
+/// the func identity.
 #[test]
 fn reconcile_keeps_the_value_when_the_implementation_changes() {
     let program_id = ProgramId::from(NodeId::from_u128(1));
@@ -336,8 +326,7 @@ fn reconcile_keeps_the_value_when_the_implementation_changes() {
     assert!(cache.slots[node_idx].output_values().is_some());
 }
 
-/// Slots follow their stable id when a recompile shifts the dense index space, so the cache
-/// re-pairs against nothing but the ids it already carries.
+/// Slots follow their stable id when a recompile shifts the dense index space.
 #[test]
 fn reconcile_follows_ids_when_the_index_space_shifts() {
     let build = |ids: &[u128]| {
@@ -353,7 +342,7 @@ fn reconcile_follows_ids_when_the_index_space_shifts() {
     };
     let digest = |id: u128| Digest([id as u8; 32]);
 
-    // Ids 1, 2, 3 at indices 0, 1, 2 — each slot stamped with its own digest.
+    // Ids 1, 2, 3 at indices 0, 1, 2, each slot stamped with its own digest.
     let mut cache = RuntimeCache::default();
     let installed = build(&[1, 2, 3]);
     cache.install_for_test(&installed);
@@ -363,7 +352,7 @@ fn reconcile_follows_ids_when_the_index_space_shifts() {
     }
 
     // Node 1 is deleted and node 4 appended: ids sort to 2, 3, 4, so every surviving node slides
-    // down one index. Both programs are named, as `ExecEngine::install` names them at the swap.
+    // down one index.
     reinstall(&mut cache, &installed, build(&[2, 3, 4]));
 
     assert_eq!(
@@ -402,7 +391,6 @@ fn hydrate_turns_a_miss_into_a_hit() {
         "a slot hydrated under its current digest hits"
     );
 
-    // Hydrating under a digest that is no longer current does not hit.
     cache.slots[node_idx].set_stamp(Stamp::Keyed(Digest([9u8; 32])));
     assert!(
         !cache.is_resident_hit(node_idx, DEMANDED),
@@ -465,7 +453,7 @@ fn debug_assertions_reject_invalid_cache_arities_and_ports() {
         "resident values and output demand require equal arity"
     );
 
-    // Two declared outputs, one resident value: the arity check must fire.
+    // Two declared outputs, one resident value: the arity check fires.
     let mut prog = ProgramBuilder::default();
     prog.node().outputs(2).add();
     let program = prog.into_program();
@@ -531,7 +519,7 @@ fn measure_resident_ram_accounts_each_owner_once_and_dedups_the_total() {
     }
 
     let d = Digest([1u8; 32]);
-    // One Arc held by two different slots — its bytes exist once.
+    // One Arc held by two slots: its bytes exist once.
     let shared_calls = Arc::new(AtomicUsize::new(0));
     let distinct_calls = Arc::new(AtomicUsize::new(0));
     let shared: Arc<dyn CustomValue> = Arc::new(Payload {
@@ -541,7 +529,7 @@ fn measure_resident_ram_accounts_each_owner_once_and_dedups_the_total() {
     });
 
     let mut cache = RuntimeCache::default();
-    // Slot A: the shared value + a distinct 5/0 value + a scalar (weightless).
+    // Slot A: the shared value, a distinct 5/0 value and a weightless scalar.
     install(
         &mut cache,
         &ram_program(3),
@@ -559,25 +547,24 @@ fn measure_resident_ram_accounts_each_owner_once_and_dedups_the_total() {
                     DynamicValue::Static(ConstValue::Int(9)),
                 ],
             ),
-            // Slot B: the *same* shared Arc again — must not be counted twice.
+            // Slot B: the same shared Arc again, not counted twice.
             resident_slot(
                 Some(d),
                 Some(d),
                 vec![DynamicValue::Custom(Arc::clone(&shared))],
             ),
-            // Slot C: empty — contributes zero.
+            // Slot C: empty, contributes zero.
             RuntimeSlot::default(),
         ],
     );
 
-    // shared (100/10) counted once + the 5/0 value; scalar and Empty add nothing.
+    // Shared (100/10) counted once, plus the 5/0 value.
     let total = cache.measure_resident_ram();
     assert_eq!(total, RamUsage { cpu: 105, gpu: 10 });
     assert_eq!(total.total(), 115);
 
-    // Per-node: no cross-slot dedup — each node reports what it holds. The column spans the
-    // program, so the empty slot C reads zero. Slot A holds shared (100/10) + the 5/0 value =
-    // 105/10; slot B holds shared again = 100/10.
+    // Per-node: no cross-slot dedup. The column spans the program, so empty slot C reads zero.
+    // Slot A holds shared (100/10) + the 5/0 value = 105/10; slot B holds shared again = 100/10.
     assert_eq!(cache.node_ram().len(), 3);
     assert_eq!(
         cache.node_ram()[NodeIdx::from_idx(0)],
@@ -591,8 +578,7 @@ fn measure_resident_ram_accounts_each_owner_once_and_dedups_the_total() {
     assert_eq!(shared_calls.load(Ordering::Relaxed), 2);
     assert_eq!(distinct_calls.load(Ordering::Relaxed), 1);
 
-    // Both buffers the walk runs in are the cache's own, and a second
-    // measurement refills them in place rather than reallocating.
+    // A second measurement refills the cache's own buffers in place.
     let capacity = cache.node_ram().capacity();
     let seen_capacity = cache.ram_seen.capacity();
     assert_eq!(cache.measure_resident_ram(), RamUsage { cpu: 105, gpu: 10 });
@@ -606,12 +592,11 @@ fn measure_resident_ram_accounts_each_owner_once_and_dedups_the_total() {
     assert_eq!(distinct_calls.load(Ordering::Relaxed), 2);
 }
 
-/// Memory pressure drops values kept while memory allows, the least recently used first and the
-/// largest first among those used in one run, until the dropped ones held the deficit: with `a`
-/// (100 B, run 1), `b` (300 B, run 2) and `c` (50 B, run 2), a deficit of 350 drops `a`, then `b`,
-/// 400 B, and keeps `c`; with `a` still read, the same deficit keeps it and drops `b`, then `c`,
-/// 350 B. `d`, kept always, stays though it is the oldest and largest, and a deficit of none drops
-/// nothing.
+/// Memory pressure drops values kept while memory allows, least recently used first and largest
+/// first among those used in one run, until the dropped ones held the deficit: with `a` (100 B,
+/// run 1), `b` (300 B, run 2) and `c` (50 B, run 2), a deficit of 350 drops `a`, then `b`, 400 B,
+/// and keeps `c`; with `a` still read, the same deficit keeps it and drops `b`, then `c`, 350 B.
+/// `d`, kept always, stays though oldest and largest, and a deficit of none drops nothing.
 #[test]
 fn relief_drops_the_least_recently_used_kept_values_largest_first() {
     use std::fmt;

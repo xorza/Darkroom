@@ -10,8 +10,8 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::metadata::sample_domain::DomainMap;
 
-/// A master subtracted from a frame: its samples, carried into the frame's domain by `map`, its
-/// signal scaled by `scale` — a bias-removed dark to the frame's exposure, 1 otherwise. The map's
+/// A master subtracted from a frame: its samples carried into the frame's domain by `map`, its
+/// signal scaled by `scale` (a bias-removed dark to the frame's exposure, 1 otherwise). The map's
 /// offset is a level, not signal, and is not scaled.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Subtracted<'a> {
@@ -21,7 +21,6 @@ pub(crate) struct Subtracted<'a> {
 }
 
 impl Subtracted<'_> {
-    /// What the master takes from the frame at `idx`.
     #[inline(always)]
     pub(crate) fn at(&self, idx: usize) -> f64 {
         f64::from(self.samples[idx]) * (self.map.gain * self.scale) + self.map.offset
@@ -38,9 +37,7 @@ impl Subtracted<'_> {
 /// level marks the saturated samples, and the flags are the record.
 #[derive(Debug)]
 pub(crate) struct CalibrationPass<'a> {
-    /// The additive masters, each in the frame's domain.
     pub(crate) subtracted: ArrayVec<Subtracted<'a>, 2>,
-    /// The divisor: a normalized, floored flat.
     pub(crate) flat: Option<&'a [f32]>,
     /// What the masters leave the frame flagged: see
     /// [`CalibrationMasters`](crate::CalibrationMasters).
@@ -48,21 +45,19 @@ pub(crate) struct CalibrationPass<'a> {
     pub(crate) saturation: Saturation,
 }
 
-/// Whether a pass flags the frame's saturated samples before it moves them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Saturation {
-    /// A frame as decoded, a light or a frame of a calibration stack: its samples at its
-    /// saturation level are flagged, unless its decoder flagged them. The level is the one the
-    /// detector applies to a frame as decoded.
+    /// A frame as decoded: samples at its saturation level are flagged unless its decoder
+    /// flagged them.
     Detect,
-    /// A stacked master: a ceiling no file declared is a guess the detector makes for frames as
-    /// decoded alone, so its flags stay as they are.
+    /// A stacked master: a ceiling no file declared is a guess the detector makes for decoded
+    /// frames alone, so its flags stay as they are.
     Kept,
 }
 
 impl CalibrationPass<'_> {
     /// Calibrate `image`'s samples and flags in place; under [`Saturation::Detect`] its metadata
-    /// says that its saturation is flagged, the rest is the caller's to record.
+    /// says its saturation is flagged, the rest is the caller's to record.
     pub(crate) fn apply(&self, image: &mut CfaImage) {
         let size = image.size();
         let pixels = size.pixel_count();
@@ -121,7 +116,6 @@ impl CalibrationPass<'_> {
         }
     }
 
-    /// The calibrated value of `sample`, the frame's at `idx`, rounded once.
     #[inline(always)]
     fn calibrated(&self, sample: f32, idx: usize) -> f32 {
         let mut value = f64::from(sample);

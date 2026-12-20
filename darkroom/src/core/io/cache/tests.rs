@@ -30,8 +30,8 @@ fn cache_root_is_named_after_stem_beside_the_file() {
     );
 }
 
-/// A prepare creates the root and its self-ignoring `.gitignore`, and says so
-/// when it cannot: a root under a file is no folder to make.
+/// A prepare creates the root and its self-ignoring `.gitignore`, and says so when it cannot: a
+/// root under a file is no folder to make.
 #[test]
 fn prepare_creates_dir_and_self_ignoring_gitignore() {
     let dir = TempDir::new("darkroom-cache");

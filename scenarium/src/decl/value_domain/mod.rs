@@ -47,8 +47,8 @@ impl ValueDomain {
     }
 
     /// Whether the domain admits `value`, as far as it speaks: a picker the values it offers, a
-    /// span a number it holds, read as a func reads it; `None` where the domain leaves the answer
-    /// to the type, as `Any` does and as a span does for a constant that is no number.
+    /// span a number it holds, read as a func reads it. `None` where the domain leaves the answer
+    /// to the type, as `Any` does and as a span does for a non-number.
     pub(crate) fn admits(&self, value: &ConstValue) -> Option<bool> {
         match self {
             Self::Any => None,

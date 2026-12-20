@@ -12,13 +12,10 @@ use fits_well::image::{Image as FitsImage, Scaling};
 use imaginarium::{ChannelLayout, PlanarDesc};
 use lumos::{BayerPattern, CfaImage, CfaType, ImageMetadata, LinearImage, Mosaic};
 
-/// The sky every exposure sits on.
 const SKY: f32 = 0.1;
-/// The σ of every exposure's Gaussian noise.
 const NOISE: f32 = 0.01;
 /// How far the stars keep from the frame's edge, wider than any dither.
 const MARGIN: f32 = 16.0;
-/// The stars' full width at half maximum, in pixels.
 const FWHM: f32 = 4.0;
 
 /// `side` × `side` pixels of Gaussian stars at fixed places, each a position and a peak over the
@@ -29,7 +26,6 @@ pub(crate) struct StarField {
     stars: Vec<[f32; 3]>,
 }
 
-/// How an exposure is written to a file: the one plane of an RGGB mosaic, or a mono frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
     Mosaic,
@@ -70,7 +66,6 @@ impl StarField {
             .collect()
     }
 
-    /// Exposure `idx` as a mono frame in memory, as [`Self::expose`] writes it.
     pub(crate) fn frame(&self, idx: usize) -> LinearImage {
         LinearImage::from_planar_channels(
             PlanarDesc::new((self.side, self.side), ChannelLayout::Mono),
@@ -78,8 +73,7 @@ impl StarField {
         )
     }
 
-    /// Exposure `idx` as an RGGB mosaic in memory, as [`Self::expose`] writes it as
-    /// [`Layout::Mosaic`].
+    /// Exposure `idx` as an RGGB mosaic in memory, as [`Self::expose`] writes [`Layout::Mosaic`].
     pub(crate) fn mosaic(&self, idx: usize) -> CfaImage {
         CfaImage::from_plane(
             Buffer2::new((self.side, self.side), self.render(idx)),
@@ -132,8 +126,8 @@ impl StarField {
             }
         }
         for sample in &mut pixels {
-            // Box–Muller.
             let (u, v) = (1.0 - rng.unit_f32(), rng.unit_f32());
+            // Box–Muller.
             *sample += NOISE * (-2.0 * u.libm_ln()).sqrt() * (TAU * v).libm_cos();
         }
         pixels

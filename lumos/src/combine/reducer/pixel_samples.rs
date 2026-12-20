@@ -2,7 +2,6 @@
 
 use crate::noise::ccd_noise::NoiseAt;
 
-/// One pixel's gathered samples, as a reducer reads them.
 #[derive(Debug)]
 pub(crate) struct PixelSamples<'a> {
     pub(crate) values: &'a mut [f32],
@@ -24,7 +23,6 @@ pub(crate) struct NoiseCols<'a> {
 }
 
 impl NoiseCols<'_> {
-    /// The variance of sample `idx` at value `x`.
     #[inline(always)]
     pub(crate) fn variance_at(&self, idx: usize, x: f32) -> f32 {
         NoiseAt {

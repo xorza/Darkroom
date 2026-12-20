@@ -8,11 +8,10 @@ use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::internals::create_test_image;
 use common::USize2;
 
-/// `(r·13933 + g·46871 + b·4732) / 65536`, rounded half to even:
-/// red 255 → 3 552 915 / 65536 = 54.21 → 54; green 255 → 11 952 105 / 65536 = 182.38 → 182;
-/// blue 255 → 1 206 660 / 65536 = 18.41 → 18; neutral 255 → 255 exactly. In `u16` the weights are
-/// the same, so red 65535 → 913 099 155 / 65536 = 13 932.79 → 13 933. Float carries the weights
-/// unrounded.
+/// `(r·13933 + g·46871 + b·4732) / 65536`, rounded half to even: red 255 → 3 552 915 / 65536
+/// = 54.21 → 54; green 255 → 11 952 105 / 65536 = 182.38 → 182; blue 255 → 1 206 660 /
+/// 65536 = 18.41 → 18; neutral 255 → 255 exactly. In `u16` the weights are the same, so red
+/// 65535 → 913 099 155 / 65536 = 13 932.79 → 13 933. Float carries the weights unrounded.
 #[test]
 fn luma_is_the_rounded_rec709_sum() {
     for (rgb, expected) in [
@@ -29,8 +28,8 @@ fn luma_is_the_rounded_rec709_sum() {
     assert_eq!(f32::luma(1.0, 0.0, 0.0), 0.2126);
 }
 
-/// Exhaustive over `u8` neutrals, `R = G = B`: each is its own luma, which needs the weights to
-/// sum to 65536 and the rounding to be exact.
+/// Exhaustive over `u8` neutrals, `R = G = B`: each is its own luma, which needs the
+/// weights to sum to 65536 and exact rounding.
 #[test]
 fn a_neutral_keeps_its_value() {
     for v in 0..=u8::MAX {
@@ -132,7 +131,6 @@ fn whole_images_convert_by_the_rule() {
     }
 }
 
-/// A conversion to the image's own format is a full copy, not a black image.
 #[test]
 fn converting_to_the_same_format_copies() {
     for format in ColorFormat::ALL {
@@ -154,7 +152,6 @@ fn converting_to_the_same_format_copies() {
 /// copying can change their payloads.
 #[test]
 fn conversion_snapshot() {
-    /// FNV-1a, 64-bit: a stable digest that needs no dependency.
     fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
         for &byte in bytes {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
@@ -265,7 +262,6 @@ fn every_vectorized_pair_has_one_kernel() {
     assert_eq!([elements.len(), channels.len()], [18, 6]);
 }
 
-/// Every ordered pair of distinct formats.
 fn pairs() -> impl Iterator<Item = (ColorFormat, ColorFormat)> {
     ColorFormat::ALL
         .into_iter()
@@ -273,7 +269,6 @@ fn pairs() -> impl Iterator<Item = (ColorFormat, ColorFormat)> {
         .filter(|&(from, to)| from != to)
 }
 
-/// `convert`, a row kernel of `from` into `to`, against the scalar reference over [`samples`].
 fn assert_matches_scalar(
     tier: &str,
     from: ColorFormat,

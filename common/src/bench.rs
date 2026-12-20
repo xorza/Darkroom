@@ -6,17 +6,13 @@ use std::time::Duration;
 use criterion::measurement::WallTime;
 use criterion::{BatchSize, BenchmarkGroup, Criterion, SamplingMode};
 
-/// What a case times, the first part of its id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// One operation on the unit production hands it.
     Atomic,
-    /// A stage or a public entry point, end to end.
     Integration,
 }
 
 impl Kind {
-    /// The group `name` of this kind, sampled as `scale` says.
     pub fn group<'a>(
         self,
         c: &'a mut Criterion,
@@ -33,28 +29,25 @@ impl Kind {
     }
 }
 
-/// How long one iteration of a group's cases runs, which sets how criterion samples it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scale {
-    /// Microseconds an iteration.
     Micros,
-    /// Milliseconds an iteration, so fewer and longer samples.
     Millis,
     /// Hundreds of milliseconds an iteration or more: sampled flat at the fewest samples
     /// criterion takes, two iterations each. `iteration` is the group's slowest case as measured,
     /// which sets the measurement time.
-    Slow { iteration: Duration },
+    Slow {
+        iteration: Duration,
+    },
 }
 
 impl Scale {
-    /// The samples of a [`Scale::Slow`] group: the fewest criterion takes.
     const SLOW_SAMPLES: u32 = 10;
 
     /// Criterion warns when a flat sample fits only one iteration. Budgeting for two leaves room
     /// for an iteration up to twice as slow as measured.
     const SLOW_ITERATIONS: u32 = 2;
 
-    /// Sets the sampling of the cases `group` registers from here on.
     #[expect(
         clippy::disallowed_methods,
         reason = "`Scale::apply` is the one place a group's sampling is set"

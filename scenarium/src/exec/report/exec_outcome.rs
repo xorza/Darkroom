@@ -7,11 +7,9 @@ use crate::runtime::log_entry::LogEntry;
 
 #[derive(Debug, Default)]
 pub(crate) struct ExecOutcome {
-    /// One row per node with something to report — a status, retained RAM, or both.
-    /// `CompiledGraph` order, so a node cannot appear twice.
+    /// One row per node with something to report, in `CompiledGraph` order.
     pub(crate) nodes: Vec<NodeStatus>,
-    /// How many nodes invoked their lambda, successes and failures alike. Counted while the rows
-    /// are built rather than derived from them.
+    /// How many nodes invoked their lambda, successes and failures alike.
     pub(crate) executed_node_count: usize,
     pub(crate) armed_events: Vec<ArmedEvent>,
     pub(crate) logs: Vec<LogEntry>,
@@ -38,7 +36,6 @@ pub(crate) mod internals {
     use crate::identity::program_id::ProgramId;
 
     impl ExecOutcome {
-        /// This node's row, or `None` when the run reported nothing for it.
         pub(crate) fn status(&self, program_id: ProgramId) -> Option<&NodeExecStatus> {
             self.nodes
                 .iter()
@@ -47,7 +44,6 @@ pub(crate) mod internals {
                 .as_ref()
         }
 
-        /// Whether the node invoked its lambda and succeeded.
         pub(crate) fn ran(&self, program_id: ProgramId) -> bool {
             matches!(
                 self.status(program_id),
@@ -55,12 +51,10 @@ pub(crate) mod internals {
             )
         }
 
-        /// Whether the node was served from a cache instead of recomputing.
         pub(crate) fn cached(&self, program_id: ProgramId) -> bool {
             matches!(self.status(program_id), Some(NodeExecStatus::Cached))
         }
 
-        /// This node's failure, or `None` when it did not fail.
         pub(crate) fn error(&self, program_id: ProgramId) -> Option<&RunError> {
             match self.status(program_id)? {
                 NodeExecStatus::Errored { error, .. } => Some(error),

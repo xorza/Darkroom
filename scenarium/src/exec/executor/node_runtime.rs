@@ -4,12 +4,10 @@ use crate::decl::func::func_signature::FuncRef;
 use crate::runtime::any_state::AnyState;
 use crate::runtime::shared_any_state::SharedAnyState;
 
-/// One node's persistent `state` and `event_state`, owned by the implementation
-/// recorded in `owner`.
+/// One node's persistent `state` and `event_state`, owned by the implementation in `owner`.
 ///
-/// Apart from the node's cached output: the output is digest-keyed, while this
-/// survives installs untouched until [`reown`](Self::reown) sees a different
-/// implementation.
+/// Unlike the digest-keyed cached output, this survives installs until
+/// [`reown`](Self::reown) sees a different implementation.
 #[derive(Debug)]
 pub(crate) struct NodeRuntime {
     pub(crate) owner: FuncRef,
@@ -18,8 +16,6 @@ pub(crate) struct NodeRuntime {
 }
 
 impl NodeRuntime {
-    /// The state a node gains when an install first brings it in: empty, owned
-    /// by the implementation compiled for it.
     pub(super) fn new(owner: FuncRef) -> Self {
         Self {
             owner,
@@ -28,9 +24,8 @@ impl NodeRuntime {
         }
     }
 
-    /// Re-stamp the state for the installed node's implementation, dropping
-    /// `state` and `event_state` when a different one owned them — a changed
-    /// function must not inherit state written by its predecessor.
+    /// Drops `state` and `event_state` when a different implementation owned them, so a changed
+    /// function never inherits its predecessor's state.
     pub(super) fn reown(&mut self, owner: FuncRef) {
         if self.owner == owner {
             return;

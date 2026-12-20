@@ -19,7 +19,6 @@ use crate::star_detection::star_detector::stages::prepared_frame::{MeasureReques
 #[derive(Debug)]
 pub struct StarDetector {
     config: StarDetectionConfig,
-    /// Working memory retained across detections.
     resources: DetectionResources,
 }
 

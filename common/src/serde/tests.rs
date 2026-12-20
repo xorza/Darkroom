@@ -21,8 +21,8 @@ fn backend_failures_keep_their_typed_variant() {
     ));
 }
 
-/// Each format round-trips, `serialize_into` appends after what the buffer holds the same bytes
-/// `serialize` returns, and a byte after the encoding is refused.
+/// Each format round-trips, `serialize_into` appends the bytes `serialize` returns, and a byte
+/// after the encoding is refused.
 #[test]
 fn every_format_round_trips_and_appends() {
     let value = TestValue {

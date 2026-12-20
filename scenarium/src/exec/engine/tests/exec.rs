@@ -3,8 +3,8 @@ use crate::exec::report::node_status::NodeExecStatus;
 
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
-/// A pure source whose value a test can move under it — a *pure* node's digest does not notice,
-/// so the cached value stands until something re-keys it.
+/// A pure source whose value a test can move under it: a pure node's digest does not notice, so
+/// the cached value stands until something re-keys it.
 fn shifting_source(cell: Arc<AtomicI64>) -> impl FnOnce(NodeSpec) -> NodeSpec {
     move |n: NodeSpec| {
         n.pure()
@@ -48,13 +48,13 @@ async fn simple_compute() {
 async fn schedule_stable_across_repeated_runs() {
     let mut e = TestEngine::over(TestGraph::sample());
 
-    // Three runs held at once — an outcome is a snapshot, so they can be compared.
+    // Three runs held at once: an outcome is a snapshot, so they can be compared.
     let run1 = e.run_sinks().await;
     let run2 = e.run_sinks().await;
     let run3 = e.run_sinks().await;
 
-    // The first run executes everything; once the pure upstream is cached, runs 2 and 3 must
-    // schedule identically — guarding that the reused per-run buffers are reset cleanly.
+    // The first run executes everything; runs 2 and 3 must schedule identically, guarding that the
+    // reused per-run buffers are reset cleanly.
     assert_eq!(run1.ran(), ["get_b", "get_a", "sum", "mult", "Print"]);
     assert_eq!(run2.ran(), ["Print"]);
     assert_eq!(run2.ran(), run3.ran());
@@ -68,9 +68,9 @@ async fn schedule_stable_across_repeated_runs() {
     assert_eq!(e.output_i64("mult", 0), Some(132));
 }
 
-/// Output buffers are wiped before a re-running node is invoked, so an
-/// unwritten output cannot retain a prior run's value. This sink has no
-/// demanded outputs, so leaving one port `Unbound` is valid.
+/// Output buffers are wiped before a re-running node is invoked, so an unwritten output cannot
+/// retain a prior run's value. This sink has no demanded outputs, so leaving one port `Unbound`
+/// is valid.
 #[tokio::test]
 async fn unwritten_output_port_is_cleared_before_reexecution() {
     use crate::async_lambda;
@@ -112,8 +112,8 @@ async fn unwritten_output_port_is_cleared_before_reexecution() {
         "run 1 writes both"
     );
 
-    // Invalidate the pure node while keeping its resident buffer for the next invocation. Run 2
-    // writes only port 0, so port 1 must not retain run 1's value.
+    // Invalidate the pure node while keeping its resident buffer. Run 2 writes only port 0, so
+    // port 1 must not retain run 1's value.
     e.edit(|g| g.constant("partial_writer", 0, 1i64));
     let run = e.run_sinks().await;
 

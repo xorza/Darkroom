@@ -15,8 +15,8 @@ use crate::astro::config;
 use crate::astro::masters::MASTERS_TYPE_ID;
 
 /// The ONNX files the ML nodes load, each unset until a person picks one: lumos ships no model,
-/// and a bare file name would resolve against a working directory nobody chose. Serializable so a
-/// frontend can persist it as it stands; a missing field reads as unset.
+/// and a bare file name would resolve against a working directory nobody chose. A missing field
+/// reads as unset.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct MlModelPaths {

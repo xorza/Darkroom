@@ -63,12 +63,10 @@ impl InstancePath {
         Ok(Self(InlineIds::new(ids)))
     }
 
-    /// The instances, outermost first.
     pub fn ids(&self) -> &[NodeId] {
         self.0.ids()
     }
 
-    /// Whether this is the main graph's path.
     pub fn is_main(&self) -> bool {
         self.ids().is_empty()
     }

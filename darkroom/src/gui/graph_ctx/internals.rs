@@ -1,9 +1,5 @@
-//! The fixture a test reads a graph back through: everything a [`GraphCtx`]
-//! composes, owned together so one can be handed out from a `&mut` borrow.
-//!
-//! One level up from [`DocumentFixture`], which owns the document and the library
-//! this resolves them against — a test that needs no context at all stops
-//! there. Everything that records a canvas builds on this.
+//! The fixture a test reads a graph back through: everything a [`GraphCtx`] composes, owned
+//! together so one can be handed out from a `&mut` borrow. One level up from [`DocumentFixture`].
 
 use palantir::ColorScheme;
 use palantir::Display;
@@ -21,13 +17,8 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 
-/// An open document, and the theme / library / run a context resolves it
-/// against.
-///
-/// The document is held the way the session holds it — as an [`OpenDocument`],
-/// which is what a [`GraphCtx`] takes: a fixture that kept the bare
-/// [`Document`](crate::core::document::Document) could not compose one. It
-/// starts saved; a test about the unsaved-changes dot sets
+/// An [`OpenDocument`], which is what a [`GraphCtx`] takes, and the theme, library and run a
+/// context resolves it against. It starts saved; a test about the unsaved-changes dot sets
 /// [`OpenDocument::is_dirty`] on it.
 #[derive(Debug)]
 pub(crate) struct GraphCtxFixture {
@@ -51,8 +42,8 @@ impl Default for GraphCtxFixture {
 }
 
 impl GraphCtxFixture {
-    /// Takes a [`DocumentFixture`] or anything that converts into one — a
-    /// [`TestGraph`](scenarium::internals::test_graph::TestGraph) goes straight in.
+    /// Takes a [`DocumentFixture`] or anything that converts into one, as a
+    /// [`TestGraph`](scenarium::internals::test_graph::TestGraph).
     pub(crate) fn over(fixture: impl Into<DocumentFixture>) -> Self {
         let DocumentFixture { document, library } = fixture.into();
         Self {
@@ -62,7 +53,6 @@ impl GraphCtxFixture {
         }
     }
 
-    /// Give the graph a committed selection.
     pub(crate) fn with_selection(mut self, selected: impl IntoIterator<Item = NodeId>) -> Self {
         self.open
             .document_mut()
@@ -72,20 +62,18 @@ impl GraphCtxFixture {
         self
     }
 
-    /// The `i`th node in placement order — [`DocumentFixture::node`] over the
-    /// document this fixture took ownership of.
+    /// The `i`th node in placement order, as [`DocumentFixture::node`].
     pub(crate) fn node(&self, i: usize) -> NodeId {
         internals::nth_in_paint_order(&self.open.document().main_view, i)
     }
 
-    /// [`Self::graph_ctx_on`] the default display, 1× and snapping: for a test that reads the
-    /// context outside a frame.
+    /// [`Self::graph_ctx_on`] the default display, for a test that reads the context outside a
+    /// frame.
     pub(crate) fn graph_ctx(&self) -> GraphCtx<'_> {
         self.graph_ctx_on(Display::default())
     }
 
-    /// The context over this fixture's main graph on `display`, derived from an [`AppCtx`] whose
-    /// status-bar inputs sit at their empty defaults — no canvas reader sees them.
+    /// The context over the main graph on `display`, from an [`AppCtx`] at its defaults.
     pub(crate) fn graph_ctx_on(&self, display: Display) -> GraphCtx<'_> {
         self.graph_ctx_of(GraphId::Main, display)
     }

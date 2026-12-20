@@ -33,15 +33,14 @@ pub enum FitsCubeInterpretation {
 
 /// How a floating-point FITS image's sample scale is decided.
 ///
-/// An integer `BITPIX` fixes what one sample is worth — the decoder divides by
-/// `|BSCALE| × (2^bits − 1)` and the frame lands in the pipeline's `[0, 1]` domain. `BITPIX = -32`
-/// and `-64` declare no such span, so a float HDU is the one input whose scale the header may not
-/// settle, and it is the caller who knows.
+/// An integer `BITPIX` fixes what one sample is worth, but `BITPIX = -32` and `-64` declare no
+/// span, so a float HDU is the one input whose scale the header may not settle, and the caller
+/// knows.
 ///
-/// The reference readers split three ways on this: PixInsight assumes `[0, 1]` with a configurable
-/// input range, Siril scans the pixel data, and astropy does not normalize at all. Scanning is the
-/// one option ruled out here — a divisor read off each frame's own extrema differs frame to frame,
-/// which is what [`crate::AdmissionError::SampleDomainMismatch`] exists to reject.
+/// The reference readers split three ways: PixInsight assumes `[0, 1]` with a configurable input
+/// range, Siril scans the pixel data, and astropy does not normalize. Scanning is ruled out here:
+/// a divisor read off each frame's own extrema differs frame to frame, which
+/// [`crate::AdmissionError::SampleDomainMismatch`] exists to reject.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum FitsFloatScale {
     /// Decide from `DATAMAX`: a maximum well above unity means the samples are ADU and they are
@@ -77,7 +76,6 @@ pub enum FitsDataMax {
 /// Controls checksum validation for the selected FITS HDU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum FitsChecksumPolicy {
-    /// Do not compute `DATASUM` or `CHECKSUM`.
     Ignore,
     /// Verify either checksum when present and reject invalid values.
     VerifyIfPresent,
@@ -139,13 +137,9 @@ fn checksum_provenance(report: ChecksumReport) -> FitsChecksumProvenance {
 /// Not `Eq`: [`FitsFloatScale::FullScale`] carries an `f64`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FitsLoadConfig {
-    /// Image HDU selection policy.
     pub hdu: FitsHduSelector,
-    /// Three-plane cube interpretation.
     pub cube: FitsCubeInterpretation,
-    /// Checksum validation policy.
     pub checksum: FitsChecksumPolicy,
-    /// How a floating-point HDU's sample scale is decided.
     pub float_scale: FitsFloatScale,
     /// What `DATAMAX` states: the array's maximum by default.
     pub data_max: FitsDataMax,

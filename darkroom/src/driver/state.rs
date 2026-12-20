@@ -40,7 +40,6 @@ pub struct State {
     pub graphs: Vec<GraphSummary>,
     /// The text of the focused widget, or its id when it shows none.
     pub focus: Option<String>,
-    /// The status bar's message.
     pub status: Option<String>,
     /// The warnings and errors logged since the last report.
     pub log: Vec<String>,
@@ -56,9 +55,7 @@ pub struct GraphSummary {
     pub active: bool,
     /// The nodes whose name holds the report's filter, by name, at most [`NODE_LIMIT`] of them.
     pub nodes: Vec<NodeSummary>,
-    /// Matching nodes past the limit.
     pub omitted: usize,
-    /// The selected nodes, by name.
     pub selection: Vec<String>,
     /// The nodes the graph keeps and cannot hold, with what they were.
     pub ghost_nodes: Vec<GhostNodeSummary>,
@@ -115,7 +112,6 @@ pub struct Details {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UiList {
     pub widgets: Vec<UiWidget>,
-    /// Matching widgets past the limit.
     pub omitted: usize,
 }
 
@@ -136,7 +132,7 @@ pub struct UiWidget {
 
 impl State {
     /// `app` as its last frame shows it in `ui`, with `log` as the lines since the last report,
-    /// keeping the nodes whose name contains `nodes`, when given.
+    /// keeping the nodes whose name contains `nodes`.
     pub(crate) fn of(
         app: &App,
         ui: &Ui,
@@ -175,7 +171,6 @@ impl State {
         }
     }
 
-    /// The graph the window's commands act on.
     pub fn active(&self) -> &GraphSummary {
         self.graphs
             .iter()
@@ -301,7 +296,6 @@ impl Report<'_> {
 }
 
 impl UiList {
-    /// The first `limit` of `matching`, the visible widgets a filter kept, in paint order.
     pub(crate) fn of(matching: &[InspectedWidget], limit: usize) -> Self {
         Self {
             omitted: matching.len().saturating_sub(limit),

@@ -29,8 +29,7 @@ pub(crate) struct LocalMaximaParams {
 
 impl LocalMaximaParams {
     /// Split `component` at its local maxima onto `out`: one region when fewer than two survive,
-    /// else one region per surviving peak. Returns how many it pushed. `buffers` is scratch the
-    /// caller keeps across components.
+    /// else one per surviving peak. Returns how many it pushed.
     pub(crate) fn deblend(
         self,
         component: &Component<'_>,
@@ -57,15 +56,14 @@ impl LocalMaximaParams {
         component.split_at(peaks, assignment, out)
     }
 
-    /// Into `kept.peaks`, the local maxima of `component` that are at least `min_relative_height`
-    /// of its peak and `min_separation` from every brighter one kept, brightest first.
+    /// Into `kept.peaks`, the local maxima of `component` at least `min_relative_height` of its
+    /// peak and `min_separation` from every brighter one kept, brightest first.
     ///
     /// All candidates are collected before any is kept: a candidate too close to a brighter one
-    /// that is itself suppressed must still be kept, which a single pass in raster order cannot
-    /// see. Each candidate checks only the kept peaks inside its separation, in a map of the
-    /// component's pixels built into `pixels`, so a component holding thousands of peaks costs
-    /// candidates × separation², not candidates × peaks, and its memory follows its pixels, not its
-    /// box. A component of one candidate, the most common, keeps it with no map.
+    /// that is itself suppressed must still be kept, which a single raster pass cannot see. Each
+    /// candidate checks only the kept peaks inside its separation, in a map of the component's
+    /// pixels built into `pixels`, so a component of thousands of peaks costs candidates ×
+    /// separation², not candidates × peaks. A component of one candidate keeps it with no map.
     fn find_local_maxima(
         self,
         component: &Component<'_>,
@@ -120,8 +118,8 @@ impl LocalMaximaParams {
     }
 }
 
-/// The local-maxima candidates [`LocalMaximaParams::find_local_maxima`] ranks, where it puts the
-/// peaks it keeps, and the per-pixel map of them it checks each candidate's neighbourhood in.
+/// The candidates [`LocalMaximaParams::find_local_maxima`] ranks, the peaks it keeps, and the
+/// per-pixel map of them it checks each candidate's neighbourhood in.
 #[derive(Debug)]
 struct Kept<'a> {
     maxima: &'a mut Vec<Pixel>,

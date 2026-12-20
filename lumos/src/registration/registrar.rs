@@ -42,8 +42,8 @@ impl Registrar {
     }
 
     /// `stars` as the reference every target registers to: checked against the star gates, its
-    /// brightest stars as the tree triangle matching reads, and the origin a SIP correction is
-    /// taken about when the configuration names none — made once for every target.
+    /// brightest stars as the tree triangle matching reads, and the SIP origin when the
+    /// configuration names none, made once for every target.
     ///
     /// # Errors
     ///
@@ -75,14 +75,14 @@ impl Registrar {
     }
 }
 
-/// The reference's stars, checked and prepared under a [`Registrar`] for every target registered
-/// to them.
+/// The reference's stars, checked and prepared under a [`Registrar`] for every target.
 #[derive(Debug)]
 pub struct ReferenceCatalog<'a> {
     registrar: &'a Registrar,
     stars: Vec<Star>,
-    /// The brightest `max_stars`, as the tree triangle matching forms its triangles over.
+    /// The brightest `max_stars`, which triangle matching forms its triangles over.
     brightest: KdTree,
+    /// The SIP origin when the configuration names none.
     origin: DVec2,
 }
 
@@ -92,10 +92,8 @@ impl ReferenceCatalog<'_> {
     }
 
     /// Register `target` to the reference: the transformation that maps the reference stars'
-    /// positions onto the target's.
-    ///
-    /// Each set matches by its brightest stars, in any order. The RANSAC noise scale comes from
-    /// the median FWHM of the stars.
+    /// positions onto the target's. Each set matches by its brightest stars, in any order. The
+    /// RANSAC noise scale comes from the median FWHM of the stars.
     ///
     /// # Errors
     ///
@@ -113,7 +111,6 @@ impl ReferenceCatalog<'_> {
         &self.brightest
     }
 
-    /// The origin a SIP correction is taken about when the configuration names none.
     pub(super) const fn origin(&self) -> DVec2 {
         self.origin
     }

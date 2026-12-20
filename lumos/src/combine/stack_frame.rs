@@ -14,11 +14,10 @@ use crate::registration::resample::WarpResult;
 /// [`StackConfig::stack_images`](crate::combine::stack_config::StackConfig::stack_images), with
 /// the per-pixel frame quality a registered frame carries.
 ///
-/// Its coverage plane gates whether a warped sample has meaningful source support; its confidence
-/// plane is an independent inverse-variance multiplier. A frame with no frame quality has full
-/// support at unit confidence throughout. Plain `LinearImage`s convert with `.into()`; registered
-/// frames must use [`StackFrame::registered`] so source-domain noise is captured before
-/// interpolation.
+/// Coverage gates whether a warped sample has meaningful source support; confidence is an
+/// independent inverse-variance multiplier. A frame with neither has full support at unit
+/// confidence. Plain `LinearImage`s convert with `.into()`; registered frames use
+/// [`StackFrame::registered`] so source-domain noise is captured before interpolation.
 #[derive(Debug, Clone)]
 pub struct StackFrame {
     pub(crate) image: LinearImage,

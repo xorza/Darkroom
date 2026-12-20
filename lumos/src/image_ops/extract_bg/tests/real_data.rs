@@ -1,6 +1,6 @@
-//! Real-data background (gradient) extraction on the bundled stacked master. Extraction is
-//! canonically a linear-domain step; this runs it on the **stretched** master to flatten the
-//! display-domain background, saving a viewable before/after. Gated behind the `real-data` feature.
+//! Real-data background extraction on the bundled stacked master. Extraction is canonically a
+//! linear-domain step; this runs it on the **stretched** master to flatten the display-domain
+//! background. Gated behind the `real-data` feature.
 
 use crate::image::linear_image::LinearImage;
 use crate::image_ops::color_calibration::neutralize_bg::NeutralizeBg;
@@ -10,9 +10,8 @@ use crate::internals::real_data;
 use crate::internals::visual;
 use crate::math::statistics;
 
-/// Max−min of the robust background level across the four corners of the intensity plane — a proxy
-/// for the corner-to-corner gradient. A light-pollution gradient makes opposite corners differ;
-/// flattening the background drives them together.
+/// Max−min of the robust background level across the four corners of the intensity plane, a proxy
+/// for the corner-to-corner gradient.
 fn corner_bg_spread(image: &LinearImage) -> f32 {
     let plane = image.intensity_plane();
     let size = plane.size();
@@ -49,7 +48,7 @@ fn extract_flattens_background_on_stretched_master() {
 
     let before = corner_bg_spread(&img);
 
-    // Each channel keeps its own sky level, so re-neutralize to bring them to one.
+    // Each channel keeps its own sky level, so re-neutralize.
     let mut extracted = img;
     ExtractBg::default().apply(&mut extracted).unwrap();
     NeutralizeBg.apply(&mut extracted).unwrap();
@@ -61,8 +60,8 @@ fn extract_flattens_background_on_stretched_master() {
         100.0 * (1.0 - after / before)
     );
 
-    // The bundled master carries a strong light-pollution gradient (corners differ by ~0.23 of the
-    // display range); extraction removes most of it. Observed ≈ 0.226 -> 0.036 (84% reduction).
+    // The bundled master has a strong gradient (corners differ by ~0.23 of the display range).
+    // Observed ≈ 0.226 -> 0.036 (84% reduction).
     assert!(
         before > 0.1,
         "precondition: the stretched master has a real corner gradient, got spread {before:.5}"

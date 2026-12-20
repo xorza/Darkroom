@@ -5,8 +5,8 @@ async fn removing_node_rebuilds_id_keyed_edges() {
     let mut e = TestEngine::over(TestGraph::sample_values(2, 5));
     assert_eq!(e.engine.compiled().e_nodes.len(), 5);
 
-    // Remove get_b — a middle node feeding sum[1] and mult[1], both optional.
-    // The surviving id-keyed bindings must remain valid across the remap.
+    // Remove get_b, a middle node feeding sum[1] and mult[1], both optional. The surviving
+    // id-keyed bindings must remain valid across the remap.
     e.edit(|g| {
         g.remove("get_b");
     });
@@ -37,9 +37,9 @@ async fn empty_graph_executes_cleanly() {
     assert!(run.missing_inputs().is_empty());
 }
 
-/// Two independent chains (`a → print_a`, `b → print_b`) both execute, and
-/// both sources are Pure, so their outputs are cached across runs. Removing
-/// one chain must preserve the survivor's id-keyed slot.
+/// Two independent chains (`a -> print_a`, `b -> print_b`) both execute, and both sources are
+/// Pure, so their outputs are cached across runs. Removing one chain must preserve the survivor's
+/// id-keyed slot.
 #[tokio::test]
 async fn cached_output_survives_node_removal() {
     let (calls_a, calls_b) = (Calls::default(), Calls::default());
@@ -84,8 +84,8 @@ async fn cached_output_survives_node_removal() {
 
 #[tokio::test]
 async fn repeated_structural_churn_stays_correct() {
-    // Grow→shrink the graph repeatedly on ONE engine, re-executing each step. Stresses the packed
-    // pools and the id-keyed rebuild (pools grow 2→4 then shrink 4→2 each round).
+    // Grow then shrink the graph repeatedly on one engine, re-executing each step; stresses the
+    // packed pools and the id-keyed rebuild.
     let mut g = TestGraph::new();
     g.add("a", |n| n.returns(2i64));
     g.add("print_a", NodeSpec::records);

@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 #
-# clone-refs.sh — shallow-clone the upstream software whose functionality
-# overlaps lumos, into .tmp/refs/ for source investigation (Read/Grep without
-# per-file registry prompts). Reference only; nothing here is built or linked.
+# clone-refs.sh — shallow-clone the upstream software that overlaps lumos into .tmp/refs/ for
+# source reading. Nothing here is built or linked.
 #
-# Each entry notes the lumos module(s) it informs. Native deps are pinned to the
-# versions in the workspace Cargo.lock; everything else tracks upstream HEAD.
+# Native deps are pinned to the versions in the workspace Cargo.lock; the rest track upstream HEAD.
 #
-# Not cloneable (closed source or no git host) — listed for the record only:
-#   PixInsight (proprietary), ASTAP (SourceForge, non-git), AstroPixelProcessor.
+# Not cloneable: PixInsight (proprietary), ASTAP (SourceForge, non-git), AstroPixelProcessor.
 #
 # Usage:
 #   scripts/clone-refs.sh          # core set (focused, mostly small/medium)
@@ -25,22 +22,13 @@ mkdir -p "$DEST"
 
 # name | git url | ref (blank = default branch) | lumos module it informs
 CORE=(
-  # --- formats (LibRaw itself is the libraw/LibRaw submodule, at the tag the build uses) ---
   "cfitsio|https://github.com/HEASARC/cfitsio||io/fits: the FITS reference implementation, for the format rules fits-well reads"
-
-  # --- calibration ---
   "ccdproc|https://github.com/astropy/ccdproc||calibration_masters: bias/dark/flat reduction, combine"
-
-  # --- demosaic ---
   "librtprocess|https://github.com/CarVac/librtprocess||image/cfa/demosaic: RCD (Ratio-Corrected) + X-Trans Markesteijn origin"
-
-  # --- star detection / photometry / PSF ---
   "sep|https://github.com/kbarbary/sep||star_detection: SExtractor C lib — background, threshold, multi-threshold deblend"
   "sextractor|https://github.com/astromatic/sextractor||star_detection: original SExtractor (detection/deblend/background)"
   "photutils|https://github.com/astropy/photutils||star_detection: DAOFIND roundness (GROUND/SROUND), sharpness, centroiding"
   "psfex|https://github.com/astromatic/psfex||star_detection/centroid: PSF modeling (Gaussian/Moffat fits)"
-
-  # --- registration / alignment / distortion / warp ---
   "astroalign|https://github.com/quatrope/astroalign||registration/triangle: invariant-triangle star matching"
   "magsac|https://github.com/danini/magsac||registration/ransac: MAGSAC++ continuous-loss estimator"
   "astrometry.net|https://github.com/dstndstn/astrometry.net||registration: geometric hashing, plate solving, TAN-SIP"
@@ -48,11 +36,7 @@ CORE=(
   "swarp|https://github.com/astromatic/swarp||registration/warp + stacking: resampling, warp, coaddition"
   "reproject|https://github.com/astropy/reproject||registration/warp + drizzle: image reprojection/resampling/coadd"
   "stellarsolver|https://github.com/rlancaste/stellarsolver||detection+registration: SEP+astrometry.net solver library"
-
-  # --- drizzle ---
   "drizzle|https://github.com/spacetelescope/drizzle||drizzle: Fruchter & Hook variable-pixel reconstruction (cdrizzle)"
-
-  # --- broad pipeline reference ---
   "siril|https://gitlab.com/free-astro/siril||all: full astro calibration/registration/stacking/drizzle app"
 )
 

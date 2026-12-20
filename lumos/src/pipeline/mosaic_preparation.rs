@@ -13,7 +13,6 @@ use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 use crate::pipeline::calibration_notes::CalibrationNotes;
 use crate::pipeline::error::AlignStackError;
 
-/// What a mosaic light goes through before its stars are detected.
 #[derive(Debug)]
 pub(super) struct MosaicPreparation<'a> {
     pub(super) masters: &'a CalibrationMasters,
@@ -62,7 +61,6 @@ impl MosaicPreparation<'_> {
             tracing::info!(removed, "rejected cosmic rays");
         }
         let noise = MosaicNoiseMeasure::of(&cfa).map(MosaicNoiseMeasure::measure);
-        // The demosaic polls the cancel token between its passes.
         cfa.demosaic(ctx.decode.xtrans_passes, noise, &ctx.cancel)
             .map_err(|Cancelled| AlignStackError::Cancelled)
     }

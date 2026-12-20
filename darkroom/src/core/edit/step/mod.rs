@@ -3,13 +3,11 @@
 //! An [`UndoStep`](undo_step::UndoStep) is one slot of the document plus what a replay in either
 //! [`Direction`](change::Direction) writes there: both halves of a [`Change`](change::Change), a
 //! node's whole entry and which way it moves, or, for a change that is its own inverse, the
-//! change alone, as a selection's toggles. There is no separate snapshot to keep aligned with a
-//! payload.
+//! change alone.
 //!
 //! Each kind is one file, holding its payload and its [`Reversible`](reversible::Reversible)
-//! impl: how it writes and what it costs the frame. The trait is the checklist, since a kind that
-//! leaves a question unanswered does not compile; [`GraphStep`](graph_step::GraphStep) is a
-//! variant per kind, and [`UndoStep`](undo_step::UndoStep) names the graph it lands in.
+//! impl. [`GraphStep`](graph_step::GraphStep) is a variant per kind, and
+//! [`UndoStep`](undo_step::UndoStep) names the graph it lands in.
 
 pub(crate) mod change;
 pub(crate) mod graph_step;

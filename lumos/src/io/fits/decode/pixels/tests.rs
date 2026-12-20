@@ -12,7 +12,6 @@ const IDENTITY: Scaling = Scaling {
     blank: None,
 };
 
-/// What [`convert`] gives back: the converted samples, and their scan.
 #[derive(Debug)]
 struct Converted {
     samples: Vec<f32>,

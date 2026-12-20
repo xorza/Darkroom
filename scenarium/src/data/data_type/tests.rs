@@ -61,9 +61,9 @@ fn compatibility_and_defaults_follow_runtime_coercions() {
     assert_eq!(DataType::Enum(EnumId::from_u128(2)).default_value(), None);
 }
 
-/// A file feeds a file input when the two hold the same kind of value, one path or several, and
-/// the source's kind is within the input's, which the caller answers: the answer is asked for
-/// the source's kind first, and asked only of two file types of one kind of value.
+/// A file feeds a file input when the two hold the same kind of value and the source's kind is
+/// within the input's, which the caller answers: asked source kind first, and only of two file
+/// types of one kind of value.
 #[test]
 fn a_file_wires_by_its_kind_of_value_and_the_callers_answer() {
     let mut asked = Vec::new();
@@ -106,9 +106,8 @@ fn a_file_wires_by_its_kind_of_value_and_the_callers_answer() {
     assert_eq!(asked, [(PNG, IMAGE), (PNG, IMAGE), (PNG, IMAGE)]);
 }
 
-/// The two strictnesses must actually diverge, and only in the two arms
-/// they are documented to: scalars and enums. Every other arm has to agree,
-/// which is the property that lets one table serve both gates.
+/// The two strictnesses diverge only in the two documented arms, scalars and enums; every other
+/// arm agrees, which lets one table serve both gates.
 #[test]
 fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
     let mode = EnumId::from_u128(0x5ca1_ab1e);
@@ -117,9 +116,8 @@ fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
         |ty: DataType, v: &ConstValue| ty.accepts_const(v, Strictness::Declared, |_, _| true);
     let authored = |ty: DataType, v: &ConstValue| ty.accepts_const(v, Strictness::Authored, known);
 
-    // Scalars: a `Bool` literal on an `Int` port is a coercion the runtime
-    // performs (`as_i64` reads `true` as 1), so a document may author it —
-    // and a *declaration* may not, because nobody chose it there.
+    // Scalars: a `Bool` literal on an `Int` port is a coercion the runtime performs (`as_i64`
+    // reads `true` as 1), so a document may author it and a *declaration* may not.
     let int = DataType::Int;
     let boolean = ConstValue::Bool(true);
     assert!(
@@ -132,8 +130,7 @@ fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
     );
     assert_ne!(declared(int, &boolean), authored(int, &boolean));
 
-    // …and the exact kind satisfies both, so `Declared` is narrower rather
-    // than merely different.
+    // ...and the exact kind satisfies both, so `Declared` is narrower, not merely different.
     for (ty, value) in [
         (DataType::Int, ConstValue::Int(1)),
         (DataType::Float, ConstValue::Float(1.0)),
@@ -145,8 +142,7 @@ fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
         );
     }
 
-    // Enums: membership is the registry's answer, so only the authored gate
-    // asks it. Both still require an *enum* literal.
+    // Enums: membership is the registry's answer, so only the authored gate asks it.
     let enum_ty = DataType::Enum(mode);
     let unregistered = ConstValue::Enum("slothful".into());
     let registered = ConstValue::Enum("fast".into());
@@ -168,8 +164,7 @@ fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
         "an enum port takes enum literals only"
     );
 
-    // Every other arm agrees, whichever gate asks. A path is checked for its kind of value
-    // alone, not its extension.
+    // Every other arm agrees, whichever gate asks. A path is checked for its kind of value alone.
     let many = file(IMAGE, FileMode::OpenMany);
     let cases = [
         (DataType::Any, ConstValue::Enum("anything".into()), true),

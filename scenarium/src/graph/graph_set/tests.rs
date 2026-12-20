@@ -46,9 +46,8 @@ fn empty(name: &str) -> Compound {
     Compound::new(name, Interface::default())
 }
 
-/// A node with no name of its own reads its declaration's, a ghost node its saved one's: a func
-/// renamed in the library and a renamed compound each read renamed on an unnamed node, and a node
-/// named keeps its name.
+/// A node with no name of its own reads its declaration's, a ghost node its saved one's, so a
+/// renamed func or compound reads renamed on an unnamed node; a named node keeps its name.
 #[test]
 fn an_unnamed_node_reads_its_declarations_name() {
     let library = library();
@@ -91,7 +90,6 @@ fn an_unnamed_node_reads_its_declarations_name() {
     assert_eq!(ghost(None, None).title(), "");
 }
 
-/// Put an instance of `placed` into `graph` under `node_id`.
 fn place(set: &mut GraphSet, graph: GraphId, node_id: NodeId, placed: CompoundId) {
     let node = Node::instance(placed);
     set.graph_mut(graph).insert(node_id, node);
@@ -108,8 +106,8 @@ fn ghosted(repairs: &[Repair]) -> Vec<(NodeId, DetachReason)> {
         .collect()
 }
 
-/// Compound 1 places 2, and 2 places nothing: a loop closes only by placing 1 inside 2 or
-/// itself, and the main graph never closes one.
+/// Compound 1 places 2, and 2 places nothing: a loop closes only by placing 1 inside 2 or itself,
+/// and the main graph never closes one.
 #[test]
 fn a_placement_that_closes_a_loop_is_refused() {
     let mut set = GraphSet::default();
@@ -134,7 +132,7 @@ fn a_placement_that_closes_a_loop_is_refused() {
     assert_eq!(admit(GraphId::Compound(s(1)), s(2)), Ok(()));
     assert_eq!(admit(GraphId::Main, s(1)), Ok(()));
 
-    // Compound 1 places nothing yet, so a walk in id order reaches it before 2: an instance of 2
+    // Compound 1 places nothing yet, so a walk in id order reaches it before 2; an instance of 2
     // added to it is measured all the same.
     let mut apart = GraphSet::default();
     apart.insert_compound(s(1), empty("first"));
@@ -147,9 +145,9 @@ fn a_placement_that_closes_a_loop_is_refused() {
 }
 
 /// A set where 1 places 2 and 2 places 1 is refused, naming the instance a walk from the lowest
-/// id meets on the path: 2's, as the walk enters 1, then 2, and returns to 1. A load keeps
-/// exactly that one as a ghost node, after which the set validates; a second load attaches it, finds
-/// the same loop, and keeps it as it was, so it reports nothing.
+/// id meets on the path: 2's, as the walk enters 1, then 2, and returns to 1. A load keeps exactly
+/// that one as a ghost node, after which the set validates; a second load attaches it, finds the
+/// same loop, and keeps it as it was, so it reports nothing.
 #[test]
 fn a_loop_is_refused_and_a_load_breaks_it_at_one_instance() {
     let library = library();
@@ -192,17 +190,16 @@ fn a_loop_is_refused_and_a_load_breaks_it_at_one_instance() {
     assert!(set.reconcile(&library, &Manifest::default()).is_empty());
     assert_eq!(set, reloaded);
 
-    // The broken loop is held by a ghost node, which a digest encodes by id rather than
-    // follow, where the walk once went round the loop until the stack ran out. Each digest is
-    // its own definition's, and the same each time.
+    // The broken loop is held by a ghost node, which a digest encodes by id rather than follow.
+    // Each digest is its own definition's, and the same each time.
     let (one, two) = (set.digest(s(1)), set.digest(s(2)));
     assert_ne!(one, two);
     assert_eq!(set.digest(s(1)), one);
     assert_eq!(set.placed_first(s(1)), [s(2), s(1)]);
 }
 
-/// A compound that places itself live, as a library file no load reconciled may hold, ends the
-/// walks a copy and a digest take, where each once recursed until the stack ran out.
+/// A compound that places itself live, as an unreconciled library file may hold, ends the walks a
+/// copy and a digest take.
 #[test]
 fn a_compound_that_places_itself_ends_every_walk() {
     let mut set = GraphSet::default();
@@ -213,8 +210,7 @@ fn a_compound_that_places_itself_ends_every_walk() {
     assert_eq!(set.digest(s(1)), set.digest(s(1)));
 }
 
-/// A compound under the nil id is refused at decode: no set holds one, and it has no graph a
-/// load could repair it in.
+/// A compound under the nil id is refused at decode: no set holds one.
 #[test]
 fn a_compound_under_the_nil_id_is_refused() {
     let mut set = GraphSet::default();
@@ -241,9 +237,8 @@ fn a_compound_under_the_nil_id_is_refused() {
 }
 
 /// A chain of eight compounds, each placing the next and the last holding a `src`, nests eight
-/// levels: the last is 1, each one up adds one. The main graph placing the first would nest
-/// nine, past [`ProgramShape::MAX_LEVELS`], so the gate refuses the add and a load keeps that
-/// one instance as a ghost node, keeping the chain itself.
+/// levels. The main graph placing the first would nest nine, past [`ProgramShape::MAX_LEVELS`],
+/// so the gate refuses the add and a load keeps that instance as a ghost node.
 #[test]
 fn a_ninth_level_is_refused_and_detached() {
     let library = library();
@@ -290,9 +285,9 @@ fn a_ninth_level_is_refused_and_detached() {
 }
 
 /// 256 `src`s in one compound and 256 instances of it in another make 2¹⁶ program nodes, which
-/// [`ProgramShape::MAX_NODES`] admits; a `src` beside an instance of the second in the main
-/// graph makes one more, which it does not. Nodes are taken in id order, so the `src`, 1, stays
-/// and the instance, 2, goes.
+/// [`ProgramShape::MAX_NODES`] admits; a `src` beside an instance of the second in the main graph
+/// makes one more, which it does not. Nodes are taken in id order, so the `src`, 1, stays and the
+/// instance, 2, goes.
 #[test]
 fn a_program_past_the_node_bound_is_refused_and_detached() {
     let library = library();
@@ -359,7 +354,7 @@ fn an_add_inside_a_compound_is_held_to_the_bound_of_each_graph_that_places_it() 
     );
     // Two more in `leaves` pass the bound in both graphs that place it: `rows` expands into
     // 256 × 257 = 65 792 nodes and the main graph into 255 more. The main graph, first in id
-    // order, is the one named.
+    // order, is named.
     assert_eq!(
         set.admit_nodes(GraphId::Compound(s(1)), [&src, &src]),
         Err(PlacementRejection::TooLarge {
@@ -369,8 +364,8 @@ fn an_add_inside_a_compound_is_held_to_the_bound_of_each_graph_that_places_it() 
     );
 }
 
-/// A compound put under an id comes in beside the others, or in place of the one held there,
-/// handing back what it replaced; a replacement keeps the interface, or panics with the set as it
+/// A compound put under an id comes in beside the others or in place of the one held there,
+/// handing back what it replaced; a replacement keeps the interface or panics with the set as it
 /// was.
 #[test]
 fn a_compound_is_put_beside_or_in_place_of_one_held() {
@@ -396,10 +391,9 @@ fn a_compound_is_put_beside_or_in_place_of_one_held() {
     assert_eq!(set, before);
 }
 
-/// A compound's graph holds one `Outputs` node and one or more `Inputs` nodes. A load keeps both
-/// `Inputs` nodes it finds, keeps the lowest id of two `Outputs` nodes and adds an `Inputs` node
-/// where none is; a boundary node in the main graph, which has no interface, is kept as a ghost
-/// node.
+/// A load keeps both `Inputs` nodes it finds, keeps the lowest id of two `Outputs` nodes and adds
+/// an `Inputs` node where none is; a boundary node in the main graph, which has no interface, is
+/// kept as a ghost node.
 #[test]
 fn a_load_keeps_every_inputs_node_and_one_outputs_node() {
     let library = library();
@@ -476,9 +470,9 @@ fn a_load_keeps_every_inputs_node_and_one_outputs_node() {
 }
 
 /// A load attaches each ghost node that resolves again, in any graph, and makes live the ghosts
-/// the graph can hold again; a ghost node saved under a node's id goes. Here, inside compound 1,
-/// the ghost node of `sink` 3 has a ghost wire from `src` 1, which comes back with it; in the
-/// main graph, a ghost node saved under the id of `src` 4 goes and the node stays.
+/// the graph can hold again; a ghost node saved under a node's id goes. Here, in compound 1, the
+/// ghost node of `sink` 3 has a ghost wire from `src` 1, which comes back with it; in the main
+/// graph, a ghost node saved under the id of `src` 4 goes and the node stays.
 #[test]
 fn a_load_attaches_each_ghost_node_that_resolves_again_with_its_wiring() {
     let library = library();
@@ -543,8 +537,8 @@ fn inputs(inputs: Vec<Numbered<InputDecl>>) -> Interface {
     })
 }
 
-/// An instance resolves to its compound's interface as it is now, and to nothing where the set
-/// holds no compound under its id.
+/// An instance resolves to its compound's current interface, and to nothing where the set holds
+/// no compound under its id.
 #[test]
 fn an_instance_resolves_to_its_interface_as_it_is() {
     let library = library();
@@ -578,8 +572,8 @@ fn an_instance_resolves_to_its_interface_as_it_is() {
 }
 
 /// The `Inputs` node shows each interface input as an output of its type, and the `Outputs` node
-/// each interface output as an optional input. A port made from an `Any` input is an `Any`
-/// output, which feeds an `Any` input and no `Int` one. The `Inputs` node has no trigger, and the
+/// each interface output as an optional input. A port made from an `Any` input is an `Any` output,
+/// which feeds an `Any` input and no `Int` one. The `Inputs` node has no trigger, and the
 /// `Outputs` node one per interface event alone.
 #[test]
 fn boundary_nodes_mirror_the_interface_under_the_one_admission_rule() {
@@ -699,8 +693,8 @@ fn a_new_instance_takes_its_interface_defaults() {
     );
 }
 
-/// A set round-trips with what its interfaces derive built again, and a file that names one
-/// compound id twice is refused rather than loaded with the last.
+/// A set round-trips with what its interfaces derive built again, and a file naming one compound
+/// id twice is refused.
 #[test]
 fn a_set_round_trips_and_a_repeated_compound_id_is_refused() {
     let mut set = GraphSet::default();
@@ -744,8 +738,7 @@ fn a_set_round_trips_and_a_repeated_compound_id_is_refused() {
 }
 
 /// A const-only input takes a wire from the `Inputs` node's mirror of a const-only interface
-/// input, which an instance binds to a constant alone, and from nothing else: not from a plain
-/// interface input, not from a func's output.
+/// input, and from nothing else: not a plain interface input, not a func's output.
 #[test]
 fn a_const_only_input_takes_a_wire_from_a_const_only_interface_input_alone() {
     let library = library();
@@ -779,9 +772,10 @@ fn a_const_only_input_takes_a_wire_from_a_const_only_interface_input_alone() {
     assert_eq!(into_config(n(2), 1), Err(BindingRejection::WiredConstOnly));
 }
 
-/// An instance path names the graph it ends in through each instance on it, and none once one
-/// is not an instance; a graph's instances are every path that ends in it; a compound's uses are every node that places it, a ghost node's included, in
-/// each graph; a compound no one uses is removed, and one in use refuses.
+/// An instance path names the graph it ends in through each instance on it, and none once one is
+/// not an instance; a graph's instances are every path that ends in it; a compound's uses are
+/// every node that places it, a ghost node's included, in each graph; a compound no one uses is
+/// removed, and one in use refuses.
 #[test]
 fn paths_and_uses_read_the_instances_of_every_graph() {
     let library = library();
@@ -847,7 +841,7 @@ fn paths_and_uses_read_the_instances_of_every_graph() {
 }
 
 /// Each type an interface names that the library does not register is reported once, with every
-/// port that names it, in compound order, inputs before outputs; a registered type is not.
+/// port naming it, in compound order, inputs before outputs; a registered type is not.
 #[test]
 fn unknown_types_name_each_interface_port_that_uses_them() {
     let library = library();
@@ -1041,9 +1035,8 @@ fn an_interface_reorder_and_rename_drop_nothing() {
 }
 
 /// A port removed takes its wiring in both graphs and nothing else: input `a` its wire on the
-/// instance and its wire from the `Inputs` node, output `sum` the sink's wire from the instance
-/// and the `Outputs` node's wire from `add`. The write lands it, and the backward write puts all
-/// four back, leaving the set as it was.
+/// instance and from the `Inputs` node, output `sum` the sink's wire from the instance and the
+/// `Outputs` node's wire from `add`. The backward write puts all four back.
 #[test]
 fn an_interface_port_removed_drops_its_wires_in_every_graph_and_undo_restores_them() {
     let (mut set, library) = adder_set();
@@ -1147,7 +1140,7 @@ fn an_interface_port_removed_drops_its_wires_in_every_graph_and_undo_restores_th
 
     // A later update that brings the ports back refuses nothing and touches no ghost: each stays
     // a ghost, its saved name outranked by the declaration, until a load or a Restore makes it
-    // live, and the set is one a compile takes.
+    // live.
     let back = set.plan_interface(
         s(1),
         before.compound(s(1)).unwrap().decl.interface.clone(),
@@ -1206,8 +1199,8 @@ fn an_interface_port_retyped_drops_only_what_the_new_type_refuses() {
     set.validate_with(&library).unwrap();
 }
 
-/// A node of a func the library lacks is kept as a ghost node, stays one at each load that still lacks
-/// it, and is attached again by the first load whose library holds it.
+/// A node of a func the library lacks is kept as a ghost node, stays one at each load that still
+/// lacks it, and is attached again by the first load whose library holds it.
 #[test]
 fn a_ghost_node_of_a_missing_func_stays_one_until_the_library_holds_it() {
     let mut library = library();
@@ -1330,13 +1323,13 @@ fn a_digest_names_the_definition_and_not_its_ids() {
     assert_ne!(kept.digest(s(1)), ghosted.digest(s(1)));
 }
 
-/// A subscription lands on a sink's own trigger, on an instance's when its interface declares a
-/// trigger, and on no other trigger of the instance, which no node of its kind has and a load
-/// drops even as a ghost, nor on a func that is no sink, which a load keeps as a ghost; an
-/// interface edit that takes an event away refuses the subscriptions from it outside and to it
-/// inside, which a person's edit drops and an update keeps as ghosts under the event's name, and
-/// undo puts them back live. One that takes the trigger away keeps the subscription to it as a
-/// ghost, which a load under an interface with a trigger again brings back.
+/// A subscription lands on a sink's own trigger, and on an instance's when its interface declares
+/// a trigger. It lands on no other trigger of the instance, which a load drops even as a ghost,
+/// nor on a func that is no sink, which a load keeps as a ghost. An interface edit that takes an
+/// event away refuses the subscriptions from it outside and to it inside, which a person's edit
+/// drops and an update keeps as ghosts under the event's name; undo puts them back live. One that
+/// takes the trigger away keeps the subscription to it as a ghost, which a load under an
+/// interface with a trigger again brings back.
 #[test]
 fn a_subscription_lands_on_a_declared_trigger_and_an_interface_edit_refuses_it() {
     use crate::decl::ports::EventDecl;
@@ -1527,8 +1520,7 @@ fn a_subscription_lands_on_a_declared_trigger_and_an_interface_edit_refuses_it()
 /// An interface edit that removes a port an existing ghost names saves the port's name and type on
 /// the ghost, at each end: outside, a ghost binding's source on the instance and a ghost
 /// subscription's event; inside, a ghost binding's input and a ghost subscription's trigger on the
-/// `Outputs` node. An undo takes them off again, and a ghost the edit leaves alone keeps what it
-/// had.
+/// `Outputs` node. An undo takes them off again, and an untouched ghost keeps what it had.
 #[test]
 fn an_interface_edit_names_the_ports_it_removes_on_existing_ghosts() {
     use crate::data::const_value::ConstValue;

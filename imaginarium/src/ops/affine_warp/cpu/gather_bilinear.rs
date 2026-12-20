@@ -1,6 +1,6 @@
-//! [`GatherBilinear`]: the bilinear warp of one output row of RGB or RGBA pixels, eight pixels a
-//! vector, one channel a vector: each lane finds its position and taps as the scalar reference
-//! does, and gathers them.
+//! [`GatherBilinear`]: the bilinear warp of one output row of RGB or RGBA pixels, eight
+//! pixels and one channel a vector: each lane finds its position and taps as the scalar
+//! reference does, and gathers them.
 
 use common::USize2;
 use simd::{F32_LANES, F32x8, I32x8, Isa, Kernel, Mask, Mask8, U8_LANES};
@@ -10,7 +10,6 @@ use crate::interleaved::row_groups;
 use crate::ops::affine_warp::cpu::packed_source::PackedSource;
 use crate::ops::affine_warp::cpu::source_map::SourceMap;
 
-/// Output row `y` of a warp of `N`-channel pixels, sampled bilinearly from `source`.
 #[derive(Debug)]
 pub(super) struct GatherBilinear<'a, T, const N: usize> {
     pub(super) source: PackedSource<'a, T>,
@@ -19,7 +18,6 @@ pub(super) struct GatherBilinear<'a, T, const N: usize> {
     pub(super) row: &'a mut [T],
 }
 
-/// Thirty-two RGBA pixels a step, eight a vector, into the four channels' interleaved store.
 impl Kernel for GatherBilinear<'_, u8, 4> {
     type Output = ();
 
@@ -49,7 +47,6 @@ impl Kernel for GatherBilinear<'_, u8, 4> {
     }
 }
 
-/// Thirty-two RGB pixels a step, eight a vector, into the three channels' interleaved store.
 impl Kernel for GatherBilinear<'_, u8, 3> {
     type Output = ();
 
@@ -78,7 +75,6 @@ impl Kernel for GatherBilinear<'_, u8, 3> {
     }
 }
 
-/// Block `block` of eight pixels of group `group` of a `u8` row, its `N` channels rounded.
 #[inline(always)]
 fn block_u8<S: Isa, const N: usize>(
     isa: S,
@@ -97,7 +93,6 @@ fn block_u8<S: Isa, const N: usize>(
     ints
 }
 
-/// Byte `k` of each lane of `word`, a pixel's channel `k`.
 #[inline(always)]
 fn byte_of<V: I32x8>(word: V, k: usize, byte: V) -> V {
     match k {
@@ -108,7 +103,6 @@ fn byte_of<V: I32x8>(word: V, k: usize, byte: V) -> V {
     }
 }
 
-/// Eight pixels a step of `u16` and `f32` rows, `G` samples, `N` to a pixel.
 macro_rules! eight_pixel_kernel {
     ($sample:ty, $channels:literal) => {
         impl Kernel for GatherBilinear<'_, $sample, $channels> {
@@ -148,16 +142,14 @@ fn eight_pixels<S: Isa, T: EightPixels, const N: usize, const G: usize>(
     });
 }
 
-/// Gather taps inline and mix one channel at a time. Closures can leave gathers out of line, and
-/// arrays of two-register NEON vectors spill to the stack. Both measured several times slower.
+/// Gathers taps inline and mixes one channel at a time: closures can leave gathers out of
+/// line and arrays of two-register NEON vectors spill to the stack, both several times
+/// slower.
 trait Gathered: Sample {
-    /// The `N` channels of eight pixels, each its four taps mixed.
     fn mixed<S: Isa, const N: usize>(isa: S, pixels: &[Self], taps: Taps<S>) -> [S::F32; N];
 }
 
-/// A sample type whose eight-pixel rows [`eight_pixels`] writes.
 trait EightPixels: Gathered + Default {
-    /// Eight pixels' `N` mixed channels narrowed by the reference's rule, interleaved into `out`.
     fn store<S: Isa, const N: usize, const G: usize>(
         isa: S,
         mixed: [S::F32; N],
@@ -189,7 +181,6 @@ impl Gathered for u8 {
     }
 }
 
-/// A row's two taps are neighbours: one pair gather reads both pixels' words, transposed.
 impl Gathered for u16 {
     #[inline(always)]
     fn mixed<S: Isa, const N: usize>(isa: S, pixels: &[Self], taps: Taps<S>) -> [S::F32; N] {
@@ -206,7 +197,6 @@ impl Gathered for u16 {
     }
 }
 
-/// The clamped round leaves each lane in `[0, 65535]`, as the word store takes it.
 impl EightPixels for u16 {
     #[inline(always)]
     fn store<S: Isa, const N: usize, const G: usize>(
@@ -223,7 +213,6 @@ impl EightPixels for u16 {
     }
 }
 
-/// A row's two taps are neighbours: one pair gather reads both pixels' samples, transposed.
 impl Gathered for f32 {
     #[inline(always)]
     fn mixed<S: Isa, const N: usize>(isa: S, pixels: &[Self], taps: Taps<S>) -> [S::F32; N] {
@@ -240,7 +229,6 @@ impl Gathered for f32 {
     }
 }
 
-/// `f32` storage keeps the mixed value unclamped.
 impl EightPixels for f32 {
     #[inline(always)]
     fn store<S: Isa, const N: usize, const G: usize>(
@@ -252,19 +240,17 @@ impl EightPixels for f32 {
     }
 }
 
-/// One output row's constants for [`Taps`]: the map's terms that hold across the row, splatted,
-/// and the image's bounds.
+/// One output row's constants for [`Taps`]: the map's row-invariant terms, splatted, and the
+/// image's bounds.
 #[derive(Debug, Clone, Copy)]
 struct RowMap<S: Isa> {
     across_x: S::F32,
     across_y: S::F32,
-    /// `c · py` and `d · py`, the row's own products.
     row_x: S::F32,
     row_y: S::F32,
     translation_x: S::F32,
     translation_y: S::F32,
     half: S::F32,
-    /// `k + ½` in lane `k`: each lane's centre past the block's first pixel.
     centres: S::F32,
     one: S::F32,
     minus_one: S::F32,
@@ -305,11 +291,11 @@ impl<S: Isa> RowMap<S> {
 
     /// The taps of output pixels `x` to `x + 7` of the row.
     ///
-    /// A tap is in the image where its integer position is, compared as the floored float: a NaN
-    /// or a position past `i32` lies outside, as it does for the reference, whose cast saturates
-    /// it, or for a NaN, whose weights then make the pixel NaN either way. The index comes from
-    /// the floor clamped to one pixel around the image, so the cast is exact, and it matters only
-    /// where the tap is in the image.
+    /// A tap is in the image where its integer position is, compared as the floored float: a
+    /// NaN or a position past `i32` lies outside, as for the reference, whose cast saturates
+    /// it (a NaN's weights make the pixel NaN either way). The index comes from the floor
+    /// clamped to one pixel around the image, so the cast is exact and matters only where
+    /// the tap is in the image.
     #[inline(always)]
     fn taps(self, isa: S, x: usize) -> Taps<S> {
         let px = isa.splat_f32(x as f32) + self.centres;
@@ -342,8 +328,9 @@ impl<S: Isa> RowMap<S> {
     }
 }
 
-/// The bilinear taps of eight output pixels: `(x₀, y₀)`, `(x₀ + 1, y₀)`, `(x₀, y₀ + 1)`,
-/// `(x₀ + 1, y₀ + 1)`, each a pixel index and whether it lies in the image, and the fractions.
+/// The bilinear taps of eight output pixels, `(x₀, y₀)`, `(x₀ + 1, y₀)`, `(x₀, y₀ + 1)` and
+/// `(x₀ + 1, y₀ + 1)`, each a pixel index and whether it lies in the image, and the
+/// fractions.
 #[derive(Debug, Clone, Copy)]
 struct Taps<S: Isa> {
     idx: [S::I32; 4],
@@ -354,7 +341,7 @@ struct Taps<S: Isa> {
 }
 
 impl<S: Isa> Taps<S> {
-    /// The bilinear mix of one channel's four tap values: across, then down, each
+    /// The bilinear mix of one channel's four tap values, across then down, each
     /// `a · (1 − t) + b · t` as the scalar reference's `mix`.
     #[inline(always)]
     fn mix(self, values: [S::F32; 4]) -> S::F32 {

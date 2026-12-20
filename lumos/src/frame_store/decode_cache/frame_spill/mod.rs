@@ -1,9 +1,9 @@
 //! [`FrameSpill`]: where a spilled frame's planes and sidecars live on disk, and what they are
 //! called.
 //!
-//! Every name the decode cache writes comes from [`FrameSpill`], so the writer that produced a file
-//! and a later run looking for it cannot disagree about where it is. What one run alone needs has
-//! no name at all: it goes to [`RunScratch`](crate::frame_store::run_scratch::RunScratch).
+//! Every name the decode cache writes comes from here, so a writer and a later run looking for the
+//! file cannot disagree. What one run alone needs goes to
+//! [`RunScratch`](crate::frame_store::run_scratch::RunScratch).
 
 use std::borrow::Cow;
 use std::fmt::Display;
@@ -33,19 +33,18 @@ use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::io::decoder::fnv1a;
 use common::USize2;
 
-/// The commit layout pin: the digest of a fixed [`Commit`] as bitcode, which
-/// `sidecar_layout_is_pinned` checks. Bitcode is not self-describing, so a file written with
-/// another layout decodes into plausible nonsense instead of failing. [`SIDECAR_FORMAT`] is derived
-/// from this pin, so the change that moves the layout also changes the tag every commit carries.
+/// The commit layout pin: the digest of a fixed [`Commit`] as bitcode, checked by
+/// `sidecar_layout_is_pinned`. Bitcode is not self-describing, so a file of another layout decodes
+/// into plausible nonsense. [`SIDECAR_FORMAT`] derives from this pin, so a layout change also
+/// changes the tag every commit carries.
 const SIDECAR_PIN: &str = "4d096c68e3b9d98d";
 
 /// The tag every commit carries.
 const SIDECAR_FORMAT: u64 = fnv1a::fingerprint(&[SIDECAR_PIN.as_bytes()]);
 
-/// The files one kept frame occupies in the decode cache: one plane per channel, its flags and its
-/// stratified samples when it has them, and its [`Commit`] — under a name of the whole decode it
-/// holds — and the file of its flat gain, under the gain's key, which every frame of that gain
-/// shares.
+/// The files one kept frame occupies in the decode cache: a plane per channel, its flags and
+/// stratified samples when it has them, its [`Commit`] under a name of the whole decode, and its
+/// flat gain's file under the gain's key, shared by every frame of that gain.
 #[derive(Debug, Clone)]
 pub(crate) struct FrameSpill<'a> {
     dir: &'a Path,
@@ -57,12 +56,10 @@ pub(crate) struct FrameSpill<'a> {
 }
 
 impl<'a> FrameSpill<'a> {
-    /// The files a kept cache holds for `canonical_source` decoded under `key`: named by an FNV-1a
-    /// hash of the source and the whole key — its file identity, decoder, decode version and
-    /// options — so two decodes that would give other planes never share a name, and runs that
-    /// write one name write the same planes. A clash of the hash is told apart by the commit,
-    /// which records the source's path and the key and is checked before a byte is reused: a clash
-    /// rebuilds the frame, it never reads another's.
+    /// The files a kept cache holds for `canonical_source` decoded under `key`, named by an FNV-1a
+    /// hash of the source and the whole key, so decodes that would give other planes never share a
+    /// name. A hash clash is told apart by the commit, which records the path and key and is
+    /// checked before a byte is reused: a clash rebuilds the frame.
     pub(crate) fn cached(dir: &'a Path, canonical_source: &'a Path, key: CacheKey) -> Self {
         let key_bytes = SerdeFormat::Bitcode
             .serialize(&key)
@@ -181,20 +178,17 @@ impl<'a> FrameSpill<'a> {
     }
 }
 
-/// The record that commits a kept frame: the key its planes were decoded under, the source they
-/// are of, the frame's shape, how many pixels hold each flag of the flags it wrote, what its
-/// planes held, the decode's metadata, which a later run takes the frame back with, and what its
-/// admission found of it: its statistics and its facts.
+/// The record that commits a kept frame: the key its planes were decoded under, the source, the
+/// frame's shape, how many pixels hold each flag, what its planes held, the decode's metadata, and
+/// what its admission found (statistics and facts).
 ///
-/// The flag counts are what make a frame whose flags are gone a cache to rebuild rather than a
-/// frame with no nulls: reusing its channels without them would put the fill under every null, or
-/// a saturated value, into the stack as data. They also give a reuse the frame's quality, by the
-/// rule its keep wrote it by, without a read of the plane. The digests are what make a plane
-/// changed under its name, or one a power loss left zeroed behind its commit, a cache to rebuild
-/// too. The metadata holds no flat gain: the commit names its file by its key, which a reuse checks
-/// the file against.
+/// The flag counts make a frame whose flags are gone a cache to rebuild: reusing its channels
+/// without them would put the fill, or a saturated value, into the stack as data. They also give a
+/// reuse the frame's quality without a read of the plane. The digests make a plane changed under
+/// its name, or zeroed by a power loss behind its commit, a cache to rebuild too. The metadata
+/// holds no flat gain: the commit names its file by key.
 ///
-/// A commit written borrows the decode's metadata and its admission's figures, which a `Cow`
+/// A commit written borrows the decode's metadata and the admission's figures, which a `Cow`
 /// serializes as the value itself; one read back owns them.
 #[derive(Debug, Serialize, Deserialize)]
 struct Commit<'a> {
@@ -278,9 +272,8 @@ pub(crate) struct Committed {
 }
 
 /// The bytes before a commit's payload: its layout tag, little-endian, and the blake3 digest of the
-/// payload. The digest makes a file damaged anywhere — a bit flipped, a power loss that left it
-/// short or zeroed — read as absent, where bitcode alone would decode the damage into plausible
-/// values: a commit carries a frame's whole metadata, which no single check could vet.
+/// payload. The digest makes a file damaged anywhere (a bit flip, a short or zeroed file after a
+/// power loss) read as absent, where bitcode alone would decode the damage into plausible values.
 const SIDECAR_HEADER: usize = size_of::<u64>() + blake3::OUT_LEN;
 
 /// `value`'s sidecar bytes: the [`SIDECAR_HEADER`], then the value as bitcode.

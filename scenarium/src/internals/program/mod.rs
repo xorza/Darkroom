@@ -1,16 +1,12 @@
-//! [`ProgramBuilder`]: a [`CompiledGraph`] built by hand, for the tests below
-//! the compiler.
+//! [`ProgramBuilder`]: a [`CompiledGraph`] built by hand, for the tests below the compiler.
 //!
-//! The schedule and cache tests want "a source, a consumer reading its port 0, a sink" and no
-//! library, so they hand-build the artifact. The id↔index pair is a value ([`Placed`]), and a
-//! binding is asked of the node it points at ([`Placed::out`]).
-//!
-//! The compiler's own tests use the real [`Compiler`](crate::Compiler); this is for programs a
-//! compile *wouldn't* produce, such as a corrupt artifact a validator must reject.
+//! The schedule and cache tests want a source, a consumer and a sink with no library, and
+//! programs a compile would not produce, such as a corrupt artifact a validator must reject. The
+//! compiler's own tests use the real [`Compiler`](crate::Compiler).
 //!
 //! [`NodeBuilder`](node_builder::NodeBuilder) accumulates one node, [`Sweep`](sweep::Sweep) is
-//! the cache-aware pass over a stated schedule (what it *became*), and [`Runs`](runs::Runs) is
-//! the executor over one (what walking it *did*).
+//! the cache-aware pass over a stated schedule, and [`Runs`](runs::Runs) is the executor over
+//! one.
 
 pub(crate) mod node_builder;
 pub(crate) mod runs;

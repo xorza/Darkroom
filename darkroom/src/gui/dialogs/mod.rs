@@ -1,8 +1,6 @@
-//! [`Dialogs`]: the file pickers `App` asks for paths through — the answers a driver queued, then
-//! native ones (rfd) in the window. Project byte⇄type plumbing lives in `crate::core::io::document`;
-//! this side hands paths off to that GUI-free module. Failures degrade — a cancelled or failed
-//! pick returns `None` — rather than crashing. Everything else the shell does for us is in
-//! `crate::platform`.
+//! [`Dialogs`]: the file pickers `App` asks for paths through: the answers a driver queued, then
+//! native ones (rfd) in the window. A cancelled or failed pick returns `None` rather than
+//! crashing. Project byte⇄type plumbing lives in `crate::core::io::document`.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -23,7 +21,7 @@ pub(crate) struct Dialogs {
     fallback: DialogFallback,
 }
 
-/// One scripted answer to a file dialog, which the next dialog the app opens takes.
+/// One scripted answer to a file dialog, taken by the next dialog the app opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialogAnswer {
     /// One path, for every ask but the multi-file pick.
@@ -34,11 +32,9 @@ pub enum DialogAnswer {
     Cancel,
 }
 
-/// What answers an ask with no queued answer left.
 #[derive(Debug)]
 pub(crate) enum DialogFallback {
-    /// The platform's file dialogs, which block until the person answers, with the flag raised
-    /// while one is open.
+    /// The platform's file dialogs, which block until the person answers, with the flag raised.
     Native(NativeDialogFlag),
     /// A cancel, and an error for the driver to report: a session no one can see must not block
     /// on a dialog.
@@ -55,7 +51,6 @@ pub(crate) struct NativeDialogFlag(Arc<AtomicBool>);
 struct RaisedFlag<'a>(&'a AtomicBool);
 
 impl NativeDialogFlag {
-    /// Whether a native dialog is open now.
     pub(crate) fn is_raised(&self) -> bool {
         // Relaxed: the flag publishes no other data, and a reader acts on its value alone.
         self.0.load(Ordering::Relaxed)
@@ -73,7 +68,6 @@ impl Drop for RaisedFlag<'_> {
     }
 }
 
-/// One file type a save dialog offers: the label of its filter, and its extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FileType<'a> {
     label: &'a str,
@@ -157,7 +151,6 @@ impl<'a> SavedFile<'a> {
 }
 
 impl Dialogs {
-    /// No answers queued, `fallback` behind them.
     pub(crate) const fn new(fallback: DialogFallback) -> Self {
         Self {
             queued: VecDeque::new(),
@@ -165,7 +158,6 @@ impl Dialogs {
         }
     }
 
-    /// Queue `answer` for the next ask the queue reaches.
     pub(crate) fn queue(&mut self, answer: DialogAnswer) {
         self.queued.push_back(answer);
     }
@@ -226,7 +218,6 @@ impl Dialogs {
         }
     }
 
-    /// A directory.
     pub(crate) fn dir(&mut self) -> Option<PathBuf> {
         self.path("pick a folder", pick_dir)
     }
@@ -261,7 +252,6 @@ impl Dialogs {
     }
 }
 
-/// A queued answer to a one-path ask.
 fn queued_path(ask: &str, answer: DialogAnswer) -> Option<PathBuf> {
     match answer {
         DialogAnswer::Path(path) => Some(absolute(path)),

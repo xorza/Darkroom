@@ -73,7 +73,7 @@ fn no_spread_normalizes_to_the_identity() {
 }
 
 /// Unit squares at 10¹⁰: the centroid is 10¹⁰ + ½ and every corner is √2/2 from it, so the
-/// corners normalize to (±1, ±1) exactly — the offset is removed before any scaling.
+/// corners normalize to (±1, ±1) exactly: the offset is removed before any scaling.
 #[test]
 fn hartley_conditions_points_far_from_the_origin() {
     let base = 1e10;

@@ -13,18 +13,17 @@ use crate::core::runtime_host::error::NoCompiledWork;
 use crate::core::runtime_host::{CacheRootChange, RuntimeHost};
 use crate::core::wake;
 
-/// The default value seeded into `func`'s model-path input (index 1),
-/// read back through the published library.
+/// The default value seeded into `func`'s model-path input (index 1), read back through the
+/// published library.
 fn ml_model_default(host: &RuntimeHost, func: &str) -> Option<ConstValue> {
     host.library.cur().by_name(func).unwrap().inputs()[1]
         .default_value
         .clone()
 }
 
-/// An eviction reaches the seed's consumer cone in the program it installs —
-/// here the seed alone, as nothing reads it — and nothing for a node the
-/// program holds no work for. A node inside a compound is evicted in every
-/// instance of it, as its cache mode is the authored node's.
+/// An eviction reaches the seed's consumer cone in the program it installs (here the seed alone,
+/// as nothing reads it) and nothing for a node the program holds no work for. A node in a
+/// compound is evicted in every instance, as its cache mode is the authored node's.
 #[test]
 fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
     let mut host = RuntimeHost::new(
@@ -80,8 +79,8 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
 #[test]
 fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
     let dir = TempDir::new("darkroom-runtime-host");
-    // Under the temp dir, so absolute on every platform: the host makes the paths absolute, and
-    // a rooted Unix path has no drive on Windows.
+    // Under the temp dir, so absolute on every platform: a rooted Unix path has no drive on
+    // Windows.
     let model = |name: &str| dir.join(name).to_str().unwrap().to_owned();
     let denoise_path = model("host-denoise.onnx");
     let star_removal_path = model("host-stars.onnx");
@@ -120,9 +119,9 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
         Some(ConstValue::FsPath(updated_star_removal_path))
     );
 
-    // The disk cache is memory-only until a document has a path, then repoints as documents
-    // open and when the path goes away. Pointing it at a document creates nothing on disk: the
-    // root appears, with its `.gitignore`, only when a compiled program holds a disk-backed node.
+    // The disk cache is memory-only until a document has a path, then repoints as documents open
+    // and the path goes away. Pointing it creates nothing on disk: the root appears, with its
+    // `.gitignore`, only when a compiled program holds a disk-backed node.
     let first_path = dir.join("first.darkroom");
     let second_path = dir.join("second.darkroom");
     let (first_root, second_root) = (cache::root(&first_path), cache::root(&second_path));
@@ -163,16 +162,15 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
         "a disk-backed program prepares the root before it can write"
     );
 
-    // A new root under a disk-backed program is prepared at once: the
-    // program installed before the change writes into it from the next value.
+    // A new root under a disk-backed program is prepared at once: the installed program writes
+    // into it from the next value.
     host.set_document_cache(Some(&second_path));
     assert_eq!(root_of(&host), Some(second_root.as_path()));
     assert!(fs::is_file(second_root.join(".gitignore")));
     host.set_document_cache(None);
     assert_eq!(root_of(&host), None);
 
-    // So is the root an unsaved document gains on its first save, which the
-    // flush of its resident values writes into.
+    // So is the root an unsaved document gains on its first save, which the flush writes into.
     let third_path = dir.join("third.darkroom");
     host.set_document_cache(Some(&third_path));
     assert!(fs::is_file(cache::root(&third_path).join(".gitignore")));
@@ -192,8 +190,8 @@ fn root_of(host: &RuntimeHost) -> Option<&Path> {
 }
 
 /// The policy behind what a root change tells the worker. Only the first save of an unsaved
-/// document owes a flush of what is already resident; everything else repoints silently or does
-/// nothing. A wrong one writes a closed document's values into the newly opened one's cache.
+/// document owes a flush of resident values; a wrong one writes a closed document's values into
+/// the newly opened one's cache.
 #[test]
 fn only_gaining_a_first_root_owes_the_worker_a_flush() {
     let a = Path::new("/docs/a.darkroom-cache");

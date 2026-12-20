@@ -23,20 +23,16 @@ use crate::mcp::session_thread::{self, Ended, Job, Session, SessionThread, ToolE
 
 const BRIGHTNESS: &str = "Brightness / Contrast";
 
-/// A server in process: its client, the session it serves, and its thread, which gives its end.
 struct Connected {
     client: Client,
     session: Arc<SessionThread>,
     server: JoinHandle<ServerEnd>,
 }
 
-/// A client that writes and reads lines of JSON.
 struct Client {
-    /// The server's stdin, until the client closes it.
     to: Option<PipeWriter>,
     from: BufReader<PipeReader>,
     generation: Generation,
-    /// The id of the last request.
     id: i64,
 }
 
@@ -47,8 +43,7 @@ impl Client {
         to.write_all(b"\n").unwrap();
     }
 
-    /// Ask for `method` with the version this client's generation puts in each request, and give
-    /// the request's id.
+    /// Ask for `method` with this client generation's version in the request, and give its id.
     fn ask(&mut self, method: &str, mut params: Value) -> i64 {
         self.id += 1;
         if self.generation == Generation::Modern {
@@ -70,7 +65,6 @@ impl Client {
         )
     }
 
-    /// The next answer, or `None` once the server closed its stdout.
     fn answer(&mut self) -> Option<Value> {
         let mut line = String::new();
         let len = self.from.read_line(&mut line).unwrap();
@@ -84,7 +78,6 @@ impl Client {
         answer["result"].take()
     }
 
-    /// The content of a call of `tool`, which succeeds.
     fn call(&mut self, tool: &str, arguments: &Value) -> Value {
         let result = self.request(
             "tools/call",
@@ -94,12 +87,10 @@ impl Client {
         result["content"].clone()
     }
 
-    /// The JSON the first block of a call of `tool` holds.
     fn call_json(&mut self, tool: &str, arguments: &Value) -> Value {
         parsed(&self.call(tool, arguments)[0])
     }
 
-    /// The message of a call of `tool`, which fails.
     fn call_error(&mut self, tool: &str, arguments: &Value) -> String {
         let result = self.request(
             "tools/call",
@@ -119,7 +110,6 @@ fn parsed(block: &Value) -> Value {
     serde_json::from_str(text(block)).unwrap()
 }
 
-/// A server on `display` and `document`, and a client of `generation` talking to it.
 fn connect(generation: Generation, display: DisplayKind, document: Option<PathBuf>) -> Connected {
     let config = SessionConfig {
         display,
@@ -179,7 +169,6 @@ fn hold(session: &SessionThread) -> Sender<()> {
     release
 }
 
-/// What `job` answers on the editor's thread of `session`.
 fn run(
     session: &SessionThread,
     job: impl FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send + 'static,
@@ -197,7 +186,6 @@ fn error_text(answer: &ToolAnswer) -> &str {
     only_text(answer)
 }
 
-/// The text of `answer`, which is all it holds.
 fn only_text(answer: &ToolAnswer) -> &str {
     let [Content::Text(text)] = answer.content.as_slice() else {
         panic!("{answer:?}");
@@ -205,7 +193,6 @@ fn only_text(answer: &ToolAnswer) -> &str {
     text
 }
 
-/// Why `session` gives no driver.
 fn ended(session: &SessionThread) -> String {
     let answer = run(session, |session| session.driver().map(|_| Vec::new()));
     error_text(&answer.recv().unwrap()).to_owned()
@@ -276,11 +263,10 @@ fn the_server_lists_its_six_tools_with_their_schemas() {
 }
 
 /// A server started on no document is on a new one, and answers calls past the requests it holds.
-/// An opened fixture reports the build and its nodes, and `darkroom_state` lists them; a click on
-/// a name two nodes share is a tool error that names the action it stopped at and lists both
-/// nodes, and `nth` picks one. A bad chord or a pinch factor no zoom can be refuses its batch
-/// before any of it plays. The CPU display has no shots, and an act whose shot fails still reports
-/// the actions it played. An open with no project is a new unsaved document; a project that does
+/// An opened fixture reports the build and its nodes; a click on a name two nodes share is a tool
+/// error that names the action it stopped at and lists both, and `nth` picks one. A bad chord or an
+/// impossible pinch factor refuses its batch before any of it plays. The CPU display has no
+/// shots, and an act whose shot fails still reports the actions it played. A project that does
 /// not open leaves the open document as it was.
 #[test]
 fn an_opened_project_is_driven_through_the_tools() {
@@ -405,9 +391,8 @@ fn an_opened_project_is_driven_through_the_tools() {
 }
 
 /// A quit, which an action asks, ends the session and the server, and says so in place of the
-/// actions after it. The calls that wait then get the error that says why, every answer is
-/// written, and the output closes. A close after the quit, as the window's end sends, and a panic
-/// keep the reason it ended for. A server starts on the document it is given.
+/// actions after it. The calls that wait get the error that says why and every answer is written.
+/// A close after the quit and a panic keep the reason it ended for.
 #[test]
 fn a_quit_ends_the_session_and_answers_the_calls_that_wait() {
     let dir = TempDir::new("darkroom-mcp-quit");
@@ -498,8 +483,7 @@ fn a_panic_ends_the_session() {
 }
 
 /// A close, which the window's end asks, ends the session and removes its directory before it
-/// returns, though the client stopped reading with its output full. Once the client reads again,
-/// it gets each answer that was made.
+/// returns, though the client stopped reading with its output full.
 #[test]
 fn a_close_does_not_wait_for_a_client_that_stopped_reading() {
     let Connected {
@@ -600,8 +584,8 @@ fn a_bad_line_does_not_end_the_server() {
     assert_eq!(client.request("ping", json!({})), json!({}));
 }
 
-/// When the input ends, the server ends without waiting for the call that runs, and the calls that
-/// wait never run. So it does when the client stops taking answers.
+/// When the input ends or the client stops taking answers, the server ends without waiting for
+/// the running call, and the calls that wait never run.
 #[test]
 fn the_server_ends_with_its_client() {
     let dir = TempDir::new("darkroom-mcp-left");
@@ -698,8 +682,8 @@ fn a_document_that_does_not_open_is_refused() {
     );
 }
 
-/// The threads a served editor runs on: the pool, one worker a core, two for the document's worker,
-/// and one for each other job. A thread that joins them is a decision, taken here.
+/// The threads a served editor runs on: the pool, one worker a core, two for the document's
+/// worker, and one for each other job. A new thread is a decision, taken here.
 #[test]
 fn a_served_editor_runs_on_the_threads_it_states() {
     alone(|| {

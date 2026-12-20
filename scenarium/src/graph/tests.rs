@@ -104,8 +104,7 @@ fn cache_mode_round_trips() {
 fn a_new_node_takes_what_its_declaration_says() {
     use crate::graph::node::special::SpecialNode;
 
-    // A fresh func node inherits its func's `default_cache_mode` — the out-of-box
-    // `AUTO`, or whatever the func's builder set.
+    // A fresh func node inherits its func's `default_cache_mode`.
     let plain = internals::stub_func(FuncId::unique(), "plain").build();
     assert_eq!(
         Node::from(&plain).cache(),
@@ -127,8 +126,7 @@ fn a_new_node_takes_what_its_declaration_says() {
         }),
         "func node copies the func's default_cache_mode"
     );
-    // `add_func_node` routes through the same `From<&Func>`, so the graph-level
-    // constructor propagates it too.
+    // `add_func_node` routes through the same `From<&Func>`.
     let mut graph = Graph::default();
     let id = graph.add_func_node(&hot);
     assert_eq!(
@@ -152,9 +150,7 @@ fn a_new_node_takes_what_its_declaration_says() {
     assert_eq!(node.name, None);
     assert_eq!(node.cache(), Some(special.func().default_cache_mode()));
 
-    // Resolving a `Func` kind takes a library this constructor does not have, so it starts
-    // unnamed and on the default cache: an empty name means a node whose func nothing has
-    // resolved.
+    // Resolving a `Func` kind needs a library, so it starts unnamed on the default cache.
     let unresolved = internals::unresolved_node(FuncId::unique());
     assert_eq!(unresolved.cache(), Some(CacheMode::AUTO));
     assert_eq!(unresolved.name, None);
@@ -162,8 +158,8 @@ fn a_new_node_takes_what_its_declaration_says() {
 
 #[test]
 fn const_only_input_rejects_bind_but_a_normal_input_accepts_it() {
-    // One Int-in / Int-out func, so only the `const_only` flag decides whether validation
-    // accepts a wire between two of its instances.
+    // One Int-in / Int-out func, so only `const_only` decides whether a wire between two
+    // instances is accepted.
     let validate = |const_only: bool| -> Result<(), GraphValidationError> {
         let mut g = TestGraph::new();
         g.add("f", |n| {
@@ -277,14 +273,10 @@ fn removing_a_node_drops_it_and_every_edge_touching_it() {
     );
 }
 
-/// The rule the editor applies before it lets a wire land: a back-edge closes
-/// a loop, a forward or sideways one does not, and a node wired to itself
-/// always does. Direct *and* transitive, since the walk is what tells the two
-/// apart.
+/// The rule the editor applies before a wire lands: a back-edge closes a loop, a forward or
+/// sideways one does not, and a node wired to itself does. Direct and transitive.
 #[test]
 fn produces_cycle_detects_direct_and_transitive_loops() {
-    // A node with one input and one output can chain: a → b → c, with d left
-    // unconnected.
     let mut g = TestGraph::new();
     g.add("a", |n| n.input(DataType::Any).output(DataType::Int));
     g.instance("b", "a");
@@ -298,17 +290,14 @@ fn produces_cycle_detects_direct_and_transitive_loops() {
     assert!(closes("c", "a"), "c → a closes a → b → c transitively");
     assert!(closes("a", "a"), "a node wired to itself");
 
-    // Forward and sideways edges are fine: a second a → c path is a DAG
-    // diamond, and an unconnected node is reachable from nothing.
+    // Forward and sideways edges are fine: a second a → c path is a DAG diamond.
     assert!(!closes("a", "c"), "a → c is a second forward path");
     assert!(!closes("c", "d"), "d reads from nothing");
     assert!(!closes("a", "d"), "d reads from nothing");
 }
 
-/// The walk reads a node's inputs as one contiguous range of the binding map,
-/// so a producer feeding a *high* port has to be found as surely as one on
-/// port 0 — including across a const and an unbound port, neither of which is
-/// an edge and neither of which may end the scan early.
+/// The walk reads a node's inputs as one contiguous range of the binding map, so a producer on
+/// a *high* port is found as surely as one on port 0, across a const and an unbound port.
 #[test]
 fn produces_cycle_reaches_a_producer_past_a_const_and_an_unbound_port() {
     let mut g = TestGraph::new();
@@ -394,19 +383,18 @@ fn subscribe_unsubscribe_is_subscribed() {
         sub
     )));
 
-    // Distinct event_idx is a distinct edge.
     assert!(!g.graph().wiring().is_subscribed(Subscription::new(
         EventPort::new(emitter, PortId::new(2)),
         sub
     )));
 
-    // Re-subscribing is idempotent (BTreeSet dedups).
+    // Re-subscribing is idempotent.
     g.graph_mut()
         .subscribe(EventPort::new(emitter, PortId::new(1)), sub);
     assert_eq!(g.graph().wiring().subscriptions().count(), 1);
 
-    // One event carries several subscribers, and a second event off the same
-    // emitter is its own edge — so the three coexist rather than overwriting.
+    // One event carries several subscribers, and a second event off the same emitter is its own
+    // edge.
     let (sub2, other) = (g.id("mult"), g.id("Print"));
     g.graph_mut()
         .subscribe(EventPort::new(emitter, PortId::new(1)), sub2);
@@ -429,9 +417,7 @@ fn subscribe_unsubscribe_is_subscribed() {
         sub
     )));
 
-    // `subscriptions` yields them in (event, subscriber) order, whatever
-    // order they were authored in — the determinism a compile's subscriber
-    // lists inherit.
+    // `subscriptions` yields (event, subscriber) order, whatever the authoring order.
     let mut expected = vec![
         Subscription::new(EventPort::new(emitter, PortId::new(1)), sub),
         Subscription::new(EventPort::new(emitter, PortId::new(1)), sub2),
@@ -443,7 +429,6 @@ fn subscribe_unsubscribe_is_subscribed() {
         expected
     );
 
-    // Dropping one edge leaves its siblings alone.
     g.graph_mut()
         .unsubscribe(EventPort::new(emitter, PortId::new(1)), sub);
     assert!(!g.graph().wiring().is_subscribed(Subscription::new(
@@ -580,8 +565,7 @@ fn a_detached_node_restores_its_wiring_and_malformed_records_are_refused() {
         assert_eq!(result, Err(error));
     }
 
-    // Serialized, a record round-trips; deserializing goes through the same
-    // refusals, so a record edited into a nil id fails to decode.
+    // A record round-trips serialized; a nil id fails to decode.
     let bytes = SerdeFormat::Bitcode.serialize(&detached).unwrap();
     let decoded: DetachedNode = SerdeFormat::Bitcode.deserialize(&bytes).unwrap();
     assert_eq!(decoded, detached);
@@ -610,8 +594,8 @@ fn a_detached_node_restores_its_wiring_and_malformed_records_are_refused() {
         "a refused attach leaves the graph alone"
     );
 
-    // A ghost on an input the record binds is wiring there too: the attach is refused before
-    // the node goes in, where it once left a live binding and a ghost on one input.
+    // A ghost on an input the record binds is wiring there too: the attach is refused before the
+    // node goes in.
     let detached = g.graph_mut().detach_node(sum);
     g.graph_mut().set_input_state(
         first,
@@ -757,8 +741,7 @@ fn loading_rejects_a_corrupt_graph() {
         Err(GraphValidationError::NilNodeId)
     ));
 
-    // Bindings decode from a sequence into a map, so a repeated input port is
-    // caught during decode rather than by validation after it.
+    // Bindings decode from a sequence into a map, so a repeated input port is caught in the decode.
     let encoded = ser::to_string(&TestGraph::sample().graph()).unwrap();
     let mut wire: WireGraph = ron::from_str(&encoded).expect("the wire shape still matches");
     wire.wiring.bindings.push(wire.wiring.bindings[0].clone());
@@ -814,10 +797,9 @@ fn ghost(g: &mut TestGraph, name: &str, reason: DetachReason) -> NodeId {
     node_id
 }
 
-/// A wire between two ghost nodes is kept once among the graph's ghosts, so either of them
-/// returning alone leaves it a ghost and makes live the wires whose other end is a node; the
-/// other returning then restores the rest, and the graph is the one it was. Before, the ghost
-/// detached first held the wire and lost it when it returned alone.
+/// A wire between two ghost nodes is kept once among the graph's ghosts, so either returning
+/// alone leaves it a ghost and makes live the wires whose other end is a node; the other
+/// returning restores the rest.
 #[test]
 fn a_wire_between_two_ghost_nodes_outlives_either_returning_alone() {
     for first in ["sum", "mult"] {
@@ -874,7 +856,6 @@ fn a_wire_between_two_ghost_nodes_outlives_either_returning_alone() {
         let mut restore = |g: &mut TestGraph, name: &str, wires: &[(InputPort, Binding)]| {
             let (_, node_id, func) = funcs.iter_mut().find(|(held, ..)| *held == name).unwrap();
             g.library.add(func.take().unwrap());
-            // The node comes back, then each ghost on it in the order the graph keeps them.
             let mut wires = wires.to_vec();
             wires.sort_unstable_by_key(|(port, _)| *port);
             let mut restored: Vec<Repair> = wires
@@ -914,12 +895,11 @@ fn a_wire_between_two_ghost_nodes_outlives_either_returning_alone() {
     }
 }
 
-/// A load repairs the ghosts a file breaks: a ghost node saved under a node's id goes and the
-/// node stays; a ghost saved on a bound input goes; a ghost that names a node the graph holds as
-/// neither goes; and live wiring that names a ghost node becomes a ghost. Live wiring is repaired
-/// first, so on `Print`'s input, wired live from a node the file lacks and as a ghost from one it
-/// keeps, the live wire goes and the ghost stays. A ghost saved of a
-/// subscription the graph has made goes the same way
+/// A load repairs the ghosts a file breaks: a ghost node saved under a node's id goes; a ghost
+/// saved on a bound input goes; a ghost naming a node the graph holds as neither goes; and live
+/// wiring naming a ghost node becomes a ghost. Live wiring is repaired first, so on `Print`'s
+/// input, wired live from a node the file lacks and as a ghost from one it keeps, the live wire
+/// goes and the ghost stays. A ghost saved of a subscription the graph has made goes likewise
 /// ([`a_ghost_is_held_to_admission_and_the_loop_check`]).
 #[test]
 fn a_load_repairs_the_ghosts_a_file_breaks() {
@@ -1367,11 +1347,10 @@ fn admit_refuses_undeclared_ports_events_and_a_self_subscription() {
 }
 
 /// A saved node's wiring names ports by id, so a func's ports may change under it: a load keeps
-/// every binding whose port is still declared and still admits it, and makes a ghost of the
-/// rest, each reported. A port gained leaves the node's wiring as it was, the new input unbound;
-/// a rename and a reorder change nothing; a port that leaves strands its own binding alone; a
-/// retype strands what the new type does not take. A ghost is live again at the load that finds
-/// its port and type back.
+/// every binding whose port is still declared and still admits it, and makes a reported ghost of
+/// the rest. A port gained leaves the wiring as it was; a rename and a reorder change nothing; a
+/// port that leaves or a retype strands its own binding alone. A ghost is live again at the load
+/// that finds its port and type back.
 #[test]
 fn a_func_whose_ports_change_keeps_each_binding_its_ports_still_admit() {
     let fixture = || {
@@ -1493,12 +1472,11 @@ fn a_func_whose_ports_change_keeps_each_binding_its_ports_still_admit() {
 }
 
 /// The manifest of a save is what each func declared then, and a load reads it to tell what
-/// changed. A port that left strands what you set on it as a ghost that keeps the port's name
-/// and type, and the default nobody set goes; an output and an event that left name themselves
-/// on the ghosts that read them. A port gained takes its default as on a new node, and so does
-/// an input whose old default the new type refuses, while an input you cleared stays cleared.
-/// With no manifest a load knows none of it. A ghost node holds what its func declared, and
-/// when the func returns changed it is read as the manifest was.
+/// changed. A port that left strands what you set on it as a ghost keeping the port's name and
+/// type, and the default nobody set goes. A port gained takes its default as on a new node, as
+/// does an input whose old default the new type refuses; an input you cleared stays cleared.
+/// With no manifest a load knows none of it. A ghost node holds what its func declared, read as
+/// the manifest was when the func returns changed.
 #[test]
 fn a_manifest_tells_a_load_what_each_func_declared() {
     let fixture = || {
@@ -1829,8 +1807,8 @@ fn resolve_finds_a_nodes_declaration_or_says_why_not() {
 
 /// A reconcile takes out of the live tables exactly what the library cannot hold, reports each
 /// change in a fixed order, keeps as a ghost each node its scope does not resolve and each
-/// binding and subscription a library could bring back, removes what none could, and leaves a
-/// graph that validates and compiles. `Null` stays on an optional input.
+/// binding and subscription a library could bring back, and leaves a graph that validates and
+/// compiles. `Null` stays on an optional input.
 #[test]
 fn reconcile_keeps_as_ghosts_what_the_library_cannot_hold() {
     let mut g = TestGraph::new();
@@ -1880,8 +1858,7 @@ fn reconcile_keeps_as_ghosts_what_the_library_cannot_hold() {
         .main_mut()
         .nodes
         .insert(NodeId::nil(), Node::from(src_func));
-    // A ghost node under the nil id that would resolve, which the load once attached and
-    // panicked on.
+    // A ghost node under the nil id that would resolve.
     g.graphs.main_mut().ghost_nodes.insert(
         NodeId::nil(),
         GhostNode {

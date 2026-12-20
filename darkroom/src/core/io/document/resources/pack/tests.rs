@@ -9,8 +9,8 @@ use crate::core::io::document::resources::pack::{PackedInput, pack};
 
 /// A node reading one file on input 1 and several on 2, writing one on 3, and reading a folder on
 /// 4: a pack copies `a.png` and `b.png` once each into `<digest>/<name>`, read-only, and names the
-/// copies on the two reading inputs alone, `a.png`'s twice-named copy once, and none in a locked
-/// compound; a second pack finds every file in the folder and changes nothing.
+/// copies on the two reading inputs alone, none in a locked compound; a second pack finds every
+/// file in the folder and changes nothing.
 #[test]
 fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
     let dir = TempDir::new("darkroom-pack");

@@ -13,7 +13,6 @@ use crate::star_detection::resources::DetectionResources;
 use crate::star_detection::star_detection_config::bg_config::BgConfig;
 use common::USize2;
 
-/// A uniform `BgEstimate` of constant background and noise.
 pub(crate) fn uniform(size: USize2, bg: f32, noise: f32) -> BgEstimate {
     BgEstimate {
         bg: Pooled::loose(MeshSurface::uniform(bg, size), ()),
@@ -27,9 +26,8 @@ pub(crate) fn uniform(size: USize2, bg: f32, noise: f32) -> BgEstimate {
 }
 
 /// Run the real background estimator over `pixels`, managing the buffer pool for the caller,
-/// with `config`'s refinement when it asks for one, on the unfiltered residual.
-///
-/// The counterpart to [`uniform`]: that one hands back a flat map, this one measures the image.
+/// with `config`'s refinement when it asks for one, on the unfiltered residual. The counterpart
+/// to [`uniform`], which hands back a flat map.
 pub(crate) fn estimate(pixels: &Buffer2<f32>, config: &BgConfig) -> BgEstimate {
     let mut pool = DetectionResources::new(pixels.size());
     estimate_in(pixels, config, &mut pool)
@@ -58,7 +56,6 @@ pub(crate) fn estimate_in(
 mod tests {
     use crate::internals::synthetic::bg_map::*;
 
-    /// Every pixel of a uniform estimate reads its two values exactly.
     #[test]
     fn uniform_fills_both_the_background_and_noise_planes() {
         let bg = uniform(USize2::new(100, 70), 0.1, 0.01);

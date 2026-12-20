@@ -1,11 +1,8 @@
-//! [`ProductError`]: why a stack product file does not read.
-
 use std::path::PathBuf;
 
 use crate::io::error::ImageError;
 use crate::io::fits::lumos_extension::LumosExtension;
 
-/// What a FITS file read as a stack product breaks of the product's format.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProductRefusal {
     /// The primary HDU is not a Lumos linear image that states a product version.

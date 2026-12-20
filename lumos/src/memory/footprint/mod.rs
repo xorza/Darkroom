@@ -10,7 +10,6 @@ pub(crate) struct Footprint {
 }
 
 impl Footprint {
-    /// A frame of `bytes`, which nothing has worked on yet.
     pub(crate) const fn kept(bytes: usize) -> Self {
         Self {
             kept: bytes,
@@ -43,7 +42,6 @@ impl Footprint {
         }
     }
 
-    /// What the way holds beyond what it keeps at its end.
     pub(crate) const fn transient(self) -> usize {
         self.peak.saturating_sub(self.kept)
     }

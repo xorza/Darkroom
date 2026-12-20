@@ -30,10 +30,10 @@ use crate::star_detection::star_detection_config::measurement_config::Measuremen
 use crate::star_detection::star_detector::stages::detect::internals::detect_stars_test;
 use common::USizeRect2;
 
-/// The FWHM most fixtures here are built at: σ = 2.5 → 2.3548 · 2.5 = 5.887.
+/// The FWHM most fixtures are built at: σ = 2.5 → 2.3548 · 2.5 = 5.887.
 const TEST_EXPECTED_FWHM: f32 = 5.9;
 
-/// The stamp `measure_star` would use at [`TEST_EXPECTED_FWHM`]: ceil(1.75 · 5.9) = 11.
+/// ceil(1.75 · 5.9) = 11.
 const TEST_STAMP_RADIUS: usize = measure_grid::stamp_radius(TEST_EXPECTED_FWHM);
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
@@ -42,7 +42,7 @@ use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 ///
 /// The samples are f32, each rounded by up to 2⁻²⁴ ≈ 6e-8 of its value; through the fit that
 /// rounding moves the covariance by at most 1.6e-7 px² over the fixtures here (measured), so 1e-6
-/// holds it with room while staying far below any width error worth reporting.
+/// holds it with room.
 const EXACT_FIT_PX2: f64 = 1e-6;
 
 /// The background `measure_star` measures against where no annulus measured the sky: no offset,
@@ -88,12 +88,10 @@ impl MomentReading {
     }
 }
 
-/// A saturation mask with no pixel set, the size of `pixels`.
 fn unsaturated(pixels: &Buffer2<f32>) -> BitBuffer2 {
     BitBuffer2::new_filled(pixels.size(), false)
 }
 
-/// A frame as the measurement stage sees it: the residual, the sky noise, and no saturation.
 #[derive(Debug)]
 struct Measured {
     residual: Buffer2<f32>,
@@ -102,7 +100,6 @@ struct Measured {
 }
 
 impl Measured {
-    /// `pixels` less `bg`.
     fn of(pixels: &Buffer2<f32>, bg: &BgEstimate) -> Self {
         Self {
             residual: bg.residual_of(pixels),
@@ -111,7 +108,6 @@ impl Measured {
         }
     }
 
-    /// `pixels` less a flat sky of `level`, with noise `noise`.
     fn flat(pixels: &Buffer2<f32>, level: f32, noise: f32) -> Self {
         let size = pixels.size();
         Self::of(pixels, &bg_map::uniform(size, level, noise))
@@ -132,7 +128,6 @@ impl Measured {
         }
     }
 
-    /// `measure_star` on `region` with the grid of `expected_fwhm`, as the measure stage runs it.
     fn measure(
         &self,
         region: &Region,
@@ -153,8 +148,6 @@ impl Measured {
         )
     }
 
-    /// The windowed centroid from `start` with the grid of `expected_fwhm`, the global sky, the
-    /// test noise of 0.01 and no noise model.
     fn windowed(&self, start: DVec2, expected_fwhm: f32) -> Option<WindowedCentroid> {
         WindowedCentroid::measure(
             &self.residual,
@@ -170,8 +163,6 @@ impl Measured {
         )
     }
 
-    /// [`moment_star`] at `pos` over a stamp of `radius`, with the global sky, no gain and the PSF
-    /// of [`TEST_EXPECTED_FWHM`].
     fn compute(&self, pos: DVec2, radius: usize) -> Option<Star> {
         moment_star(
             StampAt {

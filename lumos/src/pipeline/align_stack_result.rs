@@ -8,7 +8,6 @@ use crate::star_detection::star_detector::detection_result::DetectionDiagnostics
 /// one is the reference — the pipeline alone builds one.
 #[derive(Debug)]
 pub struct AlignStackResult {
-    /// The combined image and its ancillary per-pixel science planes.
     pub product: StackProduct,
     lights: Vec<LightOutcome>,
 }
@@ -21,7 +20,6 @@ pub struct LightOutcome {
 }
 
 impl AlignStackResult {
-    /// The result of `lights`, in input order, exactly one of them the reference.
     pub(crate) fn new(product: StackProduct, lights: Vec<LightOutcome>) -> Self {
         let references = lights
             .iter()
@@ -37,7 +35,6 @@ impl AlignStackResult {
         &self.lights
     }
 
-    /// The input index of the alignment reference.
     pub fn reference(&self) -> usize {
         self.lights
             .iter()
@@ -45,7 +42,6 @@ impl AlignStackResult {
             .expect("a registered stack has one reference")
     }
 
-    /// The number of lights combined into the stack, the reference included.
     pub fn stacked_count(&self) -> usize {
         self.lights
             .iter()
@@ -53,7 +49,6 @@ impl AlignStackResult {
             .count()
     }
 
-    /// The input indices dropped because registration failed, ascending.
     pub fn dropped(&self) -> impl Iterator<Item = usize> + '_ {
         self.lights
             .iter()

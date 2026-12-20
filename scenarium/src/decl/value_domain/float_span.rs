@@ -87,8 +87,7 @@ impl FloatSpan {
         self.max
     }
 
-    /// Whether `value` lies in the span, its ends included; NaN and an infinity lie in none, as
-    /// the span holds finite floats alone.
+    /// Whether `value` lies in the span, its ends included; NaN and infinities lie in none.
     pub const fn contains(self, value: f64) -> bool {
         value.is_finite()
             && value >= self.min
@@ -108,8 +107,7 @@ impl FloatSpan {
     }
 
     /// How far along a span with both ends `value` sits, 0 at the floor and 1 at the ceiling,
-    /// held to that; `None` for a span with no ceiling, which has no far end to measure to, and
-    /// for NaN, which sits nowhere.
+    /// held to that; `None` for a span with no ceiling and for NaN.
     pub fn fraction(self, value: f64) -> Option<f64> {
         let max = self.max?;
         if value.is_nan() {

@@ -13,10 +13,9 @@ use crate::math::{statistics, sum};
 /// Scratch space a sigma-clip pass borrows for its per-value deviations.
 ///
 /// One clip serves both buffer kinds: the tiled background reuses one heap `Vec` across thousands
-/// of tiles, while the centroid measure loop runs per star inside a rayon fold and must not
-/// allocate. Contents are never read before being written, so only the length matters.
+/// of tiles, while the per-star centroid loop inside a rayon fold must not allocate. Contents are
+/// never read before being written, so only the length matters.
 pub(crate) trait DeviationScratch {
-    /// Yield exactly `len` elements to write into.
     fn sized_to(&mut self, len: usize) -> &mut [f32];
 }
 
@@ -37,19 +36,16 @@ impl<const N: usize> DeviationScratch for ArrayVec<f32, N> {
     }
 }
 
-/// Statistics of the sigma-clip survivors, from [`ClippedStats::sigma_clipped`].
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ClippedStats {
     pub(crate) median: f32,
-    /// MAD-based sigma of the survivors, with the small-sample factor at their count.
     pub(crate) sigma: f32,
     /// Mean of the survivors. With the median it exposes the residual skew of the clipped
-    /// distribution — what SExtractor's Pearson mode estimator corrects for.
+    /// distribution, which SExtractor's Pearson mode estimator corrects for.
     pub(crate) mean: f32,
 }
 
 impl ClippedStats {
-    /// Widen a clip pass's estimate with the mean of the same survivors.
     fn from_median_mad(location: MedianMad, mean: f32) -> Self {
         Self {
             median: location.median,
@@ -61,7 +57,7 @@ impl ClippedStats {
     /// Sigma-clipped median, MAD-sigma and mean of `values`, under `clip`.
     ///
     /// `values` must be non-empty and NaN-free, as a NaN never passes the clip's band and so has no
-    /// place among the survivors whose mean this reports, and is reordered in place.
+    /// place among the survivors, and is reordered in place.
     ///
     /// `deviations` is borrowed scratch, overwritten in full and sized by [`DeviationScratch`], so
     /// a heap caller can reuse one `Vec` and a stamp-sized caller keep its scratch on the stack.
@@ -88,7 +84,6 @@ pub(crate) struct SigmaClip {
     pub(crate) iterations: usize,
 }
 
-/// What one clip pass found.
 #[derive(Debug)]
 enum ClipPass {
     /// No value was clipped, or the spread is below what the data can resolve: the final location.
@@ -107,8 +102,8 @@ struct Clipping<'a, D> {
 }
 
 impl<D: Fn(i32) -> f32 + Copy> Clipping<'_, D> {
-    /// Iteratively clip the values, `iterations` passes at most at `kappa` σ, then measure what
-    /// survived: the first `count` keys.
+    /// Iteratively clip the values, `iterations` passes at most at `kappa` σ, then measure the
+    /// first `count` keys that survived.
     fn clip(mut self, clip: SigmaClip) -> MedianMad {
         let SigmaClip { kappa, iterations } = clip;
         let (mut len, mut boundary) = (self.keys.len(), 0);
@@ -172,7 +167,6 @@ impl<D: Fn(i32) -> f32 + Copy> Clipping<'_, D> {
         }
     }
 
-    /// The median and MAD of the first `len` values, under the total order.
     fn location(&mut self, len: usize, boundary: usize) -> MedianMad {
         debug_assert!(len > 0 && self.deviations.len() == self.keys.len());
         let median = statistics::median_of_partitioned_keys::<f32>(&mut self.keys[..len], boundary);
@@ -184,7 +178,6 @@ impl<D: Fn(i32) -> f32 + Copy> Clipping<'_, D> {
         }
     }
 
-    /// `|x − median|` for each of the first `len` values.
     fn fill_deviations(&mut self, len: usize, median: f32) {
         for (deviation, &key) in self.deviations[..len].iter_mut().zip(&self.keys[..len]) {
             *deviation = ((self.decode)(key) - median).abs();
@@ -194,8 +187,8 @@ impl<D: Fn(i32) -> f32 + Copy> Clipping<'_, D> {
 
 /// Iteratively clip `values`, then measure what survived.
 ///
-/// `deviations` must already be `values.len()` long — [`ClippedStats::sigma_clipped`] sizes it
-/// through [`DeviationScratch`], and everything after the sizing lives here.
+/// `deviations` must already be `values.len()` long: [`ClippedStats::sigma_clipped`] sizes it
+/// through [`DeviationScratch`].
 fn sigma_clipped_core(values: &mut [f32], deviations: &mut [f32], clip: SigmaClip) -> ClippedStats {
     // The values are clipped as their total-order keys, mapped at most once each way: each pass
     // selects twice, and the keys select with nothing mapped. Keys left unmapped are the values'

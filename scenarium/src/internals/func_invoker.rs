@@ -8,12 +8,11 @@ use crate::runtime::any_state::AnyState;
 use crate::runtime::ctx_manager::CtxManager;
 use crate::runtime::shared_any_state::SharedAnyState;
 
-/// The collaborators a lambda is handed (context, the node's state, its shared event state, the
-/// per-output demand, a buffer to write into), held so a body's own arithmetic can be tested
-/// without a graph, schedule or cache.
+/// The collaborators a lambda is handed (context, node state, shared event state, per-output
+/// demand, an output buffer), held so a body can be tested without a graph, schedule or cache.
 ///
-/// **State persists across calls**, as a node's does across runs: two calls on one invoker see
-/// the same [`AnyState`] and [`SharedAnyState`]. A node with no history needs a new invoker.
+/// **State persists across calls**, as a node's does across runs; a node with no history needs
+/// a new invoker.
 #[derive(Debug, Default)]
 pub struct FuncInvoker {
     ctx: CtxManager,

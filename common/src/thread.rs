@@ -9,12 +9,9 @@ use std::thread::{self, Builder, JoinHandle, ScopedJoinHandle};
 use crate::platform;
 
 /// The longest name every system keeps whole: Linux cuts one at 15 bytes
-/// ([pthread_setname_np(3)](https://man7.org/linux/man-pages/man3/pthread_setname_np.3.html)), and
-/// [`running`] reads the names back from the system.
+/// ([pthread_setname_np(3)](https://man7.org/linux/man-pages/man3/pthread_setname_np.3.html)).
 const NAME_LEN_MAX: usize = 15;
 
-/// `name`, which every system keeps whole.
-///
 /// # Panics
 ///
 /// Past 15 bytes.
@@ -39,7 +36,6 @@ pub fn running() -> BTreeMap<String, usize> {
     counts
 }
 
-/// Run `body` on a new thread named `name`, of at most 15 bytes.
 pub fn spawn<T: Send + 'static>(
     name: impl Into<String>,
     body: impl FnOnce() -> T + Send + 'static,
@@ -52,12 +48,11 @@ pub fn spawn<T: Send + 'static>(
 }
 
 /// `body` with a [`Scope`] its threads borrow from; every thread spawned in it is joined before
-/// this returns, as `std::thread::scope` joins them.
+/// this returns, as `std::thread::scope` does.
 pub fn scope<'env, T>(body: impl for<'scope> FnOnce(&Scope<'scope, 'env>) -> T) -> T {
     thread::scope(|inner| body(&Scope { inner }))
 }
 
-/// The threads a [`scope`] joins.
 #[derive(Debug)]
 pub struct Scope<'scope, 'env> {
     inner: &'scope thread::Scope<'scope, 'env>,
@@ -87,7 +82,6 @@ mod tests {
 
     use crate::thread;
 
-    /// Each running thread counts under its name, and one that ended does not.
     #[test]
     fn the_running_threads_count_by_name() {
         alone(|| {
@@ -119,7 +113,6 @@ mod tests {
         });
     }
 
-    /// 15 bytes name a thread, and 16 are refused on every system.
     #[test]
     fn a_name_is_one_every_system_keeps() {
         thread::spawn("fifteen-letters", || ()).join().unwrap();

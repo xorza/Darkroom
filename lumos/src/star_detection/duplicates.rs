@@ -33,14 +33,13 @@ impl Duplicates {
     /// by flux descending (as `FilterOutcome::from_stars` does via `sort_by_flux`) for the first
     /// kept to be the brightest.
     ///
-    /// One pass in input order over the stars sorted by their cell of side `min_separation`, each
-    /// cell's run in input order: a star reads the earlier stars of its own and the eight
-    /// neighbouring cells, found by binary search, so the cost is O(n log n) at any count and the
-    /// memory one entry per star, where a dense grid would cost the field's area.
+    /// One pass in input order over the stars sorted by cell of side `min_separation`: a star
+    /// reads the earlier stars of its own and the eight neighbouring cells, found by binary
+    /// search, so the cost is O(n log n) and the memory one entry per star, where a dense grid
+    /// would cost the field's area.
     ///
-    /// Deliberately not `registration::kd_tree::KdTree`, which is the crate's other spatial index:
-    /// its radius queries return the stars after a star as well as before it, and the pass needs
-    /// only those before.
+    /// Not `registration::kd_tree::KdTree`: its radius queries return the stars after a star as
+    /// well as before it, and the pass needs only those before.
     pub(crate) fn remove(&mut self, stars: &mut Vec<Star>, min_separation: f32) -> usize {
         // A pair is a duplicate only when strictly closer than `min_separation`, so a separation of
         // zero removes nothing. Said here rather than reached: the cells would divide by it.

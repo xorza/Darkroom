@@ -12,7 +12,6 @@ use glam::Vec2;
 
 use crate::gui::theme::Theme;
 
-/// The theme's base text restyled to `px`.
 pub(crate) fn sized_text(ui: &Ui, px: f32) -> TextStyle {
     TextStyle {
         font_size: px,
@@ -28,13 +27,11 @@ pub(crate) fn colored_text(ui: &Ui, color: RgbaF32, px: f32) -> TextStyle {
     }
 }
 
-/// [`colored_text`] in the shared de-emphasized ink — the common
-/// readout/label style.
+/// [`colored_text`] in the shared de-emphasized ink, the common readout/label style.
 pub(crate) fn muted_text(ui: &Ui, theme: &Theme, px: f32) -> TextStyle {
     colored_text(ui, theme.ink.muted, px)
 }
 
-/// The body tier, the size every row label and value reads at.
 pub(crate) fn body_text(ui: &Ui, theme: &Theme) -> TextStyle {
     sized_text(ui, theme.font.body)
 }
@@ -62,8 +59,7 @@ pub(crate) fn figure_text(ui: &Ui, theme: &Theme) -> TextStyle {
     mono_text(ui, theme.font.caption)
 }
 
-/// [`sized_text`] in the monospace family — tabular readouts (byte figures,
-/// dimensions) that should hold a column rather than proportionally kern.
+/// [`sized_text`] in the monospace family, for tabular readouts that should hold a column.
 pub(crate) fn mono_text(ui: &Ui, px: f32) -> TextStyle {
     TextStyle {
         family: FontFamily::MONO,
@@ -94,7 +90,6 @@ pub(crate) const fn around(center: Vec2, r: f32) -> Rect {
     Rect::new(center.x - r, center.y - r, 2.0 * r, 2.0 * r)
 }
 
-/// A small circle of radius `r` centered on `center`, for the caller to fill.
 pub(crate) const fn dot(center: Vec2, r: f32) -> CircleShape {
     Shape::circle().at(around(center, r))
 }
@@ -110,8 +105,8 @@ pub(crate) fn dot_cell(ui: &mut Ui, salt: &'static str, theme: &Theme, hue: Rgba
         .show(ui);
 }
 
-/// An empty stretch panel pushing the following hstack siblings to the
-/// far edge. `salt` keeps sibling spacers' ids distinct.
+/// An empty stretch panel pushing the following hstack siblings to the far edge; `salt` keeps
+/// sibling spacers' ids distinct.
 pub(crate) fn hspacer(ui: &mut Ui, salt: &'static str) {
     Block::new().id_salt(salt).size(SizeSpec::FILL_W).show(ui);
 }
@@ -143,12 +138,9 @@ pub(crate) const fn flush_button(unselected: StatefulLook, selected: StatefulLoo
 }
 
 /// Shows `tooltip` as a hover tooltip anchored to the widget whose response is `trigger`; `None`
-/// records none. Shared by every chip, icon button and port glyph that pairs a widget with a
-/// hover tooltip.
-///
-/// `Option` rather than an empty-string sentinel: "no tooltip" differs from "a blank tooltip".
-/// A `&'static str` stays borrowed until the bubble records, and a [`fmt!`](palantir::fmt) one is
-/// already in the pass's arena.
+/// records none. `Option` rather than an empty-string sentinel: "no tooltip" differs from "a blank
+/// tooltip". A `&'static str` stays borrowed until the bubble records, and a
+/// [`fmt!`](palantir::fmt) one is already in the pass's arena.
 pub(crate) fn tooltip_after<'a>(
     ui: &mut Ui,
     trigger: &'a Response,

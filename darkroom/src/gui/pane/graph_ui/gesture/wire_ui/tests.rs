@@ -19,9 +19,8 @@ fn committing_a_same_kind_pair_is_a_broken_invariant_not_a_silent_drop() {
     );
 }
 
-/// The snap filter reads the input's type against the output's, whichever end
-/// the drag started from: an `Any` input takes an `Int` output, and a `String`
-/// input does not.
+/// The snap filter reads the input's type against the output's, whichever end the drag started
+/// from: an `Any` input takes an `Int` output, and a `String` input does not.
 #[test]
 fn the_snap_type_check_reads_the_input_against_the_output_from_either_end() {
     let mut g = TestGraph::new();
@@ -49,11 +48,10 @@ fn the_snap_type_check_reads_the_input_against_the_output_from_either_end() {
     }
 }
 
-/// Undo runs before the canvas input stage, so the node a wire grew out of can vanish
-/// mid-drag. The gesture has to let go: until then `GraphCtx::port_type` reports the start as
-/// untyped, which `scan_snap_target` reads as "compatible with anything", so a stranded wire
-/// would snap onto ports it should never accept. Held over the other node's input, its release
-/// then binds nothing.
+/// Undo runs before the canvas input stage, so the node a wire grew out of can vanish mid-drag.
+/// The gesture has to let go: until then `GraphCtx::port_type` reports the start as untyped, which
+/// `scan_snap_target` reads as "compatible with anything", so a stranded wire would snap onto
+/// ports it should never accept. Held over the other node's input, its release binds nothing.
 #[test]
 fn a_wire_drops_when_its_start_node_leaves_the_scene() {
     use palantir::PointerButton;
@@ -81,12 +79,10 @@ fn a_wire_drops_when_its_start_node_leaves_the_scene() {
     assert!(h.frame().is_empty(), "and its release binds nothing");
 }
 
-/// A bare drag off an output port onto a compatible input commits the bind.
-///
-/// Drives the whole `GlyphDrag` lifecycle through real input: the latch off the port layer's
-/// drag edge, the per-frame snap scan (a geometry hit test, as palantir hides `hovered` from
-/// every widget but the drag-capture owner), and the release edge, the layer's `dragging` flag
-/// going false.
+/// A bare drag off an output port onto a compatible input commits the bind. Drives the whole
+/// `GlyphDrag` lifecycle through real input: the latch off the port layer's drag edge, the
+/// per-frame snap scan (a geometry hit test, as palantir hides `hovered` from every widget but the
+/// drag-capture owner), and the release edge, the layer's `dragging` flag going false.
 #[test]
 fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
     use palantir::PointerButton;
@@ -95,7 +91,6 @@ fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
     // check.
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
     let (producer, consumer) = (h.node(0), h.node(1));
-    // Two frames, so the port circles have widget ids and `CanvasGeometry` measured centers.
     h.prime(2);
 
     let source = wid::port_circle(GraphId::Main, PortRef::output(producer, PortId::new(1)));
@@ -123,9 +118,9 @@ fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
         "the release binds the port it snapped to, and nothing else: {released:?}"
     );
 
-    // The same gesture backwards, with the document holding the edge that release just
-    // described: consumer.out0 → producer.in0 would close the loop, so the wire must not snap
-    // and the release must commit nothing. The filter answers that off `Document::graph_for`.
+    // The same gesture backwards, with the document holding the edge that release just described:
+    // consumer.out0 → producer.in0 would close the loop, so the wire must not snap and the release
+    // must commit nothing. The filter answers that off `Document::graph_for`.
     h.document_mut().graphs.main_mut().set_input_binding(
         InputPort::new(consumer, PortId::new(1)),
         Binding::wire(producer, PortId::new(1)),

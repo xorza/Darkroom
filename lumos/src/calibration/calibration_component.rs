@@ -10,14 +10,11 @@ use crate::calibration::master_role::MasterRole;
 /// bundle can carry: one of the master frames, or the defect map derived from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalibrationComponent {
-    /// One of the four stacked master frames.
     Master(MasterRole),
-    /// Defect map derived from a dark, flat, or both.
     Defects,
 }
 
 impl CalibrationComponent {
-    /// The component's `EXTNAME` in a saved bundle.
     pub(crate) const fn extname(self) -> &'static str {
         match self {
             Self::Master(role) => role.extname(),

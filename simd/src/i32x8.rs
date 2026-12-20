@@ -25,7 +25,7 @@ pub trait I32x8:
 
     /// `self`'s lanes, then `high`'s, each in `[0, 65535]`, as `u16`. A lane outside it breaks the
     /// contract, which `Portable` asserts in a debug build; the other Isas then give an unspecified
-    /// value. Each Isa narrows with its cheapest instruction.
+    /// value.
     fn narrow_u16(self, high: Self) -> Self::U16;
 
     fn store(self, lanes: &mut [i32; I32_LANES]);

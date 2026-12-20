@@ -1,5 +1,4 @@
-//! [`DecodeConfig`]: how a file decodes, the one statement every decode and every cache keyed on
-//! one reads.
+//! [`DecodeConfig`]: how a file decodes, read by every decode and every cache keyed on one.
 
 use common::SerdeFormat;
 use serde::Serialize;
@@ -40,8 +39,7 @@ mod tests {
     use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsLoadConfig};
     use crate::io::null_policy::NullPolicy;
 
-    /// Each field moves the digest: two configurations that differ in one field alone digest
-    /// apart, and an equal one digests the same.
+    /// Each field moves the digest.
     #[test]
     fn each_field_moves_the_digest() {
         let base = DecodeConfig::default();

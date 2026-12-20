@@ -4,8 +4,8 @@ use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Formatter;
 
-/// A named way of filling a row. `seed` lets a caller draw several decorrelated rows of the same
-/// shape, which is what the three-row kernels need.
+/// A named way of filling a row. `seed` draws several decorrelated rows of one shape, as the
+/// three-row kernels need.
 pub(crate) struct DataShape {
     pub(crate) name: &'static str,
     pub(crate) fill: fn(usize, usize) -> Vec<f32>,

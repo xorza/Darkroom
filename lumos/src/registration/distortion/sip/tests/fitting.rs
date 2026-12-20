@@ -1,6 +1,6 @@
 use super::*;
 
-/// The 50 px grid over `[0, 1000]²` that the fits of a field and a linear part sample.
+/// The 50 px grid over `[0, 1000]²` the fits sample.
 const STEP_50: Grid = Grid {
     step: 50,
     ..Grid::DEFAULT
@@ -10,8 +10,8 @@ use crate::registration::transform::TransformType;
 use common::USize2;
 use std::f64::consts::PI;
 
-/// A fit needs three pairs per term against overfitting: orders 2 to 5 have 3, 7, 12 and 18 terms,
-/// so 9, 21, 36 and 54 pairs.
+/// A fit needs three pairs per term: orders 2 to 5 have 3, 7, 12 and 18 terms, so 9, 21, 36 and 54
+/// pairs.
 #[test]
 fn required_points_scale_with_order() {
     for (order, terms) in [
@@ -77,8 +77,7 @@ fn coincident_points_fit_nothing() {
 
 /// The largest correction over a grid on the frame, corners included: the barrel field's farthest
 /// point from the centre is a corner at `d = (−500, −500)`, where `|d|² = 500 000` and the
-/// correction `d·k·|d|²` is `(−25, −25)`, of size `25√2`. An undistorted field has none, and every
-/// coefficient of its fit is zero.
+/// correction `d·k·|d|²` is `(−25, −25)`, of size `25√2`. An undistorted field has none.
 #[test]
 fn max_correction_is_the_corner_correction() {
     let size = USize2::new(1000, 1000);
@@ -102,13 +101,13 @@ fn max_correction_is_the_corner_correction() {
 /// SIP corrects reference pixels before the transform, whatever the transform's linear part. The
 /// field is a radial distortion in the reference frame, `d(r) = (r − c)·k·|r − c|²` with
 /// `|d| ≤ 35 px`, carried through `T`: `t = T(r + d(r))`. A fit that took `t − T(r)` as the
-/// correction would leave `|(J − I)·d|` — 6 px at 10°, 70 px at 180°.
+/// correction would leave `|(J − I)·d|`: 6 px at 10°, 70 px at 180°.
 ///
 /// Up to affine, `T(r + c) = T(r) + J·c` and order 3 holds a cubic exactly, so what remains is
-/// rounding: coordinates of order 10³ resolved to `u·10³` ≈ 1e-13, amplified by the conditioning
-/// of the normalized design, far under 1e-8 px. For the homography the fit is first order: the
-/// second-order term `½·|∂²T|·|d|²`, with `|∂²T|` ≈ `2·|g|·|J|` ≈ 4e-6 per pixel, is at most
-/// 2.5e-3 px, and 1e-2 px holds it.
+/// rounding: coordinates of order 10³ resolved to `u·10³` ≈ 1e-13, amplified by the design's
+/// conditioning, far under 1e-8 px. For the homography the fit is first order: the second-order
+/// term `½·|∂²T|·|d|²`, with `|∂²T|` ≈ `2·|g|·|J|` ≈ 4e-6 per pixel, is at most 2.5e-3 px, and
+/// 1e-2 px holds it.
 #[test]
 fn sip_corrects_in_the_reference_frame_under_any_linear_part() {
     let cases = [
@@ -146,9 +145,8 @@ fn sip_corrects_in_the_reference_frame_under_any_linear_part() {
 
 /// Every linear part and its correction fitted together reach the joint optimum: a barrel field
 /// before a translation, a 10° rotation, a similarity and a sheared affine map, `t = T(r + d(r))`,
-/// comes back exactly — `T` and `d` to rounding — at uneven weights, which move nothing on exact
+/// comes back exactly (`T` and `d` to rounding) at uneven weights, which move nothing on exact
 /// pairs. Fitting the affine map first leaves part of the field in it, 1 px and more off the truth.
-/// The rotation's angle is the closed form's, `atan2(S, C)` of the vectors the correction leaves.
 #[test]
 fn each_linear_part_and_its_correction_fit_together() {
     let cases = [

@@ -1,8 +1,5 @@
-//! SIP distortion-recovery through the full `register()` path.
-//!
-//! `warping.rs` fits a SIP polynomial from explicit matched point pairs; this drives a known
-//! radial (barrel) optical distortion through `register()` end-to-end and verifies the SIP fit
-//! recovers it — the residuals collapse versus a linear-only registration of the same field.
+//! SIP distortion recovery through the full `register()` path: a known radial (barrel) distortion
+//! is recovered, the residuals collapsing versus a linear-only registration of the same field.
 
 use glam::DVec2;
 
@@ -16,12 +13,11 @@ use crate::registration::tests::helpers;
 use crate::registration::transform::{Transform, TransformType};
 use crate::registration::transform_model::{ModelChoice, TransformModel};
 
-/// A shift with a cubic barrel field before it, `d·1e-8·|d|²` about (512, 512) — 3 to 4 px at the
-/// corners — on 120 stars. With SIP of order 3 about the field's centre the warp is the field: GRIC
-/// takes the fewest parameters that fit it, a rotation and the correction, every pair is matched and
-/// the warp lands on every star and every point of the frame to rounding. Without SIP no transform
-/// follows the field: the robust fit keeps the pairs it can follow, 108 of the 120 (measured), and
-/// still leaves 0.22 px on them.
+/// A shift with a cubic barrel field before it, `d·1e-8·|d|²` about (512, 512), 3 to 4 px at the
+/// corners, on 120 stars. With SIP of order 3 about the field's centre the warp is the field: GRIC
+/// takes a rotation and the correction, every pair is matched and the warp lands on every star and
+/// point of the frame to rounding. Without SIP no transform follows the field: the robust fit keeps
+/// 108 of the 120 pairs (measured) and still leaves 0.22 px on them.
 #[test]
 fn register_with_sip_recovers_barrel_distortion() {
     let ref_pos = StarScatter {

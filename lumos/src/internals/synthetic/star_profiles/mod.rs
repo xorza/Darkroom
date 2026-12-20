@@ -1,23 +1,20 @@
 //! Star profile rendering for synthetic fixtures.
 //!
-//! A [`StarProfile`] is the analytic shape — Gaussian, elliptical Gaussian, or Moffat — and a
+//! A [`StarProfile`] is the analytic shape (Gaussian, elliptical Gaussian or Moffat) and a
 //! [`SyntheticStar`] binds one to a centre and a peak amplitude. This is the crate's only
 //! definition of those profiles; [`PsfModel`](crate::internals::synthetic::camera::PsfModel)
-//! layers flux normalization on top of it rather than re-deriving the math.
+//! layers flux normalization on top.
 //!
-//! A pixel records the profile's mean over its area, as a sensor whose pixels collect all the light
-//! that falls on them does: [`StarPixels`]. [`SyntheticStar::value_at`] is the profile at one
-//! point, for the shape alone.
+//! A pixel records the profile's mean over its area, as a sensor does: [`StarPixels`].
+//! [`SyntheticStar::value_at`] is the profile at one point.
 //!
 //! Two rendering modes, and the difference is load-bearing:
 //!
-//! - [`SyntheticStar::add_to`] visits only the pixels within [`StarProfile::radius`]. Populated
-//!   scenes need this — rendering 400 stars into a 6K frame cannot afford a full-frame loop per
-//!   star — and the truncation edge is far enough down the profile to be invisible to a detector.
-//! - [`SyntheticStar::add_exact`] and [`SyntheticStar::stamp`] visit every pixel. Fitting tests
-//!   need this: they assert that a fitter recovers the parameters that generated the data, so a
-//!   truncated wing is a systematic error they would otherwise have to widen their tolerances
-//!   to absorb.
+//! - [`SyntheticStar::add_to`] visits only the pixels within [`StarProfile::radius`], as a
+//!   full-frame loop per star is too slow for 400 stars in a 6K frame; the truncation edge is
+//!   invisible to a detector.
+//! - [`SyntheticStar::add_exact`] and [`SyntheticStar::stamp`] visit every pixel, so a fitting
+//!   test sees no truncated-wing systematic error.
 
 use common::Buffer2;
 use common::Libm;
@@ -156,12 +153,10 @@ impl SyntheticStar {
         }
     }
 
-    /// Radius past which this star contributes negligibly.
     pub(crate) fn radius(self) -> i32 {
         self.profile.radius()
     }
 
-    /// The profile at the point `(x, y)`.
     pub(crate) fn value_at(self, x: f32, y: f32) -> f32 {
         let (dx, dy) = (x - self.center.x, y - self.center.y);
         (f64::from(self.amplitude) * self.profile.shape_at(f64::from(dx), f64::from(dy))) as f32
@@ -174,7 +169,6 @@ impl SyntheticStar {
         }
     }
 
-    /// Add into `pixels`, visiting only the pixels within [`Self::radius`].
     #[expect(
         clippy::cast_sign_loss,
         reason = "synthetic fixtures are small images with non-negative coordinates"

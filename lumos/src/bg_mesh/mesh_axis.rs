@@ -1,10 +1,10 @@
 //! How a tile mesh cuts one image axis.
 
-/// One axis of a tile mesh: tiles of `tile_size` from the origin, the last one ending where the axis
+/// One axis of a tile mesh: tiles of `tile_size` from the origin, the last ending where the axis
 /// ends. A remainder of at least half a tile is a tile of its own, cut short as SExtractor's
-/// `BACK_SIZE` rule cuts it; a narrower one joins the tile before it, since a sliver of a few
-/// pixels measures its sky from too few of them, and on a mosaic may hold no pixel of a color. A
-/// tile's centre is the mean index of the pixels it holds, `(start + end − 1)/2`.
+/// `BACK_SIZE` rule cuts it; a narrower one joins the tile before it, as a sliver measures its sky
+/// from too few pixels and on a mosaic may hold none of a color. A tile's centre is the mean index
+/// of its pixels, `(start + end − 1)/2`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MeshAxis {
     extent: usize,
@@ -21,7 +21,6 @@ impl MeshAxis {
         Self { extent, tile_size }
     }
 
-    /// How many tiles cover the axis.
     pub(crate) const fn count(self) -> usize {
         let whole = self.extent / self.tile_size;
         let remainder = self.extent % self.tile_size;
@@ -32,12 +31,10 @@ impl MeshAxis {
         }
     }
 
-    /// The first pixel of tile `tile`.
     pub(crate) const fn start(self, tile: usize) -> usize {
         tile * self.tile_size
     }
 
-    /// One past the last pixel of tile `tile`.
     pub(crate) const fn end(self, tile: usize) -> usize {
         if tile + 1 == self.count() {
             self.extent
@@ -46,7 +43,6 @@ impl MeshAxis {
         }
     }
 
-    /// The mean index of the pixels tile `tile` holds.
     pub(crate) fn centre(self, tile: usize) -> f32 {
         (self.start(tile) + self.end(tile) - 1) as f32 * 0.5
     }

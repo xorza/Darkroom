@@ -83,7 +83,6 @@ struct Decoded {
     archive: Option<ZipArchive<File>>,
 }
 
-/// The document at `path` as its file holds it, in the format its bytes show.
 fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
     if DocumentFormat::of_path(path).is_none() {
         return Err(DocumentLoadError::InvalidExtension {
@@ -104,12 +103,12 @@ fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
         .read_to_end(&mut signature)
         .map_err(read)?;
     file.rewind().map_err(read)?;
-    // An archive is read where it lies, as the files it bundles may hold far more than the
-    // document limit; plain text is read whole.
+    // An archive is read where it lies, as its bundled files may exceed the document limit; plain
+    // text is read whole.
     let (ron, archive) = match DocumentFormat::of(&signature) {
         DocumentFormat::Ron => {
-            // One byte past the limit, so a file over it is told apart from one at it without
-            // trusting a size the file system reported before the read.
+            // One byte past the limit tells a file over it from one at it, without trusting a
+            // size the file system reported before the read.
             let mut bytes = Vec::new();
             file.take(MAX_DOCUMENT_BYTES + 1)
                 .read_to_end(&mut bytes)
@@ -138,7 +137,7 @@ fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
 }
 
 /// Write `document` to `path` in the format its extension names, with the manifest `library`
-/// gives its funcs and its paths as `paths` says: an archive bundles each file its resources
+/// gives its funcs and its paths as `paths` says. An archive bundles each file its resources
 /// folder holds that the document names.
 pub(crate) fn save(
     document: &Document,
@@ -242,8 +241,8 @@ fn write(
     })
 }
 
-/// Whether a `size`-byte document is within the limit — the one predicate a load and a save
-/// both hold a document to.
+/// Whether a `size`-byte document is within the limit, the one predicate a load and a save both
+/// hold a document to.
 const fn fits(size: u64) -> bool {
     size <= MAX_DOCUMENT_BYTES
 }

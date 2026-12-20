@@ -8,22 +8,20 @@ use glam::{DVec2, USizeVec2};
 use common::USize2;
 
 /// Input rows of slack on the strip an outline is cut by: far above the rounding of an outline's
-/// vertices — coordinates of 10⁵ pixels carry 10⁻¹¹ — and far below a pixel, so it scans no
-/// column more, while a pixel centred exactly on a vertex is not lost to that rounding.
+/// vertices (coordinates of 10⁵ pixels carry 10⁻¹¹) and far below a pixel, so a pixel centred
+/// exactly on a vertex is not lost to rounding and no column more is scanned.
 const STRIP_GUARD: f64 = 1e-6;
 
-/// A band's widened output rectangle taken back onto the input.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Outline {
-    /// A closed-form map's image, whose columns bound a scan.
     Corners(Corners),
-    /// A sampled SIP image, of which only the rows bound a scan, as `FrameSource::band_scan`
-    /// states: the least and the greatest input row it spans, widened by its reach.
+    /// A sampled SIP image, of which only the rows bound a scan (see `FrameSource::band_scan`):
+    /// the least and greatest input row it spans, widened by its reach.
     Rows([f64; 2]),
 }
 
 /// A closed-form map's image of a band's output rectangle: its four corners, and how far from the
-/// outline they close, in input pixels, a pixel whose drop reaches inside can lie.
+/// outline, in input pixels, a pixel whose drop reaches inside can lie.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Corners {
     pub(super) vertices: [DVec2; 4],
@@ -31,7 +29,6 @@ pub(super) struct Corners {
 }
 
 impl Outline {
-    /// The least and greatest input row the outline spans, widened by its reach.
     fn rows(&self) -> [f64; 2] {
         match self {
             Self::Corners(corners) => corners.rows(),
@@ -41,7 +38,6 @@ impl Outline {
 }
 
 impl Corners {
-    /// The least and greatest input row the outline spans, widened by its reach.
     fn rows(&self) -> [f64; 2] {
         let [first, last] = self.vertices.iter().fold(
             [f64::INFINITY, f64::NEG_INFINITY],
@@ -52,9 +48,9 @@ impl Corners {
 
     /// The input columns of row `row` within reach of the outline, on a frame `width` wide.
     ///
-    /// The outline bounds a region, so the region's widest point within the strip of rows a drop
-    /// reaches from `row` lies on the outline inside the strip, or where the outline crosses its
-    /// edges: the edges cut to the strip give the extent, for any outline, convex or not.
+    /// The region's widest point within the strip of rows a drop reaches from `row` lies on the
+    /// outline inside the strip, or where the outline crosses its edges: the edges cut to the
+    /// strip give the extent, for any outline, convex or not.
     #[expect(
         clippy::cast_sign_loss,
         reason = "each bound is held at 0 or above first, and the cast saturates at the top"
@@ -103,8 +99,7 @@ pub(super) struct BandScan {
 
 impl BandScan {
     /// The scan of a band of a frame of `size` whose output rectangle came back onto the input as
-    /// `outline`: every pixel when nothing bounds it, else the rows the outline spans and, where
-    /// they bound a scan, its columns.
+    /// `outline`: every pixel when nothing bounds it.
     #[expect(
         clippy::cast_sign_loss,
         reason = "each bound is held at 0 or above first, and the cast saturates at the top"
@@ -118,8 +113,7 @@ impl BandScan {
                 width,
             };
         };
-        // Saturating float casts, so a degenerate inverse (non-finite vertices) yields an empty
-        // range rather than a wild one.
+        // Saturating float casts: a degenerate inverse (non-finite vertices) yields an empty range.
         let [first, last] = outline.rows();
         let start = (first.floor().max(0.0) as usize).min(height);
         let end = (last.ceil() + 1.0).max(0.0) as usize;
@@ -133,12 +127,10 @@ impl BandScan {
         }
     }
 
-    /// The input rows the band scans.
     pub(super) fn rows(&self) -> Range<usize> {
         self.rows.clone()
     }
 
-    /// The input columns the band scans in `row`.
     pub(super) fn cols(&self, row: usize) -> Range<usize> {
         match &self.outline {
             Some(outline) => outline.cols(row, self.width),
@@ -146,7 +138,6 @@ impl BandScan {
         }
     }
 
-    /// Whether the band scans input pixel `pixel`.
     pub(super) fn contains(&self, pixel: USizeVec2) -> bool {
         self.rows.contains(&pixel.y) && self.cols(pixel.y).contains(&pixel.x)
     }

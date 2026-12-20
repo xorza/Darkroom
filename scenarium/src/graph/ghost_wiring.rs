@@ -3,8 +3,8 @@
 //! # Decisions
 //!
 //! - **Ghost wiring is the graph's, in tables of its own beside the live ones.** No reader of
-//!   the [`Wiring`](crate::Wiring) sees a ghost, as no reader of the nodes sees a ghost node. As Blender keeps an
-//!   undefined node's links in the tree
+//!   the [`Wiring`](crate::Wiring) sees a ghost, as none of the nodes sees a ghost node. As
+//!   Blender keeps an undefined node's links in the tree
 //!   ([undefined node](https://projects.blender.org/blender/blender/pulls/114783)) and Node-RED's
 //!   unknown node "preserves the original configuration and connections"
 //!   ([Unknown node](https://flowfuse.com/node-red/core-nodes/unknown/)). Refused: one table
@@ -14,14 +14,12 @@
 //!   both: the tables share no key ([`InputState`], [`SubscriptionState`]). An edit that binds
 //!   an input replaces its ghost, as a wire dropped on a wired input replaces the wire. Refused:
 //!   both on one input, where the load that could restore the ghost finds the input taken.
-//! - **A ghost port's name and type ride on its ghost.** A ghost holds them for an end no
-//!   declaration the graph can read gives: a port its node declares reads the declaration, and a
-//!   ghost node's port its saved one. An edit that brings a port back leaves its saved name on
-//!   the ghost, which the declaration outranks and the next load clears; no edit rewrites the
-//!   ghosts it does not touch. They go when the ghost goes, and an undo brings both back as one
-//!   value.
-//!   Refused: a table of lost ports for each node, which each removal has to prune and each undo
-//!   refill.
+//! - **A ghost port's name and type ride on its ghost**, for an end no declaration the graph can
+//!   read gives: a port its node declares reads the declaration, a ghost node's port its saved
+//!   one. An edit that brings a port back leaves its saved name on the ghost, which the
+//!   declaration outranks and the next load clears; no edit rewrites ghosts it does not touch.
+//!   They go when the ghost goes, and an undo brings both back as one value. Refused: a table of
+//!   lost ports for each node, which each removal has to prune and each undo refill.
 
 use std::collections::BTreeMap;
 use std::mem;
@@ -35,18 +33,16 @@ use crate::graph::subscription::Subscription;
 use crate::graph::wiring::{self, subscription_touches};
 use crate::identity::{EventPort, InputPort, NodeId, OutputPort, PortId};
 
-/// A binding a graph keeps and cannot hold: what was on an input, and the ports as they were
-/// where a node no longer declares them.
+/// A binding a graph keeps and cannot hold, with the ports as they were where a node no longer
+/// declares them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GhostBinding {
-    /// The input as it was, when no declaration the graph can read gives it: its node no
-    /// longer declares it, or is a ghost node that does not know it.
+    /// The input as it was, when no declaration the graph can read gives it.
     pub input: Option<SavedPort>,
     pub source: GhostSource,
 }
 
-/// What a ghost binding bound its input to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum GhostSource {
@@ -59,7 +55,6 @@ pub enum GhostSource {
 }
 
 impl GhostBinding {
-    /// The binding this was, and is again once the graph can hold it.
     pub fn binding(&self) -> Binding {
         match &self.source {
             GhostSource::Const(value) => Binding::Const(value.clone()),
@@ -67,7 +62,6 @@ impl GhostBinding {
         }
     }
 
-    /// The output a ghost wire reads, or `None` for a constant.
     pub const fn output(&self) -> Option<OutputPort> {
         match &self.source {
             GhostSource::Const(_) => None,
@@ -75,14 +69,12 @@ impl GhostBinding {
         }
     }
 
-    /// Whether this ghost, on `port`, touches a node `touches` holds, from either end.
     fn touches(&self, port: InputPort, touches: impl Fn(NodeId) -> bool) -> bool {
         touches(port.node_id) || self.output().is_some_and(|output| touches(output.node_id))
     }
 }
 
 impl From<Binding> for GhostBinding {
-    /// `binding` as a ghost with both of its ports declared where they are.
     fn from(binding: Binding) -> Self {
         Self {
             input: None,
@@ -97,19 +89,17 @@ impl From<Binding> for GhostBinding {
     }
 }
 
-/// A subscription a graph keeps and cannot hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GhostSubscription {
     /// The event as it was, when no declaration the graph can read gives it.
     pub event: Option<SavedEvent>,
-    /// The trigger as it was, likewise: an `Outputs` node's, named as the interface event it
+    /// The trigger as it was, likewise; an `Outputs` node's is named as the interface event it
     /// passed out.
     pub trigger: Option<SavedEvent>,
 }
 
-/// What one input holds: the value an edit of an input reads and writes, so no edit leaves a
-/// live binding and a ghost on one input.
+/// What one input holds, so no edit leaves a live binding and a ghost on one input.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputState {
     Unbound,
@@ -123,8 +113,7 @@ impl From<Option<Binding>> for InputState {
     }
 }
 
-/// Whether a subscription is made, kept as a ghost, or neither; [`InputState`] for an event
-/// edge.
+/// Whether a subscription is made, kept as a ghost, or neither; [`InputState`] for events.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SubscriptionState {
     Absent,
@@ -132,9 +121,8 @@ pub enum SubscriptionState {
     Ghost(GhostSubscription),
 }
 
-/// The bindings and subscriptions a graph keeps and cannot hold, in the shape of its live
-/// tables: a binding under the input it was on, a subscription under itself. Also what a
-/// removal takes out with a node: each ghost that touches it.
+/// The bindings and subscriptions a graph keeps and cannot hold, shaped like its live tables.
+/// Also what a removal takes out with a node: each ghost that touches it.
 ///
 /// Read through the methods here and written through [`Graph`](crate::Graph)'s, which keep it
 /// apart from the live tables.
@@ -158,18 +146,15 @@ impl GhostWiring {
         self.bindings.is_empty() && self.subscriptions.is_empty()
     }
 
-    /// The ghost on `port`, if one is kept there.
     pub fn binding(&self, port: InputPort) -> Option<&GhostBinding> {
         self.bindings.get(&port)
     }
 
-    /// The ghost bindings, in port order.
     pub fn bindings(&self) -> impl ExactSizeIterator<Item = (InputPort, &GhostBinding)> {
         self.bindings.iter().map(|(port, ghost)| (*port, ghost))
     }
 
-    /// The ghosts on `node_id`'s own inputs, in port-id order: one contiguous range, as an
-    /// input orders by its node first.
+    /// The ghosts on `node_id`'s own inputs, in port-id order: one contiguous range.
     pub fn bindings_on(&self, node_id: NodeId) -> impl Iterator<Item = (InputPort, &GhostBinding)> {
         self.bindings
             .range(InputPort::new(node_id, PortId::MIN)..)
@@ -178,7 +163,7 @@ impl GhostWiring {
     }
 
     /// The ghost subscriptions to `emitter`'s events, by event, then subscriber: one contiguous
-    /// range, as a subscription orders by its event's node first.
+    /// range.
     pub fn subscriptions_from(
         &self,
         emitter: NodeId,
@@ -189,7 +174,6 @@ impl GhostWiring {
             .map(|(subscription, ghost)| (*subscription, ghost))
     }
 
-    /// How many ghosts touch `node_id`, from either end.
     pub fn count_touching(&self, node_id: NodeId) -> usize {
         let touches = |id: NodeId| id == node_id;
         self.bindings
@@ -203,12 +187,10 @@ impl GhostWiring {
                 .count()
     }
 
-    /// The ghost of `subscription`, if one is kept.
     pub fn subscription(&self, subscription: Subscription) -> Option<&GhostSubscription> {
         self.subscriptions.get(&subscription)
     }
 
-    /// The ghost subscriptions, in the order the live ones keep.
     pub fn subscriptions(
         &self,
     ) -> impl ExactSizeIterator<Item = (Subscription, &GhostSubscription)> {
@@ -234,7 +216,6 @@ impl GhostWiring {
         })
     }
 
-    /// The ghost subscriptions that land on `subscriber`'s triggers, by event.
     pub fn subscriptions_to(
         &self,
         subscriber: NodeId,
@@ -243,8 +224,7 @@ impl GhostWiring {
             .filter(move |(subscription, _)| subscription.trigger.node_id == subscriber)
     }
 
-    /// Each ghost that touches any of `nodes`, from either end. `nodes` is ascending, each once:
-    /// one node is `&[node_id]`.
+    /// Each ghost that touches any of `nodes`, from either end. `nodes` is ascending, each once.
     #[must_use]
     pub fn touching(&self, nodes: &[NodeId]) -> Self {
         let touches = wiring::touches(nodes);
@@ -264,7 +244,6 @@ impl GhostWiring {
         }
     }
 
-    /// Take out each ghost that touches any of `nodes`, as [`Self::touching`] reads it.
     pub(crate) fn remove_touching(&mut self, nodes: &[NodeId]) -> Self {
         let touches = wiring::touches(nodes);
         let (bindings, kept) = mem::take(&mut self.bindings)
@@ -281,13 +260,12 @@ impl GhostWiring {
         }
     }
 
-    /// Add `other`'s, whose keys this holds none of.
+    /// Adds `other`'s, whose keys this holds none of.
     pub(super) fn extend(&mut self, other: Self) {
         self.bindings.extend(other.bindings);
         self.subscriptions.extend(other.subscriptions);
     }
 
-    /// Whether each ghost touches `node_id`: what a removal's record holds.
     pub(super) fn all_touch(&self, node_id: NodeId) -> bool {
         let touches = |id: NodeId| id == node_id;
         self.bindings

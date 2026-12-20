@@ -1,5 +1,4 @@
-//! [`CosmicRayDetector`]: single-frame cosmic-ray rejection, its working set kept from one frame
-//! to the next.
+//! [`CosmicRayDetector`]: single-frame cosmic-ray rejection, its working set kept across frames.
 
 use crate::bg_mesh::color_mesh::ColorMesh;
 use crate::calibration::cosmic_ray::bayer::{BayerDetection, BayerDetector};
@@ -13,11 +12,10 @@ use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::masked_plane::MaskedPlane;
 
-/// Detects and in-paints cosmic rays in calibrated mosaics, one at a time, keeping its planes and
-/// masks from one to the next, so a worker's later frames fault no new pages in.
+/// Detects and in-paints cosmic rays in calibrated mosaics one at a time, keeping its planes and
+/// masks between frames so a worker's later frames fault no new pages in.
 #[derive(Debug)]
 pub(crate) struct CosmicRayDetector {
-    /// A mono frame is scanned by its mono detector, a Bayer one phase by phase through it.
     bayer: BayerDetector,
 }
 
@@ -28,13 +26,12 @@ impl CosmicRayDetector {
         }
     }
 
-    /// Detect and in-paint cosmic rays in `image`, in place, under `config`, dispatching on its CFA
-    /// type (mono / Bayer), and flag every in-painted pixel [`QualityFlags::COSMIC_RAY`] and
-    /// [`QualityFlags::REPAIRED`]. Saturated star cores and pixels with no measurement are kept
-    /// out of detection, the background and every in-paint's sources, as [`KeptOut`] says.
-    /// Returns the number of CR pixels corrected, or an error, with the frame untouched, for an
-    /// X-Trans mosaic or when the parametric noise model needs an ADC step the frame does not
-    /// record.
+    /// Detect and in-paint cosmic rays in `image`, in place, under `config`, and flag every
+    /// in-painted pixel [`QualityFlags::COSMIC_RAY`] and [`QualityFlags::REPAIRED`]. Saturated star
+    /// cores and pixels with no measurement are kept out of detection, the background and every
+    /// in-paint's sources, as [`KeptOut`] says. Returns the number of pixels corrected, or an
+    /// error with the frame untouched, for an X-Trans mosaic or when the parametric noise model
+    /// needs an ADC step the frame does not record.
     pub(crate) fn reject(
         &mut self,
         image: &mut CfaImage,
@@ -45,7 +42,7 @@ impl CosmicRayDetector {
         let size = image.data().size();
         let kept_out = KeptOut::of(image.data(), image.flags());
         // Measured once, before any repair: a hit spoils a tile's statistics no more than a star
-        // does, and the mesh's clip and median filter are what keep both out.
+        // does, and the mesh's clip and median filter keep both out.
         let mesh = ColorMesh::measure(
             MaskedPlane {
                 pixels: image.data(),
@@ -59,7 +56,6 @@ impl CosmicRayDetector {
             mesh: &mesh,
             flat_gain: edit.flat_gain.map(|gain| &**gain),
         };
-        // Bayer is 2×2-periodic → four dense same-color planes; the mono detector runs per plane.
         let found = match layout {
             Layout::Bayer(pattern) => self.bayer.reject(
                 edit.data,

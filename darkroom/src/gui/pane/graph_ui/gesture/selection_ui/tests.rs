@@ -9,17 +9,13 @@ use crate::gui::pane::graph_ui::gesture::selection_ui::border;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 use crate::gui::theme::Theme;
 
-/// Escape cancels a rubber band: no `SetSelection`, and the next band
-/// starts from a clean base.
-///
-/// The canvas resolves cancel once per frame and hands it to each controller. A band still
-/// running after Esc would commit on release. The second band checks `RubberBand`'s `base`:
-/// leaving it behind would add the abandoned selection to the next drag.
+/// Escape cancels a rubber band: no `SetSelection`, and the next band starts from a clean base. A
+/// band still running after Esc would commit on release; the second band checks that `base` was
+/// not left behind to add the abandoned selection to the next drag.
 #[test]
 fn escape_cancels_a_rubber_band_and_leaves_no_residue() {
     use palantir::Key;
 
-    // Placed by id, far enough apart that a band can hold one node without the other.
     let fixture = DocumentFixture::probes(2);
     let (a, b) = (fixture.node(0), fixture.node(1));
     let mut h = CanvasHarness::new(
@@ -29,7 +25,6 @@ fn escape_cancels_a_rubber_band_and_leaves_no_residue() {
     );
     h.prime(2);
 
-    // Sweep bare canvas across both nodes, then cancel mid-drag.
     let empty = Vec2::new(20.0, 400.0);
     h.ui.press(empty, PointerButton::Left);
     h.frame();
@@ -49,8 +44,8 @@ fn escape_cancels_a_rubber_band_and_leaves_no_residue() {
     );
 
     // A fresh band over `a` alone must select exactly `a`; if the cancelled drag's `base`
-    // survived, `b` would ride along. The nodes sit at x = 40 and x = 400, so a sweep stopping
-    // at x = 150 reaches only the first; both bands start from the same empty patch below them.
+    // survived, `b` would ride along. The nodes sit at x = 40 and x = 400, so a sweep stopping at
+    // x = 150 reaches only the first.
     h.ui.press(empty, PointerButton::Left);
     h.frame();
     h.ui.drag_to(Vec2::new(150.0, 100.0));
@@ -67,12 +62,10 @@ fn escape_cancels_a_rubber_band_and_leaves_no_residue() {
     );
 }
 
-/// A Shift-band commits the union of what it swept and what was already
-/// selected, counting a node in both exactly once.
-///
-/// `base` arrives sorted from the document's `BTreeSet`, but the sweep appends in paint order
-/// and can add a node twice. `Selection::swept` binary-searches the result; an unsorted or
-/// duplicated sweep paints the wrong selection and trips its debug assertion.
+/// A Shift-band commits the union of what it swept and what was already selected, counting a node
+/// in both once. `base` arrives sorted, but the sweep appends in paint order and can add a node
+/// twice; `Selection::swept` binary-searches the result, and an unsorted or duplicated sweep
+/// paints the wrong selection and trips its debug assertion.
 #[test]
 fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
     let fixture = DocumentFixture::probes(2);
@@ -82,16 +75,15 @@ fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
             .placed(a, Vec2::new(40.0, 40.0))
             .placed(b, Vec2::new(260.0, 40.0)),
     );
-    // `a` is already selected and the band below sweeps both, so `a` reaches the swept buffer
-    // twice, once from the base and once from the sweep.
+    // `a` is already selected and the band sweeps both, so `a` reaches the swept buffer twice.
     h.document_mut().main_view.selected.insert(ItemId::Node(a));
     h.prime(2);
 
     h.ui.hold_modifiers(Modifiers::SHIFT);
     h.ui.press(Vec2::new(20.0, 400.0), PointerButton::Left);
     h.frame();
-    // Two steps, as the band anchors where `drag.started()` first fires: a single jump would
-    // sweep a zero-area rect.
+    // Two steps, as the band anchors where `drag.started()` first fires: a single jump would sweep
+    // a zero-area rect.
     h.ui.drag_to(Vec2::new(20.0, 390.0));
     h.frame();
     h.ui.drag_to(Vec2::new(700.0, 60.0));
@@ -99,7 +91,7 @@ fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
     h.ui.release(PointerButton::Left);
     let intents = h.frame();
 
-    // Both nodes, each once; the count says the duplicate was folded before the `BTreeSet`.
+    // Both nodes, each once: the duplicate was folded before the `BTreeSet`.
     assert!(
         matches!(
             intents[..],
@@ -117,8 +109,8 @@ fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
     );
 }
 
-/// The band's border is one hairline on screen at every zoom: its world width times the zoom
-/// is the hairline, 1 px, so 2 world px at 50 % and half a world px at 200 %.
+/// The band's border is one hairline on screen at every zoom: its world width times the zoom is
+/// 1 px, so 2 world px at 50 % and half a world px at 200 %.
 #[test]
 fn the_band_border_is_a_screen_hairline_at_every_zoom() {
     let theme = Theme::new(ColorScheme::Dark);

@@ -21,18 +21,16 @@ use crate::error::{CodecError, TiffSampleType};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// A sink an encoder writes into and seeks back over, as the TIFF and PNG encoders do.
 pub(crate) trait WriteSeek: Write + Seek {}
 
 impl<T: Write + Seek> WriteSeek for T {}
 
-/// A source a decoder reads in buffered steps and seeks back over, as the TIFF decoder does.
 pub(crate) trait BufReadSeek: BufRead + Seek {}
 
 impl<T: BufRead + Seek> BufReadSeek for T {}
 
-/// The image `input` holds in `format`, refused before its samples are allocated when its header
-/// states more than `max_bytes` of them.
+/// The image `input` holds in `format`, refused before allocating its samples when its
+/// header states more than `max_bytes` of them.
 pub(crate) fn decode(
     input: &mut dyn BufReadSeek,
     format: RasterFormat,
@@ -45,7 +43,6 @@ pub(crate) fn decode(
     }
 }
 
-/// `stated` bytes of decoded samples, when they are at most `max_bytes`.
 const fn check_stated(stated: u64, max_bytes: u64) -> Result<(), CodecError> {
     if stated > max_bytes {
         return Err(CodecError::Oversized { stated, max_bytes });
@@ -73,16 +70,15 @@ fn load_png_jpeg(
     use image_lib::{DynamicImage, ImageDecoder};
 
     let mut reader = image_lib::ImageReader::with_format(input, format);
-    // The caller's cap replaces the codec's default of 512 MiB, which would refuse a large image
-    // the machine can hold.
+    // The caller's cap replaces the codec's 512 MiB default, which would refuse a large image.
     reader.no_limits();
     let decoder = reader.into_decoder()?;
     check_stated(decoder.total_bytes(), max_bytes)?;
     let img = DynamicImage::from_decoder(decoder)?;
     let size = USize2::new(img.width() as usize, img.height() as usize);
     let desc = |format| InterleavedDesc::checked(size, format);
-    // Each decoded buffer is handed over whole. Mono with alpha has no format of its own here;
-    // it widens to RGBA, which keeps the alpha.
+    // Each decoded buffer is handed over whole. Mono with alpha has no format here and
+    // widens to RGBA.
     match img {
         DynamicImage::ImageLuma8(buffer) => Ok(InterleavedImage::from_samples(
             desc(ColorFormat::MONO_U8)?,
@@ -129,7 +125,6 @@ fn load_png_jpeg(
 }
 
 fn load_tiff(input: &mut dyn BufReadSeek, max_bytes: u64) -> Result<InterleavedImage, CodecError> {
-    // The caller's cap, checked against the header below, replaces the decoder's own.
     let mut decoder = Decoder::new(input)?.with_limits(Limits::unlimited());
 
     let (channel_count, bits) = match decoder.colortype()? {
@@ -170,7 +165,6 @@ fn load_tiff(input: &mut dyn BufReadSeek, max_bytes: u64) -> Result<InterleavedI
     }
 }
 
-/// The image of `desc` the decoded `samples` are, when they are as many as it has.
 fn tiff_image<T: Sample>(
     desc: InterleavedDesc,
     samples: Vec<T>,
@@ -185,7 +179,6 @@ fn tiff_image<T: Sample>(
     Ok(InterleavedImage::from_samples(desc, samples))
 }
 
-/// The size as the `u32`s the encoders take.
 fn encoder_size(image: &InterleavedImage) -> Result<[u32; 2], CodecError> {
     let desc = image.desc();
     let fit = |extent: usize| u32::try_from(extent).map_err(|_| CodecError::TooLarge { desc });
@@ -260,7 +253,7 @@ fn save_tiff(image: &InterleavedImage, out: &mut dyn WriteSeek) -> Result<(), Co
 }
 
 /// Writes `image` as the TIFF color type `C`, whose sample type the caller matched to the
-/// image's format — so the cast of the image's own aligned storage cannot fail.
+/// image's format, so the cast of its aligned storage cannot fail.
 fn write_tiff<C>(image: &InterleavedImage, out: &mut dyn WriteSeek) -> Result<(), CodecError>
 where
     C: ColorType,

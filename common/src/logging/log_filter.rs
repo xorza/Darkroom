@@ -13,7 +13,6 @@ use tracing::level_filters::LevelFilter;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LogFilter {
     default: LevelFilter,
-    /// Longest target first, each target once.
     directives: Vec<Directive>,
 }
 
@@ -23,7 +22,6 @@ struct Directive {
     level: LevelFilter,
 }
 
-/// A `RUST_LOG` the filter cannot read.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum LogFilterError {
     #[error("RUST_LOG is not text")]
@@ -37,7 +35,6 @@ pub(super) enum LogFilterError {
 }
 
 impl LogFilter {
-    /// Logs nothing.
     pub(super) const OFF: Self = Self {
         default: LevelFilter::OFF,
         directives: Vec::new(),
@@ -100,7 +97,6 @@ impl LogFilter {
         level <= filter
     }
 
-    /// The most verbose level any target logs at.
     pub(super) fn max(&self) -> LevelFilter {
         self.directives
             .iter()
@@ -148,8 +144,7 @@ mod tests {
         assert_eq!(LogFilter::parse(" , ").unwrap(), LogFilter::OFF);
     }
 
-    /// An unset `RUST_LOG` and one of no directive leave the fallback to filter; a set one is
-    /// read.
+    /// An unset `RUST_LOG` and one of no directive leave the fallback; a set one is read.
     #[test]
     fn rust_log_filters_when_it_names_a_directive() {
         assert_eq!(LogFilter::from_env_value(None), Ok(None));

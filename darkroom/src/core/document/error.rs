@@ -39,7 +39,6 @@ pub(crate) enum GraphViewValidationError {
     MissingSelectedItem { item: ItemId },
 }
 
-/// A rule a [`Route`](crate::core::document::route::Route) breaks.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RouteError {
     #[error("a route names at least one tie")]

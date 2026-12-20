@@ -16,7 +16,6 @@ use crate::data::data_type::DataType;
 use crate::decl::ports::Numbered;
 use crate::identity::PortId;
 
-/// A port as its declaration last showed it: its name and its type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedPort {
@@ -24,7 +23,7 @@ pub struct SavedPort {
     pub data_type: DataType,
 }
 
-/// A port as the graph shows it: its name and its type, borrowed from wherever they are known.
+/// A port as the graph shows it, borrowed from wherever its name and type are known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShownPort<'a> {
     pub name: &'a str,
@@ -40,13 +39,11 @@ impl<'a> From<&'a SavedPort> for ShownPort<'a> {
     }
 }
 
-/// An input as its declaration last showed it, with the default it gave a new node. Flat, not
-/// a [`SavedPort`] with a default beside it, as a file writes one for each input of each func
-/// it names.
+/// An input as its declaration last showed it, with the default it gave a new node. Flat, as a
+/// file writes one for each input of each func it names.
 ///
-/// A path input saves no default: its default is the machine's, a model the preferences point
-/// at, not the func's, and a file that went to another person would carry the folders of the
-/// one it was saved on.
+/// A path input saves no default: it is the machine's, not the func's, and a file that went to
+/// another person would carry the folders of the one it was saved on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedInput {
@@ -56,7 +53,6 @@ pub struct SavedInput {
 }
 
 impl SavedInput {
-    /// The input's name and type: what a ghost keeps of an input its node lost.
     pub fn port(&self) -> SavedPort {
         SavedPort {
             name: self.name.clone(),
@@ -65,21 +61,19 @@ impl SavedInput {
     }
 }
 
-/// An event as its declaration last showed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedEvent {
     pub name: String,
 }
 
-/// A declaration as a document last saw it: its name, its category, and its ports and events
-/// in the order it showed them. What a [`Manifest`](crate::Manifest) holds of each func a file
-/// names, and what a [`GhostNode`](crate::GhostNode) holds of the node it was.
+/// A declaration as a document last saw it: its name, category, and ports and events in the order
+/// it showed them. What a [`Manifest`](crate::Manifest) holds of each func and a
+/// [`GhostNode`](crate::GhostNode) of the node it was.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedDecl {
     pub name: String,
-    /// Empty for a declaration with none: a compound's.
     pub category: String,
     pub inputs: Vec<Numbered<SavedInput>>,
     pub outputs: Vec<Numbered<SavedPort>>,
@@ -87,7 +81,6 @@ pub struct SavedDecl {
 }
 
 impl SavedDecl {
-    /// The input under `id`, if the declaration showed one.
     pub fn input(&self, id: PortId) -> Option<&SavedInput> {
         self.inputs
             .iter()
@@ -95,7 +88,6 @@ impl SavedDecl {
             .map(|input| &input.port)
     }
 
-    /// The output under `id`, if the declaration showed one.
     pub fn output(&self, id: PortId) -> Option<&SavedPort> {
         self.outputs
             .iter()
@@ -103,7 +95,6 @@ impl SavedDecl {
             .map(|output| &output.port)
     }
 
-    /// The event under `id`, if the declaration fired one.
     pub fn event(&self, id: PortId) -> Option<&SavedEvent> {
         self.events
             .iter()

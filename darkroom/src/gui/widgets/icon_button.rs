@@ -18,10 +18,10 @@ enum Kind {
 }
 
 /// One icon in the control icon box with a tooltip. A control is a bare button: no fill at rest,
-/// the hover fill when the pointer is over it, and a tint of its color while it is
-/// [selected](Self::selected). Its ink is the muted ink at rest and `color` while it is on or
-/// under the pointer; the hover fill is the one a toolbar chip lifts to. Builder chain ending in
-/// [`show`](Self::show), like a palantir widget.
+/// the hover fill under the pointer, and a tint of its color while [selected](Self::selected). Its
+/// ink is the muted ink at rest and `color` while on or under the pointer; the hover fill is the
+/// one a toolbar chip lifts to. Builder chain ending in [`show`](Self::show), like a palantir
+/// widget.
 #[derive(Debug)]
 pub(crate) struct IconButton {
     icon: Icon,
@@ -33,7 +33,6 @@ pub(crate) struct IconButton {
 }
 
 impl IconButton {
-    /// A control, clickable through `wid`.
     pub(crate) const fn press(
         icon: Icon,
         wid: WidgetId,
@@ -50,7 +49,6 @@ impl IconButton {
         }
     }
 
-    /// A read-only mark in `color`.
     pub(crate) const fn mark(
         icon: Icon,
         wid: WidgetId,
@@ -67,7 +65,6 @@ impl IconButton {
         }
     }
 
-    /// Whether a control shows its on state. Default `false`.
     pub(crate) const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self

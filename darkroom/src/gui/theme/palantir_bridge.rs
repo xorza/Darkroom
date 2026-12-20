@@ -7,15 +7,13 @@ use crate::gui::theme;
 use crate::gui::theme::icon_scale::{self, IconScale};
 use crate::gui::theme::palette::Palette;
 
-/// darkroom's roles as the [`palantir::Palette`] that
-/// [`palantir::Theme::from_parts`] wants, so every widget palantir paints
-/// reads the same palette as darkroom's own widgets. Two notes on the
-/// mapping:
-/// - `window_bg` is the window clear and the selected tab chip —
-///   the graph canvas, so a chip dissolves into the pane below it; `surround`
-///   is the band the menu bar, the status bar and every tab strip sit on.
-/// - `element` and `node_bg` are one color by design: nodes and
-///   palantir's own surfaces sit on the same tier.
+/// darkroom's roles as the [`palantir::Palette`] that [`palantir::Theme::from_parts`] wants, so
+/// every widget palantir paints reads the same palette as darkroom's own. Two notes on the mapping:
+/// - `window_bg` is the window clear and the selected tab chip, the graph canvas, so a chip
+///   dissolves into the pane below it; `surround` is the band the menu bar, status bar and every
+///   tab strip sit on.
+/// - `element` and `node_bg` are one color by design: nodes and palantir's own surfaces sit on the
+///   same tier.
 pub(super) const fn palette(p: &Palette) -> palantir::Palette {
     palantir::Palette {
         text: p.text,
@@ -39,10 +37,10 @@ pub(super) const fn palette(p: &Palette) -> palantir::Palette {
     }
 }
 
-/// Palantir sub-theme for darkroom: assemble every widget recipe from the palette and `m` via
-/// [`palantir::Theme::from_parts`], then apply the darkroom-only tweaks (a tooltip at the body
-/// tier, surround-colored dock seam, the icon set's tab close button, a wider menu with its
-/// chords in the monospace face).
+/// Palantir sub-theme for darkroom: every widget recipe built from the palette and `m` via
+/// [`palantir::Theme::from_parts`], then the darkroom-only tweaks (a tooltip at the body tier,
+/// surround-colored dock seam, the icon set's tab close button, a wider menu with its chords in the
+/// monospace face).
 ///
 /// The ambient size is `m`'s body tier, which `from_parts` sets, and no widget look pins a size
 /// of its own once the tooltip's caption tier is dropped: a palantir widget then reads the tier

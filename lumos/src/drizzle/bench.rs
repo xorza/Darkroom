@@ -1,7 +1,7 @@
 //! A set of 30 dithered lights drizzled into the stacked product, as `drizzle_images` drizzles a
 //! set held in memory, under the default configuration: a square kernel at pixfrac 0.8 onto twice
 //! the frames' side, and the light preset's combine. The lights are 2048 × 2048, so the output
-//! fits in memory beside them. And a session's calibrated mosaics drizzled from their files, end
+//! fits in memory beside them. Also a session's calibrated mosaics drizzled from their files, end
 //! to end.
 
 use std::cell::OnceCell;
@@ -24,10 +24,8 @@ use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 
-/// Each light's side.
 const SIDE: USize2 = USize2::new(2048, 2048);
 
-/// The stage benches, then the entry point end to end.
 pub(crate) fn atomic(c: &mut Criterion) {
     accumulator::bench::atomic(c);
 }
@@ -73,9 +71,7 @@ fn stage(c: &mut Criterion) {
 }
 
 /// `DrizzleConfig::drizzle_cfa_paths` over a session's calibrated lights, mosaics as calibration
-/// saves them, end to end under the default configuration and the light preset: each light read,
-/// its photosites dropped onto the channels of their colors at twice the frame's side through its
-/// dither, and the drops combined with the light preset's noise weighting.
+/// saves them, end to end under the default configuration and the light preset.
 fn end_to_end(c: &mut Criterion) {
     let field = Field::Typical;
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));

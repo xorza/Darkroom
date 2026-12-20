@@ -1,6 +1,5 @@
-//! The removal of duplicate detections from a star list sorted by flux, the detector's last filter,
-//! on a typical field's 3000 stars and a cluster's 20 000, at the separation each field's
-//! configuration sets.
+//! Duplicate removal on a flux-sorted star list, the detector's last filter, at 3000 and 20 000
+//! stars with each field's configured separation.
 
 use common::bench::{self, Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};

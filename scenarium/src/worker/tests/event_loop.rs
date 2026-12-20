@@ -1,13 +1,11 @@
 use super::*;
 
-/// The whole loop lifecycle end to end. The second run is the one an event
-/// *lambda* drove — it can only have come from the firing, since the
-/// bootstrap is already accounted for — so this covers the lambda reaching
-/// the worker's execute path through its mailbox.
+/// The whole loop lifecycle end to end. The second run is the one an event *lambda* drove, as the
+/// bootstrap is already accounted for, so this covers the lambda reaching the worker's execute path
+/// through its mailbox.
 ///
-/// The lambda then fires as fast as it can, and `settle` sends
-/// `StopEventLoop` and waits for its `Sync` to come back: the command is
-/// observed within a bounded time rather than starved by the event stream.
+/// The lambda then fires as fast as it can, and `settle` sends `StopEventLoop` and waits for its
+/// `Sync`: the command is observed within a bounded time rather than starved by the event stream.
 #[tokio::test]
 async fn start_then_stop() {
     let mut w = TestWorker::frames();
@@ -34,11 +32,9 @@ async fn stopping_a_loop_that_is_not_running_is_a_noop() {
     w.settle([WorkerMessage::StopEventLoop]).await;
 }
 
-/// A batch triggering both an execution and `StartEventLoop` must run
-/// execute once and publish one completion, not two. A sink-only graph
-/// prepares no event triggers, so the loop never actually starts — which
-/// removes lambda-driven runs as a confounding factor while still
-/// exercising the rebuild transition.
+/// A batch triggering both an execution and `StartEventLoop` runs execute once and publishes one
+/// completion. A sink-only graph prepares no event triggers, so the loop never starts, removing
+/// lambda-driven runs as a confounder while still exercising the rebuild transition.
 #[tokio::test]
 async fn sink_seeds_with_start_event_loop_complete_once() {
     let mut w = TestWorker::printing("hi");
@@ -53,10 +49,9 @@ async fn sink_seeds_with_start_event_loop_complete_once() {
     w.assert_no_run().await;
 }
 
-/// Either message arriving while the loop is already running stops the
-/// current one and rebuilds it, rather than panicking or leaking it: an
-/// `Update` restarts the loop over the new program, and a second
-/// `StartEventLoop` is idempotent. Both must leave a loop that still fires.
+/// Either message arriving while the loop runs stops and rebuilds it, rather than panicking or
+/// leaking it: an `Update` restarts the loop over the new program, and a second `StartEventLoop` is
+/// idempotent. Both leave a loop that still fires.
 #[tokio::test]
 async fn update_or_a_second_start_rebuilds_a_running_loop() {
     for by_update in [false, true] {
@@ -81,9 +76,8 @@ async fn update_or_a_second_start_rebuilds_a_running_loop() {
     }
 }
 
-/// A firing runs only the subscriber, never re-initializing the event
-/// sources: `source_b`'s own lambda must not be invoked again because
-/// `source_a` ticked.
+/// A firing runs only the subscriber and never re-initializes the event sources: `source_b`'s
+/// lambda is not invoked again because `source_a` ticked.
 #[tokio::test]
 async fn a_fired_event_does_not_reinitialize_the_event_sources() {
     let (a_calls, b_calls, subscriber_calls) =

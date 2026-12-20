@@ -4,8 +4,8 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 
 /// How many σ above the per-color residual median of a master dark a pixel stands before it is
-/// flagged hot: finite, and at least 1, as nothing below 1σ is a defect — a 1σ cut alone flags
-/// about 16 % of a Gaussian sensor.
+/// flagged hot: finite, and at least 1, as nothing below 1σ is a defect (a 1σ cut alone flags
+/// about 16 % of a Gaussian sensor).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SigmaThreshold(f32);
 
@@ -24,7 +24,6 @@ impl SigmaThreshold {
         Ok(Self(sigma))
     }
 
-    /// The threshold, in σ.
     pub const fn get(self) -> f32 {
         self.0
     }

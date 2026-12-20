@@ -13,34 +13,28 @@ use bytemuck::Pod;
 use crate::color::color_format::SampleType;
 use crate::color::pixel_sample::{Channels, PixelSample};
 
-/// A channel storage type.
 pub(crate) trait Sample: Pod + Default + Debug + PartialEq + Send + Sync + 'static {
     const TYPE: SampleType;
     /// The value that stands for one: full intensity, and an opaque alpha.
     const FULL_SCALE: Self;
     const FULL_SCALE_F32: f32;
 
-    /// The stored value itself, exact for every integer of `u8` and `u16`.
     fn to_f32(self) -> f32;
 
-    /// The value on `[0, 1]`: the correctly rounded quotient by the full scale.
     fn to_unit(self) -> f32;
 
     /// A value on `[0, 1]` in this type. The product with the full scale is taken in `f64`,
-    /// where an `f32` times a 16-bit integer is exact, so the rounding sees the true product.
-    /// `f32` storage keeps the value as it is.
+    /// where an `f32` times a 16-bit integer is exact. `f32` storage keeps the value.
     fn from_unit(unit: f32) -> Self;
 
-    /// A value already in this type's units, narrowed by the rounding rule. `f32` storage keeps
-    /// the value as it is.
+    /// A value already in this type's units, narrowed by the rounding rule; `f32` keeps it.
     fn from_f32(value: f32) -> Self;
 
-    /// One pixel's `channels`, as a sample of this type.
     fn pixel_sample(channels: Channels<Self>) -> PixelSample;
 
-    /// The value in another storage type: `to_unit`, then `from_unit`. Between the integer types
-    /// that is exactly `v · 257` widening and `round(v / 257)` narrowing for every input — the
-    /// `f32` quotient errs by under `2⁻²⁴` relative, and no exact quotient lies that close to a
+    /// The value in another storage type: `to_unit`, then `from_unit`. Between the integer
+    /// types that is exactly `v · 257` widening and `round(v / 257)` narrowing: the `f32`
+    /// quotient errs by under `2⁻²⁴` relative, and no exact quotient lies that near a
     /// rounding boundary.
     #[inline]
     fn convert<To: Sample>(self) -> To {

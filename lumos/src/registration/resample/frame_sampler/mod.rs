@@ -1,23 +1,22 @@
 //! [`FrameSampler`]: one frame's warp from a source position to every channel's sample and the
 //! pixel's quality.
 //!
-//! Each output pixel's window is built once — its taps, their weights and the weight sums — and
-//! every channel samples through it, so the coefficients a channel uses are the ones its quality
-//! describes. Coverage is the share of the kernel's magnitude `Σ |L|` the window's taps with data
-//! hold: 1 where the whole kernel lands on data, falling across the source edge and around flagged
-//! pixels. Confidence is the Kish effective sample size of the coefficients the sample was taken
-//! with. The flags are the carried flags of the source pixels the sample gave weight; see
-//! `FlaggedSources`.
+//! Each output pixel's window is built once (taps, weights and weight sums) and every channel
+//! samples through it, so the coefficients a channel uses are the ones its quality describes.
+//! Coverage is the share of the kernel's magnitude `Σ |L|` the window's taps with data hold: 1
+//! where the whole kernel lands on data, falling across the source edge and around flagged pixels.
+//! Confidence is the Kish effective sample size of the coefficients the sample was taken with. The
+//! flags are the carried flags of the source pixels the sample gave weight; see `FlaggedSources`.
 //!
-//! The two agree on where there is data: both are zero exactly where the sample is outside the source footprint. The
-//! combine gates on coverage alone and divides the noise by confidence, so a covered pixel at zero
-//! confidence would enter its statistics with no finite noise; see `PixelCoverage`, and
-//! `FrameCheck::quality_pair`, which holds caller-supplied planes to the same pairing.
+//! Both are zero exactly where the sample is outside the source footprint. The combine gates on
+//! coverage alone and divides the noise by confidence, so a covered pixel at zero confidence would
+//! enter its statistics with no finite noise; see `PixelCoverage`, and `FrameCheck::quality_pair`,
+//! which holds caller-supplied planes to the same pairing.
 //!
 //! **Where the clamp acts, confidence describes the unclamped coefficients.** The clamp scales the
-//! negative lobes down per channel, which raises the true effective sample size (a kernel's
-//! negative lobes cost it variance), so the map understates it at those pixels — beside bright
-//! stars, by up to the ratio of the positive lobes' Kish size to the whole kernel's.
+//! negative lobes down per channel, which raises the true effective sample size, so the map
+//! understates it at those pixels: beside bright stars, by up to the ratio of the positive lobes'
+//! Kish size to the whole kernel's.
 
 use arrayvec::ArrayVec;
 
@@ -35,7 +34,6 @@ use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 use simd::{Isa, Kernel};
 
-/// How a frame's pixels are sampled.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SampleMethod {
     /// The pixel nearest the position, whole: coverage and confidence are 1 where it holds data.
@@ -44,8 +42,8 @@ pub(crate) enum SampleMethod {
     Filter(FilterSampling),
 }
 
-/// [`SampleMethod::Filter`]: the kernel, and the ringing clamp where the kernel has negative lobes
-/// and the clamp is on.
+/// [`SampleMethod::Filter`]: the kernel, and the ringing clamp where it has negative lobes and the
+/// clamp is on.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FilterSampling {
     kernel: WarpKernel,
@@ -53,7 +51,6 @@ pub(crate) struct FilterSampling {
 }
 
 impl SampleMethod {
-    /// What `params` asks for, at the stretch `warp` needs over an output frame of `size`.
     pub(super) fn for_frame(params: WarpConfig, warp: &WarpTransform, size: USize2) -> Self {
         match Filter::of(params.method) {
             None => Self::Nearest,
@@ -67,7 +64,6 @@ impl SampleMethod {
         }
     }
 
-    /// Whether a sample mixes source samples: every method but the nearest pixel.
     pub(crate) const fn interpolates(self) -> bool {
         matches!(self, Self::Filter(_))
     }
@@ -82,7 +78,6 @@ impl SampleMethod {
     }
 }
 
-/// One frame's sources and how they are sampled.
 #[derive(Debug)]
 pub(crate) struct FrameSampler<'a> {
     method: SampleMethod,
@@ -91,20 +86,17 @@ pub(crate) struct FrameSampler<'a> {
     size: USize2,
 }
 
-/// The tap axes of the pixel a row is sampling, kept across pixels and rows for their storage.
 #[derive(Debug, Default)]
 pub(crate) struct WindowAxes {
     x: TapAxis,
     y: TapAxis,
 }
 
-/// Where one output row's samples and quality go.
 #[derive(Debug)]
 pub(crate) struct RowOutput<'o, 'r> {
     pub(crate) channels: &'o mut [&'r mut [f32]],
     pub(crate) coverage: &'o mut [f32],
     pub(crate) confidence: &'o mut [f32],
-    /// For a frame that carries flags.
     pub(crate) flags: Option<&'o mut [u8]>,
 }
 
@@ -116,7 +108,6 @@ struct PixelQuality {
 }
 
 impl<'a> FrameSampler<'a> {
-    /// `image` sampled under `rule`; `flagged` holds its sources when it flags pixels.
     pub(crate) fn new(
         rule: SampleRule,
         image: &SourceImage<'a>,
@@ -130,8 +121,8 @@ impl<'a> FrameSampler<'a> {
         }
     }
 
-    /// Every channel and the quality of one output row at its source `poss`, `None` outside
-    /// the source footprint.
+    /// Every channel and the quality of one output row at its source `poss`, `None` outside the
+    /// source footprint.
     pub(crate) fn sample_row(
         &self,
         poss: &[Option<SourcePos>],
@@ -176,8 +167,7 @@ impl<'a> FrameSampler<'a> {
         }
     }
 
-    /// 0 in every channel, with no quality: a pixel outside the source footprint measures
-    /// nothing, which its quality says.
+    /// 0 in every channel with no quality: a pixel outside the source footprint measures nothing.
     fn no_data(out: &mut PixelOut<'_, '_>) -> PixelQuality {
         for row in out.channels.iter_mut() {
             row[out.x] = 0.0;
@@ -186,13 +176,11 @@ impl<'a> FrameSampler<'a> {
     }
 }
 
-/// How a frame is sampled.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SampleRule {
     pub(crate) method: SampleMethod,
 }
 
-/// Where one output pixel lands: column `x` of each channel's row.
 #[derive(Debug)]
 struct PixelOut<'c, 'r> {
     channels: &'c mut [&'r mut [f32]],
@@ -219,7 +207,6 @@ struct RowSampler<'s, 'a, S> {
 }
 
 impl<S: Isa> RowSampler<'_, '_, S> {
-    /// One pixel at its source `pos`, every channel written into `out`.
     #[inline(always)]
     fn pixel(&mut self, pos: SourcePos, out: &mut PixelOut<'_, '_>) -> PixelQuality {
         match self.sampler.method {
@@ -228,8 +215,8 @@ impl<S: Isa> RowSampler<'_, '_, S> {
         }
     }
 
-    /// The filter's kernel over the window at `pos`: the whole kernel where it lands on data;
-    /// its taps with data, normalized, where the source edge or a flagged pixel cut it and what is
+    /// The filter's kernel over the window at `pos`: the whole kernel where it lands on data; its
+    /// taps with data, normalized, where the source edge or a flagged pixel cut it and what is
     /// left is [well conditioned](WindowWeights::well_conditioned); otherwise Bilinear at the same
     /// stretch over its own taps with data, whose weights are never negative and so always average.
     #[inline(always)]
@@ -342,7 +329,6 @@ impl<S: Isa> RowSampler<'_, '_, S> {
         }
     }
 
-    /// Every channel's sample of `sum` into `out`.
     #[inline(always)]
     fn write(&self, sum: WindowSum<'_>, out: &mut PixelOut<'_, '_>) {
         let WindowSum {
@@ -365,7 +351,6 @@ impl<S: Isa> RowSampler<'_, '_, S> {
     }
 }
 
-/// [`FrameSampler::sample_row`] as a kernel, dispatched once per row.
 #[derive(Debug)]
 struct SampleRow<'s, 'a, 'o, 'r> {
     sampler: &'s FrameSampler<'a>,

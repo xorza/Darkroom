@@ -95,11 +95,8 @@ impl<'de> Deserialize<'de> for CheckedNodes {
     }
 }
 
-/// A document naming one id twice is refused, rather than loading as a
-/// graph one node smaller.
-///
-/// Written as raw RON because every in-memory form of a node table has already collapsed the
-/// collision; RON hands both entries to the visitor rather than deduping while parsing.
+/// A document naming one id twice is refused. Written as raw RON because every in-memory form
+/// of a node table has already collapsed the collision.
 #[test]
 fn a_repeated_node_id_is_refused_rather_than_collapsed() {
     let node_id = NodeId::unique();
@@ -123,8 +120,6 @@ fn a_repeated_node_id_is_refused_rather_than_collapsed() {
         "unexpected error: {error}"
     );
 
-    // And through `Graph` itself, where the field attribute has to be wired
-    // up for any of this to apply.
     let document = format!(
         "(nodes:{table},wiring:(bindings:[],subscriptions:[]),ghost_nodes:{{}},ghost_wiring:(bindings:[],subscriptions:[]))"
     );

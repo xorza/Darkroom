@@ -16,19 +16,17 @@ use glam::USizeVec2;
 
 /// Which pixels of an image carry which [`QualityFlags`].
 ///
-/// One byte per pixel, and one per image rather than one per channel: a pixel is flagged when any
-/// of its channels is, which is the granularity the combine's per-pixel gate acts on. An image with
-/// no flagged pixel carries none of these at all.
+/// One byte per pixel, not per channel: a pixel is flagged when any of its channels is. An image
+/// with no flagged pixel carries none of these.
 #[derive(Debug, Clone)]
 pub struct PixelFlags {
     bits: Buffer2<u8>,
-    /// Pixels holding each flag. Kept current by every mutation, so whether a flag is present
-    /// anywhere is answered without a scan.
+    /// Pixels holding each flag, kept current by every mutation.
     counts: FlagCounts,
 }
 
 impl PixelFlags {
-    /// The flags `flags_at` gives every pixel, by row-major index; `None` when it gives none.
+    /// The flags `flags_at` gives each pixel by row-major index; `None` when it gives none.
     pub(crate) fn from_fn(
         size: USize2,
         flags_at: impl Fn(usize) -> QualityFlags + Sync,
@@ -40,8 +38,8 @@ impl PixelFlags {
         Self::from_bytes(bits)
     }
 
-    /// Flags from a plane of their bytes whose `counts` its producer tallied as it wrote them;
-    /// `None` when no pixel holds one.
+    /// Flags from a plane of bytes and the `counts` its producer tallied; `None` when no pixel
+    /// holds one.
     pub(crate) fn from_counted(bits: Buffer2<u8>, counts: FlagCounts) -> Option<Self> {
         debug_assert_eq!(
             counts,
@@ -51,8 +49,7 @@ impl PixelFlags {
         counts.any().then_some(Self { bits, counts })
     }
 
-    /// OR `flags` into every pixel whose row-major index satisfies `holds`. The counts take the
-    /// bits it sets, row by row, rather than a recount of the plane.
+    /// OR `flags` into every pixel whose row-major index satisfies `holds`, tallying the bits set.
     pub(crate) fn or_where(&mut self, flags: QualityFlags, holds: impl Fn(usize) -> bool + Sync) {
         let width = self.size().width.max(1);
         let added = par::chunks_mut(self.bits.pixels_mut(), width)
@@ -71,7 +68,7 @@ impl PixelFlags {
         self.counts = self.counts.merged(added);
     }
 
-    /// OR `flags` into the pixels at `idxs`; the counts take the bits it sets.
+    /// OR `flags` into the pixels at `idxs`, tallying the bits set.
     pub(crate) fn or_at(&mut self, flags: QualityFlags, idxs: &[usize]) {
         let bytes = self.bits.pixels_mut();
         for &idx in idxs {
@@ -81,8 +78,7 @@ impl PixelFlags {
         }
     }
 
-    /// A `size` plane holding `flags` at `idxs` alone; `None` when there are none, so no pixel
-    /// holds one.
+    /// A `size` plane holding `flags` at `idxs` alone; `None` when none are set.
     pub(crate) fn at_idxs(size: USize2, flags: QualityFlags, idxs: &[usize]) -> Option<Self> {
         if idxs.is_empty() || flags == QualityFlags::default() {
             return None;
@@ -101,8 +97,7 @@ impl PixelFlags {
     }
 
     /// OR every flag but `fixed` over the window `reach` spans around each pixel, clipped to the
-    /// image: what an operation whose output at a pixel reads its inputs that far away does to the
-    /// facts the inputs carried. `fixed` flags stay where they are.
+    /// image. `fixed` flags stay where they are.
     fn dilate_window(&mut self, reach: Reach, fixed: QualityFlags) {
         let size = self.size();
         dilate_bytes(
@@ -115,8 +110,7 @@ impl PixelFlags {
         self.counts = FlagCounts::of(self.bits.pixels());
     }
 
-    /// These flags grown as [`Self::dilate_window`] grows them, as bytes into `out`, working in
-    /// `scratch`: for an owner that grows a frame's flags frame after frame.
+    /// These flags grown as [`Self::dilate_window`] grows them, as bytes into `out`.
     pub(crate) fn dilated_into(
         &self,
         spec: DilationSpec,
@@ -133,8 +127,7 @@ impl PixelFlags {
         self.counts.any_other_than(except)
     }
 
-    /// Flags from a plane of their bytes, as [`Self::bytes`] holds them; `None` when no pixel holds
-    /// one.
+    /// Flags from a plane of [`Self::bytes`]; `None` when no pixel holds one.
     pub fn from_bytes(bits: Buffer2<u8>) -> Option<Self> {
         let counts = FlagCounts::of(bits.pixels());
         counts.any().then_some(Self { bits, counts })
@@ -153,27 +146,22 @@ impl PixelFlags {
         self.bits
     }
 
-    /// Whether the pixel at `idx` carries any flag: a stage that measures only unflagged pixels
-    /// leaves it out.
+    /// Whether the pixel at `idx` carries any flag.
     #[inline]
     pub(crate) fn is_flagged(&self, idx: usize) -> bool {
         self.bits.pixels()[idx] != 0
     }
 
-    /// The flags of the pixel at `idx`, row-major.
     #[inline]
     pub(crate) fn at(&self, idx: usize) -> QualityFlags {
         QualityFlags::from_byte(self.bits.pixels()[idx])
     }
 
-    /// The flags of the pixel at `pos`.
     #[inline]
     pub fn at_pos(&self, pos: USizeVec2) -> QualityFlags {
         self.at(self.size().idx_of(pos))
     }
 
-    /// How many pixels hold `flag`.
-    ///
     /// # Panics
     ///
     /// If `flag` is not a single flag.
@@ -181,18 +169,15 @@ impl PixelFlags {
         self.counts.count(flag)
     }
 
-    /// How many pixels hold each flag.
     pub(crate) const fn counts(&self) -> &FlagCounts {
         &self.counts
     }
 
-    /// Whether any pixel holds a flag of `flags`.
     pub const fn contains(&self, flags: QualityFlags) -> bool {
         self.counts.any_of(flags)
     }
 
-    /// The pixels holding `flag`, as the bit buffer a neighbour search takes, so a pixel
-    /// reconstructed from its neighbours never draws on one that has nothing to give.
+    /// The pixels holding `flag`, as the bit buffer a neighbour search takes.
     pub(crate) fn mask_of(&self, flag: QualityFlags) -> BitBuffer2 {
         let mut mask = BitBuffer2::new_default(self.size());
         let bytes = self.bits.pixels();
@@ -208,20 +193,17 @@ pub(crate) struct DilationSpec {
     pub(crate) fixed: QualityFlags,
 }
 
-/// The block ORs a dilation works in, one set for each worker, kept by an owner that dilates
-/// frame after frame.
+/// The block ORs a dilation works in, one set per worker, kept across frames.
 #[derive(Debug, Default)]
 pub(crate) struct DilationScratch {
     ors: ScratchPool<BlockOrs>,
 }
 
-/// The columns a task of a dilation's vertical pass takes: a cache line of flag bytes, so a
-/// strip's block ORs over the whole height stay a small part of the plane.
+/// Columns per task of a dilation's vertical pass: a cache line of flag bytes.
 const STRIP_WIDTH: usize = 64;
 
 impl DilationScratch {
-    /// The bytes a dilation of a `size` image on `workers` holds here: each worker's block ORs, of
-    /// a row or of a strip's columns down the whole height, whichever is larger, at any reach.
+    /// The bytes a dilation of a `size` image on `workers` holds here, at any reach.
     pub(crate) const fn heap_bytes(size: USize2, workers: usize) -> usize {
         let strip = if size.width < STRIP_WIDTH {
             size.width
@@ -237,13 +219,12 @@ impl DilationScratch {
     }
 }
 
-/// [`PixelFlags::dilate_window`] on the bytes `bits` of a `size` image, in `scratch`, the
-/// vertical pass in strips of `strip` columns.
+/// [`PixelFlags::dilate_window`] on the bytes `bits` of a `size` image, the vertical pass in
+/// strips of `strip` columns.
 ///
 /// Separable, and each pass is van Herk–Gil-Werman: an OR over blocks of the window's length from
-/// both ends, so a pixel costs the same at any radius. The horizontal pass takes a row a task, the
-/// vertical pass a strip of columns down the whole height a task, each in place, so a worker holds
-/// a strip's block ORs, not a plane's.
+/// both ends, so a pixel costs the same at any radius. A task takes a row, then a strip of
+/// columns, each in place.
 fn dilate_bytes(
     bits: &mut [u8],
     size: USize2,
@@ -273,9 +254,8 @@ fn dilate_bytes(
     });
 }
 
-/// A strip of a plane's columns, its rows reached through the plane's pointer. Each task of
-/// [`dilate_bytes`]' vertical pass holds a strip of its own, and the plane is not touched while
-/// they live, so a row of one strip never aliases another strip's.
+/// A strip of a plane's columns, reached through the plane's pointer. Each task of
+/// [`dilate_bytes`]' vertical pass holds its own, so strips never alias.
 #[derive(Debug)]
 struct Strip {
     plane: UnsafeSendPtr<u8>,
@@ -306,8 +286,7 @@ impl Strip {
     }
 }
 
-/// One worker's block ORs of a sequence, from the start and from the end of each block: of a
-/// row's bytes, or of a strip's rows.
+/// One worker's block ORs of a sequence, from the start and from the end of each block.
 #[derive(Debug, Default)]
 struct BlockOrs {
     prefix: Vec<u8>,
@@ -317,8 +296,8 @@ struct BlockOrs {
 impl Shapeless for BlockOrs {}
 
 impl BlockOrs {
-    /// Grow the bits `soft` keeps of `row` over the window `reach` spans around each byte,
-    /// clipped to the row, in place; the other bits stay as they are.
+    /// Grow the bits `soft` keeps of `row` over the window `reach` spans around each byte, in
+    /// place; the other bits stay.
     fn or_row(&mut self, row: &mut [u8], soft: u8, reach: Reach) {
         let len = row.len();
         let block = reach.len();
@@ -352,8 +331,7 @@ impl BlockOrs {
         }
     }
 
-    /// [`Self::or_row`] down the columns of `strip`: the same window over whole rows at once, a
-    /// row being one element of the column-wise sequence, and OR element-wise.
+    /// [`Self::or_row`] down the columns of `strip`, a row being one element of the sequence.
     fn or_columns(&mut self, strip: &Strip, soft: u8, reach: Reach) {
         let (width, height) = (strip.columns.len(), strip.size.height);
         // Each row borrowed below is dropped before the next is.
@@ -407,7 +385,7 @@ fn or_into(target: &mut [u8], source: &[u8]) {
     }
 }
 
-/// How far a window reaches either side of the pixel it is for, along one axis.
+/// How far a window reaches either side of its pixel, along one axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Reach {
     pub(crate) before: usize,
@@ -443,8 +421,8 @@ struct Span {
 }
 
 /// Which block ORs make up the OR over a window `[first, last]` of a sequence of `len`, where
-/// `last − first < block`: a suffix OR runs from an index to its block's end (clipped to the
-/// sequence), a prefix OR from its block's start to an index.
+/// `last − first < block`. A suffix OR runs from an index to its block's end (clipped), a prefix
+/// OR from its block's start to an index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WindowParts {
     /// The window spans two blocks: the first's suffix and the second's prefix.
@@ -457,8 +435,8 @@ enum WindowParts {
 }
 
 impl WindowParts {
-    /// One block holds a shorter window only at the sequence's ends: one that starts at its
-    /// block's start is a prefix, and one that ends at its block's clipped end is a suffix.
+    /// A window inside one block is a prefix if it starts at the block's start, a suffix if it
+    /// ends at its clipped end.
     fn of(Span { first, last }: Span, block: usize, len: usize) -> Self {
         debug_assert!(last >= first && last - first < block && last < len);
         if first / block != last / block {
@@ -488,8 +466,7 @@ pub(crate) mod internals {
 
     impl PixelFlags {
         /// The pixels where any of `planes` holds a non-finite sample, flagged
-        /// [`QualityFlags::NO_DATA`], or `None` when none do: the flags a FITS decode of those
-        /// samples gives.
+        /// [`QualityFlags::NO_DATA`]; `None` when none do.
         pub(crate) fn of_non_finite(size: USize2, planes: &[&[f32]]) -> Option<Self> {
             debug_assert!(
                 planes
@@ -521,9 +498,7 @@ mod tests {
 
     #[test]
     fn a_pixel_has_no_data_when_any_channel_is_non_finite() {
-        // 3x2. Red is null at index 1, blue at index 4, and index 1 is finite in the other two —
-        // the union is what the flags must hold, because a pixel missing one channel has no
-        // complete measurement.
+        // 3x2. Red is null at index 1, blue at index 4; the union is flagged.
         let size = USize2::new(3usize, 2usize);
         let red = [0.0, f32::NAN, 2.0, 3.0, 4.0, 5.0];
         let green = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
@@ -564,11 +539,10 @@ mod tests {
             assert_eq!(flags.is_flagged(idx), expected, "index {idx}");
         }
 
-        // The same planes with the nulls removed produce no flags at all, so a caller cannot
-        // mistake "nothing missing" for "an empty plane".
+        // No nulls gives no flags at all, not an empty plane.
         assert!(PixelFlags::of_non_finite(size, &[&green]).is_none());
 
-        // The bytes round-trip with their counts, as a spill reads them back.
+        // The bytes round-trip with their counts.
         let restored = PixelFlags::from_bytes(Buffer2::new(size, flags.bytes().to_vec())).unwrap();
         assert_eq!(restored.bytes(), flags.bytes());
         assert_eq!(restored.count(QualityFlags::NO_DATA), 2);
@@ -586,9 +560,8 @@ mod tests {
         assert!(flags.contains(QualityFlags::NO_DATA));
     }
 
-    /// A dilation's block ORs hold no more than their price: each set at most one worker's share,
-    /// for an image wider than a strip is tall, one taller, and one narrower than a strip, and no
-    /// more sets than workers.
+    /// A dilation's block ORs hold no more than `heap_bytes` prices: images wider than a strip is
+    /// tall, taller, and narrower than a strip, and no more sets than workers.
     #[test]
     fn a_dilation_holds_no_more_than_its_price() {
         for (width, height) in [(1000usize, 3usize), (200, 9), (9, 200)] {
@@ -622,9 +595,8 @@ mod tests {
     }
 
     /// The separable dilation equals the brute-force window OR, for symmetric reaches from 1 to
-    /// past the image and for the one-sided kernel reach a warp needs, on widths and heights that
-    /// do not divide into blocks, and in strips of any width, one that does not divide the image
-    /// and one wider than it among them; `NO_DATA` does not spread.
+    /// past the image and a one-sided reach, on sizes that do not divide into blocks, and in strips
+    /// of any width; `NO_DATA` does not spread.
     #[test]
     fn dilation_matches_the_brute_force_window() {
         let mut rng = TestRng::new(7);

@@ -1,14 +1,12 @@
-//! Test fixtures, available only to in-tree tests and the downstream
-//! `internals` dev feature.
+//! Test fixtures, available only to in-tree tests and the downstream `internals` dev feature.
 //!
 //! [`test_graph`] is the harness: a graph and its library built together and addressed by name.
 //! [`calls`] is the counter its counted bodies are built on.
 //!
-//! This file holds [`stub_func`] and [`stub_event`], the do-nothing bodies the harness cannot
-//! supply: [`NodeSpec`](test_graph::NodeSpec) names ports `in0`/`out0` by position, so a test
-//! about how an editor *renders* a port states its own [`Func`], which needs an implementation.
-//! Beside them is [`unresolved_node`], the node a decoded document holds for a func the library
-//! lost, until [`GraphSet::reconcile`](crate::GraphSet::reconcile) keeps it as a ghost node.
+//! This file holds the do-nothing bodies [`stub_func`] and [`stub_event`], for a test that states
+//! its own [`Func`], and [`unresolved_node`], the node a decoded document holds for a func the
+//! library lost, until [`GraphSet::reconcile`](crate::GraphSet::reconcile) keeps it as a ghost
+//! node.
 
 #[cfg(test)]
 pub(crate) mod blob;

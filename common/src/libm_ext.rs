@@ -1,13 +1,12 @@
 //! [`Libm`]: the transcendental float functions, with the same bits on every system.
 
 /// The float functions whose precision Rust leaves to the platform: std's methods call the system's
-/// libm, whose last bit differs between glibc, Apple's libm and the MSVC runtime, and between
-/// versions of one ([`f32::powf`]), so a result would differ by system. These call one pure-Rust
-/// libm on every system, the rust-lang project's port of musl's. `clippy.toml` refuses std's methods,
-/// as `bevy_math` refuses them for its `ops` module
-/// (<https://github.com/bevyengine/bevy/blob/main/crates/bevy_math/clippy.toml>). Refused: a function
-/// of our own for each, which each needs its own accuracy tests. Cost: `libm` can be slower than a
-/// system's, so a per-pixel or per-sample loop takes `simd::Math`'s functions instead. Each method
+/// libm, whose last bit differs between glibc, Apple's libm, the MSVC runtime and their versions
+/// ([`f32::powf`]). These call one pure-Rust libm on every system, the rust-lang project's port of
+/// musl's. `clippy.toml` refuses std's methods, as `bevy_math` refuses them for its `ops` module
+/// (<https://github.com/bevyengine/bevy/blob/main/crates/bevy_math/clippy.toml>). Refused: a
+/// function of our own for each, which needs its own accuracy tests. Cost: `libm` can be slower
+/// than a system's, so a per-pixel or per-sample loop takes `simd::Math`'s functions. Each method
 /// is named for what it replaces, as an inherent method would hide a trait's of one name.
 pub trait Libm: Copy {
     #[must_use]
@@ -16,7 +15,6 @@ pub trait Libm: Copy {
     fn libm_cos(self) -> Self;
     #[must_use]
     fn libm_tan(self) -> Self;
-    /// The sine and the cosine, as [`f32::sin_cos`].
     fn libm_sin_cos(self) -> (Self, Self);
     #[must_use]
     fn libm_asin(self) -> Self;
@@ -24,7 +22,6 @@ pub trait Libm: Copy {
     fn libm_acos(self) -> Self;
     #[must_use]
     fn libm_atan(self) -> Self;
-    /// The angle of (`other`, `self`), as [`f32::atan2`].
     #[must_use]
     fn libm_atan2(self, other: Self) -> Self;
     #[must_use]
@@ -53,7 +50,6 @@ pub trait Libm: Copy {
     fn libm_log2(self) -> Self;
     #[must_use]
     fn libm_log10(self) -> Self;
-    /// The logarithm in `base`, as [`f32::log`]: `ln(self) / ln(base)`.
     #[must_use]
     fn libm_log(self, base: Self) -> Self;
     #[must_use]
@@ -76,7 +72,6 @@ pub trait Libm: Copy {
 
 use glam::Vec2;
 
-/// `Vec2`'s constructor through `Libm` rather than std's float functions.
 pub trait LibmVec2 {
     /// The unit vector at `angle` radians, in place of `Vec2::from_angle`, which `clippy.toml`
     /// refuses. Refused: `glam`'s `libm` feature, which also sends `floor`, `round` and `sqrt` of a

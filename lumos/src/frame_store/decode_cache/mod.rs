@@ -42,9 +42,8 @@ pub(crate) struct DecodeCache {
 }
 
 impl DecodeCache {
-    /// The cache under `root`, created if missing, with each temporary a write left there over
-    /// [`STALE_TEMP`] ago removed: a run that panics under `panic = "abort"`, or is killed, never
-    /// runs the drop that removes its own.
+    /// The cache under `root`, created if missing, removing each temporary a write left over
+    /// [`STALE_TEMP`] ago: a run killed or aborting never runs the drop that removes its own.
     pub(crate) fn open(root: &Path) -> Result<Self, FrameStoreError> {
         let root = DiskRoot::create(&root.join(DIR))?;
         sweep_stale_temporaries(root.path(), SystemTime::now());
@@ -73,10 +72,9 @@ impl DecodeCache {
         self.spill(source).committed()
     }
 
-    /// Keep `image`, decoded from `source` after it was read, as its admission found it: its gain
-    /// first, once in a run for each key, then its planes and the commit. The source is read again
-    /// first, and one that changed while it was decoded is refused rather than kept under the
-    /// identity it had before.
+    /// Keep `image`, decoded from `source`, as its admission found it: its gain first, once in a
+    /// run for each key, then its planes and the commit. The source is read again first, and one
+    /// that changed while it was decoded is refused.
     ///
     /// # Errors
     ///

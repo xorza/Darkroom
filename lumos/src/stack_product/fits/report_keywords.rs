@@ -10,15 +10,12 @@ use crate::stack_product::run_report::{
     CalibrationReport, CombineReport, DrizzleReport, MemoryReport, RunReport,
 };
 
-/// A field of a report group, by its keyword.
 type Field<R, T> = (Keyword, fn(&mut R) -> &mut T);
 
-/// The combine's counts, by their keywords.
 const COMBINE_COUNTS: [Field<CombineReport, u64>; 1] = [(Keyword::new("LUMSMLN"), |report| {
     &mut report.small_n_fallback_pixels
 })];
 
-/// The combine's yes or no, by its keyword.
 const COMBINE_DECISIONS: [Field<CombineReport, bool>; 1] = [(Keyword::new("LUMVBKG"), |report| {
     &mut report.variance_bg_only
 })];
@@ -33,7 +30,6 @@ const COMBINE_FLAG_COUNTS: [Field<CombineReport, FlagCounts>; 2] = [
     }),
 ];
 
-/// The memory group's counts, by their keywords.
 const MEMORY_COUNTS: [Field<MemoryReport, u64>; 3] = [
     (Keyword::new("LUMSPIL"), |report| &mut report.spilled_frames),
     (Keyword::new("LUMPARK"), |report| &mut report.parked_lights),
@@ -80,7 +76,6 @@ const DRIZZLE_COUNTS: [Field<DrizzleReport, u64>; 1] = [(Keyword::new("LUMUNCP")
     &mut report.unconverged_points
 })];
 
-/// Write `report` into `header`, every group the run had.
 pub(super) fn write(header: &mut Header, report: &RunReport) -> fits_well::Result<()> {
     let RunReport {
         mut combine,
@@ -147,7 +142,6 @@ pub(super) fn read(header: &Header) -> Result<RunReport, FitsLoadError> {
     })
 }
 
-/// Write each count of `group` that `table` names.
 fn write_counts<R>(
     header: &mut Header,
     group: &mut R,

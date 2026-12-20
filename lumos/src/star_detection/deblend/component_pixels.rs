@@ -7,11 +7,10 @@ use glam::USizeVec2;
 
 /// One component's pixels in raster order, with where each row of its box starts.
 ///
-/// A position finds its pixel by a search in its row, so the memory is in proportion to the
-/// component's pixels, not to its box: a satellite trail across the frame has a box of the whole
-/// frame and pixels along one line. Each pixel's first possible neighbour in the rows above and
-/// below is found once, by [`Self::link`], so a walk over neighbours, which a deblend repeats at
-/// every level, reads them without a search.
+/// A position finds its pixel by a search in its row, so memory follows the component's pixels,
+/// not its box: a satellite trail across the frame has a box of the whole frame and pixels along
+/// one line. [`Self::link`] finds each pixel's first possible neighbour in the rows above and
+/// below once, so the walks a deblend repeats at every level read them without a search.
 #[derive(Debug, Default)]
 pub(crate) struct ComponentPixels {
     pub(crate) pixels: Vec<Pixel>,
@@ -51,8 +50,7 @@ impl ComponentPixels {
     }
 
     /// Link each pixel to its first possible neighbours in the rows above and below, walking each
-    /// pair of rows together: what [`Self::for_each_neighbour`] reads, which a tree's build walks
-    /// at every level.
+    /// pair of rows together. [`Self::for_each_neighbour`] reads them.
     pub(crate) fn link(&mut self) {
         let Self {
             pixels,
@@ -123,7 +121,6 @@ impl ComponentPixels {
         self.pixels.shrink_to(pixels);
     }
 
-    /// The index of the pixel at `pos`, when the component holds it.
     pub(crate) fn idx_of(&self, pos: USizeVec2) -> Option<usize> {
         let row = self.row(pos.y);
         row.pixels
@@ -186,14 +183,12 @@ pub(crate) mod internals {
     use crate::star_detection::deblend::component_pixels::ComponentPixels;
 
     impl ComponentPixels {
-        /// Room for `pixels` in each vector of each pixel.
         pub(crate) fn reserve_per_pixel(&mut self, pixels: usize) {
             self.pixels.reserve(pixels);
             self.above.reserve(pixels);
             self.below.reserve(pixels);
         }
 
-        /// The most room any vector of each pixel holds.
         pub(crate) fn per_pixel_capacity(&self) -> usize {
             self.pixels
                 .capacity()
@@ -217,8 +212,7 @@ mod tests {
 
     /// A plus of five pixels and one pixel diagonal to its arm: under 8-connectivity the arm's end
     /// (5, 4) reaches the diagonal (6, 3), the centre and the plus's other two diagonal pixels;
-    /// under 4-connectivity the centre alone. A position the component does not hold has no index,
-    /// and the row index holds a start per row of the box and an end.
+    /// under 4-connectivity the centre alone. A position the component does not hold has no index.
     #[test]
     fn neighbours_follow_the_connectivity() {
         let size = USize2::new(10, 10);

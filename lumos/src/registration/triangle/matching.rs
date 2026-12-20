@@ -31,7 +31,7 @@ pub(super) fn form_triangles_from_neighbors(tree: &KdTree, k: usize) -> Vec<[usi
 
     let k = k.min(n - 1);
     let mut triangles = Vec::new();
-    // Reused across the loop to avoid a per-star allocation (mirrors `radius_idxs_into`).
+    // Reused across the loop to avoid a per-star allocation.
     let mut neighbors: Vec<Neighbor> = Vec::new();
 
     for i in 0..n {

@@ -42,9 +42,9 @@ fn role_cache_requires_one_source_directory() {
 }
 
 /// A master is read back under the key it was stored with and no other: the marker beside it
-/// holds the key, and a slot of another key — other frames, another recipe — finds none. A store
-/// that fails leaves no marker, so no master is read under a key it was not written for; the cache
-/// reports it and the build keeps its master.
+/// holds the key, and a slot of another key finds none. A failed store leaves no marker, so no
+/// master is read under a key it was not written for; the cache reports it and the build keeps
+/// its master.
 #[test]
 fn a_master_is_read_back_under_its_key_alone() {
     let dir = TempDir::new("lens-master-cache");

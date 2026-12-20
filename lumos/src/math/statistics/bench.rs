@@ -14,9 +14,7 @@ use crate::math::statistics::median_mad::MedianMad;
 use crate::math::statistics::radix_median::RadixMedian;
 use crate::math::statistics::spread::Spread;
 
-/// A combine pixel's frames, a star's stamp, a 64² background tile.
 const LENGTHS: [usize; 3] = [16, 256, 4_096];
-/// A 24 MP plane, the size normalization ranks per frame.
 const PLANE: usize = 24_000_000;
 
 pub(crate) fn atomic(c: &mut Criterion) {

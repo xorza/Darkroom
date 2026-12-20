@@ -17,9 +17,9 @@ use crate::registration::triangle::voting::PointMatch;
 use crate::registration::tuning;
 use crate::star_detection::star::Star;
 
-/// A target checked against the reference's configuration and prepared beside the reference for
-/// the stages: the noise scale RANSAC scores at, the catalogs the final fit reads, and the
-/// target's brightest stars as a tree for triangle matching.
+/// A target checked against the reference's configuration and prepared beside the reference: the
+/// noise scale RANSAC scores at, the catalogs the final fit reads, and the target's brightest
+/// stars as a tree for triangle matching.
 #[derive(Debug)]
 pub(super) struct PreparedPair<'a> {
     reference: &'a ReferenceCatalog<'a>,
@@ -47,7 +47,6 @@ impl<'a> PreparedPair<'a> {
         })
     }
 
-    /// The triangle matches between the brightest stars of each catalog.
     pub(super) fn matches(&self) -> Vec<PointMatch> {
         self.reference.config().matching.triangle.match_trees(
             self.reference.brightest(),
@@ -56,8 +55,7 @@ impl<'a> PreparedPair<'a> {
         )
     }
 
-    /// The model search over `matches`: RANSAC on their positions, and the final fit over the
-    /// catalogs.
+    /// The model search over `matches`: RANSAC on their positions, then the final fit.
     pub(super) fn search(&self, matches: &[PointMatch]) -> ModelSearch<'_> {
         let config = self.reference.config();
         ModelSearch {
@@ -113,9 +111,9 @@ impl<'a> PreparedPair<'a> {
     }
 }
 
-/// `stars` checked as `catalog` under `config` — every star readable, and as many stars and
-/// unsaturated stars as the gates ask — and its brightest `max_stars` as the tree triangle matching
-/// forms its triangles over, and RANSAC samples their matches from.
+/// `stars` checked as `catalog` under `config`: every star readable, as many stars and unsaturated
+/// stars as the gates ask. Returns its brightest `max_stars` as the tree triangle matching forms
+/// its triangles over and RANSAC samples matches from.
 pub(super) fn check_catalog(
     config: &RegistrationConfig,
     stars: &[Star],
@@ -149,8 +147,8 @@ pub(super) fn check_catalog(
     .expect("the star gates leave at least three stars in each set"))
 }
 
-/// Every star of `catalog` carries what registration reads in a form it can use: a finite position
-/// and FWHM, and a finite, positive position σ. The other measurements are not read.
+/// Every star of `catalog` is readable by registration: a finite position and FWHM, and a finite,
+/// positive position σ. The other measurements are not read.
 fn validate_catalog(stars: &[Star], catalog: RegistrationCatalog) -> Result<(), RegistrationError> {
     for (idx, star) in stars.iter().enumerate() {
         if !star.pos.x.is_finite() || !star.pos.y.is_finite() {
@@ -180,9 +178,9 @@ fn validate_catalog(stars: &[Star], catalog: RegistrationCatalog) -> Result<(), 
     Ok(())
 }
 
-/// The indices of the `count` brightest of `stars`, by flux, ties to the earlier, in their input
-/// order: a selection in `O(n)`, so a catalog in any order matches by its brightest stars, and one
-/// sorted brightest first keeps its order.
+/// The indices of the `count` brightest of `stars` by flux, ties to the earlier, in input order: a
+/// selection in `O(n)`, so a catalog in any order matches by its brightest stars, and one sorted
+/// brightest first keeps its order.
 fn brightest_idxs(stars: &[Star], count: usize) -> Vec<usize> {
     let mut idxs: Vec<usize> = (0..stars.len()).collect();
     if count < stars.len() {
@@ -211,7 +209,6 @@ pub(crate) mod internals {
     use crate::registration::register::PreparedPair;
 
     impl PreparedPair<'_> {
-        /// The noise scale RANSAC scores at, from the stars' median FWHM.
         pub(crate) const fn max_sigma(&self) -> f64 {
             self.max_sigma
         }

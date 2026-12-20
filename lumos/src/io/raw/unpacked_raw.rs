@@ -45,52 +45,45 @@ pub(super) struct UnpackedRaw {
     cfa_type: Option<CfaType>,
     camera_white_balance: Option<[f32; 4]>,
     iso: Option<u32>,
-    /// The shutter time in seconds, when LibRaw read one.
     exposure_time: Option<f64>,
     /// The sensor temperature in °C its makernotes state, for the cameras that record one.
     ccd_temp: Option<f64>,
     /// The camera body's temperature in °C its makernotes state: Canon's, Kodak's, Leica's,
     /// Pentax's and Samsung's, which record no sensor's.
     camera_temp: Option<f64>,
-    /// The camera, as LibRaw normalizes its make and model.
     instrument: Option<String>,
-    /// The camera's clock at capture — see [`Libraw::camera_clock`].
     date_local: Option<String>,
-    /// The lens's focal length in mm, when the file states one.
     focal_length: Option<f64>,
-    /// Whether LibRaw reads a raw zero as a dead photosite: its `zero_is_bad`, set for Panasonic
-    /// and some cameras its size table identifies.
+    /// Whether LibRaw reads a raw zero as a dead photosite (`zero_is_bad`, set for Panasonic and
+    /// some cameras its size table identifies).
     zero_is_bad: bool,
-    /// The raw value at which each LibRaw color channel saturates, black included — see
+    /// The raw value at which each LibRaw color channel saturates, black included; see
     /// [`saturation_level`].
     saturation: [f64; 4],
     /// Whether LibRaw's linearization curve is the identity up to `maximum`. A compressed format
-    /// (Sony cRAW, Nikon lossy NEF) maps its codes through a curve whose steps grow to several ADU
-    /// in the highlights, so one ADU is no longer the quantization step.
+    /// (Sony cRAW, Nikon lossy NEF) maps codes through a curve whose steps grow to several ADU in
+    /// the highlights, so one ADU is not the quantization step.
     linear_curve: bool,
-    /// The decoder LibRaw chose: a lossy codec — Canon's C-RAW, Fuji's lossy RAF — quantizes past
-    /// one ADU without passing its codes through the curve at all.
+    /// The decoder LibRaw chose: a lossy codec (Canon's C-RAW, Fuji's lossy RAF) quantizes past one
+    /// ADU without passing its codes through the curve.
     decoder: RawDecoder,
 }
 
-/// The two ways a RAW frame leaves LibRaw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RawPath {
-    /// The sensor's mosaic as it was read, normalized and not clipped.
     Mosaic,
-    /// LibRaw's demosaiced output: its 16-bit samples divided by their integer maximum, which
-    /// clipped them.
+    /// LibRaw's demosaiced output: 16-bit samples divided by their integer maximum, which clipped
+    /// them.
     Processed,
 }
 
 impl UnpackedRaw {
-    /// Unpack the file `libraw` opened on up to `threads` threads, and read what lumos
-    /// needs of it.
+    /// Unpack the file `libraw` opened on up to `threads` threads, and read what lumos needs.
     ///
     /// # Errors
     ///
-    /// A [`RawError`] when LibRaw cannot unpack the file or met corrupt data in it, or when what it
-    /// reports — the geometry, the sensor layout, the black level — is unusable.
+    /// A [`RawError`] when LibRaw cannot unpack the file or met corrupt data, or when what it
+    /// reports (geometry, sensor layout, black level) is unusable.
     pub(super) fn unpack(mut libraw: Libraw, threads: usize) -> Result<Self, RawError> {
         let decoder = raw::identified(&libraw)?;
         libraw.unpack(threads)?;
@@ -116,7 +109,7 @@ impl UnpackedRaw {
 
         let color = libraw.color();
         // The exact level, from the unrounded values LibRaw keeps where they round to its own;
-        // `exact` false is LibRaw's integers alone, the level its own processing subtracts.
+        // `exact` false is LibRaw's integers alone, which its own processing subtracts.
         let black = |exact: bool| {
             BlackLevel::from_libraw(&LibrawBlack {
                 black: color.black,
@@ -181,20 +174,19 @@ impl UnpackedRaw {
         })
     }
 
-    /// Sensor ADU above black over `span`, from the file itself.
     const fn sample_domain(span: f64) -> SampleDomain {
         SampleDomain {
             scale: span,
             origin: ScaleOrigin::Declared,
             pedestal: Pedestal::Removed,
-            // No RAW format states a unit for sensor counts, and inventing one here would make a
-            // RAW frame disagree with a FITS frame that spells the same thing differently.
+            // No RAW format states a unit for sensor counts; inventing one would make a RAW frame
+            // disagree with a FITS frame that spells the same thing differently.
             unit: None,
         }
     }
 
-    /// The metadata both paths record: the file's own, the samples' `domain`, and how `path`
-    /// made them.
+    /// The metadata both paths record: the file's own, the samples' `domain`, and how `path` made
+    /// them.
     fn metadata(&self, domain: SampleDomain, path: RawPath) -> ImageMetadata {
         let (color, demosaic, clipped) = match path {
             RawPath::Mosaic => (ColorProvenance::SensorCfa, DemosaicProvenance::None, false),
@@ -230,16 +222,15 @@ impl UnpackedRaw {
         }
     }
 
-    /// The active area of `raw` normalized, and the flags its raw values themselves settle:
+    /// The active area of `raw` normalized, and the flags its raw values settle:
     /// [`QualityFlags`](crate::image::flags::quality_flags::QualityFlags)`::SATURATED` at each
-    /// channel's saturation level, and `NO_DATA` on the zeros of a `zero_is_bad` camera; no flags
-    /// when no photosite carries either.
+    /// channel's saturation level and `NO_DATA` on the zeros of a `zero_is_bad` camera.
     ///
-    /// Saturation is decided here, on the raw value before black is subtracted, because after a
-    /// dark subtraction and a flat division the level differs at every pixel. LibRaw's own
-    /// processing replaces `zero_is_bad` zeros with a same-color mean (`remove_zeroes`); lumos
-    /// reads the raw buffer itself, so without the flag a dead photosite would normalize to
-    /// `−black / span` and enter every stage as a measurement.
+    /// Saturation is decided on the raw value before black is subtracted, because after a dark
+    /// subtraction and a flat division the level differs at every pixel. LibRaw's own processing
+    /// replaces `zero_is_bad` zeros with a same-color mean (`remove_zeroes`); lumos reads the raw
+    /// buffer itself, so without the flag a dead photosite would normalize to `−black / span` and
+    /// enter every stage as a measurement.
     pub(super) fn decode(&self, raw: &[u16]) -> DecodedRaw {
         self.black_level.decode(
             raw,
@@ -260,16 +251,16 @@ impl UnpackedRaw {
         }
     }
 
-    /// One ADU's uniform-error σ in the normalized domain, or `None` when a compressed curve makes
-    /// the step vary or a lossy codec quantizes past it.
+    /// One ADU's uniform-error σ in the normalized domain, or `None` when a compressed curve or a
+    /// lossy codec makes the step vary or exceed one ADU.
     fn quantization_sigma(&self) -> Option<f32> {
         (self.linear_curve && !self.decoder.lossy())
             .then(|| (f64::from(QUANTIZATION_SIGMA_PER_STEP) / self.black_level.span()) as f32)
     }
 
-    /// Each visible pixel's LibRaw color channel: the X-Trans pattern's color, the Bayer
-    /// `filters` word's (green on the second row as channel 3), or 0 for a monochrome sensor.
-    /// Copied out of `self`, so the map can run on rayon workers while `self` holds libraw.
+    /// Each visible pixel's LibRaw color channel: the X-Trans pattern's color, the Bayer `filters`
+    /// word's (green on the second row as channel 3), or 0 for a monochrome sensor. Copied out of
+    /// `self` so the map can run on rayon workers.
     fn channel_map(&self) -> impl Fn(usize, usize) -> usize + Sync + use<> {
         let (cfa_type, filters) = (self.cfa_type, self.visible_filters);
         move |x: usize, y: usize| match cfa_type {
@@ -281,10 +272,11 @@ impl UnpackedRaw {
         }
     }
 
-    /// The visible area as a CFA frame: every sample `(v − black) / span`, unclamped — a dark's or
-    /// a bias's noise below its pedestal is data the stack averages — with the flags the raw values
-    /// settle. The file is freed before the frame is allocated ([`Libraw::release_file`]), and
-    /// consuming `self` frees LibRaw's state, tens of MB, before a demosaic allocates its own.
+    /// The visible area as a CFA frame: every sample `(v − black) / span`, unclamped, since a
+    /// dark's or a bias's noise below its pedestal is data the stack averages, with the flags the
+    /// raw values settle. The file is freed before the frame is allocated
+    /// ([`Libraw::release_file`]), and consuming `self` frees LibRaw's state, tens of MB, before a
+    /// demosaic allocates its own.
     ///
     /// # Errors
     ///
@@ -314,7 +306,6 @@ impl UnpackedRaw {
         Ok(image)
     }
 
-    /// [`raw::load_preview`] past the open: the CFA path and a clamp, or LibRaw's own processing.
     pub(super) fn into_linear_image(self, ctx: &LoadCtx) -> Result<LinearImage, RawError> {
         if self.cfa_type.is_none() {
             let idata = self.libraw.image_data();
@@ -329,9 +320,8 @@ impl UnpackedRaw {
     }
 
     /// The image through LibRaw's own processing, linear, unbalanced and unturned: the path for a
-    /// sensor lumos does not demosaic, slower but correct for exotic patterns, demosaiced at
-    /// `quality`, or LibRaw's default for `None`. Its samples are LibRaw's 16-bit output over
-    /// 65535, which LibRaw scaled by its integer span.
+    /// sensor lumos does not demosaic, demosaiced at `quality`, or LibRaw's default for `None`. Its
+    /// samples are LibRaw's 16-bit output over 65535, which LibRaw scaled by its integer span.
     ///
     /// # Errors
     ///
@@ -343,7 +333,6 @@ impl UnpackedRaw {
     ) -> Result<LinearImage, RawError> {
         let start = Instant::now();
         let params = ProcessParams {
-            // Linear output: no gamma curve and no brightness change.
             gamma: [1.0, 1.0],
             bright: 1.0,
             auto_bright: false,
@@ -396,12 +385,12 @@ const LINEAR_MAX_MARGIN: f64 = 0.005;
 
 /// The raw value at which a channel of black `black` saturates, black included.
 ///
-/// Where the maker notes state the channel's linear limit, `linear_max`, the sensor clips there:
-/// [`LINEAR_MAX_MARGIN`] below it. Only a limit above black and within `maximum` is one: LibRaw
-/// rescales several makers' values itself, and a value outside those bounds is one it read at the
-/// wrong scale, which would flag every sample or none. Elsewhere `maximum`, which overstates many
-/// sensors' clip — LibRaw's own processing allows down to 75% of it — so the level is
-/// [`SATURATION_FRACTION`] of the way from black to it.
+/// Where the maker notes state the channel's linear limit, `linear_max`, the sensor clips there,
+/// [`LINEAR_MAX_MARGIN`] below it. Only a limit above black and within `maximum` counts: LibRaw
+/// rescales several makers' values itself, and one outside those bounds was read at the wrong
+/// scale and would flag every sample or none. Elsewhere `maximum` overstates many sensors' clip
+/// (LibRaw's own processing allows down to 75% of it), so the level is [`SATURATION_FRACTION`] of
+/// the way from black to it.
 pub(super) fn saturation_level(black: f64, linear_max: u32, maximum: u32) -> f64 {
     let limit = f64::from(linear_max);
     if black < limit && linear_max <= maximum {
@@ -411,8 +400,7 @@ pub(super) fn saturation_level(black: f64, linear_max: u32, maximum: u32) -> f64
     }
 }
 
-/// The camera LibRaw names by its normalized `make` and `model`, joined by a space; `None` when it
-/// names neither.
+/// The camera LibRaw names by its normalized `make` and `model`, joined by a space.
 pub(super) fn instrument(make: &str, model: &str) -> Option<String> {
     let text = |field: &str| {
         let text = field.trim();
@@ -424,7 +412,6 @@ pub(super) fn instrument(make: &str, model: &str) -> Option<String> {
     }
 }
 
-/// The ISO speed LibRaw read, when it read a positive one.
 #[expect(
     clippy::cast_sign_loss,
     reason = "only a positive speed reaches the cast"
@@ -433,8 +420,7 @@ fn iso(speed: f32) -> Option<u32> {
     (speed > 0.0).then(|| speed.round() as u32)
 }
 
-/// `samples`' interleaved colors as one plane each, over 65535, each plane written once as it is
-/// made.
+/// `samples`' interleaved colors as one plane each, over 65535, written once as they are made.
 pub(super) fn planes<'a>(samples: &'a ProcessedSamples<'_>) -> impl Iterator<Item = Vec<f32>> + 'a {
     let colors = samples.colors;
     let pixels = samples.size.pixel_count();

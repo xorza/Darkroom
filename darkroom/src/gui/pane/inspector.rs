@@ -94,7 +94,6 @@ fn only_node(selected: &BTreeSet<ItemId>) -> Option<NodeId> {
     nodes.next().is_none().then_some(node_id)
 }
 
-/// The node's summary: its name and kind, status, description, ports and log.
 fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) {
     let node = stage.ctx;
     let theme = node.theme();
@@ -160,8 +159,8 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
                 line(ui, was, support::muted_text(ui, theme, theme.font.caption));
             }
         });
-    // The failure's cause under the header: what turns a generic status into an actionable
-    // message (e.g. "no light frames provided").
+    // The failure's cause under the header turns a generic status into an actionable message (e.g.
+    // "no light frames provided").
     if let Some(message) = error {
         error_callout(ui, theme, message);
     }
@@ -323,7 +322,6 @@ fn error_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.inspector.error")
 }
 
-/// The failure's cause the callout shows: a failed node's message, when one came.
 fn error_message(status: &ExecStatus) -> Option<&str> {
     match status {
         ExecStatus::Errored(message) => message.as_deref(),
@@ -603,7 +601,6 @@ mod tests {
         use crate::gui::app::session::internals::SessionHarness;
         use crate::gui::pane::graph_ui::wid;
 
-        // In the sidebar, so the graph shows beside it.
         let mut h = SessionHarness::new(DocumentFixture::probes(2));
         h.requests
             .push_show(TabRef::Inspector(InspectTarget::Selection));

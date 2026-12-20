@@ -25,7 +25,6 @@ impl From<Transform> for WarpTransform {
 }
 
 impl WarpTransform {
-    /// `linear` under the correction `sip`.
     pub(crate) const fn with_sip(linear: Transform, sip: SipPolynomial) -> Self {
         Self {
             linear,
@@ -33,17 +32,14 @@ impl WarpTransform {
         }
     }
 
-    /// The linear transform from reference pixels to target pixels, after any correction.
     pub const fn linear(&self) -> Transform {
         self.linear
     }
 
-    /// The SIP distortion correction, when the registration fitted one.
     pub const fn sip(&self) -> Option<&SipPolynomial> {
         self.sip.as_ref()
     }
 
-    /// Compute the source coordinate for a given output pixel position.
     pub fn apply(&self, p: DVec2) -> DVec2 {
         let corrected = match &self.sip {
             Some(sip) => sip.correct(p),
@@ -52,7 +48,7 @@ impl WarpTransform {
         self.linear.apply(corrected)
     }
 
-    /// This warp run backwards, from target pixels to reference pixels — see [`InverseWarp`].
+    /// This warp run backwards, from target pixels to reference pixels; see [`InverseWarp`].
     ///
     /// # Panics
     /// When the transform has no usable inverse ([`Transform::try_inverse`]).
@@ -60,7 +56,7 @@ impl WarpTransform {
         InverseWarp::new(self.linear.inverse(), self.sip.clone())
     }
 
-    /// The Jacobian of [`Self::apply`] at `p`: the transform's at the corrected point, times the
+    /// The Jacobian of [`Self::apply`] at `p`: the transform's at the corrected point times the
     /// correction's.
     pub(crate) fn jacobian(&self, p: DVec2) -> DMat2 {
         match &self.sip {

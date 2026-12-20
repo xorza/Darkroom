@@ -14,8 +14,8 @@ use crate::identity::FuncId;
 use crate::internals::program::node_builder::NodeBuilder;
 use crate::internals::program::{Placed, ProgramBuilder};
 
-/// A content-cacheable node of func `func`, declaring `count` `Int` outputs — not the builder's
-/// `Any` default, because the output signature folds into the digest.
+/// A content-cacheable node of func `func` declaring `count` `Int` outputs; the output signature
+/// folds into the digest, so not the builder's `Any` default.
 fn pure(prog: &mut ProgramBuilder, func: u128, count: usize) -> NodeBuilder<'_> {
     typed(prog, func, &vec![DataType::Int; count])
 }
@@ -35,9 +35,7 @@ fn typed<'a>(prog: &'a mut ProgramBuilder, func: u128, types: &[DataType]) -> No
         .output_types(types.iter().copied())
 }
 
-/// Every node's content digest, folded producer-first the way the executor does — each node
-/// reading its producers' just-stamped keys, over a cache that identifies its own paths
-/// afresh.
+/// Every node's content digest, folded producer-first the way the executor does.
 #[derive(Debug)]
 struct Digests(RuntimeCache);
 
@@ -88,10 +86,9 @@ fn deterministic_and_per_function_distinct() {
     assert_ne!(first.at(b), first.at(c));
     assert_ne!(first.at(a), first.at(c));
 
-    // Move only when the node encoding changes on purpose — read the new numbers off the
-    // failure and update them here, with the cache format version. Any other failure is
-    // accidental drift, which silently invalidates every persisted cache blob. `b` pins a
-    // bound input's fold (its producer's digest), `c` a const input's.
+    // Move only when the node encoding changes on purpose, with the cache format version; any
+    // other failure is accidental drift that invalidates every persisted blob. `b` pins a bound
+    // input's fold, `c` a const input's.
     assert_eq!(
         first.at(b),
         Stamp::Keyed(Digest([
@@ -156,8 +153,7 @@ fn const_change_propagates_downstream_only() {
 
 #[test]
 fn structurally_identical_nodes_share_digest() {
-    // Same func, same (input-identical) bindings ⇒ equal digests — the property that lets the
-    // store dedup repeated work.
+    // Same func, same bindings: equal digests, so the store dedups repeated work.
     let mut p = ProgramBuilder::default();
     let first = pure(&mut p, 10, 1).const_input(ConstValue::Int(7)).add();
     let second = pure(&mut p, 10, 1).const_input(ConstValue::Int(7)).add();
@@ -176,10 +172,8 @@ fn structurally_identical_nodes_share_digest() {
 
 #[test]
 fn fs_path_folds_file_identity_and_path() {
-    // An `FsPath` const folds its resolved file identity (len, mtime — see `fs_file_id`) on top
-    // of the path string, so a file change re-keys: this stops machine B serving A's result for
-    // B's files. Uses the real filesystem, via a temp file; `Digests::of` re-stats it on each
-    // call (a fresh engine).
+    // An `FsPath` const folds its resolved file identity on top of the path string, so a file
+    // change re-keys. Uses a real temp file; `Digests::of` re-stats it on each call.
     let selected = TempFile::with_extension("scenarium-digest-fs-path", "bin");
     let file = selected.path();
     let path = selected.to_str();
@@ -227,8 +221,7 @@ fn fs_path_folds_file_identity_and_path() {
         "path-list order is part of the authored input"
     );
 
-    // A path that is not there has no identity to fold: the node's key waits for its turn, where
-    // the executor stamps it again rather than keying it on an absence.
+    // A missing path has no identity to fold: the key waits for the executor to stamp it again.
     fs::remove_file(file).unwrap();
     assert_eq!(
         Digests::of(&p).at(single),
@@ -236,8 +229,8 @@ fn fs_path_folds_file_identity_and_path() {
         "a missing file defers its node's key"
     );
 
-    // An *unset* path is not a missing one. It names nothing to stat, so the node keeps a sound
-    // key and runs, rather than failing at stamp time over an `ENOENT` on the empty string.
+    // An unset path names nothing to stat, so the node keeps a sound key instead of failing on
+    // `ENOENT` for the empty string.
     let unset = |value: ConstValue| {
         let (p, node) = path_node(value);
         Digests::of(&p).at(node)
@@ -264,8 +257,7 @@ fn fs_path_folds_file_identity_and_path() {
         "an unset slot inside a list is unset too"
     );
 
-    // One unset port must not cost the *run* its batched stamping: `metadata("")` used to fail
-    // the whole shared pass, and which other nodes had landed was `HashSet` drain order.
+    // One unset port must not cost the run its batched stamping.
     fs::write(file, b"x").unwrap();
     let mut batch = ProgramBuilder::default();
     let blank_node = pure(&mut batch, 11, 1)
@@ -289,9 +281,8 @@ fn fs_path_folds_file_identity_and_path() {
     );
     fs::remove_file(file).unwrap();
 
-    // The path string is folded on top of the file identity, so two nodes reading equal files
-    // under different names still key apart. Planted identities, because no test controls a real
-    // file's mtime and a constant is what makes the encoding pinnable.
+    // The path string folds on top of the file identity, so two nodes reading equal files under
+    // different names key apart. Identities are planted because no test controls a real mtime.
     let planted = |value: ConstValue, path: &str| {
         let (p, node) = path_node(value);
         let mut cache = RuntimeCache::default();
@@ -312,9 +303,8 @@ fn fs_path_folds_file_identity_and_path() {
         d_here,
         "single-path and path-list variants must hash apart"
     );
-    // Moves only when the resource-identity encoding changes on purpose — read the new number
-    // off the failure and update it here. Any other failure is accidental digest drift, which
-    // silently invalidates every persisted cache blob.
+    // Moves only when the resource-identity encoding changes on purpose; any other failure is
+    // accidental drift that invalidates every persisted blob.
     assert_eq!(
         d_here,
         Stamp::Keyed(Digest([
@@ -325,10 +315,8 @@ fn fs_path_folds_file_identity_and_path() {
     );
 }
 
-/// A **Bind-delivered** path re-keys its consumer like a const one: the fold reads the
-/// producer's delivered value and stats the pointed-at file live — but only through an
-/// path-declared input, and only once the value is readable (unreadable ⇒ deferred,
-/// the taint the run loop's reach-time re-stamp resolves).
+/// A Bind-delivered path re-keys its consumer like a const one, but only through a path-declared
+/// input and once the value is readable (unreadable defers).
 #[test]
 fn bound_fs_path_folds_delivered_file_identity() {
     use crate::data::dynamic_value::DynamicValue;
@@ -337,15 +325,14 @@ fn bound_fs_path_folds_delivered_file_identity() {
     let file = delivered.path();
     let path = delivered.to_str();
 
-    // A producer, a consumer whose input is path-declared, and a control
-    // consumer reading the same port through an undeclared input — no fold.
+    // A producer, a consumer with a path-declared input, and a control consumer reading the same
+    // port through an undeclared input (no fold).
     let mut p = ProgramBuilder::default();
     let producer = pure(&mut p, 10, 1).add();
     let declared = pure(&mut p, 20, 1).fs_path_input(producer.out(0)).add();
     let control = pure(&mut p, 20, 1).input(producer.out(0)).add();
 
-    // Stamp the producer and install `value` as its delivered output (`None` leaves the
-    // slot empty — an unreadable value), then fold both consumers.
+    // Stamp the producer and install `value` as its delivered output (`None` leaves it empty).
     let digests_with = |value: Option<DynamicValue>| {
         let program = p.program();
         let mut cache = RuntimeCache::default();
@@ -413,11 +400,9 @@ fn bound_fs_path_folds_delivered_file_identity() {
     );
     fs::remove_file(second.path()).unwrap();
 
-    // An unset slot keys on its *position*, which is what the marker buys over skipping the slot:
-    // a Bind fold writes no authored strings alongside the identities, so a skip would leave
-    // `["", p]` and `[p, ""]` making the same two writes in the same order. Reaching that in a
-    // real run also takes a `Pure` producer that isn't honest, so this plants the pair rather
-    // than producing it.
+    // An unset slot keys on its position: a Bind fold writes no authored strings, so skipping it
+    // would make `["", p]` and `[p, ""]` write the same bytes. Reaching that in a real run takes a
+    // dishonest `Pure` producer, so this plants the pair.
     let with_blank = |paths: Vec<String>| {
         digests_with(Some(DynamicValue::Static(ConstValue::FsPaths(paths)))).typed
     };
@@ -511,16 +496,13 @@ fn output_ports_are_disambiguated() {
     );
 }
 
-/// The output signature is part of the key: a flipped type, an added port, or a
-/// distinct custom type re-keys the node, and a producer's change propagates to
-/// its consumers — so a redefined func can never serve a stale blob of the wrong
-/// type.
+/// The output signature is part of the key: a flipped type, an added port, or a distinct custom
+/// type re-keys the node and propagates to its consumers.
 #[test]
 fn output_signature_folds_into_digest_and_propagates() {
     use crate::data::data_type::custom_type::CustomTypeId;
 
-    // One func declaring two different signatures: the digests must diverge on the type, the
-    // arity, and a custom type's identity.
+    // One func declaring two signatures: digests diverge on type, arity and custom type identity.
     let signature_pair = |left: &[DataType], right: &[DataType]| {
         let mut p = ProgramBuilder::default();
         let a = typed(&mut p, 10, left).add();
@@ -567,9 +549,8 @@ fn output_signature_folds_into_digest_and_propagates() {
 
 #[test]
 fn cycle_yields_none() {
-    // A binds B.0, B binds A.0 — a malformed program (the planner rejects it separately); the
-    // digest pass must break the recursion, not loop. The forward reference is a raw address,
-    // since the node it names does not exist until the line after.
+    // A binds B.0, B binds A.0: a malformed program the planner rejects separately. The digest
+    // pass must not loop. The forward reference is a raw address since B doesn't exist yet.
     let mut p = ProgramBuilder::default();
     let forward = ExecBinding::Wire(OutputAddr {
         node_idx: NodeIdx::from_idx(1),
@@ -583,8 +564,8 @@ fn cycle_yields_none() {
 
 #[test]
 fn impure_node_and_its_dependents_are_none() {
-    // src (impure) → mid (pure) → sink (pure). The impure source taints the
-    // whole downstream chain; an independent pure node stays `Some`.
+    // src (impure) → mid (pure) → sink (pure): the impure source taints the downstream chain; an
+    // independent pure node stays `Some`.
     let mut p = ProgramBuilder::default();
     let src = p
         .node()
@@ -609,9 +590,8 @@ fn impure_node_and_its_dependents_are_none() {
     );
 }
 
-/// The [`DigestHasher`] builder is deterministic, encodes PODs as exactly their little-endian
-/// bytes, length-prefixes strings so concatenations can't collide, and folds a
-/// nested digest as its raw bytes.
+/// [`DigestHasher`] is deterministic, encodes PODs as their little-endian bytes, length-prefixes
+/// strings, and folds a nested digest as its raw bytes.
 #[test]
 fn digest_hasher_encodes_deterministically_and_without_collisions() {
     let build = || {
@@ -668,8 +648,7 @@ fn digest_hasher_encodes_deterministically_and_without_collisions() {
         "a bool flip changes the digest"
     );
 
-    // Each POD folds exactly its little-endian bytes, and a string its u64 length then its
-    // bytes: the same digest as writing those bytes by hand.
+    // Each POD folds its little-endian bytes, a string its u64 length then bytes.
     let bytes = |raw: &[&[u8]]| {
         hash_with(&|h| {
             for part in raw {
@@ -724,9 +703,8 @@ fn digest_hasher_encodes_deterministically_and_without_collisions() {
     );
 }
 
-/// A bound input whose producer is disabled this run folds as unbound, which is what the
-/// executor delivers there: the consumer keys exactly as its unbound twin does. With the producer
-/// running, it folds the producer's stamp instead.
+/// A bound input whose producer is disabled this run folds as unbound, as the executor delivers
+/// it; with the producer running, it folds the producer's stamp.
 #[test]
 fn a_skipped_producer_folds_its_consumer_as_unbound() {
     let mut p = ProgramBuilder::default();

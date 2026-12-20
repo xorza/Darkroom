@@ -5,9 +5,9 @@ use std::hash::Hash;
 
 use scenarium::{EventPort, NodeId, TriggerPort};
 
-/// A key that names the node it hangs off — how a cache keyed by ports,
-/// events or triggers evicts a deleted node's entries, and how a gesture keyed by
-/// one notices its node disappearing. A node id is its own node.
+/// A key that names the node it hangs off, so a cache keyed by ports, events or triggers can
+/// evict a deleted node's entries and a gesture can notice its node disappearing. A node id is
+/// its own node.
 pub(crate) trait NodeKey: Copy + Eq + Hash + Debug {
     fn node(self) -> NodeId;
 }

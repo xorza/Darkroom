@@ -24,16 +24,11 @@ use crate::identity::inline_ids::InlineIds;
 use crate::identity::instance_path::InstancePath;
 
 /// The id of a program node: its path, the instances from the main graph down and then the node
-/// itself. Unique by construction, as a node id is unique inside its graph and each instance
-/// expands its compound once; the same on every compile; and, ordered element by element, one
-/// instance's nodes are one run of a sorted program. As ComfyUI's execution id, "a list of all
-/// subgraph node IDs, followed by the actual original node ID"
-/// ([subgraphs](https://docs.comfy.org/custom-nodes/js/subgraphs)).
+/// itself. Unique by construction, the same on every compile, and ordered element by element, so
+/// one instance's nodes are one run of a sorted program.
 ///
-/// Held inline, so a report, a seed or an eviction carries it with no allocation. Refused: a
-/// hash of the path, as Blender's compute context hash, which the program would hold beside the
-/// path it still needs to name a failed node. In a file, its list of ids, read through
-/// [`Self::checked`].
+/// Held inline, so a report, a seed or an eviction carries it with no allocation. In a file, its
+/// list of ids, read through [`Self::checked`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "Vec<NodeId>", into = "Vec<NodeId>")]
 pub struct ProgramId(InlineIds<{ Self::MAX_LEN }>);

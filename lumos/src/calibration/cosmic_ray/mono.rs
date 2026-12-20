@@ -1,8 +1,6 @@
-//! Textbook L.A.Cosmic on one dense plane.
-//!
-//! Subsample ×2 → clipped Laplacian → resample → significance `S = L⁺/(2N)` → `S' = S − median₅(S)`
-//! → fine structure `F` → flag → grow → in-paint → iterate. Also serves each deinterleaved Bayer
-//! phase, whose dense neighbours are same-color in the mosaic.
+//! L.A.Cosmic on one dense plane: subsample ×2, clipped Laplacian, resample, significance
+//! `S = L⁺/(2N)`, `S' = S − median₅(S)`, fine structure `F`, flag, grow, in-paint, iterate. Also
+//! serves each deinterleaved Bayer phase, whose dense neighbours are same-color in the mosaic.
 
 use std::array;
 use std::ops::Range;
@@ -22,17 +20,15 @@ use glam::USizeVec2;
 /// Frame-sized `f32` planes the mono detector holds, however many iterations it runs.
 pub(crate) const MONO_SCRATCH_PLANES: usize = 5;
 
-/// The mono detector's frame-sized `f32` working set, allocated on the first iteration and reused
-/// by every one after it.
+/// The mono detector's frame-sized `f32` working set, allocated on the first iteration and reused.
 ///
-/// Each buffer is written in full before it is read, so what the previous iteration — or the
-/// previous Bayer plane — left in it never matters; only the capacity does. The four Bayer phase
-/// planes differ by at most a row and a column, so one scratch serves all four: the `reshape` in
-/// each producer keeps the largest allocation.
+/// Each buffer is written in full before it is read, so only the capacity carries over, between
+/// iterations and between Bayer planes. The four phase planes differ by at most a row and a
+/// column, so one scratch serves all four.
 ///
-/// Five planes, not the eight the stages name. `significance`, `fine` and `noise` hold each pass's
-/// result, which the next pass updates only where a repair can have moved it; `staged` and `median`
-/// hold a stage's input and its window median, one stage at a time.
+/// Five planes, not the eight the stages name: `significance`, `fine` and `noise` hold each pass's
+/// result, which the next pass updates only where a repair can have moved it; `staged` and
+/// `median` hold a stage's input and its window median, one stage at a time.
 #[derive(Debug, Default)]
 struct MonoScratch {
     /// The significance with its smooth part taken out, `S' = S − median₅(S)`.
@@ -42,16 +38,16 @@ struct MonoScratch {
     /// Per-pixel noise `N`.
     noise: Buffer2<f32>,
     /// The window medians, one at a time: `median₇(median₃(I))`, then `median₅(I)`, then
-    /// `median₅(S)`. Each is consumed by the step immediately after it, so the three never overlap.
+    /// `median₅(S)`. Each is consumed by the step right after it.
     median: Buffer2<f32>,
     /// A stage's input, one at a time: `median₃(I)`, then `S = L⁺/(2N)`; then the read-only
     /// snapshot [`PixelRepair::apply`] gathers from.
     staged: Buffer2<f32>,
 }
 
-/// The rows a stage's output can move by, beyond the rows a repair changed: `median₃` reaches 1,
-/// `median₇` 3 more, so `F` moves within 4; `median₅` reaches 2, so `N` moves within 2, and `S`,
-/// whose Laplacian reaches 1, within 2 too; `median₅(S)` 2 more, so `S'` moves within 4.
+/// The rows a stage's output can move by, beyond the rows a repair changed: `median₃` reaches 1
+/// and `median₇` 3 more, so `F` moves within 4; `median₅` reaches 2, so `N` moves within 2, and
+/// `S`, whose Laplacian reaches 1, within 2 too; `median₅(S)` adds 2, so `S'` moves within 4.
 const FINE_REACH: usize = 4;
 const NOISE_REACH: usize = 2;
 const SIGNIFICANCE_REACH: usize = 4;
@@ -62,9 +58,8 @@ const S_REACH: usize = SIGNIFICANCE_REACH + 2;
 
 /// The mono cosmic-ray detector: its configuration, and the working set it reuses.
 ///
-/// Owning both is what lets one detector clean every Bayer phase plane with a single allocation —
-/// `(0, 0)` is the largest phase and runs first, so no later one grows the buffers — without the
-/// caller having to thread a scratch through by hand and know that rule.
+/// Owning both lets one detector clean every Bayer phase plane with a single allocation: `(0, 0)`
+/// is the largest phase and runs first, so no later one grows the buffers.
 #[derive(Debug)]
 pub(super) struct MonoDetector {
     scratch: MonoScratch,
@@ -72,9 +67,9 @@ pub(super) struct MonoDetector {
     masks: CrMasks,
     /// The window medians' scratch, one for each worker, reused by every pass.
     windows: PerWorker<WindowScratch>,
-    /// One flag a row: whether the last repair changed it, every row before the first, which
-    /// computes them all. A row no repair reached recomputes to the same bits, so only the rows a
-    /// stage's reach takes from a changed one are worked again.
+    /// One flag a row: whether the last repair changed it (every row before the first). A row no
+    /// repair reached recomputes to the same bits, so only rows within a stage's reach of a
+    /// changed one are worked again.
     changed: Vec<bool>,
     /// The bands of rows the stage at hand works, as [`rows_within`] gives them.
     bands: Vec<Range<usize>>,
@@ -106,14 +101,13 @@ impl MonoDetector {
         }
     }
 
-    /// Whether a detection scans a `size` plane: one under 3 pixels on either side is left as it
-    /// is.
+    /// Whether a detection scans a `size` plane; one under 3 pixels on either side is left as is.
     pub(super) const fn scans(size: USize2) -> bool {
         size.width >= 3 && size.height >= 3
     }
 
     /// The bytes a detection on a `size` plane allocates beside it: the scratch planes and the
-    /// masks, or on a plane too small to scan the empty mask of what it found alone.
+    /// masks, or on a plane too small to scan only the empty mask.
     pub(super) const fn heap_bytes(size: USize2) -> usize {
         if !Self::scans(size) {
             return BitBuffer2::heap_bytes(size);
@@ -121,11 +115,8 @@ impl MonoDetector {
         MONO_SCRATCH_PLANES * size.pixel_count() * size_of::<f32>() + CrMasks::heap_bytes(size)
     }
 
-    /// Detect and in-paint cosmic rays in one dense plane, in place; the mask of every pixel it
-    /// in-painted, the plane's size, which the detector holds until its next detection.
-    ///
-    /// Subsample ×2 → clipped Laplacian → resample → significance `S = L⁺/(2N)` →
-    /// `S' = S − median₅(S)` → fine structure `F` → flag → grow → in-paint → iterate.
+    /// Detect and in-paint cosmic rays in one dense plane, in place; returns the mask of every
+    /// pixel in-painted, which the detector holds until its next detection.
     ///
     /// `local` gives each pixel's background sky and σ and its flat gain, by flat index into the
     /// plane.
@@ -184,9 +175,8 @@ impl MonoDetector {
 
             // Object fine structure F = median₃(I) − median₇(median₃(I)); large for real sources,
             // ~0 at a CR (median₃ already erased the spike). Clamped non-negative and no further:
-            // the consumer floors it at `FINE_STRUCTURE_SIGMA_FLOOR` in σ units, which holds at any
-            // sample scale; an absolute floor here would suppress every detection on a frame whose
-            // noise is below it.
+            // the consumer floors it in σ units, which holds at any sample scale; an absolute floor
+            // here would suppress every detection on a frame whose noise is below it.
             rows_within(changed, MEDIAN3_REACH, bands);
             for band in bands.iter().cloned() {
                 WindowMedian { radius: 1 }.rows(pix, OutputBand::of(staged, band), windows);
@@ -214,8 +204,7 @@ impl MonoDetector {
                 noise_of.rows(median, OutputBand::of(noise, band));
             }
 
-            // Significance S = L⁺/(2N), L⁺ the clipped Laplacian of the ×2-subsampled frame, then
-            // S' = S − median₅(S) to strip smooth large-scale structure.
+            // Significance S = L⁺/(2N), then S' = S − median₅(S) to strip smooth structure.
             rows_within(changed, S_REACH, bands);
             for band in bands.iter().cloned() {
                 laplacian_plus_rows(pix, OutputBand::of(staged, band.clone()));
@@ -276,8 +265,7 @@ impl MonoDetector {
     }
 }
 
-/// The rows of a plane a stage writes: the band it works, from row `first` of a plane `width`
-/// wide.
+/// The rows of a plane a stage writes: the band from row `first` of a plane `width` wide.
 #[derive(Debug)]
 struct OutputBand<'a> {
     first: usize,
@@ -295,7 +283,6 @@ impl<'a> OutputBand<'a> {
         }
     }
 
-    /// Where the band lies in its plane's pixels.
     const fn span(&self) -> Range<usize> {
         let start = self.first * self.width;
         start..start + self.pixels.len()
@@ -305,15 +292,12 @@ impl<'a> OutputBand<'a> {
 /// Clipped Laplacian of the ×2-subsampled `data`, block-averaged back down to its size, over the
 /// rows of `out`.
 ///
-/// Convolves the ×2 image with `[[0,−1,0],[−1,4,−1],[0,−1,0]]`, clips negatives to 0 (keeping only
-/// sharp positive peaks), then averages each 2×2 block. Edge-clamped on the ×2 grid.
-///
-/// The ×2 image is never materialized: subsampling is a block replication, so it is read through
-/// `data[y2 / 2][x2 / 2]`, and the clipped Laplacian is averaged as it is produced.
+/// Convolves with `[[0,−1,0],[−1,4,−1],[0,−1,0]]`, clips negatives to 0, then averages each 2×2
+/// block, edge-clamped on the ×2 grid. The ×2 image is never materialized: subsampling is block
+/// replication, read through `data[y2 / 2][x2 / 2]`.
 fn laplacian_plus_rows(data: &Buffer2<f32>, out: OutputBand<'_>) {
     let size = data.size();
     let (w2, h2) = (size.width * 2, size.height * 2);
-    // The ×2 sample at (x2, y2), which is the native pixel under it.
     let at = |y2: usize, x2: usize| data[(y2 / 2) * size.width + (x2 / 2)];
 
     let OutputBand { first, pixels, .. } = out;
@@ -341,25 +325,21 @@ fn laplacian_plus_rows(data: &Buffer2<f32>, out: OutputBand<'_>) {
         });
 }
 
-/// The median over a `(2r+1)²` window, `r` its radius, replicating the border pixel for
-/// out-of-bounds coordinates so every output sees a full window.
+/// The median over a `(2r+1)²` window, replicating the border pixel past the edge.
 ///
-/// Deliberately not star detection's `median_filter::MedianRows`, even for `r == 1`: that one
-/// *shrinks* its window at the border where this one replicates. L.A.Cosmic differences two of
-/// these windows — the fine structure is `median₃ − median₇(median₃)` — so every radius here has
-/// to share one border convention, or the border is corrupted.
+/// Not star detection's `median_filter::MedianRows`, even for `r == 1`: that one *shrinks* its
+/// window at the border. L.A.Cosmic differences two of these windows
+/// (`median₃ − median₇(median₃)`), so every radius must share one border convention.
 ///
 /// Eight pixels at a time take their medians together by forgetful selection
 /// ([`median_of_lanes`]) on `total_cmp`'s integer keys, so each is the value `median_mut` picks,
-/// NaN and signed zero included. A group at a side edge reads its windows from its window rows
-/// replicated past the edge, so it takes the same selection as any other.
+/// NaN and signed zero included.
 #[derive(Debug, Clone, Copy)]
 struct WindowMedian {
     radius: usize,
 }
 
 impl WindowMedian {
-    /// The window medians of `data` over the rows of `out`. Row-parallel.
     fn rows(self, data: &Buffer2<f32>, out: OutputBand<'_>, windows: &PerWorker<WindowScratch>) {
         let OutputBand { first, pixels, .. } = out;
         par::chunks_mut(pixels, data.width())
@@ -369,14 +349,13 @@ impl WindowMedian {
             });
     }
 
-    /// Row `y`'s window medians into `out`, eight pixels at a time; past the row's end, a group's
-    /// lanes read the replicated edge and are not written.
+    /// Row `y`'s window medians into `out`, eight pixels at a time; lanes past the row's end read
+    /// the replicated edge and are not written.
     fn row(self, data: &Buffer2<f32>, y: usize, out: &mut [f32], scratch: &mut WindowScratch) {
         let (size, r) = (data.size(), self.radius);
         let side = 2 * r + 1;
         let window_row = |dy: usize| data.row((y + dy).saturating_sub(r).min(size.height - 1));
-        // The source columns under eight pixels' windows: from `r` left of the first to `r` right
-        // of the last.
+        // The source columns under eight pixels' windows.
         let span = LANES + 2 * r;
         let WindowScratch { block, lanes, .. } = scratch;
         for x in (0..size.width).step_by(LANES) {
@@ -416,8 +395,7 @@ impl WindowMedian {
 /// The pixels one forgetful selection runs over at once: an AVX2 register of `i32`s.
 const LANES: usize = 8;
 
-/// One worker's windows: a repaired pixel's values, and eight pixels' window rows as keys and
-/// their keys value by value.
+/// One worker's windows: a repaired pixel's values, and eight pixels' window rows as keys.
 #[derive(Debug, Default)]
 pub(super) struct WindowScratch {
     values: Vec<f32>,
@@ -439,15 +417,14 @@ const fn from_total_key(key: i32) -> f32 {
 }
 
 /// Each lane's median of `lanes`, an odd count of them, by forgetful selection (Paeth): keep
-/// `k + 2` of the `2k + 1` values, move the least to the front and the greatest to the back and
-/// drop both, take the next value, and repeat until three are left, whose middle is the median.
+/// `k + 2` of the `2k + 1` values, drop the least and the greatest, take the next value, and
+/// repeat until three are left, whose middle is the median.
 ///
 /// With `W` the kept values and `U` the unseen ones, `|W| = |U| + 3` throughout. The median of
 /// `W ∪ U` has `|U| + 1` values below it, so not all of `W` lies above it, nor all below: `W`'s
 /// least is at or below it and `W`'s greatest at or above, and dropping one from each side leaves
-/// the median where it was. Taking the next value moves it from `U` to `W`, which changes neither.
-/// Each move is a compare-exchange of every lane at once, so the lanes share one branch-free
-/// sweep. Overwrites `lanes`.
+/// the median where it was. Each move is a compare-exchange of every lane at once, so the lanes
+/// share one branch-free sweep. Overwrites `lanes`.
 fn median_of_lanes(lanes: &mut [[i32; LANES]]) -> [i32; LANES] {
     let count = lanes.len();
     debug_assert!(
@@ -493,13 +470,11 @@ pub(super) struct Detection<'a> {
 #[derive(Debug, Clone, Copy)]
 struct PixelNoise<'a> {
     model: NoiseModel,
-    /// Each pixel's background sky and σ and its flat gain, by flat index into the plane.
     local: PixelBgSource<'a>,
 }
 
 impl PixelNoise<'_> {
-    /// Each pixel's noise over the rows of `out`, from `m5`, the plane's median-filtered (CR-free)
-    /// signal estimate.
+    /// Each pixel's noise over the rows of `out`, from `m5`, the plane's median-filtered signal.
     fn rows(self, m5: &Buffer2<f32>, out: OutputBand<'_>) {
         let span = out.span();
         let first = span.start;
@@ -513,8 +488,7 @@ impl PixelNoise<'_> {
     }
 }
 
-/// Into `bands`, the rows within `reach` of a row `changed` marks, as ascending, disjoint bands:
-/// one band of every row when every row is marked.
+/// Into `bands`, the rows within `reach` of a row `changed` marks, as ascending disjoint bands.
 fn rows_within(changed: &[bool], reach: usize, bands: &mut Vec<Range<usize>>) {
     let height = changed.len();
     bands.clear();
@@ -528,33 +502,27 @@ fn rows_within(changed: &[bool], reach: usize, bands: &mut Vec<Range<usize>>) {
 }
 
 /// The in-painting of the pixels `flagged` holds: each takes the median of its 5×5 neighbors
-/// (edge-clamped) that neither `flagged` nor `unread` holds, as L.A.Cosmic does. Where none of
-/// them is measured — a hit of 5×5 or more, or one ringed by saturated or star-core pixels — the
-/// window widens a ring at a time up to [`REPAIR_REACH`], and past that the pixel takes its local
-/// sky. Every flagged pixel is replaced, so none keeps the hit's value under a `REPAIRED` flag.
+/// (edge-clamped) that neither `flagged` nor `unread` holds, as L.A.Cosmic does. Where none is
+/// measured, the window widens a ring at a time up to [`REPAIR_REACH`], and past that the pixel
+/// takes its local sky. Every flagged pixel is replaced.
 ///
-/// The frame copy does not make replacements independent — writes land only on masked pixels and
-/// reads only on unmasked ones, so row order never matters. It is here because the plane is
-/// mutably borrowed across the reads, and a separate read-only array also keeps one row's writes
-/// off the cache lines its neighbours read: aliasing through a raw pointer would be sound but
-/// measures slower on the `reject/mono` bench, from false sharing. The copy lands in the caller's
-/// `snapshot` buffer, so it is a memcpy, not an allocation.
+/// Reads come from a separate `snapshot` buffer rather than the plane: the plane is mutably
+/// borrowed across the reads, and a read-only copy keeps one row's writes off the cache lines its
+/// neighbours read. Aliasing through a raw pointer would be sound but measures slower on the
+/// `reject/mono` bench, from false sharing. The copy is a memcpy into the caller's buffer.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PixelRepair<'a> {
     pub(super) flagged: &'a BitBuffer2,
     pub(super) unread: Option<&'a BitBuffer2>,
-    /// Each pixel's local background, whose sky stands in where no neighbour within
-    /// [`REPAIR_REACH`] is measured.
+    /// Each pixel's local background, whose sky stands in where no neighbour is measured.
     pub(super) local: PixelBgSource<'a>,
 }
 
-/// The widest ring a repair reaches for a measured neighbour, a 15×15 window: past twice the
-/// 5×5 window's reach, a pixel's neighbours describe the star or gradient around the hit less well
-/// than the local sky does.
+/// The widest ring a repair reaches for a measured neighbour, a 15×15 window: past that, a pixel's
+/// neighbours describe the star or gradient around the hit less well than the local sky does.
 const REPAIR_REACH: usize = 7;
 
 impl PixelRepair<'_> {
-    /// In-paint `data` in place, reading its copy in `snapshot`.
     pub(super) fn apply(
         self,
         data: &mut Buffer2<f32>,
@@ -582,8 +550,8 @@ impl PixelRepair<'_> {
                     buf.clear();
                     let measured =
                         |j: usize| !mask.get(j) && unread.is_none_or(|unread| !unread.get(j));
-                    // The window about `(x, y)`, replicated into the frame at both edges: the 5×5
-                    // first, then a ring at a time while none of it is measured.
+                    // The window about `(x, y)`, edge-replicated: 5×5 first, then a ring at a time while
+                    // none of it is measured.
                     for reach in 0..=REPAIR_REACH {
                         if reach > 2 && !buf.is_empty() {
                             break;
@@ -605,8 +573,8 @@ impl PixelRepair<'_> {
     }
 }
 
-/// The pixels at Chebyshev distance `reach` from `centre`, each replicated into the `size` frame
-/// at its edges: the centre itself for 0.
+/// The pixels at Chebyshev distance `reach` from `centre`, replicated into the `size` frame at its
+/// edges; the centre itself for 0.
 fn ring(centre: USizeVec2, reach: usize, size: USize2) -> impl Iterator<Item = (usize, usize)> {
     let side = 2 * reach + 1;
     let clamp =
@@ -636,7 +604,6 @@ pub(crate) mod internals {
     use crate::calibration::cosmic_ray::noise_model::{NoiseModel, PixelBg, PixelBgSource};
     use crate::image::metadata::image_metadata::ImageMetadata;
 
-    /// The `(2r+1)²` window median of `data`, into a fresh plane.
     pub(crate) fn median_window(data: &Buffer2<f32>, r: usize) -> Buffer2<f32> {
         let mut out = Buffer2::new_default(data.size());
         let rows = 0..data.height();
@@ -648,8 +615,7 @@ pub(crate) mod internals {
         out
     }
 
-    /// A detection under `config` against a flat background of sky 0.1 and σ 0.01, with the
-    /// measured noise model.
+    /// A detection under `config` against a flat background of sky 0.1 and σ 0.01.
     fn detection(config: &CosmicRayConfig) -> Detection<'_> {
         Detection {
             config,
@@ -669,7 +635,7 @@ pub(crate) mod internals {
     };
 
     /// Clean `data` as the mono detector does, each pass after the first working the rows
-    /// `recompute` names, against [`detector`]'s flat background; the pixels it found.
+    /// `recompute` names; returns the pixels found.
     pub(crate) fn reject_recomputing(
         data: &mut Buffer2<f32>,
         config: &CosmicRayConfig,
@@ -680,12 +646,11 @@ pub(crate) mod internals {
         detector.reject(data, detection(config)).clone()
     }
 
-    /// Total capacity, in floats, of the mono detector's working set after a run on `data` — what
+    /// Total capacity, in floats, of the mono detector's working set after a run on `data`, which
     /// `cosmic_ray_scratch` weighs against
     /// [`MONO_SCRATCH_PLANES`](crate::calibration::cosmic_ray::mono::MONO_SCRATCH_PLANES).
     ///
-    /// Destructured rather than summed through a helper, so a plane added to or dropped from
-    /// [`MonoScratch`] fails to compile here instead of silently drifting from the constant.
+    /// Destructured, so a plane added to or dropped from [`MonoScratch`] fails to compile here.
     pub(crate) fn mono_scratch_floats(data: &mut Buffer2<f32>, config: &CosmicRayConfig) -> usize {
         let mut detector = MonoDetector::new();
         detector.reject(data, detection(config));

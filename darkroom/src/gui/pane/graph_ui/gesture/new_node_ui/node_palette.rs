@@ -1,5 +1,4 @@
-//! [`NodePalette`]: everything one new-node popup lists, and the rows and
-//! columns it records.
+//! [`NodePalette`]: everything one new-node popup lists, and the rows and columns it records.
 
 use std::ops::Range;
 
@@ -29,9 +28,8 @@ use crate::gui::theme::Theme;
 use crate::gui::theme::color;
 use crate::gui::widgets::support;
 
-/// One row of a category's palette list: a library `Func`, a built-in special node, or one of
-/// the document's compounds. One type lets every source sort into one list, which makes a
-/// category a run inside it.
+/// One row of a category's palette list: a library `Func`, a built-in special node, or one of the
+/// document's compounds. One type lets every source sort into one list.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PaletteEntry<'a> {
     Func(&'a Func),
@@ -42,31 +40,24 @@ pub(super) enum PaletteEntry<'a> {
         compound: &'a CompoundDecl,
         used: bool,
     },
-    /// A compound the library folder shares, which a pick copies in with those it places.
     Library {
         entry: &'a LibraryEntry,
         shared: &'a SharedLibrary,
     },
-    /// Another `Inputs` node, listed in a compound's pane alone, so a long graph reads an input
-    /// where it is used.
+    /// Another `Inputs` node, listed in a compound's pane alone.
     Inputs,
 }
 
-/// The category the document's compounds list under.
 const COMPOUNDS: &str = "Compounds";
-/// The category the library folder's compounds list under.
 const LIBRARY: &str = "Library";
-/// The category an `Inputs` node lists under, beside the compound it shows.
 const INTERFACE: &str = "Interface";
-/// The ports a node with none to seed shows: an `Inputs` node, whose ports are outputs.
 static NO_PORTS: Ports = Ports {
     inputs: Vec::new(),
     outputs: Vec::new(),
 };
 
 impl<'a> PaletteEntry<'a> {
-    /// Borrowed from the palette's sources rather than from `self`, so a
-    /// name outlives any borrow of the row that yielded it.
+    /// Borrowed from the palette's sources rather than `self`, so a name outlives the row.
     pub(super) fn name(self) -> &'a str {
         match self {
             PaletteEntry::Func(f) => f.name(),
@@ -87,7 +78,6 @@ impl<'a> PaletteEntry<'a> {
         }
     }
 
-    /// The first line of what the entry does, if it says; an unused compound says so instead.
     pub(super) fn description(self) -> Option<&'a str> {
         let text = match self {
             PaletteEntry::Func(f) => f.description(),
@@ -104,7 +94,6 @@ impl<'a> PaletteEntry<'a> {
         Some(text.lines().next().unwrap_or(text))
     }
 
-    /// The ports a node of this entry shows, whose defaults its new node takes.
     pub(super) fn ports(self) -> &'a Ports {
         match self {
             PaletteEntry::Func(f) => f.ports(),
@@ -124,7 +113,7 @@ impl<'a> PaletteEntry<'a> {
 
     /// What a pick of this row adds to `document`: the node, and for a library entry the
     /// definitions it copies in first. A special node's `Func` is hardcoded rather than
-    /// library-registered, so the node it spawns comes from the [`SpecialNode`] itself.
+    /// library-registered, so its node comes from the [`SpecialNode`].
     fn placed(self, document: &Document, library: &Library) -> Placed {
         let alone = |node| Placed {
             compounds: Vec::new(),
@@ -151,9 +140,6 @@ impl<'a> PaletteEntry<'a> {
         }
     }
 
-    /// The identity
-    /// [`PaletteRows`](crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRows)
-    /// keeps for this entry.
     pub(super) const fn row(self) -> PaletteRow {
         match self {
             PaletteEntry::Func(f) => PaletteRow::Func(f.id()),
@@ -168,7 +154,6 @@ impl<'a> PaletteEntry<'a> {
     }
 }
 
-/// The node a pick adds, and the definitions it copies in first.
 #[derive(Debug)]
 struct Placed {
     compounds: Vec<NewCompound>,
@@ -184,36 +169,29 @@ pub(super) struct PalettePick {
     pub(super) wire: Option<GraphIntent>,
 }
 
-/// Everything one palette open lists, plus where a pick lands and how the frame lays it out,
-/// built once per body so the helpers take one borrow.
+/// Everything one palette open lists, plus where a pick lands and how the frame lays it out, built
+/// once per body so the helpers take one borrow.
 #[derive(Debug)]
 pub(super) struct NodePalette<'a> {
     pub(super) graph_ctx: GraphCtx<'a>,
-    /// World position the open captured; every intent a row raises places its node here.
     pub(super) pos: Vec2,
-    /// The most height the results may scroll in.
     pub(super) scroll_cap: f32,
     pub(super) opening: Opening,
-    /// Opened to pick a node that replaces another: the library folder's entries, which a pick
-    /// copies in first, and an `Inputs` node are not listed.
+    /// Opened to pick a node that replaces another: library folder entries and an `Inputs` node
+    /// are not listed.
     pub(super) replacing: bool,
-    /// The end of the wire whose drop opened the palette: it lists the ports that take it.
     pub(super) dropped: Option<DroppedEnd<'a>>,
 }
 
-/// Whether the palette opened this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Opening {
-    /// Opened this frame: the search field takes the focus, and the rows are
-    /// filtered afresh against the library as it is now.
+    /// Opened this frame: the search field takes the focus, and the rows are filtered afresh.
     Fresh,
-    /// Open since an earlier frame.
     #[default]
     Standing,
 }
 
 impl<'a> NodePalette<'a> {
-    /// What the rows are read from.
     const fn sources(&self) -> PaletteSources<'a> {
         PaletteSources {
             library: self.graph_ctx.library(),
@@ -222,9 +200,9 @@ impl<'a> NodePalette<'a> {
         }
     }
 
-    /// Every row the palette can list, in no particular order: the library's
-    /// funcs, the built-in specials, the document's compounds, and unless it replaces a node the
-    /// library folder's and, in a compound's pane, an `Inputs` node.
+    /// Every row the palette can list, in no particular order: the library's funcs, the
+    /// built-in specials, the document's compounds, and unless it replaces a node the library
+    /// folder's and, in a compound's pane, an `Inputs` node.
     pub(super) fn entries(&self) -> impl Iterator<Item = PaletteEntry<'a>> {
         let sources = self.sources();
         let replacing = self.replacing;
@@ -257,7 +235,7 @@ impl<'a> NodePalette<'a> {
 }
 
 impl NodePalette<'_> {
-    /// Record the search field and the rows `search` matches, and move or pick the focused row
+    /// Records the search field and the rows `search` matches, and moves or picks the focused row
     /// on Up, Down and Enter.
     pub(super) fn body(&self, ui: &mut Ui, search: &mut Search) -> Option<PalettePick> {
         let opened = self.opening == Opening::Fresh;
@@ -278,7 +256,7 @@ impl NodePalette<'_> {
                 let field = TextEdit::new(&mut search.text)
                     .id(search_id)
                     // The field filters the palette rather than editing a value, so Esc closes
-                    // the whole popup instead of blurring the only thing in it.
+                    // the whole popup instead of blurring it.
                     .escape_falls_through(true)
                     .placeholder("Search…")
                     .style(&theme.flat_text_edit)
@@ -288,7 +266,6 @@ impl NodePalette<'_> {
                 if opened {
                     ui.set_focus(search_id);
                 }
-                // Folded after the field records, so it reflects this frame's typing.
                 if search.fold() || opened {
                     search
                         .rows
@@ -306,7 +283,7 @@ impl NodePalette<'_> {
             });
         MenuSeparator::new().show(ui);
         // Read off the popup's own presses rather than `key_pressed`: the search field holds the
-        // focus and its scope takes the arrow keys, which a single-line field leaves unused.
+        // focus and its scope takes the arrow keys.
         let last = search.rows.len().saturating_sub(1);
         for press in ui.keyboard_events(KeyboardWake::KEY) {
             let to = match press.key {
@@ -335,8 +312,7 @@ impl NodePalette<'_> {
                     if search.rows.len() == 0 {
                         no_match(ui, theme, &search.text);
                     }
-                    // With no query, one run a category, each under its caption; with one,
-                    // a single ranked run, the best match at the top.
+                    // No query: one run a category under a caption. A query: one ranked run.
                     for (start, rows) in search.rows.runs() {
                         if search.rows.grouped()
                             && let Some(first) =
@@ -344,8 +320,8 @@ impl NodePalette<'_> {
                         {
                             caption(ui, theme, first.category());
                         }
-                        // Indexed before the lookup, so a row's index stays the one Enter
-                        // reads back through `PaletteRows::get`.
+                        // Indexed before the lookup, so a row's index stays the one Enter reads
+                        // back through `PaletteRows::get`.
                         let entries = rows.iter().enumerate().filter_map(|(offset, listed)| {
                             Some((start + offset, listed.row.entry(sources)?, listed.landing))
                         });
@@ -376,8 +352,8 @@ impl NodePalette<'_> {
     }
 
     /// What a pick of `entry` raises: the definitions a library entry copies in, then the
-    /// `AddNode`, seeded with the entry's port defaults, then the dropped wire onto `landing`.
-    /// Built only on a pick. A wire whose source an undo took since the drop is laid nowhere.
+    /// `AddNode` with the entry's port defaults, then the dropped wire onto `landing`. A wire
+    /// whose source an undo took since the drop is laid nowhere.
     pub(super) fn add(&self, entry: PaletteEntry<'_>, landing: Option<Landing>) -> PalettePick {
         let node_id = NodeId::unique();
         let Placed { compounds, node } =
@@ -400,14 +376,13 @@ impl NodePalette<'_> {
 /// The list's width: room for a long name and its category on one line.
 const LIST_WIDTH: f32 = 380.0;
 
-/// One row of the list: the name, with the part the query matched in the accent ink, the
-/// category at the right while a query ranks the list, and the description on a second line.
-/// The name is its own text, which a text locator names the row by.
+/// One row of the list: the name with the matched part in the accent ink, the category at the
+/// right while a query ranks the list, and the description on a second line. The name is its own
+/// text, which a text locator names the row by.
 #[derive(Debug)]
 struct Row<'a> {
     entry: PaletteEntry<'a>,
-    /// The name of the port of the new node a dropped wire lands on, which the row names after
-    /// the entry.
+    /// The name of the port of the new node a dropped wire lands on.
     landing: Option<&'a str>,
     idx: usize,
     focused: bool,
@@ -416,7 +391,6 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    /// Record the row; `true` when it was clicked.
     fn show(self, ui: &mut Ui, theme: &Theme) -> bool {
         let wid = row_wid(self.idx);
         let hovered = ui.response_for(wid).hovered();
@@ -427,7 +401,6 @@ impl Row<'_> {
         if self.focused {
             chrome.paint.fill = focus_fill(theme).into();
         } else if hovered {
-            // A menu row's hover, so the palette and the menus light a row alike.
             chrome.paint.fill = ui
                 .theme()
                 .menu
@@ -439,9 +412,9 @@ impl Row<'_> {
                 .fill
                 .clone();
         }
-        // On a lit row the secondary text takes the full ink, as VS Code's quick pick gives
-        // its focused row's description `list.activeSelectionForeground`: the muted ink
-        // falls under 4.5:1 on any fill above the panel's.
+        // On a lit row the secondary text takes the full ink, as VS Code's quick pick gives its
+        // focused row's description `list.activeSelectionForeground`: the muted ink falls under
+        // 4.5:1 on any fill above the panel's.
         let lit = self.focused || hovered;
         let secondary = if lit {
             support::sized_text(ui, theme.font.caption)
@@ -508,8 +481,8 @@ impl Row<'_> {
     }
 }
 
-/// The focused row's fill: a soft wash of the selection's hue over the popup, whose panel is a
-/// node's fill. An accent bar on its left edge marks it where the tint is faint.
+/// The focused row's fill: a soft wash of the selection's hue over the popup, with an accent bar
+/// on its left edge where the tint is faint.
 pub(super) fn focus_fill(theme: &Theme) -> RgbaF32 {
     color::wash(theme.colors.accent, theme.tint.soft, theme.card.fill)
 }
@@ -519,8 +492,8 @@ pub(super) fn row_wid(idx: usize) -> WidgetId {
 }
 
 /// `text` with the first stretch that matches `query_lc` in semibold, in the accent ink on a
-/// resting row and in the body ink on a `lit` one, where the accent falls under 4.5:1. Names
-/// fold `char` by `char` as the query did; a name whose fold changes its length draws plain.
+/// resting row and the body ink on a `lit` one, where the accent falls under 4.5:1. A name whose
+/// fold changes its length draws plain.
 fn name(ui: &mut Ui, theme: &Theme, text: &str, query_lc: &str, lit: bool) {
     let plain = support::body_text(ui, theme);
     let matched = TextStyle {
@@ -567,7 +540,6 @@ fn match_span(name: &str, query_lc: &str) -> Option<Range<usize>> {
     Some(start..start + query_lc.len())
 }
 
-/// A category's name above its run, as a caption.
 fn caption(ui: &mut Ui, theme: &Theme, category: &str) {
     let style = support::caption_text(ui, theme);
     Text::new(category)
@@ -581,7 +553,6 @@ fn caption(ui: &mut Ui, theme: &Theme, category: &str) {
         .show(ui);
 }
 
-/// What the list says when the query matches nothing.
 fn no_match(ui: &mut Ui, theme: &Theme, query: &str) {
     let body = support::body_text(ui, theme);
     let hint = support::muted_text(ui, theme, theme.font.caption);

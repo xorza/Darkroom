@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use palantir::ScreenshotRefusal;
 
-/// A picked path that is not valid Unicode. A node's path input holds a
-/// `String`, and a lossy conversion would name a file that does not exist.
+/// A picked path that is not valid Unicode: a node's path input holds a `String`, and a lossy
+/// conversion would name a file that does not exist.
 #[derive(Debug, thiserror::Error)]
 #[error("{} is not valid Unicode, so a node input cannot hold it", .0.display())]
 pub(super) struct NonUnicodePath(pub(super) PathBuf);

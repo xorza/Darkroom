@@ -3,9 +3,8 @@
 /// The variance of a pixel of one star's stamp at `signal` above the local sky (Merline & Howell
 /// 1995): `σ_B² + max(signal, 0)/G`, with `σ_B` the background's σ measured on the frame and `G`
 /// the electrons per unit of the samples, when known. The measured σ already holds the read noise,
-/// the dark current and the sky's photons; only the star's own photons are added.
-///
-/// In f64, which holds the square of a σ at the frame's floor in any domain.
+/// the dark current and the sky's photons; only the star's own photons are added. In f64, which
+/// holds the square of a σ at the frame's floor in any domain.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StarNoise {
     pub(super) bg_sigma: f64,
@@ -22,9 +21,9 @@ impl StarNoise {
     }
 
     /// The SNR of `flux` summed over `pixels`, an aperture's area, its sky measured from
-    /// `sky_samples` of them when it was: `F / √(F/G + n·σ_B²·(1 + n/n_B))`, the last factor the error the sky's own estimate
-    /// carries into every summed pixel alike (Merline & Howell). A sky from the global map, measured
-    /// from thousands of samples per tile, adds no term.
+    /// `sky_samples` of them when it was: `F / √(F/G + n·σ_B²·(1 + n/n_B))`, the last factor the
+    /// error the sky's own estimate carries into every summed pixel alike (Merline & Howell). A sky
+    /// from the global map, measured from thousands of samples per tile, adds no term.
     pub(super) fn snr(self, flux: f64, pixels: f64, sky_samples: Option<usize>) -> f64 {
         let n = pixels;
         let sky_error = sky_samples.map_or(0.0, |samples| n / samples as f64);

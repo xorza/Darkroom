@@ -6,8 +6,8 @@ use crate::platform::linux::mount_table::MountTable;
 use crate::platform::linux::{memory_backed_in, size_in};
 use crate::platform::{FileSystem, UserCache};
 
-/// A directory on tmpfs or ramfs is memory-backed, one on ext4 is not, and a directory below
-/// the mount point is held to it: a table with `/data` mounted as each in turn.
+/// A directory on tmpfs or ramfs is memory-backed, one on ext4 is not, and a directory below the
+/// mount point is held to it, with `/data` mounted as each in turn.
 #[test]
 fn a_directory_on_tmpfs_or_ramfs_is_memory_backed() {
     let mounts = |filesystem: &str| {
@@ -32,9 +32,8 @@ fn a_directory_on_tmpfs_or_ramfs_is_memory_backed() {
     );
 }
 
-/// A temporary directory on tmpfs gives way to `/var/tmp`, and one on disk stays: `/tmp` as tmpfs
-/// and as ext4 in turn, a `$TMPDIR` under `/home` beside a tmpfs `/tmp`, and none when `/var/tmp`
-/// is tmpfs as well.
+/// A temporary directory on tmpfs gives way to `/var/tmp`, and one on disk stays; none when
+/// `/var/tmp` is tmpfs as well.
 #[test]
 fn the_disk_temp_dir_leaves_a_memory_backed_tmp() {
     let mounts = |tmp: &str, var_tmp: &str| {
@@ -81,14 +80,13 @@ fn the_cache_root_follows_xdg() {
     assert_eq!(root(&[]), PathBuf::from("/var/tmp/lumos"));
 }
 
-/// `/proc` holds no block, so it has no figure, rather than the root disk's.
 #[test]
 fn a_file_system_of_no_blocks_has_no_free_space() {
     assert_eq!(FileSystem::free_space(Path::new("/proc")), None);
 }
 
-/// A key is the whole word before the colon, and its count is of 1024 bytes: 2048 kB is
-/// 2097152. A key not there, one that starts another and a line with no count give none.
+/// A key is the whole word before the colon, and its count is of 1024 bytes: 2048 kB is 2097152.
+/// A key not there, one that starts another and a line with no count give none.
 #[test]
 fn a_proc_line_states_a_size_in_kib() {
     let text =

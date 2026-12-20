@@ -16,8 +16,8 @@ const LARGE: USize2 = USize2 {
     height: 4,
 };
 
-/// A vector whose shape is its length, built and fitted by resizing: what makes a reused value
-/// distinguishable from a fresh one is the fill it kept.
+/// A vector whose shape is its length, built and fitted by resizing; a reused value differs from a
+/// fresh one by the fill it kept.
 #[derive(Debug)]
 struct Row(Vec<u8>);
 

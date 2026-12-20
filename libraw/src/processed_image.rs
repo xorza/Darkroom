@@ -22,7 +22,6 @@ pub struct ProcessedImage<'a> {
 pub struct ProcessedSamples<'a> {
     pub samples: &'a [u16],
     pub size: USize2,
-    /// The colors each pixel holds, interleaved.
     pub colors: usize,
 }
 

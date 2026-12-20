@@ -68,16 +68,12 @@ fn capture(observed: Observed) -> impl FnOnce(NodeSpec) -> NodeSpec {
     }
 }
 
-/// `make_path(const name) → load_text → annotate → capture`, the three pure
-/// nodes on `mode`.
+/// `make_path(const name) -> load_text -> annotate -> capture`, the three pure nodes on `mode`.
 ///
-/// `make_path` is pure `String → File`: a producer whose *own* digest does
-/// not track the file, like any path-computing node. `annotate` sits
-/// downstream of the late-stamped loader, so it proves the reach-time
-/// re-stamp cascades and downstream caches still hit.
+/// `make_path` is pure `String -> File`, so its own digest does not track the file. `annotate`
+/// sits downstream of the late-stamped loader, proving the reach-time re-stamp cascades.
 ///
-/// Declaration order fixes the node ids, so a reopened engine addresses the
-/// same slots.
+/// Declaration order fixes the node ids, so a reopened engine addresses the same slots.
 fn path_graph(data_path: &str, mode: CacheMode, observed: Observed) -> TestGraph {
     let mut g = TestGraph::new();
     g.add("make_path", |n| {
@@ -106,14 +102,12 @@ fn path_graph(data_path: &str, mode: CacheMode, observed: Observed) -> TestGraph
     g
 }
 
-/// A declared path with no determinate identity denies the node its **cache
-/// key**, not its turn.
+/// A declared path with no determinate identity denies the node its **cache key**, not its turn.
 ///
-/// No key is where every `Impure` node already sits, so the node runs — uncached — and
-/// only its lambda knows whether the path mattered. One that reads the file fails with its own
-/// message; one that never reads it, or writes the path it was handed, succeeds. What the node
-/// must not do is go quiet, because a node that asked to be cached and silently never is has no
-/// other symptom than a cache that stops hitting. Hence the warning, and its own test below.
+/// The node runs, uncached, and only its lambda knows whether the path mattered: one that reads
+/// the file fails with its own message; one that never reads it succeeds. The node must not go
+/// quiet, since a node that asked to be cached and silently never is has no other symptom than a
+/// cache that stops hitting. Hence the warning, and its own test below.
 #[tokio::test]
 async fn an_unidentifiable_path_runs_the_node_uncached() {
     let dir = TempDir::new("locked");
@@ -128,7 +122,7 @@ async fn an_unidentifiable_path_runs_the_node_uncached() {
             .any(|line| line.contains("running uncached"))
     };
 
-    // `loader` does read the file, so the locked directory reaches it as its own failure — and
+    // `loader` reads the file, so the locked directory reaches it as its own failure and
     // `dependent` skips as errored-upstream.
     let assert_lambda_failed = |run: &RunOutcome, loader: &str, dependent: &str| {
         assert!(
@@ -148,8 +142,8 @@ async fn an_unidentifiable_path_runs_the_node_uncached() {
         );
     };
 
-    // A const path, known before the run: the sweep cannot stamp it, so the
-    // node reaches its turn with no digest and re-stamps there.
+    // A const path, known before the run: the sweep cannot stamp it, so the node re-stamps at its
+    // turn.
     let mut g = TestGraph::new();
     g.add("load_text", loader(Observed::default()));
     g.add("capture", capture(Observed::default()));
@@ -177,8 +171,8 @@ async fn an_unidentifiable_path_runs_the_node_uncached() {
     drop(locked);
     assert_lambda_failed(&run, "load_text", "annotate");
 
-    // The path is just as unstampable, but this lambda never reads it, so there is nothing for
-    // the locked directory to break: it runs, succeeds, and is merely uncached.
+    // The path is unstampable, but this lambda never reads it, so it runs, succeeds, and is
+    // merely uncached.
     let mut g = TestGraph::new();
     g.add("ignores_path", |n: NodeSpec| {
         n.pure()
@@ -214,8 +208,7 @@ async fn an_unidentifiable_path_runs_the_node_uncached() {
 }
 
 /// A node no stamp can key, as it reads an impure producer, is not stamped again at its turn: a
-/// path it reads that is not there costs it no second walk and no warning, as it was never to be
-/// cached.
+/// missing path it reads costs no second walk and no warning.
 #[tokio::test]
 async fn an_impure_cone_is_not_stamped_again_at_its_turn() {
     let dir = TempDir::new("impure-cone");
@@ -235,9 +228,8 @@ async fn an_impure_cone_is_not_stamped_again_at_its_turn() {
 }
 
 /// The core regression: a path arriving over a **Bind** edge keys the loader on the file behind
-/// the *delivered value*. Editing the file re-keys and recomputes the loader, while an unchanged
-/// file still reuses the cache — the reach-time re-stamp keeps wired-path loaders cacheable
-/// instead of tainting them uncacheable.
+/// the delivered value. Editing the file re-keys and recomputes the loader, while an unchanged
+/// file still reuses the cache.
 #[tokio::test]
 async fn wired_path_rekeys_loader_on_file_change() {
     let data = TempFile::new("ram");
@@ -249,16 +241,14 @@ async fn wired_path_rekeys_loader_on_file_change() {
         observed.clone(),
     ));
 
-    // Cold run: everything computes. The loader's pre-run key is deferred
-    // — the delivered value does not exist yet — so it re-stamps at reach
-    // time and runs.
+    // Cold run: everything computes. The loader's pre-run key is deferred, so it re-stamps at
+    // reach time and runs.
     e.run_sinks().await;
     assert_eq!((observed.loads(), observed.annotates()), (1, 1));
     assert_eq!(observed.captured(), "[v1]");
 
-    // Unchanged file: the loader reuses its RAM value under the full digest
-    // (producer port + live file identity), and its *downstream* — whose
-    // digest folds the loader's — skips too.
+    // Unchanged file: the loader reuses its RAM value under the full digest (producer port + live
+    // file identity), and its downstream skips too.
     let run = e.run_sinks().await;
     assert_eq!(
         observed.loads(),
@@ -272,9 +262,8 @@ async fn wired_path_rekeys_loader_on_file_change() {
     );
     assert_eq!(run.cached(), ["annotate", "load_text", "make_path"]);
 
-    // Edit the file (different length ⇒ unambiguous identity change). The
-    // loader re-keys off the delivered value's file identity and the change
-    // propagates downstream — while the structural upstream stays a hit.
+    // Edit the file (different length, so an unambiguous identity change). The loader re-keys off
+    // the file identity and the change propagates downstream; the structural upstream stays a hit.
     fs::write(data.path(), "v2-longer").unwrap();
     let run = e.run_sinks().await;
     assert_eq!(
@@ -299,11 +288,10 @@ async fn wired_path_rekeys_loader_on_file_change() {
     );
 }
 
-/// Memory pressure keeps the value of a node a re-stamp may still serve: `make_path`, kept
-/// never, recomputes, so `load_blob` reaches its turn with no digest; `grower`, walked first,
-/// makes 64 bytes and sends the run to relieve memory with none left; and `load_blob`, kept while
-/// memory allows, is served from RAM once its re-stamp completes its key. The file is read once,
-/// by the first run.
+/// Memory pressure keeps the value of a node a re-stamp may still serve: `make_path`, kept never,
+/// recomputes, so `load_blob` reaches its turn with no digest; `grower`, walked first, makes 64
+/// bytes and relieves memory with none left; and `load_blob`, kept while memory allows, is served
+/// from RAM once its re-stamp completes its key. The file is read once, by the first run.
 #[tokio::test]
 async fn memory_pressure_keeps_a_value_a_restamp_may_serve() {
     use crate::data::data_type::custom_type::CustomType;
@@ -363,11 +351,10 @@ async fn memory_pressure_keeps_a_value_a_restamp_may_serve() {
 }
 
 /// Disk persistence across a reopen with a wired path: the loader's blob is keyed under the
-/// delivered path's live identity, so a fresh engine reuses it while the file is unchanged —
-/// hydrating the on-disk path producer just to stamp — and recomputes once the file changes,
-/// while the producer itself stays a disk hit. The downstream `annotate` proves the re-stamp
-/// *cascade*: on reopen its own pre-run key is deferred too, and its reach-time re-stamp lands
-/// on its blob — the whole tainted cone skips compute, not just the loader.
+/// delivered path's live identity, so a fresh engine reuses it while the file is unchanged
+/// (hydrating the on-disk path producer just to stamp) and recomputes once the file changes, while
+/// the producer stays a disk hit. `annotate` proves the re-stamp cascade: on reopen its own
+/// pre-run key is deferred too, and its reach-time re-stamp lands on its blob.
 #[tokio::test]
 async fn wired_path_disk_reuse_survives_reopen_until_file_changes() {
     let dir = TempDir::new("disk");
@@ -389,9 +376,8 @@ async fn wired_path_disk_reuse_survives_reopen_until_file_changes() {
     e.run_sinks().await;
     assert_eq!((observed.loads(), observed.annotates()), (1, 1));
 
-    // Reopen, unchanged file: the loader is a disk hit under the re-stamped
-    // digest, and so is its downstream — each re-stamped at reach time,
-    // producer-first.
+    // Reopen, unchanged file: the loader and its downstream are disk hits under the re-stamped
+    // digest, each re-stamped at reach time, producer-first.
     let mut e = e.reopen();
     let run = e.run_sinks().await;
     assert_eq!(
@@ -411,9 +397,8 @@ async fn wired_path_disk_reuse_survives_reopen_until_file_changes() {
         "the sink reads the hydrated disk value"
     );
 
-    // Reopen after an edit: the loader's key moved ⇒ recompute, propagating
-    // downstream; the path producer's own digest is unchanged, so it stays a
-    // disk hit feeding the recompute.
+    // Reopen after an edit: the loader's key moved, so it recomputes, propagating downstream; the
+    // path producer's digest is unchanged, so it stays a disk hit.
     fs::write(data.path(), "v2-longer").unwrap();
     let mut e = e.reopen();
     let run = e.run_sinks().await;

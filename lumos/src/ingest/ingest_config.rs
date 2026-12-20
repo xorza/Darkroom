@@ -10,10 +10,10 @@ use crate::io::decode_config::DecodeConfig;
 /// against, and the frame cache every combine reads its frames through.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IngestConfig {
-    /// Root of what a run writes to disk: its scratch, files with no name that vanish with the
-    /// run however it ends, and with `keep_cache` the decode cache in `decode-cache/` beneath it.
-    /// It must be on disk — a directory on tmpfs or ramfs is refused, as a spill there spends the
-    /// memory it was meant to free. The default is the platform's user cache directory:
+    /// Root of what a run writes to disk: its unnamed scratch files, which vanish with the run,
+    /// and with `keep_cache` the decode cache in `decode-cache/` beneath it. It must be on disk; a
+    /// tmpfs or ramfs directory is refused, as a spill there spends the memory it frees. The
+    /// default is the platform's user cache directory:
     /// `$XDG_CACHE_HOME/lumos`, `~/.cache/lumos`, `~/Library/Caches/lumos` on macOS,
     /// `%LOCALAPPDATA%\lumos` on Windows, with `/var/tmp/lumos` or the temporary directory where
     /// there is no home to find.
@@ -21,17 +21,15 @@ pub struct IngestConfig {
     /// Keep each decoded frame in the decode cache, with its metadata, for a later run on the same
     /// files to reuse, whether the run fits in memory or spills: the frames of a
     /// [`StackConfig::stack_paths`](crate::StackConfig::stack_paths) and of a calibration master,
-    /// the lights of a registered stack — a RAW light as its uncalibrated mosaic, so other masters
-    /// reuse it too — and the frames of a drizzle.
+    /// the lights of a registered stack (a RAW light as its uncalibrated mosaic) and the frames of
+    /// a drizzle.
     ///
-    /// Off by default: a kept frame costs its whole size on disk until you delete the directory.
-    /// A run's own scratch is never kept either way.
+    /// Off by default: a kept frame costs its whole size on disk until the directory is deleted.
+    /// A run's own scratch is never kept.
     pub keep_cache: bool,
-    /// Plan the tiers as if the machine had this many bytes available, instead of what the system
-    /// reports: what stays in memory and what spills to disk. Like the system reading, it refuses
-    /// no work.
+    /// Plan the tiers (what stays in memory, what spills) as if the machine had this many bytes
+    /// available, instead of what the system reports. Like the system reading, it refuses no work.
     pub memory_override: Option<u64>,
-    /// How every frame decodes.
     pub decode: DecodeConfig,
 }
 
@@ -47,7 +45,6 @@ impl Default for IngestConfig {
 }
 
 impl IngestConfig {
-    /// The default configuration with `cache_dir` set.
     pub fn with_cache_dir(cache_dir: PathBuf) -> Self {
         Self {
             cache_dir,

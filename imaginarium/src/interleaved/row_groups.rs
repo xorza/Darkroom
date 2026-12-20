@@ -1,11 +1,12 @@
-//! A kernel's step over one group of a row, and the row driven through it to its end, its last
-//! partial group included: [`GroupStep::run_row`] from one row into another, [`zip`] from two,
-//! [`in_place`], and [`fill`] from none.
+//! A kernel's step over one group of a row, and the row driven through it to its end, the
+//! last partial group included: [`GroupStep::run_row`] from one row into another, [`zip`]
+//! from two, [`in_place`], and [`fill`] from none.
 
 use simd::Isa;
 
-/// A kernel's step over one group of `S` source and `D` destination elements, each result a
-/// function of its own pixel alone: so a row's last, partial group runs through the same step.
+/// A kernel's step over one group of `S` source and `D` destination elements, each result
+/// a function of its own pixel alone, so a row's last, partial group runs through the same
+/// step.
 pub(crate) trait GroupStep<A, B, const S: usize, const D: usize>
 where
     A: Copy + Default,
@@ -117,7 +118,6 @@ pub(crate) fn fill<T: Copy + Default, const N: usize>(
     rest.copy_from_slice(&group[..rest.len()]);
 }
 
-/// `part`, shorter than a group, in a group padded with the default value.
 #[inline(always)]
 fn padded<T: Copy + Default, const N: usize>(part: &[T]) -> [T; N] {
     let mut group = [T::default(); N];

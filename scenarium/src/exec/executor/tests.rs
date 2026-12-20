@@ -1,7 +1,7 @@
 //! The run loop over programs [`ProgramBuilder`] states directly.
 //!
-//! Every node declares its [`CacheMode`] explicitly: which values survive which read *is* the
-//! subject, so a default would assert on something the fixture never said.
+//! Every node declares its [`CacheMode`] explicitly, as which values survive which read is the
+//! subject.
 
 use std::sync::Arc;
 
@@ -24,7 +24,6 @@ fn producer() -> FuncLambda {
     })
 }
 
-/// Writes its first input straight back out.
 fn relay() -> FuncLambda {
     async_lambda!(|Invocation {
                        inputs, outputs, ..
@@ -34,7 +33,7 @@ fn relay() -> FuncLambda {
     })
 }
 
-/// Writes its first input plus one — so a consumer's output says which value reached it.
+/// Writes its first input plus one, so a consumer's output says which value reached it.
 fn increment() -> FuncLambda {
     async_lambda!(|Invocation {
                        inputs, outputs, ..
@@ -217,7 +216,7 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
         let node = prog.node().fs_path_input(bound_path(value));
         accepted.push(node.outputs(1).lambda(producer()).add());
     }
-    // A foreign string in an input that does not name a file stays free, as `source` shows too.
+    // A foreign string in an input that does not name a file stays free, as for `source`.
     let undeclared = prog.node().const_input(path(&foreign));
     accepted.push(undeclared.outputs(1).lambda(producer()).add());
 
@@ -243,13 +242,13 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
     for node in accepted {
         assert!(run.error(node).is_none());
     }
-    // `source`, the four accepted and the two refused all reach their turn, and a lambda of the
-    // refused two would panic.
+    // `source`, the four accepted and the two refused all reach their turn; a refused lambda
+    // would panic.
     assert_eq!(run.ran_count(), 7);
 }
 
 /// A cancel retires every read the unreached tail owns: the pending consumer's of `source`, and
-/// the twin's of its leader, `source`, for the one output it demands, 2 reads in all.
+/// the twin's of its leader, `source`, for its one demanded output: 2 reads in all.
 #[tokio::test]
 async fn cancellation_retires_reads_owned_by_the_unreached_tail() {
     let mut prog = ProgramBuilder::default();
@@ -351,8 +350,7 @@ async fn unbound_output_errors_only_when_demanded() {
     ));
     assert!(matches!(run.error(b), Some(RunError::SkippedUpstream)));
 
-    // Undemanded, the same silent lambda is no error at all: the port stays
-    // `Unbound` and the node is reported clean.
+    // Undemanded, the same silent lambda is no error: the port stays `Unbound`.
     let mut prog = ProgramBuilder::default();
     let skipped = prog
         .node()
@@ -372,8 +370,7 @@ async fn unbound_output_errors_only_when_demanded() {
 }
 
 /// A lambda that writes a value its output's declared type does not hold fails, named against
-/// that output, and its readers are skipped as for any failure: a consumer reading the value as
-/// declared would have panicked, blamed for the producer's fault.
+/// that output, and its readers are skipped as for any failure.
 #[tokio::test]
 async fn a_value_its_output_does_not_hold_fails_the_producer() {
     use crate::internals::blob::BLOB_TYPE;
@@ -384,7 +381,7 @@ async fn a_value_its_output_does_not_hold_fails_the_producer() {
         .cache(CacheMode::ALWAYS)
         .output_types([DataType::Custom(BLOB_TYPE), DataType::Float])
         .lambda(async_lambda!(|Invocation { outputs, .. }| {
-            // An integer is a float's to read; it is no blob.
+            // An integer is a float's to read, but no blob.
             outputs[0] = DynamicValue::from(1i64);
             outputs[1] = DynamicValue::from(2i64);
             Ok(())
@@ -409,11 +406,10 @@ async fn a_value_its_output_does_not_hold_fails_the_producer() {
 }
 
 /// Retention after a run is the cache mode's call, not the reader count's. `Executor::run` does
-/// no end-of-run eviction, so an emptied slot here is the *mid-run* release: a `None` producer is
-/// dropped the moment its last consumer reads it (or, with no consumer, the moment it finishes)
-/// while a producer kept always survives both.
+/// no end-of-run eviction, so an emptied slot is the mid-run release: a `None` producer is dropped
+/// when its last consumer reads it (or, with no consumer, when it finishes), a kept one never.
 ///
-/// `consumed` picks the shape, since a reader count has to match the wiring: wired is
+/// `consumed` picks the shape, as a reader count has to match the wiring: wired is
 /// `a(mode) → b(Ram)` with readers `[1, 1]` (b reads a, and a phantom consumer keeps b
 /// resident), unwired is two independent producers with readers `[0, 0]`.
 #[tokio::test]
@@ -427,7 +423,7 @@ async fn ram_retention_survives_the_last_read_and_none_does_not() {
         let mut prog = ProgramBuilder::default();
         let a = prog.node().cache(mode).outputs(1).lambda(producer()).add();
         let b = prog.node().cache(CacheMode::ALWAYS).outputs(1);
-        // A consumer reads a's 7 and writes 7+1, so b's value says the read landed.
+        // b reads a's 7 and writes 7+1, so its value says the read landed.
         let (b, readers, expected_b) = if consumed {
             (b.input(a.out(0)).lambda(increment()), [1, 1], 8)
         } else {
@@ -454,9 +450,9 @@ async fn ram_retention_survives_the_last_read_and_none_does_not() {
     }
 }
 
-/// A lambda can name the execution node it is running as — the hook a host-side sink (an editor
-/// value view, a per-node logger) needs to attribute what it receives. Set per invoke, so two
-/// nodes sharing one lambda report distinct identities, and cleared once the run is over.
+/// A lambda can name the node it runs as, so a host-side sink can attribute what it receives. Set
+/// per invoke, so two nodes sharing one lambda report distinct identities, and cleared after the
+/// run.
 #[tokio::test]
 async fn a_lambda_reads_the_execution_node_it_is_running_as() {
     use std::sync::Mutex;
@@ -482,9 +478,8 @@ async fn a_lambda_reads_the_execution_node_it_is_running_as() {
     assert_eq!(*seen.lock_unpoisoned(), vec![a.program_id, b.program_id]);
 }
 
-/// A node seed ("run to this node") demands the node's output but does not
-/// override `CacheMode::NEVER` retention — targeting says *compute this*, not
-/// *keep this*.
+/// A node seed demands the node's output but does not override `CacheMode::NEVER` retention:
+/// targeting says *compute this*, not *keep this*.
 #[tokio::test]
 async fn a_node_seed_demands_its_output_without_retaining_it() {
     use std::sync::Mutex;
@@ -524,14 +519,12 @@ async fn a_node_seed_demands_its_output_without_retaining_it() {
     );
 }
 
-/// A reused node whose demanded output no consumer reads is released as soon as
-/// it is served, rather than held to end-of-run eviction.
+/// A reused node whose demanded output no consumer reads is released as soon as it is served.
 #[tokio::test]
 async fn a_reused_output_with_no_consumers_is_reclaimed_immediately() {
     let mut prog = ProgramBuilder::default();
-    // Only a `Pure` node earns a digest, and the run loop serves a `Reuse` by asking the cache,
-    // so the fixture is the state a resolver `Reuse` implies: a resident snapshot produced under
-    // the node's current digest.
+    // Only a `Pure` node earns a digest, so the fixture is the state a resolver `Reuse` implies:
+    // a resident snapshot produced under the node's current digest.
     let a = prog
         .node()
         .pure()
@@ -560,8 +553,8 @@ async fn a_reused_output_with_no_consumers_is_reclaimed_immediately() {
     );
 }
 
-/// A reused consumer contributes no reader. The shared non-RAM producer is reclaimed as
-/// soon as the one running consumer reads it, without waiting for end-of-run eviction.
+/// A reused consumer contributes no reader, so the shared non-RAM producer is reclaimed as soon as
+/// the one running consumer reads it.
 #[tokio::test]
 async fn reused_consumer_does_not_delay_last_read_reclamation() {
     let mut prog = ProgramBuilder::default();
@@ -598,13 +591,13 @@ async fn reused_consumer_does_not_delay_last_read_reclamation() {
 }
 
 /// A consumer whose digest is unchanged serves its cached value even when the shared upstream
-/// re-ran for a *different* consumer and failed: the reuse verdict precedes the
-/// errored-dependency skip, so the valid cache is neither cleared nor blamed.
+/// re-ran for a different consumer and failed: the reuse verdict precedes the errored-dependency
+/// skip.
 #[tokio::test]
 async fn reuse_survives_failed_upstream_rerun() {
     let mut prog = ProgramBuilder::default();
-    // A succeeds once (with 5), then fails every later invocation. Content-cacheable throughout —
-    // the fixture default is `Impure`, which has no digest and could never be the hit under test.
+    // A succeeds once (with 5), then fails every later invocation. `Pure`, as the default
+    // `Impure` has no digest and could never be the hit under test.
     let a = prog
         .node()
         .pure()
@@ -663,7 +656,7 @@ async fn reuse_survives_failed_upstream_rerun() {
 }
 
 /// Lambda state follows its node by stable id across a recompile, and drops only when the node's
-/// implementation changes — a new function must not inherit its predecessor's state.
+/// implementation changes.
 #[tokio::test]
 async fn reconcile_keeps_lambda_state_until_the_implementation_changes() {
     // (node id, func id) per node.

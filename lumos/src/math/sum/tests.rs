@@ -1,5 +1,3 @@
-//! Tests for sum operations.
-
 use common::Libm;
 use std::iter;
 
@@ -160,11 +158,10 @@ fn mean_f32_matches_a_rounded_f64_reference_at_every_length() {
     }
 }
 
-/// The unit-weighted mean is the plain mean bit for bit at every length — by construction, not by
-/// numerical luck: `v * 1.0` is exact in f64, both entry points go vector at one vector, and the
-/// weighted kernel accumulates its numerator with the same lane split, fold and padded last vector
-/// as the plain one, so both walk the identical values through the identical additions. The
-/// lengths cross the gate, or the sweep never leaves the scalar path.
+/// The unit-weighted mean is the plain mean bit for bit at every length, by construction: `v *
+/// 1.0` is exact in f64, both entry points go vector at one vector, and the weighted kernel
+/// accumulates its numerator with the same lane split, fold and padded last vector. The lengths
+/// cross the gate, or the sweep never leaves the scalar path.
 ///
 /// Eight values whose `±1e7` pairs annihilate, leaving `2·0.001 + 2·0.0003` against terms of 1e7,
 /// are the witness two orders would round apart: left to right and lane `i` beside lane `i + 4`
@@ -242,10 +239,10 @@ fn weighted_mean_of_zero_total_weight_is_zero() {
 }
 
 /// Crossing the gate must not change the answer, on a smooth ramp and on large values cancelling
-/// against varying weights. Every product is exact in f64, and the sums err by at most
-/// `n·ε·1e6` ≈ 2e-7 absolute — 2e-10 in a mean over weights summing past 1 — far under a ulp of
-/// either mean in f32, so every order of summation rounds to the sequential f64 reference's f32.
-/// Lengths 7/8/9 straddle the gate.
+/// against varying weights. Every product is exact in f64, and the sums err by at most `n·ε·1e6`
+/// ≈ 2e-7 absolute (2e-10 in a mean over weights summing past 1), far under a ulp of either mean
+/// in f32, so every order of summation rounds to the sequential f64 reference's f32. Lengths 7/8/9
+/// straddle the gate.
 #[test]
 fn weighted_mean_agrees_with_the_f64_reference_across_every_gate() {
     for len in LENGTHS {

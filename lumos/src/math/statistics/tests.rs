@@ -1,5 +1,3 @@
-//! Tests for statistical functions.
-
 use common::Libm;
 use std::f64::consts::{PI, SQRT_2};
 
@@ -22,7 +20,6 @@ fn sigma_clipped_degenerate_inputs() {
     struct Case {
         values: &'static [f32],
         median: f32,
-        /// `None` where the case is about the median only.
         sigma: Option<f32>,
         why: &'static str,
     }
@@ -100,10 +97,8 @@ fn sigma_clipped_degenerate_inputs() {
 }
 
 /// The median averages the two middles on even length rather than picking a side, as a sorted
-/// median does.
-///
-/// One table at both widths, because [`median_mut`] is one implementation. Every literal is a
-/// small dyadic rational, so both precisions must land on the expectation exactly.
+/// median does. One table at both widths, because [`median_mut`] is one implementation; every
+/// literal is a small dyadic rational, so both precisions must land on the expectation exactly.
 #[test]
 fn median_truth_table_holds_at_both_widths() {
     let cases = [
@@ -225,9 +220,9 @@ fn median_mut_orders_nan_last() {
     assert_eq!(median_mut(&mut [1.0f32, f32::NAN, 3.0, 2.0, 5.0]), 3.0);
 }
 
-/// NaN input is a contract violation, not a supported case: a NaN never passes the band, so the
-/// survivors' mean would carry one the clip never had the chance to drop. Debug builds say so.
-/// Release compiles the check out, so this test only holds where `debug_assertions` is on.
+/// NaN input is a contract violation: a NaN never passes the band, so the survivors' mean would
+/// carry one the clip never dropped. Debug builds say so; release compiles the check out, so this
+/// test only holds where `debug_assertions` is on.
 #[test]
 #[cfg(debug_assertions)]
 #[should_panic(expected = "NaN-free")]
@@ -321,16 +316,15 @@ fn reference_clip(values: &[f32], kappa: f32, iterations: usize) -> Anchor {
     }
 }
 
-/// `sigma_clipped` over every sample shape that mattered, held exactly to [`reference_clip`] —
-/// the same answer reached without its selection, partitioning or buffer reuse, where its bugs
-/// have lived — and, where a case derives them by hand, to those values too. Every case also
-/// keeps the caller's slice at its length: clipping selects, it does not truncate.
+/// `sigma_clipped` over every sample shape that mattered, held exactly to [`reference_clip`] (the
+/// same answer without selection, partitioning or buffer reuse, where its bugs have lived) and,
+/// where a case derives them by hand, to those values too. Every case also keeps the caller's
+/// slice at its length: clipping selects, it does not truncate.
 #[test]
 fn sigma_clipped_over_every_sample_shape() {
     fn flat(count: usize, value: f32) -> Vec<f32> {
         vec![value; count]
     }
-    /// `count` values centred on `centre`, spaced `step` apart.
     fn spread(count: usize, centre: f32, step: f32) -> Vec<f32> {
         (0..count)
             .map(|i| centre + (i as f32 - count as f32 / 2.0) * step)

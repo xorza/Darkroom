@@ -1,21 +1,14 @@
 //! Everything the canvas's two wire families share.
 //!
-//! **The curve.** A data wire ([`crate::gui::pane::graph_ui::gesture::wire_ui`]) and an event
-//! wire ([`crate::gui::pane::graph_ui::gesture::subscription_ui`]) are both one [`Wire`]: two
-//! endpoints plus the interior control points its family's handle rule placed, or, tied, one
-//! `Wire` for each piece between its ties ([`TieLayout`]). That value is what the cull test, the
-//! breaker probe, and the paint call all take, and [`WirePass::draw_wire`] runs all three in one
-//! call off the per-frame inputs both renderers need, so they stay visually identical apart from
-//! paint and handle shape.
+//! A data wire ([`crate::gui::pane::graph_ui::gesture::wire_ui`]) and an event wire
+//! ([`crate::gui::pane::graph_ui::gesture::subscription_ui`]) are both one [`Wire`], or, tied, one
+//! `Wire` for each piece between its ties ([`TieLayout`]). [`WirePass::draw_wire`] culls, probes
+//! and paints it for both renderers, so they stay visually identical apart from paint and handle
+//! shape.
 //!
-//! **The gesture.**
-//! [`GlyphDrag`](crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag) is one drag from a
-//! latched glyph to whatever compatible glyph the pointer is over, generic over the two
-//! [`PortLayer`](crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::PortLayer) key
-//! domains it spans: a data wire drags `PortRef → PortRef`, an event wire drags
-//! `EventPort → NodeId` or, from the other end, `NodeId → EventPort`. Latching, the release
-//! edge, the fixed end's node, and where the preview's free end sits are stated once there; each
-//! family owns which glyphs are candidates and what a release commits.
+//! The drag gesture is
+//! [`GlyphDrag`](crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag), shared by both
+//! families; each owns which glyphs are candidates and what a release commits.
 
 use std::ops::Range;
 
@@ -37,8 +30,8 @@ use crate::gui::port_ref::PortRef;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
 
-/// What one wire paints with: its stroke color, and the ramp that color
-/// multiplies along the curve when the two ends differ.
+/// What one wire paints with: its stroke color, and the ramp that color multiplies along the
+/// curve when the two ends differ.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct WirePaint {
     color: RgbaF32,
@@ -46,9 +39,9 @@ pub(crate) struct WirePaint {
 }
 
 impl WirePaint {
-    /// Stroke `wire` `width` wide with this paint, round-capped, broken into `dash` where it
-    /// has one: the single place the wire `Shape` is built, so data and event curves, live and
-    /// ghost, cannot drift.
+    /// Strokes `wire` `width` wide with this paint, round-capped, broken into `dash` where it has
+    /// one. The single place the wire `Shape` is built, so data and event curves, live and ghost,
+    /// cannot drift.
     pub(crate) fn stroke(self, ui: &mut Ui, wire: &Wire, width: f32, dash: Option<Dash>) {
         let stroke = Stroke::new(self.color, width).with_cap(LineCap::Round);
         let stroke = match self.ramp {
@@ -70,8 +63,8 @@ impl WirePaint {
         );
     }
 
-    /// The part of this paint from `from` to `to` along the wire, both fractions of it: the ramp
-    /// between its colors there, so a wire split into pieces paints as the whole one does.
+    /// The part of this paint from `from` to `to`, both fractions of the wire, so a wire split into
+    /// pieces paints as the whole one does.
     fn between(self, from: f32, to: f32) -> Self {
         Self {
             color: self.color,
@@ -83,7 +76,6 @@ impl WirePaint {
 }
 
 impl From<RgbaF32> for WirePaint {
-    /// One color for the whole curve.
     fn from(color: RgbaF32) -> Self {
         Self { color, ramp: None }
     }
@@ -91,43 +83,31 @@ impl From<RgbaF32> for WirePaint {
 
 /// The per-frame inputs both wire renderers need, built once in
 /// [`crate::gui::pane::graph_ui::GraphUi::record_canvas`] and passed by `&mut`, so the breaker
-/// probe reborrows into each renderer in turn.
-///
-/// The canvas-wide half is [`DrawCtx`] itself, as the wires record in the same pass as the node
-/// bodies, off the same theme, graph, geometry and cull. What's left is what only a wire pass
-/// has: the breaker probe it marks hits against, the tie line and layout, and this frame's
-/// emphasis tier.
+/// probe reborrows into each renderer in turn. The canvas-wide half is [`DrawCtx`], as the wires
+/// record in the same pass as the node bodies.
 #[derive(Debug)]
 pub(crate) struct WirePass<'a, 'p, 't> {
-    /// Shared with the node-body draws.
     pub(crate) draw_ctx: DrawCtx<'a>,
     pub(crate) probe: &'a mut BreakerProbe<'p>,
-    /// The tie line in flight, which marks the pieces it crosses.
     pub(crate) tie_line: &'a mut TieProbe<'t>,
-    /// The wire a hovered entry of a tie's menu names, which paints lit as
-    /// a hovered endpoint lights a wire.
+    /// The wire a hovered entry of a tie's menu names, which paints lit.
     pub(crate) lit: Option<WireKey>,
     pub(crate) emphasis: &'a WireEmphasis,
-    /// This frame's tied wires, which paint as pieces.
     pub(crate) ties: &'a TieLayout,
 }
 
 impl WirePass<'_, '_, '_> {
-    /// A wire's width at the camera's zoom, before its emphasis tier.
     fn wire_width(&self) -> f32 {
         self.draw_ctx.theme().canvas.wire_at(self.draw_ctx.zoom())
     }
 
-    /// Cull, breaker-probe, tier, and paint one committed wire, its `pieces` in order from its
-    /// output end, reporting whether the breaker crossed it: the whole per-wire body, shared by
-    /// both renderers so they can't drift in culling, emphasis, or alarm color. An untied wire
-    /// is one piece; a tied one is a piece from each point to the next.
+    /// Culls, probes, tiers and paints one committed wire, its `pieces` in order from its output
+    /// end, reporting whether the breaker crossed it. Shared by both renderers so they can't drift
+    /// in culling, emphasis, or alarm color.
     ///
     /// A wire the cull drops is still probed, as a stroke can pan or zoom its crossings out of
     /// view; only its paint is skipped. The ends' `tint` is called only for a wire painted
-    /// unbroken.
-    ///
-    /// Recording the hit stays with the caller, which knows the domain key to hand
+    /// unbroken. Recording the hit stays with the caller, which knows the domain key to hand
     /// `probe.mark_broken_*`.
     pub(crate) fn draw_wire(
         &mut self,
@@ -151,8 +131,8 @@ impl WirePass<'_, '_, '_> {
             ),
         };
         let cull = self.draw_ctx.cull();
-        // Probed whole, off-screen pieces too: a stroke that pans or zooms mid-gesture still
-        // cuts or ties what it crossed out of view. Culled is unpainted, not unprobed.
+        // Probed whole, off-screen pieces too: a stroke that pans or zooms mid-gesture still cuts
+        // what it crossed out of view.
         let broken = pieces.iter().any(|piece| self.probe.crosses_wire(piece));
         let crossed = self.tie_line.cross_wire(key, pieces);
         if !pieces.iter().any(|piece| cull.keeps_rect(piece.hull())) {
@@ -165,16 +145,15 @@ impl WirePass<'_, '_, '_> {
         };
         let stroke = self.emphasis.stroke(self.wire_width(), mark);
         let theme = self.draw_ctx.theme();
-        // A broken wire paints flat so the alarm isn't diluted by the family's gradient, and it
-        // outranks the hover tint.
+        // A broken wire paints flat so the alarm isn't diluted by the gradient, and outranks the
+        // hover tint.
         let paint = if broken {
             WirePaint::from(theme.canvas.wire_broken)
         } else {
             self.emphasis.paint(tint(), stroke.tier)
         };
         for (idx, (piece, share)) in pieces.iter().zip(shares(pieces)).enumerate() {
-            // The piece a tie line crosses keeps its own paint at the emphasized width, under the
-            // band the line previews there.
+            // The piece a tie line crosses keeps its own paint at the emphasized width.
             let crossed = crossed.is_some_and(|crossing| crossing.piece == idx);
             if !crossed && !cull.keeps_rect(piece.hull()) {
                 continue;
@@ -191,8 +170,7 @@ impl WirePass<'_, '_, '_> {
             };
             paint.stroke(ui, piece, width, dash);
         }
-        // A cut wire also takes a form of its own, a bar across its middle, so the alarm does
-        // not rest on its hue alone.
+        // A cut wire also takes a bar across its middle, so the alarm does not rest on hue alone.
         if broken && let Some(middle) = Middle::of(pieces) {
             let half = middle.dir.perp() * (theme.canvas.cut_bar_length * 0.5);
             ui.add_shape(
@@ -206,10 +184,8 @@ impl WirePass<'_, '_, '_> {
 }
 
 impl WirePass<'_, '_, '_> {
-    /// Paint every committed data wire on the current scene retained by the pass's cull region,
-    /// marking those the active breaker crosses as broken via `probe.mark_broken_input`. Reads
-    /// nothing but committed scene state, so it is the pass's rather than the in-flight
-    /// gesture's.
+    /// Paints every committed data wire the cull keeps, marking those the active breaker crosses
+    /// as broken via `probe.mark_broken_input`.
     pub(crate) fn draw_data_wires(&mut self, ui: &mut Ui) {
         let (graph_ctx, geometry) = (self.draw_ctx.graph_ctx(), self.draw_ctx.geometry());
         for (consumer, producer) in graph_ctx.wires() {
@@ -242,10 +218,8 @@ impl WirePass<'_, '_, '_> {
         }
     }
 
-    /// Paint every committed event wire on the current scene retained by the pass's cull
-    /// region, marking those the active breaker crosses as broken via
-    /// `probe.mark_broken_subscription`. Reads nothing but committed scene state, as
-    /// [`Self::draw_data_wires`] does.
+    /// Paints every committed event wire the cull keeps, marking those the active breaker crosses
+    /// as broken via `probe.mark_broken_subscription`.
     pub(crate) fn draw_event_wires(&mut self, ui: &mut Ui) {
         let (theme, graph_ctx, geometry) = (
             self.draw_ctx.theme(),
@@ -283,9 +257,9 @@ impl WirePass<'_, '_, '_> {
 }
 
 impl WirePass<'_, '_, '_> {
-    /// Paint every ghost wire and ghost subscription of the current scene broken into the ghost
-    /// dash, between the ports and ghost ports it names, through the ties it was in. The breaker
-    /// cuts one as it cuts a wire, clearing what the input holds or the edge.
+    /// Paints every ghost wire and ghost subscription broken into the ghost dash, between the
+    /// ports and ghost ports it names, through the ties it was in. The breaker cuts one as it cuts
+    /// a wire.
     pub(crate) fn draw_ghost_wires(&mut self, ui: &mut Ui) {
         let (theme, graph_ctx, geometry) = (
             self.draw_ctx.theme(),
@@ -361,8 +335,8 @@ impl WirePass<'_, '_, '_> {
     }
 }
 
-/// The endpoint colors of a committed data wire: the two ports' type colors, so each end
-/// matches the port it touches (both ends share it unless the input is the untyped `Any`).
+/// The endpoint colors of a committed data wire: the two ports' type colors, equal unless the
+/// input is the untyped `Any`.
 fn data_tint(graph_ctx: GraphCtx<'_>, src: PortRef, tgt: PortRef) -> WireTint {
     WireTint::new(
         graph_ctx.port_color(graph_ctx.data_type(src)),
@@ -370,7 +344,7 @@ fn data_tint(graph_ctx: GraphCtx<'_>, src: PortRef, tgt: PortRef) -> WireTint {
     )
 }
 
-/// A wire's point halfway along its length, and the way it runs there, a unit vector.
+/// A wire's midpoint by arc length, and the unit direction it runs there.
 #[derive(Clone, Copy, Debug)]
 struct Middle {
     at: Vec2,
@@ -380,8 +354,7 @@ struct Middle {
 impl Middle {
     /// The middle of the curve `pieces` draw, by arc length: measured over each piece's
     /// [`BEZIER_SAMPLES`] chords, as the probes sample it, and placed back on the cubic at the
-    /// chord's parameter, so the mark sits on the curve the wire paints. `None` for a wire of no
-    /// length.
+    /// chord's parameter. `None` for a wire of no length.
     fn of(pieces: &[Wire]) -> Option<Self> {
         let total: f32 = pieces
             .iter()
@@ -407,8 +380,8 @@ impl Middle {
 }
 
 /// The part of a wire's ramp each of `pieces` paints, in order from its output end: the whole
-/// wire split at the piece ends by chord length, so the pieces paint the whole one's ramp. A
-/// wire with no length gives each piece the whole ramp's end.
+/// wire split at the piece ends by chord length. A wire with no length gives each piece the whole
+/// ramp's end.
 fn shares(pieces: &[Wire]) -> impl ExactSizeIterator<Item = Range<f32>> + '_ {
     let total: f32 = pieces.iter().map(Wire::chord).sum();
     let mut from = 0.0;
@@ -424,9 +397,8 @@ fn shares(pieces: &[Wire]) -> impl ExactSizeIterator<Item = Range<f32>> + '_ {
     })
 }
 
-/// What a committed wire's ends bring to its paint: the wire they bound,
-/// whether an endpoint glyph or a tie on it is hovered, `tint`, which
-/// resolves the colors the ends paint it with, and whether it is live or a ghost.
+/// What a committed wire's ends bring to its paint: the wire they bound, whether an endpoint glyph
+/// or a tie on it is hovered, `tint`, and whether it is live or a ghost.
 #[derive(Debug)]
 pub(crate) struct WireEnds<F> {
     pub(crate) wire: WireKey,
@@ -435,17 +407,17 @@ pub(crate) struct WireEnds<F> {
     pub(crate) form: WireForm,
 }
 
-/// Whether a wire is one the graph holds or one it keeps as a ghost, which paints broken into
-/// the ghost dash, in its type's hue: a status and a type share a hue, never a form
-/// (`darkroom/AGENTS.md`, "The look").
+/// Whether a wire is one the graph holds or a ghost, which paints broken into the ghost dash in
+/// its type's hue: a status and a type share a hue, never a form (`darkroom/AGENTS.md`, "The
+/// look").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WireForm {
     Live,
     Ghost,
 }
 
-/// The endpoint colors a family paints a wire with before this frame's emphasis tier is
-/// applied: `start` at the curve's `p0`, `end` at its `p3`.
+/// The endpoint colors a family paints a wire with before the emphasis tier: `start` at the
+/// curve's `p0`, `end` at its `p3`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct WireTint {
     start: RgbaF32,
@@ -453,13 +425,12 @@ pub(crate) struct WireTint {
 }
 
 impl WireTint {
-    /// Distinct colors per end, which lower to a gradient along the curve.
     pub(crate) const fn new(start: RgbaF32, end: RgbaF32) -> Self {
         Self { start, end }
     }
 
-    /// One color for the whole curve: an event wire (events carry no data type), or a data wire
-    /// whose type mismatch paints it all in the warning color.
+    /// One color for the whole curve: an event wire, or a data wire whose type mismatch paints it
+    /// all in the warning color.
     pub(crate) const fn flat(color: RgbaF32) -> Self {
         Self {
             start: color,
@@ -472,53 +443,43 @@ impl WireTint {
 /// brightest points on the data path.
 const WIRE_REST_DIM: f32 = 0.15;
 
-/// Alpha of the standing wires while a wire gesture (new-wire drag, subscription drag, breaker
-/// scribble) is active, so the preview, candidate ports, and broken-alarm wires pop.
+/// Alpha of the standing wires while a wire gesture is active, so the preview, candidate ports and
+/// broken-alarm wires pop.
 const WIRE_DRAG_FADE: f32 = 0.35;
 
-/// Width multiplier for an emphasized (hovered or broken-alarm) wire, so one stays traceable
-/// through a crossing.
+/// Width multiplier for an emphasized wire, so one stays traceable through a crossing.
 const WIRE_HOVER_WIDTH: f32 = 1.25;
 
-/// Whether any wire gesture (a new-wire drag, a subscription drag, a breaker scribble) is in
-/// flight this pass.
+/// Whether any wire gesture is in flight this pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WireSet {
-    /// No gesture: the standing set paints at its rest tier.
     Standing,
-    /// A gesture fades the standing set.
     Faded,
 }
 
-/// What marks one wire this frame, before the pass's tier applies. A broken wire never also
-/// reads as hovered: the alarm hue wins outright.
+/// What marks one wire this frame. A broken wire never also reads as hovered: the alarm hue wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WireMark {
     Plain,
     EndpointHovered,
-    /// The active breaker crosses it.
     Broken,
 }
 
-/// The tier a wire's paint runs through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tier {
-    /// The rest-dim tint (or the fade, while a gesture is in flight) at base
-    /// width.
+    /// The rest-dim tint (or the fade, while a gesture is in flight) at base width.
     Rest,
-    /// Full-strength color and the width lift.
     Emphasized,
 }
 
-/// Per-pass emphasis state shared by every wire renderer, resolved once in
-/// the canvas frame. The tiers: while any wire gesture is in flight
-/// ([`WireSet::Faded`]) the standing set drops to [`WIRE_DRAG_FADE`] alpha and hover
-/// is off; at rest, endpoint colors pull toward the canvas; a hovered (or
-/// broken-alarm) wire gets full strength and a width lift.
+/// Per-pass emphasis state shared by every wire renderer, resolved once in the canvas frame. While
+/// any wire gesture is in flight ([`WireSet::Faded`]) the standing set drops to
+/// [`WIRE_DRAG_FADE`] alpha and hover is off; at rest, endpoint colors pull toward the canvas; a
+/// hovered or broken-alarm wire gets full strength and a width lift.
 ///
-/// Emphasis is driven by endpoint hover targets only (port circles, event and trigger glyphs), never by raw pointer proximity to the curve: hover-target state repaints exactly when
-/// it changes, whereas pointer-derived paint needs a `MOVE` subscription (a record per mouse
-/// move) to stay fresh.
+/// Emphasis is driven by endpoint hover targets only (port circles, event and trigger glyphs),
+/// never by pointer proximity to the curve: hover-target state repaints exactly when it changes,
+/// whereas pointer-derived paint needs a `MOVE` subscription (a record per mouse move).
 #[derive(Debug)]
 pub(crate) struct WireEmphasis {
     set: WireSet,
@@ -526,15 +487,13 @@ pub(crate) struct WireEmphasis {
 }
 
 impl WireEmphasis {
-    /// Resolve this frame's emphasis inputs. `set` is faded while any wire gesture is active;
-    /// the callers OR together the two drag controllers and the breaker.
+    /// Resolves this frame's emphasis inputs. `set` is faded while any wire gesture is active.
     pub(crate) const fn resolve(canvas_bg: RgbaF32, set: WireSet) -> Self {
         Self { set, canvas_bg }
     }
 
-    /// This frame's paint tier and width for one wire marked `mark`: a broken wire paints at its
-    /// rest tier (the caller takes the flat alarm color instead) and, like a hovered one, takes
-    /// the width lift.
+    /// This frame's paint tier and width for one wire marked `mark`. A broken wire paints at its
+    /// rest tier (the caller takes the flat alarm color) and takes the width lift.
     fn stroke(&self, base_width: f32, mark: WireMark) -> WireStroke {
         let tier = match mark {
             WireMark::EndpointHovered if self.set == WireSet::Standing => Tier::Emphasized,
@@ -550,9 +509,8 @@ impl WireEmphasis {
         }
     }
 
-    /// The paint for a non-broken wire: `tint`'s endpoint colors run through this frame's tier.
-    /// Distinct ends ramp `p0` → `p3` over a white stroke, so the ramp's colors are the ones that
-    /// show. Equal ends paint flat.
+    /// The paint for a non-broken wire: `tint`'s endpoint colors through this frame's tier.
+    /// Distinct ends ramp `p0` → `p3` over a white stroke; equal ends paint flat.
     fn paint(&self, tint: WireTint, tier: Tier) -> WirePaint {
         let start = self.tint(tint.start, tier);
         let end = self.tint(tint.end, tier);
@@ -565,9 +523,8 @@ impl WireEmphasis {
         }
     }
 
-    /// The tiered color for a (non-broken) wire endpoint. While a gesture fades the set the fade
-    /// wins over the tier, so the snap target's forced endpoint hover does not re-emphasize a
-    /// faded wire.
+    /// The tiered color for a non-broken wire endpoint. A fading set wins over the tier, so the
+    /// snap target's forced endpoint hover does not re-emphasize a faded wire.
     const fn tint(&self, c: RgbaF32, tier: Tier) -> RgbaF32 {
         match (self.set, tier) {
             (WireSet::Faded, _) => c.with_alpha(WIRE_DRAG_FADE),
@@ -577,8 +534,8 @@ impl WireEmphasis {
     }
 }
 
-/// The tiered stroke width. Broken-alarm wires take the emphasized width
-/// too: full width against the faded rest of the set is the alarm.
+/// The tiered stroke width. Broken-alarm wires take the emphasized width too: full width against
+/// the faded rest of the set is the alarm.
 fn width(base: f32, tier: Tier) -> f32 {
     match tier {
         Tier::Emphasized => base * WIRE_HOVER_WIDTH,
@@ -586,12 +543,12 @@ fn width(base: f32, tier: Tier) -> f32 {
     }
 }
 
-/// How one wire paints this frame, as resolved by [`WireEmphasis::stroke`]. The breaker's
-/// verdict isn't a field: [`WirePass::draw_wire`] hands it back to the caller.
+/// How one wire paints this frame, as resolved by [`WireEmphasis::stroke`]. The breaker's verdict
+/// isn't a field: [`WirePass::draw_wire`] hands it back to the caller.
 #[derive(Clone, Copy, Debug)]
 struct WireStroke {
     /// [`Tier::Emphasized`] paints at full strength rather than the rest-dim tint. Never for a
-    /// broken wire: the alarm wins outright.
+    /// broken wire.
     tier: Tier,
     width: f32,
 }

@@ -8,20 +8,16 @@ use common::Libm;
 /// 4.12σ holds `1 − exp(−4.12²/2)` = 99.98% of a Gaussian's flux, and 91% of a β = 2.5 Moffat's.
 const APERTURE_FWHM: f32 = 1.75;
 
-/// The smallest stamp radius, in pixels: enough pixels to fit a profile to a narrow star.
 pub(super) const MIN_STAMP_RADIUS: usize = 4;
 
-/// The largest stamp radius, in pixels.
 pub(super) const MAX_STAMP_RADIUS: usize = 15;
 
 /// The share of a Moffat profile's flux the sky annulus keeps inside its inner radius.
 const ANNULUS_ENCLOSED_FLUX: f64 = 0.99;
 
-/// The Moffat β the annulus is placed for: atmospheric seeing's wings, the heaviest the measurement
-/// assumes.
+/// The Moffat β the annulus is placed for: atmospheric seeing's wings, the heaviest assumed.
 const ANNULUS_MOFFAT_BETA: f64 = 2.5;
 
-/// The stamp radius for `expected_fwhm`, held to `[MIN_STAMP_RADIUS, MAX_STAMP_RADIUS]`.
 #[expect(
     clippy::cast_sign_loss,
     reason = "a non-positive FWHM saturates to 0 and takes the minimum radius"
@@ -37,7 +33,6 @@ pub(super) const fn stamp_radius(expected_fwhm: f32) -> usize {
     }
 }
 
-/// What one detection's stars are measured with, all from the FWHM it expects.
 #[derive(Debug)]
 pub(crate) struct MeasureGrid {
     pub(super) stamp: StampGrid,
@@ -47,13 +42,12 @@ pub(crate) struct MeasureGrid {
     /// The sky annulus: from where a β = 2.5 Moffat of the expected FWHM holds 99% of its flux, so
     /// its wings lift the sky by under half a percent of the flux, out by a stamp radius.
     pub(super) annulus: AnnulusRadii,
-    /// The flux aperture's radius, in pixels: [`APERTURE_FWHM`] of the expected FWHM, unrounded,
-    /// held to the stamp's bounds as the stamp's radius is, but continuously: it moves with the
-    /// FWHM where the stamp's radius steps.
+    /// The flux aperture's radius, in pixels: [`APERTURE_FWHM`] of the expected FWHM, unrounded and
+    /// held to the stamp's bounds, so it moves continuously with the FWHM where the stamp's radius
+    /// steps.
     pub(super) aperture: f64,
 }
 
-/// The inner and outer radius of a sky annulus, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AnnulusRadii {
     pub(super) inner: usize,
@@ -75,7 +69,6 @@ impl MeasureGrid {
 }
 
 impl AnnulusRadii {
-    /// The annulus for a star of `fwhm` measured on a stamp of `stamp_radius`.
     ///
     /// A Moffat profile of core width α holds `1 − (1 + r²/α²)^(1 − β)` of its flux within `r`,
     /// and its FWHM is `2α·√(2^(1/β) − 1)`; the radius holding a share `f` is then

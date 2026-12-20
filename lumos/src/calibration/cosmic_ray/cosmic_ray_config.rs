@@ -7,8 +7,7 @@ use crate::error::InvalidConfigField;
 /// ccdproc/astroscrappy; each field names L.A.Cosmic's parameter it is.
 #[derive(Debug, Clone)]
 pub struct CosmicRayConfig {
-    /// `sigclip`, `σ_lim`: the Laplacian-to-noise significance a hit must reach (lower → more
-    /// sensitive). Default 4.5.
+    /// `sigclip`, `σ_lim`: the Laplacian-to-noise significance a hit must reach. Default 4.5.
     pub detection_sigma: f32,
     /// `objlim`, `f_lim`: the least contrast between a hit and the fine structure around it, which
     /// separates hits from stars a PSF broadens. Default 5.0.
@@ -18,7 +17,6 @@ pub struct CosmicRayConfig {
     pub growth_fraction: f32,
     /// `niter`: the most detect→replace iterations; a multi-pixel hit needs several. Default 4.
     pub max_iterations: usize,
-    /// How per-pixel noise is estimated for the significance image.
     pub noise: NoiseEstimation,
 }
 
@@ -35,9 +33,7 @@ impl Default for CosmicRayConfig {
 }
 
 impl CosmicRayConfig {
-    /// Check every field against the range the detector can run with: positive thresholds, a
-    /// growth fraction of the detection threshold, at least one pass, and a positive gain when one
-    /// is given.
+    /// Check every field against the range the detector can run with.
     pub(crate) fn validate(&self) -> Result<(), InvalidConfigField> {
         ConfigField::new("cosmic-ray detection_sigma", self.detection_sigma)
             .finite_and("finite and positive", |v| v > 0.0)?;
@@ -66,15 +62,15 @@ impl CosmicRayConfig {
 #[derive(Debug, Clone)]
 pub enum NoiseEstimation {
     /// The gain the frame states (its `EGAIN` over a declared scale). Without one, `k` is
-    /// `σ²/max(sky − pedestal, σ)`, which takes the background above the pedestal the values keep
-    /// as sky-photon-dominated: on read-noise-dominated frames it over-estimates the noise in
-    /// bright regions and under-flags there slightly. A frame whose values keep an offset they do
-    /// not state, and lost no bias, is refused ([`CosmicRayError::UnknownPedestal`]).
+    /// `σ²/max(sky − pedestal, σ)`, which takes the background above the pedestal as
+    /// sky-photon-dominated: on read-noise-dominated frames it over-estimates the noise in bright
+    /// regions and under-flags there slightly. A frame whose values keep an offset they do not
+    /// state, and lost no bias, is refused ([`CosmicRayError::UnknownPedestal`]).
     ///
     /// [`CosmicRayError::UnknownPedestal`]: crate::CosmicRayError::UnknownPedestal
     Measured,
     /// A gain the caller states, in e⁻/ADU. The ADU one sample unit is worth comes from the frame:
-    /// its declared scale, else the ADC step its decoder recorded as the quantization σ, and a frame
+    /// its declared scale, else the ADC step its decoder recorded as the quantization σ; a frame
     /// with neither cannot use this.
     Gain { electrons_per_adu: f32 },
 }

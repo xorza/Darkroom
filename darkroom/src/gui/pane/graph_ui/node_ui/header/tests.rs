@@ -19,9 +19,9 @@ use crate::gui::port_ref::PortRef;
 /// Room for the node and the cache menu opened below its header.
 const SURFACE: UVec2 = UVec2::new(1200, 800);
 
-/// The header is one row, left to right: run, the title, then the cache and inspect buttons
-/// pinned to the right edge, each centered on the same line. A button is its 16 px icon with 6 px
-/// a side, 16 + 2 · 6 = 28 square at zoom 1.
+/// The header is one row: run, the title, then the cache and inspect buttons pinned right, each
+/// centered on one line. A button is its 16 px icon with 6 px a side, 16 + 2 · 6 = 28 square at
+/// zoom 1.
 #[test]
 fn the_header_is_one_row_of_run_title_cache_and_inspect() {
     let mut h = CanvasHarness::sized(DocumentFixture::probes(1), SURFACE);
@@ -52,13 +52,12 @@ fn the_header_is_one_row_of_run_title_cache_and_inspect() {
 }
 
 /// A node's own trigger hangs on its left edge at the header's middle, as an input port's circle
-/// hangs on its row: its center on the body's left edge, as the input's, level with the title, and the run button
-/// after it keeps the place it has on a node with no trigger.
+/// hangs on its row: its center on the body's left edge, level with the title, and the run button
+/// keeps the place it has on a node with no trigger.
 #[test]
 fn a_nodes_own_trigger_hangs_on_its_left_edge_level_with_the_title() {
-    // A glyph hung on the edge lands 1/320 px past it, the input's circle as the trigger, so the
-    // edge, the title's middle and the run button are held to 0.01 px, far under what a screen
-    // shows.
+    // A glyph hung on the edge lands 1/320 px past it, so the edge, the title's middle and the run
+    // button are held to 0.01 px, far under what a screen shows.
     const SUBPIXEL: f32 = 0.01;
     let mut fixture = DocumentFixture::probes(1);
     let sink = fixture.node_at(Vec2::new(40.0, 300.0));
@@ -141,7 +140,6 @@ struct Pick {
     commands: Vec<AppCommand>,
 }
 
-/// The cache menu's rows, in order.
 /// The cache menu's rows, top to bottom: how long RAM keeps the output, then the disk bit, then
 /// Clear cache.
 const AUTO: usize = 0;
@@ -203,9 +201,9 @@ fn flushed(pick: &Pick) -> bool {
     })
 }
 
-/// A RAM row sets how long RAM keeps the output and keeps the disk bit, and the row already
-/// picked edits nothing. The disk row flips its bit and keeps the RAM choice; turning it on also
-/// flushes what the node holds in RAM to disk, and turning it off or picking RAM flushes nothing.
+/// A RAM row sets how long RAM keeps the output and keeps the disk bit; the row already picked
+/// edits nothing. The disk row flips its bit and keeps the RAM choice; turning it on also flushes
+/// RAM's value to disk, turning it off or picking RAM flushes nothing.
 #[test]
 fn each_cache_row_sets_its_choice_and_the_disk_row_flushes_when_it_turns_on() {
     let mode = |ram, disk| CacheMode { ram, disk };
@@ -254,8 +252,8 @@ fn clear_cache_evicts_and_edits_nothing() {
     );
 }
 
-/// The inspect button selects its node alone and shows the inspector that follows the
-/// selection: one tab, whichever node's button opened it.
+/// The inspect button selects its node alone and shows the inspector: one tab, whichever node's
+/// button opened it.
 #[test]
 fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
     use std::collections::BTreeSet;
@@ -328,9 +326,9 @@ fn a_preview_node_shows_one_kind_mark_after_its_title() {
     }
 }
 
-/// A node with no measured size is laid out unseen, its trigger too, so neither takes a
-/// pointer, and it owes a relayout, whose pass shows both. Removed and restored by an undo, a sink
-/// has lost its size, as a node first recorded has none.
+/// A node with no measured size is laid out unseen, its trigger too, so neither takes a pointer,
+/// and it owes a relayout whose pass shows both. An undo that restores a sink leaves it without a
+/// size, as a first-recorded node has.
 #[test]
 fn a_node_and_its_pin_show_once_measured() {
     use crate::core::edit::document_request::DocumentRequest;
@@ -428,9 +426,9 @@ fn an_instance_has_a_trigger_while_its_interface_declares_one() {
     )));
 }
 
-/// An instance wears a compound mark after its title and a func's node none; a press on it opens
-/// the compound through the instance. Its glyph says whether the compound takes edits: a small
-/// graph while it does, a padlock while locked, a chain while it follows the library.
+/// An instance wears a compound mark after its title and a func's node none; a press opens the
+/// compound through the instance. The glyph says whether the compound takes edits (small graph), is
+/// locked (padlock) or follows the library (chain).
 #[test]
 fn an_instances_compound_mark_opens_it_and_says_whether_it_takes_edits() {
     use scenarium::{Compound, CompoundId, InstancePath, Interface};

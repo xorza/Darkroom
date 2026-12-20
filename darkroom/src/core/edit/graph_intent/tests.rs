@@ -28,7 +28,6 @@ use crate::core::edit::graph_intent::{DUPLICATE_OFFSET, GraphIntent};
 use crate::core::edit::step::graph_step::GraphStep;
 use crate::core::edit::step::undo_step::UndoStep;
 
-/// The facts of an edit of the main graph that changes no shape.
 fn main_touched() -> EditFacts {
     EditFacts {
         touched: Touched::Graph(GraphId::Main),
@@ -52,7 +51,6 @@ fn member(node: NodeId, pos: Vec2) -> DragStart {
     }
 }
 
-/// One frame of a drag: every member moves to its start plus `offset`.
 fn drag(members: &[DragStart], offset: Vec2) -> GraphIntent {
     GraphIntent::MoveSelection {
         gesture: GestureId::default().next(),
@@ -62,7 +60,7 @@ fn drag(members: &[DragStart], offset: Vec2) -> GraphIntent {
 }
 
 /// Commit a list of intents as one frame's drain does, each against the document the one before
-/// left, and hand back the steps in the order applied.
+/// left; the steps in the order applied.
 #[track_caller]
 fn commit_all(
     document: &mut Document,
@@ -92,14 +90,13 @@ fn subscribe(emitter: NodeId, subscriber: NodeId, to: bool) -> GraphIntent {
     }
 }
 
-/// A plain click always raises its node; a Shift-click that *removes* a node must not. A tie has
-/// no depth, so a click on one only selects.
+/// A plain click always raises its node; a Shift-click that removes a node must not. A tie has no
+/// depth, so a click on one only selects.
 #[test]
 fn click_raises_unless_shift_deselects() {
     let (a, b) = (NodeId::unique(), NodeId::unique());
     let tie = ItemId::Tie(TieId::unique());
     let (na, nb) = (ItemId::Node(a), ItemId::Node(b));
-    // What a click raises: the selection it sets, and the node it raises, if any.
     let click = |mode, selected: &[ItemId], item| -> (BTreeSet<ItemId>, Option<NodeId>) {
         let selected: BTreeSet<ItemId> = selected.iter().copied().collect();
         match &*GraphIntent::click(mode, &selected, item).collect::<Vec<_>>() {
@@ -161,8 +158,8 @@ fn click_raises_unless_shift_deselects() {
 }
 
 /// Undoing a node removal puts back state from three places: the graph record with every edge
-/// that touched the node, its placement, and its selection membership, which lets the step
-/// assert its own removal against them. A ghost node comes back the same way, to the ghost nodes.
+/// that touched the node, its placement, and its selection membership, which lets the step assert
+/// its own removal against them. A ghost node comes back the same way.
 #[test]
 fn a_removed_node_comes_back_whole() {
     let mut fixture = DocumentFixture::default();
@@ -231,7 +228,7 @@ fn a_removed_node_comes_back_whole() {
         .validate()
         .expect("an undone removal leaves a valid document");
 
-    // Redo takes it out again; the step checks what came out against what it restored.
+    // Redo takes it out again, checked against what the undo restored.
     step.apply(&mut document);
     assert!(document.graphs.main().find(a).is_none());
     assert_eq!(document.graphs.main().wiring().binding(edge), None);
@@ -263,8 +260,8 @@ fn a_removed_node_comes_back_whole() {
 }
 
 /// An edit takes a ghost and never makes one: a wire bound onto an input a ghost wire lands on
-/// replaces the ghost, clearing an input clears its ghost, on a ghost node's input too, and a
-/// removed node, live or ghost, takes the ghosts that touch it. Undo puts each back as it was.
+/// replaces the ghost, clearing an input clears its ghost, and a removed node, live or ghost,
+/// takes the ghosts that touch it. Undo puts each back as it was.
 #[test]
 fn an_edit_takes_a_ghost_and_its_undo_puts_it_back() {
     let mut fixture = DocumentFixture::default();
@@ -564,8 +561,7 @@ fn the_gate_refuses_a_mistyped_constant_or_wire_and_a_self_subscription() {
     assert_eq!(document.graphs.main().wiring().subscriptions().len(), 0);
 }
 
-/// Duplicate copies the selected graph nodes and skips a selected ghost node: a
-/// copy of a node that cannot run has little use.
+/// Duplicate copies the selected graph nodes and skips a selected ghost node, which cannot run.
 #[test]
 fn duplicate_skips_a_selected_ghost_node() {
     let mut fixture = DocumentFixture::default();
@@ -598,9 +594,9 @@ fn duplicate_skips_a_selected_ghost_node() {
 
 /// Inside a compound an edit passes over its boundary nodes: a removal of the `Outputs` node or
 /// the last `Inputs` node is refused and writes nothing, a second `Inputs` node comes and goes
-/// and a second `Outputs` node is refused, and a duplicate of a selection that holds both copies only the node beside
-/// them. An instance of the compound is refused inside itself, as it would place the compound in
-/// itself, and taken in the main graph.
+/// and a second `Outputs` node is refused, and a duplicate of a selection that holds both copies
+/// only the node beside them. An instance of the compound is refused inside itself, and taken in
+/// the main graph.
 #[test]
 fn an_edit_inside_a_compound_passes_over_its_boundary_nodes() {
     let mut fixture = DocumentFixture::default();
@@ -692,9 +688,9 @@ fn an_edit_inside_a_compound_passes_over_its_boundary_nodes() {
         .expect("the edits leave a valid document");
 }
 
-/// A new named node whose name is taken takes the next free number, through an add and through a
+/// A new named node whose name is taken takes the next free number, through an add and a
 /// duplicate alike: the fixture's node named, its copy, then a copy of both. A node with no name
-/// of its own takes none, and reads its func's beside the one it copies.
+/// of its own takes none and reads its func's.
 #[test]
 fn a_new_node_takes_a_free_name() {
     let mut fixture = DocumentFixture::default();
@@ -778,8 +774,8 @@ fn a_new_node_takes_a_free_name() {
 
 /// A new node's depth is fixed when its step is built, not written, so replaying history puts it
 /// back where it was. Visible once a later entry restacks something: add `x` at the front, raise
-/// `y` past it, then walk both back and forward. Reading `front_z()` at write time would redo the
-/// add at `y`'s depth and swap the two in the paint order.
+/// `y` past it, then walk both back and forward. Reading `front_z()` at write time would redo
+/// the add at `y`'s depth and swap the two in the paint order.
 #[test]
 fn redo_restores_the_depth_an_add_had() {
     let mut fixture = DocumentFixture::default();
@@ -802,7 +798,7 @@ fn redo_restores_the_depth_an_add_had() {
         "the raise put y in front"
     );
 
-    // Undo both, then redo both — the order the undo history replays in.
+    // Undo both, then redo both, the order the undo history replays in.
     raise.revert(&mut document);
     add.revert(&mut document);
     add.apply(&mut document);
@@ -817,10 +813,8 @@ fn redo_restores_the_depth_an_add_had() {
     );
 }
 
-/// Raising what already paints last changes nothing, so it records nothing: a click on the
-/// frontmost node must not cost the user an undo entry that undoes nothing. The tie case matters
-/// too: on equal depth the higher id paints last, so raising it is a no-op and raising the lower id
-/// is not.
+/// Raising what already paints last changes nothing, so it records nothing. On equal depth the
+/// higher id paints last, so raising it is a no-op and raising the lower id is not.
 #[test]
 fn raising_the_frontmost_item_records_no_step() {
     let mut fixture = DocumentFixture::default();
@@ -869,7 +863,7 @@ fn raising_the_frontmost_item_records_no_step() {
 }
 
 /// `a -> b` inside the selection, `c -> b` crossing out of it, shared by the two duplicate tests,
-/// which differ only in `IncomingWires`. `b` also carries a Const on input 1, and subscribes to
+/// which differ only in `IncomingWires`. `b` also carries a Const on input 1 and subscribes to
 /// `a`'s event, inside, and to `c`'s, crossing out.
 #[derive(Debug)]
 struct CrossingWire {
@@ -916,8 +910,7 @@ fn crossing_wire() -> CrossingWire {
     }
 }
 
-/// The clone placed at `origin` plus the duplicate offset — the one node
-/// there that is not among `originals`.
+/// The clone placed at `origin` plus the duplicate offset: the one node there not in `originals`.
 #[track_caller]
 fn clone_of(document: &Document, origin: Vec2, originals: &BTreeSet<NodeId>) -> NodeId {
     document
@@ -932,9 +925,9 @@ fn clone_of(document: &Document, origin: Vec2, originals: &BTreeSet<NodeId>) -> 
         .unwrap_or_else(|| panic!("a clone offset from {origin:?}"))
 }
 
-/// Duplicating expands into ordinary intents (one add per clone, one `SetInput` per edge
-/// *inside* the set, the internal subscriptions, then the selection swap), so it commits through
-/// the same gate as any other edit and undoes as one batch.
+/// Duplicating expands into ordinary intents (one add per clone, one `SetInput` per edge inside
+/// the set, the internal subscriptions, then the selection swap), so it commits through the same
+/// gate as any other edit and undoes as one batch.
 #[test]
 fn duplicate_clones_wiring_and_selects_the_copies() {
     let CrossingWire {
@@ -958,7 +951,6 @@ fn duplicate_clones_wiring_and_selects_the_copies() {
         .validate()
         .expect("a duplicate leaves a valid document");
 
-    // Two fresh nodes, offset from their originals, and selected now.
     let clones: BTreeSet<NodeId> = document
         .graphs
         .main()
@@ -1025,7 +1017,6 @@ fn duplicate_clones_wiring_and_selects_the_copies() {
         "the subscription to unselected c is dropped"
     );
 
-    // One batch, so one undo.
     undo_all(&mut document, &steps);
     assert_eq!(
         document.graphs.main().len(),
@@ -1228,7 +1219,7 @@ fn a_rename_to_nothing_or_to_its_title_leaves_a_node_unnamed() {
 }
 
 /// Each one-step edit replays exactly: its revert gives back the whole document as before the
-/// commit, and its apply the whole document after it, not just the field it is about.
+/// commit, and its apply the whole document after it.
 #[test]
 fn each_edit_reverts_and_redoes_the_whole_document() {
     let mut fixture = DocumentFixture::default();
@@ -1305,7 +1296,6 @@ fn subscribe_unsubscribe_commit_and_undo() {
     let subscriber = fixture.node_at(Vec2::new(100.0, 0.0));
     let mut document = fixture.document;
 
-    // Subscribe commits and writes the edge.
     let step = subscribe(emitter, subscriber, true)
         .commit_one(&mut document, &fixture.library)
         .unwrap()
@@ -1330,7 +1320,6 @@ fn subscribe_unsubscribe_commit_and_undo() {
         "re-subscribing the same edge is a no-op"
     );
 
-    // Undo removes it; redo restores it.
     step.revert(&mut document);
     assert!(
         !document
@@ -1354,7 +1343,6 @@ fn subscribe_unsubscribe_commit_and_undo() {
             ))
     );
 
-    // Unsubscribe commits, removes the edge, and undo brings it back.
     let step = subscribe(emitter, subscriber, false)
         .commit_one(&mut document, &fixture.library)
         .unwrap()
@@ -1381,8 +1369,7 @@ fn subscribe_unsubscribe_commit_and_undo() {
             ))
     );
 
-    // Redo the unsubscribe (apply writes the `to = unsubscribed` half),
-    // then unsubscribing the now-absent edge is a no-op.
+    // Redo the unsubscribe, then unsubscribing the now-absent edge is a no-op.
     step.apply(&mut document);
     assert!(
         !document
@@ -1405,8 +1392,8 @@ fn subscribe_unsubscribe_commit_and_undo() {
 
 /// An instance that would nest the main graph past [`ProgramShape::MAX_LEVELS`] is refused,
 /// naming the depth it would reach, and adds nothing: compound `k` places compound `k + 1` and
-/// the last holds one node, so the first is `MAX_LEVELS` deep, and an instance of it one level
-/// more. An instance of the second fits.
+/// the last holds one node, so the first is `MAX_LEVELS` deep and an instance of it one more.
+/// An instance of the second fits.
 #[test]
 fn an_add_past_a_placement_bound_is_refused() {
     let mut fixture = DocumentFixture::default();
@@ -1464,8 +1451,8 @@ fn set_node_property_commits_and_reverts() {
     );
     assert!(!document.graphs.main().find(id).unwrap().disabled);
 
-    // A representative flip of each property, committed then reverted, so each iteration returns
-    // the node to its defaults and the step's captured `from` is always AUTO / enabled.
+    // A representative flip of each property, committed then reverted, so each iteration starts
+    // from the defaults.
     let cases = [
         NodeProperty::RuntimeCache(CacheMode {
             ram: Keep::Always,
@@ -1507,7 +1494,6 @@ fn set_node_property_commits_and_reverts() {
         assert!(!node.disabled, "revert restores the disable flag");
     }
 
-    // Setting a property to the value it already holds is a no-op (no undo entry).
     for to in [
         NodeProperty::RuntimeCache(CacheMode::AUTO),
         NodeProperty::Disabled(false),
@@ -1522,8 +1508,8 @@ fn set_node_property_commits_and_reverts() {
     }
 }
 
-/// A node with no body, an instance or a boundary node, caches nothing of its own, so a cache
-/// mode set on one is malformed, while its disable flag is an ordinary edit.
+/// A node with no body, an instance or a boundary node, caches nothing, so a cache mode set on
+/// one is malformed, while its disable flag is an ordinary edit.
 #[test]
 fn a_cache_mode_on_a_node_with_no_body_is_malformed() {
     let mut fixture = DocumentFixture::default();
@@ -1567,8 +1553,7 @@ fn commit_rejects_cycle_forming_bind() {
         Binding::wire(a, PortId::new(1)),
     );
 
-    // Wiring a's input back to b's output would close the a → b loop:
-    // rejected, nothing written, the existing edge untouched.
+    // Wiring a's input back to b's output would close the a → b loop: rejected, nothing written.
     assert!(
         GraphIntent::SetInput {
             input: InputPort::new(a, PortId::new(1)),
@@ -1598,8 +1583,7 @@ fn commit_rejects_cycle_forming_bind() {
         "the existing a → b edge is untouched"
     );
 
-    // A bind that keeps the graph acyclic still commits: c's input ← b's
-    // output extends the chain into a → b → c.
+    // A bind that keeps the graph acyclic still commits: c's input ← b's output.
     assert!(
         GraphIntent::SetInput {
             input: InputPort::new(c, PortId::new(1)),
@@ -1670,9 +1654,8 @@ fn insertions_reusing_an_identity_are_refused_instead_of_panicking() {
         assert_refused(&mut document, library, intent, expected, what);
     }
 
-    // Intents commit one at a time, so an id repeated *within* one batch is
-    // refused by the same check: the second add meets a graph the first is
-    // already in.
+    // Intents commit one at a time, so an id repeated within one batch is refused by the same
+    // check: the second add meets a graph the first is already in.
     let repeated = NodeId::unique();
     assert!(
         GraphIntent::add_node(Vec2::ZERO, repeated, node)
@@ -1692,7 +1675,7 @@ fn insertions_reusing_an_identity_are_refused_instead_of_panicking() {
 #[test]
 fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
     // Every case here would apply cleanly and leave a document `Document::validate` rejects, or
-    // trip an assert inside the graph; saving only validates in debug builds, so it would write
+    // trip an assert inside the graph; saving validates only in debug builds, so it would write
     // fine and not reopen.
     let probe = internals::stub_func(FuncId::unique(), "probe")
         .input(1, InputDecl::optional("a", DataType::Int))
@@ -1732,7 +1715,6 @@ fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
             },
         ),
         (
-            // The graph holds only nodes the library can run.
             "AddNode of a node whose func the library lacks",
             GraphIntent::add_node(
                 Vec2::ZERO,
@@ -1752,8 +1734,8 @@ fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
             },
         ),
         (
-            // The insertion restores exactly the wiring it recorded, so it may
-            // only author its own node's inputs.
+            // The insertion restores exactly the wiring it recorded, so it may only author its
+            // own node's inputs.
             "AddNode seeding a binding on someone else's port",
             seeded(vec![(
                 InputPort::new(live, PortId::new(1)),
@@ -1764,9 +1746,8 @@ fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
             },
         ),
         (
-            // A loop of one: nothing reads the new node yet, so its own output
-            // is the only source that could close a cycle — and a compile
-            // refuses a cyclic graph.
+            // A loop of one: nothing reads the new node yet, so its own output is the only
+            // source that could close a cycle.
             "AddNode seeding an input from the new node's own output",
             seeded(vec![(own(1), Binding::wire(fresh, PortId::new(1)))]),
             MalformedIntent::CyclicSeedBinding { port: own(1) },
@@ -1809,7 +1790,7 @@ fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
 fn stale_references_still_refuse_quietly() {
     // Widgets read identities out of the live document, so they only get staleness wrong: an
     // anchor removed between the gesture starting and the intent draining. Those stay silent, as
-    // reporting them would spam the status bar on ordinary use.
+    // reporting them would spam the status bar.
     let mut fixture = DocumentFixture::default();
     let live = fixture.node_at(Vec2::ZERO);
     let mut document = fixture.document;
@@ -1840,8 +1821,7 @@ fn stale_references_still_refuse_quietly() {
             },
         ),
         (
-            // The held-wire case: the producer was removed after the drag
-            // began, so committing would leave a dangling edge.
+            // The held-wire case: the producer was removed after the drag began.
             "SetInput from a vanished producer",
             GraphIntent::SetInput {
                 input: InputPort::new(live, PortId::new(1)),
@@ -1849,19 +1829,16 @@ fn stale_references_still_refuse_quietly() {
             },
         ),
         (
-            // An event wire dropped on a node that's since gone: dropped
-            // rather than recorded as a dangling subscription.
+            // An event wire dropped on a node that has since gone.
             "SetSubscription onto a vanished subscriber",
             subscribe(live, gone, true),
         ),
         (
-            // A drag outliving its target: every member is filtered out, and
-            // the empty batch is a no-op, not an error.
+            // A drag outliving its target: every member is filtered out, a no-op, not an error.
             "MoveSelection of an item whose node vanished",
             drag(&[member(gone, Vec2::ZERO)], Vec2::ZERO),
         ),
     ];
-    // The silent drop widgets rely on is an `Ok` outcome, not an error.
     for (what, intent) in cases {
         match intent.commit_one(&mut document, &fixture.library) {
             Ok(None) => {}
@@ -1878,8 +1855,8 @@ fn stale_references_still_refuse_quietly() {
 #[test]
 fn selection_and_move_drop_members_whose_widget_is_gone() {
     // The rubber band and a group drag snapshot identities at gesture start, and undo runs before
-    // the gesture input stage, so a member can disappear mid-gesture. Recording it verbatim would
-    // leave `selected` naming an absent item: `GraphViewValidationError::MissingSelectedItem`.
+    // the gesture input stage, so a member can disappear mid-gesture. Recording it would leave
+    // `selected` naming an absent item: `GraphViewValidationError::MissingSelectedItem`.
     let mut fixture = DocumentFixture::default();
     let live = fixture.node_at(Vec2::ZERO);
     let mut document = fixture.document;
@@ -1911,8 +1888,8 @@ fn selection_and_move_drop_members_whose_widget_is_gone() {
     );
     assert_eq!(document.main_view.selected, kept);
 
-    // `live` latched at (1, 2) and sits at the origin now: the step moves it
-    // from where it sits to (1, 2) + (4, 4) = (5, 6).
+    // `live` latched at (1, 2) and sits at the origin now: the step moves it from where it sits
+    // to (1, 2) + (4, 4) = (5, 6).
     let step = drag(
         &[member(live, Vec2::new(1.0, 2.0)), member(gone, Vec2::ZERO)],
         Vec2::new(4.0, 4.0),
@@ -1995,9 +1972,9 @@ fn a_wire_onto_a_const_only_input_is_refused() {
 }
 
 /// Every port an intent writes is held to the node's declaration: the probe, a sink, declares
-/// input, output and event 1, so port 1 of each commits and port 2 is refused, on an existing node
-/// and on an insertion's seed alike; a func that is no sink has no trigger to subscribe. Clearing an
-/// undeclared input is not a write.
+/// input, output and event 1, so port 1 of each commits and port 2 is refused, on an existing
+/// node and on an insertion's seed alike; a func that is no sink has no trigger to subscribe.
+/// Clearing an undeclared input is not a write.
 #[test]
 fn ports_the_declaration_lacks_are_refused() {
     let probe = internals::stub_func(FuncId::unique(), "probe")
@@ -2108,14 +2085,12 @@ fn ports_the_declaration_lacks_are_refused() {
     }
 }
 
-/// What an edit case names, the edit, and what it checks of the document
-/// after it.
+/// What an edit case names: the edit, and what it checks of the document after it.
 type Edit<'a> = (&'a str, GraphIntent, &'a dyn Fn(&Document));
 
-/// Three plain nodes in a row and four wires, each end its port's number: `ab =
-/// a.1 → b.1`, `ac = a.1 → c.1`, `bc = b.1 → c.2` and the event wire `tick = a.tick → b`. The tie
-/// `held` holds `ab` and `tick` and is selected; the tie `shared` holds `ac`
-/// and `bc`.
+/// Three plain nodes in a row and four wires, each end its port's number: `ab = a.1 → b.1`,
+/// `ac = a.1 → c.1`, `bc = b.1 → c.2` and the event wire `tick = a.tick → b`. The tie `held`
+/// holds `ab` and `tick` and is selected; the tie `shared` holds `ac` and `bc`.
 struct Tied {
     document: Document,
     library: Library,
@@ -2308,9 +2283,8 @@ fn tie_edits_apply_and_revert() {
     }
 }
 
-/// Releasing a tie's last wire removes the tie with it and takes it out of the
-/// selection; the reverts, in reverse, bring the wire, the tie and its
-/// selection back.
+/// Releasing a tie's last wire removes the tie with it and takes it out of the selection; the
+/// reverts, in reverse, bring the wire, the tie and its selection back.
 #[test]
 fn releasing_a_ties_last_wire_removes_the_tie() {
     let Tied {
@@ -2421,8 +2395,8 @@ fn wiring_edits_take_the_routes_of_the_wires_they_end() {
     }
 }
 
-/// Delete removes the selected nodes, then the selected ties. A tie the node
-/// removal took with it is stale by its turn, so the batch commits one step.
+/// Delete removes the selected nodes, then the selected ties. A tie the node removal took with it
+/// is stale by its turn, so the batch commits one step.
 #[test]
 fn delete_removes_the_selected_ties_after_the_nodes() {
     let Tied {
@@ -2460,8 +2434,8 @@ fn delete_removes_the_selected_ties_after_the_nodes() {
     document.validate().unwrap();
 }
 
-/// A tie edit that could never apply is refused with its case, and one whose
-/// tie went since the gesture started gives no step.
+/// A tie edit that could never apply is refused with its case, and one whose tie went since the
+/// gesture started gives no step.
 #[test]
 fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
     let Tied {
@@ -2560,8 +2534,8 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
                 pos: Vec2::INFINITY,
             },
         ),
-        // A nil id is malformed, not stale: no view holds one, and it is
-        // refused before the lookup could read it as merely absent.
+        // A nil id is malformed, not stale: no view holds one, and it is refused before the
+        // lookup could read it as absent.
         (
             "a new tie with a nil id",
             tie_wires(TieId::nil(), vec![RouteInsert { wire: ab, at: 0 }]),

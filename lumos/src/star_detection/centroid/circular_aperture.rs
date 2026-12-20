@@ -5,8 +5,8 @@ use glam::DVec2;
 
 /// A circle of `radius` pixels about `centre`, over pixels whose centres sit on the integers: the
 /// aperture a star's flux and SNR are summed over. A pixel counts by the exact area of its unit
-/// square inside the circle, as photutils' exact overlap does, so the sum moves continuously with
-/// the radius and the centre, where a whole-pixel stencil jumps as a pixel enters it.
+/// square inside the circle, as photutils does, so the sum moves continuously with the radius and
+/// the centre, where a whole-pixel stencil jumps as a pixel enters it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct CircularAperture {
     pub(super) centre: DVec2,
@@ -14,7 +14,6 @@ pub(super) struct CircularAperture {
 }
 
 impl CircularAperture {
-    /// The area of pixel `(x, y)` inside the circle, in `[0, 1]`.
     pub(super) fn overlap(self, x: f64, y: f64) -> f64 {
         let (x0, x1) = (x - 0.5 - self.centre.x, x + 0.5 - self.centre.x);
         let (y0, y1) = (y - 0.5 - self.centre.y, y + 0.5 - self.centre.y);
@@ -22,8 +21,8 @@ impl CircularAperture {
         (corner(x1, y1) - corner(x0, y1) - corner(x1, y0) + corner(x0, y0)).clamp(0.0, 1.0)
     }
 
-    /// The signed area of the circle within the rectangle from the centre to `(x, y)`: the disk's
-    /// symmetry about both axes turns any rectangle into four such corners.
+    /// The signed area of the circle within the rectangle from the centre to `(x, y)`; the disk's
+    /// symmetry turns any rectangle into four such corners.
     fn corner(self, x: f64, y: f64) -> f64 {
         x.signum() * y.signum() * self.quadrant(x.abs(), y.abs())
     }

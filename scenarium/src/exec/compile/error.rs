@@ -1,8 +1,6 @@
-//! The compiler's debug-only checks of a freshly linked artifact.
-//!
-//! These are *self-consistency* verdicts from the validation stage that follows the walk. Nothing
-//! but a bug in this crate can raise one, so they surface only through the `is_debug()`-gated
-//! wrapper — as values rather than panics, so a test can assert on which invariant broke.
+//! The compiler's debug-only checks of a freshly linked artifact. Only a bug in this crate can
+//! raise one, so they surface through the `is_debug()`-gated wrapper, as values rather than
+//! panics so a test can assert on which invariant broke.
 
 use thiserror::Error;
 
@@ -15,8 +13,7 @@ use crate::identity::FuncId;
 use crate::identity::program_id::ProgramId;
 
 /// Self-consistency checks for the compile artifact. Each fallible `validate` has an
-/// `is_debug()`-gated `validate_debug` wrapper, so production call sites pay nothing
-/// while tests can inspect exact validation errors.
+/// `is_debug()`-gated `validate_debug` wrapper, so production pays nothing.
 #[derive(Debug, Error)]
 pub(crate) enum CompiledGraphValidationError {
     #[error("execution node {program_id:?} has a nil func id")]
@@ -55,8 +52,7 @@ pub(crate) enum CompiledGraphValidationError {
     },
 }
 
-/// Which of a node's three packed port pools a fault names. The arity and range checks are the
-/// same question asked of each pool, so the pool is a value the two variants carry.
+/// Which of a node's three packed port pools a fault names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PortPool {
     Input,

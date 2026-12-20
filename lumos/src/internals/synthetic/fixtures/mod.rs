@@ -1,8 +1,7 @@
 //! Forward-model field fixtures for benchmarks and integration tests.
 //!
-//! Populated star fields rendered through a realistic [`Camera`] and returned as a
-//! [`SimFrame`] (sensor image + ground truth): benches take `frame.image` (or
-//! `frame.image.channel(0)`); tests grade against `frame.truth`.
+//! Star fields rendered through a realistic [`Camera`] into a [`SimFrame`]: benches take
+//! `frame.image`, tests grade against `frame.truth`.
 
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::observe::{Observation, SimFrame, render};
@@ -22,8 +21,7 @@ pub(crate) const STAR_FIELD_MARGIN: f64 = 16.0;
 /// [`star_field`]'s PSF FWHM, in pixels.
 pub(crate) const STAR_FIELD_FWHM: f32 = 4.0;
 
-/// A uniform-random field of `star_count` bright, cleanly-detected stars over a modest sky —
-/// the general-purpose populated field.
+/// A uniform-random field of `star_count` bright, cleanly-detected stars over a modest sky.
 pub(crate) fn star_field(size: USize2, star_count: usize, seed: u64) -> SimFrame {
     let scene = Scene::scatter(
         size,
@@ -46,8 +44,7 @@ pub(crate) fn star_field(size: USize2, star_count: usize, seed: u64) -> SimFrame
     )
 }
 
-/// A crowded central cluster of `star_count` with heavy blending over a dark sky — for
-/// deblend, labeling, and crowded-detection stress.
+/// A crowded central cluster of `star_count` heavily blended stars over a dark sky.
 pub(crate) fn cluster_field(size: USize2, star_count: usize, seed: u64) -> SimFrame {
     let scene = Scene::scatter(
         size,

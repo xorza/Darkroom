@@ -15,10 +15,10 @@ use crate::star_detection::tests::Scenario;
 
 /// Each sky against the truth it was rendered from, in three parts.
 ///
-/// The estimate of the bare sky — no stars, no noise — differs from the truth only by what the
+/// The estimate of the bare sky (no stars, no noise) differs from the truth only by what the
 /// tile mesh cannot follow: nothing on a plane (to 8ε of the largest value), and on a curved sky
 /// the smoothing of its curvature at the 64-px tile scale, pinned at its measured size (vignette
-/// 0.04995, nebula 0.2006) so that a change in it shows.
+/// 0.04995, nebula 0.2006).
 ///
 /// Camera noise then moves the estimate from the bare sky's by the sampling scatter of each tile's
 /// sky: the Pearson mode `2.5·median − 1.5·mean` of N Gaussian samples of spread σ scatters by
@@ -27,7 +27,7 @@ use crate::star_detection::tests::Scenario;
 /// largest move.
 ///
 /// The stars then move it once more, by what the clip about each tile's plane leaves of their
-/// wings: pinned at its measured size on each sky.
+/// wings, pinned at its measured size on each sky.
 #[test]
 fn rendered_skies_are_recovered() {
     #[derive(Debug)]

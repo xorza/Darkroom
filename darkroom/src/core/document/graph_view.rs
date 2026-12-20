@@ -15,50 +15,42 @@ use crate::core::document::wire_key::WireKey;
 
 /// Where one node body sits and how far forward it paints.
 ///
-/// The two are independent: dragging a node changes `pos` only, raising it `z` only. Keeping the
-/// stacking order as a *value* rather than as an entry's position in an ordered map lets
-/// [`GraphView`] derive its equality and serde, and makes
-/// [`SetDepth`](crate::core::edit::step::set_depth::SetDepth) a field write instead of a reorder.
+/// Stacking is a value, not an entry's position in an ordered map, so [`GraphView`] derives its
+/// equality and serde, and [`SetDepth`](crate::core::edit::step::set_depth::SetDepth) is a field
+/// write instead of a reorder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NodePlacement {
     /// Canvas-world position of the body's top-left corner.
     pub(crate) pos: Vec2,
-    /// Paint depth: higher paints later, so it sits in front. Equal depths break by `NodeId`; see
-    /// [`GraphView::paint_order`].
+    /// Paint depth: higher paints later, so it sits in front. Equal depths break by `NodeId`.
     pub(crate) z: u32,
 }
 
-/// One entry of a [`GraphView::paint_order`] sweep, sorted by its own derived order: depth first,
-/// then id.
+/// One entry of a [`GraphView::paint_order`] sweep, sorted by depth, then id.
 ///
-/// The break on `id` makes the order *total*: several nodes share the seed `z` of 0 until
-/// something raises them. Carrying `z` alongside the id keeps the sort from descending
-/// [`GraphView::node_placements`] once per comparison.
+/// The id makes the order total, as several nodes share the seed `z` of 0. Carrying `z` keeps the
+/// sort from looking up [`GraphView::node_placements`] per comparison.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct StackedNode {
-    /// Paint depth: higher paints later, so it sits in front.
     pub(crate) z: u32,
     pub(crate) node_id: NodeId,
 }
 
-/// Editor-side view metadata for one graph of the document: per-node placements, the wire ties
-/// and the routes through them, the viewport, and the selection (`Document::view`). The graph
-/// *data* lives in the core `Graph`.
+/// Editor-side view metadata for one graph of the document; the graph data lives in the core
+/// `Graph`.
 ///
 /// Everything here is saved. Ctrl+Z walks the selection with the structural edits but not the
 /// camera (`darkroom/AGENTS.md`, "The camera is outside the undo history").
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GraphView {
-    /// Every node body's placement. Exactly one entry per graph node and per ghost node, enforced by
-    /// [`Self::validate`]. Order-insensitive: paint order rides in each entry's
-    /// [`NodePlacement::z`]; a caller that needs the stacking asks for [`Self::paint_order`].
+    /// Exactly one entry per graph node and per ghost node, enforced by [`Self::validate`].
+    /// Order-insensitive: paint order rides in [`NodePlacement::z`]; see [`Self::paint_order`].
     pub(crate) node_placements: BTreeMap<NodeId, NodePlacement>,
-    /// Every wire tie. Each holds at least one wire, a route that names it.
+    /// Each tie is named by at least one route.
     pub(crate) ties: BTreeMap<TieId, Tie>,
-    /// The route of each tied wire the graph holds, keyed by both of the
-    /// wire's ends; an untied wire has none.
+    /// The route of each tied wire, keyed by both of its ends; an untied wire has none.
     pub(crate) routes: BTreeMap<WireKey, Route>,
     pub(crate) viewport: Viewport,
     /// A `BTreeSet`, so equality and serialization are order-independent.
@@ -66,8 +58,7 @@ pub(crate) struct GraphView {
 }
 
 impl GraphView {
-    /// A fresh view over `graph`: one zero-positioned, unraised placement per node, no ties, the
-    /// default camera, nothing selected.
+    /// A fresh view over `graph`: one default placement per node, no ties, nothing selected.
     pub(crate) fn new(graph: &CoreGraph) -> Self {
         Self {
             node_placements: graph
@@ -78,11 +69,9 @@ impl GraphView {
         }
     }
 
-    /// The nodes back-to-front into `out`, which is cleared first: what a paint pass draws in
-    /// order, and the only place stacking is resolved.
-    ///
-    /// A caller-owned buffer, as the per-frame node draw would otherwise allocate a `Vec` sized
-    /// to the whole graph per pane per frame, before culling drops the off-screen nodes.
+    /// The nodes back-to-front into `out`, which is cleared first: the only place stacking is
+    /// resolved. A caller-owned buffer, as the per-frame draw would otherwise allocate one per
+    /// pane per frame.
     pub(crate) fn paint_order(&self, out: &mut Vec<StackedNode>) {
         out.clear();
         out.reserve_exact(self.node_placements.len());
@@ -97,8 +86,8 @@ impl GraphView {
         out.sort_unstable();
     }
 
-    /// The depth that puts a node in front of every other: one past the current maximum, so a
-    /// raise never renumbers its neighbours.
+    /// The depth that puts a node in front of every other: one past the maximum, so a raise never
+    /// renumbers its neighbours.
     pub(crate) fn front_z(&self) -> u32 {
         self.node_placements
             .values()
@@ -107,9 +96,8 @@ impl GraphView {
             .map_or(0, |top| top.saturating_add(1))
     }
 
-    /// The depth that puts `node_id` in front of every *other* node, or its own depth when it already
-    /// paints last. Paint order is `(z, NodeId)`, so of two equal depths the higher id is in front.
-    /// `None` when `node_id` has no placement.
+    /// The depth that puts `node_id` in front of every other node, or its own when it already
+    /// paints last. Of two equal depths the higher id is in front. `None` without a placement.
     pub(crate) fn raised_z(&self, node_id: NodeId) -> Option<u32> {
         let own = self.node_placements.get(&node_id)?.z;
         let top_other = self
@@ -134,7 +122,7 @@ impl GraphView {
                 return Err(GraphViewValidationError::NonFinitePos { node_id: *node_id });
             }
         }
-        // A map has unique keys and a graph's nodes and ghost nodes are disjoint, so counts plus reverse
+        // Keys are unique and a graph's nodes and ghost nodes are disjoint, so the count plus
         // membership prove the view places exactly their node set.
         if self.node_placements.len() != graph.len() + graph.ghost_nodes().len() {
             return Err(GraphViewValidationError::NodeCount);
@@ -155,9 +143,8 @@ impl GraphView {
         Ok(())
     }
 
-    /// Check that each route names a wire `graph` holds and keeps the route's
-    /// rules, each step names a tie, and each tie holds a wire and is placed
-    /// where a canvas can draw it.
+    /// Check that each route names a wire `graph` holds and keeps the route's rules, each step
+    /// names a tie, and each tie holds a wire and sits where a canvas can draw it.
     fn validate_ties(&self, graph: &CoreGraph) -> Result<(), GraphViewValidationError> {
         for (&wire, route) in &self.routes {
             if !wire.is_held_by(graph) {
@@ -184,13 +171,11 @@ impl GraphView {
         Ok(())
     }
 
-    /// Each tie whose every wire has both end nodes among those `holds`
-    /// answers for, in id order: the ties a drag or a duplicate of those nodes
-    /// takes with them. `darkroom/AGENTS.md`, "Wire ties", "A node set takes the ties
-    /// inside it", holds the decision.
+    /// Each tie whose every wire has both end nodes among those `holds` answers for, in id order:
+    /// the ties a drag or a duplicate of those nodes takes with them. `darkroom/AGENTS.md`,
+    /// "Wire ties", "A node set takes the ties inside it", holds the decision.
     pub(crate) fn ties_within(&self, holds: impl Fn(NodeId) -> bool) -> Vec<TieId> {
-        // Every tie holds a wire, so a tie no outside wire names has only
-        // inside ones.
+        // Every tie holds a wire, so a tie no outside wire names has only inside ones.
         let outside: BTreeSet<TieId> = self
             .routes
             .iter()
@@ -204,8 +189,7 @@ impl GraphView {
             .collect()
     }
 
-    /// Where `item` sits, the top-left corner of a node body or a tie's
-    /// center, or `None` for an item the view does not hold.
+    /// Where `item` sits: a node body's top-left corner or a tie's center.
     pub(crate) fn pos(&self, item: ItemId) -> Option<Vec2> {
         match item {
             ItemId::Node(node_id) => self.node_placements.get(&node_id).map(|placed| placed.pos),
@@ -213,7 +197,6 @@ impl GraphView {
         }
     }
 
-    /// Whether the view holds `item`: places the node, or holds the tie.
     pub(crate) fn holds(&self, item: ItemId) -> bool {
         match item {
             ItemId::Node(node_id) => self.node_placements.contains_key(&node_id),
@@ -235,17 +218,14 @@ mod tests {
     use crate::core::document::tie::{TieAngle, TieId};
     use crate::core::document::wire_key::{DataWire, WireKey};
 
-    /// What a case names, how it breaks a valid view, and the error it gives.
     type Fault<'a> = (
         &'a str,
         &'a dyn Fn(&mut GraphView),
         GraphViewValidationError,
     );
 
-    /// A tie on a data wire and an event wire, selected, passes; each rule
-    /// broken alone fails with its own case. A route keyed by the input with
-    /// another output names no wire, so the key's output matters; a pinned
-    /// angle passes at 0 and just under 360, and fails at 360 and at NaN.
+    /// A tie on a data wire and an event wire, selected, passes; each rule broken alone fails
+    /// with its own case. A pinned angle passes at 0 and just under 360, and fails at 360 and NaN.
     #[test]
     fn validation_holds_routes_and_ties_to_the_graph() {
         let mut fixture = DocumentFixture::default();
@@ -353,10 +333,8 @@ mod tests {
         }
     }
 
-    /// Paint order is a total order over `(z, NodeId)`, so nodes sharing the
-    /// seed depth still come out in a fixed sequence, and `front_z` puts a
-    /// raise past every one of them. Both matter for stability: equal depths
-    /// are the common case until something is raised.
+    /// Paint order is total over `(z, NodeId)`, so nodes sharing the seed depth come out in a
+    /// fixed sequence, and `front_z` puts a raise past every one of them.
     #[test]
     fn paint_order_is_total_and_front_z_clears_every_item() {
         let mut view = GraphView::default();
@@ -365,7 +343,6 @@ mod tests {
         let (low, high) = (NodeId::from_u128(1), NodeId::from_u128(2));
         view.node_placements.insert(high, NodePlacement::default());
         view.node_placements.insert(low, NodePlacement::default());
-        // Reused across both sweeps, the way the draw pass reuses its own.
         let mut order = Vec::new();
         view.paint_order(&mut order);
         assert_eq!(

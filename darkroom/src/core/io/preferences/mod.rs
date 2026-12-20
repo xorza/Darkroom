@@ -25,47 +25,39 @@ use crate::core::io::preferences::recent_documents::RecentDocuments;
 use crate::core::io::preferences::run_mode::RunMode;
 
 /// Preferences file name, resolved inside the platform's configuration directory. RON, so it's
-/// hand-editable and matches every other file the app reads and writes.
+/// hand-editable.
 const PREFERENCES_FILE: &str = "darkroom.preferences.ron";
 
 /// Persisted session state: the document open when the app last closed, and editor behavior.
-/// `#[serde(default)]` so a partial preferences file still deserializes.
+/// `#[serde(default)]` so a partial file still loads.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Preferences {
-    /// Document to reopen on launch. `None` starts with an empty document.
     pub(crate) document_path: Option<PathBuf>,
     /// The documents File lists to open again.
     pub(crate) recent: RecentDocuments,
-    /// Reopen `document_path` on launch. When `false`, launch starts with an empty document and
-    /// the path is still remembered. Defaults to `true`.
+    /// Reopen `document_path` on launch; when `false` the path is still remembered.
     pub(crate) load_last_document: bool,
     /// Prompt to save unsaved changes before any transition that would discard them (window
-    /// close, ⌘Q, File ▸ Quit, File ▸ New, File ▸ Open). When `false`, those proceed without
-    /// asking. The prompt's "Don't ask again" checkbox clears it; the Preferences tab can restore
-    /// it. Defaults to `true`.
+    /// close, ⌘Q, File ▸ Quit, New, Open). The prompt's "Don't ask again" checkbox clears it; the
+    /// Preferences tab can restore it.
     pub(crate) confirm_unsaved_changes: bool,
     /// Save the paths inside a document's folder relative to it, so the folder moves or is copied
-    /// whole and its files go with it. When `false`, a save writes every path absolute. Defaults
-    /// to `true`.
+    /// whole and its files go with it. When `false`, a save writes every path absolute.
     pub(crate) relative_paths: bool,
-    /// The whole UI's size, on top of the platform's scale.
     pub(crate) interface_size: InterfaceSize,
     /// Light or dark, or the system's. Defaults to dark, as image editors ship, since a neutral
     /// dark surround is the one an image is judged against.
     pub(crate) color_scheme: Preference<ColorScheme>,
-    /// When a run starts unasked.
     pub(crate) run_mode: RunMode,
     /// The memory left free for everything else, past which kept node outputs are dropped.
     pub(crate) memory_headroom: MemoryHeadroom,
-    /// Main window geometry from the last session. `None` on first run (platform picks).
+    /// Main window geometry from the last session.
     pub(crate) window: Option<WindowState>,
-    /// Image-viewer toolbar choices (backdrop and magnification sampling), shared by all viewer
-    /// tabs.
+    /// Image-viewer toolbar choices, shared by all viewer tabs.
     pub(crate) viewer: ViewerPreferences,
-    /// Default ONNX model paths copied into newly-authored ML node inputs.
+    /// Default ONNX model paths copied into newly authored ML node inputs.
     pub(crate) ml_models: MlModelPaths,
-    /// The folder whose documents' shared compounds the palette lists. `None` lists none.
     pub(crate) library_folder: Option<PathBuf>,
 }
 

@@ -27,7 +27,6 @@ pub struct Roundness {
 /// A source's stamp, row-major and square, about its centre pixel.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RoundnessStamp<'a> {
-    /// The signal above the sky.
     pub(crate) values: &'a [f64],
     pub(crate) radius: usize,
     /// σ of the expected PSF, the Gaussian GROUND fits; it sets the cutout.
@@ -59,12 +58,10 @@ enum Axis {
     Y,
 }
 
-/// The centre `2·radius + 1` square of a stamp.
 #[derive(Debug, Clone, Copy)]
 struct Cutout<'a> {
     values: &'a [f64],
     stride: usize,
-    /// The stamp's row and column of the cutout's first.
     origin: usize,
     radius: usize,
     psf_sigma: f64,
@@ -133,9 +130,9 @@ impl<'a> Cutout<'a> {
 
     /// The height of the expected PSF fitted to the cutout's marginal along `axis`, by DAOFIND's
     /// weighted linear least squares with a free sky: each pixel weighs `c + 1 − |i − c|` along
-    /// both axes, a triangle of 1 at the edges, the marginal sums the other axis under its
-    /// weights, and the height solves `marginal ≈ sky + h·psf_marginal` with the weights along
-    /// `axis`. `None` when the height is not positive.
+    /// both axes, the marginal sums the other axis under its weights, and the height solves
+    /// `marginal ≈ sky + h·psf_marginal` with the weights along `axis`. `None` when the height is
+    /// not positive.
     fn marginal_height(&self, axis: Axis) -> Option<f64> {
         let c = self.radius;
         let size = 2 * c + 1;

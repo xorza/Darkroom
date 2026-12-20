@@ -119,9 +119,8 @@ impl WorkerTask {
         self.stop_event_loop().await;
     }
 
-    /// Wait for the next batch, or the shutdown. An event task's panic is resumed here, ahead of
-    /// a post: the loop's other sources post once per batch, so a post is ready at nearly every
-    /// wake and would keep the panic waiting for good.
+    /// Wait for the next batch, or the shutdown. An event task's panic is resumed ahead of a post,
+    /// which is ready at nearly every wake and would keep the panic waiting for good.
     async fn next_batch(&mut self) -> Taken {
         loop {
             tokio::select! {
@@ -151,8 +150,8 @@ impl WorkerTask {
         }
 
         // The graph op leads: every stage below is about the program it establishes. After the
-        // store, the store's sweep wrote the outgoing document's values into the incoming
-        // document's root; see [`BatchIntent`].
+        // store, the store's sweep wrote the outgoing document's values into the incoming root; see
+        // [`BatchIntent`].
         match self.intent.graph_state.take() {
             Some(GraphOp::Clear) => {
                 self.engine.clear();
@@ -194,8 +193,8 @@ impl WorkerTask {
         if ran {
             self.execute(transition).await;
         }
-        // A rebuild's `execute` reports `Executing` directly, so only a stop with no follow-up run
-        // is idle.
+        // A rebuild's `execute` reports `Executing` itself, so only a stop with no follow-up run is
+        // idle.
         if stopped_loop && !ran {
             self.reports
                 .publish(WorkerReport::Activity(WorkerActivity::Idle));
@@ -225,12 +224,12 @@ impl WorkerTask {
             .publish(WorkerReport::Error(WorkerError::CacheEviction { failures }));
     }
 
-    /// Persist resident disk-backed values: the nodes this batch named, then, if it also asked
-    /// for the sweep, every installed node.
+    /// Persist resident disk-backed values: the nodes this batch named, then, if it also asked for
+    /// the sweep, every installed node.
     ///
-    /// After the eviction, so a node this batch names in both ends up with nothing on disk. The
-    /// named half runs first: the sweep would otherwise reach those nodes as ordinary members and
-    /// not report a type that will never persist.
+    /// After the eviction, so a node named in both ends up with nothing on disk. The named half
+    /// runs first: the sweep would otherwise reach those nodes as ordinary members and not report a
+    /// type that will never persist.
     async fn flush_cache(&mut self) {
         if !self.intent.flush_cache.is_empty() {
             let report = self
@@ -349,8 +348,8 @@ impl WorkerTask {
     }
 }
 
-/// Publishes a run's live feedback to the host as the run loop produces it, by value, so the
-/// executor can hand each event straight over instead of queueing it for a relay to drain.
+/// Publishes a run's live feedback to the host by value, so the executor hands each event straight
+/// over instead of queueing it for a relay.
 #[derive(Debug)]
 struct WorkerRunReporter<'a> {
     reports: &'a ReportSink,

@@ -16,11 +16,10 @@ assert_not_impl_any!(StatusColors: Copy);
 assert_not_impl_any!(TypeColors: Copy);
 assert_not_impl_any!(ConstEditorLooks: Copy);
 
-/// Pin which palette role reaches which field in each scheme, plus the non-trivial
-/// palantir tweak, so a regression in `Theme::build`'s wiring or in
-/// `palantir_bridge::theme` fails loudly. Against the loaded palette rather than hex literals: the values
-/// are the palette's to choose, but landing `element_strong` in `canvas.bg` is
-/// still a bug.
+/// Pin which palette role reaches which field in each scheme, plus the non-trivial palantir tweak,
+/// so a regression in `Theme::build`'s wiring or `palantir_bridge::theme` fails loudly. Checked
+/// against the loaded palette, not hex literals: the values are the palette's to choose, but
+/// landing `element_strong` in `canvas.bg` is a bug.
 #[test]
 fn default_wiring_and_menu_tweak() {
     for scheme in ColorScheme::ALL {
@@ -33,16 +32,13 @@ fn default_wiring_and_menu_tweak() {
         assert_eq!(theme.badge.cache, p.badge_cache, "{scheme:?}");
         assert_eq!(theme.badge.kind, p.badge_kind, "{scheme:?}");
         assert_eq!(theme.status.busy, p.status_busy, "{scheme:?}");
-        // Each of those is a distinct role, so a palette that collapsed them
-        // onto one color would pass every assertion above.
+        // Distinct roles: a palette that collapsed them onto one color would pass every assertion
+        // above.
         assert_ne!(theme.canvas.bg, theme.card.lift, "{scheme:?}");
-        // The palantir half is the same palette, not palantir's own default.
         assert_eq!(theme.palantir.window_bg, p.canvas_bg, "{scheme:?}");
-        // The menu bar and every tab strip ride the surround band.
         assert_eq!(theme.palantir.menu_bar.bar, Chrome::new(p.surround_bg));
         assert_eq!(theme.palantir.tabs.strip, Chrome::new(p.surround_bg));
     }
-    // The two schemes are two palettes, each its own file's.
     assert_ne!(
         Theme::new(ColorScheme::Light).canvas.bg,
         Theme::new(ColorScheme::Dark).canvas.bg
@@ -59,7 +55,6 @@ fn default_wiring_and_menu_tweak() {
     assert_ne!(open, &title.unselected.normal);
     assert_eq!(title.unselected.normal.text.color, Some(p.text_muted));
     assert_eq!(open.to_animated(theme.palantir.text).text.color, p.text);
-    // A menu's rows and panel as the review drew them.
     let menu = &theme.palantir.menu;
     assert_eq!(
         menu.item.defaults.padding,
@@ -185,16 +180,11 @@ fn every_palantir_widget_resolves_to_the_body_tier() {
     assert_eq!(ui.tooltip.text.apply(&ui.text).font_size, theme.font.body);
 }
 
-/// Every badge is legible against every other in each scheme, because a node's head
-/// can carry several at once; and the kind mark wears no status hue, as a
-/// kind is not a status.
-///
-/// A badge sharing a hue with a wire type or a status is fine and
-/// common — the palette resolves both against one upstream semantic
-/// layer, and the two never share a surface. Two badges do, so this is
-/// the pair the roster cannot be allowed to collapse. Like
-/// [`surfaces_stand_apart`], it is a rule a table of
-/// colors cannot state about itself.
+/// Every badge is legible against every other in each scheme, because a node's head can carry
+/// several at once; and the kind mark wears no status hue, as a kind is not a status. A badge may
+/// share a hue with a wire type or a status, as they never share a surface; two badges do, so this
+/// is the pair the roster cannot be allowed to collapse. Like [`surfaces_stand_apart`], it is a
+/// rule a table of colors cannot state about itself.
 #[test]
 fn badges_are_told_apart_from_each_other() {
     for scheme in ColorScheme::ALL {
@@ -388,9 +378,7 @@ fn custom_types_keyed_by_type_id() {
         "an enum keys onto the ramp as a custom type does: 7 % 6 = 1"
     );
     assert_ne!(t.type_colors.int, t.type_colors.float);
-    // The lens image type bypasses the ramp for its owned hue, which no
-    // ramp entry may duplicate — a hash pick must never impersonate the
-    // image color.
+    // The lens image type bypasses the ramp for its owned hue, which no ramp entry may duplicate.
     let image_type = DataType::Custom(lens::IMAGE_TYPE_ID);
     assert_eq!(t.port_color(image_type), t.type_colors.image);
     assert!(!t.type_colors.ramp.contains(&t.type_colors.image));

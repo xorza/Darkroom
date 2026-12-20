@@ -1,9 +1,8 @@
-//! [`KdTree`]: a 2-D k-d tree over star positions, for the k-nearest neighbours triangle formation
-//! reads, the radius search the triangle vote reads, and the nearest target the final fit reads.
+//! [`KdTree`]: a 2-D k-d tree over star positions, for triangle formation's k-nearest neighbours,
+//! the triangle vote's radius search and the final fit's nearest target.
 
 use glam::DVec2;
 
-/// Extract the coordinate for the given split dimension (0 = x, 1 = y).
 #[inline(always)]
 const fn dim_value(p: DVec2, dim: usize) -> f64 {
     if dim == 0 { p.x } else { p.y }
@@ -16,10 +15,9 @@ pub(super) struct Neighbor {
     pub(super) dist_sq: f64,
 }
 
-/// One subtree of the implicit layout: the `idxs` range `[start, end)` it occupies, and the
-/// depth it hangs at — which is what fixes its split dimension.
-///
-/// Shared by the iterative build and the recursive descent.
+/// One subtree of the implicit layout: the `idxs` range `[start, end)` it occupies and the depth
+/// it hangs at, which fixes its split dimension. Shared by the iterative build and the recursive
+/// descent.
 #[derive(Debug, Clone, Copy)]
 struct Subtree {
     start: usize,
@@ -28,7 +26,6 @@ struct Subtree {
 }
 
 impl Subtree {
-    /// The whole tree, at depth zero.
     const fn root(len: usize) -> Self {
         Self {
             start: 0,
@@ -41,12 +38,10 @@ impl Subtree {
         self.end - self.start
     }
 
-    /// The node index this subtree splits on: the median of its range.
     const fn mid(self) -> usize {
         self.start + self.len() / 2
     }
 
-    /// Levels alternate x and y.
     const fn split_dim(self) -> usize {
         self.depth % 2
     }
@@ -69,11 +64,9 @@ impl Subtree {
     }
 }
 
-/// A 2D k-d tree for efficient spatial queries on star positions.
-///
-/// The structure is implicit in a permuted index array: each level alternates split dimension
-/// (x, y), the median of each range is the node, and its children occupy the sub-ranges either
-/// side. No per-node pointers, better cache locality, iterative construction.
+/// A 2D k-d tree for spatial queries on star positions, implicit in a permuted index array: levels
+/// alternate split dimension (x, y), the median of each range is the node, and its children
+/// occupy the sub-ranges either side. No per-node pointers.
 #[derive(Debug)]
 pub(crate) struct KdTree {
     /// Permuted point indices forming the implicit tree: see [`Subtree`].
@@ -82,10 +75,9 @@ pub(crate) struct KdTree {
 }
 
 impl KdTree {
-    /// Build a k-d tree over `points`, which it keeps; `None` for no points.
-    ///
-    /// Median-split by `select_nth_unstable`, O(n log n) without full sorting. Takes the points by
-    /// value: every caller builds them for the tree, so the tree holds that one copy.
+    /// Build a k-d tree over `points`, which it keeps; `None` for no points. Median-split by
+    /// `select_nth_unstable`, O(n log n). Takes the points by value because every caller builds
+    /// them for the tree.
     pub(super) fn build(points: Vec<DVec2>) -> Option<Self> {
         if points.is_empty() {
             return None;
@@ -118,9 +110,8 @@ impl KdTree {
         Some(Self { idxs, points })
     }
 
-    /// Find the `k` nearest neighbors to `query`, filling `out` (cleared first) instead of
-    /// allocating — for hot loops that query repeatedly (e.g. the per-star k-NN graph).
-    /// Results are sorted by ascending distance.
+    /// The `k` nearest neighbors to `query`, sorted by ascending distance, filling `out` (cleared
+    /// first) so hot loops that query repeatedly do not allocate.
     pub(super) fn k_nearest_into(&self, query: DVec2, k: usize, out: &mut Vec<Neighbor>) {
         out.clear();
         if k == 0 {
@@ -135,9 +126,8 @@ impl KdTree {
         out.sort_by(|a, b| a.dist_sq.total_cmp(&b.dist_sq));
     }
 
-    /// Find the single nearest neighbor to a query point.
-    ///
-    /// Cheaper than `k_nearest(query, 1)`: a scalar best-distance tracker, no heap.
+    /// The single nearest neighbor to a query point; cheaper than `k_nearest(query, 1)`: a scalar
+    /// best-distance tracker, no heap.
     pub(super) fn nearest_one(&self, query: DVec2) -> Option<Neighbor> {
         let mut best = NearestOne(Neighbor {
             idx: 0,
@@ -147,9 +137,8 @@ impl KdTree {
         best.0.dist_sq.is_finite().then_some(best.0)
     }
 
-    /// Find all point indices within a given radius, appending to a buffer.
-    ///
-    /// The buffer is cleared first; results are in traversal order, not sorted.
+    /// All point indices within a given radius, in traversal order, appended to `out` (cleared
+    /// first).
     pub(super) fn radius_idxs_into(&self, query: DVec2, radius: f64, idxs: &mut Vec<usize>) {
         idxs.clear();
         let mut within = WithinRadius {
@@ -161,11 +150,9 @@ impl KdTree {
 
     /// Offer `visitor` every point under `subtree` it cannot rule out: visit the median, recurse
     /// into the side of the split `query` falls on, then skip the other side when the split plane
-    /// is already further off than anything the visitor would still accept. Start from
-    /// [`Subtree::root`].
-    ///
-    /// Which points are kept, and how far "still accept" reaches, are the visitor's business, so
-    /// one traversal serves k-nearest, nearest-one and radius search.
+    /// is already further off than the visitor would still accept. Start from [`Subtree::root`].
+    /// The visitor decides which points are kept and how far "still accept" reaches, so one
+    /// traversal serves k-nearest, nearest-one and radius search.
     fn descend(&self, subtree: Subtree, query: DVec2, visitor: &mut impl Descent) {
         if subtree.len() == 0 {
             return;
@@ -188,9 +175,9 @@ impl KdTree {
 
         self.descend(near, query, visitor);
 
-        // Inclusive: a radius search must keep points sitting exactly on its boundary, and for the
-        // two nearest-neighbour visitors an equal-distance far side is only ever a wasted visit —
-        // neither replaces a held neighbour on a tie.
+        // Inclusive: a radius search must keep points exactly on its boundary, and for the two
+        // nearest-neighbour visitors an equal-distance far side is only a wasted visit, as neither
+        // replaces a held neighbour on a tie.
         if diff * diff <= visitor.prune_radius_sq() {
             self.descend(far, query, visitor);
         }
@@ -207,8 +194,6 @@ impl KdTree {
 }
 
 /// What a [`KdTree::descend`] is collecting, and how far it still has to look to collect it.
-///
-/// The three queries differ only in these two answers.
 trait Descent {
     /// Offer the point at `idx`, `dist_sq` away from the query. Keeping it is the visitor's call.
     fn visit(&mut self, idx: usize, dist_sq: f64);
@@ -224,8 +209,8 @@ impl Descent for BoundedMaxHeap<'_> {
     }
 
     fn prune_radius_sq(&self) -> f64 {
-        // Until `k` neighbours are in hand every subtree can still contribute, however far off it
-        // is — the heap's root is only an upper bound once it is full.
+        // Until `k` neighbours are in hand every subtree can still contribute; the heap's root is
+        // only an upper bound once it is full.
         if self.is_full() {
             self.max_distance()
         } else {
@@ -250,8 +235,8 @@ impl Descent for NearestOne {
     }
 }
 
-/// Every point inside a fixed radius. Unlike the two nearest-neighbour visitors its bound never
-/// tightens, so the descent prunes against the same figure the whole way down.
+/// Every point inside a fixed radius. Its bound never tightens, unlike the two nearest-neighbour
+/// visitors.
 #[derive(Debug)]
 struct WithinRadius<'a> {
     radius_sq: f64,
@@ -270,10 +255,9 @@ impl Descent for WithinRadius<'_> {
     }
 }
 
-/// A bounded max-heap for k-nearest neighbor search: the `k` smallest distances seen so far, with
-/// the largest of them at the root, so the one to evict is always in hand.
-///
-/// Held in the caller's output buffer, empty at the start, so a reused buffer allocates once.
+/// A bounded max-heap for k-nearest neighbor search: the `k` smallest distances seen so far, the
+/// largest at the root. Held in the caller's output buffer, empty at the start, so a reused buffer
+/// allocates once.
 #[derive(Debug)]
 struct BoundedMaxHeap<'a> {
     /// The caller's `k`. Not `items.capacity()`, which is whatever the reused buffer grew to.

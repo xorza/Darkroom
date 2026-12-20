@@ -1,11 +1,10 @@
 //! The window's bottom status bar: at the left the last failed action's message or warning
-//! (in the error or warning color: run/save/load failures and what a load repaired, parked in
-//! the engine's `StatusLog` until a success of the same family clears it), else what the last
-//! run came to with a link to the node that failed; at the right the graph's node and selection
-//! counts, then the memory readout: this process's resident footprint, plus the
-//! runtime cache's system + GPU bytes under one `Cache` clause, shown only when the cache holds
-//! something. The graph's line is always there, so the bar is one line tall on every frame: a
-//! strip that grew and shrank would jitter and resize the dock when a run lands.
+//! (parked in the engine's `StatusLog` until a success of the same family clears it), else what
+//! the last run came to with a link to the node that failed; at the right the graph's node and
+//! selection counts, then the memory readout: this process's resident footprint, plus the runtime
+//! cache's system and GPU bytes under one `Cache` clause, shown only when the cache holds
+//! something. The graph's line is always there, so the bar is one line tall on every frame and a
+//! run landing does not resize the dock.
 //!
 //! - **The memory figures stand in cells**, each right-aligned in a box of its widest value's
 //!   width with a hairline before it, so no gap moves as a digit count changes.
@@ -215,7 +214,6 @@ impl<T: Display> Cell<T> {
     }
 }
 
-/// The readout cell `word` names.
 fn cell_wid(word: &'static str) -> WidgetId {
     WidgetId::from_hash(("darkroom.status_bar.cell", word))
 }
@@ -340,7 +338,6 @@ impl Display for CountsClause {
     }
 }
 
-/// `count` with its noun, singular for one.
 #[derive(Clone, Copy, Debug)]
 struct Counted(usize, &'static str, &'static str);
 
@@ -353,16 +350,14 @@ impl Display for Counted {
 
 #[derive(Clone, Copy, Debug)]
 struct MemoryLabel {
-    /// This process's resident footprint. Never zero — a zero one is what
-    /// [`Self::resolve`] answers `None` to.
+    /// This process's resident footprint; never zero, as [`Self::resolve`] answers `None` to it.
     process: u64,
     /// The runtime cache's two pools summed. Zero drops the clause.
     cached: u64,
 }
 
 impl MemoryLabel {
-    /// The readout for one frame's figures, or `None` when no footprint is
-    /// available — which leaves nothing worth a row.
+    /// `None` when no footprint is available, which leaves nothing worth a row.
     fn resolve(process: u64, cache: RamUsage) -> Option<Self> {
         (process != 0).then(|| Self {
             process,

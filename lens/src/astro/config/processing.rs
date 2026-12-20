@@ -35,10 +35,8 @@ impl Preset for ScnrProtection {
     }
 }
 
-/// Which stretch curve [`StretchKnobs`] builds — the two automatic methods.
-/// [`StretchMethod`]'s explicit curves (`Asinh`, `Ghs`) are not offered: each
-/// carries its own parameter set, which one flat knob list cannot present
-/// without showing every other method's parameters alongside it.
+/// Which stretch curve [`StretchKnobs`] builds: the two automatic methods. The explicit curves
+/// (`Asinh`, `Ghs`) are not offered, as each carries its own parameter set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
 #[config(
     type_id = "722f7047-a6fc-4538-abd7-8af5fd1ee0ff",
@@ -63,8 +61,8 @@ impl Preset for StretchMethodChoice {
     }
 }
 
-/// The editable knobs behind a [`Stretch`]. Both methods take a
-/// `target_bg` and a `shadow_sigmas`, which sets their black point.
+/// The editable knobs behind a [`Stretch`]; both methods take a `target_bg` and a `shadow_sigmas`
+/// that sets their black point.
 #[derive(Debug, Clone, Introspect)]
 #[config(type_id = "b08bb9a1-db12-43d4-aa57-fe3e3732e917", name = "Stretch")]
 pub(crate) struct StretchKnobs {
@@ -150,9 +148,8 @@ mod tests {
         );
     }
 
-    /// The variant strings are what a saved graph stores for an enum port, and
-    /// the derive renders them from the variant names — so a rename in lumos
-    /// would change what is already on disk.
+    /// The variant strings are what a saved graph stores for an enum port, rendered from the
+    /// variant names, so a rename in lumos changes what is on disk.
     #[test]
     fn enum_ports_keep_their_stored_variant_names() {
         assert_eq!(BgMode::VARIANTS, ["subtract", "divide"]);

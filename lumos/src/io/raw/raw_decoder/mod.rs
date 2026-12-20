@@ -2,31 +2,34 @@
 
 use libraw::CodecFacts;
 
-/// The decoder LibRaw chose for a file at identify, with the facts of its codec lumos has to know.
+/// The decoder LibRaw chose for a file at identify, with the facts of its codec lumos needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RawDecoder {
-    /// Canon's CR3 codec: lossless, or with `lossy` its wavelet C-RAW, whose quantization steps are
-    /// many ADU and whose codes never pass through LibRaw's `curve`.
-    Crx { lossy: bool },
-    /// Fuji's compressed RAF: lossless, or with `lossy` quantized through its own tables, again
-    /// never through `curve`.
-    FujiCompressed { lossy: bool },
-    /// A Phase One IIQ, whose black LibRaw leaves in the raw buffer and subtracts only in its own
-    /// processing, with its per-row and per-column corrections.
+    /// Canon's CR3 codec: lossless, or with `lossy` its wavelet C-RAW, whose quantization steps
+    /// are many ADU and whose codes never pass through LibRaw's `curve`.
+    Crx {
+        lossy: bool,
+    },
+    /// Fuji's compressed RAF: lossless, or with `lossy` quantized through its own tables, never
+    /// through `curve`.
+    FujiCompressed {
+        lossy: bool,
+    },
+    /// A Phase One IIQ: LibRaw subtracts its black and per-row and per-column corrections only in
+    /// its own processing.
     PhaseOne,
-    /// A floating-point DNG, which LibRaw converts to 16-bit integers on unpack: negatives clamped
-    /// to 0, the rest truncated.
+    /// A floating-point DNG, which LibRaw converts to 16-bit integers on unpack, clamping
+    /// negatives to 0 and truncating the rest.
     FloatingPoint,
-    /// A decoder that settles the mosaic's `filters` while it decodes, after the identify a header
+    /// A decoder that settles the mosaic's `filters` while decoding, after the identify a header
     /// read stops at: the Raspberry Pi and Nokia sensor dumps, and Pentax's 4-shot.
     FiltersAtDecode,
-    /// Any other decoder.
     Other,
 }
 
 impl RawDecoder {
-    /// The decoder `facts` describe. A CR3 is lossy wherever it is wavelet-coded or of the lossy
-    /// type, and wherever its coding cannot be read: an unknown step is not one ADU.
+    /// The decoder `facts` describe. A CR3 is lossy wherever it is wavelet-coded, of the lossy
+    /// type, or its coding cannot be read: an unknown step is not one ADU.
     pub(super) fn classify(facts: CodecFacts<'_>) -> Self {
         if facts.floating_point {
             return Self::FloatingPoint;
@@ -53,7 +56,7 @@ impl RawDecoder {
         }
     }
 
-    /// Whether the codec quantizes past one ADU: its samples are no counts whose step is one.
+    /// Whether the codec quantizes past one ADU.
     pub(super) const fn lossy(self) -> bool {
         matches!(
             self,

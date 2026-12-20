@@ -42,8 +42,8 @@ use crate::graph::Graph;
 use crate::graph::interface::Interface;
 use crate::graph::node::{Boundary, Node};
 
-/// What a compound's instances and boundary nodes show: its name, what it is for, and its
-/// interface. What a [`Scope`](crate::Scope) resolves a node of it to.
+/// What a compound's instances and boundary nodes show: its name, description and interface, as a
+/// [`Scope`](crate::Scope) resolves a node of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompoundDecl {
     pub name: String,
@@ -51,21 +51,18 @@ pub struct CompoundDecl {
     pub interface: Interface,
 }
 
-/// A graph with an interface, held by a document; a node of it is an *instance*. One kind for
-/// every use: a compound used once behaves as a private one, as Blender's node groups, shared
-/// data-blocks with a user count
-/// ([node groups](https://docs.blender.org/manual/en/latest/interface/controls/nodes/groups.html)).
+/// A graph with an interface, held by a document; a node of it is an *instance*. See the module
+/// for why one kind serves every use.
 ///
 /// Its graph holds one `Outputs` node and one or more `Inputs` nodes, which show the interface
-/// from the inside; the host's edit gate keeps them there, as it keeps every other rule of a
-/// graph.
-/// An instance, an `Inputs` and an `Outputs` node each resolve to the ports the interface gives
-/// them ([`NodeDecl`](crate::NodeDecl)), with no body: the compile removes all three.
+/// from the inside; the host's edit gate keeps them there. An instance, an `Inputs` and an
+/// `Outputs` node each resolve to the ports the interface gives them
+/// ([`NodeDecl`](crate::NodeDecl)), with no body: the compile removes all three.
 ///
-/// Plain data, the value a document, a clip and a library file move whole. An instance's wiring
-/// names the interface's ports by id, so a host that sets another interface removes, in the same
-/// edit, each binding on an instance or a boundary node that names a port the new interface lacks
-/// or no longer admits.
+/// Plain data, the value a document, a clip and a library file move whole. Wiring names the
+/// interface's ports by id, so a host that sets another interface removes, in the same edit, each
+/// binding on an instance or boundary node that names a port the new interface lacks or no longer
+/// admits.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "CompoundRepr")]
 pub struct Compound {
@@ -73,8 +70,8 @@ pub struct Compound {
     pub graph: Graph,
 }
 
-/// A compound as a [`GraphSet`](crate::GraphSet) holds it: its declaration and its graph,
-/// borrowed apart.
+/// A compound as a [`GraphSet`](crate::GraphSet) holds it: its declaration and graph, borrowed
+/// apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompoundRef<'a> {
     pub decl: &'a CompoundDecl,
@@ -82,7 +79,7 @@ pub struct CompoundRef<'a> {
 }
 
 impl Compound {
-    /// A compound named `name` with `interface`, its graph holding the two boundary nodes alone.
+    /// Its graph holds the two boundary nodes alone.
     pub fn new(name: impl Into<String>, interface: Interface) -> Self {
         let mut graph = Graph::default();
         graph.add(Node::from(Boundary::Inputs));
@@ -97,7 +94,6 @@ impl Compound {
         }
     }
 
-    /// This compound, borrowed as a set lends one.
     pub const fn as_ref(&self) -> CompoundRef<'_> {
         CompoundRef {
             decl: &self.decl,

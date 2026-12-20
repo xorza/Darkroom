@@ -23,12 +23,12 @@ impl Subtractor<'_> {
             .without(self.master.metadata.derived.calibration())
     }
 
-    /// The map that expresses the master's samples in `frame`, the domain a frame states.
+    /// The map that expresses the master's samples in `frame`'s domain.
     ///
-    /// The identity when either declares no domain: a synthesized frame has none, and there is
-    /// nothing to convert between. Refused when the two cannot be related exactly — a different
-    /// stated unit, a span the decoder had to assume, or a known pedestal against an unknown one —
-    /// because subtracting across such a gap is silently wrong.
+    /// The identity when either declares no domain (a synthesized frame has none). Refused when the
+    /// two cannot be related exactly (a different stated unit, a span the decoder had to assume, or
+    /// a known pedestal against an unknown one), because subtracting across such a gap is silently
+    /// wrong.
     pub(super) fn map_into(
         self,
         frame: Option<&SampleDomain>,
@@ -45,9 +45,8 @@ impl Subtractor<'_> {
             })
     }
 
-    /// Record in `frame` what the master held and what its match did not compare, once its
-    /// samples are subtracted. Every removal of a master records through here, so neither record
-    /// can be left behind.
+    /// Records in `frame` what the master held and what its match did not compare, once its samples
+    /// are subtracted. Every removal records through here, so no record is left behind.
     pub(crate) fn record_removal(self, frame: &mut CfaImage, matched: Option<DarkMatch>) {
         let role = self.role;
         let removes = self.removes();

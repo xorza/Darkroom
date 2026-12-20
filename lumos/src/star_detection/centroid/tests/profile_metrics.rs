@@ -3,22 +3,22 @@ use crate::star_detection::centroid::covariance::Cov2;
 use crate::star_detection::centroid::stamp::StampFit;
 
 /// A converged fit's widths replace the moment-based FWHM and eccentricity: the Gaussian's both,
-/// the Moffat's FWHM only — its single α says nothing of elongation, so eccentricity stays the
-/// moments'.
+/// the Moffat's FWHM only (its single α says nothing of elongation, so eccentricity stays the
+/// moments').
 ///
 /// Each star is a clean sample of the fitted model, measured at the default seed FWHM 4.0 (stamp
 /// radius 7), so the fit lands on the truth: every width to [`EXACT_FIT`] of itself, which moves
-/// the FWHM — the equal-area √(w₁w₂) for the Gaussian, 2α√(2^(1/β) − 1) for the Moffat — by no
-/// more than that, plus ½ε of the f32 it is reported in. Eccentricity √(1 − λ₂/λ₁) is
-/// ill-conditioned at 0: two variances each 2·[`EXACT_FIT`] off read as √(4·[`EXACT_FIT`]), 2.1e-3,
-/// and the elongated star's √0.75 moves by λ₂/λ₁ · 4·[`EXACT_FIT`] / (2e) = 6.5e-7.
+/// the FWHM (the equal-area √(w₁w₂) for the Gaussian, 2α√(2^(1/β) − 1) for the Moffat) by no more
+/// than that, plus ½ε of the f32 it is reported in. Eccentricity √(1 − λ₂/λ₁) is ill-conditioned
+/// at 0: two variances each 2·[`EXACT_FIT`] off read as √(4·[`EXACT_FIT`]), 2.1e-3, and the
+/// elongated star's √0.75 moves by λ₂/λ₁ · 4·[`EXACT_FIT`] / (2e) = 6.5e-7.
 ///
 /// The radius-7 stamp cuts the wide stars, which biases their moments (the Moffat by 16%) and not
 /// the fit, so where the moments disagree with the truth the reported FWHM is the fit's.
 #[test]
 fn fits_report_their_own_widths() {
     /// [`EXACT_FIT_PX2`]'s relative counterpart on a width, scaled by `(A + B) / A` = 1.125 for the
-    /// sky under these stars, as the fit modules' own exact rows are.
+    /// sky under these stars.
     const EXACT_FIT: f64 = 1e-6 * 1.125;
     #[derive(Debug)]
     struct Case {
@@ -26,9 +26,7 @@ fn fits_report_their_own_widths() {
         profile: StarProfile,
         method: CentroidMethod,
         fwhm: f32,
-        /// `None` where the eccentricity is the moments'.
         eccentricity: Option<f64>,
-        /// The moments' FWHM is off the truth by more than 1e-3 of it.
         moments_biased: bool,
     }
     let cases = [
@@ -119,7 +117,7 @@ fn fits_report_their_own_widths() {
 
 /// The windowed covariance deconvolves its Gaussian window, `C = (C_obs⁻¹ − σ_w⁻²·I)⁻¹`, which is
 /// exact for a Gaussian source: it returns the source's own covariance, axes kept apart, from any
-/// seed window — one pass already lands, and the rest re-weight by the same answer. The samples
+/// seed window (one pass already lands, and the rest re-weight by the same answer). The samples
 /// here are the Gaussian at the pixel centres, so the source is a Gaussian; a pixel's box is the
 /// moment metrics' to remove.
 ///
@@ -206,11 +204,11 @@ fn less_pixel_clamps_each_principal_variance_at_zero() {
     assert_eq!((point.fwhm(), point.eccentricity()), (0.0, 0.0));
 }
 
-/// Noise in the wings is what the window is for. At the matched window `σ_w = σ` the weighted moments
-/// are σ²/2 per axis and deconvolve back to σ², so noise n moves the axis ratio √(yy/xx) by
+/// Noise in the wings is what the window is for. At the matched window `σ_w = σ` the weighted
+/// moments are σ²/2 per axis and deconvolve back to σ², so noise n moves the axis ratio √(yy/xx) by
 /// `2 Σ wᵢ(fyᵢ² − fxᵢ²)nᵢ / (σ² Σ wᵢIᵢ)`, a scatter of `2σₙ √Σ wᵢ²(fyᵢ² − fxᵢ²)² / (σ² Σ wᵢIᵢ)` =
 /// 0.0135 on this star. Plain signed moments over the same stamp scatter by
-/// `σₙ √Σ(fyᵢ² − fxᵢ²)² / (2σ² Σ Iᵢ)` = 0.100, 7.4 times as much — the failure mode that inflated
+/// `σₙ √Σ(fyᵢ² − fxᵢ²)² / (2σ² Σ Iᵢ)` = 0.100, 7.4 times as much, the failure mode that inflated
 /// the eccentricity of round stars. The one draw here lands within 4 of the window's scatter, which
 /// plain moments would miss for most draws.
 #[test]
@@ -273,9 +271,9 @@ fn inverse_variance_weights_downweight_bright_pixels() {
         assert!((w - weight).abs() <= 1e-9 * weight, "signal {signal}: {w}");
     }
 
-    // The same weights reach the fit through `prepare`'s single pass, which is the only production
-    // path to them — a flat stamp 0.5 above the sky (dyadic, so exact) must weigh every pixel as
-    // the signal 0.5 above.
+    // The same weights reach the fit through `prepare`'s single pass, the only production path to
+    // them: a flat stamp 0.5 above the sky (dyadic, so exact) must weigh every pixel as the
+    // signal 0.5 above.
     let pixels = Buffer2::new_filled((32, 32), 0.625f32);
     let fit = StampFit::prepare::<6>(FitInputs {
         pixels: &pixels,

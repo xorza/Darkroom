@@ -135,10 +135,8 @@ pub trait Math: Isa {
         exp_r * n.pow2i()
     }
 
-    /// `ln(x)` for a positive normal finite `x` (Cephes `logf`), within ε relative. Other lanes —
-    /// 0, a subnormal, +∞ — give a finite value the caller discards, as `frexp` reads their bits,
-    /// the same on every Isa: a lane the caller keeps is held to the domain by its caller, as a
-    /// block's padded lanes are not.
+    /// `ln(x)` for a positive normal finite `x` (Cephes `logf`), within ε relative. Other lanes (0,
+    /// a subnormal, +∞) give a finite value the caller discards, the same on every Isa.
     #[inline(always)]
     fn ln_f32(self, x: Self::F32) -> Self::F32 {
         let one = self.splat_f32(1.0);
@@ -215,8 +213,8 @@ pub trait Math: Isa {
     }
 
     /// `ln(x)` for a positive normal `x` (Cephes `log`), to a few 1e-16 relative. Cephes takes a
-    /// shorter rational form when the exponent passes ±2, for speed alone; this keeps the one
-    /// form for every lane. Other lanes give a value the caller discards, the same on every Isa.
+    /// shorter rational form past exponent ±2 for speed alone; this keeps one form for every lane.
+    /// Other lanes give a value the caller discards, the same on every Isa.
     #[inline(always)]
     fn ln_f64(self, x: Self::F64) -> Self::F64 {
         let one = self.splat_f64(1.0);

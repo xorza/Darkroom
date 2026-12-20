@@ -1,6 +1,5 @@
-//! [`ZoomRange`]: the zoom algebra a pannable, zoomable surface folds its
-//! scroll and pinch input through — the graph canvas and the image viewer
-//! alike, each with its own range.
+//! [`ZoomRange`]: the zoom algebra a pannable, zoomable surface folds its scroll and pinch input
+//! through, each surface with its own range.
 
 use common::Libm;
 use glam::Vec2;
@@ -52,11 +51,10 @@ impl ScrollFrame {
     }
 }
 
-/// The zoom factors a surface allows. Zoom deltas multiply in, clamped so a gesture can't drive
-/// the zoom to 0 (the inverse transform would explode) or so large the world coordinates underflow.
-///
-/// A type rather than a pair of bounds: the canvas and the image viewer bound zoom differently
-/// and pass their range into the same folding.
+/// The zoom factors a surface allows. Zoom deltas multiply in, clamped so a gesture can't drive the
+/// zoom to 0 (the inverse transform would explode) or so large the world coordinates underflow. A
+/// type rather than a pair of bounds, as the canvas and the image viewer pass different ranges into
+/// the same folding.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ZoomRange {
     pub(crate) min: f32,

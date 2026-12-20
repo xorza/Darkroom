@@ -49,10 +49,8 @@ impl AnyState {
         self.boxed = None;
     }
 
-    /// The held `T`, seeding an **empty** slot with `T::default()`.
-    ///
-    /// Panics if the slot already holds a different type — see
-    /// [`Self::get_or_insert_with`].
+    /// The held `T`, seeding an **empty** slot with `T::default()`; panics as
+    /// [`Self::get_or_insert_with`] does.
     pub fn get_or_default<T>(&mut self) -> &mut T
     where
         T: Any + Send + Default,
@@ -65,8 +63,8 @@ impl AnyState {
     /// # Panics
     ///
     /// If the slot holds some other type. State is keyed by its owning function, so a mismatch
-    /// means two owners share one slot, a wiring bug; treating it as empty would drop what the
-    /// other owner put there (a watcher guard, an open handle) and hand back a fresh default.
+    /// means two owners share one slot, a wiring bug; treating it as empty would drop the other
+    /// owner's value.
     pub fn get_or_insert_with<T>(&mut self, make: impl FnOnce() -> T) -> &mut T
     where
         T: Any + Send,

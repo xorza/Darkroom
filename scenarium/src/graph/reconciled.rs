@@ -18,8 +18,7 @@ use crate::identity::{FuncId, GraphId, InputPort, NodeId};
 /// [`GraphSet::reconcile`](crate::GraphSet::reconcile) reports.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct GraphSetReconciled {
-    /// Each graph the load changed, the main graph first, with its changes in the order the load
-    /// made them; a graph it left as it was has no entry.
+    /// Each graph the load changed, the main graph first, in the order of its changes.
     pub repairs: BTreeMap<GraphId, Vec<Repair>>,
 }
 

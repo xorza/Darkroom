@@ -34,10 +34,10 @@ fn white_noise_reads_its_own_sigma() {
 }
 
 /// A linear ramp is structure at every scale, so it leaves the estimate: noise of σ = 0.01 plus a
-/// ramp from 0 to 1 across 512 columns reads the noise alone's σ to 0.1% — the tiles at the frame's
-/// edge reflect the ramp, which bends it within 30 pixels of the edge — while the MAD
-/// of the frame reads the ramp: its deviations are uniform on [0, 0.5] around the median 0.5, so
-/// MAD = 0.25 and 1.4826 × 0.25 = 0.37, 37 times the noise.
+/// ramp from 0 to 1 across 512 columns reads the noise alone's σ to 0.1% (the tiles at the edge
+/// reflect the ramp, which bends it within 30 pixels of the edge), while the MAD of the frame
+/// reads the ramp: deviations uniform on [0, 0.5] around the median 0.5 give MAD = 0.25 and
+/// 1.4826 × 0.25 = 0.37, 37 times the noise.
 #[test]
 fn a_ramp_leaves_the_noise_estimate() {
     let size = USize2::new(512, 512);

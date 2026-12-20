@@ -1,6 +1,5 @@
-//! What an authoring graph rejects: what
-//! [`validate`](crate::graph::Graph::validate) refuses to call a graph, what
-//! a library cannot resolve, and the wiring
+//! What an authoring graph rejects: what [`validate`](crate::graph::Graph::validate) refuses to
+//! call a graph, what a library cannot resolve, and the wiring
 //! [`admit`](crate::graph::Graph::admit) refuses.
 
 use serde::{Deserialize, Serialize};
@@ -44,9 +43,8 @@ pub enum Unresolved {
 }
 
 /// Why a load took a node out of its graph: it declares nothing there, or it declares something
-/// a rule across the document's graphs refuses. A node detached for such a rule resolves, so the
-/// reason cannot be read off the node again; the [`GhostNode`](crate::GhostNode) a detach leaves
-/// keeps it.
+/// a rule across the document's graphs refuses. The latter still resolves, so the
+/// [`GhostNode`](crate::GhostNode) a detach leaves keeps the reason.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DetachReason {
     #[error(transparent)]
@@ -61,9 +59,9 @@ pub enum DetachReason {
     TooLarge,
 }
 
-/// Why a graph cannot hold a binding now: what [`Graph::admit_bind`](crate::Graph::admit_bind)
-/// answers, for a new binding and a ghost's alike. Asked again at each load and for each Restore,
-/// never stored.
+/// Why a graph cannot hold a binding now, as [`Graph::admit_bind`](crate::Graph::admit_bind)
+/// answers for a new binding and a ghost's alike. Asked again at each load and Restore, never
+/// stored.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum BindRejection {
     #[error("{node_id:?} is a ghost node")]
@@ -74,7 +72,7 @@ pub enum BindRejection {
     Cycle,
 }
 
-/// Why a graph cannot hold a ghost subscription now: what
+/// Why a graph cannot hold a ghost subscription now, as
 /// [`Graph::admit_ghost_subscription`](crate::Graph::admit_ghost_subscription) answers.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum GhostSubscriptionRejection {
@@ -84,8 +82,7 @@ pub enum GhostSubscriptionRejection {
     Subscription(#[from] SubscriptionRejection),
 }
 
-/// Why [`Graph::admit_subscription`](crate::Graph::admit_subscription)
-/// refuses a subscription.
+/// Why [`Graph::admit_subscription`](crate::Graph::admit_subscription) refuses a subscription.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum SubscriptionRejection {
     #[error("the emitter does not declare the event")]
@@ -103,8 +100,8 @@ pub enum SubscriptionRejection {
     UndeclaredTrigger,
 }
 
-/// A graph that is not one a host may compile: its structure is broken, or it
-/// breaks the load contract against a library.
+/// A graph a host may not compile: its structure is broken, or it breaks the load contract
+/// against a library.
 #[derive(Debug, Error)]
 pub enum GraphValidationError {
     #[error("graph holds a node or a ghost node under the nil id")]
@@ -156,13 +153,12 @@ pub enum GraphValidationError {
     OutputsCount { count: usize },
     #[error("instance {node_id:?} places a compound inside itself")]
     Recursive { node_id: NodeId },
-    /// The graph is past a bound of the program it expands into, as an edit refuses to make it.
+    /// The graph is past a bound of the program it expands into, which an edit refuses to make.
     #[error(transparent)]
     Placement(#[from] PlacementRejection),
 }
 
-/// A set of graphs that is not one a host may compile: one of its graphs breaks the load
-/// contract.
+/// A set of graphs a host may not compile: one of its graphs breaks the load contract.
 #[derive(Debug, Error)]
 #[error("graph {graph:?} breaks the load contract")]
 pub struct GraphSetValidationError {

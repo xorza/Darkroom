@@ -12,25 +12,19 @@ use common::ProcessMemory;
 /// so re-entering the kernel every frame buys nothing.
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Retained, throttled sampler of [`ProcessMemory`].
 #[derive(Debug, Default)]
 pub(crate) struct MemorySampler {
-    /// The latest reading, in bytes — `0` before the first
-    /// [`Self::sample`], which is also what that call hands back inside
-    /// the throttle window.
+    /// The latest reading in bytes; `0` before the first [`Self::sample`].
     bytes: u64,
-    /// The UI time of the last reading; `None` until the first, which is what
-    /// makes that first [`Self::sample`] refresh instead of leaving `bytes` at
-    /// zero.
+    /// The UI time of the last reading; `None` until the first, which makes that first sample
+    /// refresh.
     last_sample: Option<Duration>,
 }
 
 impl MemorySampler {
-    /// The bytes at `now`, the frame's UI time, refreshing at most
-    /// once per [`SAMPLE_INTERVAL`]. A call inside that window repeats the last
-    /// reading without touching the kernel. Both record passes of a frame share
-    /// its `now`, so both render the same figure, and an offscreen session's
-    /// stepped clock steps the readings too.
+    /// The bytes at `now`, the frame's UI time, refreshing at most once per [`SAMPLE_INTERVAL`]; a
+    /// call inside the window repeats the last reading. Both record passes of a frame share its
+    /// `now`, so both render the same figure.
     pub(crate) fn sample(&mut self, now: Duration) -> u64 {
         if self.due(now) {
             self.bytes = ProcessMemory::used();
@@ -38,10 +32,9 @@ impl MemorySampler {
         self.bytes
     }
 
-    /// Whether `now` has reached the next scheduled reading, arming the one
-    /// after it. The next reading is scheduled from `now` rather than from
-    /// the previous due time, so a long stall resumes at the normal cadence
-    /// instead of firing a catch-up burst.
+    /// Whether `now` has reached the next scheduled reading, arming the one after it. Scheduled
+    /// from `now`, not the previous due time, so a long stall resumes at the normal cadence instead
+    /// of a catch-up burst.
     fn due(&mut self, now: Duration) -> bool {
         let due = match self.last_sample {
             None => true,
@@ -58,9 +51,8 @@ impl MemorySampler {
 mod tests {
     use super::*;
 
-    /// The first call always reads, and each later one only once the full
-    /// interval has passed since the reading it took — not since the tick it
-    /// declined.
+    /// The first call always reads, and each later one only once the full interval has passed since
+    /// the reading it took, not since the tick it declined.
     #[test]
     fn due_gates_readings_to_one_per_interval() {
         let mut m = MemorySampler::default();

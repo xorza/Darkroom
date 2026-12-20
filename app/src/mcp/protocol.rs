@@ -18,7 +18,6 @@ use crate::mcp::content::{Content, ToolAnswer};
 use crate::mcp::session_thread::Job;
 use crate::mcp::tool::Tool;
 
-/// The revision whose requests carry their version.
 const MODERN: &str = "2026-07-28";
 /// The revisions that open with `initialize`, the newest first. The batches 2025-03-26 alone has
 /// are refused, as the official SDKs read one message a line over stdio
@@ -28,29 +27,24 @@ const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
 
-/// What the server tells an agent before its first call.
 const INSTRUCTIONS: &str = "Drives the darkroom node editor, offscreen or in its window. Open a \
 project with darkroom_open, play clicks, drags and keys with darkroom_act, read the editor as text with \
 darkroom_state and darkroom_ui, and look at it with darkroom_shot. Name things by what the editor \
 shows: a node by its name, a port by node, side and name, a widget by its text; use screen \
 points only for what has no name. Read state before a shot: text costs less.";
 
-/// What the requests so far settled.
 #[derive(Debug, Default)]
 pub(crate) struct Protocol {
-    /// Whether an `initialize` came, after which a request with no version of its own is a legacy
-    /// one.
+    /// Whether an `initialize` came, after which a request with no version is a legacy one.
     initialized: bool,
 }
 
-/// The shape of a request's result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Generation {
     Legacy,
     Modern,
 }
 
-/// A request's own name for itself, which its answer repeats.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum RequestId {
@@ -58,7 +52,6 @@ pub(crate) enum RequestId {
     Text(String),
 }
 
-/// A line the client wrote.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Message {
     Request(Request),
@@ -75,14 +68,12 @@ pub(crate) struct Request {
     pub(crate) params: Map<String, Value>,
 }
 
-/// What a request leads to.
 #[derive(Debug)]
 pub(crate) enum Step {
     Answer(Body),
     Call { generation: Generation, job: Job },
 }
 
-/// One line of answer; no id for a line whose id could not be read.
 #[derive(Debug)]
 pub(crate) struct Response {
     pub(crate) id: Option<RequestId>,
@@ -99,25 +90,17 @@ pub(crate) enum Body {
     Error(ProtocolError),
 }
 
-/// Why a line gets a JSON-RPC error.
 #[derive(Debug, PartialEq)]
 pub(crate) enum ProtocolError {
     NotJson(String),
-    /// The line is longer than the server reads.
-    LineTooLong {
-        max: usize,
-    },
+    LineTooLong { max: usize },
     InvalidRequest(&'static str),
-    /// The id names a request not yet answered.
     IdInFlight,
     UnknownMethod(String),
     InvalidParams(String),
-    UnsupportedVersion {
-        requested: String,
-    },
+    UnsupportedVersion { requested: String },
 }
 
-/// A line that is no message: its error, with the id it has when one could be read.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Refused {
     pub(crate) id: Option<RequestId>,
@@ -190,7 +173,6 @@ impl Message {
 }
 
 impl Protocol {
-    /// What `method` with `params` leads to.
     pub(crate) fn step(&mut self, method: &str, params: Map<String, Value>) -> Step {
         self.try_step(method, params)
             .unwrap_or_else(|error| Step::Answer(Body::Error(error)))
@@ -243,7 +225,6 @@ impl Protocol {
         }))
     }
 
-    /// The generation a request of `params` is served in.
     fn generation(&self, params: &Map<String, Value>) -> Result<Generation, ProtocolError> {
         let meta = params.get("_meta");
         let Some(version) = meta.and_then(|meta| meta.get(VERSION_KEY)) else {
@@ -290,7 +271,6 @@ enum CacheScope {
 }
 
 impl Generation {
-    /// `fields` as a list result of this generation.
     fn result(self, mut fields: Value, scope: CacheScope) -> Value {
         if self == Self::Modern {
             fields["resultType"] = json!("complete");
@@ -336,7 +316,6 @@ fn call(generation: Generation, mut params: Map<String, Value>) -> Result<Step, 
     })
 }
 
-/// The tools as `tools/list` gives them.
 fn tools() -> Vec<Value> {
     Tool::ALL
         .into_iter()
@@ -354,14 +333,12 @@ fn server_info() -> Value {
     json!({ "name": "darkroom", "version": env!("CARGO_PKG_VERSION") })
 }
 
-/// Every revision the server serves, the newest first.
 fn supported() -> Vec<&'static str> {
     [MODERN].into_iter().chain(LEGACY).collect()
 }
 
 impl ProtocolError {
-    /// The code [JSON-RPC](https://www.jsonrpc.org/specification#error_object) or the protocol
-    /// gives the case.
+    /// The [JSON-RPC code](https://www.jsonrpc.org/specification#error_object) of the case.
     const fn code(&self) -> i32 {
         match self {
             Self::NotJson(_) | Self::LineTooLong { .. } => -32700,
@@ -425,7 +402,6 @@ impl Serialize for Response {
     }
 }
 
-/// A call's answer as the `result` of its response.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ToolResult<'a> {
@@ -443,7 +419,6 @@ mod tests {
         Generation, Message, Protocol, ProtocolError, Refused, Request, RequestId, Response, Step,
     };
 
-    /// The response to `method` with `params`, which is no call, as it is written.
     fn answer(protocol: &mut Protocol, method: &str, params: &Value) -> Value {
         let params = params.as_object().unwrap().clone();
         let Step::Answer(body) = protocol.step(method, params) else {
@@ -464,7 +439,6 @@ mod tests {
         json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": code, "message": message } })
     }
 
-    /// Each line as the message it is, or the error it gets and the id that could be read.
     #[test]
     fn a_line_is_a_request_a_cancel_or_neither() {
         let parse = |line: &str| Message::parse(line.as_bytes());
@@ -542,9 +516,9 @@ mod tests {
         }
     }
 
-    /// A request that carries 2026-07-28 is served with no handshake, and one with no version, a
-    /// version of the older generation, no capabilities or a version no one serves is refused with
-    /// what the specification gives.
+    /// A request that carries 2026-07-28 is served with no handshake; one with no version, an
+    /// older version, no capabilities or a version no one serves is refused with what the
+    /// specification gives.
     #[test]
     fn a_modern_request_carries_its_version() {
         let mut protocol = Protocol::default();
@@ -654,8 +628,8 @@ mod tests {
         assert_eq!(modern["result"]["resultType"], "complete");
     }
 
-    /// A call of a tool there is, with arguments that read, is a step for the editor's thread; an
-    /// unknown tool is the protocol's error, and arguments that do not read are an answer.
+    /// A call of a known tool with readable arguments is a step for the editor's thread; an
+    /// unknown tool is the protocol's error, and unreadable arguments are an answer.
     #[test]
     fn a_call_names_a_tool_and_its_arguments() {
         let mut protocol = Protocol { initialized: true };

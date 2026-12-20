@@ -1,17 +1,12 @@
 //! What a widget wants the graph to look like, and how that lands.
 //!
 //! A [`GraphIntent`] is forward-only ("set X to Y", no history) and is the vocabulary every
-//! surface of the editor speaks. Turning one into something reversible is
-//! [`GraphIntent::into_step`]: it reads the state the intent overwrites out of a `&Document` and
-//! folds the two into an [`UndoStep`].
+//! surface of the editor speaks. [`GraphIntent::into_step`] reads the state an intent overwrites
+//! and folds the two into a reversible [`UndoStep`].
 //!
-//! The two vocabularies are deliberately *not* parallel. Intents are named for what a user did,
-//! steps for what the document can take back, and the lowering between them may expand one into
-//! several (duplicating a selection) or send two opposite intents to one step (adding and
-//! removing a node). Adding an intent is a variant plus an arm here; adding a step is a file in
-//! [`step`](crate::core::edit::step).
-//!
-//! The same split runs by *scope*: a `GraphIntent` edits the graph, a
+//! Intents are named for what a user did, steps for what the document can take back, so one
+//! intent may lower to several steps (duplicating a selection) and two opposite intents to one
+//! step (adding and removing a node). A `GraphIntent` edits the graph, a
 //! [`DockOperation`](palantir::DockOperation) the layout around it.
 
 pub(crate) mod click_mode;
@@ -73,18 +68,17 @@ const DUPLICATE_OFFSET: Vec2 = Vec2::new(32.0, 32.0);
 /// mutation is a [`DockOperation`](palantir::DockOperation) in the `View` tier.
 #[derive(Clone, Debug)]
 pub(crate) enum GraphIntent {
-    /// Add one node that links state the document already resolves: a func in
-    /// the library, or a built-in special.
+    /// Add one node that links state the document already resolves: a func in the library, or a
+    /// built-in special.
     AddNode {
-        /// Where the node lands on the canvas; its placement is created
-        /// alongside it, at the top of the paint stack.
+        /// Where the node lands on the canvas, at the top of the paint stack.
         pos: Vec2,
         node_id: NodeId,
         node: Node,
         /// Initial input bindings seeded with the node, usually each input's func-declared
         /// default (`Binding::Const`), so one undo removes node and seeds together. They must be
-        /// the new node's own inputs; wiring *into* an existing node is a separate
-        /// [`Self::SetInput`]. No subscription: one is a [`Self::SetSubscription`].
+        /// the new node's own inputs; wiring into an existing node is a [`Self::SetInput`], a
+        /// subscription a [`Self::SetSubscription`].
         bindings: Wiring,
     },
     RemoveNode {
@@ -115,14 +109,13 @@ pub(crate) enum GraphIntent {
         input: InputPort,
         to: Option<Binding>,
     },
-    /// Replace the whole selection set: the caller computes the final set and the undo layer
-    /// captures the prior one.
+    /// Replace the whole selection set; the undo layer captures the prior one.
     SetSelection {
         to: BTreeSet<ItemId>,
     },
     /// Lift a node, its body or a pinned output's preview widget, to the top of its graph's paint
-    /// stack, by setting its [`NodePlacement::z`] past every other. The depth is stored view
-    /// state, so it persists across save/load and walks with undo/redo.
+    /// stack by setting its [`NodePlacement::z`] past every other. Stored view state, so it
+    /// persists across save/load and walks with undo/redo.
     Raise {
         node_id: NodeId,
     },
@@ -131,9 +124,8 @@ pub(crate) enum GraphIntent {
         node_id: NodeId,
         to: NodeProperty,
     },
-    /// Move the graph camera. Written straight into the document, it records
-    /// no undo step: `darkroom/AGENTS.md`, "Undo", "The camera is outside the
-    /// undo history".
+    /// Move the graph camera. Written straight into the document, it records no undo step:
+    /// `darkroom/AGENTS.md`, "Undo", "The camera is outside the undo history".
     SetViewport {
         to: Viewport,
     },
@@ -143,8 +135,8 @@ pub(crate) enum GraphIntent {
         subscription: Subscription,
         to: bool,
     },
-    /// Gather `wires` into a new tie at `pos`, which turns itself: what a tie
-    /// line across wires leaves.
+    /// Gather `wires` into a new tie at `pos`, which turns itself: what a tie line across wires
+    /// leaves.
     TieWires {
         tie: TieId,
         pos: Vec2,
@@ -159,8 +151,8 @@ pub(crate) enum GraphIntent {
     RemoveTie {
         tie: TieId,
     },
-    /// Turn a tie's band. A frame of a held knob drag names its gesture, so
-    /// its frames fold into one undo entry; a one-shot turn names none.
+    /// Turn a tie's band. A held knob drag names its gesture so its frames fold into one undo
+    /// entry; a one-shot turn names none.
     SetTieAngle {
         tie: TieId,
         angle: TieAngle,
@@ -175,11 +167,9 @@ pub(crate) enum GraphIntent {
 
 impl GraphIntent {
     /// The intents a click on `item` produces: the selection change, plus, for a node, a raise to
-    /// the front. The raise is skipped when a toggling click *removes* `item` from the selection,
-    /// as a node just deselected shouldn't jump forward.
-    ///
-    /// Takes the committed selection rather than a UI context, which keeps the click policy
-    /// beside the intents it builds instead of in the widget that raises them.
+    /// the front. The raise is skipped when a toggling click removes `item` from the selection.
+    /// Takes the committed selection, not a UI context, to keep the click policy beside the
+    /// intents it builds.
     pub(crate) fn click(
         mode: ClickMode,
         selected: &BTreeSet<ItemId>,
@@ -191,9 +181,8 @@ impl GraphIntent {
             .chain(raise.map(|node_id| Self::Raise { node_id }))
     }
 
-    /// The [`Self::SetSelection`] a click on `item` produces: a replacing click
-    /// selects only it, a toggling one flips its membership. A click that
-    /// changes nothing is dropped at commit as a no-op.
+    /// The [`Self::SetSelection`] a click on `item` produces: a replacing click selects only it,
+    /// a toggling one flips its membership.
     fn select_click(mode: ClickMode, selected: &BTreeSet<ItemId>, item: ItemId) -> Self {
         let mut to = match mode {
             ClickMode::Replace => BTreeSet::new(),
@@ -272,16 +261,14 @@ impl GraphIntent {
     }
 
     /// Clone the selection of `graph` of `document`: each node gets a fresh id and an offset
-    /// position, const-value bindings copy verbatim, the data and event wires *among* the
-    /// selected nodes are recreated against the clones with the ties inside them, and the copies
-    /// end up selected. A wire whose source is *outside* the selection goes as `incoming` says
-    /// ([`Fragment::capture`]). Each clone and tie clone takes its id from `fresh`, a random one in
-    /// the editor, a counter in a test. Empty when no node is selected; a selected ghost node is
-    /// skipped.
+    /// position, const-value bindings copy verbatim, the wires and ties among the selected nodes
+    /// are recreated against the clones, and the copies end up selected. A wire whose source is
+    /// outside the selection goes as `incoming` says ([`Fragment::capture`]). Ids come from
+    /// `fresh`, random in the editor and a counter in a test. Empty when no node is selected; a
+    /// selected ghost node is skipped.
     ///
-    /// A list rather than an intent of its own: duplicating is an editor command built out of the
-    /// vocabulary, a [`Fragment`] captured, remapped and landed. The whole list is queued in one
-    /// frame, so it commits as one undo entry.
+    /// A list, not an intent of its own: duplicating is an editor command built from the
+    /// vocabulary, queued in one frame so it commits as one undo entry.
     pub(crate) fn duplicate(
         document: &Document,
         graph: GraphId,
@@ -308,13 +295,12 @@ impl GraphIntent {
     /// Read the state this intent overwrites out of `graph` of `document` and fold the two into a
     /// complete [`GraphStep`]. Pure: does not write to the document.
     ///
-    /// This is the only gate between a caller and the document, so each arm establishes the full
-    /// precondition set the step's `write` half assumes: an `Ok` result proves replaying the step
+    /// The only gate between a caller and the document: an `Ok` result proves replaying the step
     /// trips no assert and leaves the document passing [`Document::validate`], with a graph every
     /// compile accepts. Widgets only violate the staleness half; anything else is a bug.
     ///
-    /// `Ok(None)` covers what a gesture spanning frames does normally: the anchor node vanished,
-    /// or the edit is refused by design (a cycle-forming bind). A [`MalformedIntent`] means the
+    /// `Ok(None)` is what a gesture spanning frames does normally: the anchor node vanished, or
+    /// the edit is refused by design (a cycle-forming bind). A [`MalformedIntent`] means the
     /// payload could never have applied. ([`Self::MoveSelection`] and [`Self::SetSelection`]
     /// instead drop vanished members individually.)
     fn into_step(
@@ -358,8 +344,7 @@ impl GraphIntent {
                         bindings: &bindings,
                     },
                 )?;
-                // Fixed here, not at write time, so a redo restores the depth the original add gave
-                // instead of jumping in front of whatever arrived since.
+                // Fixed here, not at write time, so a redo restores the original depth.
                 let placement = NodePlacement {
                     pos,
                     z: view.front_z(),
@@ -410,7 +395,6 @@ impl GraphIntent {
                 for member in members.iter() {
                     let to = member.pos + offset;
                     validate::finite_pos(to, Role::MoveSelection)?;
-                    // A member whose item vanished mid-gesture drops quietly.
                     let Some(from) = view.pos(member.item) else {
                         continue;
                     };
@@ -470,9 +454,9 @@ impl GraphIntent {
                     }
                     InputState::Live(binding)
                 } else {
-                    // Clearing removes what the input holds wherever it sits, a ghost on a
-                    // ghost node's input included. An input that loses a wire, live or ghost,
-                    // holds the default its node declares for it, as `unwired::binding` gives.
+                    // Clearing removes what the input holds, a ghost on a ghost node's input
+                    // included. An input that loses a wire, live or ghost, holds the default its
+                    // node declares, as `unwired::binding` gives.
                     let lost_wire = match &from {
                         InputState::Live(Binding::Wire(_)) => true,
                         InputState::Ghost(ghost) => ghost.output().is_some(),
@@ -507,8 +491,8 @@ impl GraphIntent {
                 }))
             }
             Self::SetSelection { to } => {
-                // The rubber band snapshots identities at drag start, so an interleaved undo can
-                // remove one before release; keep only members the view still holds.
+                // The rubber band snapshots identities at drag start, so an undo can remove one
+                // before release.
                 let to: BTreeSet<ItemId> =
                     to.into_iter().filter(|&item| view.holds(item)).collect();
                 GraphStep::Selection(SetSelection {
@@ -581,8 +565,7 @@ impl GraphIntent {
                 let subscriber = trigger.node_id;
                 validate::non_nil_node(event.node_id, Role::SetSubscriptionEmitter)?;
                 validate::non_nil_node(subscriber, Role::SetSubscriptionSubscriber)?;
-                // A subscribe needs both endpoints present. An unsubscribe of a vanished node
-                // no-ops (from == to == false), so it needs no existence check.
+                // An unsubscribe of a vanished node no-ops (from == to == false).
                 if subscribe {
                     if graph.find(event.node_id).is_none() || graph.find(subscriber).is_none() {
                         return Ok(None);
@@ -631,7 +614,7 @@ impl GraphIntent {
                 insert_routes(graph, &mut ties, tie, &wires)?;
                 GraphStep::Ties(ties.finish())
             }
-            // A tie gone since the gesture started is stale: no step.
+            // A tie gone since the gesture started is stale.
             Self::JoinTie { tie, wires } => {
                 validate::non_nil_tie(tie, Role::JoinTie)?;
                 if !view.ties.contains_key(&tie) {
@@ -664,8 +647,7 @@ impl GraphIntent {
                 ties.set_tie(tie, Some(Tie { angle, ..placed }));
                 GraphStep::Ties(ties.finish())
             }
-            // A menu stays open across frames, so the wire may have left the
-            // tie since it opened.
+            // A menu stays open across frames, so the wire may have left the tie since.
             Self::ReleaseWire { tie, wire } => {
                 validate::non_nil_tie(tie, Role::ReleaseWire)?;
                 if !view
@@ -683,8 +665,8 @@ impl GraphIntent {
         Ok(Some(step))
     }
 
-    /// Whether the intent writes the graph itself, not the view of it: what a read-only
-    /// compound refuses.
+    /// Whether the intent writes the graph itself, not the view of it; a read-only compound
+    /// refuses it.
     const fn writes_graph(&self) -> bool {
         match self {
             Self::AddNode { .. }
@@ -706,7 +688,6 @@ impl GraphIntent {
         }
     }
 
-    /// The held gesture this intent is a frame of, if any.
     pub(crate) const fn gesture(&self) -> Option<GestureId> {
         match self {
             Self::MoveSelection { gesture, .. } => Some(*gesture),
@@ -718,13 +699,11 @@ impl GraphIntent {
     /// Build, no-op-filter, and apply one intent against `graph` of `document`: the entry every
     /// frontend drives its per-intent loop through.
     ///
-    /// Pushes each committed [`UndoStep`] onto `steps`, in the order applied: none when nothing
-    /// came of the intent (a stale anchor, a cycle-forming bind, or a no-op). A node's removal is
-    /// followed by a [`Self::SetInput`] for each input it fed that takes its default back, as a
-    /// wire removed on its own leaves it ([`unwired::binding`]). Only a payload that could never
-    /// have applied is an `Err` (see [`Self::into_step`]).
-    ///
-    /// [`UndoStep::apply`] stays separate for redo, which replays already-valid history.
+    /// Pushes each committed [`UndoStep`] onto `steps` in order: none when nothing came of the
+    /// intent. A node's removal is followed by a [`Self::SetInput`] for each input it fed that
+    /// takes its default back ([`unwired::binding`]). Only a payload that could never have
+    /// applied is an `Err` (see [`Self::into_step`]). [`UndoStep::apply`] stays separate for
+    /// redo, which replays already-valid history.
     pub(crate) fn commit(
         self,
         document: &mut Document,
@@ -800,10 +779,10 @@ struct ReplaceNode {
     remap: NodeRemap,
 }
 
-/// Commit a replace: the node's removal, with the routes of its wires, then the record
-/// [`CoreGraph::replaced`] makes of it put in where it was, as two steps of one entry. A node the
-/// graph no longer holds is a stale intent; a `with` that does not resolve, a boundary node, or a
-/// placement the set refuses is refused.
+/// Commit a replace: the node's removal with its wires' routes, then the record
+/// [`CoreGraph::replaced`] makes of it, as two steps of one entry. A node the graph no longer
+/// holds is a stale intent; a `with` that does not resolve, a boundary node, or a placement the
+/// set refuses is refused.
 fn replace(
     document: &mut Document,
     graph_id: GraphId,

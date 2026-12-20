@@ -74,11 +74,10 @@ pub struct InputDecl {
     pub name: String,
     pub required: bool,
     pub data_type: DataType,
-    /// Hover-tooltip text in the editor (units, range, meaning); execution never reads it.
+    /// Hover-tooltip text (units, range, meaning); execution never reads it.
     pub description: Option<String>,
     /// When set, this input may only hold a `Const`, or a wire from an output that holds only a
-    /// `Const` itself: the `Inputs` node's mirror of a const-only interface input. For inputs a
-    /// node reads as configuration.
+    /// `Const` itself. For inputs a node reads as configuration.
     pub const_only: bool,
     pub default_value: Option<ConstValue>,
     /// The constants the input admits past what its type holds.
@@ -86,7 +85,6 @@ pub struct InputDecl {
 }
 
 impl InputDecl {
-    /// A required input of `data_type` (no const default).
     pub fn required(name: impl Into<String>, data_type: DataType) -> Self {
         Self {
             name: name.into(),
@@ -107,21 +105,18 @@ impl InputDecl {
         }
     }
 
-    /// Seed this input's const default value.
     #[must_use]
     pub fn default(mut self, value: impl Into<ConstValue>) -> Self {
         self.default_value = Some(value.into());
         self
     }
 
-    /// Attach the port's hover-tooltip text.
     #[must_use]
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
         self
     }
 
-    /// Restrict this input to a `Const`; see [`InputDecl::const_only`].
     #[must_use]
     pub const fn const_only(mut self) -> Self {
         self.const_only = true;
@@ -135,35 +130,28 @@ impl InputDecl {
         self
     }
 
-    /// [`Self::domain`] of a picker of `variants`.
     #[must_use]
     pub fn variants(self, variants: Vec<ValueVariant>) -> Self {
         self.domain(ValueDomain::Variants(variants))
     }
 
-    /// [`Self::domain`] of an integer `span`.
     #[must_use]
     pub fn int_span(self, span: IntSpan) -> Self {
         self.domain(ValueDomain::Int(span))
     }
 
-    /// [`Self::domain`] of a float `span`.
     #[must_use]
     pub fn float_span(self, span: FloatSpan) -> Self {
         self.domain(ValueDomain::Float(span))
     }
 
     /// Whether `value` may sit on this input as a `Const`: the whole const gate, at declaration
-    /// and at compile time. A port contributes two things ahead of the type table in
-    /// [`DataType::accepts_const`]:
+    /// and at compile time. Ahead of [`DataType::accepts_const`] it applies:
     ///
-    /// - its **domain**: a picker takes exactly one of the values it offers, whatever its
-    ///   declared type says, and a span refuses a number outside it, the number read as the func
-    ///   reads it;
+    /// - the **domain**: a picker takes exactly one of the values it offers, whatever its declared
+    ///   type says, and a span refuses a number outside it, read as the func reads it;
     /// - `Null` is "explicitly unset", so it fits an optional port and no required one (lens's
     ///   config machinery authors it on `Option`-field inputs and reads it back as `None`).
-    ///
-    /// `strictness` and `enum_variant` are the caller's; see [`Strictness`].
     pub(crate) fn accepts_const(
         &self,
         value: &ConstValue,
@@ -189,8 +177,7 @@ impl InputDecl {
 pub struct OutputDecl {
     pub name: String,
     pub data_type: DataType,
-    /// One-line human explanation shown as the port's hover tooltip in the
-    /// editor. Display-only — execution never reads it.
+    /// Hover-tooltip text; execution never reads it.
     pub description: Option<String>,
 }
 
@@ -285,18 +272,15 @@ impl Ports {
         Ok(())
     }
 
-    /// The input under `id`, if these ports hold one.
     pub fn input(&self, id: PortId) -> Option<&Numbered<InputDecl>> {
         self.input_idx(id).map(|idx| &self.inputs[idx])
     }
 
-    /// The output under `id`, if these ports hold one.
     pub fn output(&self, id: PortId) -> Option<&Numbered<OutputDecl>> {
         self.output_idx(id).map(|idx| &self.outputs[idx])
     }
 
-    /// Where the input under `id` stands among the inputs: its row on a node, its slot in a
-    /// compiled node.
+    /// Where the input under `id` stands among the inputs: its row on a node.
     pub fn input_idx(&self, id: PortId) -> Option<usize> {
         self.inputs.iter().position(|input| input.id == id)
     }

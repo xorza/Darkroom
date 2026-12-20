@@ -54,8 +54,7 @@ fn digest(bytes: &[u8]) -> String {
 
 /// A file an export bundles goes into the archive under its digest; the open unpacks it beside
 /// the archive, read-only, and the document names the unpacked file; a Save As to another
-/// archive bundles it again, so the new archive opens alone, its source and the first archive's
-/// folder gone; a plain text file bundles nothing.
+/// archive bundles it again, so the new archive opens alone; a plain text file bundles nothing.
 #[test]
 fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     let dir = TempDir::new("darkroom-resources");

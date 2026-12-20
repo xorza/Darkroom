@@ -145,7 +145,6 @@ impl Isa for Neon {
         }
     }
 
-    /// Both `ld3`s, then `interleave4` on each half.
     #[inline(always)]
     fn append_fourth_u8(
         self,
@@ -206,7 +205,6 @@ impl Isa for Neon {
         }
     }
 
-    /// Three channels as an `st3` of each half, four as `interleave4` on each half.
     #[inline(always)]
     fn store_interleaved_u8<const C: usize, const G: usize>(
         self,
@@ -302,7 +300,6 @@ impl Isa for Neon {
         }
     }
 
-    /// Each channel narrowed to eight words, then one `st4` or `st3`.
     #[inline(always)]
     fn store_interleaved_u16<const C: usize, const G: usize>(
         self,
@@ -471,7 +468,6 @@ fn weighted_sum16_of4(pixels: &[u8; 64], weights: [u16; 3]) -> uint8x16_t {
     weighted_sum16(rgba.0, rgba.1, rgba.2, weights)
 }
 
-/// [`Isa::round_clamped_f32_to_i32`] of four lanes.
 #[inline(always)]
 fn round_clamped_f32_to_i32(values: float32x4_t, high: float32x4_t) -> int32x4_t {
     unsafe { vreinterpretq_s32_u32(vcvtnq_u32_f32(vminq_f32(values, high))) }
@@ -488,7 +484,6 @@ fn round_clamped_f64_quad(f64s: NeonF64, high: NeonF64) -> int32x4_t {
     }
 }
 
-/// [`Isa::round_clamped_f64_to_i32`] of two lanes.
 #[inline(always)]
 fn round_clamped_pair(values: float64x2_t, high: float64x2_t) -> uint32x2_t {
     unsafe { vmovn_u64(vcvtnq_u64_f64(vminq_f64(values, high))) }
@@ -642,7 +637,6 @@ fn in_range(end: usize, idx: NeonI32, valid: NeonMask) -> NeonMask {
     }
 }
 
-/// [`in_range`] of four lanes, `end` splat.
 #[inline(always)]
 fn in_range4(end: int32x4_t, idx: int32x4_t, valid: uint32x4_t) -> uint32x4_t {
     unsafe {
@@ -704,7 +698,6 @@ fn pair_transposed<const SPLIT: usize>(
     kept
 }
 
-/// `ints` in the lanes `mask` sets, 0 elsewhere.
 #[inline(always)]
 fn keep(mask: NeonMask, ints: NeonI32) -> NeonI32 {
     unsafe {

@@ -6,7 +6,6 @@ use std::ops::{Add, Div, Mul, Sub};
 use crate::f64x4::{F64_LANES, F64x4};
 use crate::frexp::Frexp;
 
-/// Four f64 lanes in one `__m256d`.
 #[derive(Debug, Clone, Copy)]
 pub struct Avx2F64(pub(super) __m256d);
 

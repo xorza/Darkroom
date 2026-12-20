@@ -28,7 +28,6 @@ impl<'a> UnsettledCtx<'a> {
         self.input
     }
 
-    /// Whether this frame's Esc cancels whatever gesture is in flight.
     pub(crate) const fn cancelled(self) -> bool {
         self.input.cancelled()
     }

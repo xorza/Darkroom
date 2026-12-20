@@ -10,8 +10,7 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 
 use crate::fs_watch::{WATCH_DIR_FUNC_ID, WatchState, fs_watch_library};
 
-/// One Watch Directory node, called again and again the way a node runs across
-/// graph runs: its state persists between calls.
+/// One Watch Directory node, called repeatedly as across graph runs; its state persists.
 #[derive(Debug)]
 struct WatchNode {
     func: Func,
@@ -165,9 +164,8 @@ async fn reuses_watcher_until_params_change() {
     drop(guard);
 }
 
-/// The debounce input reaches the watcher, and changing it alone retunes the
-/// live watcher in place rather than rebuilding its OS watch. A negative
-/// debounce is none.
+/// The debounce input reaches the watcher, and changing it alone retunes it in place without
+/// rebuilding the OS watch. A negative debounce is none.
 #[tokio::test]
 async fn debounce_input_retunes_the_live_watcher() {
     let dir = TempDir::new("lens-watch");
@@ -216,9 +214,7 @@ async fn empty_path_skips_watcher_and_event_parks() {
     assert!(fired.is_err(), "event must not fire without a watcher");
 }
 
-/// Clearing the path tears the previous watcher down — otherwise the old
-/// directory's OS watch stays installed and keeps firing `Changed` while
-/// the node outputs an empty path.
+/// Clearing the path tears the previous watcher down, or the old directory keeps firing `Changed`.
 #[tokio::test]
 async fn clearing_path_tears_down_previous_watcher() {
     let dir = TempDir::new("lens-watch");

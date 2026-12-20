@@ -4,10 +4,11 @@ use crate::registration::match_idxs::MatchIdxs;
 use crate::registration::warp_transform::WarpTransform;
 
 /// Corresponding stars in the reference and target inputs with their final fit residual.
+/// A reference star and a target star matched, with their final fit residual.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StarMatch {
     pub idxs: MatchIdxs,
-    /// Distance between the transformed reference star and target star, in pixels.
+    /// Distance between the transformed reference star and the target star, in pixels.
     pub residual: f64,
 }
 
@@ -20,7 +21,6 @@ pub struct RegistrationResult {
 }
 
 impl RegistrationResult {
-    /// The fit of `warp` to `matches`, its RMS that of their residuals.
     pub(crate) fn new(warp: WarpTransform, matches: Vec<StarMatch>) -> Self {
         debug_assert!(!matches.is_empty(), "a fit rests on a match at least");
         debug_assert!(
@@ -39,13 +39,12 @@ impl RegistrationResult {
         }
     }
 
-    /// The linear transform from reference coordinates to target coordinates and its SIP
-    /// correction, as a warp applies them.
+    /// The linear transform from reference to target coordinates and its SIP correction, as a warp
+    /// applies them.
     pub const fn warp(&self) -> &WarpTransform {
         &self.warp
     }
 
-    /// [`Self::warp`], taken whole.
     pub fn into_warp(self) -> WarpTransform {
         self.warp
     }

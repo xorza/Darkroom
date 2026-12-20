@@ -14,7 +14,6 @@ impl TestRng {
         Self { state: seed }
     }
 
-    /// Advance state and return raw u64.
     #[inline]
     pub(crate) const fn next_u64(&mut self) -> u64 {
         self.state = self

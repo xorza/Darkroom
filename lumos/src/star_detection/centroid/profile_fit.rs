@@ -15,19 +15,19 @@ pub(super) struct ProfileFit {
     pub(super) shape: FitShape,
 }
 
-/// The shape a profile model fits.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum FitShape {
-    /// The profile's covariance, in px²: an elliptical Gaussian's.
     Elliptical(Cov2),
-    /// The FWHM alone: a Moffat's, radially symmetric with one α, so its elongation stays the
+    /// The FWHM alone: a Moffat is radially symmetric with one α, so its elongation stays the
     /// moments' to measure.
-    Round { fwhm: f32 },
+    Round {
+        fwhm: f32,
+    },
 }
 
 impl ProfileFit {
     /// The fit `fit` makes from `start`, fitted again once from its own centre when it moved more
-    /// than half the stamp radius: a stamp centred far off the star truncates its wings, which
+    /// than half the stamp radius, since a stamp centred far off the star truncates its wings and
     /// pulls the fit. `None` when either fit fails, or the second moves that far again.
     pub(super) fn restamped(
         fit: impl Fn(DVec2) -> Option<Self>,

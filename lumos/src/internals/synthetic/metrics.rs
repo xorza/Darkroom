@@ -1,8 +1,6 @@
-//! Quantitative graders for synthetic-recovery tests.
-//!
-//! These turn "did the stage work?" into hand-checkable numbers — detection completeness
-//! and reliability, astrometric error, rejection precision/recall, and noise statistics — so
-//! tests assert bounds you can compute on paper rather than eyeballing.
+//! Quantitative graders for synthetic-recovery tests: detection completeness and reliability,
+//! astrometric error, rejection precision/recall and noise statistics, as bounds checkable on
+//! paper.
 
 use common::Libm;
 use glam::DVec2;
@@ -28,10 +26,8 @@ pub(crate) fn centroid_sigma(frames: &[(&SimFrame, &Vec<Star>)]) -> f64 {
     (sum / f64::from(count)).sqrt()
 }
 
-/// Match recovered points to truth by nearest-neighbour within `max_dist`.
-///
-/// Greedy in ascending distance; each truth and each recovered point is used at most once.
-/// Returns `(truth_idx, recovered_idx)` pairs.
+/// Matches recovered points to truth by nearest neighbour within `max_dist`, greedy in ascending
+/// distance, each point used at most once. Returns `(truth_idx, recovered_idx)` pairs.
 pub(crate) fn match_catalogs(
     truth: &[DVec2],
     recovered: &[DVec2],
@@ -61,7 +57,6 @@ pub(crate) fn match_catalogs(
     pairs
 }
 
-/// Detection completeness & reliability derived from a catalog match.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DetectionScore {
     pub(crate) matched: usize,
@@ -89,7 +84,6 @@ impl DetectionScore {
     }
 }
 
-/// Score a detector's output catalog against truth within `max_dist` pixels.
 pub(crate) fn score_detection(
     truth: &[DVec2],
     recovered: &[DVec2],
@@ -115,10 +109,8 @@ pub(crate) fn astrometric_rms(truth: &[DVec2], recovered: &[DVec2], max_dist: f6
     (sum_sq / pairs.len() as f64).sqrt()
 }
 
-/// Precision/recall of a rejection mask against the truly-injected outlier set.
-///
-/// Both arguments are sets of opaque indices (e.g. a pixel index, or a `(frame, pixel)`
-/// pair encoded as one `usize`).
+/// Precision/recall of a rejection mask against the injected outliers, both sets of opaque
+/// indices (a pixel index, or a `(frame, pixel)` pair encoded as one `usize`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RejectionScore {
     pub(crate) precision: f64,
@@ -128,7 +120,6 @@ pub(crate) struct RejectionScore {
     pub(crate) false_negative: usize,
 }
 
-/// Grade a set of `rejected` indices against the `injected` outliers.
 pub(crate) fn score_rejection(rejected: &[usize], injected: &[usize]) -> RejectionScore {
     let inj: HashSet<usize> = injected.iter().copied().collect();
     let rej: HashSet<usize> = rejected.iter().copied().collect();
@@ -152,7 +143,6 @@ pub(crate) fn score_rejection(rejected: &[usize], injected: &[usize]) -> Rejecti
     }
 }
 
-/// Mean and (population) standard deviation of a pixel slice.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PixelStats {
     pub(crate) mean: f64,
@@ -179,7 +169,6 @@ pub(crate) fn pixel_stats(pixels: &[f32]) -> PixelStats {
     }
 }
 
-/// Root-mean-square difference between two equal-length pixel slices.
 pub(crate) fn rms_diff(a: &[f32], b: &[f32]) -> f64 {
     assert_eq!(a.len(), b.len(), "slice lengths differ");
     if a.is_empty() {
@@ -221,7 +210,6 @@ mod tests {
 
     #[test]
     fn detection_completeness_and_reliability() {
-        // 2 true, 3 detected (2 real + 1 spurious).
         let truth = [DVec2::new(0.0, 0.0), DVec2::new(10.0, 10.0)];
         let recovered = [
             DVec2::new(0.0, 0.0),

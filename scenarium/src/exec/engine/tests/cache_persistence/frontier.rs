@@ -7,8 +7,8 @@ async fn explicit_cache_eviction_removes_the_downstream_ram_and_disk_cone() {
     let dir = TempDir::new("explicit-eviction");
     let (a_calls, b_calls) = (Calls::default(), Calls::default());
 
-    // src_a → sum → mult → print, with src_b feeding sum's second input —
-    // an upstream sibling *outside* src_a's consumer cone.
+    // src_a -> sum -> mult -> print, with src_b feeding sum's second input: an upstream sibling
+    // outside src_a's consumer cone.
     let mut g = TestGraph::new();
     g.add("src_a", |n| {
         n.counted(1i64, &a_calls).cache(CacheMode {
@@ -49,8 +49,7 @@ async fn explicit_cache_eviction_removes_the_downstream_ram_and_disk_cone() {
     assert_eq!(run.logs(), ["132"], "(1 + 11) * 11");
     assert_eq!(dir.entry_count(), 4);
 
-    // Evicting the source takes its whole consumer cone with it — evicting one node alone would
-    // free a slot and change nothing a later run does, since a surviving consumer would reuse and
+    // Evicting the source takes its whole consumer cone: a surviving consumer would reuse and
     // prune it again.
     let evicted = ["src_a", "sum", "mult", "print"];
     assert!(
@@ -69,8 +68,7 @@ async fn explicit_cache_eviction_removes_the_downstream_ram_and_disk_cone() {
     );
     assert_eq!(dir.entry_count(), 1, "only src_b's disk blob remains");
 
-    // Reopening recomputes exactly what was evicted; the retained sibling
-    // is still served from its blob.
+    // Reopening recomputes exactly what was evicted; the retained sibling is served from its blob.
     let mut e = e.reopen();
     let run = e.run_sinks().await;
     assert_eq!(a_calls.count(), 2);
@@ -111,15 +109,14 @@ async fn explicit_cache_eviction_removes_the_downstream_ram_and_disk_cone() {
     }
 }
 
-/// Fan-out: a producer feeding both a reuse hit *and* a running consumer must survive the cut —
-/// the running consumer still reads it. Proves the cut is a backward union over consumers, not a
-/// forward "all consumers reused" filter (which would wrongly prune the shared producer).
+/// Fan-out: a producer feeding both a reuse hit and a running consumer must survive the cut, so
+/// the cut is a backward union over consumers, not a forward "all consumers reused" filter.
 #[tokio::test]
 async fn shared_producer_read_by_a_running_consumer_is_not_cut() {
     let dir = TempDir::new("fanout");
     let calls = Calls::default();
 
-    // src → mult(Disk) → print_mult ;  src → print_direct.
+    // src -> mult(Disk) -> print_mult; src -> print_direct.
     let mut g = TestGraph::new();
     g.add("src", |n| n.counted(7i64, &calls));
     g.add("mult", |n| {
@@ -139,8 +136,8 @@ async fn shared_producer_read_by_a_running_consumer_is_not_cut() {
     e.run_sinks().await;
     assert_eq!(calls.count(), 1);
 
-    // Reopen: mult reuses from disk, so the src→mult edge is cut — but
-    // print_direct still reads src, so the union keeps src alive.
+    // Reopen: mult reuses from disk, so the src->mult edge is cut, but print_direct still reads
+    // src, so the union keeps src alive.
     let mut e = e.reopen();
     let run = e.run_sinks().await;
     assert_eq!(
@@ -156,18 +153,16 @@ async fn shared_producer_read_by_a_running_consumer_is_not_cut() {
     assert_eq!(run.cached(), ["mult"], "mult still reuses from disk");
 }
 
-/// Two disk-cached nodes chained (`sum` → `mult`) under an executing sink.
-/// On reopen only the frontier `mult` — the cached value the sink actually
-/// reads — is deserialized into RAM; the deeper `sum`, whose sole consumer
-/// is itself reused-from-disk, is never hydrated.
+/// Two disk-cached nodes chained (`sum` -> `mult`) under an executing sink. On reopen only the
+/// frontier `mult`, which the sink reads, is deserialized into RAM; `sum`, whose sole consumer is
+/// reused from disk, is never hydrated.
 #[tokio::test]
 async fn chained_disk_cache_hydrates_only_the_live_frontier() {
     let dir = TempDir::new("chain-frontier");
     let calls = Calls::default();
 
-    // src(7) → sum (kept always, on disk) = 14 → mult (likewise) = 98 → print. Kept always so the frontier the run reads is
-    // kept resident — that retention is what this test asserts; disk with RAM kept never would drop its RAM
-    // copy.
+    // src(7) -> sum (kept always, on disk) = 14 -> mult (likewise) = 98 -> print. Kept always so
+    // the frontier the run reads stays resident, which this test asserts.
     let mut g = TestGraph::new();
     g.add("src", |n| n.counted(7i64, &calls));
     g.add("sum", |n| {
@@ -193,9 +188,8 @@ async fn chained_disk_cache_hydrates_only_the_live_frontier() {
     e.run_sinks().await;
     assert_eq!(calls.count(), 1);
 
-    // Reopen with fresh RAM. Resolution alone settles `mult` as a reuse — its blob header covers
-    // the demand — without decoding the body: the value only enters RAM when the run loop reaches
-    // the node.
+    // Reopen with fresh RAM. Resolution alone settles `mult` as a reuse (its blob header covers
+    // the demand) without decoding the body, which enters RAM when the run loop reaches the node.
     let mut e = e.reopen();
     e.plan_sinks().await;
     assert_eq!(
@@ -224,8 +218,7 @@ async fn chained_disk_cache_hydrates_only_the_live_frontier() {
          in the store until a later run's exact demand reaches it"
     );
 
-    // Swap in an empty store: the resident frontier survives, but the deeper value has nothing to
-    // load from and must recompute when demanded.
+    // Swap in an empty store: the resident frontier survives, but the deeper value must recompute.
     let empty = TempDir::new("chain-empty");
     e.attach_disk_store(empty.path());
     assert!(
@@ -247,19 +240,17 @@ async fn chained_disk_cache_hydrates_only_the_live_frontier() {
     );
 }
 
-/// A valid disk blob for a node's *current* digest must be served even when the slot still holds
-/// a RAM value produced under a superseded digest: the stale resident value must not mask the
-/// fresh blob.
+/// A valid disk blob for a node's current digest is served even when the slot holds a RAM value
+/// produced under a superseded digest.
 ///
-/// The intervening run keeps RAM always with no disk so it can't overwrite the node's one
-/// disk blob (a disk-backed run would — the blob is keyed by node id).
+/// The intervening run keeps RAM always with no disk so it can't overwrite the node's one disk
+/// blob (a disk-backed run would, as the blob is keyed by node id).
 #[tokio::test]
 async fn stale_ram_value_does_not_mask_a_valid_disk_blob() {
     let dir = TempDir::new("flip_back");
 
-    // Config A (Disk): mult = 2 * 3 = 6 → the blob (digest D_A) on disk.
-    // Const binds detach mult from any upstream, so its digest is a pure
-    // function of the two consts.
+    // Config A (Disk): mult = 2 * 3 = 6, the blob (digest D_A) on disk. Const binds detach mult
+    // from any upstream, so its digest is a pure function of the two consts.
     let mut g = TestGraph::new();
     g.add("mult", |n| {
         n.mult().cache(CacheMode {
@@ -276,9 +267,8 @@ async fn stale_ram_value_does_not_mask_a_valid_disk_blob() {
     let first = e.run_sinks().await;
     assert_eq!(first.logs(), ["6"]);
 
-    // Config B (Ram): mult = 5 * 7 = 35 → the slot is resident with 35 under B's digest; the disk
-    // blob still carries D_A, since Ram never writes. The same engine keeps the slot across the
-    // reinstall.
+    // Config B (Ram): mult = 5 * 7 = 35, resident under B's digest; the disk blob still carries
+    // D_A, since Ram never writes. The same engine keeps the slot across the reinstall.
     e.edit(|g| {
         g.constant("mult", 0, 5i64);
         g.constant("mult", 1, 7i64);
@@ -287,10 +277,8 @@ async fn stale_ram_value_does_not_mask_a_valid_disk_blob() {
     let second = e.run_sinks().await;
     assert_eq!(second.logs(), ["35"]);
 
-    // Flip back to A with Both, so the install preserves the current B
-    // snapshot in RAM. Resolution then stamps A's digest, making 35
-    // superseded before disk reuse probes the matching A blob — it must
-    // serve 6 from disk, not the stale 35.
+    // Flip back to A with Both, so the install preserves the B snapshot in RAM. Resolution then
+    // stamps A's digest, making 35 superseded before the disk probe: it must serve 6 from disk.
     e.edit(|g| {
         g.constant("mult", 0, 2i64);
         g.constant("mult", 1, 3i64);
@@ -323,17 +311,15 @@ async fn stale_ram_value_does_not_mask_a_valid_disk_blob() {
     );
 }
 
-/// A persisted node is written to disk the moment *it* finishes, not in a batch at the end of the
-/// run — so its blob is already on disk by the time a downstream node executes. The sink checks
-/// the store dir is non-empty when it runs; batched-at-the-end storing would leave it empty.
+/// A persisted node is written to disk the moment it finishes, not in a batch at the end of the
+/// run: the sink checks the store dir is non-empty when it runs.
 #[tokio::test]
 async fn persist_node_lands_on_disk_before_its_consumer_runs() {
     let dir = TempDir::new("per_node_store");
     let root = dir.path().to_path_buf();
     let blob_present = Arc::new(AtomicBool::new(false));
 
-    // mult(const 2, const 3) = 6, Disk → sink. Const binds detach mult from
-    // any upstream, so only mult and the sink run.
+    // mult(const 2, const 3) = 6, Disk -> sink. Const binds detach mult from any upstream.
     let mut g = TestGraph::new();
     g.add("mult", |n| {
         n.mult().cache(CacheMode {
@@ -362,14 +348,13 @@ async fn persist_node_lands_on_disk_before_its_consumer_runs() {
     );
 }
 
-/// A flush must not write a value under a digest it wasn't produced under.
-/// After an input change recompiles the program, a node's resident value is
-/// stale w.r.t. its new digest; flushing it stamped with `D_B` would overwrite
-/// the node's blob with bytes a later run at `D_B` would load as a false hit.
+/// A flush must not write a value under a digest it wasn't produced under. After an input change
+/// recompiles the program, a node's resident value is stale against its new digest; flushing it
+/// stamped with `D_B` would overwrite the blob with bytes a later run at `D_B` would load as a
+/// false hit.
 ///
-/// Kept always and on disk, so the value is still resident when the flush reaches it, and a plan between the edit
-/// and the flush, so the slot's *current* digest has moved to `D_B` — with RAM kept never there would be
-/// no resident value to mis-stamp, and with no plan the slot would still carry `D_A`.
+/// Kept always and on disk, so the value is still resident at the flush, and a plan between the
+/// edit and the flush, so the slot's current digest has moved to `D_B`.
 #[tokio::test]
 async fn flush_skips_a_value_stale_for_the_current_digest() {
     let dir = TempDir::new("stale_flush");
@@ -386,16 +371,15 @@ async fn flush_skips_a_value_stale_for_the_current_digest() {
     g.constant("mult", 1, 3i64);
     g.wire("mult", "print");
 
-    // Config A: mult runs and is stored, stamped with its digest D_A.
+    // Config A: mult runs and is stored, stamped with D_A.
     let mut e = TestEngine::over(g).with_disk_store(dir.path());
     e.run_sinks().await;
     assert_eq!(dir.entry_count(), 1, "config A's blob is stored");
     let blob_a = e.blob("mult");
 
-    // Config B: mult's inputs change ⇒ its *current* digest is now D_B, but
-    // the resident value was produced under D_A. Recompile and re-plan, do
-    // not re-run, then flush — the stale value must not be re-stamped D_B.
-    // The blob is keyed by node id, so a bad flush shows as an overwrite.
+    // Config B: mult's inputs change, so its current digest is `D_B`, but the resident value was
+    // produced under D_A. Recompile and re-plan, do not re-run, then flush: the stale value must
+    // not be re-stamped. The blob is keyed by node id, so a bad flush shows as an overwrite.
     e.edit(|g| {
         g.constant("mult", 0, 5i64);
         g.constant("mult", 1, 7i64);
@@ -412,8 +396,7 @@ async fn flush_skips_a_value_stale_for_the_current_digest() {
         "a value stale for the current digest is not flushed (blob untouched)"
     );
 
-    // The same flush over the node named directly, rather than the whole
-    // program: the skip is the value's, not the walk's.
+    // The same flush over the node named directly: the skip is the value's, not the walk's.
     e.flush(["mult"]).await;
     assert_eq!(e.blob("mult"), blob_a, "the per-node flush skips it too");
 }

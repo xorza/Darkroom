@@ -13,7 +13,6 @@ use crate::io::fits::error::FitsLoadError;
 /// [`CalibrationMasters::read_bundle`](crate::CalibrationMasters::read_bundle) could not read one.
 #[derive(Debug, thiserror::Error)]
 pub enum BundleError {
-    /// The file could not be written.
     #[error("calibration-master bundle")]
     Write(#[from] WriteError),
     /// A defect's pixel index past the FITS signed 64-bit range.
@@ -22,7 +21,6 @@ pub enum BundleError {
     /// A defect map's sensor extent past the FITS signed 64-bit range.
     #[error("defect map of {size} exceeds the FITS signed 64-bit range")]
     DefectExtentOutOfRange { size: USize2 },
-    /// The file could not be opened or read.
     #[error("calibration-master bundle")]
     Io(#[from] io::Error),
     /// The file is not well-formed FITS, or a header value has the wrong type.
@@ -61,7 +59,6 @@ pub enum BundleError {
     /// A master's HDU states another role, or another prepared state, than its `EXTNAME`'s.
     #[error("the {role} master of the bundle states another role or prepared state")]
     MasterRecord { role: MasterRole },
-    /// A master's HDU could not be decoded.
     #[error("the {role} master of the bundle")]
     Master {
         role: MasterRole,
@@ -70,10 +67,8 @@ pub enum BundleError {
     /// The defect map's table is not what a bundle writes.
     #[error("the bundle's defect map")]
     DefectTable(#[from] DefectTableError),
-    /// The masters read do not make a set.
     #[error(transparent)]
     Calibration(#[from] CalibrationError),
-    /// The load was cancelled while a master was decoded.
     #[error("calibration-master bundle load cancelled")]
     Cancelled,
 }

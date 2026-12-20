@@ -7,7 +7,6 @@ use crate::backend::portable::f32x8::PortableF32;
 use crate::backend::portable::u16x16::PortableU16;
 use crate::i32x8::{I32_LANES, I32x8};
 
-/// Eight `i32` lanes held as an array.
 #[derive(Debug, Clone, Copy)]
 pub struct PortableI32(pub(super) [i32; I32_LANES]);
 

@@ -29,22 +29,20 @@ impl Held {
     }
 }
 
-/// Everything the document holds about one node: the node or ghost node with every edge that touched
-/// it, its placement, and whether it was selected. What a removal takes out and an undo puts
-/// back.
+/// Everything the document holds about one node: the node or ghost node with every edge that
+/// touched it, its placement, and whether it was selected.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct NodeEntry {
     held: Held,
-    /// Restored verbatim, so an undone delete comes back where it was and at its depth, not
-    /// frontmost.
+    /// Restored verbatim, so an undone delete comes back at its depth, not frontmost.
     placement: NodePlacement,
-    /// Selection membership: removal prunes it, a restore re-adds it.
+    /// Removal prunes it, a restore re-adds it.
     selected: bool,
 }
 
 impl NodeEntry {
     /// Read `node_id`'s whole entry out of `graph` of `document`, a node or a ghost node, or `None`
-    /// when the graph no longer holds it, the ordinary outcome of an intent that spans frames.
+    /// when the graph no longer holds it, the ordinary outcome of an intent spanning frames.
     pub(crate) fn capture(document: &Document, graph: GraphId, node_id: NodeId) -> Option<Self> {
         let held = document.graphs.graph(graph);
         let held = match held.snapshot_node(node_id) {
@@ -62,8 +60,7 @@ impl NodeEntry {
         })
     }
 
-    /// The wires the graph holds on this node: none for a ghost node, whose
-    /// wiring is ghosts.
+    /// The wires the graph holds on this node: none for a ghost node, whose wiring is ghosts.
     pub(crate) fn wires(&self) -> impl Iterator<Item = WireKey> + '_ {
         let wiring = match &self.held {
             Held::Node(record) => Some(record.wiring()),
@@ -116,11 +113,9 @@ impl NodeEntry {
     }
 }
 
-/// A node's whole entry coming into the document or leaving it.
-///
-/// Adding a node and removing one are the same edit in opposite directions, so both intents
-/// lower to this one step: a write either puts the recorded entry back or takes the node out, as
-/// [`EntryEdit`] and the direction say.
+/// A node's whole entry coming into the document or leaving it. Adding and removing a node are
+/// the same edit in opposite directions, so both intents lower to this one step, as [`EntryEdit`]
+/// and the direction say.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetNode {
     entry: NodeEntry,
@@ -131,8 +126,7 @@ pub(crate) struct SetNode {
 }
 
 impl SetNode {
-    /// Put a freshly authored node into the document, unselected: a caller that wants it
-    /// selected raises that as its own edit.
+    /// Put a freshly authored node into the document, unselected.
     pub(crate) fn insertion(detached: DetachedNode, placement: NodePlacement) -> Self {
         Self {
             entry: NodeEntry {
@@ -185,7 +179,7 @@ impl SetNode {
 
     /// Drop the node, and check that what came out is what the step will put back: a divergence
     /// means the document held wiring the history never captured, which an undo would silently
-    /// discard. It holds because a step is reverted against the document its own apply produced.
+    /// discard.
     fn take_out(&self, document: &mut Document, graph: GraphId) {
         let node_id = self.entry.node_id();
         let removed = match self.entry.held {
@@ -209,7 +203,6 @@ impl Reversible for SetNode {
         self.ties.write(document, graph, dir);
     }
 
-    /// A node always comes or goes.
     fn is_noop(&self) -> bool {
         false
     }

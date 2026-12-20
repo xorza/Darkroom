@@ -1,4 +1,4 @@
-//! [`PlaneHdu`]: an image HDU written from the planes the caller holds, a chunk of rows at a time.
+//! [`PlaneHdu`]: an image HDU written from the caller's planes, a chunk of rows at a time.
 
 use std::io::{Seek, Write};
 use std::ops::Range;
@@ -42,8 +42,7 @@ impl PlaneSample for u8 {
 pub(crate) trait PlaneSource: Sync {
     type Sample: PlaneSample;
 
-    /// The samples of `pixels`, pixel indices of slice `slice`: the plane's own, or ones made
-    /// into `scratch`.
+    /// The samples of `pixels` of slice `slice`: the plane's own, or made into `scratch`.
     fn samples<'a>(
         &'a self,
         slice: usize,
@@ -52,9 +51,8 @@ pub(crate) trait PlaneSource: Sync {
     ) -> &'a [Self::Sample];
 }
 
-/// `f32` planes, a slice each, as they are but at each pixel `nulls` flags as holding no data:
-/// NaN there, the standard's own blank, so a reader that does not know `LUMFLAGS` still sees no
-/// measurement.
+/// `f32` planes, a slice each, with NaN, the standard's own blank, at each pixel `nulls` flags as
+/// holding no data, so a reader that does not know `LUMFLAGS` still sees no measurement.
 #[derive(Debug)]
 pub(crate) struct FloatPlanes<'a> {
     planes: ArrayVec<&'a [f32], 3>,
@@ -62,7 +60,6 @@ pub(crate) struct FloatPlanes<'a> {
 }
 
 impl<'a> FloatPlanes<'a> {
-    /// `planes` as they are.
     pub(crate) const fn new(planes: ArrayVec<&'a [f32], 3>) -> Self {
         Self {
             planes,
@@ -109,13 +106,12 @@ impl PlaneSource for FloatPlanes<'_> {
     }
 }
 
-/// The bytes of a `LUMFLAGS` extension: each pixel's flags, but [`QualityFlags::REPAIRED`] at a
-/// pixel of no data, where the file holds NaN, not the repair, and a reader fills it again.
+/// The bytes of a `LUMFLAGS` extension: each pixel's flags, but without [`QualityFlags::REPAIRED`]
+/// at a pixel of no data, where the file holds NaN and a reader fills it again.
 #[derive(Debug)]
 pub(crate) struct FlagBytes<'a>(pub(crate) &'a PixelFlags);
 
 impl FlagBytes<'_> {
-    /// The byte the extension stores for a pixel of flags `byte`.
     pub(crate) const fn stored(byte: u8) -> u8 {
         if QualityFlags::from_byte(byte).intersects(QualityFlags::NO_DATA) {
             byte & !QualityFlags::REPAIRED.byte()
@@ -138,8 +134,7 @@ impl PlaneSource for FlagBytes<'_> {
     }
 }
 
-/// The mask astropy's `CCDData` reads: 1 at each pixel of no data, 0 elsewhere, every slice
-/// alike.
+/// The mask astropy's `CCDData` reads: 1 at each pixel of no data, 0 elsewhere.
 #[derive(Debug)]
 pub(crate) struct NoDataMask<'a>(pub(crate) &'a PixelFlags);
 
@@ -158,10 +153,9 @@ impl PlaneSource for NoDataMask<'_> {
     }
 }
 
-/// One image HDU written from the planes the caller holds: its header, its `shape` — width,
-/// height, and the slices of a cube when it has a third axis — its scaling, and the `source` of
-/// its samples, which the write reads a chunk of rows at a time, borrowed from the plane or made
-/// into one buffer it reuses.
+/// One image HDU written from the caller's planes: its header, its `shape` (width, height, and
+/// the slices of a cube), its scaling, and the `source` of its samples, read a chunk of rows at a
+/// time.
 #[derive(Debug)]
 pub(crate) struct PlaneHdu<S> {
     pub(crate) header: Header,
@@ -172,8 +166,7 @@ pub(crate) struct PlaneHdu<S> {
 
 impl<S: PlaneSource> PlaneHdu<S> {
     /// Write the HDU to `writer`, the bytes [`FitsWriter::write_image`] writes of the same image,
-    /// holding beside the planes at most a chunk of [`CHUNK_BYTES`] of samples and fits-well's
-    /// encoding of it.
+    /// holding at most [`CHUNK_BYTES`] of samples beside the planes.
     pub(crate) fn write<W: Write + Seek>(
         &self,
         writer: &mut FitsWriter<W>,
@@ -225,8 +218,8 @@ mod tests {
     use crate::io::fits::plane_hdu::{FlagBytes, FloatPlanes, NoDataMask, PlaneHdu, PlaneSource};
     use common::USize2;
 
-    /// The file `hdu` writes in chunks of 8 bytes — a row of `f32` samples of a 3-wide plane at
-    /// a time, two rows of bytes — which must be the file fits-well writes whole of `image`.
+    /// The file `hdu` writes in chunks of 8 bytes (a row of a 3-wide `f32` plane, two rows of
+    /// bytes) must be the file fits-well writes whole of `image`.
     fn streams_as_written<S: PlaneSource>(hdu: &PlaneHdu<S>, image: &Image) {
         let mut streamed = FitsWriter::new(Cursor::new(Vec::new())).with_checksums();
         hdu.write_in_chunks(&mut streamed, 8).unwrap();
@@ -238,10 +231,10 @@ mod tests {
         );
     }
 
-    /// Each source streams the bytes fits-well writes whole of the samples it stands for, a row
-    /// of a 3 × 2 image at a time, over every slice. Pixel 4 holds no data and was repaired, and
-    /// pixel 1 saturated. Two scaled planes as a cube are NaN at pixel 4; the flag bytes keep the
-    /// saturation and drop the repair at the null; the mask is 1 at pixel 4 in both slices.
+    /// Each source streams the bytes fits-well writes whole, a row of a 3 × 2 image at a time.
+    /// Pixel 4 holds no data and was repaired, and pixel 1 saturated. Two scaled planes as a cube
+    /// are NaN at pixel 4; the flag bytes keep the saturation and drop the repair at the null; the
+    /// mask is 1 at pixel 4 in both slices.
     #[test]
     fn every_source_streams_the_image_fits_well_writes_whole() {
         let size = USize2::new(3, 2);

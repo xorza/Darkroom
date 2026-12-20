@@ -59,7 +59,6 @@ pub(super) fn reader_bytes<R: Read + Seek>(
 }
 
 impl<'a> FitsHduDescription<'a> {
-    /// The image `image` opens, its data unit `source_bytes` as stored.
     pub(super) const fn of_image<R: Read + Seek>(
         image: &ImageReader<'a, StreamSource<R>>,
         source_bytes: u64,
@@ -71,10 +70,10 @@ impl<'a> FitsHduDescription<'a> {
         }
     }
 
-    /// How the image decodes under `rule`: its shape, its scale, the level it flags saturation at,
-    /// the rows a chunk reads, and the memory each step holds, refused when a size overflows. A
-    /// chunk spans every plane, and an image tiled in `tiles` reads whole rows of its tiles, so
-    /// each tile decodes once; `reader` gives what fits-well's reader holds reading the chunks.
+    /// How the image decodes under `rule`: its shape, scale, saturation level, the rows a chunk
+    /// reads and the memory each step holds, refused when a size overflows. A chunk spans every
+    /// plane, and a tiled image reads whole rows of tiles so each decodes once; `reader` gives what
+    /// fits-well's reader holds reading the chunks.
     pub(super) fn plan(
         self,
         rule: HduRule,
@@ -145,11 +144,11 @@ impl<'a> FitsHduDescription<'a> {
     }
 
     /// The level, in the file's sample units, at or above which the decode flags a sample
-    /// saturated: `SATURATE`, the level itself, as SExtractor's `SATUR_KEY` reads it; else, where
-    /// `data_max` reads `DATAMAX` as a saturation level, [`SATURATION_FRACTION`] of it, the margin
-    /// a sensor's response leaves below its stated ceiling. `None` when the header states neither:
-    /// then nothing is flagged, and a consumer flags against the normalized full scale. Each is
-    /// metadata, skipped with the reason logged when given in a form it cannot have.
+    /// saturated: `SATURATE` as SExtractor's `SATUR_KEY` reads it; else, where `data_max` reads
+    /// `DATAMAX` as a saturation level, [`SATURATION_FRACTION`] of it, the margin a sensor leaves
+    /// below its stated ceiling. `None` when the header states neither, and then a consumer flags
+    /// against the normalized full scale. Each is metadata, skipped with the reason logged when
+    /// given in a form it cannot have.
     fn saturation(&self, data_max: FitsDataMax) -> Option<f64> {
         metadata::read_saturate(self.header).or_else(|| match data_max {
             FitsDataMax::DataMaximum => None,
@@ -169,26 +168,21 @@ impl<'a> FitsHduDescription<'a> {
 
     /// What one full-scale span of the stored integer type measures, in physical units.
     ///
-    /// The pipeline's linear domain is `[0, 1]`, so an integer FITS is divided by the span its own
-    /// `BITPIX` and `BSCALE` declare: `|BSCALE| × (2^bits − 1)`. That maps the FITS unsigned
-    /// convention (`BITPIX = 16`, `BZERO = 2¹⁵`) exactly onto `[0, 1]`, and puts a signed frame on
-    /// `[-0.5, 0.5]` around its own zero. Only the scale is applied, never an offset or a clamp:
-    /// an offset would move a signed frame's zero point, and a clamp would cut the sub-pedestal
-    /// noise tail that the calibration path depends on (see [`crate::io::raw`]'s unclamped
-    /// normalization).
+    /// An integer FITS is divided by `|BSCALE| × (2^bits − 1)` from its own `BITPIX` and `BSCALE`,
+    /// which maps the unsigned convention (`BITPIX = 16`, `BZERO = 2¹⁵`) onto `[0, 1]` and a signed
+    /// frame onto `[-0.5, 0.5]`. Only the scale is applied, never an offset or a clamp: an offset
+    /// would move a signed frame's zero, and a clamp would cut the sub-pedestal noise tail that
+    /// calibration depends on (see [`crate::io::raw`]'s unclamped normalization).
     ///
-    /// A floating-point `BITPIX` declares no full scale, so the only evidence is the header's
-    /// `DATAMAX`: a maximum above [`FLOAT_ADU_DATAMAX_MIN`] means ADU, divided by
-    /// [`FLOAT_ADU_DIVISOR`], Siril's threshold and divisor. Anything else is taken as already
-    /// normalized, PixInsight's default for a float FITS, which keeps a Lumos-written master
-    /// round-tripping.
+    /// A floating-point `BITPIX` declares no full scale, so the only evidence is `DATAMAX`: above
+    /// [`FLOAT_ADU_DATAMAX_MIN`] means ADU, divided by [`FLOAT_ADU_DIVISOR`] (Siril's threshold and
+    /// divisor). Anything else is taken as already normalized, PixInsight's default, which keeps a
+    /// Lumos-written master round-tripping.
     ///
-    /// The divisor comes from the *header*, never from the pixels, which is where this departs
-    /// from Siril: with `DATAMAX` absent it scans the data (three sampled pixels on its
-    /// partial-read path, so its full and partial reads can disagree about one file). A divisor
-    /// read off each frame's own extrema differs frame to frame, which `combine` rejects a frame
-    /// set for. The scan still decides one thing: a frame taken as normalized whose samples reach
-    /// past Siril's threshold is refused ([`SampleScale::verify_normalized`]).
+    /// The divisor comes from the *header*, never the pixels, which departs from Siril: with
+    /// `DATAMAX` absent it scans the data, and a divisor read off each frame's own extrema differs
+    /// frame to frame, which `combine` rejects. The scan still refuses a frame taken as normalized
+    /// whose samples reach past Siril's threshold ([`SampleScale::verify_normalized`]).
     fn sample_scale(&self, float_scale: FitsFloatScale) -> Result<SampleScale, FitsLoadError> {
         let (header, stored, scaling) = (self.header, self.image.bitpix, &self.image.scaling);
         let divided_by = |divisor: f64, origin| SampleScale {
@@ -271,20 +265,17 @@ pub(super) struct FitsDecodePlan {
     pub(super) saturation: Option<f64>,
     pub(super) source_bytes: u64,
     pub(super) decoded_bytes: u64,
-    /// The flag plane the decode builds when the header allows a null or states a saturation
-    /// level.
     flag_plane_bytes: u64,
     pub(super) peak_bytes: u64,
     pub(super) rows_per_chunk: usize,
 }
 
 impl FitsDecodePlan {
-    /// What the decode holds beside the frame it makes, its pixels and its flags: a chunk's words
-    /// and what the reader holds while it reads the image, and the largest of `extensions`, the
-    /// reads of the extensions after it. The sum, not the larger, as what the reader keeps of the
-    /// image while it reads an extension is not tracked. The image's part, counted again, is a
-    /// chunk and the reader's buffers, small beside the frame, and it covers what the reader holds
-    /// for a plain extension, which [`ExtensionChunks::read_bytes`] leaves out.
+    /// What the decode holds beside the frame it makes: a chunk's words and what the reader holds
+    /// while it reads the image, plus the largest of `extensions`' reads. The sum, not the larger,
+    /// as what the reader keeps of the image while it reads an extension is not tracked. It covers
+    /// what the reader holds for a plain extension, which [`ExtensionChunks::read_bytes`] leaves
+    /// out.
     ///
     /// [`ExtensionChunks::read_bytes`]: crate::io::fits::decode::extension_chunks::ExtensionChunks::read_bytes
     pub(super) fn beside_frame_bytes(&self, extensions: &[u64]) -> u64 {
@@ -324,14 +315,10 @@ pub(super) fn chunk_regions(
     })
 }
 
-/// Whether a decode of samples stored as `sample_type` under `scaling` could produce pixels with no
-/// measurement, settled from the header alone.
-///
-/// An integer `BITPIX` produces a null only where a stored sample equals `BLANK`, so a header
-/// carrying no such keyword *proves* there are none — and that is every frame a camera writes. A
-/// floating-point one carries its nulls in-band as IEEE NaN, with nothing in the header to announce
-/// them, so it answers `true` whether or not any are actually there. Wrong only in the direction
-/// that over-reserves.
+/// Whether a decode of samples stored as `sample_type` under `scaling` could produce nulls, settled
+/// from the header alone. An integer `BITPIX` produces one only where a sample equals `BLANK`, so a
+/// header without it proves there are none. A floating-point one carries nulls in-band as NaN with
+/// nothing in the header, so it answers `true` always, wrong only by over-reserving.
 const fn may_carry_nulls(sample_type: SampleType, scaling: &Scaling) -> bool {
     !sample_type.is_integer() || scaling.blank.is_some()
 }
@@ -362,7 +349,6 @@ pub(super) fn overflow(allocation: FitsAllocation) -> FitsLoadError {
     FitsLoadError::from(FitsRefusal::SizeOverflow { allocation })
 }
 
-/// The bytes of `elements` of `element_bytes` each, refused as `allocation` when they overflow.
 fn checked_bytes(
     elements: usize,
     element_bytes: usize,

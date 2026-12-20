@@ -14,8 +14,8 @@ use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use crate::noise::ccd_noise::NoiseAt;
 use glam::USizeVec2;
 
-/// [`NoiseEstimation`] resolved on a frame: the electrons one unit of its samples is worth, or,
-/// without them, the level of zero signal the sky stands on.
+/// [`NoiseEstimation`] resolved on a frame: the electrons one unit of its samples is worth, or the
+/// level of zero signal the sky stands on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum NoiseModel {
     /// The gain: a unit above the sky adds `flat_gain/electrons` of variance.
@@ -55,9 +55,8 @@ impl NoiseModel {
     }
 
     /// The level of zero signal in `metadata`'s frame, in its sample units: a kept pedestal over
-    /// the domain's scale, 0 for a removed one, a bias-calibrated frame or one of no declared
-    /// domain, whose values a caller made from zero.
-    ///
+    /// the domain's scale; 0 for a removed one, a bias-calibrated frame or one of no declared
+    /// domain.
     /// # Errors
     ///
     /// [`CosmicRayError::UnknownPedestal`] for an undeclared pedestal no bias removed.
@@ -76,16 +75,15 @@ impl NoiseModel {
     /// The noise of a pixel whose median-filtered signal is `signal`, against `pixel`'s local
     /// background: the CCD equation ([`NoiseAt`]) on the local σ² and sky, see
     /// [`NoiseEstimation`]. σ is measured at the pixel's own flat, so the background is not
-    /// carried through it again, and is floored at one `f32` step at the sky, so the significance
+    /// carried through it again, and is floored at one `f32` step at the sky so the significance
     /// never divides by zero.
     ///
     /// With a gain, a unit above the sky adds `k = g/electrons`: the flat multiplied the photons'
-    /// count by `g`, and with it their variance per unit. Without one, the CCD model has no source
-    /// term, but a detector without one flags every star's bright core: `k = σ²/sky` stands in,
-    /// the variance a unit adds were the sky photon-limited, `σ² = sky·g/electrons`, with the sky
-    /// taken above the pedestal its values still carry, which holds no photons. Measured at the
-    /// pixel's flat, it holds `g` already; read noise in σ² only raises it, which raises the noise
-    /// and flags fewer pixels, the side a guess has to err on.
+    /// count by `g`, and with it their variance per unit. Without one, `k = σ²/sky` stands in, the
+    /// variance a unit adds were the sky photon-limited, `σ² = sky·g/electrons`, with the sky
+    /// taken above the pedestal, which holds no photons. (A detector with no source term flags
+    /// every star's bright core.) Read noise in σ² only raises `k`, which raises the noise and
+    /// flags fewer pixels, the side a guess has to err on.
     pub(crate) fn noise(self, signal: f32, pixel: PixelBg) -> f32 {
         let local = pixel.local;
         let sigma = local.noise.max(Spread::resolution(local.sky));
@@ -103,15 +101,13 @@ impl NoiseModel {
     }
 }
 
-/// What the noise model reads at one pixel: its color's local background, and the gain a flat
-/// multiplied it by.
+/// What the noise model reads at one pixel: its color's local background, and its flat's gain.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PixelBg {
     pub(crate) local: LocalBg,
     pub(crate) flat_gain: f32,
 }
 
-/// The [`PixelBg`] of every pixel of a frame: its color mesh, and its flat's gain.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PixelBgs<'a> {
     pub(crate) mesh: &'a ColorMesh,
@@ -131,7 +127,7 @@ impl PixelBgs<'_> {
 }
 
 /// Where a detection reads each pixel's background, by flat index into the plane it scans: a whole
-/// plane of the mesh's color 0, or one Bayer phase of a mosaic, of its color.
+/// plane of the mesh's color 0, or one Bayer phase of a mosaic.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum PixelBgSource<'a> {
     Plane {
@@ -144,13 +140,11 @@ pub(crate) enum PixelBgSource<'a> {
         phase: BayerPhase,
         size: USize2,
     },
-    /// One background at every pixel, for a test to scan against.
     #[cfg(test)]
     Flat(PixelBg),
 }
 
 impl PixelBgSource<'_> {
-    /// The background of pixel `idx` of the plane scanned.
     pub(crate) fn at(self, idx: usize) -> PixelBg {
         match self {
             Self::Plane { bgs, size } => bgs.at(0, size.point_of(idx)),

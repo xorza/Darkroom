@@ -26,9 +26,7 @@ pub(super) struct FrameRegistrar<'a> {
     run: &'a AlignStackRun<'a>,
     parking: &'a FrameParking,
     count: usize,
-    /// The descriptor of every light, and so of the sets they warp into.
     desc: PlanarDesc,
-    /// What each warp works in beside its result.
     scratch: WarpScratch,
 }
 
@@ -42,10 +40,8 @@ pub(super) struct LightSet {
     pub(super) reference_stars: Vec<Star>,
 }
 
-/// What became of one light at its registration.
 #[derive(Debug)]
 pub(super) enum Parked {
-    /// The reference, parked unwarped.
     Reference(StoredFrame),
     /// Registered and warped: its warped frame, and the fit it was warped by.
     Registered {
@@ -58,7 +54,6 @@ pub(super) enum Parked {
     Dropped(RegistrationError),
 }
 
-/// One parked light, and its detection funnel.
 #[derive(Debug)]
 pub(super) struct ParkedLight {
     pub(super) parked: Parked,
@@ -105,8 +100,8 @@ impl<'a> FrameRegistrar<'a> {
         })
     }
 
-    /// Register light `idx`, `frame`, warp it into the set its worker carries in `warped`, or a
-    /// new one, and park it. The resident tier keeps the set as the stored frame; the spilled tier
+    /// Register light `idx`, `frame`, warp it into the set its worker carries in `warped`, or a new
+    /// one, and park it. The resident tier keeps the set as the stored frame; the spilled tier
     /// writes it and hands it back to `warped`, so the next light warps into pages already faulted
     /// in.
     ///

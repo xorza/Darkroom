@@ -9,7 +9,6 @@ use crate::json_schema::schema::Schema;
 
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 
-/// A type's schema with every type it refers to, as one JSON document.
 #[derive(Debug, PartialEq)]
 pub struct RootSchema {
     pub schema: Schema,

@@ -11,7 +11,6 @@ pub(crate) struct MaskedPlane<'a> {
     pub(crate) mask: Option<&'a BitBuffer2>,
 }
 
-/// The whole plane, no pixel left out.
 impl<'a> From<&'a Buffer2<f32>> for MaskedPlane<'a> {
     fn from(pixels: &'a Buffer2<f32>) -> Self {
         Self { pixels, mask: None }

@@ -24,8 +24,7 @@ fn black(black: u32) -> BayerDump {
 #[test]
 fn load_invalid_path() {
     let path = Path::new("/nonexistent/path/to/file.raf");
-    // A path that cannot be read is an `Io` error; a readable file libraw
-    // refuses is a `Raw` one, pinned by `load_rejects_invalid_files`.
+    // A path that cannot be read is an `Io` error; a readable file libraw refuses is a `Raw` one.
     let error = load_preview(path, &LoadCtx::default()).unwrap_err();
     assert!(
         matches!(&error, ImageError { path: io_path, kind: LoadError::Io(_) } if io_path == path),
@@ -77,9 +76,9 @@ fn load_rejects_invalid_files() {
             "{case:?}"
         );
 
-        // The rejection happens while libraw is being opened, so the handle exists and has to
-        // free itself on the way out — the failure path most likely to leak the instance. The file
-        // reads back, so what libraw refuses is its contents: a `Raw` error naming the open.
+        // The rejection happens while libraw is being opened, so the handle exists and must free
+        // itself on the way out: the failure path most likely to leak. The file reads back, so
+        // what libraw refuses is its contents: a `Raw` error naming the open.
         let error = load_cfa(&path, &LoadCtx::default()).unwrap_err();
         assert!(
             matches!(
@@ -103,9 +102,9 @@ fn bayer_dump(samples: &Buffer2<u16>, dump: BayerDump) -> Result<UnpackedRaw, Ra
 
 /// The preview is the science frame demosaicked and clamped, bit for bit, and what lies in the
 /// masked margins reaches neither: the same visible samples under black margins and under
-/// saturated ones give the same image, its first rows and columns included. A bright square on a floor near black makes the demosaic
-/// overshoot past 1 and the noise reach below 0 in the science frame; the preview holds both to
-/// `[0, 1]`.
+/// saturated ones give the same image, its first rows and columns included. A bright square on a
+/// floor near black makes the demosaic overshoot past 1 and the noise reach below 0 in the science
+/// frame; the preview holds both to `[0, 1]`.
 #[test]
 fn the_preview_is_the_clamped_science_frame_and_ignores_the_margins() {
     const SIDE: usize = 26;
@@ -189,7 +188,7 @@ fn load_valid_file() {
     assert_eq!(image.desc().channel_count(), 3);
 
     // Every channel is inside the light-frame contract. The demosaic kernels overshoot on their
-    // own, so this is what catches a decode path that stopped clamping their output.
+    // own, so this catches a decode path that stopped clamping their output.
     for c in 0..3 {
         for &pixel in image.channel(c) {
             assert!(
@@ -208,9 +207,9 @@ fn load_valid_file() {
 }
 
 /// LibRaw's own processing hands back the sensor's rows and columns: the visible area's width and
-/// height, not turned by the EXIF orientation nor stretched by the pixel aspect — the settings
-/// the fallback sets. LibRaw turns by the flip it saved at unpack unless `user_flip` overrides it,
-/// and no sample is stored turned, so each is given a portrait one (flip 6, a quarter turn) first.
+/// height, not turned by the EXIF orientation nor stretched by the pixel aspect, as the fallback
+/// sets. LibRaw turns by the flip it saved at unpack unless `user_flip` overrides it, and no
+/// sample is stored turned, so each is given a portrait one (flip 6, a quarter turn) first.
 #[cfg(feature = "real-data")]
 #[test]
 fn the_fallback_keeps_the_sensors_rows_and_columns() {
@@ -289,9 +288,9 @@ fn invalid_camera_white_balance_is_absent() {
     }
 }
 
-/// A channel saturates `LINEAR_MAX_MARGIN` of its span below a stated linear limit that lies above its black
-/// and within `maximum`, and 95% of the way from black to `maximum` otherwise. At black 1000,
-/// maximum 16383:
+/// A channel saturates `LINEAR_MAX_MARGIN` of its span below a stated linear limit that lies
+/// above its black and within `maximum`, and 95% of the way from black to `maximum` otherwise. At
+/// black 1000, maximum 16383:
 /// - linear limit 15000 is one: 15000 − 0.005 × 14000 = 14930;
 /// - 16383, at `maximum` itself: 16383 − 0.005 × 15383 = 16306.085;
 /// - 0, none stated: 1000 + 0.95 × 15383 = 15613.85;
@@ -316,10 +315,9 @@ fn a_stated_linear_limit_sets_the_saturation_level_within_its_bounds() {
     }
 }
 
-/// The raw values settle two flags at decode. LibRaw's `open_bayer`
-/// stands in for a camera file: it sets `zero_is_bad` from `procflags & 2`, `maximum` to
-/// 65536 − 2⁰ = 65535 and black to its argument, here 1000. The saturation level is then
-/// 1000 + 0.95 × (65535 − 1000) = 62308.25.
+/// The raw values settle two flags at decode. LibRaw's `open_bayer` stands in for a camera file:
+/// it sets `zero_is_bad` from `procflags & 2`, `maximum` to 65536 − 2⁰ = 65535 and black to its
+/// argument, here 1000. The saturation level is then 1000 + 0.95 × (65535 − 1000) = 62308.25.
 ///
 /// The 24 × 24 buffer reads 2000 everywhere, under one-pixel margins, except:
 /// - a zero at raw (5, 7), visible (4, 6): `NO_DATA` when the camera says zeros are dead;

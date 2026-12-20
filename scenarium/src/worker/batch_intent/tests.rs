@@ -16,8 +16,7 @@ fn batch_intent(msgs: impl IntoIterator<Item = WorkerMessage>) -> BatchIntent {
     intent
 }
 
-/// A trivially-valid `Update` payload for batch reduction tests, which only inspect the
-/// reduced intent — the program's content is irrelevant.
+/// A trivially-valid `Update` payload; the program's content is irrelevant to batch reduction.
 fn empty_compiled() -> Arc<CompiledGraph> {
     Compiler::default()
         .compile(&GraphSet::default(), &Library::default())
@@ -124,9 +123,8 @@ fn batch_intent_deduplicates_events() {
     );
 }
 
-/// The two cache commands accumulate the same way — unique, in the order
-/// first named — and into *separate* sets, so a batch that evicts one node
-/// and flushes another does both rather than confusing the two.
+/// The two cache commands accumulate the same way, unique and in the order first named, into
+/// separate sets.
 #[test]
 fn batch_intent_accumulates_unique_cache_nodes_in_order() {
     let first = ProgramId::from(NodeId::from_u128(1));
@@ -157,10 +155,8 @@ fn batch_intent_accumulates_unique_cache_nodes_in_order() {
     );
 }
 
-/// A node seed named before a graph op survives only if the program the op
-/// leaves holds it: a run-to-node followed by an edit that deletes the node
-/// asks for nothing, not for a node the install no longer has. A seed named
-/// after the op is kept as named, so an absent one still fails the run.
+/// A node seed named before a graph op survives only if the program the op leaves holds it; one
+/// named after the op is kept as named, so an absent one still fails the run.
 #[test]
 fn batch_intent_graph_op_drops_node_seeds_its_program_lacks() {
     let kept = ProgramId::from(NodeId::from_u128(1));

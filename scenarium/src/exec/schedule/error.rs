@@ -1,11 +1,8 @@
 //! What a run schedule checks about itself.
 //!
-//! Every variant is a broken invariant of the two passes that fill the schedule
-//! — a column that does not span the program, a node placed before the producer
-//! it reads, a seed that is not a root. A caller cannot cause one, so these
-//! surface only through the `is_debug()`-gated
-//! [`validate_debug`](crate::exec::schedule::RunSchedule::validate_debug),
-//! as values a test can assert on.
+//! Every variant is a broken invariant of the two passes that fill the schedule. A caller cannot
+//! cause one, so these surface only through the `is_debug()`-gated
+//! [`validate_debug`](crate::exec::schedule::RunSchedule::validate_debug).
 
 use std::fmt;
 use std::fmt::Display;
@@ -45,7 +42,6 @@ pub(crate) enum RunScheduleValidationError {
     },
 }
 
-/// Which of the schedule's program-spanning columns a length fault names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScheduleCol {
     States,
@@ -55,7 +51,7 @@ pub(crate) enum ScheduleCol {
 }
 
 impl Display for ScheduleCol {
-    /// Lowercase words, so it reads inside the sentence above.
+    /// Lowercase words, so it reads inside the error sentence.
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::States => "states",

@@ -10,8 +10,7 @@ mod image;
 mod node_spec;
 mod random;
 
-// Published surface — only what darkroom consumes. Everything else (config
-// projections, presets, datatypes, the config bridge) stays crate-internal.
+// Published surface: only what darkroom consumes.
 pub use astro::nodes::{MlModelPaths, astro_library};
 pub use fs_watch::fs_watch_library;
 pub use image::display_stretch::{

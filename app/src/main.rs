@@ -1,10 +1,10 @@
 //! The `darkroom` binary: the editor's window, or the editor served to an agent over MCP, as the
 //! command line asks. `darkroom/AGENTS.md`, "The editor harness", holds the decisions.
 
-// One Windows link in every build: a GUI binary, so double-clicking the .exe in Explorer opens the
-// window alone, which joins the terminal that started it (`process::attach_parent_console`). A GUI
-// binary still takes the pipes a parent hands it, as an MCP client does. Tests stay a console
-// binary, as a GUI one hides `cargo test`'s output (rust#67159).
+// One Windows link in every build: a GUI binary, so double-clicking the .exe opens the window
+// alone and it joins the terminal that started it (`process::attach_parent_console`). It still
+// takes the pipes a parent hands it, as an MCP client does. Tests stay a console binary, as a GUI
+// one hides `cargo test`'s output (rust#67159).
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 

@@ -4,8 +4,8 @@
 //! # Decisions
 //!
 //! - **A port's type is inferred when the port is made, then held as its declaration**: the first
-//!   wire names the type, the name and the default, a collapse reads them off each crossing wire,
-//!   and the inspector changes one on request. As Blender's hollow socket. Refused: a type derived
+//!   wire names the type, the name and the default; a collapse reads them off each crossing wire;
+//!   the inspector changes one on request. As Blender's hollow socket. Refused: a type derived
 //!   from the inner wiring on every edit, where removing the last inner wire breaks wires on
 //!   instances in other graphs; a type picked by hand first, as Unreal's Function Input ([material
 //!   function
@@ -91,8 +91,8 @@ pub(crate) enum DataSide {
 }
 
 impl PortEdit {
-    /// The interface this edit leaves of `interface`: the same one for an edit of a port it does
-    /// not hold, as a stale edit is, and for a default its port's type does not take.
+    /// The interface this edit leaves of `interface`: the same one for an edit of a stale port or
+    /// a default its port's type does not take.
     pub(crate) fn apply(self, interface: &Interface) -> Interface {
         let mut ports = interface.ports().clone();
         let mut events = interface.event_ports().clone();
@@ -125,7 +125,6 @@ impl PortEdit {
                         input.data_type = data_type;
                         input.domain = ValueDomain::Any;
                     }
-                    // A default the new type does not take goes with the old type.
                     if Interface::checked(ports.clone()).is_err()
                         && let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port)
                     {
@@ -138,7 +137,6 @@ impl PortEdit {
                         output.data_type = data_type;
                     }
                 }
-                // An event carries no type.
                 InterfaceSide::Events => {}
             },
             Self::Move { side, port, shift } => match side {
@@ -240,10 +238,9 @@ mod tests {
             .collect()
     }
 
-    /// Each edit by exact result: a move swaps one place and stops at the ends, a rename and a
-    /// removal touch the one port, a retype drops a default its type refuses and keeps one it
-    /// takes, a default comes and goes, an add goes last, and an edit of a port the interface
-    /// lacks changes nothing.
+    /// Each edit by exact result: a move swaps one place and stops at the ends, a retype drops a
+    /// default its type refuses and keeps one it takes, an edit of a port the interface lacks
+    /// changes nothing.
     #[test]
     fn each_edit_leaves_the_interface_it_names() {
         let base = interface();
@@ -347,8 +344,8 @@ mod tests {
         );
     }
 
-    /// An event is added at the end of the list, renamed, moved and removed as a data port is;
-    /// the trigger is set, renamed and taken away; and an edit of the data ports keeps them.
+    /// Events are added, renamed, moved and removed as data ports are; the trigger is set,
+    /// renamed and taken away; an edit of the data ports keeps them.
     #[test]
     fn events_and_the_trigger_take_their_edits() {
         use scenarium::EventDecl;

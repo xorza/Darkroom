@@ -9,20 +9,18 @@ pub(crate) struct Rgb {
 }
 
 impl Rgb {
-    /// All channels zero (black).
     pub(crate) const ZERO: Self = Self {
         r: 0.0,
         g: 0.0,
         b: 0.0,
     };
 
-    /// Combined intensity — the unweighted channel mean `(r + g + b) / 3`.
+    /// The unweighted channel mean `(r + g + b) / 3`.
     #[inline]
     pub(crate) const fn intensity(self) -> f32 {
         (self.r + self.g + self.b) * (1.0 / 3.0)
     }
 
-    /// Scale all three channels by `f`.
     #[inline]
     pub(crate) const fn scale(self, f: f32) -> Self {
         Self {
@@ -34,9 +32,8 @@ impl Rgb {
 
     /// This pixel moved to the intensity `target` with its hue kept, in display range: every
     /// channel scaled by `target / intensity`; if one would pass white, all three divided by the
-    /// largest instead of that one clipped, which would shift the hue; a channel below black
-    /// clamped to 0. A pixel with no positive intensity, or a NaN one, has no hue to keep and goes
-    /// black.
+    /// largest, as clipping it would shift the hue; a channel below black clamped to 0. A pixel
+    /// with no positive intensity, or a NaN one, has no hue to keep and goes black.
     #[inline]
     pub(crate) fn with_intensity(self, target: f32) -> Self {
         let intensity = self.intensity();

@@ -6,15 +6,14 @@ use std::panic;
 
 use tokio::task;
 
-/// The runtime shut down before a blocking task ran: tokio drops a queued task then.
+/// The runtime shut down before a blocking task ran, which tokio then drops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the runtime shut down before the blocking task ran")]
 pub struct Shutdown;
 
-/// `body` on the blocking pool of the runtime this is called inside, which grows a thread for it
-/// when every one it has is busy, awaited. A panic in `body` resumes here, as if `body` ran on
-/// the awaiting task: the release build aborts on a panic anyway, so turning one into an error
-/// would only make a debug build differ from it.
+/// `body` on the blocking pool of the runtime this is called inside, awaited. A panic in `body`
+/// resumes here: the release build aborts on a panic anyway, so turning one into an error would
+/// only make a debug build differ.
 ///
 /// # Errors
 ///
@@ -39,7 +38,6 @@ mod tests {
 
     use crate::task::run_blocking;
 
-    /// A body's value comes back, and its panic resumes on the awaiting task with its payload.
     #[test]
     fn a_blocking_body_returns_its_value_or_resumes_its_panic() {
         let runtime = Builder::new_current_thread().build().unwrap();

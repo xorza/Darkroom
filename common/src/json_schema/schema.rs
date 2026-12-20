@@ -3,7 +3,6 @@
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
-/// What a value may be, and what it is for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Schema {
     pub shape: Shape,
@@ -11,12 +10,10 @@ pub struct Schema {
     pub description: Option<&'static str>,
 }
 
-/// The values a [`Schema`] takes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
     String,
     Boolean,
-    /// A whole number from `minimum`, of the width `format` names.
     Integer {
         format: &'static str,
         minimum: u64,
@@ -24,7 +21,6 @@ pub enum Shape {
     Number {
         format: &'static str,
     },
-    /// An array of `len` items, or of any number.
     Array {
         items: Box<Schema>,
         len: Option<usize>,
@@ -32,16 +28,12 @@ pub enum Shape {
     Object(ObjectShape),
     /// One string of a fixed set.
     Names(Vec<&'static str>),
-    /// One string alone.
     Name(&'static str),
     OneOf(Vec<Schema>),
-    /// `null`, or a value of the schema.
     Nullable(Box<Schema>),
-    /// A type of the document's [`Definitions`](crate::json_schema::Definitions).
     Reference(&'static str),
 }
 
-/// An object of named properties.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectShape {
     pub properties: Vec<Property>,
@@ -64,7 +56,6 @@ impl Schema {
         }
     }
 
-    /// This schema with `description`, or with the one it has for `None`.
     #[must_use]
     pub fn described(self, description: Option<&'static str>) -> Self {
         Self {
@@ -95,7 +86,6 @@ impl Schema {
         }))
     }
 
-    /// Write this schema's keywords into `map`.
     pub(crate) fn serialize_keywords<M: SerializeMap>(&self, map: &mut M) -> Result<(), M::Error> {
         if let Some(description) = self.description {
             map.serialize_entry("description", description)?;
@@ -108,7 +98,6 @@ impl Schema {
 }
 
 impl Shape {
-    /// The `type` keyword's word, for a shape that is of one JSON type.
     const fn type_name(&self) -> Option<&'static str> {
         match self {
             Self::String | Self::Names(_) | Self::Name(_) => Some("string"),
@@ -139,7 +128,6 @@ impl Shape {
         }
     }
 
-    /// Write the keywords past `type` into `map`.
     fn serialize_constraints<M: SerializeMap>(&self, map: &mut M) -> Result<(), M::Error> {
         match self {
             Self::String | Self::Boolean => {}
@@ -199,7 +187,6 @@ impl Serialize for Schema {
     }
 }
 
-/// Properties as the object they are in JSON.
 struct Properties<'a>(&'a [Property]);
 
 impl Serialize for Properties<'_> {

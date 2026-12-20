@@ -1,5 +1,5 @@
 //! The calibration stage: the masters a session's darks, flats and biases stack into, and what
-//! they take from each light — the dark signal, the vignetting, the defects and the cosmic rays.
+//! they take from each light: dark signal, vignetting, defects and cosmic rays.
 
 pub(crate) mod bundle;
 pub(crate) mod calibration_component;

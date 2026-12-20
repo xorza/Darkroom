@@ -14,17 +14,15 @@ use crate::worker::run_summary::RunSummary;
 pub enum WorkerReport {
     Installed {
         compiled: Arc<CompiledGraph>,
-        /// What the runtime cache holds once its slots have been reconciled onto `compiled`. An
-        /// install changes the cache size too: a program that dropped nodes frees their values,
-        /// which a host told only by completed runs would not see until another run.
+        /// What the runtime cache holds once its slots are reconciled onto `compiled`. An install
+        /// changes it too, which a host told only by completed runs would not see until another
+        /// run.
         cache_ram: RamUsage,
     },
     /// The engine was emptied: no program, no cache, so no footprint is carried.
     Cleared,
     Error(WorkerError),
-    /// What the worker is doing changed.
     Activity(WorkerActivity),
-    /// A node's lambda started or finished, as the run reaches it.
     Progress {
         program_id: ProgramId,
         phase: RunPhase,
@@ -43,19 +41,17 @@ pub enum WorkerMessage {
     EvictCache {
         program_ids: Vec<ProgramId>,
     },
-    /// Persist these nodes' resident disk-backed values now, rather than waiting
-    /// for a run that recomputes them. Raised when a node's cache mode gains its
-    /// disk bit while a value is already in RAM.
+    /// Persist these nodes' resident disk-backed values now rather than waiting for a run. Raised
+    /// when a node's cache mode gains its disk bit while a value is in RAM.
     FlushCache {
         program_ids: Vec<ProgramId>,
     },
-    /// The same, over every installed node: what a store owes values computed while there was
+    /// The same over every installed node: what a store owes values computed while there was
     /// nowhere to persist them, as for an unsaved document just given a root.
     ///
-    /// Asked for rather than inferred from [`Self::SetDiskStore`]: a store is replaced when a
-    /// document is opened, closed, or saved elsewhere, and only the host knows which left values
-    /// owing a blob. A worker guessing wrote the *outgoing* document's values into the
-    /// *incoming* document's root, under ids nothing there would read.
+    /// Asked for, not inferred from [`Self::SetDiskStore`]: a store is replaced when a document is
+    /// opened, closed or saved elsewhere, and only the host knows which left values owing a blob. A
+    /// worker guessing wrote the *outgoing* document's values into the *incoming* root.
     FlushAllCaches,
     /// Attach the store the cache persists to and serves from. Attaching alone
     /// writes nothing; see [`Self::FlushAllCaches`].
@@ -64,12 +60,10 @@ pub enum WorkerMessage {
     /// while memory allows are dropped, the least recently used first, while the memory the
     /// process can still allocate is under it. Zero keeps them all.
     SetRamHeadroom(u64),
-    /// Run every sink of the installed program.
     RunSinks,
-    /// Run these nodes of the installed program and deliver every output —
-    /// "run to this node". A disabled node named here runs for this run; one
-    /// the program does not hold fails the run, unless a later `Update` or
-    /// `Clear` in the same batch replaced the program it was named against.
+    /// Run these nodes of the installed program and deliver every output, as "run to this node". A
+    /// disabled node named here runs for this run; one the program does not hold fails the run,
+    /// unless a later `Update` or `Clear` in the batch replaced the program.
     RunNodes {
         program_ids: Vec<ProgramId>,
     },

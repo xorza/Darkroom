@@ -1,9 +1,7 @@
-//! What darkroom answers about each dock tab: its label and the view it
-//! draws.
+//! What darkroom answers about each dock tab: its label and the view it draws.
 //!
-//! The dock itself is palantir's ([`palantir::DockView`]); this is the
-//! whole of darkroom's side of it. Adding a pane *kind* is a new arm in
-//! [`tab_label`] and one in [`DockPanes::body`], and nothing else.
+//! The dock itself is palantir's ([`palantir::DockView`]). Adding a pane kind is a new arm in
+//! [`tab_label`] and one in [`DockPanes::body`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -35,19 +33,16 @@ use crate::gui::pane::reference;
 use crate::gui::widgets::format;
 
 /// Everything a pane's body needs, borrowed for one record pass.
-///
-/// A bundle rather than closures, which would each capture the same borrows.
 #[derive(Debug)]
 pub(crate) struct DockPanes<'a> {
     pub(crate) stage: Stage<'a, DocCtx<'a>>,
-    /// One canvas per graph a tab shows; see `MainWindow::graph_panes`.
     pub(crate) graph_panes: &'a mut BTreeMap<GraphId, GraphUi>,
     pub(crate) image_viewers: &'a mut HashMap<ViewTarget, ImageViewer>,
     pub(crate) preferences: &'a mut Preferences,
 }
 
 /// The name a tab's chip shows, written on demand: a compound's pane names the compound, and an
-/// inspector held on a node names it, the node's graph resolved against `library`.
+/// inspector held on a node names it, resolved against `library`.
 pub(crate) fn tab_label<'a>(
     document: &'a Document,
     library: &'a Library,
@@ -85,15 +80,10 @@ pub(crate) fn tab_label<'a>(
     }
 }
 
-/// A tab chip's name, as [`tab_label`] gives it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum TabLabel<'a> {
     Plain(&'a str),
-    /// A pane held on the node of this name.
-    Held {
-        pane: PaneKind,
-        name: &'a str,
-    },
+    Held { pane: PaneKind, name: &'a str },
 }
 
 impl Display for TabLabel<'_> {
@@ -188,8 +178,7 @@ impl DockTabs for DockPanes<'_> {
     /// A compound's tab renames it in place: a double click on the chip, or Rename in its menu,
     /// opens an editor of the name, as Excel's sheet tab does
     /// ([rename a worksheet](https://support.microsoft.com/en-us/office/rename-a-worksheet-3f1f7148-ee83-404d-8ef0-9ff99fbad1f9)).
-    /// Enter or a blur commits, Escape keeps the name; the chip keeps its click, drag and close
-    /// button around the editor.
+    /// Enter or a blur commits, Escape keeps the name.
     fn chip(&mut self, ui: &mut Ui, tab: TabRef, chip: &TabChip) {
         let TabRef::Graph(GraphId::Compound(compound)) = tab else {
             chip.show_label(ui);
@@ -224,18 +213,15 @@ impl DockTabs for DockPanes<'_> {
         }
     }
 
-    /// Every tab has a menu: the splits for any, and Rename for a compound's.
     fn has_tab_menu(&mut self, _tab: TabRef) -> bool {
         true
     }
 
-    /// Every tab except the pinned main graph carries a close button.
     fn closable(&mut self, tab: TabRef) -> bool {
         tab != TabRef::Graph(GraphId::Main)
     }
 
-    /// The keyboard-free, discoverable route to the same split a chip
-    /// drag performs.
+    /// The keyboard-free route to the split a chip drag performs.
     fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<'_, TabRef>) {
         if let TabRef::Graph(GraphId::Compound(compound)) = menu.tab
             && MenuItem::new("Rename").show(ui).left.clicked()

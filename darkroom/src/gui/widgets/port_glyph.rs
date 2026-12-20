@@ -39,17 +39,18 @@ struct Painted {
     fill: RgbaF32,
 }
 
-/// One port-terminal glyph: the circle a data port paints as, or the triangle an event or a
-/// trigger paints as, laid out in flow. Builder chain ending in [`show`](Self::show), like a palantir widget.
+/// One port-terminal glyph: the circle a data port paints as, or the triangle an event or a trigger
+/// paints as, laid out in flow. Builder chain ending in [`show`](Self::show), like a palantir
+/// widget.
 ///
-/// Domain-agnostic like the rest of `widgets`: the caller supplies the id, size, colors and
-/// tooltip, and maps the returned clicks onto its own intent. The glyph owns the
-/// [`HIT_SCALE`]-grown sensing box, `CLICK | DRAG` so it intercepts the press before the node
-/// body under it and can latch a wire drag, and the tooltip recorded after it.
+/// Domain-agnostic: the caller supplies the id, size, colors and tooltip, and maps the returned
+/// clicks onto its own intent. The glyph owns the [`HIT_SCALE`]-grown sensing box, `CLICK | DRAG`
+/// so it intercepts the press before the node body and can latch a wire drag, and the tooltip
+/// recorded after it.
 ///
-/// The explicit `wid` is not optional: these ids are reconstructed from domain
-/// coordinates by passes that never record the glyph (the geometry rebuild,
-/// the snap scans), so they must not drift with the parent structure.
+/// The explicit `wid` is not optional: these ids are reconstructed from domain coordinates by
+/// passes that never record the glyph (the geometry rebuild, the snap scans), so they must not
+/// drift with the parent structure.
 #[derive(Debug)]
 pub(crate) struct PortGlyph<'a> {
     wid: WidgetId,
@@ -61,7 +62,6 @@ pub(crate) struct PortGlyph<'a> {
 }
 
 impl<'a> PortGlyph<'a> {
-    /// A data port's circle, `diameter` across, inked `fill`.
     pub(crate) const fn circle(wid: WidgetId, diameter: f32, fill: RgbaF32) -> Self {
         Self::new(
             wid,
@@ -98,8 +98,8 @@ impl<'a> PortGlyph<'a> {
         }
     }
 
-    /// Ring a circle with an annulus strictly outside its fill. Ignored by
-    /// [`arrow`](Self::arrow). Default: no ring.
+    /// Ring a circle with an annulus strictly outside its fill. Ignored by [`arrow`](Self::arrow).
+    /// Default: no ring.
     pub(crate) const fn outline(mut self, color: RgbaF32) -> Self {
         if let GlyphShape::Circle { outline, .. } = &mut self.glyph.shape {
             *outline = Some(color);
@@ -117,19 +117,17 @@ impl<'a> PortGlyph<'a> {
         self
     }
 
-    /// Lay the glyph out in flow with `margin`. The hit-box growth is folded
-    /// back out of it, so node layout and the glyph's own position are
-    /// unchanged and only the hover/grab area grows. Default: no margin.
+    /// Lay the glyph out in flow with `margin`, the hit-box growth folded back out so layout and
+    /// the glyph's position are unchanged and only the hover/grab area grows. Default: no margin.
     pub(crate) const fn margin(mut self, margin: Spacing) -> Self {
         self.margin = margin;
         self
     }
 
-    /// Hover tooltip. `None` (the default) records none — which is what a
-    /// port off the hovered node passes, since only that node builds tooltips.
-    /// A `&'static str` stays borrowed until the bubble records; an
-    /// [`InternedStr`](palantir::InternedStr) from [`fmt!`](palantir::fmt) is
-    /// already in the record pass's text arena.
+    /// Hover tooltip; `None` (the default) records none, as a port off the hovered node passes,
+    /// since only that node builds tooltips. A `&'static str` stays borrowed until the bubble
+    /// records; an [`InternedStr`](palantir::InternedStr) from [`fmt!`](palantir::fmt) is already
+    /// in the record pass's text arena.
     pub(crate) fn tooltip(mut self, tooltip: Option<impl Into<TextInput<'a>>>) -> Self {
         self.tooltip = tooltip.map(Into::into);
         self
@@ -171,12 +169,10 @@ pub(crate) const fn enlarged_diameter(base: f32, ring: f32) -> f32 {
 }
 
 impl Painted {
-    /// Side of the sensing box.
     const fn hit(self) -> f32 {
         self.size * HIT_SCALE
     }
 
-    /// Half the growth — the painted glyph's offset within the grown box.
     const fn inset(self) -> f32 {
         (self.hit() - self.size) * 0.5
     }

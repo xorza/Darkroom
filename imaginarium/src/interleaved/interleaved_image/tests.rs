@@ -54,7 +54,6 @@ fn byte_vectors_are_reused_where_the_layout_allows() {
     }
 }
 
-/// The same format is a move-through: the very same allocation comes back.
 #[test]
 fn convert_to_the_same_format_keeps_the_allocation() {
     let image = create_test_image(ColorFormat::RGBA_U16, USize2::new(3, 2), 0);
@@ -95,8 +94,8 @@ fn planes_interleave_into_the_format_they_spell() {
     assert_eq!(plane.pixels().as_ptr().cast::<u8>(), pointer);
 }
 
-/// Interleaving planes is parallel work, so a parallel loop's body that converts them panics, as
-/// `common::par` refuses nested work; at top level the same conversion returns the image.
+/// Interleaving planes is parallel work, so a loop body that converts them panics, as
+/// `common::par` refuses nested work; at top level the conversion returns the image.
 #[test]
 #[should_panic(expected = "a parallel loop's body starts no parallel work")]
 fn planes_converted_in_a_parallel_body_panic() {

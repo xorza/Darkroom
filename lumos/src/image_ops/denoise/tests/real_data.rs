@@ -1,6 +1,6 @@
 //! Real-data denoising: load the bundled stacked light frame, neutralize its background, denoise in
-//! the linear domain, then stretch and SCNR into a viewable image — saving only the final result.
-//! Gated behind the `real-data` feature.
+//! the linear domain, then stretch and SCNR into a viewable image. Gated behind the `real-data`
+//! feature.
 
 use crate::image::linear_image::LinearImage;
 use crate::image_ops::color_calibration::neutralize_bg::NeutralizeBg;
@@ -10,17 +10,15 @@ use crate::image_ops::stretch::Stretch;
 use crate::internals::{init_tracing, real_data, visual};
 use crate::math::statistics::median_mad::MedianMad;
 
-/// Robust high-frequency noise of a channel: the MAD-sigma of adjacent-pixel differences. Slow
-/// gradients and extended signal cancel in the difference, so this isolates the pixel-scale noise
-/// that denoising removes (unlike a global sigma, which is dominated by real structure).
+/// Robust high-frequency noise of a channel: the MAD-sigma of adjacent-pixel differences, which
+/// isolates pixel-scale noise (a global sigma is dominated by real structure).
 fn highfreq_noise(image: &LinearImage, channel: usize) -> f32 {
     let buf = image.channel(channel).clone();
     let width = buf.width();
     let px = buf.pixels();
     let n = px.len();
     let stride = (n / 500_000).max(1);
-    // `i % width != width - 1` keeps the difference within a row (no wrap), which also guarantees
-    // `i + 1 < n` since the final pixel is always a last-column pixel.
+    // `i % width != width - 1` keeps the difference within a row and guarantees `i + 1 < n`.
     let mut diffs: Vec<f32> = (0..n)
         .step_by(stride)
         .filter(|&i| i % width != width - 1)
@@ -35,7 +33,6 @@ fn denoise_reduces_linear_noise() {
 
     let mut img = real_data::linear_master();
 
-    // Neutralize the background first so denoising runs on color-calibrated linear data.
     NeutralizeBg.apply(&mut img).unwrap();
 
     let before: Vec<f32> = (0..3).map(|c| highfreq_noise(&img, c)).collect();

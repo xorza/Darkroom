@@ -8,8 +8,7 @@ use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::registration::triangle::triangle_config::TriangleConfig;
 
 /// The most stars matching takes from a catalog: the brightest 2000 over-determine any model a
-/// registration fits many times over, and the triangles each star builds with its neighbours, and
-/// the votes they cast, grow with every star past them.
+/// registration fits many times over, while the triangles and votes grow with every star past them.
 pub const MAX_STARS: usize = 2000;
 
 /// Configuration for the star-matching stage.
@@ -19,7 +18,6 @@ pub struct RegistrationMatchingConfig {
     pub max_stars: usize,
     /// Minimum matched star pairs to accept. Default: 8.
     pub min_matches: usize,
-    /// Triangle-invariant matching configuration.
     pub triangle: TriangleConfig,
 }
 
@@ -94,10 +92,8 @@ pub struct RegistrationConfig {
     /// model and take the one of lowest GRIC. Default: `Auto` with no correction.
     pub model: TransformModel,
 
-    /// Star selection, acceptance gates, and triangle matching.
     pub matching: RegistrationMatchingConfig,
 
-    /// Robust transform-estimation configuration.
     pub ransac: RansacConfig,
 
     /// Maximum acceptable RMS error in pixels. Default: 2.0.
@@ -116,7 +112,7 @@ impl Default for RegistrationConfig {
 }
 
 impl RegistrationConfig {
-    /// Fast configuration: fewer iterations, lower quality, faster.
+    /// Fewer iterations and stars, no local optimization.
     pub fn fast() -> Self {
         Self {
             ransac: RansacConfig {
@@ -132,7 +128,7 @@ impl RegistrationConfig {
         }
     }
 
-    /// Precise configuration: more iterations, SIP correction enabled.
+    /// More iterations, SIP distortion correction.
     pub fn precise() -> Self {
         Self {
             ransac: RansacConfig {
@@ -146,8 +142,8 @@ impl RegistrationConfig {
         }
     }
 
-    /// Wide-field configuration: handles lens distortion, by a SIP correction under the model GRIC
-    /// chooses up to an affine map.
+    /// Wide-field configuration: lens distortion handled by a SIP correction under the model GRIC
+    /// chooses, up to an affine map.
     pub fn wide_field() -> Self {
         Self {
             model: TransformModel::WithSip(ModelChoice::Auto, SipConfig::default()),
@@ -162,10 +158,8 @@ impl RegistrationConfig {
 
     /// Precise wide-field configuration: high accuracy with lens distortion handling.
     ///
-    /// Builds on [`Self::wide_field`] (SIP up to an affine map, unlimited rotation/scale) and takes
-    /// its iteration budget and RMS gate from [`Self::precise`], with extra stars, tighter matching
-    /// and stricter confidence of its own.
-    ///
+    /// Builds on [`Self::wide_field`] and takes its iteration budget and RMS gate from
+    /// [`Self::precise`], with extra stars, tighter matching and stricter confidence of its own.
     /// Both bases are read, not copied, so the preset cannot drift from them.
     pub fn precise_wide_field() -> Self {
         let precise = Self::precise();
@@ -189,10 +183,10 @@ impl RegistrationConfig {
         }
     }
 
-    /// For frames of another plate scale or orientation than the reference: RANSAC takes any
-    /// rotation and a scale from half to twice the reference's, where the default holds both near
-    /// the reference's — a second camera, a focal reducer, a meridian flip of a rotated camera. It
-    /// changes nothing else.
+    /// For frames of another plate scale or orientation than the reference (a second camera, a
+    /// focal reducer, a meridian flip of a rotated camera): RANSAC takes any rotation and a scale
+    /// from half to twice the reference's, where the default holds both near it. Changes nothing
+    /// else.
     pub fn wide_scale() -> Self {
         Self {
             ransac: RansacConfig {
@@ -204,7 +198,6 @@ impl RegistrationConfig {
         }
     }
 
-    /// Validate all configuration parameters, returning the first offending field.
     pub(crate) fn validate(&self) -> Result<(), InvalidConfigField> {
         self.matching.validate(self.model)?;
         self.ransac.validate()?;

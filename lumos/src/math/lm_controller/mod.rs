@@ -5,8 +5,7 @@ use common::Libm;
 /// One step's normal equations: the Hessian `JᵀWJ`, the gradient `JᵀW·r` with `r` the data less
 /// the model, and χ².
 ///
-/// Accumulation fills the Hessian's upper triangle only; [`Self::mirror_lower_triangle`] completes
-/// it once the last sample has been added.
+/// Accumulation fills the upper triangle only; [`Self::mirror_lower_triangle`] completes it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NormalEquations<const N: usize> {
     pub(crate) hessian: [[f64; N]; N],
@@ -15,7 +14,6 @@ pub(crate) struct NormalEquations<const N: usize> {
 }
 
 impl<const N: usize> NormalEquations<N> {
-    /// Copy the accumulated upper triangle into the lower one, making the Hessian symmetric.
     pub(crate) fn mirror_lower_triangle(&mut self) {
         for i in 1..N {
             for j in 0..i {
@@ -41,7 +39,6 @@ pub(crate) trait LmProblem<const N: usize> {
 pub(crate) struct LmFit<const N: usize> {
     pub(crate) params: [f64; N],
     pub(crate) chi2: f64,
-    /// The steps the fit took.
     #[cfg_attr(
         not(test),
         expect(
@@ -65,17 +62,17 @@ pub(crate) struct LmFit<const N: usize> {
 /// - The gain ratio `ρ` of the actual to the predicted decrease of χ² sets λ by Nielsen's rule:
 ///   an accepted step multiplies it by `max(⅓, 1 − (2ρ − 1)³)`, a rejected one by `ν`, which
 ///   doubles on every rejection in a row.
-/// - The fit has converged when a step is negligible, `‖D⁻¹·δ‖ ≤ step_tolerance·‖D⁻¹·x‖` — either
-///   an accepted step or the undamped Gauss–Newton step from the current point, which no damping
-///   shortens; or when that Gauss–Newton step would lower χ² by at most `chi2_tolerance·χ²`, an
-///   error of at most `√chi2_tolerance` of `√χ²` in the scaled units, where the rounding of χ²
-///   stops a fit of a model the data do not follow exactly; or when the gradient is orthogonal to
-///   the residuals: every scaled component `g_i / √(H_ii·χ²)`, the cosine between the residuals
-///   and a column of the Jacobian, is at most `gradient_tolerance`. In the scaled coordinates
-///   every parameter is in units of √χ², so the norms compare like with like at any scale of the
-///   data; a parameter near zero is judged against the whole vector, as Madsen, Nielsen and
-///   Tingleff state the test. On noise-free data χ² at the solution sits at rounding level, and
-///   the Gauss–Newton step is then negligible.
+/// - The fit has converged when any of three tests holds. A step is negligible,
+///   `‖D⁻¹·δ‖ ≤ step_tolerance·‖D⁻¹·x‖`, whether an accepted step or the undamped Gauss–Newton step
+///   from the current point, which no damping shortens. That Gauss–Newton step would lower χ² by
+///   at most `chi2_tolerance·χ²`, an error of at most `√chi2_tolerance` of `√χ²` in the scaled
+///   units, where the rounding of χ² stops a fit of a model the data do not follow exactly. Or the
+///   gradient is orthogonal to the residuals: every scaled component `g_i / √(H_ii·χ²)`, the
+///   cosine between the residuals and a Jacobian column, is at most `gradient_tolerance`.
+/// - In the scaled coordinates every parameter is in units of √χ², so the norms compare at any
+///   scale of the data; a parameter near zero is judged against the whole vector, as Madsen,
+///   Nielsen and Tingleff state the test. On noise-free data χ² at the solution sits at rounding
+///   level, and the Gauss–Newton step is then negligible.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LmController {
     pub(crate) max_iterations: usize,
@@ -92,7 +89,6 @@ const INITIAL_DAMPING: f64 = 1e-3;
 const MAX_DAMPING: f64 = 1e16;
 
 impl LmController {
-    /// The settings every fit in the crate runs with.
     pub(crate) const STANDARD: Self = Self {
         max_iterations: 50,
         step_tolerance: 1e-10,

@@ -9,19 +9,18 @@ use crate::math::statistics::clipped_stats::{ClippedStats, SigmaClip};
 const BG_KAPPA: f32 = 2.5;
 const BG_ITERATIONS: usize = 5;
 
-/// Neutralize the per-channel sky background so the background is a neutral gray (R=G=B).
+/// Neutralize the per-channel sky background so it is neutral gray (R=G=B).
 ///
 /// Estimates each channel's background as a sigma-clipped median, then additively shifts every
-/// channel to the darkest channel's level: `IN_x = I_x − BI_x + min(BI_R, BI_G, BI_B)`. A
-/// linear-domain operation — run after gradient/background extraction and before the stretch.
-/// Additive, so it preserves signal *above* the background (and may push faint pixels slightly
-/// negative, which the stretch's black point absorbs). No-op on mono.
+/// channel to the darkest channel's level: `IN_x = I_x − BI_x + min(BI_R, BI_G, BI_B)`.
+/// Linear-domain: run after background extraction and before the stretch. Additive, so it
+/// preserves signal above the background (faint pixels may go slightly negative, which the
+/// stretch's black point absorbs). No-op on mono.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NeutralizeBg;
 
 impl NeutralizeBg {
-    /// Neutralize `image`'s background in place. A no-op on mono, which has no channels to
-    /// bring to a common level.
+    /// Neutralize `image`'s background in place. A no-op on mono.
     ///
     /// # Errors
     /// [`OpError::NoData`] when every pixel of the image holds a fill.

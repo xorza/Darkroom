@@ -1,5 +1,5 @@
-//! [`Moments`]: the weighted moments of matched positions that the Procrustes and affine fits are
-//! solved from.
+//! [`Moments`]: the weighted moments of matched positions the Procrustes and affine fits solve
+//! from.
 
 use common::Libm;
 use glam::DVec2;
@@ -7,7 +7,6 @@ use glam::DVec2;
 use crate::registration::estimate::{Pair, Pairs};
 use crate::registration::transform::Transform;
 
-/// Weighted first and second moments of the pairs about their weighted centroids.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Moments {
     reference_centroid: DVec2,
@@ -28,7 +27,6 @@ pub(super) enum Scale {
 }
 
 impl Moments {
-    /// The moments of `pairs`, in two passes over them: the centroids, then the centred sums.
     pub(super) fn of(pairs: Pairs<'_>) -> Self {
         let mut total = 0.0;
         let mut reference_sum = DVec2::ZERO;
@@ -74,13 +72,13 @@ impl Moments {
     }
 
     /// Weighted Procrustes: the rotation from the weighted cross-covariance, the scale (when
-    /// fitted) from it over the weighted reference spread, and the translation that carries the
+    /// fitted) from it over the weighted reference spread, and the translation carrying the
     /// weighted centroids onto each other. Exact for isotropic per-pair weights.
     ///
-    /// Degenerate when the reference points' spread about their centroid is at most `ε` times
-    /// their spread about the origin: their offsets from the centroid then hold fewer than half
-    /// the digits of their positions, and the rotation is set by rounding. A fitted scale must be
-    /// positive: a negative one is a half-turn the angle already holds.
+    /// Degenerate when the reference spread about its centroid is at most `ε` times its spread
+    /// about the origin: the offsets then hold fewer than half the digits of the positions, and
+    /// the rotation is set by rounding. A fitted scale must be positive; a negative one is a
+    /// half-turn the angle already holds.
     pub(super) fn procrustes(&self, scale: Scale) -> Option<Transform> {
         let [xx, xy, yx, yy] = self.cross;
         let spread = self.covariance[0] + self.covariance[2];
@@ -112,8 +110,8 @@ impl Moments {
     }
 
     /// The weighted affine map `t̃ = A·r̃` of the centred positions, `A = S·C⁻¹` from the
-    /// cross-covariance `S` and the reference covariance `C`, and the translation that carries the
-    /// weighted centroids onto each other: the weighted least-squares solution, exactly.
+    /// cross-covariance `S` and the reference covariance `C`, and the translation carrying the
+    /// weighted centroids onto each other: the exact weighted least-squares solution.
     ///
     /// Degenerate when `det C ≤ √ε·(tr C)²`. For the 2 × 2 covariance `det C / (tr C)²` is
     /// `κ/(1 + κ)²`, about `1/κ`, so the rule refuses a condition number `κ` past `1/√ε`, where `A`

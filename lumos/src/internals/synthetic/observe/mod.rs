@@ -1,11 +1,10 @@
-//! A single simulated exposure: map a [`Scene`] through a [`Camera`] and an [`Observation`]
-//! geometry into a raw frame, capturing the per-frame ground truth a lumos stage is graded on.
+//! A single simulated exposure: maps a [`Scene`] through a [`Camera`] and an [`Observation`] into a
+//! raw frame plus the ground truth a lumos stage is graded on.
 //!
-//! Render applies layers in the physical order light accumulates (the ccdproc CCD equation):
-//! geometry → PSF + background (the clean signal) → flat → shot noise → dark current → dead
-//! pixels → bias → read noise → hot pixels → saturate. A dead pixel collects nothing, so it reads
-//! the bias and the read noise like any other at readout. A noiseless [`Camera::ideal`] collapses
-//! this to the clean image, so the *same* code path produces both the stimulus and its truth.
+//! Render applies layers in the physical order (the ccdproc CCD equation): geometry → PSF +
+//! background (the clean signal) → flat → shot noise → dark current → dead pixels → bias → read
+//! noise → hot pixels → saturate. A dead pixel collects nothing, so it reads the bias and read
+//! noise. A noiseless [`Camera::ideal`] collapses this to the clean image through the same code.
 
 use common::Buffer2;
 use glam::{DVec2, USizeVec2};
@@ -27,7 +26,6 @@ pub(crate) struct Observation {
     pub(crate) exposure_s: f32,
     /// Per-frame PSF width scale (seeing jitter); 1.0 == nominal.
     pub(crate) seeing_scale: f32,
-    /// Seed for this frame's noise streams.
     pub(crate) seed: u64,
 }
 
@@ -62,7 +60,6 @@ pub(crate) struct FrameTruth {
     pub(crate) cosmic_rays: Vec<USizeVec2>,
 }
 
-/// A rendered frame plus its ground truth.
 #[derive(Debug, Clone)]
 pub(crate) struct SimFrame {
     pub(crate) image: LinearImage,

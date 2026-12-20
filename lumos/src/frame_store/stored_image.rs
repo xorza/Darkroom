@@ -39,9 +39,9 @@ pub(crate) struct StoredFlags {
 }
 
 impl StoredImage {
-    /// `image`'s channels, `flags` and own flat gain written to `sink` and mapped back, a shared
-    /// gain kept as the handle the run holds: `flags` are
-    /// the image's own, or none when the frame does not keep them.
+    /// `image`'s channels, `flags` (the image's own, or none when the frame does not keep them) and
+    /// own flat gain written to `sink` and mapped back, a shared gain kept as the handle the run
+    /// holds.
     pub(crate) fn write(
         image: &Frame<impl Samples>,
         flags: Option<&PixelFlags>,

@@ -1,21 +1,17 @@
 //! Row, column and 2D convolution as vector kernels.
 //!
-//! The row kernel keeps each lane's sum in a register across the taps. The column and 2D kernels
-//! run tap by tap instead: they zero the output row, then add `input · weight` for one tap across
-//! the whole row before they take the next, so their inner loop is a stream of independent vectors
-//! with no window or mirror arithmetic. Every pixel sums its taps in the scalar order with an
-//! unfused multiply then add, so each kernel is bit-identical to the scalar reference: the
-//! threshold that reads the filtered image is itself unfused to be exact at `px == threshold`,
-//! which a fused sum here would undo. The pixels whose window crosses an edge take the scalar
-//! per-pixel form.
+//! The row kernel keeps each lane's sum in a register across the taps; the column and 2D kernels
+//! add one tap across the whole row at a time. Every pixel sums its taps in the scalar order with
+//! an unfused multiply then add, so each kernel is bit-identical to the scalar reference. The
+//! threshold that reads the filtered image is unfused to be exact at `px == threshold`, which a
+//! fused sum would undo. Pixels whose window crosses an edge take the scalar per-pixel form.
 
 use common::USize2;
 use glam::USizeVec2;
 use simd::{F32_LANES, F32x8, Isa, Kernel};
 
-/// The rows a column or 2D convolution reads its taps from: whole rows of an image of `size`, image
-/// row `n` in slot `n` modulo the slots held. A ring of a filter's tap count holds every row a band
-/// of output reads; a whole image is the ring of all its rows.
+/// The rows a column or 2D convolution reads: image row `n` lives in slot `n` modulo the slots
+/// held, so a ring of the filter's tap count holds every row a band of output reads.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RowRing<'a> {
     rows: &'a [f32],
@@ -23,7 +19,6 @@ pub(super) struct RowRing<'a> {
 }
 
 impl<'a> RowRing<'a> {
-    /// `rows`, whole rows of an image of `size`.
     pub(super) fn new(rows: &'a [f32], size: USize2) -> Self {
         debug_assert!(
             !rows.is_empty() && rows.len().is_multiple_of(size.width),
@@ -59,7 +54,6 @@ impl<'a> Kernel2d<'a> {
         Self { weights, size }
     }
 
-    /// Side length in taps.
     #[inline]
     pub(super) const fn size(self) -> usize {
         self.size
@@ -96,10 +90,9 @@ impl<'a> Kernel2d<'a> {
     }
 }
 
-/// Mirror boundary handling for convolution: the index `i` reflects at both ends without repeating
-/// the edge sample (`−1 → 1`, `len → len − 2`), as scipy's `mirror` mode does, and again at every
-/// further edge, with period `2(len − 1)`. So a kernel wider than the image is mirrored too, not
-/// clamped to an edge sample. A length of 1 maps every index to 0.
+/// Mirror boundary handling: index `i` reflects at both ends without repeating the edge sample
+/// (`−1 → 1`, `len → len − 2`), as scipy's `mirror` mode does, and again at every further edge
+/// with period `2(len − 1)`. A length of 1 maps every index to 0.
 #[inline]
 pub(super) fn mirror_idx(i: isize, len: usize) -> usize {
     debug_assert!(len > 0, "mirror_index requires len > 0");
@@ -136,9 +129,8 @@ fn convolve_pixel_scalar(input: &[f32], kernel: &[f32], x: usize) -> f32 {
 }
 
 /// One row convolved with an odd 1D kernel (mirror edges): a vector of pixels at a time where the
-/// whole window lies inside the row, each lane summing its taps in a register, and the scalar
-/// per-pixel form at the mirrored ends. The last vector overlaps the one before it and recomputes a
-/// few pixels to the same values.
+/// window lies inside the row, the scalar form at the mirrored ends. The last vector overlaps the
+/// one before it and recomputes a few pixels to the same values.
 #[derive(Debug)]
 pub(super) struct ConvolveRow<'a> {
     pub(super) input: &'a [f32],
@@ -196,9 +188,8 @@ impl Kernel for ConvolveRow<'_> {
     }
 }
 
-/// One output row `y` of the column pass over the image `input`, tap by tap across the
-/// whole row: the column taps are whole rows, mirrored at the image's top and bottom, so no pixel
-/// needs the scalar form.
+/// One output row `y` of the column pass over `input`, tap by tap across the whole row. The taps
+/// are whole rows mirrored at the top and bottom, so no pixel needs the scalar form.
 #[derive(Debug)]
 pub(super) struct ConvolveColsRow<'a> {
     pub(super) input: RowRing<'a>,
@@ -233,10 +224,8 @@ impl Kernel for ConvolveColsRow<'_> {
     }
 }
 
-/// One output row `y` of the 2D convolution of the image `input` (mirror edges on both
-/// axes): tap by tap over the pixels whose window lies inside the row, each tap's source row
-/// mirrored at the image's top and bottom, and the scalar per-pixel form for the pixels whose
-/// window crosses the row's ends.
+/// One output row `y` of the 2D convolution of `input`: tap by tap over the pixels whose window
+/// lies inside the row, the scalar per-pixel form for those whose window crosses its ends.
 #[derive(Debug)]
 pub(super) struct Convolve2dRow<'a> {
     pub(super) input: RowRing<'a>,
@@ -322,7 +311,6 @@ mod internals {
 
     #[cfg(test)]
     impl<'a> RowRing<'a> {
-        /// Every row of `image`, each in its own slot.
         pub(crate) fn plane(image: &'a Buffer2<f32>) -> Self {
             Self::new(image.pixels(), image.size())
         }
@@ -345,7 +333,7 @@ mod internals {
 
     #[cfg(test)]
     impl ConvolveColsRow<'_> {
-        /// The scalar column pass over one output row, mirrored at the image's top and bottom.
+        /// The scalar column pass over one output row.
         pub(super) fn run_scalar(self) {
             let radius = self.kernel.len() / 2;
             for (x, out) in self.out_row.iter_mut().enumerate() {
@@ -364,7 +352,6 @@ mod internals {
 
     #[cfg(test)]
     impl Convolve2dRow<'_> {
-        /// The scalar 2D convolution of one output row.
         pub(super) fn run_scalar(self) {
             for (x, out) in self.output_row.iter_mut().enumerate() {
                 *out = self

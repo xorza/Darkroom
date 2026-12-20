@@ -19,9 +19,8 @@ impl FuncSignature {
     /// Versions the encoding below: a change to it is a change to every signature.
     const DOMAIN: &'static [u8] = b"scenarium-func-signature-v4";
 
-    /// The signature of `ports` and `events`, in order — what
-    /// [`FuncBuilder::checked`](crate::decl::func::func_builder::FuncBuilder::checked)
-    /// seals into a [`Func`](crate::decl::func::Func).
+    /// The signature of `ports` and `events`, in order, as
+    /// [`FuncBuilder::checked`](crate::decl::func::func_builder::FuncBuilder::checked) seals it.
     pub(crate) fn of(ports: &Ports, events: &[Numbered<EventDecl>]) -> Self {
         let mut hasher = blake3::Hasher::new();
         hasher.update(Self::DOMAIN);

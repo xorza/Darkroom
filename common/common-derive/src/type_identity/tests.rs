@@ -2,8 +2,8 @@ use syn::{DeriveInput, parse_quote};
 
 use crate::type_identity::{Derive, TypeIdentity, type_label};
 
-/// Each malformed type-level `#[config]` is refused with the message for
-/// its rule, naming the derive that read it; a well-formed one yields its id and name.
+/// Each malformed type-level `#[config]` is refused with its rule's message, naming the derive
+/// that read it; a well-formed one yields its id and name.
 #[test]
 fn type_identity_refuses_each_malformed_attribute() {
     let refusals: [(DeriveInput, &str); 6] = [

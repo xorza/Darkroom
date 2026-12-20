@@ -12,7 +12,6 @@ pub(crate) const STROKE: f32 = 2.0;
 /// The span of the cross icon's arms on the grid, centered.
 pub(crate) const CROSS_SPAN: f32 = 12.0;
 
-/// The stroke an icon drawn in a `side` box wears.
 pub(crate) const fn stroke_width(side: f32) -> f32 {
     side / GRID * STROKE
 }
@@ -30,7 +29,6 @@ pub(crate) struct IconBox {
 }
 
 impl IconBox {
-    /// The button's side: the icon and its inset on both sides.
     pub(crate) const fn side(self) -> f32 {
         self.icon + 2.0 * self.inset
     }

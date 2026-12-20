@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::platform;
 
-/// A path with every permission taken away for as long as the guard lives; dropping it restores
-/// the permissions the path had, on a panic too, so a fixture never outlives its test
-/// unremovable.
+/// A path with every permission taken away while the guard lives; dropping it restores them, on a
+/// panic too, so a fixture is never left unremovable.
 #[derive(Debug)]
 pub struct Unreadable {
     path: PathBuf,

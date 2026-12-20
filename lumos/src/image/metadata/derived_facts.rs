@@ -9,53 +9,42 @@ use crate::image::metadata::image_provenance::{DemosaicProvenance, ImageProvenan
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::image::metadata::sample_domain::{SampleDomain, ScaleOrigin};
 
-/// What the pipeline knows of an image's samples beyond the source's header: where they came from,
-/// their domain, their noise facts and what calibration removed from them. A decoder states them;
-/// a step that changes the samples moves them by one of the named transitions, which hold the
-/// rules each fact follows.
+/// What the pipeline knows of an image's samples beyond the source's header. A decoder states
+/// them; a step that changes the samples moves them by one of the named transitions.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DerivedFacts {
     provenance: Option<ImageProvenance>,
-    /// What one sample is worth in the source's own terms: the span its decoder divided by, the
-    /// pedestal it still carries, and the unit.
+    /// What one sample is worth in the source's own terms: span, pedestal and unit.
     ///
-    /// `None` for an image this crate synthesized rather than decoded, and for a preview raster
-    /// that declared no domain. Two frames are commensurate when both answer and
-    /// [`SampleDomain::conversion_to`] relates the answers; when either is `None` there is nothing
-    /// to compare, which is not the same as agreeing. Calibration updates the pedestal when it
+    /// `None` for a synthesized image and for a preview raster that declared no domain. Two frames
+    /// are commensurate when both answer and [`SampleDomain::conversion_to`] relates the answers;
+    /// `None` means nothing to compare, not agreement. Calibration updates the pedestal when it
     /// subtracts a master.
     domain: Option<SampleDomain>,
     /// The uncertainty one quantization step adds to a sample, `step / √12`, in the samples' own
-    /// units: the source's ADC step, a lower bound on any sample's noise before a flat divided it.
+    /// units: a lower bound on any sample's noise before a flat divided it.
     ///
-    /// Set by a decoder that knows the step — a RAW with a linear curve, an integer FITS — and by
-    /// the combine for a master, which states the largest step of its inputs. Calibration leaves it
-    /// as it is: subtracting a master adds no step to the light's own, and the flat's division
-    /// scales it per pixel, which the noise model applies where it reads the flat. A demosaic, an
-    /// interpolating warp and a drizzle clear it: each mixes samples, so the bound no longer
-    /// describes one of them.
+    /// Set by a decoder that knows the step (a RAW with a linear curve, an integer FITS) and by
+    /// the combine for a master, which states the largest step of its inputs. Calibration leaves
+    /// it as it is; the noise model applies the flat's per-pixel scaling where it reads the flat.
+    /// A demosaic, an interpolating warp and a drizzle clear it, as each mixes samples.
     quantization_sigma: Option<f32>,
     /// The white noise of the mosaic a demosaic made this frame from, which a measurement of the
-    /// frame would understate. Set by the demosaic; `None` for any frame not demosaiced, and for a
-    /// master, which the combine made.
+    /// frame would understate. `None` for a frame not demosaiced and for a master.
     mosaic_noise: Option<MosaicNoise>,
-    /// Whether every saturated pixel is flagged in the image's flags. A RAW decode and a FITS that
-    /// states a saturation level flag them, and calibration flags them before it moves the
-    /// samples; anything else leaves a consumer to test the samples itself, against
-    /// [`Self::unflagged_saturation`].
+    /// Whether every saturated pixel is flagged. A RAW decode, a FITS that states a saturation
+    /// level, and calibration (before it moves the samples) flag them; otherwise a consumer tests
+    /// against [`Self::unflagged_saturation`].
     saturation_flagged: bool,
-    /// The parts of the signal calibration removed: set by `CalibrationMasters::calibrate` on a
-    /// light, and by a calibration stack that subtracts a master from each frame. It guards
-    /// against removing a part twice, and travels with the frame through demosaic.
+    /// The parts of the signal calibration removed, guarding against removing a part twice.
+    /// Travels with the frame through demosaic.
     calibration: CalibrationState,
-    /// What taking a master holding dark signal from this frame compared — a light's dark, a
-    /// flat's flat-dark — or the union over every frame of the stack it is; `None` when none was
-    /// taken.
+    /// What taking a master holding dark signal from this frame compared (a light's dark, a
+    /// flat's flat-dark), or the union over a stack's frames; `None` when none was taken.
     dark_comparison: Option<DarkComparison>,
 }
 
-/// The facts a decoder states of the samples it made, or the combine of a master: each unset one
-/// is unknown, or absent.
+/// The facts a decoder or the combine states; each unset one is unknown or absent.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DerivedFactsBuilder {
     facts: DerivedFacts,
@@ -103,12 +92,11 @@ impl DerivedFactsBuilder {
 }
 
 impl DerivedFacts {
-    /// The facts of samples nothing is known of yet, to state one by one.
     pub(crate) fn builder() -> DerivedFactsBuilder {
         DerivedFactsBuilder::default()
     }
 
-    /// These facts, to restate some of: the combine's master starts from its reference frame's.
+    /// These facts, to restate some of; the combine's master starts from its reference's.
     pub(crate) const fn rebuild(self) -> DerivedFactsBuilder {
         DerivedFactsBuilder { facts: self }
     }
@@ -117,8 +105,7 @@ impl DerivedFacts {
         self.provenance.as_ref()
     }
 
-    /// The provenance, to restate what a step made of the samples: their color, their demosaic,
-    /// whether a load clipped them.
+    /// The provenance, to restate what a step made of the samples.
     pub(crate) const fn provenance_mut(&mut self) -> Option<&mut ImageProvenance> {
         self.provenance.as_mut()
     }
@@ -127,8 +114,7 @@ impl DerivedFacts {
         self.domain.as_ref()
     }
 
-    /// Calibration's domain once it subtracted its masters, which it plans before it moves the
-    /// samples.
+    /// Calibration's domain once it subtracted its masters, planned before it moves the samples.
     pub(crate) fn set_domain(&mut self, domain: Option<SampleDomain>) {
         self.domain = domain;
     }
@@ -147,8 +133,7 @@ impl DerivedFacts {
 
     /// The level a consumer flags saturation at in samples whose decoder flagged none:
     /// [`SATURATION_FRACTION`] of the normalized full scale. `None` once every saturated pixel is
-    /// flagged. It describes the samples as decoded, before any calibration moves them, which
-    /// flags against it first.
+    /// flagged. It describes the samples as decoded; calibration flags against it first.
     pub(crate) const fn unflagged_saturation(&self) -> Option<f32> {
         if self.saturation_flagged {
             None
@@ -157,7 +142,7 @@ impl DerivedFacts {
         }
     }
 
-    /// Once calibration flagged every saturated pixel, before it moved the samples.
+    /// Calibration flagged every saturated pixel, before it moved the samples.
     pub(crate) const fn mark_saturation_flagged(&mut self) {
         self.saturation_flagged = true;
     }
@@ -166,7 +151,7 @@ impl DerivedFacts {
         self.calibration
     }
 
-    /// Once calibration removed the parts `removes` names, beside those it removed before.
+    /// Calibration removed the parts `removes` names, beside those removed before.
     pub(crate) const fn record_removal(&mut self, removes: CalibrationState) {
         self.calibration = self.calibration.union(removes);
     }
@@ -175,7 +160,7 @@ impl DerivedFacts {
         self.dark_comparison
     }
 
-    /// Once a master holding dark signal was taken from the frame, compared as `comparison`.
+    /// A master holding dark signal was taken from the frame, compared as `comparison`.
     pub(crate) fn record_dark_comparison(&mut self, comparison: DarkComparison) {
         self.dark_comparison = Some(
             self.dark_comparison
@@ -190,25 +175,24 @@ impl DerivedFacts {
     }
 
     /// After a resample that mixes source samples into each one, as an interpolating warp and a
-    /// drizzle do: one sample's quantization step no longer bounds its noise. The mosaic's noise
-    /// describes the source mosaic, which a resample leaves as it was.
+    /// drizzle do: the quantization step no longer bounds a sample's noise. The mosaic's noise
+    /// still describes the source mosaic.
     pub(crate) const fn after_resample(&mut self) {
         self.quantization_sigma = None;
     }
 
-    /// After an interpolation across a mosaic's photosites, from `mosaic_noise`, the noise the
-    /// mosaic was measured to hold where it was: each sample mixes neighbours, so one step's σ no
-    /// longer bounds it, and the correlation hides part of their noise from a later measurement.
+    /// After an interpolation across a mosaic's photosites, from a mosaic measured to hold
+    /// `mosaic_noise`: each sample mixes neighbours, so the step's σ no longer bounds it, and the
+    /// correlation hides part of the noise from a later measurement.
     pub(crate) const fn after_interpolation(&mut self, mosaic_noise: Option<MosaicNoise>) {
         self.quantization_sigma = None;
         self.mosaic_noise = mosaic_noise;
     }
 
-    /// Which end of the image the first stored row belongs to, or `None` for an image this crate
-    /// synthesized rather than decoded.
+    /// Which end of the image the first stored row belongs to; `None` for a synthesized image.
     ///
-    /// Two frames are the same view only when both answer and the answers match; `None` is "cannot
-    /// tell", which is not the same as agreeing.
+    /// Two frames are the same view only when both answer and the answers match; `None` is
+    /// "cannot tell", not agreement.
     pub fn row_order(&self) -> Option<RowOrder> {
         self.provenance
             .as_ref()
@@ -216,7 +200,7 @@ impl DerivedFacts {
     }
 
     /// The ADU one unit of these samples is worth. Only a declared scale says it; an assumed one
-    /// is a guess no gain can be applied through.
+    /// is a guess.
     pub(crate) fn adu_per_unit(&self) -> Option<f64> {
         self.domain
             .as_ref()
@@ -224,9 +208,8 @@ impl DerivedFacts {
             .map(|domain| domain.scale)
     }
 
-    /// Whether these samples came out of a demosaic, and so carry its interpolation artifacts. A
-    /// monochrome sensor's frame is copied straight through, a CFA drizzle interpolates no color
-    /// from another, and a green proxy fills its other photosites from green alone.
+    /// Whether these samples came out of a demosaic and so carry its interpolation artifacts. A
+    /// monochrome frame, a CFA drizzle and a green proxy do not.
     pub(crate) fn is_demosaiced(&self) -> bool {
         self.provenance
             .as_ref()
@@ -249,7 +232,7 @@ pub(crate) mod internals {
     use crate::image::metadata::image_provenance::ImageProvenance;
     use crate::image::metadata::mosaic_noise::MosaicNoise;
 
-    /// Each fact set directly, for a test that builds the state it starts from.
+    /// Each fact set directly, for a test's starting state.
     impl DerivedFacts {
         pub(crate) fn set_provenance(&mut self, provenance: Option<ImageProvenance>) {
             self.provenance = provenance;

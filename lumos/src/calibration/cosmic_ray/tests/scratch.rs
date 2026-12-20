@@ -17,11 +17,9 @@ use crate::internals::cfa::cfa_from_plane;
 use common::USize2;
 use glam::USizeVec2;
 
-/// Cosmic-ray detection holds three full-frame masks at its peak, one bit per pixel each.
-///
-/// As `Vec<bool>` that is 108 MiB on a 6144² mono frame against 13.5 MiB packed — enough to decide
-/// whether a stack fits its budget, and completely invisible to the correctness tests, which run
-/// on frames small enough that either choice is free.
+/// Cosmic-ray detection holds three full-frame masks at its peak, one bit per pixel each. As
+/// `Vec<bool>` that is 108 MiB on a 6144² mono frame against 13.5 MiB packed: enough to decide
+/// whether a stack fits its budget, and invisible to correctness tests on small frames.
 #[test]
 fn cosmic_ray_masks_stay_one_bit_per_pixel() {
     for side in [1024usize, 6144] {
@@ -29,7 +27,6 @@ fn cosmic_ray_masks_stay_one_bit_per_pixel() {
         let pixels = size.pixel_count();
         let packed = BitBuffer2::heap_bytes(new_cr_mask(size).size());
 
-        // Each row pads to 128 bits; 1024 and 6144 are both multiples, so there is no slack here.
         assert_eq!(
             packed,
             pixels / 8,
@@ -43,12 +40,9 @@ fn cosmic_ray_masks_stay_one_bit_per_pixel() {
     }
 }
 
-/// The mono detector's `f32` scratch is five frame-sized planes, *whatever* `max_iterations` is —
-/// it is allocated on the first iteration and reused by the rest.
-///
-/// This is the side of the detector's footprint that dwarfs the masks above: 720 MiB on a 6144²
-/// frame against their 13.5 MiB. A plane added back (or a stage that allocates its own again)
-/// costs 144 MiB a piece and would otherwise show up only as a stack that no longer fits its budget.
+/// The mono detector's `f32` scratch is five frame-sized planes whatever `max_iterations` is: it
+/// is allocated on the first iteration and reused by the rest. This dwarfs the masks above: 720
+/// MiB on a 6144² frame against their 13.5 MiB, and a plane added back costs 144 MiB a piece.
 #[test]
 fn cosmic_ray_float_scratch_is_five_frame_planes() {
     let size = USize2::new(64, 64);

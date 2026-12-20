@@ -17,7 +17,6 @@ fn size_measures_extent_and_indexes_row_major() {
     assert!(!size.contains(USizeVec2::new(4, 2)));
     assert!(!size.contains(USizeVec2::new(3, 3)));
 
-    // `point_of` inverts `idx_of` over the whole grid.
     assert_eq!(size.point_of(0), USizeVec2::ZERO);
     assert_eq!(size.point_of(3), USizeVec2::new(3, 0));
     assert_eq!(size.point_of(4), USizeVec2::new(0, 1));

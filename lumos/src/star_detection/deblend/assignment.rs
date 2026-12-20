@@ -6,8 +6,7 @@ use common::USizeRect2;
 use glam::USizeVec2;
 
 /// Peaks at or under this many are searched in full for every pixel; past it, a cell grid finds a
-/// pixel's nearest peak in the few cells around it, so a component holding thousands of stars
-/// splits in time proportional to its pixels rather than to pixels × peaks.
+/// pixel's nearest peak in the few cells around it, so a split costs pixels, not pixels × peaks.
 const FULL_SEARCH_PEAKS: usize = 8;
 
 /// The per-peak box and area
@@ -22,7 +21,6 @@ pub(crate) struct Assignment {
     origin: USizeVec2,
     /// The side of a grid cell, in pixels.
     cell: usize,
-    /// The grid's extent in cells.
     cells: USizeVec2,
     /// Peak indices ordered by cell, in raster order of cells.
     by_cell: Vec<u32>,
@@ -79,10 +77,10 @@ impl Assignment {
         y * self.cells.x + x
     }
 
-    /// The index of the peak nearest `pos` by squared distance, the first among equals — what
-    /// `deblend::nearest_peak_idx` returns, found ring by ring of cells. A peak in a ring further
-    /// out than `r` lies at least `r·cell + 1` away, so once the best is strictly nearer than that
-    /// no later peak can win, not even a tie with a lower index.
+    /// The index of the peak nearest `pos` by squared distance, the first among equals, as
+    /// `deblend::nearest_peak_idx` returns, found ring by ring of cells. A peak in a ring beyond
+    /// `r` lies at least `r·cell + 1` away, so once the best is strictly nearer than that no later
+    /// peak can win, not even a tie with a lower index.
     pub(super) fn nearest(&self, pos: USizeVec2, peaks: &[Pixel]) -> usize {
         if peaks.len() <= FULL_SEARCH_PEAKS {
             return deblend::nearest_peak_idx(pos, peaks);

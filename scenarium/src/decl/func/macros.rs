@@ -1,9 +1,9 @@
 /// Wrap a lambda body as a [`FuncLambda`](crate::FuncLambda): the closure takes one
-/// [`Invocation`](crate::Invocation) — destructure it in the pattern to name the parts you
-/// use — and the body becomes the boxed future the ABI expects.
+/// [`Invocation`](crate::Invocation), destructured in the pattern to name the parts you use, and
+/// the body becomes the boxed future the ABI expects.
 ///
-/// The `{ name = init }` form runs its bindings *before* the future is created, for state a
-/// `move` closure must clone once per call rather than once per registration.
+/// The `{ name = init }` form runs its bindings before the future is created, for state a `move`
+/// closure must clone once per call rather than once per registration.
 #[macro_export]
 macro_rules! async_lambda {
     (move |$invocation:pat_param| { $($name:ident = $init:expr),* $(,)? } => $body:block) => {

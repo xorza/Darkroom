@@ -9,13 +9,13 @@ use scenarium::{WorkerError, WorkerReport};
 
 /// The reports since the last drain, each merged as it is posted: a report the
 /// [fold](crate::gui::state::run_state::RunState) would overwrite before a frame shows it goes,
-/// and the runs that ended in it are carried as a count. Only a frame drains it, and a hidden
-/// window runs none, so a queue that kept each report would grow for as long as an event loop
-/// runs behind it. This one holds, back to the last structural report, at most one `Activity`,
-/// one `Completed`, one run error and the progress of the run after them; a structural report
-/// answers a command or ends the event loop, so the commands bound their count. Refused: pausing
-/// the event loops while the window is hidden, as a browser stops `requestAnimationFrame`, which
-/// would stop a Watch Directory too; a `RunState` shared with the worker thread.
+/// and the runs that ended in it are carried as a count. A hidden window drains nothing, so a
+/// queue that kept each report would grow for as long as an event loop runs. This one holds, back
+/// to the last structural report, at most one `Activity`, one `Completed`, one run error and the
+/// progress of the run after them; a structural report answers a command or ends the event loop,
+/// so the commands bound their count. Refused: pausing the event loops while the window is
+/// hidden, as a browser stops `requestAnimationFrame`, which would stop a Watch Directory too; a
+/// `RunState` shared with the worker thread.
 ///
 /// What a report logs is logged before it is posted ([`WorkerBridge`]), so a merge loses no log
 /// line.
@@ -62,8 +62,8 @@ impl ReportMailbox {
         }
     }
 
-    /// Swap the reports since the last drain into `reports`, which is empty, so the next posts
-    /// fill its buffer; the runs that ended in a superseded report.
+    /// Swap the reports since the last drain into the empty `reports`; the runs that ended in a
+    /// superseded report.
     pub(crate) fn drain(&self, reports: &mut VecDeque<WorkerReport>) -> u64 {
         debug_assert!(reports.is_empty(), "the last drain was folded whole");
         let mut pending = self.pending.lock_unpoisoned();
@@ -72,8 +72,8 @@ impl ReportMailbox {
     }
 }
 
-/// A report no later one supersedes across: a program installed or cleared, or a worker error
-/// that ends no run.
+/// A report no later one supersedes across: a program installed or cleared, or a worker error that
+/// ends no run.
 const fn is_structural(report: &WorkerReport) -> bool {
     match report {
         WorkerReport::Installed { .. } | WorkerReport::Cleared => true,
@@ -84,7 +84,6 @@ const fn is_structural(report: &WorkerReport) -> bool {
     }
 }
 
-/// A report the fold counts as a run that ended.
 const fn ends_a_run(report: &WorkerReport) -> bool {
     matches!(
         report,
@@ -94,10 +93,10 @@ const fn ends_a_run(report: &WorkerReport) -> bool {
 
 /// Whether folding `new` after `old` leaves what folding `new` alone leaves, the run count aside:
 /// an `Activity` overwrites the activity; a `Completed` replaces every node's results, and with
-/// them every `Progress`, the activity, and the summary and RAM of an earlier one; a run error clears
-/// the nodes, so a `Progress` and an earlier run error with them. Refused: a `Completed` over a
-/// run error, which clears the previews a `Completed` keeps, and the other way round, as a run
-/// error keeps the RAM and activity a `Completed` sets.
+/// them every `Progress`, the activity, and the summary and RAM of an earlier one; a run error
+/// clears the nodes, so a `Progress` and an earlier run error with them. Refused: a `Completed`
+/// over a run error, which clears the previews a `Completed` keeps, and the other way round, as a
+/// run error keeps the RAM and activity a `Completed` sets.
 const fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
     match new {
         WorkerReport::Activity(_) => matches!(old, WorkerReport::Activity(_)),
@@ -123,7 +122,6 @@ pub(crate) mod internals {
     use crate::core::worker_bridge::report_mailbox::ReportMailbox;
 
     impl ReportMailbox {
-        /// Every report posted so far, superseded or not.
         pub(crate) fn posts(&self) -> usize {
             self.pending.lock_unpoisoned().posts
         }

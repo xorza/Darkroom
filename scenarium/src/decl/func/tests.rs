@@ -112,8 +112,8 @@ fn validate_rejects_invalid_identities_ports_and_defaults() {
         Ok(())
     );
 
-    // Declared defaults are held to exact kinds (no scalar coercion) —
-    // an authoring mismatch fails at registration, not in a document.
+    // Declared defaults are held to exact kinds (no scalar coercion): a mismatch fails at
+    // registration, not in a document.
     let default_mismatch = |input: InputDecl| {
         assert_eq!(
             func().input(1, input).checked().map(drop),
@@ -141,9 +141,9 @@ fn validate_rejects_invalid_identities_ports_and_defaults() {
     };
     default_mismatch(InputDecl::optional("v", files).default(ConstValue::FsPath("a.fits".into())));
 
-    // Well-formed declarations: exact kinds, a variant member, Null on an
-    // optional input, `Any` accepting any literal, and a picker whose variants
-    // are not of its type, as a preset beside a wired config is.
+    // Well-formed declarations: exact kinds, a variant member, Null on an optional input, `Any`
+    // accepting any literal, and a picker whose variants are not of its type (a preset beside a
+    // wired config).
     let ok = Func::builder(FuncId::unique(), "ok", FuncLambda::stub())
         .input(1, InputDecl::optional("int", DataType::Int).default(2i64))
         .input(2, InputDecl::optional("any", DataType::Any).default("text"))

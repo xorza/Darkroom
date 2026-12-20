@@ -8,8 +8,8 @@ use palantir::Harness;
 
 use crate::gui::theme::Theme;
 
-/// An input with nothing in it shows [`UNSET`] and takes no click: a click on it focuses
-/// nothing, and the row around it gets the press.
+/// An input with nothing in it shows [`UNSET`] and takes no click; the row around it gets the
+/// press.
 #[test]
 fn an_unset_field_shows_its_mark_and_takes_no_click() {
     let theme = Theme::new(ColorScheme::Dark);
@@ -34,9 +34,7 @@ fn an_unset_field_shows_its_mark_and_takes_no_click() {
     assert_eq!(h.ui().focus(), None, "the click focuses nothing");
 }
 
-/// A constant of a type the library does not register, an enum's among them, shows as written
-/// and edits nothing: no picker over variants the library cannot name, and a click focuses
-/// nothing.
+/// A constant of an unregistered type, an enum's included, shows as written and edits nothing.
 #[test]
 fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
     use scenarium::EnumId;
@@ -66,13 +64,10 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
     assert_eq!(h.ui().focus(), None, "the click focuses nothing");
 }
 
-/// The text field commits through palantir's buffered `TextEdit`: Escape commits nothing and
-/// the next session starts at the document value, so Enter there commits nothing; Enter and a
-/// click elsewhere each commit what was typed, once, and a blur that follows Enter with no edit
-/// between commits nothing more.
-///
-/// Commits are collected from every record pass, not only the input-observing one: a frame
-/// can run a second pass, and the cancelled draft must not commit there.
+/// The text field commits through palantir's buffered `TextEdit`: Escape commits nothing and the
+/// next session starts at the document value; Enter and a click elsewhere each commit what was
+/// typed once, and a blur after Enter commits nothing more. Commits are collected from every record
+/// pass, as a frame can run a second pass where the cancelled draft must not commit.
 #[test]
 fn escape_drops_the_draft_and_enter_or_blur_commits() {
     #[derive(Debug)]
@@ -80,8 +75,8 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
         field: Field<'a>,
     }
     impl Probe<'_> {
-        /// Every commit any pass of a frame produced. The field fills a hugging host, so it
-        /// takes its floor and leaves the harness's right side free to click on.
+        /// Every commit any pass produced. The field fills a hugging host, taking its floor and
+        /// leaving the harness's right side free to click.
         fn frame(&self, h: &mut Harness) -> Vec<String> {
             let mut commits = Vec::new();
             h.frame(|ui| {
@@ -154,8 +149,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
 
 #[test]
 fn parse_any_infers_tightest_kind() {
-    // Integers before floats: a bare integer is `Int`, not `Float`; the
-    // sign is accepted by `i64::from_str`.
+    // Integers before floats: a bare integer is `Int`; the sign is accepted by `i64::from_str`.
     assert_eq!(parse_any("42"), ConstValue::Int(42));
     assert_eq!(parse_any("-7"), ConstValue::Int(-7));
     assert_eq!(parse_any("+3"), ConstValue::Int(3));
@@ -171,8 +165,7 @@ fn parse_any_infers_tightest_kind() {
     assert_eq!(parse_any("TRUE"), ConstValue::Bool(true));
     assert_eq!(parse_any("False"), ConstValue::Bool(false));
     assert_eq!(parse_any("yes"), ConstValue::String("yes".into()));
-    // Non-finite floats parse as `f64` but are rejected — they stay text
-    // rather than becoming `Float(inf)`/`Float(nan)`.
+    // Non-finite floats parse as `f64` but stay text.
     assert_eq!(parse_any("inf"), ConstValue::String("inf".into()));
     assert_eq!(parse_any("nan"), ConstValue::String("nan".into()));
     // Empty, and numeric-with-suffix, are plain strings.
@@ -181,16 +174,13 @@ fn parse_any_infers_tightest_kind() {
     assert_eq!(parse_any("42x"), ConstValue::String("42x".into()));
 }
 
-/// [`AnyText`] as a `String` — the shape the assertions read.
 fn formatted_any(value: &ConstValue) -> String {
     AnyText(value).to_string()
 }
 
 #[test]
 fn format_any_round_trips_non_string_kinds() {
-    // Int / Float / Bool survive a format→parse round-trip unchanged, so the
-    // editor can reformat on blur without flipping the kind. `Float` keeps
-    // its `.0` so a whole-number float doesn't collapse back to `Int`.
+    // Int / Float / Bool survive a format→parse round-trip, with `Float` keeping its `.0`.
     for value in [
         ConstValue::Int(42),
         ConstValue::Float(3.0),
@@ -208,8 +198,7 @@ fn format_any_round_trips_non_string_kinds() {
     assert_eq!(formatted_any(&ConstValue::Float(3.0)), "3.0");
     // `Null` (an unseeded `Any`) shows blank rather than the text "null".
     assert_eq!(formatted_any(&ConstValue::Null), "");
-    // A numeric-looking string is the one kind that doesn't round-trip — it
-    // reparses as the number. The accepted ambiguity of an untyped literal.
+    // A numeric-looking string reparses as the number, the accepted ambiguity.
     assert_eq!(
         parse_any(&formatted_any(&ConstValue::String("42".into()))),
         ConstValue::Int(42)
@@ -265,9 +254,9 @@ fn an_any_field_commits_only_a_real_edit() {
     }
 }
 
-/// A number with a span commits inside it: 1.7 typed into a field of [0, 1] lands 1.0, and -3
-/// lands 0.0. The field shows how far along the span its value sits: a fill a quarter of its
-/// width at 0.25, none for a span with no ceiling, and one that follows a scrub while it is held.
+/// A number with a span commits inside it: 1.7 into [0, 1] lands 1.0, -3 lands 0.0. The field's
+/// fill shows its place in the span: a quarter of its width at 0.25, none for a span with no
+/// ceiling, following a scrub while held.
 #[test]
 fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     use palantir::Modifiers;
@@ -353,10 +342,9 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     h.frame(&mut record);
 }
 
-/// Every editor in a column takes the column's width, so the boxes of a node's inputs line up on
-/// both edges: a picker whose label is wider than the floor widens the column, and a number, a
-/// text, an empty field and a value of no registered type fill it beside it; with only narrow
-/// values the column is the floor, `ConstEditorTheme::width`.
+/// Every editor in a column takes the column's width so the boxes line up on both edges: a picker
+/// wider than the floor widens the column, and every other editor fills it; with only narrow values
+/// the column is the floor, `ConstEditorTheme::width`.
 #[test]
 fn every_editor_fills_its_column() {
     use scenarium::ValueVariant;

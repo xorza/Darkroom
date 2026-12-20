@@ -7,18 +7,16 @@ use crate::registration::transform::Transform;
 
 /// The step below which the Newton inversion of a SIP correction stops, in pixels.
 ///
-/// Newton's error after a step of size `δ` is about `½·|c''|·δ²` in the correction's own scale; a
-/// SIP field bends by well under 1e-2 per pixel, so stopping once a step is under 1e-6 px leaves an
-/// error below 1e-14 px — under the f64 resolution of an image coordinate.
+/// Newton's error after a step `δ` is about `½·|c''|·δ²`; a SIP field bends by well under 1e-2 per
+/// pixel, so stopping under 1e-6 px leaves an error below 1e-14 px, under the f64 resolution of an
+/// image coordinate.
 const NEWTON_TOLERANCE_PX: f64 = 1e-6;
 
 /// Newton steps before a point is given up as not invertible.
 ///
 /// From the start value `T⁻¹(t)` the error is the correction itself, tens of pixels at most, and
-/// Newton doubles its correct digits every step once the error is under the field's curvature
-/// radius, which a fit's field is from the start: four or five steps converge. Thirty-two
-/// leaves the margin for a strong field and still stops a point past a fold — where `r + c(r) = u`
-/// has no solution — instead of letting it wander.
+/// four or five steps converge. Thirty-two leaves the margin for a strong field and still stops a
+/// point past a fold, where `r + c(r) = u` has no solution.
 const NEWTON_MAX_ITERATIONS: usize = 32;
 
 /// A [`WarpTransform`](crate::WarpTransform) run backwards: target pixels to reference pixels.
@@ -37,9 +35,8 @@ impl InverseWarp {
         Self { to_reference, sip }
     }
 
-    /// The reference point `t` came from; `None` when the correction cannot be inverted at `t` —
-    /// the Newton iteration met a singular Jacobian, left the finite numbers, or did not converge
-    /// within its iteration cap. A position that did not converge is never returned.
+    /// The reference point `t` came from; `None` when the correction cannot be inverted at `t`: a
+    /// singular Jacobian, a non-finite iterate, or no convergence within the iteration cap.
     pub fn pos(&self, t: DVec2) -> Option<DVec2> {
         let u = self.to_reference.apply(t);
         let Some(sip) = &self.sip else {

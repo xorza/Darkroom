@@ -14,7 +14,6 @@ pub enum PixelSample {
     F32(Channels<f32>),
 }
 
-/// The channels of one pixel, as its [`ChannelCount`](crate::ChannelCount) holds them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channels<T> {
     Mono(T),
@@ -23,7 +22,6 @@ pub enum Channels<T> {
 }
 
 impl<T: Copy> Channels<T> {
-    /// The channels of a pixel stored as `values`: one, three or four of them.
     pub(crate) fn of(values: &[T]) -> Self {
         match *values {
             [mono] => Self::Mono(mono),
@@ -33,7 +31,6 @@ impl<T: Copy> Channels<T> {
         }
     }
 
-    /// The channels in their stored order.
     pub const fn as_slice(&self) -> &[T] {
         match self {
             Self::Mono(mono) => std::slice::from_ref(mono),
@@ -47,8 +44,8 @@ impl<T: Copy> Channels<T> {
 /// so five places tell apart what a `u16` source told apart to within one step.
 const F32_PLACES: usize = 5;
 
-/// Each channel in its stored order, a space between: an integer type as its stored integer and
-/// an `f32` to five places.
+/// Each channel in stored order, space-separated: an integer as stored, an `f32` to five
+/// places.
 impl Display for PixelSample {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         fn join<T>(
@@ -78,8 +75,7 @@ impl Display for PixelSample {
 mod tests {
     use crate::color::pixel_sample::{Channels, PixelSample};
 
-    /// An integer reads as stored, an `f32` to five places, each channel in order with a space
-    /// between; a NaN reads as one.
+    /// An integer reads as stored, an `f32` to five places; a NaN reads as one.
     #[test]
     fn a_sample_writes_each_channel_in_its_own_type() {
         let cases = [

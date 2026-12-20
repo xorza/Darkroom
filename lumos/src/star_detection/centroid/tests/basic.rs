@@ -12,10 +12,10 @@ use crate::star_detection::centroid::circular_aperture::CircularAperture;
 ///
 /// The default method is weighted moments with a window of `σ_w = 0.8 · σ(seed FWHM 4.0)`
 /// = 1.359 px. A plain fixed-point step shrinks the error by `c = σ² / (σ² + σ_w²)`, so ten of
-/// them bound the converged centre — see `the_windowed_centroid_converges_and_the_fits_ignore_the_seed`.
-/// The flux sums the residual over the (2r+1)² stamp around the rounded centroid,
-/// r = `measure_grid::stamp_radius(4.0)` = 7, and the samples are point values of a separable
-/// profile: A · Σᵢ g(i − x₀) · Σⱼ g(j − y₀).
+/// them bound the converged centre (see
+/// `the_windowed_centroid_converges_and_the_fits_ignore_the_seed`). The flux sums the residual over
+/// the (2r+1)² stamp around the rounded centroid, r = `measure_grid::stamp_radius(4.0)` = 7, and
+/// the samples are point values of a separable profile: A · Σᵢ g(i − x₀) · Σⱼ g(j − y₀).
 #[test]
 fn a_detected_star_measures_as_on_its_true_sky() {
     const AMPLITUDE: f64 = 0.8;
@@ -106,8 +106,8 @@ fn a_detected_star_measures_as_on_its_true_sky() {
         ] {
             same(name, f64::from(a), f64::from(b));
         }
-        // e² = 1 − λ₂/λ₁ moves by the variances' relative change, so e itself, by its square root
-        // near 0 — a round star's eccentricity is held through its square.
+        // e² = 1 − λ₂/λ₁ moves by the variances' relative change, so e itself by its square root
+        // near 0: a round star's eccentricity is held through its square.
         same(
             "eccentricity²",
             f64::from(star.eccentricity).libm_powi(2),
@@ -160,11 +160,10 @@ fn a_detected_star_measures_as_on_its_true_sky() {
 /// The same pixels measured near the origin and far out along x must give the same sub-pixel
 /// result, because the position carrier is f64.
 ///
-/// The two stamps are byte-identical — one buffer is the other blitted `SHIFT` columns to the
-/// right — so the only thing that differs is the magnitude of the coordinates the centroid
-/// arithmetic runs on. An f32 carrier quantizes to 4.88e-4 px at x ≈ 6000, coarser than the
-/// windowed centroid's tolerance of 1e-5 px; each centre here lies within that tolerance of one
-/// converged point, so the two agree to twice it.
+/// The two stamps are byte-identical (one buffer is the other blitted `SHIFT` columns right), so
+/// only the magnitude of the coordinates differs. An f32 carrier quantizes to 4.88e-4 px at
+/// x ≈ 6000, coarser than the windowed centroid's tolerance of 1e-5 px; each centre lies within
+/// that tolerance of one converged point, so the two agree to twice it.
 #[test]
 fn subpixel_result_is_independent_of_distance_from_the_origin() {
     const SHIFT: usize = 5968;

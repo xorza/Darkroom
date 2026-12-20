@@ -14,7 +14,6 @@ pub(crate) enum PathType {
 }
 
 impl PathType {
-    /// The path type `data_type` is, or `None` for a type that names no path.
     pub(crate) const fn of(data_type: DataType) -> Option<Self> {
         match data_type {
             DataType::Dir => Some(Self::Dir),
@@ -29,7 +28,6 @@ impl PathType {
         }
     }
 
-    /// What a pick button reads while nothing is chosen.
     pub(crate) const fn prompt(self) -> &'static str {
         match self {
             Self::Dir => "Choose directory…",
@@ -57,8 +55,6 @@ impl PathType {
         }
     }
 
-    /// What a port's tooltip says of the type: the kind and how the port takes it, with the
-    /// extensions it lists.
     pub(crate) const fn label<'a>(
         self,
         graphs: &'a GraphSet,
@@ -150,9 +146,8 @@ mod tests {
         assert!(PathType::Dir.extensions(&library).is_empty());
     }
 
-    /// A tooltip names the kind, how the port takes it, and the extensions its dialog lists,
-    /// the separator only *between* them; a kind with no extensions, and one the library does
-    /// not register, list none.
+    /// A tooltip names the kind, how the port takes it and the extensions, the separator only
+    /// *between* them; a kind with none, or one the library does not register, lists none.
     #[test]
     fn a_label_names_the_kind_its_mode_and_extensions() {
         let [image, any, unknown] = [1, 2, 3].map(FileKindId::from_u128);

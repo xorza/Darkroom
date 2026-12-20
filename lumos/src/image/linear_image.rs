@@ -65,20 +65,18 @@ impl sealed::Planes for PlanarImage {
 }
 
 impl Frame<PlanarImage> {
-    /// Write the image to `path` as a checksummed floating-point FITS file: a plane or an RGB
-    /// cube, with its flags and flat gain in `LUMFLAGS` and `LUMGAIN` extensions beside it;
+    /// Write the image to `path` as a checksummed floating-point FITS file, with its flags and
+    /// flat gain in `LUMFLAGS` and `LUMGAIN` extensions;
     /// [`LoadCtx::linear`](crate::LoadCtx::linear) reads it back.
     pub fn write_fits(&self, path: impl AsRef<Path>) -> Result<(), WriteError> {
         fits::linear::save(path.as_ref(), self)
     }
 
-    /// Write the image to `path` as the raster format its extension names: PNG, JPEG or TIFF.
+    /// Write the image to `path` as the raster format its extension names.
     pub fn write_raster(&self, path: impl AsRef<Path>) -> Result<(), WriteError> {
         raster::save(path.as_ref(), self)
     }
 
-    /// The image of `pixels`, its `flags` and `metadata`, with no flat gain.
-    ///
     /// # Panics
     /// When `pixels` have a side past [`MAX_SIDE`](crate::frame_desc::MAX_SIDE).
     pub(crate) fn new(
@@ -91,13 +89,13 @@ impl Frame<PlanarImage> {
         image
     }
 
-    /// The image of `desc` over interleaved samples (RGBRGB…), with default metadata: see
+    /// The image of `desc` over interleaved samples, with default metadata; see
     /// [`PlanarImage::from_interleaved`].
     pub fn from_interleaved(desc: PlanarDesc, samples: Vec<f32>) -> Self {
         Self::from(PlanarImage::from_interleaved(desc, samples))
     }
 
-    /// The image of `desc` over one plane per channel, with default metadata: see
+    /// The image of `desc` over one plane per channel, with default metadata; see
     /// [`PlanarImage::from_planar_channels`].
     pub fn from_planar_channels(
         desc: PlanarDesc,
@@ -134,31 +132,27 @@ impl Frame<PlanarImage> {
         self.samples.is_rgb()
     }
 
-    /// The plane of channel `c`, mutably. The metadata's quantization σ and mosaic noise are
-    /// dropped: they describe the samples as they were.
+    /// The plane of channel `c`, mutably. Drops the metadata's quantization σ and mosaic noise.
     pub const fn channel_mut(&mut self, c: usize) -> &mut Buffer2<f32> {
         self.samples_mut().channel_mut(c)
     }
 
-    /// The samples, mutably, with the noise facts that described them dropped. Every mutable path
-    /// to the samples comes through here, so no change to them keeps a stale noise.
+    /// The samples, mutably, with the noise facts dropped. Every mutable path comes through here.
     const fn samples_mut(&mut self) -> &mut PlanarImage {
         self.metadata.derived.after_edit();
         &mut self.samples
     }
 
-    /// The pixels, moved out.
     pub(crate) fn into_pixels(self) -> PlanarImage {
         self.samples
     }
 
-    /// Iterate the channel planes in channel order: one for mono, three for RGB.
+    /// The channel planes in channel order: one for mono, three for RGB.
     pub(crate) fn planes_mut(&mut self) -> impl Iterator<Item = &mut Buffer2<f32>> {
         self.samples_mut().planes_mut().iter_mut()
     }
 
-    /// The channel planes to edit, in channel order, beside the flags of their pixels: a split
-    /// borrow, so an edit that leaves flagged pixels out reads the flags without a copy of them.
+    /// The channel planes to edit beside the flags of their pixels, as a split borrow.
     pub(crate) fn planes_mut_with_flags(&mut self) -> PlanesWithFlags<'_> {
         self.metadata.derived.after_edit();
         PlanesWithFlags {
@@ -167,17 +161,13 @@ impl Frame<PlanarImage> {
         }
     }
 
-    /// The three channel planes' samples, borrowed at once — what a cross-channel per-pixel op
-    /// needs to walk R, G and B in step.
-    ///
     /// # Panics
     /// On a mono image; callers gate on [`Self::is_rgb`].
     pub(crate) fn rgb_planes_mut(&mut self) -> [&mut [f32]; 3] {
         self.samples_mut().rgb_planes_mut()
     }
 
-    /// Per-pixel parallel in-place map that needs all three channels at once. A no-op on a
-    /// mono image, which has no cross-channel relationship for `rgb` to act on.
+    /// Per-pixel parallel in-place map over all three channels at once. A no-op on mono.
     pub(crate) fn map_rgb(&mut self, rgb: impl Fn(Rgb) -> Rgb + Sync) {
         if !self.is_rgb() {
             return;
@@ -196,8 +186,8 @@ impl Frame<PlanarImage> {
         });
     }
 
-    /// `block` over the three planes of an RGB image in lockstep, in parallel,
-    /// [`SAMPLES_PER_BLOCK`] pixels of every plane at a time, with the block's first pixel.
+    /// `block` over the three planes in lockstep, in parallel, [`SAMPLES_PER_BLOCK`] pixels at a
+    /// time, with the block's first pixel.
     pub(crate) fn rgb_blocks_mut(&mut self, block: impl Fn(usize, [&mut [f32]; 3]) + Sync) {
         debug_assert!(self.is_rgb(), "the blocks of an RGB image");
         let [r, g, b] = self.rgb_planes_mut();
@@ -208,8 +198,7 @@ impl Frame<PlanarImage> {
             .for_each(|(idx, ((r, g), b))| block(idx * SAMPLES_PER_BLOCK, [r, g, b]));
     }
 
-    /// The per-pixel combined intensity, read from the channels where it is needed: the channel
-    /// itself for mono, `(r+g+b)/3` for RGB.
+    /// The per-pixel combined intensity: the channel itself for mono, `(r+g+b)/3` for RGB.
     pub(crate) fn intensity(&self) -> Intensity<'_> {
         let size = self.desc().size();
         let intensity = if self.is_rgb() {
@@ -220,7 +209,7 @@ impl Frame<PlanarImage> {
         intensity.with_flags(self.flags())
     }
 
-    /// The values of `channel`'s pixels holding data an image statistic is taken from — see
+    /// The values of `channel`'s pixels an image statistic is taken from; see
     /// [`Intensity::statistic_values`].
     pub(crate) fn statistic_values(&self, channel: usize) -> Vec<f32> {
         Intensity::mono(self.desc().size(), self.channel(channel).pixels())
@@ -228,10 +217,9 @@ impl Frame<PlanarImage> {
             .statistic_values()
     }
 
-    /// Enhance in the intensity (luminance) domain: take the combined intensity, transform it with
-    /// `map`, then move every pixel to its new intensity with its hue kept
-    /// ([`Rgb::with_intensity`]); mono takes the new intensity clamped to `[0, 1]`. The shape
-    /// shared by the display enhancers (`image_ops::hdr`, `image_ops::local_contrast`).
+    /// Enhance in the intensity domain: transform the combined intensity with `map`, then move
+    /// every pixel to its new intensity with its hue kept ([`Rgb::with_intensity`]); mono takes
+    /// the new intensity clamped to `[0, 1]`.
     pub(crate) fn remap_intensity(&mut self, map: impl FnOnce(Intensity<'_>) -> Buffer2<f32>) {
         let mapped = map(self.intensity());
         if !self.is_rgb() {
@@ -274,7 +262,6 @@ impl From<&LinearImage> for InterleavedImage {
     }
 }
 
-/// The planes as an image, with no metadata, flags or flat gain.
 impl From<PlanarImage> for LinearImage {
     fn from(pixels: PlanarImage) -> Self {
         Self::new(pixels, None, ImageMetadata::default())
@@ -294,7 +281,6 @@ pub(crate) mod internals {
     use crate::image::linear_image::LinearImage;
 
     impl LinearImage {
-        /// The combined intensity as a plane, for a test to measure.
         pub(crate) fn intensity_plane(&self) -> Buffer2<f32> {
             let intensity = self.intensity();
             let size = intensity.size();
@@ -395,8 +381,7 @@ mod tests {
         assert_eq!(image.channel(1).pixels(), &[0.4, 1.0]);
         assert_eq!(image.channel(2).pixels(), &[0.6, 1.2]);
 
-        // Mono has no cross-channel relationship for `rgb` to act on, so it is left alone
-        // rather than having the closure applied to (l, l, l).
+        // Mono is left alone rather than having the closure applied to (l, l, l).
         let mut mono = mono_image(USize2::new(3, 1), vec![0.25, 0.5, 0.75]);
         mono.map_rgb(|px| px.scale(2.0));
         assert_eq!(mono.channel(0).pixels(), &[0.25, 0.5, 0.75]);

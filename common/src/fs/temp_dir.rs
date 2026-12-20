@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// An empty directory removed recursively on drop, including during unwinding.
 #[derive(Debug)]
 pub struct TempDir(PathBuf);
 
 impl TempDir {
-    /// A fresh empty directory in `parent`. `tag` names what it is for, so a directory a killed
-    /// process left says what it was.
+    /// A fresh empty directory in `parent`. `tag` says what it is for, so a directory a killed
+    /// process left is recognizable.
     ///
     /// # Panics
     ///
@@ -83,13 +82,11 @@ pub(crate) mod internals {
     use crate::internals::temp_root;
 
     impl TempDir {
-        /// A fresh empty directory for a test, on disk. `tag` names the fixture asking.
         pub fn new(tag: &str) -> Self {
             Self::create_in(temp_root(), tag).expect("a test temp directory is creatable")
         }
 
-        /// The entries directly under it — how a fixture counts what a store wrote without
-        /// naming any of it.
+        /// The entries directly under it, for a fixture that counts what a store wrote.
         pub fn entry_count(&self) -> usize {
             fs::read_dir(&self.0)
                 .expect("a live temp directory lists")

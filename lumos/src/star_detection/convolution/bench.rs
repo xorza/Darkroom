@@ -1,6 +1,6 @@
 //! The matched filter over a whole frame's residual, a band of rows at a time into a detection
 //! plane, at the FWHM the frame's stars give: circular, which filters in a row pass and a column
-//! pass, and elongated at an angle off the pixel axes, as tracking error leaves stars, which takes
+//! pass, and elongated at an angle off the pixel axes (as tracking error leaves stars), which takes
 //! the full 2D kernel.
 
 use std::cell::OnceCell;

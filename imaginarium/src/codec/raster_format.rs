@@ -21,7 +21,7 @@ pub enum RasterFormat {
 impl RasterFormat {
     pub const ALL: [Self; 3] = [Self::Png, Self::Jpeg, Self::Tiff];
 
-    /// The extensions that name this format, lowercase, the usual one first.
+    /// The lowercase extensions that name this format, the usual one first.
     pub const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Png => &["png"],
@@ -30,7 +30,6 @@ impl RasterFormat {
         }
     }
 
-    /// The format `extension` names, in any case.
     pub fn from_extension(extension: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|format| {
             format
@@ -40,8 +39,8 @@ impl RasterFormat {
         })
     }
 
-    /// Decode from a reader. Like the image crate's `Limits::max_alloc`, reject headers claiming
-    /// more than `max_bytes` of samples before allocating.
+    /// Decodes from a reader, rejecting headers that claim more than `max_bytes` of samples
+    /// before allocating, like the image crate's `Limits::max_alloc`.
     pub fn decode(
         self,
         mut input: impl BufRead + Seek,
@@ -50,7 +49,6 @@ impl RasterFormat {
         codec::decode(&mut input, self, max_bytes)
     }
 
-    /// `image` in this format, written into `out`, which the encoder may seek back over.
     pub fn encode(
         self,
         image: &InterleavedImage,
@@ -59,7 +57,6 @@ impl RasterFormat {
         codec::encode(image, self, &mut out)
     }
 
-    /// The format the extension of `path` names, in any case.
     pub fn from_path(path: &Path) -> Option<Self> {
         path.extension()
             .and_then(|extension| extension.to_str())
@@ -67,7 +64,6 @@ impl RasterFormat {
     }
 }
 
-/// The format's own name, as `PNG`.
 impl fmt::Display for RasterFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

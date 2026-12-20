@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use crate::identity::program_id::ProgramId;
 
-/// Where one node's lambda is, live: started at `at`, or finished after `elapsed_secs` with or
-/// without its outputs. A cancelled lambda reports no finish — it did not complete.
+/// Where one node's lambda is: started at `at`, or finished after `elapsed_secs` with or without
+/// its outputs. A cancelled lambda reports no finish.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RunPhase {
     Started { at: Instant },
@@ -15,10 +15,7 @@ pub enum RunPhase {
 }
 
 /// Where a run's live feedback goes: node progress before and after each lambda. The run loop
-/// calls this **directly**, on its own thread, in the order the events happen, so a report is
-/// published as it occurs rather than when a relay next gets polled.
-///
-/// `Send` because the run future crosses threads; `Debug` so the structs carrying one derive it.
+/// calls it directly on its own thread, in event order, so a report is published as it occurs.
 pub(crate) trait RunReporter: Send + Debug {
     fn progress(&mut self, program_id: ProgramId, phase: RunPhase);
 }
@@ -28,8 +25,7 @@ pub(crate) mod internals {
     use crate::exec::report::run_reporter::{RunPhase, RunReporter};
     use crate::identity::program_id::ProgramId;
 
-    /// Discards a run's live feedback, for the tests that only assert on the final outcome.
-    /// Production always has a host listening, so this stays test-only.
+    /// Discards a run's live feedback; test-only, as production always has a host listening.
     #[derive(Debug, Default)]
     pub(crate) struct DiscardedReports;
 
@@ -37,7 +33,7 @@ pub(crate) mod internals {
         fn progress(&mut self, _node_id: ProgramId, _phase: RunPhase) {}
     }
 
-    /// Records everything a run reports, in order, for tests that assert on live feedback.
+    /// Records everything a run reports, in order.
     #[derive(Debug, Default)]
     pub(crate) struct CollectingReporter {
         pub(crate) progress: Vec<(ProgramId, RunPhase)>,

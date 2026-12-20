@@ -24,12 +24,10 @@ const PERMUTATIONS: [([usize; 3], bool); 6] = [
 #[derive(Debug)]
 pub(super) struct ReferenceTriangles {
     triangles: Vec<Triangle>,
-    /// Each triangle's ratios as a point, at the triangle's own index.
     invariants: KdTree,
 }
 
 impl ReferenceTriangles {
-    /// `triangles` indexed by their ratios; `None` for no triangles.
     pub(super) fn new(triangles: Vec<Triangle>) -> Option<Self> {
         let invariants = KdTree::build(triangles.iter().map(|t| t.ratios).collect())?;
         Some(Self {
@@ -40,9 +38,8 @@ impl ReferenceTriangles {
 
     /// The votes `target_triangles` cast: each pair of similar triangles votes for the vertex
     /// correspondences their sorted side lengths imply. Where two sides are equal within the ratio
-    /// tolerance, noise can swap their order, and with it the vertex roles and the orientation the
-    /// triangle reads; every permutation that trades only such roles votes too, its orientation
-    /// test reversed when it is odd.
+    /// tolerance, noise can swap their roles and the orientation the triangle reads, so every
+    /// permutation that trades only such roles votes too, its orientation test reversed when odd.
     pub(super) fn vote(
         &self,
         target_triangles: &[Triangle],
@@ -53,8 +50,7 @@ impl ReferenceTriangles {
         let tolerance = config.ratio_tolerance;
 
         // The tree searches an L2 circle and `is_similar` tests an L∞ square: √2 times the
-        // tolerance is the circle that circumscribes the square, so no candidate at its corners
-        // is missed.
+        // tolerance is the circle circumscribing the square, so no corner candidate is missed.
         let l2_radius = tolerance * SQRT_2;
 
         for target_tri in target_triangles {

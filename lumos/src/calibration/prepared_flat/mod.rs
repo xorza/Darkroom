@@ -20,11 +20,9 @@ use glam::USizeVec2;
 /// Bounds amplification at dead and near-zero photosites while keeping every pixel calibrated.
 pub(super) const MIN_NORMALIZED_FLAT: f32 = 0.1;
 
-/// A flat ready to divide a light by: its additive part removed, normalized to a mean of one per
-/// CFA color, and floored at [`MIN_NORMALIZED_FLAT`].
-///
-/// A type rather than a `CfaImage` in the flat's slot, so a raw flat cannot be divided by, and a
-/// prepared one cannot be prepared twice.
+/// A flat ready to divide a light by: additive part removed, normalized to a mean of one per CFA
+/// color, floored at [`MIN_NORMALIZED_FLAT`]. A distinct type, so a raw flat cannot be divided by
+/// and a prepared one cannot be prepared twice.
 #[derive(Debug)]
 pub(crate) struct PreparedFlat {
     divisor: CfaImage,
@@ -35,20 +33,19 @@ pub(crate) struct PreparedFlat {
 }
 
 impl PreparedFlat {
-    /// Normalize a flat whose additive part is already removed, per CFA color, and floor it.
+    /// Normalizes and floors a flat whose additive part is already removed.
     ///
     /// # Errors
-    /// [`CalibrationError::NonPositiveFlat`] when a color (or the whole mono frame) has no
-    /// positive mean: a property of the user's flats, not of this code.
+    /// [`CalibrationError::NonPositiveFlat`] when a color (or the whole mono frame) has no positive
+    /// mean.
     pub(crate) fn new(mut flat: CfaImage) -> Result<Self, CalibrationError> {
         normalize(&mut flat)?;
         Ok(Self::from_divisor(flat))
     }
 
-    /// A divisor prepared before, as a saved bundle holds it: refused unless every sample is one
-    /// [`Self::new`] could have made, finite and at least [`MIN_NORMALIZED_FLAT`]. A checksum
-    /// proves only that the bytes are the ones written; a divisor of 0 or below would turn a
-    /// light into infinities or flip its sign.
+    /// A divisor prepared before, as a saved bundle holds it. A checksum proves only that the bytes
+    /// are the ones written, so every sample must be one [`Self::new`] could have made: finite and
+    /// at least [`MIN_NORMALIZED_FLAT`].
     ///
     /// # Errors
     /// [`CalibrationError::InvalidFlatDivisor`] at the first sample, in row-major order, that is
@@ -109,7 +106,6 @@ impl PreparedFlat {
         self.floored
     }
 
-    /// Whether the divisor sits at its floor at `idx`.
     pub(super) fn is_floored(&self, idx: usize) -> bool {
         self.divisor.data().pixels()[idx] <= MIN_NORMALIZED_FLAT
     }

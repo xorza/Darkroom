@@ -24,19 +24,16 @@ use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 use simd::IsaTier;
 
-/// One output pixel as the rules define it, in f64 from the f32 tap weights.
 #[derive(Debug, Clone)]
 struct Expected {
     values: Vec<f64>,
     coverage: f64,
     confidence: f64,
-    /// The rounding the engine's f32 sums may carry, per value.
     tolerance: f64,
     flags: QualityFlags,
 }
 
-/// A frame's planes, its validity when it excludes pixels, and its flags when it has any: the
-/// sources the oracle reads.
+/// A frame's planes, its validity when it excludes pixels, and its flags when it has any.
 #[derive(Debug)]
 struct Oracle<'a> {
     planes: Vec<SourcePlane<'a>>,
@@ -45,7 +42,6 @@ struct Oracle<'a> {
     size: USize2,
 }
 
-/// Sums over a window's taps that hold data, and its whole magnitude.
 #[derive(Debug, Default)]
 struct OracleSums {
     total: f64,
@@ -67,7 +63,6 @@ impl Oracle<'_> {
         plane.pixels[y * plane.width + x]
     }
 
-    /// An in-bounds tap as a pixel index.
     fn idx(x: i64, y: i64) -> (usize, usize) {
         (usize::try_from(x).unwrap(), usize::try_from(y).unwrap())
     }
@@ -82,11 +77,11 @@ impl Oracle<'_> {
             })
     }
 
-    /// The taps of `filter` at `stretch` around `at` and their f32 weights, from the
-    /// definitions: the fixed window of `2·radius` taps unstretched, every tap whose f32 distance
-    /// is within the reach otherwise, and a tap at or past the reach weighing zero. The reach stops
-    /// short of the stretched radius by where the kernel falls under `w = 2⁻²⁷`: `a·√w/(1 + √w)`
-    /// for Lanczos-`a`, `√(2w)` for Catmull-Rom, `w` for the tent.
+    /// The taps of `filter` at `stretch` around `at` and their f32 weights: the fixed window of
+    /// `2·radius` taps unstretched, every tap whose f32 distance is within the reach otherwise,
+    /// and a tap at or past the reach weighing zero. The reach stops short of the stretched radius
+    /// by where the kernel falls under `w = 2⁻²⁷`: `a·√w/(1 + √w)` for Lanczos-`a`, `√(2w)` for
+    /// Catmull-Rom, `w` for the tent.
     fn axis(filter: Filter, stretch: f32, at: AxisPos) -> Vec<(i64, f32)> {
         let AxisPos { cell, frac } = at;
         let w = 2f64.libm_powi(-27);
@@ -190,7 +185,6 @@ impl Oracle<'_> {
         }
     }
 
-    /// The carried flags of pixel `idx`: none on a pixel the warp excludes.
     fn carried(&self, idx: usize) -> QualityFlags {
         let Some(flags) = self.flags.map(|flags| flags.at(idx)) else {
             return QualityFlags::default();
@@ -202,7 +196,6 @@ impl Oracle<'_> {
         }
     }
 
-    /// The carried flags of every in-bounds tap whose weight `wₓ·w_y` is not zero.
     fn carried_in(&self, xs: &[(i64, f32)], ys: &[(i64, f32)]) -> QualityFlags {
         let size = self.size();
         let mut carried = QualityFlags::default();
@@ -306,7 +299,6 @@ impl Oracle<'_> {
     }
 }
 
-/// A `size` plane of signed, unstructured values with a few bright pixels among them.
 fn fixture(size: USize2, seed: usize) -> Buffer2<f32> {
     Buffer2::from_fn(size, |at| {
         let i = at.y * size.width + at.x;
@@ -318,8 +310,8 @@ fn fixture(size: USize2, seed: usize) -> Buffer2<f32> {
     })
 }
 
-/// The positions of a rotated, enlarged grid over a `size` source: interior, edge band, the rim
-/// and outside.
+/// The positions of a rotated, enlarged grid over a `size` source: interior, edge band, rim and
+/// outside.
 fn poss(size: USize2) -> Vec<Option<SourcePos>> {
     let mut poss = Vec::new();
     for j in 0..26 {
@@ -334,8 +326,7 @@ fn poss(size: USize2) -> Vec<Option<SourcePos>> {
     poss
 }
 
-/// What [`sample`] returns: every channel's samples, the two quality values and the flags, per
-/// position.
+/// What [`sample`] returns: every channel's samples, the two quality values and the flags.
 #[derive(Debug)]
 struct Sampled {
     channels: Vec<Vec<f32>>,
@@ -344,7 +335,6 @@ struct Sampled {
     flags: Vec<u8>,
 }
 
-/// Every channel and the quality of `poss` sampled by `sampler` on `tier`.
 fn sample(tier: IsaTier, sampler: &FrameSampler<'_>, poss: &[Option<SourcePos>]) -> Sampled {
     let mut channels = vec![vec![f32::NAN; poss.len()]; sampler.sources.len()];
     let mut coverage = vec![f32::NAN; poss.len()];
@@ -371,18 +361,15 @@ fn sample(tier: IsaTier, sampler: &FrameSampler<'_>, poss: &[Option<SourcePos>])
     }
 }
 
-/// A filter at a stretch, as the oracle reads it.
 #[derive(Debug, Clone, Copy)]
 struct Stretched {
     filter: Filter,
     stretch: f32,
 }
 
-/// One way of sampling, for the engine and for the oracle.
 #[derive(Debug, Clone, Copy)]
 struct Case {
     method: SampleMethod,
-    /// `None` for Nearest.
     filter: Option<Stretched>,
     clamp: Option<f32>,
 }
@@ -424,17 +411,17 @@ fn methods() -> Vec<Case> {
     methods
 }
 
-/// Every pixel matches the rules computed in f64 from the same tap weights — the whole kernel in
-/// the interior, its in-bounds and valid taps normalized where they are well conditioned, Bilinear
-/// over its own valid taps otherwise, the clamp where it is on, and the quality of the
-/// coefficients used, and the carried flags of the taps it gave weight — for every method at three
-/// stretches, with and without the clamp and the flags, across the interior, the edge band, the rim
-/// and outside. The flags hold nulls, a cosmic ray, saturated pixels, a flat-floor one and a
-/// saturated pixel a cosmic ray also hit, which is excluded and so carries nothing.
+/// Every pixel matches the rules computed in f64 from the same tap weights: the whole kernel in
+/// the interior, its in-bounds and valid taps normalized where well conditioned, Bilinear over its
+/// own valid taps otherwise, the clamp where on, the quality of the coefficients used, and the
+/// carried flags of the taps it gave weight. Covers every method at three stretches, with and
+/// without the clamp and flags, across the interior, edge band, rim and outside. The flags hold
+/// nulls, a cosmic ray, saturated pixels, a flat-floor one and a saturated pixel a cosmic ray also
+/// hit, which is excluded and carries nothing.
 ///
-/// The engine sums in f32: each of its sums rounds by up to `n²·ε` of its absolute sum, so a
-/// normalized value by `4·n²·ε·max|f|·Σ|L|/Σ L`, the bound each pixel is held to. Coverage and
-/// confidence are ratios of such sums over magnitudes of order 1, so `1e-4`.
+/// The engine sums in f32: each sum rounds by up to `n²·ε` of its absolute sum, so a normalized
+/// value by `4·n²·ε·max|f|·Σ|L|/Σ L`, the bound each pixel is held to. Coverage and confidence are
+/// ratios of such sums over magnitudes of order 1, so `1e-4`.
 #[test]
 fn every_pixel_follows_the_rules() {
     let size = USize2::new(24, 20);
@@ -520,14 +507,13 @@ fn every_pixel_follows_the_rules() {
             }
         }
     }
-    // The positions reach every case: no data, partial coverage and the whole kernel, and samples
-    // with carried flags and without.
+    // The positions reach every case: no data, partial coverage and the whole kernel, with and
+    // without carried flags.
     assert!(decided.iter().all(|&count| count > 0), "{decided:?}");
     assert!(carried.iter().all(|&count| count > 0), "{carried:?}");
 }
 
-/// Every tier samples every case to `Portable`'s bits: the fold of each sum is fixed, so a pixel
-/// does not depend on the CPU.
+/// Every tier samples every case to `Portable`'s bits: the fold of each sum is fixed.
 #[test]
 fn every_tier_samples_to_portables_bits() {
     let size = USize2::new(24, 20);
@@ -579,9 +565,8 @@ fn every_tier_samples_to_portables_bits() {
     }
 }
 
-/// A Lanczos3 window on a source of `16 × 9` at `bg`, but for a `bright` pixel at (7, 4),
-/// sampled at (8.5, 4), whose taps 6..=11 put the bright one 1.5 px away, with the clamp at
-/// `threshold`.
+/// A Lanczos3 window on a `16 × 9` source at `bg` but for a `bright` pixel at (7, 4), sampled at
+/// (8.5, 4), whose taps 6..=11 put the bright one 1.5 px away, with the clamp at `threshold`.
 fn clamped_sample(bright: f32, bg: f32, threshold: Option<f32>) -> f32 {
     let size = USize2::new(16, 9);
     let mut pixels = vec![bg; size.pixel_count()];
@@ -604,10 +589,9 @@ fn clamped_sample(bright: f32, bg: f32, threshold: Option<f32>) -> f32 {
 
 /// A bright pixel under Lanczos3's first negative lobe, by hand.
 ///
-/// At a half-pixel phase in x on a row (phase 0 in y, so only the row itself carries weight, its
-/// neighbours' weights being the table's residue at integer distances, under 1e-7), the six taps
-/// weigh `L(2.5) = 0.0243`, `L(1.5) = −0.1351`, `L(0.5) = 0.6079` either side, `wₚ = 1.2645`,
-/// `wₙ = −0.2702`. With a bright `V` at the tap 1.5 px away and `B` elsewhere:
+/// At a half-pixel phase in x on a row (phase 0 in y, so only the row itself carries weight), the
+/// six taps weigh `L(2.5) = 0.0243`, `L(1.5) = −0.1351`, `L(0.5) = 0.6079` either side,
+/// `wₚ = 1.2645`, `wₙ = −0.2702`. With a bright `V` at the tap 1.5 px away and `B` elsewhere:
 /// - unclamped, `B + (V − B)·L(1.5)/(wₚ + wₙ)`: at `V = 1000`, `B = 10` that is `10 − 134.5`,
 ///   an undershoot of 13% of the peak below zero;
 /// - clamped, `r = (0.2702·B + 0.1351·(V − B))/(1.2645·B)` = 10.8 ≥ 1, so the sample is the
@@ -617,8 +601,8 @@ fn clamped_sample(bright: f32, bg: f32, threshold: Option<f32>) -> f32 {
 ///   `(12.6449 − c·6.3224)/(1.26449 − c·0.27019)` = `6.8386/1.01635` = 6.7285, against the
 ///   unclamped `(12.6449 − 6.3224)/0.99430` = 6.3588.
 ///
-/// The expectations are computed from the table's own entries, the residue rows included, so the
-/// f32 sums are the only difference: under `40·ε` of the window's absolute sum.
+/// The expectations are computed from the table's own entries, so the f32 sums are the only
+/// difference: under `40·ε` of the window's absolute sum.
 #[test]
 fn a_bright_pixel_keeps_its_undershoot_within_the_clamp() {
     let lut = LanczosOrder::Three.lut();
@@ -667,10 +651,10 @@ fn a_bright_pixel_keeps_its_undershoot_within_the_clamp() {
 /// The masked fixture of the review, two adjacent nulls under a half-pixel sample, by hand.
 ///
 /// Lanczos3 at (8.5, 8.5) loses its two heaviest taps, `L(½)² = 0.3696` each: what is left sums to
-/// `0.9886 − 0.7391 = 0.249` while its squares sum to 0.330, so normalizing by it would amplify
-/// the noise by `0.330/0.249² = 5.3` pixels' worth. Bilinear takes over: its two valid taps of
-/// four, 0.25 each, average `f(8, 9) = 98` and `f(9, 9) = 99` on `f = x + 10y` to 98.5, with
-/// confidence `0.5²/(2·0.25²) = 2`. Coverage stays Lanczos3's: the valid share of its magnitude,
+/// `0.9886 − 0.7391 = 0.249` while its squares sum to 0.330, so normalizing would amplify the
+/// noise by `0.330/0.249² = 5.3` pixels' worth. Bilinear takes over: its two valid taps of four,
+/// 0.25 each, average `f(8, 9) = 98` and `f(9, 9) = 99` on `f = x + 10y` to 98.5, with confidence
+/// `0.5²/(2·0.25²) = 2`. Coverage stays Lanczos3's: the valid share of its magnitude,
 /// `1 − 2·L(½)²/(Σ|L|)²` with `Σ|L| = 2·(0.6079 + 0.1351 + 0.0243) = 1.5346`, which is 0.686.
 #[test]
 fn two_adjacent_nulls_fall_back_to_bilinear() {
@@ -715,7 +699,7 @@ fn two_adjacent_nulls_fall_back_to_bilinear() {
 }
 
 /// The two quality values reach zero together, and coverage never leaves `[0, 1]`, for every
-/// method across every border, the rim and the outside — the pairing the combine leans on.
+/// method across every border, the rim and the outside.
 #[test]
 fn coverage_and_confidence_vanish_together() {
     let size = USize2::new(24, 20);
@@ -753,14 +737,13 @@ fn coverage_and_confidence_vanish_together() {
 /// A Nyquist grating shrunk to half size aliases to a flat field unless the kernel is stretched.
 ///
 /// Columns alternate 2 and 0, `1 + cos(πx)`. A warp with output-to-source scale 2 samples every
-/// even column at phase 0, so the unstretched Lanczos3, its centre tap 1 and the rest the table's
-/// residue, reads 2 everywhere: the grating folds to an offset of its whole amplitude. Stretched by
-/// 2, the taps `t = −5..=5` weigh `L(|t|/2)` — 1, 0.6079, 0, −0.1351, 0, 0.0243 from the centre out
-/// — and the sample is `1 + Σ(−1)ᵗL(t/2)/ΣL(t/2)` =
+/// even column at phase 0, so the unstretched Lanczos3 reads 2 everywhere: the grating folds to an
+/// offset of its whole amplitude. Stretched by 2, the taps `t = −5..=5` weigh `L(|t|/2)`: 1,
+/// 0.6079, 0, −0.1351, 0, 0.0243 from the centre out, and the sample is
+/// `1 + Σ(−1)ᵗL(t/2)/ΣL(t/2)` =
 /// `1 + (1 − 1.2158 + 0.2702 − 0.0486)/ (1 + 1.2158 − 0.2702 + 0.0486)` = `1 + 0.0058/1.9942` =
-/// 1.0029: the alias is 0.3% of the grating. The warp finds the stretch from the transform itself.
-/// The expectations come from the table's own entries; the f32 sums of up to 121 terms of at most 2
-/// round within `121·ε·2·2`.
+/// 1.0029: the alias is 0.3% of the grating. The expectations come from the table's own entries;
+/// the f32 sums of up to 121 terms of at most 2 round within `121·ε·2·2`.
 #[test]
 fn a_halved_nyquist_grating_does_not_alias() {
     let size = USize2::new(64, 64);
@@ -810,17 +793,16 @@ fn a_halved_nyquist_grating_does_not_alias() {
     assert!((aliased - 2.0).abs() < 1e-5, "{aliased}");
 }
 
-/// Bilinear reproduces a plane and Catmull-Rom a quadratic — any `xⁱyʲ` with `i, j ≤ 2`, since its
-/// 1-D weights reproduce `1, x, x²` — at interior fractions, to rounding; and every method, the
-/// clamp on, reads a constant below zero back anywhere it has data, the clamp passing what lies
-/// below zero through the plain kernel.
+/// Bilinear reproduces a plane and Catmull-Rom a quadratic (any `xⁱyʲ` with `i, j ≤ 2`, since its
+/// 1-D weights reproduce `1, x, x²`) at interior fractions, to rounding; and every method, the
+/// clamp on, reads a constant below zero back anywhere it has data.
 ///
 /// The rounding: each f32 sum of up to 16 terms rounds by `16·ε` of its absolute sum, at most
 /// `Σ|w|·max|v|`, with Catmull-Rom's `Σ|w|` largest at `f = ½`, `(2·0.5625 + 2·0.0625)² = 1.5625`;
 /// a ratio of two sums doubles it. A constant through a normalized window is off by at most
 /// `2·64·ε·8` of itself (see `an_image_smaller_than_the_kernel_reads_a_constant_back`). Bilinear
-/// does not reproduce the quadratic, which is what makes the second claim a test: at a cell's
-/// centre it averages four corners, high by `(0.02 + 0.05)/4 = 0.0175` on this one.
+/// does not reproduce the quadratic, which makes the second claim a test: at a cell's centre it
+/// averages four corners, high by `(0.02 + 0.05)/4 = 0.0175` on this one.
 #[test]
 fn filters_reproduce_their_polynomials() {
     let size = USize2::new(12, 10);

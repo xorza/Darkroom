@@ -7,11 +7,9 @@ use crate::registration::triangle::voting::PointMatch;
 
 /// A set of matched points as two parallel position slices, paired by index.
 ///
-/// The estimators and the distortion fitter take positions, not matches — they know nothing about
-/// which catalog entry or which star a point came from — so anything holding matches has to
-/// materialize the pair before it can fit. RANSAC does it once per sample and once per
-/// re-estimation, thousands of times per frame, which is why this refills in place rather than
-/// collecting: the two allocations are made once and reused for the whole run.
+/// The estimators and the distortion fitter take positions, not matches, so anything holding
+/// matches must materialize the pair before fitting. RANSAC does it once per sample and
+/// re-estimation, thousands of times per frame, so this refills in place rather than collecting.
 #[derive(Debug, Default)]
 pub(super) struct PointPairs {
     pub(super) reference: Vec<DVec2>,
@@ -26,7 +24,6 @@ impl PointPairs {
         }
     }
 
-    /// The positions of `matches`, from the `reference` and `target` catalogs they index.
     pub(super) fn from_matches(
         matches: &[PointMatch],
         reference: &[DVec2],
@@ -37,8 +34,7 @@ impl PointPairs {
         pairs
     }
 
-    /// Refill from the points `idxs` selects on both sides — a RANSAC sample or inlier set,
-    /// where one index names the pair.
+    /// Refill from the points `idxs` selects on both sides, a RANSAC sample or inlier set.
     pub(super) fn gather(&mut self, idxs: &[usize], reference: &[DVec2], target: &[DVec2]) {
         self.refill(
             idxs.iter().map(|&idx| MatchIdxs {
@@ -50,8 +46,8 @@ impl PointPairs {
         );
     }
 
-    /// Both sides are filled in one walk so a pair can never reach one and not the other, which is
-    /// the correspondence the estimators rely on and cannot check for themselves.
+    /// Both sides are filled in one walk so a pair can never reach one and not the other, a
+    /// correspondence the estimators rely on and cannot check.
     fn refill(
         &mut self,
         matched: impl ExactSizeIterator<Item = MatchIdxs>,

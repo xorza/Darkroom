@@ -14,9 +14,8 @@ use crate::internals::test_graph::{NodeSpec, TestGraph};
 
 mod flatten;
 
-/// The walk wires a subscription to the emitter's own event slot, and the
-/// artifact carries a range backstop under it — kept because the subscriber
-/// index the walk writes is the one thing a run dereferences without checking.
+/// The artifact carries a range backstop under the subscription wiring, as the subscriber index
+/// is what a run dereferences without checking.
 #[test]
 fn subscription_wiring_rejects_an_endpoint_outside_the_program() {
     let mut g = TestGraph::new();
@@ -33,8 +32,8 @@ fn subscription_wiring_rejects_an_endpoint_outside_the_program() {
         "the authored subscription wired one subscriber"
     );
 
-    // The artifact check catches a subscriber index that names no node. The walk cannot mint one
-    // (every index comes out of the placement), so it is corrupted here by hand.
+    // The check catches a subscriber index that names no node. The walk cannot mint one, so it is
+    // corrupted by hand.
     let past_the_end = NodeIdx::from_idx(compiled.program.e_nodes.len());
     let events = compiled.node("ticker").events;
     let subscriber = compiled.program.events[events][0].subscribers.nth(0);
@@ -49,10 +48,8 @@ fn subscription_wiring_rejects_an_endpoint_outside_the_program() {
     );
 }
 
-/// The binding-integrity backstops. The walk mints an address only from the
-/// placement, so a real compile can't reach either arm — they are worth keeping
-/// only if they still fire, so corrupt a compiled program's interned address two
-/// ways and check both do.
+/// The binding-integrity backstops. A real compile can't reach either arm, so corrupt a compiled
+/// program's interned address two ways and check both still fire.
 #[test]
 fn validation_rejects_a_binding_that_does_not_name_a_real_output() {
     let g = wired_pair(DataType::Int, DataType::Int);
@@ -103,13 +100,11 @@ fn validation_rejects_a_binding_that_does_not_name_a_real_output() {
     );
 }
 
-/// One sort settles the program's dense node order. Ids are uuids, so the order
-/// nodes are authored in says nothing about the order they are adopted in — the
-/// id column is the authored set, sorted, and nothing else.
+/// One sort settles the program's dense node order. Ids are uuids, so authoring order says
+/// nothing about adoption order: the id column is the authored set, sorted.
 ///
 /// The one fixture that picks its own ids: `TestGraph` numbers nodes in declaration order, which
-/// would make "sorted" and "authored" the same list. Here they descend, so declaration order is
-/// the reverse of id order.
+/// would make "sorted" and "authored" the same list. Here they descend.
 #[test]
 fn dense_order_is_id_order() {
     let mut fixture = TestGraph::new();
@@ -152,9 +147,8 @@ fn validation_returns_compiled_mismatches() {
     assert!(!prog.program().contains(ProgramId::from(NodeId::unique())));
 }
 
-/// The arity and range faults carry the pool they found rather than naming one
-/// variant each, so each of the six faults has to come out a distinct
-/// sentence.
+/// The arity and range faults carry the pool they found, so each of the six faults comes out a
+/// distinct sentence.
 #[test]
 fn a_pool_fault_names_the_pool_it_found() {
     let program_id = ProgramId::from(NodeId::from_u128(1));
@@ -186,9 +180,8 @@ fn a_pool_fault_names_the_pool_it_found() {
     );
 }
 
-/// Everything one compile observably produced, in a deterministic order and in
-/// the **stable id space** — bind targets and subscribers by id rather than
-/// index, so two artifacts can't match by an index coincidence.
+/// Everything one compile observably produced, in a deterministic order and the **stable id
+/// space**, so two artifacts can't match by an index coincidence.
 fn summary(compiled: &CompiledGraph, authored: &[ProgramId]) -> Vec<String> {
     let mut out = Vec::new();
     for (node_idx, e_node) in compiled.e_nodes.iter_indexed() {
@@ -224,7 +217,6 @@ fn summary(compiled: &CompiledGraph, authored: &[ProgramId]) -> Vec<String> {
             out.push(format!("  event subscribers={subscribers:?}"));
         }
     }
-    // The host-facing index, which is built from its own scratch.
     for &program_id in authored {
         out.push(format!(
             "authored {program_id:?} compiled={}",
@@ -234,13 +226,13 @@ fn summary(compiled: &CompiledGraph, authored: &[ProgramId]) -> Vec<String> {
     out
 }
 
-/// Every buffer a compile fills is owned by the `Compiler` and reused, so the hazard is one
-/// compile's leftovers reaching the next. Compiling a differently shaped graph first must leave
-/// the second artifact identical to what a `Compiler` that had never run produces for it.
+/// Every buffer a compile fills is reused, so the hazard is one compile's leftovers reaching the
+/// next: compiling a differently shaped graph first must leave the second artifact identical to
+/// a fresh `Compiler`'s.
 #[test]
 fn a_reused_compiler_produces_what_a_fresh_one_does() {
-    // A wider graph with more ports and an event, so any pool, run length, or
-    // subscriber list carried over would show up as a difference below.
+    // A wider graph with more ports and an event, so any carried-over pool, run length or
+    // subscriber list shows as a difference.
     let mut warmup = TestGraph::new();
     warmup.add("emitter", |n| {
         n.pure()
@@ -275,8 +267,7 @@ fn a_reused_compiler_produces_what_a_fresh_one_does() {
     assert_eq!(after_reuse.e_nodes.len(), 3);
 }
 
-/// The same graph twice through one `Compiler`: the reused buffers must not
-/// accumulate, which a growing pool would show as duplicated ports or nodes.
+/// The same graph twice through one `Compiler`: reused buffers must not accumulate.
 #[test]
 fn recompiling_one_graph_does_not_accumulate_in_the_reused_buffers() {
     let g = TestGraph::source_sink_loose();
@@ -295,8 +286,8 @@ fn recompiling_one_graph_does_not_accumulate_in_the_reused_buffers() {
     assert!(second.output_types.iter().eq(first.output_types.iter()));
 }
 
-/// A producer declaring one output of `out_ty` and a consumer declaring one required input of
-/// `in_ty`, unwired. The pair every test below is a question about.
+/// A producer declaring one output of `out_ty` and an unwired consumer with one required input of
+/// `in_ty`.
 fn pair(out_ty: DataType, in_ty: DataType) -> TestGraph {
     let mut g = TestGraph::new();
     g.add("producer", |n| n.pure().output(out_ty));
@@ -311,9 +302,8 @@ fn wired_pair(out_ty: DataType, in_ty: DataType) -> TestGraph {
     g
 }
 
-/// Every authored node becomes exactly one execution node carrying its own id, and the dense
-/// order is the id order — `Graph::iter` is a `HashMap` walk, so its order must not reach the
-/// artifact.
+/// Every authored node becomes one execution node carrying its own id, in id order, as
+/// `Graph::iter` is a `HashMap` walk whose order must not reach the artifact.
 #[test]
 fn places_one_node_per_authored_node_in_id_order() {
     let g = pair(DataType::Int, DataType::Int);
@@ -342,8 +332,7 @@ fn places_one_node_per_authored_node_in_id_order() {
     }
 }
 
-/// A node's port runs come from its func's arity and are packed in placement
-/// order, so a node owns exactly the run its own declaration claimed.
+/// A node's port runs come from its func's arity, packed in placement order.
 #[test]
 fn packs_one_port_run_per_node_from_its_declaration() {
     let g = pair(DataType::Int, DataType::Int);
@@ -366,8 +355,8 @@ fn packs_one_port_run_per_node_from_its_declaration() {
     );
 }
 
-/// A wire is interned to the producer's dense address as the walk resolves it —
-/// the right node index, and the position of the output whose id the authored wire names.
+/// A wire is interned to the producer's dense address as the walk resolves it: the right node
+/// index, and the position of the output whose id the wire names.
 #[test]
 fn interns_a_wire_to_the_producers_dense_address() {
     let g = wired_pair(DataType::Int, DataType::Int);
@@ -386,8 +375,7 @@ fn interns_a_wire_to_the_producers_dense_address() {
             port_idx: 0,
         },
     );
-    // …and that address resolves into the producer's own output run, wherever
-    // the id sort placed it.
+    // ...and that address resolves into the producer's own output run, wherever the sort put it.
     assert_eq!(
         compiled.program.output_idx(address).idx(),
         compiled.node("producer").outputs.range().start,
@@ -399,8 +387,7 @@ fn interns_a_wire_to_the_producers_dense_address() {
 }
 
 /// A port is found by its id wherever its func declares it: this func numbers each side against
-/// its order, so input 1, output 1 and event 1 are each the second of their side, and a binding,
-/// a wire and a subscription named by id land at position 1.
+/// its order, so input 1, output 1 and event 1 are each the second of their side.
 #[test]
 fn a_port_lands_at_its_declared_position_whatever_its_number() {
     use crate::decl::ports::{InputDecl, OutputDecl};
@@ -446,9 +433,8 @@ fn a_port_lands_at_its_declared_position_whatever_its_number() {
     assert!(compiled.subscribers[events[0].subscribers].is_empty());
     assert_eq!(compiled.subscribers[events[1].subscribers], [b_idx]);
 }
-/// A graph that breaks the load contract is the host's bug, so the compile
-/// stops in every build, naming the binding the load or the edit gate should
-/// have refused.
+/// A graph that breaks the load contract is the host's bug, so the compile stops in every build,
+/// naming the binding the load or edit gate should have refused.
 #[test]
 #[should_panic(expected = "breaks the load contract: the binding on")]
 fn a_graph_that_breaks_the_contract_panics_naming_the_breach() {
@@ -466,8 +452,7 @@ fn lowers_a_const_verbatim() {
     ));
 }
 
-/// A disabled node keeps its place in the program — planning excludes it, the
-/// walk does not — and the flag rides along for the planner to read.
+/// A disabled node keeps its place in the program; the flag rides along for the planner.
 #[test]
 fn carries_the_disabled_flag_without_dropping_the_node() {
     let mut g = TestGraph::new();
@@ -479,9 +464,8 @@ fn carries_the_disabled_flag_without_dropping_the_node() {
     assert!(compiled.node("producer").disabled);
 }
 
-/// Each event port gets its declared lambda and exactly the subscribers this
-/// graph wires to it, so an empty list means "nothing subscribes" rather than
-/// "not wired yet" — including for an emitter placed after its subscriber.
+/// Each event port gets its declared lambda and exactly the subscribers this graph wires to it,
+/// including for an emitter placed after its subscriber.
 #[test]
 fn wires_each_event_with_the_subscribers_resolved_for_it() {
     let mut g = TestGraph::new();
@@ -505,8 +489,7 @@ fn wires_each_event_with_the_subscribers_resolved_for_it() {
         "one column holds every event's subscribers"
     );
 
-    // The subscription names event 2, which the program finds at its position, wherever the
-    // declaration puts it.
+    // The subscription names event 2, which the program finds at its position.
     g.edit_func("emitter", |decl| {
         decl.events.reverse();
         decl.event_lambdas.reverse();
@@ -558,8 +541,8 @@ fn drops_subscriptions_that_cannot_fire() {
     );
 }
 
-/// The program nodes inside a path are one run of the sorted ids: each begins with the path,
-/// nested instances' nodes included, and none past it; the main graph's path holds them all.
+/// The program nodes inside a path are one run of the sorted ids, nested instances included; the
+/// main graph's path holds them all.
 #[test]
 fn the_nodes_within_a_path_are_the_ids_that_begin_with_it() {
     use crate::identity::NodeId;

@@ -24,9 +24,8 @@ const LATTICE_CORNERS: [USizeVec2; 4] = [
 ];
 
 /// One radial drop's kernel along each axis, one value per output column and per output row of
-/// its neighbourhood. Both kernels are separable — the Gaussian is a product of one-axis
-/// Gaussians and the Lanczos kernel is defined as one — so a `(2r + 1)²` neighbourhood needs
-/// `2·(2r + 1)` evaluations rather than one per tap, and the same values exactly.
+/// its neighbourhood. Both kernels are separable, so a `(2r + 1)²` neighbourhood needs
+/// `2·(2r + 1)` evaluations rather than one per tap, with the same values exactly.
 #[derive(Debug, Default)]
 pub(super) struct RadialScratch {
     cols: Vec<f32>,
@@ -36,10 +35,9 @@ pub(super) struct RadialScratch {
 impl Shapeless for RadialScratch {}
 
 /// The square kernel's corner lattice at pixfrac 1, where neighbouring drops share their corners:
-/// lattice point `(j, k)` is input point `(j − ½, k − ½)`, the corner the up to four drops around
-/// it meet at, mapped once for all of them instead of once for each — a fourth of the transforms,
-/// and of a SIP map's Newton inversions. The points are the ones each drop would map itself, so
-/// the deposits are too.
+/// lattice point `(j, k)` is input point `(j − ½, k − ½)`, the corner up to four drops meet at,
+/// mapped once for all of them: a fourth of the transforms, and of a SIP map's Newton inversions.
+/// The points are the ones each drop would map itself, so the deposits are too.
 ///
 /// Two lattice rows are held, the two an input row's drops span. Each point carries the lattice
 /// row it was mapped for, so a band's next input row reuses a row without clearing it. Each lease
@@ -57,7 +55,7 @@ struct LatticeRow {
 }
 
 /// Shaped by the input frame's width. A lease forgets every point: a lattice row has a point more
-/// than a frame `width` pixels wide has pixels, and a new frame maps every one of them differently.
+/// than a frame `width` pixels wide has pixels, and a new frame maps every one differently.
 impl Scratch for CornerLattice {
     type Shape = usize;
 
@@ -100,32 +98,27 @@ impl CornerLattice {
 /// One horizontal slice of the output grid: the rows it owns, and every accumulator restricted to
 /// them.
 ///
-/// The scatter cannot be parallelized over the input — neighbouring input pixels write overlapping
-/// output pixels — so it runs over the *output*. A band owns its rows exclusively, so deposits need
-/// no synchronisation, and a band walks its inputs in the serial order, so every output pixel
-/// accumulates in the serial order: bit-identical output whatever the band count, which
+/// The scatter cannot be parallelized over the input, since neighbouring input pixels write
+/// overlapping output pixels, so it runs over the *output*. A band owns its rows exclusively, so
+/// deposits need no synchronisation, and it walks its inputs in the serial order, so every output
+/// pixel accumulates in the serial order: bit-identical output whatever the band count, which
 /// `band_count_does_not_change_the_result` pins.
 #[derive(Debug)]
 pub(super) struct OutputBand<'a> {
-    /// Absolute output rows this band owns.
     pub(super) rows: Range<usize>,
-    /// Output pixels per row. Every band spans the full output width.
     pub(super) width: usize,
     pub(super) planes: PlaneSpan<'a>,
-    /// Which band this is, and the input pixels every band scans for this frame — this one's, and
-    /// the earlier ones', which decide whether a pixel that failed to invert is this band's to
-    /// count.
+    /// Which band this is, and the input pixels every band scans for this frame, this one's and
+    /// the earlier ones', which decide whether a failed inversion is this band's to count.
     pub(super) idx: usize,
     pub(super) scans: &'a [BandScan],
-    /// The radial kernels' scratch, which the bands lease from as they run.
     pub(super) radial: &'a ScratchPool<RadialScratch>,
-    /// The square kernel's corner lattices, which the bands lease from as they run.
     pub(super) lattice: &'a ScratchPool<CornerLattice>,
 }
 
 impl OutputBand<'_> {
-    /// Scatter one frame into this band, returning how many of the input pixels it is the first to
-    /// scan could not be inverted through the warp's SIP correction.
+    /// Scatter one frame into this band, returning how many input pixels it is the first to scan
+    /// could not be inverted through the warp's SIP correction.
     pub(super) fn distribute(&mut self, source: &FrameSource<'_>, plan: KernelPlan) -> usize {
         match plan {
             // Pixfrac 1: every drop's corners are lattice points its neighbours share.
@@ -177,9 +170,8 @@ impl OutputBand<'_> {
     /// is the first to scan and could not invert.
     ///
     /// The one place the input is scanned: the kernels differ in the shape they give a drop, not in
-    /// how they find the pixels that make one. A pixel whose position does not invert is visited by
-    /// every band whose scan reaches its row; it is counted by the first of them, so each is
-    /// counted once however the scans overlap.
+    /// how they find the pixels. A pixel that does not invert is visited by every band whose scan
+    /// reaches its row but counted by the first, so each is counted once.
     #[inline]
     fn scan<T>(
         &mut self,
@@ -213,7 +205,6 @@ impl OutputBand<'_> {
         unconverged
     }
 
-    /// Turbo kernel: an axis-aligned rectangular drop.
     fn distribute_turbo(
         &mut self,
         source: &FrameSource<'_>,
@@ -224,9 +215,8 @@ impl OutputBand<'_> {
             source,
             |pixel| source.droplet(pixel),
             |band, pixel, drop| {
-                // Integer-centred: input pixel `i` is at coordinate `i` (as in star centroids and
-                // the warp), output pixel `o` the cell `[o - 0.5, o + 0.5)`, so the pixels a drop
-                // touches are `round(min) ..= round(max)`.
+                // Integer-centred: input pixel `i` is at coordinate `i`, output pixel `o` the
+                // cell `[o - 0.5, o + 0.5)`, so a drop touches `round(min) ..= round(max)`.
                 let (top, bottom) = (drop.centre.y - half_drop, drop.centre.y + half_drop);
                 let (left, right) = (drop.centre.x - half_drop, drop.centre.x + half_drop);
                 let Some(rows) = band.deposit_rows(top, bottom) else {
@@ -240,8 +230,7 @@ impl OutputBand<'_> {
                 let fluxes = source.fluxes(pixel);
                 let weight = drop.weight * inv_area;
                 for oy in rows {
-                    // The drop is axis-aligned, so its vertical overlap is the same in every
-                    // column.
+                    // The drop is axis-aligned, so its vertical overlap is the same in every column.
                     let overlap_y = bottom.min(oy as f64 + 0.5) - top.max(oy as f64 - 0.5);
                     if overlap_y <= 0.0 {
                         continue;
@@ -263,9 +252,8 @@ impl OutputBand<'_> {
     }
 
     /// Square kernel: true polygon clipping, each output pixel in the drop's bounding box taking
-    /// the exact overlap of [`DropQuad::overlap`].
-    ///
-    /// Reference: `STScI` cdrizzlebox.c `do_kernel_square`.
+    /// the exact overlap of [`DropQuad::overlap`]. Reference: `STScI` cdrizzlebox.c
+    /// `do_kernel_square`.
     fn distribute_square(
         &mut self,
         source: &FrameSource<'_>,
@@ -295,7 +283,7 @@ impl OutputBand<'_> {
                 let base = band.row_base(oy);
                 for ox in cols.clone() {
                     // The overlap clips against the unit square, so it takes the cell's lower-left
-                    // corner rather than its centre.
+                    // corner, not its centre.
                     let corner = DVec2::new(ox as f64 - 0.5, oy as f64 - 0.5);
                     let overlap = drop.overlap(corner);
                     if overlap > 0.0 {
@@ -312,8 +300,7 @@ impl OutputBand<'_> {
             source,
             |pixel| source.droplet(pixel),
             |band, pixel, drop| {
-                // All the flux lands in the pixel nearest the drop's centre, which is the single
-                // row and column a zero-extent drop spans.
+                // All the flux lands in the pixel nearest the drop's centre.
                 let Some(rows) = band.deposit_rows(drop.centre.y, drop.centre.y) else {
                     return;
                 };
@@ -340,10 +327,9 @@ impl OutputBand<'_> {
     /// positive.
     ///
     /// The normalizer runs over the drop's **whole** neighbourhood, past the edge of the output
-    /// grid included: it has to be the same number in every band, and flux that falls off the grid
-    /// has to be lost rather than redistributed inward, which is what the compact kernels do and
-    /// what leaves an edge pixel's weight recording how little of the drop actually landed.
-    /// Separable, it is the product of the two axes' sums.
+    /// grid: it has to be the same number in every band, and flux that falls off the grid is lost
+    /// rather than redistributed inward, so an edge pixel's weight records how little of the drop
+    /// landed. Separable, it is the product of the two axes' sums.
     fn distribute_radial(
         &mut self,
         source: &FrameSource<'_>,
@@ -362,9 +348,8 @@ impl OutputBand<'_> {
                 let nearest_col = drop.centre.x.round();
 
                 // Both tests come before a single tap is evaluated: a drop landing outside this
-                // band — which every band's over-scan produces at its boundaries — must not build
-                // one. They also bound the neighbourhood's centre to the grid, so the offsets below
-                // cannot overflow.
+                // band (every band's over-scan produces them) must not build one. They also bound
+                // the neighbourhood's centre to the grid, so the offsets below cannot overflow.
                 let Some(rows) = band.deposit_rows(nearest_row - reach, nearest_row + reach) else {
                     return;
                 };
@@ -410,7 +395,7 @@ impl OutputBand<'_> {
     }
 
     /// The rows of a drop spanning `[first, last]` output rows that this band owns, or `None` when
-    /// it owns none — the early skip that keeps a band's cost proportional to what reaches it.
+    /// it owns none: the early skip that keeps a band's cost proportional to what reaches it.
     #[inline]
     #[expect(
         clippy::cast_sign_loss,
@@ -422,8 +407,8 @@ impl OutputBand<'_> {
         (start < end).then_some(start..end)
     }
 
-    /// The columns of a drop spanning `[first, last]` output columns. A band spans the full output
-    /// width, so clamping to the band is clamping to the grid.
+    /// The columns of a drop spanning `[first, last]` output columns, clamped to the band, which
+    /// spans the full output width.
     #[inline]
     #[expect(
         clippy::cast_sign_loss,
@@ -435,7 +420,6 @@ impl OutputBand<'_> {
         start..end
     }
 
-    /// Index of the first pixel of absolute output row `oy` within this band's slices.
     #[inline]
     fn row_base(&self, oy: usize) -> usize {
         debug_assert!(self.rows.contains(&oy), "deposit outside the band");
@@ -444,9 +428,8 @@ impl OutputBand<'_> {
 
     /// Accumulate one input pixel's `fluxes` into the band pixel at `idx`.
     ///
-    /// The flux values travel rather than the coordinate they came from: with one index in the
-    /// signature there is no input/output pair to mix up, and the samples are read once per drop
-    /// instead of once per output pixel it covers.
+    /// The flux values travel rather than the coordinate they came from, so there is no
+    /// input/output pair to mix up, and the samples are read once per drop, not per output pixel.
     ///
     /// The flags stay tested per deposit although a frame fixes whether it has any: the test is on
     /// a value the loop cannot change, so it hoists.
@@ -468,8 +451,7 @@ impl OutputBand<'_> {
         };
         self.planes.weight[weights][idx] += weight;
         self.planes.weight_sq[weights][idx] += weight * weight;
-        // A tap of zero weight, where a Lanczos lobe crosses zero, deposits nothing and carries
-        // nothing.
+        // A tap of zero weight, where a Lanczos lobe crosses zero, deposits and carries nothing.
         if weight != 0.0
             && let Some(flags) = &mut self.planes.flags
         {
@@ -492,18 +474,16 @@ mod tests {
     use crate::registration::warp_transform::WarpTransform;
     use common::USize2;
 
-    /// One warp of [`the_corner_lattice_maps_the_corners_each_drop_would`].
     #[derive(Debug)]
     struct LatticeCase {
         name: &'static str,
         warp: WarpTransform,
-        /// Whether the warp folds over the frame, so some drops cannot invert.
         folds: bool,
     }
 
     /// The corner lattice gives every drop at pixfrac 1 the quadrilateral it would map itself, bit
-    /// for bit — corners, weight, and the failures of a SIP inverse alike — whatever order its
-    /// drops are asked for in: rows forward, as the scan walks them, and a column at a time, which
+    /// for bit (corners, weight and the failures of a SIP inverse alike), whatever order its drops
+    /// are asked for in: rows forward, as the scan walks them, and a column at a time, which
     /// leaves every lattice row half stale. Over a homography, whose corners each divide by their
     /// own denominator, and a SIP warp whose field `−0.05·d²` folds 10 pixels right of the centre,
     /// so its inverse fails at the input pixels past the fold, and only there.

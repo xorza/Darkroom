@@ -92,9 +92,8 @@ fn preferences_roundtrip() {
 }
 
 /// `#[serde(default)]` fills every absent key, so a hand-trimmed file loads, and a size no rung
-/// offers loads as the nearest one. A `window` entry
-/// with only a size defaults `maximized` to `false`, and with no `physical_pos` key the
-/// position stays `None`, as on Wayland.
+/// offers loads as the nearest one. A `window` entry with only a size defaults `maximized` to
+/// `false`, and with no `physical_pos` key the position stays `None`, as on Wayland.
 #[test]
 fn partial_preferences_fill_defaults() {
     for (text, expected) in [
@@ -213,9 +212,8 @@ fn default_preferences() {
     );
 }
 
-/// A missing file is a first run and reads as the defaults; a file that is
-/// there but unreadable or unparsable is an error naming it, so the caller can
-/// report it rather than overwrite it with defaults.
+/// A missing file is a first run and reads as the defaults; an unreadable or unparsable one is an
+/// error naming it, so the caller can report it rather than overwrite it.
 #[test]
 fn only_a_missing_file_reads_as_the_defaults() {
     let dir = TempDir::new("darkroom-preferences-load");
@@ -334,9 +332,8 @@ fn a_file_that_does_not_parse_is_set_aside_and_one_unreadable_is_kept() {
     assert!(fs::is_dir(&path), "the unreadable file stays");
 }
 
-/// A save creates the missing configuration directory and writes a file the
-/// next load reads back whole; a save whose directory cannot be made, or
-/// whose target cannot be written, names the path that failed.
+/// A save creates the missing configuration directory and writes a file the next load reads back
+/// whole; a save that cannot make the directory or write the target names the path that failed.
 #[test]
 fn a_save_reads_back_and_a_failed_one_names_the_path() {
     let dir = TempDir::new("darkroom-preferences-save");

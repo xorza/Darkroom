@@ -1,10 +1,8 @@
-//! Built-in "special" nodes: node kinds with a hardcoded declaration that the
-//! engine recognizes by identity, rather than user-registered [`Func`]s.
+//! Built-in "special" nodes: node kinds with a hardcoded declaration that the engine recognizes
+//! by identity, rather than user-registered [`Func`]s.
 //!
-//! A [`SpecialNode`] variant on the node's kind, rather than a flag on every [`Func`]/`Node`,
-//! keeps the common path clean: a new special case is a new variant plus a hardcoded spec in a
-//! child module (e.g. [`run_sinks`]). [`SpecialNode::func`] maps a variant to its interface; the
-//! engine special-cases the node's *behavior*.
+//! A new special case is a new [`SpecialNode`] variant plus a hardcoded spec in a child module
+//! (e.g. [`run_sinks`]); [`SpecialNode::func`] maps it to its interface.
 
 pub(crate) mod run_sinks;
 
@@ -18,8 +16,7 @@ use crate::graph::node::special::run_sinks::run_sinks_func;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum SpecialNode {
     /// An event sink with no data ports. When an event it subscribes to fires, the engine seeds
-    /// the run with *every* sink node (re-running the whole graph) instead of a data cone of its
-    /// own. Interface in `run_sinks`.
+    /// the run with *every* sink node. Interface in `run_sinks`.
     RunSinks,
 }
 

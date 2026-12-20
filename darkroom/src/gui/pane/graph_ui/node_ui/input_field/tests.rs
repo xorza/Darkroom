@@ -20,12 +20,10 @@ fn label(field: InputField<'_>) -> String {
     }
 }
 
-/// The probe's Int input `a`.
 fn a(node: NodeId) -> InputPort {
     InputPort::new(node, PortId::new(1))
 }
 
-/// A wire from `producer`'s output.
 fn wire(producer: NodeId) -> Binding {
     Binding::wire(producer, PortId::new(1))
 }

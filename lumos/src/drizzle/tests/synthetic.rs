@@ -1,8 +1,5 @@
-//! Drizzle reconstruction on forward-model dithered frame sets.
-//!
-//! The rest of the drizzle tests cover the kernel geometry, the quality maps and pixel masks on
-//! hand-built frames. These check the reconstruction on sub-pixel-dithered renders: total flux, a
-//! source's position, the quality maps' closed form, and the resolution dithering recovers.
+//! Drizzle reconstruction on forward-model dithered frame sets: total flux, a source's position,
+//! the quality maps' closed form, and the resolution dithering recovers.
 
 use glam::DVec2;
 

@@ -9,12 +9,10 @@ use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::pane::graph_ui::gesture::group_drag;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 
-/// A drag on a node body moves that node, by the pointer's travel.
-///
-/// The input stage latches it off the frame's edge on one of the node's `drag_handles`, and moves
-/// the node in that frame; later frames' `input` turns that handle's `drag_delta` into a
-/// `MoveSelection`. Nothing else in the suite latches a body drag, so this drives a real
-/// press-and-travel through the harness.
+/// A drag on a node body moves that node, by the pointer's travel. The input stage latches it off
+/// the frame's edge on one of the node's `drag_handles` and moves the node in that frame; later
+/// frames' `input` turns that handle's `drag_delta` into a `MoveSelection`. Nothing else in the
+/// suite latches a body drag.
 #[test]
 fn a_body_drag_moves_the_node_by_the_pointers_travel() {
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
@@ -22,7 +20,6 @@ fn a_body_drag_moves_the_node_by_the_pointers_travel() {
     let start = h.document().main_view.node_placements[&dragged].pos;
     h.prime(2);
 
-    // Press the body, then travel past the drag threshold: the latch's own frame moves the node.
     let grab = h.node_center(dragged);
     h.ui.press(grab, PointerButton::Left);
     h.frame();
@@ -31,12 +28,10 @@ fn a_body_drag_moves_the_node_by_the_pointers_travel() {
     let latched = h.frame();
     assert_eq!(moved(&latched).map(|(_, offset)| offset), Some(travel));
 
-    // Next frame, `GroupDrag::input` advances the anchor, by the whole travel from the latch.
     let intents = h.frame();
     let (members, offset) = moved(&intents)
         .unwrap_or_else(|| panic!("a body drag must emit a MoveSelection: {intents:?}"));
-    // Target = press-frame position + cumulative travel; the untouched node stays out of the
-    // batch, since the grab selected only the node under it.
+    // Target = press-frame position + cumulative travel; the grab selected only the dragged node.
     assert_eq!(
         (members, offset),
         (
@@ -55,8 +50,8 @@ fn a_body_drag_moves_the_node_by_the_pointers_travel() {
         "an unselected neighbour is not dragged along"
     );
 
-    // Esc puts the node back where the drag latched it and ends the drag:
-    // the pointer still held moves nothing after.
+    // Esc puts the node back where the drag latched it and ends the drag: the pointer still held
+    // moves nothing after.
     h.ui.key(Key::Escape);
     let cancelled = h.frame();
     assert_eq!(
@@ -117,9 +112,9 @@ fn a_grab_selects_and_moves_in_one_undo_entry() {
     assert_eq!((selected(&h), pos(&h)), (0, start), "Esc takes back both");
 }
 
-/// Esc cancels what is in flight, and deselects only when nothing was: a first Esc during a
-/// drag of the selection ends the drag and keeps the selection, and a second clears it. Deselect
-/// is a command, so Ctrl+Esc with nothing in flight leaves the selection.
+/// Esc cancels what is in flight, and deselects only when nothing was: a first Esc during a drag
+/// of the selection ends the drag and keeps the selection, and a second clears it. Deselect is a
+/// command, so Ctrl+Esc with nothing in flight leaves the selection.
 #[test]
 fn esc_cancels_a_drag_before_it_deselects() {
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
@@ -158,7 +153,6 @@ fn esc_cancels_a_drag_before_it_deselects() {
     );
 }
 
-/// The members and offset of the frame's one `MoveSelection`, if it has one.
 fn moved(intents: &[GraphIntent]) -> Option<(&[DragStart], Vec2)> {
     intents.iter().find_map(|intent| match intent {
         GraphIntent::MoveSelection {
@@ -168,9 +162,9 @@ fn moved(intents: &[GraphIntent]) -> Option<(&[DragStart], Vec2)> {
     })
 }
 
-/// A drag of `a` and `b` takes `inner`, whose one wire runs `a → b`, after
-/// them at its position, and leaves `outer`, which also holds `a → c` to `c`
-/// outside the drag. A selected tie among the members is not added twice.
+/// A drag of `a` and `b` takes `inner`, whose one wire runs `a → b`, after them at its position,
+/// and leaves `outer`, which also holds `a → c` to `c` outside the drag. A selected tie among the
+/// members is not added twice.
 #[test]
 fn a_drag_of_two_nodes_takes_the_tie_between_them() {
     let mut fixture = DocumentFixture::default();

@@ -16,7 +16,6 @@ thread_local! {
     static ALLOCS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// The system allocator, counting the allocations of a thread inside [`allocations`].
 #[derive(Debug)]
 pub struct CountingAllocator;
 

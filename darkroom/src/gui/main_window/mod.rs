@@ -29,35 +29,29 @@ use crate::gui::main_window::dock_panes::DockPanes;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::image_viewer::ImageViewer;
 
-/// Smallest a dock pane can be squeezed on its split axis, in logical
-/// px.
+/// Smallest a dock pane can be squeezed on its split axis, in logical px.
 const MIN_PANE: f32 = 220.0;
 
-/// Top of darkroom's UI tree: the surround (menu bar, status bar) around
-/// the dock, plus the per-view state the dock's panes render into. The
-/// pane *machinery* — strips, splits, drag-docking — is
-/// [`DockView`]'s, and what each tab kind looks like is
-/// [`DockPanes`]'s. Adding a new pane *kind* is a new arm there.
+/// Top of darkroom's UI tree: the surround (menu bar, status bar) around the dock, plus the
+/// per-view state the dock's panes render into. The pane machinery is [`DockView`]'s, and what
+/// each tab kind looks like is [`DockPanes`]'s.
 ///
-/// Each entry point takes a [`DocCtx`], the frame's world *and* the document it is showing,
-/// settled by the time the caller reaches it; each graph pane narrows it to its graph's
-/// [`GraphCtx`]. In a [`Stage`], on the input stage and on the record path alike.
+/// Each entry point takes a [`DocCtx`], settled by the time the caller reaches it, in a
+/// [`Stage`]; each graph pane narrows it to its graph's [`GraphCtx`].
 #[derive(Default, Debug)]
 pub(crate) struct MainWindow {
-    /// One canvas per graph a tab shows, made when the tab first shows and dropped when its
-    /// last tab closes.
+    /// One canvas per graph a tab shows, made when the tab first shows and dropped when its last
+    /// tab closes.
     pub(crate) graph_panes: BTreeMap<GraphId, GraphUi>,
     /// One image-viewer navigation state per rendered viewer tab ([`TabRef::Viewer`]), keyed by
     /// what the tab shows; the following viewer's is made anew when its preview changes.
-    /// Textures remain centralized in the preview store.
     pub(crate) image_viewers: HashMap<ViewTarget, ImageViewer>,
-    /// The dock's op sink for one frame, kept so the navigation scan and the record reuse one
-    /// buffer.
+    /// Kept so the navigation scan and the record reuse one buffer.
     dock_ops: Vec<DockOperation<TabRef>>,
 }
 
 impl MainWindow {
-    /// The dock's id, which its scan and its record share and every pane's id derives from.
+    /// Shared by the dock's scan and record; every pane's id derives from it.
     pub(crate) fn dock_wid() -> WidgetId {
         WidgetId::from_hash("darkroom.dock")
     }
@@ -78,13 +72,11 @@ impl MainWindow {
         }
     }
 
-    /// Input stage: input-derived graph mutations for the
-    /// already-settled active graph, plus the per-pane visibility reconcile
-    /// that has to happen before them.
+    /// Input stage: input-derived graph mutations for the already-settled active graph, after
+    /// the per-pane visibility reconcile.
     ///
-    /// A pane that became visible this frame owes a relayout, since a canvas that has never
-    /// recorded has no cached geometry to draw its first frame from. A pane that *vanished*
-    /// needs no pass and is never visited here.
+    /// A pane that became visible this frame owes a relayout, as a canvas that has never recorded
+    /// has no cached geometry to draw its first frame from.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>) {
         let display = ui.display();
         // Reached from `active_tabs`, so a pane is showing the graph by construction. No other
@@ -175,13 +167,10 @@ impl MainWindow {
         self.graph_panes.entry(graph).or_default().ask(ask);
     }
 
-    /// Release everything this window caches for a subject the document has
-    /// stopped holding: a canvas whose graph no tab shows, each canvas's `NodeId`-keyed tables
-    /// (see [`GraphUi::sweep`]), swept only when its graph's revision moved, and the per-tab
-    /// viewer state.
-    ///
-    /// Driven from `App::sweep` once a frame, beside the preview store's sweep; a new cache
-    /// joins them rather than earning its own call site.
+    /// Release everything this window caches for a subject the document no longer holds: a
+    /// canvas whose graph no tab shows, each canvas's `NodeId`-keyed tables (see
+    /// [`GraphUi::sweep`]), swept only when its graph's revision moved, and the per-tab viewer
+    /// state. Driven from `App::sweep` once a frame; a new cache joins it.
     pub(crate) fn reconcile(&mut self, open: &OpenDocument) {
         let document = open.document();
         self.graph_panes.retain(|&graph, _| {

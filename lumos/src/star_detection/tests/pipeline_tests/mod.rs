@@ -25,16 +25,14 @@ mod challenging_tests;
 mod standard_tests;
 
 /// How far around a star the grader looks for its island: three FWHM. Even the matched-filtered
-/// star — widened to s√2 = 2.4 px and lifted 3× at its peak — is down to `3·e^(−144/(4s²))` =
-/// 1.2e-5 of its unfiltered peak there, so what the ring sees above the threshold is something
-/// else.
+/// star, widened to s√2 = 2.4 px and lifted 3× at its peak, is down to `3·e^(−144/(4s²))` = 1.2e-5
+/// of its unfiltered peak there, so what the ring sees above the threshold is something else.
 const RING: f64 = 12.0;
 
-/// How far from every source a detection must lie to be no source's at all: two FWHM, as the
-/// centroid of a blend no deblender split lies between its stars, up to [`MATCH_RADIUS`] from each.
+/// How far from every source a detection must lie to be no source's: two FWHM, as the centroid of
+/// a blend no deblender split lies between its stars, up to [`MATCH_RADIUS`] from each.
 const BLEND_REACH: f64 = 2.0 * MATCH_RADIUS;
 
-/// A detection scenario, whose detections are held to its truth.
 #[derive(Debug, Clone, Copy)]
 struct PipelineCase<'a> {
     label: &'a str,
@@ -45,27 +43,27 @@ struct PipelineCase<'a> {
 
 impl PipelineCase<'_> {
     /// Detect `frame` with `config`, save its input, comparison and metrics report under `label`,
-    /// and hold the detections to the truth: what crowding, faintness and the PSF make of a field
-    /// as a whole is a matter of degree, so the claims are the ones its truth decides exactly.
+    /// and hold the detections to the claims the truth decides exactly, since crowding, faintness
+    /// and the PSF make of a field as a whole a matter of degree.
     ///
     /// A star is decided when it stands alone on an island: no other source or cosmic ray within
-    /// [`RING`], the noiseless image the threshold is applied to — the residual, or its matched
-    /// filter — 2σ under the threshold everywhere on the ring at that radius, and the island clear
-    /// of the edge margin. Then its footprint joins a neighbour, or sky the background model left,
-    /// only through a chain of noise excursions past 2σ across the ring, and what it might join
-    /// that way is fainter than itself, so its peak still leads its region. Of the decided stars:
+    /// [`RING`], the noiseless image the threshold is applied to (the residual, or its matched
+    /// filter) 2σ under the threshold everywhere on the ring, and the island clear of the edge
+    /// margin. Its footprint then joins a neighbour, or sky the background model left, only through
+    /// a chain of noise excursions past 2σ, and what it might join that way is fainter than
+    /// itself, so its peak still leads its region. Of the decided stars:
     /// - **every one well above the threshold is found**, within 1 px: a noiseless residual peak
     ///   `A` of at least `2·(k + 5)`σ at the `k`σ threshold keeps ≥ 12 of its pixels above it
     ///   through 5σ of noise (`the_threshold_decides_per_star`), and 5σ below the saturation level;
     /// - **every saturated one is reported flagged, or not at all**: its noiseless peak stands 5σ
     ///   past the level, so its core reads saturated, and the detector keeps it for its position
     ///   while every measure of shape leaves it out. One whose plateau's highest pixel lies far
-    ///   from its centre can fail the windowed centroid, as any star started that far off can.
+    ///   from its centre can fail the windowed centroid.
     ///
     /// And **nothing is found away from a true source** at a threshold of 4σ or more, past
     /// [`BLEND_REACH`] from every one: sky noise does not make 5 connected pixels past 4σ, and an
-    /// isolated cosmic ray is rejected (`sharpness_rejects_isolated_cosmic_rays`). Below 4σ, as in
-    /// the faint scenarios, noise can, and the claim is not made.
+    /// isolated cosmic ray is rejected (`sharpness_rejects_isolated_cosmic_rays`). Below 4σ noise
+    /// can, and the claim is not made.
     ///
     /// σ is the frame's noise map at the star, the noiseless residual the render's clean signal
     /// less the estimated sky. `min_decided` is how many stars the scenario must decide.
@@ -127,9 +125,8 @@ impl PipelineCase<'_> {
         let (sky, noise) = (bg.bg.plane(), bg.sky.noise.plane());
         let sigma_at = |x: usize, y: usize| noise[(x, y)].max(bg.sky.floor);
         let residual_at = |x: usize, y: usize| frame.truth.clean[(x, y)] - sky[(x, y)];
-        // What the threshold is applied to: the residual itself, or its matched-filtered image,
-        // which lifts a smooth plateau by 2√π·s against noise, twice what it lifts a star's peak
-        // by.
+        // What the threshold is applied to: the residual, or its matched-filtered image, which
+        // lifts a smooth plateau by 2√π·s against noise, twice what it lifts a star's peak by.
         let clean_residual = Buffer2::from_fn(size, |at| residual_at(at.x, at.y));
         let thresholded = match config.fwhm.mode {
             None => clean_residual,

@@ -15,10 +15,8 @@ use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 
-/// Room for three nodes in a row *and* the opened menu below them.
 const SURFACE: UVec2 = UVec2::new(1600, 900);
 
-/// What `command`'s row reads: its label, then its chord.
 fn row_text(command: Command) -> String {
     let label = command.spec().label;
     match command.keys() {
@@ -27,7 +25,6 @@ fn row_text(command: Command) -> String {
     }
 }
 
-/// The commands of [`NODE_MENU`], in its order.
 fn commands() -> impl Iterator<Item = Command> {
     NODE_MENU.iter().filter_map(|row| match *row {
         MenuRow::Command(command) => Some(command),
@@ -35,7 +32,6 @@ fn commands() -> impl Iterator<Item = Command> {
     })
 }
 
-/// The open menu's row of `command`, if it offers one.
 fn row(h: &CanvasHarness, command: Command) -> Option<WidgetId> {
     let text = row_text(command);
     h.ui.widgets(Some(&text))
@@ -44,25 +40,23 @@ fn row(h: &CanvasHarness, command: Command) -> Option<WidgetId> {
         .map(|widget| widget.id)
 }
 
-/// The commands the open menu offers, in the table's order.
 fn offered(h: &CanvasHarness) -> Vec<Command> {
     commands()
         .filter(|&command| row(h, command).is_some())
         .collect()
 }
 
-/// Open the menu on `on`. The open and a pick are separate frames because the menu has to record
+/// Opens the menu on `on`. The open and a pick are separate frames because the menu has to record
 /// before an item can be hit, as in the app.
 fn open_menu(h: &mut CanvasHarness, on: NodeId) {
-    // Two frames so every node body has recorded and carries a hit-testable
-    // rect to aim the right-click at, then two more so the opened menu has.
+    // Two frames so every node body has a hit-testable rect, then two more for the opened menu.
     h.prime(2);
     let anchor = h.node_center(on);
     h.ui.right_click(anchor);
     h.prime(2);
 }
 
-/// Open the menu on `on`, click `command`'s row, and return the intents the picking frame
+/// Opens the menu on `on`, clicks `command`'s row, and returns the intents the picking frame
 /// raised.
 fn pick(h: &mut CanvasHarness, on: NodeId, command: Command) -> Vec<GraphIntent> {
     open_menu(h, on);
@@ -72,8 +66,8 @@ fn pick(h: &mut CanvasHarness, on: NodeId, command: Command) -> Vec<GraphIntent>
 }
 
 /// A ghost node neither runs nor copies, so its menu offers Delete, Replace with… and the
-/// inspector: Delete removes it, and Replace with… asks its pane for the palette, edits nothing,
-/// and a pick there raises the Replace dialog for the ghost node, not an added node.
+/// inspector: Delete removes it, and Replace with… asks its pane for the palette and edits
+/// nothing; a pick there raises the Replace dialog for the ghost node, not an added node.
 #[test]
 fn a_ghost_nodes_menu_offers_delete_and_replace() {
     let mut fixture = DocumentFixture::probes(1);
@@ -129,15 +123,12 @@ fn a_ghost_nodes_menu_offers_delete_and_replace() {
 }
 
 /// A node-body right-click selects the node it landed on before the menu opens, so whatever the
-/// user picks next acts on a coherent set. Checked through a real click, as it comes out of the
-/// closure the shared trigger scan takes.
+/// user picks next acts on a coherent set. Checked through a real click.
 #[test]
 fn a_node_body_right_click_selects_the_node_it_landed_on() {
-    // Two nodes, so the exactly-one-selected assertion has something to exclude.
     let mut h = CanvasHarness::sized(DocumentFixture::probes(2), SURFACE);
     let func = h.node(0);
-    // Two frames so every node body has recorded and carries a hit-testable
-    // rect for the click below.
+    // Two frames so every node body has a hit-testable rect for the click below.
     h.prime(2);
 
     let on_func = h.node_center(func);
@@ -153,8 +144,8 @@ fn a_node_body_right_click_selects_the_node_it_landed_on() {
 }
 
 /// Delete acts on the whole selection, not only the node the menu opened on: one intent per
-/// member, which the drain batches into a single undo entry. Opening on a node already in the
-/// selection leaves that selection alone, so both members survive to the pick.
+/// member, which the drain batches into one undo entry. Opening on a node already in the
+/// selection leaves it alone, so both members survive to the pick.
 #[test]
 fn delete_pick_removes_every_selected_node() {
     let mut h = CanvasHarness::shaping_text(DocumentFixture::probes(3), SURFACE);
@@ -177,14 +168,13 @@ fn delete_pick_removes_every_selected_node() {
     assert_eq!(intents.len(), 2, "and nothing rides along: {intents:?}");
 }
 
-/// The two Duplicate rows differ in exactly one thing: whether a clone keeps
-/// its wire to a producer outside the selection. With `c -> b` crossing that
-/// boundary, the plain pick drops the wire and the "with incoming" pick keeps
-/// it pointed at the original `c`.
+/// The two Duplicate rows differ in exactly one thing: whether a clone keeps its wire to a
+/// producer outside the selection. With `c -> b` crossing that boundary, the plain pick drops the
+/// wire and the "with incoming" pick keeps it pointed at the original `c`.
 #[test]
 fn duplicate_picks_differ_by_whether_incoming_wires_survive() {
-    /// How many bindings a pick's clones are seeded with, the first
-    /// of them, and the `c` it may point at.
+    /// How many bindings a pick's clones are seeded with, the first of them, and the `c` it may
+    /// point at.
     #[derive(Debug)]
     struct Seeded {
         count: usize,
@@ -194,17 +184,15 @@ fn duplicate_picks_differ_by_whether_incoming_wires_survive() {
     let duplicate_via = |command: Command| {
         let mut h = CanvasHarness::shaping_text(DocumentFixture::probes(3), SURFACE);
         let (a, b, c) = (h.node(0), h.node(1), h.node(2));
-        // The one wire crossing the selection boundary: b reads c, and only
-        // {a, b} are selected.
+        // The one wire crossing the selection boundary: b reads c, and only {a, b} are selected.
         h.document_mut().graphs.main_mut().set_input_binding(
             InputPort::new(b, PortId::new(1)),
             Binding::wire(c, PortId::new(1)),
         );
         h.document_mut().main_view.selected = [a, b].map(ItemId::Node).into_iter().collect();
 
-        // Duplicating expands into ordinary intents: one add per clone, the
-        // surviving wiring seeded onto the clone that consumes it, then the
-        // selection swap that leaves the copies selected.
+        // Duplicating expands into ordinary intents: one add per clone, the surviving wiring
+        // seeded onto the clone that consumes it, then the selection swap.
         let intents = pick(&mut h, a, command);
         let seeded: Vec<Binding> = intents
             .iter()
@@ -255,7 +243,6 @@ fn run_pick_names_the_opened_node_and_edits_nothing() {
     h.document_mut().main_view.selected = [b].map(ItemId::Node).into_iter().collect();
 
     open_menu(&mut h, a);
-    // The right-click's selection edit, which the session's drain lands before a pick.
     h.document_mut().main_view.selected = [a].map(ItemId::Node).into_iter().collect();
     h.prime(1);
     let row = row(&h, Command::RunToSelection).expect("a probe runs");
@@ -275,8 +262,8 @@ fn run_pick_names_the_opened_node_and_edits_nothing() {
     );
 }
 
-/// A menu whose node the document drops while it is open, as a Delete or an undo does, closes:
-/// its picks would apply to nothing, and Remove to whatever the selection is.
+/// A menu whose node the document drops while it is open, as a Delete or an undo does, closes, as
+/// its picks would apply to nothing, or Remove to whatever the selection is.
 #[test]
 fn a_menu_closes_when_its_node_leaves_the_document() {
     let mut h = CanvasHarness::shaping_text(DocumentFixture::probes(2), SURFACE);
@@ -296,8 +283,8 @@ fn a_menu_closes_when_its_node_leaves_the_document() {
 
 /// An instance's menu offers its compound's commands after the node's own: Open, Expand, Make
 /// Unique while another node places it too, Make Local while it follows the library, and Locked,
-/// checked on a locked compound. Open enters the compound through the instance, and Locked and
-/// Make Local raise their edit of the compound.
+/// checked on a locked compound. Open enters the compound through the instance; Locked and Make
+/// Local raise their edit of the compound.
 #[test]
 fn an_instances_menu_offers_its_compounds_commands() {
     use scenarium::{Compound, CompoundId, InstancePath, Interface};

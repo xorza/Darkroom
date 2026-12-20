@@ -1,5 +1,3 @@
-//! Tests for [`KdTree`].
-
 use crate::internals::test_rng::TestRng;
 use crate::registration::kd_tree::*;
 
@@ -29,10 +27,9 @@ struct Group {
     dist_sq: f64,
     /// Consecutive ranks sitting at this distance.
     ranks: usize,
-    /// The indices those ranks draw from, each used at most once. One index for a distinct
-    /// distance; several when the fixture ties, because a k-d tree promises an ordering by
-    /// distance and nothing about points that share one. More entries than `ranks` where the
-    /// fixture has more tied points than the query asked for.
+    /// The indices those ranks draw from, each used at most once. Several when the fixture ties,
+    /// because a k-d tree orders by distance and nothing about points that share one; more entries
+    /// than `ranks` where the fixture has more tied points than the query asked for.
     allowed: Vec<usize>,
 }
 
@@ -45,15 +42,11 @@ struct KNearestCase {
     expected: Vec<Group>,
 }
 
-/// `k_nearest` over every layout that mattered, as one table.
-///
-/// Each row pins the whole result: every rank's index and squared distance, in order.
-///
-/// Distances are squared and hand-computed in each row's comment, compared to a relative 1e-9:
+/// `k_nearest` over every layout that mattered, as one table. Each row pins every rank's index and
+/// squared distance, in order, hand-computed in the row's comment and compared to a relative 1e-9:
 /// far above the few ulps these sums carry, far below any real error.
 #[test]
 fn k_nearest_over_every_layout() {
-    /// Ranks at distinct distances, in order.
     fn ranked(pairs: &[(usize, f64)]) -> Vec<Group> {
         pairs
             .iter()
@@ -67,11 +60,9 @@ fn k_nearest_over_every_layout() {
     fn points(pairs: &[(f64, f64)]) -> Vec<DVec2> {
         pairs.iter().map(|&(x, y)| DVec2::new(x, y)).collect()
     }
-    /// `count` points along the x-axis at integer coordinates.
     fn on_x_axis(count: usize) -> Vec<DVec2> {
         (0..count).map(|i| DVec2::new(i as f64, 0.0)).collect()
     }
-    /// Two tight diagonal clusters of five, the second offset by `separation`.
     fn two_clusters(separation: f64) -> Vec<DVec2> {
         (0..10)
             .map(|i| {
@@ -307,7 +298,7 @@ fn nearest_one_hand_cases() {
     }
 }
 
-/// A radius search keeps every point with `dist² ≤ r²` — the boundary included — and only those,
+/// A radius search keeps every point with `dist² ≤ r²`, the boundary included, and only those,
 /// into a buffer it clears first. Points (0, 0), (1, 0), (2, 0), (0, 1), (5, 0), (−3, −4) and
 /// (10, 10), every distance a hand sum of squares.
 #[test]
@@ -364,10 +355,10 @@ fn radius_search_hand_cases() {
     }
 }
 
-/// Every query against a brute-force scan, on seeded random sets of a few hundred points — where a
-/// tree has the depth for pruning to go wrong. The k nearest are the brute force's first k
-/// distances, the nearest is the least distance, and a radius search is exactly the points within
-/// it. Ties are kept apart by the random coordinates, so the indices match too.
+/// Every query against a brute-force scan, on seeded random sets of a few hundred points, deep
+/// enough for pruning to go wrong. The k nearest are the brute force's first k distances, the
+/// nearest is the least distance, and a radius search is exactly the points within it. Random
+/// coordinates keep ties apart, so the indices match too.
 #[test]
 fn queries_agree_with_a_brute_force_scan() {
     let mut rng = TestRng::new(17);

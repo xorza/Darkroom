@@ -1,5 +1,4 @@
-//! [`CacheMode`]: how a node's output is kept between runs, which a func declares for its new
-//! nodes and each node carries.
+//! [`CacheMode`]: how a node's output is kept between runs.
 
 use serde::{Deserialize, Serialize};
 
@@ -7,11 +6,10 @@ use serde::{Deserialize, Serialize};
 /// holds a copy. Every combination is a mode a person may want, so the two are fields of their
 /// own.
 ///
-/// This is a *storage* choice only — it never affects reproducibility. A value is kept only for a
-/// node with a content digest (a reproducible cone); a node with an impure node anywhere upstream
-/// has no digest, so its output is released after the run and never risks serving a stale value,
-/// whatever its mode. The on-disk backend is wired only once a caller attaches a `DiskStore` with a
-/// disk root; until then the disk bit degrades to memory alone.
+/// A storage choice only; it never affects reproducibility. A value is kept only for a node with a
+/// content digest; a node with an impure node upstream has none, so its output is released after
+/// the run whatever its mode. The disk bit degrades to memory alone until a caller attaches a
+/// `DiskStore` with a disk root.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 #[serde(deny_unknown_fields)]
 pub struct CacheMode {
@@ -67,8 +65,7 @@ impl CacheMode {
         disk: false,
     };
 
-    /// Whether a current reproducible value is retained in RAM after its run and reused across
-    /// runs, while memory allows or always.
+    /// Whether a current reproducible value is retained in RAM after its run and reused.
     pub const fn caches_in_ram(self) -> bool {
         !matches!(self.ram, Keep::Never)
     }

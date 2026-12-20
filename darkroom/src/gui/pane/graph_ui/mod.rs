@@ -1,13 +1,11 @@
 //! The graph pane: the band over it, the pan/zoom canvas, and everything recorded on it.
 //!
-//! Split by what each part does with a frame: [`scene`] is what a pass reads, [`gesture`]
-//! turns input into intents, [`draw`] is what the record pass draws between the node bodies,
-//! and [`node_ui`] is the body itself. [`canvas`] holds the two nested canvases' ids and the
-//! coordinate space between them, which every one of those needs.
+//! [`scene`] is what a pass reads, [`gesture`] turns input into intents, [`draw`] draws between the
+//! node bodies and [`node_ui`] is the body itself. [`canvas`] holds the two nested canvases' ids
+//! and the coordinate space between them.
 //!
-//! This file is [`GraphUi`]: the state a graph pane keeps across frames, the two phases that
-//! drive it ([`GraphUi::input`] and [`GraphUi::record`]), and the cache sweep
-//! ([`GraphUi::retain_nodes`]) that runs outside them.
+//! This file is [`GraphUi`]: its cross-frame state, the two phases that drive it
+//! ([`GraphUi::input`] and [`GraphUi::record`]) and the cache sweep ([`GraphUi::retain_nodes`]).
 
 pub(crate) mod canvas;
 pub(crate) mod canvas_bg;
@@ -49,78 +47,51 @@ use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout};
 use crate::gui::pane::graph_ui::selection::Selection;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 
-/// The graph pane's UI state: the cross-frame geometry, the `NodeUi` that
-/// renders graph nodes, the inspection panels, and the in-flight gesture
-/// controllers.
+/// The graph pane's UI state: cross-frame geometry, the `NodeUi`, the inspection panels and the
+/// in-flight gesture controllers.
 ///
-/// The document has one graph tab, so one pane shows it and one instance
-/// drives it: there is one pointer, so one drag, one rubber band, one open
-/// popup. The canvas widget ids are fixed for the same reason.
-///
-/// Nothing here builds the [`GraphCtx`] it reads: `MainWindow` composes one per frame phase
-/// and threads it down, and the "is the graph pane up" question is settled once at the tab
-/// dispatch. [`Self::input`] turns this frame's input into intents before the record, and
-/// [`Self::record`] records the pane from the dock's content closure.
+/// The document has one graph tab, so one pane and one instance: one pointer means one drag, one
+/// rubber band, one open popup, and fixed canvas widget ids.
 ///
 /// **Bare-canvas gesture arbitration.**
-/// [`CanvasGesture::classify`](canvas_input::CanvasGesture::classify) reads the outer canvas's
-/// response ([`canvas::outer_wid`]) and modifiers and resolves which gesture latches this
-/// frame into a single [`CanvasGesture`](canvas_input::CanvasGesture). `input` resolves it
-/// once per frame, and each controller consumes only its own variant, so the precedence lives
-/// in one match. Scroll and pinch aren't latch gestures (they coexist), so they stay inside
-/// `CameraGesture::input` regardless of the classification.
-///
-/// Node panels and port circles live in the *inner* canvas and hit-test first, so a gesture
-/// only reaches the bare canvas when it missed every node/port.
+/// [`CanvasGesture::classify`](canvas_input::CanvasGesture::classify) resolves once per frame, in
+/// `input`, which gesture latches; each controller consumes only its own variant. Scroll and pinch
+/// coexist with the latch gestures, so they stay in `CameraGesture::input`. Node panels and port
+/// circles hit-test first in the inner canvas, so a gesture reaches the bare canvas only when it
+/// missed them.
 #[derive(Default, Debug)]
 pub(crate) struct GraphUi {
-    /// The *record* frame this canvas last ran [`Self::input`] on, or `None` before its first.
+    /// The record frame [`Self::input`] last ran on, or `None` before its first.
     ///
-    /// The input stage runs only while a pane is showing the graph, so a gap here means the
-    /// canvas was away, with nothing running on its behalf meanwhile. A stamp rather than a
-    /// cached `bool`, so there is no second spelling of visibility to keep in step with the
-    /// active tabs.
-    ///
-    /// [`Ui::record_frame_idx`] and not [`Ui::render_frame_idx`]: the latter counts painted
-    /// frames too, and a paint-only frame (an idle caret blink) runs no record pass, so it
-    /// would open a gap while the canvas never went anywhere and drop every in-flight gesture.
+    /// Input runs only while a pane shows the graph, so a gap means the canvas was away. Counted by
+    /// [`Ui::record_frame_idx`], not [`Ui::render_frame_idx`], which also counts paint-only frames
+    /// (an idle caret blink) and would open a false gap that drops in-flight gestures.
     last_input_frame: Option<u64>,
     bg: CanvasBg,
-    /// Port centers, node sizes and world rects, cached across frames and rebuilt in
-    /// [`Self::input`]. Outlives the scene on purpose (a culled node's ports still resolve off
-    /// it), so it is swept by [`Self::retain_nodes`], not by absence from a projection.
-    ///
-    /// Private: every production reader reaches it through a [`CanvasCtx`] or a [`DrawCtx`]. Tests
-    /// read it through `internals`' `GraphUi::geometry`.
+    /// Port centers, node sizes and world rects, rebuilt in [`Self::input`]. Outlives the scene (a
+    /// culled node's ports still resolve off it), so [`Self::retain_nodes`] sweeps it. Tests read
+    /// it through `internals`' `GraphUi::geometry`.
     geometry: CanvasGeometry,
-    /// This frame's wire ties: each band and each tied wire's pieces, rebuilt at the top of
-    /// [`Self::record_canvas`].
     ties: TieLayout,
-    /// The body of each node. No gesture: what it keeps is focus hysteresis and scratch.
+    /// The body of each node; keeps focus hysteresis and scratch, no gesture.
     node_ui: NodeUi,
     /// The controllers in flight, each dropped by [`Self::open_pass`] on a tab switch.
     pub(crate) gestures: Gestures,
-    /// What a command outside the canvas asked of this pane — the status bar's link, a menu, a
-    /// chord — answered in the next input stage, which has the settled geometry, the pointer and
-    /// the widgets a framing, a palette and a rename need. One slot: the last ask of a frame
-    /// wins, and a frame raises a second only when two chords land in it.
+    /// What a command outside the canvas (status bar link, menu, chord) asked of this pane,
+    /// answered in the next input stage, which has the settled geometry. One slot: the last ask of
+    /// a frame wins.
     ask: Option<PaneAsk>,
-    /// The revision of this pane's graph its node caches were last swept at. A node can only go
-    /// with a step that moves its graph's revision, so a frame at the same one has nothing to
-    /// sweep.
+    /// The graph revision the node caches were last swept at; a node leaves only with a step that
+    /// moves it.
     swept_at: Option<GraphRevision>,
-    /// The band over the pane.
     header: PaneHeader,
 }
 
 impl GraphUi {
-    /// Take `ask`, to answer in the next input stage.
     pub(crate) const fn ask(&mut self, ask: PaneAsk) {
         self.ask = Some(ask);
     }
 
-    /// [`Self::retain_nodes`], when `revision`, the revision of the graph this pane shows, moved
-    /// since the last sweep.
     pub(crate) fn sweep(&mut self, graph: &Graph, revision: GraphRevision) {
         if self.swept_at != Some(revision) {
             self.retain_nodes(graph);
@@ -128,20 +99,17 @@ impl GraphUi {
         }
     }
 
-    /// Evict this canvas's `NodeId`-keyed cache, the cross-frame geometry, down to the nodes
-    /// `graph`, the graph it shows, still holds, as a node or a ghost node; see
-    /// [`CanvasGeometry::retain_nodes`].
+    /// See [`CanvasGeometry::retain_nodes`].
     pub(crate) fn retain_nodes(&mut self, graph: &Graph) {
         self.geometry.retain_nodes(|node_id| graph.holds(node_id));
     }
 
-    /// Whether this input stage is the canvas's first after being away, or its first ever: the
-    /// edge that owes a relayout, since a canvas that has never recorded has no cached geometry
-    /// to draw its first frame from, and a dock op raises no edit fact of its own.
+    /// Whether this input stage is the canvas's first after being away, or its first ever. That
+    /// edge owes a relayout: a canvas that never recorded has no cached geometry, and a dock op
+    /// raises no edit fact.
     ///
-    /// Two cases both mean *still here* and must not read as an appearance: the previous frame
-    /// (the steady state) and *this* frame, as the input stage and a settle of one frame read
-    /// the same [`Ui::record_frame_idx`]. Only a gap wider than that is an absence.
+    /// The previous frame and *this* frame (the input stage and a settle read the same
+    /// [`Ui::record_frame_idx`]) both mean *still here*; only a wider gap is an absence.
     fn appearing(&mut self, frame: u64) -> bool {
         let appearing = self
             .last_input_frame
@@ -153,21 +121,19 @@ impl GraphUi {
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
         self.open_pass(ui.record_frame_idx(), stage.out);
-        // One classification for the whole frame. A controller with nothing in flight has nothing
-        // to cancel, so each applies this to its own state slot unconditionally and lets its
-        // existing "no gesture" path do the rest.
+        // One classification for the whole frame; each controller applies it to its own state, and
+        // one with nothing in flight does nothing.
         let input = self.gestures.read_input(ui, graph_ctx.graph());
         let unsettled = UnsettledCtx::new(graph_ctx, input);
         self.gestures
             .before_geometry(ui, &mut stage.with(unsettled));
-        // One walk, filling the geometry caches off the per-node and per-port responses.
         self.geometry.rebuild(ui, graph_ctx);
         self.gestures.input(
             ui,
             &mut stage.with(CanvasCtx::new(unsettled, &self.geometry)),
         );
-        // Esc deselects only when nothing was in flight, as only the canvas knows whether the Esc
-        // cancelled a gesture instead.
+        // Esc deselects only when nothing was in flight; only the canvas knows whether Esc
+        // cancelled a gesture.
         if input.escape == Escape::Deselects && !graph_ctx.selected().is_empty() {
             stage
                 .out
@@ -178,8 +144,7 @@ impl GraphUi {
         self.answer_ask(ui, graph_ctx);
     }
 
-    /// Answer a palette or a rename a command asked for. A framing is [`Self::finish_geometry`]'s,
-    /// which a settle reaches too.
+    /// Answers a palette or rename a command asked for; a framing is [`Self::finish_geometry`]'s.
     fn answer_ask(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         match self.ask {
             Some(PaneAsk::AddNode) => self.gestures.new_node_ui.open_at_pointer(ui, graph_ctx),
@@ -198,36 +163,35 @@ impl GraphUi {
         self.ask = None;
     }
 
-    /// Ready the canvas for a record pass that no input stage ran just before: the one past the
-    /// first frame's warmup, and a second pass, each of which reads the rects of the pass before it.
-    /// The geometry is built again, and a framing the last record raised lands here.
-    /// Refused: a replay of the input stage, which ran each gesture again on a level read.
+    /// Readies the canvas for a record pass no input stage ran just before (the one past the first
+    /// frame's warmup, and a second pass): rebuilds the geometry and lands a framing the last
+    /// record raised. Refused: replaying the input stage, which ran each gesture again on a level
+    /// read.
     pub(crate) fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.open_pass(ui.record_frame_idx(), stage.out);
         self.geometry.rebuild(ui, stage.ctx);
         self.finish_geometry(ui, stage);
     }
 
-    /// What opens a pass on any path: a canvas back from being away drops the gesture state it left
-    /// latched, since a drag still held would otherwise resume under a pointer that has long since
-    /// moved on, and what a command asked of it but a framing, and owes a relayout.
+    /// What opens every pass: a canvas back from being away drops the gesture state it left latched
+    /// (a held drag would resume under a pointer that moved on), forgets any ask but a framing, and
+    /// owes a relayout.
     fn open_pass(&mut self, frame: u64, out: &mut Requests) {
         if self.appearing(frame) {
             self.gestures.reset();
             self.node_ui.reset();
             out.owe_relayout();
-            // A palette or a rename asked of a pane that then went away is not owed on its
-            // return; a framing is, as the status bar's link asks one of a pane it opens.
+            // A palette or rename asked of a pane that went away is not owed on its return; a
+            // framing is.
             if !matches!(self.ask, Some(PaneAsk::Frame(_))) {
                 self.ask = None;
             }
         }
     }
 
-    /// What follows a rebuilt geometry on any path: the snapped ports read as hovered, a pending
-    /// framing lands on the rects it now holds, and a node with no measured size owes a relayout. It
-    /// records hidden until its rects let its wires draw, and a cull keeps it recorded, so this ends
-    /// with the next record.
+    /// What follows a rebuilt geometry on any path: snapped ports read as hovered, a pending
+    /// framing lands, and a node with no measured size owes a relayout. Such a node records hidden
+    /// until its rects let its wires draw, so this ends with the next record.
     fn finish_geometry(&mut self, ui: &Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         if self.geometry.has_unmeasured() {
             stage.out.owe_relayout();
@@ -245,12 +209,8 @@ impl GraphUi {
         }
     }
 
-    /// Record one graph pane: its popups, the canvas, and the band floating over the canvas's top.
-    /// Called once per visible graph tab from the dock's content closure, so everything here is
-    /// scoped to `graph_ctx` — the canvas widget ids included.
-    ///
-    /// Anything the pane asks for — graph edits, and the commands a chip or a
-    /// menu pick means — lands on the stage's requests in the order it was raised.
+    /// Records one graph pane: its popups, the canvas and the band over it, scoped to `graph_ctx`.
+    /// Requests land on the stage in the order raised.
     pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.record_popups(ui, stage);
         // The band records after the canvas, so its pills hit-test above it.
@@ -263,20 +223,15 @@ impl GraphUi {
             });
     }
 
-    /// The palette and the menus, which read the clicks on their rows as they record.
     fn record_popups(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let gestures = &mut self.gestures;
         gestures.new_node_ui.record(ui, stage);
-        // The menu records every frame whatever comes of it, as its popup's lifecycle depends on
-        // it. Everything a pick means goes onto the requests, so a frame with both a menu pick
-        // and a chip click raises both.
+        // The menu records every frame, as its popup's lifecycle depends on it. Picks go onto the
+        // requests, so a frame with a menu pick and a chip click raises both.
         gestures.node_menu.record(ui, stage);
         gestures.tie_menu.record(ui, stage, &self.ties);
     }
 
-    /// The record pass's drawing half: the outer (pan-capture) canvas, the dotted backdrop,
-    /// and, under the inner canvas's pan/zoom transform, the wires, node bodies and in-flight
-    /// gesture previews.
     fn record_canvas(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
         self.geometry.reposition(graph_ctx.view());
@@ -294,15 +249,13 @@ impl GraphUi {
             Selection::swept,
         );
 
-        // Outer canvas: covers the whole pane, paints the canvas background, owns the input
-        // routing for the bare canvas. Senses: `DRAG` is the middle-button pan (left-drag is
-        // the rubber band), `SCROLL` is pan (zoom about the cursor under the command key),
-        // `PINCH` is zoom about the cursor. Node panels hit-test first, in the inner canvas.
+        // Outer canvas: covers the pane, paints the background and owns input routing for the bare
+        // canvas. `DRAG` is the middle-button pan (left-drag is the rubber band), `SCROLL` pans
+        // (zooms about the cursor under the command key), `PINCH` zooms about the cursor.
         //
-        // `.clip_rect()` pins the inner-canvas subtree's `paint_rect`s to the outer rect even
-        // when the inner transform zooms them past the viewport: without it, at high zoom one
-        // off-screen node panel's screen rect can dwarf the surface and trip `Damage::Full`
-        // every pan/zoom tick.
+        // `.clip_rect()` pins the inner subtree's `paint_rect`s to the outer rect: without it, at
+        // high zoom one off-screen node panel's screen rect can dwarf the surface and trip
+        // `Damage::Full` every pan/zoom tick.
         Panel::canvas()
             .id(canvas::outer_wid(graph_ctx.graph()))
             .size(SizeSpec::FILL)
@@ -310,7 +263,6 @@ impl GraphUi {
             .clip_rect()
             .chrome(Chrome::new(theme.canvas.bg))
             .show(ui, |ui| {
-                // Dotted backdrop in screen space, beneath the inner canvas.
                 self.bg.draw(ui, graph_ctx.graph(), theme, viewport);
                 let shown = graph_ctx.document().graphs.graph(graph_ctx.graph());
                 if shown.is_empty() && shown.ghost_nodes().next().is_none() {
@@ -335,14 +287,12 @@ impl GraphUi {
                             cull,
                             detail: DetailLevel::at(viewport.zoom, theme.font.body),
                         };
-                        // Painted first, beneath the wires and node bodies.
                         gestures.selection_ui.record(ui, draw_ctx);
                         {
                             let mut probe = gestures.breaker_ui.probe();
                             let mut tie_line = gestures.tie_ui.probe();
                             // One emphasis resolution for both wire families: any wire gesture
-                            // (either drag controller, a breaker scribble or a tie line) fades
-                            // the standing set.
+                            // fades the standing set.
                             let set = if gestures.wire_ui.in_flight()
                                 || gestures.subscription_ui.in_flight()
                                 || probe.is_active()
@@ -353,9 +303,9 @@ impl GraphUi {
                                 WireSet::Standing
                             };
                             let emphasis = WireEmphasis::resolve(theme.canvas.bg, set);
-                            // Both wire renderers share these inputs. Event wires sit
-                            // under the node bodies like data wires and share the breaker
-                            // probe, so they are all cuttable.
+                            // Both renderers share these inputs. Event wires sit under the node
+                            // bodies like data wires and share the breaker probe, so they are all
+                            // cuttable.
                             let mut wires = WirePass {
                                 draw_ctx,
                                 probe: &mut probe,
@@ -368,17 +318,16 @@ impl GraphUi {
                             wires.draw_ghost_wires(ui);
                             wires.draw_data_wires(ui);
                             wires.draw_event_wires(ui);
-                            // Over the wires they gather, under the node
-                            // bodies, which cover a band as they cover wires
-                            // and win a press over it.
+                            // Over the wires they gather, under the node bodies, which win a press
+                            // over a band.
                             TiePass {
                                 draw_ctx,
                                 ties: &self.ties,
                                 line: &mut tie_line,
                             }
                             .record(ui);
-                            // Back-to-front by each placement's depth (`GraphView::paint_order`),
-                            // so a clicked node raises above its neighbours.
+                            // Back-to-front by depth (`GraphView::paint_order`), so a clicked node
+                            // raises.
                             self.node_ui.draw_all(
                                 ui,
                                 &mut NodePass {
@@ -411,9 +360,8 @@ mod tests {
     /// A zoom at the title level: 14 px body text lands at 5.6 px, under the legible 6.
     const TITLE_ZOOM: f32 = 0.4;
 
-    /// A node keeps its size and its ports' centers at the title level: 0.4 zooms 14 px body
-    /// text to 5.6 px, under the legible 6, and every word is laid out unpainted, so the geometry
-    /// is the full level's at 1.
+    /// A node keeps its size and port centers at the title level; words are laid out unpainted, so
+    /// the geometry is the full level's at 1.
     #[test]
     fn a_node_keeps_its_size_and_ports_at_the_title_level() {
         use scenarium::PortId;
@@ -451,8 +399,7 @@ mod tests {
     }
 
     /// At the title level a node's title field is laid out unpainted and listed nowhere, unless a
-    /// field of its node holds the focus: a rename open while the canvas zooms out stays in
-    /// sight, as a field laid out unpainted would still take what is typed.
+    /// field of it holds the focus, so a rename open while zooming out stays in sight.
     #[test]
     fn a_focused_node_keeps_its_words_at_the_title_level() {
         use crate::core::document::internals::DocumentFixture;
@@ -497,9 +444,9 @@ mod tests {
         assert_eq!(probe.ui.rect(empty_hint::wid(GraphId::Main)), None);
     }
 
-    /// What a frame's input stage takes: a body's click selects, its right click opens the menu, a
-    /// bare click selects nothing, a right click there opens the palette, and a click past an open
-    /// menu closes it.
+    /// A frame's input stage: a body click selects, a right click opens the menu, a bare click
+    /// selects nothing, a bare right click opens the palette, and a click past an open menu closes
+    /// it.
     #[test]
     fn the_stage_acts_on_a_click_by_where_it_lands() {
         use glam::Vec2;
@@ -511,7 +458,6 @@ mod tests {
 
         const BARE: Vec2 = Vec2::new(600.0, 600.0);
 
-        // The release frame of a click at `at`, past the press frame, which answers `Record`.
         fn click(
             h: &mut CanvasHarness,
             at: impl Into<palantir::Locator>,
@@ -585,8 +531,8 @@ mod tests {
         );
     }
 
-    /// A double click on an instance asks to enter its compound through the pane's path and the
-    /// instance; on a node of a func it enters nothing.
+    /// A double click on an instance asks to enter its compound; on a func's node it enters
+    /// nothing.
     #[test]
     fn a_double_click_on_an_instance_enters_its_compound() {
         use palantir::PointerButton;
@@ -661,9 +607,9 @@ mod tests {
         );
     }
 
-    /// A pane answers what a command asked of it at its next input stage: Add Node opens the
-    /// palette, Rename the title's editor, each once; and one asked of a pane that then went
-    /// away is dropped on its return, where a framing is kept.
+    /// A pane answers a command's ask at its next input stage: Add Node opens the palette, Rename
+    /// the title's editor, each once. An ask of a pane that then went away is dropped on its
+    /// return, a framing kept.
     #[test]
     fn a_pane_answers_an_ask_once_and_drops_a_stale_one() {
         use palantir::EditableLabel;
@@ -711,13 +657,10 @@ mod tests {
         }
     }
 
-    /// The input stage runs only while the pane shows the graph, so the frame
-    /// stamp — not a visibility flag — is what tells the canvas it was away.
-    ///
-    /// Three cases must read as *still here*, and only a gap as an
-    /// appearance. The repeat is the trap: a frame that owes a relayout
-    /// records twice under one frame id, and a second call reading as an
-    /// appearance would reset a drag mid-gesture.
+    /// The input stage runs only while the pane shows the graph, so the frame stamp tells the
+    /// canvas it was away. Only a gap reads as an appearance. The repeat is the trap: a frame that
+    /// owes a relayout records twice under one frame id, and reading that as an appearance would
+    /// reset a drag mid-gesture.
     #[test]
     fn appearing_is_a_frame_gap_not_a_repeat_or_a_step() {
         let mut h = Harness::builder(UVec2::ONE).mono().build();

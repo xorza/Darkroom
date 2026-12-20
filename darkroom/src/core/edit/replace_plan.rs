@@ -29,7 +29,6 @@ pub(crate) struct PlannedPort {
     pub(crate) to: Option<String>,
 }
 
-/// Which list of a node a planned port is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PortSide {
     Input,
@@ -38,9 +37,9 @@ pub(crate) enum PortSide {
 }
 
 impl ReplacePlan {
-    /// The plan for putting `with` in place of node or ghost node `node_id` of `graph`, as
-    /// [`NodeRemap::propose`] pairs their ports: `None` when the graph no longer holds the node,
-    /// or `with` does not resolve in it. A ghost node that saved nothing has no ports to pair.
+    /// The plan for putting `with` in place of node or ghost node `node_id` of `graph`. `None`
+    /// when the graph no longer holds the node or `with` does not resolve in it. A ghost node
+    /// that saved nothing has no ports to pair.
     pub(crate) fn propose(
         document: &Document,
         graph: GraphId,
@@ -100,7 +99,6 @@ impl ReplacePlan {
         })
     }
 
-    /// The edit a confirm commits.
     pub(crate) fn intent(self) -> GraphIntent {
         GraphIntent::ReplaceNode {
             node_id: self.node_id,
@@ -162,9 +160,9 @@ mod tests {
         (fixture, ids, sharpen)
     }
 
-    /// The plan lists each old port with the new one it goes to: `x` by name, `out` by id, and
-    /// `y`, which `sharpen` lacks, kept as a ghost; its confirm puts `sharpen` in `blur`'s place
-    /// with `src` on `x` 5, `sink` on its `out`, and 0.5 a ghost, and one undo puts `blur` back.
+    /// Each old port lists the new one it goes to: `x` by name, `out` by id, and `y`, which
+    /// `sharpen` lacks, kept as a ghost. Confirming puts `sharpen` in `blur`'s place with `src`
+    /// on `x` 5, `sink` on its `out`, and 0.5 a ghost; one undo puts `blur` back.
     #[test]
     fn a_replace_moves_each_port_the_plan_lists_and_undoes_as_one() {
         let (fixture, [a, b, c], sharpen) = fixture();

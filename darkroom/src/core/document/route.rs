@@ -8,9 +8,8 @@ use crate::core::document::error::RouteError;
 use crate::core::document::tie::TieId;
 
 /// The ties a wire runs through, in order from its output end to its input end. Never empty, and
-/// never names a tie twice. Stored rather than derived, as the order of the ties is the wire's own;
-/// a strand's slot in each band is derived each frame. `darkroom/AGENTS.md`, "Wire ties", "A route
-/// is stored, a strand's slot is derived", holds the decision.
+/// never names a tie twice. `darkroom/AGENTS.md`, "Wire ties", "A route is stored, a strand's
+/// slot is derived", holds the decision.
 ///
 /// A file can hold a route that breaks the rules: the load repairs it, and
 /// [`GraphView::validate`](crate::core::document::graph_view::GraphView::validate) checks it.
@@ -19,8 +18,6 @@ use crate::core::document::tie::TieId;
 pub(crate) struct Route(Vec<TieId>);
 
 impl Route {
-    /// The route through `ties`.
-    ///
     /// # Panics
     ///
     /// When `ties` is empty or names a tie twice.
@@ -28,14 +25,12 @@ impl Route {
         Self::checked(ties).expect("a route names at least one tie, each once")
     }
 
-    /// The route through `ties`, or the rule they break.
     pub(crate) fn checked(ties: impl IntoIterator<Item = TieId>) -> Result<Self, RouteError> {
         let route = Self(ties.into_iter().collect());
         route.check()?;
         Ok(route)
     }
 
-    /// The rule this route breaks, if any.
     pub(crate) fn check(&self) -> Result<(), RouteError> {
         if self.0.is_empty() {
             return Err(RouteError::Empty);
@@ -49,7 +44,6 @@ impl Route {
         Ok(())
     }
 
-    /// The ties, from the output end to the input end.
     pub(crate) fn iter(&self) -> slice::Iter<'_, TieId> {
         self.0.iter()
     }
@@ -58,7 +52,6 @@ impl Route {
         self.0.contains(&tie)
     }
 
-    /// This route with `tie` taken out, or `None` when no tie is left.
     pub(crate) fn without(&self, tie: TieId) -> Option<Self> {
         let rest: Vec<TieId> = self.0.iter().copied().filter(|&step| step != tie).collect();
         (!rest.is_empty()).then_some(Self(rest))
@@ -80,7 +73,6 @@ pub(crate) mod internals {
     use crate::core::document::tie::TieId;
 
     impl Route {
-        /// A route that may break the rules, as a file can hold one.
         pub(crate) fn unchecked(ties: impl IntoIterator<Item = TieId>) -> Self {
             Self(ties.into_iter().collect())
         }
@@ -93,8 +85,6 @@ mod tests {
     use crate::core::document::route::Route;
     use crate::core::document::tie::TieId;
 
-    /// One tie or several distinct ones make a route; no tie, or a tie named a second time,
-    /// does not, and the error names the repeated tie.
     #[test]
     fn a_route_names_at_least_one_tie_each_once() {
         let [a, b] = [1, 2].map(TieId::from_u128);

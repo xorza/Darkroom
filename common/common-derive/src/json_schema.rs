@@ -8,8 +8,7 @@ use syn::{
     Variant,
 };
 
-/// The `impl common::JsonSchema` of `input`: a struct with named fields, or an enum in serde's
-/// external tagging.
+/// The schema impl of a struct with named fields, or an enum in serde's external tagging.
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let ident = &input.ident;
     if let Some(generic) = input.generics.params.first() {
@@ -66,7 +65,6 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-/// How serde spells an enum's variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Case {
     AsWritten,
@@ -113,14 +111,11 @@ impl Case {
     }
 }
 
-/// What a `serde` attribute the derive does not read is refused with.
 const UNKNOWN: &str = "JsonSchema does not know this `serde` attribute, so the schema would not be \
                        what is parsed";
 
-/// One variant's part of its enum's schema.
 #[derive(Debug)]
 enum VariantSchema {
-    /// The name alone, of a variant with no data and no doc.
     Name(LitStr),
     /// The tokens of a schema of its own.
     Own(TokenStream),
@@ -162,7 +157,6 @@ fn variant_schema(variant: &Variant, case: Case) -> syn::Result<VariantSchema> {
     Ok(VariantSchema::Own(quote!(#schema.described(#description))))
 }
 
-/// The schema of an object of `fields`, which takes other properties, as serde does.
 fn object(fields: &FieldsNamed) -> syn::Result<TokenStream> {
     let properties = fields
         .named
@@ -194,7 +188,6 @@ fn property(field: &Field) -> syn::Result<TokenStream> {
     }))
 }
 
-/// Whether a field's attributes hold `#[serde(default)]`, the one `serde` attribute a field takes.
 fn has_default(attrs: &[Attribute]) -> syn::Result<bool> {
     let mut default = false;
     for attr in serde_attrs(attrs) {
@@ -209,7 +202,6 @@ fn has_default(attrs: &[Attribute]) -> syn::Result<bool> {
     Ok(default)
 }
 
-/// An error for any `serde` attribute among `attrs`.
 fn refuse_serde(attrs: &[Attribute]) -> syn::Result<()> {
     match serde_attrs(attrs).next() {
         Some(attr) => Err(syn::Error::new_spanned(attr, UNKNOWN)),
@@ -221,7 +213,6 @@ fn serde_attrs(attrs: &[Attribute]) -> impl Iterator<Item = &Attribute> {
     attrs.iter().filter(|attr| attr.path().is_ident("serde"))
 }
 
-/// The tokens of the `Option<&'static str>` the doc comment among `attrs` is.
 fn description(attrs: &[Attribute]) -> syn::Result<TokenStream> {
     Ok(doc(attrs)?.map_or_else(
         || quote!(::core::option::Option::None),

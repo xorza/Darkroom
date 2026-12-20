@@ -7,16 +7,11 @@ use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;
 
-/// Interpolation method for image resampling.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum InterpolationMethod {
-    /// Nearest neighbor - fastest, lowest quality
     Nearest,
-    /// Bilinear interpolation - fast, reasonable quality
     Bilinear,
-    /// Bicubic interpolation - good quality
     Bicubic,
-    /// Lanczos-2 (4x4 kernel) - high quality
     Lanczos2,
     /// Lanczos-3 (6×6 taps), the default
     #[default]
@@ -26,7 +21,6 @@ pub enum InterpolationMethod {
 }
 
 impl InterpolationMethod {
-    /// Every method, from the cheapest to the widest kernel.
     pub const ALL: [Self; 6] = [
         Self::Nearest,
         Self::Bilinear,
@@ -46,10 +40,6 @@ impl ClampingThreshold {
     /// PixInsight's default (PCL's `__PCL_LANCZOS_CLAMPING_THRESHOLD`).
     pub const DEFAULT: Self = Self(0.3);
 
-    /// `threshold` as a clamping threshold.
-    ///
-    /// # Errors
-    ///
     /// [`InvalidConfigField`] when `threshold` is not finite or lies outside `[0, 1]`: a NaN would
     /// turn nearly every clamped sample into NaN, and a negative one clamp every pixel.
     pub fn new(threshold: f32) -> Result<Self, InvalidConfigField> {
@@ -60,23 +50,20 @@ impl ClampingThreshold {
         Ok(Self(threshold))
     }
 
-    /// The threshold.
     pub const fn get(self) -> f32 {
         self.0
     }
 }
 
-/// Configuration for inverse-mapped image resampling.
 #[derive(Debug, Clone, Copy)]
 pub struct WarpConfig {
-    /// Resampling kernel. A position outside the closed source pixel footprint reads 0, its
-    /// coverage and confidence 0 and its flags `NO_DATA`, so nothing downstream reads its value;
-    /// one inside it with partial kernel support is reconstructed from real source pixels only.
+    /// Resampling kernel. A position outside the closed source pixel footprint reads 0 with
+    /// coverage and confidence 0 and flags `NO_DATA`; one inside it with partial kernel support is
+    /// reconstructed from real source pixels only.
     pub method: InterpolationMethod,
     /// The ringing clamp of a kernel with negative lobes (Bicubic and the Lanczos family), as
     /// PixInsight's: where the negative lobes take more than this share of what the positive lobes
-    /// carry, their weight is cut back smoothly, and to nothing once they would cancel it. `None`
-    /// turns the clamp off. Default [`ClampingThreshold::DEFAULT`].
+    /// carry, their weight is cut back smoothly. `None` turns the clamp off.
     pub clamping_threshold: Option<ClampingThreshold>,
 }
 
@@ -90,21 +77,15 @@ impl Default for WarpConfig {
 }
 
 impl WarpConfig {
-    /// `image` warped by `transform` onto the reference frame's grid, resampled by these
-    /// parameters. An interpolating warp samples the source's surface brightness at each output
-    /// pixel and multiplies by no Jacobian: a star's flux scales with the transform's area, and a
-    /// frame registered at another plate scale keeps its sky level per pixel, as every stacker's
-    /// registration does.
+    /// `image` warped by `transform` onto the reference frame's grid.
     ///
-    /// Use `result.warp()` to obtain the transform from a `RegistrationResult`, or
-    /// `WarpTransform::from(transform)` for a plain transform.
+    /// An interpolating warp samples the source's surface brightness at each output pixel and
+    /// multiplies by no Jacobian, so a frame registered at another plate scale keeps its sky level
+    /// per pixel, as every stacker's registration does. Use `result.warp()` for the transform of a
+    /// `RegistrationResult`, or `WarpTransform::from(transform)` for a plain one.
     ///
-    /// The output has the same dimensions and metadata as `image`; every output pixel is produced
-    /// by inverse-mapping, so no input pixels are carried over. Returns a [`WarpResult`] carrying
-    /// the aligned image and its quality maps (see that type).
-    ///
-    /// The maps are always produced, once per row from the source positions every channel of that
-    /// row samples at.
+    /// The output has the dimensions and metadata of `image`, and the quality maps of
+    /// [`WarpResult`] are always produced.
     ///
     /// # Example
     ///
@@ -139,8 +120,7 @@ pub(crate) mod internals {
     use crate::registration::warp_transform::WarpTransform;
 
     impl WarpConfig {
-        /// One plane warped on its own by `transform` — the shape the kernel tests and the plane
-        /// benches compare.
+        /// One plane warped on its own by `transform`, as the kernel tests and plane benches use.
         pub(crate) fn warp_plane(
             self,
             input: &Buffer2<f32>,
@@ -154,7 +134,6 @@ pub(crate) mod internals {
             Buffer2::new(input.size(), warped.image.channel(0).pixels().to_vec())
         }
 
-        /// The default parameters with `method` as the kernel.
         pub(crate) fn with_method(method: InterpolationMethod) -> Self {
             Self {
                 method,

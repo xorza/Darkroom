@@ -5,8 +5,8 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture;
 use crate::gui::widgets::pan_drag;
 
-/// Esc on a held pan puts the camera back where the pan latched, at the zoom it has now, and
-/// ends the pan; with no pan in flight it does nothing.
+/// Esc on a held pan puts the camera back where the pan latched, at the zoom it has now, and ends
+/// the pan; with no pan in flight it does nothing.
 #[test]
 fn esc_puts_a_held_pan_back_where_it_latched() {
     let mut camera = CameraGesture::default();

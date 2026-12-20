@@ -59,7 +59,6 @@ fn scorer_loss_hand_values() {
     assert!((two.loss(2.0) - 2.0 * (1.0 - (-0.25f64).libm_exp())).abs() <= TOL);
 }
 
-/// The loss never falls as the residual grows.
 #[test]
 fn scorer_loss_is_monotone() {
     let scorer = WelschScorer::new(1.5);
@@ -71,7 +70,6 @@ fn scorer_loss_is_monotone() {
     }
 }
 
-/// The inlier test is `r² ≤ χ²·σ²`, inclusive.
 #[test]
 fn is_inlier_exact_threshold() {
     let scorer = WelschScorer::new(1.0);

@@ -3,8 +3,8 @@
 use crate::core::io::preferences::Preferences;
 use crate::core::status_log::StatusMessage;
 
-/// What a window's record takes past its stage: the preferences its forms edit in place, and what
-/// only its status bar reads.
+/// What a window's record takes past its stage: the preferences its forms edit in place, and the
+/// status bar's inputs.
 #[derive(Debug)]
 pub(crate) struct WindowParts<'a> {
     pub(crate) preferences: &'a mut Preferences,
@@ -14,12 +14,11 @@ pub(crate) struct WindowParts<'a> {
 /// The status bar's inputs that `App` owns beside the run projection.
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct StatusInputs<'a> {
-    /// The last failure or warning (the engine's
-    /// [`StatusLog::cur`](crate::core::status_log::StatusLog::cur)), shown until a success of its
+    /// The engine's last failure or warning
+    /// ([`StatusLog::cur`](crate::core::status_log::StatusLog::cur)), shown until a success of its
     /// family clears it.
     pub(crate) message: Option<StatusMessage<'a>>,
-    /// The bytes this process holds (see
-    /// [`MemorySampler`](crate::gui::state::memory_sampler::MemorySampler)), rendered as the bar's
-    /// `Memory` clause.
+    /// The bytes this process holds, from
+    /// [`MemorySampler`](crate::gui::state::memory_sampler::MemorySampler).
     pub(crate) process_memory: u64,
 }

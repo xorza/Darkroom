@@ -22,21 +22,17 @@ use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 /// the decoder that preparation reads them with takes them.
 #[derive(Debug)]
 pub(super) enum LightFiles<'a> {
-    /// Mosaics, read as such and prepared.
     Calibrate {
         files: FileSet<'a, &'a Path, CfaDecoder>,
         mosaic: MosaicPreparation<'a>,
     },
-    /// Images already calibrated, read as they decode.
     Linear(FileSet<'a, &'a Path, LinearDecoder>),
 }
 
 /// What a light read from a file goes through before its stars are detected.
 #[derive(Debug)]
 pub(super) enum Preparation<'a> {
-    /// A mosaic, calibrated, cleaned of cosmic rays and demosaiced.
     Calibrate(MosaicPreparation<'a>),
-    /// An image already calibrated, taken as it decodes.
     Linear,
 }
 
@@ -67,7 +63,6 @@ impl<'a> LightFiles<'a> {
         }
     }
 
-    /// Where the lights are read from and written to.
     pub(super) fn storage(&self) -> RunStorage<'_> {
         match self {
             Self::Calibrate { files, .. } => files.storage(),
@@ -75,10 +70,10 @@ impl<'a> LightFiles<'a> {
         }
     }
 
-    /// The run's shape, from a light's header — or, for a linear format with none to read, its
-    /// decode — which that light's preparation then takes ([`FileSet::peek`]), with the source gains
-    /// the lights share and the bytes the lights the decode cache does not hold yet write to it,
-    /// a gain each at the most.
+    /// The run's shape, from a light's header or, for a linear format with none, its decode, which
+    /// that light's preparation then takes ([`FileSet::peek`]), with the source gains the lights
+    /// share and the bytes the lights the decode cache does not hold yet write to it, a gain each
+    /// at the most.
     pub(super) fn shape(&self, run: &IngestRun<'_>) -> Result<LightShape, AlignStackError> {
         let workers = run.budget.workers();
         let (files, mosaic) = match self {

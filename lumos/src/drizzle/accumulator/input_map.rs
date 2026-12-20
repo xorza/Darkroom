@@ -11,26 +11,22 @@ use crate::registration::warp_transform::inverse_warp::InverseWarp;
 ///
 /// A SIP edge bends away from the chord between two samples by at most `stride²/8·|∂²W|`, and a
 /// fitted field's second derivative is far under 1e-2 per pixel, so at this stride the bend is
-/// under 0.1 input pixel — inside the extra pixel the outline adds for it.
+/// under 0.1 input pixel, inside the extra pixel the outline adds for it.
 const SIP_BOUNDARY_STRIDE: usize = 8;
 
-/// A rectangle of the output grid, `min` to `max` on each axis.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct OutputRect {
     pub(super) min: DVec2,
     pub(super) max: DVec2,
 }
 
-/// Input pixels onto the output grid, and output points back onto the input.
 #[derive(Debug)]
 pub(super) enum InputMap {
-    /// A warp without SIP: one transform each way.
     Transform {
         to_output: Transform,
         to_input: Transform,
     },
-    /// A warp with SIP — boxed, since it carries two copies of the polynomial and the source is
-    /// built once per frame.
+    /// A warp with SIP, boxed since it carries two copies of the polynomial.
     Sip(Box<SipMap>),
 }
 
@@ -90,11 +86,10 @@ impl InputMap {
                     DVec2::new(left, high),
                 ];
                 // The corner hull bounds the interior only while the inverse's homogeneous divisor
-                // keeps one sign across the rectangle. That divisor is affine in the output
+                // keeps one sign across the rectangle. The divisor is affine in the output
                 // coordinates, so a sign change between corners means the rectangle straddles the
-                // vanishing line, where the mapped region is unbounded and four corners bound
-                // nothing. Only a homography can do it — every other model divides by a constant 1.
-                // On one side of it a homography maps the rectangle's edges to straight edges.
+                // vanishing line, where the mapped region is unbounded. Only a homography can do
+                // it; every other model divides by a constant 1.
                 let m = to_input.matrix();
                 let divisor = |p: DVec2| m[6] * p.x + m[7] * p.y + m[8];
                 let reference = divisor(corners[0]);
@@ -110,10 +105,10 @@ impl InputMap {
                 }))
             }
             Self::Sip(sip) => {
-                // A non-linear map bends straight edges, so the outline is sampled rather than its
-                // corners taken, and one input pixel is added for the bend between samples — see
-                // `SIP_BOUNDARY_STRIDE`. The image of a region's boundary bounds the image of the
-                // region for any map without folds, which a converging inverse guarantees here.
+                // A non-linear map bends straight edges, so the outline is sampled and one input
+                // pixel is added for the bend between samples (see `SIP_BOUNDARY_STRIDE`). The
+                // image of a region's boundary bounds the image of the region for any map without
+                // folds, which a converging inverse guarantees here.
                 let from_grid = sip.grid.inverse();
                 let back = |p: DVec2| sip.warp.apply(from_grid.apply(p));
                 let along = |extent: f64| {

@@ -5,9 +5,9 @@ use crate::registration::resample::WarpResult;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detector::StarDetector;
 
-/// What one slot of a registered run carries from one light to the next: its star detector's
-/// warmed buffers, its cosmic-ray detector's, and the set its lights warp into — in either
-/// schedule, so a slot's buffers are faulted in once.
+/// What one slot of a registered run carries from one light to the next, in either schedule: its
+/// star detector's warmed buffers, its cosmic-ray detector's, and the set its lights warp into,
+/// so a slot's buffers are faulted in once.
 #[derive(Debug)]
 pub(super) struct LightWorker {
     pub(super) detector: StarDetector,

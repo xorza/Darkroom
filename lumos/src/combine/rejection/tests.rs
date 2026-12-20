@@ -53,7 +53,6 @@ fn kept(rejection: Rejection, values: &[f32]) -> Vec<usize> {
     )
 }
 
-/// Every position of `count` but those in `dropped`.
 fn all_but(count: usize, dropped: &[usize]) -> Vec<usize> {
     (0..count).filter(|i| !dropped.contains(i)).collect()
 }
@@ -95,7 +94,6 @@ fn standard_normal(rng: &mut Rng) -> f32 {
     ((-2.0 * u1.libm_ln()).sqrt() * (TAU * u2).libm_cos()) as f32
 }
 
-/// Every config's documented defaults, its constructors, and the `Rejection` shorthands.
 #[test]
 fn rejection_configs_default_and_construct_as_documented() {
     let symmetric = SigmaBounds::symmetric;
@@ -336,7 +334,6 @@ fn sigma_clip_keeps_exactly_the_samples_its_bands_hold() {
             "{name}"
         );
     }
-    // The asymmetric form at equal thresholds is the symmetric one.
     assert_eq!(
         kept(
             Rejection::SigmaClip(SigmaClipConfig {
@@ -1068,7 +1065,6 @@ fn gesd_tiny_alpha_resolves_its_critical_value() {
     assert!((gap - 6.5 / (t * t)).abs() <= 1e-3 * gap, "{gap}");
 }
 
-/// Mirrored samples drop the mirrored outliers.
 #[test]
 fn gesd_is_sign_symmetric() {
     let values = [
@@ -1092,9 +1088,8 @@ fn gesd_is_sign_symmetric() {
 fn gesd_gaussian_false_positive_rate_matches_alpha() {
     const ALPHA: f32 = 0.05;
     const TRIALS: usize = 4_000;
-    // Not `TestRng`: it is an LCG, and Box-Muller over consecutive LCG outputs lays the pairs on a
-    // handful of spirals rather than filling the plane. That distorts the tails, which is exactly
-    // what an outlier test measures.
+    // Not `TestRng`: Box-Muller over consecutive LCG outputs lays the pairs on a handful of
+    // spirals, which distorts the tails an outlier test measures.
     let mut rng = Rng::seeded(0x947e_4d3a_7c16_b205);
     let mut scratch = ScratchBuffers::default();
     for count in [15, 25, 50, 100] {
@@ -1124,8 +1119,8 @@ fn gesd_gaussian_false_positive_rate_matches_alpha() {
     }
 }
 
-/// No method leaves fewer than the minimum. When a pass proposes fewer, the driver keeps the
-/// minimum nearest the pass's centre, dropping the farther end first and the higher end on a tie.
+/// No method leaves fewer than the minimum: the driver keeps the minimum nearest the pass's
+/// centre, dropping the farther end first and the higher end on a tie.
 ///
 /// - Eight 1s, then 5, 6, 7, with no background: the band about the tied 1s holds them alone,
 ///   eight samples. With a minimum of 9 the driver keeps the eight 1s and the 5, the nearest of the

@@ -18,9 +18,9 @@ fn warp_transform_new() {
 }
 
 /// A warp with SIP maps `p` to `T(p + c(p))`, bit for bit. The field `k·d·|d|²` about (50, 50) is a
-/// cubic, which an order-3 SIP represents exactly, so the fit recovers it to its solve's rounding —
-/// well under 1e-9 px on 100 points this size — even at the corner, outside the fitted grid, where
-/// `d` = (−50, −50) and the correction is `1e-4·(−50)·5000` = −25 px on each axis.
+/// cubic, which an order-3 SIP represents exactly, so the fit recovers it to its solve's rounding,
+/// under 1e-9 px on 100 points, even at the corner outside the fitted grid, where `d` = (−50, −50)
+/// and the correction is `1e-4·(−50)·5000` = −25 px on each axis.
 #[test]
 fn warp_transform_with_sip() {
     use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};

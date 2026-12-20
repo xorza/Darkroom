@@ -8,10 +8,9 @@ use simd::IsaTier;
 /// The black point every case runs after: the shapes put samples below it.
 const BLACK: f32 = 0.02;
 
-/// A GHS of every form `b` selects — the logarithmic limit, the hyperbolic `b < 0`, the
-/// exponential limit and `b > 0` — with the symmetry point and both protection points inside the
-/// shapes' range, so every case meets the shadow tail, the mirrored base, the base and the
-/// highlight tail.
+/// A GHS of every form `b` selects (the logarithmic limit, `b < 0`, the exponential limit and
+/// `b > 0`), with the symmetry point and both protection points inside the shapes' range, so every
+/// case meets the shadow tail, the mirrored base, the base and the highlight tail.
 fn ghs_curves() -> impl Iterator<Item = GhsCurve> {
     [-3.0, -1.0, -0.5, 0.0, 0.5, 2.0]
         .map(|b| {
@@ -27,8 +26,8 @@ fn ghs_curves() -> impl Iterator<Item = GhsCurve> {
         .into_iter()
 }
 
-/// Every tier over three planes drawn from each shape: the shapes put intensities below the black
-/// point (black on both paths), inside the curve, and above the highlight cap.
+/// Every tier over three planes drawn from each shape: intensities below the black point (black on
+/// both paths), inside the curve, and above the highlight cap.
 fn color_preserve_matches_scalar<T: VectorTone + ToneCurve>(curve: T) {
     let black = BlackPoint::new(BLACK);
     assert_simd_matches_scalar(SWEEP_WIDTHS, |tier, shape, width| {
@@ -59,7 +58,6 @@ fn color_preserve_matches_scalar<T: VectorTone + ToneCurve>(curve: T) {
     });
 }
 
-/// Every tier's plane curve against the scalar curve, over each shape.
 fn plane_matches_scalar<T: VectorTone + ToneCurve>(curve: T) {
     let black = BlackPoint::new(BLACK);
     assert_simd_matches_scalar(SWEEP_WIDTHS, |tier, shape, width| {
@@ -81,8 +79,7 @@ fn plane_matches_scalar<T: VectorTone + ToneCurve>(curve: T) {
 }
 
 /// A NaN sample shows as black on every tier and on the scalar path: on the plane, and in any
-/// channel of a color pixel, whose other channels go black with it because their intensity is
-/// NaN.
+/// channel of a color pixel, whose other channels go black with it as their intensity is NaN.
 fn a_nan_sample_is_black<T: VectorTone + ToneCurve>(curve: T) {
     let black = BlackPoint::new(BLACK);
     let mut scalar = [f32::NAN, 0.5];
@@ -125,7 +122,6 @@ fn a_nan_sample_is_black<T: VectorTone + ToneCurve>(curve: T) {
     }
 }
 
-/// The arcsinh at a `1/β` that puts the shapes' samples across the whole `asinh` range.
 #[test]
 fn asinh_kernels_match_scalar() {
     let curve = AsinhCurve::new(0.05);

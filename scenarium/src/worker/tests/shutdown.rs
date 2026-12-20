@@ -50,8 +50,8 @@ impl StuckWorker {
     }
 }
 
-/// `exit` drains the event tasks — dropping their futures — and publishes
-/// idle before returning, after which the worker refuses messages.
+/// `exit` drains the event tasks, dropping their futures, and publishes idle before returning;
+/// after that the worker refuses messages.
 #[tokio::test]
 async fn exit_waits_for_active_event_cleanup_and_the_idle_report() {
     let entered = Arc::new(Notify::new());
@@ -127,11 +127,9 @@ async fn exit_cancels_active_execution_before_joining() {
     assert!(observed_cancel.load(Ordering::SeqCst));
 }
 
-/// Dropping a `Worker` without `exit` still shuts it down: the task drops its
-/// callback, so no callback can fire afterwards. The callback holds a sender
-/// whose receiver closes exactly when the callback is dropped, which proves it
-/// without a wait. The callback itself is the subject, so this wires a raw
-/// worker.
+/// Dropping a `Worker` without `exit` still shuts it down: the task drops its callback, so none
+/// fires afterwards. The callback holds a sender whose receiver closes exactly when it is dropped,
+/// proving this without a wait. The callback is the subject, so this wires a raw worker.
 #[tokio::test]
 async fn drop_without_exit_shuts_down_cleanly() {
     let reports = Calls::default();

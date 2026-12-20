@@ -1,8 +1,6 @@
-//! Shared tiled sky-background mesh estimator (SExtractor/SEP style). A [`BgMesh`] divides
-//! the image into a grid of boxes and computes one robust sky value + noise per box — per-box
-//! ±σ-clip then the crowding-aware Pearson mode `2.5·median − 1.5·mean` (median fallback on skew),
-//! with a 3×3 grid median filter — and [`mesh_spline::MeshSpline`], the natural bicubic spline
-//! that carries a mesh's statistics to every pixel, C²-continuous.
+//! Tiled sky-background mesh estimator (SExtractor/SEP style). A [`BgMesh`] holds one robust sky
+//! value and noise per box of a grid, with a 3×3 grid median filter; [`mesh_spline::MeshSpline`]
+//! carries a mesh's statistics to every pixel by a C² natural bicubic spline.
 
 pub(crate) mod color_mesh;
 pub(crate) mod mesh_axis;
@@ -39,18 +37,15 @@ pub(crate) struct BgMesh {
 }
 
 impl BgMesh {
-    /// Whether tile `(tx, ty)` measured its own statistics rather than being filled from its
-    /// neighbours, every pixel of it masked.
     pub(crate) fn is_measured(&self, tx: usize, ty: usize) -> bool {
         self.measured[ty * self.stats.width() + tx]
     }
 
     /// A `BgMesh` with preallocated, unfilled buffers.
     ///
-    /// `tile_size` is clamped to the image, so a small image yields a coarse, possibly
-    /// single-tile grid, which the spline interpolation degenerates to a constant fill.
-    ///
-    /// Constructed and populated only by [`MeshWorkspace`](mesh_workspace::MeshWorkspace).
+    /// `tile_size` is clamped to the image, so a small image yields a coarse, possibly single-tile
+    /// grid, which the spline degenerates to a constant fill. Populated only by
+    /// [`MeshWorkspace`](mesh_workspace::MeshWorkspace).
     fn new_uninit(size: USize2, tile_size: usize) -> Self {
         debug_assert!(
             size.width > 0 && size.height > 0 && tile_size > 0,
@@ -80,7 +75,6 @@ impl BgMesh {
         self.size == size && self.tile_size == clamped_tile_size(size, tile_size)
     }
 
-    /// The least and the greatest tile σ.
     pub(crate) fn sigma_range(&self) -> RangeInclusive<f32> {
         let stats = self.stats.pixels();
         let low = stats
@@ -95,8 +89,8 @@ impl BgMesh {
     }
 
     /// Every tile's statistics, a bad tile's taken from its good neighbours (see
-    /// [`Self::fill_bad_tiles`]). When the mask leaves no good tile at all, it covers too much to
-    /// leave a sky anywhere, and every tile is measured without it.
+    /// [`Self::fill_bad_tiles`]). When the mask leaves no good tile, every tile is measured
+    /// without it.
     fn fill_tile_stats(&mut self, input: &TileInput<'_>, tile_scratch: &ScratchPool<TileScratch>) {
         let tiles_x = self.stats.width();
         let cols = MeshAxis::new(self.size.width, self.tile_size);
@@ -131,8 +125,7 @@ impl BgMesh {
                 .enumerate()
                 .for_each(|(idx, out)| {
                     let scratch = &mut tile_scratch.acquire();
-                    // An eligibility test that takes no pixel of a tile leaves it nothing to
-                    // measure, mask or not.
+                    // A test that takes no pixel of a tile leaves nothing to measure.
                     *out = TileStats::compute(&unmasked, tile_at(idx), scratch).unwrap_or_default();
                 });
             return;
@@ -144,10 +137,9 @@ impl BgMesh {
     /// ring around it that holds any, as SExtractor fills a bad mesh from its neighbours. Read from
     /// the measured tiles only, so a fill never feeds another.
     ///
-    /// The ring's radius is the tile's Chebyshev distance to the nearest good tile, which one
-    /// breadth-first pass over the grid from every good tile at once gives each, so a bad tile
-    /// reads only its ring's perimeter: `O(tiles + Σr)` where a search ring by ring reads each
-    /// square it passes, `O(r³)` a tile.
+    /// The ring's radius is the tile's Chebyshev distance to the nearest good tile, from one
+    /// breadth-first pass, so a bad tile reads only its ring's perimeter: `O(tiles + Σr)` against
+    /// `O(r³)` a tile for a search ring by ring.
     fn fill_bad_tiles(&mut self) {
         let (tiles_x, tiles_y) = (self.stats.width(), self.stats.height());
         let radii = self.distances_to_measured();
@@ -200,8 +192,8 @@ impl BgMesh {
         }
     }
 
-    /// Each tile's Chebyshev distance to the nearest measured tile, 0 for a measured one: a
-    /// breadth-first pass from every measured tile at once over the eight neighbours of each.
+    /// Each tile's Chebyshev distance to the nearest measured tile, by one breadth-first pass over
+    /// the eight neighbours.
     fn distances_to_measured(&self) -> Vec<usize> {
         let (tiles_x, tiles_y) = (self.stats.width(), self.stats.height());
         let mut distance = vec![usize::MAX; self.measured.len()];
@@ -238,11 +230,10 @@ impl BgMesh {
     /// The 3×3 median of every tile, to reject tiles a bright object spoiled.
     ///
     /// Past the grid's edge the window reads the grid point-reflected through the nearest edge
-    /// tile, `2·v(edge) − v(mirror)`: the linear continuation of the sky there. A window cut at the
-    /// edge instead — SExtractor's — is lopsided, so its median pulls every edge tile half a tile
-    /// toward the interior on any sky gradient; the reflected window is symmetric about its centre
-    /// on a plane, whose median is then the centre exactly, at the corners too. One spoiled edge
-    /// tile still loses the vote: at a corner it and its reflections make 4 of the 9 values.
+    /// tile, `2·v(edge) − v(mirror)`, the linear continuation of the sky. SExtractor's window cut
+    /// at the edge is lopsided and pulls every edge tile half a tile inward on a gradient; the
+    /// reflected one is symmetric, so on a plane its median is the centre exactly, corners too. One
+    /// spoiled edge tile still loses the vote: at a corner it and its reflections make 4 of 9.
     fn apply_median_filter(&mut self, scratch: &mut Buffer2<TileStats>) {
         let tiles_x = self.stats.width();
         let tiles_y = self.stats.height();
@@ -305,7 +296,6 @@ struct Reflection {
 }
 
 impl Reflection {
-    /// The neighbour `delta` from `idx` on an axis whose last tile is `last` ≥ 1.
     const fn of(idx: usize, delta: isize, last: usize) -> Self {
         let (pivot, mirror) = match idx.checked_add_signed(delta) {
             Some(neighbour) if neighbour <= last => (neighbour, neighbour),
@@ -316,8 +306,7 @@ impl Reflection {
     }
 }
 
-/// The tile size a grid over `size` uses: `tile_size`, cut to the image's shorter side so
-/// a tile never exceeds the frame.
+/// The tile size a grid over `size` uses: `tile_size` cut to the image's shorter side.
 const fn clamped_tile_size(size: USize2, tile_size: usize) -> usize {
     let side = if size.width < size.height {
         size.width

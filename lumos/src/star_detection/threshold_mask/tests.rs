@@ -1,12 +1,9 @@
-//! Tests for threshold mask creation (packed `BitBuffer2` version).
-
 use common::Buffer2;
 
 use crate::bit_buffer2::BitBuffer2;
 use crate::star_detection::threshold_mask::threshold_params::ThresholdParams;
 use common::USize2;
 
-/// The mask of `filtered` at `sigma` over `noise`, at the shared test floor.
 fn threshold_mask(filtered: &Buffer2<f32>, noise: &Buffer2<f32>, sigma: f32) -> BitBuffer2 {
     let mut mask = BitBuffer2::new_filled(filtered.size(), false);
     ThresholdParams::test(sigma).fill_mask_plane(filtered, noise, &mut mask);
@@ -24,7 +21,6 @@ struct ThresholdMaskCase {
 }
 
 impl ThresholdMaskCase {
-    /// The case's pixels and noise, as planes of its size, and the mask of the one over the other.
     fn mask(&self) -> BitBuffer2 {
         let plane = |values: &[f32]| Buffer2::new(self.size, values.to_vec());
         threshold_mask(&plane(self.pixels), &plane(self.noise), self.sigma)

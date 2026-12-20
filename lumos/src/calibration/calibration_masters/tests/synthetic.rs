@@ -1,10 +1,6 @@
-//! Calibration tests on realistic forward-model frames.
-//!
-//! The unit tests in `tests/mod.rs` and `defect_map/tests.rs` cover the calibrate/defect logic on
-//! uniform `constant_cfa` frames. These exercise it on **non-uniform, noisy, defect-laden** frames
-//! built from the CCD equation (`light = bias + dark + flat·signal + noise`): calibration removes
-//! a vignette + dark + bias, recovers a star field through a single noisy light, and the
-//! `DefectMap` detects injected hot/cold pixels exactly and repairs them.
+//! Calibration tests on non-uniform, noisy, defect-laden frames built from the CCD equation
+//! (`light = bias + dark + flat·signal + noise`), where `tests/mod.rs` and `defect_map/tests.rs`
+//! use uniform `constant_cfa` frames.
 
 use common::CancelToken;
 
@@ -25,8 +21,8 @@ use glam::USizeVec2;
 
 /// A uniformly lit sky seen through a vignette, with bias and dark on top, calibrates to the sky
 /// times the flat's mean at every pixel. Noiseless, so the check is the arithmetic's own: the
-/// light's sum and subtraction, the flat's sum and subtraction, the divisor `f/mean(f)` and the
-/// division each round once, by at most ε of the value: 6ε of `sky · mean(f)`.
+/// light's and flat's sum and subtraction, the divisor `f/mean(f)` and the division each round
+/// once, by at most ε of the value: 6ε of `sky · mean(f)`.
 #[test]
 fn calibrate_removes_vignette_dark_and_bias() {
     let size = USize2::new(64, 64);
@@ -75,8 +71,8 @@ fn calibrate_removes_vignette_dark_and_bias() {
 
 /// A star field through a single noisy light, with bias and a constant dark: subtracting the dark
 /// master and dividing by a unit flat leaves the true signal plus that frame's noise. The noise is
-/// the camera's shot and read noise — `√(s/50 000 + (3/50 000)²)` per pixel, 0.0014 at the 0.1 sky
-/// and more over the stars — so the residual's RMS sits at that floor, above it only where the
+/// the camera's shot and read noise, `√(s/50 000 + (3/50 000)²)` per pixel, 0.0014 at the 0.1 sky
+/// and more over the stars, so the residual's RMS sits at that floor, above it only where the
 /// stars add shot noise.
 #[test]
 fn calibrate_recovers_star_field_through_a_noisy_light() {
@@ -126,8 +122,7 @@ fn calibrate_recovers_star_field_through_a_noisy_light() {
 
 /// The camera's own defect layer: hot pixels spike a dark, dead pixels collect no charge in a flat.
 /// Against the read noise of a dark (3 e⁻ of a 50 ke⁻ well, σ 6e-5) a 0.85 spike is over 10⁴σ, and
-/// a dead pixel reads ≈ 0 under a 0.8 flat, so detection is exactly the injected sets — no spurious
-/// flags and none missed.
+/// a dead pixel reads ≈ 0 under a 0.8 flat, so detection is exactly the injected sets.
 #[test]
 fn defect_map_detects_the_cameras_hot_and_dead_pixels() {
     let size = USize2::new(64, 64);
@@ -182,7 +177,7 @@ fn defect_map_detects_the_cameras_hot_and_dead_pixels() {
 }
 
 /// The σ threshold decides which tiers are hot. On a dark of 0.1 with σ 0.01 noise, three pixels
-/// at 5σ and three at 10σ: at 8σ exactly the three 10σ pixels pass, and at 3σ all six do — plus
+/// at 5σ and three at 10σ: at 8σ exactly the three 10σ pixels pass, and at 3σ all six do, plus
 /// any noise pixel past 3σ, of which a 4096-pixel Gaussian field has about five. A set of masters
 /// built from the dark detects at the σ it is given: three at 8σ.
 #[test]
@@ -225,10 +220,9 @@ fn hot_detection_sigma_threshold_picks_its_tier() {
 }
 
 /// Hot pixels are measured on the dark without its bias. The bias is 0.02 with σ 0.005 noise and
-/// one pixel (1300) 0.1 high, which the dark holds too, as a dark is bias plus dark signal; the
-/// dark signal is 0.08 with σ 0.005 noise and two hot pixels (800, 1800) 0.1 high. On the dark as
-/// stacked, 1300 stands 20σ above its neighbours and would be flagged hot; less the bias, only the two
-/// dark-signal pixels are.
+/// one pixel (1300) 0.1 high, which the dark holds too; the dark signal is 0.08 with σ 0.005
+/// noise and two hot pixels (800, 1800) 0.1 high. On the dark as stacked, 1300 stands 20σ above
+/// its neighbours and would be flagged hot; less the bias, only the two dark-signal pixels are.
 #[test]
 fn a_pixel_only_the_bias_sets_apart_is_no_hot_pixel() {
     let size = USize2::new(64, 64);
@@ -283,6 +277,5 @@ fn defect_correction_replaces_hot_pixels_with_neighbours() {
     let mut img = make_cfa(size, img_px, CfaType::Mono);
     map.correct(&mut img, None);
 
-    // Each hot pixel takes its uniform neighbourhood's value; no other pixel changes.
     assert!(img.data().pixels().iter().all(|&v| v == bg));
 }

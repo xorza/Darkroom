@@ -21,9 +21,9 @@ use crate::registration::warp_transform::WarpTransform;
 use crate::registration::{final_fit, kd_tree, ransac, triangle};
 use crate::star_detection::star::Star;
 
-/// Two star catalogues registered, as `register` takes every light's against the reference's:
-/// the default configuration, whose `Auto` model fits every transform up to a homography and keeps
-/// the one the geometric robust information criterion picks.
+/// Two star catalogues registered, as `register` takes every light's against the reference's: the
+/// default configuration, whose `Auto` model fits every transform up to a homography and keeps the
+/// one the geometric robust information criterion picks.
 pub(crate) fn integration(c: &mut Criterion) {
     pair(c);
     resample::bench::integration(c);
@@ -62,9 +62,9 @@ const FWHM: f32 = 3.5;
 const POS_SIGMA: f64 = 0.05;
 
 /// A typical field's star catalogue in two exposures through one lens, each sorted by flux as the
-/// detector returns it: the second dithered by (11, −7) px and turned 0.2°, as a dithered sequence
-/// is, and the lens's radial distortion moving the frame's corners by about a pixel. Each position
-/// is off by its measurement error.
+/// detector returns it: the second dithered by (11, −7) px and turned 0.2°, and the lens's radial
+/// distortion moving the frame's corners by about a pixel. Each position is off by its measurement
+/// error.
 #[derive(Debug)]
 pub(crate) struct Pair {
     pub(super) reference: Vec<Star>,
@@ -103,7 +103,6 @@ impl Pair {
         Self { reference, target }
     }
 
-    /// `f` of the pair prepared under `config`, as `register` prepares it.
     pub(super) fn with_prepared<R>(
         &self,
         config: RegistrationConfig,
@@ -117,7 +116,7 @@ impl Pair {
     }
 
     /// RANSAC's `transform` on the matches of the default configuration's brightest stars: the
-    /// hypothesis the final fit starts from.
+    /// final fit's hypothesis.
     pub(super) fn hypothesis(&self, transform: TransformType) -> Transform {
         self.with_prepared(RegistrationConfig::default(), |prepared| {
             prepared
@@ -128,8 +127,8 @@ impl Pair {
         })
     }
 
-    /// `transform` under `correction`: the SIP correction the precise presets add is taken about
-    /// the origin `register` places it at.
+    /// `transform` under `correction`: the SIP correction the precise presets add, taken about the
+    /// origin `register` places it at.
     pub(super) fn model(&self, transform: TransformType, correction: Correction) -> FitModel {
         match correction {
             Correction::Linear => FitModel::Plain(transform),
@@ -146,15 +145,13 @@ impl Pair {
         }
     }
 
-    /// The similarity `register` fits to the pair: the dither, with the lens left in its residuals.
     pub(crate) fn similarity_warp(&self) -> WarpTransform {
         self.fit(self.model(TransformType::Similarity, Correction::Linear))
             .result
             .into_warp()
     }
 
-    /// The warp `register` fits to the pair with the SIP correction the precise presets add: the
-    /// dither and the lens together.
+    /// The warp `register` fits to the pair with the SIP correction the precise presets add.
     pub(crate) fn sip_warp(&self) -> WarpTransform {
         self.fit(self.model(TransformType::Similarity, Correction::Sip))
             .result
@@ -173,7 +170,6 @@ impl Pair {
     }
 }
 
-/// Whether a benched fit carries the SIP correction the precise presets add.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Correction {
     Linear,

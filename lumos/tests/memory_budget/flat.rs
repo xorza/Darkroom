@@ -10,9 +10,9 @@ use lumos::{
 /// The bias level, well below the sky every exposure sits on.
 const BIAS: f32 = 0.002;
 
-/// The masters of a `side` × `side` RGGB sensor: a flat, a vignetting from 1 at the centre down to
-/// 0.8 in the corners, and a flat bias of [`BIAS`], which a light that holds an offset needs beside
-/// a flat.
+/// The masters of a `side` × `side` RGGB sensor: a flat, vignetting from 1 at the centre down to
+/// 0.8 in the corners, and a flat bias of [`BIAS`], which a light holding an offset needs beside a
+/// flat.
 pub(crate) fn masters(side: usize) -> CalibrationMasters {
     let centre = (side as f32 - 1.0) / 2.0;
     let corner = 2.0 * centre * centre;

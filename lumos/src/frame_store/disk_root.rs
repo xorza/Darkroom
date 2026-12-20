@@ -6,12 +6,12 @@ use common::{FileSystem, fs};
 
 use crate::frame_store::error::FrameStoreError;
 
-/// A directory the frame store writes into, created if it is missing, and on a file system that
-/// keeps its files on disk.
+/// A directory the frame store writes into, created if missing, on a file system that keeps its
+/// files on disk.
 ///
-/// A frame spills because the run's frames do not fit in memory. On tmpfs or ramfs — `/tmp` on
-/// current Linux distributions — every spilled byte is memory again, so the spill fills the file system and
-/// evicts the pages the plan counted on. Such a root is refused rather than written into.
+/// A frame spills because the run's frames do not fit in memory. On tmpfs or ramfs (`/tmp` on
+/// current Linux distributions) a spilled byte is memory again, filling the file system and
+/// evicting the pages the plan counted on, so such a root is refused.
 #[derive(Debug)]
 pub(crate) struct DiskRoot {
     path: PathBuf,
@@ -41,9 +41,8 @@ impl DiskRoot {
         &self.path
     }
 
-    /// Whether the disk holding the directory has `needed` bytes free: refused before a run
-    /// writes, rather than when the disk fills hours into it. Passes when the disk could not be
-    /// read.
+    /// Whether the disk holding the directory has `needed` bytes free, so a run is refused before
+    /// it writes rather than when the disk fills hours in. Passes when the disk could not be read.
     ///
     /// # Errors
     ///
@@ -72,8 +71,6 @@ mod tests {
     use crate::frame_store::disk_root::space_for;
     use crate::frame_store::error::FrameStoreError;
 
-    /// A spill that needs more than the disk holds is refused with both figures; one that fits, or
-    /// a disk that could not be read, passes.
     #[test]
     fn a_spill_the_disk_cannot_hold_is_refused() {
         let path = Path::new("/scratch");

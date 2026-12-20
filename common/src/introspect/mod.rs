@@ -1,18 +1,14 @@
 //! Generic struct introspection.
 //!
-//! Describe a struct's fields — name, label, [`FieldKind`], default, required — and rebuild it
-//! from neutral [`FieldValue`]s, coupled to no GUI toolkit or value model: a consumer maps
+//! Describe a struct's fields (name, label, [`FieldKind`], default, required) and rebuild it from
+//! neutral [`FieldValue`]s, coupled to no GUI toolkit or value model: a consumer maps
 //! [`FieldDesc`] to its own widgets and reads edited values back as `FieldValue`s.
 //!
-//! With Common's `introspect-derive` feature, derive with
-//! `#[derive(Introspect)]`. Enum-typed fields implement [`IntrospectEnum`]
-//! (variant list + string round-trip) — derive it with
-//! `#[derive(IntrospectEnum)]` plus a stable `#[config(type_id = "…")]` UUID; the
-//! struct derive takes one too, for the value it builds.
-//!
-//! Both derives are self-contained: a type describes itself with nothing but its own definition
-//! and a `Default`, so the crate that owns a config type makes it introspectable, with no mirror
-//! type in a consumer to keep in step.
+//! With Common's `introspect-derive` feature, derive with `#[derive(Introspect)]`. Enum-typed
+//! fields implement [`IntrospectEnum`] (variant list and string round-trip), derived with
+//! `#[derive(IntrospectEnum)]`; both derives take a stable `#[config(type_id = "…")]` UUID. A type
+//! describes itself from its own definition and a `Default`, so the crate that owns a config type
+//! makes it introspectable, with no mirror type in a consumer to keep in step.
 //!
 //! ```
 //! use common::{FieldValue, Introspect};
@@ -40,7 +36,6 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::num::TryFromIntError;
 
-/// The exact integer type represented by an introspected field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntegerKind {
     I8,
@@ -82,7 +77,6 @@ impl IntegerKind {
     }
 }
 
-/// The exact floating-point type represented by an introspected field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatKind {
     F32,
@@ -104,7 +98,6 @@ impl FloatKind {
     }
 }
 
-/// A lossless neutral integer value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntegerValue {
     Signed(i128),
@@ -133,7 +126,6 @@ macro_rules! impl_integer_value {
                 type Error = TryFromIntError;
 
                 fn try_from(value: IntegerValue) -> Result<Self, Self::Error> {
-                    // `?` lifts the `Infallible` of the same-width conversion.
                     Ok(match value {
                         IntegerValue::Signed(value) => Self::try_from(value)?,
                         IntegerValue::Unsigned(value) => Self::try_from(value)?,
@@ -154,7 +146,6 @@ macro_rules! impl_integer_value {
                 type Error = TryFromIntError;
 
                 fn try_from(value: IntegerValue) -> Result<Self, Self::Error> {
-                    // `?` lifts the `Infallible` of the same-width conversion.
                     Ok(match value {
                         IntegerValue::Signed(value) => Self::try_from(value)?,
                         IntegerValue::Unsigned(value) => Self::try_from(value)?,
@@ -168,20 +159,16 @@ macro_rules! impl_integer_value {
 impl_integer_value!(signed: i8, i16, i32, i64, i128, isize);
 impl_integer_value!(unsigned: u8, u16, u32, u64, u128, usize);
 
-/// A neutral scalar value carried in/out of introspection.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldValue {
     Int(IntegerValue),
     Float(f64),
     Bool(bool),
     Str(String),
-    /// An enum variant, by name (see [`IntrospectEnum`]).
     Enum(String),
-    /// Unset — an `Option` field's `None`.
     Null,
 }
 
-/// The kind of a reflected field (drives which editor widget a consumer shows).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FieldKind {
     Int(IntegerKind),
@@ -295,16 +282,13 @@ impl IntrospectFloat for f64 {
     }
 }
 
-/// One reflected field.
 #[derive(Clone, Debug)]
 pub struct FieldDesc {
-    /// The Rust field name.
     pub name: &'static str,
     /// Human label (`#[config(label = "...")]` or the name title-cased).
     pub label: &'static str,
     pub kind: FieldKind,
     pub default: FieldValue,
-    /// `false` only for `Option<_>` fields.
     pub required: bool,
 }
 
@@ -315,11 +299,9 @@ pub trait Introspect: Default {
     const TYPE_ID: &'static str;
     const DISPLAY_NAME: &'static str;
 
-    /// Field descriptors in declaration order.
     fn fields() -> Vec<FieldDesc>;
-    /// Rebuild from per-field values (declaration order). A missing or
-    /// mismatched value falls back to that field's `Default`; a numeric value
-    /// outside its concrete field type returns an error.
+    /// Rebuild from per-field values in declaration order. A missing or mismatched value falls
+    /// back to the field's `Default`; a numeric value outside its field type is an error.
     fn from_fields(values: &[FieldValue]) -> Result<Self, IntrospectError>;
 }
 
@@ -331,8 +313,7 @@ pub trait IntrospectEnum: Sized {
     const DISPLAY_NAME: &'static str;
     /// Every variant's string, in declaration order.
     const VARIANTS: &'static [&'static str];
-    /// Every variant's label for a person, in declaration order: display
-    /// only, never stored.
+    /// Every variant's label for a person, in declaration order: display only, never stored.
     const LABELS: &'static [&'static str];
 
     fn to_variant(&self) -> &'static str;

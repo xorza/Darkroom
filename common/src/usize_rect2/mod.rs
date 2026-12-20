@@ -20,16 +20,15 @@ pub struct USizeRect2 {
 
 impl USizeRect2 {
     /// The rectangle from `min` to `max`. `min ≤ max` on both axes is the caller's contract,
-    /// checked in debug builds, as a hot loop builds rectangles; the one with `min > max` is
-    /// [`Self::empty`].
+    /// checked in debug builds only, as a hot loop builds rectangles; see [`Self::empty`].
     #[inline]
     pub const fn new(min: USizeVec2, max: USizeVec2) -> Self {
         debug_assert!(min.x <= max.x && min.y <= max.y, "invalid rectangle bounds");
         Self { min, max }
     }
 
-    /// The identity of [`Self::include`]: bounds inverted so that the first point included
-    /// becomes the whole rectangle. It covers no pixel.
+    /// The identity of [`Self::include`]: bounds inverted so the first point included becomes the
+    /// whole rectangle. It covers no pixel.
     #[inline]
     pub const fn empty() -> Self {
         Self {
@@ -50,7 +49,6 @@ impl USizeRect2 {
         self.max.y.saturating_sub(self.min.y)
     }
 
-    /// Number of pixels the rectangle covers.
     #[inline]
     pub const fn area(self) -> usize {
         self.width() * self.height()

@@ -9,15 +9,13 @@ fn assert_close(actual: f32, expected: f32) {
     );
 }
 
-/// The single color a flat paint carries, or `None` for a ramp.
 fn solid(paint: &WirePaint) -> Option<RgbaF32> {
     paint.ramp.is_none().then_some(paint.color)
 }
 
-/// A ramp's `(t = 0, t = 1)` stop colors, or `None` for a flat paint. A
-/// ramp rides a white stroke, so its stops are the colors that show.
-/// Stops are stored quantized, so the comparisons below go through
-/// [`SrgbaU8`] rather than the float color.
+/// A ramp's `(t = 0, t = 1)` stop colors, or `None` for a flat paint. A ramp rides a white stroke,
+/// so its stops are the colors that show; they are stored quantized, so comparisons go through
+/// [`SrgbaU8`].
 fn gradient(paint: &WirePaint) -> Option<(SrgbaU8, SrgbaU8)> {
     let ramp = paint.ramp?;
     assert_eq!(paint.color, RgbaF32::WHITE, "a ramp multiplies white");
@@ -27,12 +25,11 @@ fn gradient(paint: &WirePaint) -> Option<(SrgbaU8, SrgbaU8)> {
     ))
 }
 
-/// Each pass set and wire mark gives one tier and width: at rest an endpoint hover emphasizes
-/// and lifts 2 to 2.5; a fading pass suppresses hover, as the snap target's forced hover must
-/// not re-emphasize a faded wire; a broken wire stays at the rest tier, so the caller takes the
-/// flat alarm color, but keeps the lift in either set, the alarm read against the dimmed rest.
-/// The tints: rest pulls 15% toward the black canvas (r 1.0 → 0.85, g 0.5 → 0.425), emphasis
-/// keeps the color, and a fade drops alpha to the fade constant in either tier.
+/// Each pass set and wire mark gives one tier and width: at rest an endpoint hover emphasizes and
+/// lifts 2 to 2.5; a fading pass suppresses hover; a broken wire stays at the rest tier but keeps
+/// the lift in either set. The tints: rest pulls 15% toward the black canvas (r 1.0 → 0.85,
+/// g 0.5 → 0.425), emphasis keeps the color, and a fade drops alpha to the fade constant in either
+/// tier.
 #[test]
 fn emphasis_tiers_fade_dim_and_lift() {
     let canvas = RgbaF32::new(0.0, 0.0, 0.0, 1.0);
@@ -76,41 +73,36 @@ fn paint_ramps_differing_ends_and_flattens_equal_ones() {
     let a = RgbaF32::new(1.0, 0.0, 0.0, 1.0);
     let b = RgbaF32::new(0.0, 1.0, 0.0, 1.0);
 
-    // Distinct ends run p0 → p3 as a gradient, each stop taken through this
-    // frame's tier — the rest-dim pull, not the raw color.
+    // Distinct ends run p0 → p3 as a gradient, each stop through this frame's tier.
     let (start, end) = gradient(&rest.paint(WireTint::new(a, b), Tier::Rest))
         .expect("two different endpoint colors lower to a gradient");
     assert_eq!(start, rest.tint(a, Tier::Rest).to_srgba8());
     assert_eq!(end, rest.tint(b, Tier::Rest).to_srgba8());
     assert_ne!(start, end, "and the two ends stay distinguishable");
-    // Emphasized keeps both stops at full strength.
     let (start, end) = gradient(&rest.paint(WireTint::new(a, b), Tier::Emphasized))
         .expect("still a gradient when emphasized");
     assert_eq!((start, end), (a.to_srgba8(), b.to_srgba8()));
 
-    // Equal ends — an event wire, or a type-mismatched data wire — collapse to
-    // one flat paint rather than a ramp between two identical stops.
+    // Equal ends collapse to one flat paint rather than a ramp between two identical stops.
     assert_eq!(
         solid(&rest.paint(WireTint::flat(a), Tier::Emphasized)),
         Some(a),
         "a flat tint paints solid"
     );
-    // `WireTint::new` with the same color both sides is the same thing: the
-    // collapse is decided on the resolved colors, not on which constructor ran.
+    // The collapse is decided on the resolved colors, not on which constructor ran.
     assert_eq!(
         solid(&rest.paint(WireTint::new(a, a), Tier::Emphasized)),
         Some(a),
         "equal ends collapse however they were built"
     );
-    // Two colors that differ *only* before the tier still differ after it, so
-    // the collapse can't swallow a real gradient.
+    // Two colors that differ only before the tier still differ after it.
     assert!(
         gradient(&rest.paint(WireTint::new(a, b), Tier::Rest)).is_some(),
         "the tier is applied per end, not to a pre-collapsed pair"
     );
 
-    // A fading pass drops both stops to the fade alpha and keeps the gradient;
-    // a flat tint keeps painting solid through it.
+    // A fading pass drops both stops to the fade alpha and keeps the gradient; a flat tint stays
+    // solid.
     let fading = WireEmphasis::resolve(canvas, WireSet::Faded);
     let (start, end) = gradient(&fading.paint(WireTint::new(a, b), Tier::Rest))
         .expect("a faded wire keeps its gradient");
@@ -124,8 +116,8 @@ fn paint_ramps_differing_ends_and_flattens_equal_ones() {
 }
 
 /// A piece of a ramped wire takes the whole ramp's colors at its two ends: the first half of red
-/// to green runs from red to the ramp's middle, the second half from that same middle to green,
-/// so the joint matches. A flat paint stays flat in every piece.
+/// to green runs from red to the ramp's middle, the second half from that middle to green. A flat
+/// paint stays flat in every piece.
 #[test]
 fn a_piece_paints_its_share_of_the_wire_ramp() {
     let canvas = RgbaF32::new(0.0, 0.0, 0.0, 1.0);
@@ -179,10 +171,9 @@ fn the_pieces_share_the_ramp_by_chord_length() {
 }
 
 /// A cut wire's bar sits halfway along its length, square to it: a level wire from (0, 0) to
-/// (200, 0) is straight, so its middle is (100, 0), running along x; split at (120, 0) into two
-/// level pieces, 120 and 80 long, its middle is still 100 along. Within a chord the parameter
-/// runs linearly while the curve's speed does not, so the split middle lands within 0.02 px, a
-/// fiftieth of a pixel, under what any screen shows.
+/// (200, 0) has its middle at (100, 0), running along x; split at (120, 0) into pieces 120 and 80
+/// long, the middle is still 100 along. Within a chord the parameter runs linearly while the
+/// curve's speed does not, so the split middle lands within 0.02 px, under what any screen shows.
 #[test]
 fn a_wires_middle_is_halfway_along_its_length() {
     let middle = Middle::of(&[Wire::new(Vec2::ZERO, Vec2::new(200.0, 0.0))]).expect("a length");

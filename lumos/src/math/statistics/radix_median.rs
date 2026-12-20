@@ -1,12 +1,10 @@
 //! [`RadixMedian`]: the exact median of values read twice, in fixed memory.
 //!
 //! A median by selection needs the values in one buffer, which for a full plane is the plane
-//! again. Ranking the values by their bits instead needs only a histogram: the first pass counts
-//! the high half of each value's key and finds the bin that holds the middle rank, the second
-//! counts the low half of the values in that bin. The keys order the values as
-//! [`f32::total_cmp`] does, so the middle values are the ones
-//! [`median_mut`](crate::math::statistics::median_mut) selects, and the median is bit for bit its
-//! own.
+//! again. Ranking the values by their bits needs only a histogram: the first pass counts the high
+//! half of each value's key and finds the bin holding the middle rank, the second counts the low
+//! half of the values in that bin. The keys order the values as [`f32::total_cmp`] does, so the
+//! median is bit for bit that of [`median_mut`](crate::math::statistics::median_mut).
 
 use crate::math::statistics::float;
 
@@ -20,26 +18,23 @@ pub(crate) struct RadixMedian {
     counts: Vec<u32>,
 }
 
-/// The first pass: every value counted by the high half of its key.
 #[derive(Debug)]
 pub(crate) struct HighPass<'a> {
     counts: &'a mut [u32],
     len: usize,
 }
 
-/// The second pass: the values of the bins that hold the middle ranks.
 #[derive(Debug)]
 pub(crate) struct LowPass<'a> {
     counts: &'a mut [u32],
     middle: Middle,
 }
 
-/// Where the middle ranks fell in the first pass.
 #[derive(Debug, Clone, Copy)]
 enum Middle {
-    /// Both middle ranks, or the one of an odd count, in the bin `high` of `len` values: the second
-    /// pass counts them by the low half of their key, and `rank` is the lower middle's rank among
-    /// them.
+    /// Both middle ranks, or the one of an odd count, in the bin `high` of `len` values; `rank` is
+    /// the lower middle's rank among the values the second pass counts by the low half of their
+    /// key.
     OneBin {
         high: u32,
         len: u32,
@@ -57,7 +52,6 @@ enum Middle {
 }
 
 impl RadixMedian {
-    /// The bytes the histogram holds once a median has started.
     pub(crate) const HISTOGRAM_BYTES: usize = BINS * size_of::<u32>();
 
     /// Start a median: feed every value to the pass this returns, then every value again to the
@@ -79,7 +73,7 @@ impl<'a> HighPass<'a> {
         self.len += 1;
     }
 
-    /// Count every value of `values`, as [`Self::add`] counts one: eight keys at a time, so that the
+    /// Count every value of `values`, as [`Self::add`] counts one: eight keys at a time, so the
     /// key's map vectorizes and only the increments are one by one.
     #[inline]
     pub(crate) fn add_all(&mut self, values: &[f32]) {
@@ -95,12 +89,10 @@ impl<'a> HighPass<'a> {
         self.len += values.len();
     }
 
-    /// The values counted so far.
     pub(crate) const fn len(&self) -> usize {
         self.len
     }
 
-    /// Locate the middle ranks for the second pass.
     pub(crate) fn finish(self) -> LowPass<'a> {
         let Self { counts, len } = self;
         assert!(len > 0, "the median of no values");
@@ -161,8 +153,8 @@ impl LowPass<'_> {
         }
     }
 
-    /// Read every value of `values`, as [`Self::add`] reads one. Eight keys are tested at a time,
-    /// and only those in the middle bins go on: a pass over a plane counts few of its values.
+    /// Read every value of `values`, as [`Self::add`] reads one. Eight keys are tested at a time
+    /// and only those in the middle bins go on.
     #[inline]
     pub(crate) fn add_all(&mut self, values: &[f32]) {
         let (octets, rest) = values.as_chunks::<8>();
@@ -293,7 +285,6 @@ mod tests {
         low.median()
     }
 
-    /// The same median, both passes fed `values` in runs of `run`.
     fn radix_median_in_runs(values: &[f32], run: usize) -> f32 {
         let mut median = RadixMedian::default();
         let mut high = median.high_pass();
@@ -334,10 +325,9 @@ mod tests {
     }
 
     /// Cross-check against `median_mut` on sets that put the middle ranks in every position, all
-    /// far from overflow:
-    /// signed values on both sides of zero, both zeros, runs of duplicates, and counts from 1 to
-    /// 400, odd and even. The two agree bit for bit, and so do runs of 7, which leave a remainder
-    /// to every octet, and of 64, a mask word's.
+    /// far from overflow: signed values on both sides of zero, both zeros, runs of duplicates, and
+    /// counts from 1 to 400, odd and even. The two agree bit for bit, and so do runs of 7, which
+    /// leave a remainder to every octet, and of 64, a mask word's.
     #[test]
     fn the_median_is_bit_identical_to_selection() {
         let mut state = 0x9E37_79B9_7F4A_7C15u64;

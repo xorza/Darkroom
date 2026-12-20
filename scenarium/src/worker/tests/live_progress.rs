@@ -65,14 +65,12 @@ async fn node_patches_stream_before_completion() {
     assert!(matches!(w.report().await, WorkerReport::Cleared));
 }
 
-/// A → B with trivial sync lambdas, which give the run future no suspension
-/// point of their own: nothing but direct reporting can get their progress
-/// out mid-run. B records how many progress reports the host callback has
-/// already seen — A's start and success *and* B's own start must all have
-/// reached the host by the time B's lambda runs.
+/// A → B with trivial sync lambdas, which give the run future no suspension point: nothing but
+/// direct reporting gets their progress out mid-run. B records how many progress reports the host
+/// has seen; A's start and success *and* B's own start must have reached it by the time B's lambda
+/// runs.
 ///
-/// The callback itself is the subject here, so this one wires a raw
-/// [`Worker`] rather than going through the harness.
+/// The callback is the subject, so this wires a raw [`Worker`] rather than the harness.
 #[tokio::test]
 async fn live_patches_reach_the_host_before_downstream_nodes_run() {
     let patch_entries = Arc::new(AtomicU64::new(0));

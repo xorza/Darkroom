@@ -83,14 +83,12 @@ impl DataType {
         })
     }
 
-    /// Whether a value of this type is one path or several: what a run checks against the
-    /// filesystem, and what a document resolves against its folder.
+    /// Whether a value of this type is one path or several.
     pub(crate) const fn is_path(self) -> bool {
         matches!(self, Self::Dir | Self::File { .. })
     }
 
-    /// Whether this type references an entry of the library's registry under the nil id, which
-    /// names nothing.
+    /// Whether this type references a registry entry under the nil id, which names nothing.
     pub(crate) const fn has_nil_id(self) -> bool {
         match self {
             Self::File { kind, .. } => kind.is_nil(),
@@ -101,10 +99,9 @@ impl DataType {
     }
 
     /// Whether a value of type `source` may feed a port of type `self`: the **wire** half of the
-    /// compile-boundary gate. Looser than type equality: an `Any` input accepts everything, the
-    /// three scalar kinds form one coercion class (`is_numeric_scalar`), and a file feeds a file
-    /// input of the same kind of value whose kind holds every file the source's does. The
-    /// **literal** half is `accepts_const`, which reads the same classes off the value side.
+    /// compile-boundary gate (the **literal** half is `accepts_const`). Looser than equality: an
+    /// `Any` input accepts everything, the three scalar kinds form one coercion class, and a file
+    /// feeds a file input of the same kind of value whose kind holds every file the source's does.
     ///
     /// Only a [`Library`](crate::Library) knows what a file kind holds, so the caller answers
     /// `within(source_kind, input_kind)`.
@@ -127,28 +124,27 @@ impl DataType {
         }
     }
 
-    /// The scalar coercion class, type side: `Float`/`Int`/`Bool` are one kind to a runtime read,
-    /// since [`as_f64`](ConstValue::as_f64), [`as_i64`](ConstValue::as_i64) and
-    /// [`as_bool`](ConstValue::as_bool) convert freely between them.
-    /// [`ConstValue::is_numeric_scalar`] is the same class on the value side.
+    /// The scalar coercion class: `Float`/`Int`/`Bool` are one kind to a runtime read, since
+    /// [`as_f64`](ConstValue::as_f64), [`as_i64`](ConstValue::as_i64) and
+    /// [`as_bool`](ConstValue::as_bool) convert freely. [`ConstValue::is_numeric_scalar`] is the
+    /// value side.
     const fn is_numeric_scalar(self) -> bool {
         matches!(self, Self::Float | Self::Int | Self::Bool)
     }
 
-    /// Whether `value` is a well-formed literal for a port declared `self`: **the** table, read
-    /// by both const gates, which differ in exactly two arms:
+    /// Whether `value` is a well-formed literal for a port declared `self`: the table both const
+    /// gates read, which differ in two arms:
     ///
     /// - **Scalars.** [`Strictness::Authored`] takes the whole coercion class, as permissive as
-    ///   the runtime read that consumes it. [`Strictness::Declared`] demands the exact kind, so a
-    ///   `Bool` default on an `Int` port is caught at registration.
+    ///   the runtime read. [`Strictness::Declared`] demands the exact kind, so a `Bool` default on
+    ///   an `Int` port is caught at registration.
     /// - **Enums.** A literal is a variant *name*; only a [`Library`](crate::Library) knows
     ///   whether it is registered, so the caller supplies `enum_variant`. Declaration time has no
-    ///   registry yet and passes `|_, _| true`; `LibraryBuilder::build` checks declared defaults
-    ///   once the library is whole.
+    ///   registry yet and passes `|_, _| true`; `LibraryBuilder::build` checks defaults later.
     ///
-    /// A path is checked for its kind of value alone, one path or several, not for its
-    /// extension: extensions vary in case and some files have none. A `Custom` port has no
-    /// literal form at all, and `Any` takes anything.
+    /// A path is checked for its kind of value alone (one or several), not its extension, which
+    /// varies in case and may be absent. A `Custom` port has no literal form; `Any` takes
+    /// anything.
     pub(crate) fn accepts_const(
         self,
         value: &ConstValue,
@@ -179,10 +175,8 @@ impl DataType {
     }
 }
 
-/// Which const gate is asking [`DataType::accepts_const`]: one polices a *declaration* a
-/// programmer wrote, before any document exists; the other a *literal* a user authored, against
-/// the library a run will use. Held apart so the looser cannot be applied where the stricter was
-/// meant.
+/// Which const gate is asking [`DataType::accepts_const`]: a programmer's *declaration* before any
+/// document exists, or a user's authored *literal* against the library a run will use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Strictness {
     /// A declared default, at registration: a func's, or an interface's.

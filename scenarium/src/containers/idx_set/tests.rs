@@ -6,8 +6,8 @@ idx_type! {
     struct TestIdx, "a test index"
 }
 
-/// 70 nodes span two words, so this covers the low word, both sides of the
-/// 64-bit boundary, and a bit inside the trailing partial word.
+/// 70 nodes span two words: the low word, both sides of the 64-bit boundary, and a bit in the
+/// trailing partial word.
 fn spanning_two_words() -> IdxSet<TestIdx> {
     let mut set = IdxSet::default();
     set.reset(70);
@@ -53,8 +53,8 @@ fn membership_and_iteration_cross_the_word_boundary() {
     assert!(full.iter().eq((0..64).map(TestIdx::from_idx)));
 }
 
-/// `reset` reuses the buffer, so a stale word from the previous program must not
-/// survive into the next one — including when the node count shrinks and regrows.
+/// `reset` reuses the buffer, so a stale word from the previous program must not survive,
+/// including when the node count shrinks and regrows.
 #[test]
 fn reset_clears_every_word_and_resizes() {
     let mut set = spanning_two_words();
@@ -82,8 +82,8 @@ fn reset_clears_every_word_and_resizes() {
     assert!(IdxSet::<TestIdx>::default().iter().next().is_none());
 }
 
-/// Word-granular indexing would silently accept an index landing in the last
-/// word's padding; the length check is what keeps that a panic.
+/// Word-granular indexing would accept an index landing in the last word's padding; the length
+/// check keeps that a panic.
 #[test]
 #[should_panic(expected = "index out of range")]
 #[cfg(debug_assertions)]

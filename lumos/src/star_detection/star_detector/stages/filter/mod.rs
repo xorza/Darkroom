@@ -1,6 +1,4 @@
-//! Star filtering stage.
-//!
-//! Applies quality filters, removes duplicates, and sorts by flux.
+//! Star filtering stage: quality filters, duplicate removal and flux sort.
 
 use crate::star_detection::resources::DetectionResources;
 use crate::star_detection::star::Star;
@@ -11,7 +9,6 @@ use crate::star_detection::star_detector::stages::FwhmSpread;
 /// Result of the filter stage: the surviving stars plus rejection statistics.
 #[derive(Debug)]
 pub(crate) struct FilterOutcome {
-    /// Filtered stars, sorted by flux (brightest first).
     pub(crate) stars: Vec<Star>,
     pub(crate) diagnostics: QualityFilterDiagnostics,
 }
@@ -28,9 +25,9 @@ pub(crate) enum FilterRejection {
 impl FilterRejection {
     /// The first quality test `star` fails under `config`, or `None` when it passes them all.
     ///
-    /// The one statement of the per-star criteria: the filter stage counts by it, and FWHM
-    /// estimation measures only the stars it passes. A saturated star is kept, flagged: its
-    /// position still registers a frame, and every measure of its shape leaves it out.
+    /// The one statement of the per-star criteria, shared by the filter stage and FWHM estimation.
+    /// A saturated star is kept, flagged: its position still registers a frame, and every measure
+    /// of its shape leaves it out.
     pub(crate) fn of(star: &Star, config: &FilterConfig) -> Option<Self> {
         if star.snr < config.min_snr {
             Some(Self::LowSnr)
@@ -47,10 +44,8 @@ impl FilterRejection {
 }
 
 impl FilterOutcome {
-    /// Filter stars by quality metrics, remove duplicates, and sort by flux, in the scratch of
+    /// Filter stars by quality metrics, remove duplicates and sort by flux, in the scratch of
     /// `resources`.
-    ///
-    /// Returns the filtered stars, brightest first, and rejection statistics.
     pub(crate) fn from_stars(
         mut stars: Vec<Star>,
         config: &FilterConfig,
@@ -106,10 +101,9 @@ struct FwhmScratch<'a> {
     deviations: &'a mut Vec<f32>,
 }
 
-/// Remove the stars whose FWHM lies over `max_deviation` σ above the brighter half's median, σ
-/// from their MAD ([`FwhmSpread`]), of the unsaturated stars alone: a clipped core widens a star's
-/// FWHM, which says nothing of the seeing, so a saturated star neither sets the median nor is
-/// removed by it.
+/// Remove the unsaturated stars whose FWHM lies over `max_deviation` σ above the brighter half's
+/// median, σ from their MAD ([`FwhmSpread`]). A clipped core widens a star's FWHM, which says
+/// nothing of the seeing, so a saturated star neither sets the median nor is removed by it.
 fn filter_fwhm_outliers(
     stars: &mut Vec<Star>,
     max_deviation: f32,

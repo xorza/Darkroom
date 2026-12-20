@@ -5,15 +5,12 @@ use std::{fmt, str};
 use serde::ser::SerializeMap as _;
 use serde::{Serialize, Serializer};
 
-/// One block of a tool's answer.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Content {
     Text(String),
-    /// A picture, as the bytes of a PNG file.
     Png(Vec<u8>),
 }
 
-/// A finished call's answer, or the words that tell the agent what went wrong.
 #[derive(Debug, PartialEq)]
 pub(crate) struct ToolAnswer {
     pub(crate) content: Vec<Content>,
@@ -56,8 +53,7 @@ impl fmt::Display for Base64<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const ALPHABET: &[u8; 64] =
             b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        /// The digits made before each write: one write for each group of four costs more than
-        /// making it.
+        /// The digits made before each write, as one write per group of four costs more.
         const DIGITS: usize = 1024;
         let mut digits = [0u8; DIGITS];
         for run in self.0.chunks(DIGITS / 4 * 3) {
@@ -86,8 +82,8 @@ mod tests {
 
     use crate::mcp::content::{Base64, Content};
 
-    /// The test vectors of RFC 4648, section 10, and a run past one write: 768 bytes fill 1024
-    /// digits, and the 769th starts a second write of two digits and two of padding. 0xFB, 0xFF is
+    /// RFC 4648, section 10, vectors, and a run past one write: 768 bytes fill 1024 digits, and
+    /// the 769th starts a second write of two digits and two of padding. 0xFB, 0xFF is
     /// 111110 111111 1111(00): `+`, `/`, `8`.
     #[test]
     fn base64_is_rfc_4648s() {

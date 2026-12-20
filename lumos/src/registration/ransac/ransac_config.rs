@@ -5,7 +5,6 @@ use std::num::NonZeroUsize;
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 
-/// Configuration for robust transform estimation.
 #[derive(Debug, Clone, Copy)]
 pub struct RansacConfig {
     /// Maximum hypotheses to evaluate. Default: 2000.
@@ -17,18 +16,18 @@ pub struct RansacConfig {
     /// The sampler's seed: the same seed on the same input gives the same transform, bit for bit.
     /// Default: 0.
     pub seed: u64,
-    /// The LO-RANSAC refinement iterations a new best hypothesis gets at most, `None` for no
-    /// refinement. Default: 10.
+    /// The LO-RANSAC refinement iterations a new best hypothesis gets at most, `None` for none.
+    /// Default: 10.
     pub local_optimization: Option<NonZeroUsize>,
-    /// Maximum absolute rotation in radians, or `None` for any. Default: `None` — a meridian flip
+    /// Maximum absolute rotation in radians, or `None` for any. Default: `None`: a meridian flip
     /// turns the field by 180°, and an alt-az mount turns it through a session.
     pub max_rotation_rad: Option<f64>,
     /// Accepted uniform-scale range, or `None` for any. Default: 0.8 to 1.2.
     pub scale_range: Option<ScaleRange>,
 }
 
-/// The uniform scales a hypothesis may have, both ends included: a finite, positive minimum
-/// below a finite maximum, by [`Self::checked`].
+/// The uniform scales a hypothesis may have, both ends included: a finite, positive minimum below
+/// a finite maximum, by [`Self::checked`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScaleRange {
     min: f64,
@@ -68,7 +67,6 @@ impl ScaleRange {
         self.max
     }
 
-    /// Whether `scale` lies outside the range.
     pub(crate) const fn excludes(self, scale: f64) -> bool {
         scale < self.min || scale > self.max
     }
@@ -92,8 +90,8 @@ impl RansacConfig {
     pub(crate) fn validate(&self) -> Result<(), InvalidConfigField> {
         ConfigField::count("ransac max_iterations", self.max_iterations)
             .must_be("at least 1", self.max_iterations >= 1)?;
-        // Open at both ends: `ln(1 − p)` is 0 at 0, which asks for no iteration at all, and −∞ at
-        // 1, which asks for infinitely many.
+        // Open at both ends: `ln(1 − p)` is 0 at 0, which asks for no iteration, and −∞ at 1,
+        // which asks for infinitely many.
         ConfigField::new("ransac confidence", self.confidence)
             .finite_and("finite and in (0, 1)", |value| value > 0.0 && value < 1.0)?;
         ConfigField::new("ransac min_inlier_ratio", self.min_inlier_ratio)

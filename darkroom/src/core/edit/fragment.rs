@@ -2,10 +2,9 @@
 //!
 //! # Decisions
 //!
-//! - **One fragment is what Duplicate, Copy, Paste, Collapse and Expand move**: a set of nodes
-//!   with the wires among them, their places and their ties, given ids and landed in a graph.
-//!   Duplicate is a capture and a paste into the same graph, as Unreal's graph editors duplicate by
-//!   copying and pasting the selection. Refused: the copy written out once per command, five times.
+//! - **One fragment is what Duplicate, Copy, Paste, Collapse and Expand move.** Duplicate is a
+//!   capture and a paste into the same graph, as Unreal's graph editors duplicate by copying and
+//!   pasting the selection. Refused: the copy written out once per command, five times.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -25,29 +24,25 @@ use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::core::edit::unwired;
 
-/// A set of nodes of one graph with the wires, subscriptions and ties among them, as a duplicate
-/// copies them: [`Self::capture`] reads them out of the document, [`Self::remap`] gives them
-/// fresh ids, and [`Self::into_intents`] lands them as the edits that add them.
+/// A set of nodes of one graph with the wires, subscriptions and ties among them: [`Self::capture`]
+/// reads them out of the document, [`Self::remap`] gives them fresh ids, and
+/// [`Self::into_intents`] lands them as the edits that add them.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Fragment {
-    /// In the order the selection lists them.
     nodes: Vec<FragmentNode>,
-    /// Each wire from one node of the fragment into another, in the order the nodes' inputs
-    /// were read.
+    /// Each wire from one node of the fragment into another.
     wires: Vec<DataWire>,
     /// Each subscription of a node of the fragment that it keeps, in the graph's order: to an
     /// emitter inside it, or one outside that [`IncomingWires::Keep`] keeps.
     subscriptions: Vec<Subscription>,
-    /// The ties whose every wire runs between two nodes of the fragment, in id order.
     ties: Vec<FragmentTie>,
-    /// Each wire through a tie of the fragment, with those ties in its route's order.
     routes: Vec<FragmentRoute>,
 }
 
-/// A node of a [`Fragment`]: its id, the node, where it sits, and the bindings its own inputs
-/// start with — each constant, and each wire from outside as the capture's [`IncomingWires`]
-/// left it; no subscription.
+/// A node of a [`Fragment`] with its place and the bindings its inputs start with: each
+/// constant, and each wire from outside as the capture's [`IncomingWires`] left it. No
+/// subscription.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FragmentNode {
@@ -74,10 +69,9 @@ struct FragmentRoute {
 impl Fragment {
     /// The nodes of `items` in `graph` of `document`, in `items`' order, with what joins them. A
     /// wire or a subscription that reaches a node from outside goes as `incoming` says: dropped,
-    /// leaving a data input's declared default as a wire removed on its own does, or kept on the
-    /// outside producer or emitter. A ghost node is left out: it has no ports to join, and a copy of a
-    /// node that cannot run has little use. A boundary node is left out: a compound holds one of
-    /// each side, and a wire from one to a node of `items` comes from outside.
+    /// leaving a data input's declared default, or kept on the outside producer or emitter. A
+    /// ghost node is left out, as a copy of a node that cannot run has little use. A boundary
+    /// node is left out: a compound holds one of each side.
     pub(crate) fn capture(
         document: &Document,
         graph: GraphId,
@@ -168,7 +162,6 @@ impl Fragment {
         fragment
     }
 
-    /// The compounds its instances place, each once, in its node order.
     pub(crate) fn placed(&self) -> impl Iterator<Item = CompoundId> + '_ {
         let mut seen = BTreeSet::new();
         self.nodes
@@ -177,8 +170,8 @@ impl Fragment {
             .filter(move |&id| seen.insert(id))
     }
 
-    /// Point each instance of the fragment at `to`'s answer for the compound it places, as a
-    /// paste does with a compound that comes in under a fresh id.
+    /// Point each instance at `to`'s answer for the compound it places, as a paste does with a
+    /// compound that comes in under a fresh id.
     pub(crate) fn repoint(&mut self, to: impl Fn(CompoundId) -> CompoundId) {
         for fragment_node in &mut self.nodes {
             if let Some(placed) = fragment_node.node.compound() {
@@ -187,15 +180,14 @@ impl Fragment {
         }
     }
 
-    /// The ids of its nodes, in its order: the order [`Self::remap`] takes fresh ids in.
+    /// The ids of its nodes, in the order [`Self::remap`] takes fresh ids in.
     pub(crate) fn node_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.iter().map(|node| node.node_id)
     }
 
     /// Put `to`'s answer for each port of `node`, a node outside the fragment, in place of each
-    /// wire a node of it reads from that port; an input `to` answers nothing for is left unbound.
-    /// What an expand does with the wires from a compound's `Inputs` node: each takes what the
-    /// instance's own input held.
+    /// wire the fragment reads from that port; an input `to` answers nothing for is left unbound.
+    /// An expand uses it for the wires from a compound's `Inputs` node.
     pub(crate) fn rebind_from(&mut self, node: NodeId, to: impl Fn(PortId) -> Option<Binding>) {
         for fragment_node in &mut self.nodes {
             let read: Vec<(InputPort, PortId)> = fragment_node
@@ -213,9 +205,8 @@ impl Fragment {
         }
     }
 
-    /// This fragment under fresh ids from `fresh`, one per node in order, then one per tie: every
-    /// reference among its nodes and ties follows, and a reference to an outside producer or
-    /// emitter stays.
+    /// This fragment under fresh ids from `fresh`, one per node in order, then one per tie.
+    /// References among its nodes and ties follow; one to an outside producer or emitter stays.
     pub(crate) fn remap(self, mut fresh: impl FnMut() -> u128) -> Self {
         let nodes: HashMap<NodeId, NodeId> = self
             .nodes
@@ -283,9 +274,9 @@ impl Fragment {
         }
     }
 
-    /// The edits that add this fragment `offset` from where it sits, and select it: each node with
-    /// its bindings, then the wires among them once every node exists, the subscriptions, the
-    /// ties with their routes, and the selection. Empty for a fragment of no node.
+    /// The edits that add this fragment `offset` from where it sits, and select it: each node
+    /// with its bindings, then the wires once every node exists, the subscriptions, the ties with
+    /// their routes, and the selection. Empty for a fragment of no node.
     pub(crate) fn into_intents(self, offset: Vec2) -> Vec<GraphIntent> {
         if self.nodes.is_empty() {
             return Vec::new();
@@ -369,9 +360,7 @@ mod tests {
     use crate::core::edit::graph_intent::route_insert::RouteInsert;
 
     /// Two wired nodes and the tie on their wire, captured, remapped and landed `offset` away:
-    /// the fresh ids go to the nodes in selection order, then to the tie, so the edits add each
-    /// node under its new id where it sat plus the offset, wire the new `a` into the new `b`, tie
-    /// that wire at the tie's place plus the offset, and select the three.
+    /// fresh ids go to the nodes in selection order, then the tie.
     #[test]
     fn a_fragment_lands_its_wire_and_tie_between_the_new_ids() {
         let mut fixture = DocumentFixture::default();

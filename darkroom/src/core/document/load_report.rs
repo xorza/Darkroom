@@ -1,5 +1,5 @@
-//! [`LoadReport`]: what a load changed to make a decoded document consistent
-//! with itself and the library.
+//! [`LoadReport`]: what a load changed to make a decoded document consistent with itself and
+//! the library.
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
@@ -23,15 +23,14 @@ pub(crate) struct LoadReport {
     pub(crate) repairs: Vec<DocumentRepair>,
     pub(crate) foreign_paths: Vec<ForeignPath>,
     /// Each type an interface names that this build's library does not register, kept as
-    /// written. No change of the document, so it leaves the document clean.
+    /// written. Not a change, so it leaves the document clean.
     pub(crate) unknown_types: Vec<UnknownType>,
-    /// Each resource of the archive the document names that was not unpacked, whose paths stay
-    /// unresolved.
+    /// Each archive resource the document names that was not unpacked; its paths stay unresolved.
     pub(crate) refused_entries: Vec<RefusedEntry>,
 }
 
-/// A [`scenarium::PathForm::Foreign`] path, which a load and a save keep byte for byte. No
-/// change of the document, so it leaves the document clean.
+/// A [`scenarium::PathForm::Foreign`] path, which a load and a save keep byte for byte. Not a
+/// change, so it leaves the document clean.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ForeignPath {
     pub(crate) node: NodeAddr,
@@ -42,77 +41,52 @@ pub(crate) struct ForeignPath {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DocumentRepair {
     /// A change to one graph: its wiring, a ghost node attached or a node kept as one.
-    Graph { graph: GraphId, repair: Repair },
-    /// A change to one graph's view.
-    View { graph: GraphId, repair: ViewRepair },
-    /// A compound with no side, given one with its nodes placed in a row.
-    SideAdded { compound: CompoundId },
-    /// A side for no compound.
-    SideDropped { compound: CompoundId },
-    /// A side's `through` that names no instance of its compound, cleared.
+    Graph {
+        graph: GraphId,
+        repair: Repair,
+    },
+    View {
+        graph: GraphId,
+        repair: ViewRepair,
+    },
+    /// A compound with no side, given one.
+    SideAdded {
+        compound: CompoundId,
+    },
+    SideDropped {
+        compound: CompoundId,
+    },
+    /// A `through` that names no instance of its compound, cleared.
     ThroughCleared {
         compound: CompoundId,
         path: InstancePath,
     },
-    /// An active graph the set does not hold, made the main graph.
-    ActiveReset { graph: GraphId },
-    /// An active preview that names no preview node, cleared.
-    ActivePreviewCleared { program_id: ProgramId },
-    /// A tab on something the document does not hold: a graph, a preview node or a pinned
-    /// inspector's node.
-    TabClosed { tab: TabRef },
+    ActiveReset {
+        graph: GraphId,
+    },
+    ActivePreviewCleared {
+        program_id: ProgramId,
+    },
+    /// A tab on a graph, preview node or pinned inspector's node the document does not hold.
+    TabClosed {
+        tab: TabRef,
+    },
 }
 
-/// One change a load made to a graph's view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ViewRepair {
     ViewportReset,
-    /// A placement for no node or ghost node.
-    PlacementDropped {
-        node_id: NodeId,
-    },
-    /// A non-finite position, moved to the origin.
-    PosReset {
-        node_id: NodeId,
-    },
-    /// A node or ghost node with no placement, placed at the origin.
-    Placed {
-        node_id: NodeId,
-    },
-    /// The route of a wire the graph does not hold.
-    RouteDropped {
-        wire: WireKey,
-    },
-    /// A route's step that names no tie.
-    RouteStepDropped {
-        wire: WireKey,
-        tie: TieId,
-    },
-    /// A route's step that names a tie an earlier step names.
-    RouteStepRepeated {
-        wire: WireKey,
-        tie: TieId,
-    },
-    /// A route with no step left, or none to start with.
-    EmptyRouteDropped {
-        wire: WireKey,
-    },
-    /// A tie that no route names.
-    TieDropped {
-        tie: TieId,
-    },
-    /// A tie at a non-finite position, moved to the origin.
-    TiePosReset {
-        tie: TieId,
-    },
-    /// A tie pinned to an angle outside `[0, 360)`, set to turn itself.
-    TieAngleFreed {
-        tie: TieId,
-    },
-    /// A selection entry the view does not hold.
-    SelectionDropped {
-        item: ItemId,
-    },
+    PlacementDropped { node_id: NodeId },
+    PosReset { node_id: NodeId },
+    Placed { node_id: NodeId },
+    RouteDropped { wire: WireKey },
+    RouteStepDropped { wire: WireKey, tie: TieId },
+    RouteStepRepeated { wire: WireKey, tie: TieId },
+    EmptyRouteDropped { wire: WireKey },
+    TieDropped { tie: TieId },
+    TiePosReset { tie: TieId },
+    TieAngleFreed { tie: TieId },
+    SelectionDropped { item: ItemId },
 }
 
 impl LoadReport {
@@ -123,8 +97,8 @@ impl LoadReport {
             && self.refused_entries.is_empty()
     }
 
-    /// Log each change and each foreign path, and put one line on the status bar that says how
-    /// many there were. The next save clears the line: a save accepts the changes.
+    /// Log each change and each foreign path, and put one status line saying how many there
+    /// were. The next save clears it, as a save accepts the changes.
     pub(crate) fn report(&self, status: &mut StatusLog) {
         if self.is_empty() {
             return;
@@ -151,9 +125,8 @@ impl LoadReport {
     }
 }
 
-/// The status line of a load with something to report: how many changes it made, how many paths
-/// the document names that this system cannot read as written, and how many types it names that
-/// this build does not register.
+/// The status line of a load with something to report: how many changes it made, unreadable
+/// paths it kept, and unregistered types it names.
 impl Display for LoadReport {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let ghosts = self.repairs.iter().filter(|repair| repair.ghosts()).count();
@@ -196,8 +169,8 @@ impl Display for LoadReport {
 }
 
 impl DocumentRepair {
-    /// Whether this is a node, a wire or a value the load kept as a ghost, which the status line
-    /// counts apart from the repairs.
+    /// Whether this keeps a node, a wire or a value as a ghost, which the status line counts
+    /// apart from the repairs.
     pub(crate) const fn ghosts(&self) -> bool {
         matches!(
             self,
@@ -335,7 +308,6 @@ mod tests {
 
     use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport};
 
-    /// The status line names what the load has to report, and each part alone reads whole.
     #[test]
     fn the_status_line_names_each_kind() {
         let repairs = vec![DocumentRepair::ActiveReset {

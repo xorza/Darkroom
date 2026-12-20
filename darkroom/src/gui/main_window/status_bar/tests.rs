@@ -92,9 +92,8 @@ fn the_gesture_line_names_each_gestures_keys_and_what_it_does() {
     );
 }
 
-/// The graph's line gives the bar something to say on every frame, so it is recorded on an
-/// untouched document, one row tall with or without a memory reading: a bar that grew as the
-/// figure landed would move the dock.
+/// The graph's line keeps the bar one row tall with or without a memory reading, so a figure
+/// landing does not move the dock.
 #[test]
 fn status_bar_is_recorded_on_an_idle_document_with_or_without_a_reading() {
     let mut h = SessionHarness::new(DocumentFixture::default());

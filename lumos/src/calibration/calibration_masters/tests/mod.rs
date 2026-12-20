@@ -73,7 +73,6 @@ use crate::progress::progress_monitor::ProgressMonitor;
 use common::USize2;
 use glam::USizeVec2;
 
-/// The bundle `images` builds, at the default defect threshold.
 fn bundle(images: CalibrationSet<Option<CfaImage>>) -> CalibrationMasters {
     CalibrationMasters::from_images(images, SigmaThreshold::DEFAULT, &CancelToken::never()).unwrap()
 }
@@ -81,8 +80,7 @@ fn bundle(images: CalibrationSet<Option<CfaImage>>) -> CalibrationMasters {
 #[test]
 fn calibrating_a_calibrated_light_is_refused() {
     // A second calibrate() would subtract the dark / divide the flat twice. The record can come
-    // from the file (`LUMCALB`, `LUMCALD`, `LUMCALF`), so it is refused as input, and the light is
-    // left as it was.
+    // from the file (`LUMCALB`, `LUMCALD`, `LUMCALF`), so it is refused as input.
     let mut images = CalibrationSet::default();
     *images.get_mut(MasterRole::Dark) = Some(constant_cfa(USize2::new(4, 4), 0.125, CfaType::Mono));
     let masters = CalibrationMasters::from_images(
@@ -106,8 +104,8 @@ fn calibrating_a_calibrated_light_is_refused() {
     assert_eq!(light.data().pixels(), &[0.375; 16]);
 }
 
-/// A flat whose subtracted mean is not positive — a dark given as the flat, or a subtractor above
-/// the flat's level — is refused when the set is built, per color for a CFA flat.
+/// A flat whose subtracted mean is not positive (a dark given as the flat, or a subtractor above
+/// its level) is refused at build, per color for a CFA flat.
 #[test]
 fn a_flat_with_no_positive_mean_is_refused() {
     for (cfa_type, flat, subtractor, color) in [
@@ -134,8 +132,8 @@ fn a_flat_with_no_positive_mean_is_refused() {
     }
 }
 
-/// A bundle whose masters span two sensor patterns is refused when it is assembled: the flat-dark
-/// is subtracted from the flat pixel for pixel before any light is there to compare with.
+/// A bundle whose masters span two sensor patterns is refused at assembly: the flat-dark is
+/// subtracted from the flat pixel for pixel before any light is there to compare with.
 #[test]
 fn a_bundle_spanning_two_patterns_is_refused() {
     let images = CalibrationSet {
@@ -245,8 +243,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
     }
 
     // A master whose pattern matches but whose extent does not is bad input too: unchecked, the
-    // pass would index past it. Every role a bundle keeps is covered, as each is applied by a
-    // different operation; a bundle holds no flat-dark.
+    // pass would index past it. Each role a bundle keeps is applied by a different operation.
     for component in [MasterRole::Dark, MasterRole::Flat, MasterRole::Bias] {
         let masters = masters_with_sized_component(component, CfaType::Mono, USize2::new(4, 4));
         let mut light = constant_cfa(USize2::new(2, 2), 0.5, CfaType::Mono);
@@ -264,8 +261,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
         assert_eq!(light.metadata.derived.calibration(), CalibrationState::NONE);
     }
 
-    // A master of another camera is refused when both name theirs, and calibrates when they name
-    // the same one or either names none.
+    // A master of another camera is refused when both name theirs.
     let named = |instrument: Option<&str>| {
         let mut master = constant_cfa(USize2::new(2, 2), 0.1, CfaType::Mono);
         master.metadata.header.instrument = instrument.map(str::to_owned);
@@ -302,8 +298,8 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
 
     // A master on another declared span converts by the exact ratio of the spans. The light
     // reads 0.5; the dark or bias reads 0.25 on a span four times the light's, so it is worth
-    // 0.25 × 4 = 1.0 of the light's units and leaves −0.5. The flat divides a normalized copy of
-    // itself, so its span cancels.
+    // 0.25 × 4 = 1.0 and leaves −0.5. The flat divides a normalized copy of itself, so its span
+    // cancels.
     for (component, expected) in [
         (MasterRole::Dark, -0.5f32),
         (MasterRole::Bias, -0.5),
@@ -331,9 +327,8 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
         assert_eq!(light.data().pixels(), &[expected; 4], "{component:?}");
     }
 
-    // A span the decoder had to assume cannot be converted: subtracting a `[0, 1]` master from a
-    // light on another span would remove ~0.01 from ~3000 and then mark the light calibrated.
-    // Refused for the master the light subtracts, before the light is touched.
+    // A span the decoder had to assume cannot be converted: a `[0, 1]` master against a light on
+    // another span would remove ~0.01 from ~3000 and mark the light calibrated.
     for component in [MasterRole::Dark, MasterRole::Bias] {
         let mut master = constant_cfa(USize2::new(2, 2), 0.5, CfaType::Mono);
         master
@@ -363,8 +358,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
         assert_eq!(light.metadata.derived.calibration(), CalibrationState::NONE);
     }
 
-    // The same failure with no span to give it away: a master and a light on one span whose BUNIT
-    // names different quantities. The subtraction would run and report success.
+    // A master and a light on one span whose BUNIT names different quantities are refused too.
     {
         let mut master = constant_cfa(USize2::new(2, 2), 0.5, CfaType::Mono);
         master.metadata.derived.set_domain(Some(fits_domain(
@@ -395,9 +389,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
         assert_eq!(light.data().pixels(), original_data);
         assert_eq!(light.metadata.derived.calibration(), CalibrationState::NONE);
 
-        // A master that states no unit is "cannot tell", not a disagreement, so the same pair
-        // calibrates once the master stops naming a quantity — the unit is the axis, not its
-        // presence.
+        // A master that states no unit is "cannot tell", not a disagreement.
         let mut master = constant_cfa(USize2::new(2, 2), 0.5, CfaType::Mono);
         master
             .metadata
@@ -415,16 +407,14 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
         assert_eq!(masters.calibrate(&mut light).map(drop), Ok(()));
     }
 
-    // ...and a set that does match still calibrates, so the extent check is not rejecting on
-    // sheer presence. The dark also carries a defect map detected at its own size, which the
-    // same pass checks against the light.
+    // A set that does match still calibrates. The dark also carries a defect map detected at its
+    // own size, which the same pass checks against the light.
     let masters = masters_with_sized_component(MasterRole::Dark, CfaType::Mono, USize2::new(4, 4));
     let mut light = constant_cfa(USize2::new(4, 4), 0.5, CfaType::Mono);
     assert_eq!(masters.calibrate(&mut light).map(drop), Ok(()));
 
     // Matching spans pass, and so does a pair where only one side declares one: an undeclared
-    // span is "cannot tell", which must not reject the in-memory fixtures the rest of this file
-    // is built from.
+    // span is "cannot tell".
     for (light_span, master_span) in [
         (Some(65_535.0), Some(65_535.0)),
         (Some(65_535.0), None),
@@ -453,17 +443,17 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
     }
 }
 
-/// A dark that kept its pedestal of 2048 ADU on a 65536 span, applied to a RAW
-/// light with the black removed on a 16384 span: the map is gain 4 and offset −2048/16384 = −0.125,
-/// so a dark holding only the pedestal, 2048/65536 = 0.03125, maps to 4 × 0.03125 − 0.125 = 0 and
-/// leaves the light as it was. Dyadic values, so the result is exact. The light's pedestal is then removed, and a dark whose
-/// pedestal nobody recorded is refused rather than guessed.
+/// A dark that kept its pedestal of 2048 ADU on a 65536 span, applied to a RAW light with the
+/// black removed on a 16384 span: the map is gain 4 and offset −2048/16384 = −0.125, so a dark
+/// holding only the pedestal, 2048/65536 = 0.03125, maps to 4 × 0.03125 − 0.125 = 0 and leaves
+/// the light as it was. Dyadic values, so the result is exact. A dark whose pedestal nobody
+/// recorded is refused rather than guessed.
 ///
-/// With a bias beside it, every frame keeping 2048 on the 65536 span — a bias of 0.03125, the dark
-/// 0.0625 above it, the light 0.25 above that — the dark loses the bias and its pedestal with it.
-/// The light loses the bias first, and its pedestal with it, so the dark's map has to be taken
-/// against the light without one: the light keeps 0.25 exactly. A map taken against the light as
-/// it was would carry the pedestal over and remove it twice, leaving 0.25 − 2048/65536 = 0.21875.
+/// With a bias beside it, every frame keeping 2048 on the 65536 span (bias 0.03125, the dark
+/// 0.0625 above it, the light 0.25 above that), the dark loses the bias and its pedestal with it.
+/// The light loses the bias first, and its pedestal with it, so the dark's map is taken against
+/// the light without one: the light keeps 0.25 exactly. A map taken against the light as it was
+/// would remove the pedestal twice, leaving 0.25 − 2048/65536 = 0.21875.
 #[test]
 fn a_dark_that_kept_its_pedestal_subtracts_only_its_signal() {
     let kept = SampleDomain {
@@ -525,7 +515,6 @@ fn a_dark_that_kept_its_pedestal_subtracts_only_its_signal() {
     );
 }
 
-/// A RAW decode's domain over a span of `scale`, for pairing frames that differ only in domain.
 fn raw_domain(scale: f64) -> SampleDomain {
     SampleDomain {
         scale,
@@ -535,8 +524,7 @@ fn raw_domain(scale: f64) -> SampleDomain {
     }
 }
 
-/// The same, for the one decoder that can also declare what its samples measure. A third-party
-/// FITS file records no pedestal.
+/// The same, for the one decoder that can also declare what its samples measure.
 fn fits_domain(scale: f64, unit: Option<&str>, origin: ScaleOrigin) -> SampleDomain {
     SampleDomain {
         scale,
@@ -548,8 +536,8 @@ fn fits_domain(scale: f64, unit: Option<&str>, origin: ScaleOrigin) -> SampleDom
 
 #[test]
 fn a_set_that_cannot_be_loaded_cannot_be_built() {
-    // Masters that describe different sensors: with no flat present nothing else compares them,
-    // so `from_images` has to refuse a set that `save` would write and only `load` reject.
+    // Masters that describe different sensors, with no flat present to compare them: `from_images`
+    // has to refuse a set that `save` would write and only `load` reject.
     let mismatched = CalibrationSet {
         dark: Some(constant_cfa(USize2::new(4, 4), 0.01, CfaType::Mono)),
         flat: None,
@@ -564,8 +552,7 @@ fn a_set_that_cannot_be_loaded_cannot_be_built() {
         "bias master is 8x8, expected 4x4",
     );
 
-    // The flat is the one role whose subtractor was already checked, so it must still be caught
-    // when it is the odd one out rather than the reference.
+    // The flat's subtractor was already checked, so it must still be caught as the odd one out.
     let mismatched_flat = CalibrationSet {
         dark: Some(constant_cfa(USize2::new(4, 4), 0.01, CfaType::Mono)),
         flat: Some(constant_cfa(USize2::new(6, 6), 1.0, CfaType::Mono)),
@@ -583,7 +570,6 @@ fn a_set_that_cannot_be_loaded_cannot_be_built() {
         "flat master is 6x6, expected 4x4",
     );
 
-    // A coherent set of the same shape is still accepted.
     let coherent = CalibrationSet {
         dark: Some(constant_cfa(USize2::new(4, 4), 0.01, CfaType::Mono)),
         flat: None,
@@ -606,7 +592,7 @@ fn a_set_that_cannot_be_loaded_cannot_be_built() {
 #[test]
 fn every_component_round_trips_through_its_extname() {
     // One name table: the writer stamps `extname()` and the reader recognizes the HDU through
-    // `from_extname`, so a role that fails to round-trip silently vanishes from a saved bundle.
+    // `from_extname`, so a role that fails to round-trip vanishes from a saved bundle.
     for component in MasterRole::ALL
         .into_iter()
         .map(CalibrationComponent::Master)
@@ -618,16 +604,15 @@ fn every_component_round_trips_through_its_extname() {
         );
     }
     assert_eq!(CalibrationComponent::from_extname("MASTER_LIGHT"), None);
-    // Only the flat is stored prepared; `BundleReader::master` rejects a bundle that says otherwise.
+    // Only the flat is stored prepared.
     assert!(MasterRole::Flat.prepared());
     for role in [MasterRole::Dark, MasterRole::Bias, MasterRole::FlatDark] {
         assert!(!role.prepared(), "{role} must not be prepared");
     }
 }
 
-/// An empty role stacks to no master without touching a file, and a set of no masters is an
-/// empty bundle. Each role stacks under its own preset; a flat-dark is a dark taken at the flat's
-/// exposure, so it shares the dark's.
+/// An empty role stacks to no master without touching a file, and a set of no masters is an empty
+/// bundle. Each role stacks under its own preset; a flat-dark shares the dark's.
 #[test]
 fn empty_roles_yield_no_masters() {
     let empty: Vec<PathBuf> = Vec::new();
@@ -786,12 +771,12 @@ fn new_no_dark_no_hot_pixels() {
     );
 }
 
-/// A light loses the dark, or the bias when there is no dark — never both. Dyadic levels keep
+/// A light loses the dark, or the bias when there is no dark, never both. Dyadic levels keep
 /// every subtraction exact: 0.5 − 0.125 = 0.375 and 0.5 − 0.0625 = 0.4375. Where a master holds no
-/// measurement, the light holds none either: a dark saturated at pixel 5 and a bias with no data at
-/// pixel 9 leave the light `NO_DATA` at both, through the bias the dark lost, and nowhere else. A
-/// bias whose pixel 9 holds a meaningless 0.5 would leave the light 0 there; the light holds the
-/// median of its neighbours instead, 0.4375.
+/// measurement, the light holds none either: a dark saturated at pixel 5 and a bias with no data
+/// at pixel 9 leave the light `NO_DATA` at both, through the bias the dark lost, and nowhere else.
+/// A bias whose pixel 9 holds a meaningless 0.5 would leave the light 0 there; the light holds
+/// the median of its neighbours instead, 0.4375.
 #[test]
 fn calibrate_subtracts_the_dark_or_else_the_bias() {
     let size = USize2::new(4, 4);
@@ -854,12 +839,11 @@ fn calibrate_subtracts_the_dark_or_else_the_bias() {
 }
 
 /// The flat divides out the vignetting `v` and leaves `signal · mean(v)`, whichever masters are
-/// present — provided the light loses the dark (or else the bias) and the flat loses the
-/// flat-dark (or else the bias). A light `signal·v + s_light` against a flat `k·v + s_flat`:
-/// subtracting puts `signal·v` over `k·v`, normalized by `k·mean(v)`. Every level is dyadic, so
-/// both subtractions and the mean are exact; the divisor `v/mean(v)` and the division round once
-/// each, so every pixel lands within ε of `signal · mean(v)`. A flat that lost the wrong
-/// subtractor would be off by the difference over `k·v`. A flat-dark that lost its bias holds its
+/// present, provided the light loses the dark (or else the bias) and the flat loses the flat-dark
+/// (or else the bias). A light `signal·v + s_light` against a flat `k·v + s_flat`: subtracting
+/// puts `signal·v` over `k·v`, normalized by `k·mean(v)`. Every level is dyadic, so both
+/// subtractions and the mean are exact; the divisor `v/mean(v)` and the division round once each,
+/// so every pixel lands within ε of `signal · mean(v)`. A flat-dark that lost its bias holds its
 /// thermal 1/64 alone, so the flat holds the bias under it, 1/32 + 1/64 = 3/64, and loses both.
 ///
 /// A flat stacked with a subtractor taken from each frame already lost that part, and holds only
@@ -984,13 +968,11 @@ fn calibrate_divides_by_the_flat_less_its_own_subtractor() {
 
 #[test]
 fn defect_detection_zero_median_no_false_positives() {
-    // A quantized bias can have MAD=0 even though a few samples occupy adjacent ADC levels.
+    // A quantized bias can have MAD=0 though a few samples occupy adjacent ADC levels.
     let mut data = vec![0.0f32; 100];
-    // Add a few pixels with tiny values (normal bias noise)
     data[10] = 0.0001;
     data[20] = 0.0002;
     data[30] = 0.0001;
-    // Add one genuine hot pixel
     data[50] = 0.5;
 
     let dark = CfaImage::from_plane(
@@ -1012,18 +994,17 @@ fn defect_detection_zero_median_no_false_positives() {
         )
         .unwrap();
 
-    // The tiny values one ADC step up are not flagged; the genuine outlier at 0.5 is, alone.
     assert_eq!(defect_map.hot().idxs, [50]);
 }
 
 /// A hot pixel is repaired from its own color. The light's red, green and blue sit at 0.5, 0.3 and
 /// 0.2 over a dark of 0.0625, so after subtraction the hot red at (2, 2) can only come back as
-/// 0.5 − 0.0625 = 0.4375 if every neighbour it took the median of was red — a green or blue one
-/// would pull it toward 0.2375 or 0.1375. The hot light pixel reads 0.9, under the saturation level,
-/// so the repair is the one flag it gets.
+/// 0.5 − 0.0625 = 0.4375 if every neighbour it took the median of was red; a green or blue one
+/// would pull it toward 0.2375 or 0.1375. The hot light pixel reads 0.9, under the saturation
+/// level, so the repair is the one flag it gets.
 ///
-/// Neither repair reads a pixel with no measurement. With the four nearest of the hot pixel's eight
-/// red neighbours null in the light, each filled with 0.9, a median over all eight would be
+/// Neither repair reads a pixel with no measurement. With the four nearest of the hot pixel's
+/// eight red neighbours null in the light, each filled with 0.9, a median over all eight would be
 /// (0.4375 + 0.8375)/2 = 0.6375; over the four measured ones it is 0.4375. Each null is then
 /// repaired from its own measured reds, the repaired hot pixel left out: 0.4375 too.
 #[test]
@@ -1036,7 +1017,6 @@ fn calibrate_hot_pixel_correction() {
         dark: Some(cfa_from_plane(dark_pixels, pattern)),
         ..Default::default()
     });
-    // The hot pixel at (2, 2) is red, one of the nine reds of 6 × 6 RGGB.
     let summary = masters.defect_summary().unwrap();
     assert_eq!(
         (
@@ -1063,7 +1043,6 @@ fn calibrate_hot_pixel_correction() {
     let mut light = cfa_from_plane(light_pixels.clone(), pattern);
     masters.calibrate(&mut light).unwrap();
     assert_eq!(light.data()[2 * w + 2], 0.5 - 0.0625);
-    // The repaired pixel says so, and no other does.
     let flags = light.flags().unwrap();
     assert_eq!(flags.count(QualityFlags::REPAIRED), 1);
     assert_eq!(
@@ -1121,7 +1100,7 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
         unreachable!("a dark beside a bias loses it")
     };
     dark.metadata.derived.set_quantization_sigma(Some(0.000_02));
-    // Pixel 5 is saturated and a defect: 2 + 4 = 6. The dark's flags go in its own `LUMFLAGS`
+    // Pixel 5 is saturated and a defect: 2 + 4 = 6. The dark's flags go in their own `LUMFLAGS`
     // extension, right after it.
     let dark_flags = PixelFlags::from_fn(USize2::new(4, 4), |idx| {
         QualityFlags::from_byte(if idx == 5 { 6 } else { 0 })
@@ -1148,7 +1127,6 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
     let dir = TempDir::new("lumos-calibration-roundtrip");
     let path = dir.join("masters.fits");
     masters.write_bundle(&path).unwrap();
-    // A bundle is no single image, whichever loader is pointed at it.
     let refused = |result: Result<(), ImageError>| {
         matches!(
             result,
@@ -1202,7 +1180,6 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
         assert_eq!(report.checksum, ChecksumStatus::Valid);
     }
     let loaded = CalibrationMasters::read_bundle(&path, &CancelToken::never()).unwrap();
-    // The flat's stack left its flat-dark's temperature uncompared, and the bundle keeps saying so.
     assert_eq!(loaded.flat_dark(), Some(UNSHARED_TEMPERATURE));
     assert_eq!(
         loaded.additive.dark().unwrap().flags().unwrap().bytes(),
@@ -1221,7 +1198,6 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
             .contains("is for \"MASTER_DARK\", which is no image of the file"),
         "{error}"
     );
-    // The caller's context reaches every master's decode: a cancelled one stops the load.
     let cancel = CancelToken::new();
     cancel.cancel();
     assert!(matches!(
@@ -1332,7 +1308,7 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
 
     // Each way a bundle can be malformed, rewritten with fresh checksums so the check behind them
     // is what refuses it. The HDUs are the primary, the dark, its flags, the flat, the bias and the
-    // defect table, whose rows are 17 bytes — KIND, INDEX (8, big-endian), EXCESS (4), NOISE (4) —
+    // defect table, whose rows are 17 bytes: KIND, INDEX (8, big-endian), EXCESS (4), NOISE (4);
     // hot 5 and 10, then cold 10.
     let malformed = dir.join("malformed.fits");
     let refused = |edit: &mut dyn FnMut(usize, &mut Header, &mut Vec<u8>) -> bool| {
@@ -1425,9 +1401,9 @@ fn ram_bytes_sums_present_frames_and_defects() {
     let dark = constant_cfa(USize2::new(10, 8), 0.1, CfaType::Mono);
     assert_eq!(dark.ram_bytes(), 10 * 8 * 4);
 
-    // A defect map holds its index lists and its mask. The mask's rows pad to 128 bits, so a
-    // 10-wide row is two words: 8 rows × 2 × 8 B = 128 B, all of an empty map. Three indices add
-    // 3 × 8 B, and the two hot pixels' excess and noise 2 × 2 × 4 B.
+    // The mask's rows pad to 128 bits, so a 10-wide row is two words: 8 rows × 2 × 8 B = 128 B, all
+    // of an empty map. Three indices add 3 × 8 B, and the two hot pixels' excess and noise
+    // 2 × 2 × 4 B.
     let mask_bytes = 8 * 2 * size_of::<u64>();
     assert_eq!(DefectMap::new(USize2::new(10, 8)).ram_bytes(), mask_bytes);
     let defects = DefectMap::from_lists(
@@ -1443,7 +1419,6 @@ fn ram_bytes_sums_present_frames_and_defects() {
     let list_bytes = 3 * size_of::<usize>() + 2 * 2 * size_of::<f32>();
     assert_eq!(defects.ram_bytes(), list_bytes + mask_bytes);
 
-    // The bundle sums present roles + the defect map; absent roles add nothing.
     let masters = CalibrationMasters {
         additive: Additive::Thermal(dark),
         flat: Some(
@@ -1482,11 +1457,10 @@ fn ram_bytes_sums_present_frames_and_defects() {
 
 #[test]
 fn a_master_stack_rejects_an_invalid_config_before_reading_anything() {
-    // `MasterStack` builds its own CFA cache, so it is the entry point likeliest to drift out of
-    // the shared `combine_cached` gate and reach the reducer unvalidated. A NaN sigma rejects
-    // every sample and yields a silently black master; a negative one inverts the clip band and
-    // faults on the survivor range. Both must be reported as configuration errors.
-    // A path inside a fresh empty directory names no file, wherever the test runs.
+    // `MasterStack` builds its own CFA cache, so it can drift out of the shared `combine_cached`
+    // gate and reach the reducer unvalidated. A NaN sigma rejects every sample and yields a
+    // silently black master; a negative one inverts the clip band. Both must be reported as
+    // configuration errors. A path in a fresh empty directory names no file.
     let dir = TempDir::new("lumos-invalid-config");
     let missing = [dir.join("missing.fits")];
 
@@ -1516,8 +1490,7 @@ fn a_master_stack_rejects_an_invalid_config_before_reading_anything() {
         );
     }
 
-    // Reported from the config alone: the paths are never opened, so a valid config on the same
-    // missing files fails differently.
+    // Reported from the config alone: the paths are never opened.
     let error = MasterStack {
         paths: &missing,
         role: MasterRole::Dark,
@@ -1533,7 +1506,6 @@ fn a_master_stack_rejects_an_invalid_config_before_reading_anything() {
     );
 }
 
-/// A frame on a 4096 span whose pedestal is `pedestal`.
 fn with_pedestal(mut frame: CfaImage, pedestal: Pedestal) -> CfaImage {
     frame.metadata.derived.set_domain(Some(SampleDomain {
         pedestal,
@@ -1543,13 +1515,12 @@ fn with_pedestal(mut frame: CfaImage, pedestal: Pedestal) -> CfaImage {
 }
 
 /// A flat or a light that may still hold an offset is never divided without a subtractor:
-/// `(S + b)/flat` puts the offset under the vignetting. A flat whose pedestal the
-/// decoder removed, as a RAW decode does, needs none; one that kept it or does not say is refused.
-/// The light's rule is the same, once the bundle holds a flat and no bias or dark that holds the
-/// offset: a dark that lost its bias when it was stacked removes none. A flat-dark that lost its
-/// bias removes the dark signal alone, so with no bias the flat keeps its offset and is refused. A
-/// master that lost more than its role can — a bias anything, a flat-dark its dark signal too — is
-/// refused as such.
+/// `(S + b)/flat` puts the offset under the vignetting. A flat whose pedestal the decoder removed,
+/// as a RAW decode does, needs none; one that kept it or does not say is refused. The light's rule
+/// is the same, once the bundle holds a flat and no bias or dark that holds the offset: a dark
+/// that lost its bias when stacked removes none. A flat-dark that lost its bias removes the dark
+/// signal alone, so with no bias the flat keeps its offset and is refused. A master that lost more
+/// than its role can (a bias anything, a flat-dark its dark signal too) is refused as such.
 #[test]
 fn an_offset_is_never_divided_by_the_flat() {
     let size = USize2::new(4, 4);
@@ -1635,7 +1606,6 @@ fn an_offset_is_never_divided_by_the_flat() {
         );
     }
     let mut removed = with_pedestal(constant_cfa(size, 0.5, CfaType::Mono), Pedestal::Removed);
-    // Nothing additive is taken, so no setting goes uncompared.
     assert_eq!(
         masters.calibrate(&mut removed),
         Ok(CalibrationOutcome {
@@ -1699,14 +1669,12 @@ fn calibration_records_saturation_before_it_moves_the_samples() {
     dark.calibrate(&mut decoded).unwrap();
     assert_eq!(saturated(&decoded), Vec::<usize>::new());
 }
-/// A dark compared on the exposure, and on no temperature: the two share none.
 const UNSHARED_TEMPERATURE: DarkComparison = DarkComparison {
     exposure_compared: true,
     temperature: None,
     temperature_difference: None,
 };
 
-/// A dark compared on the sensor's temperature and the exposure, found apart by `difference`.
 fn sensor_compared(difference: Option<TemperatureDifference>) -> DarkComparison {
     DarkComparison {
         exposure_compared: true,
@@ -1782,8 +1750,8 @@ fn masters_are_matched_to_the_light_on_its_setting_and_filter() {
     }
 }
 
-/// A dark is matched to the light. Lights of 300 s at 0.5, a bias of 0.125 and a dark
-/// of 120 s holding the bias and a thermal signal of 0.0625.
+/// A dark is matched to the light. Lights of 300 s at 0.5, a bias of 0.125 and a dark of 120 s
+/// holding the bias and a thermal signal of 0.0625.
 /// - Without the bias the dark cannot be separated, and is refused.
 /// - With it, the dark keeps 0.0625 of thermal signal, scaled by 300/120 = 2.5 to 0.15625: the
 ///   light is 0.5 − 0.125 − 0.15625 = 0.21875, exact in binary.
@@ -1791,9 +1759,9 @@ fn masters_are_matched_to_the_light_on_its_setting_and_filter() {
 ///   either side, no scale and the outcome says it was not compared.
 /// - Temperatures 3 °C apart calibrate as any others, the difference in the outcome and the
 ///   light's temperature unverified; with one undeclared, as a DSLR's, the outcome says so.
-/// - A dark that lost its bias per frame when it was stacked, holds the thermal
-///   0.0625 alone and is not given the bias a second time: with the bias the light is 0.21875
-///   again, and without it the light keeps its bias, 0.5 − 0.15625 = 0.34375.
+/// - A dark that lost its bias per frame when stacked holds the thermal 0.0625 alone and is not
+///   given the bias a second time: with the bias the light is 0.21875 again, and without it the
+///   light keeps its bias, 0.5 − 0.15625 = 0.34375.
 #[test]
 fn a_dark_is_matched_to_the_light() {
     let size = USize2::new(4, 4);
@@ -1810,7 +1778,6 @@ fn a_dark_is_matched_to_the_light() {
         light
     };
     let bias = || constant_cfa(size, 0.125, CfaType::Mono);
-    // The dark has no hot pixel to fit on, so a bias-removed one is scaled by the exposures.
     let ratio = |factor| DarkScale {
         factor,
         source: DarkScaleSource::Exposure { fit_pixels: 0 },
@@ -1879,7 +1846,6 @@ fn a_dark_is_matched_to_the_light() {
         })
     );
     assert_eq!(warmer.data().pixels(), &[0.3125; 16]);
-    // The light keeps the record its outcome reports.
     assert_eq!(
         warmer.metadata.derived.dark_comparison(),
         Some(sensor_compared(Some(TemperatureDifference {
@@ -1888,7 +1854,6 @@ fn a_dark_is_matched_to_the_light() {
             dark: -10.0,
         })))
     );
-    // A condition one side does not state is reported, and recorded on the light.
     for (exposure, temperature, compared) in [
         (
             None,
@@ -2095,7 +2060,6 @@ fn a_flat_dark_is_matched_to_the_flat() {
         flat_dark: Some(flat_dark(-8.5)),
         ..Default::default()
     });
-    // A flat-dark 1.5 °C warmer than the flat, past the tolerance, is reported as a dark is.
     assert_eq!(
         warmer.flat_dark(),
         Some(sensor_compared(Some(TemperatureDifference {
@@ -2106,10 +2070,10 @@ fn a_flat_dark_is_matched_to_the_flat() {
     );
 }
 
-/// Each flat takes its bias before the flats are normalized and combined. Two 8 × 8
-/// flats of a field `f` that is 1 everywhere but 0.5 at the four corners, at 0.25·f and 0.5·f, both
-/// on an offset of 1/32, with that offset as the bias. The dimmer flat is the reference whether
-/// the two noiseless frames' noise estimates tie, the first winning, or follow their structure.
+/// Each flat takes its bias before the flats are normalized and combined. Two 8 × 8 flats of a
+/// field `f` that is 1 everywhere but 0.5 at the four corners, at 0.25·f and 0.5·f, both on an
+/// offset of 1/32, with that offset as the bias. The dimmer flat is the reference whether the two
+/// noiseless frames' noise estimates tie, the first winning, or follow their structure.
 /// - Subtracted per frame they are 0.25·f and 0.5·f; the second's median 0.5 against the first's
 ///   0.25 gives it gain 1/2, and the mean is 0.25·f: a corner reads half the centre, exactly.
 /// - Normalized first, the medians are 0.28125 and 0.53125, and the second's gain 9/17 scales its
@@ -2208,11 +2172,10 @@ fn flats_are_calibrated_before_they_are_combined() {
 ///
 /// Its cache is read before each role is stacked and written once it is, under the key lumos
 /// composes: it stores the bias, the flat-dark and the flats, the flats' key holding the other two
-/// masters', and a dark it already holds is not stacked — the held one, at 0.01, is in the set where
-/// the frames on disk read 0.5.
+/// masters', and a dark it already holds is not stacked: the held one, at 0.01, is in the set
+/// where the frames on disk read 0.5.
 #[test]
 fn the_builder_calibrates_the_flats_and_keeps_each_master() {
-    /// One master the cache was asked to keep: its role, its frame count and its key.
     #[derive(Debug, PartialEq)]
     struct Kept {
         role: MasterRole,
@@ -2346,7 +2309,7 @@ fn the_builder_calibrates_the_flats_and_keeps_each_master() {
 }
 
 /// A cancel inside a role's stack reaches the caller as the build's own cancel, as one between
-/// roles does, not as a failed stack: a cache that cancels the build as it is read for the bias,
+/// roles does, not as a failed stack. Here a cache cancels the build as it is read for the bias,
 /// whose two frames are then stacked under the cancel.
 #[test]
 fn a_cancel_inside_a_stack_is_the_builds_cancel() {
@@ -2415,7 +2378,6 @@ fn flat_darks_without_flats_are_refused() {
         ),
         "{error:?}"
     );
-    // A set of masters holding a flat-dark and no flat is refused alike.
     let size = USize2::new(4, 4);
     assert_eq!(
         CalibrationMasters::from_images(
@@ -2544,8 +2506,8 @@ fn dark_frames_share_one_exposure() {
         master.metadata.derived.calibration(),
         CalibrationState::THERMAL
     );
-    // The second frame shares no temperature with the flat-dark: the stack's record is the
-    // union of the frames', its temperature uncompared.
+    // The second frame shares no temperature with the flat-dark: the stack's record is the union
+    // of the frames', its temperature uncompared.
     assert_eq!(
         master.metadata.derived.dark_comparison(),
         Some(UNSHARED_TEMPERATURE)
@@ -2583,11 +2545,10 @@ fn dark_frames_share_one_exposure() {
     assert_eq!(master.metadata.header.offset, None);
 }
 
-/// Every flag a calibration sets is counted as it is set, and the counts are what a recount of the
-/// plane finds: a light saturated at one pixel and holding a null at another, against a bias with
-/// no measurement at a third, a dark with a hot pixel, and a flat at its floor at a fourth, is
-/// left with `SATURATED`, `NO_DATA`, `REPAIRED`, `DEFECT` and `FLAT_FLOOR`, each where its cause
-/// is, and the counts agree with the bytes.
+/// Every flag a calibration sets is counted as it is set, and the counts equal a recount of the
+/// plane: a light saturated at one pixel and holding a null at another, against a bias with no
+/// measurement at a third, a dark with a hot pixel, and a flat at its floor at a fourth, ends
+/// with `SATURATED`, `NO_DATA`, `REPAIRED`, `DEFECT` and `FLAT_FLOOR`, each where its cause is.
 #[test]
 fn calibration_counts_its_flags_as_it_sets_them() {
     let size = USize2::new(16, 16);

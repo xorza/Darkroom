@@ -20,32 +20,29 @@ use crate::gui::graph_ctx::GraphCtx;
 pub(crate) enum MenuRow {
     Command(Command),
     Separator,
-    /// Where the bar lists the recent documents, between two separators of its own: one row
-    /// each, and nothing for none. The bar records them, as only it holds the list.
+    /// Where the bar lists the recent documents, between two separators of its own, one row each.
+    /// The bar records them, as only it holds the list.
     RecentDocuments,
 }
 
-/// A menu of the bar: its title and its rows.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MenuSpec {
     pub(crate) title: &'static str,
     pub(crate) rows: &'static [MenuRow],
 }
 
-/// What a menu does with a row whose command is unavailable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unavailable {
-    /// Draw it greyed: a menu of the bar, whose rows hold their places.
+    /// Draw it greyed, as a menu of the bar, whose rows hold their places.
     Greyed,
-    /// Leave it out, and a separator that would then stand first, last or doubled: a menu that
-    /// opens on an item and lists what that item takes.
+    /// Leave it out, with any separator that would then stand first, last or doubled, as a menu
+    /// that opens on an item and lists what that item takes.
     Hidden,
 }
 
 use Command as C;
 use MenuRow::{Command as Row, Separator};
 
-/// The menu bar, left to right.
 pub(crate) const MENU_BAR: [MenuSpec; 5] = [
     MenuSpec {
         title: "File",
@@ -149,7 +146,6 @@ pub(crate) const NODE_MENU: &[MenuRow] = &[
     Row(C::ShowPane(PaneKind::Inspector)),
 ];
 
-/// The camera's commands, as a pane's zoom control lists them.
 /// The run chip's context menu: the runs, and when one starts unasked.
 pub(crate) const RUN_MENU: &[MenuRow] = &[
     Row(C::Run),
@@ -158,6 +154,7 @@ pub(crate) const RUN_MENU: &[MenuRow] = &[
     Row(C::ToggleRunOnChange),
 ];
 
+/// The camera's commands, as a pane's zoom control lists them.
 pub(crate) const ZOOM_MENU: &[MenuRow] = &[
     Row(C::ZoomIn),
     Row(C::ZoomOut),
@@ -168,8 +165,8 @@ pub(crate) const ZOOM_MENU: &[MenuRow] = &[
 ];
 
 /// Record `rows`, which hold no [`MenuRow::RecentDocuments`], into the open menu, and raise the
-/// command of a picked row against `ctx`, the graph the menu acts on. Each row shows its command's label and chord, checked while the
-/// command is in effect.
+/// command of a picked row against `ctx`, the graph the menu acts on. Each row shows its command's
+/// label and chord, checked while the command is in effect.
 pub(crate) fn record(
     ui: &mut Ui,
     rows: &[MenuRow],

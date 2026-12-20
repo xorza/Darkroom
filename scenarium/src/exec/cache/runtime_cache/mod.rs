@@ -1,23 +1,18 @@
-//! The cross-run runtime cache: the per-node RAM slots (output values + content digests,
-//! index-aligned to the installed program) plus the [`DiskStore`] backing them, and the caching
-//! policy over the two — reuse detection (the header-only
-//! [`probe_reuse`](RuntimeCache::probe_reuse)), frontier hydration (the decode, deferred to the
-//! node's turn in the run loop), persistence, and RAM eviction. Owned by the
-//! [`ExecEngine`](crate::exec::engine::ExecEngine). The [`DiskStore`] is pure blob I/O and knows
-//! nothing of the cache, so RAM eviction lives here, on the cache that owns both stores. Per-run
-//! results (errors, timings) are not here.
+//! The cross-run runtime cache: per-node RAM slots (output values and content digests, aligned to
+//! the installed program) plus the [`DiskStore`] behind them, and the policy over both: reuse
+//! detection, frontier hydration, persistence and RAM eviction. The [`DiskStore`] is pure blob
+//! I/O, so RAM eviction lives here. Per-run results (errors, timings) are not held here.
 //!
 //! # Decisions
 //!
 //! - **A belief about disk saves a read only where being wrong costs a recompute.** Refused:
-//!   trusting a blob under the stamp with no probe at the sweep, which saves one read per reused
-//!   frontier node per run and turns a blob deleted behind the engine into a node that fails with
-//!   `CacheLoadFailed`, its producers already cut; a belief that outlives the value, which saves a
-//!   probe for a node whose digest changed and so runs anyway. A failed write, the one state that
-//!   must outlive the value, is the slot's own.
+//!   trusting a blob under the stamp with no probe at the sweep, which turns a blob deleted behind
+//!   the engine into a `CacheLoadFailed` node whose producers are already cut; a belief that
+//!   outlives the value. A failed write, the one state that must outlive the value, is the
+//!   slot's own.
 //! - **A load reads the blob's header again** inside its one blocking pass: a small read the page
-//!   cache serves, and the file as it is at the load. Refused: the probe's header kept for the
-//!   load, which would meet a blob replaced since the probe as a hash failure and delete it.
+//!   cache serves, of the file as it is at the load. Refused: keeping the probe's header, which
+//!   would meet a blob replaced since the probe as a hash failure and delete it.
 
 pub(crate) mod cache_flush_report;
 pub(crate) mod error;
@@ -53,47 +48,38 @@ use crate::exec::idx::{NodeIdx, OutputAddr};
 use crate::exec::schedule::{Delivery, RunSchedule};
 use crate::identity::program_id::ProgramId;
 
-/// The per-node cross-run cache plus its disk backing. `slots` is a [`Col`] aligned to the
-/// installed program; [`reconcile`](Self::reconcile) re-pairs it with a new index order by stable
-/// id.
+/// The per-node cross-run cache plus its disk backing. `slots` is aligned to the installed
+/// program; [`reconcile`](Self::reconcile) re-pairs it with a new index order by stable id.
 ///
-/// The program is not held here — it arrives with each call, since a `NodeIdx` means nothing
-/// without it. [`ExecEngine`](crate::exec::engine::ExecEngine) owns both halves and is the only
-/// caller of [`reconcile`](Self::reconcile), so the pairing is established by the owner rather
-/// than validated by every method. `disk_store` is kept across graph updates; only `slots` is
-/// reconciled or cleared.
+/// The program arrives with each call rather than being held, since a `NodeIdx` means nothing
+/// without it. [`ExecEngine`](crate::exec::engine::ExecEngine) owns both and is the only caller of
+/// [`reconcile`](Self::reconcile), so no method validates the pairing.
 #[derive(Default, Debug)]
 pub(crate) struct RuntimeCache {
-    /// Private: its length is the alignment invariant [`reconcile`](Self::reconcile)
-    /// establishes, so nothing outside may push, drain, or resize it.
+    /// Private: its length is the alignment invariant [`reconcile`](Self::reconcile) establishes.
     slots: Col<NodeIdx, RuntimeSlot>,
     /// Private so that replacing it goes through [`set_disk_store`](Self::set_disk_store).
     disk_store: DiskStore,
-    /// What each path this run reads was, identified once; the digest fold reads it beside the
-    /// slots.
+    /// What each path this run reads was, identified once.
     paths: PathIdentities,
-    /// Buffers for an eviction's downstream walk, held to keep their allocations.
+    /// Scratch for an eviction's downstream walk.
     cone: ConsumerCone,
-    /// Shared values [`measure_resident_ram`](Self::measure_resident_ram) has already counted, by
-    /// pointer identity. Scratch, kept only so the allocation survives.
+    /// Shared values [`measure_resident_ram`](Self::measure_resident_ram) has counted, by pointer
+    /// identity. Scratch.
     ram_seen: HashSet<usize>,
-    /// The per-node breakdown of the same walk, read through [`node_ram`](Self::node_ram). An
-    /// answer, not scratch, and undeduplicated: a node reports everything it holds whether or not
-    /// a neighbour holds it too.
+    /// The per-node breakdown of the same walk, read through [`node_ram`](Self::node_ram).
+    /// Undeduplicated: a node reports everything it holds.
     node_ram: Col<NodeIdx, RamUsage>,
-    /// The first node of a run under each digest, while [`mark_leaders`](Self::mark_leaders)
-    /// walks it. Scratch, kept only so the allocation survives; it holds one entry per node at
-    /// most. hashbrown's default hasher, not SipHash: refused, a pass-through hasher for keys
-    /// "that already have hash-like quality", as rustc's
+    /// The first node of a run under each digest, while [`mark_leaders`](Self::mark_leaders) walks
+    /// it. Scratch. hashbrown's default hasher, not SipHash; refused: a pass-through hasher as
+    /// rustc's
     /// [`unhash`](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_data_structures/unhash/index.html),
     /// which one insert per stamped node does not repay.
     leaders: HashMap<Digest, NodeIdx>,
-    /// Each node's earlier node of this run under its digest, which it may take its values from:
-    /// what [`mark_leaders`](Self::mark_leaders) answers and the sweep reads, aligned like the
-    /// slots.
+    /// Each node's earlier node of this run under its digest, which it may take its values from;
+    /// aligned like the slots.
     twin_leaders: Col<NodeIdx, Option<NodeIdx>>,
-    /// The values [`relieve`](Self::relieve) may drop, in the order it drops them. Scratch, kept
-    /// only so the allocation survives; it holds one entry per node at most.
+    /// The values [`relieve`](Self::relieve) may drop, in drop order. Scratch.
     droppable: Vec<Droppable>,
 }
 
@@ -105,10 +91,9 @@ struct Droppable {
     bytes: usize,
 }
 
-/// Where a reuse would come from, if one is possible at all — the front half of
-/// [`probe_reuse`](RuntimeCache::probe_reuse) and [`hydrate_reuse`](RuntimeCache::hydrate_reuse),
-/// so the verdict and the load that acts on it name *one* blob. The blob can still change between
-/// the two (header checked at the verdict, body read later, no lock), which is what
+/// Where a reuse would come from. The front half of [`probe_reuse`](RuntimeCache::probe_reuse)
+/// and [`hydrate_reuse`](RuntimeCache::hydrate_reuse), so verdict and load name one blob. The blob
+/// can still change between the two, which is what
 /// [`RunError::CacheLoadFailed`](crate::exec::error::RunError) exists for.
 #[derive(Debug)]
 enum ReuseSource {
@@ -118,29 +103,25 @@ enum ReuseSource {
     Blob(BlobTarget),
 }
 
-/// What [`hydrate_reuse`](RuntimeCache::hydrate_reuse) left behind — whether the
-/// node's consumers can read a value without it running.
+/// What [`hydrate_reuse`](RuntimeCache::hydrate_reuse) left behind.
 ///
-/// A named pair rather than a `bool` because the callers read `Missed` oppositely: at a `Reuse`
-/// node the cut already pruned its producers, so it fails the node; at a re-stamped `Run` node it
-/// is an ordinary miss and the lambda runs.
+/// A named pair rather than a `bool` because callers read `Missed` oppositely: at a `Reuse` node
+/// the cut already pruned its producers, so it fails the node; at a re-stamped `Run` node it is an
+/// ordinary miss and the lambda runs.
 #[derive(Debug)]
 pub(crate) enum ReuseOutcome {
-    /// A value is resident under the node's current digest and ready to read —
-    /// it was already there, or a blob decoded into the slot.
+    /// A value is resident under the node's current digest and ready to read.
     Served,
-    /// Nothing to serve: no usable source, or a blob that stopped decoding
-    /// since the probe.
+    /// No usable source, or a blob that stopped decoding since the probe.
     Missed,
 }
 
-/// One node reached by the run loop with no digest yet — what
-/// [`restamp_and_hydrate`](RuntimeCache::restamp_and_hydrate) re-keys and,
-/// on a hit, serves.
+/// One node reached by the run loop with no digest yet, for
+/// [`restamp_and_hydrate`](RuntimeCache::restamp_and_hydrate).
 #[derive(Debug)]
 pub(crate) struct Restamp<'a> {
     pub(crate) program: &'a CompiledGraph,
-    /// The run's schedule, which decides what each input delivers.
+    /// Decides what each input delivers.
     pub(crate) schedule: &'a RunSchedule,
     pub(crate) node_idx: NodeIdx,
     pub(crate) demand: &'a [OutputDemand],
@@ -156,19 +137,16 @@ impl Index<NodeIdx> for RuntimeCache {
 }
 
 impl RuntimeCache {
-    /// The slot of `node_idx`, to change through its own methods.
     pub(crate) fn slot_mut(&mut self, node_idx: NodeIdx) -> &mut RuntimeSlot {
         &mut self.slots[node_idx]
     }
 
-    /// The span of the slot column — the program node count it is aligned to.
     pub(crate) const fn slot_count(&self) -> usize {
         self.slots.len()
     }
 
-    /// Attach the store this cache persists to and serves from. Must be called between runs:
-    /// every reuse verdict already given was answered from the previous store. A write that
-    /// failed is owed again, as the new store may take it.
+    /// Attach the store this cache persists to and serves from. Call between runs: every reuse
+    /// verdict already given came from the previous store. A failed write is owed again.
     pub(crate) fn set_disk_store(&mut self, disk_store: DiskStore) {
         self.disk_store = disk_store;
         for slot in self.slots.iter_mut() {
@@ -183,9 +161,8 @@ impl RuntimeCache {
 
     /// Drop `seeds` and everything downstream of them from RAM and disk.
     ///
-    /// The cone, not the seeds alone: a surviving consumer reuses and prunes its producers, so
-    /// evicting one node in isolation would change nothing a later run does. A seed absent from
-    /// the program is skipped.
+    /// The whole cone, since a surviving consumer would reuse and prune its producers. A seed
+    /// absent from the program is skipped.
     pub(crate) async fn evict(
         &mut self,
         program: &CompiledGraph,
@@ -228,10 +205,9 @@ impl RuntimeCache {
             .await
     }
 
-    /// Measure the RAM held by resident values: the global total, returned, and the per-node
-    /// breakdown, left in [`node_ram`](Self::node_ram). The total deduplicates shared custom
-    /// values by pointer identity, while each node reports the full size of every value it
-    /// holds. `Empty` slots read as zero. The breakdown is dense, aligned like the slots.
+    /// Measure the RAM held by resident values. Returns the total, which deduplicates shared custom
+    /// values by pointer identity, and leaves the per-node breakdown, which does not, in
+    /// [`node_ram`](Self::node_ram).
     pub(crate) fn measure_resident_ram(&mut self) -> RamUsage {
         self.ram_seen.clear();
         self.node_ram.reset(self.slots.len(), RamUsage::default());
@@ -259,24 +235,22 @@ impl RuntimeCache {
         total
     }
 
-    /// The per-node breakdown the last
-    /// [`measure_resident_ram`](Self::measure_resident_ram) left behind, spanning the
-    /// program the slots are aligned to. Empty until the first measurement.
+    /// The per-node breakdown the last [`measure_resident_ram`](Self::measure_resident_ram) left;
+    /// empty until the first measurement.
     pub(crate) const fn node_ram(&self) -> &Col<NodeIdx, RamUsage> {
         &self.node_ram
     }
 
-    /// Drop values kept while memory allows ([`Keep::Auto`])
-    /// until they held at least `deficit` bytes of CPU memory: the least recently used first, and
-    /// among those used in one run the largest first, so the fewest values go. As ComfyUI's
-    /// default cache drops what it holds once free RAM falls under a headroom
+    /// Drop values kept while memory allows ([`Keep::Auto`]) until they held at least `deficit`
+    /// bytes of CPU memory: least recently used first, and among those used in one run the
+    /// largest first, so the fewest values go. As ComfyUI's default cache drops what it holds once
+    /// free RAM falls under a headroom
     /// ([startup flags](https://docs.comfy.org/development/comfyui-server/startup-flags)) and Nuke's
-    /// buffer cache the oldest first. A value kept always is never dropped, and one kept never is
-    /// already gone, as is one `droppable` refuses, given the node and its slot: a value a later
-    /// step of the running run still serves or reads. Returns the bytes the dropped values held.
+    /// buffer cache the oldest first. A value `droppable` refuses (one a later step of the
+    /// running run still reads) stays. Returns the bytes the dropped values held.
     ///
-    /// A value another slot shares counts in full here though dropping it frees nothing while the
-    /// other holds it: the drop can fall short, and the next reading of memory drops more.
+    /// A value another slot shares counts in full though dropping it frees nothing while the other
+    /// holds it, so a drop can fall short and the next reading drops more.
     pub(crate) fn relieve(
         &mut self,
         program: &CompiledGraph,
@@ -314,12 +288,8 @@ impl RuntimeCache {
         freed
     }
 
-    /// Realign the slots from the program they currently belong to onto a newly installed one
-    /// ([`CompiledGraph::realign`]): re-pair them by stable id, default new nodes, trim removed
-    /// ones, and apply the installed program's RAM-retention policy immediately.
-    ///
-    /// `prev` is the program the slots currently belong to — the empty one before anything was
-    /// installed. [`ExecEngine::install`](crate::exec::engine::ExecEngine) holds both at the swap.
+    /// Realign the slots from `prev`, the program they currently belong to, onto a newly installed
+    /// one ([`CompiledGraph::realign`]), and apply its RAM-retention policy immediately.
     pub(crate) fn reconcile(&mut self, prev: &CompiledGraph, program: &CompiledGraph) {
         program.realign(
             prev,
@@ -346,9 +316,8 @@ impl RuntimeCache {
             .is_some_and(|snapshot| snapshot.covers_demand(demand))
     }
 
-    /// [`RuntimeSlot::read_output`] addressed by [`OutputAddr`], with the one check
-    /// the slot cannot make itself: that what it holds still has the arity the
-    /// installed program declares.
+    /// [`RuntimeSlot::read_output`] addressed by [`OutputAddr`], plus the check the slot cannot
+    /// make: that what it holds has the arity the installed program declares.
     pub(crate) fn read_output_port(
         &mut self,
         program: &CompiledGraph,
@@ -365,23 +334,21 @@ impl RuntimeCache {
         slot.read_output(address.port_idx, read)
     }
 
-    /// Producer-first stamp pass over the nodes `schedule` runs ([`RunSchedule::executing`]), so
-    /// a consumer folds an already-stamped producer digest. Reuse is not probed here because exact
-    /// demand exists only in the resolver's reverse sweep. A Bind-delivered path value that is not
-    /// resident yet stamps [`Stamp::Deferred`]; the run loop stamps again once its path producer
-    /// settles.
+    /// Producer-first stamp pass over the nodes `schedule` runs, so a consumer folds an
+    /// already-stamped producer digest. Reuse is not probed here because exact demand exists only
+    /// in the resolver's reverse sweep. A Bind-delivered path value not yet resident stamps
+    /// [`Stamp::Deferred`]; the run loop stamps again once its producer settles.
     pub(crate) fn stamp_digests(&mut self, program: &CompiledGraph, schedule: &RunSchedule) {
         for node_idx in schedule.executing() {
             self.stamp_digest(program, schedule, node_idx);
         }
     }
 
-    /// Name each node the run may serve from an earlier node of this run with its digest: equal
-    /// digests mean the same computation (see [`digest`](crate::exec::cache::digest)), so the
-    /// second need not run. Walked producer-first, so the first under a digest leads. A node with
-    /// no key, a sink, whose run is its effect, a node seeded to run, and an event source, which
-    /// must run to start its events, neither leads nor follows. The answer is
-    /// [`twin_leader`](Self::twin_leader)'s, which the sweep reads.
+    /// Name each node the run may serve from an earlier node with its digest: equal digests mean
+    /// the same computation (see [`digest`](crate::exec::cache::digest)), so the second need not
+    /// run. Walked producer-first, so the first under a digest leads. A node with no key, a sink,
+    /// a node seeded to run, and an event source neither leads nor follows. The answer is
+    /// [`twin_leader`](Self::twin_leader)'s.
     ///
     /// Values are shared in RAM within the run alone; a blob stays named by its own node.
     pub(crate) fn mark_leaders(&mut self, program: &CompiledGraph, schedule: &RunSchedule) {
@@ -410,7 +377,7 @@ impl RuntimeCache {
         self.twin_leaders[node_idx]
     }
 
-    /// Stamp one node's key into its slot; cache coverage is probed later by
+    /// Stamp one node's key into its slot; coverage is probed later by
     /// [`probe_reuse`](Self::probe_reuse).
     pub(crate) fn stamp_digest(
         &mut self,
@@ -418,28 +385,25 @@ impl RuntimeCache {
         schedule: &RunSchedule,
         node_idx: NodeIdx,
     ) {
-        // Folded whole first, so the read of the slots ends before the slot is borrowed mutably.
+        // Folded whole first, so the slots' read ends before the slot is borrowed mutably.
         let stamp = self.node_digest(program, schedule, node_idx);
         self.slots[node_idx].set_stamp(stamp);
     }
 
     /// A node's **content digest**, the one key it is cached under: its identity (func id + port
-    /// signature) plus its structural inputs. RAM reuse
-    /// ([`is_resident_hit`](Self::is_resident_hit)),
-    /// disk load/store, and downstream folding all read the stamp. Computed producer-first, so a
-    /// `Wire` producer is already stamped.
+    /// signature) plus its structural inputs. Computed producer-first, so a `Wire` producer is
+    /// already stamped.
     ///
     /// - An **`Impure`** node is [`Stamp::Unkeyed`]: it never caches, and neither does a node
     ///   reading an unkeyed producer.
     /// - Otherwise fold what each input delivers ([`RunSchedule::delivery`]): a `Const`'s value +
-    ///   prepared `FsPath` content, a `Wire` producer's digest, or the unbound marker — plus, for
-    ///   a resource-typed input, the live identity of the referent behind the *delivered* value
+    ///   prepared `FsPath` content, a `Wire` producer's digest, or the unbound marker, plus, for a
+    ///   resource-typed input, the live identity of the referent behind the *delivered* value
     ///   ([`hash_bound_fs_path`](Self::hash_bound_fs_path)). A path not identified yet, a
-    ///   delivered value not resident yet, or a producer whose own key waits on one, is
-    ///   [`Stamp::Deferred`], and the run loop stamps the node again at its turn.
+    ///   delivered value not resident yet, or a producer whose key waits on one is
+    ///   [`Stamp::Deferred`]; the run loop stamps the node again at its turn.
     ///
-    /// A method on the cache because the slots and the path memo it folds are the cache's; the
-    /// *encoding* stays in `digest`, beside the [`DOMAIN`] versioning it.
+    /// The *encoding* stays in `digest`, beside the [`DOMAIN`] versioning it.
     pub(crate) fn node_digest(
         &self,
         program: &CompiledGraph,
@@ -490,14 +454,14 @@ impl RuntimeCache {
                             continue;
                         }
                     };
-                    // Digest then port index, both fixed-width, so consumers reading different
+                    // Digest then port index, both fixed-width, so consumers of different
                     // ports of one node fold apart.
                     hasher
                         .write_input_tag(InputTag::Wire)
                         .write_digest(&producer)
                         .write_pod(addr.port_idx);
-                    // The external state behind the *runtime value* is part of this node's key —
-                    // the Bind-side counterpart of the `Const` arm's fold.
+                    // The external state behind the runtime value is part of the key, like the
+                    // `Const` arm's fold.
                     if input.fs_path && self.hash_bound_fs_path(&mut hasher, addr).is_none() {
                         deferred = true;
                     }
@@ -512,13 +476,10 @@ impl RuntimeCache {
     }
 
     /// Fold the referent identity behind a **Bind-delivered** resource input, read off the
-    /// producer's resident slot, so a wired path re-keys its consumer like a const path does. An
-    /// unreadable value (producer not resident) is `None`, deferring the key; the run loop
-    /// stamps again at reach time, once producers settled and any disk-backed path producer was
-    /// hydrated. A mis-typed delivered value folds a distinct marker instead.
+    /// producer's resident slot. An unreadable value (producer not resident) is `None`, deferring
+    /// the key. A mis-typed delivered value folds a distinct marker instead.
     fn hash_bound_fs_path(&self, hasher: &mut DigestHasher, addr: OutputAddr) -> Option<()> {
-        // The *current* snapshot, so a value produced under an older digest
-        // cannot deliver a reference into this key.
+        // The current snapshot, so a value produced under an older digest cannot deliver here.
         let delivered = self.slots[addr.node_idx]
             .cur_snapshot()?
             .values()
@@ -536,12 +497,12 @@ impl RuntimeCache {
         Some(())
     }
 
-    /// Identify every executing node's filesystem paths in one off-thread
-    /// pass, before the digests that fold them are stamped.
+    /// Identify every executing node's filesystem paths in one off-thread pass, before the digests
+    /// that fold them are stamped.
     ///
     /// A prefetch, not a decision: a path that fails to stamp leaves its node's digest `None`, and
-    /// [`Self::restamp_and_hydrate`] re-stamps it at its own turn, where the failure belongs to
-    /// exactly one node.
+    /// [`Self::restamp_and_hydrate`] re-stamps it at its turn, where the failure belongs to one
+    /// node.
     pub(crate) async fn prepare(
         &mut self,
         program: &CompiledGraph,
@@ -552,8 +513,7 @@ impl RuntimeCache {
         self.identify(program, executing, cancel).await.ok();
     }
 
-    /// Identify every path `nodes` reads, in one off-thread pass. Adds to the run's memo —
-    /// [`Self::prepare`] starts a fresh one.
+    /// Identify every path `nodes` reads, in one off-thread pass, adding to the run's memo.
     async fn identify(
         &mut self,
         program: &CompiledGraph,
@@ -566,7 +526,7 @@ impl RuntimeCache {
         self.paths.walk_queued(cancel).await
     }
 
-    /// Queue the paths `node_idx` reads, skipping any this run already identified.
+    /// Queue the paths `node_idx` reads that this run has not identified.
     fn request_node_paths(&mut self, program: &CompiledGraph, node_idx: NodeIdx) {
         let e_node = &program[node_idx];
         if e_node.behavior != FuncBehavior::Pure {
@@ -575,8 +535,8 @@ impl RuntimeCache {
         for input in &program.inputs[e_node.inputs] {
             let paths = match &input.binding {
                 ExecBinding::Const(value) => value.as_fs_paths(),
-                // Any resident value, not only a current one: the run's digests are not stamped
-                // yet. Over-requesting costs one walk; under-requesting costs a node its pruning.
+                // Any resident value, not only a current one: digests are not stamped yet.
+                // Over-requesting costs one walk; under-requesting costs a node its pruning.
                 ExecBinding::Wire(address) if input.fs_path => self.slots[address.node_idx]
                     .output_values()
                     .and_then(|values| values.get(address.port_idx as usize))
@@ -591,12 +551,11 @@ impl RuntimeCache {
     }
 
     /// Identify one node's paths, stamp the digest they complete, and hydrate its value if that
-    /// digest now hits — the late second chance at reuse for a node whose digest the pre-run pass
-    /// could not fold because a wired path had no value yet.
+    /// digest hits: the late second chance at reuse for a node whose digest the pre-run pass could
+    /// not fold because a wired path had no value yet.
     ///
-    /// Returns what [`Self::hydrate_reuse`] does. Every path is declared by `node_idx` alone, so a
-    /// stamping failure is that node's: the caller fails it and the errored-upstream cascade takes
-    /// its dependents.
+    /// Returns what [`Self::hydrate_reuse`] does. A stamping failure is that node's alone: the
+    /// caller fails it and the errored-upstream cascade takes its dependents.
     pub(crate) async fn restamp_and_hydrate(
         &mut self,
         restamp: Restamp<'_>,
@@ -613,7 +572,7 @@ impl RuntimeCache {
         Ok(self.hydrate_reuse(program, node_idx, demand).await)
     }
 
-    /// The blob a disk-backed node with a digest reads and writes, named by stable id.
+    /// The blob a disk-backed node with a digest reads and writes.
     fn blob_target(&self, program: &CompiledGraph, node_idx: NodeIdx) -> Option<BlobTarget> {
         if !program[node_idx].cache.persists_to_disk() {
             return None;
@@ -623,14 +582,13 @@ impl RuntimeCache {
             .blob_target(program.program_ids[node_idx], digest)
     }
 
-    /// Whether an unchanged output can satisfy this run's exact demand — the verdict alone,
-    /// **without loading anything**, so the resolver can cut a producer cone without paying for a
-    /// decode. A node with no key never reuses.
+    /// Whether an unchanged output can satisfy this run's exact demand: the verdict alone,
+    /// **without loading anything**, so the resolver can cut a producer cone without a decode. A
+    /// node with no key never reuses.
     ///
     /// RAM reuse trusts residency ([`is_resident_hit`](Self::is_resident_hit)): a content digest
-    /// attests the value produced under it, however it came to be resident. Disk reuse is gated on
-    /// `persists_to_disk` (enforced in [`blob_target`](Self::blob_target)) and answered from the
-    /// blob header alone.
+    /// attests the value produced under it. Disk reuse is gated on `persists_to_disk` (in
+    /// [`blob_target`](Self::blob_target)) and answered from the blob header alone.
     pub(crate) async fn probe_reuse(
         &self,
         program: &CompiledGraph,
@@ -648,8 +606,7 @@ impl RuntimeCache {
         }
     }
 
-    /// Whether this node could be served without running it, and from where; shared by the
-    /// verdict and the load.
+    /// Whether this node could be served without running it, and from where.
     fn reuse_source(
         &self,
         program: &CompiledGraph,
@@ -662,13 +619,13 @@ impl RuntimeCache {
         self.blob_target(program, node_idx).map(ReuseSource::Blob)
     }
 
-    /// [`probe_reuse`](Self::probe_reuse)'s verdict, but leaving the value readable by the node's
-    /// consumers: a resident one needs no load, and a blob is decoded into the slot. The run loop
-    /// calls this when it *reaches* a reuse, so frontier decodes interleave with execution and a
-    /// reused value is released by the same last-read bookkeeping as a computed one.
+    /// [`probe_reuse`](Self::probe_reuse)'s verdict, but leaving the value readable by consumers:
+    /// a blob is decoded into the slot. The run loop calls this when it reaches a reuse, so
+    /// frontier decodes interleave with execution and a reused value is released by the same
+    /// last-read bookkeeping as a computed one.
     ///
-    /// [`ReuseOutcome::Missed`] when nothing loads: no usable blob, or one that stopped decoding
-    /// since the probe. The decode path deletes an undecodable blob, so the next run recomputes.
+    /// [`ReuseOutcome::Missed`] when nothing loads. The decode path deletes an undecodable blob,
+    /// so the next run recomputes.
     pub(crate) async fn hydrate_reuse(
         &mut self,
         program: &CompiledGraph,
@@ -693,13 +650,11 @@ impl RuntimeCache {
 
     /// Write the blob a value served from RAM owes.
     ///
-    /// A value kept in RAM and on disk is served from RAM without the disk being consulted, so nothing else
-    /// would notice that the write establishing its durability never landed (a missing codec, a
-    /// cache mode turned on after the value was resident). Only `invoke_node` stores, and a node
-    /// served from RAM does not invoke.
-    ///
-    /// The debt check is a field read, so a blob this engine already wrote costs no I/O: an event
-    /// loop executes on every tick.
+    /// A value kept in RAM and on disk is served from RAM without consulting the disk, so nothing
+    /// else would notice that the write establishing its durability never landed (a missing codec,
+    /// a cache mode turned on after the value was resident). Only `invoke_node` stores, and a node
+    /// served from RAM does not invoke. The debt check is a field read, so a blob already written
+    /// costs no I/O: an event loop executes on every tick.
     pub(crate) async fn settle_blob_debt(
         &mut self,
         program: &CompiledGraph,
@@ -709,14 +664,13 @@ impl RuntimeCache {
             return Ok(StoreOutcome::NothingOwed);
         }
         // `PreserveCovering`, not `KnownMiss`: the reuse verdict was about RAM, so a broader blob
-        // already on disk must survive. It also re-establishes the belief when the debt was only a
-        // gap in this engine's knowledge.
+        // already on disk must survive. This also re-establishes the belief.
         self.store_node(program, node_idx, StorePolicy::PreserveCovering)
             .await
     }
 
-    /// Write `node_idx`'s freshly-computed outputs to disk the moment it finishes, so a long run's
-    /// earlier caches are durable even if a later node errors or the run is cancelled.
+    /// Write `node_idx`'s freshly computed outputs to disk the moment it finishes, so earlier
+    /// caches are durable even if a later node errors or the run is cancelled.
     /// [`StorePolicy::KnownMiss`] publishes directly after resolution proved reuse impossible;
     /// [`StorePolicy::PreserveCovering`] first protects a broader blob when a maintenance flush
     /// has no such verdict.
@@ -724,11 +678,10 @@ impl RuntimeCache {
     /// Only writes a value current under the node's key: a value produced under a superseded
     /// digest must not overwrite the new digest's blob.
     ///
-    /// [`StoreOutcome::NothingOwed`] for a node with nothing to write: not disk-backed, holding no
-    /// snapshot current under its key, or whose last write failed, which waits for an install, a
-    /// new store or a flush. The slot is told the answer here rather than by each caller: a value
-    /// that stays resident is served from RAM on every later run, so this is the last moment
-    /// anything would notice a write that did not land.
+    /// [`StoreOutcome::NothingOwed`] for a node with nothing to write: not disk-backed, no
+    /// snapshot current under its key, or a last write that failed, which waits for an install, a
+    /// new store or a flush. The slot is told the answer here, the last moment anything would
+    /// notice a write that did not land.
     pub(crate) async fn store_node(
         &mut self,
         program: &CompiledGraph,
@@ -755,13 +708,11 @@ impl RuntimeCache {
         outcome
     }
 
-    /// Persist the resident values of `seeds` — [`evict`](Self::evict)'s
-    /// counterpart, for a node the host just made disk-backed while its value
-    /// was already in RAM.
+    /// Persist the resident values of `seeds`, [`evict`](Self::evict)'s counterpart for a node the
+    /// host just made disk-backed while its value was in RAM.
     ///
-    /// The named nodes alone, never their consumer cone: a blob changes nothing a consumer does,
-    /// whereas an eviction must take the cone so a surviving consumer does not reuse and prune
-    /// what was freed.
+    /// The named nodes alone, never their cone: a blob changes nothing a consumer does, whereas an
+    /// eviction must take the cone.
     pub(crate) async fn flush(
         &mut self,
         program: &CompiledGraph,
@@ -776,9 +727,8 @@ impl RuntimeCache {
         .await
     }
 
-    /// [`flush`](Self::flush) over the whole installed program — what a newly
-    /// attached [`DiskStore`] owes every value computed while it was
-    /// memory-only.
+    /// [`flush`](Self::flush) over the whole installed program: what a newly attached
+    /// [`DiskStore`] owes every value computed while memory-only.
     pub(crate) async fn flush_all(&mut self, program: &CompiledGraph) -> CacheFlushReport {
         self.flush_each(
             program,
@@ -788,12 +738,11 @@ impl RuntimeCache {
     }
 
     /// Store whichever of `nodes` are disk-backed and hold a value current under their stamped
-    /// digest — the shared body of the two flushes. Both tests are
-    /// [`store_node`](Self::store_node)'s own, so a node that is neither costs one
-    /// [`blob_target`](Self::blob_target) that answers `None`.
+    /// digest, the shared body of the two flushes. A node that is neither costs one
+    /// [`blob_target`](Self::blob_target) answering `None`.
     ///
     /// [`StorePolicy::PreserveCovering`] because a flush carries no reuse verdict: a blob that
-    /// already covers the snapshot must survive untouched.
+    /// already covers the snapshot must survive.
     async fn flush_each(
         &mut self,
         program: &CompiledGraph,
@@ -801,14 +750,14 @@ impl RuntimeCache {
     ) -> CacheFlushReport {
         let mut report = CacheFlushReport::default();
         for node_idx in nodes {
-            // Asked for, so a write that failed is tried again.
+            // Asked for, so a failed write is tried again.
             self.slots[node_idx].reconsider_blob();
             let outcome = self
                 .store_node(program, node_idx, StorePolicy::PreserveCovering)
                 .await;
             let program_id = program.program_ids[node_idx];
             match outcome {
-                // A node with nothing to write holds no value to persist; that is not a shortfall.
+                // A node with nothing to write holds no value to persist; not a shortfall.
                 Ok(
                     StoreOutcome::Published
                     | StoreOutcome::AlreadyCovered
@@ -830,8 +779,8 @@ impl RuntimeCache {
     }
 
     /// Release resident values that cannot be a future RAM hit under the installed program. Called
-    /// on install and after each run, so cache-mode downgrades, impure outputs, and superseded
-    /// snapshots do not wait for another execution to free RAM.
+    /// on install and after each run, so cache-mode downgrades, impure outputs and superseded
+    /// snapshots do not hold RAM until another execution.
     pub(crate) fn release_dead_outputs(&mut self, program: &CompiledGraph) {
         for (node_idx, e_node) in program.e_nodes.iter_indexed() {
             let Some(resident_len) = self.slots[node_idx].output_values().map(<[_]>::len) else {
@@ -866,7 +815,7 @@ pub(crate) mod internals {
     use crate::exec::idx::NodeIdx;
 
     impl RuntimeCache {
-        /// A first install of `program`; tests that reinstall name the outgoing one through
+        /// A first install of `program`; reinstalling tests name the outgoing one via
         /// [`RuntimeCache::reconcile`].
         pub(crate) fn install_for_test(&mut self, program: &CompiledGraph) {
             self.reconcile(&CompiledGraph::default(), program);
@@ -877,14 +826,13 @@ pub(crate) mod internals {
             &self.disk_store
         }
 
-        /// [`RuntimeCache::identify`] on this thread, without the blocking pool a test has no
-        /// runtime to reach.
+        /// [`RuntimeCache::identify`] on this thread, without the blocking pool.
         pub(crate) fn prepare_node_blocking(&mut self, program: &CompiledGraph, node_idx: NodeIdx) {
             self.prepare_nodes_blocking(program, [node_idx]).ok();
         }
 
-        /// [`RuntimeCache::prepare`]'s batching on this thread; hands back what production
-        /// discards, so a test can say whether the shared pass survived.
+        /// [`RuntimeCache::prepare`]'s batching on this thread; returns what production discards,
+        /// so a test can tell whether the shared pass survived.
         pub(crate) fn prepare_nodes_blocking(
             &mut self,
             program: &CompiledGraph,
@@ -901,7 +849,7 @@ pub(crate) mod internals {
             self.paths.key(path)
         }
 
-        /// Re-key `path` with at least `capacity` bytes reserved, so a test can tell the key apart.
+        /// Re-key `path` with at least `capacity` bytes reserved, so a test can tell keys apart.
         pub(crate) fn widen_path_key(&mut self, path: &str, capacity: usize) {
             self.paths.widen_key(path, capacity);
         }

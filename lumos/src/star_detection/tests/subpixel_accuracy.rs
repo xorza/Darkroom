@@ -1,7 +1,7 @@
 //! Sub-pixel shift-recovery accuracy on forward-model frames.
 //!
-//! Registration and stacking depend on recovering sub-pixel translations between exposures.
-//! These render a star field through the realistic [`Camera`], re-render it shifted by a known
+//! Registration and stacking depend on recovering sub-pixel translations between exposures. These
+//! render a star field through the realistic [`Camera`], re-render it shifted by a known
 //! [`Observation`] translation, and verify the detector's centroids recover that shift to well
 //! under 0.1 px.
 
@@ -15,8 +15,8 @@ use crate::registration::transform::Transform;
 use crate::star_detection::tests::{MATCH_RADIUS, detected_poss, synthetic_config, truth_poss};
 use common::USize2;
 
-/// Median per-axis shift between two matched detection catalogs (`shifted − reference`).
-/// The median over many stars averages down per-star centroid scatter.
+/// Median per-axis shift between two matched detection catalogs (`shifted − reference`); the
+/// median over many stars averages down per-star centroid scatter.
 fn median_shift(reference: &[DVec2], shifted: &[DVec2]) -> DVec2 {
     let pairs = match_catalogs(reference, shifted, MATCH_RADIUS);
     assert!(pairs.len() >= 10, "too few matched pairs: {}", pairs.len());

@@ -13,15 +13,14 @@ use crate::star_detection::star_detector::stages::prepared_frame::*;
 use common::USize2;
 use glam::USizeVec2;
 
-/// `image` reduced to one plane, as the measurement plane is before its sky goes.
 fn prepare(image: &LinearImage, pool: &DetectionResources) -> Pooled<Buffer2<f32>> {
     let mut plane = pool.acquire_f32();
     combine_channels(image, &mut plane);
     plane
 }
 
-/// Build a 16-pixel channel whose median is `center` and MAD is exactly `mad`
-/// (8 pixels at `center - mad`, 8 at `center + mad`).
+/// A 16-pixel channel with median `center` and MAD exactly `mad` (8 pixels at each of
+/// `center ∓ mad`).
 fn channel_with_mad(center: f32, mad: f32) -> Vec<f32> {
     let mut v = vec![center - mad; 8];
     v.extend(vec![center + mad; 8]);
@@ -61,17 +60,15 @@ fn prepare_with_star() {
     assert!((result[(32, 32)] - 0.9).abs() < 1e-6);
 }
 
-/// The measurement plane is never filtered, and the detection plane takes the 3×3 median only
-/// when the frame was interpolated. An isolated spike of 7/8 on a sky of 1/8 is what the median
-/// erases, since 8 of its 9 neighbours sit at the sky: the sky comes out exactly, the spike's
-/// residual is 3/4 on the measurement plane, and on the detection plane 0 after the median, 3/4
-/// without it.
+/// The measurement plane is never filtered; the detection plane takes the 3×3 median only when
+/// the frame was interpolated. An isolated spike of 7/8 on a sky of 1/8 is what the median erases
+/// (8 of its 9 neighbours sit at the sky): the sky comes out exactly, the spike's residual is 3/4
+/// on the measurement plane, and on the detection plane 0 after the median, 3/4 without it.
 #[test]
 fn the_median_filter_follows_interpolation() {
     #[derive(Debug)]
     struct Case {
         demosaic: Option<DemosaicProvenance>,
-        /// The spike on the detection plane.
         detected: f32,
     }
 
@@ -131,8 +128,7 @@ fn the_median_filter_follows_interpolation() {
 /// weights 1, 1 and 1/16, so 16/33, 16/33 and 1/33. A tiny σ does not overflow, since only the
 /// ratios enter. A channel with signal and no noise takes the whole weight, shared among such
 /// channels. A constant channel (`None`) weighs nothing: red alone of σ 0.25 beside two of one
-/// value takes it all, where reading their 0 as no noise gave them all of it; three constant
-/// channels share alike.
+/// value takes it all; three constant channels share alike.
 #[test]
 fn detection_weights_are_inverse_variances() {
     let all = |sigmas: [f32; 3]| inverse_variance_weights(sigmas.map(Some));
@@ -155,9 +151,9 @@ fn detection_weights_are_inverse_variances() {
     assert_eq!(inverse_variance_weights([None; 3]), [1.0 / 3.0; 3]);
 }
 
-/// A demosaiced frame's channel noise is its mosaic's, as its metadata states it, floored at the
-/// quantization σ, and a color of no measured noise is dead: σ 0.25, 0.5 and 0.0625 with a step of
-/// 0.125 read 0.25, 0.5 and 0.125; a color of σ 0 reads none.
+/// A demosaiced frame's channel noise is its mosaic's, floored at the quantization σ, and a color
+/// of no measured noise is dead: σ 0.25, 0.5 and 0.0625 with a step of 0.125 read 0.25, 0.5 and
+/// 0.125; a color of σ 0 reads none.
 #[test]
 fn a_demosaiced_frames_channel_noise_is_its_mosaics() {
     let mut image =
@@ -234,8 +230,8 @@ fn prepare_rgb_equal_noise_is_mean() {
 
 #[test]
 fn prepare_rgb_red_star_survives() {
-    // A star bright only in R must remain prominent in the detection plane. With equal weights the
-    // star peak lands at 1/3 of its R amplitude — far above Rec.709's 0.21× crush of red.
+    // A star bright only in R must stay prominent: with equal weights its peak lands at 1/3 of its
+    // R amplitude, far above Rec.709's 0.21× crush of red.
     let desc = PlanarDesc::new((4, 4), ChannelLayout::Rgb);
     let mut r = channel_with_mad(0.10, 0.01);
     r[5] = 0.90; // bright red star, off the symmetric background
@@ -255,17 +251,16 @@ fn prepare_rgb_red_star_survives() {
         out[5]
     );
 
-    // Green and blue of one value, a dead pair, hold nothing: red takes the whole weight, and the
-    // detection plane is red itself.
+    // Green and blue of one value, a dead pair, hold nothing: red takes the whole weight.
     let red_only = LinearImage::from_planar_channels(desc, vec![r, vec![0.0; 16], vec![0.0; 16]]);
     let out = prepare(&red_only, &pool);
     assert_eq!(out[5], 0.90);
 }
 
-/// Without decoder flags the test runs per channel at 0.95 of the ceiling: a
-/// star clipped in green alone, (0.6, 1.0, 0.6), is saturated, though its channels average
-/// 0.73; (0.9, 0.9, 0.9) is not. With decoder flags only the flags count, so a calibrated pixel
-/// that a flat lifted to 0.99 is not saturated, and a flagged one at 0.5 is.
+/// Without decoder flags the test runs per channel at 0.95 of the ceiling: a star clipped in
+/// green alone, (0.6, 1.0, 0.6), is saturated though its channels average 0.73; (0.9, 0.9, 0.9) is
+/// not. With decoder flags only the flags count: a calibrated pixel a flat lifted to 0.99 is not
+/// saturated, and a flagged one at 0.5 is.
 #[test]
 fn saturation_is_marked_per_channel_or_from_the_decoders_flags() {
     use crate::image::flags::pixel_flags::PixelFlags;
@@ -293,7 +288,7 @@ fn saturation_is_marked_per_channel_or_from_the_decoders_flags() {
     assert_eq!([mask.get(0), mask.get(1)], [false, true]);
 }
 
-/// A demosaiced frame of pure noise, as the demosaic correlates it: white noise of σ 0.01 on a sky
+/// A demosaiced frame of pure noise as the demosaic correlates it: white noise of σ 0.01 on a sky
 /// of 0.1 laid out as an RGGB mosaic and interpolated by RCD.
 fn demosaiced_noise(size: USize2, seed: u64) -> LinearImage {
     use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -321,15 +316,15 @@ fn demosaiced_noise(size: USize2, seed: u64) -> LinearImage {
     image
 }
 
-/// On a demosaiced frame of pure noise, the detection plane at FWHM 4 passes about
-/// the fraction of sky its threshold states, because its noise is measured on it: above 2σ the
-/// Gaussian tail is 0.02275. Filtered pixels are correlated over some 36 px at FWHM 4, so a 64-px
-/// tile holds about 110 independent samples, and its σ carries an 11% relative error. A threshold
-/// against a σ that errs both ways passes more than it states, by ½·k³·φ(k)·var = 11% at k = 2;
-/// the 768 × 768 frame's 16 000 independent samples add a standard deviation of 5%. The bound is
-/// 25%, the bias and 3 of those. Against the measurement plane's σ, which the white-noise
-/// normalization of the filter would carry over, the plane reads 1.6 times quieter than it is, and
-/// 2σ passes 4 times the stated sky (0.089).
+/// On a demosaiced frame of pure noise, the detection plane at FWHM 4 passes about the fraction of
+/// sky its threshold states, because its noise is measured on it: above 2σ the Gaussian tail is
+/// 0.02275. Filtered pixels are correlated over some 36 px at FWHM 4, so a 64-px tile holds about
+/// 110 independent samples and its σ carries an 11% relative error. A threshold against a σ that
+/// errs both ways passes more than it states, by ½·k³·φ(k)·var = 11% at k = 2; the 768 × 768
+/// frame's 16 000 independent samples add a standard deviation of 5%. The bound is 25%, the bias
+/// and 3 of those. Against the measurement plane's σ, which the filter's white-noise normalization
+/// would carry over, the plane reads 1.6 times quieter than it is, and 2σ passes 4 times the
+/// stated sky (0.089).
 #[test]
 fn the_detection_threshold_passes_the_sky_it_states() {
     let size = USize2::new(768, 768);
@@ -354,12 +349,12 @@ fn the_detection_threshold_passes_the_sky_it_states() {
     assert!(white > 3.0 * 0.02275, "{white}");
 }
 
-/// A 64 × 64 corner with no data, filled with the sky's 0.1, on white noise of σ
-/// 0.01: its tile is masked out of the mesh and filled from its neighbours, so the sky's σ there is
-/// the frame's, within 10%, five times what a 4096-sample MAD errs by, and not the fill's 0, which
-/// would sink the threshold onto the fill. No pixel of the corner joins a candidate: of the 12 288
-/// others a 4σ threshold passes about 0.4, and the bound of 10 lies far below the thousands a
-/// collapsed threshold passes.
+/// A 64 × 64 corner with no data, filled with the sky's 0.1, on white noise of σ 0.01: its tile is
+/// masked out of the mesh and filled from its neighbours, so the sky's σ there is the frame's,
+/// within 10% (five times what a 4096-sample MAD errs by), and not the fill's 0, which would sink
+/// the threshold onto the fill. No pixel of the corner joins a candidate: of the 12 288 others a
+/// 4σ threshold passes about 0.4, and the bound of 10 lies far below the thousands a collapsed
+/// threshold passes.
 #[test]
 fn pixels_with_no_data_stay_out_of_the_sky_and_the_threshold() {
     use crate::image::flags::pixel_flags::PixelFlags;

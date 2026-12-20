@@ -16,8 +16,8 @@ use crate::math::{ASINH_LOG_FROM, Math};
 use crate::u8x32::U8x32;
 use crate::u16x16::U16x16;
 
-/// Rows that put every special value against every other across the battery's pairs: signed
-/// zeros, NaN, infinities, subnormals, and ordinary values of both signs and many magnitudes.
+/// Rows that put every special value against every other: signed zeros, NaN, infinities,
+/// subnormals, and ordinary values of both signs and many magnitudes.
 const ROWS: [[f32; F32_LANES]; 4] = [
     [
         1.5,
@@ -505,9 +505,8 @@ fn same(a: f64, b: f64) -> bool {
     a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
 }
 
-/// Every hardware tier computes what `Portable` computes, op by op and lane by lane. Together
-/// with the `Portable` semantics pinned below, this is what makes a kernel's output the same on
-/// every CPU.
+/// Every hardware tier computes what `Portable` computes, op by op and lane by lane; with the
+/// `Portable` semantics pinned below, a kernel's output is the same on every CPU.
 #[test]
 fn every_tier_matches_portable_lane_for_lane() {
     let reference = Battery.run(Portable::new());
@@ -732,7 +731,6 @@ fn exp_is_accurate_across_the_normal_range() {
     }
 }
 
-/// The Isa a kernel ran on, by its type.
 #[derive(Debug)]
 struct IsaName;
 
@@ -1033,9 +1031,9 @@ fn exp_f32_exp_m1_f32_and_ln_1p_f32_are_accurate_across_their_range() {
     }
 }
 
-/// The integer ops on `Portable`, the model: a widen zero-extends, a narrow keeps each lane in its
-/// range, `mul_high` keeps the high half of the 32-bit product, and a round clamps and breaks a
-/// tie to the even neighbour.
+/// The integer ops on `Portable`, the model: a widen zero-extends, a narrow keeps each lane in
+/// range, `mul_high` keeps the high half of the 32-bit product, and a round clamps and ties to
+/// even.
 #[test]
 fn integer_ops_widen_narrow_and_round_as_specified() {
     let isa = Portable::new();

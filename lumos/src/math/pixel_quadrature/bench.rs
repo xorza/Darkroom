@@ -13,7 +13,6 @@ use crate::math::pixel_quadrature::{AnalyticProfile, PixelQuadrature};
 /// the highest.
 const ORDERS: [usize; 3] = [7, 11, 16];
 const STAMP: usize = 15;
-/// The f32 pixel-mean tolerance the star fits integrate to.
 const TOLERANCE: f64 = 1.0 / (1u64 << 25) as f64;
 
 pub(crate) fn atomic(c: &mut Criterion) {

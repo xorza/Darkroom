@@ -1,7 +1,7 @@
 //! [`SplineSegment`]: one interval of a natural cubic spline, the one evaluator the background
 //! mesh and its vector kernel share.
 
-/// One interval of a natural cubic spline between two nodes, ready to evaluate.
+/// One interval of a natural cubic spline between two nodes.
 ///
 /// Standard cubic spline formula (Numerical Recipes, SEP/SExtractor), at parameter `t` from the
 /// left node (0) to the right one (1):
@@ -13,9 +13,7 @@
 /// extrapolate.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SplineSegment {
-    /// Value at the left node (t = 0).
     pub(crate) f0: f32,
-    /// Value at the right node (t = 1).
     pub(crate) f1: f32,
     /// `h²/6 · d″` at the left node.
     pub(crate) a: f32,

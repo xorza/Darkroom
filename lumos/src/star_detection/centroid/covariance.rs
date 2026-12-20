@@ -1,8 +1,8 @@
 //! The second moments a star's shape is read from.
 //!
-//! FWHM and eccentricity both come from the intensity-weighted covariance of a stamp. Measuring it
-//! with a fixed window biases wide stars and clips narrow ones, so the window iterates toward the
-//! star's own width, and the 2×2 matrix that results is small enough to invert in closed form.
+//! FWHM and eccentricity both come from the intensity-weighted covariance of a stamp. A fixed
+//! window biases wide stars and clips narrow ones, so the window iterates toward the star's own
+//! width.
 
 use crate::math::fwhm;
 use crate::star_detection::centroid::stamp::StampAt;
@@ -24,7 +24,7 @@ impl Cov2 {
         self.xx * self.yy - self.xy * self.xy
     }
 
-    /// The FWHM of the circle of equal area — see [`fwhm::equal_area`].
+    /// The FWHM of the circle of equal area; see [`fwhm::equal_area`].
     pub(super) fn fwhm(self) -> f32 {
         fwhm::equal_area(self.det())
     }
@@ -44,15 +44,14 @@ impl Cov2 {
     }
 
     /// The covariance of the profile before the pixel integrated it: the moments of pixel samples
-    /// hold the profile convolved with the unit box, which adds the box's variance 1/12 on each
-    /// axis and nothing across them. Exact for unweighted moments. Through the Gaussian window, the
-    /// box's kurtosis leaves `1/(480·σ²)` px² on each axis to first order: 0.0009 at σ 1.5.
+    /// hold the profile convolved with the unit box, which adds its variance 1/12 on each axis and
+    /// nothing across them. Exact for unweighted moments. Through the Gaussian window, the box's
+    /// kurtosis leaves `1/(480·σ²)` px² on each axis to first order: 0.0009 at σ 1.5.
     ///
     /// Each principal variance loses the 1/12 and stops at 0, so an axis narrower than a pixel
     /// reads unresolved while the other keeps its width: a point is the zero matrix, a line a pixel
-    /// wide keeps its length and reads eccentricity 1. SExtractor and photutils meet the same
-    /// singular case by adding 1/12 to both axes, which here would report the pixel's width as the
-    /// PSF's on those sources alone.
+    /// wide keeps its length and reads eccentricity 1. SExtractor and photutils add 1/12 to both
+    /// axes in this singular case, which here would report the pixel's width as the PSF's.
     pub(super) fn less_pixel(self) -> Self {
         let trace = self.trace();
         let spread = (trace * trace - 4.0 * self.det()).max(0.0).sqrt();
@@ -81,7 +80,6 @@ impl Cov2 {
         }
     }
 
-    /// Inverse of the symmetric matrix, or `None` if (near-)singular.
     pub(super) const fn inverse(self) -> Option<Self> {
         let det = self.det();
         if det.abs() < 1e-12 {
@@ -97,19 +95,16 @@ impl Cov2 {
 
     /// Adaptive windowed second moments (SExtractor WIN style).
     ///
-    /// Weights the second moments by a circular Gaussian whose scale is iterated to
-    /// match the source (`σ_w² → trace(C)/2`), exponentially suppressing far-wing
-    /// noise, then deconvolves the window — `C = (C_obs⁻¹ − σ_w⁻²·I)⁻¹` — so the
-    /// result stays unbiased. Uses the unclamped signed residual less `offset`: the window already
-    /// kills the wings, so noise cancels instead of rectifying and inflating
-    /// eccentricity (the failure mode of plain signed moments over a fixed stamp).
+    /// Weights the second moments by a circular Gaussian whose scale iterates to match the source
+    /// (`σ_w² → trace(C)/2`), suppressing far-wing noise, then deconvolves the window,
+    /// `C = (C_obs⁻¹ − σ_w⁻²·I)⁻¹`, so the result stays unbiased. Uses the unclamped signed
+    /// residual less `offset`, the stamp's local sky: the window already kills the wings, so noise
+    /// cancels instead of rectifying and inflating eccentricity.
     ///
-    /// Returns the source covariance, or `None` if it never reaches a valid
-    /// positive-definite estimate (caller falls back to the plain moments).
+    /// Returns `None` if no valid positive-definite estimate is reached (the caller falls back to
+    /// the plain moments).
     ///
-    /// `offset` is the stamp's local sky left in the residual.
-    ///
-    /// The whole stamp must lie inside the frame: a position nearer the edge than its radius is the
+    /// The whole stamp must lie inside the frame; a position nearer the edge than its radius is the
     /// caller's bug, and panics.
     pub(super) fn windowed(stamp: StampAt<'_>, offset: f32, seed_sigma_sq: f64) -> Option<Self> {
         const MAX_ITERS: usize = 4;
@@ -123,7 +118,6 @@ impl Cov2 {
                 break;
             };
 
-            // Deconvolve the circular window: C = (C_obs⁻¹ − σ_w⁻²·I)⁻¹
             let Some(obs_inv) = moments.about_centre().inverse() else {
                 break;
             };

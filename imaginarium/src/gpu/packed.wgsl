@@ -6,7 +6,6 @@
 const NO_ALPHA: u32 = 0xffffffffu;
 const WORKGROUP_SIZE: u32 = 256u;
 
-// The value that stands for one: 255, 65535, or 1 for f32.
 fn full_scale(sample_byte_len: u32) -> f32 {
     switch sample_byte_len {
         case 1u: { return 255.0; }
@@ -15,7 +14,6 @@ fn full_scale(sample_byte_len: u32) -> f32 {
     }
 }
 
-// The element `shift` bits into `word`, in its own units.
 fn unpack(word: u32, shift: u32, sample_byte_len: u32) -> f32 {
     switch sample_byte_len {
         case 1u: { return f32((word >> shift) & 0xFFu); }

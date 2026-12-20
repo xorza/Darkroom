@@ -33,8 +33,7 @@ fn compute_psnr(a: &[f32], b: &[f32], max_val: f32) -> f64 {
     20.0 * (f64::from(max_val) / metrics::rms_diff(a, b)).libm_log10()
 }
 
-/// Normalized cross-correlation of two images, in [-1, 1] and 1 for a perfect one; 0 when either is
-/// flat.
+/// Normalized cross-correlation of two images, in [-1, 1]; 0 when either is flat.
 fn compute_ncc(a: &[f32], b: &[f32]) -> f64 {
     let n = a.len() as f64;
     let mean_a: f64 = a.iter().map(|&x| f64::from(x)).sum::<f64>() / n;
@@ -59,10 +58,9 @@ fn compute_ncc(a: &[f32], b: &[f32]) -> f64 {
     cov / (var_a.sqrt() * var_b.sqrt())
 }
 
-/// Per-method PSNR and NCC thresholds for roundtrip warp tests.
 type MethodThresholds = &'static [(InterpolationMethod, f64, f64)];
 
-/// A roundtrip warp test: a star field of `seed` warped by `forward` then by its inverse, whose
+/// A roundtrip warp test: a star field of `seed` warped by `forward` then its inverse, whose
 /// central region, `margin` pixels in from each edge, matches the original within per-method
 /// thresholds.
 #[derive(Debug, Clone, Copy)]
@@ -150,7 +148,6 @@ fn warp_similarity_roundtrip() {
 
 #[test]
 fn warp_affine_roundtrip() {
-    // Affine with slight differential scaling
     let angle_rad = 0.5_f64.to_radians();
     let (cos_a, sin_a) = (angle_rad.libm_cos(), angle_rad.libm_sin());
     let forward = Transform::affine([
@@ -196,9 +193,8 @@ fn warp_homography_roundtrip() {
 
 /// A wider kernel restores a sub-pixel roundtrip better: bilinear below Catmull-Rom, and each
 /// Lanczos order below the next. Catmull-Rom and Lanczos-2 share a 4-tap window and land within a
-/// fraction of a dB of each other, so they are not ordered against each other. The kernels are
-/// compared as linear filters, without the ringing clamp: beside a star it cuts the negative
-/// lobes, and the most from the widest kernel, which has the most to cut.
+/// fraction of a dB, so they are not ordered. The kernels are compared as linear filters, without
+/// the ringing clamp, which beside a star cuts the most from the widest kernel.
 #[test]
 fn interpolation_quality_ordering() {
     let ref_buf = star_field(USize2::new(256, 256), 30, 77777)
@@ -267,20 +263,17 @@ fn warp_preserves_output_metadata() {
         .warp(&image, &WarpTransform::from(transform))
         .image;
 
-    // Verify the input's metadata is carried into the warped output (warp only
-    // produces new pixel data).
+    // The input's metadata is carried into the output (warp only produces new pixel data).
     assert_eq!(warped.metadata.header.object, Some("M42".to_string()));
     assert_eq!(warped.metadata.header.exposure_time, Some(120.0));
 }
 
-/// The central regions of two images, row by row.
 #[derive(Debug)]
 struct CentralRegions {
     a: Vec<f32>,
     b: Vec<f32>,
 }
 
-/// The regions `margin` pixels in from each edge, clear of border artifacts.
 fn extract_central_region(a: &Buffer2<f32>, b: &Buffer2<f32>, margin: usize) -> CentralRegions {
     let size = a.size();
     debug_assert_eq!(size, b.size(), "two images of one size");
@@ -305,8 +298,8 @@ fn extract_central_region(a: &Buffer2<f32>, b: &Buffer2<f32>, margin: usize) -> 
 }
 
 /// The public `warp` samples through the SIP correction: it is the plane warp of the same
-/// `WarpTransform` bit for bit — whose positions are `T(p + c(p))` (see `RowPoss`' and
-/// `WarpTransform`'s tests) — for every method, on a field whose correction reaches past 0.1 px.
+/// `WarpTransform` bit for bit, whose positions are `T(p + c(p))` (see `RowPoss`' and
+/// `WarpTransform`'s tests), for every method, on a field whose correction reaches past 0.1 px.
 #[test]
 fn the_public_warp_samples_through_the_sip_correction() {
     use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};
@@ -358,8 +351,7 @@ fn the_public_warp_samples_through_the_sip_correction() {
 /// partially-covered bilinear border pixels back to the in-bounds average.
 #[test]
 fn warp_emits_coverage_and_renormalizes_bilinear_border() {
-    // Constant image so any darkening is unambiguous: a covered output pixel
-    // must read back exactly V.
+    // Constant image so any darkening is unambiguous.
     const V: f32 = 0.5;
     let size = USize2::new(16usize, 8usize);
     let image = LinearImage::from_interleaved(
@@ -367,9 +359,8 @@ fn warp_emits_coverage_and_renormalizes_bilinear_border() {
         vec![V; size.pixel_count()],
     );
 
-    // output(x,y) samples source (x + 2.5, y): columns 0..=12 are fully in
-    // bounds, column 13 is half-covered (its right bilinear tap is off the
-    // edge), columns 14..=15 fall entirely outside.
+    // output(x,y) samples source (x + 2.5, y): columns 0..=12 are fully in bounds, column 13 is
+    // half-covered (its right bilinear tap is off the edge), columns 14..=15 fall outside.
     let transform = Transform::translation(DVec2::new(2.5, 0.0));
     let config = WarpConfig {
         method: InterpolationMethod::Bilinear,
@@ -383,8 +374,8 @@ fn warp_emits_coverage_and_renormalizes_bilinear_border() {
     let at = |x: usize, y: usize| size.idx_of(USizeVec2::new(x, y));
 
     // Every row shares the column pattern. Two equal x taps have confidence 1²/(0.5² + 0.5²) = 2
-    // and one surviving tap 0.5²/0.5² = 1; a covered pixel — the half-covered column 13 too — is
-    // renormalized back to V, not darkened to 0.5·V. All dyadic, so exact.
+    // and one surviving tap 0.5²/0.5² = 1; a covered pixel, column 13 too, is renormalized back to
+    // V, not darkened to 0.5·V. All dyadic, so exact.
     for y in 0..size.height {
         for x in 0..size.width {
             let expected = match x {
@@ -412,8 +403,8 @@ fn warp_renormalizes_lanczos_edges_and_emits_coverage() {
         vec![V; size.pixel_count()],
     );
 
-    // src = (x + 3.5, y): a Lanczos3 (6-tap) kernel reaches off the right edge
-    // for x ≳ 26 and lands entirely outside by x = 31.
+    // src = (x + 3.5, y): a Lanczos3 kernel reaches off the right edge for x ≳ 26 and lands
+    // outside by x = 31.
     let transform = Transform::translation(DVec2::new(3.5, 0.0));
     let config = WarpConfig {
         method: InterpolationMethod::Lanczos3,
@@ -427,7 +418,7 @@ fn warp_renormalizes_lanczos_edges_and_emits_coverage() {
     let at = |x: usize, y: usize| size.idx_of(USizeVec2::new(x, y));
     let y = 4;
 
-    // Interior: every kernel tap is in bounds, so the magnitude support fraction is 1 exactly.
+    // Interior: every kernel tap is in bounds, so the support fraction is 1 exactly.
     assert_eq!(cov[at(10, y)], 1.0);
     // Far past the edge: every tap is outside.
     assert_eq!(cov[at(31, y)], 0.0, "column 31 is fully extrapolated");

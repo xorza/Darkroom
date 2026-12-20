@@ -14,9 +14,8 @@ struct FrameOutputs {
     frame_no: i64,
 }
 
-/// The frame source, and the invoker holding the event state its FPS event
-/// reads. One per test, since a frame counter that restarted between calls
-/// would be a different node.
+/// The frame source, and the invoker holding the event state its FPS event reads. One per test,
+/// as a frame counter that restarted between calls would be a different node.
 #[derive(Debug)]
 struct FrameSource {
     func: Func,
@@ -44,8 +43,7 @@ impl FrameSource {
         })
     }
 
-    /// A task awaiting the FPS event, over the state this source's executions
-    /// write.
+    /// A task awaiting the FPS event, over the state this source's executions write.
     fn fps_event(&self) -> JoinHandle<()> {
         let event = self.func.event_lambdas()[1].clone();
         let state = self.node.event_state();
@@ -82,8 +80,8 @@ async fn fps_event_throttles_without_source_reexecution_and_preserves_delta_cloc
 /// Re-executing the source must not postpone a waiting FPS event.
 ///
 /// `last_fps_emit` is stamped by the event callback alone: if the lambda stamped it too, every
-/// source execution would restart the countdown and an `Always` subscriber re-executing the
-/// source faster than the period would starve the FPS event with no error.
+/// execution would restart the countdown and an `Always` subscriber re-executing faster than the
+/// period would starve the FPS event with no error.
 ///
 /// Hand-traced at 2 Hz (500 ms period): the tick is armed at t=0, the source re-executes at
 /// t=250 and t=400, and the event must still fire at t=500 rather than 750 and 900.
@@ -104,10 +102,9 @@ async fn source_reexecution_does_not_postpone_a_waiting_fps_event() {
         assert!(!tick.is_finished(), "the event is not due yet at t={at}ms");
     }
 
-    // t=500: the deadline the event was armed for. Asserted *at* that instant, not by awaiting
-    // the handle: `start_paused` auto-advances the clock when the runtime goes idle, so a
-    // postponed event still fires eventually. Yielding keeps the main task runnable, which holds
-    // the auto-advance off.
+    // t=500: the deadline the event was armed for. Asserted at that instant, not by awaiting the
+    // handle: `start_paused` auto-advances the clock when the runtime goes idle, so a postponed
+    // event would still fire eventually. Yielding keeps the main task runnable, holding that off.
     time::advance(Duration::from_millis(100)).await;
     for _ in 0..8 {
         task::yield_now().await;

@@ -13,7 +13,7 @@ use crate::data::data_type::{DataType, Strictness};
 use crate::data::ram_usage::RamUsage;
 
 /// A value of a type the library registered, carried between nodes behind an `Arc`. `Any` as a
-/// supertrait upcasts it for a downcast, as Rust 1.86's trait upcasting allows. Its own type id is
+/// supertrait upcasts it for a downcast (Rust 1.86's trait upcasting). Its type id is
 /// [`Self::custom_type_id`], never `type_id`, which `Any` names for std's.
 pub trait CustomValue: Any + Send + Sync + Display {
     fn custom_type_id(&self) -> CustomTypeId;
@@ -24,7 +24,7 @@ pub trait CustomValue: Any + Send + Sync + Display {
 }
 
 impl dyn CustomValue {
-    /// The value as a `T`, if it is one, as `dyn Error::downcast_ref` reads an error.
+    /// The value as a `T`, if it is one, as `dyn Error::downcast_ref` does.
     pub fn downcast_ref<T: CustomValue>(&self) -> Option<&T> {
         let any: &dyn Any = self;
         any.downcast_ref()
@@ -99,11 +99,10 @@ impl DynamicValue {
         }
     }
 
-    /// Whether a lambda may leave this value on an output declared `data_type`: what a
-    /// consumer's read of it as declared takes. A scalar of the coercion class, a constant of the
-    /// kind, a custom value of the type, anything for `Any`; nothing written, which a demand check
-    /// catches apart. An enum's variant is not checked: a run holds no registry. A method of the
-    /// value, as the type knows nothing of a run's values.
+    /// Whether a lambda may leave this value on an output declared `data_type`: a scalar of the
+    /// coercion class, a constant of the kind, a custom value of the type, anything for `Any`.
+    /// An enum's variant is not checked, as a run holds no registry. A method of the value, as the
+    /// type knows nothing of a run's values.
     pub(crate) fn fits(&self, data_type: DataType) -> bool {
         match self {
             Self::Unbound => true,
@@ -149,47 +148,43 @@ impl DynamicValue {
         Arc::try_unwrap(typed).map_err(|shared| Self::Custom(shared))
     }
 
-    /// The value of a required input declared `Float` (or any scalar the
-    /// declaration coerces).
+    /// The value of a required input declared `Float` (or any scalar the declaration coerces).
     ///
-    /// The `required_*` reads state what the load contract guarantees a
-    /// lambda: a graph holds only admitted wiring, and a node runs only with
-    /// every required input bound to a value of its declared type. A lambda reading a required input as declared cannot
-    /// fail; one that panics here read a port as a type it does not declare.
+    /// The `required_*` reads rely on the load contract: a node runs only with every required
+    /// input bound to a value of its declared type, so a lambda reading one as declared cannot
+    /// fail. A panic here means a port was read as a type it does not declare.
     #[track_caller]
     pub fn required_f64(&self) -> f64 {
         self.as_f64().unwrap_or_else(|| self.misread("a number"))
     }
 
-    /// The value of a required input declared `Int`. See [`required_f64`](Self::required_f64).
+    /// The value of a required input declared `Int`; see [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_i64(&self) -> i64 {
         self.as_i64().unwrap_or_else(|| self.misread("an integer"))
     }
 
-    /// The value of a required input declared `Bool`. See [`required_f64`](Self::required_f64).
+    /// The value of a required input declared `Bool`; see [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_bool(&self) -> bool {
         self.as_bool().unwrap_or_else(|| self.misread("a boolean"))
     }
 
-    /// The value of a required input declared `String`. See [`required_f64`](Self::required_f64).
+    /// The value of a required input declared `String`; see [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_string(&self) -> &str {
         self.as_string().unwrap_or_else(|| self.misread("a string"))
     }
 
-    /// The variant of a required input declared `Enum`. See [`required_f64`](Self::required_f64).
+    /// The variant of a required input declared `Enum`; see [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_enum(&self) -> &str {
         self.as_enum()
             .unwrap_or_else(|| self.misread("an enum variant"))
     }
 
-    /// The variant of a required input declared `Enum`, parsed as `T`. The
-    /// load and the edit gate admitted the variant against the enum type's
-    /// names, so this
-    /// holds for a `T` that reads those names. See
+    /// The variant of a required `Enum` input, parsed as `T`. The load and the edit gate admitted
+    /// the variant against the enum's names, so this holds for a `T` that reads them; see
     /// [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_enum_as<T: FromStr>(&self) -> T {
@@ -198,21 +193,21 @@ impl DynamicValue {
             .unwrap_or_else(|_unread| self.misread(any::type_name::<T>()))
     }
 
-    /// The path of a required input declared a directory or a file taken one at a time. See
+    /// The path of a required directory or file input taken one at a time; see
     /// [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_fs_path(&self) -> &str {
         self.as_fs_path().unwrap_or_else(|| self.misread("a path"))
     }
 
-    /// The paths of a required input declared a file taken several at a time. See
+    /// The paths of a required file input taken several at a time; see
     /// [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_fs_paths(&self) -> &[String] {
         self.as_fs_paths().unwrap_or_else(|| self.misread("paths"))
     }
 
-    /// The value of a required input declared `Custom` as `T`. See
+    /// The value of a required input declared `Custom` as `T`; see
     /// [`required_f64`](Self::required_f64).
     #[track_caller]
     pub fn required_custom<T: CustomValue>(&self) -> &T {
@@ -297,7 +292,6 @@ mod tests {
     #[derive(Debug)]
     struct Tag(&'static str);
 
-    /// An enum whose parse reads one name, `auto`.
     #[derive(Debug, PartialEq)]
     enum Pick {
         Auto,
@@ -377,9 +371,8 @@ mod tests {
         assert_eq!(DynamicValue::Unbound.to_string(), "-");
     }
 
-    /// Each required read returns a value of its declared kind, a scalar
-    /// coerced the way the declaration's coercion class allows, and panics,
-    /// naming the misread, on anything else.
+    /// Each required read returns its declared kind (a scalar coerced per the declaration's
+    /// class) and panics naming the misread on anything else.
     #[test]
     fn required_reads_return_the_declared_kind_and_name_a_misread() {
         assert_eq!(DynamicValue::from(3i64).required_f64(), 3.0);
@@ -439,8 +432,7 @@ mod tests {
             DynamicValue::Unbound
         ));
 
-        // Another type's downcast misses, and the debug form names the library's type id, not
-        // std's, which `Any::type_id` would give.
+        // Another type's downcast misses; the debug form names the library's type id, not std's.
         let tag = DynamicValue::from_custom(Tag("t"));
         assert!(tag.as_custom::<UnknownPick>().is_none());
         assert!(matches!(

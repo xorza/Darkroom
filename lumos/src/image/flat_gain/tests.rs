@@ -54,8 +54,8 @@ fn a_node_is_its_colors_mean_gain() {
 /// symmetric window 2..=6 to 1.5, the edge nodes their clipped windows, 1.125 over 0..=2 and 1.875
 /// over 6..=8. Between nodes the gain is their line, 1.3125 at x = 2 and 1.6875 at x = 6; past the
 /// grid it holds the outermost node. Warped by a shift of 4 pixels, output node 0 reads the source
-/// at x = 4 and output node 1 the source's last node; the last output node, past the source, holds
-/// that too. Each gain is `1/f` of an f32 `f`, within 1e-7 of the line.
+/// at x = 4, output node 1 the source's last node, and the last, past the source, holds that too.
+/// Each gain is `1/f` of an f32 `f`, within 1e-7 of the line.
 #[test]
 fn the_gain_is_bilinear_between_nodes_and_moves_with_the_warp() {
     let size = USize2::new(9, 9);
@@ -87,8 +87,8 @@ fn the_gain_is_bilinear_between_nodes_and_moves_with_the_warp() {
     }
 
     // Three channels of 3 × 3 nodes, each its own ramp down the rows, warped by 4 pixels down:
-    // every output node of every channel reads its own channel one node row lower, exactly, and
-    // the last row, past the source, holds the source's last.
+    // every output node reads its own channel one node row lower, and the last row holds the
+    // source's last.
     let ramps = (1..=3)
         .map(|channel| Buffer2::from_fn((3, 3), |at| (10 * channel + 3 * at.y + at.x) as f32))
         .collect();
@@ -107,9 +107,9 @@ fn the_gain_is_bilinear_between_nodes_and_moves_with_the_warp() {
     }
 }
 
-/// A record reads back as a gain only when its size is an image's: a zero side has no grid and an
-/// overflowing one no pixel count, and both are refused before either is computed. A 5×5 record of
-/// one channel has a 2×2 grid, and reads back with the four nodes it stored.
+/// A record reads back as a gain only when its size is an image's: a zero side and an overflowing
+/// one are refused before either is computed. A 5×5 record of one channel has a 2×2 grid, and
+/// reads back with the four nodes it stored.
 #[test]
 fn a_record_of_no_image_size_is_refused() {
     let record = |width, height, nodes: usize| FlatGainRecord {
@@ -129,10 +129,10 @@ fn a_record_of_no_image_size_is_refused() {
     assert_eq!(gain.nodes[0].pixels(), &[1.5; 4]);
 }
 
-/// A gain's key is the blake3 digest of its size, its channel count and its nodes, each value
-/// little-endian, whatever the machine: a 9×9 mono gain of 3×3 nodes hashes the three sizes as
-/// `u64` and the 9 nodes as `f32`. An equal gain has the key, one node apart another, and the key
-/// reads back from its 64 hex digits.
+/// A gain's key is the blake3 digest of its size, channel count and nodes, each value
+/// little-endian: a 9×9 mono gain of 3×3 nodes hashes the three sizes as `u64` and the 9 nodes as
+/// `f32`. An equal gain has the key, one node apart another, and the key reads back from its 64
+/// hex digits.
 #[test]
 fn a_gain_is_known_by_its_little_endian_digest() {
     let divisor = Buffer2::from_fn((9, 9), |at| 0.5 + 0.02 * (at.x * 9 + at.y) as f32);

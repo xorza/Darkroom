@@ -7,12 +7,11 @@ use crate::bg_mesh::tile_stats::{ColorSites, TileInput, TileScratch, TileStats};
 use crate::bit_buffer2::BitBuffer2;
 use crate::scratch_pool::ScratchPool;
 
-/// The σ-clip passes of each tile a mesh measures by default, for the sky of a frame and the
-/// samples of a gradient alike.
+/// The default σ-clip passes of each tile a mesh measures.
 pub(crate) const DEFAULT_SIGMA_CLIP_MAX_ITERATIONS: usize = 3;
 
-/// The buffers a tile mesh is measured in: the grid itself, the median filter's second grid, and
-/// each worker's tile scratch.
+/// The buffers a tile mesh is measured in: the grid, the median filter's second grid, and each
+/// worker's tile scratch.
 #[derive(Debug, Default)]
 pub(crate) struct MeshWorkspace {
     grid: Option<BgMesh>,
@@ -20,17 +19,15 @@ pub(crate) struct MeshWorkspace {
     tile_scratch: ScratchPool<TileScratch>,
 }
 
-/// How a mesh cuts and measures its tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MeshParams {
     pub(crate) tile_size: usize,
-    /// The σ-clip passes of each tile.
     pub(crate) sigma_clip_max_iterations: usize,
     pub(crate) median_filter: MedianFilter,
 }
 
-/// Whether each tile takes the median of its 3×3 neighbourhood, which keeps a tile a bright object
-/// spoiled from reaching the background.
+/// Whether each tile takes the median of its 3×3 neighbourhood, so a tile a bright object spoiled
+/// does not reach the background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MedianFilter {
     Apply,
@@ -38,7 +35,7 @@ pub(crate) enum MedianFilter {
 }
 
 impl MeshWorkspace {
-    /// The tile grid of `pixels` with its statistics, leaving out the pixels `mask` sets: of the
+    /// The tile grid of `pixels` with its statistics, leaving out the pixels `mask` sets, over the
     /// photosites of `color` alone when given.
     pub(crate) fn measure(
         &mut self,
@@ -104,7 +101,6 @@ pub(crate) mod internals {
     use crate::bit_buffer2::BitBuffer2;
 
     impl BgMesh {
-        /// The mesh [`MeshWorkspace::measure`] measures, in a workspace of its own.
         pub(crate) fn computed(
             pixels: &Buffer2<f32>,
             mask: Option<&BitBuffer2>,

@@ -1,12 +1,10 @@
-//! [`TestGraph`]: an authoring graph and the library it resolves against,
-//! built together and addressed by **name**.
+//! [`TestGraph`]: an authoring graph and the library it resolves against, built together and
+//! addressed by **name**.
 //!
-//! A node *is* its declaration: [`add`](TestGraph::add) mints both, ids stay internal, and
-//! every later call names the node the way the test thinks of it.
-//!
-//! **One func per node.** Two nodes never share a declaration unless a test asks with
-//! [`instance`](TestGraph::instance), so `edit_func` changes what one
-//! node declares, including inside [`sample`](TestGraph::sample).
+//! A node *is* its declaration: [`add`](TestGraph::add) mints both and ids stay internal. Two
+//! nodes never share a declaration unless a test asks with [`instance`](TestGraph::instance), so
+//! `edit_func` changes what one node declares, including inside
+//! [`sample`](TestGraph::sample).
 
 use std::sync::Arc;
 
@@ -58,12 +56,10 @@ impl TestGraph {
         Self::default()
     }
 
-    /// What the main graph's nodes resolve against.
     pub fn scope(&self) -> Scope<'_> {
         self.graphs.scope(&self.library, GraphId::Main)
     }
 
-    /// The main graph, which the names here answer for.
     pub const fn graph(&self) -> &Graph {
         self.graphs.main()
     }
@@ -139,12 +135,9 @@ impl TestGraph {
         self.graph_mut().detach_node(node_id)
     }
 
-    /// The stock five-node fixture for tests about the engine rather than a topology.
-    ///
-    /// `get_a`/`get_b` → `sum`, then `sum` and `get_b` → `mult`, then `mult` →
-    /// the `Print` sink. Everything retains in RAM, so a second run exercises
-    /// cross-run reuse; only `Print` is impure, so it is the one node a second
-    /// run re-executes.
+    /// The stock five-node fixture for tests about the engine: `get_a`/`get_b` → `sum`, then `sum`
+    /// and `get_b` → `mult`, then `mult` → the `Print` sink. Everything retains in RAM, so a
+    /// second run exercises cross-run reuse; only `Print` is impure and re-executes.
     pub fn sample() -> Self {
         Self::sample_values(1, 11)
     }
@@ -216,13 +209,11 @@ impl TestGraph {
         InputPort::new(self.id(name), id)
     }
 
-    /// `name`'s output at position `idx`; see [`Self::input`].
     pub fn output(&self, name: &str, idx: usize) -> OutputPort {
         let id = self.decl(name).outputs()[idx].id;
         OutputPort::new(self.id(name), id)
     }
 
-    /// `name`'s event at position `idx`; see [`Self::input`].
     pub fn event_port(&self, name: &str, idx: usize) -> EventPort {
         let id = self
             .decl(name)
@@ -233,17 +224,14 @@ impl TestGraph {
         EventPort::new(self.id(name), id)
     }
 
-    /// What `name` declares.
     fn decl(&self, name: &str) -> NodeDecl<'_> {
         self.scope().decl(self.node(name))
     }
 
-    /// Put a literal on `consumer`'s input `input`.
     pub fn constant(&mut self, consumer: &str, input: usize, value: impl Into<ConstValue>) {
         self.set(consumer, input, Binding::Const(value.into()));
     }
 
-    /// Leave `consumer`'s input `input` with nothing on it.
     pub fn unbind(&mut self, consumer: &str, input: usize) {
         self.set(consumer, input, None);
     }
@@ -280,7 +268,6 @@ impl TestGraph {
             .expect("a named node has a body") = mode;
     }
 
-    /// Put every node on one cache mode.
     pub fn cache_all(&mut self, mode: CacheMode) {
         for &node_id in self.ids.values() {
             *self
@@ -376,7 +363,6 @@ impl TestGraph {
     }
 }
 
-/// The number the port at `idx` of its side takes: its position from 1.
 fn number(idx: usize) -> u32 {
     u32::try_from(idx + 1).expect("a fixture declares fewer than 2³² ports a side")
 }
@@ -458,7 +444,6 @@ impl NodeSpec {
         self
     }
 
-    /// The [`CacheMode`] nodes of this func start at.
     #[must_use]
     pub fn cache(mut self, mode: CacheMode) -> Self {
         self.func = self.func.default_cache_mode(mode);
@@ -495,7 +480,6 @@ impl NodeSpec {
         self.push_input(|name| InputDecl::optional(name, data_type).default(value.into()))
     }
 
-    /// The next input, named `in{idx}` and numbered `idx + 1`.
     fn push_input(mut self, input: impl FnOnce(String) -> InputDecl) -> Self {
         let idx = self.func.decl_mut().ports.inputs.len();
         self.func = self.func.input(number(idx), input(format!("in{idx}")));
@@ -587,13 +571,11 @@ impl NodeSpec {
             })
     }
 
-    /// [`arith`](Self::arith) adding its inputs, identity `0`.
     #[must_use]
     pub fn sum(self) -> Self {
         self.arith(0, |a, b| a + b)
     }
 
-    /// [`arith`](Self::arith) multiplying its inputs, identity `1`.
     #[must_use]
     pub fn mult(self) -> Self {
         self.arith(1, |a, b| a * b)
@@ -606,10 +588,8 @@ impl NodeSpec {
         self.lambda(failing_lambda(message))
     }
 
-    /// A sink that logs whatever reaches it, readable back off the run's log lines.
-    ///
-    /// **Declares its own port**: one required `Any` input, the one it logs. An input declared
-    /// before this is left unfed, which blocks the node.
+    /// A sink that logs whatever reaches it. **Declares its own port**: one required `Any` input,
+    /// the one it logs. An input declared before this is left unfed, which blocks the node.
     #[must_use]
     pub fn records(self) -> Self {
         self.sink().input(DataType::Any).lambda(async_lambda!(

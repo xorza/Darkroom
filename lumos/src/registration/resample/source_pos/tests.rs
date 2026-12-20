@@ -40,8 +40,7 @@ fn within_splits_inside_the_footprint_only() {
 }
 
 /// The fraction keeps its precision where the position would not: at x = 6000.123, f32 spacing
-/// is 4.9e-4, so a position narrowed first lands on 6000.123047 and loses 4.7e-5 of its
-/// fraction, while the f64 split keeps 0.123 to f32's 7.5e-9 at that magnitude.
+/// is 4.9e-4, so narrowing first loses 4.7e-5 of the fraction; the f64 split keeps 0.123 to 7.5e-9.
 #[test]
 fn the_fraction_is_split_before_it_is_narrowed() {
     let p = SourcePos::within(DVec2::new(6000.123, 2.0), USize2::new(8000, 4)).unwrap();

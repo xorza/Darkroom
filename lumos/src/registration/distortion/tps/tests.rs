@@ -1,10 +1,7 @@
-//! Tests for thin-plate spline distortion modeling.
-
 use std::f64::consts::E;
 
 use crate::registration::distortion::tps::*;
 
-/// Standard 4-corner + center source grid on [0,100]x[0,100].
 fn square_source_5() -> Vec<DVec2> {
     vec![
         DVec2::new(0.0, 0.0),
@@ -15,7 +12,6 @@ fn square_source_5() -> Vec<DVec2> {
     ]
 }
 
-/// Standard 4-corner source grid on [0,100]x[0,100].
 pub(super) fn square_source_4() -> Vec<DVec2> {
     vec![
         DVec2::new(0.0, 0.0),
@@ -25,12 +21,11 @@ pub(super) fn square_source_4() -> Vec<DVec2> {
     ]
 }
 
-/// How far a fit may miss what it reproduces exactly — its control points, and anywhere for an
+/// How far a fit may miss what it reproduces exactly: its control points, and anywhere for an
 /// affine map, which a thin-plate spline holds in its affine part with no bending. The solve on a
 /// few dozen points with coordinates up to 1000 px rounds to ~1e-13 px; 1e-9 holds it.
 pub(super) const EXACT_PX: f64 = 1e-9;
 
-/// Assert that `got` lies within `tol` of `expected` on each axis.
 #[track_caller]
 pub(super) fn assert_near(got: DVec2, expected: DVec2, tol: f64) {
     assert!(
@@ -39,7 +34,6 @@ pub(super) fn assert_near(got: DVec2, expected: DVec2, tol: f64) {
     );
 }
 
-/// Fit a TPS without regularization; the fit must succeed.
 pub(super) fn fit_default(source: &[DVec2], target: &[DVec2]) -> ThinPlateSpline {
     ThinPlateSpline::fit(
         source,
@@ -51,7 +45,6 @@ pub(super) fn fit_default(source: &[DVec2], target: &[DVec2]) -> ThinPlateSpline
     .unwrap()
 }
 
-/// Verify that all control points are interpolated exactly (within [`EXACT_PX`]).
 fn assert_control_points_exact(tps: &ThinPlateSpline, source: &[DVec2], target: &[DVec2]) {
     for (i, (&src, &tgt)) in source.iter().zip(target.iter()).enumerate() {
         let t = tps.transform(src);
@@ -62,20 +55,17 @@ fn assert_control_points_exact(tps: &ThinPlateSpline, source: &[DVec2], target: 
     }
 }
 
-/// Test TPS kernel U(r) = r^2 * ln(r) at key values with hand-computed results.
 #[test]
 fn tps_kernel_known_values() {
     // U(0) = 0 by convention (limit as r -> 0)
     assert_eq!(tps_kernel(0.0), 0.0);
 
-    // Very small r below threshold 1e-10 should return 0
     assert_eq!(tps_kernel(1e-15), 0.0);
     assert_eq!(tps_kernel(1e-11), 0.0);
 
     // At the threshold boundary: 1e-10 should return ~0 (may have tiny FP noise)
     assert!(tps_kernel(1e-10).abs() < 1e-15);
 
-    // U(1) = 1^2 * ln(1) = 1 * 0 = 0
     assert!((tps_kernel(1.0)).abs() < 1e-15);
 
     // U(e) = e^2 * ln(e) = e^2 * 1 = e^2 = 7.389056098...
@@ -97,21 +87,17 @@ fn tps_kernel_known_values() {
     assert!((tps_kernel(10.0) - expected_10).abs() < 1e-10);
 }
 
-/// Verify U(r) is negative for 0 < r < 1 and positive for r > 1.
 #[test]
 fn tps_kernel_sign() {
-    // For r in (0, 1): r^2 > 0 and ln(r) < 0, so U(r) < 0
     assert!(tps_kernel(0.01) < 0.0);
     assert!(tps_kernel(0.5) < 0.0);
     assert!(tps_kernel(0.999) < 0.0);
 
-    // For r > 1: r^2 > 0 and ln(r) > 0, so U(r) > 0
     assert!(tps_kernel(1.001) > 0.0);
     assert!(tps_kernel(2.0) > 0.0);
     assert!(tps_kernel(100.0) > 0.0);
 }
 
-/// Test normalization with a simple square bounding box.
 #[test]
 fn compute_normalization_square() {
     let points = vec![
@@ -121,7 +107,6 @@ fn compute_normalization_square() {
         DVec2::new(100.0, 100.0),
     ];
     let norm = compute_normalization(&points);
-    // Bounding box: [0,100] x [0,100]
     // center = (50, 50), scale = max(100, 100) / 2 = 50
     assert_eq!(norm, PointNormalization::new(DVec2::new(50.0, 50.0), 50.0));
 
@@ -135,7 +120,6 @@ fn compute_normalization_square() {
     assert_near(norm.denormalize_delta(DVec2::new(0.5, -1.0)), delta, 1e-12);
 }
 
-/// Test normalization with a rectangular bounding box (wider than tall).
 #[test]
 fn compute_normalization_rectangle() {
     let points = vec![
@@ -161,7 +145,6 @@ fn compute_normalization_rectangle() {
     );
 }
 
-/// Test normalization with coincident points (degenerate case).
 #[test]
 fn compute_normalization_coincident() {
     let points = vec![
@@ -170,13 +153,11 @@ fn compute_normalization_coincident() {
         DVec2::new(42.0, 17.0),
     ];
     let norm = compute_normalization(&points);
-    // All points identical, range = (0, 0), scale falls back to 1.0
     assert_eq!(norm, PointNormalization::new(DVec2::new(42.0, 17.0), 1.0));
     // With scale 1 the mapping is a pure translation, so the points land on the origin.
     assert_near(norm.normalize(points[0]), DVec2::ZERO, 1e-12);
 }
 
-/// Empty input returns None.
 #[test]
 fn tps_fit_empty() {
     assert!(
@@ -191,7 +172,6 @@ fn tps_fit_empty() {
     );
 }
 
-/// One point returns None (need >= 3).
 #[test]
 fn tps_fit_one_point() {
     let s = vec![DVec2::new(5.0, 5.0)];
@@ -208,7 +188,6 @@ fn tps_fit_one_point() {
     );
 }
 
-/// Two points returns None (need >= 3).
 #[test]
 fn tps_fit_two_points() {
     let s = vec![DVec2::new(0.0, 0.0), DVec2::new(100.0, 100.0)];
@@ -271,7 +250,6 @@ fn tps_fit_collinear_returns_none() {
     );
 }
 
-/// With zero regularization, transformed source points must exactly match targets.
 #[test]
 fn tps_exact_interpolation() {
     let source = square_source_5();
@@ -287,7 +265,6 @@ fn tps_exact_interpolation() {
     assert_control_points_exact(&tps, &source, &target);
 }
 
-/// Three points (minimum) should be interpolated exactly with a simple translation.
 #[test]
 fn tps_three_points_exact() {
     let source = vec![
@@ -302,7 +279,6 @@ fn tps_three_points_exact() {
     assert_eq!(tps.control_point_count(), 3);
 }
 
-/// Identity: source == target. Control points and interior points map to themselves.
 #[test]
 fn tps_identity() {
     let points = square_source_5();
@@ -310,7 +286,6 @@ fn tps_identity() {
 
     assert_control_points_exact(&tps, &points, &points);
 
-    // Interior point: (25, 75) -> (25, 75)
     let t = tps.transform(DVec2::new(25.0, 75.0));
     assert_near(t, DVec2::new(25.0, 75.0), EXACT_PX);
 
@@ -320,7 +295,6 @@ fn tps_identity() {
     );
 }
 
-/// Pure translation by (10, 5). Both control points and interior must shift.
 #[test]
 fn tps_translation() {
     let source = square_source_4();
@@ -342,7 +316,6 @@ fn tps_translation() {
     );
 }
 
-/// Uniform scaling by 1.1. Affine, so TPS reproduces exactly.
 #[test]
 fn tps_scaling() {
     let source = square_source_4();
@@ -363,7 +336,6 @@ fn tps_scaling() {
     );
 }
 
-/// Rotation by 10 degrees around origin. Affine, so TPS reproduces exactly.
 #[test]
 fn tps_rotation() {
     let source = square_source_4();
@@ -388,7 +360,6 @@ fn tps_rotation() {
     assert_near(t, expected, EXACT_PX);
 }
 
-/// Barrel distortion on a dense grid: control points exact, midpoints close.
 #[test]
 fn tps_barrel_distortion() {
     let mut source = Vec::new();
@@ -442,7 +413,6 @@ fn tps_barrel_distortion() {
     assert_near(t_mid, expected_mid, 5e-3);
 }
 
-/// Large deformation: control points are still interpolated exactly.
 #[test]
 fn tps_large_deformation() {
     let source = square_source_5();
@@ -457,7 +427,6 @@ fn tps_large_deformation() {
     let tps = fit_default(&source, &target);
     assert_control_points_exact(&tps, &source, &target);
 
-    // A non-affine deformation bends; the identity does not.
     let tps_identity = fit_default(&source, &source);
     let energy_deformed = tps.bending_energy().abs();
     let energy_identity = tps_identity.bending_energy().abs();
@@ -543,7 +512,6 @@ fn tps_regularization_monotonic_energy() {
         );
     }
 
-    // The highest regularization should have noticeably less energy than lambda=0
     assert!(
         energies[4] < energies[0] * 0.5,
         "Lambda=1000 energy ({}) should be much less than lambda=0 ({})",
@@ -552,8 +520,6 @@ fn tps_regularization_monotonic_energy() {
     );
 }
 
-/// Identity, translation, and rotation are all affine => zero bending energy.
-/// Non-affine deformation produces nonzero bending energy.
 #[test]
 fn tps_bending_energy_affine_vs_nonaffine() {
     let source = square_source_4();
@@ -586,7 +552,6 @@ fn tps_bending_energy_affine_vs_nonaffine() {
         tps_rot.bending_energy()
     );
 
-    // Non-affine (5 points with center moved disproportionately)
     let source5 = square_source_5();
     let target_nonaffine = vec![
         DVec2::new(0.0, 0.0),
@@ -603,7 +568,6 @@ fn tps_bending_energy_affine_vs_nonaffine() {
     );
 }
 
-/// Large coordinate offset: normalization ensures correct interpolation.
 #[test]
 fn tps_large_coordinates() {
     let offset = 10_000.0;
@@ -625,7 +589,6 @@ fn tps_large_coordinates() {
     assert_near(t, DVec2::new(offset + 55.0, offset + 53.0), 1e-3);
 }
 
-/// Extreme coordinate offset (100k): still works thanks to normalization.
 #[test]
 fn tps_extreme_coordinates() {
     let offset = 100_000.0;
@@ -637,7 +600,6 @@ fn tps_extreme_coordinates() {
         DVec2::new(offset + 50.0, offset + 50.0),
     ];
 
-    // Non-trivial distortion: barrel + translation
     let center = DVec2::new(offset + 50.0, offset + 50.0);
     let k = 0.00001;
     let shift = DVec2::new(3.0, -2.0);
@@ -665,7 +627,6 @@ fn tps_extreme_coordinates() {
     assert_near(t0, expected_0, 100.0 * EXACT_PX);
 }
 
-/// Clustered points: two groups far apart, pure translation.
 #[test]
 fn tps_clustered_points() {
     let source = vec![
@@ -689,8 +650,7 @@ fn tps_clustered_points() {
     assert_near(t, DVec2::new(505.0, 503.0), EXACT_PX);
 }
 
-/// Batch transform must produce identical results to single transform, and
-/// both must produce correct absolute values.
+/// Batch transform must match single transform and give correct absolute values.
 #[test]
 fn tps_transform_points_consistency_and_correctness() {
     let source = square_source_4();
@@ -732,7 +692,6 @@ fn tps_transform_points_consistency_and_correctness() {
     }
 }
 
-/// `transform_points` on empty slice returns empty vec.
 #[test]
 fn tps_transform_points_empty() {
     let source = square_source_4();
@@ -743,7 +702,6 @@ fn tps_transform_points_empty() {
     assert!(result.is_empty());
 }
 
-/// With exact interpolation (lambda=0), all residuals should be near zero.
 #[test]
 fn tps_compute_residuals_exact() {
     let source = square_source_5();
@@ -774,7 +732,6 @@ fn tps_accessors() {
     assert_eq!(tps.control_points().len(), 5);
 }
 
-/// Dense grid with deterministic perturbation: verify exact interpolation.
 #[test]
 fn tps_many_points() {
     let mut source = Vec::new();
@@ -784,7 +741,6 @@ fn tps_many_points() {
         for x in (0..=500).step_by(50) {
             let s = DVec2::new(f64::from(x), f64::from(y));
             source.push(s);
-            // Deterministic perturbation: dx = 2*sin(x/100), dy = 2*cos(y/100)
             let dx = (s.x * 0.01).libm_sin() * 2.0;
             let dy = (s.y * 0.01).libm_cos() * 2.0;
             target.push(s + DVec2::new(dx, dy));
@@ -823,8 +779,6 @@ fn tps_many_points() {
     let _ = idx; // used for documentation
 }
 
-/// Different translations produce different transforms. Verifies that the
-/// TPS model actually uses the target points and doesn't produce a fixed output.
 #[test]
 fn tps_different_translations_produce_different_results() {
     let source = square_source_4();
@@ -852,14 +806,12 @@ fn tps_different_translations_produce_different_results() {
     );
 }
 
-/// Adding a 5th control point that breaks affinity changes interpolation at intermediate points.
 #[test]
 fn tps_extra_control_point_changes_behavior() {
     let source_4 = square_source_4();
     let target_4: Vec<DVec2> = source_4.iter().map(|&p| p + DVec2::new(5.0, 3.0)).collect();
     let tps_4 = fit_default(&source_4, &target_4);
 
-    // Same 4 corners but add center with a different displacement
     let mut source_5 = source_4;
     source_5.push(DVec2::new(50.0, 50.0));
     let mut target_5 = target_4;

@@ -11,8 +11,8 @@ use std::f32::consts::PI;
 
 /// The windowed centroid against what it must return. A star centred on the start stays put: its
 /// light is point-symmetric about the window. A lone pixel `k` columns off moves the centre onto it
-/// in one step and stays: at k = 5, within half the stamp radius, 11/2; at k = 6, beyond it, the
-/// centroid is refused. No positive light at all, or a stamp off the frame, gives nothing.
+/// in one step: at k = 5, within half the stamp radius, 11/2; at k = 6, beyond it, the centroid is
+/// refused. No positive light at all, or a stamp off the frame, gives nothing.
 #[test]
 fn windowed_centroid_limits() {
     let size = USize2::new(64, 64);
@@ -140,8 +140,8 @@ fn snr_halves_when_the_noise_doubles() {
     assert_eq!(snr(0.02), 2.0 * snr(0.04));
 }
 
-/// The same star on a sky of 10 measures as on a sky of 0.1: the sky is gone from the residual,
-/// up to the f32 rounding of `v + 10 − 10` — 2⁻²⁰ per pixel, 529 · 1e-6 = 5e-4 of a flux of 15.7.
+/// The same star on a sky of 10 measures as on a sky of 0.1, up to the f32 rounding of
+/// `v + 10 − 10`: 2⁻²⁰ per pixel, 529 · 1e-6 = 5e-4 of a flux of 15.7.
 #[test]
 fn a_bright_sky_changes_nothing() {
     let size = USize2::new(64, 64);
@@ -165,7 +165,7 @@ fn a_bright_sky_changes_nothing() {
 /// The windowed centroid under white noise σₙ reports the σ the noise gives it. The centre is a
 /// ratio of windowed sums moved by the Newton gain `F = (σ_w² + σ_s²)/σ_w²` of a Gaussian star, so
 /// to first order its error is `F·σₙ·√Σ(w·dx)² / Σ w·I` per axis, with `w` the window and `I` the
-/// noiseless star — computed here from the same stamp. The reported σ reads the noisy stamp, whose
+/// noiseless star, computed here from the same stamp. The reported σ reads the noisy stamp, whose
 /// windowed light and spread err by a few percent at this noise, so it agrees within 10%; the
 /// error itself lies within 5 of it.
 #[test]
@@ -219,8 +219,8 @@ fn the_windowed_centroid_reports_its_propagated_noise() {
     );
 }
 
-/// Two stars far apart, each measured from its own detection, land on their own centres: each is
-/// point-symmetric about its peak pixel and the other is outside its stamp, so exactly.
+/// Two stars far apart, each measured from its own detection, land on their own centres exactly:
+/// each is point-symmetric about its peak pixel and the other is outside its stamp.
 #[test]
 fn measure_star_multiple_stars_independent() {
     let mut pixels = Buffer2::new_filled((128, 128), 0.1f32);
@@ -263,8 +263,8 @@ fn measure_star_multiple_stars_independent() {
 
 /// A tail on one side breaks the symmetry SROUND measures: a 0.3 companion stretched along x, 4 px
 /// right of a round star that alone reads 0 (see `fitting`). The tail lies along x, so it reads
-/// negative: photutils' `roundness1` of the same f32 samples' DAOFIND cutout is −0.041 660 31,
-/// and its `roundness2` −0.331 491 21, to 1e-6 as in `fitting`.
+/// negative: photutils' `roundness1` of the same f32 samples' DAOFIND cutout is −0.041 660 31 and
+/// its `roundness2` −0.331 491 21, to 1e-6 as in `fitting`.
 #[test]
 fn a_one_sided_tail_moves_sround() {
     let mut pixels = SyntheticStar::new(Vec2::splat(32.0), 0.8, StarProfile::gaussian(2.5))
@@ -383,13 +383,13 @@ fn moment_star_invalid_position_returns_none() {
 
 /// Metrics must be measured against a sky annulus centred on the position the fit actually
 /// reported. The annulus samples by rounded centre, so when the fit crosses a pixel boundary the
-/// estimate taken back at the moments position describes a different ring — on a sky gradient
-/// that lands straight in flux and SNR.
+/// estimate taken back at the moments position describes a different ring, which on a sky
+/// gradient lands straight in flux and SNR.
 #[test]
 fn annulus_sky_is_centred_on_the_fitted_position() {
     let size = USize2::new(64, 64);
     // 0.02 of sky per column, so shifting the annulus one pixel moves its sigma-clipped median by
-    // ~0.02 — several percent of this star's flux once summed over the stamp.
+    // ~0.02, several percent of this star's flux once summed over the stamp.
     let sky = |x: usize| 0.1 + 0.02 * x as f32;
     let mut pixels =
         SyntheticStar::new(Vec2::splat(32.0), 1.0, StarProfile::gaussian(2.5)).stamp(size, 0.0);
@@ -458,8 +458,8 @@ fn annulus_sky_is_centred_on_the_fitted_position() {
 }
 
 /// Sky noise is zero-mean, so it must not add flux. A ±σ checkerboard on a known sky is the exact
-/// case: under a one-pixel star of 1 the signed flux over the aperture, the stamp's inscribed
-/// circle, is 1 plus the checkerboard's weighed sum, `σ·Σw(−1)^(x+y)`, which cancels but for the
+/// case: under a one-pixel star of 1 the signed flux over the aperture (the stamp's inscribed
+/// circle) is 1 plus the checkerboard's weighed sum `σ·Σw(−1)^(x+y)`, which cancels but for the
 /// circle's edge, and its SNR that over `σ·√(πr²)`. Clipping each pixel at zero instead keeps every
 /// other positive pixel: some 10 at r = 7, more than the star.
 #[test]
@@ -523,7 +523,7 @@ fn sky_noise_adds_no_flux_or_snr() {
 fn empty_sky_stamps_measure_no_signal() {
     // Pure zero-mean noise, σ = 0.01, the sky already removed. Each stamp's signed flux is a sum
     // of npix independent N(0, σ²) samples, so SNR = flux / (σ·√npix) is N(0, 1): the stamps with
-    // no net signal, or a marginal with no height, are not stars, and the rest stay low — over the
+    // no net signal, or a marginal with no height, are not stars, and the rest stay low: over the
     // ≤ 1156 disjoint stamps here, P(any Z > 4.5) < 1156 · 3.4e-6 ≈ 0.004. Clipping each pixel at 0
     // instead adds σ/√(2π) ≈ 0.399σ per pixel, an SNR of 0.399·√npix: 6.0 at r = 7, 10.8 at 13
     // and 12.4 at 15, every stamp a "star".
@@ -565,9 +565,8 @@ fn empty_sky_stamps_measure_no_signal() {
 }
 
 /// A pixel with no measurement inside a star's stamp drops the star: its fill would read as light
-/// or sky. One beside the stamp leaves the star as it was. Those in the sky annulus are left out
-/// of the sky. The star is a Gaussian of σ 2.5 at (32, 32) on a flat sky; the stamp reaches 11
-/// pixels.
+/// or sky. One beside the stamp leaves the star as it was. Those in the sky annulus are left out of
+/// the sky. The star is a Gaussian of σ 2.5 at (32, 32) on a flat sky; the stamp reaches 11 pixels.
 #[test]
 fn a_pixel_with_no_data_keeps_out_of_the_measurement() {
     let size = USize2::new(80, 80);

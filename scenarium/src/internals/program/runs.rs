@@ -19,9 +19,8 @@ use crate::internals::program::{Placed, ProgramBuilder};
 /// The executor over a hand-built program, keeping its cache and run loop across
 /// [`go`](Self::go), so a second run sees what the first left resident.
 ///
-/// **The run is stated, not planned.** By default every node runs with one reader per output;
-/// the verdicts a sweep would write are [`Sweep`]'s subject. [`resolved`](Self::resolved) opts
-/// back into the sweep for fixtures where what the *second* run decides is the answer.
+/// **The run is stated, not planned**: by default every node runs with one reader per output.
+/// [`resolved`](Self::resolved) opts into the sweep's verdicts.
 #[derive(Debug)]
 pub(crate) struct Runs<'a> {
     owner: &'a ProgramBuilder,

@@ -2,9 +2,8 @@ use super::*;
 
 use crate::exec::schedule::NodeState;
 
-/// Disabling `sum` retains it in the compiled program but excludes it from
-/// the plan. Its consumer `mult` sees the disabled producer as unavailable,
-/// so the missing-required-input flag propagates downstream.
+/// Disabling `sum` retains it in the compiled program but excludes it from the plan. Its consumer
+/// `mult` sees it as unavailable, so the missing-required-input flag propagates downstream.
 #[tokio::test]
 async fn disabled_node_stays_compiled_but_breaks_downstream() {
     let mut e = TestEngine::over(TestGraph::sample());
@@ -28,9 +27,9 @@ async fn disabled_node_stays_compiled_but_breaks_downstream() {
     );
 }
 
-/// With `mult`'s sum-fed input made optional, disabling `sum` no longer breaks the chain: `sum`
-/// is skipped but `get_b → mult → print` still runs (mirrors `optional_unbound_does_not_propagate`,
-/// via the disable flag rather than a cleared binding).
+/// With `mult`'s sum-fed input optional, disabling `sum` no longer breaks the chain: `sum` is
+/// skipped but `get_b -> mult -> print` still runs (mirrors `optional_unbound_does_not_propagate`,
+/// via the disable flag).
 #[tokio::test]
 async fn disabled_upstream_with_optional_consumer_still_runs() {
     let mut e = TestEngine::over(TestGraph::sample());
@@ -44,17 +43,15 @@ async fn disabled_upstream_with_optional_consumer_still_runs() {
     assert_eq!(plan.scheduled(), ["get_b", "mult", "Print"]);
 }
 
-/// …and the same shape must survive **execution**, not just planning.
+/// ...and the same shape must survive **execution**, not just planning.
 ///
 /// The consumer is schedulable and the disabled producer is not in `process_order`, so resolution
-/// must register no reader for an output nothing will write: otherwise collecting the consumer's
-/// inputs demands that output — on a cold cache the run dies on `a resolved producer output must
-/// be resident when consumed`, and on a warm one it serves whatever the producer left in RAM
-/// before it was disabled, as if it were this run's value.
+/// must register no reader for an output nothing will write: otherwise a cold cache dies on `a
+/// resolved producer output must be resident when consumed`, and a warm one serves whatever the
+/// producer left in RAM before it was disabled.
 ///
-/// `mult`'s second port is the optional one, so the disabled producer feeds
-/// *that*; unbound is what optional means, and `arith`'s identity of 1 is
-/// what reads it.
+/// `mult`'s second port is the optional one, so the disabled producer feeds that; unbound is what
+/// optional means, and `arith`'s identity of 1 reads it.
 #[tokio::test]
 async fn a_disabled_producer_on_an_optional_input_delivers_unbound() {
     let mut g = TestGraph::new();
@@ -91,9 +88,9 @@ async fn a_disabled_producer_on_an_optional_input_delivers_unbound() {
 }
 
 /// The warm counterpart: a consumer that cached its value while the producer ran must not serve it
-/// once the producer is disabled. Its optional input now reads unbound, so its key has to be the
-/// unbound one — `mult` held in RAM at 7·7 = 49 must recompute to 7·1 = 7, and a digest that still
-/// folded the disabled producer's last stamp would serve the 49.
+/// once the producer is disabled. Its optional input now reads unbound, so `mult` held in RAM at
+/// 7*7 = 49 must recompute to 7*1 = 7; a digest still folding the disabled producer's last stamp
+/// would serve 49.
 #[tokio::test]
 async fn disabling_a_producer_rekeys_its_cached_consumer() {
     let mut g = TestGraph::new();

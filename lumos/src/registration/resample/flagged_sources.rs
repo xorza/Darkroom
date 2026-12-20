@@ -1,16 +1,15 @@
 //! [`FlaggedSources`]: a frame whose source flags pixels, as the warp reads it.
 //!
 //! An output pixel draws on a whole kernel footprint of source pixels, so one flagged value under
-//! it reaches every output pixel whose window covers it — up to 8×8 for Lanczos4 — at whatever
+//! it reaches every output pixel whose window covers it, up to 8×8 for Lanczos4, at whatever
 //! weight its tap has. What the warp does with it depends on what the flag says of the value.
 //!
 //! - A fill, a hit, a defect or its repair ([`QualityFlags::RESAMPLE_EXCLUDED`]) is no measurement
 //!   at all. The warp samples over the other taps alone, normalized by their weight (normalized
 //!   convolution), and the share of the kernel's magnitude they hold is the pixel's coverage: the
-//!   space-telescope pipelines' rule, which gives such a pixel no weight. A window near one masks
-//!   its sums lane by lane by the [`Validity`] of its taps, read off their flag bytes, so the value
-//!   under an excluded pixel, a NaN fill among them, never enters a sum, and the weights of the
-//!   taps that remain are the window's.
+//!   space-telescope pipelines' rule. A window near one masks its sums lane by lane by the
+//!   [`Validity`] of its taps, read off their flag bytes, so the value under an excluded pixel, a
+//!   NaN fill among them, never enters a sum.
 //! - A bound, at saturation or the flat's floor ([`QualityFlags::RESAMPLE_CARRIED`]), is still
 //!   the best figure for its pixel, and where every frame clips a star's core the only one. The
 //!   warp samples it like any other and carries its flag to every output pixel whose sample gave
@@ -33,14 +32,13 @@ use simd::{F32_LANES, Isa};
 pub(crate) struct FlaggedSources<'a> {
     flags: &'a PixelFlags,
     /// The flags grown by the kernel's window: a source cell holds every flag a window sampling
-    /// from it can read. A window near none is a product of its axes like any other. For a filter
-    /// alone: the nearest pixel reads its own flags.
+    /// from it can read. `None` for the nearest pixel, which reads its own flags.
     near: Option<&'a Buffer2<u8>>,
 }
 
 /// The planes a flagged frame's warp prepares beside the frame, kept in a pool from one frame to
-/// the next. Every calibrated light flags pixels — its saturation at least — so a new set each
-/// frame would pay their whole area in allocation and first-touch page faults each time.
+/// the next, since every calibrated light flags pixels and a new set each frame would pay their
+/// whole area in allocation and first-touch page faults.
 #[derive(Debug, Default)]
 pub(crate) struct FlagScratch {
     near: Option<Buffer2<u8>>,
@@ -50,9 +48,8 @@ pub(crate) struct FlagScratch {
 }
 
 impl FlagScratch {
-    /// The bytes the scratch holds beside a `size` frame's warp on `workers` at the most: its
-    /// flags grown by the kernel's window, that growth's block ORs, and the plane for the warped
-    /// flags, which it keeps from a frame whose warp carried none.
+    /// The bytes the scratch holds beside a `size` frame's warp on at most `workers`: its flags
+    /// grown by the kernel's window, that growth's block ORs, and the plane for the warped flags.
     pub(crate) const fn heap_bytes(size: USize2, workers: usize) -> usize {
         2 * size.pixel_count() * size_of::<u8>() + DilationScratch::heap_bytes(size, workers)
     }
@@ -80,7 +77,6 @@ impl FlagScratch {
         }
     }
 
-    /// Keep the plane of `flags`, the last frame's warped flags, for the next frame's.
     pub(crate) fn keep(&mut self, flags: Option<PixelFlags>) {
         if let Some(flags) = flags {
             self.output = Some(flags.into_buffer());
@@ -110,7 +106,6 @@ impl FlagScratch {
 
 impl Shapeless for FlagScratch {}
 
-/// The plane in `slot`, made for `size` when it holds none of that size.
 fn sized(slot: &mut Option<Buffer2<u8>>, size: USize2) -> &mut Buffer2<u8> {
     if slot.as_ref().is_none_or(|plane| plane.size() != size) {
         *slot = Some(Buffer2::new_default(size));
@@ -119,7 +114,6 @@ fn sized(slot: &mut Option<Buffer2<u8>>, size: USize2) -> &mut Buffer2<u8> {
 }
 
 impl FlaggedSources<'_> {
-    /// Which sources hold a measurement, when the frame excludes any pixel.
     pub(super) fn validity(&self) -> Option<Validity<'_>> {
         self.flags
             .contains(QualityFlags::RESAMPLE_EXCLUDED)
@@ -129,8 +123,8 @@ impl FlaggedSources<'_> {
             })
     }
 
-    /// The flags a window sampling `pos` can read. A position in the footprint's rim takes
-    /// the edge cell, whose grown flags cover every in-bounds tap such a window reads.
+    /// The flags a window sampling `pos` can read. A position in the footprint's rim takes the edge
+    /// cell, whose grown flags cover every in-bounds tap such a window reads.
     #[expect(
         clippy::cast_sign_loss,
         reason = "each cell is clamped to the image before the conversion"
@@ -144,15 +138,15 @@ impl FlaggedSources<'_> {
         QualityFlags::from_byte(near.pixels()[y * near.width() + x])
     }
 
-    /// The carried flags of source pixel `idx`, none when it is excluded: an excluded pixel is
+    /// The carried flags of source pixel `idx`; none when it is excluded, as an excluded pixel is
     /// never sampled.
     pub(super) fn carried_at(&self, idx: usize) -> QualityFlags {
         carried(self.flags.at(idx))
     }
 
-    /// The carried flags of every in-bounds source pixel the window of `x` and `y` gives a weight
-    /// other than zero. A carried value has no limit on how far it is from the truth — a clipped
-    /// core can be any amount brighter — so any weight on it can move the sample by any amount.
+    /// The carried flags of every in-bounds source pixel the window of `x` and `y` gives nonzero
+    /// weight. A carried value can be any amount from the truth (a clipped core can be any amount
+    /// brighter), so any weight on it can move the sample by any amount.
     pub(super) fn carried_in(&self, x: &TapAxis, y: &TapAxis) -> QualityFlags {
         let size = self.flags.size();
         let mut carried = QualityFlags::default();
@@ -165,7 +159,6 @@ impl FlaggedSources<'_> {
     }
 }
 
-/// The carried part of `flags`, none when they exclude the pixel.
 fn carried(flags: QualityFlags) -> QualityFlags {
     if flags.intersects(QualityFlags::RESAMPLE_EXCLUDED) {
         QualityFlags::default()
@@ -174,7 +167,6 @@ fn carried(flags: QualityFlags) -> QualityFlags {
     }
 }
 
-/// The taps of `axis` within an axis of `length` pixels whose weight is not zero.
 #[expect(
     clippy::cast_sign_loss,
     reason = "each tap is checked against the image before the conversion"
@@ -195,7 +187,6 @@ pub(super) struct Validity<'a> {
 }
 
 impl Validity<'_> {
-    /// Whether source pixel `idx` holds a measurement.
     #[inline]
     pub(super) const fn holds(self, idx: usize) -> bool {
         !QualityFlags::from_byte(self.flags[idx]).intersects(QualityFlags::RESAMPLE_EXCLUDED)
@@ -203,7 +194,7 @@ impl Validity<'_> {
 
     /// One lane for each of the `count` source pixels from `idx`, at most a vector's: 1 where it
     /// holds a measurement, 0 where it does not and past them. The factor the masked weight sums
-    /// take, and the mask the values take.
+    /// and the values take.
     #[inline(always)]
     pub(super) fn lanes<S: Isa>(self, isa: S, idx: usize, count: usize) -> S::F32 {
         debug_assert!(count <= F32_LANES, "{count} taps in a vector");

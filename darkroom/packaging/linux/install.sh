@@ -7,17 +7,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# The entry's basename, the icon name, and the window's Wayland app_id / X11
-# WM_CLASS (set in `main.rs`) are all this one string. The shell pairs a window
-# with its launcher only when they agree.
+# The entry's basename, the icon name, and the window's Wayland app_id / X11 WM_CLASS (in
+# `main.rs`) are all this one string: the shell pairs window and launcher by it.
 APP_ID=com.cssodessa.darkroom
 MIMES=(application/x-darkroom application/x-darkroom-compressed)
 DATA="${PREFIX:+$PREFIX/share}"
 DATA="${DATA:-$HOME/.local/share}"
 
-# GIO discards an entry whose Exec binary it cannot resolve, and silently — the
-# association then looks installed while file managers fall back to whatever
-# handles the parent `text/plain` or `application/zip`. Prefer PATH; else bake in the build
+# GIO silently discards an entry whose Exec binary it cannot resolve, and file managers fall back
+# to the parent `text/plain` or `application/zip` handler. Prefer PATH; else bake in the build
 # output, which `cargo clean` removes.
 BIN="${DARKROOM_BIN:-}"
 if [ -z "$BIN" ] && command -v darkroom >/dev/null; then
@@ -51,12 +49,11 @@ sed "s|^Exec=darkroom |Exec=$BIN |" "$APP_ID.desktop" |
 gtk-update-icon-cache -f -t "$DATA/icons/hicolor" 2>/dev/null || true
 update-mime-database "$DATA/mime" 2>/dev/null || true
 update-desktop-database "$DATA/applications" 2>/dev/null || true
-# Per-user only: this writes the caller's mimeapps.list, which a system-wide
-# install has no business touching.
+# Per-user only: this writes the caller's mimeapps.list.
 [ -n "${PREFIX:-}" ] || xdg-mime default "$APP_ID.desktop" "${MIMES[@]}" 2>/dev/null || true
 
-# `xdg-mime query default` only reads back the line just written, so it cannot
-# catch an unloadable entry; `gio mime` resolves it the way a file manager does.
+# `xdg-mime query default` only reads back the line just written; `gio mime` resolves the entry
+# as a file manager does.
 for mime in "${MIMES[@]}"; do
   if command -v gio >/dev/null && ! gio mime "$mime" | grep -q "$APP_ID.desktop"; then
     echo "warning: $mime resolves to nothing — is $BIN reachable?" >&2

@@ -1,12 +1,8 @@
 //! A dense column and the index space it is keyed by.
 //!
-//! Everything the execution side keeps per index (run state, port declarations, packed node
-//! lists) wants array reads with no id hashing, and none may be read with another space's
-//! index, which the [`Idx`] parameter enforces.
-//!
-//! A column is addressed two ways over the same space: by one [`Idx`], and by a [`Span`] an
-//! owner holds when its entries are a packed run, which keeps a per-node input list out of a
-//! `Vec` per node.
+//! Per-index execution state wants array reads with no id hashing, and none may be read with
+//! another space's index, which the [`Idx`] parameter enforces. A column is addressed by one
+//! [`Idx`] or by a [`Span`] an owner holds for a packed run.
 //!
 //! # Decisions
 //!
@@ -21,22 +17,16 @@ use std::ops::{Index, IndexMut, Range};
 use std::slice::{Iter, IterMut};
 use std::vec::Drain;
 
-/// A scalar position in one dense space.
-///
-/// The column carries the index type it is aligned to, so one space's index cannot reach into
-/// another's column even when both are `u32` underneath.
+/// A scalar position in one dense space; carries the index type its column is aligned to.
 pub(crate) trait Idx: Copy {
     fn idx(self) -> usize;
 
-    /// The index at flat position `i`.
     fn from_idx(i: usize) -> Self;
 }
 
-/// Declare one dense index space: a `u32` newtype and its [`Idx`] impl.
-///
-/// `$what` names the space in the bound check; doc comments pass through, so what a space
-/// *means* lives at the declaration. The field is private: an index is built through
-/// [`Idx::from_idx`] alone, the route that checks the bound.
+/// Declare one dense index space: a `u32` newtype and its [`Idx`] impl. `$what` names the space
+/// in the bound check; doc comments pass through. The field is private, so an index is built
+/// through [`Idx::from_idx`] alone, which checks the bound.
 macro_rules! idx_type {
     ($(#[$meta:meta])* $vis:vis struct $name:ident, $what:literal) => {
         $(#[$meta])*
@@ -60,10 +50,8 @@ macro_rules! idx_type {
 }
 pub(crate) use idx_type;
 
-/// A contiguous run of one dense space — one owner's slice of a [`Col`],
-/// held by the owner while the entries stay packed in the column.
-///
-/// The span carries the *space*, not the element type, so one span addresses every column over
+/// A contiguous run of one dense space, held by an owner while the entries stay packed in the
+/// [`Col`]. It carries the space, not the element type, so one span addresses every column over
 /// that space.
 #[derive(Debug)]
 pub(crate) struct Span<I> {
@@ -73,7 +61,6 @@ pub(crate) struct Span<I> {
 }
 
 impl<I> Span<I> {
-    /// The run of `len` entries at `start`.
     pub(crate) const fn new(start: u32, len: u32) -> Self {
         Self {
             start,
@@ -82,12 +69,10 @@ impl<I> Span<I> {
         }
     }
 
-    /// How many entries the run holds.
     pub(crate) const fn len(self) -> usize {
         self.len as usize
     }
 
-    /// Each offset into the run, as [`Self::nth`] takes it: a node's port numbers.
     pub(crate) const fn offsets(self) -> Range<u32> {
         0..self.len
     }
@@ -96,7 +81,6 @@ impl<I> Span<I> {
         self.len == 0
     }
 
-    /// The run's bounds in the column's flat space.
     pub(crate) const fn range(self) -> Range<usize> {
         let start = self.start as usize;
         start..start + self.len as usize
@@ -104,7 +88,6 @@ impl<I> Span<I> {
 }
 
 impl<I: Idx> Span<I> {
-    /// The index `offset` entries into the run.
     pub(crate) fn nth(self, offset: u32) -> I {
         debug_assert!(offset < self.len, "span offset is out of range");
         debug_assert!(
@@ -115,8 +98,7 @@ impl<I: Idx> Span<I> {
     }
 }
 
-/// Hand-written, like the impls below: deriving would demand the same of `I`,
-/// which is a space marker no span ever stores.
+/// Hand-written, like the impls below: deriving would demand the same of `I`, a space marker.
 impl<I> Clone for Span<I> {
     fn clone(&self) -> Self {
         *self
@@ -148,8 +130,7 @@ pub(crate) struct Col<I, T> {
     space: PhantomData<I>,
 }
 
-/// Hand-written for `clone_from`, which the derive leaves at `*self = source.clone()`: a per-run
-/// column copied from another keeps its own buffer, as [`Vec::clone_from`] does.
+/// Hand-written for `clone_from`: a per-run column copied from another keeps its buffer.
 impl<I, T: Clone> Clone for Col<I, T> {
     fn clone(&self) -> Self {
         Self {
@@ -163,10 +144,7 @@ impl<I, T: Clone> Clone for Col<I, T> {
     }
 }
 
-/// An empty column, for any `I` and `T`. Derived, this would demand
-/// `T: Default` — a bound the empty vector does not need, and one a column
-/// filled by [`push`](Self::push) rather than [`reset`](Self::reset) has no
-/// value to satisfy it with.
+/// An empty column, for any `I` and `T`. Derived, it would demand `T: Default`.
 impl<I, T> Default for Col<I, T> {
     fn default() -> Self {
         Self {
@@ -214,14 +192,12 @@ impl<I, T: Clone> Col<I, T> {
 }
 
 impl<I, T> Col<I, T> {
-    /// [`reset`](Self::reset) for an entry that is not `Clone`: each of the `len` entries is a
-    /// fresh `fill()`.
+    /// [`reset`](Self::reset) for an entry that is not `Clone`.
     pub(crate) fn reset_with(&mut self, len: usize, fill: impl FnMut() -> T) {
         self.values.clear();
         self.values.resize_with(len, fill);
     }
 
-    /// An empty column that will hold `capacity` entries without growing.
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         Self {
             values: Vec::with_capacity(capacity),
@@ -229,7 +205,6 @@ impl<I, T> Col<I, T> {
         }
     }
 
-    /// The index space the column spans.
     pub(crate) const fn len(&self) -> usize {
         self.values.len()
     }
@@ -238,8 +213,7 @@ impl<I, T> Col<I, T> {
         self.values.is_empty()
     }
 
-    /// Append the entry for the next dense index; build-time only, as per-run columns size
-    /// themselves with [`reset`](Self::reset).
+    /// Append the next dense index's entry; build-time only, as per-run columns use `reset`.
     pub(crate) fn push(&mut self, value: T) {
         self.values.push(value);
     }
@@ -262,19 +236,16 @@ impl<I, T> Col<I, T> {
 }
 
 impl<I: Idx, T> Col<I, T> {
-    /// The entry at `idx`, or `None` past the column's length, for a column that may not span the
-    /// program (an empty pre-run column, a validation bounds check).
+    /// The entry at `idx`, or `None` past the column's length.
     pub(crate) fn get(&self, idx: I) -> Option<&T> {
         self.values.get(idx.idx())
     }
 
-    /// The run `span` names, or `None` when it reaches past the column.
     pub(crate) fn get_span(&self, span: Span<I>) -> Option<&[T]> {
         self.values.get(span.range())
     }
 
-    /// Pack `values` at the end and hand back the run they occupy; build-time only, like
-    /// [`push`](Self::push).
+    /// Pack `values` at the end and return the run they occupy; build-time only.
     pub(crate) fn append(&mut self, values: impl IntoIterator<Item = T>) -> Span<I> {
         let start = u32::try_from(self.values.len()).expect("column span start exceeds u32");
         self.values.extend(values);
@@ -282,9 +253,8 @@ impl<I: Idx, T> Col<I, T> {
         Span::new(start, end - start)
     }
 
-    /// The index holding `value`, or `None`: a binary search, so the column must be sorted, which
-    /// is the filler's invariant. It lets an already-ordered column serve as its own lookup
-    /// instead of a side map.
+    /// The index holding `value`: a binary search, so the column must be sorted (the filler's
+    /// invariant). Lets an ordered column serve as its own lookup instead of a side map.
     pub(crate) fn search_sorted(&self, value: &T) -> Option<I>
     where
         T: Ord,
@@ -292,8 +262,7 @@ impl<I: Idx, T> Col<I, T> {
         self.values.binary_search(value).ok().map(I::from_idx)
     }
 
-    /// Whether each entry is above the one before: what [`Self::search_sorted`] needs, and each
-    /// key once.
+    /// Whether each entry is above the one before: what [`Self::search_sorted`] needs.
     pub(crate) fn is_strictly_ascending(&self) -> bool
     where
         T: Ord,
@@ -301,7 +270,6 @@ impl<I: Idx, T> Col<I, T> {
         self.values.is_sorted_by(|before, after| before < after)
     }
 
-    /// Entries paired with the index they sit at.
     pub(crate) fn iter_indexed(&self) -> impl Iterator<Item = (I, &T)> {
         self.values
             .iter()
@@ -343,8 +311,7 @@ mod internals {
     use crate::containers::col::Col;
 
     impl<I, T> Col<I, T> {
-        /// The backing allocation, for tests asserting a per-run column is refilled
-        /// rather than reallocated.
+        /// The backing allocation, for tests asserting a per-run column is refilled.
         pub(crate) fn capacity(&self) -> usize {
             self.values.capacity()
         }

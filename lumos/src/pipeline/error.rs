@@ -11,7 +11,6 @@ use crate::ingest::error::AdmissionError;
 use crate::io::error::{ImageError, LoadError};
 use crate::registration::error::RegistrationError;
 
-/// Failures from calibrated-image and RAW registered stacking.
 #[derive(Debug, thiserror::Error)]
 pub enum AlignStackError {
     #[error("no light frames provided")]
@@ -19,9 +18,8 @@ pub enum AlignStackError {
     #[error("stacking cancelled")]
     Cancelled,
     /// A light that could not be decoded, which [`ImageError`] names. Boxed because an inline
-    /// [`ImageError`] is 96 bytes and would size the whole enum on its own. The pipeline returns
-    /// `Result<(), Error>` and `Result<usize, Error>`, where that makes the failure case set what
-    /// every success costs to return.
+    /// [`ImageError`] is 96 bytes and would size the whole enum, and with it every success the
+    /// pipeline returns.
     #[error(transparent)]
     Load(Box<ImageError>),
     /// The configuration cannot run over these lights, found before any light is worked.

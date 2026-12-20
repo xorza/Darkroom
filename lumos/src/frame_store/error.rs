@@ -39,9 +39,8 @@ pub enum FrameStoreError {
          spill there spends the RAM it was meant to free; set `cache_dir` to a directory on disk"
     )]
     MemoryBackedDir { path: PathBuf, filesystem: String },
-    /// The disk a spill goes to holds less than the run will write there: refused before the
-    /// first frame is decoded rather than after hours of them. A figure, not a reservation:
-    /// another writer can still fill the disk later.
+    /// The disk a spill goes to holds less than the run will write there, refused before the first
+    /// frame is decoded. A figure, not a reservation: another writer can still fill the disk later.
     #[error(
         "frame-store directory '{path}' has {available} bytes free, and the spill needs {needed}; \
          free space there or set `cache_dir` to a larger disk"

@@ -9,8 +9,7 @@ use glam::USizeVec2;
 /// How many columns and rows a 2D grid has.
 ///
 /// Distinct from [`USizeVec2`], which locates a pixel: a size has no origin and adding two is
-/// meaningless. Taking one instead of a `width, height` pair of `usize`s makes the two impossible
-/// to transpose at a call site.
+/// meaningless. It also keeps `width` and `height` from being transposed at a call site.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct USize2 {
     pub width: usize,
@@ -23,8 +22,8 @@ impl USize2 {
         Self { width, height }
     }
 
-    /// Pixels the grid holds. Panics rather than wrapping: a count that overflows `usize` means
-    /// the dimensions are nonsense, and every buffer sized from it would be too small.
+    /// Pixels the grid holds. Panics rather than wrapping, as a count that overflows `usize`
+    /// would size every buffer too small.
     #[inline]
     pub const fn pixel_count(self) -> usize {
         self.width
@@ -32,7 +31,7 @@ impl USize2 {
             .expect("grid pixel count must fit in usize")
     }
 
-    /// Row-major index of `point`, for a buffer laid out by this size.
+    /// Row-major index of `point`.
     ///
     /// # Panics
     /// In debug builds, if `point` is outside the grid.
@@ -42,7 +41,7 @@ impl USize2 {
         point.y * self.width + point.x
     }
 
-    /// The point `idx` addresses — the inverse of [`Self::idx_of`].
+    /// The inverse of [`Self::idx_of`].
     ///
     /// # Panics
     /// In debug builds, if `idx` is past the last pixel.
@@ -57,7 +56,6 @@ impl USize2 {
         USizeVec2::new(idx % self.width, idx / self.width)
     }
 
-    /// Whether `point` lies inside the grid.
     #[inline]
     pub const fn contains(self, point: USizeVec2) -> bool {
         point.x < self.width && point.y < self.height

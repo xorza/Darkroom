@@ -7,20 +7,18 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::frame::{Frame, Samples};
 
-/// How a frame's samples reach the output channels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Deposit {
-    /// Each of the frame's channels into the output channel of the same index, all of them under
-    /// one weight: a drop lands the same in every channel.
+    /// Each of the frame's channels into the output channel of the same index, all under one
+    /// weight.
     Channels(ChannelLayout),
     /// A mosaic's one plane, each photosite into the channel of its color alone and under that
     /// channel's own weight, as Siril's CFA drizzle deposits (`cdrizzlebox.c`, `chan =
-    /// FC_array(...)`): no color is ever interpolated from another.
+    /// FC_array(...)`): no color is interpolated from another.
     Mosaic(Mosaic),
 }
 
 impl Deposit {
-    /// How `image`'s samples reach the output: by color for a mosaic, by channel otherwise.
     pub(crate) fn of(image: &Frame<impl Samples>) -> Self {
         match image.sensor_pattern().and_then(CfaType::mosaic) {
             Some(mosaic) => Self::Mosaic(mosaic),
@@ -28,7 +26,6 @@ impl Deposit {
         }
     }
 
-    /// The output's channels: the frame's own, or the mosaic's colors.
     pub(super) const fn output_layout(self) -> ChannelLayout {
         match self {
             Self::Channels(layout) => layout,
@@ -44,7 +41,6 @@ impl Deposit {
         }
     }
 
-    /// The weight planes the output keeps: one every channel shares, or one per color.
     pub(super) const fn weight_planes(self) -> usize {
         match self {
             Self::Channels(_) => 1,
@@ -61,7 +57,6 @@ impl Deposit {
         }
     }
 
-    /// The weight plane of output channel `channel`: the shared one, or its color's.
     pub(super) const fn weight_plane(self, channel: usize) -> usize {
         match self {
             Self::Channels(_) => 0,

@@ -1,5 +1,3 @@
-//! Tests for triangle matching module.
-
 use glam::DVec2;
 
 use crate::registration::kd_tree::KdTree;
@@ -43,7 +41,6 @@ const IRREGULAR: [DVec2; 5] = [
 /// registration to.
 const NOISE_SCALE: f64 = 0.5;
 
-/// A tree over `points`, which a fixture never leaves empty.
 fn tree(points: &[DVec2]) -> KdTree {
     KdTree::build(points.to_vec()).expect("a fixture has points")
 }
@@ -67,7 +64,6 @@ fn triangles_of(points: &[DVec2], k_neighbors: usize) -> Vec<Triangle> {
 
 /// The votes `target`'s triangles cast against `reference`'s, under `config`.
 fn cast_votes(target: &[Triangle], reference: Vec<Triangle>, config: &TriangleConfig) -> Votes {
-    // Each side's star count: one past the largest index its triangles name.
     let stars = |triangles: &[Triangle]| {
         triangles
             .iter()
@@ -88,7 +84,6 @@ const fn tally(reference: usize, target: usize, votes: usize) -> PairVotes {
     }
 }
 
-/// Build a `Votes` that casts each entry's votes for its pair.
 fn votes_from_entries(ref_count: usize, target_count: usize, entries: &[PairVotes]) -> Votes {
     let mut vm = Votes::new(ref_count, target_count);
     for &PairVotes { pair, votes } in entries {

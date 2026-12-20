@@ -1,7 +1,7 @@
 //! The depth-first walks a graph's and a set's rules share: [`back_edges`] for an order and the
-//! edges that close a loop, [`reaches`] for whether one node leads to another. Iterative, so a
-//! deep relation costs heap, not stack, and each node is entered once, so a loop ends the walk
-//! rather than the process. As petgraph's `depth_first_search`, whose `DfsEvent::BackEdge` is
+//! edges that close a loop, [`reaches`] for whether one node leads to another. Iterative, so depth
+//! costs heap, not stack, and each node is entered once, so a loop ends the walk. As petgraph's
+//! `depth_first_search`, whose `DfsEvent::BackEdge` is
 //! "an edge to an already visited node"
 //! ([`DfsEvent`](https://docs.rs/petgraph/latest/petgraph/visit/enum.DfsEvent.html)); refused,
 //! petgraph itself, a dependency for two functions over ids the graphs already key by.
@@ -31,10 +31,10 @@ enum Visit<N, E> {
     Exit(N),
 }
 
-/// Walk from each of `roots` in turn, following the edges `successors` pushes for a node, in the
-/// order it pushes them. An edge to a node on the current path closes a loop and is not
-/// followed; removing every closing edge leaves the relation acyclic, and the same roots and
-/// order make the same choice on every walk.
+/// Walks from each of `roots` in turn, following the edges `successors` pushes for a node, in the
+/// order pushed. An edge to a node on the current path closes a loop and is not followed;
+/// removing every closing edge leaves the relation acyclic, and the same roots and order make the
+/// same choice on every walk.
 pub(crate) fn back_edges<N, E>(
     roots: impl IntoIterator<Item = N>,
     mut successors: impl FnMut(N, &mut Vec<(E, N)>),
@@ -61,7 +61,7 @@ where
                     marks.insert(node, Mark::OnPath);
                     stack.push(Visit::Exit(node));
                     successors(node, &mut next);
-                    // Reversed onto the stack, so they are taken in the order pushed.
+                    // Reversed, so they pop in the order pushed.
                     stack.extend(next.iter().rev().map(|&(edge, to)| Visit::Edge(edge, to)));
                     next.clear();
                 }
@@ -80,7 +80,6 @@ where
     walk
 }
 
-/// Whether `to` is `from` or lies on a path from it through `successors`.
 pub(crate) fn reaches<N>(from: N, to: N, mut successors: impl FnMut(N, &mut Vec<N>)) -> bool
 where
     N: Copy + Eq + Hash,
@@ -103,9 +102,8 @@ where
 mod tests {
     use crate::graph::dfs::{back_edges, reaches};
 
-    /// `1 → 2 → 3 → 1` and `1 → 4`, from 1 then 4: the edge `3 → 1` returns to the path and
-    /// closes the loop, every node finishes after what it leads to, and 4, already done, is no
-    /// root again.
+    /// `1 → 2 → 3 → 1` and `1 → 4`, from 1 then 4: the edge `3 → 1` closes the loop, every node
+    /// finishes after what it leads to, and 4, already done, is no root again.
     #[test]
     fn a_walk_names_the_edge_that_closes_a_loop() {
         let edges = [(1, 2), (2, 3), (3, 1), (1, 4)];
@@ -126,7 +124,6 @@ mod tests {
         assert_eq!(walk.post_order, [4, 1, 3, 2]);
     }
 
-    /// A node reaches itself, what lies downstream, and nothing else, loops included.
     #[test]
     fn reaches_follows_paths_through_loops() {
         let edges = [(1, 2), (2, 1), (2, 3), (4, 1)];

@@ -16,9 +16,9 @@ use crate::image::frame_desc;
 use crate::memory::footprint::Footprint;
 use crate::memory::stage::{Stage, Units};
 
-/// What a drizzle run holds, which decides the tier it keeps its drizzled frames in.
-/// `files` is what the plan read off a set of files, each decoded when its turn comes; `None` for
-/// frames handed over decoded, every one resident from the start and freed once drizzled.
+/// What a drizzle run holds, which decides the tier it keeps its drizzled frames in. `files` is
+/// what the plan read off a set of files, each decoded when its turn comes; `None` for frames
+/// handed over decoded, resident from the start and freed once drizzled.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DrizzleShape {
     pub(crate) input: PlanarDesc,
@@ -29,9 +29,9 @@ pub(crate) struct DrizzleShape {
 }
 
 impl DrizzleShape {
-    /// The run of this shape combined under `stack`, on `workers`: what it writes to its disk —
-    /// the decoded frames the decode cache does not hold yet, and the drizzled ones when they
-    /// spill — and what it holds beside its combine.
+    /// The run of this shape combined under `stack`, on `workers`: what it writes to disk (the
+    /// decoded frames the decode cache does not hold yet, and the drizzled ones when they spill)
+    /// and what it holds beside its combine.
     pub(crate) fn run_shape(&self, stack: &StackConfig, workers: usize) -> RunShape<3> {
         RunShape {
             frame_count: self.frame_count,
@@ -46,7 +46,7 @@ impl DrizzleShape {
     }
 
     /// How a drizzled frame is stored: its channels, a drop weight and Kish size per weight plane,
-    /// a flag byte, and its flat gain warped onto the output grid, a channel each — charged to
+    /// a flag byte, and its flat gain warped onto the output grid, a channel each. Charged to
     /// every drizzled frame, as lights are divided by a flat as a rule.
     const fn drizzled(&self) -> StoredLayout {
         StoredLayout {
@@ -57,14 +57,13 @@ impl DrizzleShape {
         }
     }
 
-    /// The depth of every weight plane, summed as the frames arrive and read by the gate after the
-    /// combine.
+    /// The depth of every weight plane, summed as the frames arrive and read by the gate.
     const fn depth_bytes(&self) -> usize {
         (self.deposit.weight_planes() * size_of::<f32>()).saturating_mul(self.output.pixel_count())
     }
 
     /// What the run holds beside every stage: the depth, and the source gains frames decoded from
-    /// files share, which the caller holds of frames it handed over.
+    /// files share (the caller holds those of frames it handed over).
     const fn held_bytes(&self) -> usize {
         let gains_bytes = match self.files {
             Some(peek) => peek.gains_bytes,
@@ -78,8 +77,7 @@ impl DrizzleShape {
     /// the normalization; the combine.
     ///
     /// A drizzled frame's accumulator holds the same sums as the frame and becomes it in place, so
-    /// the frame in flight adds its input, and the statistics measured on that input before its
-    /// drizzle starts.
+    /// the frame in flight adds its input and the statistics measured on it before the drizzle.
     fn stages(&self, stack: &StackConfig, workers: usize) -> [Stage; 3] {
         let Self {
             input,
@@ -102,15 +100,13 @@ impl DrizzleShape {
             kept: drizzled_bytes,
             peak: drizzled_bytes.saturating_add(input_bytes),
         });
-        // A held input is freed as its frame is drizzled; a drizzled frame smaller than its input
-        // frees at most its own size.
+        // A held input is freed as its frame is drizzled, at most its own size.
         let kept = match files {
             Some(_) => drizzled_bytes,
             None => drizzled_bytes - input_bytes.min(drizzled_bytes),
         };
         let held = self.held_bytes();
-        // A drizzled frame covers only the pixels its drops reached; a mosaic's, in each channel by
-        // its color's own.
+        // A drizzled frame covers only the pixels its drops reached; a mosaic's, per color.
         let [normalize, combine] = stack
             .planned()
             .stages(

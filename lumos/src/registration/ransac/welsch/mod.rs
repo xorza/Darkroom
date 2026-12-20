@@ -1,20 +1,18 @@
 //! Robust scoring of a RANSAC hypothesis by a truncated Welsch loss.
 //!
-//! Instead of a binary inlier/outlier decision, each point gets a continuous loss that grades how
-//! well it fits: the Welsch (Leclerc) loss `ρ(r) = (σ²_max/2)·(1 − exp(−r²/(2σ²_max)))`, quadratic
-//! (≈ r²/4) near zero and saturating at `σ²_max/2`, held at that value past the χ² 99% boundary. It
-//! is monotone non-decreasing in the residual — the property a robust loss must have. MAGSAC++
-//! (Barath & Matas 2020) marginalizes its loss over noise scales up to `σ_max`; this takes one
-//! scale, `σ_max`, so it is not MAGSAC++.
+//! Instead of a binary inlier/outlier decision, each point gets a continuous loss: the Welsch
+//! (Leclerc) loss `ρ(r) = (σ²_max/2)·(1 − exp(−r²/(2σ²_max)))`, quadratic (≈ r²/4) near zero,
+//! saturating at `σ²_max/2` and held there past the χ² 99% boundary. It is monotone
+//! non-decreasing in the residual, as a robust loss must be. MAGSAC++ (Barath & Matas 2020)
+//! marginalizes its loss over noise scales up to `σ_max`; this takes one scale, so it is not
+//! MAGSAC++.
 
 use crate::math::statistics::CHI2_99_2DOF;
 use common::Libm;
 
-/// Scores a hypothesis's residuals by the truncated Welsch loss of the module docs.
 #[derive(Debug)]
 pub(super) struct WelschScorer {
     max_sigma_sq: f64,
-    /// The loss of a point past the threshold.
     outlier_loss: f64,
     /// The squared outlier threshold, `χ²₀.₉₉(2)·σ²_max`.
     threshold_sq: f64,
@@ -39,7 +37,6 @@ impl WelschScorer {
         }
     }
 
-    /// The loss of a single point, 0 for a perfect fit up to `outlier_loss`; lower is better.
     #[inline]
     pub(super) fn loss(&self, residual_sq: f64) -> f64 {
         if residual_sq > self.threshold_sq {
@@ -52,7 +49,6 @@ impl WelschScorer {
         self.max_sigma_sq / 2.0 * -(-x).libm_exp_m1()
     }
 
-    /// Whether a point counts as an inlier.
     #[inline]
     pub(super) fn is_inlier(&self, residual_sq: f64) -> bool {
         residual_sq <= self.threshold_sq

@@ -15,14 +15,11 @@ use crate::math::normal;
 /// parameters in a row can be swapped silently.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SigmaBounds {
-    /// Threshold for low outliers, below the reference.
     pub low: f32,
-    /// Threshold for high outliers, above the reference.
     pub high: f32,
 }
 
 impl SigmaBounds {
-    /// The same threshold either side.
     pub const fn symmetric(sigma: f32) -> Self {
         Self {
             low: sigma,

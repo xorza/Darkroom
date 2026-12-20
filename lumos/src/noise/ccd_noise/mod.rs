@@ -15,7 +15,6 @@ use crate::image::metadata::bg_split::BgSplit;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CcdNoise {
     pub(crate) bg: BgSplit,
-    /// `q²`, 0 where the source states no step.
     pub(crate) quantization_variance: f32,
     pub(crate) sky: f32,
     pub(crate) electrons_per_unit: Option<f32>,
@@ -34,7 +33,6 @@ impl CcdNoise {
         }
     }
 
-    /// The variance of the background where a flat multiplied the sample by `gain`.
     const fn bg_at(self, gain: f32) -> f32 {
         self.bg
             .at(gain)
@@ -45,7 +43,6 @@ impl CcdNoise {
 /// The CCD equation at one flat gain: `variance(x) = bg + max(x − sky, 0)·per_unit`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct NoiseAt {
-    /// The background's variance.
     pub(crate) bg: f32,
     pub(crate) sky: f32,
     /// The variance a unit of signal above the sky adds: the inverse of the electrons a unit
@@ -54,7 +51,6 @@ pub(crate) struct NoiseAt {
 }
 
 impl NoiseAt {
-    /// The variance of a sample at value `x`.
     #[inline(always)]
     pub(crate) fn variance(self, x: f32) -> f32 {
         self.bg + (x - self.sky).max(0.0) * self.per_unit

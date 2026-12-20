@@ -8,7 +8,6 @@ use crate::backend::portable::u8x32::PortableU8;
 use crate::halves::Halves;
 use crate::u16x16::{U16_LANES, U16x16};
 
-/// Sixteen `u16` lanes held as an array.
 #[derive(Debug, Clone, Copy)]
 pub struct PortableU16(pub(super) [u16; U16_LANES]);
 

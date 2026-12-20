@@ -4,8 +4,8 @@ use scenarium::NodeId;
 
 use crate::gui::frame::framing::Framing;
 
-/// What a command asks of one graph pane, which the pane answers at its next input stage, where
-/// it has its geometry, its pointer and its widgets' ids.
+/// What a command asks of one graph pane, answered at its next input stage, where it has its
+/// geometry, pointer and widget ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PaneAsk {
     Frame(Framing),

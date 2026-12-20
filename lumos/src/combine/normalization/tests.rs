@@ -172,7 +172,6 @@ fn side(samples: &[f32], noise_variance: f64) -> PairSide<'_> {
     .unwrap()
 }
 
-/// The gain [`SamplePair::photometric_gain`] fits of `frame` onto `reference`.
 fn paired_gain(frame: PairSide<'_>, reference: PairSide<'_>) -> PairedGain {
     SamplePair { frame, reference }
         .photometric_gain(&mut Vec::new(), &CancelToken::never())
@@ -345,8 +344,6 @@ fn a_multiplicative_norm_refuses_a_non_positive_median() {
     ));
 }
 
-/// The norms of whole frames, measured as the cache measures them, as `(gain, offset)` per frame
-/// and channel.
 fn norms(images: Vec<LinearImage>, normalization: Normalization) -> Vec<(f32, f32)> {
     let cache = FrameCache::from_images(images, Normalization::None);
     FrameNorm::measure(
@@ -439,8 +436,8 @@ fn frames_related_exactly_normalize_exactly() {
 }
 
 /// After normalization a mean stack sits at the reference frame's level, per channel; without it,
-/// between the frames. Each normalized frame equals the reference exactly here — `150·(2/3)`
-/// rounds to 100 in f32 — so the mean is the reference exactly.
+/// between the frames. Each normalized frame equals the reference exactly here (`150·(2/3)` rounds
+/// to 100 in f32), so the mean is the reference exactly.
 #[test]
 fn stacked_frames_land_on_the_reference_level() {
     let rgb = |values: [[f32; 3]; 2]| {
@@ -495,8 +492,7 @@ fn stacked_frames_land_on_the_reference_level() {
 
 /// The common domain is the coverage floor's intersection, not "coverage at all". A pixel a frame
 /// barely touched is warp border fill, and measuring the photometric scale on it would compare fill
-/// against data — even though the interpolation there was perfectly confident, which is why a
-/// `confidence > 0` intersection could never exclude it.
+/// against data, which a `confidence > 0` intersection could never exclude.
 #[test]
 fn common_domain_excludes_pixels_covered_only_by_border_fill() {
     let desc = PlanarDesc::new((4, 1), ChannelLayout::Mono);
@@ -584,17 +580,13 @@ fn common_domain_excludes_pixels_covered_only_by_border_fill() {
     }
 }
 
-/// Global norms are fitted against whichever frame was selected as the reference, not against
-/// frame 0 and rescaled afterwards.
+/// Global norms are fitted against whichever frame was selected as the reference, not against frame
+/// 0 and rescaled afterwards.
 ///
-/// The same three frames as the test below, but with the source noise that picks the reference
-/// arranged so frame 2 wins it. Every gain and offset must then be the one that carries a frame
-/// onto *frame 2*, and frame 2 itself must come back exactly identity.
-///
-/// The three frames are exact affine transforms of each other, which is deliberate: on data this
-/// clean, fitting `a→c` and chaining `a→b→c` agree, so this pins the indexing rather than the
-/// numerics. What the direct fit buys shows up only where the errors-in-variables fit clips
-/// residuals and weights each side by its own noise, and that is a real-data check.
+/// The same three frames as the test below, with the source noise arranged so frame 2 is the
+/// reference. Every gain and offset must carry a frame onto frame 2, and frame 2 itself must come
+/// back exactly identity. The frames are exact affine images of each other, so fitting `a→c` and
+/// chaining `a→b→c` agree and this pins the indexing, not the numerics.
 #[test]
 fn global_norms_are_fitted_against_the_selected_reference() {
     // Per channel the three frames are affine images of frame 2 over the common domain:
@@ -892,8 +884,8 @@ fn global_gains_are_recovered_from_a_star_field_and_one_blank_pixel_does_not_mov
     }
 }
 
-/// Past `SAMPLE_LIMIT` measured pixels the samples are those of rank `⌊k·n/m⌋`. Over 200 000
-/// pixels with no domain the k-th of 65 536 is `⌊k·3.0518⌋`: 0, 3, 6, 9, …, and 199 996 last. Over a
+/// Past `SAMPLE_LIMIT` measured pixels the samples are those of rank `⌊k·n/m⌋`. Over 200 000 pixels
+/// with no domain the k-th of 65 536 is `⌊k·3.0518⌋`: 0, 3, 6, 9, …, and 199 996 last. Over a
 /// domain of the 100 000 even pixels the rank is `⌊k·1.5259⌋` — 0, 1, 3, 4 — and the pixel twice
 /// that: 0, 2, 6, 8, …, 199 996 last. Ten pixels are under the limit: every one.
 ///
@@ -1218,18 +1210,18 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
     );
 }
 
-/// Frames gathered in each channel by their own drops are normalized pair by pair: each against
-/// the reference over the pixels both reached in that channel. Three 8×1 RGB frames, the
-/// reference (frame 2, the quietest) reaching pixels 1 to 6 in every channel at `r = (x + 1)(c + 1)`,
-/// frame 0 at `2r + 1` and frame 1 at `r/2 − 1/4`. In channels 0 and 2 frame 0 reaches pixels 0
-/// to 3 and frame 1 pixels 4 to 7, in channel 1 the other way round: no pixel is reached by all
-/// three in any channel, which a common domain would refuse, while every pair shares three.
+/// Frames gathered in each channel by their own drops are normalized pair by pair: each against the
+/// reference over the pixels both reached in that channel. Three 8×1 RGB frames, the reference
+/// (frame 2, the quietest) reaching pixels 1 to 6 in every channel at `r = (x + 1)(c + 1)`, frame 0
+/// at `2r + 1` and frame 1 at `r/2 − 1/4`. In channels 0 and 2 frame 0 reaches pixels 0 to 3 and
+/// frame 1 pixels 4 to 7, in channel 1 the other way round: no pixel is reached by all three in any
+/// channel, which a common domain would refuse, while every pair shares three.
 ///
 /// Global fits each pair's exact line: gain `1/a` and offset `−b/a` for a frame at `a·r + b`, so
 /// (0.5, −0.5) and (2, 0.5). Multiplicative divides the pair's medians, the middle pixel of each
 /// three: `r_mid / (a·r_mid + b)`. Each frame's spread is its noise and its source median 0, so no
-/// frame has a scale or a level of its own and the pairs stand alone. Frame 2, of MAD 1 against
-/// the others' 3, stays the least noisy once normalized: frame 0's gain of 1/2 leaves it 3/2.
+/// frame has a scale or a level of its own and the pairs stand alone. Frame 2, of MAD 1 against the
+/// others' 3, stays the least noisy once normalized: frame 0's gain of 1/2 leaves it 3/2.
 #[test]
 fn per_channel_frames_are_normalized_pair_by_pair() {
     let desc = PlanarDesc::new((8, 1), ChannelLayout::Rgb);

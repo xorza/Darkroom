@@ -3,12 +3,11 @@
 use crate::sys::libraw_data_t;
 
 unsafe extern "C" {
-    /// Set how many threads LibRaw's tiled decoders run the calling thread's next decodes on: its
-    /// OpenMP thread count, which applies to the parallel regions the calling thread starts. A
-    /// no-op when LibRaw was built without OpenMP.
+    /// Set the OpenMP thread count of the calling thread's next tiled decodes. A no-op when LibRaw
+    /// was built without OpenMP.
     pub(crate) fn libraw_lumos_set_decode_threads(threads: core::ffi::c_int);
 
-    /// Whether LibRaw was built with OpenMP, and so decodes its tiled formats in parallel.
+    /// Whether LibRaw was built with OpenMP, and so decodes tiled formats in parallel.
     #[cfg(test)]
     pub(crate) fn libraw_lumos_openmp() -> core::ffi::c_uint;
 

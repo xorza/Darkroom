@@ -31,9 +31,8 @@ fn type_label_names_a_path_by_its_kind_and_any_other_type_as_the_library_does() 
     );
 }
 
-/// "Add preview" spawns a node already reading the port it was raised
-/// from, offset clear of it, as one batch — so a single undo removes both
-/// the node and its wire.
+/// "Add preview" spawns a node already reading the port it was raised from, offset clear of it, as
+/// one batch, so a single undo removes the node and its wire.
 #[test]
 fn add_preview_spawns_a_node_already_wired_to_the_port() {
     use scenarium::{InputPort, OutputPort};
@@ -67,12 +66,11 @@ fn add_preview_spawns_a_node_already_wired_to_the_port() {
     ));
 }
 
-/// Double-clicking a wired input's port circle clears its binding — and
-/// one click alone does not.
+/// Double-clicking a wired input's port circle clears its binding; one click alone does not.
 ///
-/// The signal is read off the glyph widget's own returned response. The circle senses its own
-/// `Sense::CLICK` and consumes hits over its rect, so the cell around it never sees this click
-/// (no bubbling): the test that the widget hands its clicks back rather than swallowing them.
+/// The circle senses its own `Sense::CLICK` and consumes hits over its rect, so the cell around it
+/// never sees the click (no bubbling): the widget must hand its clicks back rather than swallow
+/// them.
 #[test]
 fn double_clicking_a_wired_input_port_circle_clears_its_binding() {
     use scenarium::{Binding, InputPort};

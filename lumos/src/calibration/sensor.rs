@@ -7,13 +7,11 @@ use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
 use common::USize2;
 
-/// The sensor a component is of: its CFA pattern, which a defect map does not state, and its
-/// extent.
+/// The sensor a component is of: its CFA pattern (which a defect map does not state) and extent.
 ///
-/// Masters are combined with each other and with a light pixel for pixel by flat index — a dark
-/// subtracted from a flat, defects detected on one and corrected on another — so every component
-/// that meets another has to be of one sensor. Masters are read from user-chosen files, so one of
-/// another sensor is bad input to refuse, naming its role, not an invariant to assert.
+/// Masters combine pixel for pixel by flat index, so every component that meets another must be of
+/// one sensor. Masters come from user-chosen files, so another sensor is bad input to refuse,
+/// naming its role, not an invariant to assert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sensor {
     cfa_type: Option<CfaType>,
@@ -39,9 +37,8 @@ impl Sensor {
         self.size
     }
 
-    /// The sensor every one of `components` is of, or `None` when there are none: the first's,
-    /// each of the rest refused as [`Self::admit`] refuses it. A defect map states no pattern, so
-    /// it goes last.
+    /// The sensor every one of `components` is of, or `None` when there are none. Each is refused
+    /// as [`Self::admit`] refuses it; a defect map states no pattern, so it goes last.
     pub(crate) fn shared(
         components: impl IntoIterator<Item = (CalibrationComponent, Self)>,
     ) -> Result<Option<Self>, CalibrationError> {
@@ -97,9 +94,8 @@ mod tests {
     use crate::internals::cfa::constant_cfa;
     use common::USize2;
 
-    /// The first component sets the sensor, and each of the rest is refused on its pattern before
-    /// its extent: a dark of another pattern and size reads as the pattern. A defect map states
-    /// no pattern, so only its extent is compared. None at all share no sensor.
+    /// The first component sets the sensor; each other is refused on its pattern before its extent.
+    /// A defect map states no pattern, so only its extent is compared. No components give `None`.
     #[test]
     fn the_first_component_sets_the_sensor_the_rest_are_refused_against() {
         let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));

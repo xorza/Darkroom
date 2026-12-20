@@ -101,10 +101,9 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
         "dropped: {:?}",
         result.dropped().collect::<Vec<_>>()
     );
-    // Each light's registration reaches the caller: the reference as itself, and each other light
-    // with the warp it was resampled through, which carries the reference's grid onto the light:
-    // `shifted` resamples the base through `p + shift`, so a star moves by `−shift` in the light.
-    // A fit of ~30 stars centred to a few thousandths of a pixel lands within 0.05 px.
+    // Each light's registration reaches the caller: the reference as itself, each other light with
+    // the warp it was resampled through. `shifted` resamples through `p + shift`, so a star moves
+    // by `−shift`. A fit of ~30 stars centred to a few thousandths of a pixel lands within 0.05 px.
     assert!(matches!(
         result.lights()[0].registration,
         FrameRegistration::Reference
@@ -128,8 +127,7 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
         }
     }
 
-    // The detection funnel reaches the caller instead of only the log: one entry per input frame,
-    // in input order, each one internally consistent.
+    // The detection funnel reaches the caller: one entry per input frame, in input order.
     assert_eq!(result.lights().len(), 3, "one funnel entry per input frame");
     for (frame, light) in result.lights().iter().enumerate() {
         let diagnostics = &light.detection;
@@ -144,11 +142,11 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
         );
     }
 
-    // The pipeline's own stages reach the callback, not just the combine's. Counters come off
-    // shared atomics, so the reports arrive in any order — sort before comparing.
+    // The pipeline's own stages reach the callback. Counters come off shared atomics, so the
+    // reports arrive in any order; sort before comparing.
     let reports = reports.lock_unpoisoned();
-    // In arrival order: the parallel stages report through one counter, so the callback sees each
-    // count once and in order, however the workers finish.
+    // In arrival order: the parallel stages report through one counter, so each count arrives once
+    // and in order.
     let currents = |wanted: StackingStage| {
         reports
             .iter()
@@ -179,8 +177,7 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
         "a statistical combine must not report the drizzle stage"
     );
 
-    // Alignment check: every frame was warped back to the reference, so the reference's
-    // brightest star must reappear at the same place in the combined image.
+    // Every frame was warped back to the reference, so its brightest star reappears in place.
     let mut det = StarDetector::new(StarDetectionConfig::default());
     let ref_pos = det.detect(&base).stars[0].pos;
     let stack_stars = det.detect(&result.product.image).stars;
@@ -198,9 +195,9 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
 fn drops_unregisterable_frame_and_stacks_the_rest() {
     let base = base_field();
     let desc = base.desc();
-    // A flat frame has no stars → registration fails → it is dropped, not fatal. Two of them, at
-    // non-adjacent indices, so `dropped` also pins its documented ascending order — no sort
-    // produces that, only rayon's order-preserving indexed `collect`.
+    // A flat frame has no stars, so registration fails and it is dropped, not fatal. Two at
+    // non-adjacent indices pin `dropped`'s ascending order, which only rayon's order-preserving
+    // indexed `collect` produces.
     let blank = || LinearImage::from_interleaved(desc, vec![0.1; desc.pixel_count()]);
     let frames = vec![
         base.clone(),
@@ -232,10 +229,10 @@ fn drops_unregisterable_frame_and_stacks_the_rest() {
 
 #[test]
 fn stacked_master_inherits_reference_frame_metadata() {
-    // The master's metadata comes from the reference frame (the alignment anchor), not frame 0,
-    // so the RAM and streaming tiers agree. With reference = index 1, frame 0 is a (warped)
-    // non-reference frame whose metadata must NOT win. The exposure is the exception: the master
-    // states one only where every frame shares it, and 10, 20 and 30 s do not.
+    // The master's metadata comes from the reference frame, not frame 0, so the RAM and streaming
+    // tiers agree: with reference = index 1, frame 0's metadata must NOT win. The exposure is the
+    // exception: the master states one only where every frame shares it, and 10, 20 and 30 s do
+    // not.
     let base = base_field();
     let mut f0 = shifted(&base, 5.0, 3.0);
     let mut f1 = base.clone(); // the reference (index 1)
@@ -269,9 +266,9 @@ fn stacked_master_inherits_reference_frame_metadata() {
 
 #[test]
 fn mismatched_frame_dimensions_are_rejected_before_registration() {
-    // `warp` reprojects into the source frame's own grid, so a frame from a different sensor
-    // would reach the combine as a differently-sized plane rather than as an error. The guard
-    // sits ahead of registration; frame 1 is the first mismatch even though frame 2 also differs.
+    // `warp` reprojects into the source frame's own grid, so a frame from another sensor would
+    // reach the combine as a differently-sized plane. The guard sits ahead of registration; frame 1
+    // is the first mismatch even though frame 2 also differs.
     let base = base_field();
     let odd = LinearImage::from_interleaved(
         PlanarDesc::new((128, 128), ChannelLayout::Mono),
@@ -305,9 +302,8 @@ fn mismatched_frame_dimensions_are_rejected_before_registration() {
 
 #[test]
 fn an_invalid_registration_config_is_reported_as_one() {
-    // The pipeline reads a pair that did not match as a frame to drop, so a bad registration
-    // config left to each pair would make every frame "fail to register" and surface as
-    // `AllFramesDropped`, blaming the data. The run checks it where it is built instead.
+    // A bad registration config left to each pair would make every frame "fail to register" and
+    // surface as `AllFramesDropped`, blaming the data. The run checks it where it is built.
     let base = base_field();
     let frames = vec![
         base.clone(),
@@ -346,10 +342,9 @@ fn an_invalid_registration_config_is_reported_as_one() {
 
 #[test]
 fn an_invalid_stack_config_is_caught_before_the_frames_are_worked() {
-    // The combine validates its own config, but only after every frame has been decoded,
-    // detected, registered and warped — so a run whose frames also fail to register would
-    // report `AllFramesDropped` and never mention the config at all. Validating up front means
-    // the config is blamed, and nothing upstream is paid for.
+    // The combine validates its own config only after every frame is decoded, detected, registered
+    // and warped, so a run whose frames also fail to register would report `AllFramesDropped` and
+    // never mention the config. Validating up front blames the config and pays nothing upstream.
     let base = base_field();
     let desc = base.desc();
     let blank = || LinearImage::from_interleaved(desc, vec![0.1; desc.pixel_count()]);
@@ -412,9 +407,8 @@ fn all_non_reference_frames_dropped_errors() {
     );
 }
 
-/// A blank reference fails the run once, as the reference's own error, before any light is
-/// registered: no light could register to it, so blaming each light as dropped would point at the
-/// wrong frames.
+/// A blank reference fails the run once, as its own error, before any light is registered;
+/// blaming each light as dropped would point at the wrong frames.
 #[test]
 fn a_reference_without_stars_fails_the_run_as_the_reference() {
     let base = base_field();
@@ -479,8 +473,7 @@ fn auto_reference_passes_over_a_frame_without_enough_stars() {
 
 /// A combine error names the input light, not its place among the survivors. Of four lights the
 /// third, a near-blank, fails to register, and the fourth, the field shifted and lowered by 0.5,
-/// has a negative median that a multiplicative normalization cannot divide by: input 3, though it
-/// is the third survivor.
+/// has a negative median that a multiplicative normalization cannot divide by: input 3.
 #[test]
 fn a_combine_error_names_the_input_light() {
     let base = base_field();
@@ -588,11 +581,10 @@ fn public_input_errors() {
     );
 }
 
-/// Persist `image` as a single-channel (`CfaType::Mono`) Lumos CFA FITS light — the cheapest input
-/// `AlignStackConfig::calibrate_align_stack_paths` accepts, since the mono demosaic is a
-/// passthrough and the frame reaches detection unchanged. `date_obs` is distinct per frame so the
-/// stacked master's metadata identifies which frame it was inherited from; the 10 s exposure every
-/// frame shares is what the master states.
+/// Persist `image` as a single-channel (`CfaType::Mono`) Lumos CFA FITS light, the cheapest input
+/// `AlignStackConfig::calibrate_align_stack_paths` accepts: the mono demosaic is a passthrough.
+/// `date_obs` is distinct per frame so the master's metadata identifies which frame it came from;
+/// the 10 s exposure every frame shares is what the master states.
 fn write_mono_cfa_light(dir: &Path, idx: usize, image: &LinearImage) -> PathBuf {
     let path = dir.join(format!("light_{idx}.fits"));
     let mut cfa = make_cfa(
@@ -751,8 +743,7 @@ struct LinearLights {
 
 impl LinearLights {
     /// Three dithered 128 × 128 views of one star field, its channels at 1, 0.8 and 0.6 of it,
-    /// written under `scratch`. Every light registers on this field; on 112 × 112 with 30 stars,
-    /// most found no matching pattern.
+    /// written under `scratch`. On 112 × 112 with 30 stars, most found no matching pattern.
     fn write(scratch: &TempDir) -> Self {
         let base = star_field(USize2::new(128, 128), 40, 4242).image;
         let frames = [
@@ -854,8 +845,8 @@ fn kept_lights_are_read_back_by_the_next_run() {
 
 /// Calibrated lights on disk stack through `AlignStackConfig::align_stack_paths` as they do decoded
 /// and held, with the found reference. The spilled two-pass run parks every light and reads back
-/// every registered frame, and writes none it parks when the decode cache keeps them. A cosmic-ray pass, which runs on mosaics alone, is refused for linear
-/// lights by both entries.
+/// every registered frame, and writes none it parks when the decode cache keeps them. A cosmic-ray
+/// pass, which runs on mosaics alone, is refused for linear lights by both entries.
 #[test]
 fn calibrated_lights_on_disk_stack_as_held_ones_do_around_the_found_reference() {
     let scratch = TempDir::new("lumos_linear_paths_found");
@@ -930,13 +921,10 @@ fn assert_tiers_stack_as_held(
 }
 
 /// Both front ends report the same stages for the same work, so a progress consumer can read the
-/// stream without knowing which entry point was called; the one-pass schedule reports its one pass
-/// as the preparing stage alone.
-///
-/// This is what `StackingStage::Preparing` is for: the raw path decodes and detects in one pass
-/// over the frames, the already-decoded path only detects, and both report that pass once per
-/// frame under the same name. With a variant per route, a consumer would have to know the route
-/// to line the two streams up.
+/// stream without knowing the entry point; the one-pass schedule reports its one pass as the
+/// preparing stage alone. This is what `StackingStage::Preparing` is for: the raw path decodes and
+/// detects in one pass, the decoded path only detects, and both report that pass once per frame
+/// under one name.
 #[test]
 fn both_front_ends_report_the_same_stages() {
     let scratch = TempDir::new("lumos_stage_parity");
@@ -1010,9 +998,8 @@ fn both_front_ends_report_the_same_stages() {
         "neither front end reported the preparing pass"
     );
 
-    // A named reference takes each light through all of it in one pass, reported as that one
-    // stage: every light counted once it is parked, the reference among them, and no
-    // registration pass of its own.
+    // A named reference takes each light through all of it in one pass, reported as that one stage:
+    // every light counted once it is parked, the reference among them, and no registration pass.
     let (one_pass_reports, one_pass_progress) = recorder();
     AlignStackConfig {
         reference: Reference::Idx(0),
@@ -1041,14 +1028,13 @@ fn both_front_ends_report_the_same_stages() {
 }
 
 /// The all-RAM and memory-bounded runs must produce the same stack, in two passes and in one.
-/// [`StorageTier`] decides only where a frame lives: a resident frame moves out of `PipelineFrame`, a
-/// spilled one is read back from its memory map, and the combined result has to be bit-identical
-/// either way. A named reference takes each light through one pass, and a found one through two,
-/// and they too agree.
+/// [`StorageTier`] decides only where a frame lives, so the result has to be bit-identical either
+/// way. A named reference takes each light through one pass, a found one through two, and they
+/// agree too.
 ///
-/// Both runs read the same mono-CFA FITS lights and differ only in `memory_override`, the input
-/// `RunPlan::of` keys its tier decision on. RANSAC is seeded, removing the pipeline's only
-/// other source of nondeterminism, so any difference the assertions find is a real divergence.
+/// Both runs read the same mono-CFA FITS lights and differ only in `memory_override`. RANSAC is
+/// seeded, removing the pipeline's only other source of nondeterminism, so any difference is a
+/// real divergence.
 #[test]
 fn ram_and_streaming_tiers_produce_identical_stacks() {
     let scratch = TempDir::new("lumos_tier_equivalence");
@@ -1056,10 +1042,10 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
     let base = star_field(USize2::new(160, 160), 24, 66666).image;
 
     // Five dithered exposures: five clears `StackConfig`'s default `SmallN::median_below(5)`, so
-    // the σ-clipped mean actually runs and the combine emits a linear-variance plane — without
-    // that the comparison would silently skip one of the four output planes. Two starless frames
-    // at non-adjacent indices fail registration on both tiers, so the drop bookkeeping and its
-    // ascending order are compared too.
+    // the σ-clipped mean runs and the combine emits a linear-variance plane; without that the
+    // comparison would skip one of the four output planes. Two starless frames at non-adjacent
+    // indices fail registration on both tiers, so the drop bookkeeping and its ascending order are
+    // compared too.
     let desc = base.desc();
     let blank = || LinearImage::from_interleaved(desc, vec![0.1; desc.pixel_count()]);
     let frames = [
@@ -1118,10 +1104,10 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
     let ram = run(&config, &ram_ingest);
     let streaming = run(&config, &streaming_ingest);
 
-    // Premise: the two budgets must straddle the tier boundary. The report says which frames went
-    // to disk, which is what proves this test exercised two code paths rather than the same one
-    // twice: the streaming run parks every light before the reference is known, then reads every
-    // registered frame back; the RAM run writes nothing. Neither leaves a file in its cache root.
+    // Premise: the two budgets must straddle the tier boundary, which the report shows by which
+    // frames went to disk. The streaming run parks every light before the reference is known, then
+    // reads every registered frame back; the RAM run writes nothing. Neither leaves a file in its
+    // cache root.
     let report = |result: &AlignStackResult| {
         (
             result.product.report.memory.parked_lights,
@@ -1153,7 +1139,7 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
         "every dithered frame should register against the reference"
     );
     // The master inherits the reference frame's metadata. Distinct per-frame observation times make
-    // the comparison below non-vacuous; the shared exposure is the stack's own.
+    // the comparison non-vacuous; the shared exposure is the stack's own.
     assert!(
         ram.product.image.metadata.header.date_obs.is_some(),
         "per-frame observation time did not survive the FITS round-trip; \
@@ -1161,9 +1147,9 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
     );
     assert_eq!(ram.product.image.metadata.header.exposure_time, Some(10.0));
 
-    // Naming the reference the automatic choice found takes each light through one pass, on both
-    // tiers, and the stack is the same. The spilled one-pass run writes each light once, warped:
-    // no calibrated light is parked before its registration, as the two-pass run parks every one.
+    // Naming the reference the automatic choice found takes each light through one pass on both
+    // tiers, with the same stack. The spilled one-pass run writes each light once, warped; the
+    // two-pass run parks every calibrated light before its registration.
     let one_pass = AlignStackConfig {
         reference: Reference::Idx(ram.reference()),
         ..config
@@ -1181,9 +1167,8 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
     }
 }
 
-/// Two runs of the default configuration on the same lights give the same stack, bit for bit:
-/// the reference choice, every registration and every plane. RANSAC's seed is fixed, and nothing
-/// downstream depends on the order threads finish in.
+/// Two runs of the default configuration on the same lights give the same stack, bit for bit.
+/// RANSAC's seed is fixed, and nothing downstream depends on the order threads finish in.
 #[test]
 fn two_default_runs_stack_bit_for_bit() {
     let base = base_field();
@@ -1225,7 +1210,7 @@ fn assert_same_stack(expected: &AlignStackResult, actual: &AlignStackResult, lab
             bits(actual.image.channel(channel).pixels()),
             "{label}: image channel {channel}"
         );
-        // A plane the combine emits for one run it emits for the other, bit for bit.
+        // A plane the combine emits for one run it emits for the other.
         assert_eq!(
             expected
                 .weight

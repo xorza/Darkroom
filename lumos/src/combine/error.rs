@@ -12,7 +12,6 @@ use crate::ingest::error::AdmissionError;
 use crate::io::error::{ImageError, LoadError};
 use common::USize2;
 
-/// Errors that can occur during stacking operations.
 #[derive(Debug, Error)]
 pub enum StackError {
     /// A [`crate::StackConfig`] parameter outside its range.
@@ -61,19 +60,18 @@ pub enum StackError {
     #[error("frame {idx} has no measured noise to weight by; use Equal weighting")]
     NoNoiseToWeigh { idx: usize },
 
-    /// [`RejectionScale::CcdModel`](crate::RejectionScale::CcdModel) holds each sample to its own
-    /// CCD noise, whose photon term needs the frame's gain, and this frame, the first of the set,
-    /// states none.
+    /// [`RejectionScale::CcdModel`](crate::RejectionScale::CcdModel) needs the frame's gain for its
+    /// photon term, and the first frame of the set states none.
     #[error(
         "frame {idx} states no gain, which CCD-model rejection needs; use Robust rejection or \
          give every frame its gain"
     )]
     UnknownGain { idx: usize },
 
-    /// A file that could not be decoded, held as the decoder's own error, which already names the
-    /// path and stays matchable on *which* decode failed. Refused: a variant of our own around an
-    /// `io::Error`, which printed the path twice and flattened the cause. A cancelled decode
-    /// arrives as [`Self::Cancelled`], never here.
+    /// A file that could not be decoded, held as the decoder's own error, which names the path and
+    /// stays matchable on which decode failed. Refused: a variant around an `io::Error`, which
+    /// printed the path twice and flattened the cause. A cancelled decode arrives as
+    /// [`Self::Cancelled`].
     #[error(transparent)]
     ImageLoad(ImageError),
 
@@ -273,7 +271,7 @@ mod tests {
     }
 
     /// A load failure travels as the decoder's own error: the path appears once, the variant stays
-    /// matchable on which decode failed, and `source()` reaches the real cause.
+    /// matchable, and `source()` reaches the cause.
     #[test]
     fn a_load_failure_states_the_path_once_and_stays_typed() {
         let path = PathBuf::from("/path/to/image.fits");
@@ -304,8 +302,8 @@ mod tests {
         assert!(matches!(cancelled, StackError::Cancelled), "{cancelled:?}");
     }
 
-    /// The variants that carry a shared payload print exactly what the payload prints — the wording
-    /// lives with the type that owns it, not copied into each subsystem's error.
+    /// Variants carrying a shared payload print what the payload prints; the wording lives with the
+    /// type that owns it.
     #[test]
     fn shared_payloads_are_reported_transparently() {
         let store = StackError::from(FrameStoreError::WriteFile {

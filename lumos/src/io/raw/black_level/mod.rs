@@ -12,25 +12,20 @@ use crate::io::raw::error::BlackLevelError;
 use common::USize2;
 use libraw::{CBLACK_LEN, SensorLayout};
 
-/// Where the spatial pattern starts in `cblack`.
 const PATTERN: usize = 6;
 
-/// What LibRaw reports of a file's black level once it is unpacked.
 #[derive(Debug)]
 pub(crate) struct LibrawBlack<'a> {
     pub(crate) black: u32,
     pub(crate) cblack: &'a [u32; CBLACK_LEN],
     pub(crate) maximum: u32,
-    /// The visible area's `filters` word.
     pub(crate) filters: u32,
-    /// A DNG's black levels as its tags state them, before LibRaw rounds them into `black` and
-    /// `cblack`.
+    /// A DNG's black levels as its tags state them, before LibRaw rounds them.
     pub(crate) dng: Option<DngLevels<'a>>,
-    /// LibRaw's `black_stat`: the sums of the masked pixels per color, then their counts.
+    /// LibRaw's `black_stat`: per-color sums of the masked pixels, then their counts.
     pub(crate) masked: [u32; 8],
 }
 
-/// A DNG's `dng_fblack` and `dng_fcblack`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DngLevels<'a> {
     pub(crate) black: f32,
@@ -40,13 +35,13 @@ pub(crate) struct DngLevels<'a> {
 /// A file's black level in ADU: the common level, what each LibRaw color channel adds, and a
 /// spatial pattern on top, as LibRaw's `adjust_bl` leaves them.
 ///
-/// LibRaw stores every term as a whole ADU, truncating or rounding what the file holds: a mean of
-/// the masked pixels, or a DNG's rational `BlackLevel`. Where it keeps the unrounded value — the
-/// masked sums in `black_stat`, the DNG levels in `dng_levels` — and that value rounds to LibRaw's
-/// own, the unrounded one is used; elsewhere every term is LibRaw's integer, and exact.
+/// LibRaw stores every term as a whole ADU, rounding what the file holds. Where it keeps the
+/// unrounded value (the masked sums in `black_stat`, the DNG levels in `dng_levels`) and that
+/// value rounds to LibRaw's own, the unrounded one is used; elsewhere every term is LibRaw's
+/// integer, and exact.
 ///
-/// A DNG's `BlackLevelDeltaH` and `BlackLevelDeltaV`, an offset per column and per row, reach no
-/// further than their means: LibRaw adds those to `black` and keeps neither array.
+/// A DNG's `BlackLevelDeltaH` and `BlackLevelDeltaV` reach no further than their means: LibRaw
+/// adds those to `black` and keeps neither array.
 #[derive(Debug)]
 pub(crate) struct BlackLevel {
     common: f64,
@@ -55,7 +50,6 @@ pub(crate) struct BlackLevel {
     maximum: f64,
 }
 
-/// [`BlackLevel`]'s spatial pattern, anchored at the visible area's first pixel.
 #[derive(Debug)]
 struct BlackRepeat {
     size: USize2,
@@ -199,19 +193,17 @@ impl BlackLevel {
         Ok(level)
     }
 
-    /// `maximum − black`, in ADU: what one normalized unit is worth for this file. It differs
-    /// between frames — LibRaw reads `maximum` per camera and per ISO, and `black` per frame — so
-    /// two frames convert by the ratio of their spans (`SampleDomain::conversion_to`).
+    /// `maximum − black` in ADU: what one normalized unit is worth. It differs between frames
+    /// (LibRaw reads `maximum` per camera and ISO, `black` per frame), so two frames convert by
+    /// the ratio of their spans (`SampleDomain::conversion_to`).
     pub(crate) const fn span(&self) -> f64 {
         self.maximum - self.common
     }
 
-    /// The black level of LibRaw color channel `channel`, without the spatial pattern.
     pub(super) const fn of_channel(&self, channel: usize) -> f64 {
         self.common + self.channel[channel]
     }
 
-    /// The black level at visible pixel `(x, y)` of color channel `channel`.
     #[inline]
     fn at(&self, channel: usize, x: usize, y: usize) -> f64 {
         self.of_channel(channel)
@@ -221,20 +213,20 @@ impl BlackLevel {
     }
 
     /// The visible area of `raw` as `(v − black(x, y)) / span`, and the flags `rule` gives its raw
-    /// values, in one row-parallel pass. `channel` names each pixel's LibRaw color channel.
+    /// values, in one row-parallel pass.
     ///
     /// Where every black term is a whole ADU, `v − black` and `span` are integers below 2¹⁶, exact
     /// in f32, and their f64 quotient narrowed to f32 is the correctly rounded one: f64 carries
-    /// more than 2·24 + 2 bits. A fractional term — a masked mean, a DNG's rational level — is not
-    /// an f32 operand, so the sum, difference and quotient each round in f64 first, a relative
-    /// error of a few 2⁻⁵³, and the f32 result can miss the correct rounding where the quotient
-    /// lies that close to a halfway point.
+    /// more than 2·24 + 2 bits. A fractional term (a masked mean, a DNG's rational level) is not an
+    /// f32 operand, so the sum, difference and quotient each round in f64 first, a relative error
+    /// of a few 2⁻⁵³, and the f32 result can miss the correct rounding where the quotient lies
+    /// that close to a halfway point.
     ///
-    /// A row's black level and saturation level repeat with its column: the photosite's channel
-    /// with its period — 2 for a Bayer sensor, 6 for X-Trans, 1 for a mono one — and the black
-    /// pattern with its own width. Each row looks both up once per column phase rather than once
-    /// per photosite. The flag plane is allocated zeroed and written only where a photosite holds a
-    /// flag, so a frame that holds none touches none of its pages.
+    /// A row's black and saturation levels repeat with its column: the channel with its period (2
+    /// for Bayer, 6 for X-Trans, 1 for mono) and the black pattern with its own width. Each row
+    /// looks both up once per column phase, not per photosite. The flag plane is allocated zeroed
+    /// and written only where a photosite holds a flag, so a frame with none touches none of its
+    /// pages.
     pub(crate) fn decode(
         &self,
         raw: &[u16],
@@ -300,7 +292,6 @@ impl BlackLevel {
     }
 }
 
-/// The greatest common divisor of `a` and `b`.
 const fn gcd(mut a: usize, mut b: usize) -> usize {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -308,32 +299,29 @@ const fn gcd(mut a: usize, mut b: usize) -> usize {
     a
 }
 
-/// The visible area of a raw buffer, normalized, and the flags its raw values settle.
 #[derive(Debug)]
 pub(crate) struct DecodedRaw {
     pub(crate) pixels: Vec<f32>,
     pub(crate) flags: Option<PixelFlags>,
 }
 
-/// One column phase of a row: the black level there and the value its channel saturates at.
 #[derive(Debug, Clone, Copy, Default)]
 struct PhaseLevels {
     black: f64,
     saturation: f64,
 }
 
-/// What a raw value is flagged before its black is subtracted: a zero, on a camera that reads one
-/// as a dead photosite, has no measurement, and a value at its channel's saturation level is
+/// What a raw value is flagged before its black is subtracted: a zero on a camera that reads one
+/// as a dead photosite is no measurement, and a value at its channel's saturation level is
 /// saturated.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FlagRule {
     pub(crate) zero_is_bad: bool,
-    /// The raw value at which each LibRaw color channel saturates, black included.
     pub(crate) saturation: [f64; 4],
 }
 
-/// How a sensor's photosites are read: the LibRaw channel of the photosite at column `x` and row
-/// `y`, `channel(x, y)`, repeating every `period` columns, and the rule that flags its value.
+/// How a sensor's photosites are read: the LibRaw channel `channel(x, y)` of the photosite at
+/// column `x` and row `y`, repeating every `period` columns, and the rule that flags its value.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Photosites<C> {
     pub(crate) channel: C,

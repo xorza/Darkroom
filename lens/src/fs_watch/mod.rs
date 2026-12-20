@@ -23,8 +23,8 @@ use tokio::time::timeout;
 
 const WATCH_DIR_FUNC_ID: FuncId = FuncId::literal("1318c24c-2ac7-4a9a-a454-281bdbdc4ffc");
 
-/// Per-node state shared between the func lambda (which builds the OS watcher)
-/// and the `changed` event lambda (which awaits the next notification).
+/// Per-node state shared by the func lambda, which builds the OS watcher, and the `changed` event
+/// lambda, which awaits the next notification.
 struct WatchState {
     path: PathBuf,
     mode: RecursiveMode,
@@ -36,8 +36,7 @@ struct WatchState {
     /// on `notified()`. `notify_one` keeps one permit when no waiter is parked, so a change
     /// between fires is never missed and a burst is one wake-up.
     signal: Arc<Notify>,
-    /// RAII guard: held only to keep the OS watch open — dropping it removes the
-    /// watch. Never read.
+    /// Held only to keep the OS watch open; never read.
     _watcher: RecommendedWatcher,
 }
 
@@ -123,8 +122,7 @@ const fn is_content_change(kind: EventKind) -> bool {
     }
 }
 
-/// A node that passes a directory path through unchanged and fires a `changed`
-/// event whenever the directory's contents change on disk.
+/// Passes a directory path through and fires `changed` when its contents change.
 pub fn fs_watch_library() -> LibraryBuilder {
     let mut library = LibraryBuilder::default();
 

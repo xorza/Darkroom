@@ -4,7 +4,6 @@ use common::Libm;
 use std::array;
 use std::sync::OnceLock;
 
-/// The highest order a [`PixelQuadrature`] holds.
 pub(crate) const MAX_ORDER: usize = 16;
 
 /// The Gauss–Legendre nodes and weights of one order over `[−½, ½]`, the span of a pixel about its
@@ -52,7 +51,6 @@ impl AnalyticProfile {
     }
 }
 
-/// `Pₙ(x)` and `Pₙ′(x)` at one point.
 #[derive(Debug, Clone, Copy)]
 struct Legendre {
     value: f64,
@@ -160,7 +158,6 @@ impl PixelQuadrature {
         RULES.get_or_init(|| array::from_fn(|idx| Self::solved(idx + 1)))[order - 1]
     }
 
-    /// The rule of `order` points, its nodes found by Newton's method.
     fn solved(order: usize) -> Self {
         let mut rule = Self {
             order,

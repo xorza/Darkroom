@@ -1,27 +1,20 @@
 //! The derives of `common`: `Introspect` and `IntrospectEnum`, below, and `JsonSchema`, in
 //! `json_schema`.
 //!
-//! `#[derive(Introspect)]` — generic struct introspection (see
-//! `common::introspect`).
+//! `#[derive(Introspect)]` generates `impl common::Introspect` (see `common::introspect`): the
+//! `TYPE_ID` and `DISPLAY_NAME` the type-level `#[config(type_id = "…", name = "…")]` gives,
+//! `fields()` (a `common::FieldDesc` per struct field) and `from_fields()`, which rebuilds `Self`
+//! from `common::FieldValue`s, checking numeric conversions and falling back to the field's
+//! `Default` on a missing or mismatched value.
 //!
-//! Generates `impl common::Introspect`: the `TYPE_ID` and `DISPLAY_NAME` the type-level
-//! `#[config(type_id = "…", name = "…")]` gives, `fields()` (a `common::FieldDesc` per
-//! struct field — name, label, kind, default, required) and `from_fields()`
-//! (rebuild `Self` from neutral `common::FieldValue`s, checking numeric
-//! conversions and falling back to the field's `Default` on a
-//! missing/mismatched value).
-//!
-//! Field types map to a `common::FieldKind`: integers → `Int`, floats →
-//! `Float`, `bool` → `Bool`, `String` → `Str`, `Option<T>` → `T` but not
-//! required, anything else → an enum (the type must impl
-//! `common::IntrospectEnum`). Field attribute `#[config(label = "…")]` overrides
-//! the auto label (the field name title-cased), and so does the same attribute
-//! on an enum variant (the variant's words title-cased). A type's display name is the
-//! type's own name in words (`BlendMode` → `Blend Mode`), which `name` overrides on
-//! either derive. Enum derive requires a stable
-//! `#[config(type_id = "…")]` UUID, and owns the variant strings itself — no
-//! `Display`/`FromStr` and no derive crate beyond this one, so any crate that
-//! already depends on `common` can describe its own config types.
+//! Field types map to a `common::FieldKind`: integers → `Int`, floats → `Float`, `bool` → `Bool`,
+//! `String` → `Str`, `Option<T>` → `T` but not required, anything else → an enum (the type must
+//! impl `common::IntrospectEnum`). `#[config(label = "…")]` on a field or an enum variant
+//! overrides the auto label, the name title-cased. A type's display name is its own name in words
+//! (`BlendMode` → `Blend Mode`), which `name` overrides on either derive. The enum derive requires
+//! a stable `#[config(type_id = "…")]` UUID and owns the variant strings itself, with no
+//! `Display`/`FromStr` and no derive crate beyond this one, so any crate that depends on `common`
+//! can describe its own config types.
 
 mod json_schema;
 mod kind;
@@ -91,8 +84,8 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     .into())
 }
 
-/// `#[derive(JsonSchema)]`: the schema `common::json_schema` describes, of a struct with named
-/// fields or an enum, from its `serde` attributes and its doc comments.
+/// `#[derive(JsonSchema)]`: the schema `common::json_schema` describes, from `serde` attributes
+/// and doc comments.
 #[proc_macro_derive(JsonSchema)]
 pub fn derive_json_schema(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -183,9 +176,9 @@ fn config_label(attrs: &[Attribute]) -> syn::Result<Option<String>> {
     Ok(label)
 }
 
-/// A variant name in the `snake_case` the persisted string uses: an underscore
-/// before each uppercase letter that starts a new word — one that follows a
-/// lowercase letter or digit, or that leads a lowercase run out of an acronym.
+/// A variant name in the `snake_case` the persisted string uses: an underscore before each
+/// uppercase letter that follows a lowercase letter or digit, or that leads a lowercase run out
+/// of an acronym.
 fn snake_case(ident: &str) -> String {
     let chars: Vec<char> = ident.chars().collect();
     let mut out = String::with_capacity(chars.len() + 4);
@@ -203,8 +196,8 @@ fn snake_case(ident: &str) -> String {
     out
 }
 
-/// A `FieldDesc { name, label, kind, default, required }`. `d` (the `Default`
-/// instance) is in scope at the call site.
+/// A `FieldDesc { name, label, kind, default, required }`; `d`, the `Default` instance, is in
+/// scope at the call site.
 fn desc(fname: &Ident, label: &str, kind: &Kind) -> TokenStream2 {
     let name = LitStr::new(&fname.to_string(), Span::call_site());
     let label = LitStr::new(label, Span::call_site());
@@ -222,19 +215,16 @@ fn desc(fname: &Ident, label: &str, kind: &Kind) -> TokenStream2 {
     }
 }
 
-/// `#field: <read values[idx]>` for the typed rebuild.
 fn builder(idx: usize, fname: &Ident, kind: &Kind) -> TokenStream2 {
     let read = kind.read(idx, fname);
     quote!(#fname: #read)
 }
 
-/// `#[config(label = "...")]` on a field, else its name title-cased.
 fn field_label(field: &Field) -> syn::Result<String> {
     Ok(config_label(&field.attrs)?
         .unwrap_or_else(|| prettify(&field.ident.as_ref().expect("named field").to_string())))
 }
 
-/// `snake_case` → "Title Case".
 fn prettify(name: &str) -> String {
     name.split('_')
         .filter(|word| !word.is_empty())

@@ -1,18 +1,16 @@
 //! The quantization σ a stacked master states.
 //!
 //! A frame's quantization σ is its source's ADC step noise, in its own units, before any flat
-//! divided it; calibration leaves it as it is. A master states the step of its inputs: the largest
-//! any of them contributes once its normalization scaled it. That is the floor a consumer of the
-//! master puts under a noise it measures there — the defect map's residuals among them — and it
-//! needs no per-pixel accounting of which frames survived.
+//! divided it. A master states the step of its inputs: the largest any of them contributes once
+//! its normalization scaled it. That is the floor a consumer of the master puts under a noise it
+//! measures there, the defect map's residuals among them, and it needs no per-pixel accounting.
 
 use crate::combine::normalization::FrameNorm;
 use crate::frame::frame_stats::FrameStats;
 
 /// The step a master states: the largest σ any frame contributes in any slot once `frame_norms`
-/// scaled it; `None` unless *every* frame of `stats` declares a usable one — a set where one
-/// source's digitization is unknown has no figure to propagate, so the whole concern is skipped
-/// rather than guessed at.
+/// scaled it; `None` unless *every* frame of `stats` declares a usable one, since a set with one
+/// unknown digitization has no figure to propagate.
 pub(crate) fn largest_step<'a>(
     stats: impl IntoIterator<Item = &'a FrameStats>,
     frame_norms: Option<&[FrameNorm]>,

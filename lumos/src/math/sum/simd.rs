@@ -8,7 +8,6 @@
 use crate::math::sum::weighted_sums::WeightedSums;
 use simd::{F32_LANES, F32x8, F64x4, Isa, Kernel};
 
-/// `Σ values` in f64, unrounded.
 #[derive(Debug)]
 pub(super) struct SumF32<'a>(pub(super) &'a [f32]);
 
@@ -61,7 +60,6 @@ impl Kernel for WeightedSumsKernel<'_> {
     }
 }
 
-/// An f64 running sum of f32 vectors: lanes 0–3 in `low`, lanes 4–7 in `high`.
 #[derive(Debug, Clone, Copy)]
 struct HalfSums<V> {
     low: V,

@@ -1,5 +1,5 @@
-//! Portable file, memory and system services. Platform selection stays here. A missing capability
-//! returns a documented `None` so callers need no platform branches.
+//! Portable file, memory and system services. A missing capability returns a documented `None`,
+//! so callers need no platform branches.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -36,17 +36,17 @@ use crate::fs::PublicationMode;
 use crate::fs::file_identity::FileId;
 
 /// A file one run writes once and reads back through a map, deleted while it is open: on Unix it
-/// is unlinked as soon as it is created, before any data goes in, and lives on in its map; on
-/// Windows it is opened to be deleted when its last handle closes, and the map holds the handle.
-/// Nothing is left for a later run after a crash, and no other run can open a file with no name.
+/// is unlinked as soon as it is created and lives on in its map; on Windows it is deleted when
+/// its last handle closes, and the map holds the handle. Nothing is left after a crash, and no
+/// other run can open it.
 #[derive(Debug)]
 pub struct ScratchFile {
     file: File,
 }
 
 impl ScratchFile {
-    /// A new file at `path`, created exclusively — an existing name fails with
-    /// [`io::ErrorKind::AlreadyExists`] — and deleted while open.
+    /// A new file at `path`, created exclusively (an existing name fails with
+    /// [`io::ErrorKind::AlreadyExists`]) and deleted while open.
     pub fn create_new(path: impl AsRef<Path>) -> io::Result<Self> {
         files::create_deleted(path.as_ref()).map(|file| Self { file })
     }
@@ -55,8 +55,8 @@ impl ScratchFile {
         self.file.write_all(bytes)
     }
 
-    /// The file mapped back, with what keeps it alive for the map's life; its handle kept open
-    /// for `MappedFile::evict` too when `eviction` allows it.
+    /// The file mapped back, with its handle kept open for `MappedFile::evict` when `eviction`
+    /// allows it.
     pub fn map(self, eviction: Eviction) -> io::Result<MappedFile> {
         let map = unsafe { Mmap::map(&self.file) }?;
         let keep_handle = match eviction {
@@ -68,43 +68,38 @@ impl ScratchFile {
     }
 }
 
-/// Whether a scratch map may have its pages dropped from the page cache on demand, which keeps its
-/// file's handle open for as long as it lives.
+/// Whether a scratch map may have its pages dropped from the page cache on demand, which keeps
+/// its file's handle open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eviction {
-    /// A run's scratch: no handle held per plane where the map does not need one.
+    /// A run's scratch: no handle held where the map does not need one.
     Never,
-    /// A bench of cold reads' scratch, which `MappedFile::evict` drops between passes.
     #[cfg(feature = "internals")]
     Allowed,
 }
 
-/// A file mapped into memory for reading, read front to back.
 #[derive(Debug)]
 pub struct MappedFile {
     map: Mmap,
-    /// The file under the map, held open where the map needs it — Windows deletes a scratch file
-    /// when its last handle closes — and for a scratch a bench of cold reads opens to evict, as a
-    /// page cache is dropped by file, not by mapping. `None` elsewhere, so a run holds no handle
-    /// per plane.
+    /// The file under the map, held open where the map needs it (Windows deletes a scratch file
+    /// when its last handle closes) and for a scratch opened to evict, as a page cache is dropped
+    /// by file, not by mapping. `None` elsewhere, so a run holds no handle per plane.
     _handle: Option<File>,
 }
 
 impl MappedFile {
-    /// The named file at `path`, mapped.
-    ///
     /// # Safety
     ///
-    /// Nothing changes the file while it is mapped: a reader whose files are written whole under
-    /// their names and replaced only by a rename meets this for every file it wrote.
+    /// Nothing changes the file while it is mapped; files written whole and replaced only by a
+    /// rename meet this.
     pub unsafe fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let file = File::open(path)?;
         let map = unsafe { Mmap::map(&file) }?;
         Ok(Self::new(map, None))
     }
 
-    /// The file `file` holds, mapped: for a writer that maps the handle it wrote through before the
-    /// file takes its name, so another writer that replaces the name later is never read instead.
+    /// The file `file` holds, mapped: for a writer that maps the handle it wrote through before
+    /// the file takes its name, so a later replacement of the name is never read instead.
     ///
     /// # Safety
     ///
@@ -114,7 +109,6 @@ impl MappedFile {
         Ok(Self::new(map, None))
     }
 
-    /// `map`, with the handle of its file kept while it lives when one is given.
     #[cfg_attr(
         not(unix),
         expect(
@@ -136,18 +130,18 @@ impl MappedFile {
 }
 
 /// The memory this process can allocate now: the host's available memory, or less where the
-/// system confines the process — a Linux control group, a Windows job object. macOS has no such
+/// system confines the process (a Linux control group, a Windows job object). macOS has no such
 /// limit to read.
 #[derive(Debug, Clone, Copy)]
 pub struct SystemMemory;
 
 impl SystemMemory {
-    /// Read once per run, against a decision every stage of the run keeps.
+    /// Read once per run, against a decision every stage keeps.
     ///
     /// # Panics
     ///
-    /// When the system gives no figure, as a Linux before 3.14 or one with no `/proc`: a zero would
-    /// read as a full machine.
+    /// When the system gives no figure, as a Linux before 3.14 or one with no `/proc`: a zero
+    /// would read as a full machine.
     pub fn available() -> u64 {
         os::available_memory()
     }
@@ -163,8 +157,6 @@ impl SystemMemory {
 pub struct ProcessMemory;
 
 impl ProcessMemory {
-    /// The bytes now.
-    ///
     /// # Panics
     ///
     /// When the system gives no figure, as a Linux before 4.5 or one with no `/proc`.
@@ -173,14 +165,13 @@ impl ProcessMemory {
     }
 }
 
-/// The user's cache directory.
 #[derive(Debug, Clone, Copy)]
 pub struct UserCache;
 
 impl UserCache {
     /// The platform's user cache directory, from the environment `var` reads, with `app`
     /// beneath it: `$XDG_CACHE_HOME`, else `~/.cache`, on Linux; `~/Library/Caches` on macOS;
-    /// `%LOCALAPPDATA%` on Windows; where none is stated, a disk-backed directory of the system's.
+    /// `%LOCALAPPDATA%` on Windows; where none is stated, a disk-backed system directory.
     pub fn root(var: &dyn Fn(&str) -> Option<OsString>, app: &str) -> PathBuf {
         os::user_cache_root(&|name| {
             var(name)
@@ -191,14 +182,13 @@ impl UserCache {
     }
 }
 
-/// The file system a directory lies on.
 #[derive(Debug, Clone, Copy)]
 pub struct FileSystem;
 
 impl FileSystem {
-    /// The type of the memory-backed file system `path` lies on — tmpfs, ramfs — where writing
-    /// spends RAM rather than disk; `None` on a disk, or where the system has no table of mounts
-    /// to read, as macOS and Windows have none.
+    /// The type of the memory-backed file system `path` lies on (tmpfs, ramfs), where writing
+    /// spends RAM; `None` on a disk, or where the system has no mount table, as macOS and
+    /// Windows.
     #[cfg_attr(
         not(target_os = "linux"),
         expect(
@@ -211,20 +201,18 @@ impl FileSystem {
     }
 
     /// The bytes this user may still write to the file system `path` lies on; `None` when no
-    /// figure for that file system can be read, rather than another's. `path` must exist.
+    /// figure for it can be read. `path` must exist.
     pub fn free_space(path: &Path) -> Option<u64> {
         os::free_space(path)
     }
 }
 
-/// What the system states of a file beside its length and modification time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Stated {
     pub(crate) file_id: Option<FileId>,
     pub(crate) changed_ns: Option<i128>,
 }
 
-/// A file's metadata and what the system states of it beside, read together.
 #[derive(Debug)]
 pub(crate) struct Observed {
     pub(crate) metadata: Metadata,
@@ -244,12 +232,11 @@ pub(crate) fn symlink_dir(original: &Path, link: &Path) -> io::Result<()> {
     files::symlink_dir(original, link)
 }
 
-/// Open `url` with the program the desktop opens it with, leaving that program running.
 pub(crate) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 'static) {
     os::open_url(url, on_failure);
 }
 
-/// Join the console of the terminal that started this binary, where it would have none: Windows.
+/// Join the console of the terminal that started this binary, where it would have none.
 #[cfg_attr(
     not(windows),
     expect(
@@ -261,7 +248,6 @@ pub(crate) fn attach_parent_console() {
     os::attach_parent_console();
 }
 
-/// Make the renames in `parent` durable, where the system needs a directory synced for that.
 #[cfg_attr(
     not(unix),
     expect(
@@ -273,13 +259,11 @@ pub(crate) fn sync_parent(parent: &Path) -> io::Result<()> {
     files::sync_parent(parent)
 }
 
-/// What `metadata` states beside length and modification time, on a system whose metadata holds
-/// it: Unix's does, Windows' does not.
+/// What `metadata` states beside length and modification time; Windows' metadata does not hold it.
 pub(crate) fn stated(metadata: &Metadata) -> Stated {
     files::stated(metadata)
 }
 
-/// The file `path` names, following a link, with everything the system states of it.
 pub(crate) fn observe(path: &Path) -> io::Result<Observed> {
     files::observe(path)
 }
@@ -292,8 +276,7 @@ pub(crate) mod internals {
 
     use crate::platform::{FileSystem, MappedFile, ScratchFile, files, os};
 
-    /// Every permission taken away from `path`, and the permissions it had, to restore; `None`
-    /// where the system has no such fixture, as Windows.
+    /// Every permission taken away from `path`, and the permissions it had; `None` on Windows.
     #[cfg_attr(
         not(unix),
         expect(
@@ -305,20 +288,19 @@ pub(crate) mod internals {
         files::internals::take_permissions(path)
     }
 
-    /// See `common::internals::non_unicode_name`.
     pub(crate) fn non_unicode_name(idx: u8) -> OsString {
         debug_assert!(idx < 128, "{idx} past the 128 names");
         files::internals::non_unicode_name(idx)
     }
 
-    /// The name of each thread this process runs, empty for one with none. A thread that ends while
-    /// the list is read may be left out.
+    /// The name of each thread this process runs, empty for one with none. A thread that ends
+    /// while the list is read may be left out.
     pub(crate) fn thread_names() -> Vec<String> {
         os::internals::thread_names()
     }
 
-    /// Whether `Metadata` holds what [`Stated`] carries, the file's id and change time, which
-    /// [`FileIdentity::from_metadata`] reads.
+    /// Whether `Metadata` holds what [`Stated`] carries, which [`FileIdentity::from_metadata`]
+    /// reads.
     ///
     /// [`Stated`]: crate::platform::Stated
     /// [`FileIdentity::from_metadata`]: crate::FileIdentity::from_metadata
@@ -353,34 +335,32 @@ pub(crate) mod internals {
             files::internals::symlinks_allowed(dir)
         }
 
-        /// A temporary directory on disk: the system's — `%TMP%`, else `%TEMP%`, on Windows;
-        /// `$TMPDIR`, else `/tmp`, on macOS and Linux — else `/var/tmp` on Linux; `None` when
-        /// both are memory-backed.
+        /// A temporary directory on disk: the system's (`%TMP%`, else `%TEMP%`, on Windows;
+        /// `$TMPDIR`, else `/tmp`, elsewhere), else `/var/tmp` on Linux; `None` when both are
+        /// memory-backed.
         pub(crate) fn disk_temp_dir() -> Option<PathBuf> {
             os::internals::disk_temp_dir()
         }
     }
 
     impl ScratchFile {
-        /// Whether a scratch file keeps its name in its directory while it is open: not on Unix,
-        /// which unlinks it as it is created; on Windows, which deletes it as its last handle
-        /// closes.
+        /// Whether a scratch file keeps its name in its directory while open: not on Unix, which
+        /// unlinks it at creation, nor on Windows, which deletes it as its last handle closes.
         pub const KEEPS_NAME: bool = files::internals::SCRATCH_KEEPS_NAME;
     }
 
     impl MappedFile {
-        /// Whether [`Self::evict`] can drop a file's pages on this system: on Linux, not on macOS
-        /// or Windows here. A bench of cold reads runs only where it can.
+        /// Whether [`Self::evict`] can drop a file's pages on this system: on Linux only. A bench
+        /// of cold reads runs only where it can.
         pub const EVICTS: bool = os::internals::EVICTS;
 
-        /// Drop the file's pages from the page cache, so the next read comes from the disk: what a
-        /// bench of cold reads does between passes. `false` when a page stays, as on tmpfs, or
-        /// where the system offers no way, as macOS and Windows here: the next read may come from
-        /// memory.
+        /// Drop the file's pages from the page cache, so the next read comes from the disk.
+        /// `false` when a page stays, as on tmpfs, or where the system offers no way: the next
+        /// read may come from memory.
         ///
         /// # Panics
         ///
-        /// For a map not opened to evict: its handle is gone (see
+        /// For a map not opened to evict, whose handle is gone (see
         /// `RunScratch::create_evictable`).
         #[expect(
             clippy::used_underscore_binding,
@@ -401,7 +381,6 @@ pub(crate) mod internals {
             os::internals::evict(&self.map, file)
         }
 
-        /// The share of the file's pages in memory; `None` where the system does not say.
         #[cfg_attr(
             not(target_os = "linux"),
             expect(
@@ -423,7 +402,6 @@ mod tests {
 
     const MIB: usize = 1 << 20;
 
-    /// Every reading gives a figure, and the machine has more than one page to give.
     #[test]
     fn available_memory_reports_a_figure_on_every_call() {
         for _ in 0..2 {
@@ -431,9 +409,8 @@ mod tests {
         }
     }
 
-    /// A buffer of 64 MiB counts once it is written, and the same bytes read through a map of a
-    /// file do not. Half of them tells the two apart: the other tests of this process take and free
-    /// far less.
+    /// A 64 MiB buffer counts once written, and the same bytes read through a map of a file do
+    /// not. Half of them tells the two apart: the other tests of this process take far less.
     #[test]
     fn private_memory_counts_a_buffer_and_not_a_mapped_file() {
         let half = 32 * MIB as u64;
@@ -454,7 +431,6 @@ mod tests {
         assert!(mapped < before + half, "{before} then {mapped}");
     }
 
-    /// A folder and a file in it lie on one disk, and a path with nothing there on none.
     #[test]
     fn free_space_is_read_for_a_path_that_exists() {
         let dir = TempDir::new("free_space");

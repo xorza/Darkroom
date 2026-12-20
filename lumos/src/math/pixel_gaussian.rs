@@ -35,8 +35,8 @@ mod tests {
     /// The closed form against a 16-point quadrature of the profile, which errs under 1e-15 of the
     /// peak at σ 0.5, over the centre and far into the wing at σ 0.5, 1 and 3. Two erfs each 2
     /// ulps off, whose difference cancels by up to a factor 10 here, hold the mean to 1e-14 of
-    /// itself; far out, the complements keep that relative precision where a difference of erfs
-    /// would lose it, at 8σ near 1e-14 of the peak. Symmetric bit for bit.
+    /// itself; far out, the complements keep that precision where a difference of erfs would lose
+    /// it, at 8σ near 1e-14 of the peak. Symmetric bit for bit.
     #[test]
     fn the_closed_form_matches_quadrature() {
         let rule = PixelQuadrature::gauss_legendre(16);

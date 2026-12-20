@@ -225,9 +225,8 @@ const fn key(decode_version: u64) -> CacheKey {
     }
 }
 
-/// Bitcode is not self-describing, so a sidecar from another layout would decode into plausible
-/// nonsense. A change of the layout fails this until the pin moves, and the pin is what the tag
-/// every sidecar carries is derived from.
+/// Bitcode is not self-describing, so a sidecar from another layout would decode into nonsense. A
+/// layout change fails this until the pin moves; the sidecar tag derives from the pin.
 #[test]
 fn sidecar_layout_is_pinned() {
     let mut bytes = Vec::new();

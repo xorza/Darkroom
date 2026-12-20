@@ -2,24 +2,23 @@
 
 use nalgebra::{DMatrix, DVector, Dyn, QR, SVD};
 
-/// The cutoff at or below which a singular value of a `rows × cols` design whose largest is
-/// `largest` is indistinguishable from zero in f64: `max(rows, cols)·ε·σ_max`.
+/// The cutoff at or below which a singular value of a `rows × cols` design is indistinguishable
+/// from zero in f64: `max(rows, cols)·ε·σ_max`, with `largest` the largest singular value.
 pub(crate) fn rank_tolerance(rows: usize, cols: usize, largest: f64) -> f64 {
     rows.max(cols) as f64 * f64::EPSILON * largest
 }
 
 /// A design matrix factored by its SVD, with its numerical rank decided by one rule: a singular
-/// value at or below `max(rows, cols)·ε·σ_max` is indistinguishable from zero in f64, the
-/// default cutoff of NumPy's `lstsq` and LAPACK's `gelsd`.
+/// value at or below `max(rows, cols)·ε·σ_max` is zero in f64, the default cutoff of NumPy's
+/// `lstsq` and LAPACK's `gelsd`.
 ///
-/// A design taller than wide is first reduced by a Householder QR, `A = QR`, and its SVD taken of
-/// the square `R`, whose singular values are `A`'s: what LAPACK's `gesvd` does for a matrix much
-/// taller than wide, both steps backward stable, at a fraction of the work of bidiagonalizing `A`
-/// itself and building its left singular vectors.
+/// A design taller than wide is first reduced by a Householder QR, `A = QR`, and the SVD taken of
+/// the square `R`, whose singular values are `A`'s, as LAPACK's `gesvd` does for a much taller
+/// matrix: both steps backward stable, at a fraction of the work of bidiagonalizing `A`.
 #[derive(Debug)]
 pub(crate) struct Lstsq {
-    /// `A`'s Householder reflections, applied to a right-hand side before the SVD solves it; `None`
-    /// for a design wider than tall, factored whole for its rank alone.
+    /// `A`'s Householder reflections, applied to a right-hand side before the SVD solves it;
+    /// `None` for a design wider than tall, factored whole for its rank alone.
     qr: Option<QR<f64, Dyn, Dyn>>,
     svd: SVD<f64, Dyn, Dyn>,
     cols: usize,
@@ -45,16 +44,15 @@ impl Lstsq {
         }
     }
 
-    /// The singular values above the cutoff.
     pub(crate) fn rank(&self) -> usize {
         self.svd.rank(self.tolerance)
     }
 
     /// The unit vector `x` that minimizes `|A·x|`, up to sign: the right singular vector of the
-    /// smallest singular value — the null vector of a design of rank `cols − 1`, and the
+    /// smallest singular value, the null vector of a design of rank `cols − 1` and the
     /// total-least-squares one of a full-rank design. `None` when two or more singular values are
-    /// at or below the cutoff, so no one vector is the minimizer, and always for a design wider
-    /// than tall, whose thin SVD holds none of its null space.
+    /// at or below the cutoff, and always for a design wider than tall, whose thin SVD holds none
+    /// of its null space.
     pub(crate) fn null_vector(&self) -> Option<DVector<f64>> {
         if self.qr.is_none() || self.rank() + 1 < self.cols {
             return None;
@@ -69,8 +67,7 @@ impl Lstsq {
     }
 
     /// The least-squares solution for each column of `rhs`; `None` when the design is rank
-    /// deficient, so the solution is not unique — always for a design wider than tall, which has at
-    /// most its row count of independent columns.
+    /// deficient, always so for a design wider than tall.
     pub(crate) fn solve(&self, rhs: &DMatrix<f64>) -> Option<DMatrix<f64>> {
         let qr = self.qr.as_ref()?;
         if self.rank() != self.cols {

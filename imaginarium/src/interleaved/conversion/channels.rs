@@ -7,7 +7,6 @@ use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
 use crate::color::luma;
 use crate::interleaved::row_groups::GroupStep;
 
-/// A change of channel count an `u8` row kernel makes, picked once per image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChannelPair {
     RgbaToRgb,
@@ -19,7 +18,7 @@ pub(crate) enum ChannelPair {
 }
 
 impl ChannelPair {
-    /// The pair a conversion from `from` to `to` is, or `None` when it is not between two `u8`
+    /// The pair a conversion from `from` to `to` is, or `None` unless it is between `u8`
     /// formats of different channel counts.
     pub(crate) const fn of(from: ColorFormat, to: ColorFormat) -> Option<Self> {
         if !matches!(from.sample_type, SampleType::U8) || !matches!(to.sample_type, SampleType::U8)
@@ -39,8 +38,8 @@ impl ChannelPair {
         })
     }
 
-    /// One packed row of `width` pixels, `src` into `dst`, on `tier`. `src` runs on to the end of
-    /// the image.
+    /// One packed row of `width` pixels, `src` into `dst`, on `tier`; `src` runs on to the
+    /// end of the image.
     #[inline]
     pub(crate) fn convert_row(self, tier: IsaTier, src: &[u8], dst: &mut [u8], width: usize) {
         match self {
@@ -54,7 +53,6 @@ impl ChannelPair {
     }
 }
 
-/// One packed `u8` row of `FROM`-channel pixels into `TO`-channel pixels.
 #[derive(Debug)]
 struct Channels<'a, const FROM: usize, const TO: usize> {
     src: &'a [u8],
@@ -70,7 +68,6 @@ impl<'a, const FROM: usize, const TO: usize> Channels<'a, FROM, TO> {
     }
 }
 
-/// A kernel of `FROM` to `TO` channels: its row through its [`GroupStep`] of thirty-two pixels.
 macro_rules! channel_kernel {
     ($from:literal, $to:literal) => {
         impl Kernel for Channels<'_, $from, $to> {

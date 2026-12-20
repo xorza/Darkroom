@@ -29,7 +29,7 @@ fn mean(p: &[f32]) -> f64 {
     p.iter().map(|&v| f64::from(v)).sum::<f64>() / p.len() as f64
 }
 
-/// Residual energy about the plane's mean — the kept sky level is not residual.
+/// Residual energy about the plane's mean; the kept sky level is not residual.
 fn energy(p: &[f32]) -> f64 {
     let m = mean(p);
     p.iter().map(|&v| (f64::from(v) - m).libm_powi(2)).sum()
@@ -48,22 +48,21 @@ fn monomials_take_every_term_to_the_degree() {
     assert_eq!(Monomial::up_to(4).len(), 15);
 }
 
-/// `0.5 + x/1024 + y/2048`: every value, every symmetric pair's sum and the tile sums are exact
-/// in f32 and f64, so each tile's sky — the Pearson mode of point-symmetric samples, see
-/// `bg_mesh` — is the plane at the tile centre exactly. The least-squares fit then
-/// reproduces the plane to a few f64 ulps, which the cast to f32 rounds back onto the dyadic value:
-/// the model equals the image, pixel for pixel, and so does its mean equal the plane's.
+/// `0.5 + x/1024 + y/2048`: every value, every symmetric pair's sum and the tile sums are exact in
+/// f32 and f64, so each tile's sky (the Pearson mode of point-symmetric samples, see `bg_mesh`) is
+/// the plane at the tile centre exactly. The least-squares fit reproduces the plane to a few f64
+/// ulps, which the cast to f32 rounds back onto the dyadic value: the model equals the image, and
+/// its mean the plane's.
 fn dyadic_plane(x: usize, y: usize) -> f32 {
     0.5 + x as f32 / 1024.0 + y as f32 / 2048.0
 }
 
-/// The plane's mean over `size`: its value at the centre pixel index.
 fn dyadic_plane_mean(size: USize2) -> f32 {
     0.5 + (size.width - 1) as f32 / 2048.0 + (size.height - 1) as f32 / 4096.0
 }
 
 /// An additive gradient leaves exactly its mean level: `p − (m − mean)` with `m = p` is the mean
-/// for every pixel — 0.5 + 199/2048 + 159/4096 — in each of three channels on its own plane.
+/// for every pixel, 0.5 + 199/2048 + 159/4096, in each of three channels.
 #[test]
 fn subtract_removes_linear_gradients_per_channel() {
     let size = USize2::new(200, 160);
@@ -92,8 +91,8 @@ fn subtract_removes_linear_gradients_per_channel() {
 }
 
 /// Fills flagged `NO_DATA` take no part in the fit: the plane with its first tile column held at 0
-/// and flagged is fitted from the other tiles, and the data come out flat at the plane's mean
-/// exactly. Unflagged, the zeros tilt the model and the data are no longer flat.
+/// and flagged is fitted from the other tiles and comes out flat at the plane's mean exactly.
+/// Unflagged, the zeros tilt the model.
 #[test]
 fn subtract_fits_the_data_and_not_the_fills() {
     let size = USize2::new(200, 160);
@@ -127,8 +126,8 @@ fn subtract_fits_the_data_and_not_the_fills() {
     assert!(!data_flat(&plane(false)));
 }
 
-/// A flat sky has no gradient to remove: `Subtract` leaves it exactly as it was, lone star pixels
-/// included — a tile's MAD over one bright pixel is 0, so its sky is the median, 0.3125.
+/// A flat sky has no gradient to remove: `Subtract` leaves it exactly, lone star pixels included
+/// (a tile's MAD over one bright pixel is 0, so its sky is the median, 0.3125).
 #[test]
 fn subtract_leaves_a_flat_sky_and_its_stars_unchanged() {
     let size = USize2::new(128, 128);
@@ -152,7 +151,7 @@ fn subtract_leaves_a_flat_sky_and_its_stars_unchanged() {
 }
 
 /// A multiplicative falloff divides out to its mean level: `p / (m / mean)` with `m = p` rounds
-/// twice, by half an ulp each, so every pixel is the mean to ε relative.
+/// twice, half an ulp each, so every pixel is the mean to ε relative.
 #[test]
 fn divide_corrects_a_planar_falloff() {
     let size = USize2::new(160, 160);
@@ -173,8 +172,8 @@ fn divide_corrects_a_planar_falloff() {
 
 /// Divide never amplifies past `1/divide_floor`. On `x/1024 + 1/64` across 160 columns the model
 /// over its mean runs from (1/64)/(79.5/1024 + 1/64) ≈ 0.164 up; a floor of ½ caps every column
-/// whose ratio falls below it, and a floor of 0.1 none of them. Where the floor holds, the pixel is
-/// divided by it exactly once. The ratio is `(x + 16)/95.5`, at least 2.6e-3 from ½ at every
+/// whose ratio falls below it, and a floor of 0.1 none. Where the floor holds, the pixel is
+/// divided by it exactly once. The ratio `(x + 16)/95.5` is at least 2.6e-3 from ½ at every
 /// column, far past what its rounding could move.
 #[test]
 fn divide_floor_caps_the_gain() {
@@ -212,8 +211,7 @@ fn divide_floor_caps_the_gain() {
 
 /// A model with no positive mean has no level to normalize by, so `Divide` refuses it. The model
 /// of `−0.25 + x/1024` over columns 0 to 63 averages `−0.25 + 31.5/1024`. Every channel is fitted
-/// before any is changed, so the red channel, which divides cleanly, is left as it was when green
-/// fails.
+/// before any is changed, so the red channel, which divides cleanly, is left as it was.
 #[test]
 fn divide_refuses_a_sky_with_no_positive_mean_and_changes_nothing() {
     let size = USize2::new(64, 64);
@@ -238,9 +236,9 @@ fn divide_refuses_a_sky_with_no_positive_mean_and_changes_nothing() {
 }
 
 /// A bright blob over four whole tiles of a 8 × 6 grid would pull the fit toward it. The residual
-/// clip rejects those tiles, and the refit on the rest is the plane again — the sky comes out flat
+/// clip rejects those tiles and the refit on the rest is the plane again: the sky comes out flat
 /// at its mean and the blob keeps its 0.5, exactly. With no refit passes, or a rejection threshold
-/// too wide to reject anything, the blob tilts the model and the sky is no longer flat.
+/// too wide to reject anything, the blob tilts the model.
 #[test]
 fn outlier_tiles_are_rejected_from_the_fit() {
     let size = USize2::new(160, 120);
@@ -284,11 +282,12 @@ fn outlier_tiles_are_rejected_from_the_fit() {
     assert_eq!(unrejecting, unrefined);
 }
 
-/// The fitted surface is evaluated two ways: `Polynomial::at`, a sum of `powi` monomials, and
-/// `Surface::remove`, Horner over row-collapsed coefficients; `Surface::mean` is a third, from
-/// closed-form axis moments. On a non-square frame at every degree they agree: the f64 evaluations
-/// to 1e-12 of the coefficients' magnitude (a few dozen f64 roundings), the stored model to that
-/// plus its f32 rounding, and the mean to the average of `Polynomial::at` over every pixel.
+/// The fitted surface is evaluated two ways, `Polynomial::at` (a sum of `powi` monomials) and
+/// `Surface::remove` (Horner over row-collapsed coefficients), and `Surface::mean` is a third,
+/// from closed-form axis moments. On a non-square frame at every degree they agree: the f64
+/// evaluations to 1e-12 of the coefficients' magnitude (a few dozen f64 roundings), the stored
+/// model to that plus its f32 rounding, and the mean to the average of `Polynomial::at` over
+/// every pixel.
 #[test]
 fn surface_evaluators_agree() {
     let size = USize2::new(37, 23);
@@ -353,8 +352,8 @@ fn higher_degree_fits_cubic_better() {
         e3 < 0.02 * e1,
         "deg-3 leaves far less residual than deg-1: e3 {e3:.3e} vs e1 {e1:.3e}"
     );
-    // deg-3 removes the cubic to a tight per-pixel residual (only tile-sampling error remains —
-    // ~0.2% RMS over a ~0.15-wide range).
+    // deg-3 removes the cubic to a tight residual (only tile-sampling error remains, ~0.2% RMS
+    // over a ~0.15-wide range).
     let rms3 = (e3 / size.pixel_count() as f64).sqrt();
     assert!(
         rms3 < 2e-3,
@@ -418,11 +417,11 @@ fn rank_deficient_sample_grid_is_reported_without_mutating_the_image() {
 }
 
 /// The standard chain: remove the gradient, then auto-stretch. Each auto stretch must put the
-/// background median on its target, from a sky subtracted to ≈0 — the input that sends a
-/// stretch whose target depends on the median onto a degenerate branch.
+/// background median on its target from a sky subtracted to ≈0, the input that sends a stretch
+/// whose target depends on the median onto a degenerate branch.
 ///
-/// 129×129 is an odd count, so the median is one pixel and a monotone curve maps it exactly;
-/// 1e-4 is the asinh solver's own acceptance, and STF's closed form is tighter. Tiles of 32 give
+/// 129×129 is an odd count, so the median is one pixel and a monotone curve maps it exactly; 1e-4
+/// is the asinh solver's own acceptance, and STF's closed form is tighter. Tiles of 32 give
 /// 4 × 4 = 16 samples, enough for the default quadratic's 6 terms.
 #[test]
 fn auto_stretches_hit_their_target_after_gradient_removal() {

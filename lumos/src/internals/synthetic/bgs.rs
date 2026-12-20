@@ -14,8 +14,8 @@ pub(super) fn add_uniform_bg(pixels: &mut [f32], level: f32) {
 }
 
 /// A linear gradient along `angle` (radians, 0 = left to right): `start` at the pixel the
-/// direction leaves from and `end` at the pixel it reaches last — the first and last columns at
-/// angle 0, as [`horizontal_gradient`](crate::internals::synthetic::patterns::horizontal_gradient)
+/// direction leaves from and `end` at the pixel it reaches last, the first and last columns at
+/// angle 0 as [`horizontal_gradient`](crate::internals::synthetic::patterns::horizontal_gradient)
 /// spans them. A frame with no extent along the direction takes the midpoint.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Gradient {
@@ -69,7 +69,6 @@ pub(crate) struct Vignette {
 }
 
 impl Vignette {
-    /// The level at pixel `(x, y)` of a `size` frame.
     pub(crate) fn at(self, size: USize2, x: usize, y: usize) -> f32 {
         let centre = Vec2::new(size.width as f32 / 2.0, size.height as f32 / 2.0);
         let max_r = centre.length().max(1.0);
@@ -87,20 +86,18 @@ impl Vignette {
     }
 }
 
-/// Configuration for nebula-like background structure.
 #[derive(Debug, Clone)]
 pub(crate) struct NebulaConfig {
-    /// Center position (fraction of image width/height, 0.0-1.0)
+    /// Fraction of image width and height, 0.0-1.0.
     pub(crate) center: Vec2,
-    /// Radius as fraction of image diagonal
+    /// Fraction of image diagonal.
     pub(crate) radius: f32,
-    /// Peak brightness
     pub(crate) amplitude: f32,
-    /// Edge softness (higher = softer edges)
+    /// Higher is softer.
     pub(crate) softness: f32,
-    /// Ellipticity (1.0 = circular)
+    /// 1.0 is circular.
     pub(crate) aspect_ratio: f32,
-    /// Rotation angle in radians
+    /// Radians.
     pub(crate) angle: f32,
 }
 
@@ -164,10 +161,9 @@ mod tests {
         assert!(pixels.iter().all(|&p| p == 0.75));
     }
 
-    /// At angle 0 the gradient spans the first column to the last, as `horizontal_gradient` does:
-    /// `t = x/63` in both, so the two agree bit for bit and reach both end levels exactly. At a
-    /// right angle it runs down the rows instead, and a one-column-wide angle-0 frame has no
-    /// extent to span, so it takes the midpoint.
+    /// At angle 0 the gradient spans the first column to the last, as `horizontal_gradient` does,
+    /// with `t = x/63` in both, so the two agree bit for bit and reach both end levels exactly. At
+    /// a right angle it runs down the rows, and a one-column angle-0 frame takes the midpoint.
     #[test]
     fn gradient_spans_its_end_levels() {
         let size = USize2::new(64, 4);

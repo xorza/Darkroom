@@ -1,5 +1,4 @@
-//! The frame's pending requests: everything a UI surface asked for, in the
-//! order it asked.
+//! The frame's pending requests: everything a UI surface asked for, in the order it asked.
 
 use std::collections::VecDeque;
 use std::mem;
@@ -18,34 +17,29 @@ use crate::gui::frame::app_command::AppCommand;
 
 /// A frame's requests, in the order they were raised.
 ///
-/// A surface pushes and moves on: the push methods say nothing about which level picks the
-/// request up. Behind them the tiers are stored apart, one queue per taker — [`Self::document`]
-/// for the open document, [`Self::pop_app`] for the shell — so neither steps over a tier its
-/// queue cannot hold.
+/// A surface pushes and moves on; behind the push methods the tiers are stored apart, one queue
+/// per taker ([`Self::document`] for the open document, [`Self::pop_app`] for the shell).
 ///
 /// The document tier is a graph edit or a dock op; see
-/// [`DocumentRequest`](crate::core::edit::document_request::DocumentRequest).
-/// The app tier is an [`AppCommand`], state the document does not own: left
-/// queued by the document's drain and taken by `App` once the pass is over,
-/// because every one needs `&mut App`, a blocking dialog, or both. A surface
-/// picks the tier by what it is asking for, never by where it sits or when it
-/// runs — the menu bar raises all three.
+/// [`DocumentRequest`](crate::core::edit::document_request::DocumentRequest). The app tier is an
+/// [`AppCommand`], left queued by the document's drain and taken by `App` once the pass is over,
+/// as each needs `&mut App`, a blocking dialog, or both. A surface picks the tier by what it asks
+/// for, never by where it sits: the menu bar raises all three.
 ///
-/// Nothing is dropped or reordered *within* a tier. Across tiers there is no order to keep: the
-/// app tier runs after the whole pass, not interleaved with the document's.
+/// Nothing is dropped or reordered within a tier. Across tiers there is no order to keep.
 ///
-/// It also holds what the frame owes palantir's layout engine, so any level that strands the
-/// canvas's cross-frame geometry says so where it holds this queue, and `App` spends it once. A
-/// debt outlives the drains, and goes from the input stage to the record that spends it. Refused: a
-/// value each level returns, which came up six levels by hand, and which a test app could drop.
+/// It also holds what the frame owes palantir's layout engine: any level that strands the canvas's
+/// cross-frame geometry says so here, and `App` spends it once. A debt outlives the drains and
+/// goes from the input stage to the record that spends it. Refused: a value each level returns,
+/// which came up six levels by hand and which a test app could drop.
 #[derive(Debug, Default)]
 pub(crate) struct Requests {
     document: DocumentQueue,
     app: VecDeque<AppCommand>,
     /// Whether anything stranded the canvas's cross-frame geometry since the last spend.
     relayout_owed: bool,
-    /// Whether a document opened or an edit changed what a run reads since the last spend: what
-    /// Run on Change runs for, once a frame however many edits landed.
+    /// Whether a document opened or an edit changed what a run reads since the last spend; Run on
+    /// Change runs for it once a frame however many edits landed.
     run_owed: bool,
 }
 
@@ -55,12 +49,10 @@ impl Requests {
         self.document.open_gesture()
     }
 
-    /// Queue an edit of `graph`.
     pub(crate) fn push_graph(&mut self, graph: GraphId, intent: GraphIntent) {
         self.document.push_graph(graph, intent);
     }
 
-    /// Queue every edit of `graph` `iter` yields.
     pub(crate) fn extend_graph(
         &mut self,
         graph: GraphId,
@@ -120,30 +112,24 @@ impl Requests {
         self.app.push_back(command);
     }
 
-    /// The document's tier, for its drain. The app tier stays queued for
-    /// [`Self::pop_app`]: the document drains three times a frame, and app
-    /// commands come out at the end, the only time there is an `&mut App` to
-    /// run them with.
+    /// The document's tier, for its drain. The app tier stays queued for [`Self::pop_app`]: the
+    /// document drains three times a frame, and app commands come out at the end, the only time
+    /// there is an `&mut App` to run them with.
     pub(crate) const fn document(&mut self) -> &mut DocumentQueue {
         &mut self.document
     }
 
-    /// Take the next app-tier command, in the order raised.
-    ///
-    /// One at a time, not an iterator: running a command needs `&mut App`, which owns the queue,
-    /// so an iterator would hold it borrowed for the whole loop. A `VecDeque`, as
-    /// `Vec::remove(0)` is O(n) and popping the back runs them in reverse.
+    /// Take the next app-tier command, in the order raised. One at a time, as running a command
+    /// needs `&mut App`, which owns the queue. A `VecDeque`, as `Vec::remove(0)` is O(n).
     pub(crate) fn pop_app(&mut self) -> Option<AppCommand> {
         self.app.pop_front()
     }
 
-    /// Owe a relayout: something remeasured, as a canvas appeared or a node has no size yet, so the
-    /// cached geometry read next frame would be stale.
+    /// Owe a relayout: something remeasured, so the cached geometry read next frame would be stale.
     pub(crate) const fn owe_relayout(&mut self) {
         self.relayout_owed = true;
     }
 
-    /// Take what an edit reported: the relayout it owes, and the refusal the status bar names.
     pub(crate) fn land(&mut self, facts: EditFacts) {
         self.owe_after(facts);
         if let Some(refusal) = facts.refused {
@@ -181,7 +167,7 @@ impl Requests {
         mem::replace(&mut self.run_owed, false)
     }
 
-    /// Ask `ui` for the relayout owed, if one is: however many levels owed it, one pass answers. A
+    /// Ask `ui` for the relayout owed, if one is; one pass answers however many levels owed it. A
     /// wire reads its port's rect, which only a layout gives, so a node's first record cannot draw
     /// its wires: the sizing pass egui's `Grid` takes through `request_discard`.
     pub(crate) fn spend_relayout(&mut self, ui: &mut Ui) {

@@ -1,22 +1,20 @@
-//! The tone curves whose samples take a transcendental — arcsinh and the generalized hyperbolic
-//! stretch — as vector kernels, on a plane and color-preserving over three.
+//! The tone curves that take a transcendental, arcsinh and the generalized hyperbolic stretch, as
+//! vector kernels on a plane and color-preserving over three.
 //!
-//! The per-sample `asinh`, `exp_m1` and `ln_1p` are the curves' hot spots. Every lane, the
-//! partial last vector's too, computes them by [`Math`], so a sample's value does not depend on
-//! where in the band it falls, and so do the one-value kernels ([`AsinhOf`], [`GhsBaseOf`],
-//! [`GhsSlopeOf`]) the curves' constants and the scalar references take.
+//! Every lane, the partial last vector's too, computes `asinh`, `exp_m1` and `ln_1p` by [`Math`],
+//! so a sample's value does not depend on where in the band it falls. The one-value kernels
+//! ([`AsinhOf`], [`GhsBaseOf`], [`GhsSlopeOf`]) take the same steps for the curves' constants and
+//! the scalar references.
 
 use crate::image_ops::stretch::{AsinhCurve, BlackPoint, GhsCurve, GhsShape};
 use simd::Math;
 use simd::{F32_LANES, F32x8, Isa, Kernel, Mask8};
 
-/// A tone curve the kernels apply eight samples at a time: the curve's value clamped to `[0, 1]`,
-/// a NaN sample to 0.
+/// A tone curve the kernels apply eight samples at a time, clamped to `[0, 1]`, a NaN sample to 0.
 pub(super) trait VectorTone: Copy {
     fn tone<S: Isa>(self, isa: S, v: S::F32) -> S::F32;
 }
 
-/// The tone curve `T` after `black`, in place, over one band of a plane.
 #[derive(Debug)]
 pub(super) struct TonePlane<'a, T> {
     pub(super) plane: &'a mut [f32],
@@ -45,11 +43,10 @@ impl<T: VectorTone> Kernel for TonePlane<'_, T> {
 }
 
 /// The color-preserving tone curve `T` after `black`, in place, over one band of three RGB-f32
-/// **planes**: `color_preserve_pixel` lane by lane — black point, intensity, curve, channel
-/// scale, highlight cap.
+/// **planes**: `color_preserve_pixel` lane by lane.
 ///
-/// The three slices must be the same length. Callers split the planes in lockstep and hand each
-/// task one band of every channel, so the Isa is chosen per band rather than per pixel.
+/// The three slices must be the same length. Callers split the planes in lockstep, so the Isa is
+/// chosen per band rather than per pixel.
 #[derive(Debug)]
 pub(super) struct ToneColorPreserve<'a, T> {
     pub(super) red: &'a mut [f32],
@@ -99,8 +96,7 @@ impl<T: VectorTone> Kernel for ToneColorPreserve<'_, T> {
     }
 }
 
-/// `asinh` of one value by [`Math::asinh_f32`], the kernels' steps: the curve's norm and its solver
-/// take it, and the scalar reference the kernels are tested against.
+/// `asinh` of one value by [`Math::asinh_f32`], the kernels' steps.
 #[derive(Debug)]
 pub(super) struct AsinhOf(pub(super) f32);
 
@@ -122,8 +118,7 @@ impl VectorTone for AsinhCurve {
     }
 }
 
-/// The GHS base `T(u)` of one `u` by the kernels' steps: the curve's constants take it, and the
-/// scalar reference the kernels are tested against.
+/// The GHS base `T(u)` of one `u` by the kernels' steps.
 #[derive(Debug)]
 pub(super) struct GhsBaseOf {
     pub(super) shape: GhsShape,
@@ -139,7 +134,7 @@ impl Kernel for GhsBaseOf {
     }
 }
 
-/// The GHS slope `T'(u)` of one `u` by the kernels' steps, for the curve's linear tails.
+/// The GHS slope `T'(u)` of one `u` by the kernels' steps.
 #[derive(Debug)]
 pub(super) struct GhsSlopeOf {
     pub(super) shape: GhsShape,
@@ -159,14 +154,14 @@ impl Kernel for GhsSlopeOf {
 
 impl GhsShape {
     /// The base hyperbolic function `T(u)` for `u ≥ 0`, selected on `b`. `T(0) = 0` in every case,
-    /// which is what makes the curve continuous at the symmetry point.
+    /// which makes the curve continuous at the symmetry point.
     ///
     /// Written through `ln_1p`/`exp_m1` so it stays accurate as `b` nears its two limits: the
     /// textbook `1 − (1 + b·d·u)^(−1/b)` cancels as `b → 0` (in f32, 18.6% off at `b = 2e-6`,
     /// `d = 5`) and the `b < 0` form divides by `b + 1` as `b → −1`. Only the limits themselves,
-    /// `b = 0` (exponential) and `b = −1` (logarithmic), take their own forms — the general ones
-    /// are `0/0` there exactly. Each branch fixes its own scale, which the curve's normalization
-    /// divides out. A negation multiplies by −1, which flips the sign of a zero as `-x` does.
+    /// `b = 0` (exponential) and `b = −1` (logarithmic), take their own forms, as the general ones
+    /// are `0/0` there. Each branch fixes its own scale, which the normalization divides out. A
+    /// negation multiplies by −1, which flips the sign of a zero as `-x` does.
     #[inline(always)]
     fn base_lanes<S: Isa>(self, isa: S, u: S::F32) -> S::F32 {
         let Self { d, b, .. } = self;
@@ -185,8 +180,7 @@ impl GhsShape {
         }
     }
 
-    /// The derivative `T'(u)` of [`Self::base_lanes`] — the slope of the linear shadow/highlight
-    /// tails.
+    /// The derivative `T'(u)` of [`Self::base_lanes`], the slope of the linear tails.
     #[inline(always)]
     fn slope_lanes<S: Isa>(self, isa: S, u: S::F32) -> S::F32 {
         let Self { d, b, .. } = self;
@@ -203,8 +197,8 @@ impl GhsShape {
 
 impl VectorTone for GhsCurve {
     /// The base mirrored about `sp` between the protection points, the linear tails outside them,
-    /// normalized and clamped to `[0, 1]`, a NaN sample to 0: it fails every compare, takes the
-    /// highlight tail and leaves it NaN.
+    /// normalized and clamped to `[0, 1]`. A NaN sample fails every compare, takes the highlight
+    /// tail and stays NaN, then clamps to 0.
     #[inline(always)]
     fn tone<S: Isa>(self, isa: S, v: S::F32) -> S::F32 {
         let GhsShape { sp, lp, hp, .. } = self.shape;
@@ -228,7 +222,6 @@ impl VectorTone for GhsCurve {
     }
 }
 
-/// The black point's constants and the color-preserving steps' own, splat across the lanes.
 #[derive(Debug, Clone, Copy)]
 struct Splat<V> {
     black: V,
@@ -250,7 +243,6 @@ impl<V: F32x8> Splat<V> {
         }
     }
 
-    /// `v` after the black point.
     #[inline(always)]
     fn rescale(self, v: V) -> V {
         (v - self.black) * self.inv_range
@@ -290,7 +282,6 @@ mod internals {
     use crate::image_ops::stretch::{ToneCurve, color_preserve_pixel};
 
     impl<T: ToneCurve> TonePlane<'_, T> {
-        /// The scalar plane curve the kernel is tested against: `T::eval` after the black point.
         pub(super) fn run_scalar(self) {
             for value in self.plane {
                 *value = self.curve.eval(self.black.rescale(*value));
@@ -299,7 +290,6 @@ mod internals {
     }
 
     impl<T: ToneCurve> ToneColorPreserve<'_, T> {
-        /// The scalar color-preserving curve the kernel is tested against: `color_preserve_pixel`.
         pub(super) fn run_scalar(self) {
             let pixels = self
                 .red

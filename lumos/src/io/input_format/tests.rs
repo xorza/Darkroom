@@ -34,8 +34,8 @@ fn the_extension_names_the_decoder_in_any_case() {
     }
 }
 
-/// FITS first, then every camera-RAW extension, then imaginarium's rasters; no extension names
-/// two containers.
+/// FITS first, then every camera-RAW extension, then imaginarium's rasters; no extension names two
+/// containers.
 #[test]
 fn preview_extensions_are_fits_then_raw_then_imaginarium() {
     let raw = RAW_EXTENSIONS;

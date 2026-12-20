@@ -11,8 +11,7 @@
 #   darkroom.iconset/    macOS iconutil source (fallback: `iconutil -c icns`)
 set -euo pipefail
 cd "$(dirname "$0")/../assets/icons"
-# The wordmark turns to mud below 48px, so the app icon is the unlabeled
-# tile. `logo.svg` keeps the wordmark for the README lockup.
+# The wordmark turns to mud below 48px, so the app icon is the unlabeled tile.
 SRC="../logo-tile.svg"
 SIZES="16 24 32 48 64 128 256 512 1024"
 
@@ -40,7 +39,7 @@ cp darkroom-1024.png darkroom.iconset/icon_512x512@2x.png
 echo "building darkroom.icns (PNG-in-ICNS, no macOS tools needed)"
 python3 - <<'PY'
 import struct
-# OSType -> source PNG size. These codes take a raw PNG payload on macOS 10.7+.
+# OSType -> source PNG size; these codes take a raw PNG payload on macOS 10.7+.
 entries = [
     (b"ic11", 32),   # 16pt @2x
     (b"ic12", 64),   # 32pt @2x

@@ -12,9 +12,9 @@ pub(crate) mod subsample;
 
 /// Replace each value with `|value − median|`, in place.
 ///
-/// Twin of [`fill_abs_deviations`], which writes the same transform to a separate buffer. They stay
-/// two because this one consumes its input and that one preserves it: one function doing both
-/// would need input and output to alias.
+/// Twin of [`fill_abs_deviations`], which writes the same transform to a separate buffer. They
+/// stay two because this one consumes its input and that one preserves it: one function doing
+/// both would need input and output to alias.
 #[inline]
 fn abs_deviation_inplace<F: Float>(values: &mut [F], median: F) {
     for v in values.iter_mut() {
@@ -22,10 +22,8 @@ fn abs_deviation_inplace<F: Float>(values: &mut [F], median: F) {
     }
 }
 
-/// MAD (Median Absolute Deviation) to standard deviation conversion factor.
-///
-/// For a normal distribution σ ≈ 1.4826 × MAD; the factor is `1 / Φ⁻¹(3/4)`, where Φ⁻¹ is the
-/// inverse normal CDF, carried to full double precision. A test holds it to the normal CDF.
+/// MAD (Median Absolute Deviation) to standard deviation conversion factor, `1 / Φ⁻¹(3/4)` ≈ 1.4826
+/// for a normal distribution, carried to full double precision. A test holds it to the normal CDF.
 const MAD_TO_SIGMA: f64 = 1.482_602_218_505_602;
 
 /// `b_n` for n = 2 ..= 20, so that `b_n · 1.4826 · MAD` is unbiased for n Gaussian samples. The
@@ -40,14 +38,11 @@ const MAD_CONSISTENCY: [f64; 19] = [
 
 /// χ²(0.99) for k = 2 degrees of freedom: the squared Mahalanobis radius enclosing 99% of an
 /// isotropic 2-D Gaussian, so `r² > CHI2_99_2DOF · σ²` is the 1%-tail outlier test for a position
-/// residual.
+/// residual. Exact in closed form: the k = 2 CDF is `1 − exp(−x/2)`, so the p-quantile is
+/// `−2·ln(1 − p)`, here `−2·ln(0.01)`.
 ///
-/// Exact in closed form — the k = 2 CDF is `1 − exp(−x/2)`, so the p-quantile is `−2·ln(1 − p)`,
-/// here `−2·ln(0.01)`.
-///
-/// Lives here rather than beside either caller because registration gates 2-D residuals twice, at
-/// the same confidence: the RANSAC scorer's outlier boundary uses it squared, match recovery uses
-/// its square root as a radius, and one constant keeps the two gates at one confidence.
+/// Lives here because registration gates 2-D residuals twice at the same confidence: the RANSAC
+/// scorer uses it squared and match recovery uses its square root as a radius.
 pub(crate) const CHI2_99_2DOF: f64 = 9.210_340_371_976_182;
 
 /// The σ of `count` normal samples from their MAD: `1.4826 · b_n · MAD`, multiplied in `f64` and
@@ -72,10 +67,8 @@ fn mad_consistency(count: usize) -> f64 {
     }
 }
 
-/// The median of `data`, in place.
-///
-/// Reorders `data` by selection, and ranks NaN rather than tripping over it: the selection runs on
-/// [`OrderKeys`], in `total_cmp`'s order.
+/// The median of `data`, in place. Reorders `data` by selection and ranks NaN rather than tripping
+/// over it: the selection runs on [`OrderKeys`], in `total_cmp`'s order.
 #[inline]
 pub(crate) fn median_mut<F: Float>(data: &mut [F]) -> F {
     debug_assert!(!data.is_empty());
@@ -86,7 +79,7 @@ pub(crate) fn median_mut<F: Float>(data: &mut [F]) -> F {
 }
 
 /// The median of `magnitudes`, in place: values with no sign bit set, as `|x − c|` makes them,
-/// whose bits order as `total_cmp` does already, so they select with nothing mapped either way.
+/// whose bits already order as `total_cmp` does, so they select with nothing mapped.
 #[inline]
 pub(super) fn median_of_magnitudes<F: Float>(magnitudes: &mut [F]) -> F {
     debug_assert!(!magnitudes.is_empty());
@@ -130,20 +123,17 @@ fn median_of_partitioned_keys<F: Float>(keys: &mut [F::Key], boundary: usize) ->
 }
 
 /// Replace `scratch` with `|value - median|` for each of `values`, leaving it exactly as long.
-///
 /// The subtraction rides on the copy, so the buffer's old contents are never written twice.
 ///
-/// Twin of [`abs_deviation_inplace`] — see there for why the pair does not collapse into one.
+/// Twin of [`abs_deviation_inplace`]; see there for why the pair does not collapse into one.
 #[inline]
 fn fill_abs_deviations<F: Float>(values: &[F], median: F, scratch: &mut Vec<F>) {
     scratch.clear();
     scratch.extend(values.iter().map(|&value| (value - median).abs()));
 }
 
-/// MAD of `values` about `median`, through [`median_mut`].
-///
-/// `MAD = median(|x_i - median(x)|)`, the deviations ranked under a total order, so data that may
-/// hold NaN still measures.
+/// MAD of `values` about `median`, through [`median_mut`]: `median(|x_i - median(x)|)`, ranked
+/// under a total order so data that may hold NaN still measures.
 #[inline]
 pub(crate) fn mad_with_scratch<F: Float>(values: &[F], median: F, scratch: &mut Vec<F>) -> F {
     debug_assert!(!values.is_empty());
@@ -151,10 +141,9 @@ pub(crate) fn mad_with_scratch<F: Float>(values: &[F], median: F, scratch: &mut 
     median_of_magnitudes(scratch)
 }
 
-/// MAD floored at `floor_fraction * center`.
-///
-/// Values nearly identical give a MAD near 0, which would collapse any MAD-scaled rejection
-/// threshold to zero; the floor keeps a usable spread. Callers pass the median as `center`.
+/// MAD floored at `floor_fraction * center`, the median. Values nearly identical give a MAD near
+/// 0, which would collapse any MAD-scaled rejection threshold to zero; the floor keeps a usable
+/// spread.
 #[inline]
 pub(crate) const fn mad_floored(mad: f32, center: f32, floor_fraction: f32) -> f32 {
     mad.max(center * floor_fraction)

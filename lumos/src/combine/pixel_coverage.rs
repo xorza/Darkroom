@@ -3,17 +3,16 @@
 /// How much of one output pixel had real source data behind it, for one frame: a fraction in
 /// `[0, 1]`.
 ///
-/// The one place the "does this frame contribute here?" rule for a coverage plane lives, which
+/// The one place the "does this frame contribute here?" rule lives, which
 /// [`FrameGate`](crate::combine::frame_read::frame_gate::FrameGate) reads for the combine, its
 /// coverage plane and normalization's common domain alike.
 ///
-/// Confidence is not part of the rule. A warp emits support and interpolation confidence together
-/// and agreeing on where the frame has data — the invariant
-/// [`FrameQuality`](crate::frame::frame_quality::FrameQuality) documents and
-/// [`FrameCheck::quality_pair`](crate::ingest::frame_check::FrameCheck::quality_pair)
-/// enforces — so a pixel over the floor below is guaranteed a positive confidence to divide its
-/// noise by, and gating on that as well would only restate it. Confidence scales a sample's noise;
-/// coverage decides whether there is a sample.
+/// Confidence is not part of the rule. A warp emits support and confidence agreeing on where the
+/// frame has data (the invariant [`FrameQuality`](crate::frame::frame_quality::FrameQuality)
+/// documents and [`FrameCheck::quality_pair`](crate::ingest::frame_check::FrameCheck::quality_pair)
+/// enforces), so a pixel over the floor below has a positive confidence to divide its noise by, and
+/// gating on it too would only restate that. Confidence scales a sample's noise; coverage decides
+/// whether there is a sample.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PixelCoverage(f32);
 

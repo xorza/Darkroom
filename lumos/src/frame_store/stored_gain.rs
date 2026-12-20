@@ -57,7 +57,6 @@ impl StoredGain {
         })))
     }
 
-    /// The image size the grid covers.
     fn size(&self) -> USize2 {
         match self {
             Self::Shared(gain) => gain.size(),

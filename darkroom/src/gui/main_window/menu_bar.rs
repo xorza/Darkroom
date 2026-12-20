@@ -20,7 +20,7 @@ use crate::gui::widgets::support;
 /// window over the menus, which it overlapped in a narrow window.
 ///
 /// The menus are [`MENU_BAR`]'s, each row a [`Command`](crate::gui::command::Command) raised
-/// against the active graph: a row an unavailable command greys keeps its place.
+/// against the active graph.
 pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, recent: &RecentDocuments) {
     let ctx = stage.ctx;
     let active = GraphCtx::of(ctx, ctx.active(), ui.display());
@@ -59,7 +59,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, recent: &Rece
 }
 
 /// One row a recent document, its file's name with its folder as the tooltip; a pick opens it
-/// through the unsaved-changes prompt. Whether any was listed.
+/// through the unsaved-changes prompt. Returns whether any was listed.
 fn recent_rows(ui: &mut Ui, recent: &RecentDocuments, out: &mut Requests) -> bool {
     let mut any = false;
     for (idx, path) in recent.iter().enumerate() {
@@ -153,7 +153,6 @@ mod tests {
             .unwrap_or_else(|| panic!("no widget reads {label:?}"))
     }
 
-    /// Open `menu`, then pick `row`; the commands the pick raised.
     fn pick(h: &mut SessionHarness, menu: &str, row: &str) -> Vec<AppCommand> {
         h.prime(2);
         let trigger = widget(h, menu).id;
@@ -179,9 +178,8 @@ mod tests {
         out
     }
 
-    /// What an edit leaves that two fixtures with ids of their own can be compared by: how many
-    /// nodes and how many selected items the main graph holds, where its camera looks, and
-    /// which tabs are open.
+    /// What two fixtures with ids of their own can be compared by after an edit: node and
+    /// selected-item counts of the main graph, its camera, and the open tabs.
     fn shape(h: &SessionHarness) -> (usize, usize, Viewport, Vec<TabRef>) {
         let document = h.session.open.document();
         (
@@ -193,8 +191,7 @@ mod tests {
     }
 
     /// Each row shows its command's label and chord, greyed exactly where the command is
-    /// unavailable, and a pick raises what the command's chord raises: the same commands for the
-    /// shell, and the same document.
+    /// unavailable, and a pick raises what the chord raises.
     #[test]
     fn each_row_is_its_command() {
         // One node, selected and copied, so the selection's commands and Paste are live.
@@ -339,7 +336,6 @@ mod tests {
         );
     }
 
-    /// Undo is greyed out on a fresh document and live after one edit.
     #[test]
     fn undo_waits_for_an_edit() {
         let mut h = SessionHarness::new(DocumentFixture::probes(1));

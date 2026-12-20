@@ -12,9 +12,9 @@ use crate::image::linear_image::LinearImage;
 use crate::pipeline::error::AlignStackError;
 use crate::pipeline::pipeline_frame::PipelineFrame;
 
-/// The memory decisions the register-warp stage reads, both taken from one
-/// [`RunPlan`](crate::memory::run_plan::RunPlan): where a frame parks, and how many frames are
-/// warped at once.
+/// The memory decisions the register-warp stage reads, both from one
+/// [`RunPlan`](crate::memory::run_plan::RunPlan): where a frame parks, and how many are warped at
+/// once.
 #[derive(Debug)]
 pub(super) struct StagePlan {
     pub(super) parking: FrameParking,
@@ -22,9 +22,8 @@ pub(super) struct StagePlan {
 }
 
 /// Where the pipeline keeps its frames: the run's [`StorageTier`], chosen once from the
-/// [`RunPlan`](crate::memory::run_plan::RunPlan) and threaded through the pipeline body, which is
-/// otherwise identical either way, and how many calibrated lights it wrote to disk before their
-/// registration, for the run's report.
+/// [`RunPlan`](crate::memory::run_plan::RunPlan), and how many calibrated lights were written to
+/// disk before their registration, for the run's report.
 #[derive(Debug)]
 pub(super) struct FrameParking {
     tier: StorageTier,
@@ -43,7 +42,6 @@ impl FrameParking {
         self.tier.spills()
     }
 
-    /// The tier a warped frame is stored in.
     pub(super) const fn tier(&self) -> &StorageTier {
         &self.tier
     }
@@ -75,7 +73,6 @@ impl FrameParking {
         }
     }
 
-    /// The calibrated lights [`Self::hold`] wrote to disk.
     pub(super) fn parked_lights(&self) -> u64 {
         self.parked.load(Ordering::Relaxed)
     }
@@ -106,7 +103,6 @@ impl FrameParking {
         }
     }
 
-    /// The tier the combine reads the stored frames through.
     pub(super) fn into_tier(self) -> StorageTier {
         self.tier
     }
@@ -141,13 +137,12 @@ mod tests {
     }
 
     /// A reference leaves out what the warp leaves out of every other frame and keeps the flags it
-    /// carries, on either tier, whether or not it was parked on disk, and whether it parked in
-    /// planes the decode cache keeps or ones written for it. Four pixels, the second a cosmic ray:
-    /// a mask of the excluded flags gathers every pixel but that one, and the flags the mask reads
-    /// stay, the first's saturation among them when it is saturated. Only the light written for
-    /// its parking counts as parked. A reference of a registered set gathers no samples, as
-    /// normalization samples the pixels the warped frames share: one with no flag either, which
-    /// carries no quality, on the spilled tier.
+    /// carries, on either tier, whether parked on disk in planes the decode cache keeps or ones
+    /// written for it. Four pixels, the second a cosmic ray: a mask of the excluded flags gathers
+    /// every pixel but that one, and the flags the mask reads stay, the first's saturation among
+    /// them. Only the light written for its parking counts as parked. A reference with no flag,
+    /// which carries no quality, gathers no samples on the spilled tier, as normalization samples
+    /// the pixels the warped frames share.
     #[test]
     fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
         let dir = TempDir::new("frame_tier_reference");

@@ -1,10 +1,9 @@
 //! Detection-quality metric curves on forward-model fields.
 //!
 //! The *shape* of the detector's response through the `metrics` graders, where the pipeline tests
-//! hold it to exact per-star claims: completeness and reliability are high on a bright field,
-//! astrometry is sub-pixel, completeness falls for fainter (lower-SNR) sources and under crowding,
-//! a source-free noise field yields essentially no false positives, and the `min_snr` knob gates
-//! the faint end.
+//! hold it to exact per-star claims: high completeness and reliability on a bright field,
+//! sub-pixel astrometry, completeness falling for fainter sources and under crowding, essentially
+//! no false positives on a source-free field, and `min_snr` gating the faint end.
 
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::metrics::{astrometric_rms, score_detection};
@@ -75,7 +74,7 @@ fn completeness_falls_for_fainter_sources() {
     let faint = Scenario {
         star_count: 20,
         flux: (0.2, 1.0),
-        // Shallow well → the faint sources sit near the noise floor.
+        // Shallow well: the faint sources sit near the noise floor.
         full_well_e: 1_500.0,
         ..Default::default()
     }
@@ -111,7 +110,7 @@ fn negligible_false_positives_on_source_free_noise() {
         sources: vec![],
         bg: BgField::Uniform { level: 0.1 },
     };
-    // Average over several seeds so the bound reflects the threshold, not one lucky noise draw.
+    // Average over several seeds so the bound reflects the threshold, not one noise draw.
     let total: usize = (1u64..=4)
         .map(|seed| {
             let frame = render(
@@ -173,7 +172,7 @@ fn completeness_falls_with_crowding() {
 
 #[test]
 fn min_snr_knob_gates_faint_detections() {
-    // A bright→faint field over a shallow (noisy) well, so `min_snr` decides the faint end.
+    // A bright-to-faint field over a shallow, noisy well, so `min_snr` decides the faint end.
     let frame = Scenario {
         star_count: 40,
         flux: (1.0, 10.0),

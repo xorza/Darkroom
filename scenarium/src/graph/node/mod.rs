@@ -1,12 +1,7 @@
-//! One authored node, and the vocabulary for talking about one.
-//!
-//! A [`Node`] keeps its id in the graph key, so it can move without a stale identity. Its
-//! [`NodeKind`] identifies a body, compound instance, or boundary node. Graph iteration yields
-//! a [`NodeRef`](crate::graph::node_ref::NodeRef) pairing the node with its id; lookups by id
-//! return the node alone.
-//!
-//! What a node declares resolves through a [`Scope`](crate::Scope) into a
-//! [`NodeDecl`](crate::NodeDecl); the built-in [`special`] nodes are below.
+//! One authored node. A [`Node`] keeps its id in the graph key; its [`NodeKind`] says whether it
+//! is a body, a compound instance or a boundary node. What it declares resolves through a
+//! [`Scope`](crate::Scope) into a [`NodeDecl`](crate::NodeDecl); the built-in [`special`] nodes
+//! are below.
 
 pub(crate) mod special;
 
@@ -17,8 +12,8 @@ use crate::identity::{CompoundId, FuncId};
 use ::serde::{Deserialize, Serialize};
 
 /// What a node *is*. Every kind resolves to a [`NodeDecl`](crate::NodeDecl) through a
-/// [`Scope`](crate::Scope), so one admission rule holds for all; only a node with a body runs,
-/// and it and an instance carry a [`CacheMode`].
+/// [`Scope`](crate::Scope); only a node with a body runs, and it and an instance carry a
+/// [`CacheMode`].
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) enum NodeKind {
@@ -27,9 +22,8 @@ pub(crate) enum NodeKind {
         source: BodySource,
         cache: CacheMode,
     },
-    /// An instance of `compound`. Its `cache` caches the values that leave it: the compile joins
-    /// it into each program node the compound's `Outputs` node reads, at this instance's path;
-    /// the nodes inside keep their own.
+    /// An instance of `compound`. Its `cache` caches the values that leave it: the compile joins it
+    /// into each program node the compound's `Outputs` node reads, at this instance's path.
     Instance {
         compound: CompoundId,
         cache: CacheMode,
@@ -41,7 +35,6 @@ pub(crate) enum NodeKind {
 /// What a node with a body runs.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) enum BodySource {
-    /// An instance of the library func under the id.
     Func(FuncId),
     /// A built-in special node, whose declaration is [`SpecialNode::func`].
     Special(SpecialNode),
@@ -60,14 +53,13 @@ pub enum Boundary {
 #[serde(deny_unknown_fields)]
 pub struct Node {
     pub(crate) kind: NodeKind,
-    /// The node's own name; `None` shows its declaration's, so a func or a compound renamed reads
-    /// renamed on each node nobody named ([`Scope::title`](crate::Scope::title)).
+    /// The node's own name; `None` shows its declaration's
+    /// ([`Scope::title`](crate::Scope::title)).
     pub name: Option<String>,
 
-    /// Disabled nodes remain in the compiled program but ambient planning
-    /// excludes them. A binding from one behaves like an unbound input unless
-    /// the disabled producer is explicitly included in that run's node seeds.
-    /// A disabled instance disables every node inside it.
+    /// Disabled nodes stay in the compiled program but ambient planning excludes them. A binding
+    /// from one acts as unbound unless that producer is in the run's node seeds. A disabled
+    /// instance disables every node inside it.
     pub disabled: bool,
 }
 
@@ -83,8 +75,8 @@ impl Node {
         }
     }
 
-    /// The id of the func this node's declaration is, a built-in's included, or `None` for a
-    /// node with no body: what a [`Manifest`](crate::Manifest) lists the declaration under.
+    /// The id of the func this node's declaration is, a built-in's included; `None` for a node
+    /// with no body.
     pub(crate) fn declared_func(&self) -> Option<FuncId> {
         match self.kind {
             NodeKind::Body {
@@ -99,8 +91,7 @@ impl Node {
         }
     }
 
-    /// This node as a node of func `to`, its name, cache mode and disabled flag kept: what a load
-    /// makes of a node of a func the library redirects.
+    /// This node as a node of func `to`, keeping its name, cache mode and disabled flag.
     ///
     /// # Panics
     /// If this node runs no library func.
@@ -121,13 +112,11 @@ impl Node {
         }
     }
 
-    /// Whether the node runs: a func or a built-in, which the compile emits as a program node,
-    /// where an instance and a boundary node emit none.
+    /// Whether the node runs, so the compile emits a program node for it.
     pub const fn has_body(&self) -> bool {
         matches!(self.kind, NodeKind::Body { .. })
     }
 
-    /// The built-in this node is, if it is one.
     pub const fn special(&self) -> Option<SpecialNode> {
         match self.kind {
             NodeKind::Body {
@@ -138,7 +127,6 @@ impl Node {
         }
     }
 
-    /// The compound this node is an instance of, if it is one.
     pub const fn compound(&self) -> Option<CompoundId> {
         match self.kind {
             NodeKind::Instance { compound, .. } => Some(compound),
@@ -146,8 +134,7 @@ impl Node {
         }
     }
 
-    /// Point this instance at compound `id`, as Make Unique points the instances it picks at the
-    /// copy it makes.
+    /// Point this instance at compound `id`.
     ///
     /// # Panics
     /// If this node is no instance.
@@ -161,7 +148,6 @@ impl Node {
         *placed = id;
     }
 
-    /// The boundary node this is, if it is one.
     pub const fn boundary(&self) -> Option<Boundary> {
         match self.kind {
             NodeKind::Boundary(boundary) => Some(boundary),
@@ -169,9 +155,8 @@ impl Node {
         }
     }
 
-    /// Where this node's output is cached, or an instance's outputs, or `None` for a boundary
-    /// node. A fresh func node (`From<&Func>`) or special node (`From<SpecialNode>`) copies its
-    /// func's `default_cache_mode`; a fresh instance caches nothing.
+    /// Where this node's output is cached, or an instance's outputs; `None` for a boundary node.
+    /// A fresh func or special node copies its func's `default_cache_mode`.
     pub const fn cache(&self) -> Option<CacheMode> {
         match self.kind {
             NodeKind::Body { cache, .. } | NodeKind::Instance { cache, .. } => Some(cache),
@@ -179,7 +164,6 @@ impl Node {
         }
     }
 
-    /// Mutable counterpart of [`Self::cache`].
     pub const fn cache_mut(&mut self) -> Option<&mut CacheMode> {
         match &mut self.kind {
             NodeKind::Body { cache, .. } | NodeKind::Instance { cache, .. } => Some(cache),

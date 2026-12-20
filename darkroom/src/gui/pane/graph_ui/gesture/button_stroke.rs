@@ -6,30 +6,24 @@ use palantir::{PointerButton, Ui};
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 
-/// A stroke across the bare canvas — the breaker's scribble, the tie line — held by the button
-/// whose drag latched it, which the release check polls: a stroke a Ctrl+LMB drag started keeps
-/// reading Left, not Right.
+/// A stroke across the bare canvas (the breaker's scribble, the tie line) held by the button whose
+/// drag latched it, which the release check polls: a Ctrl+LMB stroke keeps reading Left.
 #[derive(Debug, Default)]
 pub(crate) struct ButtonStroke {
     latched: Option<PointerButton>,
 }
 
-/// What one frame does to a stroke, its points in canvas-world coords.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StrokeStep {
-    /// Nothing this frame: no stroke, one Esc dropped, or one held with the pointer off the
-    /// surface.
+    /// Nothing this frame: no stroke, an Esc dropped it, or the pointer is off the surface.
     Idle,
-    /// A stroke latched, at this point.
     Started(Vec2),
-    /// The held stroke reached this point.
     Moved(Vec2),
-    /// The button let go: the stroke is over, and its owner acts on what it crossed.
+    /// The button let go; the owner acts on what the stroke crossed.
     Released,
 }
 
 impl ButtonStroke {
-    /// Drop the stroke in flight.
     pub(crate) const fn reset(&mut self) {
         self.latched = None;
     }
@@ -38,9 +32,9 @@ impl ButtonStroke {
         self.latched.is_some()
     }
 
-    /// Step the stroke one frame off the outer canvas: latch it when idle and `latch` names the
-    /// button the canvas's gesture classified for it, follow the pointer while that button
-    /// drags, and end on its release. The context's Esc drops it.
+    /// Steps the stroke one frame off the outer canvas: latches when idle and `latch` names the
+    /// button the canvas classified, follows the pointer while it drags, and ends on its release.
+    /// The context's Esc drops it.
     pub(crate) fn step(
         &mut self,
         ui: &Ui,

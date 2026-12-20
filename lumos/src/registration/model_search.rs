@@ -27,9 +27,9 @@ const AUTO_MODELS: [TransformType; 4] = [
     TransformType::Homography,
 ];
 
-/// What every model a registration tries is fitted from — RANSAC's matched positions and their
-/// confidences, and the full catalogs the final fit reads — by what: the RANSAC estimator, the
-/// radius the final fit recovers pairs within, and the gates every fit is held to.
+/// What every model a registration tries is fitted from: RANSAC's matched positions and
+/// confidences, the full catalogs the final fit reads, the RANSAC estimator, the radius the final
+/// fit recovers pairs within, and the gates every fit is held to.
 #[derive(Debug)]
 pub(super) struct ModelSearch<'a> {
     /// The triangle matches' positions, among each catalog's brightest stars.
@@ -71,31 +71,28 @@ impl ModelSearch<'_> {
         }
     }
 
-    /// `Auto` model selection by the geometric robust information criterion (Torr 1998): every
+    /// `Auto` model selection by the geometric robust information criterion (Torr 1998). Every
     /// model of [`AUTO_MODELS`] is fitted, and with a SIP correction asked for every model of
-    /// [`LinearModel::AUTO`] with it too — so a frame too sparse for the correction registers by a
-    /// plain model, where the correction's parameters cost what they buy — and the one of lowest
+    /// [`LinearModel::AUTO`] with it too, so a frame too sparse for the correction registers by a
+    /// plain model. The one of lowest
     ///
     /// `GRIC = Σ min(zᵢ², λ₃·(r − d)) + λ₂·k`
     ///
-    /// wins, ties to the simpler, among the models whose RMS meets the caller's `max_rms_error_px` —
-    /// a model the caller will refuse cannot be the answer while another passes — or among all
-    /// when none does, for `register` to refuse. The sum runs over the union of every fitted
-    /// model's pairs, each model's residual on each in units of the pair's σ, so a pair a model
-    /// cannot follow costs it the cap rather than leaving its RMS unmeasured; `zᵢ` is that residual
-    /// over the pair's σ raised by the most general fitted model's excess variance, the noise
-    /// estimate all are judged by. A pair of 2-D
-    /// points is `r = 4` numbers and every candidate a 2-D map, `d = 2`, so the cap is
+    /// wins, ties to the simpler, among the models whose RMS meets the caller's `max_rms_error_px`,
+    /// or among all when none does, for `register` to refuse. The sum runs over the union of every
+    /// fitted model's pairs, each model's residual on each in units of the pair's σ, so a pair a
+    /// model cannot follow costs it the cap rather than leaving its RMS unmeasured; `zᵢ` is that
+    /// residual over the pair's σ raised by the most general fitted model's excess variance. A pair
+    /// of 2-D points is `r = 4` numbers and every candidate a 2-D map, `d = 2`, so the cap is
     /// `λ₃·(r − d)` = 4 at Torr's `λ₃ = 2`, Torr's `λ₁·d·n` is the same for every candidate and
     /// drops out, and each parameter costs `λ₂ = ln(r·n)`, with `k` the transform's parameters
     /// and the SIP correction's.
     ///
-    /// The candidates are fitted from the fewest parameters to the most, RANSAC run once a
-    /// transform type and its hypothesis serving the plain model and the corrected one alike. Every
-    /// model's failure reaches the caller, as
-    /// [`EveryModelFailed`](RegistrationError::EveryModelFailed), when none of them fit at all.
-    /// The models fail independently — RANSAC estimates the model it was given — so no single
-    /// error stands in for the others.
+    /// The candidates are fitted from the fewest parameters to the most, RANSAC run once per
+    /// transform type, its hypothesis serving the plain model and the corrected one alike. When
+    /// none fit, every model's failure reaches the caller as
+    /// [`EveryModelFailed`](RegistrationError::EveryModelFailed), since the models fail
+    /// independently.
     fn select_by_gric(&self, sip: Option<SipModel>) -> Result<FinalFit, RegistrationError> {
         let mut fitted: Vec<(FitModel, FinalFit)> = Vec::new();
         let mut failures: Vec<FailedModel> = Vec::new();

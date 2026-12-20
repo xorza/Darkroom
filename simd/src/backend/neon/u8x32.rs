@@ -36,7 +36,6 @@ impl U8x32 for NeonU8 {
     }
 }
 
-/// Sixteen bytes widened to sixteen words.
 #[inline(always)]
 fn widen(bytes: uint8x16_t) -> NeonU16 {
     unsafe {

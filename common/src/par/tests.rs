@@ -26,9 +26,9 @@ fn slots_preserve_order_and_reach_the_exact_cap() {
     assert_eq!(in_flight.load(Ordering::SeqCst), 0);
 }
 
-/// Holds a job until `failed` is set, so the slots already in flight cannot race ahead through
-/// the cheap remainder before the failure is visible. Index 0, the one that fails, is claimed
-/// before any other, so the wait ends; the cap only turns a regression into a failure, not a hang.
+/// Holds a job until `failed` is set, so slots in flight cannot race through the cheap remainder
+/// before the failure is visible. Index 0, the one that fails, is claimed first, so the wait ends;
+/// the cap turns a regression into a failure, not a hang.
 fn wait_for_failure(failed: &AtomicBool) {
     for _ in 0..1_000_000_000_u64 {
         if failed.load(Ordering::SeqCst) {
@@ -55,14 +55,13 @@ fn a_failure_stops_the_slots_taking_work() {
     });
 
     assert_eq!(result, Err("zero"));
-    // Each slot holds its first index when the failure lands, so it finishes that one and finds
-    // the flag set: at most one index per slot ran.
+    // Each slot holds its first index when the failure lands, so at most one index per slot ran.
     let ran = started.load(Ordering::SeqCst);
     assert!(ran <= SLOTS, "ran {ran} of 1000 with {SLOTS} slots");
 }
 
-/// Index 1 fails at once, index 0 waits for that and fails too: the map returns index 0's error,
-/// as a sequential map would.
+/// Index 1 fails at once, index 0 waits and fails too: the map returns index 0's error, as a
+/// sequential map would.
 #[test]
 fn the_lowest_failing_index_is_reported() {
     let failed = AtomicBool::new(false);
@@ -92,8 +91,8 @@ fn a_slot_carries_its_state_between_the_indices_it_takes_and_each_job_runs_paral
     assert_eq!(counts.iter().sum::<usize>(), 6);
 }
 
-/// A job gets the item at its own index, moved in, and the slot keeps what the job before it left
-/// there: with two slots over six items, at least four jobs find a predecessor's item waiting.
+/// A job gets the item at its own index, moved in, and the slot keeps what the job before it left:
+/// with two slots over six items, at least four jobs find a predecessor's item waiting.
 #[test]
 fn owned_slots_hand_each_job_its_item_and_carry_the_slot_between_items() {
     const SLOTS: usize = 2;
@@ -143,8 +142,8 @@ fn a_loop_started_in_a_body_panics() {
     });
 }
 
-/// The check sits at the entry, so a body behind any adapter is held to it: here one a zip of
-/// two chunked slices runs, lumos's most common shape.
+/// The check sits at the entry, so a body behind any adapter is held to it, here a zip of two
+/// chunked slices, lumos's most common shape.
 #[test]
 #[should_panic(expected = "a parallel loop's body starts no parallel work")]
 fn a_loop_started_in_a_zipped_body_panics() {
@@ -221,7 +220,6 @@ fn per_worker_makes_one_slot_for_each_worker_and_each_body_takes_its_own() {
     assert_eq!(all, twice);
 }
 
-/// One worker's slots, made on a pool of one.
 fn one_slot() -> PerWorker<u32> {
     WorkerPool::new("par-test", 1).run(|| PerWorker::new(|| 0))
 }

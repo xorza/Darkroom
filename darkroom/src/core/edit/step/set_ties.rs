@@ -16,16 +16,15 @@ use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
 
 /// Each tie and each route an edit changes, before and after: `None` is a tie or a route the
-/// document does not hold. One step kind for every tie edit, adding or removing a tie, turning
-/// it, tying a wire or releasing one, and the part of a wiring edit that ends a tied wire. Built
-/// through a [`TiesDraft`], which removes each tie the edit leaves with no wire.
+/// document does not hold. One step kind for every tie edit, including the part of a wiring edit
+/// that ends a tied wire. Built through a [`TiesDraft`], which removes each tie the edit leaves
+/// with no wire.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SetTies {
     ties: Vec<TieChange>,
     routes: Vec<RouteChange>,
 }
 
-/// One tie, before and after.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct TieChange {
     tie: TieId,
@@ -35,7 +34,6 @@ struct TieChange {
     selected: bool,
 }
 
-/// One wire's route, before and after.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct RouteChange {
     wire: WireKey,
@@ -124,7 +122,6 @@ impl<'a> TiesDraft<'a> {
         }
     }
 
-    /// The route of `wire` as the draft leaves it.
     pub(crate) fn route(&self, wire: WireKey) -> Option<&Route> {
         match self.routes.get(&wire) {
             Some(route) => route.as_ref(),
@@ -217,7 +214,6 @@ impl<'a> TiesDraft<'a> {
         }
     }
 
-    /// Whether a route the draft leaves names `tie`.
     fn routed(&self, tie: TieId) -> bool {
         let kept = self
             .view

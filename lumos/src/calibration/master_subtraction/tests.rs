@@ -22,8 +22,7 @@ fn lost(mut frame: CfaImage, calibration: CalibrationState) -> CfaImage {
 /// and the bias recorded. A flat-dark of 1 s that lost its bias holds 1/64 of dark signal,
 /// scaled by 2/1 to 1/32: the same 0.46875, and the dark signal recorded, with the temperature
 /// neither states as unverified; the bias is matched to nothing. A flat-dark of 1 s that still
-/// holds its bias cannot be scaled, and a flat that lost its bias already cannot lose it
-/// again.
+/// holds its bias cannot be scaled, and a flat that lost its bias already cannot lose it again.
 #[test]
 fn each_frame_loses_what_the_subtractor_holds() {
     let bias = frame(0.031_25, 0.0);
@@ -108,7 +107,7 @@ fn each_frame_loses_what_the_subtractor_holds() {
     ));
     assert_eq!(bias_free.data().pixels(), &[0.5; 4]);
 
-    // A frame of another pattern, then of another size, than the subtractor's, each named apart.
+    // A frame of another pattern, then of another size, than the subtractor's.
     let subtraction = MasterSubtraction::new(
         MasterRole::Flat,
         &[Subtractor {
@@ -139,8 +138,8 @@ fn each_frame_loses_what_the_subtractor_holds() {
     ));
 }
 
-/// A subtractor that lost what it holds, a flat, and one that holds more than the stacked
-/// frames may lose are refused before any frame is read.
+/// A subtractor that lost what it holds, a flat, and one that holds more than the stacked frames
+/// may lose are refused before any frame is read.
 #[test]
 fn a_subtractor_that_does_not_fit_the_role_is_refused() {
     let spent_bias = lost(frame(0.031_25, 0.0), CalibrationState::BIAS);
@@ -181,7 +180,6 @@ fn a_subtractor_that_does_not_fit_the_role_is_refused() {
             );
         }
     }
-    // A dark may lose its bias.
     assert!(
         MasterSubtraction::new(
             MasterRole::Dark,

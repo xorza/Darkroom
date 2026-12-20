@@ -1,6 +1,5 @@
 //! Real-data stretching: load the bundled stacked light frame, stretch it with each method, and
-//! write viewable JPEGs for visual inspection. Gated behind the `real-data` feature (the dataset
-//! lives in `test_data/lumos_data/`).
+//! write viewable JPEGs. Gated behind the `real-data` feature (dataset in `test_data/lumos_data/`).
 
 use crate::image_ops::color_calibration::neutralize_bg::NeutralizeBg;
 use crate::image_ops::color_calibration::scnr::Scnr;
@@ -37,10 +36,9 @@ fn stretch_stacked_light() {
 
     NeutralizeBg.apply(&mut image).unwrap();
 
-    // A linear stacked deep-sky frame, before any display stretch: the calibrated background sits
-    // at zero (a near-zero median — symmetric read noise dips some background pixels slightly
-    // negative, which is correct calibration, not a defect) with a bright stellar tail whose peaks
-    // exceed 1. The stretch caps the display output back into [0,1].
+    // A linear stacked frame before any display stretch: the background sits near zero (read noise
+    // dips some pixels slightly negative, which is correct calibration) with a stellar tail whose
+    // peaks exceed 1. The stretch caps the output back into [0,1].
     let input = stats(image.intensity_plane().pixels());
     eprintln!("input {}x{}: {input:?}", image.width(), image.height());
     assert!(
@@ -97,11 +95,10 @@ fn stretch_stacked_light() {
         visual::save_linear(&stretched, &format!("stretch/stacked_light_{name}"));
     }
 
-    // Two-stage Milky-Way contrast — the realistic GHS workflow. A gentle auto-asinh first lifts
-    // the dust into the mid-shadows (background median ~0.2), where GHS parameters are intuitive: a
-    // contrast pass centered just above the background (`sp` on the dust), with `lp` keeping the
-    // background dark and `hp` protecting the star cores. Far easier to focus on the Milky Way than
-    // tuning GHS cold on linear data.
+    // Two-stage Milky-Way contrast, the realistic GHS workflow. A gentle auto-asinh first lifts
+    // the dust into the mid-shadows (background median ~0.2), where a contrast pass centered just
+    // above the background (`sp` on the dust) is intuitive, with `lp` keeping the background dark
+    // and `hp` protecting the star cores.
     let mut staged = image.clone();
     Stretch::auto_asinh().apply(&mut staged).unwrap();
     Stretch {

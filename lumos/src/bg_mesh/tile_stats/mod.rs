@@ -1,6 +1,5 @@
-//! Per-tile SExtractor sky estimation: pixel collection (masked or sampled), σ-clipped robust
-//! statistics, the sky read about the tile's own plane, and the crowding-aware Pearson-mode
-//! estimator for a single tile box.
+//! Per-tile SExtractor sky estimation: pixel collection, σ-clipped statistics, and the
+//! crowding-aware Pearson-mode sky read about the tile's own plane.
 
 use common::Buffer2;
 
@@ -22,14 +21,12 @@ const _: () = assert!(
 /// The clip width, in σ, of the tile statistics and of the plane fit's survivors.
 const CLIP_KAPPA: f32 = 3.0;
 
-/// How many times the tile's plane is refitted to the survivors of the statistics about the last
-/// one. The first fit reads survivors of a clip about a flat sky, whose σ the gradient still
-/// inflates, so faint star wings inside that wide band tilt it; the second reads the clip about
-/// the first plane, at the noise's own width. A third measured no better.
+/// How many times the tile's plane is refitted to the clip survivors about the last plane. The
+/// first fit clips about a flat sky, whose σ the gradient inflates, so faint star wings tilt it;
+/// the second clips at the noise's own width. A third measured no better.
 const PLANE_FITS: usize = 2;
 
-/// What every tile of a mesh is measured from: the plane, the mask that leaves pixels out, the
-/// color of a mosaic the tiles read alone, and the σ-clip passes of each tile.
+/// What every tile of a mesh is measured from.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TileInput<'a> {
     pub(super) pixels: &'a Buffer2<f32>,
@@ -62,7 +59,7 @@ pub(super) struct TileScratch {
 
 impl Shapeless for TileScratch {}
 
-/// A tile's samples, each with its doubled offset from the tile's centre (see [`centred`]).
+/// A tile's samples with their doubled offsets from its centre (see [`centred`]).
 #[derive(Debug, Default)]
 pub(super) struct TileSamples {
     pub(super) values: Vec<f32>,
@@ -72,16 +69,14 @@ pub(super) struct TileSamples {
 /// Tile statistics computed during background estimation.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TileStats {
-    /// Sky level at the tile's centre: SExtractor's crowding-aware estimator (Pearson mode, median
-    /// fallback when strongly skewed) over the survivors of a clip about the tile's own plane.
-    /// Computed by [`TileStats::compute`].
+    /// Sky level at the tile's centre: SExtractor's crowding-aware estimator over the survivors of
+    /// a clip about the tile's own plane.
     pub(crate) sky: f32,
-    /// The background RMS: the spread of the clip survivors of the raw samples, which counts the
-    /// sky's own change across the tile as well as the noise. SExtractor takes the survivors'
-    /// standard deviation; this is their MAD's σ, which a star's wing the clip left does not move.
+    /// The background RMS: the MAD's σ of the clip survivors of the raw samples, which counts the
+    /// sky's change across the tile as well as the noise. SExtractor takes their standard
+    /// deviation, which a star's wing the clip left moves.
     pub(crate) sigma: f32,
-    /// The spread of the clip survivors about the tile's plane: the noise alone, which a gradient
-    /// across the tile does not inflate.
+    /// The spread of the clip survivors about the tile's plane: the noise alone.
     pub(crate) noise: f32,
 }
 
@@ -110,10 +105,7 @@ impl TileSlope {
     }
 }
 
-/// Which of a tile's statistics a spline interpolates.
-///
-/// The sky and sigma planes are interpolated by identical code over identical grids; naming the
-/// plane rather than passing a `fn(&TileStats) -> f32` is what keeps that one loop instead of two.
+/// Which of a tile's statistics a spline interpolates, so one loop serves both planes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TileComponent {
     Sky,
@@ -121,7 +113,6 @@ pub(crate) enum TileComponent {
 }
 
 impl TileStats {
-    /// The statistic `component` names.
     pub(crate) const fn get(self, component: TileComponent) -> f32 {
         match component {
             TileComponent::Sky => self.sky,
@@ -132,23 +123,20 @@ impl TileStats {
     /// Compute the sky, about the tile's own plane, and the raw clipped σ of the pixels of `tile`,
     /// or `None` for a bad tile: one whose mask leaves less than half of it.
     ///
-    /// With a mask, only unmasked pixels are used. Below half the tile, the unmasked
-    /// pixels are the margins of whatever the mask covers, and they no longer span the tile the
-    /// plane fit and the sky's position assume; the grid takes such a tile from its good neighbours
-    /// instead, as photutils excludes boxes past `exclude_percentile` and SExtractor flags bad
-    /// meshes.
+    /// With a mask, only unmasked pixels are used. Below half the tile they are margins of the
+    /// mask and no longer span the tile the plane fit assumes, so the grid takes the tile from its
+    /// good neighbours, as photutils excludes boxes past `exclude_percentile` and SExtractor flags
+    /// bad meshes.
     ///
-    /// The sky reads the samples less a plane fitted to the clip survivors — the departure from
-    /// SExtractor, photutils and `NoiseChisel`, which take it from the raw pixels and leave the
-    /// tile size to keep the sky's change across a tile small. On a sloped sky that change widens
-    /// the raw clip past the wings of a bright star, and lets the Pearson mode read the star's skew
-    /// against a σ the slope inflated, which pulls the sky down. About the plane the clip sits at
-    /// the noise's width. The plane is zero at the tile's centre, so a planar sky's level stays.
+    /// The sky reads the samples less a plane fitted to the clip survivors, unlike SExtractor,
+    /// photutils and `NoiseChisel`, which read raw pixels. On a sloped sky the slope widens the raw
+    /// clip past a bright star's wings and the Pearson mode reads the star's skew against an
+    /// inflated σ, pulling the sky down. The plane is zero at the tile's centre, so a planar sky's
+    /// level stays.
     ///
-    /// σ keeps the field's definition, the raw spread. The detector thresholds against it, and
-    /// where the sky changes fast across a tile the mesh follows it worst: a σ about the plane
-    /// drops the threshold under that model error, and on a vignetted or nebulous field the sky's
-    /// residual then joins the stars into a few large regions that hide most of them.
+    /// σ keeps the raw spread: the detector thresholds against it, and a σ about the plane would
+    /// drop the threshold under the mesh's model error, joining stars into large regions on a
+    /// vignetted or nebulous field.
     ///
     /// `input.color`, when given, limits the tile to the photosites of that color; the half is
     /// then of those photosites.
@@ -229,12 +217,11 @@ impl TileStats {
 
 /// SExtractor's crowding-aware sky estimator (Bertin & Arnouts 1996, `back.c`).
 ///
-/// Even after clipping, the sky histogram keeps a bright-ward tail from faint sources, so
-/// `mean > median > mode` and the median alone systematically over-estimates the sky. Pearson's
-/// empirical mode `2.5·median − 1.5·mean` cancels that residual skew. When the tile is strongly
-/// skewed (crowded: `|mean − median| ≥ 0.3·σ`) the extrapolation becomes unreliable, so it falls
-/// back to the plain median. σ = 0 also takes the fallback — the clip couldn't separate outliers
-/// there (zero spread estimate), so the mean is untrustworthy while the median stays robust.
+/// Clipping leaves a bright-ward tail from faint sources, so `mean > median > mode` and the
+/// median alone over-estimates the sky. Pearson's empirical mode `2.5·median − 1.5·mean` cancels
+/// that skew. When the tile is strongly skewed (crowded: `|mean − median| ≥ 0.3·σ`) the
+/// extrapolation is unreliable and the plain median is used, as for σ = 0, where the clip
+/// separated no outliers and the mean is untrustworthy.
 fn sextractor_sky(stats: &ClippedStats) -> f32 {
     if (stats.mean - stats.median).abs() < 0.3 * stats.sigma {
         2.5 * stats.median - 1.5 * stats.mean
@@ -243,14 +230,14 @@ fn sextractor_sky(stats: &ClippedStats) -> f32 {
     }
 }
 
-/// The `k`-th of `count` ordinals picked from `0..candidates`: evenly spread, and point-symmetric,
-/// `k` and `count − 1 − k` summing to `candidates − 1`. Over a whole tile in raster order that
-/// reflection is the one through the tile's centre, so the samples centre on it exactly and a
-/// plane's statistics read the plane there. Picking from the first ordinal on instead puts the
-/// samples' centre half a spacing early, and the sky a half-spacing step of its gradient off.
+/// The `k`-th of `count` ordinals picked from `0..candidates`: evenly spread and point-symmetric,
+/// `k` and `count − 1 − k` summing to `candidates − 1`. Over a tile in raster order that is the
+/// reflection through its centre, so the samples centre on it exactly. Starting from the first
+/// ordinal would put their centre half a spacing early and the sky off by that step of its
+/// gradient.
 ///
-/// `count` is at most `candidates`, and even whenever `candidates` is: no self-symmetric middle
-/// ordinal exists then. `count == candidates` picks every one.
+/// `count` is at most `candidates`, and even whenever `candidates` is, so no self-symmetric middle
+/// ordinal exists.
 const fn sample_ordinal(k: usize, count: usize, candidates: usize) -> usize {
     if 2 * k < count {
         ((2 * k + 1) * candidates - count) / (2 * count)
@@ -259,8 +246,8 @@ const fn sample_ordinal(k: usize, count: usize, candidates: usize) -> usize {
     }
 }
 
-/// How many of `candidates` pixels a tile samples: all of them up to [`MAX_TILE_SAMPLES`], which is
-/// even, as [`sample_ordinal`] needs.
+/// How many of `candidates` pixels a tile samples: all up to [`MAX_TILE_SAMPLES`], which is even as
+/// [`sample_ordinal`] needs.
 const fn sample_count(candidates: usize) -> usize {
     if candidates < MAX_TILE_SAMPLES {
         candidates
@@ -269,8 +256,8 @@ const fn sample_count(candidates: usize) -> usize {
     }
 }
 
-/// The offset of pixel `(x, y)` from the centre of `tile`, doubled: an integer on a tile of any
-/// parity, so the plane fit's position moments are exact.
+/// The offset of pixel `(x, y)` from the centre of `tile`, doubled, so it is an integer on a tile
+/// of any parity and the plane fit's position moments are exact.
 fn centred(tile: USizeRect2, x: usize, y: usize) -> IVec2 {
     let axis = |at: usize, min: usize, side: usize| {
         let doubled = i32::try_from(2 * (at - min)).expect("a tile side is below 2^30");

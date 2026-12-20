@@ -22,9 +22,9 @@ struct LiveTracker {
 }
 
 /// A custom value that registers as live on creation and deregisters on `Drop`, so the shared
-/// [`LiveTracker`] captures the peak number resident simultaneously. Cloning a
-/// `DynamicValue::Custom` clones the `Arc`, not the `Tracked`, so a value stays live until its
-/// last reference (cache slot or invoke buffer) drops — which is what peak RAM tracks.
+/// [`LiveTracker`] captures the peak number resident at once. Cloning a `DynamicValue::Custom`
+/// clones the `Arc`, not the `Tracked`, so a value stays live until its last reference drops,
+/// which is what peak RAM tracks.
 #[derive(Debug)]
 struct Tracked {
     tracker: Arc<Mutex<LiveTracker>>,
@@ -63,7 +63,7 @@ fn tracked() -> DataType {
     DataType::Custom(TRACKED_TYPE)
 }
 
-/// A pure custom→custom node emitting a fresh [`Tracked`] on every call.
+/// A pure custom->custom node emitting a fresh [`Tracked`] on every call.
 fn relay(tracker: Arc<Mutex<LiveTracker>>, mode: CacheMode) -> impl FnOnce(NodeSpec) -> NodeSpec {
     move |n: NodeSpec| {
         n.pure()
@@ -79,7 +79,6 @@ fn relay(tracker: Arc<Mutex<LiveTracker>>, mode: CacheMode) -> impl FnOnce(NodeS
     }
 }
 
-/// A graph with `TRACKED_TYPE` registered, ready for the nodes above.
 fn tracked_graph() -> TestGraph {
     let mut g = TestGraph::new();
     g.library
@@ -87,9 +86,8 @@ fn tracked_graph() -> TestGraph {
     g
 }
 
-/// Run a 4-stage relay chain into a sink with every relay set to
-/// `relay_mode`, and return the peak number of tracked outputs resident at
-/// once.
+/// Run a 4-stage relay chain into a sink with every relay set to `relay_mode`, and return the
+/// peak number of tracked outputs resident at once.
 async fn chain_peak(relay_mode: CacheMode) -> usize {
     let tracker = Arc::new(Mutex::new(LiveTracker::default()));
     let mut g = tracked_graph();
@@ -111,8 +109,8 @@ async fn chain_peak(relay_mode: CacheMode) -> usize {
 }
 
 /// The cache mode drives peak residency. With `None`, each stage's output is freed the moment the
-/// next stage reads it, so only a producer/consumer pair is ever resident → peak 2, whatever the
-/// chain length. Kept always, every stage is retained for cross-run reuse → peak 4.
+/// next stage reads it, so only a producer/consumer pair is resident: peak 2, whatever the chain
+/// length. Kept always, every stage is retained for cross-run reuse: peak 4.
 #[tokio::test]
 async fn none_cache_bounds_peak_residency_but_ram_accumulates() {
     assert_eq!(
@@ -134,11 +132,10 @@ struct ProbeRun {
     live_after: usize,
 }
 
-/// Run `relay → n_probes × probe` with the relay in `relay_mode`.
+/// Run `relay -> n_probes x probe` with the relay in `relay_mode`.
 ///
-/// A probe takes its input value out of the invoke buffer and records
-/// whether it was uniquely owned (`into_custom` succeeded) — the observable
-/// contract of the executor's move-on-last-use.
+/// A probe takes its input out of the invoke buffer and records whether it was uniquely owned
+/// (`into_custom` succeeded): the observable contract of the executor's move-on-last-use.
 async fn probe_run(relay_mode: CacheMode, probes: usize) -> ProbeRun {
     let tracker = Arc::new(Mutex::new(LiveTracker::default()));
     let reads = Arc::new(Mutex::new(Vec::new()));
@@ -159,8 +156,7 @@ async fn probe_run(relay_mode: CacheMode, probes: usize) -> ProbeRun {
         g.wire("relay", &format!("probe{probe}"));
     }
 
-    // The engine stays bound: dropping it drops its cache, which would release the retained value
-    // `live_after` is here to observe.
+    // The engine stays bound: dropping it drops its cache, which would release the retained value.
     let mut e = TestEngine::over(g);
     e.run_sinks().await;
     let unique_reads = reads.lock_unpoisoned().clone();
@@ -171,10 +167,10 @@ async fn probe_run(relay_mode: CacheMode, probes: usize) -> ProbeRun {
     }
 }
 
-/// Move-on-last-use: the last read of a non-RAM output hands the consumer the slot's
-/// own value — uniquely held, so an owning `into_custom` succeeds without a copy — and
-/// nothing stays live after the run. A RAM-cached producer keeps its slot copy, so the
-/// same probe observes a shared value; with fan-out only the final read is the move.
+/// Move-on-last-use: the last read of a non-RAM output hands the consumer the slot's own value,
+/// uniquely held, so `into_custom` succeeds without a copy, and nothing stays live after the run.
+/// A RAM-cached producer keeps its slot copy, so the probe observes a shared value; with fan-out
+/// only the final read is the move.
 #[tokio::test]
 async fn last_read_of_non_ram_output_is_uniquely_owned() {
     let run = probe_run(CacheMode::NEVER, 1).await;

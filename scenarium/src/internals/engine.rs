@@ -30,10 +30,8 @@ use crate::identity::program_id::ProgramId;
 use crate::internals::test_graph::TestGraph;
 use crate::worker::run_summary::RunSummary;
 
-/// A [`TestGraph`] with a live engine over it.
-///
-/// The graph stays reachable, so an edit is stated by name and [`edit`](Self::edit) recompiles
-/// behind it.
+/// A [`TestGraph`] with a live engine over it; [`edit`](Self::edit) recompiles behind an edit
+/// stated by name.
 #[derive(Debug)]
 pub(crate) struct TestEngine {
     pub(crate) graph: TestGraph,
@@ -45,7 +43,6 @@ pub(crate) struct TestEngine {
 }
 
 impl TestEngine {
-    /// Compile `graph` and install it.
     pub(crate) fn over(graph: TestGraph) -> Self {
         let mut engine = Self {
             graph,
@@ -70,7 +67,6 @@ impl TestEngine {
         reopened
     }
 
-    /// Edit the graph and reinstall what it became.
     pub(crate) fn edit(&mut self, edit: impl FnOnce(&mut TestGraph)) {
         edit(&mut self.graph);
         self.reinstall();
@@ -95,7 +91,6 @@ impl TestEngine {
         self
     }
 
-    /// The program id of `name`, a node of the main graph.
     pub(crate) fn id(&self, name: &str) -> ProgramId {
         ProgramId::from(self.graph.id(name))
     }
@@ -193,17 +188,14 @@ impl TestEngine {
         self.engine.flush_cache(program_ids).await;
     }
 
-    /// [`flush`](Self::flush) over the whole program.
     pub(crate) async fn flush_all(&mut self) {
         self.engine.flush_all_caches().await;
     }
 
-    /// What the last plan settled for this node.
     pub(crate) fn state(&self, name: &str) -> NodeState {
         self.engine.node_state(self.id(name))
     }
 
-    /// Whether this node currently holds a resident value.
     pub(crate) fn holds_output(&self, name: &str) -> bool {
         self.engine.slot(self.id(name)).output_values().is_some()
     }
@@ -254,7 +246,6 @@ impl TestEngine {
         Ok(RunOutcome::snapshot(graph, engine, outcome))
     }
 
-    /// Plan and resolve without invoking any lambda.
     pub(crate) async fn plan_sinks(&mut self) -> PlanOutcome {
         self.plan(RunSeeds::sinks()).await
     }
@@ -318,26 +309,21 @@ impl TestEngine {
     }
 }
 
-/// A finished run plus the live progress it published, in the order the executor emitted it.
 #[derive(Debug)]
 pub(crate) struct ReportedRun {
     pub(crate) run: RunOutcome,
     pub(crate) progress: Vec<(String, RunPhase)>,
 }
 
-/// The per-node facts of one finished run, keyed by name.
 #[derive(Debug)]
 pub(crate) struct RunOutcome {
     /// Names that invoked their lambda and succeeded, in schedule order (deps before consumers).
     ran: Vec<String>,
-    /// Each row's node name, aligned to `rows`.
     row_names: Vec<String>,
-    /// Every row the run reported, in the program's node order.
     rows: Rows,
     logs: Vec<String>,
     pub(crate) executed_node_count: usize,
     pub(crate) cancelled: bool,
-    /// The events a successful event source armed for the loop to spawn.
     pub(crate) armed_events: Vec<ProgramEvent>,
     pub(crate) cache_ram: RamUsage,
 }
@@ -426,12 +412,10 @@ impl RunOutcome {
         self.with_status(|status| matches!(status, NodeExecStatus::MissingInputs { .. }))
     }
 
-    /// Names still holding RAM after the run, sorted.
     pub(crate) fn holding_ram(&self) -> Vec<&str> {
         sorted_names(self.named_rows(), |row| row.ram.total() > 0)
     }
 
-    /// Log lines the run emitted, in order.
     pub(crate) fn logs(&self) -> Vec<&str> {
         self.logs.iter().map(String::as_str).collect()
     }
@@ -448,7 +432,6 @@ impl RunOutcome {
         }
     }
 
-    /// The input ports the run could not satisfy on this node.
     pub(crate) fn missing_ports(&self, name: &str) -> &[usize] {
         match self.status(name) {
             Some(NodeExecStatus::MissingInputs { ports }) => ports,
@@ -528,7 +511,6 @@ impl PlanOutcome {
         self.order.iter().map(String::as_str).collect()
     }
 
-    /// Names the planner cleared to run, sorted.
     pub(crate) fn runnable(&self) -> Vec<&str> {
         self.where_state(NodeState::is_runnable)
     }
@@ -559,7 +541,6 @@ impl PlanOutcome {
     }
 }
 
-/// The names of the `rows` that `keep` holds for, sorted.
 fn sorted_names<'a, T: 'a>(
     rows: impl Iterator<Item = (&'a str, &'a T)>,
     keep: impl Fn(&T) -> bool,
@@ -572,7 +553,6 @@ fn sorted_names<'a, T: 'a>(
     names
 }
 
-/// Ids back to the names the fixture gave them.
 #[derive(Debug)]
 struct NameMap {
     by_id: HashMap<ProgramId, String>,

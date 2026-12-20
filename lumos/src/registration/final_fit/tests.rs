@@ -12,7 +12,6 @@ use crate::registration::final_fit::{FinalFit, FitModel};
 use crate::registration::transform::{Transform, TransformType};
 use crate::star_detection::star::Star;
 
-/// A `angle_deg` rotation about (1000, 1000), then `offset`.
 fn rotation_about_centre(angle_deg: f64, offset: DVec2) -> Transform {
     Transform::translation(offset).compose(&Transform::rotation_around(
         DVec2::splat(1000.0),
@@ -39,7 +38,7 @@ fn idxs(fit: &FinalFit) -> Vec<(usize, usize)> {
 
 /// A seed transform that misses some stars is improved on: 50 stars under a 1° rotation about
 /// (1000, 1000) and a shift, seeded with that rotation 0.15° short and 1 px off. The seed's error
-/// grows with distance from the centre — `0.0026·r` — so the first pass misses stars beyond its
+/// grows with distance from the centre (`0.0026·r`), so the first pass misses stars beyond its
 /// 3 px radius and finds the rest. Refitting on those finds the truth, which reaches every star:
 /// all 50 come back, and the transform is the truth to the rounding of coordinates up to 2000 px.
 #[test]
@@ -112,7 +111,7 @@ fn pairs_weigh_by_their_variance() {
     );
 }
 
-/// Saturated stars take no part, on either side, and a blend 2 px off its true place falls out at
+/// Saturated stars take no part on either side, and a blend 2 px off its true place falls out at
 /// the second pass, whose gate is `√χ²₀.₉₉(2)·σ` ≈ 0.04 px for exact pairs of σ 0.01: of 51 stars,
 /// star 3 saturated in the reference, star 7 in the target and star 11 blended, the other 48 match
 /// and the fit is exact.
@@ -262,7 +261,7 @@ fn the_fit_reaches_the_cramer_rao_bound() {
 
 /// The homography is the least-squares one on the reprojection error, not the algebraic one. 40
 /// pairs under a perspective map with 0.3 px of noise: the refined fit's `Σ|H(r) − t|²` is below
-/// the DLT's, and no step of 1e-7 relative in any of its eight free entries lowers it — a minimum.
+/// the DLT's, and no step of 1e-7 relative in any of its eight free entries lowers it: a minimum.
 #[test]
 fn the_homography_minimizes_the_reprojection_error() {
     let truth = Transform::homography([1.01, 0.02, 15.0, -0.015, 0.99, -8.0, 2e-5, -1.5e-5]);
@@ -318,7 +317,7 @@ fn the_homography_minimizes_the_reprojection_error() {
 
 /// A floor every pair shares adds to each pair's variance, so the best-measured stars stay: of 200
 /// stars, the first `bright` of σ 0.01 px and the rest of σ 0.1 px, every target moved by a further
-/// 0.03 px a axis the position σ does not state. With 40 bright, a scale fitted to the faint stars
+/// 0.03 px an axis the position σ does not state. With 40 bright, a scale fitted to the faint stars
 /// multiplied every variance by about 1.2 and gated out 12 of them; the excess variance keeps all
 /// 40, the gate at χ²₀.₉₉(2) dropping 4 faint pairs, its 1% tail's 2 and their scatter. The faint
 /// stars barely feel a floor a tenth of their σ, so the median that sets the excess is theirs and

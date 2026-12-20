@@ -1,8 +1,8 @@
-//! [`InteriorWindow`]: an output pixel's window held in registers, for the common case — wholly
-//! inside the source, no null under it, and one vector of taps per axis.
+//! [`InteriorWindow`]: an output pixel's window held in registers, for the common case of one
+//! vector of taps per axis, wholly inside the source with no null under it.
 //!
 //! The sums are [`TapWindow`](crate::registration::resample::tap_window::TapWindow)'s for such a
-//! window, from the same weights; only the order of their additions differs.
+//! window; only the order of their additions differs.
 
 use crate::registration::resample::ringing_clamp::LobeSums;
 use crate::registration::resample::source_image::SourcePlane;
@@ -15,10 +15,9 @@ use simd::{F32_LANES, F32x8, Isa, Mask8};
 /// A window of at most [`F32_LANES`] taps per axis, wholly inside the source.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InteriorWindow<V: F32x8> {
-    /// The window's first tap.
     first: USizeVec2,
     rows: usize,
-    /// The x weights, cleared past the window's taps: a sum over the vector is a sum over them.
+    /// The x weights, cleared past the window's taps.
     wx: V,
     lanes: RowLanes<V>,
     wy: [f32; F32_LANES],
@@ -26,8 +25,8 @@ pub(crate) struct InteriorWindow<V: F32x8> {
 }
 
 impl<V: F32x8> InteriorWindow<V> {
-    /// The window of `kernel` at a position in its source; `None` when the kernel's taps there
-    /// span more than a vector on either axis, or some tap lies outside the source.
+    /// The window of `kernel` at a position in its source; `None` when its taps there span more
+    /// than a vector on either axis, or some tap lies outside the source.
     #[inline(always)]
     pub(crate) fn new<S: Isa<F32 = V>>(isa: S, kernel: &WarpKernel, at: SourceAt) -> Option<Self> {
         let SourceAt { pos, size } = at;
@@ -63,7 +62,6 @@ impl<V: F32x8> InteriorWindow<V> {
         self.weights
     }
 
-    /// `Σ L·f` over the window of `plane`.
     #[inline(always)]
     pub(crate) fn total<S: Isa<F32 = V>>(&self, isa: S, plane: SourcePlane<'_>) -> f32 {
         let mut sum = isa.splat_f32(0.0);
@@ -74,7 +72,6 @@ impl<V: F32x8> InteriorWindow<V> {
         sum.reduce_sum()
     }
 
-    /// The window of `plane` summed as [`LobeSums`] reads it.
     #[inline(always)]
     pub(super) fn lobe_sums<S: Isa<F32 = V>>(&self, isa: S, plane: SourcePlane<'_>) -> LobeSums {
         let zero = isa.splat_f32(0.0);

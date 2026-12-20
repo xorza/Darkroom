@@ -1,6 +1,5 @@
-//! The viewer's overlay: the readout pill, the backdrop
-//! roster the control panel loops over, and the one toggle with a state of its
-//! own.
+//! The viewer's overlay: the readout pill, the backdrop roster the control panel loops over, and
+//! the one toggle with a state of its own.
 //!
 //! The panel's layout stays on [`ImageViewer`](crate::gui::pane::image_viewer::ImageViewer),
 //! which reads and writes the viewer's framing; everything it stamps out is here.
@@ -41,13 +40,11 @@ pub(super) struct Controls<'a> {
 }
 
 impl Controls<'_> {
-    /// Id of one control-panel widget, keyed by node and role.
     pub(super) fn wid(self, key: &'static str) -> WidgetId {
         controls_wid(self.program_id, key)
     }
 
-    /// The nearest/bilinear magnification toggle: accent-filled while nearest
-    /// is active. Flips `filter` on click.
+    /// The nearest/bilinear magnification toggle: accent-filled while nearest is active.
     pub(super) fn filter_toggle(self, ui: &mut Ui, filter: &mut ImageFilter) {
         let nearest = *filter == ImageFilter::Nearest;
         let tooltip = if nearest {
@@ -103,10 +100,10 @@ pub(super) fn controls_wid(program_id: ProgramId, key: &'static str) -> WidgetId
     WidgetId::from_hash(("darkroom.image_viewer.controls", program_id, key))
 }
 
-/// A readout pill — the text sibling of the toolbar pills, at their height —
-/// dressing `panel` (caller-configured id + placement) in the shared
-/// pill chrome around one line of `text` in `ink`, cut with an ellipsis past `max_width`. Used
-/// by the header readout and the empty-pane hint.
+/// A readout pill, the text sibling of the toolbar pills at their height: dresses `panel`
+/// (caller-configured id and placement) in the shared pill chrome around one line of `text` in
+/// `ink`, cut with an ellipsis past `max_width`. Used by the header readout and the empty-pane
+/// hint.
 #[derive(Debug)]
 pub(super) struct Readout<'a> {
     pub(super) panel: Panel,

@@ -18,31 +18,24 @@ pub(crate) mod port_layer;
 /// The canvas's response-derived geometry: a per-frame snapshot of every port-ish glyph plus the
 /// cross-frame node-size cache, all filled by one [`Self::rebuild`] pass polling
 /// [`Ui::response_for`] on deterministic widget ids. Rebuilt in
-/// [`crate::gui::pane::graph_ui::GraphUi::input`], its centers moved by
-/// [`Self::reposition`] to where the record finds the nodes, and reused by
-/// [`crate::gui::pane::graph_ui::GraphUi::record`]. Each glyph snapshot keeps the few fields read
-/// of it instead of the whole `Response`.
+/// [`crate::gui::pane::graph_ui::GraphUi::input`], its centers moved by [`Self::reposition`] to
+/// where the record finds the nodes, and reused by [`crate::gui::pane::graph_ui::GraphUi::record`].
+/// Each glyph snapshot keeps the few fields read of it, not the whole `Response`.
 ///
-/// Ports that haven't recorded yet (first frame after a node spawns) have an entry with
-/// `layout_center` / `screen_rect` = `None`, and the edge bools default to `false`, so
-/// `drag_started` / `dragging` queries need no presence check.
+/// A port that hasn't recorded yet (first frame after a node spawns) has an entry with
+/// `layout_center` / `screen_rect` = `None` and the edge bools `false`, so `drag_started` /
+/// `dragging` queries need no presence check.
 ///
-/// The glyph domains are read directly through the public fields (`geometry.ports.center(p)`);
-/// node bodies resolve through [`Self::node_world_rect`] and [`Self::node_screen_rect`].
-///
-/// **The one place a node body's rect is polled.** [`Self::rebuild`] already reads that response
-/// to derive the port offsets, so both frames a caller could want come off the same read: world
-/// coords for the gestures that share the canvas's own space (cull, breaker, rubber band, view
-/// fitting), screen coords for those testing a raw pointer position. Everything else asks here
-/// rather than calling `response_for(wid::body(..))`, so no two can disagree about where a node
-/// is. **And the one place a port glyph's is**, one level down: [`Self::rebuild`] reads each port
-/// circle's response for its center.
+/// **The one place a node body's rect is polled, and a port glyph's one level down.**
+/// [`Self::rebuild`] reads each response once, so every caller agrees on where a node is: world
+/// coords for gestures sharing the canvas's space (cull, breaker, rubber band, view fitting),
+/// screen coords for those testing a raw pointer position. Nobody else calls
+/// `response_for(wid::body(..))`.
 #[derive(Default, Debug)]
 pub(crate) struct CanvasGeometry {
-    /// Data-port circles, keyed by [`PortRef`].
     pub(crate) ports: PortLayer<PortRef>,
-    /// Event glyphs (the white triangles under a node's outputs), keyed by [`EventPort`]. The
-    /// drag source for event wires.
+    /// Event glyphs (the white triangles under a node's outputs), keyed by [`EventPort`]; the drag
+    /// source for event wires.
     pub(crate) events: PortLayer<EventPort>,
     /// Trigger glyphs, keyed by [`TriggerPort`]: a node's own, the arrow on the header of a sink
     /// and of an instance with a trigger, and the `Outputs` node's rows. The drop target for
@@ -57,36 +50,32 @@ pub(crate) struct CanvasGeometry {
     /// [`Self::ghost_ports`] for a ghost subscription's subscriber end.
     pub(crate) ghost_triggers: PortLayer<TriggerPort>,
     /// Last measured body size per node, from the pre-transform, unclipped `layout_rect`, kept
-    /// across frames like `PortLayer::offsets`: a culled node records no response, yet
-    /// view-fitting and the rubber band both have to see off-screen nodes. A stale entry is off
-    /// only across a content edit applied while hidden, and self-heals on next record. Read
-    /// through [`Self::node_world_rect`].
+    /// across frames like `PortLayer::offsets`: a culled node records no response, yet view-fitting
+    /// and the rubber band must see off-screen nodes. A stale entry is off only across a content
+    /// edit applied while hidden, and self-heals on next record. Read through
+    /// [`Self::node_world_rect`].
     ///
     /// Only the size is cached, never the position: `NodeCtx::pos` is mirrored pre-record and a
-    /// cached corner would be a frame behind it.
+    /// cached corner would be a frame behind.
     node_sizes: HashMap<NodeId, Size>,
-    /// Post-transform, clipped body rect per node, refilled every frame like `PortLayer::live`,
-    /// for the tests that compare against a raw pointer position. Read through
-    /// [`Self::node_screen_rect`] and [`Self::over_any_node`].
+    /// Post-transform, clipped body rect per node, refilled every frame like `PortLayer::live`, for
+    /// tests against a raw pointer position. Read through [`Self::node_screen_rect`] and
+    /// [`Self::over_any_node`].
     ///
-    /// Not a substitute for `node_sizes`: it is scaled by the viewport zoom and cut off at the
-    /// canvas edge, and it is absent exactly for the culled nodes that most need a size.
+    /// Not a substitute for `node_sizes`: it is scaled by zoom, cut at the canvas edge, and absent
+    /// exactly for the culled nodes that most need a size.
     node_screen: HashMap<NodeId, Rect>,
-    /// Whether the last [`Self::rebuild`] met a node with no measured size, as a node the record
-    /// has not laid out yet.
     has_unmeasured: bool,
 }
 
 impl CanvasGeometry {
-    /// Whether the last [`Self::rebuild`] met a node with no measured size.
     pub(crate) const fn has_unmeasured(&self) -> bool {
         self.has_unmeasured
     }
 
     /// The node's world-space (inner-canvas pre-transform) body rect this frame: the scene's
-    /// current position combined with the cached measured size, so a node the document moved
-    /// under a live gesture culls, band-hits, and breaker-hits where it is today. `None` until
-    /// the node's first record.
+    /// current position combined with the cached size, so a node the document moved under a live
+    /// gesture culls and hits where it is today. `None` until the node's first record.
     pub(crate) fn node_world_rect(&self, node: NodeCtx<'_>) -> Option<Rect> {
         let size = *self.node_sizes.get(&node.node_id)?;
         Some(Rect {
@@ -102,15 +91,15 @@ impl CanvasGeometry {
         self.node_screen.get(&node_id).copied()
     }
 
-    /// Whether `pointer` (screen coords) is over any node body at all: the "released into empty
-    /// space" half of the wire gesture's drop.
+    /// Whether `pointer` (screen coords) is over any node body: the "released into empty space"
+    /// half of a wire drop.
     pub(crate) fn over_any_node(&self, pointer: Vec2) -> bool {
         self.node_screen.values().any(|r| r.contains(pointer))
     }
 
-    /// Move every glyph's center to where its node sits in `view`: the record reads the document
-    /// the frame's drain left, a dragged node already moved, where [`Self::rebuild`] read it before
-    /// the move. A position, unlike a node's size, is never kept from before it.
+    /// Moves every glyph's center to where its node sits in `view`: the record reads the document
+    /// the frame's drain left, a dragged node already moved, where [`Self::rebuild`] read it
+    /// before.
     pub(crate) fn reposition(&mut self, view: &GraphView) {
         self.ports.reposition(view);
         self.events.reposition(view);
@@ -120,14 +109,12 @@ impl CanvasGeometry {
         self.ghost_triggers.reposition(view);
     }
 
-    /// Drop every cross-frame entry whose node `keep` rejects.
+    /// Drops every cross-frame entry whose node `keep` rejects.
     ///
     /// `offsets` and `node_sizes` deliberately outlive the scene, as a graph whose tab is merely
-    /// closed must still resolve its port centers the frame it comes back, so absence from the
-    /// scene is no reason to evict. Deletion is: a `NodeId` is never reused, so a node the
-    /// document has stopped holding will never be asked about again.
-    ///
-    /// Run beside the preview store's reconcile when the document's node set changed.
+    /// closed must still resolve its port centers the frame it comes back; deletion is the reason
+    /// to evict, since a `NodeId` is never reused. Run beside the preview store's reconcile when
+    /// the node set changed.
     pub(crate) fn retain_nodes(&mut self, keep: impl Fn(NodeId) -> bool) {
         self.ports.retain_nodes(&keep);
         self.events.retain_nodes(&keep);
@@ -138,9 +125,8 @@ impl CanvasGeometry {
         self.node_sizes.retain(|id, _| keep(*id));
     }
 
-    /// One walk over every node and port; the body poll is at once the node's cached size and
-    /// its screen rect. Runs in [`crate::gui::pane::graph_ui::GraphUi::input`]. It clears and
-    /// refills the per-frame snapshots whole.
+    /// One walk over every node and port; the body poll is at once the node's cached size and its
+    /// screen rect. Clears and refills the per-frame snapshots whole.
     pub(crate) fn rebuild(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>) {
         self.ports.begin_frame();
         self.events.begin_frame();
@@ -151,11 +137,10 @@ impl CanvasGeometry {
         self.node_screen.clear();
         self.has_unmeasured = false;
         for n in graph_ctx.nodes() {
-            // Port offsets within a node are stable; the node's canvas-local position changes
-            // when the user drags. Take `port_offset = port_rect.center - node_rect.min` from last
-            // frame's layout (same frame for both, so any ancestor-shared canvas-origin term
-            // cancels) and combine with this frame's `n.pos`, so curves anchor on the moved node's
-            // current port positions.
+            // Port offsets within a node are stable; its canvas-local position changes when
+            // dragged. Take `port_offset = port_rect.center - node_rect.min` from last frame's
+            // layout (same frame for both, so any shared canvas-origin term cancels) and combine
+            // with this frame's `n.pos`, so curves anchor on the moved node's current ports.
             let body = ui.response_for(wid::body(graph_ctx.graph(), n.node_id));
             if let Some(r) = body.layout_rect {
                 self.node_sizes.insert(n.node_id, r.size);
@@ -164,10 +149,9 @@ impl CanvasGeometry {
                 self.node_screen.insert(n.node_id, r);
             }
             self.has_unmeasured |= !self.node_sizes.contains_key(&n.node_id);
-            // A node that didn't record has no glyph that did either, so every one of their
-            // responses is the default: skip straight to the cached-offset reconstruction. This
-            // keeps the pass proportional to what's on screen, as a culled node costs one
-            // lookup, not one per port, event glyph and trigger.
+            // A node that didn't record has no glyph that did either, so every response is the
+            // default: skip to the cached-offset reconstruction. A culled node costs one lookup,
+            // not one per port, event glyph and trigger.
             let Some(place) = body.layout_rect.map(|r| NodePlace {
                 layout_min: r.min,
                 pos: n.pos,
@@ -181,7 +165,6 @@ impl CanvasGeometry {
                     self.ports.record(port, r, place);
                 }
             }
-            // Event glyphs, drag sources for event wires.
             for ev in n.event_ports() {
                 let r = ui.response_for(wid::event_glyph(graph_ctx.graph(), ev));
                 self.events.record(ev, r, place);
@@ -221,12 +204,10 @@ impl CanvasGeometry {
             .or_else(|| self.ghost_triggers.center(trigger))
     }
 
-    /// Whether the glyph at `trigger`'s end, live or ghost, is under the pointer.
     pub(crate) fn trigger_hovered(&self, trigger: TriggerPort) -> bool {
         self.triggers.is_hovered(trigger) || self.ghost_triggers.is_hovered(trigger)
     }
 
-    /// [`Self::port_center`] for an event wire's emitter end.
     pub(crate) fn event_center(&self, event: EventPort) -> Option<Vec2> {
         self.events
             .center(event)
@@ -266,12 +247,10 @@ pub(crate) mod internals {
     use super::*;
 
     impl CanvasGeometry {
-        /// Seed the cross-frame size cache directly, standing in for a past frame's record.
         pub(crate) fn seed_node_size(&mut self, id: NodeId, size: Size) {
             self.node_sizes.insert(id, size);
         }
 
-        /// Whether the cross-frame size cache holds `id`.
         pub(crate) fn caches_node(&self, id: NodeId) -> bool {
             self.node_sizes.contains_key(&id)
         }

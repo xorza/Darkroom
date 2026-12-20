@@ -17,13 +17,10 @@ use libraw::SensorLayout;
 /// RGGB as LibRaw's `filters` word spells it.
 const RGGB: u32 = 0x9494_9494;
 
-/// A 14-bit sensor's common black level.
 const BLACK: u32 = 512;
 
-/// Each LibRaw channel's black above [`BLACK`].
 const CHANNEL_BLACK: [u32; 4] = [0, 3, 5, 3];
 
-/// The 14-bit white point.
 const WHITE: u16 = 16_383;
 
 /// Where the flag rule takes a photosite as saturated: below the white point, as a sensor's
@@ -51,8 +48,7 @@ struct RawSensor {
 
 impl RawSensor {
     /// `field`'s RGGB light over an `active` area, quantized to the levels above, with a masked
-    /// margin of 16 columns and 12 rows each side at the black level. The black level is the
-    /// light's bias, so a sample sits `sample − BIAS` of the span above it.
+    /// margin of 16 columns and 12 rows each side at the black level, which is the light's bias.
     #[expect(
         clippy::cast_sign_loss,
         reason = "a light reads its bias less a few read-noise σ at the least, so a level is above zero"

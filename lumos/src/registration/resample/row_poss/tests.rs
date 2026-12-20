@@ -10,9 +10,9 @@ use common::USize2;
 
 /// Every row of an affine model or a homography is the bits `WarpTransform::apply` gives, split
 /// by `SourcePos::within`, and positions past the footprint are `None`. A SIP row sums its
-/// polynomial in another order, so it agrees to rounding instead: the correction here reaches
-/// `1e-6·180³` ≈ 6 px, so the reordering moves it by a few 1e-15 px, and the f32 fraction of
-/// the split, under 1, rounds to half its 6e-8 spacing — 1e-7 holds both.
+/// polynomial in another order and agrees to rounding: the correction reaches `1e-6·180³` ≈ 6 px,
+/// so the reordering moves it by a few 1e-15 px, and the f32 fraction, under 1, rounds to half its
+/// 6e-8 spacing; 1e-7 holds both.
 #[test]
 fn a_row_is_what_apply_gives_pixel_by_pixel() {
     let source = USize2::new(300, 200);

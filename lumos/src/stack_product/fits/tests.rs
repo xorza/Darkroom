@@ -30,7 +30,7 @@ use crate::stack_product::run_report::{
 use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
 use common::USize2;
 
-/// An edit of one HDU of a file, by index: its header and data, `false` to drop it.
+/// An edit of one HDU by index: its header and data, `false` to drop it.
 type Edit = Box<dyn FnMut(usize, &mut Header, &mut Vec<u8>) -> bool>;
 
 const SIZE: USize2 = USize2::new(4, 3);
@@ -39,8 +39,8 @@ const NO_DATA_PIXEL: usize = 5;
 const SATURATED_PIXEL: usize = 2;
 const SCALE: f64 = 1_234.567_8;
 
-/// A plane of `SIZE` whose samples share no bit pattern with another plane's: `seed` and the
-/// index through a sevenths ramp, so each sample is a full-mantissa float.
+/// A plane of `SIZE` whose samples share no bit pattern with another plane's: a sevenths ramp of
+/// `seed` and the index, so each sample is a full-mantissa float.
 fn plane(seed: f32) -> Buffer2<f32> {
     Buffer2::from_fn(SIZE, |at| (seed + (at.y * SIZE.width + at.x) as f32) / 7.0)
 }
@@ -60,9 +60,9 @@ fn image(pixels: PlanarImage, flags: Option<PixelFlags>) -> LinearImage {
     image
 }
 
-/// An RGB product with every plane, per channel, and a pixel of no data and one saturated. The
-/// inverse variance holds 0 (no information) and +∞ (a noise model of 0), the dispersion NaN
-/// (fewer than two samples), and the report a value in every field.
+/// An RGB product with every plane, per channel, a pixel of no data and one saturated. Inverse
+/// variance holds 0 and +∞ (a noise model of 0), dispersion NaN (fewer than two samples), and the
+/// report a value in every field.
 fn rgb_product() -> StackProduct {
     let flags = PixelFlags::from_fn(SIZE, |pixel| match pixel {
         NO_DATA_PIXEL => QualityFlags::NO_DATA,
@@ -154,14 +154,12 @@ fn assert_map_eq(read: Option<&QualityMap>, written: Option<&QualityMap>, name: 
     }
 }
 
-/// Every plane comes back bit for bit, its zeros, infinity and NaN included, as does the report;
-/// the image too, but under its pixel of no data, which holds no measurement and reads back as
-/// the fill. The file is in `CCDData`'s layout: `UNCERT` names its kind astropy's way and carries
-/// `BSCALE = 1/scale²`, so astropy's scaling puts it in the image's physical units, as
-/// `DISPERSION`'s `scale²` does and `WEIGHT`'s `1/scale²`, its weights inverse variances; `MASK` is
-/// a byte per sample of the image's own shape, 1 under
-/// the pixel of no data in every channel. The image alone still loads as a linear image: the
-/// quality planes describe it, so the file holds one image.
+/// Every plane and the report come back bit for bit, zeros, infinity and NaN included; the image
+/// too, except its pixel of no data, which reads back as the fill. The file is in `CCDData`'s
+/// layout: `UNCERT` names its kind astropy's way and carries `BSCALE = 1/scale²`, so astropy's
+/// scaling puts it in the image's physical units, as `DISPERSION`'s `scale²` and `WEIGHT`'s
+/// `1/scale²` do; `MASK` is a byte per sample of the image's shape, 1 under the pixel of no data
+/// in every channel. The image alone still loads as a linear image.
 #[test]
 fn a_product_round_trips_every_plane_bit_for_bit() {
     let dir = TempDir::new("product-round-trip");
@@ -263,9 +261,9 @@ fn a_product_round_trips_every_plane_bit_for_bit() {
     assert_eq!(bits(alone.channel(1)), bits(read.image.channel(1)));
 }
 
-/// A monochrome product of undemosaiced Bayer frames: its pattern comes back, its full coverage
-/// too, held as a logical rather than a plane of 1, and of its planes only the weight it holds, a
-/// count, which no scale changes. With no pixel of no data it writes no `MASK`. A linear image written alone
+/// A monochrome product of undemosaiced Bayer frames: its pattern and full coverage come back,
+/// the coverage held as a logical, not a plane of 1, and of its planes only the weight, a count
+/// no scale changes. With no pixel of no data it writes no `MASK`. A linear image written alone
 /// reloads as itself, an RGB one as a cube no load option has to name.
 #[test]
 fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
@@ -371,8 +369,8 @@ impl From<ProductRefusal> for Refused {
     }
 }
 
-/// What the reader refuses of a product file a hand or a tool edited: each edit, its checksums
-/// made valid again, against the refusal it meets.
+/// What the reader refuses of a product file edited by hand or tool: each edit, its checksums made
+/// valid again, against the refusal it meets.
 #[test]
 fn a_product_edited_out_of_its_format_is_refused() {
     let dir = TempDir::new("product-refusals");

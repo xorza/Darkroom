@@ -9,9 +9,8 @@ use crate::internals::image_diff::assert_matches_cpu;
 use crate::ops::blend::{Blend, BlendMode};
 use crate::ops::clamp::Clamp;
 
-/// Every format, mode, clamp and a spread of alphas against the CPU reference. One kernel
-/// serves every dispatch, so a reused kernel that kept anything of an earlier run
-/// shows up as a mismatch on a later one.
+/// Every format, mode, clamp and a spread of alphas against the CPU reference. One kernel serves
+/// every dispatch, so state kept from an earlier run shows up as a later mismatch.
 #[test]
 fn gpu_matches_cpu() {
     let Some(gpu) = test_gpu() else {

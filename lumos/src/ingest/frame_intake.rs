@@ -20,9 +20,6 @@ use crate::progress::stage_counter::StageCounter;
 /// One run's frame intake: [`FrameAdmission`] checks and measures each frame, the decode context
 /// divides threads among concurrent decodes, and the loop takes a bounded number at a time until
 /// cancelled, reporting progress.
-///
-/// Entry points share intake but handle admitted frames separately: store, detect and park, or
-/// drizzle them.
 #[derive(Debug)]
 pub(crate) struct FrameIntake<'a> {
     admission: FrameAdmission<'a>,
@@ -30,8 +27,8 @@ pub(crate) struct FrameIntake<'a> {
     done: StageCounter<'a>,
 }
 
-/// What an intake of a run needs besides the run: the frames' shape, how many there are, how many
-/// decode at once, and the stage their progress reports under.
+/// What an intake needs besides the run: the frames' shape, count, decode concurrency, and the
+/// progress stage.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct IntakePlan {
     pub(crate) desc: PlanarDesc,
@@ -41,7 +38,6 @@ pub(crate) struct IntakePlan {
 }
 
 impl<'a> FrameIntake<'a> {
-    /// The intake of `plan`'s frames under `run`.
     pub(crate) fn new(plan: IntakePlan, run: &'a IngestRun<'_>) -> Self {
         Self {
             admission: FrameAdmission::new(plan.desc, plan.frame_count, &run.ctx.cancel),
@@ -50,8 +46,8 @@ impl<'a> FrameIntake<'a> {
         }
     }
 
-    /// This intake, measuring each frame's spread beside its other statistics, for a
-    /// normalization that scales frames one by one.
+    /// This intake, measuring each frame's spread too, for a normalization that scales frames one
+    /// by one.
     pub(crate) fn measuring_spread(self) -> Self {
         Self {
             admission: self.admission.measuring_spread(),
@@ -59,7 +55,6 @@ impl<'a> FrameIntake<'a> {
         }
     }
 
-    /// The decode context of a frame decoding beside the others.
     pub(crate) const fn ctx(&self) -> &LoadCtx {
         &self.ctx
     }
@@ -68,7 +63,7 @@ impl<'a> FrameIntake<'a> {
         self.admission.desc()
     }
 
-    /// Check frame `idx` and measure it — see [`FrameAdmission::admit`].
+    /// See [`FrameAdmission::admit`].
     pub(crate) fn admit(
         &self,
         idx: usize,
@@ -77,8 +72,7 @@ impl<'a> FrameIntake<'a> {
         self.admission.admit(idx, image)
     }
 
-    /// Check frame `idx` and take what a decode cache measured of it — see
-    /// [`FrameAdmission::admit_measured`].
+    /// See [`FrameAdmission::admit_measured`].
     pub(crate) fn admit_measured(
         &self,
         idx: usize,
@@ -88,13 +82,12 @@ impl<'a> FrameIntake<'a> {
         self.admission.admit_measured(idx, image, measured)
     }
 
-    /// Check the facts of frame `idx`, read back from a kept cache — see
-    /// [`FrameAdmission::check_facts`].
+    /// See [`FrameAdmission::check_facts`].
     pub(crate) fn check_facts(&self, idx: usize, facts: &FrameFacts) -> Result<(), AdmissionError> {
         self.admission.check_facts(idx, facts)
     }
 
-    /// Count one more frame done and report it; the count after this one.
+    /// Count one more frame done and report it; returns the count.
     pub(crate) fn complete_one(&self) -> usize {
         self.done.complete_one()
     }
@@ -169,8 +162,8 @@ impl<'a> FrameIntake<'a> {
     }
 
     /// The failure a sequential run names for `failed`: a frame below it whose facts differ from
-    /// frame 0's, admitted before they were known, comes first ([`FrameAdmission::first_mismatch`]).
-    /// Every frame below `failed` passed, as `par::slots` returns the lowest failure.
+    /// frame 0's comes first ([`FrameAdmission::first_mismatch`]), as `par::slots` returns the
+    /// lowest failure.
     fn settle<E: From<AdmissionError>>(&self, failed: Failed<E>) -> E {
         self.admission
             .first_mismatch(failed.idx)
@@ -178,8 +171,7 @@ impl<'a> FrameIntake<'a> {
     }
 }
 
-/// A frame's failure in a parallel run, with the frame's index, which [`FrameIntake::settle`]
-/// checks the frames below.
+/// A frame's failure in a parallel run, with the index [`FrameIntake::settle`] checks below.
 #[derive(Debug)]
 struct Failed<E> {
     idx: usize,
@@ -187,7 +179,6 @@ struct Failed<E> {
 }
 
 impl<E> Failed<E> {
-    /// `result`, its error taken as frame `idx`'s.
     fn at<T>(idx: usize, result: Result<T, E>) -> Result<T, Self> {
         result.map_err(|error| Self { idx, error })
     }

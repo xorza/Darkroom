@@ -9,13 +9,13 @@ use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::image::metadata::unverified_conditions::UnverifiedConditions;
 
-/// What a master holding dark signal was compared to the frame it was taken from on, and what the
-/// comparison found: a light's dark, a flat's flat-dark. The one record a calibrated frame carries,
-/// a light's [`CalibrationOutcome`](crate::CalibrationOutcome) reports, and a master stacked from
-/// such frames keeps as the [union](Self::union) of its frames'.
+/// What a master holding dark signal was compared on with the frame it was taken from, and what
+/// the comparison found: a light's dark, a flat's flat-dark. A calibrated frame carries it, a
+/// light's [`CalibrationOutcome`](crate::CalibrationOutcome) reports it, and a stacked master
+/// keeps the [union](Self::union) of its frames'.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DarkComparison {
-    /// Whether the exposures were compared: both stated one.
+    /// Both frames stated an exposure.
     pub exposure_compared: bool,
     /// The reading the temperatures were compared on: the sensor's where both state it, else the
     /// camera body's; `None` when they share neither.
@@ -25,7 +25,6 @@ pub struct DarkComparison {
 }
 
 impl DarkComparison {
-    /// The conditions not compared.
     pub const fn unverified(&self) -> UnverifiedConditions {
         UnverifiedConditions {
             exposure: !self.exposure_compared,
@@ -33,9 +32,8 @@ impl DarkComparison {
         }
     }
 
-    /// The comparison of a master stacked from a frame compared as `self` and one compared as
-    /// `other`: what either left uncompared, the weaker reading the temperatures were compared on,
-    /// and the larger temperature difference.
+    /// The comparison of a master stacked from frames compared as `self` and `other`: what either
+    /// left uncompared, the weaker temperature reading, and the larger temperature difference.
     #[must_use]
     pub fn union(self, other: Self) -> Self {
         let strength = |reading: Option<TemperatureSource>| match reading {
@@ -86,10 +84,9 @@ mod tests {
     use crate::image::metadata::temperature_source::TemperatureSource;
     use crate::image::metadata::unverified_conditions::UnverifiedConditions;
 
-    /// Two frames of a stack: one compared on the sensor at 2 °C apart, its exposure stated; one on
-    /// the camera body at 3 °C apart, its exposure not. The stack's record is the weaker reading
-    /// (the camera's), the larger difference (3 °C, the second's), and the exposure the second left
-    /// uncompared; in either order, the union being symmetric.
+    /// Two frames: one compared on the sensor at 2 °C apart, its exposure stated; one on the camera
+    /// body at 3 °C apart, its exposure not. The union is the weaker reading (the camera's), the
+    /// larger difference (3 °C) and the exposure left uncompared, in either order.
     #[test]
     fn a_union_keeps_the_weaker_reading_and_the_larger_difference() {
         let sensor = DarkComparison {

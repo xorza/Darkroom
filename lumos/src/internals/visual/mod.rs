@@ -1,8 +1,7 @@
 //! Debug image output for visual tests: PNG writers, tone mapping, and annotated overlays.
 //!
-//! These write to `test_output/` for a human to look at, and only when
-//! `DARKROOM_TEST_OUTPUT` is set; nothing here is asserted on. The
-//! grading a test actually asserts lives in [`report`] and
+//! These write to `test_output/` for a human to look at, only when `DARKROOM_TEST_OUTPUT` is set;
+//! nothing here is asserted on. What a test asserts lives in [`report`] and
 //! [`metrics`](crate::internals::synthetic::metrics).
 
 pub(crate) mod comparison;
@@ -23,13 +22,10 @@ use crate::bit_buffer2::BitBuffer2;
 use crate::image::linear_image::LinearImage;
 use crate::io::raster;
 
-/// Extension every debug image is written with.
 const TEST_OUTPUT_IMAGE_EXT: &str = "png";
 
 /// How an f32 plane is mapped into `[0, 1]` before being written as 8-bit.
-///
-/// Named `ToneMap` rather than `Stretch` because [`crate::Stretch`] is a published pipeline type —
-/// this is display-only, and nothing here feeds the pipeline.
+/// Named `ToneMap`, not `Stretch`, as [`crate::Stretch`] is a published pipeline type.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ToneMap {
     /// Clamp `[0,1]`; shows true pixel levels.
@@ -48,7 +44,6 @@ struct Range {
 }
 
 impl ToneMap {
-    /// Map `pixels` into `[0, 1]`.
     fn apply(self, pixels: &[f32]) -> Vec<f32> {
         match self {
             Self::Clamp => pixels.iter().map(|&p| p.clamp(0.0, 1.0)).collect(),
@@ -87,8 +82,7 @@ impl ToneMap {
 /// is off ([`common::internals::debug_output_path`]).
 ///
 /// # Panics
-/// When `name` carries an extension of its own: the configured format decides it, so one in the
-/// name would be replaced without a word.
+/// When `name` carries an extension of its own, which the configured format would replace.
 pub(crate) fn debug_file(name: &str) -> Option<PathBuf> {
     assert!(
         Path::new(name).extension().is_none(),
@@ -190,9 +184,8 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> image::Rgb<u8> {
     ])
 }
 
-/// Write a whole `LinearImage` under `test_output/<name>`, letting imaginarium do the channel
-/// conversion. The multi-channel counterpart to [`save`], which takes one f32 plane and tone-maps
-/// it here; this one has color to preserve and no single plane to map.
+/// Writes a whole `LinearImage` under `test_output/<name>`, letting imaginarium convert the
+/// channels; the multi-channel counterpart to [`save`].
 #[cfg(feature = "real-data")]
 pub(crate) fn save_linear(image: &LinearImage, name: &str) {
     let Some(path) = debug_file(name) else {
@@ -206,7 +199,6 @@ pub(crate) fn save_linear(image: &LinearImage, name: &str) {
     eprintln!("wrote {}", path.display());
 }
 
-/// `image` encoded as PNG and written to `path`.
 fn write_png<P>(image: &image::ImageBuffer<P, Vec<u8>>, path: &Path) -> image::ImageResult<()>
 where
     P: image::PixelWithColorType<Subpixel = u8>,
@@ -216,7 +208,6 @@ where
     Ok(fs::write(path, png.into_inner())?)
 }
 
-/// Write an f32 plane as an 8-bit image under `tone`, with the configured extension.
 pub(crate) fn save(pixels: &Buffer2<f32>, name: &str, tone: ToneMap) {
     if let Some(path) = debug_file(name) {
         write_png(&to_mono(pixels, tone), &path).expect("write debug image");

@@ -20,7 +20,6 @@ impl StarScatter {
         self.points(50.0).collect()
     }
 
-    /// The [`poss`](Self::poss) as stars of a uniform `fwhm`.
     pub(crate) fn stars(self, fwhm: f32) -> Vec<Star> {
         poss_to_stars(&self.poss(), fwhm)
     }

@@ -5,9 +5,8 @@ use scenarium::{DataType, EventPort, GhostBinding, TriggerPort};
 
 use crate::gui::port_ref::PortRef;
 
-/// One port a node shows that its declaration does not: each port of a ghost node, and on a
-/// node each port its ghost wiring names that it no longer declares. A row with a hollow dot,
-/// which nothing wires to and which goes with what it holds.
+/// One port a node shows that its declaration does not: each port of a ghost node, and each port
+/// a node's ghost wiring names that it no longer declares. Drawn as a row with a hollow dot.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GhostPort<'a> {
     pub(crate) port: PortRef,
@@ -15,8 +14,8 @@ pub(crate) struct GhostPort<'a> {
     pub(crate) name: Option<&'a str>,
     /// The type it had, likewise: else its dot wears no type's hue.
     pub(crate) data_type: Option<DataType>,
-    /// What an input held, a ghost wire or a ghost constant; `None` for an output, and for an
-    /// input of a ghost node that held nothing.
+    /// What an input held, a ghost wire or a ghost constant; `None` for an output and for an
+    /// input that held nothing.
     pub(crate) held: Option<&'a GhostBinding>,
 }
 

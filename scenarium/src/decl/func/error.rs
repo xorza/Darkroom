@@ -1,10 +1,8 @@
 //! What a node's declaration and its invocation reject.
 //!
-//! [`FuncValidationError`] is a *registration* failure — a `Func` that could
-//! never be instantiated coherently — caught when a library is assembled, long
-//! before any graph references it. [`InvokeError`] is the one a lambda hands
-//! back at run time; the executor attributes it to the node and keeps going,
-//! rather than taking the run down.
+//! [`FuncValidationError`] is a registration failure, caught when a library is assembled.
+//! [`InvokeError`] is what a lambda hands back at run time; the executor attributes it to the node
+//! and keeps going.
 
 use thiserror::Error;
 
@@ -29,16 +27,14 @@ pub enum FuncValidationError {
         #[source]
         error: PortsError,
     },
-    /// An output's type is what a wire into an input is checked against, and
-    /// `Any` would pass every check.
+    /// An output's type is what a wire into an input is checked against; `Any` passes every check.
     #[error("function {func_id:?} output {output_idx} is declared `Any`")]
     AnyOutput { func_id: FuncId, output_idx: usize },
 }
 
 #[derive(Debug, Error)]
 pub enum InvokeError {
-    /// A failure of the code the lambda called, kept whole: its message and
-    /// its own source chain are the error's.
+    /// A failure of the code the lambda called, kept whole with its source chain.
     #[error(transparent)]
     External(Box<dyn error::Error + Send + Sync>),
     #[error("input {idx} must be {expected}, got {actual}")]
@@ -47,11 +43,9 @@ pub enum InvokeError {
         expected: &'static str,
         actual: String,
     },
-    /// The lambda bailed because the run was cancelled. The executor maps this
-    /// to [`RunError::Cancelled`](crate::RunError) (a cancel is not a failure):
-    /// the node's output is dropped so it re-runs, and the run as a whole is
-    /// reported cancelled rather than the node errored. A lambda doing heavy
-    /// cancellable work returns this when it observes the cancel token set.
+    /// The lambda bailed because the run was cancelled. The executor maps this to
+    /// [`RunError::Cancelled`](crate::RunError), not a node failure: the node's output is dropped
+    /// so it re-runs. A lambda doing cancellable work returns this when it sees the cancel token.
     #[error("cancelled")]
     Cancelled,
 }

@@ -5,14 +5,13 @@ use serde::{Deserialize, Serialize};
 /// A slot's values before and after an edit, kept together for replay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Change<T> {
-    /// What the slot held before — what a revert puts back.
+    /// What a revert puts back.
     pub(crate) from: T,
-    /// What the edit leaves in the slot — what an apply writes.
+    /// What an apply writes.
     pub(crate) to: T,
 }
 
 impl<T> Change<T> {
-    /// The half `dir` writes.
     pub(super) const fn half(&self, dir: Direction) -> &T {
         match dir {
             Direction::Forward => &self.to,
@@ -22,9 +21,9 @@ impl<T> Change<T> {
 }
 
 impl<T: PartialEq> Change<T> {
-    /// Whether the two halves are the same value, so writing either leaves the document as it was.
-    /// What [`Reversible::is_noop`](crate::core::edit::step::reversible::Reversible::is_noop) is
-    /// for all but the kinds that compare with a tolerance.
+    /// Whether the two halves are the same value; what
+    /// [`Reversible::is_noop`](crate::core::edit::step::reversible::Reversible::is_noop) is for
+    /// all but the kinds that compare with a tolerance.
     pub(super) fn unchanged(&self) -> bool {
         self.from == self.to
     }
@@ -50,8 +49,7 @@ impl Direction {
     }
 }
 
-/// Which way a step that moves a whole entry, a node or a compound, moves it when it applies:
-/// adding one and removing one are the same edit in opposite directions.
+/// Which way a step that moves a whole entry, a node or a compound, moves it when it applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum EntryEdit {
     Insertion,
@@ -59,7 +57,6 @@ pub(crate) enum EntryEdit {
 }
 
 impl EntryEdit {
-    /// Whether a write in `dir` puts the entry in, rather than taking it out.
     pub(super) const fn puts_in(self, dir: Direction) -> bool {
         matches!(
             (self, dir),

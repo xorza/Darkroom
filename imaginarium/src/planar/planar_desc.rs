@@ -9,8 +9,7 @@ use crate::error::DescError;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::planar::channel_layout::ChannelLayout;
 
-/// A planar image's size and channel layout: at least one pixel, and a byte count a `usize`
-/// holds.
+/// A planar image's size and channel layout: at least one pixel, and a byte count a `usize` holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlanarDesc {
     size: USize2,
@@ -74,7 +73,6 @@ impl PlanarDesc {
         self.size.pixel_count()
     }
 
-    /// The samples of every plane: `width × height × channel_count`.
     pub const fn sample_count(&self) -> usize {
         self.pixel_count() * self.channel_count()
     }

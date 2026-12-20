@@ -17,19 +17,16 @@ use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 
-/// The frame's world and the open document it shows: what the menu bar, the status bar, the tab
-/// strip and the dock read, and what each graph pane's
-/// [`GraphCtx`](crate::gui::graph_ctx::GraphCtx) narrows to one graph. `Copy`, as every context
-/// of the chain is.
+/// The frame's world and the open document it shows: what the menu bar, status bar, tab strip and
+/// dock read, and what each graph pane's [`GraphCtx`](crate::gui::graph_ctx::GraphCtx) narrows to
+/// one graph. `Copy`.
 ///
-/// It takes the [`OpenDocument`] rather than the bare [`Document`] because the window shows both
-/// halves of it: the graphs and their pane arrangement, and the unsaved-changes flag, a fact about
-/// the document *and* the file behind it. Read-only, so nothing here can reach the edit history
-/// the pair also holds.
+/// It takes the [`OpenDocument`] rather than the bare [`Document`] because the window also shows
+/// the unsaved-changes flag, a fact about the document and the file behind it. Read-only, so
+/// nothing here reaches the edit history.
 ///
-/// **Composed per phase, never per frame.** The document reference cannot outlive the phase that
-/// took it: the session drains the frame's requests into the document between phases, and that
-/// mutation needs the document exclusively.
+/// Composed per phase, never per frame: the session drains the frame's requests into the document
+/// between phases and needs it exclusively.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DocCtx<'a> {
     app: AppCtx<'a>,
@@ -41,8 +38,7 @@ impl<'a> DocCtx<'a> {
         Self { app, open }
     }
 
-    /// The open document whole: its content *and* the file it came from. For the tab strip,
-    /// which also shows [`OpenDocument::is_dirty`].
+    /// The open document whole, content and file; the tab strip shows [`OpenDocument::is_dirty`].
     pub(crate) const fn open(self) -> &'a OpenDocument {
         self.open
     }
@@ -68,12 +64,10 @@ impl<'a> DocCtx<'a> {
         self.app.run_state()
     }
 
-    /// The library folder's shared compounds, as the last scan read them.
     pub(crate) const fn shared(self) -> &'a SharedLibrary {
         self.app.shared()
     }
 
-    /// When a run starts unasked.
     pub(crate) const fn run_mode(self) -> RunMode {
         self.app.run_mode()
     }

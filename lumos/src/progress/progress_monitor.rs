@@ -24,7 +24,6 @@ impl ProgressMonitor {
     }
 }
 
-/// A run stopped through `cancel` whose progress is reported nowhere.
 impl From<CancelToken> for ProgressMonitor {
     fn from(cancel: CancelToken) -> Self {
         Self::new(ProgressCallback::default(), cancel)

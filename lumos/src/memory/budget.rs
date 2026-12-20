@@ -2,9 +2,9 @@
 
 use crate::memory;
 
-/// What one run plans against, read once at its entry: the bytes it may hold — the share
-/// [`usable`](crate::memory::usable) leaves of the memory it plans for — and the
-/// workers its stages fan out on.
+/// What one run plans against, read once at its entry: the bytes it may hold (the share
+/// [`usable`](crate::memory::usable) leaves of the memory it plans for) and the workers its stages
+/// fan out on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Budget {
     usable: u64,
@@ -17,8 +17,8 @@ impl Budget {
         Self { usable, workers }
     }
 
-    /// What a run fanning out on `workers` plans against when it plans for `memory` bytes: the
-    /// share [`usable`](crate::memory::usable) leaves of them.
+    /// A budget of the [`usable`](crate::memory::usable) share of `memory` bytes, fanned out on
+    /// `workers`.
     pub(crate) fn of_memory(memory: u64, workers: usize) -> Self {
         Self::new(memory::usable(memory), workers)
     }

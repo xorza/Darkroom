@@ -3,7 +3,7 @@
 use crate::bg_mesh::mesh_spline::MeshSpline;
 use crate::bg_mesh::mesh_workspace::MeshWorkspace;
 
-/// The tile mesh, its spline, and the tile σ a frame's noise floor is the median of.
+/// The tile mesh, its spline, and the tile σ the frame's noise floor is the median of.
 #[derive(Debug, Default)]
 pub(crate) struct BgWorkspace {
     pub(crate) mesh: MeshWorkspace,

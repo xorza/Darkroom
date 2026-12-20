@@ -4,14 +4,12 @@ use wgpu::util::DeviceExt;
 
 use crate::gpu::Gpu;
 
-/// The helpers every shader is prefixed with.
 const PACKED_WGSL: &str = include_str!("packed.wgsl");
 
-/// Threads per workgroup, as `WORKGROUP_SIZE` in `packed.wgsl`.
 const WORKGROUP_SIZE: u32 = 256;
 
-/// Binding 0 holds uniforms. Only the last storage buffer is writable. Dispatch in two dimensions
-/// to stay within the workgroup limit per axis (65,535 by default) even for large images.
+/// Binding 0 holds uniforms; only the last storage buffer is writable. Dispatch is
+/// two-dimensional to stay within the workgroup limit per axis (65,535 by default).
 #[derive(Debug)]
 pub(crate) struct ComputeKernel {
     pipeline: wgpu::ComputePipeline,
@@ -20,7 +18,6 @@ pub(crate) struct ComputeKernel {
 }
 
 impl ComputeKernel {
-    /// Compiles `shader` behind the shared helpers, with `buffers` storage bindings.
     pub(crate) fn new(gpu: &Gpu, label: &'static str, shader: &str, buffers: u32) -> Self {
         let device = &gpu.device;
         let source = format!("{PACKED_WGSL}\n{shader}");
@@ -80,7 +77,6 @@ impl ComputeKernel {
         self.dispatch(gpu, job, row_length);
     }
 
-    /// [`Self::run`] with rows of at most `row_length` workgroups.
     fn dispatch(&self, gpu: &Gpu, job: KernelJob<'_>, row_length: u32) {
         let KernelJob {
             params,
@@ -134,8 +130,8 @@ impl ComputeKernel {
     }
 }
 
-/// One run of a [`ComputeKernel`]: `invocations` invocations over `buffers` — in binding order,
-/// the written one last — with `params` as the uniform block, the written buffer starting as
+/// One run of a [`ComputeKernel`]: `invocations` over `buffers` in binding order (the
+/// written one last), `params` as the uniform block, the written buffer starting as
 /// `output` says.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct KernelJob<'a> {
@@ -153,7 +149,6 @@ pub(crate) enum OutputStart {
     Zeroed,
 }
 
-/// Workgroup counts covering `invocations`, as rows of at most `row_length` groups.
 fn workgroups(invocations: u32, row_length: u32) -> [u32; 2] {
     let groups = invocations.div_ceil(WORKGROUP_SIZE).max(1);
     let x = groups.min(row_length);
@@ -180,8 +175,8 @@ mod tests {
     }
 
     /// Every invocation writes its own index, so the output is `0..n` exactly when the 2-D
-    /// layout and `linear_index` agree — run here in rows of one, two and three workgroups,
-    /// with `n` leaving the last row part-empty.
+    /// layout and `linear_index` agree, in rows of one, two and three workgroups with `n`
+    /// leaving the last row part-empty.
     #[test]
     fn rows_of_workgroups_cover_each_index_once() {
         let Some(gpu) = test_gpu() else {

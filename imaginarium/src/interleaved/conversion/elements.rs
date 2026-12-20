@@ -15,8 +15,8 @@ use crate::color::color_format::{ColorFormat, SampleType};
 use crate::color::sample::Sample;
 use crate::interleaved::row_groups::GroupStep;
 
-/// One packed row seen as the element types a kernel converts between: `dst` holds the row's
-/// elements, and `src` the same count from the row's start.
+/// One packed row seen as the element types a kernel converts between: `dst` holds the
+/// row's elements and `src` the same count from the row's start.
 #[derive(Debug)]
 struct Elements<'a, S, D> {
     src: &'a [S],
@@ -24,8 +24,6 @@ struct Elements<'a, S, D> {
 }
 
 impl<'a, S: Sample, D: Sample> Elements<'a, S, D> {
-    /// The row `dst` holds, of `dst.len() / size_of::<D>()` elements, from `src`, which runs on
-    /// to the end of the image.
     fn new(src: &'a [u8], dst: &'a mut [u8]) -> Self {
         let count = dst.len() / size_of::<D>();
         Self {
@@ -35,7 +33,6 @@ impl<'a, S: Sample, D: Sample> Elements<'a, S, D> {
     }
 }
 
-/// A pair of sample types an [`Elements`] kernel converts between, picked once per image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ElementPair {
     U8ToU16,
@@ -47,8 +44,8 @@ pub(crate) enum ElementPair {
 }
 
 impl ElementPair {
-    /// The pair a conversion from `from` to `to` is, or `None` when it changes the channel count
-    /// or nothing.
+    /// The pair a conversion from `from` to `to` is, or `None` when it changes the channel
+    /// count or nothing.
     pub(crate) fn of(from: ColorFormat, to: ColorFormat) -> Option<Self> {
         if from.channel_count != to.channel_count {
             return None;
@@ -79,7 +76,6 @@ impl ElementPair {
     }
 }
 
-/// A kernel between two sample types: its row through its [`GroupStep`] of `$lanes` elements.
 macro_rules! element_kernel {
     ($from:ty, $to:ty, $lanes:expr) => {
         impl Kernel for Elements<'_, $from, $to> {
@@ -102,7 +98,6 @@ element_kernel!(u16, f32, U16_LANES);
 element_kernel!(f32, u8, U8_LANES);
 element_kernel!(f32, u16, U16_LANES);
 
-/// `v · 257`, which is `v` in both bytes and exact for every byte.
 impl GroupStep<u8, u16, U8_LANES, U8_LANES> for Elements<'_, u8, u16> {
     #[inline(always)]
     fn step<V: Isa>(isa: V, group: &[u8; U8_LANES], out: &mut [u16; U8_LANES]) {
@@ -114,7 +109,6 @@ impl GroupStep<u8, u16, U8_LANES, U8_LANES> for Elements<'_, u8, u16> {
     }
 }
 
-/// `v / 255`, as the divide rounds it.
 impl GroupStep<u8, f32, U8_LANES, U8_LANES> for Elements<'_, u8, f32> {
     #[inline(always)]
     fn step<V: Isa>(isa: V, group: &[u8; U8_LANES], out: &mut [f32; U8_LANES]) {
@@ -132,8 +126,8 @@ impl GroupStep<u8, f32, U8_LANES, U8_LANES> for Elements<'_, u8, f32> {
 }
 
 /// `round(v / 257)`, exactly: `⌊v · 65281 / 2¹⁶⌋` stays within 65280, so adding 128 cannot
-/// overflow, and the shift by 8 then gives the nearest quotient for every `v` — `v / 257` is never
-/// a tie, 257 being odd.
+/// overflow, and the shift by 8 gives the nearest quotient for every `v`; `v / 257` is
+/// never a tie, 257 being odd.
 impl GroupStep<u16, u8, U8_LANES, U8_LANES> for Elements<'_, u16, u8> {
     #[inline(always)]
     fn step<V: Isa>(isa: V, group: &[u16; U8_LANES], out: &mut [u8; U8_LANES]) {
@@ -145,7 +139,6 @@ impl GroupStep<u16, u8, U8_LANES, U8_LANES> for Elements<'_, u16, u8> {
     }
 }
 
-/// `v / 65535`, as the divide rounds it.
 impl GroupStep<u16, f32, U16_LANES, U16_LANES> for Elements<'_, u16, f32> {
     #[inline(always)]
     fn step<V: Isa>(isa: V, group: &[u16; U16_LANES], out: &mut [f32; U16_LANES]) {

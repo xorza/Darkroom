@@ -33,25 +33,23 @@ const TERMS: [(usize, usize); SipOrder::Five.term_count()] = {
 };
 
 impl SipOrder {
-    /// The order as a number.
     pub const fn get(self) -> usize {
         self as usize
     }
 
-    /// The count of terms of each axis's polynomial, every `u^p·v^q` with `2 ≤ p + q ≤ order`: the
-    /// `(order + 1)(order + 2)/2` monomials up to `order` less the three of degree 0 and 1.
+    /// The count of terms of each axis's polynomial: the `(order + 1)(order + 2)/2` monomials up to
+    /// `order` less the three of degree 0 and 1.
     pub const fn term_count(self) -> usize {
         let order = self.get();
         (order + 1) * (order + 2) / 2 - 3
     }
 
     /// The pairs a fit of this order needs: three per term, astrometry.net's practice against
-    /// overfitting (order 4, 12 terms, about 36 points).
+    /// overfitting.
     pub const fn required_points(self) -> usize {
         3 * self.term_count()
     }
 
-    /// The exponents `(p, q)` of each term, by total power and then by descending `p`.
     pub(crate) fn terms(self) -> &'static [(usize, usize)] {
         &TERMS[..self.term_count()]
     }
@@ -61,8 +59,7 @@ impl SipOrder {
 mod tests {
     use crate::registration::distortion::sip::sip_order::SipOrder;
 
-    /// Each order holds every term up to it and no other: 3, 7, 12 and 18 of them, the last of
-    /// order 5 `v⁵`, and order 3's list in full.
+    /// Each order holds every term up to it and no other: 3, 7, 12 and 18 of them.
     #[test]
     fn each_order_holds_its_terms_by_total_power() {
         let orders = [

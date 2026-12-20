@@ -6,19 +6,17 @@ use crate::image::rgb::Rgb;
 use crate::math::statistics::subsample::{MAX_STATISTIC_SAMPLES, Subsample};
 use common::USize2;
 
-/// An image's combined intensity, read a pixel at a time from its channels: the channel itself for
-/// a mono image, [`Rgb::intensity`] of the three for RGB. Bit for bit the plane it replaces,
-/// with no plane made.
+/// An image's combined intensity, read a pixel at a time: the channel itself for mono,
+/// [`Rgb::intensity`] of the three for RGB. Bit for bit the plane it replaces, with none made.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Intensity<'a> {
     size: USize2,
     channels: IntensityBand<'a>,
-    /// The flags of the image the channels are, which name the pixels that hold a fill.
+    /// Names the pixels that hold a fill.
     flags: Option<&'a PixelFlags>,
 }
 
-/// The channels an [`Intensity`] is read from, whole or a band of them: the channel itself, or
-/// the three whose [`Rgb::intensity`] it is.
+/// The channels an [`Intensity`] is read from, whole or a band of them.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum IntensityBand<'a> {
     Mono(&'a [f32]),
@@ -26,7 +24,6 @@ pub(crate) enum IntensityBand<'a> {
 }
 
 impl<'a> Intensity<'a> {
-    /// The intensity of a mono image of `size`: its one channel.
     pub(crate) fn mono(size: USize2, pixels: &'a [f32]) -> Self {
         debug_assert_eq!(pixels.len(), size.pixel_count());
         Self {
@@ -36,7 +33,6 @@ impl<'a> Intensity<'a> {
         }
     }
 
-    /// The intensity of an RGB image of `size`: the mean of its three channels.
     pub(crate) fn rgb(size: USize2, [r, g, b]: [&'a [f32]; 3]) -> Self {
         debug_assert!(
             [r, g, b]
@@ -50,7 +46,6 @@ impl<'a> Intensity<'a> {
         }
     }
 
-    /// This intensity, of an image whose pixels carry `flags`.
     pub(crate) fn with_flags(self, flags: Option<&'a PixelFlags>) -> Self {
         debug_assert!(flags.is_none_or(|flags| flags.size() == self.size));
         Self { flags, ..self }
@@ -60,7 +55,6 @@ impl<'a> Intensity<'a> {
         self.size
     }
 
-    /// The intensity of the pixel at row-major `idx`.
     #[inline]
     pub(crate) const fn at(&self, idx: usize) -> f32 {
         match self.channels {
@@ -74,8 +68,7 @@ impl<'a> Intensity<'a> {
         }
     }
 
-    /// The channels of the `len` pixels from row-major `start`, which a vector kernel reads as
-    /// [`Self::at`] reads one pixel.
+    /// The channels of the `len` pixels from row-major `start`, for a vector kernel.
     pub(crate) fn band(&self, start: usize, len: usize) -> IntensityBand<'a> {
         let range = start..start + len;
         match self.channels {
@@ -86,23 +79,22 @@ impl<'a> Intensity<'a> {
         }
     }
 
-    /// Whether the pixel at row-major `idx` holds a fill rather than data: it is flagged
-    /// [`QualityFlags::NO_DATA`]. A statistic of the image leaves it out.
+    /// Whether the pixel at row-major `idx` is flagged [`QualityFlags::NO_DATA`]; a statistic
+    /// leaves it out.
     #[inline]
     pub(crate) fn is_fill(&self, idx: usize) -> bool {
         self.flags
             .is_some_and(|flags| flags.at(idx).intersects(QualityFlags::NO_DATA))
     }
 
-    /// How many pixels hold a fill.
     pub(crate) fn fill_count(&self) -> usize {
         self.flags.map_or(0, |flags| {
             usize::try_from(flags.count(QualityFlags::NO_DATA)).expect("a pixel count fits usize")
         })
     }
 
-    /// The values of the pixels holding data an image statistic is taken from: at most
-    /// [`MAX_STATISTIC_SAMPLES`], see [`Subsample::data_values`].
+    /// The values an image statistic is taken from, at most [`MAX_STATISTIC_SAMPLES`]; see
+    /// [`Subsample::data_values`].
     pub(crate) fn statistic_values(&self) -> Vec<f32> {
         Subsample::data_values(
             self.size.pixel_count(),

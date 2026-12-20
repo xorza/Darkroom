@@ -12,36 +12,33 @@ use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::theme::Theme;
 
-/// Rubber-band multi-selection. A plain left-drag on empty canvas sweeps a rectangle; the nodes
-/// it intersects and the ties whose centers it holds highlight live as it moves, and the set is
-/// committed on release. Holding Shift at drag-start extends the current selection instead of
-/// replacing it. Ctrl+LMB is the breaker and RMB opens the new-node menu or the breaker, so
-/// this only claims unmodified left-drags that reach the bare canvas (node bodies hit-test
-/// first).
+/// Rubber-band multi-selection. A plain left-drag on empty canvas sweeps a rectangle; the nodes it
+/// intersects and the ties whose centers it holds highlight live and are committed on release.
+/// Shift at drag-start extends the current selection instead of replacing it. Ctrl+LMB and RMB
+/// are the breaker's, so this claims only unmodified left-drags that reach the bare canvas.
 #[derive(Default, Debug)]
 pub(crate) struct SelectionUi {
     band: Option<RubberBand>,
     /// The swept set while a band is active, sorted and deduplicated so
     /// [`Selection::contains`](crate::gui::pane::graph_ui::selection::Selection::contains) can
-    /// binary-search it. Owned here rather than written into the document, which the gesture only
+    /// binary-search it. Owned here rather than written into the document, which the gesture
     /// touches once, on release.
     ///
-    /// Refilled from scratch every frame of the drag, so a `Vec`'s `clear` keeps the allocation
-    /// where a `BTreeSet` would drop and rebuild its whole tree. [`Self::preview`] says whether
-    /// the contents mean anything.
+    /// Refilled every frame of the drag, so a `Vec`'s `clear` keeps the allocation where a
+    /// `BTreeSet` would rebuild its tree. [`Self::preview`] says whether the contents mean
+    /// anything.
     swept: Vec<ItemId>,
 }
 
 #[derive(Clone, Debug)]
 struct RubberBand {
     /// Anchor and live corner in inner-canvas pre-transform (world) coords, the frame node
-    /// positions live in, so the rect and its hit-test need no extra transform. `cur` is
-    /// refreshed from the pointer every frame.
+    /// positions live in. `cur` is refreshed from the pointer every frame.
     start: Vec2,
     cur: Vec2,
     /// Pre-drag selection captured at latch (empty unless Shift extends). The swept set unions
-    /// onto this each frame, so `GraphView::selected` is never re-read mid-drag and the additive
-    /// base is fixed at latch. Inside the band, as it is meaningless without one.
+    /// onto this each frame, so the additive base is fixed at latch. Inside the band, as it is
+    /// meaningless without one.
     base: BTreeSet<ItemId>,
 }
 
@@ -52,7 +49,7 @@ impl RubberBand {
 }
 
 impl SelectionUi {
-    /// Drop the in-flight band. `swept` is cleared in place, keeping its allocation.
+    /// Drops the in-flight band; `swept` is cleared in place, keeping its allocation.
     pub(crate) fn reset(&mut self) {
         self.band = None;
         self.swept.clear();
@@ -62,17 +59,16 @@ impl SelectionUi {
         self.band.is_some()
     }
 
-    /// The live swept set while a band is in flight, for node and pin draw to paint against;
-    /// `None` when no band is active (the caller falls back to the committed selection).
+    /// The live swept set while a band is in flight, for node draw to paint against; `None` when
+    /// none is active.
     pub(crate) fn preview(&self) -> Option<&[ItemId]> {
         self.band.is_some().then_some(&self.swept)
     }
 
-    /// Drive the gesture from the outer-canvas response: latch on an unmodified left-drag-start,
-    /// track the live corner, and recompute the swept set every frame, so nodes highlight live
-    /// as the rectangle moves (read back via [`Self::preview`]); `Document`/undo are only
-    /// touched once, by the committing `SetSelection` emitted on release. The context's Esc
-    /// drops the band without emitting.
+    /// Drives the gesture from the outer-canvas response: latches on an unmodified left-drag-start,
+    /// tracks the live corner, and recomputes the swept set every frame (read back via
+    /// [`Self::preview`]). `Document`/undo are touched once, by the committing `SetSelection` on
+    /// release. The context's Esc drops the band without emitting.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         let ctx = stage.ctx;
         let graph_ctx = ctx.graph_ctx();
@@ -83,14 +79,13 @@ impl SelectionUi {
             && let Some(travel) = resp.left.drag.delta()
         {
             // The band opens where the press went down, not where the drag latched past its
-            // threshold, so the corner under the press is the band's.
+            // threshold.
             let viewport = graph_ctx.camera();
             let band = RubberBand {
                 start: viewport.to_world(p - travel),
                 cur: viewport.to_world(p),
                 // Shift is a gesture parameter (extend vs replace), not arbitration, so it is read
-                // here, not in the classifier. Captured once, so the per-frame union never
-                // re-reads the document.
+                // here, not in the classifier. Captured once.
                 base: if ui.modifiers().contains(Modifiers::SHIFT) {
                     graph_ctx.selected().clone()
                 } else {
@@ -109,13 +104,12 @@ impl SelectionUi {
             band.cur = graph_ctx.camera().to_world(p);
         }
         let rect = band.rect();
-        // Swept into the reused preview buffer, refilled every frame the band is held.
         let swept = &mut self.swept;
         swept.clear();
         swept.extend(band.base.iter().copied());
         for n in graph_ctx.nodes() {
-            // The cached-size world rect, so nodes the viewport cull skipped this frame still
-            // sweep. Never-measured nodes (first frame) can't be hit yet.
+            // The cached-size world rect, so nodes the viewport cull skipped still sweep.
+            // Never-measured nodes (first frame) can't be hit yet.
             let Some(body) = ctx.geometry().node_world_rect(n) else {
                 continue;
             };
@@ -123,7 +117,6 @@ impl SelectionUi {
                 swept.push(ItemId::Node(n.node_id));
             }
         }
-        // A tie is swept when the band holds its center.
         swept.extend(
             graph_ctx
                 .view()
@@ -137,7 +130,7 @@ impl SelectionUi {
         swept.sort_unstable();
         swept.dedup();
         // Still dragging → stash the updated corner. A `None` delta is the release edge that
-        // commits, and only the committing frame pays for the owned set the intent carries.
+        // commits, and only that frame pays for the owned set the intent carries.
         if resp.left.drag.delta().is_some() {
             self.band = Some(band);
             return;
@@ -150,9 +143,8 @@ impl SelectionUi {
         );
     }
 
-    /// Paint the in-progress rectangle, inside the inner canvas so its world coords ride the
-    /// same pan/zoom transform as the nodes. No-op when no gesture is active or the rect has no
-    /// area yet.
+    /// Paints the in-progress rectangle inside the inner canvas, so its world coords ride the
+    /// nodes' pan/zoom transform. No-op when no gesture is active or the rect has no area yet.
     ///
     /// The border is a hairline on screen at every `zoom`: palantir scales a stroke by the
     /// canvas's transform, so its world width is the hairline over the zoom.
@@ -172,7 +164,6 @@ impl SelectionUi {
     }
 }
 
-/// The band's border at `zoom`, a hairline on screen.
 fn border(theme: &Theme, zoom: f32) -> Border {
     Border::new(
         theme.colors.selection_border(),

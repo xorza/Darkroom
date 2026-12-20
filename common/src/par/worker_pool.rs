@@ -7,24 +7,22 @@ use rayon::{ThreadPool, ThreadPoolBuilder};
 use crate::thread;
 
 thread_local! {
-    /// Whether this thread runs a [`WorkerPool::run`] body: top-level code, on a worker.
     static TOP_LEVEL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A rayon pool of `threads` named threads, which runs a body as top-level code.
 ///
-/// Shipped code runs on the global pool, whose workers only ever run loop bodies. A body
-/// [`run`](Self::run) installs runs on one of this pool's workers instead, so it marks that
-/// worker's thread as top-level for the [`par`](crate::par) check. The worker also runs bodies of
-/// its own loops while it waits in them, and those pass the check too: nesting is caught on the
-/// pool's other workers only.
+/// Shipped code runs on the global pool, whose workers only run loop bodies. A body
+/// [`run`](Self::run) installs runs on one of this pool's workers, so it marks that thread as
+/// top-level for the [`par`](crate::par) check. That worker also runs bodies of its own loops
+/// while it waits in them, and those pass the check too: nesting is caught on the pool's other
+/// workers only.
 #[derive(Debug)]
 pub struct WorkerPool {
     pool: ThreadPool,
 }
 
 impl WorkerPool {
-    /// A pool of `threads` threads named `{name}-{idx}`.
     pub fn new(name: impl Into<String>, threads: usize) -> Self {
         let name = name.into();
         let prefix = name.clone();
@@ -39,8 +37,7 @@ impl WorkerPool {
     /// `body` on this pool, as top-level code; the caller blocks until it returns.
     ///
     /// # Panics
-    /// On a worker of any rayon pool: a worker that waits on another pool keeps running its own
-    /// pool's jobs.
+    /// On a worker of any rayon pool, which keeps running its own pool's jobs while it waits.
     pub fn run<R: Send>(&self, body: impl FnOnce() -> R + Send) -> R {
         assert!(
             rayon::current_thread_index().is_none(),
@@ -50,10 +47,9 @@ impl WorkerPool {
     }
 
     /// `body` as top-level code on the calling thread, though it may be a pool worker: a harness
-    /// that measures one thread's work builds the global pool on its own thread, so that thread's
-    /// parallel calls take its own queue rather than rayon's injector, whose blocks would land in
-    /// the measurement. Its own loops' bodies pass the check while it waits in them, as a
-    /// [`run`](Self::run) body's worker's do.
+    /// that measures one thread's work builds the global pool on its own thread, so its parallel
+    /// calls take its own queue rather than rayon's injector, whose blocks would land in the
+    /// measurement. Its own loops' bodies pass the check while it waits in them.
     pub fn top_level<R>(body: impl FnOnce() -> R) -> R {
         let outer = TOP_LEVEL.replace(true);
         let _restore = Restore(outer);
@@ -65,7 +61,6 @@ impl WorkerPool {
     }
 }
 
-/// Puts back the thread's mark when a [`WorkerPool::top_level`] body returns or unwinds.
 #[derive(Debug)]
 struct Restore(bool);
 

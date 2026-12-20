@@ -13,7 +13,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::open_document::OpenDocument;
 
 /// A document holding compound `id`, one node inside it, and one instance of it in the main
-/// graph; the instance's id.
+/// graph; returns the instance's id.
 fn holder(fixture: &mut DocumentFixture, id: CompoundId) -> NodeId {
     let mut compound = Compound::new("Denoise", Interface::default());
     compound.graph.add(fixture.plain_node());
@@ -21,7 +21,6 @@ fn holder(fixture: &mut DocumentFixture, id: CompoundId) -> NodeId {
     fixture.add_instance(id)
 }
 
-/// Paste `text` into the main graph of `open`.
 fn paste(open: &mut OpenDocument, library: &Library, text: &str) {
     let clip = Clip::parse(text).expect("the text is a clip");
     let mut queue = DocumentQueue::default();
@@ -36,7 +35,6 @@ fn paste(open: &mut OpenDocument, library: &Library, text: &str) {
     let _ = open.drain_requests(&mut queue, library);
 }
 
-/// The instances of the main graph, by the compound each places.
 fn placed(document: &Document) -> Vec<CompoundId> {
     let mut placed: Vec<CompoundId> = document
         .graphs
@@ -57,10 +55,10 @@ fn text_that_is_no_clip_pastes_nothing() {
     assert!(Clip::parse(&long).is_none());
 }
 
-/// A copied instance pastes into another document with its compound and that compound's view; a
-/// second paste reuses the definition it brought, as the digests match; once that document
-/// changes the definition, a paste brings the copied one under a fresh id. A field no clip type
-/// holds, in any struct of the text, makes it no clip.
+/// A copied instance pastes into another document with its compound and view; a second paste
+/// reuses the definition it brought, as the digests match; once that document changes the
+/// definition, a paste brings the copied one under a fresh id. A field no clip type holds makes
+/// the text no clip.
 #[test]
 fn a_paste_brings_its_compounds_by_digest() {
     let id = CompoundId::from_u128(1);
@@ -89,7 +87,6 @@ fn a_paste_brings_its_compounds_by_digest() {
         );
     }
 
-    // Another document, whose library declares the copied node's func.
     let mut other = DocumentFixture::default();
     let _ = other.plain_node();
     let DocumentFixture {
@@ -151,10 +148,9 @@ fn a_paste_brings_its_compounds_by_digest() {
     document.validate().unwrap();
 }
 
-/// A clip from a document whose library this one lacks: a node whose func this library lacks
-/// is no edit the gate takes, so its paste lands nothing and says why; a compound holding one
-/// comes in reconciled, the node kept inside it as a ghost node that holds what the clip's
-/// manifest says it declared, as a load keeps it.
+/// A node whose func this library lacks is no edit the gate takes, so its paste lands nothing and
+/// says why; a compound holding one comes in reconciled, the node kept inside it as a ghost node
+/// that holds what the clip's manifest says it declared.
 #[test]
 fn a_clip_naming_a_func_this_library_lacks() {
     use scenarium::{DetachReason, Unresolved};

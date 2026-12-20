@@ -8,7 +8,6 @@ use serde::{Serialize, Serializer};
 use crate::json_schema::JsonSchema;
 use crate::json_schema::schema::{Schema, Shape};
 
-/// The schemas of the named types that others refer to, each once.
 #[derive(Debug, Default, PartialEq)]
 pub struct Definitions(BTreeMap<&'static str, Definition>);
 

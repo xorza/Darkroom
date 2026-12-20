@@ -49,8 +49,7 @@ fn apply(c: &mut Criterion) {
 }
 
 /// `CalibrationMasters::build` over a session's bias, dark and flat frames, 16-bit mosaics as the
-/// camera writes them, with no master cache: each role stacked, the bias out of the dark and the
-/// flat, the defects detected and the flat prepared.
+/// camera writes them, with no master cache.
 pub(crate) fn integration(c: &mut Criterion) {
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     // The bench's median iteration on a mobile AMD CPU, x86-64-v3.

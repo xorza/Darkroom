@@ -1,6 +1,5 @@
-//! Reusable resources for star detection.
-//!
-//! The resources retain image buffers and stage-specific workspaces across detections.
+//! Reusable resources for star detection: image buffers and stage workspaces kept across
+//! detections.
 
 use common::Buffer2;
 
@@ -38,7 +37,6 @@ pub(crate) struct DetectionResources {
     pub(crate) bands: ScratchPool<BandScratch>,
     pub(crate) labeler: Labeler,
     pub(crate) bg: BgWorkspace,
-    /// The deblenders' working sets, one for each worker.
     pub(crate) deblend: Deblenders,
     /// The per-tile and per-star values a detection's medians sort, refilled for each.
     pub(crate) values: Vec<f32>,
@@ -46,9 +44,7 @@ pub(crate) struct DetectionResources {
     pub(crate) deviations: Vec<f32>,
     pub(crate) duplicates: Duplicates,
     pub(crate) kernels: FilterKernels,
-    /// The candidate regions of a detection.
     pub(crate) regions: Vec<Region>,
-    /// Each region's measured star, or none, before the stars that measured are gathered.
     pub(crate) measured: Vec<Option<Star>>,
     /// The stars the FWHM estimate measures.
     pub(crate) stars: Vec<Star>,
@@ -80,8 +76,7 @@ impl DetectionResources {
     /// planes and the labeling's runs, a plane each, its bitmasks, a bit a pixel each, its surfaces
     /// over the finest mesh, each worker's band of the widest matched filter, and the deblend set
     /// of each worker and of the threads outside the pool, which deblend a frame of one component.
-    /// A component past [`DeblendBuffers::KEPT_PIXELS`] holds its set past that while it splits,
-    /// in proportion to its pixels.
+    /// A component past [`DeblendBuffers::KEPT_PIXELS`] holds its set past that while it splits.
     pub(crate) fn heap_bytes(size: USize2, workers: usize) -> usize {
         (PEAK_FLOATS + LABEL_RUNS_PLANES) * size.pixel_count() * size_of::<f32>()
             + PEAK_BITMASKS * BitBuffer2::heap_bytes(size)
@@ -90,7 +85,6 @@ impl DetectionResources {
             + (workers + 1) * DeblendBuffers::kept_bytes(size.pixel_count())
     }
 
-    /// The dimensions every plane is leased at.
     pub(crate) fn size(&self) -> USize2 {
         self.floats.shape()
     }
@@ -103,10 +97,9 @@ impl DetectionResources {
         self.bitmasks.acquire()
     }
 
-    /// Serve frames of `size`. A change drops the planes, and the workspaces whose size
-    /// follows the frame's: the labeler, the background mesh, the surfaces and their readers' rows,
-    /// the filters' bands and the deblenders. The per-tile and per-star vectors, the duplicate
-    /// scratch and the filter kernels follow the star and tile counts, and stay.
+    /// Serve frames of `size`. A change drops the planes and the workspaces whose size follows the
+    /// frame's. The per-tile and per-star vectors, the duplicate scratch and the filter kernels
+    /// follow the star and tile counts, and stay.
     pub(crate) fn reshape(&mut self, size: USize2) {
         if self.size() == size {
             return;
@@ -146,7 +139,6 @@ pub(crate) mod internals {
             }
         }
 
-        /// The planes the pools hold free.
         #[cfg(test)]
         pub(crate) fn buffer_counts(&self) -> BufferCounts {
             BufferCounts {
@@ -172,9 +164,8 @@ mod tests {
         }
     }
 
-    /// Each kind of plane is leased at the resources' dimensions from a pool of its own: nothing
-    /// is built up front, a dropped lease goes back to its kind's pool only, and the next lease of
-    /// that kind is the same allocation.
+    /// Each kind of plane is leased at the resources' dimensions from a pool of its own, built on
+    /// demand; a dropped lease goes back to its kind's pool only.
     #[test]
     fn planes_lease_at_the_frame_dimensions_from_one_pool_per_kind() {
         let resources = DetectionResources::new(USize2::new(64, 32));

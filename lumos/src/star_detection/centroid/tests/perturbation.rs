@@ -4,12 +4,11 @@ use common::Buffer2;
 
 use crate::internals::synthetic::patterns;
 
-/// What gets added to the rendered stamp before fitting.
 #[derive(Debug)]
 pub(crate) enum Perturbation {
     None,
-    /// Index-based sawtooth — deterministic without an RNG, and correlated with pixel order
-    /// rather than random, which is a different stress than [`Perturbation::Gaussian`].
+    /// Index-based sawtooth: deterministic without an RNG, and correlated with pixel order, a
+    /// different stress than [`Perturbation::Gaussian`].
     Sawtooth {
         amplitude: f32,
     },

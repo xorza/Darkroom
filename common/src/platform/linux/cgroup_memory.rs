@@ -5,35 +5,33 @@ use std::path::{Path, PathBuf};
 
 use crate::platform::linux::mount_table::{Mount, MountTable};
 
-/// The memory limits of this process's control group and every group above it, against their
-/// use.
+/// The memory limits of this process's control group and every group above it, against their use.
 ///
 /// `MemAvailable` is the host's figure. In a container, a systemd unit with `MemoryMax`, or a CI
 /// runner, the kernel enforces the group's limit instead, and a process planned against the host
-/// is killed rather than told to spill. Each level of the hierarchy can cap the ones below it, so
-/// the figure is the least any level leaves.
+/// is killed rather than told to spill. Each level can cap the ones below it, so the figure is
+/// the least any level leaves.
 ///
-/// A group's use counts its page cache, which the kernel reclaims before it reaches the limit, so
-/// the inactive part of that cache is taken as free — the working set Kubernetes evicts on. The
-/// active part is reclaimed too, but only under pressure, so counting it as used keeps the plan
-/// on the safe side. cgroup v2's `memory.high` throttles allocation past it, so it caps the
-/// figure as `memory.max` does.
+/// A group's use counts its page cache, which the kernel reclaims before the limit, so the
+/// inactive part is taken as free, the working set Kubernetes evicts on. The active part is
+/// reclaimed only under pressure, so counting it as used keeps the plan on the safe side. cgroup
+/// v2's `memory.high` throttles allocation past it, so it caps the figure as `memory.max` does.
 #[derive(Debug)]
 pub(crate) struct CgroupMemory {
     /// The group directories from this process's own up to each hierarchy's mount point: the v2
-    /// hierarchy's, the v1 memory controller's, or both on a host that mounts both — each enforces
-    /// its own limits.
+    /// hierarchy's, the v1 memory controller's, or both on a host that mounts both, each
+    /// enforcing its own limits.
     levels: Vec<Level>,
 }
 
-/// One group directory, and the interface its hierarchy speaks.
 #[derive(Debug)]
 struct Level {
     path: PathBuf,
     version: CgroupVersion,
 }
 
-/// Which cgroup interface a hierarchy speaks: the files a level's limit, use and cache are in.
+/// Which cgroup interface a hierarchy speaks, which names the files of a level's limit, use and
+/// cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CgroupVersion {
     V2,
@@ -41,19 +39,18 @@ enum CgroupVersion {
 }
 
 impl CgroupMemory {
-    /// This process's groups; `None` where its memory hierarchy cannot be found.
     pub(super) fn of_process(mounts: &MountTable) -> Option<Self> {
         let membership = fs::read_to_string("/proc/self/cgroup").ok()?;
         Self::locate(&membership, mounts, Path::new("/"))
     }
 
-    /// The groups `membership` — the text of `/proc/<pid>/cgroup` — names, under the hierarchies
+    /// The groups `membership`, the text of `/proc/<pid>/cgroup`, names under the hierarchies
     /// `mounts` holds, with every path taken below `prefix` (`/` but in tests).
     ///
-    /// A membership line is `id:controllers:path`: `0::path` for the v2 hierarchy, a list holding
-    /// `memory` for v1's memory controller. The path is relative to the hierarchy's root, which a
-    /// mount shows only from its own root down — a container sees its group as `/` — so the mount's
-    /// root is taken off the path before it is placed under the mount point.
+    /// A membership line is `id:controllers:path`: `0::path` for v2, a list holding `memory` for
+    /// v1's memory controller. The path is relative to the hierarchy's root, which a mount shows
+    /// only from its own root down (a container sees its group as `/`), so the mount's root is
+    /// taken off the path before it is placed under the mount point.
     fn locate(membership: &str, mounts: &MountTable, prefix: &Path) -> Option<Self> {
         let v2 = membership
             .lines()
@@ -97,15 +94,14 @@ impl CgroupMemory {
         (!levels.is_empty()).then_some(Self { levels })
     }
 
-    /// Where the group at hierarchy `path` sits under `mount`: `None` when the mount shows only
+    /// Where the group at hierarchy `path` sits under `mount`; `None` when the mount shows only
     /// another part of the hierarchy.
     fn group_dir(path: &Path, mount: &Mount) -> Option<PathBuf> {
         let below_root = path.strip_prefix(&mount.root).ok()?;
         Some(mount.mount_point.join(below_root))
     }
 
-    /// The least `limit − (use − inactive cache)` over the levels that set a limit; `None` when no
-    /// level does.
+    /// The least `limit − (use − inactive cache)` over the levels that set a limit; `None` if none.
     pub(crate) fn available(&self) -> Option<u64> {
         self.levels.iter().filter_map(Level::available).min()
     }
@@ -144,8 +140,8 @@ impl Level {
     }
 }
 
-/// A limit file's value; `None` for `max`, the unlimited v2 setting, and for v1's unlimited
-/// sentinel, a page-rounded `i64::MAX` past any memory a machine has.
+/// A limit file's value; `None` for v2's `max` and for v1's unlimited sentinel, a page-rounded
+/// `i64::MAX` past any memory a machine has.
 fn read_limit(path: &Path) -> Option<u64> {
     let value = read_number(path)?;
     (value < 1 << 62).then_some(value)
@@ -165,7 +161,6 @@ mod tests {
     use crate::platform::linux::cgroup_memory::CgroupMemory;
     use crate::platform::linux::mount_table::MountTable;
 
-    /// One level of a fake hierarchy under `root`: `files` written into `path`.
     fn level(root: &Path, path: &str, files: &[(&str, &str)]) {
         let dir = root.join(path);
         fs::create_dir_all(&dir).unwrap();
@@ -177,8 +172,7 @@ mod tests {
     /// A v2 hierarchy, by hand. The unit's own group sets `memory.max` 8000 and `memory.high`
     /// 7000, uses 6500 of which 1500 is inactive cache: `7000 − (6500 − 1500)` = 2000. Its slice
     /// sets 10000 against 9500 used, 3000 inactive: `10000 − 6500` = 3500. The top level sets
-    /// nothing. The least is 2000. With the unit's limits lifted to `max`, the slice's 3500 is what
-    /// remains.
+    /// nothing. The least is 2000; with the unit's limits lifted to `max`, 3500 remains.
     #[test]
     fn the_least_any_level_leaves_with_inactive_cache_free() {
         let root = TempDir::new("cgroup_v2");
@@ -224,7 +218,7 @@ mod tests {
 
     /// A container sees its group as `/` under a mount whose root is the group's host path, so the
     /// root comes off before the group is placed; v1 reads its own files, and its unlimited
-    /// sentinel sets no limit. Here the container's group sets 4096 against 3000 used, 1000 of it
+    /// sentinel sets no limit. The container's group sets 4096 against 3000 used, 1000 of it
     /// inactive: 2096. A membership the mounts cannot place, or no memory hierarchy, is `None`.
     #[test]
     fn a_namespaced_v1_group_and_the_unplaceable_ones() {

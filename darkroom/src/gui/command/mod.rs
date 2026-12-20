@@ -91,8 +91,7 @@ pub(crate) enum Command {
     RemoveUnusedCompounds,
 }
 
-/// What a command is called, the chord that raises it and what it needs on screen, the same
-/// wherever it shows.
+/// What a command is called, the chord that raises it and what it needs on screen.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CommandSpec {
     /// Title case; ends in an ellipsis when the command asks before it acts.
@@ -101,17 +100,14 @@ pub(crate) struct CommandSpec {
     pub(crate) scope: Scope,
 }
 
-/// What a command needs on screen to be raised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
-    /// Nothing: the file's commands, the history, the run, the panes.
+    /// The file's commands, the history, the run, the panes.
     Window,
-    /// A pane that shows the graph it acts on: the commands that edit or frame a graph, so a
-    /// Delete removes nothing nobody is looking at, by its chord and by its row alike.
+    /// A pane that shows the graph it acts on, so Delete removes nothing nobody is looking at.
     Graph,
 }
 
-/// Whether a command can be raised now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Availability {
     /// Raising it would change nothing: a greyed row, a chord that falls through.
@@ -122,7 +118,6 @@ pub(crate) enum Availability {
 }
 
 impl Availability {
-    /// `Available` when `available`, else `Unavailable`.
     const fn when(available: bool) -> Self {
         if available {
             Self::Available
@@ -131,7 +126,6 @@ impl Availability {
         }
     }
 
-    /// `On` when `on`, else `Available`: a toggle's two states.
     const fn toggled(on: bool) -> Self {
         if on { Self::On } else { Self::Available }
     }
@@ -190,7 +184,6 @@ impl Command {
         Self::RemoveUnusedCompounds,
     ];
 
-    /// The command's label, chord and scope.
     pub(crate) const fn spec(self) -> CommandSpec {
         use Scope::{Graph, Window};
         const fn ctrl(c: char) -> Shortcut {
@@ -258,7 +251,7 @@ impl Command {
         CommandSpec { label, keys, scope }
     }
 
-    /// The command's keys, when it has a chord: what a menu row and a chip's tooltip show.
+    /// The command's keys, as a menu row and a chip's tooltip show them.
     pub(crate) const fn keys(self) -> Option<Shortcut> {
         self.spec().keys
     }
@@ -283,8 +276,8 @@ impl Command {
     }
 
     /// Whether the command can be raised against `ctx`, the graph it acts on, and whether it
-    /// shows checked. It reads the document and the frame's world alone, never a widget, so a
-    /// row drawn in the record and a chord read in the input stage answer alike.
+    /// shows checked. It reads the document and the frame's world alone, so a row drawn in the
+    /// record and a chord read in the input stage answer alike.
     pub(crate) fn availability(self, ctx: GraphCtx<'_>) -> Availability {
         let document = ctx.document();
         if self.spec().scope == Scope::Graph {
@@ -371,10 +364,10 @@ impl Command {
         }
     }
 
-    /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file, the
-    /// history, the run and the view as [`AppCommand`]s for `App` to run after the pass, a pane
-    /// as the dock operation that shows it. The caller found the command available; one whose
-    /// target went since raises nothing.
+    /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file,
+    /// history, run and view as [`AppCommand`]s for `App` after the pass, a pane as the dock
+    /// operation that shows it. The caller found the command available; one whose target went
+    /// since raises nothing.
     pub(crate) fn raise(self, ui: &Ui, ctx: GraphCtx<'_>, out: &mut Requests) {
         let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.library());
         let ask = |out: &mut Requests, ask: PaneAsk| out.push_app(AppCommand::Pane { graph, ask });
@@ -514,14 +507,12 @@ impl Command {
     }
 }
 
-/// An instance and the compound it places.
 #[derive(Clone, Copy, Debug)]
 struct Instance {
     node_id: NodeId,
     compound: CompoundId,
 }
 
-/// The nodes the selection holds, ties aside.
 fn selected_nodes(ctx: GraphCtx<'_>) -> Vec<NodeId> {
     ctx.selected()
         .iter()

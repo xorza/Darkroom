@@ -47,8 +47,7 @@ fn load_returns_the_document_error() {
 }
 
 /// An empty document holds the main graph's tab alone; the one File ▸ New and an empty launch
-/// open holds the workspace, the viewer over the inspector beside the graph, which keeps the
-/// focus.
+/// open holds the workspace, the viewer over the inspector beside the focused graph.
 #[test]
 fn a_new_document_opens_on_the_workspace() {
     let open = OpenDocument::default();
@@ -71,9 +70,8 @@ fn a_new_document_opens_on_the_workspace() {
     assert!(!open.is_dirty(), "a layout is no edit");
 }
 
-/// A remembered document comes back as the open one; none remembered is an
-/// empty document; an unloadable one degrades to an empty document, is
-/// reported, and is forgotten.
+/// A remembered document comes back as the open one; none remembered is an empty document; an
+/// unloadable one degrades to an empty document, is reported, and is forgotten.
 #[test]
 fn preferred_document_reopens_and_a_failed_load_forgets_the_path() {
     let dir = TempDir::new("darkroom-open-document");
@@ -111,10 +109,8 @@ fn preferred_document_reopens_and_a_failed_load_forgets_the_path() {
     );
 }
 
-/// A command-line document outranks the remembered one, which stands; an
-/// unloadable argument degrades to an empty document rather than to the
-/// remembered one, and still leaves the remembered one standing — it is not
-/// what failed.
+/// A command-line document outranks the remembered one, which stands; an unloadable argument
+/// degrades to an empty document, not to the remembered one, which still stands.
 #[test]
 fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
     let dir = TempDir::new("darkroom-open-document-argument");
@@ -130,11 +126,8 @@ fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
     let remembered = Path::new("remembered.darkroom");
     let mut status = StatusLog::default();
 
-    // The `.` component is what proves the path went through
-    // `std::path::absolute`: it is the one thing that strips it, and a
-    // relative argument is made absolute by that same call. Compared as
-    // `OsStr`, since `Path`'s own `==` skips `.` components and would pass
-    // either way.
+    // The `.` component proves the path went through `std::path::absolute`, the one thing that
+    // strips it. Compared as `OsStr`, since `Path`'s own `==` skips `.` components.
     let argument = dir.join(".").join("named.darkroom");
     assert_ne!(
         argument.as_os_str(),
@@ -169,8 +162,7 @@ fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
     );
     assert!(open.path.is_none());
     assert!(!forgot_remembered, "the remembered one is not what failed");
-    // The tail is the OS's own wording for a missing file, so only the part
-    // we compose is pinned.
+    // The tail is the OS's own wording for a missing file, so only the part we compose is pinned.
     let lines = status.lines().collect::<Vec<_>>();
     assert_eq!(lines.len(), 1, "one failure, not two: {lines:?}");
     let prefix = format!("load failed: {}: ", missing.display());
@@ -198,9 +190,9 @@ fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
 }
 
 /// A node names its func by id and its wiring names ports by id, so a func whose ports changed
-/// still resolves: the node stays in the graph, the load holds each binding to the ports as they
-/// are, and keeps as a ghost only what they refuse — here a wire into an input retyped to
-/// `String`, and a wire from an output renumbered from 1 to 2.
+/// still resolves: the load holds each binding to the ports as they are and keeps as a ghost
+/// only what they refuse, here a wire into an input retyped to `String` and a wire from an output
+/// renumbered from 1 to 2.
 #[test]
 fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
     let dir = TempDir::new("darkroom-open-document-changed-ports");
@@ -286,10 +278,10 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
     );
 }
 
-/// A node whose func the library lacks leaves the graph as a ghost node, its wiring as ghosts,
-/// the document is dirty, and the graph compiles without it. Saved like that and loaded against
-/// a library that holds the func, it attaches again with its wiring — except an edge whose input
-/// was bound while it was a ghost, which took the ghost's place.
+/// A node whose func the library lacks leaves the graph as a ghost node with ghost wiring, the
+/// document is dirty, and the graph compiles without it. Loaded against a library that holds the
+/// func, it attaches again with its wiring, except a wire whose input was bound while it was a
+/// ghost, which took the ghost's place.
 #[test]
 fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
     let dir = TempDir::new("darkroom-open-document-ghost");
@@ -408,8 +400,8 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
     );
 }
 
-/// `src → mid → dst`, each carrying an `Int` through port 1, under fixed node ids so the
-/// bindings sort `mid` before `dst`.
+/// `src → mid → dst`, each carrying an `Int` through port 1, under fixed node ids so the bindings
+/// sort `mid` before `dst`.
 #[derive(Debug)]
 struct Chain {
     src: Func,
@@ -459,7 +451,6 @@ impl Chain {
         }
     }
 
-    /// A library holding all three funcs.
     fn library(&self) -> Library {
         let mut library = Library::default();
         for func in [&self.src, &self.mid, &self.dst] {
@@ -469,10 +460,9 @@ impl Chain {
     }
 }
 
-/// A drained batch whose every step joins a held gesture folds into that
-/// gesture's entry. A frame that shares its batch with another edit is
-/// recorded with it as a plain entry, which seals the gesture before it; a
-/// camera move between two frames records nothing and seals nothing.
+/// A drained batch whose every step joins a held gesture folds into that gesture's entry. A frame
+/// sharing its batch with another edit records a plain entry, which seals the gesture before it;
+/// a camera move between two frames records nothing and seals nothing.
 #[test]
 fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     let fixture = DocumentFixture::sample();
@@ -556,9 +546,8 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     );
 }
 
-/// A graph's revision moves on a change of its node set alone, which its
-/// canvas sweeps its caches on, not on a move or a selection, nor on an edit of
-/// another graph; an edit, its undo and its redo each leave the document dirty.
+/// A graph's revision moves on a change of its node set alone, not on a move, a selection, or an
+/// edit of another graph; an edit, its undo and its redo each leave the document dirty.
 #[test]
 fn the_revision_follows_the_node_set_and_every_edit_dirties() {
     let fixture = DocumentFixture::sample();
@@ -631,9 +620,9 @@ fn the_revision_follows_the_node_set_and_every_edit_dirties() {
     );
 }
 
-/// Esc on a held gesture takes its whole entry back, an edit that joined it
-/// too: a node spawned in a drag and moved by it is gone, and nothing is left
-/// to undo. A cancel of a gesture an edit since sealed falls back on its move.
+/// Esc on a held gesture takes its whole entry back, including an edit that joined it: a node
+/// spawned in a drag and moved by it is gone. A cancel of a gesture an edit since sealed falls
+/// back on its move.
 #[test]
 fn a_cancel_takes_the_gesture_back_whole() {
     let fixture = DocumentFixture::sample();
@@ -706,12 +695,10 @@ fn a_cancel_takes_the_gesture_back_whole() {
     );
 }
 
-/// A file can carry wiring on a port or event its func does not declare — no
-/// save or graph check refuses it — so the load holds every binding and
-/// subscription to the library, the same rule the edit gate applies, and
-/// removes what it refuses. Port 1 of each loads untouched; port 2, which the
-/// probe's one input, output and event leave undeclared, is removed, reported,
-/// and leaves the document dirty.
+/// A file can carry wiring on a port or event its func does not declare, which no save or graph
+/// check refuses, so the load holds every binding and subscription to the library as the edit
+/// gate does and removes what it refuses. Port 1 of each loads untouched; port 2, which the
+/// probe leaves undeclared, is removed, reported, and leaves the document dirty.
 #[test]
 fn wiring_the_library_refuses_is_removed_at_load() {
     let dir = TempDir::new("darkroom-open-document-declaration");

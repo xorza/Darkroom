@@ -36,17 +36,16 @@ pub enum FuncBehavior {
     Impure,
     /// Always returns the same values for the same inputs. A sink with no outputs is pure when
     /// running it again on the same inputs changes nothing, as a display shows what it already
-    /// shows: a run whose inputs fold to the digest it last ran under skips it, and so pulls
-    /// nothing upstream for it, as TouchDesigner cooks a requested node only for a reason
+    /// shows: a run whose inputs fold to the digest it last ran under skips it and pulls nothing
+    /// upstream for it, as TouchDesigner cooks a requested node only for a reason
     /// ([cook](https://derivative.ca/UserGuide/Cook)) and Nuke's viewer reuses what an op's hash
     /// already drew ([hashing](https://learn.foundry.com/nuke/developers/90/ndkdevguide/advanced/hashing.html)).
     Pure,
 }
 
 /// A validated func declaration: its ports, behavior, implementation, and the signature a
-/// compiled node of it runs under, computed once by [`FuncBuilder::checked`].
-///
-/// Read-only, so the signature always describes the ports beside it.
+/// compiled node of it runs under, computed once by [`FuncBuilder::checked`]. Read-only, so the
+/// signature always describes the ports beside it.
 #[derive(Clone, Debug)]
 pub struct Func {
     decl: FuncDecl,
@@ -54,8 +53,8 @@ pub struct Func {
 }
 
 impl Func {
-    /// Start a func declaration around its implementation. Defaults: `Impure`, non-sink, kept in
-    /// RAM while memory allows ([`CacheMode::AUTO`]), with no category, ports or events.
+    /// Start a func declaration around its implementation. Defaults: `Impure`, non-sink,
+    /// [`CacheMode::AUTO`], no category, ports or events.
     pub fn builder(id: FuncId, name: impl Into<String>, lambda: FuncLambda) -> FuncBuilder {
         FuncBuilder {
             decl: FuncDecl {
@@ -90,7 +89,6 @@ impl Func {
         self.decl.sink
     }
 
-    /// The [`CacheMode`] a new node of this func copies; existing nodes keep their own.
     pub const fn default_cache_mode(&self) -> CacheMode {
         self.decl.default_cache_mode
     }
@@ -119,12 +117,10 @@ impl Func {
         &self.decl.events
     }
 
-    /// The event under `id`, if this func declares one.
     pub fn event(&self, id: PortId) -> Option<&Numbered<EventDecl>> {
         self.decl.events.iter().find(|event| event.id == id)
     }
 
-    /// What fires each event, in [`Self::events`]' order.
     pub fn event_lambdas(&self) -> &[EventLambda] {
         &self.decl.event_lambdas
     }
@@ -139,8 +135,7 @@ impl Func {
         FuncRef::new(self.decl.id, self.signature)
     }
 
-    /// Whether this func recomputes every run: it has no content digest, so no cache mode is
-    /// honored on a node of it.
+    /// Whether this func recomputes every run: no content digest, so no cache mode is honored.
     pub const fn impure(&self) -> bool {
         matches!(self.decl.behavior, FuncBehavior::Impure)
     }

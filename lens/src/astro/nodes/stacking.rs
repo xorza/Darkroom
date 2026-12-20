@@ -25,9 +25,8 @@ const STACK_LIGHTS_FUNC_ID: FuncId = FuncId::literal("b02f5c42-7bda-48f6-81dd-81
 /// The input the reference frame index arrives on.
 const REFERENCE: usize = 5;
 
-/// The ancillary planes a run computes: coverage and weight for a reader of
-/// their outputs, and never the inverse variance or the dispersion, which the node
-/// does not output.
+/// The ancillary planes a run computes: coverage and weight for a reader of their outputs; the
+/// node outputs neither inverse variance nor dispersion.
 const fn quality(demand: &[OutputDemand]) -> QualityPlanes {
     QualityPlanes {
         coverage: !demand[1].is_skip(),
@@ -37,9 +36,8 @@ const fn quality(demand: &[OutputDemand]) -> QualityPlanes {
     }
 }
 
-/// The alignment reference: the frame an index names, or, unset, the frame
-/// with the lowest median FWHM among those with enough stars. A negative index
-/// names no frame.
+/// The alignment reference: the frame an index names, or, unset, the frame with the lowest median
+/// FWHM among those with enough stars. A negative index names no frame.
 fn reference(idx: &DynamicValue) -> InvokeResult<Reference> {
     if matches!(idx, DynamicValue::Unbound) {
         return Ok(Reference::Auto);

@@ -16,9 +16,7 @@ pub(super) struct AffineRow<'a, T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Alpha {
-    /// No pixel has an alpha channel: every channel is a color.
     Absent,
-    /// The row is RGBA, and each pixel's alpha stays as it is.
     Kept,
 }
 
@@ -121,7 +119,6 @@ impl<F: F32x8> Lanes<F> {
         }
     }
 
-    /// `x · scale + offset`, unclamped.
     #[inline(always)]
     fn affine(self, values: F) -> F {
         values * self.scale + self.offset

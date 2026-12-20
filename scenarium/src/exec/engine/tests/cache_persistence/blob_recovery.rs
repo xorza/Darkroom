@@ -3,10 +3,8 @@ use crate::decl::cache_mode::Keep;
 use common::MutexExt;
 use common::fs;
 
-/// A disk-persisted node's output survives a fresh engine (reopen), its
-/// sole-consumer upstream is pruned on the hit, and an input change
-/// invalidates it — *overwriting* the node's one blob rather than orphaning
-/// it beside a new one.
+/// A disk-persisted node's output survives a fresh engine, its sole-consumer upstream is pruned on
+/// the hit, and an input change invalidates it, overwriting the node's one blob.
 #[tokio::test]
 async fn persist_output_survives_reopen_and_invalidates_on_digest_change() {
     let dir = TempDir::new("e2e");
@@ -24,8 +22,8 @@ async fn persist_output_survives_reopen_and_invalidates_on_digest_change() {
     e.run_sinks().await;
     assert_eq!(calls.count(), 1);
 
-    // Reopen: `mult` loads from disk. Its only consumer of `src` is the reused `mult`, which
-    // never reads it, so the pre-run cut prunes `src` — a RAM-only source is *not* recomputed.
+    // Reopen: `mult` loads from disk. Its only consumer of `src` is the reused `mult`, so the
+    // pre-run cut prunes `src`; a RAM-only source is not recomputed.
     let mut e = e.reopen();
     let run = e.run_sinks().await;
     assert_eq!(
@@ -44,8 +42,7 @@ async fn persist_output_survives_reopen_and_invalidates_on_digest_change() {
         "a full run does not retain a Disk node after the run"
     );
 
-    // A targeted run on `mult` hydrates the disk hit, but targeting must not
-    // turn it into an implicit RAM cache.
+    // A targeted run on `mult` hydrates the disk hit without making it an implicit RAM cache.
     let run = e.run_nodes(["mult"]).await;
     assert_eq!(run.cached(), ["mult"]);
     assert!(
@@ -53,8 +50,7 @@ async fn persist_output_survives_reopen_and_invalidates_on_digest_change() {
         "a targeted run releases the hydrated Disk value"
     );
 
-    // Changing one input to a const makes `mult` miss, while its other input
-    // still needs `src`, so the cut keeps the source alive and it runs.
+    // Changing one input to a const makes `mult` miss, while its other input still needs `src`.
     let mut e = e.reopen();
     e.edit(|g| g.constant("mult", 1, 3i64));
     let run = e.run_sinks().await;
@@ -67,7 +63,7 @@ async fn persist_output_survives_reopen_and_invalidates_on_digest_change() {
         run.cached().is_empty(),
         "mult should not be cached after a digest change"
     );
-    // The blob is keyed by node id, so the recompute replaced the superseded bytes in place.
+    // The blob is keyed by node id, so the recompute replaced the old bytes in place.
     assert_eq!(
         dir.entry_count(),
         1,
@@ -75,11 +71,9 @@ async fn persist_output_survives_reopen_and_invalidates_on_digest_change() {
     );
 }
 
-/// A blob that satisfies the resolver's header probe but fails to decode
-/// when the run loop reaches it. The reuse verdict already cut the node's
-/// producers, so the run cannot fall back to recomputing: the node fails,
-/// its consumers skip as errored-upstream, and the undecodable blob is
-/// dropped so the next run recomputes.
+/// A blob that satisfies the header probe but fails to decode when the run loop reaches it. The
+/// cut already pruned the node's producers, so the node fails, its consumers skip as
+/// errored-upstream, and the blob is dropped so the next run recomputes.
 #[tokio::test]
 async fn a_probed_blob_that_stops_decoding_fails_its_node_and_self_heals() {
     let dir = TempDir::new("corrupt-frontier");
@@ -135,11 +129,10 @@ async fn a_probed_blob_that_stops_decoding_fails_its_node_and_self_heals() {
     assert_eq!(dir.entry_count(), 1);
 }
 
-/// A blob whose header the store refuses — here one an earlier build wrote, under the
-/// previous format version — must be *deleted* when the reuse probe rejects it, so the same
-/// run recomputes and writes a fresh one. Without the delete, `store_node`'s
-/// skip-if-exists keeps the old file and the node recomputes on *every* run. Each session
-/// is a fresh engine, so the disk cache is the only source. (A blob whose header passes and
+/// A blob whose header the store refuses (here one written under the previous format version) is
+/// deleted when the reuse probe rejects it, so the same run recomputes and writes a fresh one.
+/// Without the delete, `store_node`'s skip-if-exists keeps the old file and the node recomputes
+/// on every run. Each session is a fresh engine, so the disk cache is the only source. (A blob
 /// whose body fails to decode takes the other path, in
 /// `a_probed_blob_that_stops_decoding_fails_its_node_and_self_heals`.)
 #[tokio::test]
@@ -184,7 +177,7 @@ async fn an_older_format_blob_recomputes_and_is_replaced_in_the_same_run() {
         "the refused blob is replaced by the same run"
     );
 
-    // Reopen: mult's fresh blob is a clean hit → reused, not recomputed.
+    // Reopen: mult's fresh blob is a clean hit, reused.
     let mut e = e.reopen();
     let run = e.run_sinks().await;
     assert_eq!(run.ran(), ["print"], "the replaced blob is a clean hit");
@@ -195,15 +188,13 @@ async fn an_older_format_blob_recomputes_and_is_replaced_in_the_same_run() {
     );
 }
 
-/// A persisted node whose disk blob is gone by the time the run reaches it must recompute, not
-/// panic: a missing blob simply misses, so the node runs and rewrites it.
+/// A persisted node whose disk blob is gone by the time the run reaches it recomputes, not panics.
 #[tokio::test]
 async fn vanished_frontier_blob_recomputes_instead_of_panicking() {
     let dir = TempDir::new("vanish");
     let calls = Calls::default();
 
-    // src → sum(Disk) → print. print reads sum, so sum is the frontier the
-    // run must load.
+    // src -> sum(Disk) -> print. print reads sum, so sum is the frontier the run must load.
     let mut g = TestGraph::new();
     g.add("src", |n| n.counted(7i64, &calls));
     g.add("sum", |n| {
@@ -226,7 +217,7 @@ async fn vanished_frontier_blob_recomputes_instead_of_panicking() {
     fs::remove_file(e.blob_path("sum")).unwrap();
     let run = e.run_sinks().await;
 
-    // The run completes — no panic: the missing blob just misses.
+    // The run completes: the missing blob just misses.
     assert_eq!(
         run.ran(),
         ["src", "sum", "print"],
@@ -239,14 +230,13 @@ async fn vanished_frontier_blob_recomputes_instead_of_panicking() {
     assert_eq!(calls.count(), 2, "src re-ran to feed sum's recompute");
 }
 
-/// A node kept always and on disk whose store failed is logged once and not retried by a run:
-/// a store that takes nothing would fail on every run, unseen. The next install, as any edit
-/// makes, owes the blob again, and the run after it pays it — without recomputing.
+/// A node kept always and on disk whose store failed is logged once and not retried by a run: a
+/// store that takes nothing would fail on every run, unseen. The next install, as any edit makes,
+/// owes the blob again, and the run after it pays it without recomputing.
 ///
 /// Keeping RAM always makes this reachable: every later run is a resident hit, served without
-/// the disk being named, and only an invoke stores. A write that never landed would go unwritten
-/// while the value stays resident. Disk with RAM kept never cannot reach it — its value is released after
-/// each run, so the next one misses and recomputes.
+/// naming the disk, and only an invoke stores. Disk with RAM kept never cannot reach it, as its
+/// value is released after each run.
 ///
 /// The debt is settled from memory, not by asking the filesystem: once a blob is known to be
 /// there, a later run must not re-probe it (an event loop executes on every tick).
@@ -285,15 +275,15 @@ async fn a_both_mode_node_whose_store_failed_republishes_without_recomputing() {
     );
     assert_eq!(logs[1], "7");
 
-    // Clear the blockage. A run leaves the failed write alone, and says nothing more.
+    // Clear the blockage. A run leaves the failed write alone.
     fs::remove_dir(&blob).unwrap();
     let run = e.run_sinks().await;
     assert_eq!(run.ran(), ["print"]);
     assert_eq!(run.logs(), ["7"], "no second warning");
     assert!(!fs::exists(&blob), "a run does not retry a failed write");
 
-    // An install owes the blob again. The value is still resident, so the node does not
-    // recompute — but the blob it owes is now written.
+    // An install owes the blob again. The value is still resident, so the node does not recompute,
+    // but the blob it owes is now written.
     e.reinstall();
     let run = e.run_sinks().await;
     assert_eq!(
@@ -313,7 +303,7 @@ async fn a_both_mode_node_whose_store_failed_republishes_without_recomputing() {
     let published = fs::read(&blob).unwrap();
 
     // The debt is settled, and settled means remembered: overwrite the blob with bytes no
-    // coverage probe would accept. A third run leaves them alone, which it could only do without
+    // coverage probe would accept. A third run leaves them alone, which it can only do without
     // reading the file.
     fs::write(&blob, b"not a blob").unwrap();
     e.run_sinks().await;
@@ -334,8 +324,8 @@ async fn a_both_mode_node_whose_store_failed_republishes_without_recomputing() {
 }
 
 /// A failed write is tried again by each of the three that may bring a store that takes it: an
-/// install, a new store, and a flush someone asked for. Each publishes `src`'s resident value
-/// without recomputing it, where the run before it wrote nothing.
+/// install, a new store, and a requested flush. Each publishes `src`'s resident value without
+/// recomputing it.
 #[tokio::test]
 async fn a_failed_write_is_retried_by_an_install_a_new_store_and_a_flush() {
     #[derive(Clone, Copy, Debug)]
@@ -375,18 +365,17 @@ async fn a_failed_write_is_retried_by_an_install_a_new_store_and_a_flush() {
     }
 }
 
-/// A redefined output type can't serve a stale blob: `produce`'s func changes `Int → Float` with
-/// the same id, but the output signature is folded into the content digest, so the Float node
-/// re-keys away from the Int blob and recomputes — the consumer sees `Float`, never the stale
-/// `Int`.
+/// A redefined output type can't serve a stale blob: `produce`'s func changes `Int -> Float` with
+/// the same id, but the output signature is folded into the content digest, so the node re-keys
+/// away from the Int blob and recomputes.
 #[tokio::test]
 async fn redefined_output_type_rekeys_and_recomputes() {
     let dir = TempDir::new("wrong-type");
     let runs = Calls::default();
     let received = Arc::new(Mutex::new(f64::NAN));
 
-    // `produce` is a pure, Disk-persisted source whose output type and value are `Int` or
-    // `Float`. Its id and inputs stay unchanged, isolating output-signature invalidation.
+    // `produce` is a pure, Disk-persisted source whose output is `Int` or `Float`; its id and
+    // inputs stay unchanged, isolating output-signature invalidation.
     let build = |as_float: bool, runs: &Calls, received: &Arc<Mutex<f64>>| {
         let received = Arc::clone(received);
         let value = if as_float {
@@ -416,8 +405,7 @@ async fn redefined_output_type_rekeys_and_recomputes() {
     assert_eq!(runs.count(), 1);
     assert_eq!(*received.lock_unpoisoned(), 7.0);
 
-    // Run 2 (Float): the Float output re-keys produce's digest away from the Int blob's key, so
-    // produce recomputes as Float.
+    // Run 2 (Float): the output re-keys produce's digest away from the Int blob's key.
     let mut e = TestEngine::over(build(true, &runs, &received)).with_disk_store(dir.path());
     e.run_sinks().await;
     assert_eq!(

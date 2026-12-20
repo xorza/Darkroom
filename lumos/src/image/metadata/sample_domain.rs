@@ -5,9 +5,8 @@ use serde::{Deserialize, Serialize};
 /// The numeric domain a decoded sample sits in: the span its decoder divided by, where that span
 /// came from, the zero point the samples still carry, and the unit.
 ///
-/// Every decode path lands its samples on `[0, 1]`, which makes frames that mean entirely different
-/// things look interchangeable. This is what tells them apart, and what converts between them:
-/// two frames relate by the affine map [`Self::conversion_to`] gives.
+/// Every decode path lands its samples on `[0, 1]`, so frames of different meaning look alike.
+/// Two frames relate by the affine map [`Self::conversion_to`] gives.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SampleDomain {
     /// Multiply a sample by this to recover the value the source declared, in [`Self::unit`].
@@ -16,24 +15,21 @@ pub struct SampleDomain {
     pub origin: ScaleOrigin,
     /// The zero point the source values still carry, in the source's own units.
     pub pedestal: Pedestal,
-    /// The unit that recovered value is in — FITS `BUNIT` — or `None` when the source declares
-    /// none.
-    ///
-    /// Sensor formats state no unit at all; FITS frequently does, and `ADU`, `electron`, `count/s`
-    /// and `Jy/beam` are all in circulation for data that is otherwise shaped identically.
+    /// The unit that recovered value is in (FITS `BUNIT`), or `None` when the source declares
+    /// none. Sensor formats state none; FITS frequently does (`ADU`, `electron`, `count/s`,
+    /// `Jy/beam`).
     pub unit: Option<String>,
 }
 
 /// Where a [`SampleDomain::scale`] came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScaleOrigin {
-    /// The source states what one decoded unit is worth in its own physical terms: a RAW file's
-    /// `maximum − black`, an integer FITS `BITPIX` range, a floating-point full scale the caller
-    /// supplied, or the scale a lumos-written FITS recorded.
+    /// The source states what one decoded unit is worth: a RAW file's `maximum − black`, an
+    /// integer FITS `BITPIX` range, a caller-supplied full scale, or a lumos-written FITS record.
     Declared,
-    /// The decoder chose it for lack of such a statement: a floating-point FITS read under
-    /// `FitsFloatScale::Auto` or taken as already normalized, or a floating-point raster. Two
-    /// such scales agree only when equal.
+    /// The decoder chose it for lack of a statement: a floating-point FITS read under
+    /// `FitsFloatScale::Auto` or as already normalized, or a floating-point raster. Two such
+    /// scales agree only when equal.
     Assumed,
 }
 
@@ -72,15 +68,13 @@ impl SampleDomain {
     /// `(x·scale − pedestal + target.pedestal) / target.scale`: the gain is the ratio of the scales
     /// and the offset moves one pedestal onto the other.
     ///
-    /// - Different scales relate only when both were declared: an assumed scale is a guess, and
-    ///   multiplying by a ratio of guesses would silently rescale a frame that should have been
-    ///   refused.
+    /// - Different scales relate only when both were declared: a ratio of guesses would silently
+    ///   rescale a frame that should have been refused.
     /// - A known pedestal and an unknown one cannot be related. Two unknown ones are taken as the
-    ///   same level, for the reason units are compared only when both are stated: neither frame
-    ///   says anything the other contradicts.
-    /// - Units are compared only when both frames state one. `BUNIT` is optional, so an absent unit
-    ///   is "not stated" rather than "dimensionless". When both do state a unit the comparison is
-    ///   exact, case included: `MJy/sr` and `mJy/sr` are a factor of 10⁹ apart and both are in use.
+    ///   same level, as neither frame says anything the other contradicts.
+    /// - Units are compared only when both frames state one, as `BUNIT` is optional and absent
+    ///   means "not stated". The comparison is exact, case included: `MJy/sr` and `mJy/sr` are a
+    ///   factor of 10⁹ apart.
     pub fn conversion_to(&self, target: &Self) -> Option<DomainMap> {
         if !self.units_agree(target) {
             return None;
@@ -101,9 +95,8 @@ impl SampleDomain {
     }
 
     /// The pedestal `self` carries after a master of `master`'s domain is subtracted through
-    /// [`Self::conversion_to`]. The map puts the master on this frame's pedestal, so the
-    /// difference has none, when both are known. An unknown pedestal stays unknown: nothing says
-    /// whether the master carried the same one.
+    /// [`Self::conversion_to`]: none when both are known, as the map puts the master on this
+    /// frame's pedestal. An unknown pedestal stays unknown.
     pub const fn after_subtracting(&self, master: &Self) -> Pedestal {
         match (self.pedestal, master.pedestal) {
             (Pedestal::Unknown, _) | (_, Pedestal::Unknown) => Pedestal::Unknown,
@@ -111,8 +104,7 @@ impl SampleDomain {
         }
     }
 
-    /// Whether the two state no contradicting unit: equal when both state one, and agreeing
-    /// whenever either states none — see [`Self::conversion_to`].
+    /// Whether the two state no contradicting unit; see [`Self::conversion_to`].
     pub fn units_agree(&self, other: &Self) -> bool {
         match (&self.unit, &other.unit) {
             (Some(unit), Some(other)) => unit == other,
@@ -122,7 +114,7 @@ impl SampleDomain {
 }
 
 impl Pedestal {
-    /// The level in source units, `0` when removed, `None` when unknown.
+    /// The level in source units: `0` when removed, `None` when unknown.
     pub const fn level(self) -> Option<f64> {
         match self {
             Self::Removed => Some(0.0),
@@ -257,11 +249,10 @@ mod tests {
         }
     }
 
-    /// A dark from a Siril-converted FITS keeps the black level, 2048 ADU, in a
-    /// 16-bit domain, and a RAW light has it removed over a span of 15360. The map is gain
-    /// 65535/15360 and offset −2048/15360, so a dark sample holding only the pedestal,
-    /// 2048/65535, maps to exactly zero in the light's domain instead of subtracting the black a
-    /// second time.
+    /// A dark from a Siril-converted FITS keeps the black level, 2048 ADU, in a 16-bit domain, and
+    /// a RAW light has it removed over a span of 15360. The map is gain 65535/15360 and offset
+    /// −2048/15360, so a dark sample holding only the pedestal, 2048/65535, maps to exactly zero
+    /// instead of subtracting the black twice.
     #[test]
     fn a_kept_pedestal_maps_onto_a_removed_one() {
         let dark = with_pedestal(declared(65_535.0, None), Pedestal::Kept(2048.0));
@@ -277,8 +268,7 @@ mod tests {
         assert_eq!(map.gain * (2048.0 / 65_535.0) + map.offset, 0.0);
         assert_eq!(light.after_subtracting(&dark), Pedestal::Removed);
 
-        // Two kept pedestals of the same level on the same scale cancel, and the subtraction takes
-        // the light's pedestal with the dark's.
+        // Two kept pedestals of the same level on the same scale cancel.
         let kept_light = with_pedestal(declared(65_535.0, None), Pedestal::Kept(2048.0));
         assert_eq!(dark.conversion_to(&kept_light), Some(gain(1.0)));
         assert_eq!(kept_light.after_subtracting(&dark), Pedestal::Removed);

@@ -4,7 +4,7 @@ use common::Libm;
 
 /// The FWHM of a Gaussian per unit of its sigma: `2·√(2·ln 2)`.
 ///
-/// `f64` is the canonical form, and [`FWHM_PER_SIGMA_F32`] is cast from it, so the two precisions
+/// `f64` is the canonical form and [`FWHM_PER_SIGMA_F32`] is cast from it, so the two precisions
 /// cannot round apart. `sqrt` is not `const`, so the digits are written out; a test holds them to
 /// the expression.
 pub(crate) const FWHM_PER_SIGMA: f64 = 2.354_820_045_030_949_3;
@@ -12,13 +12,11 @@ pub(crate) const FWHM_PER_SIGMA: f64 = 2.354_820_045_030_949_3;
 /// [`FWHM_PER_SIGMA`] in the precision the `f32` paths multiply in.
 const FWHM_PER_SIGMA_F32: f32 = FWHM_PER_SIGMA as f32;
 
-/// Convert FWHM to Gaussian sigma.
 #[inline]
 pub(crate) const fn to_sigma(fwhm: f32) -> f32 {
     fwhm / FWHM_PER_SIGMA_F32
 }
 
-/// Convert Gaussian sigma to FWHM.
 #[inline]
 pub(crate) const fn from_sigma(sigma: f32) -> f32 {
     sigma * FWHM_PER_SIGMA_F32

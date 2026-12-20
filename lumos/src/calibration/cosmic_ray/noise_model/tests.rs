@@ -36,7 +36,7 @@ fn the_noise_adds_the_photons_above_the_local_sky() {
 }
 
 /// A pixel's background is its color's mesh value and its flat's gain there: a frame no flat
-/// divided reads gain 1, one under a flat of 0.5 reads 2, the sky the mesh measured either way.
+/// divided reads gain 1, one under a flat of 0.5 reads 2.
 #[test]
 fn a_pixel_reads_its_mesh_and_its_flat_gain() {
     let size = USize2::new(16, 16);

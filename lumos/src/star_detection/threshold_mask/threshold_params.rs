@@ -8,12 +8,10 @@ use crate::bit_buffer2::BitBuffer2;
 use crate::star_detection::threshold_mask::simd::ProcessWords;
 use simd::Kernel;
 
-/// What a threshold comparison needs beyond the buffers: how many σ above the noise a pixel must
-/// sit, and the floor its σ is held to first. A residual is detected where it exceeds
-/// `sigma · max(noise, min_noise)`.
+/// How many σ above the noise a pixel must sit, and the floor its σ is held to first: a residual
+/// is detected where it exceeds `sigma · max(noise, min_noise)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ThresholdParams {
-    /// Detection threshold in units of the local noise σ.
     pub(crate) sigma: f32,
     /// Floor applied to each per-pixel σ, in the samples' own units; the pipeline passes
     /// [`SkyNoise::floor`](crate::star_detection::bg::sky_noise::SkyNoise::floor).
@@ -21,17 +19,14 @@ pub(crate) struct ThresholdParams {
 }
 
 impl ThresholdParams {
-    /// The level a residual must exceed where the noise is `noise`: `sigma · max(noise,
-    /// min_noise)`, the expression the kernel computes lane by lane.
+    /// The level a residual must exceed where the noise is `noise`, as the kernel computes it.
     pub(crate) const fn level(self, noise: f32) -> f32 {
         self.sigma * noise.max(self.min_noise)
     }
 
-    /// Fill `mask` from a residual — an image whose sky is already subtracted, matched-filtered or
-    /// not: bit `i` set where `residual[i] > sigma · max(noise[i], min_noise)`, the noise read a
-    /// row at a time off its surface.
-    ///
-    /// `residual` and `noise` have the mask's dimensions; the mask's row padding is left clear.
+    /// Fill `mask` from a residual, an image whose sky is already subtracted (matched-filtered or
+    /// not): bit `i` set where `residual[i] > sigma · max(noise[i], min_noise)`. `residual` and
+    /// `noise` have the mask's dimensions; the mask's row padding is left clear.
     pub(crate) fn fill_mask(
         self,
         residual: &Buffer2<f32>,
@@ -41,7 +36,7 @@ impl ThresholdParams {
         self.fill_mask_from(residual, mask, || noise.reader());
     }
 
-    /// [`Self::fill_mask`] with the noise of each row from a reader `reader` makes for it.
+    /// [`Self::fill_mask`] with each row's noise from a reader `reader` makes.
     fn fill_mask_from<R: NoiseRows>(
         self,
         residual: &Buffer2<f32>,
@@ -64,7 +59,6 @@ impl ThresholdParams {
     }
 }
 
-/// What a threshold reads each row's noise from.
 trait NoiseRows {
     fn row(&mut self, y: usize) -> &[f32];
 }
@@ -86,7 +80,6 @@ pub(crate) mod internals {
     use crate::star_detection::threshold_mask::threshold_params::NoiseRows;
     use crate::star_detection::threshold_mask::threshold_params::ThresholdParams;
 
-    /// A noise plane read a row at a time.
     #[cfg(test)]
     struct PlaneRows<'a>(&'a Buffer2<f32>);
 
@@ -97,9 +90,9 @@ pub(crate) mod internals {
         }
     }
 
-    /// The σ floor this module's tests threshold with, shared by the kernel cross-checks in
-    /// `threshold_mask::simd`. Frame-derived in production; fixed here so every case is graded on
-    /// the noise it declares, and low enough never to bind on it.
+    /// The σ floor this module's tests threshold with, shared with the kernel cross-checks in
+    /// `threshold_mask::simd`. Fixed so every case is graded on the noise it declares, and low
+    /// enough never to bind on it.
     #[cfg(test)]
     const TEST_MIN_NOISE: f32 = 1e-6;
 
@@ -116,7 +109,6 @@ pub(crate) mod internals {
             self.fill_mask_from(residual, mask, || PlaneRows(noise));
         }
 
-        /// The threshold at `sigma` with the shared test floor.
         #[cfg(test)]
         pub(crate) const fn test(sigma: f32) -> Self {
             Self {

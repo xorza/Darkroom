@@ -235,7 +235,6 @@ fn cfa_stack_propagates_raw_quantization_into_hot_detection() {
         Some(master_sigma),
         "a master states its inputs' step"
     );
-    // Defect detection consumes the mosaic master, the same projection `MasterStack` makes.
     let master = product.into_cfa_master();
     let detected = DefectMap::new(master.size())
         .detect_hot(
@@ -295,7 +294,7 @@ fn correct_clustered_defect_uses_only_good_neighbors() {
 
 #[test]
 fn xtrans_hot_pixel_correction_uses_same_color() {
-    // X-Trans hot pixels must be repaired from SAME-COLOR neighbours, not the global mean.
+    // X-Trans hot pixels must be repaired from same-color neighbours, not the global mean.
     let cfa = CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN));
     let size = USize2::new(12usize, 12usize);
     // Distinct per-color baselines so a wrong-color repair is detectable.
@@ -348,7 +347,6 @@ fn xtrans_hot_pixel_correction_uses_same_color() {
 
 #[test]
 fn cfa_hot_pixel_detection() {
-    // 6x6 CFA image with known hot pixels
     let mut pixels = vec![100.0; 36];
     pixels[0] = 10000.0; // hot at (0,0)
     pixels[14] = 10000.0; // hot at (2,2)
@@ -390,7 +388,6 @@ fn cfa_hot_pixel_correction_bayer() {
 
 #[test]
 fn cfa_hot_pixel_correction_mono() {
-    // Mono: uses standard 8-connected neighbors
     let pixels = vec![10.0, 20.0, 30.0, 40.0, 1000.0, 50.0, 60.0, 70.0, 80.0];
     let mut image = make_cfa(USize2::new(3, 3), pixels, CfaType::Mono);
 
@@ -404,7 +401,6 @@ fn cfa_hot_pixel_correction_mono() {
 
 #[test]
 fn cfa_hot_pixel_detection_large() {
-    // Large enough to trigger sampling
     let size = 500;
     let pixel_count = size * size;
     let mut pixels = vec![100.0; pixel_count];
@@ -432,12 +428,9 @@ fn cfa_hot_pixel_detection_large() {
 
 #[test]
 fn per_channel_detection_bayer() {
-    // 8x8 Bayer RGGB image.
-    // Red pixels (at even x, even y) have value 100.0
-    // Green pixels have value 200.0
-    // Blue pixels (at odd x, odd y) have value 50.0
-    // One red pixel is hot at 500.0 — should be detected by per-channel stats
-    // even though 500 might not exceed a global threshold dominated by green=200.
+    // 8x8 Bayer RGGB image: red (even x, even y) 100, green 200, blue (odd x, odd y) 50. One red
+    // pixel is hot at 500, which per-channel stats detect though 500 might not exceed a global
+    // threshold dominated by green = 200.
     let pattern = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let mut pixels = vec![0.0f32; 64];
     for y in 0..8 {
@@ -451,7 +444,6 @@ fn per_channel_detection_bayer() {
             };
         }
     }
-    // Make one red pixel hot
     pixels[0] = 500.0; // (0,0) = R
 
     let dark = make_cfa(USize2::new(8, 8), pixels, pattern);
@@ -463,8 +455,7 @@ fn per_channel_detection_bayer() {
         )
         .unwrap();
 
-    // The hot red is the only defect: nothing green or blue, at 200 or 50, is flagged against
-    // the red statistics.
+    // The hot red is the only defect: nothing green or blue is flagged against the red statistics.
     assert_eq!(defect_map.hot().idxs, [0]);
 }
 
@@ -559,17 +550,15 @@ fn cfa_no_defective_pixels() {
     assert_eq!(defect_map.summary(&CfaType::Mono).defective_pixels, 0);
 }
 
-/// Regression for the negative-median-dark bug: a master dark centered near zero (with a
-/// negative noise tail, as after bias subtraction) must NOT flag the sub-zero pixels as
-/// defects. Only the handful of genuinely hot pixels should be flagged (≪1%).
+/// Regression for the negative-median-dark bug: a master dark centered near zero (with a negative
+/// noise tail, as after bias subtraction) must not flag the sub-zero pixels as defects, only the
+/// handful of genuinely hot ones (≪1%).
 #[test]
 fn near_zero_median_dark_flags_only_hot_pixels() {
-    // 64x64 mono dark: small zero-mean noise (many pixels < 0), median ≈ 0.
     let size = USize2::new(64usize, 64usize);
     let mut pixels: Vec<f32> = (0..size.pixel_count())
         .map(|i| if i % 2 == 0 { -0.0003 } else { 0.0002 })
         .collect();
-    // Three genuinely hot pixels.
     for &idx in &[100usize, 2000, 4000] {
         pixels[idx] = 0.5;
     }
@@ -583,8 +572,7 @@ fn near_zero_median_dark_flags_only_hot_pixels() {
         )
         .unwrap();
 
-    // Exactly the hot pixels — the ~half-the-frame sub-zero pixels are not "cold defects" — and
-    // so 3 of 4096 pixels: 0.0732%.
+    // Exactly the hot pixels, not the ~half-the-frame sub-zero ones: 3 of 4096 pixels, 0.0732%.
     assert_eq!(defect_map.hot().idxs, [100, 2000, 4000]);
     let summary = defect_map.summary(&CfaType::Mono);
     assert_eq!(summary.defective_pixels, 3);
@@ -594,7 +582,6 @@ fn near_zero_median_dark_flags_only_hot_pixels() {
 /// Cold/dead pixels come from the *flat* (illuminated), where a dead pixel is a dark spot.
 #[test]
 fn cold_pixels_detected_from_flat() {
-    // 6x6 mono flat: uniform illumination 0.4 with one dead pixel (no response).
     let mut pixels = vec![0.4f32; 36];
     pixels[5] = 0.0; // dead pixel at index 5
     let flat = make_cfa(USize2::new(6, 6), pixels, CfaType::Mono);
@@ -603,8 +590,8 @@ fn cold_pixels_detected_from_flat() {
         .detect_cold(&flat, &CancelToken::never())
         .unwrap();
 
-    // The dead pixel (0.0) reads below half its uniform 0.4 neighbourhood (0.5·0.4 = 0.2);
-    // every normal pixel reads its full 0.4. A flat yields no hot pixels.
+    // The dead pixel (0.0) reads below half its uniform 0.4 neighbourhood (0.5·0.4 = 0.2); every
+    // normal pixel reads its full 0.4. A flat yields no hot pixels.
     assert_eq!(defect_map.cold_idxs(), [5]);
     assert_eq!(
         defect_map.hot().idxs,
@@ -613,7 +600,7 @@ fn cold_pixels_detected_from_flat() {
     );
 }
 
-/// A clean (uniform) flat must not flag its own pixels as cold — every pixel equals its
+/// A clean (uniform) flat must not flag its own pixels as cold: every pixel equals its
 /// neighbourhood median, so none falls below half of it.
 #[test]
 fn uniform_flat_flags_no_cold() {
@@ -624,11 +611,10 @@ fn uniform_flat_flags_no_cold() {
     assert_eq!(defect_map.summary(&CfaType::Mono).defective_pixels, 0);
 }
 
-/// The point of the local test: cold detection must survive a vignetted flat. A steep
-/// illumination gradient (0.2 → 0.8 across the frame, mimicking vignetting) defeats any
-/// *global* cut — `median − 5σ` goes negative (under-detects), while `0.5 × global_median =
-/// 0.25` wrongly flags the whole dim edge (0.2 < 0.25). The local-neighbour ratio flags only
-/// the genuinely dead pixel and leaves both edges alone.
+/// Cold detection must survive a vignetted flat. A steep illumination gradient (0.2 → 0.8 across
+/// the frame) defeats any *global* cut: `median − 5σ` goes negative (under-detects), while
+/// `0.5 × global_median = 0.25` wrongly flags the whole dim edge (0.2 < 0.25). The
+/// local-neighbour ratio flags only the genuinely dead pixel.
 #[test]
 fn cold_detection_survives_vignetting_gradient() {
     let size = USize2::new(16usize, 16usize);
@@ -648,7 +634,6 @@ fn cold_detection_survives_vignetting_gradient() {
         .detect_cold(&flat, &CancelToken::never())
         .unwrap();
 
-    // Only the dead pixel: not the dim edge (vignetting), not the bright one, not the dust shadow.
     assert_eq!(defect_map.cold_idxs(), [dead]);
     assert_eq!(
         defect_map.hot().idxs,
@@ -661,7 +646,6 @@ fn cold_detection_survives_vignetting_gradient() {
 /// flat) into one map.
 #[test]
 fn detect_hot_and_cold_combine() {
-    // Near-zero dark with one hot pixel; illuminated flat with one dead pixel.
     let mut dark_px = vec![0.001f32; 36];
     dark_px[0] = 0.5; // hot
     let dark = make_cfa(USize2::new(6, 6), dark_px, CfaType::Mono);
@@ -734,7 +718,7 @@ fn a_hot_pixel_keeps_the_residual_its_detection_tested() {
 }
 
 /// X-Trans cold detection: a dead pixel reads below half its same-color neighbourhood and is the
-/// only one flagged; a normal pixel (value == its neighbourhood median) is not.
+/// only one flagged.
 #[test]
 fn xtrans_cold_pixel_detected() {
     let pattern = CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN));
@@ -756,8 +740,7 @@ fn xtrans_cold_pixel_detected() {
         .detect_cold(&flat, &CancelToken::never())
         .unwrap();
 
-    // Only the dead pixel: one dead neighbour cannot drag a normal pixel's 24-sample median below
-    // half of it.
+    // One dead neighbour cannot drag a normal pixel's 24-sample median below half of it.
     assert_eq!(defect_map.cold_idxs(), [dead]);
     assert_eq!(
         defect_map.hot().idxs,
@@ -833,12 +816,12 @@ fn the_lower_tail_constant_is_the_reciprocal_normal_percentile() {
     assert!((cdf - 0.99).abs() < 1e-7, "{cdf}");
 }
 
-/// A dark where 10% of the pixels run hot — an uncooled sensor's warm population — is held to the
+/// A dark where 10% of the pixels run hot (an uncooled sensor's warm population) is held to the
 /// cap, its brightest kept. Gaussian noise of σ 0.001 on a level of 0.01, and every tenth pixel
-/// `0.02 + 0.01·k` hotter for the `k`-th: 20σ and up, each 10σ above the one before. The lower tail
-/// sees noise alone, so σ comes out near 0.001 and the 5σ cut near 0.005 above the median: all 410
-/// stand above it, past the 64 a color of 4096 photosites keeps, whose 1% is 40. The 64 kept are
-/// the last 64, and the summary says the color reached its cap.
+/// `0.02 + 0.01·k` hotter for the `k`-th: 20σ and up, each 10σ above the one before. The lower
+/// tail sees noise alone, so σ comes out near 0.001 and the 5σ cut near 0.005 above the median:
+/// all 410 stand above it, past the 64 a color of 4096 photosites keeps, whose 1% is 40. The 64
+/// kept are the last 64, and the summary says the color reached its cap.
 #[test]
 fn a_dense_warm_population_is_held_to_the_cap() {
     let size = USize2::new(64, 64);
@@ -870,11 +853,11 @@ fn a_dense_warm_population_is_held_to_the_cap() {
     assert!(defects.at_hot_cap);
 }
 
-/// The ring's plane reads a planar dark exactly where a pixel sits, in the interior and in a corner
-/// where the ring is one quadrant; a third of the ring hot does not move it; and a frame too small
-/// for a ring gives none. The dark is `0.1 + 0.001·x + 0.002·y` on an RGGB mosaic of 40 × 40, every
-/// photosite of a color on the one plane, so the fit is the plane to f32 rounding of the samples
-/// (each within 2⁻²⁴ of its value) carried through the solve: 1e-6.
+/// The ring's plane reads a planar dark exactly where a pixel sits, in the interior and in a
+/// corner where the ring is one quadrant; a third of the ring hot does not move it; and a frame
+/// too small for a ring gives none. The dark is `0.1 + 0.001·x + 0.002·y` on an RGGB mosaic of
+/// 40 × 40, every photosite of a color on the one plane, so the fit is the plane to f32 rounding
+/// of the samples (each within 2⁻²⁴ of its value) carried through the solve: 1e-6.
 #[test]
 fn the_ring_plane_reads_the_level_at_the_pixel() {
     use crate::calibration::defect_map::ring_reference::RingReference;

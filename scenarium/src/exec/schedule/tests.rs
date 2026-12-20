@@ -35,9 +35,8 @@ fn reader_overflow_trips_the_debug_invariant() {
     );
 }
 
-/// The planner opens the output half too: a schedule it just filled carries a
-/// zeroed demand and reader column spanning the program's output pool, so no
-/// previous run's counts can survive into one the sweep has not touched.
+/// The planner opens the output half too: a schedule it just filled carries zeroed demand and
+/// reader columns spanning the output pool, so no previous run's counts survive.
 #[test]
 fn planning_resets_the_output_half_to_the_programs_pool() {
     let mut prog = ProgramBuilder::default();
@@ -72,8 +71,7 @@ fn planning_resets_the_output_half_to_the_programs_pool() {
 
 #[test]
 fn chain_orders_deps_before_consumers_and_schedules_all() {
-    // A → B → C (C sink). Every reachable node is scheduled — the planner is structural, so
-    // nothing is pruned as "cached" here.
+    // A → B → C (C sink). The planner is structural, so nothing is pruned as cached.
     let mut prog = ProgramBuilder::default();
     let a = prog.node().outputs(1).add();
     let b = prog.node().input(a.out(0)).outputs(1).add();
@@ -109,13 +107,12 @@ fn chain_orders_deps_before_consumers_and_schedules_all() {
         "a disabled verdict cannot hide an enabled dependency"
     );
     p.process_order.swap(0, 1);
-    // Back to what the planner actually wrote — not `default()`, the `Unvisited` fill.
+    // Back to what the planner wrote, not the `Unvisited` default.
     p.states[a.node_idx] = NodeState::Cut;
     p.validate(prog.program())
         .expect("restored to a valid plan");
 
-    // Scheduling a node and deciding its state are one act, so a state may not
-    // be decided for a node the schedule left out.
+    // A state may not be decided for a node the schedule left out.
     let dropped = p
         .process_order
         .pop()
@@ -127,8 +124,7 @@ fn chain_orders_deps_before_consumers_and_schedules_all() {
     );
     p.process_order.push(dropped);
 
-    // The validator reports corruption rather than faulting on it: a binding
-    // target past the last node must not index `seen_in_order` out of range.
+    // A binding target past the last node must not index `seen_in_order` out of range.
     let past_the_end = NodeIdx::from_idx(prog.program_mut().e_nodes.len());
     let b_input = prog.program()[b.node_idx].inputs.nth(0);
     prog.program_mut().inputs[b_input].binding = ExecBinding::Wire(OutputAddr {
@@ -140,7 +136,7 @@ fn chain_orders_deps_before_consumers_and_schedules_all() {
         format!("execution order contains an out-of-range node index: {past_the_end:?}")
     );
 
-    // Likewise for a set that no longer spans the program.
+    // Likewise a set that no longer spans the program.
     prog.program_mut().inputs[b_input].binding = a.out(0);
     p.root_flags_mut().reset(0, RootFlags::default());
     assert_eq!(
@@ -149,10 +145,9 @@ fn chain_orders_deps_before_consumers_and_schedules_all() {
     );
 }
 
-/// The other direction of the same invariant: reading a state the walk never
-/// settled is a broken schedule, so it fails loudly instead of answering as if
-/// the node were merely blocked. Checked on `input_missing`, the one such read
-/// that takes the column directly.
+/// Reading a state the walk never settled is a broken schedule and fails loudly instead of
+/// answering as if the node were blocked. Checked on `input_missing`, the one such read that takes
+/// the column directly.
 #[test]
 fn reading_an_unvisited_producer_panics() {
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -171,10 +166,9 @@ fn reading_an_unvisited_producer_panics() {
     );
 }
 
-/// What an input delivers is decided by its binding and its producer's
-/// state, and `input_missing` reads the same answer: a bound input follows
-/// its producer, a disabled producer leaves it unbound, and a blocked one
-/// blocks it.
+/// What an input delivers is decided by its binding and its producer's state, and `input_missing`
+/// reads the same answer: a bound input follows its producer, a disabled producer leaves it
+/// unbound, and a blocked one blocks it.
 #[test]
 fn delivery_follows_binding_and_producer_state() {
     fn answer<'a>(
@@ -224,9 +218,8 @@ fn delivery_follows_binding_and_producer_state() {
     );
 }
 
-/// An unbound input blocks its node only when the declaration called it required — and when it
-/// does, the verdict travels down every consumer. Optionality is the only difference between the
-/// two rows.
+/// An unbound input blocks its node only when the declaration called it required, and the verdict
+/// then travels down every consumer. Optionality is the only difference between the two rows.
 #[test]
 fn only_a_required_unbound_input_blocks_the_node_and_its_dependents() {
     for required in [true, false] {
@@ -307,9 +300,8 @@ fn explicit_seed_overrides_disabled_dependency_for_this_run() {
 #[test]
 #[should_panic(expected = "a compiled program is acyclic")]
 fn a_dependency_cycle_is_a_broken_contract() {
-    // A binds B, B binds A (A sink) — the planner must stop, not loop.
-    // The forward reference is spelled by index, since the node it names
-    // does not exist until the line after.
+    // A binds B, B binds A (A sink); the planner must stop, not loop. The forward reference is
+    // spelled by index, as the node it names does not exist yet.
     let at = |node_idx: usize| {
         ExecBinding::Wire(OutputAddr {
             node_idx: NodeIdx::from_idx(node_idx),
@@ -325,15 +317,14 @@ fn a_dependency_cycle_is_a_broken_contract() {
 
 #[test]
 fn node_seed_schedules_only_its_cone_and_pins_it() {
-    // A → B → C (C sink). Seeding node B (by authoring id) schedules only [A, B] — C is upstream
-    // of nothing seeded — and records B as both a root and a seeded node. B's output has no
-    // scheduled consumer.
+    // A → B → C (C sink). Seeding B schedules only [A, B] and records B as both a root and a
+    // seeded node. B's output has no scheduled consumer.
     let mut prog = ProgramBuilder::default();
     let a = prog.node().outputs(1).add();
     let b = prog.node().input(a.out(0)).outputs(1).add();
     let c = prog.node().sink().input(b.out(0)).outputs(1).add();
 
-    // One planner and one schedule across the calls below: each plan must start from nothing.
+    // One planner and schedule across the calls below: each plan must start from nothing.
     let mut planner = Planner::default();
     let mut p = RunSchedule::default();
     planner
@@ -355,8 +346,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
         "C is upstream of nothing seeded, so the walk never reached it"
     );
 
-    // The same seed named twice is still one root: the seed pass marks, it
-    // does not append.
+    // The same seed named twice is still one root.
     let seeds = RunSeeds::nodes(vec![b.program_id, b.program_id]);
     planner
         .plan(prog.program(), &seeds, &mut p)
@@ -373,8 +363,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
         "and schedules the same cone"
     );
 
-    // Seeds named against the program's order still list their roots ascending, with no sinks or
-    // event sources to sweep.
+    // Seeds named against the program's order still list their roots ascending.
     let seeds = RunSeeds::nodes(vec![b.program_id, a.program_id]);
     planner
         .plan(prog.program(), &seeds, &mut p)
@@ -382,8 +371,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
     assert_eq!(p.roots().collect::<Vec<_>>(), [a.node_idx, b.node_idx]);
     assert_eq!(p.seeded_roots(), vec![a.node_idx, b.node_idx]);
 
-    // Node seeds combine with sinks: the same seed plus `sinks` schedules
-    // everything, and B stays seeded.
+    // Node seeds combine with sinks: the same seed plus `sinks` schedules everything.
     let seeds = RunSeeds {
         program_ids: vec![b.program_id],
         ..RunSeeds::sinks()
@@ -394,8 +382,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
     assert_eq!(p.process_order, [a, b, c].map(|node| node.node_idx));
     assert_eq!(p.seeded_roots(), vec![b.node_idx]);
 
-    // Seeding the sink itself is the case two root passes reach one node: the seed pass marks C
-    // seeded, then the sinks sweep marks it a root again. The second visit must *add* to what the
+    // Seeding the sink itself reaches C in two root passes; the second must add to what the
     // first left, so C is listed once and stays seeded.
     let seeds = RunSeeds {
         program_ids: vec![c.program_id],
@@ -415,8 +402,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
         "the sinks sweep must not drop the seed the node already carried"
     );
 
-    // A seed id absent from the program is inconsistent caller state — a hard failure,
-    // not a silent skip.
+    // A seed id absent from the program is inconsistent caller state: a hard failure.
     let bogus = ProgramId::from(NodeId::from_u128(0xdead_beef));
     let seeds = RunSeeds::nodes(vec![bogus]);
     let err = planner.plan(prog.program(), &seeds, &mut p).unwrap_err();
@@ -458,8 +444,7 @@ fn an_event_seed_roots_its_subscribers_and_an_event_source_roots_its_emitter() {
     assert_eq!(plan.event_source_roots(), vec![emitter.node_idx]);
     assert_eq!(plan.process_order, [emitter].map(|node| node.node_idx));
 
-    // Seeded *and* an event source: the two properties are independent, so a
-    // node reached as both keeps both — one root carrying two facts.
+    // Seeded and an event source: the properties are independent, so one root carries both.
     planner
         .plan(
             prog.program(),

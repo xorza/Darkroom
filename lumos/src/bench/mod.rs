@@ -1,19 +1,18 @@
 //! The criterion benches, which `benches/lumos.rs` runs: `cargo bench-all`.
 //!
-//! Two kinds, and every bench is one: `atomic`, one operation on the unit production gives it (a
-//! tile, a stamp, a row, a pixel's stack of frames, or the frame an operation takes whole);
-//! `integration`, one pipeline stage on a 24 MP frame or a set of them, or a public entry point
-//! run end to end from the files of a session (`integration/pipeline/…`).
+//! Two kinds: `atomic`, one operation on the unit production gives it (a tile, a row, a pixel's
+//! stack of frames, or the frame an operation takes whole); `integration`, one pipeline stage on a
+//! 24 MP frame or a set of them, or a public entry point run end to end from the files of a
+//! session (`integration/pipeline/…`).
 //!
-//! Every bench has one shape. A group is one module at one `common::bench::Scale`, named
-//! `<kind>/<area>/<module>`, with `/frame` added for a frame-sized atomic group. A group over a
-//! set of frames takes `Scale::Slow` with its slowest bench's measured iteration. A bench is one
-//! operation, its id `<operation>/<variant>` and its parameter the input (a length, a side, a
-//! count, a matrix shape or a scene), and its throughput the elements one iteration processes. A
-//! bench builds its input inside its `bench_function` closure, so a filter that skips it skips its
-//! setup too. Nothing but the operation is timed: one that changes its input in place takes a
-//! fresh copy through `iter_batched_ref`, one that consumes it a fresh copy through
-//! `iter_batched`, and one that returns a frame drops it through `iter_with_large_drop`.
+//! A group is one module at one `common::bench::Scale`, named `<kind>/<area>/<module>`, with
+//! `/frame` added for a frame-sized atomic group. A group over a set of frames takes
+//! `Scale::Slow` with its slowest bench's measured iteration. A bench's id is
+//! `<operation>/<variant>`, its parameter the input and its throughput the elements one iteration
+//! processes. A bench builds its input inside its `bench_function` closure, so a filter that
+//! skips it skips its setup too. Only the operation is timed: one that changes its input in place
+//! takes a fresh copy through `iter_batched_ref`, one that consumes it through `iter_batched`, and
+//! one that returns a frame drops it through `iter_with_large_drop`.
 
 pub(crate) mod files;
 pub(crate) mod fixture;
@@ -26,13 +25,12 @@ use crate::{
     math, memory, noise, pipeline, registration, star_detection,
 };
 
-/// The bytes of `available` a run plans to commit, as the pipeline computes it: for the memory
-/// budget's integration test, which holds a run's peak to it.
+/// The bytes of `available` a run plans to commit, as the pipeline computes it, for the memory
+/// budget's integration test.
 pub fn usable_memory(available: u64) -> u64 {
     memory::usable(available)
 }
 
-/// Every bench, atomic first, a top-level module at a time.
 pub fn run(c: &mut Criterion) {
     math::bench::atomic(c);
     noise::bench::atomic(c);

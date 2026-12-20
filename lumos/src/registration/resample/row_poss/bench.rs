@@ -1,6 +1,6 @@
-//! The source position of every pixel of one output row, which the warp evaluates once a row for
-//! every reader of it, a row a task on the global pool: under a similarity, which takes the
-//! affine path, under a homography, and under a similarity with a SIP correction.
+//! The source position of every pixel of one output row, evaluated once a row for every reader, a
+//! row a task on the global pool: under a similarity (affine path), a homography, and a similarity
+//! with a SIP correction.
 
 use std::cell::OnceCell;
 

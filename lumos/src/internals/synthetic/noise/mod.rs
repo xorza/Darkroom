@@ -1,21 +1,16 @@
-//! Physical sensor-noise model, expressed in lumos' normalized full-well units.
+//! Physical sensor-noise model in normalized full-well units: `1.0` is the sensor's full well and a
+//! value `v` is `v * full_well_e` electrons.
 //!
-//! lumos pixels are normalized flux in `[0, 1]` where `1.0` == sensor full well. Real
-//! sensors accumulate discrete photo-electrons, so the noise is Poisson shot noise on the
-//! collected charge plus Gaussian read noise. Modeling it physically (and converting back to
-//! normalized units) is what makes a source's SNR mean what the detector's thresholds assume.
-//! A fixture that wants one constant σ instead uses `patterns::add_gaussian_noise`.
-//!
-//! Conversion: a normalized value `v` corresponds to `v * full_well_e` electrons.
+//! Noise is Poisson shot noise on the collected charge plus Gaussian read noise, which makes a
+//! source's SNR mean what the detector's thresholds assume. A fixture that wants one constant σ
+//! uses `patterns::add_gaussian_noise`.
 
 use crate::internals::test_rng::TestRng;
 use common::Libm;
 
-/// Draw a Poisson sample with mean `lambda` using `rng`.
-///
-/// Knuth's multiplicative method for `lambda < 30`; a Gaussian approximation
-/// `N(λ, λ)` (clamped ≥ 0, rounded) above that, where the two distributions agree to
-/// well under a percent and Knuth's loop would run ~λ iterations per sample.
+/// Draws a Poisson sample with mean `lambda`: Knuth's multiplicative method below 30, above it a
+/// Gaussian `N(λ, λ)` (clamped ≥ 0, rounded), which agrees to well under a percent and avoids
+/// Knuth's ~λ loop iterations per sample.
 fn poisson(rng: &mut TestRng, lambda: f32) -> f32 {
     if lambda <= 0.0 {
         return 0.0;
@@ -40,11 +35,8 @@ fn poisson(rng: &mut TestRng, lambda: f32) -> f32 {
     }
 }
 
-/// Apply Poisson shot noise to a normalized signal in place.
-///
-/// Each pixel `v` is treated as `v * full_well_e` electrons, resampled from a Poisson
-/// distribution, and converted back to normalized units. Mean is preserved in
-/// expectation; variance per pixel is `v / full_well_e`.
+/// Applies Poisson shot noise in place: each pixel `v` is resampled from Poisson(`v * full_well_e`)
+/// and converted back. The mean is preserved; the variance is `v / full_well_e`.
 pub(crate) fn apply_shot_noise(pixels: &mut [f32], full_well_e: f32, rng: &mut TestRng) {
     assert!(full_well_e > 0.0, "full_well_e must be positive");
     for p in pixels.iter_mut() {
@@ -62,7 +54,6 @@ pub(crate) struct ReadNoise {
 }
 
 impl ReadNoise {
-    /// Add the noise to a normalized signal in place.
     pub(crate) fn add_to(self, pixels: &mut [f32], rng: &mut TestRng) {
         let Self {
             sigma_e: read_noise_e,
@@ -89,7 +80,6 @@ pub(crate) struct DarkCurrent {
 }
 
 impl DarkCurrent {
-    /// Add the pedestal to a normalized signal in place.
     pub(crate) fn add_to(self, pixels: &mut [f32], rng: &mut TestRng) {
         let Self {
             e_per_s: dark_current_e_per_s,

@@ -12,17 +12,16 @@ use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::metadata::calibration_state::CalibrationState;
 
-/// The additive masters taken from each frame of a calibration stack, in order — a flat's bias,
-/// then the dark signal of its flat-dark matched to the flat's own exposure and temperature, so the
-/// multiplicative normalization scales the flat's own signal — each checked against the role of
-/// the frames it is taken from, with the parts it removes.
+/// The additive masters taken from each frame of a calibration stack, in order (a flat's bias,
+/// then the dark signal of its flat-dark matched to the flat's own exposure and temperature, so
+/// the multiplicative normalization scales the flat's own signal), each checked against the role
+/// of the frames it is taken from, with the parts it removes.
 ///
 /// A light's [`calibrate`](crate::CalibrationMasters::calibrate) removes the same two parts through
-/// the same [`Subtraction`]: a bias as it stands, and a bias-removed dark scaled to the light.
+/// the same [`Subtraction`].
 #[derive(Debug, Clone)]
 pub(crate) struct MasterSubtraction<'a> {
     subtractors: ArrayVec<Subtractor<'a>, 2>,
-    /// `NO_DATA` where a subtractor holds no measurement, found once for every frame.
     imposed: Option<PixelFlags>,
 }
 

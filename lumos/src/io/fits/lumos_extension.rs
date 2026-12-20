@@ -62,7 +62,6 @@ impl LumosExtension {
         }
     }
 
-    /// The `LUMOSFMT` this reader takes.
     pub(crate) const fn format(self) -> &'static str {
         match self {
             Self::Flags => FLAGS_FORMAT,
@@ -73,7 +72,6 @@ impl LumosExtension {
         }
     }
 
-    /// The `LUMOSVER` this reader takes.
     pub(crate) const fn version(self) -> i64 {
         match self {
             Self::Flags => FLAGS_VERSION,

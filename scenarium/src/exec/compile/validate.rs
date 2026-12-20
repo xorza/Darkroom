@@ -1,9 +1,6 @@
-//! Compile-owned validation of the finished artifact.
-//!
-//! The walk constructs the artifact, then this stage checks it while the
-//! authoring [`Library`] is still in hand. Keeping that dependency here means
-//! the installed [`CompiledGraph`] knows neither the compiler nor the library;
-//! it owns runtime data and queries only.
+//! Compile-owned validation of the finished artifact, while the authoring [`Library`] is still in
+//! hand. Keeping that dependency here means the installed [`CompiledGraph`] knows neither the
+//! compiler nor the library.
 
 use common::is_debug;
 
@@ -13,15 +10,12 @@ use crate::exec::compile::compiled_graph::ExecBinding;
 use crate::exec::compile::error::{CompiledGraphValidationError, PortPool};
 use crate::library::Library;
 
-/// Self-consistency of a freshly linked artifact against the library it was
-/// compiled from. The source graph is gone after lowering, so this validates
-/// each execution node against its function and checks the linked ranges and
-/// addresses.
+/// Self-consistency of a freshly linked artifact against the library it was compiled from:
+/// each execution node against its function, plus the linked ranges and addresses.
 pub(super) fn validate(
     compiled: &CompiledGraph,
     library: &Library,
 ) -> Result<(), CompiledGraphValidationError> {
-    // The ids are the nodes' side index, which a lookup binary-searches.
     assert_eq!(
         compiled.program_ids.len(),
         compiled.e_nodes.len(),
@@ -48,7 +42,6 @@ pub(super) fn validate(
                     func_id,
                 })?,
         };
-        // The same two questions asked of each of the three pools.
         let arity = |pool| CompiledGraphValidationError::Arity {
             program_id: *program_id,
             pool,
@@ -78,8 +71,7 @@ pub(super) fn validate(
             .get_span(e_node.events)
             .ok_or_else(|| range(PortPool::Event))?;
 
-        // Unreachable while the walk mints every subscriber from a successful placement lookup;
-        // kept as the backstop.
+        // Unreachable while the walk mints every subscriber from a successful placement lookup.
         for e_event in events {
             let subscribers = compiled
                 .subscribers
@@ -98,8 +90,8 @@ pub(super) fn validate(
 
         for e_input in inputs {
             if let ExecBinding::Wire(e_addr) = &e_input.binding {
-                // Unreachable while the lowering mints every address from a successful
-                // placement lookup; kept as the backstop.
+                // Unreachable while the lowering mints every address from a successful placement
+                // lookup.
                 let target_e_node = compiled.e_nodes.get(e_addr.node_idx).ok_or(
                     CompiledGraphValidationError::MissingBindingTarget {
                         program_id: *program_id,

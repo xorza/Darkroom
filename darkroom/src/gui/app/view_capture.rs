@@ -18,9 +18,8 @@ pub(crate) enum CaptureTarget {
     Png(PathBuf),
 }
 
-/// A capture waiting on its screenshot: asked of the frame once, then delivered when the image
-/// of its ask lands. A frame's image comes a frame or more after the ask, so the target waits
-/// here.
+/// A capture waiting on its screenshot, asked of the frame once. The image lands a frame or more
+/// after the ask, so the target waits here.
 #[derive(Debug)]
 pub(crate) struct ViewCapture {
     target: CaptureTarget,
@@ -35,17 +34,14 @@ impl ViewCapture {
         }
     }
 
-    /// Ask `ui`'s frame for an image of the whole window, once.
     pub(crate) fn ask(&mut self, ui: &mut Ui) {
         self.asked.ask(ui, None);
     }
 
-    /// What this capture's ask got, once it got it.
     pub(crate) fn landed<'c>(&self, ui: &'c Ui) -> Option<Landed<'c>> {
         self.asked.landed(ui)
     }
 
-    /// Put what landed where the target says.
     pub(crate) fn deliver(
         self,
         landed: Landed<'_>,

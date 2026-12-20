@@ -212,13 +212,12 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
     );
 }
 
-/// The frame that first draws a viewer frames it in one pass against the pane it was handed,
-/// at the full texture's size, with the thumbnail standing in. The full texture lands on a
-/// later frame, and the framing does not move when it does.
+/// The frame that first draws a viewer frames it in one pass against the pane it was handed, at the
+/// full texture's size, with the thumbnail standing in; the framing doesn't move when the full
+/// texture lands later.
 ///
-/// The pane is a parameter because a viewer cannot measure itself: its own widget is at most
-/// one pass old, and a tab switch destroys it. The dock measures its content area instead, so
-/// the scale and the zoom readout never arrive a frame behind.
+/// The pane is a parameter because a viewer cannot measure itself: its own widget is at most one
+/// pass old, and a tab switch destroys it, so the dock measures the content area instead.
 #[test]
 fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
     let mut h = Harness::builder(UVec2::ONE).mono().build();
@@ -238,9 +237,8 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
     let mut preferences = ViewerPreferences::default();
     let mut viewer = ImageViewer::new(node);
     let pane = Some(Vec2::new(800.0, 600.0));
-    // The record closure runs once per pass, so counting it is what
-    // says the frame settled in one — palantir keeps its pass structure
-    // to itself, and `FrameReport` does not name it.
+    // The record closure runs once per pass, so counting it says the frame settled in one;
+    // `FrameReport` doesn't name the pass structure.
     let passes = Cell::new(0u32);
     let mut frame = |h: &mut Harness, viewer: &mut ImageViewer, store: &PreviewStore| {
         h.frame(|ui| {

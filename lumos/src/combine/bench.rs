@@ -1,8 +1,7 @@
-//! A set of 30 aligned lights combined into the stacked product with its standard quality planes,
-//! as `stack_stored_frames` combines the frames a run stores: under the light preset with the
-//! frames resident, and spilled on the memory of an 8 GiB machine, which a 30-frame 24 MP set
-//! does not fit, read from the page cache and, where the system can drop a file's pages, from the
-//! disk; and under every rejection the configuration offers, resident.
+//! 30 aligned lights combined into the stacked product with its standard quality planes, as
+//! `stack_stored_frames` does: under the light preset resident and spilled (on the memory of an 8
+//! GiB machine, which a 30-frame 24 MP set does not fit; from the page cache and, where the system
+//! can drop a file's pages, from disk), and under every rejection, resident.
 
 use std::cell::OnceCell;
 use std::time::Duration;

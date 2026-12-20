@@ -10,7 +10,7 @@ use glam::USizeVec2;
 
 use crate::color::pixel_sample::PixelSample;
 
-/// A runtime-format image backed by tightly packed, typed interleaved pixels.
+/// A runtime-format image of tightly packed, typed interleaved pixels.
 #[derive(Clone, Debug)]
 pub struct InterleavedImage {
     pixels: ImagePixels,
@@ -26,7 +26,6 @@ impl InterleavedImage {
         self.pixels.bytes()
     }
 
-    /// The pixel at `pos` in this image's own sample type, or `None` outside the image.
     pub fn sample(&self, pos: USizeVec2) -> Option<PixelSample> {
         self.pixels.sample(pos)
     }
@@ -41,7 +40,6 @@ impl InterleavedImage {
         self.pixels.bytes_mut()
     }
 
-    /// An image of `desc` with every sample zero: black, and transparent where it has alpha.
     pub fn new_zeroed(desc: InterleavedDesc) -> Self {
         Self {
             pixels: ImagePixels::new_zeroed(desc.color_format(), desc.size()),
@@ -78,7 +76,6 @@ impl InterleavedImage {
         }
     }
 
-    /// This image in `color_format`: itself when the format already matches.
     #[must_use]
     pub fn convert(self, color_format: ColorFormat) -> Self {
         if self.desc().color_format() == color_format {
@@ -127,7 +124,6 @@ impl InterleavedImage {
         }
     }
 
-    /// The `N` channel planes of an image whose format is `N` channels of `T`.
     pub(crate) fn planes<T: Stored<N>, const N: usize>(
         &self,
     ) -> Result<[Buffer2<T>; N], PlanesError> {
@@ -165,13 +161,11 @@ impl InterleavedImage {
     }
 }
 
-/// The one channel of `pixels` as a unit `f32` plane.
 fn mono_planes<T: Sample>(pixels: &Buffer2<[T; 1]>) -> PlanarImage {
     let [plane] = pixels.channel_planes(T::to_unit);
     PlanarImage::new_mono(plane)
 }
 
-/// The first three channels of `pixels` as unit `f32` planes.
 fn rgb_planes<T: Sample, const N: usize>(pixels: &Buffer2<[T; N]>) -> PlanarImage {
     PlanarImage::new_rgb(pixels.channel_planes::<f32, 3>(T::to_unit))
 }
@@ -185,8 +179,8 @@ const fn planes_refused<T: Stored<N>, const N: usize>(desc: InterleavedDesc) -> 
 }
 
 /// The public face of [`InterleavedImage::from_planes`], [`InterleavedImage::planes`] and
-/// [`InterleavedImage::into_planes`] for one format, spelled per type because the bound that
-/// unifies them names crate-private storage.
+/// [`InterleavedImage::into_planes`] for one format, spelled per type because the bound
+/// that unifies them names crate-private storage.
 macro_rules! planar_conversions {
     ($($n:literal $t:ty),+ $(,)?) => {
         $(

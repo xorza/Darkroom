@@ -1,7 +1,7 @@
 use super::*;
 
 /// Which nodes a plan blocks for want of a required input, and which it clears, as one edit of
-/// the sample (`get_a`, `get_b` → `sum`; `sum`, `get_b` → `mult` → `Print`) changes them:
+/// the sample (`get_a`, `get_b` -> `sum`; `sum`, `get_b` -> `mult` -> `Print`) changes them:
 ///
 /// - `sum[0]` unbound blocks `sum`, and the verdict travels down `mult` and `Print`; `get_a`,
 ///   read by nothing left, is never reached, and `get_b` still stands.
@@ -49,7 +49,7 @@ async fn a_missing_required_input_blocks_its_node_and_every_consumer() {
 }
 
 /// A run names the exact port that failed rather than the node as a whole, and the verdict is
-/// stable: what *runs* can differ as pure nodes start reusing their cache, but the missing set
+/// stable: what runs can differ as pure nodes start reusing their cache, but the missing set
 /// cannot flap.
 #[tokio::test]
 async fn a_run_names_the_missing_port_and_the_verdict_holds_across_runs() {
@@ -69,17 +69,16 @@ async fn a_run_names_the_missing_port_and_the_verdict_holds_across_runs() {
 }
 
 /// Executing counterpart: an optional bind to a gated upstream gates the consumer chain, so the
-/// executor never reads the absent output (else the worker panics in `collect_inputs` with
-/// "missing output values"). The planned-only siblings above never execute, so can't catch it.
+/// executor never reads the absent output (else the worker panics in `collect_inputs`). The
+/// planned-only siblings above never execute, so can't catch it.
 #[tokio::test]
 async fn optional_bind_to_gated_upstream_is_gated() {
     let mut e = TestEngine::over(TestGraph::sample());
     e.edit(|g| {
         // sum's required input[0] unbound → sum missing-required → gated.
         g.unbind("sum", 0);
-        // mult[0] (required) gets a real value; mult[1] is the only bind to
-        // the gated sum and is *optional*, so this exercises optional-bind
-        // propagation specifically. mult and print end up gated.
+        // mult[0] (required) gets a real value; mult[1] is the only bind to the gated sum and is
+        // optional, exercising optional-bind propagation. mult and print end up gated.
         g.wire("get_b", "mult");
         g.wire("sum", ("mult", 1));
         g.edit_func("mult", |func| func.ports.inputs[1].required = false);

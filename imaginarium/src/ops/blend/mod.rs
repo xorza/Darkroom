@@ -34,7 +34,6 @@ pub enum BlendMode {
 }
 
 impl BlendMode {
-    /// Every mode, in the picker's order.
     pub const ALL: [Self; 6] = [
         Self::Normal,
         Self::Add,
@@ -44,7 +43,6 @@ impl BlendMode {
         Self::Overlay,
     ];
 
-    /// The name a document saves and a picker shows.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Normal => "Normal",
@@ -75,7 +73,6 @@ impl FromStr for BlendMode {
 /// Parameters for image blending.
 #[derive(Debug, Clone, Copy)]
 pub struct Blend {
-    /// How a source channel combines with the destination's.
     pub mode: BlendMode,
     /// The mix of the blended value over `dst` on `[0, 1]`: 0 is `dst`, 1 the blended value.
     pub alpha: f32,
@@ -118,9 +115,8 @@ impl Blend {
         self
     }
 
-    /// Blends `src` (the top layer) over `dst` (the bottom one) into `output`,
-    /// on the CPU. An alpha channel, where the format has one, is always mixed
-    /// by `alpha` alone — the blend mode applies to the color channels.
+    /// Blends `src` (the top layer) over `dst` (the bottom one) into `output` on the CPU. An alpha
+    /// channel is always mixed by `alpha` alone; the mode applies to the color channels.
     ///
     /// # Panics
     /// Panics unless all three images share a descriptor.
@@ -133,8 +129,7 @@ impl Blend {
         cpu::apply(*self, src, dst, output);
     }
 
-    /// Blends `src` over `dst` into `output` on the GPU, as [`Self::apply_cpu`]
-    /// does.
+    /// Blends `src` over `dst` into `output` on the GPU, as [`Self::apply_cpu`] does.
     ///
     /// # Panics
     /// Panics unless all three images share a descriptor.
@@ -180,8 +175,7 @@ pub(crate) mod internals {
 mod tests {
     use crate::ops::blend::{BlendMode, UnknownBlendMode};
 
-    /// The names documents hold, each parsing back to its mode, in the picker's order; another
-    /// name, a case changed, is refused.
+    /// Each name parses back to its mode; any other, a changed case included, is refused.
     #[test]
     fn each_name_parses_back_to_its_mode() {
         assert_eq!(

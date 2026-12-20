@@ -27,8 +27,8 @@ impl Debug for UnionFind {
 
 impl UnionFind {
     /// Start a labeling of at most `capacity` provisional labels. The parent table only grows; an
-    /// entry is written by [`Self::make_set`] before anything reads it, so stale entries from an
-    /// earlier labeling are never seen.
+    /// entry is written by [`Self::make_set`] before anything reads it, so stale entries are never
+    /// seen.
     pub(super) fn reset(&mut self, capacity: usize) {
         if self.parent.len() < capacity {
             self.parent.resize_with(capacity, || AtomicU32::new(0));

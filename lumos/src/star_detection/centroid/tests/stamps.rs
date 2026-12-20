@@ -7,8 +7,8 @@ use crate::star_detection::centroid::stamp::{StampFit, sigma_from_moments};
 
 /// The σ seed is the stamp's second moment about the centre, `σ² = Σw·r² / Σw / 2`: on a centred
 /// Gaussian truncated to the stamp's ±10 px it is S₂ / S with S = Σᵢ m(i), S₂ = Σᵢ i²·m(i), `m(i)`
-/// the profile's mean over pixel `i` — the box adds its 1/12, the truncation under-reports σ, the
-/// more the wider the star — and a wider star seeds wider.
+/// the profile's mean over pixel `i` (the box adds its 1/12, the truncation under-reports σ, the
+/// more the wider the star), and a wider star seeds wider.
 ///
 /// Each f32 sample is off by at most ε of its value ≤ 1.1 (the profile, then the add onto the
 /// sky); over 441 samples with |r²/2 − σ²| ≤ 100 that moves σ² by ≤ 441 · ε · 100 / Σw, and σ by
@@ -67,8 +67,8 @@ fn extract(pixels: &Buffer2<f32>, pos: DVec2, radius: usize) -> Option<StampFit>
 /// `r`, the position within it, and its brightest sample, unweighted without a noise model. On a
 /// flat 0.5 with 0.9 at (32, 32): radius 5 about (32, 32) starts at (27, 27) and holds 121
 /// samples; radius 2 starts at (30, 30) with 25; (32.3, 32.7) rounds to (32, 33), so it starts at
-/// (30, 31) and sits at (2.3, 1.7) within it. A stamp past the frame's edge is none — the edges
-/// are `valid_stamp_position_covers_boundaries_and_rounding`'s to pin.
+/// (30, 31) and sits at (2.3, 1.7) within it. A stamp past the frame's edge is none; the edges are
+/// `valid_stamp_position_covers_boundaries_and_rounding`'s to pin.
 #[test]
 fn a_stamp_is_the_square_about_the_rounded_position() {
     let mut pixels = Buffer2::new_filled((64, 64), 0.5f32);
@@ -141,7 +141,7 @@ fn stamp_too_small_for_the_parameter_count_is_rejected() {
     );
 }
 
-/// A sky the map left in the residual — a flat pedestal Δ — stays in the flux under `GlobalMap` and
+/// A sky the map left in the residual (a flat pedestal Δ) stays in the flux under `GlobalMap` and
 /// comes out under `LocalAnnulus`.
 ///
 /// The star is σ = 1.5 on a matched stamp, r = 7. Its annulus runs from 15 to 22 px, past 99% of a
@@ -260,7 +260,7 @@ fn the_annulus_reads_the_sky_around_the_star() {
 }
 
 /// The seed must respect the ceiling it is handed, because the optimizer clamps to that same
-/// bound on its first iteration — seeding above it just spends an iteration being pulled back.
+/// bound on its first iteration.
 #[test]
 fn sigma_seed_honours_its_ceiling() {
     // The sums a flat 21x21 patch one unit above the sky produces about its centre: every pixel
@@ -282,7 +282,6 @@ fn sigma_seed_honours_its_ceiling() {
     assert_eq!(narrow, 4.0);
     assert_ne!(narrow, wide, "the ceiling has to change the answer");
 
-    // No signal above the sky leaves the moment undefined, so the seed falls back rather than
-    // dividing by zero.
+    // No signal above the sky leaves the moment undefined, so the seed falls back.
     assert_eq!(sigma_from_moments(0.0, 0.0, 15.0), 2.0);
 }

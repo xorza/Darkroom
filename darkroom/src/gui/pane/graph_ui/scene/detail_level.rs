@@ -7,8 +7,7 @@ use palantir::Visibility;
 /// ([SNodePanel](https://dev.epicgames.com/documentation/unreal-engine/API/Editor/GraphEditor/SNodePanel))
 /// and a pin draws its low-detail look at the low ones
 /// ([SGraphPin](https://dev.epicgames.com/documentation/unreal-engine/API/Editor/GraphEditor/SGraphPin)).
-/// Everything else is laid out and not painted, so a node's size and its ports' centers, which
-/// the canvas reads back from what it recorded, stay as they are.
+/// The rest is laid out and not painted, so a node's size and its ports' centers stay as they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DetailLevel {
     Full,

@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-/// The color of a photosite's filter. Its [`idx`](Self::idx) is its slot in a per-color
-/// array: red 0, green 1, blue 2.
+/// The color of a photosite's filter; its [`idx`](Self::idx) is its slot in a per-color array:
+/// red 0, green 1, blue 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CfaColor {
     Red,
@@ -12,7 +12,6 @@ pub enum CfaColor {
 }
 
 impl CfaColor {
-    /// The color's slot in a per-color array.
     #[inline(always)]
     pub const fn idx(self) -> usize {
         match self {
@@ -22,7 +21,6 @@ impl CfaColor {
         }
     }
 
-    /// The color in slot `idx`, or `None` past blue.
     pub const fn from_idx(idx: usize) -> Option<Self> {
         match idx {
             0 => Some(Self::Red),

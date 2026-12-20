@@ -10,12 +10,10 @@ pub(crate) enum PaneKind {
     Viewer,
     Inspector,
     Preferences,
-    /// The commands and the canvas's gestures, each with its keys.
     Reference,
 }
 
 impl PaneKind {
-    /// The name the kind's menu row and its tab show.
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Viewer => "Viewer",
@@ -25,8 +23,7 @@ impl PaneKind {
         }
     }
 
-    /// The tab the kind shows: the viewer that follows the active preview, the inspector that
-    /// follows the selection.
+    /// The tab the kind shows: the following viewer, the selection's inspector.
     pub(crate) const fn tab(self) -> TabRef {
         match self {
             Self::Viewer => TabRef::Viewer(ViewTarget::Active),

@@ -8,7 +8,6 @@ use imaginarium::{ColorFormat, InterleavedImage};
 
 use crate::image::rgb::Rgb;
 
-/// The overlay palette.
 pub(crate) const GREEN: Rgb = rgb(0.0, 1.0, 0.0);
 pub(crate) const RED: Rgb = rgb(1.0, 0.2, 0.2);
 pub(crate) const BLUE: Rgb = rgb(0.3, 0.3, 1.0);

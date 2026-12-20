@@ -10,21 +10,16 @@ use std::str::FromStr;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Clamp {
-    /// The result whole, below black and past white.
     None,
-    /// The result held at black from below.
     Black,
-    /// The result held to `[black, white]`.
     BlackAndWhite,
 }
 
 impl Clamp {
     pub const DEFAULT: Self = Self::Black;
 
-    /// Every clamp, in the picker's order.
     pub const ALL: [Self; 3] = [Self::None, Self::Black, Self::BlackAndWhite];
 
-    /// The name a document saves and a picker shows.
     pub const fn name(self) -> &'static str {
         match self {
             Self::None => "None",
@@ -33,7 +28,7 @@ impl Clamp {
         }
     }
 
-    /// The least result the clamp keeps: black, or `−∞` where it holds no black.
+    /// The least result kept: black, or `−∞` where the clamp holds no black.
     pub(crate) const fn low(self) -> f32 {
         match self {
             Self::None => f32::NEG_INFINITY,
@@ -41,8 +36,8 @@ impl Clamp {
         }
     }
 
-    /// The greatest result the clamp keeps over a range whose white is `max`: `max`, or `+∞` where
-    /// it holds no white.
+    /// The greatest result kept over a range whose white is `max`, or `+∞` where the clamp holds
+    /// no white.
     pub(crate) const fn high(self, max: f32) -> f32 {
         match self {
             Self::None | Self::Black => f32::INFINITY,
@@ -84,9 +79,8 @@ impl FromStr for Clamp {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    /// `value` held to `[low, high]` by compare-selects, `low > v ? low : v` and then
-    /// `v > high ? high : v`: the scalar references' hold, which keeps a NaN and a signed zero as
-    /// `simd`'s `max` and `min` keep them.
+    /// `value` held to `[low, high]` by compare-selects, `low > v ? low : v` then
+    /// `v > high ? high : v`, which keep a NaN and a signed zero as `simd`'s `max` and `min` do.
     #[inline]
     pub(crate) fn hold(value: f32, low: f32, high: f32) -> f32 {
         let value = if low > value { low } else { value };
@@ -98,8 +92,7 @@ pub(crate) mod internals {
 mod tests {
     use crate::ops::clamp::{Clamp, UnknownClamp};
 
-    /// The names documents hold, each parsing back to its clamp, in the picker's order; another
-    /// name, a case changed, is refused.
+    /// Each name parses back to its clamp; any other, a changed case included, is refused.
     #[test]
     fn each_name_parses_back_to_its_clamp() {
         assert_eq!(

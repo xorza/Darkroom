@@ -5,14 +5,13 @@ pub(crate) mod lanczos_lut;
 use common::Libm;
 use std::f64::consts::PI;
 
-/// `sinc(πx) · sinc(πx/a)` — the Lanczos kernel of half-width `a`, zero beyond it — in f64,
-/// rounded once to f32. Each `sin` reads its argument reduced exactly (see [`sin_pi`]), so the
-/// kernel's zeros at the integers are exact zeros; an f32 `sin(π·x)` reads the rounded product,
-/// which near those zeros, where the slope is largest, is off by up to 1e-6.
+/// `sinc(πx) · sinc(πx/a)`, the Lanczos kernel of half-width `a`, zero beyond it, in f64 rounded
+/// once to f32. Each `sin` reads its argument reduced exactly (see [`sin_pi`]), so the zeros at
+/// the integers are exact; an f32 `sin(π·x)` reads the rounded product, off by up to 1e-6 near
+/// those zeros where the slope is largest.
 ///
 /// One definition for both resamplers: [`lanczos_lut`] tabulates it, and `registration::resample`
-/// and `drizzle` read that table per tap. They are peer subsystems, so it lives here rather than
-/// in either of them.
+/// and `drizzle` read that table per tap. They are peer subsystems, so it lives here.
 #[inline]
 pub(crate) fn kernel(x: f32, a: f32) -> f32 {
     let x = f64::from(x.abs());

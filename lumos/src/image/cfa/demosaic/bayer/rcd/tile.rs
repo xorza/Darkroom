@@ -3,8 +3,8 @@
 //! A tile keeps its crop as the Bayer block's four phases, each a plane of half the crop's rows
 //! and columns. Every RCD stage works on the sites of one phase at a time, two columns apart in
 //! the crop and adjacent in their phase's plane, so a stage runs on [`F32_LANES`] sites at once
-//! over [`Isa`]. Each lane computes what a scalar stage computes for its site, op for op in the
-//! same order, so the output is the same bits.
+//! over [`Isa`]. Each lane computes what a scalar stage computes for its site, op for op, so the
+//! output is the same bits.
 
 use std::ops::Range;
 
@@ -19,10 +19,9 @@ use common::USize2;
 use glam::USizeVec2;
 use simd::{F32_LANES, F32x8, Isa, Kernel};
 
-/// A phase plane's rows, and the columns its sites take.
 const HALF: usize = TILE / 2;
-/// A phase plane's row: its sites, then room for the last vector of a row to read its whole
-/// width, and two columns past that, the stencils' reach.
+/// A phase plane's row: its sites, room for the last vector of a row to read its whole width, and
+/// two columns past that, the stencils' reach.
 const STRIDE: usize = HALF + F32_LANES + 2;
 const PLANE: usize = HALF * STRIDE;
 
@@ -34,16 +33,13 @@ const _: () = assert!(
 
 /// The working buffers of one tile, kept from tile to tile by the worker that holds it.
 ///
-/// A set of four planes holds one value per photosite of the crop, a plane per Bayer phase
-/// `2·(row parity) + col parity`, a crop row `r` at the plane's row `r/2`. The stages run on the
-/// crop as on a frame of its size. A cell no stage writes for this tile keeps what the last tile
-/// left: only pixels within [`INTERPOLATED_BORDER`] of the crop's edge read such cells, and the
-/// tile does not write those.
+/// Four planes hold one value per photosite of the crop, a plane per Bayer phase
+/// `2·(row parity) + col parity`, a crop row `r` at the plane's row `r/2`. A cell no stage writes
+/// for this tile keeps what the last tile left: only pixels within [`INTERPOLATED_BORDER`] of the
+/// crop's edge read such cells, and the tile does not write those.
 #[derive(Debug)]
 pub(super) struct Tile {
-    /// The crop's samples, balanced.
     cfa: [Vec<f32>; 4],
-    /// The vertical-against-horizontal direction map.
     vh_dir: [Vec<f32>; 4],
     /// At the red and blue sites, a plane per row parity: the low-pass filter, then the diagonal
     /// direction map.
@@ -60,11 +56,9 @@ pub(super) struct Tile {
     /// sites, a row `r` at `r % 3`.
     p_hpf: [Vec<f32>; 3],
     q_hpf: [Vec<f32>; 3],
-    /// One row of one color on its way out.
     line: Vec<f32>,
 }
 
-/// The stages over one tile's crop of `size`, run on the widest Isa the CPU has.
 #[derive(Debug)]
 struct Stages<'a> {
     tile: &'a mut Tile,
@@ -128,7 +122,6 @@ struct Vectors {
 }
 
 impl Tile {
-    /// The buffers of a tile of a frame of `pattern`.
     pub(super) fn new(pattern: BayerPattern) -> Self {
         let plane = || vec![0.0f32; PLANE];
         let row = || vec![0.0f32; STRIDE];
@@ -154,8 +147,7 @@ impl Tile {
         }
     }
 
-    /// The bytes one tile's buffers hold. Each pattern has four native phases among the twelve of
-    /// its three colors.
+    /// The bytes one tile's buffers hold.
     pub(super) const fn bytes() -> usize {
         ((4 + 4 + 2 + 3 * 4 - 4) * PLANE + (3 * 2 + 2 + 3 + 3) * STRIDE + TILE) * size_of::<f32>()
     }
@@ -724,7 +716,6 @@ impl<'a> Tap<'a> {
         }
     }
 
-    /// [`Tap::at`] each of `steps`, a crop row and a column step.
     #[inline(always)]
     fn all<const N: usize>(
         planes: [&'a [f32]; 4],
@@ -741,7 +732,6 @@ impl<'a> Tap<'a> {
         taps
     }
 
-    /// The photosites of the [`F32_LANES`] sites from plane column `j`.
     #[inline(always)]
     fn load<S: Isa>(self, isa: S, j: usize) -> S::F32 {
         isa.load_f32_at(self.row, j.wrapping_add_signed(self.offset))
@@ -846,7 +836,6 @@ const fn phase_color(pattern: BayerPattern, phase: usize) -> usize {
     pattern.color_at(USizeVec2::new(phase % 2, phase / 2)).idx()
 }
 
-/// Each of `taps` at the sites from plane column `j`.
 #[inline(always)]
 fn load_all<S: Isa, const N: usize>(isa: S, taps: [Tap<'_>; N], j: usize) -> [S::F32; N] {
     let mut values = [isa.splat_f32(0.0); N];
@@ -856,7 +845,6 @@ fn load_all<S: Isa, const N: usize>(isa: S, taps: [Tap<'_>; N], j: usize) -> [S:
     values
 }
 
-/// `planes` as [`Tap::at`] reads them.
 #[inline(always)]
 fn view<const N: usize>(planes: &[Vec<f32>; N]) -> [&[f32]; N] {
     let mut view: [&[f32]; N] = [&[]; N];
@@ -867,7 +855,6 @@ fn view<const N: usize>(planes: &[Vec<f32>; N]) -> [&[f32]; N] {
 }
 
 impl<'a> ColorSamples<'a> {
-    /// `planes` of the color, with its own samples at its own phases.
     #[inline(always)]
     fn fill(self, mut planes: [&'a [f32]; 4]) -> [&'a [f32]; 4] {
         for (phase, (plane, samples)) in planes.iter_mut().zip(self.cfa).enumerate() {

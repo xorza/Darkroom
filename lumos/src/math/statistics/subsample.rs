@@ -26,7 +26,6 @@ impl Subsample {
         }
     }
 
-    /// How many indices the sample takes.
     pub(crate) const fn count(self) -> usize {
         self.count
     }
@@ -42,9 +41,9 @@ impl Subsample {
     }
 
     /// The values of `len` pixels a statistic is taken from, `value` reading each: at most `cap`,
-    /// every `stride`-th of the `len − fill_count` pixels `is_fill` does not name, as a fill holds
-    /// no data. Fills arrive in regions — a mosaic edge, a coverage gap — so striding the plane
-    /// itself would draw its whole quota from one side of a frame that is masked down the other.
+    /// every `stride`-th of the `len − fill_count` pixels `is_fill` does not name. Fills arrive in
+    /// regions (a mosaic edge, a coverage gap), so striding the plane itself would draw its whole
+    /// quota from one side of a frame that is masked down the other.
     pub(crate) fn data_values(
         len: usize,
         fill_count: usize,
@@ -74,7 +73,6 @@ pub(crate) mod internals {
     use crate::math::statistics::subsample::Subsample;
 
     impl Subsample {
-        /// The sampled indices, in order.
         pub(crate) fn idxs(self) -> impl Iterator<Item = usize> {
             (0..self.count).map(move |k| self.idx(k))
         }

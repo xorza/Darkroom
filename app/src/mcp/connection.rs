@@ -1,14 +1,13 @@
 //! [`Connection`]: the server over a pair of byte streams, with a thread for each.
 //!
-//! One thread reads and answers everything but a call; the editor's thread runs the calls in turn;
-//! one thread writes; and the thread that serves waits for the client or the session to end.
-//! Nothing here waits for two things at once, so no async runtime is needed. Refused: tokio's
-//! stdin, a blocking read on a thread of its own that cannot be cancelled and can hang the
-//! runtime's shutdown ([`Stdin`](https://docs.rs/tokio/latest/tokio/io/struct.Stdin.html)).
+//! One thread reads and answers all but a call; the editor's thread runs the calls in turn; one
+//! thread writes; and the serving thread waits for the client or the session to end. Nothing waits
+//! for two things at once, so no async runtime is needed. Refused: tokio's stdin, a blocking read
+//! on a thread of its own that cannot be cancelled and can hang the runtime's shutdown
+//! ([`Stdin`](https://docs.rs/tokio/latest/tokio/io/struct.Stdin.html)).
 //!
-//! The one bound is [`UNANSWERED_MAX`], the requests not yet answered. The reader waits past it, so
-//! the client's pipe holds the rest; no queue holds more, so no send waits for a client that stops
-//! reading, and neither the editor nor its window does. Refused: an error past the bound, which
+//! The one bound is [`UNANSWERED_MAX`]. The reader waits past it, so the client's pipe holds the
+//! rest and no send waits for a client that stops reading. Refused: an error past the bound, which
 //! loses a request a moment's wait would serve.
 
 use std::collections::HashMap;
@@ -24,15 +23,14 @@ use crate::mcp::protocol::{
 use crate::mcp::server_end::{LeftOnDrop, ServerEnd, ServerEnds};
 use crate::mcp::session_thread::{SessionThread, Tasks};
 
-/// The requests the server holds without an answer. A client waits for most answers before it asks
-/// again; the few calls an agent makes at once stay under it.
+/// The requests the server holds without an answer; a client waits for most answers before it
+/// asks again.
 pub(crate) const UNANSWERED_MAX: usize = 16;
 
 /// The longest line read, far over any tool's input; a longer one is skipped to its end, so the
 /// line after it reads whole.
 const LINE_BYTES_MAX: usize = 1 << 20;
 
-/// Where the client's lines come from and the answers go.
 #[derive(Debug)]
 pub(crate) struct Connection<I, O> {
     pub(crate) input: I,
@@ -50,7 +48,7 @@ impl Connection<BufReader<Stdin>, BufWriter<Stdout>> {
 
 impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
     /// Serve `session`, whose end `ends` is told of, until the client leaves or the session ends,
-    /// and say which. A call that runs as the client leaves finishes, and the ones that wait are
+    /// and say which. A call that runs as the client leaves finishes and the ones that wait are
     /// dropped; when the session ends they get the error that says why.
     ///
     /// The thread that reads is left to the process: nothing interrupts a read of stdin.
@@ -94,7 +92,6 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
     }
 }
 
-/// The requests not yet answered, and the way to the writer.
 #[derive(Debug)]
 struct Unanswered {
     /// The requests taken in, a cancelled one until its call is done, so a request that reuses its
@@ -107,7 +104,6 @@ struct Unanswered {
     queue: SyncSender<Outgoing>,
 }
 
-/// Whether the client still waits for a request's answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wait {
     Wanted,
@@ -118,22 +114,15 @@ enum Wait {
 #[derive(Debug)]
 struct Permit(Arc<Unanswered>);
 
-/// A request taken in, to be answered unless it is cancelled first.
 #[derive(Debug)]
 struct Pending {
     id: RequestId,
     permit: Permit,
 }
 
-/// What the writer takes.
 #[derive(Debug)]
 enum Outgoing {
-    Answer {
-        response: Response,
-        /// Given back once the line is written.
-        permit: Permit,
-    },
-    /// The last line is written: the server ends.
+    Answer { response: Response, permit: Permit },
     End,
 }
 
@@ -145,14 +134,10 @@ enum Taken {
     Ended,
 }
 
-/// What [`read_line`] read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Line {
-    /// A whole line, or the last one, which may have no end.
     Whole,
-    /// A line longer than [`LINE_BYTES_MAX`], skipped.
     TooLong,
-    /// The input ended.
     End,
 }
 
@@ -166,7 +151,6 @@ impl Unanswered {
         }
     }
 
-    /// A place for one more request, once one is free.
     fn permit(self: &Arc<Self>) -> Permit {
         let mut free = self
             .freed
@@ -175,7 +159,6 @@ impl Unanswered {
         Permit(Arc::clone(self))
     }
 
-    /// Count the request of `id` as not yet answered.
     fn take(&self, id: &RequestId) -> Taken {
         match &mut *self.waits.lock_unpoisoned() {
             None => Taken::Ended,
@@ -337,7 +320,6 @@ fn read_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Line> {
     }
 }
 
-/// Write each answer of `answers` to `output` as one line, until the server ends.
 fn write(answers: &Receiver<Outgoing>, mut output: impl Write) -> io::Result<()> {
     while let Ok(Outgoing::Answer { response, permit }) = answers.recv() {
         serde_json::to_writer(&mut output, &response)?;
@@ -367,8 +349,8 @@ mod tests {
         (Arc::new(Unanswered::new(queue)), answers)
     }
 
-    /// A line as long as the bound reads whole, and one a byte longer, or of two reads, is skipped
-    /// to its end, so the line after it is whole. The last line needs no end.
+    /// A line as long as the bound reads whole; a longer one is skipped to its end, so the next
+    /// line is whole. The last line needs no end.
     #[test]
     fn a_line_over_the_bound_is_skipped_to_its_end() {
         let mut bytes = Vec::new();
@@ -397,9 +379,8 @@ mod tests {
     }
 
     /// A request is answered once, a cancelled one never: its work does not run when the cancel
-    /// came first, and its answer is dropped when the cancel came as it ran. Each gives its place
-    /// back. An id is taken once until its request is done, a cancelled one's too, and no request is
-    /// taken once the server ended.
+    /// came first and its answer is dropped when it came mid-run. Each gives its place back. An id
+    /// is taken once until its request is done, and none is taken once the server ended.
     #[test]
     fn a_cancelled_request_is_not_answered() {
         let (unanswered, answers) = unanswered();

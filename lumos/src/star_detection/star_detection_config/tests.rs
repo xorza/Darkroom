@@ -64,9 +64,8 @@ fn fwhm_modes_validate_and_seed_from_their_value() {
 
 #[test]
 fn inclusive_bounds_accept_their_edges() {
-    // The rejection table below covers each bound's far side; these are the values that must
-    // still pass. Every bound is expressed as the accepted half, so an inverted comparison
-    // shows up here rather than as a config that silently stops working.
+    // The rejection table below covers each bound's far side; these are the accepted values, so an
+    // inverted comparison shows up here.
     type Edge = (&'static str, fn(&mut StarDetectionConfig));
     let edges: [Edge; 14] = [
         ("electrons_per_unit at the smallest positive f32", |c| {

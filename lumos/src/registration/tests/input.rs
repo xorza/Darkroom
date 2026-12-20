@@ -9,12 +9,12 @@ use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::star_detection::star::Star;
 
-// Registration reads only `pos` and `fwhm`, so these fixtures set the FWHM under test and
-// leave everything else — position included — at its `Star::at` default.
+// Registration reads only `pos` and `fwhm`, so these fixtures set the FWHM under test and leave
+// the rest at `Star::at`'s default.
 
-/// The noise scale reads the median FWHM of both catalogs together, the middle pair averaged as
-/// the detector's own median is: of 2, 3, 4 and 2.5, 3.5, 3; of 2, 5 and 4, 3, (3 + 4)/2 = 3.5;
-/// of 1.5, 2.5, 3.5 and none, 2.5. Every value is exact in `f32`.
+/// The noise scale reads the median FWHM of both catalogs together, the middle pair averaged: of
+/// 2, 3, 4 and 2.5, 3.5, 3; of 2, 5 and 4, 3, (3 + 4)/2 = 3.5; of 1.5, 2.5, 3.5 and none, 2.5.
+/// Every value is exact in `f32`.
 #[test]
 fn the_median_fwhm_is_of_both_catalogs() {
     let stars = |fwhms: &[f32]| -> Vec<Star> {
@@ -66,9 +66,9 @@ fn register_rejects_non_finite_positions_in_both_catalogs() {
     }
 }
 
-/// What registration reads is checked, in both catalogs: a finite FWHM and a finite, positive
-/// position σ, which the final fit divides by. A measurement it does not read, such as the SNR, is
-/// not checked, and a NaN there does not fail a registration.
+/// Both catalogs are checked for what registration reads: a finite FWHM and a finite, positive
+/// position σ, which the final fit divides by. A NaN in a measurement it does not read, such as
+/// the SNR, does not fail a registration.
 #[test]
 fn register_checks_the_fields_it_reads_in_both_catalogs() {
     for catalog in [RegistrationCatalog::Reference, RegistrationCatalog::Target] {
@@ -137,8 +137,7 @@ fn register_checks_the_fields_it_reads_in_both_catalogs() {
 }
 
 /// A catalog with too few unsaturated stars for the fit fails at once, naming the catalog, on
-/// either side: the final fit reads no saturated star. Before, an all-saturated target read
-/// "found 0" stars and an all-saturated reference ran on to "too few inliers".
+/// either side: the final fit reads no saturated star.
 #[test]
 fn too_few_unsaturated_stars_name_their_catalog() {
     let stars: Vec<Star> = (0..30)

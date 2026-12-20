@@ -45,7 +45,6 @@ const MAX_DEPOSITS: f32 = 49.0;
 /// axis. The other kernels' weights are all positive, so it is 1 for them.
 const LOBE_EXCESS: f32 = 1.7;
 
-/// An accumulator for frames of `input_desc`, each channel reaching its own.
 fn accumulator(input_desc: PlanarDesc, config: DrizzleConfig) -> DrizzleAccumulator {
     let blank = LinearImage::from_planar_channels(
         input_desc,
@@ -65,7 +64,6 @@ fn plain_stack() -> StackConfig {
     }
 }
 
-/// Drizzle `frames` and combine them under [`plain_stack`].
 fn drizzle_plain(
     frames: Vec<DrizzleFrame<LinearImage>>,
     config: &DrizzleConfig,
@@ -81,8 +79,7 @@ fn drizzle_plain(
     )
 }
 
-/// The five ways a frame is sampled, as these tests sweep them: the three drop shapes, a point, and
-/// Lanczos.
+/// The five ways a frame is sampled: the three drop shapes, a point, and Lanczos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kernel {
     Square,
@@ -124,9 +121,8 @@ impl Kernel {
     }
 }
 
-/// A drizzle config for `kernel`. `min_weight_fraction` is 0 everywhere in these tests so nothing
-/// is dropped for thin coverage, `fill_value` is 0 unless a case overrides it by struct update, and
-/// the frames combine under [`plain_stack`].
+/// A drizzle config for `kernel` with no thin-coverage gate, a `fill_value` of 0 unless a case
+/// overrides it by struct update, and the frames combined under [`plain_stack`].
 fn kernel_config(kernel: Kernel, scale: f64, pixfrac: f64) -> DrizzleConfig {
     DrizzleConfig {
         sampling: kernel.sampling(scale, pixfrac),
@@ -165,7 +161,6 @@ fn quantized_image(size: USize2, value: f32, sigma: f32) -> LinearImage {
     image
 }
 
-/// The one weight plane drizzle shares between channels.
 fn weight_plane(product: &StackProduct) -> &Buffer2<f32> {
     product
         .weight

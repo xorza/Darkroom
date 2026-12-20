@@ -30,11 +30,10 @@ use crate::io::fits::{cfa, linear, metadata};
 use crate::io::load_ctx::LoadCtx;
 
 /// One image HDU of an open FITS file: the HDU, its decode plan, the mosaic its header declares
-/// and the extensions beside it, each resolved once, for a read of the reader they came from.
-///
-/// Every decode starts here, a file's and a calibration bundle's master alike, so each refuses the
-/// same things in the same order: an HDU the options do not select, a Lumos CFA image of another
-/// version, a header that declares no pattern lumos reads, then a size that overflows.
+/// and the extensions beside it, each resolved once. Every decode starts here, a file's and a
+/// calibration bundle's master alike, so each refuses the same things in the same order: an HDU the
+/// options do not select, a Lumos CFA image of another version, a header that declares no pattern
+/// lumos reads, then a size that overflows.
 #[derive(Debug)]
 pub(crate) struct SelectedFits {
     pub(super) selected: FitsHduProvenance,
@@ -44,11 +43,8 @@ pub(crate) struct SelectedFits {
     pub(super) cfa_type: Option<CfaType>,
     /// Whether the image is one Lumos wrote, whose checksum is then required to be valid.
     lumos_written: bool,
-    /// The HDU of the image's flags extension, when it has one.
     flags_hdu: Option<usize>,
-    /// The image's flat gain extension, when a flat divided it.
     gain: Option<LocatedGain>,
-    /// The bytes of the gain its extension stores, as the decode holds it; none without one.
     pub(super) gain_bytes: usize,
     /// What reading each extension after the image holds, in the order the decode reads them:
     /// the flags, then the gain grid.
@@ -58,7 +54,6 @@ pub(crate) struct SelectedFits {
     pub(super) held_bytes: usize,
 }
 
-/// How a decode settles the selected image's checksum.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Checksum {
     /// Judged under the load's policy from the bytes the decode reads; an image Lumos wrote
@@ -182,7 +177,6 @@ impl SelectedFits {
         })
     }
 
-    /// The pattern the header declares for a single-plane image.
     pub(crate) const fn cfa_type(&self) -> Option<CfaType> {
         self.cfa_type
     }
@@ -212,7 +206,6 @@ impl SelectedFits {
         Ok(self.frame_info(Some(self.require_cfa()?)))
     }
 
-    /// The image as a linear load reads it, whose header declares no mosaic.
     pub(super) fn linear_frame_info(&self) -> FrameInfo {
         debug_assert!(!self.is_mosaic(), "a linear load refuses a mosaic");
         self.frame_info(None)
@@ -289,7 +282,6 @@ impl SelectedFits {
 /// A sample type an extension stores: the bytes of a flags plane or a mask, or the `f32`s of a
 /// flat gain or a quality plane.
 pub(crate) trait ExtensionSample: Copy {
-    /// The samples of `view`, of the `BITPIX` the extension's check admitted.
     fn of(view: FitsView<'_>) -> &[Self];
 }
 
@@ -307,10 +299,10 @@ impl ExtensionSample for f32 {
     }
 }
 
-/// The planes of the extension at HDU `idx` of `reader` — flags, a flat gain, a mask or a
-/// quality plane — one per slice of its third axis, or one for an image of two: read a chunk of
-/// rows of every plane at a time — see [`ExtensionChunks`] — summed as it is read, and refused
-/// unless the checksum is valid. No whole-unit buffer is read and copied out.
+/// The planes of the extension at HDU `idx` of `reader` (flags, a flat gain, a mask or a quality
+/// plane), one per slice of its third axis or one for an image of two, read a chunk of rows of every
+/// plane at a time (see [`ExtensionChunks`]), summed as read, and refused unless the checksum is
+/// valid. No whole-unit buffer is read and copied out.
 pub(crate) fn read_extension<T: ExtensionSample, R: Read + Seek>(
     reader: &mut StreamReader<R>,
     idx: usize,
@@ -349,8 +341,8 @@ fn read_extension_in_chunks<T: ExtensionSample, R: Read + Seek>(
     Ok(planes)
 }
 
-/// What reading the extension at HDU `idx` of `reader` holds beside the frame, from its header
-/// — see [`ExtensionChunks::read_bytes`].
+/// What reading the extension at HDU `idx` of `reader` holds beside the frame (see
+/// [`ExtensionChunks::read_bytes`]).
 fn extension_read_bytes<R: Read + Seek>(
     reader: &StreamReader<R>,
     idx: usize,

@@ -1,6 +1,5 @@
 //! Registration end to end on rendered images: one scene seen twice through the camera model, the
-//! second time under a known transform, detected, registered, and graded against the transform the
-//! render used.
+//! second under a known transform, detected, registered, and graded against that transform.
 
 use glam::DVec2;
 
@@ -17,7 +16,6 @@ use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detector::StarDetector;
 use common::USize2;
 
-/// A scene of `stars` over `size`, its reference frame and the frame `truth` maps it to.
 #[derive(Debug)]
 struct Rendered {
     name: &'static str,
@@ -46,12 +44,11 @@ impl Rendered {
 
     /// Detect, register, and hold the fit to the truth.
     ///
-    /// The fit's error comes from the centroids, measured here against the render's own truth: `σ`
-    /// per axis over both frames' detections. A pair's offset then carries `σ√2` per axis, and a
-    /// least-squares fit on `n` pairs spread over the frame errs at a point by that times `√h`,
-    /// with leverage `h ≤ 7/n` inside the box the stars span (see `robustness::Scenario::check`).
-    /// Five of those, √2 for the distance. Every matched pair is a true one: its offset from the
-    /// truth is within the same five σ.
+    /// The fit's error comes from the centroids, measured against the render's own truth: `σ` per
+    /// axis over both frames' detections. A pair's offset carries `σ√2` per axis, and a
+    /// least-squares fit on `n` pairs errs at a point by that times `√h`, with leverage
+    /// `h ≤ 7/n` inside the box the stars span (see `robustness::Scenario::check`). Five of
+    /// those, √2 for the distance. Every matched pair is a true one, within the same five σ.
     fn check(&self) {
         let scene = Scene::scatter(
             self.size,

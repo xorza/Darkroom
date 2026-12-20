@@ -1,5 +1,4 @@
-//! [`SortedSamples`]: one pixel's samples in ascending order, each with the gather position it came
-//! from.
+//! [`SortedSamples`]: one pixel's samples in ascending order, each with its gather position.
 
 use std::ops::Range;
 
@@ -7,10 +6,9 @@ use crate::math::statistics::float;
 
 /// A pixel's samples sorted once, for every rejection method to narrow a window of.
 ///
-/// The sort runs on `u64` keys: the sample's bits mapped to an unsigned integer of the same order in
-/// the high half, its gather position in the low half. One integer compare and one move per step,
-/// where sorting values and positions as two arrays swaps both, and equal values come out in gather
-/// order, so the order is deterministic.
+/// The sort runs on `u64` keys: the sample's bits mapped to an unsigned integer of the same order
+/// in the high half, its gather position in the low half. That is one compare and one move per
+/// step, and equal values come out in gather order, so the order is deterministic.
 #[derive(Debug, Default)]
 pub(crate) struct SortedSamples {
     keys: Vec<u64>,
@@ -76,8 +74,8 @@ impl SortedSamples {
         &self.poss
     }
 
-    /// Decide once, by `keep` on each one's value and gather position, which samples of `window`
-    /// stay, for [`Self::partition`] to move; how many stay.
+    /// Decide once, by `keep` on each sample's value and gather position, which samples of
+    /// `window` stay, for [`Self::partition`]; returns how many.
     pub(crate) fn classify(
         &mut self,
         window: Range<usize>,
@@ -89,10 +87,9 @@ impl SortedSamples {
         self.kept.iter().filter(|&&kept| kept).count()
     }
 
-    /// Move the samples of `window` that [`Self::classify`] rejected to its ends — those below
-    /// `centre` to its start, the rest to its end — and return the run of kept ones between them,
-    /// still ascending, so a later pass reads them as a sorted window. The rejected ones keep no
-    /// order: nothing reads them again. The sort keys serve as the scratch, so nothing allocates.
+    /// Move the samples of `window` that [`Self::classify`] rejected to its ends (those below
+    /// `centre` to the start, the rest to the end) and return the kept run between them, still
+    /// ascending. The rejected ones keep no order. The sort keys serve as scratch.
     pub(crate) fn partition(&mut self, window: Range<usize>, centre: f32) -> Range<usize> {
         debug_assert_eq!(self.kept.len(), window.len(), "the window classified");
         let pack = |value: f32, pos: u32| (u64::from(value.to_bits()) << 32) | u64::from(pos);
@@ -125,9 +122,8 @@ impl SortedSamples {
         window.start + low..window.start + low + kept
     }
 
-    /// The `count` samples of `window` nearest `centre`: a run of the sorted samples, found by
-    /// dropping the farther end until `count` remain. A tie drops the higher end, so the lower
-    /// position is kept.
+    /// The `count` samples of `window` nearest `centre`, found by dropping the farther end until
+    /// `count` remain. A tie drops the higher end.
     pub(crate) fn nearest(&self, window: Range<usize>, centre: f32, count: usize) -> Range<usize> {
         let Range { mut start, mut end } = window;
         while end - start > count {
@@ -147,8 +143,8 @@ mod tests {
 
     use super::*;
 
-    /// Every permutation of eight distinct values comes out ascending, each with the position it
-    /// came from: 8! = 40320 cases. Equal values keep their gather order.
+    /// Every permutation of eight distinct values comes out ascending with its gather position:
+    /// 8! = 40320 cases. Equal values keep their gather order.
     #[test]
     fn every_permutation_of_eight_sorts_with_its_positions() {
         let mut samples = SortedSamples::default();
@@ -170,10 +166,8 @@ mod tests {
         assert_eq!(samples.poss(), [1, 3, 0, 2]);
     }
 
-    /// A partition moves each rejected sample to the end on its side of the centre and keeps the
-    /// rest ascending between them: of 1 … 6 about 3.5, rejecting 2 and 5, the 2 goes first and
-    /// the 5 last, and 1, 3, 4, 6 are the kept run, each still with its position. The band is
-    /// asked of each sample once.
+    /// Of 1 … 6 about 3.5, rejecting 2 and 5: the 2 goes first, the 5 last, and 1, 3, 4, 6 are the
+    /// kept run, each with its position. The band is asked of each sample once.
     #[test]
     fn a_partition_keeps_the_survivors_one_ascending_run() {
         let mut samples = SortedSamples::default();
@@ -190,8 +184,7 @@ mod tests {
         assert_eq!(samples.poss(), [3, 1, 5, 2, 0, 4]);
     }
 
-    /// Call `visit` once for every ordering of `values[start..]`, each remaining value swapped to
-    /// the front in turn.
+    /// Call `visit` once for every ordering of `values[start..]`.
     fn permute(values: &mut [f32], start: usize, visit: &mut impl FnMut(&[f32])) {
         if start == values.len() {
             visit(values);

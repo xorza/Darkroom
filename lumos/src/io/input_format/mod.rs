@@ -7,15 +7,13 @@ use imaginarium::{RasterFormat, SUPPORTED_EXTENSIONS};
 
 use crate::io::error::{ImageError, LoadError};
 
-/// The extensions of a FITS file: the three the FITS standard's users write, and fpack's `fz`, the
-/// last extension of a tile-compressed `.fits.fz`.
+/// The extensions of a FITS file, with fpack's `fz`, the last extension of a `.fits.fz`.
 const FITS_EXTENSIONS: &[&str] = &["fits", "fit", "fts", "fz"];
 
-/// Camera-RAW extensions accepted by this decoder: the formats LibRaw decodes, as digiKam's
-/// libkdcraw lists them, with Canon's CR3 that later LibRaw added. `.hdr`, which LibRaw reads for
-/// Hasselblad, is left out: it names Radiance HDR images far more often. Sigma's X3F and GoPro's
-/// GPR are left out too: LibRaw decodes them only with the X3F tools and the GPR SDK, which this
-/// build does not include.
+/// Camera-RAW extensions: the formats LibRaw decodes, as digiKam's libkdcraw lists them, with
+/// Canon's CR3. `.hdr` (Hasselblad) is left out: it names Radiance HDR images far more often.
+/// Sigma's X3F and GoPro's GPR are left out: LibRaw needs the X3F tools and the GPR SDK for them,
+/// which this build does not include.
 pub const RAW_EXTENSIONS: &[&str] = &[
     "3fr", "arw", "bay", "bmq", "cap", "cine", "cr2", "cr3", "crw", "cs1", "dc2", "dcr", "dng",
     "drf", "dsc", "erf", "fff", "ia", "iiq", "k25", "kc2", "kdc", "mdc", "mef", "mos", "mrw",
@@ -23,8 +21,8 @@ pub const RAW_EXTENSIONS: &[&str] = &[
     "sr2", "srf", "srw", "sti",
 ];
 
-/// Every file extension [`LoadCtx::preview`](crate::LoadCtx::preview) accepts: FITS, camera
-/// RAW, then imaginarium's formats, in the order its loader tries them.
+/// Every file extension [`LoadCtx::preview`](crate::LoadCtx::preview) accepts, in the order its
+/// loader tries them: FITS, camera RAW, then imaginarium's formats.
 pub const PREVIEW_IMAGE_EXTENSIONS: &[&str] = &PREVIEW_EXTENSION_TABLE;
 
 const PREVIEW_EXTENSION_TABLE: [&str;
@@ -45,17 +43,15 @@ const PREVIEW_EXTENSION_TABLE: [&str;
     table
 };
 
-/// The container a file's extension names, which decides the decoder a load uses.
+/// The container a file's extension names, which decides the decoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputFormat {
     Fits,
     CameraRaw,
-    /// A raster imaginarium reads.
     Raster(RasterFormat),
 }
 
 impl InputFormat {
-    /// The format `path`'s extension names, in any case.
     pub(crate) fn of(path: &Path) -> Result<Self, ImageError> {
         let extension = path.extension().and_then(|extension| extension.to_str());
         let named_by = |list: &[&str]| {

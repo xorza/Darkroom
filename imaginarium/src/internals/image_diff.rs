@@ -7,8 +7,8 @@ use crate::color::color_format::SampleType;
 use crate::color::sample::Sample;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// Largest channel difference in `f64`, normalized for integers and absolute for floats.
-/// Subtracting in `f64` avoids rounding an `f32` difference before comparison.
+/// Largest channel difference in `f64`, normalized for integers and absolute for floats;
+/// subtracting in `f64` avoids rounding an `f32` difference first.
 ///
 /// # Panics
 /// Unless the descriptors match.
@@ -23,7 +23,6 @@ pub(crate) fn max_pixel_diff(first: &InterleavedImage, second: &InterleavedImage
     }
 }
 
-/// The largest `|a - b|` over two buffers read as `T` channel values, over `T`'s full scale.
 fn max_diff<T>(a: &[u8], b: &[u8]) -> f64
 where
     T: Sample + Into<f64>,
@@ -37,8 +36,8 @@ where
         .reduce(|| 0.0, f64::max)
 }
 
-/// Compare bytes, treating all NaNs as equal because operand order can change their unspecified
-/// sign and payload.
+/// Compares bytes, treating all NaNs as equal because operand order can change their
+/// unspecified sign and payload.
 ///
 /// # Panics
 /// Unless the descriptors match.
@@ -56,10 +55,10 @@ pub(crate) fn pixels_equal(first: &InterleavedImage, second: &InterleavedImage) 
 
 /// Asserts that a GPU result is the CPU reference to within what WGSL arithmetic allows.
 ///
-/// The shaders evaluate the CPU's formulas in the same order, but WGSL lets a division err by
-/// 2.5 ULP and lets a multiply-add fuse, so an `f32` result can differ by a few ULP — `1e-6` is
-/// 8 ULP at one, the top of the range the ops produce. An integer result rounds such a value,
-/// and one lying within those few ULP of a tie can land one step away.
+/// WGSL lets a division err by 2.5 ULP and a multiply-add fuse, so an `f32` result can
+/// differ by a few ULP; `1e-6` is 8 ULP at one, the top of the range the ops produce. An
+/// integer result rounds such a value, and one within those few ULP of a tie can land one
+/// step away.
 #[cfg(feature = "wgpu")]
 pub(crate) fn assert_matches_cpu(gpu: &InterleavedImage, cpu: &InterleavedImage, label: &str) {
     let tolerance = match cpu.desc().color_format().sample_type {

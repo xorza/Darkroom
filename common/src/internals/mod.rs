@@ -21,7 +21,6 @@ use std::sync::LazyLock;
 use crate::fs::temp_dir;
 use crate::{FileSystem, platform};
 
-/// The environment variable that turns debug output on: any value does.
 pub const DEBUG_OUTPUT_VAR: &str = "DARKROOM_TEST_OUTPUT";
 
 /// Where a test or example writes a file for a person to look at: `test_output/<name>` under the
@@ -37,7 +36,7 @@ pub fn output_path(name: &str) -> PathBuf {
 }
 
 /// [`output_path`], or `None` when nobody asked: debug output is opt-in through
-/// [`DEBUG_OUTPUT_VAR`], so an ordinary run writes nothing.
+/// [`DEBUG_OUTPUT_VAR`].
 pub fn debug_output_path(name: &str) -> Option<PathBuf> {
     env::var_os(DEBUG_OUTPUT_VAR)?;
     Some(output_path(name))
@@ -50,9 +49,8 @@ pub fn non_unicode_name(idx: u8) -> OsString {
     platform::internals::non_unicode_name(idx)
 }
 
-/// The publication temporaries beside `destination`: every file named like the ones
-/// [`fs`](crate::fs) writes before it renames, which a publication that failed
-/// must not leave behind.
+/// The publication temporaries beside `destination`, which a failed publication must not leave
+/// behind: every file named like the ones [`fs`](crate::fs) writes before it renames.
 pub fn publication_temp_files(destination: &Path) -> Vec<PathBuf> {
     let prefix = format!("{}.", destination.file_name().unwrap().to_string_lossy());
     fs::read_dir(destination.parent().unwrap())

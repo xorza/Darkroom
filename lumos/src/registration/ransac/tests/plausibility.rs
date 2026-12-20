@@ -113,7 +113,6 @@ fn plausibility_hand_cases() {
     }
 }
 
-/// The 10° rotation limit the plausibility tests set; the default sets none.
 fn ten_degree_limit() -> RansacConfig {
     RansacConfig {
         max_rotation_rad: Some(10.0f64.to_radians()),
@@ -131,8 +130,7 @@ fn estimate_honours_the_plausibility_limits() {
         &Transform::similarity(DVec2::new(5.0, -3.0), 30.0f64.to_radians(), 1.0),
         &ref_points,
     );
-    // Every hypothesis is implausible, so none is scored: the whole budget runs and the best
-    // gathered no inliers.
+    // Every hypothesis is implausible, so none is scored: the whole budget runs, no inliers.
     assert_eq!(
         estimate_uniform(
             &estimator,

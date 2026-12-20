@@ -19,7 +19,6 @@ impl FitsChecksumProvenance {
     };
 }
 
-/// What one checksum keyword said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FitsChecksumState {
     NotChecked,

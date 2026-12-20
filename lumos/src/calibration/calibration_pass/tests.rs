@@ -7,11 +7,11 @@ use crate::internals::cfa::make_cfa;
 use crate::internals::test_rng::TestRng;
 use common::USize2;
 
-/// Each sample is `(L − B·g_b − o_b − D·g_d·k − o_d)/F`, rounded to f32 once: within half a
-/// unit in its last place of that value, worked in f64 in another order, where three rounded
-/// f32 steps would stray past it. Saturation is read from the raw sample, before it moves, and
-/// the masters' flags are ORed in: the light saturated at pixels 0 and 7 (at or past the level
-/// 0.95 of a span of 1) and imposed `NO_DATA` at 3 holds exactly those.
+/// Each sample is `(L − B·g_b − o_b − D·g_d·k − o_d)/F`, rounded to f32 once: within half a unit
+/// in its last place of that value worked in f64 in another order, where three rounded f32 steps
+/// would stray past it. Saturation is read from the raw sample before it moves, and the masters'
+/// flags are ORed in: the light saturated at pixels 0 and 7 (at or past the level 0.95 of a span
+/// of 1) and imposed `NO_DATA` at 3 holds exactly those.
 #[test]
 fn a_light_is_its_f64_calibration_rounded_once() {
     let size = USize2::new(16, 8);

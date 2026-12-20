@@ -15,7 +15,6 @@ use crate::io::input_format::InputFormat;
 use crate::io::load_ctx::LoadCtx;
 use crate::io::raster;
 
-/// Frames read as [`LinearImage`]s: [`LoadCtx::linear`].
 #[derive(Debug)]
 pub(crate) struct LinearDecoder;
 

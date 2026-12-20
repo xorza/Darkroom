@@ -12,18 +12,16 @@ use common::USize2;
 /// What a linear image's null samples do to the load: a FITS null (IEEE NaN for a floating-point
 /// `BITPIX`, the `BLANK` value for an integer one) or a floating-point raster's NaN or infinity.
 ///
-/// A null is not corruption: FITS 4.0 §6.3 and the NOST floating-point agreement make IEEE NaN the
-/// undefined-value flag for a floating-point `BITPIX`, and the `BLANK` keyword's value the flag for
-/// an integer one. A conforming file with a mosaic edge, a coverage gap, or a masked bad pixel
-/// carries them by design, and cfitsio, astropy and Siril all read it.
+/// A null is not corruption: FITS 4.0 §6.3 and the NOST floating-point agreement define them as
+/// the undefined-value flag, and cfitsio, astropy and Siril all read them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum NullPolicy {
-    /// Carry them: the samples are replaced with a finite fill and flagged
-    /// [`QualityFlags::NO_DATA`], so the file opens and the missing pixels stay identifiable.
+    /// Replace the nulls with a finite fill and flag them [`QualityFlags::NO_DATA`], so the file
+    /// opens and the missing pixels stay identifiable.
     ///
-    /// The default: the other load defaults refuse *ambiguity* — a cube whose color semantics
-    /// nothing establishes, a float scale no header settles; a null is unambiguous, and refusing
-    /// it refuses data the standard defines.
+    /// The default: the other load defaults refuse *ambiguity*, as a cube whose color semantics
+    /// nothing establishes. A null is unambiguous, and refusing it refuses data the standard
+    /// defines.
     #[default]
     Mask,
     /// Fail the load, naming how many there are and where the first one is.
@@ -34,9 +32,7 @@ impl NullPolicy {
     /// This policy applied to the decoded `planes` of one image, each `size` pixels: the flags
     /// that mark [`QualityFlags::NO_DATA`] where a plane is null and [`QualityFlags::SATURATED`]
     /// where a channel reaches `saturation`, a level in the decoded domain, with every null filled
-    /// ([`fill`]); `None` when they hold neither.
-    ///
-    /// A frame with no nulls and no saturation level returns before any scan of its pixels.
+    /// ([`fill`]); `None` when they hold neither. A frame with neither returns before any scan.
     pub(crate) fn resolve(
         self,
         planes: &mut [CountedPlane<'_>],
@@ -59,8 +55,7 @@ impl NullPolicy {
             return Ok(None);
         }
         if count > 0 && self == Self::Reject {
-            // Samples, not pixels: each channel's nulls count apart, and the index is in the
-            // channel-major sample space the count belongs to.
+            // Samples, not pixels: each channel's nulls count apart, in the channel-major space.
             let first_idx = planes
                 .iter()
                 .enumerate()
@@ -72,8 +67,8 @@ impl NullPolicy {
                 .expect("a nonzero count means at least one plane holds a null");
             return Err(NullSamples { count, first_idx });
         }
-        // Before the fill, which is what erases the evidence. A non-finite sample fails every
-        // comparison, so a null is never also saturated.
+        // Before the fill, which erases the evidence. A non-finite sample fails every comparison,
+        // so a null is never also saturated.
         let flags = PixelFlags::from_fn(size, |idx| {
             if planes.iter().any(|plane| !plane.samples[idx].is_finite()) {
                 QualityFlags::NO_DATA
@@ -94,7 +89,6 @@ impl NullPolicy {
     }
 }
 
-/// One decoded plane and its null samples, counted.
 #[derive(Debug)]
 pub(crate) struct CountedPlane<'a> {
     pub(crate) samples: &'a mut [f32],
@@ -102,14 +96,14 @@ pub(crate) struct CountedPlane<'a> {
 }
 
 impl<'a> CountedPlane<'a> {
-    /// `samples`, their nulls counted here: for a decoder that did not count them as it decoded.
+    /// `samples`, their nulls counted here, for a decoder that did not count them as it decoded.
     pub(crate) fn count(samples: &'a mut [f32]) -> Self {
         let nulls = PlaneNulls::of(samples, 0);
         Self { samples, nulls }
     }
 }
 
-/// How many nulls a span of samples holds and where the first one is, in that span's own index
+/// How many nulls a span of samples holds and where the first one is, in the span's own index
 /// space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlaneNulls {
@@ -118,7 +112,6 @@ pub(crate) struct PlaneNulls {
 }
 
 impl PlaneNulls {
-    /// The nulls of `samples`, which start at `start` of the index space; `None` without one.
     pub(crate) fn of(samples: &[f32], start: usize) -> Option<Self> {
         let mut count = 0;
         let mut first_idx = None;
@@ -131,7 +124,7 @@ impl PlaneNulls {
         first_idx.map(|first_idx| Self { count, first_idx })
     }
 
-    /// These nulls restated in an index space `by` samples earlier — a chunk's, in its plane's.
+    /// These nulls restated in an index space `by` samples earlier, such as a chunk's in its plane.
     pub(crate) const fn offset_by(self, by: usize) -> Self {
         Self {
             count: self.count,
@@ -148,9 +141,8 @@ impl PlaneNulls {
     }
 }
 
-/// Null or non-finite samples of an image, under
-/// [`NullPolicy::Reject`]: `count` of them, each channel's counted
-/// apart, the first at `first_idx` of the channel-major sample space.
+/// Null or non-finite samples under [`NullPolicy::Reject`]: `count` of them, each channel's
+/// counted apart, the first at `first_idx` of the channel-major sample space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{count} null/non-finite samples, first at linear index {first_idx}")]
 pub struct NullSamples {
@@ -160,25 +152,24 @@ pub struct NullSamples {
 
 /// Samples the fill's median is taken over, at most.
 ///
-/// A median of values drawn evenly across a plane agrees with the full median to far more
-/// precision than a stand-in needs, and the bound keeps the scratch a fixed 400 000 bytes rather
-/// than a second copy of the plane the memory preflight did not budget for.
-/// `defect_map::sampling` bounds its own medians the same way.
+/// A median of samples drawn evenly across a plane agrees with the full median far more closely
+/// than a stand-in needs, and the bound keeps the scratch a fixed 400 000 bytes, not a second copy
+/// of the plane the memory preflight did not budget for. `defect_map::sampling` bounds its own
+/// medians the same way.
 const FILL_MEDIAN_SAMPLES: usize = 100_000;
 
 /// Replace a plane's `null_count` non-finite samples with the median of its finite ones.
 ///
-/// The stages that measure a whole plane mostly do not consult [`QualityFlags::NO_DATA`], so this
-/// value is what they see. The median is the frame's own background level, so a masked region is a
-/// flat patch, not the hard-edged hole a zero fill would cut, which manufactures star detections
-/// and drags a background estimate. A deliberate stand-in, not a correction.
+/// Stages that measure a whole plane mostly do not consult [`QualityFlags::NO_DATA`], so they see
+/// this value. The median is the frame's own background level, so a masked region is a flat patch,
+/// not the hard-edged hole a zero fill would cut, which manufactures star detections and drags a
+/// background estimate. A deliberate stand-in, not a correction.
 pub(crate) fn fill(samples: &mut [f32], null_count: usize) {
     fill_where(samples, |_, value| !value.is_finite(), null_count);
 }
 
 /// Replace the samples of a plane that `flags` mark [`QualityFlags::NO_DATA`] with the median of
-/// the rest, as [`fill`] replaces a null: a decoder that reads a photosite as no measurement
-/// leaves the same stand-in under it as one that reads a null.
+/// the rest, as [`fill`] does for a null.
 pub(super) fn fill_flagged(samples: &mut [f32], flags: &PixelFlags) {
     let count = flags.count(QualityFlags::NO_DATA);
     if count > 0 {
@@ -202,8 +193,7 @@ fn fill_where(samples: &mut [f32], missing: impl Fn(usize, f32) -> bool, missing
         |idx| missing(idx, samples[idx]),
         |idx| samples[idx],
     );
-    // A wholly-missing plane has no level of its own to borrow, and no guess is better than any
-    // other. The flags say every pixel of it is missing, which is the part that has to survive.
+    // A wholly-missing plane has no level to borrow; the flags record that all of it is missing.
     let fill = if measured.is_empty() {
         0.0
     } else {
@@ -282,21 +272,18 @@ mod tests {
 
     #[test]
     fn nulls_are_filled_with_the_median_of_the_finite_samples() {
-        // Finite samples 1, 2, 3, 4, 10 — five of them, so the median is the middle one, 3. Both
-        // nulls take it, and no finite sample moves.
+        // Finite samples 1, 2, 3, 4, 10: the median is the middle one, 3, which both nulls take.
         let mut samples = [1.0, f32::NAN, 2.0, 3.0, f32::INFINITY, 4.0, 10.0];
         null_policy::fill(&mut samples, 2);
         assert_eq!(samples, [1.0, 3.0, 2.0, 3.0, 3.0, 4.0, 10.0]);
 
-        // Zero fills a plane with no finite sample to borrow a level from: nothing else is more
-        // right, and the mask is what records that none of it is data.
+        // Zero fills a plane with no finite sample, and the mask records that none of it is data.
         let mut empty = [f32::NAN; 3];
         null_policy::fill(&mut empty, 3);
         assert_eq!(empty, [0.0; 3]);
 
-        // Flagged samples take the median of the unflagged ones whatever they hold, a finite value
-        // included: the unflagged 1, 2, 4 and 10 have the median (2 + 4) / 2 = 3, and the flagged
-        // 0.5 and 7 take it.
+        // Flagged samples take the median of the unflagged ones whatever they hold: the unflagged
+        // 1, 2, 4 and 10 have the median (2 + 4) / 2 = 3.
         let mut samples = [1.0, 0.5, 2.0, 4.0, 7.0, 10.0];
         let missing = [1, 4];
         let flags = PixelFlags::from_fn(USize2::new(6, 1), |idx| {
@@ -313,9 +300,8 @@ mod tests {
 
     #[test]
     fn the_fills_median_is_sampled_rather_than_taken_over_a_whole_plane() {
-        // Twice the sample bound of valid data, so the stride is exactly 2 and the scratch holds
-        // `FILL_MEDIAN_SAMPLES` values. Valid samples are the ramp 0..200_000. Every second one is
-        // 0, 2, … 199_998, whose median is the mean of its two middle values (99_998 and 100_000)
+        // Twice the sample bound of valid data, so the stride is exactly 2. Valid samples are the
+        // ramp 0..200_000; every second one, 0, 2, … 199_998, has the median (99_998 + 100_000) / 2
         // = 99_999. The whole ramp's median is 99_999.5, so the bound costs half a unit.
         const VALID: usize = 2 * FILL_MEDIAN_SAMPLES;
         let mut samples: Vec<f32> = (0..VALID).map(|idx| idx as f32).collect();
@@ -323,8 +309,8 @@ mod tests {
         null_policy::fill(&mut samples, 1);
         assert_eq!(samples[VALID], 99_999.0);
 
-        // The stride runs over the finite samples, not plane positions: otherwise the masked
-        // first half would spend half the quota on dropped pixels.
+        // The stride runs over the finite samples, not plane positions, or the masked first half
+        // would spend half the quota on dropped pixels.
         let mut lopsided: Vec<f32> = (0..VALID)
             .map(|idx| {
                 if idx < VALID / 2 {
@@ -335,8 +321,7 @@ mod tests {
             })
             .collect();
         null_policy::fill(&mut lopsided, VALID / 2);
-        // The surviving ramp is 100_000..200_000, whose median is 149_999.5; sampling every one of
-        // them (stride 1, since the survivors are exactly the bound) reproduces it exactly.
+        // The surviving ramp 100_000..200_000 has the median 149_999.5; stride 1 reproduces it.
         assert_eq!(lopsided[0], 149_999.5);
     }
 }

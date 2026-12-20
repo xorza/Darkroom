@@ -1,10 +1,5 @@
-//! Load/decode round-trip tests on synthetic frames.
-//!
-//! `fits-well` ships a `FitsWriter`, so a synthetic FITS can be written to bytes and read back
-//! through the real FITS decode — exercising sample-type selection, the unsigned-via-BZERO
-//! convention, the division of integer samples into the `[0, 1]` domain (and the float path's
-//! exemption from it), and both halves of the null convention. The demosaic path is exercised by
-//! building mosaics from known colors and demosaicing them back.
+//! Load/decode round-trip tests on synthetic frames: a synthetic FITS is written with `fits-well`
+//! and read back through the real decode, and mosaics built from known colors are demosaiced back.
 
 use std::path::Path;
 
@@ -55,12 +50,10 @@ use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 use glam::USizeVec2;
 
-/// `image` written as a FITS file and loaded back as a linear image.
 fn write_and_load(image: &Image) -> Result<LinearImage, FitsLoadError> {
     load_linear(&fits_bytes(image.view(), None), &LoadCtx::default())
 }
 
-/// One sample of 0 under `header`, loaded as a linear image.
 fn header_and_load(header: &Header) -> Result<LinearImage, FitsLoadError> {
     let mut writer = FitsWriter::new(Vec::new());
     writer.write_raw_hdu(header, &0.0f32.to_be_bytes()).unwrap();
@@ -81,7 +74,7 @@ fn one_pixel_header() -> Header {
 /// and the frame loads; a keyword that decides how the samples are read still fails the load.
 #[test]
 fn optional_metadata_degrades_and_load_deciding_keywords_fail() {
-    // An integer image, whose scale its BITPIX settles, so DATAMAX and SATURATE are metadata
+    // An integer image's scale is settled by its BITPIX, so DATAMAX and SATURATE are metadata
     // only: a SATURATE given as text states no level, and flags nothing.
     let mut mistyped = one_pixel_header();
     mistyped.set("BITPIX", 32).unwrap();
@@ -118,7 +111,7 @@ fn optional_metadata_degrades_and_load_deciding_keywords_fail() {
 fn fits_float32_round_trips_pixels_and_order() {
     let size = USize2::new(32usize, 24usize);
     // The asymmetric physical scale catches both transposition and accidental frame-max scaling.
-    // Divided by 8 to stay below the maximum an undeclared float scale may reach; exact, since 8 is
+    // Divided by 8 to stay below the maximum an undeclared float scale may reach; exact, as 8 is
     // a power of two.
     let pixels: Vec<f32> = (0..size.height)
         .flat_map(|y| {
@@ -141,9 +134,9 @@ fn fits_float32_round_trips_pixels_and_order() {
 
 #[test]
 fn fits_integer_samples_are_divided_by_the_span_their_header_declares() {
-    // Every case divides by |BSCALE| × (2^bits − 1) — the span the header itself declares — so
-    // frames from different integer widths and BSCALEs land in one comparable domain. The scale
-    // is applied without an offset, so a signed frame keeps its own zero.
+    // Every case divides by |BSCALE| × (2^bits − 1), the span the header declares, so frames of
+    // different integer widths and BSCALEs land in one comparable domain. The scale is applied
+    // without an offset, so a signed frame keeps its own zero.
 
     // BITPIX = 16, BSCALE = 1: divisor 65535, physical -32768..=32767 → about [-0.5, 0.5].
     let signed = Image::new(
@@ -180,7 +173,7 @@ fn fits_integer_samples_are_divided_by_the_span_their_header_declares() {
     assert_close!(pixels[1], 6.103_609e-5, 1e-9, "{pixels:?}");
     assert_eq!(pixels[2], 0.0);
 
-    // The headline case: the FITS unsigned convention (BZERO = 2¹⁵) lands exactly on [0, 1].
+    // The FITS unsigned convention (BZERO = 2¹⁵) lands exactly on [0, 1].
     let size = USize2::new(5usize, 1usize);
     let raw = [0u16, 16384, 32768, 49152, 65535];
     let image = Image::from_u16(vec![size.width, size.height], &raw).unwrap();
@@ -199,10 +192,10 @@ fn fits_integer_samples_are_divided_by_the_span_their_header_declares() {
 
 /// A caller can state the scale of a float FITS the header does not describe.
 ///
-/// The one input whose domain the header may not settle. `Auto` reads `DATAMAX` and is right when
-/// the file declares one; `FullScale` is the answer for an ADU frame that does not, which no header
-/// rule can identify and which the decoder must not guess at from the pixels — a divisor read off
-/// each frame's own content differs between frames, and the combine rejects a set for that.
+/// `Auto` reads `DATAMAX` and is right when the file declares one; `FullScale` is the answer for
+/// an ADU frame that does not. No header rule can identify it and the decoder must not guess from
+/// the pixels, since a divisor read off each frame's content differs between frames and the
+/// combine rejects a set for that.
 #[test]
 fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
     let pixels = vec![0.0f32, 16_384.0, 32_768.0, 65_535.0];
@@ -222,15 +215,13 @@ fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
         )
     };
 
-    // No DATAMAX, so `Auto` takes the samples as normalized, and they reach 65535: refused, which is
-    // the case the declaration exists for.
+    // No DATAMAX, so `Auto` takes the samples as normalized, and they reach 65535: refused.
     assert_eq!(
         fits_refusal(load_linear(&fits, &with_scale(FitsFloatScale::Auto)).unwrap_err()),
         FitsRefusal::UndeclaredFloatScale { maximum: 65_535.0 }
     );
 
-    // Declared: divided, and the span recorded so a later stage can compare it against another
-    // frame's.
+    // Declared: divided, and the span recorded so a later stage can compare it with another's.
     let declared = load_linear(&fits, &with_scale(FitsFloatScale::FullScale(65_535.0))).unwrap();
     assert_eq!(
         declared.channel(0).pixels(),
@@ -238,15 +229,14 @@ fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
     );
     assert_eq!(declared.metadata.derived.domain().unwrap().scale, 65_535.0);
 
-    // `Normalized` refuses the header's evidence, for a DATAMAX that describes the sensor rather
-    // than the samples.
+    // `Normalized` refuses the header's evidence, for a DATAMAX that describes the sensor.
     let mut declaring = Header::new();
     declaring.set("DATAMAX", 65_535.0).unwrap();
     let declaring_fits = fits_bytes(image.view(), Some(&declaring));
     let forced = load_linear(&declaring_fits, &with_scale(FitsFloatScale::Normalized)).unwrap();
     assert_eq!(forced.channel(0).pixels(), &*pixels);
 
-    // A scale that would invert or erase the samples is rejected rather than applied.
+    // A scale that would invert or erase the samples is rejected.
     for bad in [0.0, -1.0, f64::NAN] {
         let reason = fits_refusal(
             load_linear(&fits, &with_scale(FitsFloatScale::FullScale(bad))).unwrap_err(),
@@ -258,10 +248,9 @@ fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
     }
 }
 
-/// σ describes one ADC step, so it is only comparable to the samples once it is divided by the same
-/// span they were. The step is read off the stored integers: 12-bit data written left-justified
-/// into BITPIX 16 steps by 16 stored units, and the container's step of one
-/// would understate σ 16×.
+/// σ describes one ADC step, so it is comparable to the samples only once divided by the same span
+/// they were. The step is read off the stored integers: 12-bit data written left-justified into
+/// BITPIX 16 steps by 16 stored units, and the container's step of one would understate σ 16×.
 #[test]
 fn fits_quantization_sigma_follows_the_adc_step_into_the_normalized_domain() {
     let mut header = Header::new();
@@ -291,10 +280,10 @@ fn fits_quantization_sigma_follows_the_adc_step_into_the_normalized_domain() {
 
 #[test]
 fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
-    // A float BITPIX declares no full scale, so DATAMAX is the only evidence. The decision is
-    // taken from the header alone — never from the pixels, which would give each frame its own
-    // divisor and break the commensurability the division exists to establish. These three files
-    // hold *identical* samples and differ only in their header.
+    // A float BITPIX declares no full scale, so DATAMAX is the only evidence. The decision comes
+    // from the header alone, never the pixels, which would give each frame its own divisor and
+    // break the commensurability the division exists to establish. These three files hold
+    // *identical* samples and differ only in their header.
     let pixels = vec![-5.0f32, 0.0, 0.5, 65_535.0];
     let image = Image::new(vec![4, 1], pixels.clone(), Scaling::IDENTITY).unwrap();
 
@@ -319,7 +308,7 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
     let bare = load_linear(&bare_fits, &normalized_options).unwrap();
     assert_eq!(bare.channel(0).pixels(), &*pixels);
 
-    // DATAMAX ≈ 1: a normalized frame saying so. Left alone — and refused when its samples
+    // DATAMAX ≈ 1: a normalized frame saying so. Left alone, and refused when its samples
     // contradict it.
     let mut normalized_header = Header::new();
     normalized_header.set("DATAMAX", 1.0).unwrap();
@@ -332,8 +321,8 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
     assert_eq!(normalized.channel(0).pixels(), &*unit_pixels);
     assert!(!normalized.metadata.derived.saturation_flagged());
 
-    // DATAMAX = 65535: a maximum far above unity, so the samples are ADU and divide by
-    // the 16-bit full scale. -5/65535 = -7.629511e-5, 0.5/65535 = 7.629511e-6, 65535/65535 = 1.
+    // DATAMAX = 65535: a maximum far above unity, so the samples are ADU and divide by the 16-bit
+    // full scale. -5/65535 = -7.629511e-5, 0.5/65535 = 7.629511e-6, 65535/65535 = 1.
     let mut adu_header = Header::new();
     adu_header.set("DATAMAX", 65_535.0).unwrap();
     let adu_fits = fits_bytes(image.view(), Some(&adu_header));
@@ -346,10 +335,9 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
     // A maximum flags nothing: the standard's DATAMAX states no saturation.
     assert!(!adu.metadata.derived.saturation_flagged());
 
-    // The two frames hold the same ADU data and were divided by spans 65535 apart, which is exactly
-    // the mismatch a stack has to be able to detect. The sample domain is what makes it detectable
-    // — both frames otherwise present as normalized float FITS and compare equal on every other
-    // axis.
+    // The two frames hold the same ADU data and were divided by spans 65535 apart, exactly the
+    // mismatch a stack has to detect. The sample domain makes it detectable: both frames
+    // otherwise present as normalized float FITS and compare equal on every other axis.
     let bare_domain = bare.metadata.derived.domain().unwrap();
     let adu_domain = adu.metadata.derived.domain().cloned().unwrap();
     assert_eq!(bare_domain.scale, 1.0);
@@ -357,8 +345,8 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
     assert_eq!(bare_domain.origin, ScaleOrigin::Assumed);
     assert_eq!(bare_domain.conversion_to(&adu_domain), None);
 
-    // The path loaders refuse the set too, before combining a byte; the same two files on one
-    // span stack.
+    // The path loaders refuse the set too, before combining a byte; the same two files on one span
+    // stack.
     let dir = TempDir::new("lumos-fits-roundtrip");
     let [normalized_path, adu_path] =
         [("normalized", &normalized_fits), ("adu", &adu_fits)].map(|(name, bytes)| {
@@ -393,9 +381,8 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
 
 #[test]
 fn fits_bunit_travels_with_the_samples_and_separates_frames_the_span_cannot() {
-    // Two float frames holding identical samples, divided by the same span, differing only in the
-    // quantity BUNIT says those samples measure. Nothing else in the pipeline can tell them apart:
-    // both are normalized float samples at scale 1, so without the unit they would stack as if a
+    // Two float frames with identical samples and span, differing only in the quantity BUNIT says
+    // they measure. Nothing else tells them apart, so without the unit they would stack as if a
     // surface brightness and a count rate were the same measurement.
     let image = Image::new(vec![2, 1], vec![0.25f32, 0.5], Scaling::IDENTITY).unwrap();
     let load = |bunit: &str| {
@@ -423,15 +410,15 @@ fn fits_bunit_travels_with_the_samples_and_separates_frames_the_span_cannot() {
     assert_eq!(padded.unit.as_deref(), Some("Jy/beam"));
     assert_eq!(padded.conversion_to(&jansky), Some(DomainMap::IDENTITY));
 
-    // ...and an all-blank BUNIT states no unit rather than an empty one, which leaves the frame
-    // comparable to anything on the same span instead of disagreeing with all of them.
+    // ...and an all-blank BUNIT states no unit rather than an empty one, so the frame stays
+    // comparable to anything on the same span.
     let blank = load("   ");
     assert_eq!(blank.unit, None);
     assert_eq!(blank.conversion_to(&jansky), Some(DomainMap::IDENTITY));
     assert_eq!(blank.conversion_to(&counts), Some(DomainMap::IDENTITY));
 
     // Case is part of the unit: mega- and milli-jansky per steradian are 10^9 apart, and folding
-    // case here would hide exactly the mismatch this check exists to catch.
+    // case would hide the mismatch this check exists to catch.
     let mega = load("MJy/sr");
     let milli = load("mJy/sr");
     assert_eq!(mega.conversion_to(&milli), None);
@@ -440,8 +427,8 @@ fn fits_bunit_travels_with_the_samples_and_separates_frames_the_span_cannot() {
 #[test]
 fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
     // The standard's own undefined-value flag, both halves of it. A float BITPIX declares no BLANK
-    // — IEEE NaN *is* the blank (FITS 4.0 §6.3, NOST agreement) — and an integer one names the
-    // stored value that means "no measurement". Both must open.
+    // (IEEE NaN *is* the blank, FITS 4.0 §6.3, NOST agreement) and an integer one names the stored
+    // value that means "no measurement". Both must open.
     //
     // The same logical image either way: finite samples 1, 2, 4, 8, 16 ADU with the third pixel
     // undefined. Written once as float and once as uint16, they must produce the same mask.
@@ -463,7 +450,7 @@ fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
     let float = load_linear(&float_fits, &float_ctx).unwrap();
 
     // BITPIX = 16 with BSCALE/BZERO identity, and -32768 declared as BLANK. fits-well maps that
-    // stored value to NaN, which is the same thing the float file handed over.
+    // stored value to NaN, as in the float file.
     let integer_image = Image::new(
         vec![3, 2],
         vec![1i16, 2, -32_768, 4, 8, 16],
@@ -496,18 +483,17 @@ fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
     // the middle one, 4.
     let filled = float.channel(0).pixels();
     assert_eq!(filled, &[1.0, 2.0, 4.0, 4.0, 8.0, 16.0]);
-    // Every other sample is untouched, which is what makes the fill a substitution rather than a
-    // rescale of the frame.
+    // Every other sample is untouched, so the fill is a substitution, not a rescale of the frame.
     assert_eq!(filled[0], 1.0);
     assert_eq!(filled[5], 16.0);
 
-    // The integer file divides by |1| × (2¹⁶ − 1), so its median is 4/65535 — the same fill rule
-    // applied after the same division the samples took, not before it.
+    // The integer file divides by |1| × (2¹⁶ − 1), so its median is 4/65535: the fill applies
+    // after the same division the samples took.
     let integer_filled = integer.channel(0).pixels();
     let expected = 4.0 / 65_535.0;
     assert_close!(integer_filled[2], expected, 1e-9, "{integer_filled:?}");
 
-    // And the policy that refuses them still does, naming how many and where the first one is.
+    // The policy that refuses them still does, naming how many and where the first one is.
     let strict = LoadCtx::new(
         DecodeConfig {
             nulls: NullPolicy::Reject,
@@ -583,7 +569,7 @@ fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
 #[test]
 fn a_wholly_null_fits_image_loads_as_zero_with_every_pixel_masked() {
     // The degenerate end of the same rule: no finite sample to take a level from. The frame still
-    // opens, and the mask — not the samples — is what says none of it is data.
+    // opens, and the mask, not the samples, says none of it is data.
     let image = Image::new(vec![2, 2], vec![f32::NAN; 4], Scaling::IDENTITY).unwrap();
     let fits = fits_bytes(image.view(), Some(&Header::new()));
     let loaded = load_linear(&fits, &LoadCtx::default()).unwrap();
@@ -705,8 +691,8 @@ fn mosaic_fits_uses_the_cfa_calibration_route() {
         })
     );
     // The peek keeps the open file, which holds no tile index for a plain image, and the load
-    // reads on from it: the path it is given is only what an error reports, so one that names no
-    // file still loads the frame.
+    // reads on from it: the path is only what an error reports, so one that names no file still
+    // loads the frame.
     let CfaRead::Fits(file) = read else {
         panic!("a FITS peek keeps its file")
     };
@@ -798,8 +784,8 @@ fn mosaic_fits_uses_the_cfa_calibration_route() {
 
 #[test]
 fn fits_nulls_of_every_non_finite_kind_are_summarized_together() {
-    // NaN is the standard's flag, but ±inf reaches the same place: a sample the file declares that
-    // no arithmetic downstream can use. All three count, and all three are masked.
+    // NaN is the standard's flag, but ±inf reaches the same place: a sample no arithmetic
+    // downstream can use. All three count, and all three are masked.
     let size = USize2::new(4usize, 4usize);
     let mut pixels = vec![0.3f32; size.pixel_count()];
     pixels[0] = f32::NAN;
@@ -818,7 +804,7 @@ fn fits_nulls_of_every_non_finite_kind_are_summarized_together() {
             "index {idx}"
         );
     }
-    // Thirteen finite samples, all 0.3, so the median they fill with is 0.3 and the frame comes out
-    // uniform — the fill is invisible in the samples, which is exactly why the mask has to exist.
+    // Thirteen finite samples, all 0.3, so the median they fill with is 0.3 and the frame comes
+    // out uniform: the fill is invisible in the samples, which is why the mask has to exist.
     assert_eq!(masked.channel(0).pixels(), &[0.3f32; 16]);
 }

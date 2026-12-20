@@ -2,10 +2,10 @@
 //!
 //! Two planes that always travel together: how much of an output pixel had real source support,
 //! and how confident the interpolation was there. A warp is the usual producer. A frame nothing
-//! interpolated has whole support and unit confidence wherever it has a measurement, so it needs
-//! no planes: a mask of its own flags says the same. A frame drizzled on its own carries its drops'
-//! weight and Kish size instead. All are absent when none applies, which is what lets one combine
-//! engine serve every case.
+//! interpolated has whole support and unit confidence wherever it has a measurement, so a mask of
+//! its own flags says the same and needs no planes. A frame drizzled on its own carries its
+//! drops' weight and Kish size instead. All are absent when none applies, so one combine engine
+//! serves every case.
 
 use arrayvec::ArrayVec;
 
@@ -16,23 +16,21 @@ use crate::image::flags::quality_flags::QualityFlags;
 /// The per-pixel quality a frame carries: how much of each pixel had support, and how confident the
 /// interpolation that produced it was.
 ///
-/// Both planes, a mask, a drizzle's drops, or nothing. A warp produces the pair; a frame nothing
-/// interpolated whose flags name pixels it has no measurement for, a mask (see
-/// [`Self::for_unwarped`]); a drizzle, a pair of drop planes, shared or per channel. Every
-/// consumer's rule for "does this frame contribute at this pixel?" is about a pair, and a frame
-/// with none carries nothing at all. So a lone plane is not a shape any producer means, and this
-/// type cannot hold one.
+/// Both planes, a mask, a drizzle's drops, or nothing: a warp produces the pair; a frame nothing
+/// interpolated whose flags name pixels with no measurement, a mask (see [`Self::for_unwarped`]);
+/// a drizzle, a pair of drop planes, shared or per channel. Every consumer's rule for "does this
+/// frame contribute at this pixel?" is about a pair, so a lone plane is not a shape any producer
+/// means and this type cannot hold one.
 ///
-/// The two planes agree pixel by pixel as well: `coverage == 0` exactly where `confidence == 0`.
-/// `registration::resample::frame_sampler` establishes that — a pixel the warp has no sample for
-/// takes zero for both, and every sample it takes has positive coverage and confidence — and
-/// `ingest::frame_check::FrameCheck::quality_pair` holds caller-supplied planes to it, because the combine leans on
-/// it: a sample that clears the coverage floor is guaranteed a positive confidence to divide its
-/// noise by, and `SlotPlanes::noise_variance` a non-zero one too.
+/// The two planes also agree pixel by pixel: `coverage == 0` exactly where `confidence == 0`.
+/// `registration::resample::frame_sampler` establishes that and
+/// `ingest::frame_check::FrameCheck::quality_pair` holds caller-supplied planes to it, because the
+/// combine leans on it: a sample that clears the coverage floor is guaranteed a positive
+/// confidence to divide its noise by, and `SlotPlanes::noise_variance` a non-zero one too.
 #[derive(Debug, Clone)]
 pub(crate) enum FrameQuality<P> {
-    /// No quality planes at all — a frame that was never warped and whose source declared every
-    /// pixel measured, which is the overwhelming majority of them.
+    /// No quality planes: a frame never warped whose source declared every pixel measured, which
+    /// is nearly all of them.
     None,
     /// The pair a warped light carries.
     Planes { coverage: P, confidence: P },
@@ -77,23 +75,19 @@ impl<P> DropPlanes<P> {
 impl<P> FrameQuality<P> {
     /// The quality a frame that was never warped carries, of its `flags`' counts.
     ///
-    /// [`None`](Self::None) unless its source declared pixels with no measurement, in which case
-    /// a [`Mask`](Self::Mask) of its nulls: zero coverage exactly where a pixel is null, one
-    /// everywhere else. Confidence is the same — nothing was interpolated, so every sample that
-    /// exists is a whole one — which is what the type's pairing invariant asks for.
-    ///
-    /// The `None` case is what keeps this free for the frames that dominate: a sensor reports a
-    /// value for every photosite, so no RAW frame and almost no camera FITS allocates anything
-    /// here.
+    /// [`None`](Self::None) unless its source declared pixels with no measurement, then a
+    /// [`Mask`](Self::Mask) of its nulls: zero coverage exactly where a pixel is null, one
+    /// elsewhere. Confidence is the same, as nothing was interpolated, which is what the pairing
+    /// invariant asks for. `None` keeps this free for the frames that dominate: no RAW frame and
+    /// almost no camera FITS allocates anything here.
     pub(crate) const fn for_unwarped(flags: Option<&FlagCounts>) -> Self {
         Self::excluding(flags, QualityFlags::NO_DATA)
     }
 
     /// The quality the reference of a registered stack carries, of its `flags`' counts: zero
     /// coverage wherever a flag of [`QualityFlags::RESAMPLE_EXCLUDED`] stands, as the warp of every
-    /// other frame leaves those pixels out. The reference is the frame a warp would sample at whole
-    /// pixels, where every other tap weighs exactly zero, so its excluded pixels are left out
-    /// exactly, and its carried flags stand where they are.
+    /// other frame leaves those pixels out. The reference is sampled at whole pixels, where every
+    /// other tap weighs exactly zero, so its excluded pixels are left out exactly.
     pub(crate) const fn for_reference(flags: Option<&FlagCounts>) -> Self {
         Self::excluding(flags, QualityFlags::RESAMPLE_EXCLUDED)
     }
@@ -153,7 +147,6 @@ impl<P> FrameQuality<P> {
         self.mask().is_some() || counts.any_other_than(QualityFlags::NO_DATA)
     }
 
-    /// Each plane borrowed.
     pub(crate) fn as_ref(&self) -> FrameQuality<&P> {
         match self {
             Self::None => FrameQuality::None,
@@ -199,12 +192,11 @@ impl<P> FrameQuality<P> {
         }
     }
 
-    /// Every plane the frame carries, each with the kind that names it: a pair, a pair per channel
-    /// of drops, or none. The one place that decides what "all the quality planes" means, so a
-    /// caller cannot enumerate a subset.
+    /// Every plane the frame carries, each with the kind that names it. The one place that decides
+    /// what "all the quality planes" means, so a caller cannot enumerate a subset.
     ///
     /// Reads the variant rather than going through [`FramePlane`], which also names the image
-    /// channels and so has a variant this type could only ever answer `None` for.
+    /// channels.
     pub(crate) fn present(&self) -> impl Iterator<Item = (FramePlane, &P)> {
         let warp = match self {
             Self::Planes {

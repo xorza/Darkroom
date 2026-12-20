@@ -1,28 +1,19 @@
 //! Inline editor for `Binding::Const(ConstValue)` on an input port.
 //!
-//! Renders next to the port label in the node body and returns a new `ConstValue` when the
-//! user changes it. The host (`node_ui`) converts that into a `GraphIntent::SetInput`
-//! carrying a constant binding.
+//! Renders next to the port label and returns a new `ConstValue` when the user changes it; the host
+//! (`node_ui`) turns that into a `GraphIntent::SetInput`.
 //!
-//! Supports `Int`, `Float`, `Bool`, `String`, and a path (a pick button summarizing the
-//! chosen path or paths; the port row's value cell polls the click, then `App` opens the OS
-//! file dialog after authoring). `Enum` renders as a dropdown over the port's declared
-//! variants. `Any` renders as a smart text field that infers the literal's kind from the
-//! text (see [`parse_any`]).
+//! Supports `Int`, `Float`, `Bool`, `String`, and a path (a pick button summarizing the chosen path
+//! or paths; the port row's value cell polls the click, then `App` opens the OS file dialog after
+//! authoring). `Enum` renders as a dropdown over the declared variants. `Any` renders as a text
+//! field that infers the literal's kind (see [`parse_any`]). `Int` and `Float` are an editable
+//! `DragValue`: drag to scrub, click to type.
 //!
-//! Numeric fields (`Int`/`Float`) render as an editable `DragValue`: drag horizontally to
-//! scrub, click to type an exact value. `Any` stays a text field, as its editing
-//! reinterprets the literal's kind, which `DragValue` can't do.
-//!
-//! Every editor emits **once per committed gesture**, not per frame: the `DragValue` reports
-//! its commit (drag release, Enter or blur), the text editors commit on Enter or focus loss.
-//! Mid-gesture the document keeps its old value, so one scrub or one typed entry lands as one
-//! `SetInput` undo step.
-//!
-//! A `TextEdit` round-trip through `i64`/`f64` formatting would clobber partial input (typing
-//! "3." would reformat to "3" on the next frame). The text fields are palantir's buffered
-//! `TextEdit`s, which keep the draft under the editor id, take the document value only while
-//! idle, and hand the draft over on its commit, which is when it is parsed.
+//! Every editor emits **once per committed gesture**, not per frame (drag release, Enter or blur),
+//! so one scrub or typed entry lands as one `SetInput` undo step. The text fields are palantir's
+//! buffered `TextEdit`s, which keep the draft under the editor id, take the document value only
+//! while idle and hand the draft over on commit, since a round-trip through number formatting would
+//! clobber partial input (typing "3." would reformat to "3").
 
 use std::fmt::{self as std_fmt, Display, Formatter};
 
@@ -38,8 +29,7 @@ use crate::gui::widgets::format::path_preview::PathPreview;
 use crate::gui::widgets::format::shown_value::{self, FLOAT_DECIMALS, ShownValue, UNSET};
 use crate::gui::widgets::support;
 
-/// One const editor: the field it records as, and the literal it edits on
-/// a port of `data_type`.
+/// One const editor: the field it records as and the literal it edits on a port of `data_type`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConstEditor<'a> {
     pub(crate) field: Field<'a>,
@@ -51,8 +41,7 @@ pub(crate) struct ConstEditor<'a> {
     pub(crate) domain: &'a ValueDomain,
 }
 
-/// Where one editor records: its stable id, and the theme every visual axis
-/// (button look, field width) comes off.
+/// Where one editor records: its stable id and the theme its visual axes come off.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Field<'a> {
     pub(crate) theme: &'a ConstEditorTheme,
@@ -60,7 +49,6 @@ pub(crate) struct Field<'a> {
     pub(crate) id: WidgetId,
 }
 
-/// A dropdown's options, each read through `label`, with `current` picked.
 #[derive(Debug)]
 struct DropdownOptions<'a, S> {
     options: &'a [S],
@@ -68,8 +56,7 @@ struct DropdownOptions<'a, S> {
     current: &'a S,
 }
 
-/// Hand-written: `derive` would demand `S: Copy`, and only a borrow of the
-/// options is held.
+/// Hand-written: `derive` would demand `S: Copy`.
 impl<S> Clone for DropdownOptions<'_, S> {
     fn clone(&self) -> Self {
         *self
@@ -79,9 +66,7 @@ impl<S> Clone for DropdownOptions<'_, S> {
 impl<S> Copy for DropdownOptions<'_, S> {}
 
 impl ConstEditor<'_> {
-    /// Render the editor for the value. Returns the new value when the user
-    /// committed an edit this frame (scrub released, Enter, blur, or a
-    /// discrete pick), otherwise `None`.
+    /// Renders the editor; returns the new value when an edit committed this frame.
     pub(crate) fn show(self, ui: &mut Ui) -> Option<ConstValue> {
         let ConstEditor {
             field,
@@ -90,8 +75,7 @@ impl ConstEditor<'_> {
             data_type,
             domain,
         } = self;
-        // A picker (named config presets) overrides the per-type editor: a dropdown of variant
-        // names, binding the chosen variant's value, whatever the `data_type`.
+        // A picker (named config presets) overrides the per-type editor, whatever the `data_type`.
         let value_variants = domain.variants();
         if !value_variants.is_empty() {
             let current = value_variants
@@ -108,21 +92,18 @@ impl ConstEditor<'_> {
             )?;
             return Some(picked.value.clone());
         }
-        // A type the library does not register, which a compound's interface keeps as written,
-        // has no editor here: its constant shows as written and stays.
+        // A type the library does not register (kept as written by a compound's interface) has no
+        // editor; its constant shows as written.
         if !library.knows(data_type) {
             field.read_only(ui, ShownValue { value, data_type });
             return None;
         }
-        // The widget follows the declared port type, not the stored literal's kind: a coerced
-        // literal gets the declared type's editor, and the next commit stores the declared kind.
-        // An admitted literal is in the type's coercion class, or `Null` on an optional input
-        // left unset, which shows as a read-only label.
+        // The widget follows the declared port type, not the stored literal's kind: the next commit
+        // stores the declared kind. An admitted literal is in the type's coercion class, or `Null`
+        // on an unset optional input, which shows read-only.
         match data_type {
-            // An untyped port declares no concrete kind, so the literal's kind is inferred from
-            // the text (see `parse_any`). Keyed on the port type, not the stored value, so
-            // typing "42" then "hello" flips `Int` → `String` rather than locking to the first
-            // kind entered.
+            // An untyped port infers the literal's kind from the text (see `parse_any`), keyed on
+            // the port type so typing "42" then "hello" flips `Int` → `String`.
             DataType::Any => field.any_smart(ui, value),
             DataType::Int => {
                 let Some(cur) = value.as_i64() else {
@@ -159,8 +140,6 @@ impl ConstEditor<'_> {
                 field.text(ui, cur).map(ConstValue::String)
             }
             DataType::Dir | DataType::File { .. } => {
-                // The admitted literal is the shape the mode takes; the pick dialog replaces it
-                // wholesale.
                 let path_type = PathType::of(data_type).expect("a directory or a file is a path");
                 let preview = match value {
                     ConstValue::FsPath(path) => PathPreview::single(path, path_type),
@@ -218,11 +197,8 @@ impl ConstEditor<'_> {
 }
 
 impl Field<'_> {
-    /// A dropdown over `pick`'s options, returning the newly picked option, or `None` when the
-    /// selection is unchanged. Both pickers (the value-variant override and the `Enum` port) are
-    /// this widget over different option lists, each read through its own `label`.
-    ///
-    /// Generic over the row, so no `Vec<&str>` of labels is projected on every frame.
+    /// A dropdown over `pick`'s options, returning the newly picked one, or `None`. Generic over
+    /// the row so no `Vec<&str>` of labels is built per frame.
     fn combo<'o, S: PartialEq>(self, ui: &mut Ui, pick: DropdownOptions<'o, S>) -> Option<&'o S> {
         let DropdownOptions {
             options,
@@ -239,18 +215,15 @@ impl Field<'_> {
         changed.then_some(current)
     }
 
-    /// Editor for an untyped (`Any`) port: one text field that reinterprets what the user types
-    /// into the tightest [`ConstValue`]: `true`/`false` → `Bool`, an integer → `Int`, a finite
-    /// decimal → `Float`, anything else → `String`. The kind rides on the value itself, so
-    /// `"42"` always reads back as `Int`. Returns the reinterpreted value only when the edit
-    /// committed a change: see [`any_edit`].
+    /// Editor for an untyped (`Any`) port: one text field reinterpreted as the tightest
+    /// [`ConstValue`] (see [`parse_any`], [`any_edit`]).
     fn any_smart(self, ui: &mut Ui, value: &ConstValue) -> Option<ConstValue> {
         let shown = fmt!(ui, "{}", AnyText(value));
         any_edit(&self.text(ui, shown)?, value)
     }
 
-    /// An optional input left unset: `Null`, the one admitted literal outside
-    /// its port's coercion class. See [`Self::empty`]. Always returns `None`.
+    /// An optional input left unset: `Null`, the one admitted literal outside its port's coercion
+    /// class. See [`Self::empty`].
     fn unset(self, ui: &mut Ui, value: &ConstValue) -> Option<ConstValue> {
         debug_assert_eq!(
             *value,
@@ -261,9 +234,8 @@ impl Field<'_> {
         None
     }
 
-    /// A constant shown as written and not edited, in a box with an editor's resting look and
-    /// size: the value of a type the library does not register. It senses nothing, so a click
-    /// falls through to the surrounding row.
+    /// A constant of an unregistered type shown as written in a box with an editor's resting look.
+    /// It senses nothing, so a click falls through to the row.
     fn read_only(self, ui: &mut Ui, shown: ShownValue<'_>) {
         let Self { theme, id } = self;
         let editor = &theme.field;
@@ -283,9 +255,8 @@ impl Field<'_> {
             });
     }
 
-    /// An input with nothing in it — left unset, or bound to nothing: [`UNSET`] in the muted ink,
-    /// in a box with an editor's resting look and size, as the inspector reads an input with
-    /// nothing in it. It senses nothing, so a click falls through to the surrounding row.
+    /// An input with nothing in it: [`UNSET`] in the muted ink, in a box with an editor's resting
+    /// look. It senses nothing, so a click falls through to the row.
     pub(crate) fn empty(self, ui: &mut Ui) {
         let Self { theme, id } = self;
         let editor = &theme.field;
@@ -301,9 +272,8 @@ impl Field<'_> {
             });
     }
 
-    /// A buffered `TextEdit` over `current`: the draft palantir keeps under the field's id, handed
-    /// back on the frame an edit commits it with a change (Enter, or focus left the field), `None`
-    /// on every other — Escape included, which puts `current` back.
+    /// A buffered `TextEdit` over `current`: returns the draft on the frame an edit commits with a
+    /// change (Enter, or focus left the field), else `None`; Escape puts `current` back.
     fn text<'t>(self, ui: &mut Ui, current: impl Into<TextInput<'t>>) -> Option<String> {
         let Self { theme, id } = self;
         TextEdit::buffered(current)
@@ -315,10 +285,9 @@ impl Field<'_> {
             .committed_text
     }
 
-    /// Editor for an `Int` const: an editable `DragValue`. The draft re-seeds from the document
-    /// value every frame and is emitted only on the widget's `committed` frame, which carries
-    /// the gesture's final value, so one scrub or typed entry lands as one change. A span with
-    /// both ends shows how far along it the value sits, as palantir's range fill.
+    /// Editor for an `Int` const: an editable `DragValue` whose draft re-seeds from the document
+    /// each frame and is emitted only on the `committed` frame, carrying the gesture's final value.
+    /// A span with both ends shows the value's place as palantir's range fill.
     fn int(self, ui: &mut Ui, cur: i64, span: Option<IntSpan>) -> Option<ConstValue> {
         let mut draft = cur;
         let mut value = DragValue::new(&mut draft)
@@ -368,10 +337,9 @@ const fn int_end(end: i64) -> f64 {
     end as f64
 }
 
-/// Canonical text for an `Any` const, chosen so [`parse_any`] round-trips the numeric and bool
-/// kinds: `Float` keeps its `.0` (else `3.0` would reparse as `Int`) and `Null` shows blank. A
-/// `String` prints verbatim, so a numeric-looking string (`"42"`) is the one kind that doesn't
-/// round-trip, the accepted ambiguity of an untyped literal.
+/// Canonical text for an `Any` const so [`parse_any`] round-trips numeric and bool kinds: `Float`
+/// keeps its `.0` (else `3.0` reparses as `Int`) and `Null` shows blank. A numeric-looking `String`
+/// is the one kind that doesn't round-trip, an accepted ambiguity.
 #[derive(Clone, Copy, Debug)]
 struct AnyText<'a>(&'a ConstValue);
 
@@ -382,18 +350,17 @@ impl Display for AnyText<'_> {
 }
 
 /// What committing `text` in an `Any` field showing `value` sets it to, or `None` when it reads
-/// back as `value`. The field hands over only a text that differs from the one it showed, as
-/// [`AnyText`] and [`parse_any`] do not round-trip every value: `Null` shows blank, which reads
-/// back as an empty `String`, and a numeric `String` reads back as a number.
+/// back as `value`. [`AnyText`] and [`parse_any`] don't round-trip every value (`Null` shows blank
+/// and reads back as an empty `String`; a numeric `String` reads back as a number), so the field
+/// hands over only a text that differs from the one it showed.
 fn any_edit(text: &str, value: &ConstValue) -> Option<ConstValue> {
     let parsed = parse_any(text);
     (parsed != *value).then_some(parsed)
 }
 
-/// Infer the tightest [`ConstValue`] from `text`: `true`/`false` (any casing)
-/// → `Bool`, an `i64` → `Int`, a *finite* `f64` → `Float` (so `"nan"`/`"inf"`
-/// stay text), else `String`. Order matters — bool before int before float, so
-/// `"42"` is an `Int` and `"3.14"` a `Float`.
+/// Infers the tightest [`ConstValue`] from `text`: `true`/`false` (any casing) → `Bool`, an `i64` →
+/// `Int`, a *finite* `f64` → `Float` (so `"nan"`/`"inf"` stay text), else `String`, tried in that
+/// order.
 fn parse_any(text: &str) -> ConstValue {
     if text.eq_ignore_ascii_case("true") {
         return ConstValue::Bool(true);

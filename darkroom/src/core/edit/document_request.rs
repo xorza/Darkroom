@@ -21,10 +21,9 @@ use crate::core::edit::graph_intent::GraphIntent;
 ///     past a tab switch to the last graph edit.
 ///   - [`Compound`](Self::Compound): an edit of the set of graphs, recorded in the same entry as
 ///     the graph edits around it.
-///   - [`Enter`](Self::Enter): navigation as a view op is, into a compound's pane: it shows the
-///     compound through `through`, opens or focuses its tab, and makes it the active graph.
-///   - [`Show`](Self::Show): navigation, bringing a tab into view where it is or in its home;
-///     see [`Document::show_tab`](crate::core::document::Document::show_tab).
+///   - [`Enter`](Self::Enter): navigation into a compound's pane through `through`.
+///   - [`Show`](Self::Show): navigation; see
+///     [`Document::show_tab`](crate::core::document::Document::show_tab).
 ///   - [`ShowPreview`](Self::ShowPreview): navigation, making a preview the active one and
 ///     showing the viewer that follows it.
 #[derive(Debug)]

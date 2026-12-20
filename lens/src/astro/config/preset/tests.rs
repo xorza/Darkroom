@@ -11,10 +11,9 @@ use crate::astro::config::processing::{StretchKnobs, StretchMethodChoice};
 use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
 use crate::config_node::{ConfigValue, config_data_type};
 
-/// The stored strings and the labels the input offers, pinned once per
-/// family: a stored string is what a saved graph holds, so a rename is a
-/// format change. The input is required and wireable, of the detailed
-/// config's wire type, and starts on the first pick.
+/// The stored strings and labels the input offers, pinned per family: a stored string is what a
+/// saved graph holds, so a rename is a format change. The input is required and wireable, of the
+/// detailed config's wire type, and starts on the first pick.
 #[test]
 fn each_input_offers_its_variants_under_their_labels() {
     fn offered<P: Preset>() -> Vec<(String, &'static str)> {

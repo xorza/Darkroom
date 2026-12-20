@@ -1,7 +1,5 @@
 //! Matched-filter stage tests: the production filter on the residual of a rendered star field.
-//!
-//! The filter's output is in units of the input noise, so a star's response over the robust floor
-//! of the filtered image is its detection SNR.
+//! The output is in units of the input noise, so a response over the robust floor is its SNR.
 
 #![expect(
     clippy::cast_sign_loss,
@@ -18,9 +16,8 @@ use crate::star_detection::convolution::internals::matched_filter_fresh;
 use crate::star_detection::star_detection_config::bg_config::BgConfig;
 use crate::star_detection::tests::Scenario;
 
-/// One rendered field, matched-filtered at `kernel_fwhm`: each true star's response, inside a
-/// 10 px border, and the robust floor of the whole filtered image — stars are sparse, so its
-/// median and MAD describe the star-free sky.
+/// One rendered field, matched-filtered at `kernel_fwhm`: each true star's response inside a 10 px
+/// border, and the robust floor (median and MAD) of the filtered image, which stars barely touch.
 #[derive(Debug)]
 struct Filtered {
     responses: Vec<f32>,
@@ -67,7 +64,6 @@ impl Filtered {
         Self { responses, floor }
     }
 
-    /// A response's height over the floor, in the floor's σ.
     fn snr(&self, response: f32) -> f32 {
         (response - self.floor.median) / self.floor.sigma()
     }
@@ -78,7 +74,6 @@ impl Filtered {
     }
 }
 
-/// Every star of a sparse field clears the filtered floor by 5σ.
 #[test]
 fn matched_filter_lifts_every_star() {
     let filtered = Filtered::of(
@@ -103,9 +98,8 @@ fn matched_filter_lifts_every_star() {
     );
 }
 
-/// The kernel matched to the stars' 4 px FWHM gives a higher SNR than a narrower or a wider one —
-/// the matched-filter property. (Raw response rises without bound as the kernel narrows; SNR does
-/// not.)
+/// The kernel matched to the stars' 4 px FWHM gives a higher SNR than a narrower or a wider one.
+/// Raw response rises without bound as the kernel narrows; SNR does not.
 #[test]
 fn matched_kernel_maximises_snr() {
     let frame = Scenario {
@@ -120,7 +114,6 @@ fn matched_kernel_maximises_snr() {
     );
 }
 
-/// With a shallow well and a high read noise, matched-filtered stars stay well detectable.
 #[test]
 fn matched_filter_keeps_noisy_stars_detectable() {
     let filtered = Filtered::of(

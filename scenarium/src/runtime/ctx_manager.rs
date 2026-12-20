@@ -5,11 +5,10 @@ use crate::runtime::log_entry::{LogEntry, LogLevel};
 
 #[derive(Debug, Default)]
 pub struct CtxManager {
-    /// Node currently being invoked, set by the executor before each
-    /// lambda call so `log` can attribute lines. `None` outside a run.
+    /// The node being invoked, set by the executor before each lambda call. `None` outside a
+    /// run.
     pub(crate) cur_program_id: Option<ProgramId>,
-    /// Log lines emitted this run, drained into `ExecOutcome` when the
-    /// run finishes.
+    /// Log lines emitted this run, drained into `ExecOutcome` at its end.
     pub(crate) logs: Vec<LogEntry>,
     /// The run's cooperative cancel token, polled by the executor between nodes; a never-token
     /// outside a cancellable run. See [`Self::cancel_flag`].
@@ -23,12 +22,11 @@ impl CtxManager {
         self.cancel.clone()
     }
 
-    /// The node this lambda is running as, the attribution [`Self::log`] stamps its lines with:
-    /// the only thing in [`Invocation`](crate::Invocation) that says *which* node is calling.
+    /// The node this lambda is running as, the attribution [`Self::log`] stamps its lines with.
     ///
-    /// Infallible because the executor stamps the node before every invoke, so an `Option` would
-    /// only make every lambda re-decide what an impossible `None` means. [`Self::log`] reads the
-    /// field directly because it is also callable outside a run, where a dropped line is harmless.
+    /// Infallible because the executor stamps the node before every invoke. [`Self::log`] reads
+    /// the field directly because it is also callable outside a run, where a dropped line is
+    /// harmless.
     ///
     /// # Panics
     /// Outside a node invoke — on a hand-built manager, or after a run.

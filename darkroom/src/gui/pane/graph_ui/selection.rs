@@ -4,14 +4,13 @@ use std::collections::BTreeSet;
 
 use crate::core::document::item_id::ItemId;
 
-/// What reads as selected while the canvas records: the document's committed
-/// set, or a rubber band's live sweep.
+/// What reads as selected while the canvas records: the document's committed set, or a rubber
+/// band's live sweep.
 ///
-/// Two representations because the two halves want different things. The document keeps a
-/// `BTreeSet`: it is persisted, diffed by undo, and handed to `GraphIntent::SetSelection`.
-/// The sweep is rebuilt every frame a band is held, so it wants a buffer whose `clear` keeps
-/// its capacity, which a `BTreeSet` lacks. A sorted slice gives that and answers the draw's
-/// only question, [`Self::contains`], in log time.
+/// The document keeps a `BTreeSet` (persisted, diffed by undo, handed to
+/// `GraphIntent::SetSelection`). The sweep is rebuilt every frame a band is held, so it wants a
+/// buffer whose `clear` keeps its capacity; a sorted slice gives that and answers the draw's only
+/// question, [`Self::contains`], in log time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Selection<'a> {
     /// Straight off the graph's view.
@@ -76,7 +75,6 @@ mod tests {
                 "the two views disagree about {id:?}"
             );
         }
-        // And they agree about *which* three, not merely about the count.
         for id in &members {
             assert!(swept.contains(*id), "{id:?} was swept");
         }

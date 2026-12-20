@@ -1,5 +1,4 @@
-//! [`Libraw`]: one open LibRaw instance, the file it parses in place, and what its callbacks
-//! report.
+//! [`Libraw`]: one open LibRaw instance, the file it parses in place, and its callback state.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::marker::PhantomData;
@@ -22,9 +21,8 @@ use crate::{shim, sys};
 /// One open LibRaw instance, the file bytes it parses in place, and the state its callbacks
 /// write.
 ///
-/// The one owner of the handle: every call that hands LibRaw the handle, and every read of its
-/// state, sit here, so a caller reads LibRaw's state as plain Rust values. The file is read whole
-/// and opened from memory on every system, so one datastream serves every file.
+/// The one owner of the handle, so a caller reads LibRaw's state as plain Rust values. The file is
+/// read whole and opened from memory on every system, so one datastream serves every file.
 pub struct Libraw {
     handle: NonNull<sys::libraw_data_t>,
     /// The file LibRaw parses in place, read until the handle is closed.
@@ -37,7 +35,7 @@ pub struct Libraw {
 /// OpenMP threads as well as from the calling one, so the state is shared across threads.
 #[derive(Debug)]
 struct Hooks {
-    /// Polled at each stage LibRaw reports, which stops the decode with
+    /// Polled at each stage LibRaw reports; set, it stops the decode with
     /// [`LibrawCode::Cancelled`].
     cancel: CancelToken,
     /// Whether LibRaw met a value its format cannot hold and decoded on past it. LibRaw reports the
@@ -46,8 +44,7 @@ struct Hooks {
 }
 
 impl Libraw {
-    /// Open the camera RAW file `file`, its decode stopped at the next stage LibRaw reports once
-    /// `cancel` is set.
+    /// Open the camera RAW file `file`; setting `cancel` stops the decode at the next stage.
     ///
     /// # Errors
     ///
@@ -65,7 +62,6 @@ impl Libraw {
         LibrawCode::of(code).map_or(Ok(libraw), |code| Err(LibrawError::Open(code)))
     }
 
-    /// A handle with both callbacks installed, holding `file`, nothing opened yet.
     fn init(file: Vec<u8>, cancel: &CancelToken) -> Result<Self, LibrawError> {
         let handle = NonNull::new(unsafe { sys::libraw_init(0) }).ok_or(LibrawError::Init)?;
         let hooks = Box::new(Hooks {
@@ -84,32 +80,28 @@ impl Libraw {
         })
     }
 
-    /// The file's bytes, the handle closed: a header read hands them to the load, which opens
-    /// them again rather than read the file again.
+    /// The file's bytes, the handle closed, so a header read hands them to the load unread again.
     pub fn into_file(mut self) -> Vec<u8> {
         mem::take(&mut self.file)
     }
 
-    /// The size of the file LibRaw holds in memory.
     pub const fn file_len(&self) -> usize {
         self.file.len()
     }
 
-    /// Free the file once `unpack` read the sensor data out of it: LibRaw drops its stream over
-    /// the bytes, and what a mosaic is read from after — its state and the raw buffer — lives in
-    /// LibRaw's own memory. Its own processing reads the file again, so it refuses a handle
-    /// whose file is gone.
+    /// Free the file once `unpack` read the sensor data out of it; the state and raw buffer a
+    /// mosaic is read from live in LibRaw's own memory. LibRaw's own processing reads the file
+    /// again, so it refuses a handle whose file is gone.
     pub fn release_file(&mut self) {
         unsafe { sys::libraw_recycle_datastream(self.handle.as_ptr()) };
         self.file = Vec::new();
     }
 
-    /// LibRaw's state.
     const fn data(&self) -> &sys::libraw_data_t {
         unsafe { self.handle.as_ref() }
     }
 
-    /// Where the visible window sits in the raw buffer, as the open settled it.
+    /// Where the visible window sits in the raw buffer.
     ///
     /// # Errors
     ///
@@ -118,12 +110,10 @@ impl Libraw {
         SensorLayout::of(&self.data().sizes)
     }
 
-    /// The bytes each row of the raw buffer takes, as `unpack` settled it.
     pub const fn raw_pitch(&self) -> usize {
         self.data().sizes.raw_pitch as usize
     }
 
-    /// What LibRaw identified of the sensor and the camera.
     pub fn image_data(&self) -> ImageData {
         let idata = &self.data().idata;
         let [c0, c1, c2, c3, _] = image_data::bytes(idata.cdesc);
@@ -138,7 +128,7 @@ impl Libraw {
         }
     }
 
-    /// The levels, the linearization and the white balance LibRaw read; settled by `unpack`.
+    /// The levels, the linearization and the white balance LibRaw read, settled by `unpack`.
     pub const fn color(&self) -> ColorData<'_> {
         let color = &self.data().color;
         ColorData {
@@ -155,7 +145,6 @@ impl Libraw {
         }
     }
 
-    /// What the file states of its exposure and its camera at capture.
     pub const fn capture(&self) -> Capture {
         let data = self.data();
         Capture {
@@ -167,13 +156,12 @@ impl Libraw {
         }
     }
 
-    /// Whether LibRaw reads a raw zero as a dead photosite: its `zero_is_bad`, set for Panasonic
-    /// and some cameras its size table identifies. `unpack` settles it.
+    /// LibRaw's `zero_is_bad`: a raw zero is a dead photosite, set for Panasonic and some cameras
+    /// its size table identifies. `unpack` settles it.
     pub const fn zero_is_bad(&self) -> bool {
         self.data().rawdata.ioparams.zero_is_bad != 0
     }
 
-    /// What LibRaw reports of the open file's codec.
     pub fn codec_facts(&self) -> CodecFacts<'_> {
         let handle = self.handle.as_ptr();
         let mut info = sys::libraw_decoder_info_t::default();
@@ -205,10 +193,10 @@ impl Libraw {
     }
 
     /// The camera's clock at capture as ISO 8601 text with no zone, or `None` when the file states
-    /// no time. LibRaw reads it as a local time of this machine; read back in the same zone, it is
-    /// the camera's own clock, in whatever zone that was set to. A time inside this machine's
-    /// spring gap does not exist here, so `mktime` moves it and it reads moved. Accepted: a fix
-    /// needs a parse of each format LibRaw reads, and this is metadata, which no pixel reads.
+    /// no time. LibRaw reads it as a local time of this machine, so read back in the same zone it
+    /// is the camera's own clock. A time inside this machine's spring gap does not exist, so
+    /// `mktime` moves it. Accepted: a fix needs a parse of each format, for metadata no pixel
+    /// reads.
     pub fn camera_clock(&self) -> Option<String> {
         let mut text: [c_char; 20] = [0; 20];
         let written = unsafe {
@@ -221,7 +209,7 @@ impl Libraw {
         })
     }
 
-    /// Whether the sensor is a Fuji SuperCCD, its photosites laid out 45° to the rows.
+    /// Whether the sensor is a Fuji SuperCCD, its photosites 45° to the rows.
     pub fn super_ccd(&self) -> bool {
         unsafe { shim::libraw_lumos_fuji_width(self.handle.as_ptr()) != 0 }
     }
@@ -310,7 +298,6 @@ impl Drop for Libraw {
 }
 
 impl fmt::Debug for Libraw {
-    /// The file's size, not its bytes.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Libraw")
             .field("file_bytes", &self.file.len())
@@ -320,7 +307,7 @@ impl fmt::Debug for Libraw {
 }
 
 /// LibRaw's data-error callback: records the error in the [`Hooks`] `user_data` points at, and
-/// writes nothing to stderr, as LibRaw's default callback does.
+/// writes nothing to stderr, unlike LibRaw's default.
 unsafe extern "C" fn record_data_error(user_data: *mut c_void, _file: *const c_char, _offset: i64) {
     let hooks = unsafe { &*user_data.cast::<Hooks>() };
     hooks.corrupt.store(true, Ordering::Relaxed);

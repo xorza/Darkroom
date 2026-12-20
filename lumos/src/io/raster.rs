@@ -1,8 +1,5 @@
-//! The raster formats imaginarium reads — TIFF, PNG, JPEG — decoded into a linear image, for
-//! science or for a preview, and a linear image written back as one.
-//!
-//! FITS and RAW have their own decoders under `fits/` and `raw/`; a raster is read through
-//! imaginarium in one call, so what is left here is what each product makes of it.
+//! The raster formats imaginarium reads (TIFF, PNG, JPEG), decoded into a linear image for science
+//! or a preview, and a linear image written back as one. FITS and RAW have their own decoders.
 
 use std::io::{BufRead, BufWriter, Seek, Write};
 use std::path::Path;
@@ -27,8 +24,8 @@ use crate::io::error::{RasterLoadError, ScientificRefusal, WriteError};
 use crate::io::load_ctx::LoadCtx;
 use crate::io::null_policy::CountedPlane;
 
-/// The `format` image `source` holds, decoded by imaginarium, refused when its header states more
-/// samples than the process can allocate now.
+/// Decode the `format` image `source` holds, refused when its header states more samples than the
+/// process can allocate now.
 pub(crate) fn read(
     source: impl BufRead + Seek,
     format: RasterFormat,
@@ -37,8 +34,7 @@ pub(crate) fn read(
 }
 
 /// What a raster decode of a frame of `desc` holds beside the planes it makes: the interleaved
-/// samples the codec decoded, which a mono frame's plane keeps as its own and a color frame's
-/// three planes are copied out of.
+/// samples, which a mono frame's plane keeps as its own and a color frame's planes are copied from.
 pub(crate) const fn decoded_beside(desc: PlanarDesc) -> DecoderBytes {
     DecoderBytes {
         source: 0,
@@ -50,8 +46,7 @@ pub(crate) const fn decoded_beside(desc: PlanarDesc) -> DecoderBytes {
     }
 }
 
-/// What a raster decode of a `format` file records: imaginarium decoded it, it stores its first
-/// row at the top, and nothing was clipped or demosaiced.
+/// What a raster decode of a `format` file records.
 const fn provenance(
     format: RasterFormat,
     transfer: RasterTransfer,
@@ -62,14 +57,13 @@ const fn provenance(
         color,
         clipped: false,
         demosaic: DemosaicProvenance::None,
-        // Every raster format imaginarium reads stores its first row at the top.
         row_order: RowOrder::TopDown,
     }
 }
 
-/// The `format` raster `source` holds as a linear image: a floating-point TIFF, taken as linear, of
-/// no alpha and of sides a frame may have, its nulls resolved by the context's policy. Every other
-/// raster is refused, an integer one among them: its samples are display-encoded.
+/// The `format` raster `source` as a linear image: a floating-point TIFF with no alpha and sides a
+/// frame may have, its nulls resolved by the context's policy. Every other raster is refused,
+/// integer ones because their samples are display-encoded.
 pub(crate) fn linear(
     source: impl BufRead + Seek,
     format: RasterFormat,
@@ -108,8 +102,8 @@ pub(crate) fn linear(
         ctx.decode.nulls.resolve(&mut planes, size, None)?
     };
     image.set_flags(flags);
-    // A float raster is taken as it stands, so one sample is one unit of whatever the file already
-    // held — which it does not name, and whose span and zero point it does not state.
+    // A float raster is taken as it stands: one sample is one unit of whatever the file held,
+    // whose span and zero point it does not state.
     image.metadata.derived = DerivedFacts::builder()
         .provenance(provenance(format, RasterTransfer::Float, color))
         .domain(SampleDomain {
@@ -122,7 +116,7 @@ pub(crate) fn linear(
     Ok(image)
 }
 
-/// The `format` raster `source` holds as a preview, in `f32` planes, an alpha channel dropped.
+/// The `format` raster `source` as a preview, in `f32` planes, with the alpha channel dropped.
 pub(crate) fn preview(
     source: impl BufRead + Seek,
     format: RasterFormat,
@@ -147,7 +141,7 @@ pub(crate) fn preview(
     Ok(image)
 }
 
-/// A raster of `size` refused when a side is past [`MAX_SIDE`], the longest a frame has.
+/// A raster of `size` is refused when a side is past [`MAX_SIDE`], the longest a frame has.
 const fn check_side(size: USize2) -> Result<(), RasterLoadError> {
     if size.width > MAX_SIDE || size.height > MAX_SIDE {
         return Err(RasterLoadError::SideTooLong(size));
@@ -155,13 +149,12 @@ const fn check_side(size: USize2) -> Result<(), RasterLoadError> {
     Ok(())
 }
 
-/// Write `image` to `path` as the raster format its extension names: PNG, JPEG or TIFF,
-/// published durably as the FITS writers publish, so a reader sees the old file or the new one.
+/// Write `image` to `path` as the raster format its extension names, published durably as the FITS
+/// writers publish, so a reader sees the old file or the new one.
 pub(crate) fn save(path: &Path, image: &LinearImage) -> Result<(), WriteError> {
     write_image(path, &InterleavedImage::from(image))
 }
 
-/// Write `image` to `path` as the raster format its extension names, published durably.
 pub(crate) fn write_image(path: &Path, image: &InterleavedImage) -> Result<(), WriteError> {
     let format = RasterFormat::from_path(path).ok_or_else(|| WriteError::RasterExtension {
         path: path.to_path_buf(),
@@ -183,8 +176,7 @@ mod tests {
     use crate::io::raster::{check_side, decoded_beside};
     use imaginarium::{ChannelLayout, PlanarDesc};
 
-    /// A side of `MAX_SIDE` is a frame's, one more on either side is not, and the error names the
-    /// size.
+    /// A side of `MAX_SIDE` is a frame's, one more on either side is not, and the error names it.
     #[test]
     fn a_raster_side_past_the_frame_limit_is_refused() {
         assert!(check_side(USize2::new(MAX_SIDE, MAX_SIDE)).is_ok());
@@ -197,8 +189,8 @@ mod tests {
         }
     }
 
-    /// A color raster's decode holds its interleaved samples, as many bytes as the frame's planes,
-    /// beside them: 4·3·6 = 72 for a 3×2 RGB frame. A mono frame's plane is the decoded buffer.
+    /// A color raster's decode holds interleaved samples beside the planes: 4·3·6 = 72 bytes for a
+    /// 3×2 RGB frame. A mono frame's plane is the decoded buffer.
     #[test]
     fn a_color_raster_holds_its_interleaved_samples_beside_the_planes() {
         let rgb = PlanarDesc::new((3, 2), ChannelLayout::Rgb);

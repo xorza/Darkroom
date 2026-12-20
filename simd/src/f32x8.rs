@@ -32,11 +32,9 @@ pub trait F32x8:
     #[must_use]
     fn mul_add(self, mul: Self, add: Self) -> Self;
 
-    /// `self > other ? self : other`.
     #[must_use]
     fn max(self, other: Self) -> Self;
 
-    /// `self > other ? other : self`.
     #[must_use]
     fn min(self, other: Self) -> Self;
 

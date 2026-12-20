@@ -8,7 +8,6 @@ use crate::backend::avx2_fma::u8x32::Avx2U8;
 use crate::halves::Halves;
 use crate::u16x16::{U16_LANES, U16x16};
 
-/// Sixteen `u16` lanes in one `__m256i`.
 #[derive(Debug, Clone, Copy)]
 pub struct Avx2U16(pub(super) __m256i);
 

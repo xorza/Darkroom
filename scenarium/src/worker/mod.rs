@@ -40,19 +40,16 @@ impl Worker {
         }
     }
 
-    /// Stop the run in flight and void every run posted before this call. A cancel lands before
-    /// the worker takes a batch or after it, so it never misses the run it was meant for nor
-    /// reaches a run posted after it.
+    /// Stop the run in flight and void every run posted before this call, whichever side of a batch
+    /// take the cancel lands on.
     pub fn cancel(&self) {
         self.mailbox.cancel();
     }
 
-    /// Merge `msg` into the worker's next batch.
     pub fn send(&self, msg: WorkerMessage) -> Result<(), WorkerExited> {
         self.mailbox.post([msg])
     }
 
-    /// Merge `msgs`, in order, into the worker's next batch.
     pub fn send_many<T: IntoIterator<Item = WorkerMessage>>(
         &self,
         msgs: T,
@@ -61,9 +58,8 @@ impl Worker {
     }
 
     /// Cancel the run in flight, stop the event loop, and wait for the task to end; past
-    /// `patience`, abort it. A cancel is coarse, the running node finishes first, and nothing
-    /// stops a lambda that never returns: so the host names how long it waits, as tokio's
-    /// `Runtime::shutdown_timeout` does
+    /// `patience`, abort it. Nothing stops a lambda that never returns, so the host names how long
+    /// it waits, as tokio's `Runtime::shutdown_timeout` does
     /// ([`Runtime`](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html)). Dropped
     /// halfway, it leaves the task for the worker's drop to abort.
     pub async fn exit(&mut self, patience: Duration) -> Result<(), ExitError> {

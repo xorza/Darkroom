@@ -17,7 +17,6 @@ fn no_black() -> Box<[u32; 4104]> {
         .expect("4104 entries")
 }
 
-/// LibRaw's report of an RGGB sensor's `cblack`, with no DNG levels and no masked area.
 fn reported(cblack: &[u32; 4104]) -> LibrawBlack<'_> {
     LibrawBlack {
         black: 0,
@@ -90,12 +89,12 @@ fn the_folds_are_libraws() {
     assert_eq!(xtrans.channel, [0.0; 4]);
 }
 
-/// A Canon-like frame — channel blacks 2047 + (1, 0, 2, 0) under a 3×2 spatial pattern — normalizes
-/// each sample to the correctly rounded quotient of its integer sum, by hand: the black at a pixel
-/// is `2047 + channel + pattern`; the channels' least, 0, and the pattern's least, 5, move to the
+/// A Canon-like frame, channel blacks 2047 + (1, 0, 2, 0) under a 3×2 spatial pattern, normalizes
+/// each sample to the correctly rounded quotient of its integer sum. The black at a pixel is
+/// `2047 + channel + pattern`; the channels' least, 0, and the pattern's least, 5, move to the
 /// common level, 2052, so the span is `15000 − 2052 = 12948`. The quotient `(v − black) / 12948`
-/// of integers is taken in f64 and rounded once. Under a one-pixel margin, the pattern is anchored
-/// at the visible area's first pixel.
+/// is taken in f64 and rounded once. Under a one-pixel margin, the pattern is anchored at the
+/// visible area's first pixel.
 #[test]
 fn a_canon_black_level_is_exact_against_a_hand_sum() {
     let mut cblack = no_black();
@@ -170,13 +169,13 @@ fn a_canon_black_level_is_exact_against_a_hand_sum() {
 }
 
 /// Where LibRaw truncated a mean of the masked pixels, the mean itself is used. Sums 204 837,
-/// 204 900, 205 012, 204 899 over 100 pixels each truncate to 2048, 2049, 2050, 2048, and `unpack`
-/// moves the least, 2048, into `black`, leaving `cblack` 0, 1, 2, 0: the state LibRaw hands over.
-/// The means are 2048.37, 2049, 2050.12, 2048.99; the least, 2048.37, is the common level, and a
-/// channel is that plus its difference from it, which rounds at f64's 2⁻⁴² of 2048, so 1e-9.
+/// 204 900, 205 012, 204 899 over 100 pixels truncate to 2048, 2049, 2050, 2048, and `unpack`
+/// moves the least, 2048, into `black`, leaving `cblack` 0, 1, 2, 0. The means are 2048.37, 2049,
+/// 2050.12, 2048.99; the least, 2048.37, is the common level, and a channel is that plus its
+/// difference from it, which rounds at f64's 2⁻⁴² of 2048, so 1e-9.
 ///
-/// A `cblack` that is not those truncations — LibRaw took its black elsewhere — keeps its integers,
-/// as does one beside a spatial pattern, which a masked-area black never leaves.
+/// A `cblack` that is not those truncations keeps its integers, as does one beside a spatial
+/// pattern, which a masked-area black never leaves.
 #[test]
 fn the_masked_mean_replaces_its_truncation() {
     let sums = [204_837, 204_900, 205_012, 204_899];
@@ -204,7 +203,7 @@ fn the_masked_mean_replaces_its_truncation() {
     let mut elsewhere = cblack.clone();
     elsewhere[1] += 1;
     assert_eq!(from(&elsewhere).common, 2048.0);
-    // A 1×1 pattern of 0 on top of the same channels: a pattern says the black came from no mask.
+    // A 1×1 pattern of 0 on the same channels: a pattern says the black came from no mask.
     let mut patterned = cblack;
     patterned[4] = 1;
     patterned[5] = 1;
@@ -214,8 +213,8 @@ fn the_masked_mean_replaces_its_truncation() {
 }
 
 /// A DNG's float levels replace LibRaw's roundings of them when each is within one ADU: a
-/// `BlackLevel` of 256.4 that LibRaw truncated to 256. Floats that disagree with the integers by a
-/// whole ADU or more were not where LibRaw's black came from, and the integers stand.
+/// `BlackLevel` of 256.4 that LibRaw truncated to 256. Floats that differ from the integers by a
+/// whole ADU or more did not give LibRaw's black, and the integers stand.
 #[test]
 fn a_dngs_float_levels_replace_their_roundings() {
     let cblack = no_black();
@@ -239,9 +238,9 @@ fn a_dngs_float_levels_replace_their_roundings() {
     assert_eq!(dng(257.5), 256.0);
 }
 
-/// Every value is the file's: a black that reaches `maximum` in any channel or cell is refused,
-/// not only a common level that does — here the common level 100 is below 140, but red adds 50 —
-/// and so is a spatial pattern larger than LibRaw's table.
+/// A black that reaches `maximum` in any channel or cell is refused, not only a common level that
+/// does (here the common level 100 is below 140, but red adds 50), and so is a spatial pattern
+/// larger than LibRaw's table.
 #[test]
 fn file_values_that_leave_no_range_are_refused() {
     let error = BlackLevel::from_libraw(&LibrawBlack {

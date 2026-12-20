@@ -3,10 +3,9 @@
 //! Every star's centre starts from the converged windowed centroid, which a Gaussian or Moffat
 //! profile fit may then refine; both report the position's standard error.
 //!
-//! Positions are f64 end to end. Every accumulator here is already f64, [`Star::pos`] is a
-//! [`DVec2`], and registration solves its transforms in f64 — an f32 carrier would only add a
-//! narrowing in the middle, and would quantize coarser than the centroid's tolerance beyond
-//! x ≈ 1024.
+//! Positions are f64 end to end: every accumulator is f64, [`Star::pos`] is a [`DVec2`], and
+//! registration solves in f64. An f32 carrier would add a narrowing in the middle and quantize
+//! coarser than the centroid's tolerance beyond x ≈ 1024.
 
 mod circular_aperture;
 mod covariance;
@@ -57,23 +56,22 @@ pub(super) struct MeasurePlanes<'a> {
 }
 
 impl MeasurePlanes<'_> {
-    /// Measure a star candidate: compute sub-pixel position and quality metrics.
+    /// Measure a star candidate: sub-pixel position and quality metrics.
     ///
-    /// This is the main entry point for the measurement stage. It takes a detected region and:
-    /// 1. measures the local sky the residual still carries, from the annulus in `LocalAnnulus`
-    ///    mode;
-    /// 2. finds the converged windowed centroid above it ([`WindowedCentroid`]);
-    /// 3. with a profile fit configured, fits from there, stamped again once at the fit's centre
-    ///    when it moved more than half the stamp radius; a fit that fails leaves the windowed
-    ///    centroid;
-    /// 4. computes flux, SNR, sharpness and roundness at the centre ([`StampMetrics`]), and the
+    /// 1. Measures the local sky the residual still carries, from the annulus in `LocalAnnulus`
+    ///    mode.
+    /// 2. Finds the converged windowed centroid above it ([`WindowedCentroid`]).
+    /// 3. With a profile fit configured, fits from there, stamped again once at the fit's centre
+    ///    when it moved more than half the stamp radius; a failed fit leaves the windowed
+    ///    centroid.
+    /// 4. Computes flux, SNR, sharpness and roundness at the centre ([`StampMetrics`]), and the
     ///    FWHM and eccentricity the fit does not give from the windowed moments.
     ///
     /// Every star leaves with a position σ: the fit's, from `(JᵀWJ)⁻¹·χ²/(n − p)`, or the windowed
     /// centroid's, from the pixel noise.
     ///
-    /// `noise` reads the sky's noise map: one reader for every star a worker measures in turn, so
-    /// the stars of a row share the row's solve.
+    /// `noise` is one reader for every star a worker measures in turn, so the stars of a row share
+    /// the row's solve.
     ///
     /// Returns `None` if the candidate fails quality checks during measurement.
     pub(super) fn measure_star(
@@ -109,10 +107,10 @@ impl MeasurePlanes<'_> {
             return None;
         }
 
-        // None in GlobalMap mode, or when fewer than 10 annulus pixels lie in the frame. A missing
-        // annulus leaves the map's noise at the star, held to the frame's floor, for the centroid
-        // and the fit, but must NOT become a metrics override: the map's noise at one pixel stands
-        // in for the stamp only where nothing better was measured.
+        // None in GlobalMap mode, or with fewer than 10 annulus pixels in the frame. A missing
+        // annulus leaves the map's noise at the star for the centroid and the fit, but must NOT
+        // become a metrics override: the map's noise at one pixel stands in for the stamp only
+        // where nothing better was measured.
         let annulus_at = |at: DVec2| match config.local_bg {
             LocalBgMethod::GlobalMap => None,
             LocalBgMethod::LocalAnnulus => StampBg::measure(
@@ -174,16 +172,16 @@ impl MeasurePlanes<'_> {
         if holds_no_data(pos) {
             return None;
         }
-        // `StampBg::measure` samples by rounded centre, so the annulus measured at the
-        // start stands unless the centre moved to another pixel.
+        // `StampBg::measure` samples by rounded centre, so the starting annulus stands unless the
+        // centre moved to another pixel.
         let annulus_bg = if pos.round() == start.round() {
             start_annulus
         } else {
             annulus_at(pos)
         };
 
-        // Flux, SNR, sharpness and roundness come from the stamp whatever the method; where the
-        // annulus measured the sky, against its offset, its noise and its sample count.
+        // Flux, SNR, sharpness and roundness come from the stamp whatever the method, against the
+        // annulus's offset, noise and sample count where it measured the sky.
         let metrics = StampMetrics::measure(
             stamp_at(pos),
             grid.window_sigma,

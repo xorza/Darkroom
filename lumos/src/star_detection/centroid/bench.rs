@@ -1,7 +1,7 @@
-//! The parts of one star's measurement, each on one star as production measures every star of a
-//! frame on the global pool, a star a task: the windowed centroid and the profile fits on the
-//! stamp of a tight star, of FWHM 4 and 15 px, and of a wide one, of FWHM 8.5 and 31 px, the
-//! largest stamp, and the sky annulus of the wide one, which reaches furthest.
+//! The parts of one star's measurement, each on one star as production measures a frame's stars on
+//! the global pool, a star a task: the windowed centroid and the profile fits on the stamp of a
+//! tight star (FWHM 4 and 15 px) and of a wide one (FWHM 8.5 and 31 px, the largest stamp), and
+//! the wide star's sky annulus, which reaches furthest.
 
 use std::f64::consts::TAU;
 use std::hint::black_box;
@@ -25,7 +25,6 @@ use crate::star_detection::centroid::star_noise::StarNoise;
 use crate::star_detection::centroid::windowed_centroid::{WindowedCentroid, WindowedInputs};
 use common::USize2;
 
-/// The sky the stars sit on, which the residual has taken out.
 const SKY: f32 = 0.1;
 
 /// The Moffat β of atmospheric seeing, which the ground-based preset fits with.
@@ -116,7 +115,6 @@ pub(crate) fn atomic(c: &mut Criterion) {
     });
 }
 
-/// A star of one width, which sets its stamp.
 #[derive(Debug, Clone, Copy)]
 struct Star {
     fwhm: f32,
@@ -137,12 +135,10 @@ impl Star {
     }
 }
 
-/// One star on its sky, less the sky, and what its measurement starts from.
 #[derive(Debug)]
 struct Measured {
     residual: Buffer2<f32>,
     grid: MeasureGrid,
-    /// The pixel the detection peaked at.
     start: DVec2,
 }
 
@@ -191,7 +187,6 @@ impl Measured {
         }
     }
 
-    /// The windowed centroid, which the fits and the annulus start from in production.
     fn centre(&self) -> DVec2 {
         WindowedCentroid::measure(&self.residual, &self.grid, self.inputs())
             .expect("a bright star's centroid converges")

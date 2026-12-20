@@ -19,7 +19,7 @@ pub(crate) struct CosmicRays {
 }
 
 impl CosmicRays {
-    /// Add the hits to `pixels`; where each landed, for verification.
+    /// Add the hits to `pixels`, returning where each landed.
     #[expect(
         clippy::cast_sign_loss,
         reason = "synthetic fixtures are small images with non-negative coordinates"

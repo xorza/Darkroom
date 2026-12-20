@@ -33,7 +33,6 @@ pub enum Reference {
     Idx(usize),
 }
 
-/// What [`Reference::select`] weighs of one frame: its detected stars, and their median FWHM.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ReferenceCandidate {
     pub(super) stars: usize,
@@ -44,11 +43,11 @@ impl Reference {
     /// The index of the reference (alignment anchor) among `candidates`, one per light. An
     /// [`Self::Idx`] is in range: the run validated it against the lights.
     ///
-    /// `Auto` takes the sharpest frame among those with the `required` stars registration needs:
-    /// the lowest median FWHM, as Siril chooses, ties to the lowest index. Every other frame is
-    /// warped onto it, so its seeing is what the stack is resampled to; the star count only has to
-    /// clear the gate. When no frame clears it, the one with the most stars, which the reference
-    /// catalog then refuses with the count.
+    /// `Auto` takes the lowest median FWHM among those with the `required` stars registration
+    /// needs, as Siril chooses, ties to the lowest index. Every other frame is warped onto it, so
+    /// its seeing is what the stack is resampled to; the star count only has to clear the gate.
+    /// When no frame clears it, the one with the most stars, which the reference catalog then
+    /// refuses with the count.
     pub(super) fn select(self, candidates: &[ReferenceCandidate], required: usize) -> usize {
         match self {
             Self::Idx(idx) => {
@@ -79,12 +78,10 @@ impl Reference {
     }
 }
 
-/// One configuration per pipeline stage, and the reference choice.
 #[derive(Debug, Clone)]
 pub struct AlignStackConfig {
     pub detection: StarDetectionConfig,
     pub registration: RegistrationConfig,
-    /// How a registered light is resampled onto the reference's grid.
     pub warp: WarpConfig,
     /// How the registered lights combine: [`StackConfig::light`] by default.
     pub stack: StackConfig,
@@ -92,7 +89,6 @@ pub struct AlignStackConfig {
 }
 
 impl Default for AlignStackConfig {
-    /// The default of every stage, the lights combined as [`StackConfig::light`].
     fn default() -> Self {
         Self {
             detection: StarDetectionConfig::default(),
@@ -113,7 +109,7 @@ pub struct CalibratedLights<'a, P> {
     /// Optional single-frame cosmic-ray rejection after calibration and before demosaic, for mono
     /// and Bayer lights; X-Trans lights are refused (see
     /// [`CosmicRayError::XTransUnsupported`](crate::CosmicRayError::XTransUnsupported)). A light
-    /// already linear has no mosaic to reject them on, so only this entry takes the pass.
+    /// already linear has no mosaic, so only this entry takes the pass.
     pub cosmic_ray: Option<&'a CosmicRayConfig>,
 }
 
@@ -138,10 +134,9 @@ impl AlignStackConfig {
     /// checked before its stars are detected, so a bad input is reported as one instead of
     /// surfacing from the combine after a warp has spread it.
     ///
-    /// The frames arrive decoded and resident, so the inputs are committed before this is called,
-    /// but the warped outputs are a second full set, and those spill to the frame store when they
-    /// would not fit alongside the inputs. For camera RAW, use
-    /// [`Self::calibrate_align_stack_paths`], which tiers the decode as well.
+    /// The frames arrive decoded and resident, but the warped outputs are a second full set, and
+    /// those spill to the frame store when they would not fit alongside the inputs. For camera RAW,
+    /// use [`Self::calibrate_align_stack_paths`], which tiers the decode as well.
     pub fn align_stack_images(
         &self,
         lights: Vec<LinearImage>,
@@ -153,8 +148,8 @@ impl AlignStackConfig {
     }
 
     /// Detect → register → warp → stack calibrated linear lights read from files: FITS or
-    /// floating-point TIFF, as [`LoadCtx::linear`](crate::LoadCtx::linear) reads them — the
-    /// output of Siril or PixInsight, for one.
+    /// floating-point TIFF, as [`LoadCtx::linear`](crate::LoadCtx::linear) reads them (the output
+    /// of Siril or PixInsight, for one).
     ///
     /// [`Self::align_stack_images`] for frames on disk: each light is decoded on a worker, checked,
     /// and its stars detected, and when the set would not fit the memory it plans against, parked
@@ -183,7 +178,7 @@ impl AlignStackConfig {
     /// that fails to **register** is dropped and reported in [`AlignStackResult::dropped`].
     ///
     /// With [`Reference::Idx`] the reference is prepared first, and each other light then goes
-    /// through its preparation, its registration and its warp in one pass, written once. With
+    /// through its preparation, registration and warp in one pass, written once. With
     /// [`Reference::Auto`] every light is prepared and detected first, since the reference is the
     /// sharpest one, and parked until it registers.
     ///
@@ -227,8 +222,8 @@ impl AlignStackConfig {
         Ok(result)
     }
 
-    /// A registered stack of `count` lights under this configuration, taking its memory reading
-    /// and decode policy from `ingest`, and its progress and cancel token from `monitor`, now.
+    /// A registered stack of `count` lights under this configuration, taking its memory reading and
+    /// decode policy from `ingest`, and its progress and cancel token from `monitor`.
     ///
     /// # Errors
     ///
@@ -252,9 +247,8 @@ impl AlignStackConfig {
     }
 
     /// Validate every stage's configuration for a run over `frame_count` lights, where the run is
-    /// built: every stage after it takes the configuration as checked, so a failure past here is
-    /// the data's. Manual weights are given one per light, so their count is checked against the
-    /// lights too.
+    /// built: every later stage takes the configuration as checked, so a failure past here is the
+    /// data's. Manual weights are given one per light, so their count is checked too.
     fn validate(&self, frame_count: usize) -> Result<(), AlignStackConfigError> {
         self.detection
             .validate()
@@ -286,7 +280,7 @@ mod tests {
     /// `Auto` takes the lowest median FWHM among the frames with the stars registration needs:
     /// frame 2 at 2.5 of 2.5, 3.0 and 3.5; a tie goes to the lowest index; a frame below the gate
     /// is passed over however sharp, frame 1 at 2.0 with 30 of 40 stars; and when none clears the
-    /// gate, the one with the most stars is the one reported.
+    /// gate, the one with the most stars is reported.
     #[test]
     fn auto_takes_the_sharpest_frame_with_enough_stars() {
         let candidates = |counts: &[usize], fwhms: &[f32]| -> Vec<ReferenceCandidate> {
@@ -308,8 +302,8 @@ mod tests {
         assert_eq!(auto(&[10, 20, 15], &[3.0, 2.0, 3.5]), 1);
     }
 
-    /// A reference index must lie among the lights, and is checked before any light is decoded:
-    /// the path here does not exist, so a decode would have reported a load error instead.
+    /// A reference index must lie among the lights, and is checked before any light is decoded: the
+    /// path here does not exist, so a decode would have reported a load error instead.
     #[test]
     fn a_reference_index_past_the_lights_is_refused_before_decoding() {
         let config = AlignStackConfig {

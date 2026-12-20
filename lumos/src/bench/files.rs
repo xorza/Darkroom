@@ -1,5 +1,4 @@
-//! The scenes written as the files a run reads, each set in a directory of its own that goes with
-//! it.
+//! The scenes written as the files a run reads, each set in a directory removed with it.
 
 use std::path::{Path, PathBuf};
 
@@ -26,8 +25,7 @@ pub(crate) struct Files {
 }
 
 impl Files {
-    /// [`LIGHTS`] aligned exposures of `field`, calibrated, mono, as 32-bit float FITS: a set
-    /// calibrated and registered elsewhere.
+    /// [`LIGHTS`] aligned, calibrated, mono exposures of `field` as 32-bit float FITS.
     pub(crate) fn aligned_lights(field: Field) -> Self {
         Self::write("aligned", |path, idx| {
             fs::write(path, mono_f32(&field.aligned(FRAME, idx).image)).unwrap();
@@ -47,7 +45,7 @@ impl Files {
     }
 
     /// [`LIGHTS`] dithered exposures of `field` as calibration leaves them, mosaics behind
-    /// `cfa_type`'s filters saved by `CfaImage::write_fits`: a set to drizzle.
+    /// `cfa_type`'s filters saved by `CfaImage::write_fits`, to drizzle.
     pub(crate) fn calibrated_mosaics(field: Field, cfa_type: CfaType) -> Self {
         Self::write("calibrated", |path, idx| {
             field
@@ -106,7 +104,6 @@ impl MasterFiles {
     }
 }
 
-/// `image`'s one plane as normalized 32-bit floats.
 pub(crate) fn mono_f32(image: &LinearImage) -> Vec<u8> {
     let plane = image.channel(0);
     let shape = [plane.width(), plane.height()];

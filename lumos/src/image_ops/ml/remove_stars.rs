@@ -1,8 +1,8 @@
 //! Star removal via a StarNet-style ONNX model (caller-supplied weights).
 //!
-//! Runs the model through the shared `ort` [`backend`](crate::image_ops::ml::backend) (overlapping
-//! 512² tiles, feather-blended) and recovers the stars layer by **unscreen**. A **display-domain**
-//! operation: StarNet expects stretched data in `[0, 1]`, so run it after the stretch.
+//! Runs the model through the shared `ort` [`backend`](crate::image_ops::ml::backend) and recovers
+//! the stars layer by **unscreen**. A **display-domain** operation: StarNet expects stretched data
+//! in `[0, 1]`.
 
 use common::{CancelToken, par};
 use imaginarium::PlanarImage;
@@ -13,12 +13,10 @@ use crate::image::linear_image::LinearImage;
 use crate::image_ops::error::MlError;
 use crate::image_ops::ml::backend::OnnxModel;
 
-/// The two layers from a star-removal pass.
 #[derive(Debug)]
 pub struct StarRemovalResult {
-    /// The image with stars removed.
     pub starless: LinearImage,
-    /// The recovered stars layer — `unscreen(original, starless)`.
+    /// The recovered stars layer, `unscreen(original, starless)`.
     pub stars: LinearImage,
 }
 
@@ -26,7 +24,6 @@ pub struct StarRemovalResult {
 /// StarNet-style ONNX model.
 #[derive(Debug)]
 pub struct RemoveStars {
-    /// The model the filter runs.
     pub model: OnnxModel,
     /// Tile stride in px (overlap = 512 − stride), in `1..=384`: a wider stride would leave bands
     /// that only the feathered edges of tiles cover.
@@ -34,7 +31,6 @@ pub struct RemoveStars {
 }
 
 impl RemoveStars {
-    /// Remove stars with `model`, at [`OnnxModel::DEFAULT_STRIDE`].
     pub const fn new(model: OnnxModel) -> Self {
         Self {
             model,
@@ -42,21 +38,19 @@ impl RemoveStars {
         }
     }
 
-    /// Replace `image` with the starless layer, discarding the stars.
-    ///
-    /// The ONNX inference dominates either way, but this skips the whole-image unscreen pass
-    /// [`split`](Self::split) needs to derive the stars layer. A run cancelled through `cancel`
-    /// returns [`MlError::Cancelled`] and leaves `image` partly starless.
+    /// Replace `image` with the starless layer, discarding the stars. Skips the whole-image
+    /// unscreen pass [`split`](Self::split) needs. A run cancelled through `cancel` returns
+    /// [`MlError::Cancelled`] and leaves `image` partly starless.
     pub fn apply(&mut self, image: &mut LinearImage, cancel: &CancelToken) -> Result<(), MlError> {
         self.model.run(image, self.stride, cancel)
     }
 
     /// Both layers: the starless image and the stars unscreened out of it.
     ///
-    /// Takes `image` by value: once the model has read it into new starless planes, `build_stars`
-    /// overwrites its own buffer in place to become `stars`, sparing a copy and a fresh image.
-    /// Clone it first to keep the original pixels. Both layers keep `image`'s metadata, flags and
-    /// flat gain. A run cancelled through `cancel` returns [`MlError::Cancelled`].
+    /// Takes `image` by value: `build_stars` overwrites its buffer in place to become `stars`,
+    /// sparing a copy. Clone it first to keep the original pixels. Both layers keep `image`'s
+    /// metadata, flags and flat gain. A run cancelled through `cancel` returns
+    /// [`MlError::Cancelled`].
     pub fn split(
         &mut self,
         mut image: LinearImage,
@@ -82,10 +76,9 @@ impl RemoveStars {
     }
 }
 
-/// `stars = unscreen(original, starless)` — the screen-blend inverse `1 − (1−orig)/(1−starless)`,
-/// the layer that screens back over the starless image to reconstruct the original. In place:
-/// each output sample depends only on the same-index input samples, so overwriting `image`'s own
-/// buffer is safe. Per-sample and channel-agnostic, so it runs plane by plane.
+/// `stars = unscreen(original, starless)`, the screen-blend inverse `1 − (1−orig)/(1−starless)`:
+/// the layer that screens back over the starless image to reconstruct the original. In place, as
+/// each output sample depends only on the same-index input samples.
 fn build_stars(image: &mut LinearImage, starless: &LinearImage) {
     for (channel, plane) in image.planes_mut().enumerate() {
         let sless = starless.channel(channel).pixels();
@@ -122,8 +115,7 @@ mod tests {
 
     #[test]
     fn build_stars_is_channel_agnostic_over_rgb() {
-        // Same (o, s) pairs as above, spread one per channel of a single RGB pixel instead of
-        // three mono pixels — pins that the unscreen is per-sample, with no channel meaning.
+        // The same pairs spread one per channel of a single RGB pixel: the unscreen is per-sample.
         let mut orig = rgb_image(USize2::new(1, 1), [vec![0.75], vec![1.0], vec![0.5]]);
         let starless = rgb_image(USize2::new(1, 1), [vec![0.5], vec![0.0], vec![1.0]]);
         build_stars(&mut orig, &starless);
@@ -134,7 +126,7 @@ mod tests {
 
     /// Across 2.5 `SAMPLES_PER_BLOCK` chunks every sample unscreens its own pair. With
     /// `s = (i mod 7)/8` and `o = 1 − (1 − s)·t`, `t = (i mod 5)/8`, the result is `1 − t` exactly
-    /// — all dyadic — while a chunk of `orig` read against another chunk of `starless` would pair
+    /// (all dyadic), while a chunk of `orig` read against another chunk of `starless` would pair
     /// an `o` with the wrong `s`.
     #[test]
     fn build_stars_handles_a_block_boundary() {

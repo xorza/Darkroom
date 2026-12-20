@@ -23,10 +23,9 @@ fn fit_viewport_centers_and_scales_like_contain() {
     assert_eq!(r.min, Vec2::new(300.0, 0.0));
     assert_eq!(r.size, Size::new(200.0, 400.0));
 
-    // The display scale never reaches this function: the viewer hands it an
-    // image's logical footprint (`logical_size` divides by the scale), so a
-    // 400×200-texel image on a 2x display arrives as 200×100. Fitting that in
-    // the 800×800 pane zooms 4x and draws 800×400 logical.
+    // The display scale never reaches this function: the viewer hands it the logical footprint, so
+    // a 400×200-texel image on a 2x display arrives as 200×100, which fits the 800×800 pane at zoom
+    // 4 and draws 800×400.
     let image = Vec2::new(200.0, 100.0);
     let v = fit_viewport(image, Vec2::new(800.0, 800.0));
     assert_eq!(v.zoom, 4.0);

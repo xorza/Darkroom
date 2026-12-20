@@ -44,16 +44,15 @@ enum Speed {
     VeryFast,
 }
 
-/// An enum whose name reads as another word than its type's.
 #[derive(Debug, Clone, Copy, PartialEq, IntrospectEnum)]
 #[config(type_id = "4b61b4d9-8cca-4d39-8b10-a08cdddab3d7", name = "Pace")]
 enum TempoChoice {
     Steady,
 }
 
-/// The derive owns the variant strings, so this pins the rendering a consumer
-/// persists: `snake_case`, one word break per capital that starts a word. A
-/// change here is a change to what is already on disk.
+/// The derive owns the variant strings, so this pins the rendering a consumer persists:
+/// `snake_case`, one word break per capital that starts a word. A change here changes what is on
+/// disk.
 #[test]
 fn derived_introspect_enum_renders_and_parses_its_own_variant_names() {
     assert_eq!(Speed::TYPE_ID, "3effbd19-d4a8-4a9b-a931-78fd0e4f8adb");

@@ -7,8 +7,7 @@ use crate::frame::error::{ConditionMismatch, SettingMismatch};
 use crate::image::metadata::image_metadata::ImageMetadata;
 
 /// The exposure, sensor and camera temperatures and the sensor setting a frame was taken under, as
-/// its source states them. Carried with the frame's statistics, because the metadata they come
-/// from is dropped for every frame but the first.
+/// its source states them.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub(crate) struct CaptureConditions {
     /// Seconds — see [`ObservationHeader::exposure_time`](crate::ObservationHeader::exposure_time).
@@ -22,8 +21,8 @@ pub(crate) struct CaptureConditions {
 }
 
 /// How the sensor was set to read a frame: what a bias and a dark must share with the frame they
-/// calibrate, since each changes the offset, the read noise or the dark current per pixel, and what
-/// the frames of one master must share. Each is compared by equality where both sides state it.
+/// calibrate, since each changes the offset, read noise or dark current. Compared by equality
+/// where both sides state it.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub(crate) struct SensorSetting {
     /// See [`ObservationHeader::gain`](crate::ObservationHeader::gain).

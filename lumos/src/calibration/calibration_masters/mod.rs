@@ -43,25 +43,22 @@ use crate::progress::progress_monitor::ProgressMonitor;
 /// The calibration a light receives: what to subtract, the flat to divide by, and the defects to
 /// repair. Only what [`Self::calibrate`] reads is kept; the flat-dark is spent on the flat.
 ///
-/// Construction removes the flat's additive part if its stack did not, detects cold pixels from
-/// that unfloored response, then consumes it into a normalized, floored divisor. With a bias beside
-/// the dark, the dark keeps its thermal signal alone, which scales with exposure. Calibration
-/// operates on raw CFA data before demosaicing so defect correction can use same-color neighbors.
+/// Calibration runs on raw CFA data before demosaicing so defect correction can use same-color
+/// neighbors.
 #[derive(Debug, Default)]
 pub struct CalibrationMasters {
     additive: Additive,
     flat: Option<PreparedFlat>,
     defect_map: Option<DefectMap>,
-    /// What calibrating a light by these masters leaves it flagged, gathered once:
-    /// [`QualityFlags::NO_DATA`](crate::QualityFlags::NO_DATA) where a master the light is calibrated by holds no measurement — a
-    /// fill or a saturated bound leave none in the difference or the quotient — and
-    /// [`QualityFlags::FLAT_FLOOR`](crate::QualityFlags::FLAT_FLOOR) where the divisor sits at its floor, so the light is corrected
-    /// by less than its vignetting asks.
+    /// The flags calibrating a light leaves on it, gathered once:
+    /// [`QualityFlags::NO_DATA`](crate::QualityFlags::NO_DATA) where a master holds no measurement,
+    /// [`QualityFlags::FLAT_FLOOR`](crate::QualityFlags::FLAT_FLOOR) where the divisor sits at its
+    /// floor.
     imposed: Option<PixelFlags>,
 }
 
-/// How [`CalibrationMasters::build`] builds: the σ of defect detection, and the cache of masters
-/// it reads and writes, none stacking every master.
+/// How [`CalibrationMasters::build`] builds: the σ of defect detection and the optional master
+/// cache.
 #[derive(Debug, Clone, Copy)]
 pub struct MastersConfig<'a> {
     pub hot_sigma: SigmaThreshold,
@@ -79,13 +76,12 @@ impl Default for MastersConfig<'_> {
 
 impl CalibrationMasters {
     /// The masters a bundle at `path` holds, as [`Self::write_bundle`] wrote them, without
-    /// rebuilding the prepared flat or the defect map: `cancel` reads as
-    /// [`BundleError::Cancelled`]. The file is streamed, never read into RAM whole. A bundle is
-    /// lumos's own format, so no load option applies: each master decodes as it was written.
+    /// rebuilding the prepared flat or the defect map. The file is streamed, never read whole.
     ///
     /// # Errors
     ///
-    /// [`BundleError`], one variant for each way a file can fail to be a bundle of this version.
+    /// [`BundleError`], one variant for each way a file can fail to be a bundle of this version;
+    /// `cancel` reads as [`BundleError::Cancelled`].
     pub fn read_bundle(path: impl AsRef<Path>, cancel: &CancelToken) -> Result<Self, BundleError> {
         bundle::load(
             path.as_ref(),
@@ -93,9 +89,9 @@ impl CalibrationMasters {
         )
     }
 
-    /// Write the masters to `path` as a versioned, checksummed multi-extension FITS bundle: the
-    /// flat prepared and the dark with its bias state, so [`Self::read_bundle`] repeats neither the
-    /// flat's preparation nor the defect detection.
+    /// Write the masters to `path` as a versioned, checksummed multi-extension FITS bundle, the
+    /// flat prepared, so [`Self::read_bundle`] repeats neither its preparation nor defect
+    /// detection.
     pub fn write_bundle(&self, path: impl AsRef<Path>) -> Result<(), BundleError> {
         bundle::save(path.as_ref(), self)
     }
@@ -103,12 +99,9 @@ impl CalibrationMasters {
     /// Stack every role of `frames` into its master under the role's preset, read as `ingest`
     /// says, and assemble the set ([`Self::from_images`]) at `config`'s defect σ: the bias and the
     /// flat-dark first, then the flats, then the dark. Each flat loses its additive parts before
-    /// the multiplicative normalization scales it, as PixInsight and Siril calibrate flats, by the
-    /// rule a light loses them by: the bias as it stands, and the flat-dark's dark signal — the
-    /// flat-dark without the bias, when there is one — scaled to the flat's own exposure. With no
-    /// bias the flat-dark holds the bias too, and only a flat of its exposure can take it. A role
-    /// with no frames has no master. `config`'s cache is read before a role is stacked, and
-    /// written once it is, under the [`MasterKey`] lumos composes of its frames.
+    /// normalization, as PixInsight and Siril calibrate flats: the bias, and the flat-dark's dark
+    /// signal scaled to the flat's exposure. A role with no frames has no master. `config`'s cache
+    /// is read before a role is stacked and written after, under the [`MasterKey`] of its frames.
     ///
     /// # Errors
     ///
@@ -131,7 +124,7 @@ impl CalibrationMasters {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<Self, MasterBuildError> {
-        // A flat-dark calibrates the flats alone: without them it would be stacked and dropped.
+        // Without flats a flat-dark would be stacked and dropped.
         if frames.flat.is_empty() && !frames.flat_dark.is_empty() {
             return Err(MasterBuildError::Calibration(
                 CalibrationError::FlatDarksWithoutFlats {
@@ -139,7 +132,7 @@ impl CalibrationMasters {
                 },
             ));
         }
-        // Each role's master and its key, which a master taken from its frames' keys by.
+        // Each role's master and its cache key.
         let stack = |role: MasterRole,
                      subtract: &[(Subtractor<'_>, Option<MasterKey>)]|
          -> Result<Option<(CfaImage, Option<MasterKey>)>, MasterBuildError> {
@@ -217,12 +210,11 @@ impl CalibrationMasters {
         )?)
     }
 
-    /// The defect map, when the masters hold one.
     pub(crate) const fn defect_map(&self) -> Option<&DefectMap> {
         self.defect_map.as_ref()
     }
 
-    /// The present masters, with their roles, in bundle order.
+    /// The present masters in bundle order.
     pub(crate) fn masters(&self) -> impl Iterator<Item = (MasterRole, &CfaImage)> {
         [
             (MasterRole::Dark, self.additive.dark()),
@@ -236,7 +228,6 @@ impl CalibrationMasters {
         .filter_map(|(role, master)| master.map(|master| (role, master)))
     }
 
-    /// Components present in this bundle, in bundle order.
     pub fn components(&self) -> impl Iterator<Item = CalibrationComponent> {
         self.masters()
             .map(|(role, _)| CalibrationComponent::Master(role))
@@ -257,9 +248,8 @@ impl CalibrationMasters {
         Some(map.summary(&master.cfa_type()))
     }
 
-    /// What the flat-dark was compared to the flat on, or the union over every frame the flat was
-    /// stacked from, as a light's [`CalibrationOutcome::dark`] reports its dark; `None` without a
-    /// flat or a flat-dark.
+    /// What the flat-dark was compared to the flat on, as a light's [`CalibrationOutcome::dark`]
+    /// reports its dark; `None` without a flat or a flat-dark.
     pub fn flat_dark(&self) -> Option<DarkComparison> {
         self.flat
             .as_ref()?
@@ -269,14 +259,13 @@ impl CalibrationMasters {
             .dark_comparison()
     }
 
-    /// Photosites the flat's floor raised: every light is corrected by less than its vignetting
-    /// asks there.
+    /// Photosites the flat's floor raised, where every light is corrected by less than its
+    /// vignetting asks.
     pub fn floored_flat_pixels(&self) -> usize {
         self.flat.as_ref().map_or(0, PreparedFlat::floored)
     }
 
-    /// Resident RAM held by this bundle: the present masters' planes and flags, the flat's gain,
-    /// the defect map's index lists, and the flags the masters impose on a light.
+    /// Resident RAM held by this bundle.
     pub fn ram_bytes(&self) -> usize {
         self.masters()
             .filter(|&(role, _)| role != MasterRole::Flat)
@@ -287,9 +276,8 @@ impl CalibrationMasters {
             + self.imposed.as_ref().map_or(0, |flags| flags.bytes().len())
     }
 
-    /// `parts` as one coherent set, checked as [`Self::from_images`] checks its inputs, with the
-    /// flags they impose on a light gathered: one sensor, every master's record one its role can
-    /// hold, and a defect map only beside the dark or the flat it was detected on.
+    /// `parts` as one coherent set, checked as [`Self::from_images`] checks its inputs: one
+    /// sensor, and a defect map only beside the dark or flat it was detected on.
     ///
     /// # Errors
     ///
@@ -315,7 +303,7 @@ impl CalibrationMasters {
         Ok(masters)
     }
 
-    /// See [`Self::imposed`](CalibrationMasters#structfield.imposed); `None` when they impose none.
+    /// The flags of [`Self::imposed`](CalibrationMasters#structfield.imposed), `None` for none.
     fn imposed_flags(&self) -> Option<PixelFlags> {
         imposed_flags::of(
             [
@@ -332,15 +320,11 @@ impl CalibrationMasters {
     /// Create `CalibrationMasters` from pre-built CFA images.
     ///
     /// Each master's record of what calibration removed says what it still holds. With a bias in
-    /// the set, the dark and the flat-dark lose their bias, so each keeps the dark signal alone,
-    /// which scales with exposure. The flat then loses what it still holds of the two additive
-    /// parts, matched to its exposure and temperature: the dark signal by the flat-dark, and the
-    /// bias by the bias, or by a flat-dark that still holds it. A flat stacked with its subtractor
-    /// taken from each frame ([`Self::build`]) already lost those parts, and does not lose them
-    /// again, and what its stack's match did not compare stays on it beside what this one did not
-    /// ([`Self::flat_dark`]). Cold pixels are detected on that flat, hot pixels on the
-    /// dark without its bias, the dark the lights are calibrated with. `sigma_threshold` controls
-    /// defect detection sensitivity.
+    /// the set, the dark and the flat-dark lose their bias, keeping the dark signal alone, which
+    /// scales with exposure. The flat then loses what it still holds of the two additive parts,
+    /// matched to its exposure and temperature. A flat stacked by [`Self::build`] already lost
+    /// them, and what its stack did not compare stays on it ([`Self::flat_dark`]). Cold pixels are
+    /// detected on that flat, hot pixels on the dark without its bias.
     ///
     /// # Errors
     ///
@@ -357,8 +341,7 @@ impl CalibrationMasters {
         if cancel.is_cancelled() {
             return Err(CalibrationError::Cancelled);
         }
-        // Before any of the work below, all of which combines the masters by flat pixel index and
-        // asserts on only the pair it touches.
+        // Checked first: the work below combines masters by pixel index and asserts on one pair.
         let size = Sensor::shared(
             images
                 .iter()
@@ -370,7 +353,6 @@ impl CalibrationMasters {
                 check_record(role, master)?;
             }
         }
-        // A flat-dark calibrates the flat alone, as `build` refuses its frames without flats.
         if images.flat.is_none() && images.flat_dark.is_some() {
             return Err(CalibrationError::FlatDarksWithoutFlats { count: 1 });
         }
@@ -387,8 +369,7 @@ impl CalibrationMasters {
         let subtracted_flat = flat
             .map(|mut flat| -> Result<CfaImage, CalibrationError> {
                 let lost = flat.metadata.derived.calibration();
-                // The flat-dark when the flat still holds what it removes: a flat stacked with
-                // its subtractor taken from each frame lost it already.
+                // A flat stacked by `build` lost the flat-dark's part already.
                 let flat_dark = flat_dark
                     .as_ref()
                     .map(|master| Subtractor {
@@ -399,8 +380,7 @@ impl CalibrationMasters {
                 if flat_dark.is_some_and(|flat_dark| flat_dark.removes().overlaps(lost)) {
                     return Err(CalibrationError::UnusableFlatDark);
                 }
-                // The bias when the flat holds it and the flat-dark does not remove it beside its
-                // dark signal.
+                // The bias, unless the flat lost it or the flat-dark removes it.
                 let bias =
                     if lost.bias || flat_dark.is_some_and(|flat_dark| flat_dark.removes().bias) {
                         None
@@ -425,14 +405,12 @@ impl CalibrationMasters {
             })
             .transpose()?;
 
-        // The dark the lights are calibrated with: without the bias, which each light loses on its
-        // own. Its hot pixels are measured on it, so the excess a light's dark scale is fitted
-        // against carries no bias pattern, and a pixel the bias alone sets apart is no defect.
+        // The dark lights are calibrated with, bias removed, so a pixel only the bias sets apart is
+        // no hot pixel and the dark-scale fit sees no bias pattern.
         let dark = dark
             .map(|dark| without_bias(dark, bias.as_ref()))
             .transpose()?;
-        // Hot pixels from that dark, cold/dead pixels from the subtracted flat — None if neither
-        // exists. Detection must precede normalization's near-zero floor.
+        // Hot pixels from the dark, cold pixels from the subtracted flat. Must precede the floor.
         let defect_map = if dark.is_some() || subtracted_flat.is_some() {
             let mut map =
                 DefectMap::new(size.expect("a present master gives the set its dimensions"));
@@ -459,14 +437,12 @@ impl CalibrationMasters {
         })
     }
 
-    /// Every present master lost no more to calibration than its role can: the check `from_images`
-    /// runs on its inputs, for a bundle read from a file.
+    /// The record check `from_images` runs on its inputs, for a bundle read from a file.
     fn validate_records(&self) -> Result<(), CalibrationError> {
         self.masters()
             .try_for_each(|(role, master)| check_record(role, master))
     }
 
-    /// Every present master, then the defect map, with the sensor it is of.
     fn sensors(&self) -> impl Iterator<Item = (CalibrationComponent, Sensor)> {
         self.masters()
             .map(|(role, master)| (role.into(), Sensor::of(master)))
@@ -479,17 +455,13 @@ impl CalibrationMasters {
 
     /// Calibrate a raw CFA light frame in place.
     ///
-    /// Applies calibration on raw (un-demosaiced) data:
     /// 1. The bias and the dark, the dark matched to the light: exposure within 1%, temperature
-    ///    within 1 °C. A bias-removed dark is scaled by the slope of the light's excess on its own
-    ///    at the hot pixels ([`DarkScale`]), or, with too few of them, by the light's exposure over
-    ///    its own; one that holds the bias and differs in exposure is refused. A temperature
-    ///    outside the tolerance is a warning, not a refusal. A fact one side does not declare is
-    ///    not compared, and the outcome says so.
-    /// 2. Flat division with normalization
-    /// 3. CFA-aware defect pixel correction
-    ///
-    /// The light's record of what calibration removed takes every part the masters removed.
+    ///    within 1 °C. A bias-removed dark is scaled by the slope of the light's excess at the hot
+    ///    pixels ([`DarkScale`]), or, with too few of them, by the exposure ratio; one that holds
+    ///    the bias and differs in exposure is refused. A temperature outside the tolerance is a
+    ///    warning. A fact one side does not declare is not compared, and the outcome says so.
+    /// 2. Flat division with normalization.
+    /// 3. CFA-aware defect pixel correction.
     ///
     /// # Errors
     ///
@@ -498,8 +470,8 @@ impl CalibrationMasters {
     /// the dark does not match it, or a flat would divide a light that holds an offset nothing
     /// subtracts. Validation completes before the light is mutated.
     pub fn calibrate(&self, image: &mut CfaImage) -> Result<CalibrationOutcome, CalibrationError> {
-        // A second pass would remove a part twice. The record comes from the file (`LUMCALB`,
-        // `LUMCALD`, `LUMCALF`), so this is input to refuse, not an invariant to assert.
+        // The record comes from the file (`LUMCALB`, `LUMCALD`, `LUMCALF`): input to refuse, not
+        // an invariant to assert.
         if !image.metadata.derived.calibration().is_none() {
             return Err(CalibrationError::AlreadyCalibrated);
         }
@@ -511,9 +483,8 @@ impl CalibrationMasters {
             return Err(CalibrationError::LightWithoutSubtractor);
         }
 
-        // Each master's map is taken against the domain the light will have when that master is
-        // applied: subtracting the bias moves the light's pedestal, which the dark's map has to
-        // see, or the pedestal would be removed a second time.
+        // Each master's map is taken against the domain the light has when it is applied: the bias
+        // moves the light's pedestal, which the dark's map must see.
         let subtractors = [
             bias.map(|master| Subtractor {
                 role: MasterRole::Bias,
@@ -543,8 +514,6 @@ impl CalibrationMasters {
         let bias = subtraction.term(MasterRole::Bias);
         let dark = subtraction.term(MasterRole::Dark);
         let bias_term = bias.map(|bias| bias.subtracted(1.0));
-        // A bias-removed dark is scaled, by the fit where its hot pixels allow; one that holds the
-        // bias is subtracted as it is, the exposures having matched.
         outcome.dark = match dark {
             None => DarkOutcome::NoDark,
             Some(dark) => {
@@ -581,8 +550,7 @@ impl CalibrationMasters {
         if let Some(flat) = &self.flat {
             flat.record(image);
         }
-        // One mask of the pixels no repair may read serves both repairs: the defects join it as
-        // they are repaired.
+        // One mask of the pixels no repair may read; defects join it as they are repaired.
         let mut unmeasured = image.unmeasured_mask();
         if let Some(defect_map) = &self.defect_map {
             defect_map.correct(image, unmeasured.as_mut());
@@ -593,8 +561,8 @@ impl CalibrationMasters {
         Ok(outcome)
     }
 
-    /// The scale of the bias-removed `dark` for `image`, less `bias`: fitted on the defect map's
-    /// hot pixels where they beat the exposure ratio, else the ratio.
+    /// The scale of the bias-removed `dark`, fitted on the hot pixels where that beats the
+    /// exposure ratio.
     fn dark_scale(
         &self,
         image: &CfaImage,
@@ -620,15 +588,15 @@ impl CalibrationMasters {
         }
     }
 
-    /// Every master must describe the same sensor as `image`, in pattern and extent, and the
-    /// same instrument and unit where both state one.
+    /// Every master must describe the same sensor as `image`, and the same instrument and unit
+    /// where both state one.
     fn validate_against_light(&self, image: &CfaImage) -> Result<(), CalibrationError> {
         Sensor::of(image).admit(self.sensors())?;
         let light_domain = image.metadata.derived.domain();
         let light_instrument = image.metadata.header.instrument.as_deref().map(str::trim);
 
         for (role, master) in self.masters() {
-            // Only when both state one: a synthesized master states none, and a FITS file may not.
+            // A synthesized master states none.
             if let (Some(light), Some(master)) = (
                 light_instrument,
                 master.metadata.header.instrument.as_deref().map(str::trim),
@@ -649,9 +617,9 @@ impl CalibrationMasters {
                         source,
                     })?;
             }
-            // The flat divides a normalized copy of itself, so its scale cancels; only a different
-            // stated unit disqualifies it. A subtracted master's scale is checked in
-            // `Subtractor::map_into`. Only when both declare a domain: a synthesized one has none.
+            // The flat divides a normalized copy of itself, so its scale cancels and only a
+            // different unit disqualifies it. A subtracted master's scale is checked in
+            // `Subtractor::map_into`.
             if role == MasterRole::Flat
                 && let (Some(light_domain), Some(master_domain)) =
                     (light_domain, master.metadata.derived.domain())
@@ -676,8 +644,7 @@ pub(crate) struct MasterParts {
     pub(crate) defect_map: Option<DefectMap>,
 }
 
-/// Whether `frame` may still hold an additive offset: its pedestal is kept or unknown. A frame with
-/// no domain was synthesized, and states nothing to check.
+/// Whether `frame` may still hold an additive offset: its pedestal is kept or unknown.
 fn holds_offset(frame: &CfaImage) -> bool {
     frame
         .metadata
@@ -686,7 +653,6 @@ fn holds_offset(frame: &CfaImage) -> bool {
         .is_some_and(|domain| domain.pedestal != Pedestal::Removed)
 }
 
-/// `master` lost no more to calibration than a master in `role` can.
 const fn check_record(role: MasterRole, master: &CfaImage) -> Result<(), CalibrationError> {
     if role
         .may_have_lost()
@@ -698,8 +664,7 @@ const fn check_record(role: MasterRole, master: &CfaImage) -> Result<(), Calibra
     }
 }
 
-/// `master` without `bias`, when there is one and the master still holds it: a dark or a flat-dark
-/// keeps only the dark signal, which scales with exposure.
+/// `master` without `bias`, when there is one and the master still holds it.
 fn without_bias(
     mut master: CfaImage,
     bias: Option<&CfaImage>,
@@ -730,8 +695,7 @@ pub(crate) mod internals {
     use crate::ingest::ingest_config::IngestConfig;
     use crate::progress::progress_monitor::ProgressMonitor;
 
-    /// [`CalibrationMasters::build`] with no cache, on the default ingest, in a test that expects
-    /// it to succeed.
+    /// [`CalibrationMasters::build`] with no cache and the default ingest; panics on failure.
     pub(crate) fn masters_from_files<P: AsRef<Path>>(
         frames: CalibrationSet<&[P]>,
         sigma_threshold: SigmaThreshold,

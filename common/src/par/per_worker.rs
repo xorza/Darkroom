@@ -15,24 +15,21 @@ pub struct PerWorker<S> {
     slots: Box<[Slot<S>]>,
 }
 
-/// One worker's slot, alone on its cache lines: every body writes its slot's lock, and a lock
-/// beside another worker's would make the two cores take the line from each other on each body.
-/// 128 bytes covers the pair of lines x86's adjacent-line prefetch fetches together and Apple's
-/// 128-byte lines.
+/// One worker's slot, alone on its cache lines, so two workers' locks never share one. 128 bytes
+/// covers the pair of lines x86's adjacent-line prefetch fetches together and Apple's 128-byte
+/// lines.
 #[derive(Debug)]
 #[repr(align(128))]
 struct Slot<S>(Mutex<S>);
 
 impl<S: Default> Default for PerWorker<S> {
-    /// [`Self::new`] with each slot `S::default()`.
     fn default() -> Self {
         Self::new(S::default)
     }
 }
 
 impl<S> PerWorker<S> {
-    /// A slot for each worker [`par::threads`] counts and one for the threads outside the pool,
-    /// each made by `init`.
+    /// A slot for each worker [`par::threads`] counts and one for the threads outside the pool.
     pub fn new(mut init: impl FnMut() -> S) -> Self {
         Self {
             slots: (0..=par::threads())
@@ -41,16 +38,14 @@ impl<S> PerWorker<S> {
         }
     }
 
-    /// The slots this holds, the count a memory figure multiplies: one for each worker and one for
-    /// the threads outside the pool.
+    /// The slots this holds, the count a memory figure multiplies.
     pub fn slot_count(&self) -> usize {
         self.slots.len()
     }
 
-    /// The calling worker's slot, or, for a body rayon runs on its caller's own thread, as it runs
-    /// a loop it does not split, the slot outside the pool. Callers outside the pool share that
-    /// one and wait for it in turn, so one that takes it again while it holds it waits forever,
-    /// where a worker would panic: frame slots on plain threads may share an owner's slots.
+    /// The calling worker's slot, or, for a body rayon runs on its caller's own thread, the slot
+    /// outside the pool. Callers outside the pool share that one and wait for it in turn, so one
+    /// that takes it again while it holds it waits forever, where a worker would panic.
     ///
     /// # Panics
     /// On a worker past the pool it was made for, or while a worker's slot is already taken.
@@ -73,7 +68,6 @@ impl<S> PerWorker<S> {
         })
     }
 
-    /// Every slot, for the owner to read or reset between runs.
     pub fn iter_mut(&mut self) -> impl ExactSizeIterator<Item = &mut S> {
         self.slots
             .iter_mut()

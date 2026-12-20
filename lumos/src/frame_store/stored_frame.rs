@@ -23,8 +23,7 @@ pub(crate) struct StoredFrame {
     pub(crate) channels: ArrayVec<StoredPlane, 3>,
     /// Each slot's [`StratifiedSamples`], gathered as a frame of no quality in a set of
     /// [`SetKind::Unwarped`] went to disk, where reading them from its planes would read every
-    /// page; `None` for a frame in memory, or one whose quality or set makes normalization sample
-    /// the pixels the frames share instead.
+    /// page; `None` for a frame in memory or one that normalization samples from shared pixels.
     pub(crate) samples: Option<ArrayVec<StoredPlane, 3>>,
     pub(crate) quality: FrameQuality<StoredPlane>,
     pub(crate) flags: Option<StoredPlane<u8>>,
@@ -97,8 +96,8 @@ impl<S: Samples> FrameWrite<'_, Frame<S>> {
     /// in a set of [`SetKind::Unwarped`], its quality planes and its own flat gain; a shared gain
     /// stays the handle the run holds.
     ///
-    /// Borrows everything it writes: the caller keeps its buffers, which is what lets a producer
-    /// fill the same ones for its next frame rather than a fresh set that has to be faulted in.
+    /// Borrows everything it writes, so a producer can fill the same buffers for its next frame
+    /// rather than a fresh set to fault in.
     pub(crate) fn write(self, mut sink: impl PlaneSink) -> Result<WrittenFrame, FrameStoreError> {
         let Self {
             image,

@@ -27,8 +27,7 @@ use crate::image::flat_gain::{FlatGain, GainGrid};
 use crate::image::frame::{Frame, FrameParts, Samples};
 use common::USize2;
 
-/// A kept frame, its planes mapped: the same whether this run wrote it or a run before did, so a
-/// first run and a reuse give the combine frames of one shape.
+/// A kept frame, its planes mapped: the same whether this run or an earlier one wrote it.
 #[derive(Debug)]
 pub(crate) struct KeptFrame {
     /// The channels, flags and flat gain, with the shape and the metadata the frame was committed
@@ -133,11 +132,10 @@ impl KeptFrame {
         })
     }
 
-    /// The frame [`Self::keep`] committed to `spill`'s files as `committed` records it, mapped,
-    /// each plane the commit lists, its flat gain the one `gains` holds of its key; `None` when
-    /// there is none whole to reuse — a plane that does not map or holds other bytes than it was
-    /// committed with. The digests read every page of the planes, which the checks a reused frame
-    /// passes read next anyway.
+    /// The frame [`Self::keep`] committed to `spill`'s files as `committed` records it, mapped, its
+    /// flat gain the one `gains` holds of its key; `None` when none is whole to reuse (a plane that
+    /// does not map or holds other bytes than committed). The digests read every page of the
+    /// planes, which the checks a reused frame passes read next anyway.
     pub(crate) fn reuse(
         spill: &FrameSpill<'_>,
         committed: Committed,
@@ -216,12 +214,12 @@ impl KeptFrame {
         .into_frame(admitted)
     }
 
-    /// The frame [`Self::keep`] committed to `spill`'s files as `committed` records it, as the
-    /// image it was decoded to, in RAM, its flat gain the one `gains` holds of its key, and its
-    /// planes mapped where they lie: for an entry that changes the frame in place, as calibration
-    /// does, or parks it. `None` as [`Self::reuse`] finds none whole. Each channel and the flags
-    /// are copied out of their maps, then hashed in RAM, so a page of their files is read once;
-    /// the samples, which an image does not carry, are not read.
+    /// The frame [`Self::keep`] committed as `committed` records it, as the image it was decoded
+    /// to, in RAM, its flat gain the one `gains` holds of its key and its planes mapped where they
+    /// lie: for an entry that changes the frame in place, as calibration does, or parks it. `None`
+    /// as [`Self::reuse`] finds none whole. Channels and flags are copied out of their maps then
+    /// hashed in RAM, so a page is read once; the samples, which an image does not carry, are not
+    /// read.
     pub(crate) fn reuse_image<S: Samples>(
         spill: &FrameSpill<'_>,
         committed: Committed,

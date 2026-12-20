@@ -1,6 +1,5 @@
 //! The 3×3 median over one row of a frame's residual, on the scalar reference, every tier's kernel
-//! and the dispatcher: production filters a demosaiced frame's rows on the global pool, a row a
-//! task. Every tier is measured, the gate that picks one included.
+//! and the dispatcher, the gate that picks a tier included.
 
 use std::cell::OnceCell;
 use std::hint::black_box;

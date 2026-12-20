@@ -5,15 +5,12 @@ use std::ops::Deref;
 use crate::graph::node::Node;
 use crate::identity::NodeId;
 
-/// A [`Node`] with its id attached — the item [`Graph::iter`](crate::graph::Graph::iter) yields.
-///
-/// Iteration is the one lookup whose caller does not already hold the id, and a node stores none.
-/// [`Graph::find`](crate::graph::Graph::find) and
-/// [`Graph::find_mut`](crate::graph::Graph::find_mut) are *given* the id and return the node alone.
+/// A [`Node`] with its id attached, the item [`Graph::iter`](crate::graph::Graph::iter) yields.
+/// A node stores no id, and iteration is the one lookup whose caller does not already hold it.
 #[derive(Clone, Copy, Debug)]
 pub struct NodeRef<'a> {
     pub node_id: NodeId,
-    /// `pub(super)` so only the graph module's lookups mint one; readers go through [`Deref`].
+    /// Only the graph module's lookups mint one; readers go through [`Deref`].
     pub(super) node: &'a Node,
 }
 

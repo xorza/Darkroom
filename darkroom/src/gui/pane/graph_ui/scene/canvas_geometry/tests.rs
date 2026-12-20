@@ -6,13 +6,11 @@ use crate::core::document::internals::DocumentFixture;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 use crate::gui::port_ref::PortRef;
 
-/// A node scrolled off-screen keeps resolvable port centers, and loses them once the document
-/// stops holding it.
-///
-/// Two halves of the same cache. A culled node records nothing, so `rebuild` reconstructs its
-/// glyphs' centers from the persistent intra-node offsets, which keeps a wire anchored to the
-/// off-screen end it runs to. Absence from the scene can't be grounds for eviction (a closed
-/// tab looks the same), so eviction is driven by whether the document still holds the node.
+/// A node scrolled off-screen keeps resolvable port centers, and loses them once the document stops
+/// holding it. A culled node records nothing, so `rebuild` reconstructs its glyphs' centers from
+/// the persistent offsets, keeping a wire anchored to the off-screen end it runs to. Absence from
+/// the scene can't be grounds for eviction (a closed tab looks the same), so eviction follows
+/// whether the document still holds the node.
 #[test]
 fn a_culled_nodes_ports_stay_anchored_until_its_node_leaves_the_document() {
     let mut fixture = DocumentFixture::probes(2);
@@ -34,8 +32,8 @@ fn a_culled_nodes_ports_stay_anchored_until_its_node_leaves_the_document() {
         .center(out_port)
         .expect("a recorded port resolves its center");
 
-    // Scroll it far past the viewport. Two frames: the first still reads the
-    // on-screen record, the second is the culled one that has to reconstruct.
+    // Scroll it far past the viewport. Two frames: the first still reads the on-screen record, the
+    // second is the culled one.
     let before = h.document().main_view.node_placements[&leaves].pos;
     let shift = Vec2::new(6000.0, 4000.0);
     h.document_mut()
@@ -61,8 +59,8 @@ fn a_culled_nodes_ports_stay_anchored_until_its_node_leaves_the_document() {
         culled - anchored,
     );
 
-    // The node the document keeps holds its cached size; the other one is
-    // still cached too, because being off-screen is not being deleted.
+    // The node the document keeps holds its cached size; the other is still cached, as off-screen
+    // is not deleted.
     for id in [stays, leaves] {
         assert!(
             h.node_world_rect(id).is_some(),

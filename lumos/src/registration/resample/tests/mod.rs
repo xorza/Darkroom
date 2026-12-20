@@ -21,9 +21,8 @@ use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 
 /// A constant read back through normalized weights: each f32 sum of up to 64 terms rounds by
-/// `64·ε` of its absolute sum, and a window the warp normalizes has `Σ|L| ≤ 8·Σ L` (its squares
-/// sum to at most the square of its sum, over at most 64 taps), so the ratio is off by at most
-/// `2·64·ε·8·3.25`.
+/// `64·ε` of its absolute sum, and a normalized window has `Σ|L| ≤ 8·Σ L`, so the ratio is off by
+/// at most `2·64·ε·8·3.25`.
 const TOL: f32 = 2.0 * 64.0 * f32::EPSILON * 8.0 * 3.25;
 
 /// A `size` image of `channels` signed, unstructured planes, interleaved.
@@ -91,10 +90,8 @@ fn translated_images_read_zero_only_outside_source_footprint() {
 /// A constant field with one null in it, paired with the same pixels and no mask.
 ///
 /// A kernel reconstructing a constant from any subset of its taps returns the constant, so
-/// [`Self::declared`](NullFixture::declared) must warp to `CONSTANT` everywhere it has support —
-/// whatever the fill under the null was. [`Self::undeclared`](NullFixture::undeclared) is the
-/// control: nothing tells the resampler that sample is not data, so it interpolates it like any
-/// other and the fill spreads.
+/// [`Self::declared`](NullFixture::declared) must warp to `CONSTANT` everywhere it has support.
+/// [`Self::undeclared`](NullFixture::undeclared) is the control: the fill spreads.
 #[derive(Debug)]
 struct NullFixture {
     declared: LinearImage,
@@ -120,16 +117,14 @@ impl NullFixture {
 
 #[test]
 fn a_null_is_reconstructed_from_its_surviving_taps_rather_than_smeared() {
-    // Half a pixel, so every tap of every kernel carries weight and a null actually reaches its
-    // neighbours. On an exact integer shift the separable kernels are zero away from the centre and
-    // nothing would spread at all.
+    // Half a pixel, so every tap of every kernel carries weight; on an integer shift nothing
+    // would spread.
     const CONSTANT: f32 = 3.25;
     let desc = PlanarDesc::new((16, 16), ChannelLayout::Mono);
     let fixture = NullFixture::new(desc, 8 * 16 + 8);
     let transform = WarpTransform::from(Transform::translation(DVec2::new(0.5, 0.5)));
 
-    // Without the clamp, which would hide the control's fill under a negative lobe: the
-    // positive lobes' mean it falls back to is the constant.
+    // Without the clamp, which would hide the control's fill under a negative lobe.
     let tolerance = TOL;
     for method in InterpolationMethod::ALL {
         let params = WarpConfig {
@@ -139,9 +134,8 @@ fn a_null_is_reconstructed_from_its_surviving_taps_rather_than_smeared() {
         let masked = params.warp(&fixture.declared, &transform);
         let plain = params.warp(&fixture.undeclared, &transform);
 
-        // Every pixel the frame still supports reads the constant back to rounding: interpolating a
-        // flat field over whichever taps survived is that field, so the fill never reaches the
-        // result no matter how much of the window it took up.
+        // Every pixel the frame still supports reads the constant back to rounding, whatever
+        // share of the window the fill took.
         let mut reduced = 0;
         for idx in 0..desc.pixel_count() {
             let value = masked.image.channel(0).pixels()[idx];
@@ -159,15 +153,13 @@ fn a_null_is_reconstructed_from_its_surviving_taps_rather_than_smeared() {
             }
         }
 
-        // The control frame smears instead: with nothing marking that sample as missing, the 999
-        // lands in every output pixel whose window reached it.
+        // The control smears: the 999 lands in every output pixel whose window reached it.
         let smeared = (0..desc.pixel_count())
             .filter(|&idx| (plain.image.channel(0).pixels()[idx] - CONSTANT).abs() > tolerance)
             .count();
         assert!(smeared > 0, "{method:?}: the control must smear");
 
-        // Coverage falls across exactly that footprint: it is the share of the kernel's magnitude
-        // on data, so a lost tap of either sign costs it, and at this shift every tap weighs.
+        // Coverage falls across exactly that footprint: a lost tap of either sign costs it.
         assert_eq!(
             reduced, smeared,
             "{method:?}: coverage fell at {reduced} pixels, the fill reached {smeared}"
@@ -177,15 +169,15 @@ fn a_null_is_reconstructed_from_its_surviving_taps_rather_than_smeared() {
 
 #[test]
 fn the_footprint_a_null_reduces_is_the_kernels_own() {
-    // Nearest takes one tap, so a null costs exactly the pixel it lands on. Lanczos4 takes 8 per
-    // axis, so the same null costs a 64-pixel block. The parameter has to change the answer, or the
-    // resampler is not composing the mask through its kernel at all.
+    // Nearest takes one tap, so a null costs one pixel; Lanczos4 takes 8 per axis, a 64-pixel
+    // block. The parameter has to change the answer, or the mask is not composed through the
+    // kernel.
     let desc = PlanarDesc::new((16, 16), ChannelLayout::Mono);
     let fixture = NullFixture::new(desc, 8 * 16 + 8);
     let transform = WarpTransform::from(Transform::translation(DVec2::new(0.5, 0.5)));
 
-    // Against the same frame without the null, so the frame's own edge band — where a half-pixel
-    // shift already costs coverage — is not counted as the null's doing.
+    // Against the same frame without the null, so the edge band's own coverage loss is not
+    // counted as the null's.
     let reduced = |method| {
         let params = WarpConfig {
             method,
@@ -200,18 +192,17 @@ fn the_footprint_a_null_reduces_is_the_kernels_own() {
 
     // A half-pixel shift puts the single nearest tap in exactly one output pixel...
     assert_eq!(reduced(InterpolationMethod::Nearest), 1);
-    // ...and bilinear's 2x2 window in four: an output at (x, y) samples source (x - ½, y - ½), so
-    // source column 8 is a tap for output columns 8 and 9, and likewise for rows.
+    // ...and bilinear's 2x2 window in four: an output at (x, y) samples source (x - ½, y - ½),
+    // so source column 8 is a tap for output columns 8 and 9, and likewise for rows.
     assert_eq!(reduced(InterpolationMethod::Bilinear), 4);
-    // Lanczos4 reaches 8 taps per axis, every one weighing at this shift, so the same null costs
-    // an 8×8 block.
+    // Lanczos4 reaches 8 taps per axis, all weighing, so an 8×8 block.
     assert_eq!(reduced(InterpolationMethod::Lanczos4), 64);
 }
 
 #[test]
 fn a_block_of_nulls_wider_than_the_kernel_leaves_no_support_at_all() {
-    // Where every tap of the window is missing there is nothing to reconstruct from, and the pixel
-    // has to read as uncovered rather than as a confident reading of the fill.
+    // Where every tap is missing there is nothing to reconstruct from: uncovered, not a confident
+    // reading of the fill.
     let desc = PlanarDesc::new((24, 24), ChannelLayout::Mono);
     let mut nulls = vec![0.0f32; desc.pixel_count()];
     for y in 6..18 {
@@ -231,23 +222,20 @@ fn a_block_of_nulls_wider_than_the_kernel_leaves_no_support_at_all() {
         &WarpTransform::from(Transform::translation(DVec2::new(0.5, 0.5))),
     );
 
-    // Well inside the block, past the kernel's reach from any valid pixel.
     let centre = 12 * 24 + 12;
     assert_eq!(result.coverage.pixels()[centre], 0.0);
     assert_eq!(result.confidence.pixels()[centre], 0.0);
     assert_eq!(result.image.channel(0).pixels()[centre], 0.0);
 
-    // And well outside it the frame is untouched, so the block cost only its own neighbourhood.
     let corner = 2 * 24 + 2;
     assert_eq!(result.coverage.pixels()[corner], 1.0);
     assert_eq!(result.image.channel(0).pixels()[corner], 3.25);
 }
 
-/// `warp_into` writes every plane in full, so buffers handed back dirty — NaN, or what the last
-/// frame left — come out bit for bit what a fresh `warp` gives: mono and RGB, without nulls and
-/// with them, for an affine model and a homography. The last frame flags other pixels — nulls and
-/// a saturated core elsewhere — so the planes a set keeps for a flagged frame, its grown flags
-/// and its flag plane, are each rewritten too, and the flags come out the same.
+/// `warp_into` writes every plane in full, so buffers handed back dirty (NaN, or what the last
+/// frame left) come out bit for bit what a fresh `warp` gives: mono and RGB, with and without
+/// nulls, for an affine model and a homography. The last frame flags other pixels, so a flagged
+/// frame's grown flags and flag plane are rewritten too.
 #[test]
 fn warp_into_overwrites_dirty_buffers_completely() {
     let size = USize2::new(20, 14);
@@ -343,8 +331,7 @@ fn warp_into_overwrites_dirty_buffers_completely() {
     }
 }
 
-/// Every channel of an RGB warp is the warp of that channel alone, bit for bit: the channels share
-/// the row's positions and maps but nothing of each other's values.
+/// Every channel of an RGB warp is the warp of that channel alone, bit for bit.
 #[test]
 fn an_rgb_warp_is_three_mono_warps() {
     let size = USize2::new(20, 14);
@@ -397,17 +384,16 @@ mod plane;
 /// does: the warp of a frame whose one flagged pixel holds a fill is, bit for bit, the warp with
 /// that pixel `NO_DATA`, and carries no flags. A flag that says the value is a bound leaves the
 /// value in and carries the flag to every output pixel whose sample gave the pixel weight. Such a
-/// window sums its taps in another order than the unflagged warp's, so it matches that warp to the
-/// rounding of 36 additions, each within half an ulp of a sum under `Σ|L|·999` =
-/// `1.534678²·999` = 2353: `36·2353·ε` = 1.01e-2 for the values, and `36·Σ|L|²·ε` = 1.02e-5 for
-/// the confidence, a ratio of sums of order `Σ|L|²`.
+/// window sums its taps in another order, so it matches the unflagged warp to the rounding of 36
+/// additions, each within half an ulp of a sum under `Σ|L|·999` = `1.534678²·999` = 2353:
+/// `36·2353·ε` = 1.01e-2 for the values, and `36·Σ|L|²·ε` = 1.02e-5 for the confidence.
 ///
 /// Under a half-pixel shift output x samples source x + 0.5, whose cell is x, and a Lanczos-3
 /// window reads cells x − 2 ..= x + 3 with every tap weighing, so a pixel at (10, 10) reaches the
 /// outputs x, y ∈ 7..=12 and no others. A null there costs them coverage, and the fill reaches none
-/// of them. The coverage it leaves is graded: output (10, 10) has it at distance ½ on both axes,
-/// where each axis's six taps weigh `L(½) = 6/π² = 0.607927`, `L(1.5) = −(2/3π)·(2/π) = −0.135095`
-/// and `L(2.5) = (2/5π)·(3/5π) = 0.024317`, two of each, so `Σ|w| = 1.534678` and its coverage is
+/// of them. Output (10, 10) has distance ½ on both axes, where each axis's six taps weigh
+/// `L(½) = 6/π² = 0.607927`, `L(1.5) = −(2/3π)·(2/π) = −0.135095` and
+/// `L(2.5) = (2/5π)·(3/5π) = 0.024317`, two of each, so `Σ|w| = 1.534678` and its coverage is
 /// `1 − (0.607927 / 1.534678)² = 0.843083`. Each table weight is within 1.1e-7 of the kernel and
 /// the f32 sums round by a few ulps, so 2e-6 holds it.
 ///

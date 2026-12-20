@@ -1,10 +1,10 @@
 use super::*;
 use crate::registration::point_normalization::centroid;
 
-/// SIP has no constant or linear terms — those belong to the transform — so a radial field is a
-/// SIP polynomial only about its own centre. Points in one quadrant of a field centred at
-/// (512, 384): fitted about that centre, exact; about the points' centroid, the field's shift of
-/// origin leaves linear terms the polynomial cannot hold.
+/// SIP has no constant or linear terms, so a radial field is a SIP polynomial only about its own
+/// centre. Points in one quadrant of a field centred at (512, 384): fitted about that centre,
+/// exact; about the points' centroid, the shift of origin leaves linear terms the polynomial
+/// cannot hold.
 #[test]
 fn a_radial_field_is_exact_only_about_its_centre() {
     let field = RadialField::new(DVec2::new(512.0, 384.0), 1e-7);
@@ -29,10 +29,10 @@ fn a_radial_field_is_exact_only_about_its_centre() {
     assert!(centroid > 1e3 * EXACT_FIT_PX, "{centroid:e}");
 }
 
-/// A narrow strip — x over 1000 px, y over 100 — makes the v-dependent monomials tiny beside the
+/// A narrow strip, x over 1000 px and y over 100, makes the v-dependent monomials tiny beside the
 /// u-dependent ones: the order-5 design's condition number is 5.1e5, and its normal equations would
-/// square it. The SVD solve on the design keeps it, so the exact cubic field is recovered inside the
-/// strip to `κ·ε` of the largest correction, 25 px: 3e-9 px, and 1e-8 holds it with the
+/// square it. The SVD solve on the design keeps it, so the exact cubic field is recovered inside
+/// the strip to `κ·ε` of the largest correction, 25 px: 3e-9 px, and 1e-8 holds it with the
 /// evaluation's own rounding.
 #[test]
 fn a_narrow_strip_is_fitted_to_rounding() {
@@ -62,8 +62,8 @@ fn a_narrow_strip_is_fitted_to_rounding() {
 }
 
 /// Points on one line through the reference point have `v = 0`, so every term in `v` is a zero
-/// column and the system has no unique solution: the fit is refused, not solved by a pseudo-inverse
-/// that would pick one of infinitely many.
+/// column and the system has no unique solution: the fit is refused, not solved by a
+/// pseudo-inverse that would pick one of infinitely many.
 #[test]
 fn a_rank_deficient_layout_is_refused() {
     let center = DVec2::new(500.0, 500.0);

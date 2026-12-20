@@ -7,27 +7,25 @@ use common::USize2;
 
 /// A source position as its integer cell and the fraction within that cell.
 ///
-/// The split is made in f64 and only the fraction is narrowed to f32. Narrowing the position first
-/// would quantize it to the f32 spacing at its magnitude — 4.9e-4 px in [4096, 8192), coarser than
-/// the 2.4e-4 step the Lanczos table resolves — while the fraction, in `[0, 1]`, keeps 6e-8.
+/// The split is made in f64 and only the fraction is narrowed to f32: narrowing the position first
+/// would quantize it to 4.9e-4 px in [4096, 8192), coarser than the 2.4e-4 step the Lanczos table
+/// resolves, while the fraction in `[0, 1]` keeps 6e-8.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SourcePos {
     pub(super) cell_x: i32,
     pub(super) cell_y: i32,
-    /// `[0, 1]`: narrowing can round a fraction within 2⁻²⁵ of 1 up to exactly 1, which every
-    /// kernel reads as the next tap's full weight.
+    /// `[0, 1]`: narrowing can round a fraction within 2⁻²⁵ of 1 up to 1, which every kernel reads
+    /// as the next tap's full weight.
     pub(super) fx: f32,
     pub(super) fy: f32,
 }
 
-/// A sample's position along one axis: its integer cell, and the fraction within it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct AxisPos {
     pub(super) cell: i32,
     pub(super) frac: f32,
 }
 
-/// A sample's position in a source of `size`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SourceAt {
     pub(super) pos: SourcePos,
@@ -35,7 +33,6 @@ pub(super) struct SourceAt {
 }
 
 impl SourcePos {
-    /// The position along x.
     #[inline(always)]
     pub(super) const fn x(self) -> AxisPos {
         AxisPos {
@@ -44,7 +41,6 @@ impl SourcePos {
         }
     }
 
-    /// The position along y.
     #[inline(always)]
     pub(super) const fn y(self) -> AxisPos {
         AxisPos {
@@ -73,8 +69,8 @@ impl SourcePos {
         })
     }
 
-    /// This position held to the grid of pixel centres, `[0, w − 1] × [0, h − 1]`: where bilinear
-    /// and nearest sample a position in the half-pixel rim of the footprint.
+    /// This position held to the grid of pixel centres, `[0, w − 1] × [0, h − 1]`, where bilinear
+    /// and nearest sample the half-pixel rim of the footprint.
     #[inline]
     pub(super) const fn clamped_to_centers(self, size: USize2) -> Self {
         let x = ClampedAxis::of(self.cell_x, self.fx, size.width);
@@ -87,8 +83,7 @@ impl SourcePos {
         }
     }
 
-    /// The index of the pixel nearest this position in a `size` source, a half rounding up as
-    /// `f32::round` does.
+    /// The index of the pixel nearest this position in a `size` source, a half rounding up.
     #[inline]
     #[expect(
         clippy::cast_sign_loss,
@@ -102,7 +97,6 @@ impl SourcePos {
     }
 }
 
-/// One axis of [`SourcePos::clamped_to_centers`].
 #[derive(Debug, Clone, Copy)]
 struct ClampedAxis {
     cell: i32,

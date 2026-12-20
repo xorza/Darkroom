@@ -15,12 +15,8 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::metadata::sample_domain::{DomainMap, SampleDomain};
 
 /// The additive masters taken from one frame, in order, resolved against it: each one's map into
-/// the frame's domain as it stands when that master applies — a bias moves the pedestal the next
-/// one's map sees — and, for one that holds dark signal, its match to the frame.
-///
-/// A light, a frame of a calibration stack, and a master the set is built from lose their
-/// additive parts through this one step: the bias as it stands, then a bias-removed dark scaled to
-/// the frame.
+/// the frame's domain as it stands when that master applies (a bias moves the pedestal the next map
+/// sees) and, for a master that holds dark signal, its match to the frame.
 #[derive(Debug)]
 pub(crate) struct Subtraction<'a> {
     terms: ArrayVec<Term<'a>, 2>,
@@ -30,7 +26,6 @@ pub(crate) struct Subtraction<'a> {
     domain: Option<SampleDomain>,
 }
 
-/// One master of a [`Subtraction`], resolved against the frame.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Term<'a> {
     pub(crate) subtractor: Subtractor<'a>,
@@ -117,14 +112,13 @@ impl<'a> Subtraction<'a> {
         })
     }
 
-    /// The term of the master of `role`, when the subtraction takes one.
     pub(crate) fn term(&self, role: MasterRole) -> Option<&Term<'a>> {
         self.terms.iter().find(|term| term.subtractor.role == role)
     }
 
-    /// Remove every term from `frame` in one pass, each signal scaled by its match, flagged
-    /// `NO_DATA` where `imposed` says, its saturation as `saturation` says; then
-    /// [record](Self::record) it.
+    /// Removes every term from `frame` in one pass, each signal scaled by its match, flagged
+    /// `NO_DATA` where `imposed` says and saturated as `saturation` says; then
+    /// [records](Self::record) it.
     pub(crate) fn apply(
         self,
         frame: &mut CfaImage,
@@ -170,7 +164,7 @@ pub(crate) mod internals {
     use crate::calibration::subtractor::Subtractor;
     use crate::image::cfa::cfa_image::CfaImage;
 
-    /// Take `bias` from `master`, a master, as a set takes its bias: through the one step.
+    /// Takes `bias` from `master` through the one step a set uses.
     pub(crate) fn subtract_bias(master: &mut CfaImage, bias: &CfaImage) {
         let subtractors = [Subtractor {
             role: MasterRole::Bias,

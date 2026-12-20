@@ -16,35 +16,33 @@ use crate::star_detection::centroid::stamp::StampGrid;
 use crate::star_detection::centroid::tests::perturbation::Perturbation;
 use common::USize2;
 
-/// One recovery case: render a star of known parameters, optionally spoil the stamp or lie to
-/// the fitter about its background, then check what it got back.
+/// One recovery case: render a star of known parameters, optionally spoil the stamp or lie to the
+/// fitter about its background, then check what it got back.
 ///
 /// A clean stamp is samples of the fitted model itself, so the fit must return it to the f32
-/// rounding of those samples: 2⁻²⁴ ≈ 6e-8 of each value, so of `A + B`, which reaches the
-/// parameters relative to the amplitude — an error of `(A + B)/A` times that, carried at up to a
+/// rounding of those samples, 2⁻²⁴ ≈ 6e-8 of each value, so of `A + B`. That reaches the
+/// parameters relative to the amplitude: an error of `(A + B)/A` times that, carried at up to a
 /// few times more (measured: ≤ 4e-7 at A + B ≈ A). [`EXACT`] times `(A + B)/A` bounds it. A spoiled
-/// stamp is held to the position's Cramér–Rao bound instead (see [`RecoveryCase::pos_bound`]).
+/// stamp is held to the position's Cramér–Rao bound (see [`RecoveryCase::pos_bound`]).
 #[derive(Debug)]
 struct RecoveryCase {
     name: &'static str,
-    /// Square stamp side, in pixels.
     stamp: usize,
     center: DVec2,
     amplitude: f32,
     /// Per-axis sigma; equal components render through the circular Gaussian path.
     sigma: Vec2,
     bg: f32,
-    /// Starting point handed to the fitter, deliberately offset from `center` in some cases.
     guess: DVec2,
     fit_radius: usize,
     perturbation: Perturbation,
     /// Background handed to the fitter. `None` gives it the true one; `Some` deliberately lies
-    /// to it, since background is itself a fitted parameter.
+    /// to it.
     fit_bg: Option<f32>,
 }
 
-/// The relative error a clean stamp's fitted parameters keep where the star dominates its
-/// samples; see [`RecoveryCase`].
+/// The relative error a clean stamp's fitted parameters keep where the star dominates its samples;
+/// see [`RecoveryCase`].
 const EXACT: f64 = 1e-6;
 
 impl RecoveryCase {
@@ -55,8 +53,8 @@ impl RecoveryCase {
         5.0 * (2.0 / PI).sqrt() * f64::from(self.perturbation.rms()) / f64::from(self.amplitude)
     }
 
-    /// Circular sigmas render through the `Gaussian` profile, unequal ones through an axis-aligned
-    /// `Elliptical`.
+    /// Circular sigmas render through the `Gaussian` profile, unequal ones through an
+    /// axis-aligned `Elliptical`.
     fn profile(&self) -> StarProfile {
         if self.sigma.x == self.sigma.y {
             StarProfile::gaussian(self.sigma.x)
@@ -119,8 +117,8 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         perturbation: Perturbation::None,
         fit_bg: None,
     },
-    // Fainter than an absolute amplitude of 0.01 in data units: a faint star in normalized data,
-    // which the floor relative to the seed must not refuse.
+    // Fainter than an absolute amplitude of 0.01 in data units, which the floor relative to the
+    // seed must not refuse.
     RecoveryCase {
         name: "below_an_absolute_floor",
         stamp: 21,
@@ -194,7 +192,7 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: None,
     },
     RecoveryCase {
-        // A faint star: this only pins that a fit comes back at all.
+        // A faint star: pins only that a fit comes back at all.
         name: "low_amplitude",
         stamp: 21,
         center: DVec2::new(10.0, 10.0),
@@ -314,8 +312,8 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: None,
     },
     RecoveryCase {
-        // SNR ~0.2. Makes no accuracy claim — it pins only that the fit stays finite instead of
-        // diverging, which the runner asserts for every case.
+        // SNR ~0.2. Pins only that the fit stays finite instead of diverging, which the runner
+        // asserts for every case.
         name: "low_snr",
         stamp: 21,
         center: DVec2::new(10.0, 10.0),
@@ -328,8 +326,8 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: None,
     },
     RecoveryCase {
-        // Fitter is handed a background 20% too high; it should recover the true one anyway,
-        // because background is itself a fitted parameter.
+        // Fitter is handed a background 20% too high and recovers the true one: background is
+        // itself a fitted parameter.
         name: "wrong_background_estimate",
         stamp: 21,
         center: DVec2::new(10.0, 10.0),
@@ -615,8 +613,8 @@ fn gaussian_fit_rms_residual() {
     }
 }
 
-/// The batch normal equations against the scalar reference at every stamp size through 17 — sizes
-/// on and off the vector width — with a cross term in play.
+/// The batch normal equations against the scalar reference at every stamp size through 17, on and
+/// off the vector width, with a cross term in play.
 #[test]
 fn batch_normal_equations_match_reference() {
     let mut model = Gaussian2D::new(ProfileBounds::of_stamp(10.0), 1e-6);
@@ -665,9 +663,9 @@ fn gaussian_evaluate_and_jacobian_consistency() {
                 (eval - fused_eval).abs() <= 64.0 * f64::EPSILON * eval.abs().max(1.0),
                 "evaluate mismatch: eval={eval}, fused={fused_eval}"
             );
-            // The fused form sums the exponent as dx·t + dy·u, the reference as
-            // a·dx² + 2b·dx·dy + c·dy²: a few ulps apart, which exp carries into E scaled by the
-            // exponent's size (≤ 8 over these points). 64ε relative bounds both.
+            // The fused form sums the exponent as dx·t + dy·u, the reference as a·dx² + 2b·dx·dy
+            // + c·dy²: a few ulps apart, which exp carries into E scaled by the exponent's size
+            // (≤ 8 over these points). 64ε relative bounds both.
             for i in 0..7 {
                 assert!(
                     (jac[i] - fused_jac[i]).abs() <= 64.0 * f64::EPSILON * jac[i].abs().max(1.0),

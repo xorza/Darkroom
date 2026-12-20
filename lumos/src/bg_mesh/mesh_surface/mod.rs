@@ -15,49 +15,40 @@ use ::simd::Kernel;
 use common::USize2;
 use glam::USizeVec2;
 
-/// One component of a mesh — its sky or its σ — as the natural bicubic spline through the tile
-/// centres carries it to every pixel of the frame: the tiles' values, the y pass's second
-/// derivatives down each tile column, the centres, and the range a σ is held to.
+/// One component of a mesh (its sky or its σ) as the natural bicubic spline through the tile
+/// centres carries it to every pixel of the frame.
 ///
 /// A copy of what [`MeshSpline::solve`](crate::bg_mesh::mesh_spline::MeshSpline::solve) read off
 /// the mesh, so the mesh's workspace can measure another plane while this one is read. A row or a
 /// pixel is the value the whole plane would hold there, bit for bit.
 #[derive(Debug, Default)]
 pub(crate) struct MeshSurface {
-    /// The component at each tile, row-major.
     pub(super) values: Vec<f32>,
-    /// The y pass's second derivative at each tile, row-major.
     pub(super) d2y: Vec<f32>,
     pub(super) centers_x: Vec<f32>,
     pub(super) centers_y: Vec<f32>,
-    /// The frame the surface covers.
     pub(super) size: USize2,
-    /// The range a σ is held to: the spline overshoots its nodes, and past the outer tiles it
-    /// extrapolates, so on a field whose σ changes fast it reaches below zero. photutils clips its
-    /// maps to the mesh's range for that reason. The sky is not clipped: its extrapolation is
-    /// what follows a gradient past the outer tiles.
+    /// The range a σ is held to: the spline overshoots and extrapolates, so where σ changes fast
+    /// it reaches below zero, and photutils clips its maps to the mesh's range likewise. The sky is
+    /// not clipped: its extrapolation follows a gradient past the outer tiles.
     pub(super) clip: Option<RangeInclusive<f32>>,
-    /// The scratch each reader of a row takes, kept at the mesh's tile columns.
     pub(super) rows: ScratchPool<RowScratch>,
 }
 
 impl Shapeless for MeshSurface {}
 
-/// One row's spline in x: the tile columns' values at the row, their second derivatives, the
-/// solve's scratch, and the row a reader fills.
+/// One row's spline in x, with the solve's scratch and the row a reader fills.
 #[derive(Debug, Default)]
 pub(crate) struct RowScratch {
     nodes: Vec<f32>,
     d2x: Vec<f32>,
     solve: Vec<f32>,
     row: Vec<f32>,
-    /// The image row `nodes` and `d2x` hold the spline of, for the reader that solved it: the
-    /// surface cannot change while a reader borrows it, and each reader starts with none.
+    /// The image row `nodes` and `d2x` hold the spline of; each reader starts with none.
     solved_y: Option<usize>,
 }
 
 impl Scratch for RowScratch {
-    /// The mesh's tile columns.
     type Shape = usize;
 
     fn build(tiles_x: usize) -> Self {
@@ -79,8 +70,8 @@ impl Scratch for RowScratch {
     }
 }
 
-/// The pixels of one interval between tile centres along a row: from `start`, below `end`, the
-/// first and last running on to the row's ends.
+/// The pixels of one interval between tile centres along a row, from `start` below `end`; the
+/// first and last run on to the row's ends.
 #[derive(Debug, Clone, Copy)]
 struct Interval {
     tile: usize,
@@ -96,9 +87,8 @@ struct IntervalCubic {
 }
 
 impl MeshSurface {
-    /// The bytes a surface over a frame of `size` holds, its mesh of `tile_size` tiles, read by
-    /// `workers` at once: the tiles' values and second derivatives, the centres, and each reader's
-    /// row scratch and row.
+    /// The bytes a surface over a frame of `size` of `tile_size` tiles holds, read by `workers` at
+    /// once: its tables and each reader's row scratch.
     pub(crate) const fn heap_bytes(size: USize2, tile_size: usize, workers: usize) -> usize {
         let tiles_x = MeshAxis::new(size.width, tile_size).count();
         let tiles_y = MeshAxis::new(size.height, tile_size).count();
@@ -117,7 +107,6 @@ impl MeshSurface {
             .saturating_sub(1)
     }
 
-    /// A reader of the surface with the scratch of one worker.
     pub(crate) fn reader(&self) -> SurfaceReader<'_> {
         let mut scratch = self.rows.acquire();
         scratch.solved_y = None;
@@ -127,9 +116,8 @@ impl MeshSurface {
         }
     }
 
-    /// Into `scratch`, each tile column's y spline at image row `y`, and the x spline's second
-    /// derivatives through them; nothing when it holds that row already, so a reader taking pixel
-    /// after pixel of one row solves it once.
+    /// Into `scratch`, each tile column's y spline at image row `y` and the x spline's second
+    /// derivatives through them; nothing when it holds that row already.
     fn solve_row(&self, y: usize, scratch: &mut RowScratch) {
         if scratch.solved_y == Some(y) {
             return;
@@ -158,7 +146,6 @@ impl MeshSurface {
         scratch.solved_y = Some(y);
     }
 
-    /// Each interval between tile centres along a row, in order.
     #[expect(clippy::cast_sign_loss, reason = "a tile centre is non-negative")]
     fn intervals(&self) -> impl Iterator<Item = Interval> + '_ {
         let tiles_x = self.tiles_x();
@@ -178,7 +165,6 @@ impl MeshSurface {
         })
     }
 
-    /// The cubic of `interval` through the row `scratch` solved.
     fn cubic(&self, interval: Interval, scratch: &RowScratch) -> IntervalCubic {
         let (tx0, tx1) = (interval.tile, interval.tile + 1);
         let cx0 = self.centers_x[tx0];
@@ -197,11 +183,9 @@ impl MeshSurface {
         }
     }
 
-    /// Image row `y` into `row`, the frame's width: each tile column's y spline evaluated at the
-    /// row, the x spline through those values, and each interval between tile centres run as a
-    /// vector kernel. Past the outer tile centres the end interval's cubic continues, on every
-    /// side alike, as SEP extrapolates: holding the edge value instead would bend a sky gradient
-    /// flat there.
+    /// Image row `y` into `row`, the frame's width. Past the outer tile centres the end interval's
+    /// cubic continues on every side, as SEP extrapolates; holding the edge value would bend a
+    /// sky gradient flat.
     fn row_into(&self, y: usize, row: &mut [f32], scratch: &mut RowScratch) {
         debug_assert_eq!(row.len(), self.size.width, "a row spans the frame");
         self.solve_row(y, scratch);
@@ -225,7 +209,7 @@ impl MeshSurface {
         }
     }
 
-    /// The value at `pos`, the one [`Self::row_into`] writes there.
+    /// The value [`Self::row_into`] writes at `pos`.
     fn at(&self, pos: USizeVec2, scratch: &mut RowScratch) -> f32 {
         self.solve_row(pos.y, scratch);
         let value = if self.tiles_x() == 1 {
@@ -245,7 +229,7 @@ impl MeshSurface {
     }
 }
 
-/// A [`MeshSurface`] read a row or a pixel at a time, with the scratch of one worker.
+/// A [`MeshSurface`] read a row or a pixel at a time, with one worker's scratch.
 #[derive(Debug)]
 pub(crate) struct SurfaceReader<'a> {
     surface: &'a MeshSurface,
@@ -253,7 +237,6 @@ pub(crate) struct SurfaceReader<'a> {
 }
 
 impl SurfaceReader<'_> {
-    /// Image row `y`, in a row the reader keeps.
     pub(crate) fn row(&mut self, y: usize) -> &[f32] {
         let mut row = mem::take(&mut self.scratch.row);
         row.resize(self.surface.size.width, 0.0);
@@ -274,8 +257,7 @@ pub(crate) mod internals {
     use common::USize2;
 
     impl MeshSurface {
-        /// A surface of `value` at every pixel of a frame of `size`: a mesh of one tile, whose
-        /// rows are its one value.
+        /// A surface of `value` at every pixel of a frame of `size`: a mesh of one tile.
         pub(crate) fn uniform(value: f32, size: USize2) -> Self {
             Self {
                 values: vec![value],
@@ -288,7 +270,6 @@ pub(crate) mod internals {
             }
         }
 
-        /// The surface read out into a plane.
         #[cfg(test)]
         pub(crate) fn plane(&self) -> common::Buffer2<f32> {
             let mut plane = common::Buffer2::new_default(self.size);
@@ -299,7 +280,6 @@ pub(crate) mod internals {
             plane
         }
 
-        /// Another surface holding what this one holds.
         #[cfg(test)]
         pub(crate) fn duplicate(&self) -> Self {
             Self {

@@ -42,7 +42,7 @@ use crate::platform::{Observed, Stated};
 
 /// Join the console of the terminal that started this GUI binary, as Alacritty does, so `--help`,
 /// logs and a panic's message reach it. A parent that handed a pipe, as an MCP client does, keeps
-/// it. A launch from Explorer has no console to join, and the call's failure is that answer.
+/// it. A launch from Explorer has no console to join, which the call's failure answers.
 pub(super) fn attach_parent_console() {
     let handed = |which| unsafe { GetStdHandle(which) }.is_ok();
     if handed(STD_OUTPUT_HANDLE) || handed(STD_ERROR_HANDLE) {
@@ -51,8 +51,8 @@ pub(super) fn attach_parent_console() {
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.ok();
 }
 
-/// Open `url` through the shell, as Explorer opens it: no command line parses it, so `&`, `^` and
-/// `|` in a query stay part of it, where `cmd /C start` reads them as its own
+/// Open `url` through the shell, as Explorer does: no command line parses it, so `&`, `^` and `|`
+/// in a query stay part of it, where `cmd /C start` reads them as its own
 /// ([ShellExecuteW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecutew)).
 pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 'static) {
     let instance = unsafe {
@@ -65,8 +65,7 @@ pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 's
             SW_SHOWNORMAL,
         )
     };
-    // Above 32 is success; at or below, the code is one of the shell's own `SE_ERR_*`, which no
-    // system error names.
+    // Above 32 is success; at or below, the code is a shell `SE_ERR_*` no system error names.
     let code = instance.0 as usize;
     if code <= 32 {
         on_failure(io::Error::other(format!(
@@ -76,7 +75,7 @@ pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 's
 }
 
 /// A new file at `path`, opened `FILE_FLAG_DELETE_ON_CLOSE` with every share mode, so the map can
-/// open the file beside the handle; the values are the Win32 headers'.
+/// open it beside the handle; the values are the Win32 headers'.
 pub(super) fn create_deleted(path: &Path) -> io::Result<File> {
     const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
     const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x1 | 0x2 | 0x4;
@@ -89,14 +88,12 @@ pub(super) fn create_deleted(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// The handle itself: Windows deletes the file when its last handle closes, and the map must not
-/// outlive it.
+/// Yes: Windows deletes the file when its last handle closes, and the map must not outlive it.
 pub(super) const SCRATCH_MAP_NEEDS_HANDLE: bool = true;
 
-/// Nothing: Windows takes no advice on a view's access pattern.
 pub(super) const fn advise_sequential(_map: &Mmap) {}
 
-/// The bytes free to this user on the volume `path` lies on, with its disk quota counted.
+/// The bytes free to this user on the volume `path` lies on, disk quota counted.
 pub(super) fn free_space(path: &Path) -> Option<u64> {
     let mut available = 0;
     unsafe { GetDiskFreeSpaceExW(&HSTRING::from(path), Some(&raw mut available), None, None) }
@@ -104,31 +101,30 @@ pub(super) fn free_space(path: &Path) -> Option<u64> {
     Some(available)
 }
 
-/// The host's available memory, or less where the job object this process runs in caps the
-/// memory a process of it, or the whole job, may commit, less what is committed against the cap
-/// now. A cap alone would overstate what a process that already holds memory can allocate.
+/// The host's available memory, or less where the process's job object caps what a process or
+/// the whole job may commit, less what is committed against the cap now. A cap alone would
+/// overstate what a process that already holds memory can allocate.
 pub(super) fn available_memory() -> u64 {
     let mut available = host_available_memory();
     let Some(limits) = job_limits() else {
         return available;
     };
     let flags = limits.BasicLimitInformation.LimitFlags;
-    // Where the commit now cannot be read, the job's peak stands in: never less than it, and for
-    // a process cap the peak of any process of the job, this one among them.
+    // Where the commit now cannot be read, the job's peak stands in: never less, and for a
+    // process cap the peak of any process of the job.
     if flags.contains(JOB_OBJECT_LIMIT_PROCESS_MEMORY) {
         let committed = committed_by(unsafe { GetCurrentProcess() })
             .unwrap_or(limits.PeakProcessMemoryUsed as u64);
         available = available.min((limits.ProcessMemoryLimit as u64).saturating_sub(committed));
     }
     if flags.contains(JOB_OBJECT_LIMIT_JOB_MEMORY) {
-        // No query reports a job's commit now, only its peak; the processes' own sum is it.
+        // No query reports a job's commit now, only its peak; the processes' sum is it.
         let committed = job_committed().unwrap_or(limits.PeakJobMemoryUsed as u64);
         available = available.min((limits.JobMemoryLimit as u64).saturating_sub(committed));
     }
     available
 }
 
-/// The physical memory the host can hand out with no page written to disk first.
 fn host_available_memory() -> u64 {
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -139,7 +135,6 @@ fn host_available_memory() -> u64 {
     status.ullAvailPhys
 }
 
-/// This process's commit charge.
 pub(super) fn private_memory() -> u64 {
     committed_by(unsafe { GetCurrentProcess() })
         .expect("GetProcessMemoryInfo reads the process that calls it")
@@ -161,7 +156,6 @@ fn job_limits() -> Option<JOBOBJECT_EXTENDED_LIMIT_INFORMATION> {
     Some(limits)
 }
 
-/// The memory `process` has committed: its private bytes.
 fn committed_by(process: HANDLE) -> Option<u64> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX {
         cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
@@ -178,11 +172,10 @@ fn committed_by(process: HANDLE) -> Option<u64> {
     Some(counters.PrivateUsage as u64)
 }
 
-/// The memory every process of this process's job has committed; `None` when a process cannot be
-/// read.
+/// The memory every process of this job has committed; `None` when a process cannot be read.
 fn job_committed() -> Option<u64> {
-    // The list's header is two `u32`s, one `usize` here, and its ids follow; a list sized for
-    // one id reports how many the job holds.
+    // The list's header is two `u32`s, one `usize` here, and its ids follow; a list sized for one
+    // id reports how many the job holds.
     let query = |buffer: &mut Vec<usize>| unsafe {
         QueryInformationJobObject(
             None,
@@ -212,13 +205,11 @@ fn job_committed() -> Option<u64> {
         .sum()
 }
 
-/// `%LOCALAPPDATA%`, else the temporary directory.
 pub(super) fn user_cache_root(var: &dyn Fn(&str) -> Option<PathBuf>) -> PathBuf {
     var("LOCALAPPDATA").unwrap_or_else(env::temp_dir)
 }
 
-/// None to read: Windows lists no memory-backed file system, and a RAM disk is a volume like any
-/// other.
+/// Windows lists no memory-backed file system, and a RAM disk is a volume like any other.
 pub(super) const fn memory_backed(_path: &Path) -> Option<String> {
     None
 }
@@ -226,7 +217,7 @@ pub(super) const fn memory_backed(_path: &Path) -> Option<String> {
 /// 100 ns ticks from 1601-01-01, the Windows file-time epoch, to the Unix epoch.
 const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
 
-/// A file link: Windows tells a link to a file from one to a directory when it makes it.
+/// A file link; Windows tells a link to a file from one to a directory when it makes it.
 pub(super) fn symlink(original: &Path, link: &Path) -> io::Result<()> {
     std::os::windows::fs::symlink_file(original, link)
 }
@@ -235,10 +226,9 @@ pub(super) fn symlink_dir(original: &Path, link: &Path) -> io::Result<()> {
     std::os::windows::fs::symlink_dir(original, link)
 }
 
-/// `MoveFileExW`, then, where it refuses because a handle holds the destination open — another
-/// writer checking it, a reader — the rename with POSIX semantics, which replaces a file that
-/// still has handles open. `std::fs::rename` takes the two in this order: every file system takes
-/// `MoveFileExW`, where only some take the second.
+/// `MoveFileExW`, then, where it refuses because a handle holds the destination open, the rename
+/// with POSIX semantics, which replaces a file that still has handles open. `std::fs::rename`
+/// takes the two in this order: every file system takes `MoveFileExW`, only some the second.
 pub(super) fn replace(source: &Path, destination: &Path, mode: PublicationMode) -> io::Result<()> {
     let destination = HSTRING::from(destination);
     let mut flags = MOVEFILE_REPLACE_EXISTING;
@@ -256,8 +246,7 @@ pub(super) fn replace(source: &Path, destination: &Path, mode: PublicationMode) 
 
 /// `source` renamed to `destination` through `FileRenameInfoEx`; the flags' values are the Win32
 /// headers'. `MOVEFILE_WRITE_THROUGH` opens its source handle write-through and renames through
-/// it, as ReactOS's `MoveFileWithProgressW` shows, so a durable rename opens its handle the same
-/// way.
+/// it, as ReactOS's `MoveFileWithProgressW` shows, so a durable rename does the same.
 fn rename_posix(source: &Path, destination: &HSTRING, mode: PublicationMode) -> io::Result<()> {
     const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x1;
     const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x2;
@@ -291,8 +280,7 @@ fn rename_posix(source: &Path, destination: &HSTRING, mode: PublicationMode) -> 
     .map_err(io_error)
 }
 
-/// Nothing: a durable rename goes through a write-through handle, which returns once the rename is
-/// on disk.
+/// Nothing: a durable rename goes through a write-through handle, which returns once on disk.
 #[expect(
     clippy::unnecessary_wraps,
     reason = "one signature on every system: Unix syncs the directory, which can fail"
@@ -301,7 +289,7 @@ pub(super) const fn sync_parent(_parent: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Nothing: the id and the change time are the handle's to state, not `Metadata`'s.
+/// Nothing: the id and the change time come from the handle, not `Metadata`.
 pub(super) fn stated(_metadata: &Metadata) -> Stated {
     Stated::default()
 }
@@ -329,7 +317,6 @@ pub(super) fn observe(path: &Path) -> io::Result<Observed> {
     })
 }
 
-/// The `class` of information about `file`, or `None` when its file system does not answer it.
 fn query<T: Default>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS) -> Option<T> {
     let mut info = T::default();
     let answered = unsafe {
@@ -343,7 +330,7 @@ fn query<T: Default>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS) -> Option<T>
     answered.is_ok().then_some(info)
 }
 
-/// `error` as the `io::Error` of its Win32 code, which `io::ErrorKind` reads: the crate's own
+/// `error` as the `io::Error` of its Win32 code, which `io::ErrorKind` reads; the crate's own
 /// conversion keeps the HRESULT, which it does not.
 fn io_error(error: Error) -> io::Error {
     match WIN32_ERROR::from_error(&error) {
@@ -352,7 +339,6 @@ fn io_error(error: Error) -> io::Error {
     }
 }
 
-/// `code` as `io::Error` carries a raw OS error.
 fn raw_os_error(code: WIN32_ERROR) -> i32 {
     i32::try_from(code.0).expect("a Win32 error code is 16 bits")
 }
@@ -378,7 +364,6 @@ pub(crate) mod internals {
 
     use crate::platform::windows::{raw_os_error, symlink};
 
-    /// The threads of this process in a snapshot of the system's, each asked for its description.
     pub(crate) fn thread_names() -> Vec<String> {
         // SAFETY: the snapshot's handle is closed below, and `entry` states its size.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }
@@ -395,13 +380,11 @@ pub(crate) mod internals {
             }
             listed = unsafe { Thread32Next(snapshot, &raw mut entry) };
         }
-        // The list ends in an error of its own; any other would cut it short.
         assert_eq!(listed, Err(ERROR_NO_MORE_FILES.into()));
         unsafe { CloseHandle(snapshot) }.expect("close the snapshot");
         names
     }
 
-    /// The description of the thread `id`, empty for one with none; `None` once it ended.
     fn thread_name(id: u32) -> Option<String> {
         let thread: HANDLE =
             unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, id) }.ok()?;
@@ -417,21 +400,16 @@ pub(crate) mod internals {
         name.ok()
     }
 
-    /// This system offers no call that drops a file's pages from its cache here.
     pub(crate) const EVICTS: bool = false;
 
-    /// Nothing: see [`EVICTS`].
     pub(crate) const fn evict(_map: &Mmap, _file: &File) -> bool {
         false
     }
 
-    /// `None`: not read on this system.
     pub(crate) const fn resident_share(_map: &Mmap) -> Option<f64> {
         None
     }
 
-    /// The system's temporary directory, which is on disk: Windows lists no memory-backed file
-    /// system.
     #[expect(
         clippy::unnecessary_wraps,
         reason = "the API is the same on every system, and Linux can find no directory on disk"
@@ -440,18 +418,16 @@ pub(crate) mod internals {
         Some(env::temp_dir())
     }
 
-    /// Yes: a scratch file is deleted only when its last handle closes.
     pub(crate) const SCRATCH_KEEPS_NAME: bool = true;
 
-    /// `None`: Windows has no mode bits. A path unreadable here takes an ACL that denies the
-    /// user, and an open that asks for no access still reads the attributes of a file whose
-    /// reading is denied, as `CreateFileW`'s docs state, so a Unix fixture's other effects would
-    /// not follow.
+    /// `None`: Windows has no mode bits. An unreadable path takes an ACL that denies the user,
+    /// yet an open that asks for no access still reads its attributes, as `CreateFileW`'s docs
+    /// state, so a Unix fixture's other effects would not follow.
     pub(crate) const fn take_permissions(_path: &Path) -> Option<Permissions> {
         None
     }
 
-    /// Whether a link made in `dir` succeeds: Windows refuses one outside Developer Mode and an
+    /// Whether a link made in `dir` succeeds: Windows refuses one outside Developer Mode or an
     /// elevated process. A link to a missing file, removed at once, tells.
     pub(crate) fn symlinks_allowed(dir: &Path) -> bool {
         let link = dir.join("symlink-probe");
@@ -472,12 +448,11 @@ pub(crate) mod internals {
         OsString::from_wide(&[0xDC00 + u16::from(idx)])
     }
 
-    /// No: the id and the change time come from the file's handle, not its `Metadata`.
     #[cfg(test)]
     pub(crate) const METADATA_HOLDS_STATED: bool = false;
 
     /// `None`: `Permissions` is the read-only flag alone here, and a publication refuses a
-    /// read-only destination, so a writable file holds no permissions but the default.
+    /// read-only destination.
     #[cfg(test)]
     pub(crate) const fn set_uncommon_permissions(_path: &Path) -> Option<Permissions> {
         None

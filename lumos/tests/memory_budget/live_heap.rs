@@ -12,16 +12,14 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 /// The kernel's figure for the process is no measure of this: glibc keeps freed blocks in
 /// per-thread arenas, so the resident set holds what no allocation does.
 ///
-/// The harness's thread — libtest's main thread, which starts the test on a thread of its own and
-/// waits for its result — allocates on its own time: its first wait for that result builds the
-/// channel's waker, inside a measurement when the test reaches one first. It is the one thread
-/// left out. Every other thread is counted, the threads a run starts among them, so the count is
-/// never less than what the work held.
+/// The harness's thread (libtest's main thread, which starts the test on a thread of its own and
+/// waits for its result) allocates on its own time: its first wait builds the channel's waker,
+/// inside a measurement when the test reaches one first. It is the one thread left out; every
+/// other thread is counted, so the count is never less than what the work held.
 #[derive(Debug)]
 pub(crate) struct LiveHeap {
     live: AtomicIsize,
     peak: AtomicIsize,
-    /// Whether a thread allocated yet: the first to is the harness's.
     harness_seen: AtomicBool,
 }
 
@@ -59,9 +57,8 @@ impl LiveHeap {
     }
 
     /// Count the peak again from what the counted allocations hold now, which this returns. The
-    /// peak falls to the floor before `live` is read, and takes it by `fetch_max`: an allocation
-    /// of another thread after the fall raises the peak past it, where a store of `live` read
-    /// first would overwrite a higher peak set between the read and the store.
+    /// peak falls to the floor before `live` is read and takes it by `fetch_max`: a store of `live`
+    /// read first would overwrite a higher peak another thread set between the read and the store.
     pub(crate) fn restart_peak(&self) -> isize {
         self.peak.store(isize::MIN, Ordering::Relaxed);
         let live = self.live_bytes();
@@ -69,7 +66,6 @@ impl LiveHeap {
         live
     }
 
-    /// Whether this thread's allocations are counted: every thread's but the harness's.
     pub(crate) fn counts_this_thread(&self) -> bool {
         // A thread whose locals are gone is counted: a count can over-read, never under-read.
         ROLE.try_with(|role| {
@@ -85,7 +81,6 @@ impl LiveHeap {
         .unwrap_or(true)
     }
 
-    /// Count `from` bytes becoming `to` on this thread: an allocation from 0, a free to 0.
     fn resized(&self, from: usize, to: usize) {
         if self.counts_this_thread() {
             let size = |bytes| isize::try_from(bytes).expect("an allocation fits in isize");
@@ -113,8 +108,7 @@ unsafe impl GlobalAlloc for LiveHeap {
     }
 
     /// The new block counts before the old one goes: a block that moves is copied while both are
-    /// held. A block that grows in place over-reads by the old size, which a peak may; it never
-    /// under-reads.
+    /// held. A block that grows in place over-reads by the old size; it never under-reads.
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         self.resized(0, size);
         self.resized(layout.size(), 0);

@@ -34,7 +34,6 @@ impl Reversible for SetNodeName {
         true
     }
 
-    /// A title measures its name.
     fn facts(&self) -> EditFacts {
         EditFacts {
             renamed: true,

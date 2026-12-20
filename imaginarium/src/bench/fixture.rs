@@ -13,7 +13,6 @@ use crate::color::color_format::ColorFormat;
 #[cfg(feature = "wgpu")]
 use crate::gpu::Gpu;
 
-/// The throughput of a case over `elements` pixels that reads `element_bytes` bytes for each.
 pub(crate) const fn throughput(elements: usize, element_bytes: usize) -> Throughput {
     Throughput::ElementsAndBytes {
         elements: elements as u64,
@@ -21,18 +20,15 @@ pub(crate) const fn throughput(elements: usize, element_bytes: usize) -> Through
     }
 }
 
-/// The id part of `format`: `RGBA u8` is `rgba_u8`.
 pub(crate) fn format_id(format: ColorFormat) -> String {
     format.name().to_lowercase().replace(' ', "_")
 }
 
-/// The id part of a variant-only enum: `Bilinear` is `bilinear`.
 pub(crate) fn variant_id(value: impl Debug) -> String {
     format!("{value:?}").to_lowercase()
 }
 
-/// One variant of a vector kernel an atomic case times: the scalar reference, or the kernel on one
-/// tier.
+/// One variant of a vector kernel an atomic case times: the scalar reference or one tier.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Variant<K> {
     Scalar,
@@ -40,8 +36,8 @@ pub(crate) enum Variant<K> {
 }
 
 impl<K: Copy> Variant<K> {
-    /// The scalar reference, then `kernel` on each tier this CPU has: a case with no kernel times
-    /// the reference alone.
+    /// The scalar reference, then `kernel` on each tier this CPU has; a case with no kernel
+    /// times the reference alone.
     pub(crate) fn all(kernel: Option<K>) -> impl Iterator<Item = Self> {
         let kernels = kernel
             .into_iter()
@@ -49,7 +45,6 @@ impl<K: Copy> Variant<K> {
         iter::once(Self::Scalar).chain(kernels)
     }
 
-    /// The variant's part of a case id: `scalar`, or the tier's.
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Scalar => "scalar",
@@ -58,8 +53,8 @@ impl<K: Copy> Variant<K> {
     }
 }
 
-/// The backends a case may run on: the CPU always, the GPU when this build has `wgpu` and the
-/// host an adapter. The device opens in the first GPU case a run selects.
+/// The backends a case may run on: the CPU always, the GPU when this build has `wgpu` and
+/// the host an adapter. The device opens in the first GPU case a run selects.
 #[derive(Debug)]
 pub(crate) struct Backends {
     /// `None` on a host with no adapter; else the device, opened by the first case that asks.
@@ -67,7 +62,6 @@ pub(crate) struct Backends {
     gpu: Option<OnceCell<Gpu>>,
 }
 
-/// One backend a case runs on, the first part of its case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Backend {
     Cpu,
@@ -76,9 +70,8 @@ pub(crate) enum Backend {
 }
 
 impl Backends {
-    /// The backends of this build and host, by listing the adapters: no device opens, so a run
-    /// that filters to CPU cases opens none. A host with no adapter says so once on stderr, as
-    /// its GPU cases are then missing from the run.
+    /// The backends of this build and host, found by listing adapters: no device opens, so a
+    /// run filtered to CPU cases opens none. A host with no adapter says so once on stderr.
     #[cfg_attr(
         feature = "wgpu",
         expect(
@@ -105,7 +98,6 @@ impl Backends {
         }
     }
 
-    /// Every backend, the CPU first.
     pub(crate) fn all(&self) -> Vec<Backend> {
         #[cfg(feature = "wgpu")]
         if self.gpu.is_some() {
@@ -114,7 +106,6 @@ impl Backends {
         vec![Backend::Cpu]
     }
 
-    /// The GPU, opened by the first case that asks; [`Self::all`] lists it only with an adapter.
     #[cfg(feature = "wgpu")]
     pub(crate) fn gpu(&self) -> &Gpu {
         self.gpu
@@ -125,7 +116,6 @@ impl Backends {
 }
 
 impl Backend {
-    /// The backend's part of a case's id.
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",

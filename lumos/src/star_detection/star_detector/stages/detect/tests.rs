@@ -22,14 +22,12 @@ fn local_maxima_config() -> ExtractionConfig {
     }
 }
 
-/// What [`extract_candidates`] gathered: the regions, and how many components split.
 #[derive(Debug)]
 struct Extracted {
     regions: Vec<Region>,
     deblended_components: usize,
 }
 
-/// [`extract_candidates`] of `labelled` under `config`, into a fresh list.
 fn extracted(labelled: LabelledPlane<'_>, config: &ExtractionConfig) -> Extracted {
     let mut regions = Vec::new();
     let deblended_components =
@@ -40,12 +38,10 @@ fn extracted(labelled: LabelledPlane<'_>, config: &ExtractionConfig) -> Extracte
     }
 }
 
-/// A flat sky noise of 0.01 over `size`.
 fn flat_sky(size: USize2) -> SkyNoise {
     bg_map::uniform(size, 0.0, 0.01).sky_noise()
 }
 
-/// `values` as a detection plane under a flat noise of 0.01.
 fn flat_plane(values: &Buffer2<f32>) -> DetectionPlane {
     let size = values.size();
     DetectionPlane {
@@ -56,9 +52,8 @@ fn flat_plane(values: &Buffer2<f32>) -> DetectionPlane {
 
 #[test]
 fn local_maxima_deblended_counts_split_components_not_extra_regions() {
-    // One connected blob with three well-separated peaks. Local-maxima deblending
-    // splits it into three regions, but it is ONE component that split, so
-    // `deblended_components` is 1, not `regions − components` = 2.
+    // One blob with three well-separated peaks splits into three regions, but it is ONE component
+    // that split, so `deblended_components` is 1, not `regions − components` = 2.
     let TestComponent {
         pixels,
         labels: label_map,
@@ -93,7 +88,7 @@ fn local_maxima_deblended_counts_split_components_not_extra_regions() {
 
 #[test]
 fn local_maxima_single_peak_reports_zero_deblended() {
-    // A lone star: one region from one component — nothing was split.
+    // A lone star: one region from one component, nothing split.
     let TestComponent {
         pixels,
         labels: label_map,
@@ -121,10 +116,9 @@ fn local_maxima_single_peak_reports_zero_deblended() {
 
 #[test]
 fn edge_margin_swallowing_image_yields_no_regions_without_panicking() {
-    // Once 2 * edge_margin >= the smallest dimension, no region satisfies the edge filter: the
-    // result is empty, with no panic or overflow, so one oddly-sized frame does not abort a
-    // batch. Covers the exact boundary (2 * 16 == 32) and a margin past the dimension
-    // (saturating_sub floors at 0).
+    // Once 2 * edge_margin >= the smallest dimension no region passes the edge filter: the result
+    // is empty, without panic or overflow. Covers the exact boundary (2 * 16 == 32) and a margin
+    // past the dimension (saturating_sub floors at 0).
     for edge_margin in [16, 32] {
         let TestComponent {
             pixels,
@@ -195,10 +189,9 @@ fn rectangles(size: USize2, rects: &[Rect]) -> Rectangles {
     }
 }
 
-/// Which regions survive the area and edge filters, each at its bound: both area bounds apply to a
-/// region after deblending — so a component too large is kept as the pieces that fit, and pieces
-/// too small are dropped even from a component that is not. The edge margin admits a box that
-/// starts at it or ends at `size − margin` (boxes are half-open), and nothing beyond.
+/// Which regions survive the area and edge filters, each at its bound. Both area bounds apply
+/// after deblending, so a component too large is kept as the pieces that fit. The edge margin
+/// admits a box that starts at it or ends at `size − margin` (boxes are half-open).
 #[test]
 fn region_filter_bounds() {
     let size = USize2::new(64, 64);
@@ -298,9 +291,9 @@ fn region_filter_bounds() {
     assert_eq!(result.deblended_components, 2);
 }
 
-/// The stage's counts on a residual whose answer is known: two 3×3 squares and one 10×1 bar of
-/// 1.0 on zero, against a 0.04 threshold (4 · 0.01). The bar has a peak at each end, 9 px apart,
-/// which the multi-threshold tree splits; the squares are flat and stay whole.
+/// The stage's counts on a residual with a known answer: two 3×3 squares and one 10×1 bar of 1.0
+/// on zero, against a 0.04 threshold (4 · 0.01). The bar has a peak at each end, 9 px apart,
+/// which the multi-threshold tree splits; the squares stay whole.
 #[test]
 fn detect_counts_pixels_components_and_splits() {
     let size = USize2::new(64, 64);

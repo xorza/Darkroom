@@ -1,15 +1,12 @@
 //! Whole-editor test harness: drives [`Session::input`] and [`Session::record`] through palantir's
-//! [`Harness`], so a test can feed a real pointer event and assert on
-//! what the editor did with it.
+//! [`Harness`], so a test can feed a real pointer event and assert on what the editor did.
 //!
-//! Two levels, one type. [`SessionHarness::apply`] / [`SessionHarness::drain`] reach the edit
-//! path directly and record nothing, for tests of what an intent does to a document.
-//! [`SessionHarness::frame`] drives a real record pass, the only way to exercise what sits
-//! between a pointer event and an intent: hit-testing, response routing, pane scoping.
+//! [`SessionHarness::apply`] / [`SessionHarness::drain`] reach the edit path directly and record
+//! nothing. [`SessionHarness::frame`] drives a real record pass, the only way to exercise
+//! hit-testing, response routing and pane scoping.
 //!
-//! **The record runs once per record pass, not once per frame.** On a frame with pending action
-//! input it runs twice, exactly as in production, which is the behavior under test; a caller must
-//! not assume one call per frame. [`SessionHarness::frame`] returns the commands of every pass,
+//! The record runs once per record pass, not once per frame: on a frame with pending action input
+//! it runs twice, as in production. [`SessionHarness::frame`] returns the commands of every pass,
 //! in order.
 
 use glam::UVec2;
@@ -34,13 +31,11 @@ use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 use std::iter;
 
-/// Surface every editor test frames at unless it resizes. Wide enough
-/// that the dock strip lays its chips out unwrapped.
+/// Wide enough that the dock strip lays its chips out unwrapped.
 const SURFACE: UVec2 = UVec2::new(1200, 800);
 
-/// One frame's run of the session, as `App` runs it: the input stage on a frame's first pass,
-/// settle on a later one, then record. The commands are drained after the stage and after each
-/// record, and the relayout owed is spent, as `App::record` does.
+/// One frame's run of the session, as `App::record` runs it: the input stage on a frame's first
+/// pass, settle on a later one, then record.
 #[derive(Debug)]
 struct SessionFrame<'a> {
     session: &'a mut Session,
@@ -97,37 +92,34 @@ impl App for SessionFrame<'_> {
 
 #[derive(Debug)]
 pub(crate) struct SessionHarness {
-    /// The palantir side, which tests drive input and read geometry through directly.
     pub(crate) ui: Harness,
     pub(crate) session: Session,
     pub(crate) library: Library,
     pub(crate) theme: Theme,
-    /// The run projections the frame reads, `App`'s in production: a test writes one here to make
-    /// a node look executed.
+    /// `App`'s in production; a test writes one here to make a node look executed.
     pub(crate) run_state: RunState,
-    /// The library folder's compounds the palette lists, `App`'s scan in production.
+    /// `App`'s library scan in production.
     pub(crate) shared: SharedLibrary,
     pub(crate) preferences: Preferences,
     /// Footprint handed to the status bar. `0`, the default, is the no-reading path, so a
     /// geometry assertion does not read a figure that moves between runs; set it to pin `MEM`.
     pub(crate) process_memory: u64,
-    /// The status bar's line, `App`'s status log in production.
+    /// `App`'s status log in production.
     pub(crate) status_message: Option<StatusMessage<'static>>,
-    /// The frame's request queue, `App`'s in production, which a test seeds as a widget does.
+    /// `App`'s in production; a test seeds it as a widget does.
     pub(crate) requests: Requests,
 }
 
 impl Session {
-    /// The main graph's canvas's geometry, for a test that reads which ports a pass could anchor
-    /// a wire to.
+    /// The main graph's canvas geometry, for which ports a pass could anchor a wire to.
     pub(crate) fn geometry(&self) -> &CanvasGeometry {
         self.main_window.graph_panes[&GraphId::Main].geometry()
     }
 }
 
 impl SessionHarness {
-    /// Real text shaping — the dock strip and node headers size to their
-    /// labels, so mono metrics would put every chip in the wrong place.
+    /// Uses real text shaping: the dock strip and node headers size to their labels, so mono
+    /// metrics would put every chip in the wrong place.
     pub(crate) fn new(fixture: DocumentFixture) -> Self {
         let theme = Theme::new(ColorScheme::Dark);
         let mut ui = Harness::new(SURFACE);
@@ -150,13 +142,11 @@ impl SessionHarness {
         }
     }
 
-    /// Push one intent through the real edit path, as a widget's does.
     pub(crate) fn apply(&mut self, intent: GraphIntent) {
         self.session
             .apply_edit(GraphId::Main, intent, &self.library, &mut self.requests);
     }
 
-    /// Drain the queued intents into the document, as the frame's edit phase does.
     pub(crate) fn drain(&mut self) {
         self.session.drain(&self.library, &mut self.requests);
     }
@@ -168,8 +158,8 @@ impl SessionHarness {
         took
     }
 
-    /// One editor frame, `App::sweep`'s work then its record passes. Returns the commands
-    /// every pass raised, in order; a frame with pending action input records twice.
+    /// One editor frame, `App::sweep`'s work then its record passes; returns every pass's
+    /// commands.
     pub(crate) fn frame(&mut self) -> Vec<AppCommand> {
         let Self {
             ui,
@@ -184,10 +174,8 @@ impl SessionHarness {
             requests,
         } = self;
         // `App::sweep`'s work, once a frame before its first pass: the preview store against
-        // the document, as the run projection's sync ends, and the window's caches. The rest of
-        // the sync drains a `RuntimeHost` this harness has no reason to build.
-        // A viewer's texture is not materialized here: the pane uploads its own when it records,
-        // as in production.
+        // the document and the window's caches. The rest of the sync drains a `RuntimeHost` this
+        // harness has no reason to build.
         run_state.previews_mut().reconcile(session.open.document());
         session.reconcile_caches();
         let mut frame = SessionFrame {

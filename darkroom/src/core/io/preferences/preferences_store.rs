@@ -13,24 +13,19 @@ use crate::core::io::preferences::error::{
 use crate::core::io::preferences::{PREFERENCES_FILE, Preferences};
 use crate::platform;
 
-/// The most backups of unparsable preferences files one folder holds: past them, a file that
-/// does not parse stays where it is, and the session's changes stay in memory.
+/// The most backups of unparsable preferences files one folder holds; past it the file stays put.
 pub(super) const BACKUP_COUNT_MAX: u32 = 100;
 
-/// Where a session reads its preferences from and writes its changes back to.
+/// Where a session reads its preferences from and writes changes back to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PreferencesStore {
-    /// A preferences file: read at launch, rewritten on each change.
     File(PathBuf),
-    /// Nowhere: the session starts on the defaults and its changes stay in memory. A session whose
-    /// file could not be read, or did not parse and could not be set aside, runs on this, so the
-    /// file stays as it is; so does a driven session, offscreen or in a window, and a harness
-    /// session, which must change nothing on the machine.
+    /// Nowhere: changes stay in memory. Used when the file could not be read or set aside, and by
+    /// driven and harness sessions, which must change nothing on the machine.
     Memory,
 }
 
-/// What a session opens its preferences as: the preferences, the store their changes persist
-/// to, and why the store's file did not load, when it did not.
+/// A session's preferences, their store, and why the store's file did not load, if it did not.
 #[derive(Debug)]
 pub(crate) struct OpenedPreferences {
     pub(crate) preferences: Preferences,
@@ -41,29 +36,26 @@ pub(crate) struct OpenedPreferences {
 /// Why a session opened on the defaults instead of its file's preferences.
 #[derive(Debug)]
 pub(crate) enum OpenFailure {
-    /// The file did not parse and now lies at `backup`, so the session saves to the file again
-    /// and nothing the file held is lost, as Firefox keeps a `prefs.js` that does not parse as
-    /// `Invalidprefs.js` and starts afresh. Refused: keeping the session in memory, which drops
-    /// every change made until the file is mended by hand.
+    /// The file did not parse and now lies at `backup`, so the session saves to the file again,
+    /// as Firefox keeps a `prefs.js` that does not parse as `Invalidprefs.js`. Refused: staying in
+    /// memory, which drops every change until the file is mended by hand.
     SetAside {
         failure: PreferencesParseError,
         backup: PathBuf,
     },
-    /// The file did not parse and could not be set aside, so it stays as it is and the session
-    /// runs on [`PreferencesStore::Memory`].
+    /// The file did not parse and could not be set aside, so the session runs on
+    /// [`PreferencesStore::Memory`].
     Kept {
         failure: PreferencesParseError,
         set_aside: PreferencesSetAsideError,
     },
-    /// The file could not be read, so it stays as it is and the session runs on
-    /// [`PreferencesStore::Memory`]: what cannot be read cannot be set aside whole.
+    /// The file could not be read, so the session runs on [`PreferencesStore::Memory`].
     Unreadable(PreferencesReadError),
 }
 
 /// Where a [`PreferencesStore::save`] put the preferences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Saved {
-    /// Into the store's file.
     File,
     /// Nowhere: a memory store keeps them in the session alone.
     Memory,
@@ -79,10 +71,9 @@ impl PreferencesStore {
         )
     }
 
-    /// The preferences this store holds — a missing file reads as the defaults, as on a first
-    /// run — and the store the session persists them to. A file that does not parse is set aside
-    /// ([`set_aside`]) and the session starts on the defaults in this store; one that cannot be
-    /// read, or set aside, stays as it is, and the session runs on [`Self::Memory`].
+    /// A missing file reads as the defaults. A file that does not parse is set aside
+    /// ([`set_aside`]); one that cannot be read or set aside stays as it is, on
+    /// [`Self::Memory`].
     pub(crate) fn open(self) -> OpenedPreferences {
         let Self::File(path) = &self else {
             return OpenedPreferences {
@@ -116,7 +107,6 @@ impl PreferencesStore {
         }
     }
 
-    /// Persist `preferences` here, which a memory store does by keeping nothing.
     pub(crate) fn save(&self, preferences: &Preferences) -> Result<Saved, PreferencesSaveError> {
         match self {
             Self::File(path) => preferences.save_to(path).map(|()| Saved::File),
@@ -125,11 +115,10 @@ impl PreferencesStore {
     }
 }
 
-/// Move the file at `path` to the first free backup name beside it, `<stem>.invalid.<ext>`, then
-/// `<stem>.invalid-2.<ext>` up to [`BACKUP_COUNT_MAX`], and answer where it went. Each name is
-/// first made empty and exclusively, so no two sessions take one and no backup is overwritten;
-/// the move then replaces the empty file. One fixed name is refused: Firefox's single
-/// `Invalidprefs.js` stopped every later backup once it existed
+/// Move the file at `path` to the first free `<stem>.invalid.<ext>`, then
+/// `<stem>.invalid-2.<ext>` up to [`BACKUP_COUNT_MAX`]. Each name is first created empty and
+/// exclusively, so no two sessions take one; the move then replaces it. One fixed name is refused:
+/// Firefox's single `Invalidprefs.js` stopped every later backup once it existed
 /// ([bug 495735](https://bugzilla.mozilla.org/show_bug.cgi?id=495735)).
 fn set_aside(path: &Path) -> Result<PathBuf, PreferencesSetAsideError> {
     for n in 1..=BACKUP_COUNT_MAX {
@@ -161,7 +150,7 @@ fn set_aside(path: &Path) -> Result<PathBuf, PreferencesSetAsideError> {
     })
 }
 
-/// The `n`th backup name of `path`, from 1: `<stem>.invalid.<ext>`, then `<stem>.invalid-<n>.<ext>`.
+/// The `n`th backup name of `path`, from 1.
 pub(super) fn backup_name(path: &Path, n: u32) -> PathBuf {
     assert!(n >= 1, "backup names count from 1");
     let mut name = OsString::from(path.file_stem().unwrap_or_default());

@@ -5,7 +5,6 @@ use std::{env, thread};
 
 use crate::process;
 
-/// Set in the child [`alone`] starts, so the body runs there rather than starting another.
 const CHILD_VAR: &str = "DARKROOM_TEST_ALONE";
 
 /// Run `body` in a child process that runs the calling test alone: its only other threads are the
@@ -38,7 +37,6 @@ pub fn alone(body: impl FnOnce()) {
     );
 }
 
-/// Whether this process is a child [`alone`] started, running one test and nothing beside it.
 pub fn in_child() -> bool {
     env::var_os(CHILD_VAR).is_some()
 }

@@ -1,8 +1,8 @@
 use super::*;
 use crate::containers::col::Idx;
 
-/// A program of `ids`, nothing but identities — enough for the pairing the
-/// engine establishes at install.
+/// A program of `ids`, nothing but identities, enough for the pairing the engine establishes at
+/// install.
 fn program(ids: &[ProgramId]) -> Arc<CompiledGraph> {
     Arc::new(CompiledGraph::bare(ids.iter().copied()))
 }
@@ -18,8 +18,7 @@ fn install_holds_one_canonical_artifact_for_the_engine_and_its_cache() {
     engine.validate().unwrap();
 }
 
-/// A reinstall re-pairs the slots by stable id against the program being
-/// left, which the engine supplies — so a node that survives the recompile
+/// A reinstall re-pairs the slots by stable id against the program being left, so a surviving node
 /// keeps its slot even when its dense index moves.
 #[test]
 fn install_carries_slots_across_a_shifted_index_space() {
@@ -58,8 +57,8 @@ fn validation_rejects_a_cache_with_the_wrong_node_count() {
     );
 }
 
-/// Every authored node reaches the program under the id it was authored with, which lets its
-/// cache slot survive a recompile.
+/// Every authored node reaches the program under its authored id, which lets its slot survive a
+/// recompile.
 #[test]
 fn func_nodes_keep_identity() {
     let e = TestEngine::over(TestGraph::sample());

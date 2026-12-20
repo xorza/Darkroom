@@ -92,8 +92,8 @@ async fn cached_node_reruns_when_a_previously_skipped_output_becomes_needed() {
     let mut e = TestEngine::over(g);
     e.run_sinks().await;
 
-    // A second consumer arrives on the output the first run skipped: the
-    // cached value does not cover the new demand, so `split` must re-run.
+    // A second consumer arrives on the output the first run skipped: the cached value does not
+    // cover the new demand, so `split` must re-run.
     e.edit(|g| {
         g.add("sink_b", recording_sink(&received));
         g.wire(("split", 1), "sink_b");

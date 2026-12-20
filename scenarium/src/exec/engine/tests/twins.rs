@@ -4,12 +4,11 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use super::*;
 
-/// `src` → `double` and its twin `double_2`, a second node of the same func on the same input,
-/// each into a sink that adds what it reads to a total. The run invokes the func once: the twin
-/// takes its 6, so the sinks read 6 each (total 12). `double_2` leads, as the planner's stack
-/// walks the roots from the last placed, `sink_d`, down, and so reaches `sink_b` before
-/// `sink_a`: it reports executed and `double` cached. An impure node has no digest, so its twin
-/// still runs.
+/// `src -> double` and its twin `double_2`, a second node of the same func on the same input, each
+/// into a sink that adds what it reads to a total. The run invokes the func once: the twin takes
+/// its 6, so the sinks read 6 each (total 12). `double_2` leads, as the planner's stack walks the
+/// roots from the last placed, `sink_d`, down, and so reaches `sink_b` before `sink_a`. An impure
+/// node has no digest, so its twin still runs.
 #[tokio::test]
 async fn a_twin_takes_its_leaders_values_and_runs_nothing() {
     let calls = Calls::default();
@@ -62,8 +61,7 @@ async fn a_twin_takes_its_leaders_values_and_runs_nothing() {
 }
 
 /// A leader that fails leaves its twin skipped as errored upstream, so neither sink reads a
-/// value; the func ran once. `double_2` leads, as above: it fails with the lambda's error, and
-/// `double` is skipped.
+/// value; the func ran once. `double_2` leads as above: it fails and `double` is skipped.
 #[tokio::test]
 async fn a_failed_leader_skips_its_twin() {
     let mut g = TestGraph::new();

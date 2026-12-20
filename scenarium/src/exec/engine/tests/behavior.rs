@@ -9,7 +9,7 @@ use common::internals::alloc_audit;
 use crate::data::data_type::custom_type::CustomType;
 use crate::exec::report::run_reporter::internals::DiscardedReports;
 
-/// A future polled to its end, and how many polls that took: one more than its suspensions.
+/// A future polled to its end, and how many polls that took.
 #[derive(Debug)]
 struct Finished<T> {
     output: T,
@@ -38,8 +38,7 @@ async fn execute_emits_started_then_succeeded_progress_per_node() {
     let mut e = TestEngine::over(TestGraph::sample());
     let ReportedRun { run, progress } = e.run_sinks_reporting().await;
 
-    // Events come in Started→Finished pairs for the *same* node: the
-    // executor is sequential, so each node brackets before the next starts.
+    // Events come in Started->Finished pairs for the same node: the executor is sequential.
     assert_eq!(progress.len() % 2, 0, "paired events");
     let mut started: Vec<&str> = Vec::new();
     for [
@@ -59,8 +58,7 @@ async fn execute_emits_started_then_succeeded_progress_per_node() {
         started.push(started_name);
     }
 
-    // The progressed order equals the run's own order, and covers exactly
-    // the nodes that finally executed.
+    // The progressed order equals the run's own order and covers exactly the executed nodes.
     assert_eq!(started, run.ran());
     assert_eq!(started.len(), run.executed_node_count);
 }
@@ -93,8 +91,7 @@ async fn a_failing_node_finishes_as_a_failure() {
 async fn execute_honors_cancel_flag_and_marks_cancelled() {
     let mut e = TestEngine::over(TestGraph::sample());
 
-    // Pre-tripped: the executor breaks at the first loop-top check, so no
-    // node runs and the run is flagged cancelled.
+    // Pre-tripped: the executor breaks at the first loop-top check, so no node runs.
     let tripped = CancelToken::new();
     tripped.cancel();
     let run = e.run_cancellable(RunSeeds::sinks(), tripped).await;
@@ -115,11 +112,9 @@ async fn execute_honors_cancel_flag_and_marks_cancelled() {
     );
 }
 
-/// A node cancelled *mid-invoke* (the run is cancelled while its lambda
-/// runs) must not be reported executed and must not cache its partial
-/// output — otherwise the next run treats it as already computed. Models
-/// "start a run, immediately cancel it": the in-flight node bails with `Ok`
-/// but its result is bogus.
+/// A node cancelled mid-invoke must not be reported executed nor cache its partial output, or the
+/// next run treats it as computed. Models "start a run, immediately cancel it": the in-flight
+/// node bails with `Ok` but its result is bogus.
 #[tokio::test]
 async fn cancel_mid_invoke_drops_in_flight_node_and_reruns() {
     use crate::async_lambda;
@@ -132,7 +127,7 @@ async fn cancel_mid_invoke_drops_in_flight_node_and_reruns() {
         n.pure().sink().output(DataType::Int).lambda(async_lambda!(
             move |Invocation { ctx, outputs, .. }| { cancel_first = Arc::clone(&cancel_first) } => {
                 if cancel_first.swap(false, Ordering::Relaxed) {
-                    // Stand in for the user hitting Cancel while this runs.
+                    // Stand in for the user hitting Cancel.
                     ctx.cancel_flag().cancel();
                 }
                 outputs[0] = ConstValue::Int(7).into();
@@ -171,10 +166,9 @@ async fn cancel_mid_invoke_drops_in_flight_node_and_reruns() {
     );
 }
 
-/// A lambda that bails by returning `InvokeError::Cancelled` is reported as `RunError::Cancelled`
-/// (not a generic `Invoke` error) and dropped from the executed set — the truthful lambda-level
-/// signal, distinct from the executor's flag-check fallback covered above (asserted without
-/// touching the flag, so only the error mapping can produce the verdict).
+/// A lambda that returns `InvokeError::Cancelled` is reported as `RunError::Cancelled` (not a
+/// generic `Invoke` error) and dropped from the executed set. Asserted without touching the flag,
+/// so only the error mapping can produce the verdict.
 #[tokio::test]
 async fn lambda_cancelled_error_maps_to_error_cancelled() {
     use crate::async_lambda;
@@ -228,9 +222,8 @@ async fn impure_output_is_released_after_run() {
 
 /// A pure sink is a display: it runs when what it reads changed, and not again on the same
 /// inputs. Two pure sinks each read an uncached source: the first run runs all four; a second
-/// runs none, each sink served from the digest it last ran under and its source not pulled; a
-/// constant changed on one source runs that source and its sink alone, and a seed of the other
-/// sink, a "run to this node", still serves it.
+/// runs none, each sink served from the digest it last ran under; a constant changed on one
+/// source runs that source and its sink alone, and a seed of the other sink still serves it.
 #[tokio::test]
 async fn a_pure_sink_runs_once_per_input_digest() {
     let mut g = TestGraph::new();
@@ -283,11 +276,11 @@ async fn a_node_kept_while_memory_allows_is_served_and_stamped_by_its_run() {
     assert_eq!(e.engine.slot(e.id("src")).used_in(), 2);
 }
 
-/// Under memory pressure a run drops each value kept while memory allows once nothing later in
-/// it reads the value, and keeps what is read and what is kept always: with no memory left, `src`
-/// (a 64-byte blob) survives until `mid` reads it and `mid` (its 64 bytes and 64 more) until
-/// `Print` does, so `Print` sees 128 bytes; after the run both are gone and run again, while
-/// `pinned`, kept always, is served.
+/// Under memory pressure a run drops each value kept while memory allows once nothing later in it
+/// reads it, and keeps what is read and what is kept always: with no memory left, `src` (a
+/// 64-byte blob) survives until `mid` reads it and `mid` (its 64 bytes and 64 more) until `Print`
+/// does, so `Print` sees 128 bytes; after the run both are gone, while `pinned`, kept always, is
+/// served.
 #[tokio::test]
 async fn memory_pressure_drops_what_no_later_node_reads() {
     let mut g = TestGraph::new();
@@ -309,7 +302,7 @@ async fn memory_pressure_drops_what_no_later_node_reads() {
     g.add("Print pinned", NodeSpec::records);
     g.wire("pinned", "Print pinned");
     let mut e = TestEngine::over(g);
-    // 512 B: memory is read after every 512 / 8 = 64 B a run makes, so after each node here that
+    // 512 B: memory is read after every 512 / 8 = 64 B a run makes, i.e. after each node here that
     // makes a value.
     e.engine.set_ram_headroom(512);
     e.engine.set_memory_probe(|| 0);
@@ -328,8 +321,8 @@ async fn memory_pressure_drops_what_no_later_node_reads() {
 
 /// A root the run serves from its kept value keeps it under memory pressure until its turn,
 /// though nothing reads it: `kept`, resident from the first run and seeded again, is served from
-/// RAM after `fresh`, run first, makes 64 bytes and sends the run to relieve memory with none
-/// left. Dropped by its reader count alone, `kept` would fail as a load that missed.
+/// RAM after `fresh`, run first, makes 64 bytes and relieves memory with none left. Dropped by
+/// its reader count alone, `kept` would fail as a load that missed.
 #[tokio::test]
 async fn memory_pressure_keeps_a_reused_root_until_it_is_served() {
     let mut g = TestGraph::new();
@@ -350,12 +343,11 @@ async fn memory_pressure_keeps_a_reused_root_until_it_is_served() {
     assert!(run.errored().is_empty(), "{:?}", run.errored());
 }
 
-/// A run over an unchanged graph allocates nothing but what its debug self-checks build: every
-/// scratch and per-run column is kept on its owner and refilled. `src` → a kept pure `sink`,
-/// run twice to settle every buffer, then once counted: `sink` is served from RAM and `src` is
-/// cut, so no lambda runs to box a future. A debug build checks the schedule after the plan and
-/// after the sweep, each check building one set: 2. The run yields before `sink` alone, the one
-/// node it serves, so it finishes on its second poll.
+/// A run over an unchanged graph allocates nothing but what its debug self-checks build. `src` ->
+/// a kept pure `sink`, run twice to settle every buffer, then once counted: `sink` is served from
+/// RAM and `src` is cut, so no lambda runs to box a future. A debug build checks the schedule
+/// after the plan and after the sweep, each building one set: 2. The run yields before `sink`
+/// alone, so it finishes on its second poll.
 #[test]
 fn a_warm_run_allocates_nothing_and_yields_only_before_what_it_serves() {
     let mut g = TestGraph::new();

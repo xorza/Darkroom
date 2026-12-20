@@ -7,10 +7,10 @@ use super::*;
 /// at the pixel nearest the star; the cells are independent, so they run in parallel.
 ///
 /// The profile fits are handed samples of their own model, so they must land on the truth to the
-/// f32 rounding of the samples (≤ 1e-6 px; see `gaussian_fit`'s `RecoveryCase`), and every one must
-/// converge. `measure_star`'s moments start at the seed and a plain fixed-point step contracts by
-/// 1/1.64 at the matched window (see `convergence`), so the converged centre is within the start's
-/// error times 1.64⁻¹⁰ = 7.1e-3, with 1% for the sampling.
+/// f32 rounding of the samples (≤ 1e-6 px; see `gaussian_fit`'s `RecoveryCase`) and converge.
+/// `measure_star`'s moments start at the seed and a plain fixed-point step contracts by 1/1.64 at
+/// the matched window (see `convergence`), so the converged centre is within the start's error
+/// times 1.64⁻¹⁰ = 7.1e-3, with 1% for the sampling.
 #[test]
 fn every_method_on_a_sub_pixel_grid() {
     let size = USize2::new(32, 32);
@@ -91,10 +91,10 @@ fn every_method_on_a_sub_pixel_grid() {
 /// √(1 − λ₂/λ₁), turns a rounding δ in the ratio into √δ: ≤ 3e-4, and an elongated one's moves with
 /// the second order, ≤ 1e-5. A round star reads 0 on both roundness metrics; an elongated one reads
 /// photutils' `roundness2` and `roundness1` of the same f32 samples' 7 × 7 DAOFIND cutout for the
-/// PSF of [`TEST_EXPECTED_FWHM`], from its marginal fit and its quadrant slices reproduced in
-/// numpy, to 1e-6: a ulp of f32 `exp` in a sample and the f32 result. Sharpness is the peak over
-/// the 3 × 3 core: for a round star on a pixel centre, each axis' mean over the centre pixel over
-/// its mean over three, `(erf(1/(2σ√2)) / erf(3/(2σ√2)))²`.
+/// PSF of [`TEST_EXPECTED_FWHM`], from its marginal fit and quadrant slices reproduced in numpy,
+/// to 1e-6: a ulp of f32 `exp` in a sample and the f32 result. Sharpness is the peak over the 3 × 3
+/// core: for a round star on a pixel centre, each axis' mean over the centre pixel over its mean
+/// over three, `(erf(1/(2σ√2)) / erf(3/(2σ√2)))²`.
 #[test]
 fn moment_metrics_of_gaussian_stars() {
     let size = USize2::new(128, 128);
@@ -154,7 +154,7 @@ fn moment_metrics_of_gaussian_stars() {
 }
 
 /// Both profile fits accept or reject a centre through one predicate, so its bounds are pinned
-/// once here rather than per model.
+/// once here.
 #[test]
 fn fit_plausibility_rejects_non_finite_and_keeps_its_bounds() {
     use crate::star_detection::centroid::profile_problem::fit_is_plausible;

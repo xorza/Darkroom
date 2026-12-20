@@ -1,5 +1,5 @@
 //! The threshold over one row of a detection plane against its noise, packed into mask words, on
-//! the scalar reference, every tier's kernel and the dispatcher: production thresholds the rows on
+//! the scalar reference, every tier's kernel and the dispatcher. Production thresholds the rows on
 //! the global pool, a row a task.
 
 use std::cell::OnceCell;
@@ -88,8 +88,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
     });
 }
 
-/// One row of the plane, its noise read off the plane's surface, and the threshold the detector
-/// puts on it.
+/// One row of the plane, its noise read off the plane's surface, and the detector's threshold.
 #[derive(Debug)]
 struct Row<'a> {
     pixels: &'a [f32],

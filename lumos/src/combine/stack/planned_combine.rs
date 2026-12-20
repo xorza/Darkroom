@@ -10,8 +10,7 @@ use crate::frame_store::stored_layout::StoredLayout;
 use crate::memory::stage::{Stage, Units};
 use crate::stack_product::quality_planes::QualityPlanes;
 
-/// The settings a combine is priced by: its normalization, which holds the frames' samples, and
-/// its output planes.
+/// The settings a combine is priced by: its normalization and its output planes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlannedCombine {
     pub(crate) normalization: Normalization,
@@ -31,12 +30,10 @@ pub(crate) struct PlannedFrames {
 }
 
 impl PlannedCombine {
-    /// The normalization and the combine of `frames`, each kept at `kept`.
-    ///
-    /// The normalization holds what measuring the frames holds. The combine is the
-    /// [`CombineCost`] of a coverage plane, one per channel when each channel is covered by its
-    /// own rule, the flag plane, and every frame in its layout. An upper bound for frames that turn
-    /// out to carry no quality planes or no flags, which leave those planes out.
+    /// The normalization and the combine of `frames`, each kept at `kept`. The combine is the
+    /// [`CombineCost`] of a coverage plane (one per channel when channels have their own rule), the
+    /// flag plane and every frame in its layout: an upper bound for frames that carry no quality
+    /// planes or flags.
     pub(crate) fn stages(self, frames: PlannedFrames, kept: usize) -> [Stage; 2] {
         let PlannedFrames {
             count,

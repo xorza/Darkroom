@@ -13,9 +13,8 @@ pub(crate) mod masked_plane;
 pub(crate) mod metadata;
 pub(crate) mod rgb;
 
-/// Samples per parallel work item over a plane. Parallelizing per sample drowns a cheap per-pixel
-/// op in rayon's recursive split/join overhead (it dominated SCNR); a coarse block amortizes that
-/// while staying load-balanced and letting the inner loop auto-vectorize.
+/// Samples per parallel work item over a plane. Per-sample parallelism drowns a cheap per-pixel op
+/// in rayon's split/join overhead; a coarse block amortizes it and lets the inner loop vectorize.
 pub(crate) const SAMPLES_PER_BLOCK: usize = 8192;
 
 #[cfg(feature = "internals")]

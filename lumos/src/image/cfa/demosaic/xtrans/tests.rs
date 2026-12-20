@@ -77,9 +77,8 @@ fn xtrans_pattern_invalid_metadata() {
         }
     );
 
-    // Greens that do not repeat every three: the demosaic reads them over a 3×3 cell, and the
-    // hexagons of this layout leave entries unset. Row 0 has a green at column 4, where column 1
-    // holds blue.
+    // Greens that do not repeat every three, so the hexagons leave entries unset: row 0 has a
+    // green at column 4, where column 1 holds blue.
     assert_eq!(
         XTransPattern::new([
             [0, 2, 1, 0, 1, 0],
@@ -93,8 +92,8 @@ fn xtrans_pattern_invalid_metadata() {
         XTransPatternError::GreenPeriod { row: 0, col: 4 }
     );
 
-    // Greens every three rows and columns, and every other check met, but every green has a green
-    // neighbour: no solitary green, and hexagons with entries no direction sets.
+    // Greens every three rows and columns, every other check met, but every green has a green
+    // neighbour: no solitary green.
     assert_eq!(
         XTransPattern::new([
             [1, 1, 1, 1, 1, 1],
@@ -108,7 +107,7 @@ fn xtrans_pattern_invalid_metadata() {
         XTransPatternError::Hexagons
     );
 
-    // Deserializing checks the layout too, so a stored pattern cannot come back invalid.
+    // Deserializing checks the layout too.
     let stored = common::SerdeFormat::Ron.serialize(&XTRANS_PATTERN).unwrap();
     let restored: XTransPattern = common::SerdeFormat::Ron.deserialize(&stored).unwrap();
     assert_eq!(restored, XTRANS_PATTERN);
@@ -123,8 +122,8 @@ fn xtrans_pattern_invalid_metadata() {
 }
 
 /// The hexagons of the Fujifilm layout are dcraw's `allhex` for it, entry for entry, as
-/// `(dy, dx)`: computed by a transcription of `xtrans_interpolate`'s loop independent of this
-/// crate's. Its solitary green is at row 2, column 2.
+/// `(dy, dx)`, from an independent transcription of `xtrans_interpolate`'s loop. Its solitary
+/// green is at row 2, column 2.
 #[test]
 fn the_hexagons_are_dcraws() {
     #[rustfmt::skip]
@@ -159,9 +158,9 @@ fn the_hexagons_are_dcraws() {
     assert_eq!(hexagons.solitary(), USizeVec2::new(2, 2));
 }
 
-/// A uniform frame demosaics to itself, three planes of its size, at any level and either pass
-/// count, the faint and the signed among them: every candidate averages equal values, which round
-/// a few times, 2⁻²¹ of the level at most. The frame is large enough for the tiles.
+/// A uniform frame demosaics to itself at any level and either pass count, faint and signed
+/// included: every candidate averages equal values, which round a few times, 2⁻²¹ of the level at
+/// most. The frame is large enough for the tiles.
 #[test]
 fn a_uniform_frame_demosaics_to_itself() {
     let size = USize2::new(96, 96);
@@ -187,11 +186,10 @@ fn a_uniform_frame_demosaics_to_itself() {
 }
 
 /// Markesteijn is odd: its color differences, gradients and homogeneity are odd or even in the
-/// samples, and its green bounds, each the least and the greatest of a hexagon, swap under a
-/// negation. So the negated mosaic demosaics to the negated output, bit for bit. The field lies
-/// below zero throughout, as a dark-subtracted background can, in diagonal stripes whose edges
-/// make interpolated greens overshoot their hexagon's bounds, so the clamp decides them; the frame
-/// is large enough for the tiles, which the border fill would otherwise replace.
+/// samples, and its green bounds swap under a negation, so the negated mosaic demosaics to the
+/// negated output, bit for bit. The field lies below zero throughout, as a dark-subtracted
+/// background can, in diagonal stripes whose edges make interpolated greens overshoot their
+/// hexagon's bounds, so the clamp decides them; the frame is large enough for the tiles.
 #[test]
 fn markesteijn_is_odd() {
     let size = USize2::new(96, 96);
@@ -252,9 +250,8 @@ fn f32_demosaic_preserves_signed_native_samples() {
     }
 }
 
-/// A uniform pedestal passes through: every candidate is an affine combination of samples, so it
-/// shifts by the pedestal, to rounding. And a high-contrast frame keeps its overshoot: the
-/// demosaic leaves the range for the caller to clamp.
+/// A uniform pedestal passes through, as every candidate is an affine combination of samples, to
+/// rounding. A high-contrast frame keeps its overshoot: the caller clamps the range.
 #[test]
 fn f32_demosaic_is_equivariant_to_a_uniform_pedestal() {
     let size = USize2::new(18, 18);

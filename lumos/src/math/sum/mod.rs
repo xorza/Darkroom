@@ -1,11 +1,10 @@
 //! Sums and means of f32 samples.
 //!
-//! Every path accumulates in f64 and nothing rounds until a caller asks for an f32, so the
-//! rounding happens once and at the edge. [`sum_f32`] is the primitive the others are built from;
-//! [`mean_f32`] and [`weighted_mean_f32`] are the two routes the combine takes to a pixel, and they
-//! are required to agree on it.
+//! Every path accumulates in f64 and nothing rounds until a caller asks for an f32, so rounding
+//! happens once, at the edge. [`sum_f32`] is the primitive; [`mean_f32`] and [`weighted_mean_f32`]
+//! are the two routes the combine takes to a pixel, and must agree on it.
 //!
-//! Both take the vector kernel from one vector up, and the sequential scalar loop below it: one
+//! Both take the vector kernel from one vector up and the sequential scalar loop below it: one
 //! gate, so at every length the two walk the same values through the same additions.
 
 mod scalar;
@@ -19,8 +18,7 @@ use ::simd::{F32_LANES, Kernel};
 /// Sum f32 values, returning the unrounded f64 total.
 ///
 /// The suffix names the element type, not the return type: the total stays f64 so a caller that
-/// splits its input, `par_chunks` over a plane say, combines partial sums without an f32 rounding
-/// between them.
+/// splits its input combines partial sums without an f32 rounding between them.
 fn sum_f32(values: &[f32]) -> f64 {
     if values.len() >= F32_LANES {
         SumF32(values).dispatch()
@@ -31,8 +29,7 @@ fn sum_f32(values: &[f32]) -> f64 {
 
 /// Mean of f32 values, rounded to f32 exactly once.
 ///
-/// An empty slice is a logic error rather than a zero: a mean of nothing has no value to return,
-/// and every caller either has frames or has already checked that it does.
+/// An empty slice is a logic error: a mean of nothing has no value to return.
 pub(crate) fn mean_f32(values: &[f32]) -> f32 {
     debug_assert!(!values.is_empty(), "mean of an empty slice");
     (sum_f32(values) / values.len() as f64) as f32
@@ -42,12 +39,11 @@ pub(crate) fn mean_f32(values: &[f32]) -> f32 {
 ///
 /// Agrees with [`mean_f32`] bit for bit when the weights are equal: `v * w` is exact in f64, both
 /// take the vector kernel from the same length, and the weighted kernel accumulates its numerator
-/// with the same lane split, fold and padded last vector as the plain one, so unit weights walk
-/// the identical values through the identical additions.
+/// with the same lane split, fold and padded last vector, so unit weights walk the identical
+/// values through the identical additions.
 ///
-/// A zero total weight returns 0.0 — every frame contributing to this pixel was rejected or
-/// distrusted, which is data, not a fault. An empty slice is a logic error, as it is for
-/// [`mean_f32`].
+/// A zero total weight returns 0.0: every frame contributing to this pixel was rejected or
+/// distrusted, which is data, not a fault. An empty slice is a logic error.
 pub(crate) fn weighted_mean_f32(values: &[f32], weights: &[f32]) -> f32 {
     debug_assert!(!values.is_empty(), "weighted mean of an empty slice");
     debug_assert_eq!(

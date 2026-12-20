@@ -1,15 +1,10 @@
-//! How an authored graph names things: the uuid identities ([`NodeId`],
-//! [`FuncId`], [`CompoundId`]), a port's number ([`PortId`]), the graph a node lies in ([`GraphId`],
-//! [`NodeAddr`]), the addresses that pair a node with a port's id ([`InputPort`],
+//! How an authored graph names things: the uuid identities ([`NodeId`], [`FuncId`],
+//! [`CompoundId`]), a port's number ([`PortId`]), the graph a node lies in ([`GraphId`],
+//! [`NodeAddr`]) and the addresses that pair a node with a port's id ([`InputPort`],
 //! [`OutputPort`], [`EventPort`]).
 //!
-//! Gathered here so "what can this model address?" is one file. They carry no authoring state,
-//! so the execution side, and [`error`](crate::graph::error)'s reports, name nodes and ports
-//! without reaching into the model behind them.
-//!
-//! The three port addresses are the same shape on purpose and are written out rather than
-//! generated, so `pub struct InputPort` is greppable. They carry **one derive list, in one
-//! order**, so none is missing a bound its siblings have.
+//! The three port addresses are the same shape on purpose and written out rather than generated,
+//! so `pub struct InputPort` is greppable. They carry one derive list, in one order.
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -38,18 +33,18 @@ pub type NodeId = Id<Node>;
 pub type FuncId = Id<Func>;
 /// A compound's id among the compounds a document holds.
 pub type CompoundId = Id<Compound>;
-/// A port's id, unique among the ports of its side of a declaration: the number a func gives the
-/// port, or the random one an interface mints, so a reorder and a rename keep it. Written as the
-/// bare number, and never 0, so no port is one "not numbered yet".
+/// A port's id, unique among the ports of its side of a declaration: the number a func gives
+/// the port, or the random one an interface mints, so a reorder and a rename keep it. Written as
+/// the bare number, and never 0.
 ///
 /// 32 bits, the width a func's number has: a number once shipped is never changed or given to
-/// another port, as a protobuf field's, "a number between 1 and 536,870,911"
+/// another port, as a protobuf field's
 /// ([field numbers](https://protobuf.dev/programming-guides/proto3/#assigning)). Cost: two copies
 /// of a compound changed apart, each gaining `k` ports on a side, share an id with probability
-/// about `k² / 2³²`, 6 in 10⁸ for 16 each, where a UUID made it never. Refused: 64 bits, 4
-/// bytes more on every port address to improve odds already past caring; 16 bits, where a config
-/// struct of 100 fields numbered by a hash collides in 1 build of 13 (`100² / 2 / 2¹⁶`); a
-/// counter in each interface, as Blender's `next_uid`
+/// about `k² / 2³²`, 6 in 10⁸ for 16 each. Refused: 64 bits, 4 bytes more on every port address
+/// for odds already past caring; 16 bits, where a config struct of 100 fields numbered by a hash
+/// collides in 1 build of 13 (`100² / 2 / 2¹⁶`); a counter in each interface, as Blender's
+/// `next_uid`
 /// ([`DNA_node_tree_interface_types.h`](https://github.com/blender/blender/blob/main/source/blender/makesdna/DNA_node_tree_interface_types.h)),
 /// which gives both copies the same next number, so an update binds a wire to another port.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,10 +55,9 @@ impl PortId {
     /// The lowest id: where a range over one node's ports starts.
     pub const MIN: Self = Self(NonZeroU32::MIN);
 
-    /// The id of the port a declaration numbers `number`: what
-    /// [`FuncBuilder::input`](crate::FuncBuilder::input) and its siblings give the port. A
-    /// shipped number is never changed or given to another port, as a saved node's wiring names
-    /// the port by it.
+    /// The id of the port a declaration numbers `number`, as
+    /// [`FuncBuilder::input`](crate::FuncBuilder::input) and its siblings give it. A shipped
+    /// number is never changed or given to another port.
     ///
     /// # Panics
     /// If `number` is 0.
@@ -78,8 +72,7 @@ impl PortId {
         self.0.get()
     }
 
-    /// A random id that `taken` does not hold: what an interface gives a new port, so two copies
-    /// of a definition changed apart give one id to two ports only by the odds above.
+    /// A random id that `taken` does not hold, for a new interface port.
     pub fn mint(taken: impl Fn(Self) -> bool) -> Self {
         // The low 32 bits of a version 4 UUID are random.
         Self::mint_from(Id::<Self>::unique().as_u128() as u32, taken)

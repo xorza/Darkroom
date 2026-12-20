@@ -45,9 +45,8 @@ pub(super) struct HduDecode<'a> {
 }
 
 impl HduDecode<'_> {
-    /// Decode the HDU from `image`, its checksum checked under `policy` from the bytes the decode
-    /// reads, and judged before anything is returned: a refused checksum fails the load, at the
-    /// cost of the decode.
+    /// Decodes the HDU from `image`, its checksum judged under `policy` from the bytes the decode
+    /// reads; a refused checksum fails the load at the cost of the decode.
     pub(super) fn read_stream<R: Read + Seek>(
         self,
         image: ImageReader<'_, StreamSource<R>>,
@@ -92,8 +91,8 @@ impl HduDecode<'_> {
         let row_order = metadata::read_row_order(header)?;
         // The unit is half the sample domain, which decides whether frames combine. An all-blank
         // BUNIT parses to the single space §4.2.1.1 requires, which states no unit, so it is
-        // dropped; surrounding blanks are a writer artifact and go too. The comparison downstream
-        // is plain equality — see `SampleDomain::conversion_to` for why it does not fold case.
+        // dropped, as are surrounding blanks. Downstream compares plain equality (see
+        // `SampleDomain::conversion_to`).
         let unit = metadata::read_text(header, keywords::BUNIT)?
             .map(|unit| unit.trim().to_owned())
             .filter(|unit| !unit.is_empty());
@@ -145,9 +144,8 @@ impl HduDecode<'_> {
             },
             clipped: false,
             demosaic: DemosaicProvenance::None,
-            // Recorded, not acted on: the rows above were copied in file order whatever this says,
-            // and only the Bayer phase was corrected for it. What it buys is that a set mixing the
-            // two orders — which loads as mutually mirrored images — can be named as such.
+            // Recorded, not acted on: the rows were copied in file order and only the Bayer phase
+            // was corrected, but it lets a set mixing both orders (mutually mirrored) be named.
             row_order,
         };
         metadata.derived = mem::take(&mut metadata.derived)
@@ -171,9 +169,8 @@ impl HduDecode<'_> {
         })
     }
 
-    /// The load's null policy applied to a decoded image's planes, with the nulls the decode
-    /// counted and the saturation level — see
-    /// [`NullPolicy::resolve`](crate::NullPolicy::resolve).
+    /// Applies the load's null policy to a decoded image's planes, with the counted nulls and the
+    /// saturation level; see [`NullPolicy::resolve`](crate::NullPolicy::resolve).
     fn resolve_flags(
         &self,
         planes: &mut [DecodedPlane],
@@ -207,9 +204,8 @@ impl HduDecode<'_> {
         Ok(flags)
     }
 
-    /// Decode every plane from `image`, a chunk of rows of all of them at a time, each swapped
-    /// into one buffer of words. A section is plane-major, so each plane's samples are one run of
-    /// the chunk, and a tile that spans planes decodes once.
+    /// Decodes every plane from `image`, a chunk of rows of all of them at a time, each swapped into
+    /// one buffer of words.
     fn read_planes<R: Read + Seek>(
         &self,
         image: &mut ImageReader<'_, StreamSource<R>>,
@@ -256,9 +252,8 @@ impl HduDecode<'_> {
                     &mut plane.samples[start..start + plane_chunk],
                 )?;
                 plane.scan = plane.scan.merge(chunk_scan);
-                // Each chunk locates its nulls in its own index space; the plane's is what a
-                // caller can act on, so the offset is applied here rather than threaded into the
-                // pass.
+                // Each chunk locates its nulls in its own index space; the offset makes them the
+                // plane's here, not threaded into the pass.
                 if let Some(chunk_nulls) = chunk_nulls {
                     let chunk_nulls = chunk_nulls.offset_by(start);
                     plane.nulls = Some(match plane.nulls {
@@ -272,10 +267,8 @@ impl HduDecode<'_> {
     }
 }
 
-/// One decoded channel plane, and where its nulls are.
-///
-/// The count and first index come out of the pass that scaled the samples, which already walked
-/// every one of them; locating them a second time to decide policy would be a second full scan.
+/// One decoded channel plane and where its nulls are, counted by the pass that scaled the samples
+/// so no second scan is needed.
 #[derive(Debug)]
 struct DecodedPlane {
     samples: Vec<f32>,
@@ -286,7 +279,6 @@ struct DecodedPlane {
 /// Samples per parallel work item in the per-chunk passes below.
 const CHUNK_SAMPLES: usize = 64 * 1024;
 
-/// What the normalize pass learns about the samples beside their nulls.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SampleScan {
     /// The OR of every stored integer but `BLANK`, for an integer `BITPIX`: its trailing zeros are
@@ -296,7 +288,6 @@ struct SampleScan {
     maximum: f32,
 }
 
-/// A chunk's nulls and its [`SampleScan`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ChunkScan {
     nulls: Option<PlaneNulls>,
@@ -340,20 +331,17 @@ struct Conversion<'a> {
 }
 
 impl Conversion<'_> {
-    /// Convert a section of stored samples into the pipeline's domain in `out`, locate the FITS
-    /// nulls it carries, and scan it for its [`SampleScan`], in one parallel pass.
+    /// Converts a section of stored samples into the pipeline's domain in `out`, locates the FITS
+    /// nulls and scans for its [`SampleScan`], in one parallel pass.
     ///
     /// Each sample is `(BZERO + BSCALE·raw) / divisor` in `f64`, narrowed to `f32` once: an
-    /// intermediate `f32` would round the physical value and then the quotient. The quotient
-    /// divides rather than multiplying by a reciprocal, which `f64` does not hold exactly for a
-    /// span like
-    /// 65535. A NaN or ±inf survives the division, and a finite sample the division pushes past
-    ///        `f32::MAX` narrows to an infinity, so the finite test after it catches nulls and
-    ///        overflows both.
+    /// intermediate `f32` would round the physical value and then the quotient. It divides rather
+    /// than multiplying by a reciprocal, which `f64` does not hold exactly for a span like 65535.
+    /// NaN and ±inf survive the division, and a finite sample pushed past `f32::MAX` narrows to an
+    /// infinity, so the finite test after it catches nulls and overflows both.
     ///
-    /// Each work item runs three plain loops over its samples, which vectorize, rather than one
-    /// loop whose branches keep it scalar: the stored integers' OR, the conversion, and the finite
-    /// scan of what it wrote, still in cache.
+    /// Each work item runs three plain loops, which vectorize where one branching loop would not:
+    /// the stored integers' OR, the conversion, and the finite scan of what it wrote.
     fn scan(self, samples: FitsView<'_>, out: &mut [f32]) -> Result<ChunkScan, Cancelled> {
         match samples {
             FitsView::U8(stored) => self.integers(stored, out),
@@ -410,7 +398,6 @@ impl Conversion<'_> {
         }
     }
 
-    /// Floating-point samples, which carry their own nulls.
     fn floats<T: Copy + Sync + Into<f64>>(
         self,
         stored: &[T],

@@ -19,7 +19,6 @@ impl<T> Default for Recycled<T> {
 }
 
 impl<T> Recycled<T> {
-    /// The allocation, empty, for elements of `U`.
     pub(crate) fn take<U>(&mut self) -> Vec<U> {
         emptied(mem::take(&mut self.vec))
     }

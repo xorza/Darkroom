@@ -10,9 +10,8 @@ use crate::worker::batch_intent::{BatchIntent, GraphOp};
 use crate::worker::mailbox::{Mailbox, Taken};
 use crate::worker::protocol::WorkerMessage;
 
-/// A replaced `Update` lets its program go as the next one merges, before the worker takes
-/// the batch: the first program's count falls back to the test's own handle, 1, where a
-/// queued message held it, 2, until the worker drained the queue.
+/// A replaced `Update` lets its program go as the next merges: the first program's count falls back
+/// to the test's own handle, 1, from 2 while a queued message held it.
 #[test]
 fn a_replaced_update_drops_its_program_on_merge() {
     let program =
@@ -39,8 +38,8 @@ fn a_replaced_update_drops_its_program_on_merge() {
     );
 }
 
-/// The events a stopped loop fired go, and a post beside them stays: a batch left with a run
-/// takes it, one left with nothing is no batch.
+/// A stopped loop's events go and a post beside them stays: a batch left with a run takes it, one
+/// left with nothing is no batch.
 #[test]
 fn voided_events_leave_what_was_posted_beside_them() {
     let event = ProgramEvent {
@@ -63,9 +62,8 @@ fn voided_events_leave_what_was_posted_beside_them() {
     assert_eq!(intent.seeds.events, []);
 }
 
-/// A cancel voids the runs posted before it and cancels the token, and the take that follows
-/// clears the token, so a cancel never reaches a run posted after it. A post after the cancel
-/// stays.
+/// A cancel voids the runs posted before it and cancels the token; the take that follows clears the
+/// token, so a post after the cancel stays.
 #[test]
 fn a_cancel_voids_the_runs_posted_before_it() {
     let mailbox = Mailbox::default();

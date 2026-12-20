@@ -65,9 +65,8 @@ async fn missing_input_stops_liveness_before_its_producer() {
     assert_eq!(run.readers(source), &[0]);
 }
 
-/// A node seed demands every output it has, without any consumer reading them —
-/// the "run to this node" semantic, distinct from demand arriving through a
-/// binding.
+/// A node seed demands every output it has without any consumer reading them, distinct from
+/// demand arriving through a binding.
 #[tokio::test]
 async fn a_node_seed_demands_every_output_without_readers() {
     let mut prog = ProgramBuilder::default();

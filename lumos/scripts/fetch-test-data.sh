@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
-# fetch-test-data.sh — download the lumos test-data bundle and unpack it into
-# test_data/ at the crate root. The bundle holds real RAW/FITS frames and other
-# fixtures too large to commit; test_data/ is gitignored.
+# fetch-test-data.sh — download the lumos test-data bundle (real RAW/FITS frames and other fixtures
+# too large to commit) and unpack it into the gitignored test_data/ at the crate root.
 #
 # Source: https://cssodessa.com/lumos_data.7z (password-protected 7z archive)
 #

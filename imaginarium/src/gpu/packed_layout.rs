@@ -2,7 +2,6 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 
-/// Channel value with no alpha role, as `NO_ALPHA` in `packed.wgsl`.
 const NO_ALPHA: u32 = u32::MAX;
 
 /// How an image's channel values sit in its packed buffer — the tail of the uniform block of
@@ -35,7 +34,6 @@ impl PackedLayout {
         }
     }
 
-    /// The `u32` words the buffer spans, one invocation each.
     pub(crate) const fn words(&self) -> u32 {
         self.byte_len.div_ceil(4)
     }

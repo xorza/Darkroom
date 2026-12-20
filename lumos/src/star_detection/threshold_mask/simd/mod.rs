@@ -3,15 +3,13 @@
 use crate::star_detection::threshold_mask::threshold_params::ThresholdParams;
 use simd::{F32_LANES, F32x8, Isa, Kernel, Mask8};
 
-/// Pixels per packed word.
 const WORD_PIXELS: usize = 64;
 
-/// One row of a residual thresholded into its packed words against `σ·noise`. Every word past
-/// the row's pixels is cleared, which keeps the row padding of a `BitBuffer2` clear.
+/// One row of a residual thresholded into its packed words against `σ·noise`. Every word past the
+/// row's pixels is cleared, which keeps the row padding of a `BitBuffer2` clear.
 ///
-/// A packed word is a set of detections, so one differing bit is one pixel two paths disagree
-/// about. The level is therefore the unfused `σ · max(noise, floor)` the scalar reference
-/// computes.
+/// One differing bit is one pixel two paths disagree about, so the level is the unfused
+/// `σ · max(noise, floor)` the scalar reference computes.
 #[derive(Debug)]
 pub(super) struct ProcessWords<'a> {
     pub(super) pixels: &'a [f32],
@@ -57,7 +55,6 @@ impl Kernel for ProcessWords<'_> {
     }
 }
 
-/// The threshold's two parameters, splat across the lanes.
 #[derive(Debug, Clone, Copy)]
 struct Levels<V> {
     sigma: V,
@@ -65,7 +62,6 @@ struct Levels<V> {
 }
 
 impl<V: F32x8> Levels<V> {
-    /// Bit `i` set where pixel `i` of the word exceeds its level.
     #[inline(always)]
     fn word_bits<S: Isa<F32 = V>>(
         self,
@@ -89,7 +85,6 @@ impl<V: F32x8> Levels<V> {
     }
 }
 
-/// A partial word's samples, zero past them.
 #[inline(always)]
 fn padded(samples: &[f32]) -> [f32; WORD_PIXELS] {
     let mut word = [0.0; WORD_PIXELS];
@@ -102,7 +97,7 @@ mod internals {
     use crate::star_detection::threshold_mask::simd::{ProcessWords, WORD_PIXELS};
 
     impl ProcessWords<'_> {
-        /// The scalar reference the kernel is tested and benched against, written apart from it.
+        /// The scalar reference the kernel is tested and benched against.
         pub(super) fn run_scalar(self) {
             let Self {
                 pixels,

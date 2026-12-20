@@ -6,14 +6,13 @@ use std::path::PathBuf;
 use common::{Buffer2, ErrorChain, SerdeFormat, env, fs};
 use serde::{Deserialize, Serialize};
 
-/// The cells a plane's side is summed in, at most: 256 sums keep a plane's reference short and
-/// still name where in the plane a change landed.
+/// The cells a plane's side is summed in, at most: 256 sums keep a reference short and still name
+/// where a change landed.
 const GRID: usize = 16;
 
-/// The variable that, set to `update`, makes a check that fails write its reference anew.
+/// Set to `update`, makes a failing check write its reference anew.
 const UPDATE: &str = "LUMOS_SNAPSHOTS";
 
-/// The deviations a failure lists before it counts the rest.
 const LISTED: usize = 8;
 
 /// What one stage produced, entry by entry: each plane summed in cells, bytes by their digest,
@@ -81,8 +80,8 @@ impl Snapshot {
     }
 
     /// Compare with the reference `snapshots/<stage>.ron`, every value to the bit. With
-    /// `LUMOS_SNAPSHOTS=update`, a reference that differs, is missing
-    /// or does not parse is written anew instead of failing.
+    /// `LUMOS_SNAPSHOTS=update`, a reference that differs, is missing or does not parse is
+    /// written anew instead of failing.
     ///
     /// # Panics
     ///
@@ -124,7 +123,6 @@ impl Snapshot {
         );
     }
 
-    /// One line for each entry or value that is not the reference's, in order.
     fn differences(&self, reference: &Self) -> Vec<String> {
         if self.0.len() != reference.0.len() {
             return vec![format!(
@@ -259,7 +257,6 @@ fn weight(idx: usize) -> f64 {
     1.0 + (hash >> 12) as f64 / (1u64 << 52) as f64
 }
 
-/// The side of a cell that cuts `side` pixels into at most [`GRID`] cells.
 const fn cell_side(side: usize) -> usize {
     if side == 0 { 1 } else { side.div_ceil(GRID) }
 }

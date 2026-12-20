@@ -151,8 +151,8 @@ fn register_blend(library: &mut LibraryBuilder) {
                 if !(0.0..=1.0).contains(&alpha) {
                     return Err(InvokeError::invalid_input(3, "an alpha in [0, 1]", alpha));
                 }
-                // Two independent wires: a different size or format is the user's
-                // graph, not a broken invariant, and the blend kernel asserts on it.
+                // Two independent wires: a different size or format is the user's graph, not a
+                // broken invariant, and the blend kernel asserts on it.
                 if destination.desc() != source.desc() {
                     return Err(InvokeError::invalid_input(
                         1,
@@ -285,8 +285,7 @@ fn register_transform(library: &mut LibraryBuilder) {
 }
 
 fn adjust_image(op: ContrastBrightness, value: DynamicValue) -> Image {
-    // Contrast/brightness works in place, so an owned input is adjusted where it stands — no output
-    // image to allocate. Only a value still shared with other consumers has to be copied first.
+    // Works in place: only a value still shared with other consumers is copied first.
     let mut image = Image::take_interleaved(value);
     op.apply_cpu(&mut image);
     Image::from(image)

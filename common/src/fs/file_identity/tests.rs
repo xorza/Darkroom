@@ -19,7 +19,6 @@ fn epoch_offset_is_signed_nanoseconds() {
     }
 }
 
-/// The identity of a real file is its length and its mtime, and an append moves the length.
 #[test]
 fn identity_reads_length_and_mtime() {
     let dir = TempDir::new("file_identity");

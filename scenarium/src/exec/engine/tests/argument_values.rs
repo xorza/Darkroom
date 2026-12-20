@@ -22,7 +22,7 @@ async fn with_bound_outputs() {
     e.run_sinks().await;
 
     // The two sources emit `Float` (their lambdas cast through `f64`), which the `Int`-declared
-    // consumers read through the scalar coercion class — so the variant is worth pinning.
+    // consumers read through the scalar coercion class, so the variant is worth pinning.
     assert!(matches!(
         e.inputs("sum")[0],
         Some(DynamicValue::Static(ConstValue::Float(v))) if v == 2.0

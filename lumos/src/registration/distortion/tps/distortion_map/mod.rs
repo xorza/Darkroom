@@ -9,7 +9,6 @@ use common::USize2;
 /// A spline's distortion at every node of a grid, with its largest and mean magnitude.
 #[derive(Debug, Clone)]
 struct DistortionMap {
-    /// The grid's extent, in nodes.
     grid: USize2,
     /// The distance between nodes, in pixels; the last cell of an axis may be narrower.
     spacing: usize,
@@ -66,15 +65,14 @@ impl DistortionMap {
         }
     }
 
-    /// The distortion at grid node `point`; `None` past the grid.
     fn get(&self, point: USizeVec2) -> Option<DVec2> {
         self.grid
             .contains(point)
             .then(|| self.vectors[self.grid.idx_of(point)])
     }
 
-    /// Interpolate the distortion at an arbitrary position: bilinear inside the grid, and the
-    /// nearest edge's value past it, never a zero the map did not measure.
+    /// Interpolate the distortion at an arbitrary position: bilinear inside the grid, the nearest
+    /// edge's value past it, never a zero the map did not measure.
     fn interpolate(&self, p: DVec2) -> DVec2 {
         let x = self.cell(&self.cols, p.x);
         let y = self.cell(&self.rows, p.y);

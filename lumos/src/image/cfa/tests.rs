@@ -28,11 +28,10 @@ use glam::USizeVec2;
 
 #[test]
 fn a_null_is_repaired_from_its_same_color_neighbours_before_demosaic() {
-    // Mono, so the demosaic is a copy and what lands in the output is exactly what the repair put
-    // there. The null holds a value with no relation to the frame — the decoder's frame-median fill
-    // is what it would really be — and every one of its neighbours reads 0.5, so their median is
-    // 0.5. Left alone, a mosaic demosaic would carry that 900 into every output pixel whose
-    // interpolation reached it, which no mask covers.
+    // Mono, so the demosaic is a copy and the output is exactly what the repair put there. The
+    // null holds an unrelated value (900) and all its neighbours read 0.5, so their median is 0.5.
+    // Left alone, a mosaic demosaic would carry the 900 into every pixel its interpolation
+    // reached, which no mask covers.
     let size = USize2::new(4usize, 4usize);
     let mut pixels = vec![0.5f32; size.pixel_count()];
     pixels[5] = 900.0;
@@ -41,8 +40,7 @@ fn a_null_is_repaired_from_its_same_color_neighbours_before_demosaic() {
     let mut cfa = make_cfa(size, pixels, CfaType::Mono);
     cfa.set_flags(PixelFlags::of_non_finite(size, &[&nulls]));
 
-    // A repaired null is flagged so, and a second repair leaves it as it is, though a neighbour
-    // moved: the repair has one owner, and the demosaic does not repair it again.
+    // A repaired null is flagged so, and a second repair leaves it, though a neighbour moved.
     let mut repaired = cfa.clone();
     repaired.repair_nulls();
     assert_eq!(repaired.data()[5], 0.5);
@@ -61,8 +59,7 @@ fn a_null_is_repaired_from_its_same_color_neighbours_before_demosaic() {
     let calibrated = repaired.demosaic_measured(MarkesteijnPasses::One);
     assert_eq!(calibrated.channel(0).pixels()[5], 0.75);
 
-    // A calibrated frame read back from FITS holds the decoder's fill under its null, which the
-    // file does not flag repaired (see the round trip below): the demosaic repairs it.
+    // A frame read back from FITS holds the decoder's fill under its null, not flagged repaired.
     let mut reloaded = cfa.clone();
     reloaded
         .metadata
@@ -73,8 +70,7 @@ fn a_null_is_repaired_from_its_same_color_neighbours_before_demosaic() {
 
     let demosaiced = cfa.demosaic_measured(MarkesteijnPasses::One);
     assert_eq!(demosaiced.channel(0).pixels()[5], 0.5);
-    // The mask stays at its own extent: this pixel was reconstructed, not measured, and the combine
-    // still has to gate on that.
+    // The mask stays at its own extent: this pixel was reconstructed, not measured.
     assert!(
         demosaiced
             .flags()
@@ -85,13 +81,12 @@ fn a_null_is_repaired_from_its_same_color_neighbours_before_demosaic() {
     assert_eq!(demosaiced.flags().unwrap().count(QualityFlags::NO_DATA), 1);
 }
 
-/// The demosaic measures each color's noise on the mosaic, before the interpolation correlates
-/// neighbours, and the frame's statistics take it from there: the demosaiced frame's noise, sky
-/// and quantization σ are the mosaic's own, bit for bit, though the demosaic cleared the frame's
-/// quantization σ. Measured on the frame's own correlated pixels instead, every channel reads less
-/// than its color's σ. A 64 × 64 RGGB mosaic: red 0.125 ± 0.02, green 0.25 ± 0.01, blue
-/// 0.375 ± 0.03, with a step of 1/4096. Divided by a flat, the frame keeps the flat's gain through
-/// the demosaic, and its noise's split by that gain is the mosaic's too.
+/// The demosaic measures each color's noise on the mosaic, before interpolation correlates
+/// neighbours: the demosaiced frame's noise, sky and quantization σ are the mosaic's own, bit for
+/// bit. Measured on the correlated pixels, every channel reads less than its color's σ. A 64 × 64
+/// RGGB mosaic: red 0.125 ± 0.02, green 0.25 ± 0.01, blue 0.375 ± 0.03, with a step of 1/4096.
+/// Divided by a flat, the frame keeps the flat's gain through the demosaic, and the noise split by
+/// that gain is the mosaic's too.
 #[test]
 fn a_demosaiced_frame_keeps_its_mosaics_noise() {
     let size = USize2::new(64, 64);
@@ -156,7 +151,6 @@ fn data_len() {
     assert_eq!(img.metadata.derived.quantization_sigma(), None);
 }
 
-/// Each pattern names the demosaic lumos runs on it and what its output color means.
 #[test]
 fn each_pattern_names_its_demosaic() {
     for (cfa_type, demosaic, color) in [
@@ -187,13 +181,13 @@ fn each_pattern_names_its_demosaic() {
     }
 }
 
-/// The color at every position of two periods, for each pattern, from each source that states it:
-/// the `BAYERPAT` spelling read letter by letter, LibRaw's `filters` word, `BayerPattern`, and
-/// `CfaType`; mono is red-index 0 everywhere and X-Trans is its rows, both wrapping.
+/// The color at every position of two periods, for each pattern, from each source that states it
+/// (the `BAYERPAT` spelling, LibRaw's `filters` word, `BayerPattern`, `CfaType`); mono is
+/// red-index 0 everywhere and X-Trans is its rows, both wrapping.
 ///
 /// The photosites of each color, counted per phase, match a count of `color_at` over the frame. A
-/// 5 × 3 RGGB has its reds at even columns of even rows, 3 × 2 = 6, its blues at odd of odd, 2 × 1
-/// = 2, and the greens the other 7; a 6 × 6 X-Trans period has 8 reds, 20 greens and 8 blues.
+/// 5 × 3 RGGB has its reds at even columns of even rows, 3 × 2 = 6, its blues at odd of odd,
+/// 2 × 1 = 2, and the greens the other 7; a 6 × 6 X-Trans period has 8 reds, 20 greens, 8 blues.
 #[test]
 fn every_pattern_names_the_color_at_each_position() {
     let color_of = |letter: u8| -> usize {
@@ -246,9 +240,8 @@ fn every_pattern_names_the_color_at_each_position() {
         [8, 20, 8]
     );
     // An 8 × 8 Bayer frame at 10 samples a color steps by ⌊64 / 30⌋ = 2 periods, a 24 × 24
-    // X-Trans one at 48 by ⌊576 / 144⌋ = 4: whole periods of rows, never single rows, so every row
-    // of the pattern is sampled. A mono frame's period is a row, and its one color at 30 samples
-    // steps by ⌊64 / 30⌋ = 2.
+    // X-Trans one at 48 by ⌊576 / 144⌋ = 4: whole periods, so every row of the pattern is sampled.
+    // A mono frame's period is a row, and its one color at 30 samples steps by ⌊64 / 30⌋ = 2.
     let rows = |cfa: CfaType, side: usize, per_color: usize| -> Vec<usize> {
         cfa.sampled_rows(USize2::new(side, side), per_color)
             .collect()
@@ -274,11 +267,11 @@ fn every_pattern_names_the_color_at_each_position() {
     }
 }
 
-/// No input photosite moves an output pixel farther away than `Demosaic::support`. An
-/// impulse of 20 on random texture, at several phases of each pattern, changes no output pixel past
-/// the support by more than 2⁻¹⁶ of the impulse. A wider survey, 40 textures at 6 phases on 128²
-/// frames, reached exactly 10 for RCD and 11 and 16 for Markesteijn's one and three passes, by any
-/// change at all for Markesteijn; this sample reaches 9, 11 and 14.
+/// No input photosite moves an output pixel farther away than `Demosaic::support`: an impulse of
+/// 20 on random texture, at several phases of each pattern, changes no pixel past the support by
+/// more than 2⁻¹⁶ of the impulse. A wider survey, 40 textures at 6 phases on 128² frames, reached
+/// exactly 10 for RCD and 11 and 16 for Markesteijn's one and three passes, by any change at all
+/// for Markesteijn; this sample reaches 9, 11 and 14.
 #[test]
 fn the_demosaic_support_bounds_every_impulse_response() {
     const SIDE: usize = 64;
@@ -330,10 +323,10 @@ fn the_demosaic_support_bounds_every_impulse_response() {
     }
 }
 
-/// A bound on one photosite covers every output pixel the demosaic reads it into, and a photosite
-/// repaired before it stays where it was: a saturated photosite at (20, 20) flags the 21 × 21
-/// square around it, while the null at (40, 40), the defect at (40, 5) and the hit at (5, 40)
-/// flag their own pixel alone, each `REPAIRED`.
+/// A bound on one photosite covers every output pixel the demosaic reads it into, and a repaired
+/// photosite stays where it was: a saturated photosite at (20, 20) flags the 21 × 21 square
+/// around it, while the null at (40, 40), the defect at (40, 5) and the hit at (5, 40) flag their
+/// own pixel alone, each `REPAIRED`.
 #[test]
 fn demosaic_spreads_flags_by_its_support() {
     let size = USize2::new(48usize, 48usize);
@@ -376,12 +369,12 @@ fn demosaic_spreads_flags_by_its_support() {
 }
 
 /// Neutral detail through a sensor whose channels respond with gains 1/2, 1 and 1/1.5 keeps less
-/// false color when the camera balance is applied before the demosaic: the direction decisions
-/// compare neighbours of different colors, and on the unbalanced mosaic the cast reads as
-/// structure. Balanced back up, red and blue should equal green; their RMS difference over the
-/// interior, measured, is 0.0013 against 0.0156 for RCD on a star of σ 1.3 px and 0.0008 against
-/// 0.0032 on a soft edge, and 0.0045 against 0.023 and 0.0008 against 0.0094 for Markesteijn. The
-/// test asks for a third of the unbalanced error at most, below the least ratio measured, 4.2.
+/// false color when the camera balance is applied before the demosaic, as direction decisions
+/// compare neighbours of different colors. Balanced back up, red and blue should equal green;
+/// their RMS difference over the interior is 0.0013 against 0.0156 for RCD on a star of σ 1.3 px
+/// and 0.0008 against 0.0032 on a soft edge, and 0.0045 against 0.023 and 0.0008 against 0.0094
+/// for Markesteijn. The test asks for a third of the unbalanced error at most, below the least
+/// ratio measured, 4.2.
 #[test]
 fn a_balanced_demosaic_keeps_neutral_detail_neutral() {
     let size = USize2::new(48, 48);
@@ -435,13 +428,13 @@ fn a_balanced_demosaic_keeps_neutral_detail_neutral() {
 /// neighbourhood, weighed 1 beside and 1/√2 on a diagonal, over the mosaic `v = x + 10y`.
 ///
 /// RGGB: red (0, 0) has greens (1, 0) and (0, 1) beside it, 1 and 10, so 5.5; blue (1, 1) has
-/// greens 10, 12, 1 and 21 beside it, so 11 — a Bayer site's diagonals are never green. X-Trans:
-/// red (2, 0) has greens (1, 0) and (3, 0) beside it, 1 and 3, and (1, 1) and (3, 1) on its
-/// diagonals, 11 and 13, so `(4 + 24r) / (2 + 2r)` with `r = 1/√2`. A filled photosite carries
-/// the flags of the greens it was filled from, a green its own: green (1, 0) is saturated, and
-/// so are the red (0, 0) and blue (1, 1) it fills, while blue (3, 3), whose greens are (2, 3),
-/// (4, 3), (3, 2) and (3, 4), carries nothing: the defect repaired at green (3, 2) stays on it.
-/// The null at green (2, 5), which no repair filled, reaches red (2, 4) beside it.
+/// greens 10, 12, 1 and 21 beside it, so 11, as a Bayer site's diagonals are never green.
+/// X-Trans: red (2, 0) has greens (1, 0) and (3, 0) beside it, 1 and 3, and (1, 1) and (3, 1) on
+/// its diagonals, 11 and 13, so `(4 + 24r) / (2 + 2r)` with `r = 1/√2`. A filled photosite carries
+/// the flags of the greens it was filled from: green (1, 0) is saturated, and so are the red
+/// (0, 0) and blue (1, 1) it fills, while blue (3, 3), whose greens are (2, 3), (4, 3), (3, 2)
+/// and (3, 4), carries nothing: the defect repaired at green (3, 2) stays on it. The null at
+/// green (2, 5), which no repair filled, reaches red (2, 4) beside it.
 #[test]
 fn the_green_proxy_fills_each_photosite_from_its_greens() {
     let size = USize2::new(6, 6);
@@ -498,7 +491,7 @@ fn the_green_proxy_fills_each_photosite_from_its_greens() {
     );
 
     // A filled mosaic mixes its samples, so its quantization step goes; a mono frame is its own
-    // proxy, samples and metadata alike.
+    // proxy.
     let quantized = |cfa_type| {
         let mut frame = make_cfa(size, pixels.clone(), cfa_type);
         frame.metadata.derived.set_quantization_sigma(Some(0.25));

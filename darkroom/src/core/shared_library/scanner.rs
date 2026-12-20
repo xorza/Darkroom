@@ -19,8 +19,7 @@ use crate::core::shared_library::{SharedLibrary, scan};
 use crate::core::wake::Wake;
 
 /// The library folder's scan: the library the last one read, the one in flight, and the watch
-/// that asks for the next when the folder changes. One scan runs at a time, and changes while it
-/// runs coalesce into one more.
+/// that asks for the next. One scan runs at a time; changes while it runs coalesce into one more.
 pub(crate) struct LibraryScanner {
     folder: Option<PathBuf>,
     library: SharedLibrary,
@@ -54,13 +53,12 @@ impl LibraryScanner {
         }
     }
 
-    /// The library the last finished scan read; empty before the first, and for no folder.
     pub(crate) const fn library(&self) -> &SharedLibrary {
         &self.library
     }
 
-    /// Follow `folder`, the preference as it stands: a new folder starts a scan and a watch of
-    /// it, and none drops both and lists nothing.
+    /// Follow `folder`, the preference as it stands: a new folder starts a scan and a watch; none
+    /// drops both.
     pub(crate) fn follow(&mut self, folder: Option<&Path>) {
         if self.folder.as_deref() == folder {
             return;
@@ -102,7 +100,7 @@ impl LibraryScanner {
     }
 
     /// A watch of `folder` that marks it changed and wakes the window; `None` when the system
-    /// gives none, as then the folder is read at start alone.
+    /// gives none, and the folder is then read at start alone.
     fn watch(&self, folder: &Path) -> Option<RecommendedWatcher> {
         let (changed, wake) = (Arc::clone(&self.changed), Arc::clone(&self.wake));
         let mut watcher = fs::watcher(move |event: notify::Result<notify::Event>| {

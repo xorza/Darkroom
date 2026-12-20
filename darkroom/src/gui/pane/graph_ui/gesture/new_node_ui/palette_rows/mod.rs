@@ -1,5 +1,5 @@
-//! [`PaletteRows`]: the rows the palette's query matched, kept between the
-//! frames that record them.
+//! [`PaletteRows`]: the rows the palette's query matched, kept between the frames that record
+//! them.
 
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -11,14 +11,12 @@ use crate::core::shared_library::SharedLibrary;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::{DroppedEnd, Landing};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::PaletteEntry;
 
-/// One palette row by identity, so the list outlives the borrow of the
-/// library that filled it.
+/// One palette row by identity, so the list outlives the borrow of the library that filled it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PaletteRow {
     Func(FuncId),
     Special(SpecialNode),
     Compound(CompoundId),
-    /// A library entry, by its id and digest, as two files may share an id.
     Library {
         id: CompoundId,
         digest: CompoundDigest,
@@ -26,7 +24,6 @@ pub(super) enum PaletteRow {
     Inputs,
 }
 
-/// One listed row: its entry, and for a dropped wire the port of the new node it lands on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Listed {
     pub(super) row: PaletteRow,
@@ -43,8 +40,7 @@ pub(super) struct PaletteSources<'a> {
 }
 
 impl PaletteRow {
-    /// The row's entry, or `None` for a func the library no longer holds or a compound the
-    /// document no longer holds.
+    /// The row's entry, or `None` for a func or compound that is no longer held.
     pub(super) fn entry(self, sources: PaletteSources<'_>) -> Option<PaletteEntry<'_>> {
         match self {
             Self::Func(id) => sources.library.by_id(id).map(PaletteEntry::Func),
@@ -73,23 +69,20 @@ impl PaletteRow {
 
 /// The rows the palette's query matched, in the order they list, and the runs a caption heads.
 ///
-/// With no query, every row, category-major then name, one run per category under its name.
-/// With one, the rows ranked by how they match ([`Rank`]), then category and name, as one run
-/// under no caption: the best match leads, where the focus starts.
+/// With no query, every row, category-major then name, one run per category. With one, the rows
+/// ranked by how they match ([`Rank`]), then category and name, as one run under no caption: the
+/// best match leads, where the focus starts.
 ///
-/// Filtered and sorted only when the palette opens or its query changes; the frames between
-/// record straight off the kept rows, one library lookup per row and no allocation. Both
-/// buffers keep their capacity across filterings.
+/// Filtered and sorted only when the palette opens or its query changes; the frames between record
+/// straight off the kept rows with no allocation. Both buffers keep their capacity.
 #[derive(Debug, Default)]
 pub(super) struct PaletteRows {
     rows: Vec<Listed>,
-    /// One range of `rows` per run, in order.
     runs: Vec<Range<usize>>,
     /// Whether each run is a category under its caption: the query was empty.
     grouped: bool,
 }
 
-/// How a row matches a query, best first: the order a ranked palette lists in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rank {
     /// The name starts with the query: "stre" in "Stretch".
@@ -103,7 +96,6 @@ pub(super) enum Rank {
 }
 
 impl Rank {
-    /// How `entry` matches `query_lc`, or `None` when it does not.
     pub(super) fn of(entry: PaletteEntry<'_>, query_lc: &str) -> Option<Self> {
         let name = entry.name();
         if folded_starts_with(name, query_lc) {
@@ -126,10 +118,10 @@ impl Rank {
 }
 
 impl PaletteRows {
-    /// Keep the `entries` that `query_lc` matches, in the order the palette lists them. For a
-    /// `dropped` wire, one row for each port of an entry that takes it, in the port's declared
-    /// order, and none for an entry with no such port, as Blender's link-drag search lists
-    /// sockets rather than nodes.
+    /// Keeps the `entries` that `query_lc` matches, in the order the palette lists them. For a
+    /// `dropped` wire, one row for each port of an entry that takes it, in declared order, and
+    /// none for an entry with no such port, as Blender's link-drag search lists sockets rather
+    /// than nodes.
     pub(super) fn refilter<'a>(
         &mut self,
         sources: PaletteSources<'a>,
@@ -158,9 +150,8 @@ impl PaletteRows {
                 .entry(sources)
                 .expect("a row just filtered from its sources resolves in them")
         };
-        // Case-insensitive by comparison, not by key: a folded key per row would allocate a
-        // `String` each. The raw-order fallback keeps two categories that fold alike in runs of
-        // their own.
+        // Case-insensitive by comparison, not by key: a folded key per row would allocate. The
+        // raw-order fallback keeps two categories that fold alike in runs of their own.
         self.rows.sort_by(|a, b| {
             let (a, b) = (entry(a), entry(b));
             Rank::of(a, query_lc)
@@ -185,24 +176,20 @@ impl PaletteRows {
         }
     }
 
-    /// Each run's rows, in order, with the index of its first row in the whole list.
     pub(super) fn runs(&self) -> impl Iterator<Item = (usize, &[Listed])> {
         self.runs
             .iter()
             .map(|run| (run.start, &self.rows[run.clone()]))
     }
 
-    /// Whether each run is a category under its caption.
     pub(super) const fn grouped(&self) -> bool {
         self.grouped
     }
 
-    /// How many rows the list holds.
     pub(super) const fn len(&self) -> usize {
         self.rows.len()
     }
 
-    /// The row at `idx` of the whole list.
     pub(super) fn get(&self, idx: usize) -> Option<Listed> {
         self.rows.get(idx).copied()
     }
@@ -217,15 +204,13 @@ fn word_starts(name: &str) -> impl Iterator<Item = usize> + '_ {
         .map(|((at, sep), _)| at + sep.len_utf8())
 }
 
-/// Whether `name`, folded `char` by `char`, starts with the already folded `query_lc`.
 fn folded_starts_with(name: &str, query_lc: &str) -> bool {
     let mut folded = name.chars().flat_map(char::to_lowercase);
     query_lc.chars().all(|wanted| folded.next() == Some(wanted))
 }
 
-/// Case-insensitive ordering of two palette row names, without materializing
-/// a folded copy of either. Falls back to the raw order for names that fold
-/// to the same thing, so the sort stays total.
+/// Case-insensitive ordering of two palette row names without a folded copy. Falls back to the
+/// raw order for names that fold alike, so the sort stays total.
 fn lowercase_cmp(a: &str, b: &str) -> Ordering {
     let folded = a
         .chars()
@@ -234,11 +219,9 @@ fn lowercase_cmp(a: &str, b: &str) -> Ordering {
     folded.then_with(|| a.cmp(b))
 }
 
-/// Case-insensitive substring match used by the palette search. An empty
-/// (already-lowercased) query matches everything.
-///
-/// Folds `char` by `char`, as the query was, so both sides fold by one rule and nothing is
-/// allocated; ASCII names, every built-in one, compare bytes.
+/// Case-insensitive substring match used by the palette search; an empty (already-lowercased)
+/// query matches everything. Folds `char` by `char`, as the query was, so nothing is allocated;
+/// ASCII names, every built-in one, compare bytes.
 fn name_matches(name: &str, query_lc: &str) -> bool {
     if query_lc.is_empty() {
         return true;

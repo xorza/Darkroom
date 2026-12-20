@@ -18,8 +18,7 @@ use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::star_detection::star::Star;
 
 /// Each truth fits exactly with its own model and leaves every simpler one pixels off on stars of
-/// position σ 0.01 px, so its residuals' caps outweigh the parameters a more general model costs:
-/// GRIC takes the truth's model, and none more general.
+/// position σ 0.01 px, so GRIC takes the truth's model and none more general.
 #[test]
 fn auto_selects_the_simplest_adequate_model() {
     let ref_stars = StarScatter {
@@ -98,10 +97,10 @@ fn auto_selects_the_simplest_adequate_model() {
     );
 }
 
-/// One blend among 50 true pairs buys no model. 50 stars under a rotation, exact to their
-/// position σ of 0.01 px, and one more whose target sits 4 px off its true place: the robust
-/// fit's gate drops the blend's pair, the Euclidean fit is exact on the rest, and GRIC takes it.
-/// A least-squares ladder read 0.57 px RMS from the blend and climbed to an affine map.
+/// One blend among 50 true pairs buys no model. 50 stars under a rotation, exact to σ 0.01 px, and
+/// one more whose target sits 4 px off: the robust fit's gate drops the blend, the Euclidean fit is
+/// exact on the rest, and GRIC takes it. A least-squares ladder read 0.57 px RMS from the blend and
+/// climbed to an affine map.
 #[test]
 fn a_blend_buys_no_model() {
     let ref_stars = StarScatter {
@@ -192,8 +191,8 @@ fn a_tight_accuracy_gate_is_a_requirement_gric_honours() {
     assert!(strict.rms_error_px() <= 1e-9, "{}", strict.rms_error_px());
 }
 
-/// A model that fit is a candidate, even when another fails: reporting the failure instead would
-/// lose a usable alignment and, in the pipeline, drop the frame.
+/// A model that fit is a candidate even when another fails: reporting the failure would lose a
+/// usable alignment and drop the frame in the pipeline.
 #[test]
 fn a_model_that_fit_survives_another_failing() {
     // A tight, noisy cluster leaves the affine map with SIP fewer pairs than SIP's `3 × terms`, 20
@@ -212,9 +211,8 @@ fn a_model_that_fit_survives_another_failing() {
     let config = RegistrationConfig {
         model: TransformModel::WithSip(ModelChoice::Auto, SipConfig::default()),
         matching: helpers::matching_config(6),
-        // The fixture is deliberately marginal — 1.4 px of noise against a scorer scale of 0.67 px —
-        // so which models fit hangs on the samples drawn and the matches made; seed 2 draws the
-        // samples that leave the affine map short of SIP's pairs.
+        // Deliberately marginal (1.4 px of noise against a scorer scale of 0.67 px), so which
+        // models fit hangs on the draw; seed 2 leaves the affine map short of SIP's pairs.
         ransac: RansacConfig {
             seed: 2,
             ..Default::default()
@@ -222,8 +220,8 @@ fn a_model_that_fit_survives_another_failing() {
         ..Default::default()
     };
 
-    // The fixture's premise: asked for an affine map under the same SIP correction, this pair
-    // cannot register.
+    // The premise: asked for an affine map under the same SIP correction, this pair cannot
+    // register.
     let fixed = Registrar::new(RegistrationConfig {
         model: TransformModel::WithSip(
             ModelChoice::Fixed(LinearModel::Affine),
@@ -255,8 +253,7 @@ fn a_model_that_fit_survives_another_failing() {
 }
 
 /// A frame too sparse for its SIP correction registers by a plain model: order 5 needs 3 × 18 =
-/// 54 pairs, which 40 stars cannot supply, so each corrected candidate is one failed candidate and
-/// the plain models compete, every star matched.
+/// 54 pairs, which 40 stars cannot supply, so the plain models compete, every star matched.
 #[test]
 fn a_frame_too_sparse_for_its_sip_registers_by_a_plain_model() {
     let ref_stars = StarScatter {

@@ -5,20 +5,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::image::metadata::sample_type_record::SampleTypeRecord;
 
-/// What a source stated about the observation and the camera: facts of the exposure, which no step
-/// that changes the samples changes. The combine states a stack's own capture conditions in it.
+/// What a source stated about the observation and the camera. No step that changes the samples
+/// changes it; the combine states a stack's own capture conditions in it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ObservationHeader {
     pub object: Option<String>,
     /// The camera: a FITS `INSTRUME`, or a camera RAW's make and model.
     pub instrument: Option<String>,
     pub telescope: Option<String>,
-    /// When the frame was taken, as ISO 8601 text in UTC unless the source says otherwise: a FITS
-    /// `DATE-OBS`.
+    /// When the frame was taken, as ISO 8601 text in UTC unless the source says otherwise (FITS
+    /// `DATE-OBS`).
     pub date_obs: Option<String>,
-    /// When the frame was taken by a clock whose zone the source does not state, as ISO 8601 text:
-    /// a FITS `DATE-LOC`, or a camera RAW's own clock, set to whatever zone its owner chose. Not
-    /// [`Self::date_obs`], which a reader takes for UTC.
+    /// When the frame was taken by a clock of unstated zone, as ISO 8601 text: a FITS `DATE-LOC`
+    /// or a camera RAW's clock. Not [`Self::date_obs`], which a reader takes for UTC.
     pub date_local: Option<String>,
     pub exposure_time: Option<f64>,
     pub iso: Option<u32>,
@@ -34,9 +33,8 @@ pub struct ObservationHeader {
     /// already carry it (LibRaw's `as_shot_wb_applied`). X-Trans and RAW metadata without a second
     /// green duplicate `G1`.
     ///
-    /// The samples keep the sensor's balance: the demosaic balances by these before it
-    /// interpolates, as its direction decisions assume balanced channels, and divides them out
-    /// after.
+    /// The samples keep the sensor's balance; the demosaic balances by these before interpolating,
+    /// as its direction decisions assume balanced channels, and divides them out after.
     pub camera_white_balance: Option<[f32; 4]>,
     /// Filter name (e.g. "Ha", "OIII", "L", "R").
     pub filter: Option<String>,
@@ -46,9 +44,9 @@ pub struct ObservationHeader {
     pub egain: Option<f64>,
     /// CCD/sensor temperature in degrees Celsius during exposure.
     pub ccd_temp: Option<f64>,
-    /// The camera body's temperature in degrees Celsius, from a camera RAW's maker notes: warmer
-    /// than the sensor and lagging it, so a dark is matched on it only where no sensor temperature
-    /// is stated.
+    /// The camera body's temperature in degrees Celsius, from a camera RAW's maker notes. It is
+    /// warmer than the sensor and lags it, so a dark is matched on it only where no sensor
+    /// temperature is stated.
     pub camera_temp: Option<f64>,
     /// Frame type: "Light", "Dark", "Flat", "Bias", etc.
     pub image_type: Option<String>,

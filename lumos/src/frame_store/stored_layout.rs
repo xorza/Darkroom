@@ -11,10 +11,9 @@ use crate::image::flat_gain::GainGrid;
 /// `frame::frame_quality::FrameQuality`.
 const FRAME_QUALITY_PLANES: usize = 2;
 
-/// What a stored frame's planes hold: its channels and its quality planes, a flag byte a pixel,
-/// and a flat gain grid of `gain_channels` it holds as its own — a source gain the frames share is
-/// the run's, priced once. The plan prices a frame by it before the frame exists, and the combine
-/// prices the chunks it copies by it once it does.
+/// What a stored frame's planes hold: channels, quality planes, a flag byte a pixel, and a flat
+/// gain grid of `gain_channels` held as its own (a shared source gain is the run's, priced once).
+/// The plan prices a frame by it before the frame exists; the combine prices its chunk copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoredLayout {
     pub(crate) channels: usize,

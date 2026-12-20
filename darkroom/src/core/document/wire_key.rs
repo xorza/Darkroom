@@ -14,7 +14,6 @@ pub(crate) enum WireKey {
     Event(Subscription),
 }
 
-/// A data wire: `input` bound to `output`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DataWire {
@@ -23,7 +22,6 @@ pub(crate) struct DataWire {
 }
 
 impl WireKey {
-    /// The nodes at the wire's two ends, the output's or the emitter's first.
     pub(crate) const fn ends(self) -> [NodeId; 2] {
         match self {
             Self::Data(DataWire { output, input }) => [output.node_id, input.node_id],
@@ -31,9 +29,8 @@ impl WireKey {
         }
     }
 
-    /// Whether `graph` holds this wire, live or as a ghost: the input is wired to this output,
-    /// or the subscription is made or kept. A wire is the same wire while it is a ghost, so its
-    /// route outlives a load that cannot hold it.
+    /// Whether `graph` holds this wire, live or as a ghost. A wire is the same wire as a ghost,
+    /// so its route outlives a load that cannot hold it.
     pub(crate) fn is_held_by(self, graph: &CoreGraph) -> bool {
         match self {
             Self::Data(DataWire { output, input }) => match graph.input_state_wire(input) {

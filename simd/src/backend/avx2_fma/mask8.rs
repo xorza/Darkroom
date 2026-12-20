@@ -5,7 +5,6 @@ use std::arch::x86_64::*;
 use crate::backend::avx2_fma::f32x8::Avx2F32;
 use crate::mask8::Mask8;
 
-/// [`Avx2F32`]'s comparison result: each lane all ones or all zeros.
 #[derive(Debug, Clone, Copy)]
 pub struct Avx2Mask(pub(super) __m256);
 

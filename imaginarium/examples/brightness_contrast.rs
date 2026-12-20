@@ -20,14 +20,12 @@ fn main() {
     #[cfg(feature = "wgpu")]
     on_gpu(&input);
 
-    // CPU: the op is in place, so the input becomes the output.
     let mut output = input;
     ContrastBrightness::new(1.5, 0.1).apply_cpu(&mut output);
     save_image(&output, "contrast_brightness_cpu.png");
 }
 
-/// Residency is the caller's to manage: upload, run, read back. The op runs in place on the
-/// upload, as it does on the CPU.
+/// Residency is the caller's to manage: upload, run in place as on the CPU, read back.
 #[cfg(feature = "wgpu")]
 fn on_gpu(input: &InterleavedImage) {
     use imaginarium::{Gpu, GpuImage};

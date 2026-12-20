@@ -6,9 +6,8 @@ use crate::gui::app::App;
 use crate::gui::app::quit_flag::QuitFlag;
 use crate::gui::dialogs::NativeDialogFlag;
 
-/// The window's host handle, the flag the app raises while a native dialog holds the main
-/// thread, and the one it raises when it quits. Made by [`crate::run_driven`], once the app
-/// exists.
+/// The window's host handle, the flag the app raises while a native dialog holds the main thread,
+/// and the one it raises when it quits. Made by [`crate::run_driven`] once the app exists.
 #[derive(Debug, Clone)]
 pub struct WindowLink {
     pub(crate) handle: HostHandle<App>,

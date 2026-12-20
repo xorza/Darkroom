@@ -1,5 +1,5 @@
 //! Every tier against `Portable`, the model the kernels' `ln` and `exp` are specified on, over a
-//! mono band and an RGB one, and the values the kernels give on hand-picked pixels.
+//! mono and an RGB band, plus the values the kernels give on hand-picked pixels.
 
 use common::Libm;
 use simd::{IsaTier, Kernel};

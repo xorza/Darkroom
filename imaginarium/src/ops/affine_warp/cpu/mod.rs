@@ -15,9 +15,9 @@ use crate::ops::affine_warp::cpu::packed_source::PackedSource;
 use crate::ops::affine_warp::cpu::source_map::SourceMap;
 use crate::ops::affine_warp::{AffineWarp, FilterMode};
 
-/// The vector kernel of a warp, picked once per image: bilinear RGB and RGBA. Every other warp
-/// takes the scalar reference: nearest is a copy of one tap, and a mono pixel fills one lane of
-/// a gather's four bytes.
+/// The vector kernel of a warp, picked once per image: bilinear RGB and RGBA. Every other
+/// warp takes the scalar reference: nearest copies one tap, and a mono pixel fills one lane
+/// of a gather's four bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BilinearKernel {
     sample_type: SampleType,
@@ -25,9 +25,9 @@ pub(super) struct BilinearKernel {
 }
 
 impl BilinearKernel {
-    /// The kernel of `warp` from an image of `input` to one of `output`, or `None` when it has
-    /// none. The gathers index a tap's bytes in `i32`, and the float bounds hold every input
-    /// edge and output centre exactly, so an image past those takes the reference too.
+    /// The kernel of `warp` from an image of `input` to one of `output`, or `None` when it
+    /// has none. The gathers index a tap's bytes in `i32` and the float bounds hold every
+    /// input edge and output centre exactly, so an image past those takes the reference too.
     pub(super) fn of(
         warp: &AffineWarp,
         input: InterleavedDesc,
@@ -80,13 +80,13 @@ impl BilinearKernel {
 /// result size. Sources outside the input read as zero, as in the GPU shader (`shader.wgsl`).
 ///
 /// # Panics
-/// Panics unless `input` and `output` share a color format.
+/// Unless `input` and `output` share a color format.
 pub(super) fn apply(warp: &AffineWarp, input: &InterleavedImage, output: &mut InterleavedImage) {
     apply_on(IsaTier::widest(), warp, input, output);
 }
 
-/// [`apply`] through the warp's kernel on `tier`, or the scalar reference for a warp with none,
-/// one rayon job per row.
+/// [`apply`] through the warp's kernel on `tier`, or the scalar reference for a warp with
+/// none, one rayon job per row.
 pub(super) fn apply_on(
     tier: IsaTier,
     warp: &AffineWarp,
@@ -110,8 +110,8 @@ pub(super) fn apply_on(
         .for_each(|(y, row)| kernel.warp_row(tier, input, map, y, row));
 }
 
-/// The scalar reference: what a warp with no kernel takes, and what the tests hold every kernel
-/// to.
+/// The scalar reference: what a warp with no kernel takes and what the tests hold every
+/// kernel to.
 pub(super) fn apply_scalar(
     warp: &AffineWarp,
     input: &InterleavedImage,
@@ -131,8 +131,9 @@ pub(super) fn apply_scalar(
     }
 }
 
-/// Interpolate in native units as the shader does. Normalizing first would add a second rounding.
-/// [`Sample::from_f32`] rounds integer ties to even like WGSL `round` and leaves floats unclamped.
+/// Interpolates in native units as the shader does; normalizing first would add a second
+/// rounding. [`Sample::from_f32`] rounds integer ties to even like WGSL `round` and leaves
+/// floats unclamped.
 fn apply_typed<T, const N: usize>(
     warp: &AffineWarp,
     input: &InterleavedImage,

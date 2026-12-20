@@ -29,21 +29,17 @@ use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::{CardTier, Theme};
 use crate::gui::widgets::support;
 
-/// Owns rendering of every graph node.
-///
-/// `draw_all` is the single entry point; `GraphUi` calls it once per frame after
-/// [`crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry`] has been rebuilt from
-/// last-frame's responses.
+/// Owns rendering of every graph node; `draw_all` is the single entry point, once per frame.
 #[derive(Default, Debug)]
 pub(super) struct NodeUi {
-    /// The node kept recorded by the focus cull-exemption last frame. Focus clears during
-    /// input, before the record, so on the blur frame `is_focus_within` is already false, yet
-    /// that is when an in-progress const edit commits (its pending draft resolves on the first
-    /// post-blur record). One frame of hysteresis keeps the node recorded through it.
+    /// The node kept recorded by the focus cull-exemption last frame. Focus clears during input,
+    /// before the record, so on the blur frame `is_focus_within` is already false, yet an
+    /// in-progress const edit commits then (its pending draft resolves on the first post-blur
+    /// record). One frame of hysteresis keeps the node recorded.
     focus_kept_last: Option<NodeId>,
-    /// Row tracks staged for the port grids, grown to the widest node seen. `Grid::show` copies
-    /// its tracks into the tree's own arena, and every row of every node takes the same track,
-    /// so one buffer serves the whole frame and each node slices the prefix it needs.
+    /// Row tracks staged for the port grids, grown to the widest node seen. `Grid::show` copies its
+    /// tracks into the tree's arena and every row takes the same track, so one buffer serves the
+    /// frame and each node slices the prefix it needs.
     row_tracks: Vec<Track>,
     /// The draw sweep's back-to-front node order, grown to the largest graph seen. Sized to the
     /// whole graph, as the sweep resolves stacking before it can cull.
@@ -59,25 +55,24 @@ pub(super) struct NodePass<'a, 'p> {
 }
 
 impl NodeUi {
-    /// Drop the focus hysteresis. `row_tracks` and `paint_order` are scratch grown to the
-    /// largest scene seen, not gesture state, so they keep their capacity across the reset.
+    /// Drops the focus hysteresis; `row_tracks` and `paint_order` are scratch and keep their
+    /// capacity.
     pub(super) const fn reset(&mut self) {
         self.focus_kept_last = None;
     }
 
-    /// Record the widget tree of every scene node `pass` retains (plus the focus-owning node),
-    /// skipping off-screen ones entirely.
+    /// Records the body of every scene node `pass` retains (plus the focus-owning node); culled
+    /// ones are skipped entirely.
     pub(super) fn draw_all(&mut self, ui: &mut Ui, pass: &mut NodePass<'_, '_>) {
         let draw_ctx = pass.stage.ctx;
-        // Paint back-to-front, so the last item drawn is frontmost. Each item's depth is
-        // persisted view state; `GraphIntent::Raise` lifts a clicked item past the rest.
+        // Paint back-to-front, so the last item drawn is frontmost; `GraphIntent::Raise` lifts a
+        // clicked item past the rest.
         //
-        // Culled nodes are skipped entirely: no measure, arrange, or paint. Every widget id in a
-        // node's subtree derives from its `NodeId`, so culling a sibling can't re-key anything
-        // that stays on screen. Palantir drops widget state for ids not recorded this frame, so
-        // a node whose subtree holds the keyboard focus (an in-progress title/const/port edit)
-        // stays recorded even off-screen, or panning away mid-edit would discard the draft. The
-        // exemption carries one frame past the blur (`focus_kept_last`).
+        // Culled nodes get no measure, arrange or paint; every widget id in a node's subtree
+        // derives from its `NodeId`, so culling a sibling re-keys nothing. Palantir drops widget
+        // state for ids not recorded this frame, so a node whose subtree holds the keyboard focus
+        // (an in-progress edit) stays recorded even off-screen, or panning away mid-edit would
+        // discard the draft. The exemption carries one frame past the blur (`focus_kept_last`).
         let mut focus_kept = None;
         // Swapped out for the sweep because each node hands the whole `NodeUi` to its widget.
         let mut order = mem::take(&mut self.paint_order);
@@ -110,8 +105,6 @@ impl NodeUi {
         self.focus_kept_last = focus_kept;
     }
 
-    /// Record one node's body, `node_ctx`, over `row_tracks`, one buffer the whole frame slices out
-    /// of, which per-node widget state would reallocate.
     fn draw_node(&mut self, ui: &mut Ui, node_ctx: NodeCtx<'_>, pass: &mut NodePass<'_, '_>) {
         let NodePass { stage, probe } = pass;
         let (theme, node) = (node_ctx.theme(), node_ctx);
@@ -124,11 +117,10 @@ impl NodeUi {
             stage.ctx
         };
 
-        // Probe the body against the breaker polyline: a hit recolors the border and flags the
-        // node for deletion on release. The rect is the `node_world_rect` the cull and the
-        // rubber band test, so all three agree on where the node is even when the document
-        // moved it out from under a live gesture. A node that has never recorded has no size
-        // yet, so the breaker can't catch it until next frame; the user can't aim at it anyway.
+        // Probe the body against the breaker polyline: a hit recolors the border and flags the node
+        // for deletion on release. The rect is the `node_world_rect` the cull and rubber band test,
+        // so all three agree even when the document moved the node under a live gesture. A node
+        // never recorded has no size, so the breaker can't catch it until next frame.
         let broken = draw_ctx
             .geometry()
             .node_world_rect(node)
@@ -137,9 +129,9 @@ impl NodeUi {
             probe.mark_broken_node(node.node_id);
         }
         let selected = draw_ctx.is_selected(ItemId::Node(node_ctx.node_id));
-        // The border width is always the selection width so selecting a node never resizes it
-        // (stroke folds into padding, width-gated). Only the color changes: the breaker alarm
-        // wins, then the ghost node's color, then `Theme::card_border`'s selected or resting.
+        // The border width is always the selection width so selecting never resizes the node
+        // (stroke folds into padding). Only the color changes: the breaker alarm wins, then the
+        // ghost node's color, then `Theme::card_border`'s selected or resting.
         let border_width = theme.card.border_width;
         let tier = if broken {
             CardTier::Broken
@@ -167,13 +159,12 @@ impl NodeUi {
         };
 
         let row_tracks = &mut self.row_tracks;
-        // At the title level the title stands over the laid-out rows, so the body is a stack of
-        // the two; its size is the rows' alone, which the title's box takes from last frame. The
-        // minimum width sits on the rows, less the stroke the body pads with on each side, not on
-        // the body: a body wider than its rows would leave the header rule, the footer band and
-        // the output ports short of its right edge.
+        // At the title level the title stands over the laid-out rows, so the body is a stack of the
+        // two; its size is the rows' alone, which the title's box takes from last frame. The
+        // minimum width sits on the rows, less the stroke the body pads with, not on the body: a
+        // wider body would leave the header rule, footer band and output ports short of its right
+        // edge.
         let min_width = if node.preview() {
-            // A preview needs room for a thumbnail.
             theme.card.preview_min_width
         } else {
             theme.card.min_width
@@ -204,8 +195,8 @@ impl NodeUi {
                         };
                         header::show(ui, &mut record);
                         port_row::show(ui, &mut record, row_tracks);
-                        // A preview has no output, so it has no cached value for the
-                        // footer to report — its value takes that slot instead.
+                        // A preview has no output and so no cached value for the footer to report;
+                        // its value takes that slot.
                         if node.preview() {
                             preview_row::show(ui, &mut record);
                         } else {
@@ -221,12 +212,11 @@ impl NodeUi {
     }
 }
 
-/// A node's title at the title level: at the caption size on screen where the level starts and
-/// sized with the canvas past it, so a node zoomed further out reads smaller, as its body does;
-/// centered in a box of its rows' `size`, so it never sizes the node, and cut with an ellipsis at
-/// its width. A preview keeps its picture, so its title stands in the header band above it.
-/// Refused: one size on screen at every zoom, which read as large on a node a few pixels wide as
-/// on one at the level's start.
+/// A node's title at the title level: caption size on screen where the level starts, then sized
+/// with the canvas so a node zoomed further out reads smaller; centered in a box of its rows'
+/// `size` so it never sizes the node, and cut with an ellipsis. A preview keeps its picture, so its
+/// title stands in the header band above it. Refused: one size on screen at every zoom, which read
+/// as large on a node a few pixels wide as on one at the level's start.
 fn standing_title(ui: &mut Ui, node: NodeCtx<'_>, size: Size) {
     let theme = node.theme();
     let scaled = |px| DetailLevel::title_px(px, theme.font.body);

@@ -17,8 +17,8 @@ use crate::platform::{Observed, Stated};
 use crate::thread;
 
 /// Start `program` with `args` and leave it running: nothing reads its output, and a thread of
-/// its own waits for its exit, so the system reaps it rather than keep a zombie until this
-/// process ends. `on_failure` hears a start that fails, here, or a nonzero exit, on that thread.
+/// its own waits for its exit, so the system reaps it rather than keep a zombie. `on_failure`
+/// hears a start that fails, here, or a nonzero exit, on that thread.
 pub(super) fn spawn_detached(
     program: &str,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
@@ -36,8 +36,8 @@ pub(super) fn spawn_detached(
     });
 }
 
-/// A new file at `path`, unlinked as soon as it is created, before any data goes in. A crash in
-/// the instant between can leave it behind, empty.
+/// A new file at `path`, unlinked as soon as it is created. A crash in between can leave it
+/// behind, empty.
 pub(super) fn create_deleted(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
@@ -48,11 +48,9 @@ pub(super) fn create_deleted(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// No: the map keeps an unlinked file alive by itself.
 pub(super) const SCRATCH_MAP_NEEDS_HANDLE: bool = false;
 
-/// The map is read front to back. A hint: a kernel that refuses it reads the same bytes, so its
-/// refusal is not an error.
+/// A hint that the map is read front to back; a refusal reads the same bytes, so it is no error.
 pub(super) fn advise_sequential(map: &Mmap) {
     map.advise(Advice::Sequential).ok();
 }
@@ -61,7 +59,6 @@ pub(super) fn symlink(original: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(original, link)
 }
 
-/// A link to a folder is a link as any other on Unix.
 pub(super) fn symlink_dir(original: &Path, link: &Path) -> io::Result<()> {
     symlink(original, link)
 }
@@ -74,7 +71,6 @@ pub(super) fn sync_parent(parent: &Path) -> io::Result<()> {
     File::open(parent)?.sync_all()
 }
 
-/// The device and inode, and `st_ctime` at its full resolution.
 pub(super) fn stated(metadata: &Metadata) -> Stated {
     Stated {
         file_id: Some(FileId {
@@ -101,10 +97,8 @@ pub(crate) mod internals {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
 
-    /// No: a scratch file is unlinked as soon as it is created.
     pub(crate) const SCRATCH_KEEPS_NAME: bool = false;
 
-    /// Mode `000` on `path`, and the permissions it had.
     #[expect(
         clippy::unnecessary_wraps,
         reason = "one signature on every system: Windows has no mode to take away"
@@ -118,22 +112,19 @@ pub(crate) mod internals {
         Some(original)
     }
 
-    /// Yes: a link needs no privilege.
     pub(crate) const fn symlinks_allowed(_dir: &Path) -> bool {
         true
     }
 
-    /// One byte, `0x80 + idx`: no UTF-8 sequence holds one alone.
+    /// One byte, `0x80 + idx`, which no UTF-8 sequence holds alone.
     pub(crate) fn non_unicode_name(idx: u8) -> OsString {
         OsString::from_vec(vec![0x80 + idx])
     }
 
-    /// Yes: `Metadata` holds the device, the inode and the change time.
     #[cfg(test)]
     pub(crate) const METADATA_HOLDS_STATED: bool = true;
 
-    /// Mode `0o640`, which a new file does not take under the usual umask, and the permissions
-    /// `path` then has.
+    /// Mode `0o640`, which a new file does not take under the usual umask.
     #[cfg(test)]
     #[expect(
         clippy::unnecessary_wraps,
@@ -153,8 +144,7 @@ mod tests {
 
     use crate::platform::unix::spawn_detached;
 
-    /// What `on_failure` of a run of `program` hears, `None` by the time the program's reaper
-    /// thread ends with nothing to say.
+    /// What `on_failure` of a run of `program` hears; `None` if the reaper thread ends silent.
     fn failure_of(program: &str, args: &[&str]) -> Option<String> {
         let (send, receive) = mpsc::channel::<io::Error>();
         spawn_detached(program, args, move |error| send.send(error).unwrap());
@@ -166,8 +156,8 @@ mod tests {
         }
     }
 
-    /// A program that succeeds says nothing, a nonzero exit says so with the program and its code,
-    /// and a program that does not start says so at once.
+    /// A program that succeeds says nothing, a nonzero exit says so with the program and its
+    /// code, and one that does not start says so at once.
     #[test]
     fn a_failure_reaches_the_callback() {
         assert_eq!(failure_of("sh", &["-c", "exit 0"]), None);

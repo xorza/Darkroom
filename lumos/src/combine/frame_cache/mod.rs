@@ -122,7 +122,6 @@ pub(crate) struct FrameCache {
 }
 
 impl FrameCache {
-    /// Build a cache from frames already placed in the shared frame store.
     pub(super) fn from_stored_frames(
         frames: Vec<StoredFrame>,
         core: CacheCore,
@@ -148,7 +147,6 @@ impl FrameCache {
         Self::measured(frames, core, normalization)
     }
 
-    /// Build an in-memory frame-quality-aware cache from [`StackFrame`]s.
     pub(super) fn from_stack_frames(
         frames: Vec<StackFrame>,
         normalization: Normalization,
@@ -259,7 +257,7 @@ impl FrameCache {
         let image = LinearImage::new(
             pixels,
             flags.and_then(PixelFlags::from_bytes),
-            // The reference frame's metadata, with the combine's own quantization σ, saturation
+            // The reference frame's metadata with the combine's own quantization σ, saturation
             // record, capture conditions and dark comparison, and no mosaic noise: what the
             // reference's decoder and demosaic recorded describes one frame, not the stack. A
             // master carries no flat gain.
@@ -299,13 +297,13 @@ impl FrameCache {
         }
     }
 
-    /// The combine: for each output pixel, gather the frames that cover it, hand them to
-    /// `combine`, and write the reduced value plus whichever [`QualityPlanes`] were requested.
+    /// The combine: for each output pixel, gather the frames that cover it, hand them to `combine`,
+    /// and write the reduced value plus whichever [`QualityPlanes`] were requested.
     ///
-    /// [`FrameGate`] alone decides whether a frame is gathered at a pixel; the sample carries its
-    /// frame's weight into the reduction, and its confidence, positive wherever the frame was
-    /// gathered, divides its noise model. A frame without frame quality contributes everywhere at
-    /// unit confidence. A pixel no frame supports gets `0`.
+    /// [`FrameGate`] alone decides whether a frame is gathered at a pixel. A sample carries its
+    /// frame's weight into the reduction, and its confidence, positive wherever gathered, divides
+    /// its noise model. A frame without frame quality contributes everywhere at unit confidence; a
+    /// pixel no frame supports gets `0`.
     pub(super) fn process_chunked<Combine>(
         &self,
         request: CombineRequest<'_>,
@@ -342,8 +340,8 @@ impl FrameCache {
             .flag_plane()
             .then(|| Buffer2::<u8>::new_default(desc.size()));
         let mut tallies = RowTallies::default();
-        // One pool for the whole combine. `process_chunks` invokes the row loop below once per
-        // chunk per channel, so the scratch has to outlive any single loop.
+        // One pool for the whole combine: `process_chunks` runs the row loop once per chunk per
+        // channel, so the scratch must outlive any single loop.
         let scratch_pool = ScratchPool::<CombineScratch>::new(self.frames.len());
         // What each chunk borrows its planes through, kept empty between chunks so the combine
         // allocates each once.
@@ -432,8 +430,7 @@ impl FrameCache {
                     .map(|(row_in_chunk, mut row)| {
                         let scratch = &mut scratch_pool.acquire();
                         let mut row_tallies = RowTallies::default();
-                        // Cancelled: skip the row's work (output stays zero; the
-                        // caller discards the partial result and reports Cancelled).
+                        // Cancelled: skip; the caller discards the partial output.
                         if cancel.is_cancelled() {
                             return row_tallies;
                         }
@@ -613,10 +610,10 @@ impl FrameCache {
         }
     }
 
-    /// The coverage planes the combine writes: none unless one was asked for and some frame
-    /// carries quality planes, without which every pixel is wholly covered — and saying so costs
-    /// one number rather than an image-sized plane of `1.0`; one per channel when a frame is
-    /// gathered by each channel's own rule; one otherwise.
+    /// The coverage planes the combine writes: none unless one was asked for and some frame carries
+    /// quality planes (without which every pixel is wholly covered, which one number says as well
+    /// as a plane of `1.0`); one per channel when a frame is gathered by each channel's own rule;
+    /// one otherwise.
     fn coverage_layout(&self, planes: QualityPlanes) -> Option<ChannelLayout> {
         if !planes.coverage || self.frames.iter().all(|frame| frame.quality.is_none()) {
             None
@@ -736,9 +733,9 @@ pub(crate) mod internals {
     use crate::image::frame::{Frame, Samples};
 
     impl FrameCache {
-        /// A resident cache over already-decoded frames — the shape `from_paths` builds, without
-        /// the file round-trip, through the same validation. Nothing here was warped, so a frame
-        /// carries quality planes only when its source declared pixels with no measurement.
+        /// A resident cache over already-decoded frames, as `from_paths` builds it without the file
+        /// round-trip. Nothing here was warped, so a frame carries quality planes only when its
+        /// source declared pixels with no measurement.
         pub(crate) fn from_images<S: Samples>(
             images: Vec<Frame<S>>,
             normalization: Normalization,

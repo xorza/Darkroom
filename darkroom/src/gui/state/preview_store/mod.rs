@@ -1,16 +1,13 @@
 //! Runtime presentation resources for the values preview nodes publish.
 //!
-//! The store is the sole owner of preview-card and viewer textures. A
-//! published value goes to the [`PreviewConverter`]'s thread, and what comes
-//! back lands on a later frame: an image as a small thumbnail, with its source
-//! held for its life, which a viewer's full texture converts from and a lost
-//! device's textures convert from again; a non-image as its formatted text.
-//! Until then the card keeps showing what it showed before.
+//! The store is the sole owner of preview-card and viewer textures. A published value is converted
+//! on the [`PreviewConverter`]'s thread and lands on a later frame: an image as a small thumbnail,
+//! its source kept for the image's life so a viewer's full texture and a lost device's textures
+//! convert from it; a non-image as formatted text. Until then the card shows what it showed before.
 //!
-//! The store changes only through `&mut`: the record pass reads it, and a viewer that finds its
-//! full texture unasked raises a command the app applies after the pass, as immediate-mode
-//! widgets hand their requests up. Refused: a `RefCell` and a job sender in each image, which let
-//! the record pass change the store it reads.
+//! The store changes only through `&mut`. A viewer that finds its full texture unasked raises a
+//! command the app applies after the record pass. Refused: a `RefCell` and a job sender in each
+//! image, which let the record pass change the store it reads.
 //!
 //! [`PreviewConverter`]: preview_converter::PreviewConverter
 
@@ -43,7 +40,6 @@ const PREVIEW_TEXTURE_DIM: NonZeroU32 = NonZeroU32::new(256).unwrap();
 
 #[derive(Debug)]
 pub(crate) struct PreviewStore {
-    /// Each preview program node's current value, keyed by the program node that published it.
     entries: HashMap<ProgramId, StoredContent>,
     /// The publishes of each node still converting for its card.
     converting: HashMap<ProgramId, Converting>,
@@ -77,9 +73,7 @@ pub(crate) struct UnstretchedPreview {
 }
 
 impl StoredContent {
-    /// The image behind this value, or `None` for a formatted non-image and for a value that
-    /// failed to prepare. Both readers go through it, so a new variant can't be handled by one
-    /// and silently fall through the other.
+    /// The image behind this value; `None` for a non-image or one that failed to prepare.
     pub(crate) const fn image(&self) -> Option<&DrawablePreview> {
         match self {
             Self::Image(image) => Some(image),
@@ -87,8 +81,7 @@ impl StoredContent {
         }
     }
 
-    /// The text this value shows in place of an image; `None` exactly when [`Self::image`]
-    /// answers.
+    /// The text shown in place of an image; `None` exactly when [`Self::image`] answers.
     pub(crate) const fn message(&self) -> Option<PreviewMessage<'_>> {
         match self {
             Self::Text(text) => Some(PreviewMessage::Text(text.as_str())),
@@ -99,8 +92,7 @@ impl StoredContent {
         }
     }
 
-    /// The source an image keeps and the stretch it was converted under: `None` for a value
-    /// with no image.
+    /// The source an image keeps and the stretch it was converted under.
     const fn stretched(&self) -> Option<Stretched<'_>> {
         match self {
             Self::Image(image) => Some(Stretched {
@@ -116,16 +108,14 @@ impl StoredContent {
     }
 }
 
-/// A line drawn where a preview image would be, by both the preview card and a viewer pane.
+/// A line drawn where a preview image would be, by the preview card and a viewer pane.
 ///
-/// `Display` rather than an assembled `String`: both record every frame, and the line goes
-/// straight into the text arena. A failure is a typed error rendered on the way out, so only a
-/// reader sitting on one pays for the rendering.
+/// `Display` rather than a `String`: both record every frame and the line goes straight into the
+/// text arena, so only a reader holding a failure pays to render it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PreviewMessage<'a> {
     /// A formatted non-image value, or a reader's own invitation before any value has arrived.
     Text(&'a str),
-    /// Why the value on hand could not be prepared as an image.
     Failure(&'a DrawablePreviewError),
 }
 
@@ -140,31 +130,27 @@ impl fmt::Display for PreviewMessage<'_> {
 
 #[derive(Debug)]
 pub(crate) struct DrawablePreview {
-    /// The card's thumbnail; it holds the native metadata the full-resolution texture shares.
+    /// The card's thumbnail; holds the native metadata the full texture shares.
     pub(crate) preview: DrawableImage,
-    /// The full-resolution texture, or where its conversion stands.
     full: FullImage,
-    /// The published value both textures are converted from, kept for the image's life: a lost
-    /// device takes every texture, and the image publishes this again to make both anew, as
-    /// Blender rebuilds an image's GPU texture from its buffer (`BKE_image_get_gpu_texture`).
-    /// An `Arc`, so a conversion takes a clone, not a copy. Refused: CPU copies of the rasters,
-    /// which palantir's device-loss decision refuses and whose `update` cannot resize; running
-    /// the preview nodes again, which costs a run and touches run state.
+    /// The published value both textures are converted from. A lost device takes every texture, and
+    /// the image publishes this again to make both anew, as Blender rebuilds an image's GPU texture
+    /// from its buffer (`BKE_image_get_gpu_texture`). An `Arc`, so a conversion clones it. Refused:
+    /// CPU copies of the rasters, which palantir's device-loss decision refuses, and running the
+    /// preview nodes again, which costs a run.
     source: DynamicValue,
-    /// The stretch both textures are converted under: the node's Display when it was published.
+    /// The stretch both textures are converted under.
     stretch: DisplayStretch,
     pub(crate) source_bytes: usize,
-    /// The publish this image came from, which a full raster converted from it names.
+    /// The publish this image came from; a full raster names it.
     ticket: Ticket,
 }
 
-/// The publishes of one node still converting: every ticket from `oldest` to
-/// `newest`.
+/// The publishes of one node still converting: every ticket from `oldest` to `newest`.
 ///
-/// A node's results arrive in the order it published (one thread, and a newer publish replaces
-/// the one still waiting), so a result in this span is newer than what the card shows and lands
-/// even while a newer publish converts. Waiting for the newest alone would starve a node that
-/// publishes faster than its frames convert.
+/// A node's results arrive in publish order, so a result in this span is newer than what the card
+/// shows and lands even while a newer publish converts. Waiting for the newest alone would starve a
+/// node that publishes faster than its frames convert.
 #[derive(Debug, Clone, Copy)]
 struct Converting {
     oldest: Ticket,
@@ -187,8 +173,7 @@ enum FullImage {
 pub(crate) enum FullView {
     Ready(DrawableImage),
     Converting(DrawableImage),
-    /// No viewer asked for the full texture yet: the one that draws this asks, through
-    /// [`PreviewStore::convert_full`].
+    /// No viewer asked yet: the one that draws this asks through [`PreviewStore::convert_full`].
     Unasked(DrawableImage),
 }
 
@@ -200,22 +185,18 @@ impl FullView {
     }
 }
 
-/// A registered texture plus what its source looked like before the downscale; the one shape
-/// the store hands out, for the card's thumbnail and the viewer's full texture alike.
+/// A registered texture plus its source's size and format before the downscale.
 #[derive(Clone, Debug)]
 pub(crate) struct DrawableImage {
     pub(crate) handle: ImageHandle,
-    /// The texture size this image is framed at: the handle's own, except for a
-    /// thumbnail standing in for a full texture still converting.
+    /// The texture size this image is framed at: the handle's own, or a converting full texture's
+    /// for the thumbnail standing in.
     pub(crate) texels: UVec2,
-    /// Source dimensions before the downscale that sized the texture.
     pub(crate) native_size: UVec2,
-    /// Source pixel format before the RGBA8 view conversion.
     pub(crate) native_format: ColorFormat,
 }
 
 impl PreviewStore {
-    /// Whether a card or a full raster is still converting.
     pub(crate) fn in_flight(&self) -> bool {
         !self.converting.is_empty()
             || self.entries.values().any(|content| {
@@ -234,17 +215,14 @@ impl PreviewStore {
         }
     }
 
-    /// What `program_id` shows now, or `None` when nothing it published has
-    /// landed.
     pub(crate) fn get(&self, program_id: ProgramId) -> Option<&StoredContent> {
         self.entries.get(&program_id)
     }
 
-    /// Queue one preview node's freshly published value for conversion under `stretch`, its
-    /// node's Display. The card keeps what it shows until a later [`Self::land`] lands the result.
+    /// Queue a preview node's published value for conversion under `stretch`, its node's Display.
+    /// The card keeps what it shows until [`Self::land`] lands the result.
     ///
-    /// No retention filter on the way in: a node that published exists. `reconcile` drops the
-    /// value once that stops being true.
+    /// No retention filter on the way in; `reconcile` drops the value once its node is gone.
     pub(crate) fn publish(
         &mut self,
         program_id: ProgramId,
@@ -259,16 +237,14 @@ impl PreviewStore {
         .card(program_id, value, stretch);
     }
 
-    /// Register every conversion finished since the last frame. A card
-    /// replaces what the node showed, unless its value was removed since it
-    /// was published; a full raster goes to the image that asked for it,
-    /// unless that image was replaced meanwhile.
+    /// Register every conversion finished since the last frame. A card replaces what the node
+    /// showed unless its value was removed since publish; a full raster goes to the image that
+    /// asked for it unless that image was replaced meanwhile.
     ///
-    /// First, an image a lost device took a texture of publishes its source again, as palantir
-    /// asks of an app whose [`ImageHandle::is_resident`] reads false: its card converts anew and
-    /// replaces it, and its full texture comes back unasked, so a viewer asks again at the new
-    /// device's texture limit. An image whose node converts already waits for that conversion,
-    /// so a frame before it lands publishes nothing more.
+    /// First, an image a lost device took a texture of publishes its source again, as palantir asks
+    /// of an app whose [`ImageHandle::is_resident`] reads false. Its full texture comes back
+    /// unasked, so a viewer asks again at the new device's texture limit. An image whose node
+    /// already converts waits for that conversion.
     pub(crate) fn land(&mut self, ui: &Ui) {
         let Self {
             entries,
@@ -307,12 +283,11 @@ impl PreviewStore {
     }
 
     /// Queue the full-resolution conversion of `program_id`'s image, its longest edge capped to
-    /// `max_dim`, as a viewer asks for one it found [`FullView::Unasked`]. An image asked for
-    /// already, and a value that is no image or is gone, convert nothing: a second viewer of the
-    /// node may ask in the same pass.
+    /// `max_dim`, as a viewer asks for one it found [`FullView::Unasked`]. Does nothing for an
+    /// image asked already, or a value that is no image or is gone.
     ///
-    /// Lazy: the full raster is the source's own resolution (hundreds of MB of RGBA8 for a
-    /// full-sensor frame), and only the visible viewer pane wants one.
+    /// Lazy because the full raster is the source's own resolution (hundreds of MB of RGBA8 for a
+    /// full-sensor frame).
     pub(crate) fn convert_full(&mut self, program_id: ProgramId, max_dim: Option<NonZeroU32>) {
         let Some(StoredContent::Image(image)) = self.entries.get_mut(&program_id) else {
             return;
@@ -333,8 +308,7 @@ impl PreviewStore {
         });
     }
 
-    /// Drop `program_id`'s value, and void every conversion of it still in
-    /// flight.
+    /// Drop `program_id`'s value, and void its conversions in flight.
     pub(crate) fn remove(&mut self, program_id: ProgramId) {
         self.entries.remove(&program_id);
         self.converting.remove(&program_id);
@@ -348,16 +322,13 @@ impl PreviewStore {
 
     /// Release every presentation resource the document no longer retains.
     ///
-    /// Run unconditionally once a frame: a lookup per stored value is cheaper than a dirty flag
-    /// every edit path would have to raise, and `land` writes outside the frame.
+    /// Runs once a frame: a lookup per stored value is cheaper than a dirty flag every edit path
+    /// would raise, and `land` writes outside the frame. A preview's own node is its retention; see
+    /// `Document::holds_preview_node` for why this cache is stricter than the others.
     ///
-    /// A preview's own node is its retention. See `Document::holds_preview_node` for why this
-    /// cache is stricter than the others.
-    ///
-    /// An image whose node's Display moved converts again under the new stretch, so a change
-    /// shows with no run, as a lost device's textures are made anew. One still converting waits
-    /// for that conversion to land: converting its older source now would land after it and
-    /// show the older value.
+    /// An image whose node's Display moved converts again under the new stretch, so a change shows
+    /// with no run. One still converting waits for it, since converting its older source now would
+    /// land after it and show the older value.
     pub(crate) fn reconcile(&mut self, document: &Document) {
         self.entries
             .retain(|program_id, _| document.holds_preview_node(*program_id));
@@ -399,7 +370,6 @@ struct Publisher<'a> {
 }
 
 impl Publisher<'_> {
-    /// Queue `value` as `program_id`'s newest publish, for its card under `stretch`.
     fn card(&mut self, program_id: ProgramId, value: DynamicValue, stretch: DisplayStretch) {
         let ticket = self.last_ticket.next();
         *self.last_ticket = ticket;
@@ -419,8 +389,7 @@ impl Publisher<'_> {
     }
 }
 
-/// The store's fields a landing writes, borrowed apart from the converter's
-/// result queue that drives it.
+/// The store's fields a landing writes, borrowed apart from the converter's result queue.
 #[derive(Debug)]
 struct Landing<'a> {
     entries: &'a mut HashMap<ProgramId, StoredContent>,
@@ -446,9 +415,8 @@ fn accept(landing: Landing<'_>, ui: &Ui, converted: Converted) {
     }
 }
 
-/// Land `program_id`'s card from publish `ticket`, unless no conversion of the
-/// node is pending — its value was removed or swept — or this one was
-/// published before a removal voided it.
+/// Land `program_id`'s card from publish `ticket`, unless the node has no pending conversion (its
+/// value was removed or swept) or a removal voided this publish.
 fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticket, card: Card) {
     let Landing {
         entries,
@@ -509,11 +477,10 @@ fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticke
 }
 
 impl DrawablePreview {
-    /// What a viewer draws for this image: until the full texture lands, the thumbnail stands
-    /// in at the full texture's size, which `ui`'s texture limit caps.
+    /// What a viewer draws: until the full texture lands, the thumbnail stands in at the full
+    /// texture's size, which `ui`'s texture limit caps.
     ///
-    /// A failure is stored, not just returned: it is terminal, so a broken image is diagnosed
-    /// once rather than retried every frame.
+    /// A failure is stored, so a broken image is diagnosed once, not retried every frame.
     pub(crate) fn full(&self, ui: &Ui) -> Result<FullView, DrawablePreviewError> {
         match &self.full {
             FullImage::Unasked => Ok(FullView::Unasked(DrawableImage {
@@ -533,8 +500,7 @@ impl DrawablePreview {
         }
     }
 
-    /// The source's pixel at `pos`, or `None` outside it: a read of pixels the store already
-    /// holds, on the frame's thread.
+    /// The source's pixel at `pos`, or `None` outside it.
     pub(crate) fn sample(&self, pos: USizeVec2) -> Option<PixelSample> {
         self.source
             .as_custom::<Image>()
@@ -542,14 +508,12 @@ impl DrawablePreview {
             .sample(pos)
     }
 
-    /// Whether a lost device took a texture this image shows: its thumbnail, or its full texture
-    /// once landed.
+    /// Whether a lost device took the thumbnail or the landed full texture.
     fn is_lost(&self) -> bool {
         !self.preview.handle.is_resident()
             || matches!(&self.full, FullImage::Resident(full) if !full.is_resident())
     }
 
-    /// Register the full raster converted for this image, or why it has none.
     fn land_full(&mut self, ui: &Ui, raster: Result<Raster, DrawablePreviewError>) {
         debug_assert!(
             matches!(self.full, FullImage::Converting { .. }),
@@ -593,9 +557,8 @@ fn rgba8_raster(
     )
 }
 
-/// `native` scaled to fit `max_dim` on its longest edge — aspect preserved,
-/// never upscaled. `None` is no ceiling, and answers the source's own
-/// dimensions.
+/// `native` scaled to fit `max_dim` on its longest edge, aspect preserved and never upscaled;
+/// `None` is no ceiling.
 #[expect(
     clippy::cast_sign_loss,
     reason = "each edge is rounded and clamped to at least 1 before the cast"
@@ -619,8 +582,7 @@ pub(crate) mod internals {
     use super::*;
 
     impl PreviewStore {
-        /// Wait for every conversion in flight, and land each — what a test
-        /// does where production waits for the next frame.
+        /// Wait for every conversion in flight, and land each.
         #[cfg(test)]
         pub(crate) fn settle(&mut self, ui: &Ui) {
             while self.in_flight() {
@@ -628,20 +590,17 @@ pub(crate) mod internals {
             }
         }
 
-        /// Wait for the next finished conversion, and land it alone.
         #[cfg(test)]
         pub(crate) fn land_next(&mut self, ui: &Ui) {
             let converted = self.converter.wait();
             self.land_one(ui, converted);
         }
 
-        /// Wait for the next finished conversion, and hold it unlanded.
         #[cfg(test)]
         pub(crate) fn next_converted(&self) -> Converted {
             self.converter.wait()
         }
 
-        /// Land `converted`, as a frame does.
         #[cfg(test)]
         pub(crate) fn land_one(&mut self, ui: &Ui, converted: Converted) {
             accept(
@@ -654,7 +613,6 @@ pub(crate) mod internals {
             );
         }
 
-        /// Show `content` for `program_id`, as a landed conversion would.
         #[cfg(test)]
         pub(crate) fn seed(&mut self, program_id: ProgramId, content: StoredContent) {
             self.entries.insert(program_id, content);
@@ -666,13 +624,11 @@ pub(crate) mod internals {
             self.last_ticket.count()
         }
 
-        /// Whether no node shows anything.
         #[cfg(test)]
         pub(crate) fn is_empty(&self) -> bool {
             self.entries.is_empty()
         }
 
-        /// How many nodes show an image.
         #[cfg(test)]
         pub(crate) fn image_count(&self) -> usize {
             self.entries
@@ -681,7 +637,6 @@ pub(crate) mod internals {
                 .count()
         }
 
-        /// Whether `program_id`'s full image has landed, for a bench that waits for its viewer.
         pub(crate) fn full_landed(&self, program_id: ProgramId) -> bool {
             matches!(
                 self.entries.get(&program_id),
@@ -689,9 +644,8 @@ pub(crate) mod internals {
             )
         }
 
-        /// Land `card` as `program_id`'s newest publish, on the calling thread —
-        /// for a bench that lands one conversion every frame and times the
-        /// landing alone.
+        /// Land `card` as `program_id`'s newest publish on the calling thread, for a bench timing
+        /// the landing alone.
         pub(crate) fn land_converted(&mut self, ui: &Ui, program_id: ProgramId, card: Card) {
             let ticket = self.last_ticket.next();
             self.last_ticket = ticket;
@@ -717,28 +671,21 @@ pub(crate) mod internals {
 
     #[cfg(test)]
     impl DrawablePreview {
-        /// Whether the full-resolution texture has been uploaded yet.
-        ///
-        /// The one question a test can't ask through [`DrawablePreview::full`],
-        /// since asking that *is* what queues it.
+        /// Whether the full texture has been uploaded; a test can't ask through
+        /// [`DrawablePreview::full`], which queues it.
         pub(crate) fn is_full_resident(&self) -> bool {
             matches!(self.full, FullImage::Resident(_))
         }
     }
 
-    /// A black image of `size` in `format`, as a node would publish it.
     #[cfg(test)]
     pub(crate) fn image_value(size: USize2, format: ColorFormat) -> DynamicValue {
         let raw = InterleavedImage::new_zeroed(InterleavedDesc::new(size, format));
         DynamicValue::from_custom(Image::from(raw))
     }
 
-    /// The smallest opaque image a preview card will render — 2×1 RGB8, which
-    /// has no alpha channel to be transparent with.
-    ///
-    /// Publishing a value is what makes a card clickable at all (it records
-    /// `Sense::NONE` without one), so every test about that chip, or about the
-    /// viewer tab it opens, starts by publishing and settling this.
+    /// The smallest opaque image a preview card renders, 2×1 RGB8. A card records `Sense::NONE`
+    /// until a value is published, so tests of the chip or its viewer tab publish and settle this.
     #[cfg(test)]
     pub(crate) fn opaque_image_value() -> DynamicValue {
         image_value(USize2::new(2, 1), ColorFormat::RGB_U8)

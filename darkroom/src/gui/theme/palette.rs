@@ -11,9 +11,8 @@ use crate::gui::theme::type_colors::TypeColors;
 const DARK: &str = include_str!("../../../assets/ayu-graphite-dark.ron");
 const LIGHT: &str = include_str!("../../../assets/ayu-graphite-light.ron");
 
-/// Every color darkroom paints with in one scheme, one field per role, as loaded from that
-/// scheme's file: the theme's whole color vocabulary, which
-/// [`Theme::build`](crate::gui::theme::Theme::build) fills each roster from.
+/// Every color darkroom paints with in one scheme, one field per role, as loaded from that scheme's
+/// file. [`Theme::build`](crate::gui::theme::Theme::build) fills each roster from it.
 ///
 /// Every entry is a *resting* color. A port lifts under the pointer by blending toward
 /// [`Self::lift`] (see [`PortTheme::paint`](crate::gui::theme::port_theme::PortTheme::paint)),
@@ -29,9 +28,7 @@ const LIGHT: &str = include_str!("../../../assets/ayu-graphite-light.ron");
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Palette {
-    /// Ground fill behind the whole graph.
     pub(crate) canvas_bg: RgbaF32,
-    /// Backdrop grid dot color.
     pub(crate) canvas_dot: RgbaF32,
     /// Surround fill behind the menu bar and tab strip.
     pub(crate) surround_bg: RgbaF32,
@@ -42,9 +39,7 @@ pub(crate) struct Palette {
     /// Ambient elevation shadow. A near-black ground takes a lot of alpha
     /// before a shadow registers at all.
     pub(crate) shadow: RgbaF32,
-    /// Primary ink.
     pub(crate) text: RgbaF32,
-    /// De-emphasized ink.
     pub(crate) text_muted: RgbaF32,
     pub(crate) text_disabled: RgbaF32,
     /// Control fill one step up from the surface behind it — the hover tier.
@@ -54,9 +49,7 @@ pub(crate) struct Palette {
     /// The accent: the selection's rubber band and halo, focus, and the buttons that open a
     /// node's inspector.
     pub(crate) accent: RgbaF32,
-    /// A wire whose endpoint no longer resolves.
     pub(crate) wire_broken: RgbaF32,
-    /// The scribble that cuts wires.
     pub(crate) breaker_stroke: RgbaF32,
     /// The neutral a hover blends a port and a link toward, past every ink: white on a dark
     /// ground, black on a light one.
@@ -70,7 +63,6 @@ pub(crate) struct Palette {
     /// Events, triggers and event wires: one white, as Unreal draws its execution pins, so the
     /// event machinery reads as one family.
     pub(crate) event_port: RgbaF32,
-    /// Port and event label ink.
     pub(crate) port_label: RgbaF32,
     pub(crate) link: RgbaF32,
     /// Persist-to-disk cache chip.
@@ -92,10 +84,8 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
-    /// Parse the baked-in palette of `scheme`.
-    ///
-    /// Panics on a parse failure: the file is compiled in, so that is a mismatch between the
-    /// checked-in asset and this struct, not a runtime condition.
+    /// Parse the baked-in palette of `scheme`. Panics on a parse failure, which means the
+    /// compiled-in asset and this struct disagree.
     pub(super) fn load(scheme: ColorScheme) -> Self {
         let file = match scheme {
             ColorScheme::Dark => DARK,
@@ -112,10 +102,9 @@ mod tests {
 
     use super::*;
 
-    /// The file and the struct must name the same roles: one the generator
-    /// still emits but darkroom stopped reading fails the load, in the palette and in its type
-    /// roster alike, like one it dropped. Both edits start from a real asset, and both assets
-    /// load.
+    /// The file and the struct must name the same roles: one the generator still emits but darkroom
+    /// stopped reading fails the load, as does one it dropped, in the palette and in its type
+    /// roster.
     #[test]
     fn a_role_the_struct_does_not_read_fails_the_load() {
         for file in [DARK, LIGHT] {

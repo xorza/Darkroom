@@ -8,14 +8,11 @@ use crate::image::linear_image::LinearImage;
 /// A quality map that is either common to every image channel or channel-specific.
 #[derive(Debug)]
 pub enum QualityMap {
-    /// One plane applies to every image channel.
     Shared(Buffer2<f32>),
-    /// Each RGB image channel has its own plane.
     PerChannel([Buffer2<f32>; 3]),
 }
 
 impl QualityMap {
-    /// The quality plane of an image channel.
     pub const fn channel(&self, channel: usize) -> &Buffer2<f32> {
         match self {
             Self::Shared(plane) => plane,

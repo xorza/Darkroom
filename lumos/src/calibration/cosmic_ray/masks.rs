@@ -7,32 +7,26 @@ use crate::calibration::cosmic_ray::FINE_STRUCTURE_SIGMA_FLOOR;
 use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
 use common::USize2;
 
-/// Masks a detection holds: the accumulated one, plus `primary` and `flags`.
 pub(crate) const CONCURRENT_MASKS: usize = 3;
 
-/// The three cosmic-ray masks a detection holds, one bit per pixel each.
-///
-/// All three live as long as the detector and are cleared per plane, not rebuilt per iteration or
-/// plane: [`detect_and_grow`](Self::detect_and_grow) needs all three live at once anyway, so the
-/// peak is unchanged and the allocations are saved.
+/// The three cosmic-ray masks a detection holds, one bit per pixel each. They live as long as the
+/// detector and are cleared per plane: [`detect_and_grow`](Self::detect_and_grow) needs all three
+/// at once anyway.
 #[derive(Debug)]
 pub(super) struct CrMasks {
-    /// Every CR pixel found so far: the in-painting mask, and the count the detector returns.
+    /// Every CR pixel found so far: the in-painting mask.
     pub(super) accumulated: BitBuffer2,
-    /// Pixels clearing the full `detection_sigma` and the contrast this iteration, before growth.
+    /// Pixels clearing `detection_sigma` and the contrast this iteration, before growth.
     primary: BitBuffer2,
-    /// The first growth of `primary`, from which the second grows back into `primary`, which
-    /// then merges into `accumulated`.
+    /// The first growth of `primary`, from which the second grows back into `primary`.
     flags: BitBuffer2,
 }
 
 impl CrMasks {
-    /// The bytes the masks of a `size` detection hold.
     pub(super) const fn heap_bytes(size: USize2) -> usize {
         CONCURRENT_MASKS * BitBuffer2::heap_bytes(size)
     }
 
-    /// Masks with no pixels yet, for [`Self::clear_to`] to size.
     pub(super) const fn empty() -> Self {
         Self {
             accumulated: BitBuffer2::empty(),
@@ -41,7 +35,6 @@ impl CrMasks {
         }
     }
 
-    /// All three clear at `size`, in the allocations a previous detection left.
     pub(super) fn clear_to(&mut self, size: USize2) {
         for mask in [&mut self.accumulated, &mut self.primary, &mut self.flags] {
             mask.clear_to(size);
@@ -53,15 +46,14 @@ impl CrMasks {
     /// `S' > detection_sigma`, and grow that by the box again, keeping those where
     /// `S' > detection_sigma·growth_fraction`. The growth takes no contrast test: a hit's wings
     /// carry its light, not a star's. Merges the result into `accumulated` and returns how many
-    /// pixels that added — zero ends the detect→replace loop.
+    /// pixels that added; zero ends the detect→replace loop.
     ///
     /// The contrast is van Dokkum's `L⁺/F > contrast_limit` in astroscrappy's noise-normalized
     /// form: `S'` against `contrast_limit·(F/noise)` puts `F` in the units of `S'`, so the default
     /// carries the same star-core protection as astroscrappy/ccdproc; raw `L⁺ > contrast_limit·F`
     /// is ~2× more aggressive.
     ///
-    /// No pixel `never_flagged` holds is a candidate or grown into, as astroscrappy keeps its
-    /// saturated stars and bad pixels out with `goodpix`.
+    /// No pixel `never_flagged` holds is a candidate or grown into, as astroscrappy's `goodpix`.
     pub(super) fn detect_and_grow(
         &mut self,
         planes: DetectionPlanes<'_>,
@@ -117,8 +109,8 @@ impl CrMasks {
     }
 }
 
-/// What one pass of a detection decides by, a value per pixel each: the significance with its
-/// smooth part taken out `S'`, the object fine structure `F`, and the noise `N`.
+/// What one pass of a detection decides by, a value per pixel each: `S'`, the object fine
+/// structure `F`, and the noise `N`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DetectionPlanes<'a> {
     pub(super) significance: &'a [f32],
@@ -139,8 +131,7 @@ impl<K: Fn(usize) -> bool + Sync> Growth<'_, K> {
     /// Into `dest`, the pixels of the 3×3 box about any pixel of `source` the growth may take.
     ///
     /// Word by word: a row's three neighbouring source rows, each smeared one pixel either way
-    /// across word boundaries, give the box; `keep` is asked only of the bits that survive it,
-    /// which a sparse mask keeps few.
+    /// across word boundaries, give the box; `keep` is asked only of the bits that survive it.
     fn grow_box(self, source: &BitBuffer2, dest: &mut BitBuffer2) {
         let Self {
             accumulated,
@@ -189,8 +180,7 @@ pub(crate) mod internals {
     use crate::calibration::cosmic_ray::masks::CrMasks;
     use common::USize2;
 
-    /// One of the masks a detection on a `size` plane holds, sized as the detector sizes it, for
-    /// `cosmic_ray_scratch` to weigh.
+    /// One of the masks a detection on a `size` plane holds, for `cosmic_ray_scratch` to weigh.
     pub(crate) fn new_cr_mask(size: USize2) -> BitBuffer2 {
         let mut masks = CrMasks::empty();
         masks.clear_to(size);

@@ -1,7 +1,6 @@
 use crate::registration::ransac::ransac_config::RansacConfig;
 use crate::registration::ransac::sampling::Sampler;
 
-/// A sampler of `sample_size` over pairs at `confidences`, under seed 42.
 fn sampler(confidences: &[f64], sample_size: usize) -> Sampler {
     Sampler::new(
         confidences,

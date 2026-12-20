@@ -18,7 +18,6 @@ pub(super) struct ReplaceDialog {
     plan: ReplacePlan,
 }
 
-/// What a frame of the dialog came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReplaceChoice {
     Stay,
@@ -31,7 +30,6 @@ impl ReplaceDialog {
         Self { plan }
     }
 
-    /// The plan the dialog confirms.
     pub(super) fn into_plan(self) -> ReplacePlan {
         self.plan
     }

@@ -6,11 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::data::const_value::ConstValue;
 use crate::data::dynamic_value::DynamicValue;
 
-/// A shared count of how often the body it wraps was invoked.
-///
-/// Answers "did this node recompute, or was it served from a cache": one value, cloned into as
-/// many bodies as a fixture wants and read back with [`count`](Self::count). Cloning shares the
-/// count.
+/// A shared count of how often the body it wraps was invoked, to tell a recomputed node from
+/// one served from a cache. Cloning shares the count.
 #[derive(Clone, Debug, Default)]
 pub struct Calls(Arc<AtomicUsize>);
 
@@ -20,8 +17,8 @@ impl Calls {
         self.0.load(Ordering::Relaxed)
     }
 
-    /// Count one call by hand, for a body the combinators below have no shape
-    /// for — a lambda writing a `Custom` value, which [`compute`] cannot.
+    /// Count one call by hand, for a body the combinators below do not fit, such as a lambda
+    /// writing a `Custom` value, which [`compute`] cannot.
     ///
     /// [`compute`]: crate::internals::test_graph::NodeSpec::compute
     pub fn bump(&self) {

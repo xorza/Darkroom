@@ -51,19 +51,16 @@ impl RadialField {
         }
     }
 
-    /// The distortion at `p`, before the transform.
     pub(crate) fn displacement(&self, p: DVec2) -> DVec2 {
         let d = p - self.centre;
         let r2 = d.length_squared();
         d * (self.k * r2 + self.k4 * r2 * r2)
     }
 
-    /// Where the field puts `p`.
     pub(crate) fn image(&self, p: DVec2) -> DVec2 {
         self.transform.apply(p + self.displacement(p))
     }
 
-    /// The points of `grid` and where the field puts each.
     pub(crate) fn pairs(&self, grid: Grid) -> RadialPairs {
         let mut reference = Vec::new();
         for y in (grid.start..=grid.extent).step_by(grid.step) {

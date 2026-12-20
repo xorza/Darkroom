@@ -1,15 +1,12 @@
-//! The graph as the UI reads it: the document, resolved against the library
-//! and the last run.
+//! The graph as the UI reads it: the document, resolved against the library and the last run.
 //!
 //! Nothing here is copied or cached. A [`GraphCtx`] is the frame's [`DocCtx`] narrowed to one
-//! graph of the open document; the handles it hands out ([`NodeCtx`], [`InputCtx`](input_ctx::InputCtx),
-//! [`OutputCtx`](output_ctx::OutputCtx)) each resolve one more borrow and answer from the
-//! authority that owns the fact — the node's record off the document, its ports off the library's
-//! declaration, its status off the run. A widget therefore cannot read anything a frame behind.
+//! graph; its handles ([`NodeCtx`], [`InputCtx`](input_ctx::InputCtx),
+//! [`OutputCtx`](output_ctx::OutputCtx)) answer from the authority that owns each fact, so a
+//! widget cannot read anything a frame behind.
 //!
-//! **The one rule.** No accessor may walk the graph. Everything below is a
-//! field read, a hash lookup, or a slice index, so a per-widget call is
-//! O(1) and nothing has to be rebuilt when the document moves.
+//! No accessor may walk the graph: each is a field read, a hash lookup or a slice index, so a
+//! per-widget call is O(1).
 
 pub(crate) mod ghost_port;
 pub(crate) mod input_ctx;
@@ -39,25 +36,18 @@ use crate::gui::theme::Theme;
 
 /// One graph pane's world: the frame's [`DocCtx`] and one graph of its document, with that
 /// graph's view, the instance its run results are read through and the camera this frame draws
-/// it through. What every surface of a graph pane
-/// and below reads. `Copy` (shared refs and small values), so it threads through the draw chain
-/// like `DrawCtx`.
+/// it through. `Copy`, so it threads through the draw chain like `DrawCtx`.
 ///
-/// **Composed per phase, never per frame**, as its [`DocCtx`] is: built at each call into a pane,
-/// over the document as it stands at that instant.
-///
-/// A widget reaches the theme, the library and the last run through the same context it asks about
-/// nodes, one path to each.
+/// Composed per phase, never per frame, as its [`DocCtx`] is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GraphCtx<'a> {
     doc: DocCtx<'a>,
     graph: GraphId,
     body: &'a Graph,
     view: &'a GraphView,
-    /// See [`Self::through`]. Borrowed, as the context is copied into every node's and a path
-    /// is 113 bytes.
+    /// Borrowed, as the context is copied into every node's and a path is 113 bytes.
     through: Option<&'a InstancePath>,
-    /// The view's camera as this frame's display draws it. See [`Self::camera`].
+    /// See [`Self::camera`].
     camera: Viewport,
 }
 
@@ -79,8 +69,6 @@ impl<'a> GraphCtx<'a> {
         }
     }
 
-    /// Which graph of the document this pane shows.
-    /// When a run starts unasked.
     pub(crate) const fn run_mode(self) -> RunMode {
         self.doc.run_mode()
     }
@@ -89,31 +77,27 @@ impl<'a> GraphCtx<'a> {
         self.graph
     }
 
-    /// The whole document behind this context, for the readers that build an intent against
-    /// more of it than the shown graph. Prefer [`Self::body`] / [`Self::view`], which say which
-    /// half is being read.
+    /// The whole document, for readers that build an intent against more than the shown graph.
+    /// Prefer [`Self::body`] / [`Self::view`].
     pub(crate) const fn document(self) -> &'a Document {
         self.doc.document()
     }
 
-    /// The open document behind this context: its history and revisions beside the document.
     pub(crate) const fn open(self) -> &'a OpenDocument {
         self.doc.open()
     }
 
-    /// The authoring graph this pane shows.
     pub(crate) const fn body(self) -> &'a Graph {
         self.body
     }
 
-    /// Its view metadata: placements, viewport, committed selection.
     pub(crate) const fn view(self) -> &'a GraphView {
         self.view
     }
 
     /// The camera the canvas draws and hit-tests through: the stored one
-    /// [landed](Viewport::landed) on this frame's display. Every reader of the canvas's space takes
-    /// this one; only the gesture that moves the camera reads the exact [`GraphView::viewport`].
+    /// [landed](Viewport::landed) on this frame's display. Only the gesture that moves the camera
+    /// reads the exact [`GraphView::viewport`].
     pub(crate) const fn camera(self) -> Viewport {
         self.camera
     }
@@ -124,8 +108,8 @@ impl<'a> GraphCtx<'a> {
         self.through.copied()
     }
 
-    /// This context read through `through` in place of the instance the graph's pane shows: a
-    /// pinned inspector's, which keeps the instance it was pinned to.
+    /// This context read through `through` in place of the pane's instance, as a pinned
+    /// inspector keeps the instance it was pinned to.
     pub(crate) const fn through_instance<'b>(
         self,
         through: Option<&'b InstancePath>,
@@ -140,42 +124,37 @@ impl<'a> GraphCtx<'a> {
         }
     }
 
-    /// The program node `node_id` of this graph is in the instance [`Self::through`] names, or
-    /// `None` when the pane shows no instance.
+    /// The program node of `node_id` in the instance [`Self::through`] names; `None` when the
+    /// pane shows no instance.
     pub(crate) fn program_id(self, node_id: NodeId) -> Option<ProgramId> {
         self.through.map(|path| ProgramId::of(*path, node_id))
     }
 
-    /// The palette and metrics every widget in this pane paints from.
     pub(crate) const fn theme(self) -> &'a Theme {
         self.doc.theme()
     }
 
-    /// The library every node's declaration is resolved through — for the
-    /// readers that need type metadata a port doesn't carry (an enum's
-    /// registered variants, a type's display name).
+    /// For readers that need type metadata a port doesn't carry, such as an enum's registered
+    /// variants or a type's display name.
     pub(crate) const fn library(self) -> &'a Library {
         self.doc.library()
     }
 
-    /// What the nodes of the graph this pane shows resolve against.
     pub(crate) fn scope(self) -> Scope<'a> {
         self.document().graphs.scope(self.library(), self.graph)
     }
 
-    /// The last run's results, for the readers that want more of a node than
-    /// its [`NodeCtx`] surfaces — its logs, its failure message, the value
-    /// a preview published.
+    /// The last run's results, for readers that want more of a node than its [`NodeCtx`]
+    /// surfaces: its logs, its failure message, the value a preview published.
     pub(crate) const fn run_state(self) -> &'a RunState {
         self.doc.run_state()
     }
 
-    /// The library folder's shared compounds, as the last scan read them.
     pub(crate) const fn shared(self) -> &'a SharedLibrary {
         self.doc.shared()
     }
 
-    /// The color a port of `data_type` paints at rest, and the wires touching it: its type's hue
+    /// The color a port of `data_type` and its wires paint: its type's hue
     /// ([`Theme::port_color`]), or the neutral untyped color for a type the library does not
     /// register, which a compound's interface keeps as written.
     pub(crate) fn port_color(self, data_type: DataType) -> RgbaF32 {
@@ -207,8 +186,8 @@ impl<'a> GraphCtx<'a> {
         shown.map(|shown| shown.data_type)
     }
 
-    /// The color a ghost port of `data_type` and the ghost wires on it paint: its type's, or the
-    /// neutral untyped color where nothing kept the type.
+    /// The color of a ghost port and its ghost wires: its type's, or the neutral untyped color
+    /// where nothing kept the type.
     pub(crate) fn ghost_color(self, data_type: Option<DataType>) -> RgbaF32 {
         match data_type {
             Some(data_type) => self.port_color(data_type),
@@ -216,13 +195,12 @@ impl<'a> GraphCtx<'a> {
         }
     }
 
-    /// The declared type of `port`, read straight off the graph and the
-    /// library. For a per-wire reader that has no node context and wants none.
+    /// The declared type of `port`, for a per-wire reader with no node context.
     ///
     /// # Panics
     ///
-    /// If the graph does not hold `port`: a committed wire joins two declared
-    /// ports, and an in-flight wire drops once its start is gone.
+    /// If the graph does not hold `port`: a committed wire joins two declared ports, and an
+    /// in-flight wire drops once its start is gone.
     pub(crate) fn data_type(self, port: PortRef) -> DataType {
         let decl = self.scope().decl(
             self.body()
@@ -245,11 +223,8 @@ impl<'a> GraphCtx<'a> {
         }
     }
 
-    /// This pane's placed nodes — every graph node and every ghost node — in no
-    /// particular order.
-    ///
-    /// Driven by the view's placements. Unordered because almost nothing needs the stack; the
-    /// one pass that draws asks for [`Self::paint_order`] and pays for the sort there.
+    /// This pane's placed nodes, graph nodes and ghost nodes, in no particular order: only the
+    /// pass that draws needs the stack, and asks for [`Self::paint_order`].
     pub(crate) fn nodes(self) -> impl Iterator<Item = NodeCtx<'a>> {
         self.view()
             .node_placements
@@ -257,46 +232,37 @@ impl<'a> GraphCtx<'a> {
             .map(move |(id, placement)| NodeCtx::resolve(self, *id, placement.pos))
     }
 
-    /// This graph's node ids back-to-front into `out`: later entries draw in
-    /// front, and `GraphIntent::Raise` lifts one past the rest. Resolve each
-    /// with [`Self::node`].
-    ///
-    /// Ids rather than resolved nodes because the sort needs a buffer and a
-    /// [`NodeCtx`] borrows this context — see
+    /// This graph's node ids back-to-front into `out`: later entries draw in front. Resolve each
+    /// with [`Self::node`]. Ids, as a [`NodeCtx`] borrows this context; see
     /// [`GraphView::paint_order`](crate::core::document::graph_view::GraphView::paint_order)
     /// for why the buffer is the caller's.
     pub(crate) fn paint_order(self, out: &mut Vec<StackedNode>) {
         self.view().paint_order(out);
     }
 
-    /// One placed node — a graph node or a ghost node — or `None` for an id the
-    /// document does not hold: one deleted since the caller read the id.
+    /// One placed node, or `None` for an id deleted since the caller read it.
     pub(crate) fn node(self, node_id: NodeId) -> Option<NodeCtx<'a>> {
         let placement = *self.view().node_placements.get(&node_id)?;
         Some(NodeCtx::resolve(self, node_id, placement.pos))
     }
 
-    /// Whether the document places `node_id`, as a graph node or a ghost node.
     pub(crate) fn contains(self, node_id: NodeId) -> bool {
         self.view().node_placements.contains_key(&node_id)
     }
 
-    /// This graph's wires, as `(consumer input ← producer output)`.
+    /// `(consumer input, producer output)` pairs.
     pub(crate) fn wires(self) -> impl Iterator<Item = (InputPort, OutputPort)> + 'a {
         self.body().wiring().wires()
     }
 
-    /// This graph's event-subscription edges.
     pub(crate) fn subscriptions(self) -> impl Iterator<Item = Subscription> + 'a {
         self.body().wiring().subscriptions()
     }
 
-    /// This graph's committed selection.
     pub(crate) const fn selected(self) -> &'a BTreeSet<ItemId> {
         &self.view().selected
     }
 
-    /// Whether `item` is in this graph's committed selection.
     pub(crate) fn is_selected(self, item: ItemId) -> bool {
         self.view().selected.contains(&item)
     }

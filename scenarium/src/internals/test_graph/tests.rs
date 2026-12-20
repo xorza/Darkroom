@@ -33,9 +33,8 @@ fn a_named_graph_compiles_to_one_node_per_name() {
     assert_eq!(g.scope().decl(src).outputs()[0].data_type, DataType::Int);
 }
 
-/// One func per node by default: editing one node's declaration leaves
-/// every other node's alone. `instance` is the only way to opt into
-/// sharing, and then the edit reaches both.
+/// One func per node by default; `instance` is the only way to share, and then an edit reaches
+/// both.
 #[test]
 fn declarations_are_per_node_unless_a_test_shares_one() {
     let mut g = TestGraph::new();
@@ -83,9 +82,8 @@ fn declared_defaults_seed_bindings_that_later_calls_replace() {
     assert!(g.graph().wiring().binding(port).is_none());
 }
 
-/// The sample fixture wires what its doc claims, and its nodes carry ids
-/// ascending with declaration order — which is what makes the schedule
-/// order every engine test names reproducible.
+/// The sample fixture wires what its doc claims, and its node ids ascend with declaration
+/// order.
 #[test]
 fn sample_wires_five_nodes_in_declaration_order() {
     let g = TestGraph::sample();
@@ -131,9 +129,7 @@ async fn sample_values_reach_the_sink() {
     assert_eq!(moved.run_sinks().await.logs(), ["35"]);
 }
 
-/// `never` makes "this must not run" something the run has to honour: the
-/// node it names panics if reached, while the rest of the fixture is
-/// untouched.
+/// `never` makes the node it names panic if a run reaches it.
 #[tokio::test]
 #[should_panic(expected = "get_a must not run in this fixture")]
 async fn never_panics_when_the_run_reaches_the_node() {

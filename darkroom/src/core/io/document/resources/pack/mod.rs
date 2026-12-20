@@ -2,16 +2,15 @@
 //!
 //! - **Pack Resources copies each file the document reads into its resources folder** and points
 //!   the paths there, as one edit. The folder is the one an archive unpacks into, so a plain
-//!   document reads the copies beside it and a save as an archive bundles them, by the rule that
-//!   bundles every unpacked file a document names. As Blender's Pack Resources
-//!   ([packed data](https://docs.blender.org/manual/en/4.2/files/blend/packed_data.html)), less
-//!   its "packing will happen on the next save": here the copy is the pack.
+//!   document reads the copies beside it and a save as an archive bundles them. As Blender's Pack
+//!   Resources ([packed data](https://docs.blender.org/manual/en/4.2/files/blend/packed_data.html)),
+//!   less its "packing will happen on the next save": here the copy is the pack.
 //! - **A file is read once**: streamed into a temporary file in the folder while it is hashed,
 //!   then renamed to the name its digest gives, or dropped where a copy of it is there.
 //! - **Only a file an input reads is packed**: not a folder, not a path an input writes, and not
-//!   what a ghost holds, as no declaration says it names a file to read, as an export strips it.
-//!   A file past [`MAX_RESOURCE_BYTES`], which no unpack would take, stays where it is, and so does
-//!   one a followed or locked compound reads, which takes no edit.
+//!   what a ghost holds, as no declaration says it names a file to read. A file past
+//!   [`MAX_RESOURCE_BYTES`], which no unpack would take, stays where it is, and so does one a
+//!   followed or locked compound reads, which takes no edit.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -123,7 +122,6 @@ fn reading_inputs<'a>(
     reading
 }
 
-/// Whether `port` is an input that reads one file or several.
 fn reads_files(scope: Scope<'_>, graph: &Graph, port: InputPort) -> bool {
     graph
         .find(port.node_id)

@@ -22,7 +22,6 @@ pub struct Id<T> {
 struct IdRepr(Uuid);
 
 impl<T> Id<T> {
-    /// A random id.
     pub fn unique() -> Self {
         Self::of(Uuid::new_v4())
     }
@@ -35,8 +34,7 @@ impl<T> Id<T> {
         Self::of(Uuid::from_u128(value))
     }
 
-    /// The id a UUID literal spells, for a `const` item: there a malformed literal fails the build
-    /// rather than a run.
+    /// The id a UUID literal spells, for a `const` item, where a malformed literal fails the build.
     ///
     /// # Panics
     /// When `literal` is not a UUID.
@@ -55,7 +53,6 @@ impl<T> Id<T> {
         self.uuid.as_u128()
     }
 
-    /// The id as 32 lowercase hex digits with no separator, written into `buf`: a file name.
     pub fn hex(self, buf: &mut [u8; 32]) -> &str {
         self.uuid.simple().encode_lower(buf)
     }

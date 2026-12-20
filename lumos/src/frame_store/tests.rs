@@ -190,13 +190,12 @@ fn an_unwarped_frames_nulls_become_the_pair_the_combine_gates_on() {
 }
 
 /// A cached frame comes back whole or not at all, in the shape its keep gave it. Its mask returns
-/// with its channels — reusing the channels without it would put the fill under its nulls into the
-/// stack as data on every run after the first — and a frame committed with one is rebuilt when its
-/// flags are gone, rather than read as a frame with no nulls, and one whose plane is shorter than
-/// the shape it was committed with is rebuilt too. A frame of no mask keeps its stratified samples
-/// and one a flat divided its gain's nodes, as planes of their own that a reuse maps and needs;
-/// read back whole it is the image it was decoded to, flat gain and all. Another key finds
-/// nothing: another decode version, decoder, X-Trans pass count or FITS HDU.
+/// with its channels (reusing the channels without it would put the fill under its nulls into the
+/// stack as data), and a frame committed with a mask is rebuilt when its flags are gone or a plane
+/// is shorter than committed. A frame of no mask keeps its stratified samples and one a flat
+/// divided its gain's nodes, as planes a reuse maps. Read back whole it is the image it was
+/// decoded to. Another key (decode version, decoder, X-Trans pass count or FITS HDU) finds
+/// nothing.
 #[test]
 fn a_cached_frame_is_reused_only_whole_and_under_its_key() {
     let dir = TempDir::new("frame_store_cached_quality");

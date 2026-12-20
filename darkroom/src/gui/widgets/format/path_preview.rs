@@ -7,26 +7,19 @@ use std::path::Path;
 
 use crate::gui::path_type::PathType;
 
-/// What a path input's pick button reads: its path type's call to action
-/// while nothing is chosen, a single chosen path's own file name, or how many
-/// files a multi-pick holds.
-///
-/// Rendered on demand rather than assembled into a `String`: the button
-/// records every frame the node does, and the label goes straight into the
-/// record pass's text arena.
+/// What a path input's pick button reads: its path type's call to action while nothing is chosen, a
+/// single chosen path's own file name, or how many files a multi-pick holds. Rendered on demand:
+/// the label goes straight into the record pass's text arena.
 #[derive(Debug)]
 pub(crate) enum PathPreview<'a> {
-    /// Nothing chosen — the prompt for the mode being picked for.
     Prompt(&'static str),
-    /// The chosen path's final component (the whole path when it has none).
     Name(Cow<'a, str>),
-    /// How many non-empty paths a multi-pick holds. Never zero — that reads
-    /// as a [`Prompt`](Self::Prompt).
+    /// How many non-empty paths a multi-pick holds. Never zero, which reads as a
+    /// [`Prompt`](Self::Prompt).
     Count(usize),
 }
 
 impl<'a> PathPreview<'a> {
-    /// The label for a single-path literal.
     pub(crate) fn single(path: &'a str, path_type: PathType) -> Self {
         if path.is_empty() {
             return Self::Prompt(path_type.prompt());
@@ -38,8 +31,8 @@ impl<'a> PathPreview<'a> {
         )
     }
 
-    /// The label for a multi-path literal: a count, since no one file name
-    /// stands for the selection.
+    /// The label for a multi-path literal: a count, since no one file name stands for the
+    /// selection.
     pub(crate) fn multi(paths: &[String]) -> Self {
         match paths.iter().filter(|path| !path.is_empty()).count() {
             0 => Self::Prompt("Choose files…"),
@@ -86,8 +79,8 @@ mod tests {
         assert_eq!(single("", SAVE), "Choose save path…");
         assert_eq!(single("", PathType::Dir), "Choose directory…");
         assert_eq!(single("frames/light-01.raf", FILE), "light-01.raf");
-        // The name is a slice of the path it came from, not a rebuild of it —
-        // which is what keeps a per-frame button label off the heap.
+        // The name is a slice of the path it came from, not a rebuild, which keeps a per-frame
+        // label off the heap.
         assert!(matches!(
             PathPreview::single("frames/light-01.raf", FILE),
             PathPreview::Name(Cow::Borrowed("light-01.raf"))

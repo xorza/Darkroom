@@ -18,9 +18,8 @@ use common::USize2;
 type Op = fn(&mut LinearImage) -> Result<(), OpError>;
 
 /// Every op that changes the samples drops the noise facts that described them: a 128 × 128 RGB
-/// frame with a quantization σ and a mosaic noise leaves each op with neither, and with samples
-/// that differ from the ones it came in with. The background tiles are 16 px, so the frame holds
-/// 64 of them and its gradient is there to remove.
+/// frame with a quantization σ and a mosaic noise leaves each op with neither. The background tiles
+/// are 16 px, so the frame holds 64 of them and its gradient is there to remove.
 #[test]
 fn every_op_drops_the_noise_of_the_samples_it_changed() {
     let desc = PlanarDesc::new((128, 128), ChannelLayout::Rgb);
@@ -83,11 +82,10 @@ fn every_op_drops_the_noise_of_the_samples_it_changed() {
     }
 }
 
-/// Every op that owns a `validate`, at each bound its config can break, so an op added
-/// without the `self.validate()?` prologue the `image_ops` docs describe fails here rather than
-/// panicking somewhere in its kernel. Where an op skips its work at a zero strength or amount,
-/// the row sets that zero too: the config is still rejected, so validation runs before the
-/// shortcut.
+/// Every op that owns a `validate`, at each bound its config can break, so an op added without the
+/// `self.validate()?` prologue fails here rather than panicking in its kernel. Where an op skips
+/// its work at a zero strength or amount, the row sets that zero too, so validation runs before
+/// the shortcut.
 #[test]
 fn every_op_apply_rejects_an_invalid_config() {
     fn rejects(field: &str, apply: impl Fn(&mut LinearImage) -> Result<(), OpError>) {

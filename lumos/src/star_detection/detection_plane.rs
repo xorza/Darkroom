@@ -19,8 +19,8 @@ use crate::star_detection::threshold_mask::threshold_params::ThresholdParams;
 /// Both filters correlate neighbouring pixels, so the σ of their output is not the input's σ
 /// scaled as for white noise: the matched filter on a median-filtered demosaiced plane leaves 2.2
 /// to 2.6 times the σ that scaling predicts, at filter FWHM 2.5 to 6. The mesh measures the σ the
-/// filtered plane has, which holds under any correlation, so a threshold of kσ passes the fraction
-/// of sky it states. SEP thresholds the filtered values, and photutils deblends the convolved data.
+/// filtered plane has, which holds under any correlation. SEP thresholds the filtered values, and
+/// photutils deblends the convolved data.
 #[derive(Debug)]
 pub(crate) struct DetectionPlane {
     pub(crate) values: Pooled<Buffer2<f32>>,

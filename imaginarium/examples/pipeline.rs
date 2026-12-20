@@ -33,15 +33,14 @@ fn main() {
     let mut scratch = GpuImage::new_empty(&gpu, desc).expect("allocate");
 
     // Step 1: rotate. The transform shader cannot read and write one image, so it renders into
-    // `scratch` and the two swap — `main` is always the live one.
+    // `scratch` and the two swap; `main` is always the live one.
     println!("Step 1: rotating...");
     AffineWarp::default()
         .rotate_around(PI / 12.0, center)
         .apply_gpu(&gpu, &main, &mut scratch);
     mem::swap(&mut main, &mut scratch);
 
-    // Step 2: contrast, on the CPU. This is the one step that costs a round trip, and it is
-    // visible in the code rather than hidden behind a backend chooser.
+    // Step 2: contrast, on the CPU: the one step that costs a round trip, visible here.
     println!("Step 2: adjusting contrast (CPU)...");
     let mut cpu = main.to_image(&gpu).unwrap();
     ContrastBrightness::default()

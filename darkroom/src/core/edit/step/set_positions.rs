@@ -17,25 +17,22 @@ pub(crate) struct Move {
     pub(crate) pos: Change<Vec2>,
 }
 
-/// A drag of one or more node bodies and ties in canvas-world coordinates.
-///
-/// A multi-select drag moves the whole group as one undo entry.
+/// A drag of one or more node bodies and ties in canvas-world coordinates, one undo entry.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetPositions {
     /// One entry per member that still had a placement when the step was built, in the drag's
-    /// member order. A member whose item vanished mid-drag is dropped rather than refusing the
-    /// move, so this can be shorter than the intent's members, and empty, which
-    /// [`Reversible::is_noop`] filters out.
+    /// member order. A member whose item vanished mid-drag is dropped, so this can be shorter
+    /// than the intent's members, and empty, which [`Reversible::is_noop`] filters out.
     pub(crate) moves: Vec<Move>,
 }
 
 impl SetPositions {
-    /// Fold `next`, a later frame of the same drag, into this step: keep each
-    /// member's `from` and adopt its latest `to`.
+    /// Fold `next`, a later frame of the same drag, into this step: keep each member's `from` and
+    /// adopt its latest `to`.
     ///
     /// Both frames list members in the drag's order and `next` lists a subset (a member can
-    /// vanish mid-drag but never join), so one walk pairs them. A member `next` no longer
-    /// carries keeps the position this step last gave it.
+    /// vanish mid-drag but never join), so one walk pairs them. A member `next` lacks keeps the
+    /// position this step last gave it.
     pub(crate) fn absorb(&mut self, next: &Self) {
         let mut later = next.moves.iter().peekable();
         for moved in &mut self.moves {

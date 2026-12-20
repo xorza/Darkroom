@@ -1,15 +1,12 @@
 //! Bit-packed 2D buffer for boolean masks.
 //!
-//! Uses 1 bit per element instead of 1 byte, reducing memory by 8x.
-//! Rows are padded to 128-bit boundaries for efficient word-based operations.
-//! `(x, y)` and linear indexing like a dense `Vec<bool>` 2D grid, but bit-packed.
+//! One bit per element, rows padded to 128 bits for word-based operations.
 //!
 //! **Reach for this on per-pixel masks, not per-item ones.** The 8x pays when the mask is
-//! frame-sized and the saving is memory traffic — cosmic-ray holds three at once, 14 MB packed
-//! against 113 MB. It is a straight loss on the masks that count stars or point matches: at 10⁴
-//! elements the packed and unpacked forms both fit L1, so packing recovers no traffic and only adds
-//! a shift and a mask to every read. Measured at +49% on star-detection's O(n²) deduplication and
-//! +82% on registration's fill-scatter-scan, which is why those stay `Vec<bool>`.
+//! frame-sized and the saving is memory traffic: cosmic-ray holds three at once, 14 MB packed
+//! against 113 MB. It loses on masks that count stars or point matches: at 10⁴ elements both forms
+//! fit L1, so packing adds a shift and a mask to every read. Measured at +49% on star-detection's
+//! O(n²) deduplication and +82% on registration's fill-scatter-scan, which stay `Vec<bool>`.
 
 mod dilation;
 
@@ -25,7 +22,7 @@ use glam::USizeVec2;
 
 const BITS_PER_WORD: usize = 64;
 
-/// Row alignment in bits (128 bits = 16 bytes = 2 words).
+/// Row alignment in bits: 16 bytes, 2 words.
 const ROW_ALIGNMENT_BITS: usize = 128;
 
 /// A buffer's row stride in bits, and the words its rows take.
@@ -65,17 +62,15 @@ impl BitLayout {
 
 /// A 2D buffer storing boolean values packed as bits: `u64` words, rows padded to 128 bits.
 ///
-/// **Padding invariant — the bits past each row's width are always clear.** Every constructor and
-/// method keeps them so, which lets a word-wise reader count, compare, smear and visit whole words
-/// with no mask. A writer through [`Self::row_words_mut`] or [`Self::par_rows_mut`] keeps them
-/// clear too: the bits of a row's last pixel word outside [`Self::last_word_mask`], and the words
-/// after it.
+/// **Padding invariant: the bits past each row's width are always clear**, so a word-wise reader
+/// needs no mask. A writer through [`Self::row_words_mut`] or [`Self::par_rows_mut`] keeps them
+/// clear: the bits of a row's last pixel word outside [`Self::last_word_mask`], and the words after
+/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BitBuffer2 {
-    /// Packed bit storage, 64 values per word, each row's padding clear.
     words: Vec<u64>,
     size: USize2,
-    /// Bits per row including padding: the width rounded up to 128.
+    /// Bits per row including padding.
     stride: usize,
 }
 
@@ -97,7 +92,6 @@ impl Scratch for BitBuffer2 {
 }
 
 impl BitBuffer2 {
-    /// The pixels the mask covers.
     pub(crate) const fn size(&self) -> USize2 {
         self.size
     }
@@ -116,7 +110,6 @@ impl BitBuffer2 {
         buffer
     }
 
-    /// The bytes a buffer of `size` allocates, rows padded and all.
     pub(crate) const fn heap_bytes(size: USize2) -> usize {
         BitLayout::of(size).word_count * size_of::<u64>()
     }
@@ -126,7 +119,7 @@ impl BitBuffer2 {
         Self::new_filled(size, false)
     }
 
-    /// A buffer of no pixels, which allocates nothing: what [`Self::clear_to`] sizes.
+    /// A buffer of no pixels, which allocates nothing.
     pub(crate) const fn empty() -> Self {
         Self {
             words: Vec::new(),
@@ -135,8 +128,7 @@ impl BitBuffer2 {
         }
     }
 
-    /// Every bit clear at `size`, in the allocation this buffer already holds when it is large
-    /// enough: a buffer reused for planes of several sizes grows once, to the largest.
+    /// Every bit clear at `size`, reusing the allocation when it is large enough.
     pub(crate) fn clear_to(&mut self, size: USize2) {
         let layout = BitLayout::of(size);
         self.words.clear();
@@ -150,7 +142,7 @@ impl BitBuffer2 {
         self.stride / BITS_PER_WORD
     }
 
-    /// The words of row `y`, padding words included, which are 0.
+    /// The words of row `y`, padding words (0) included.
     #[inline]
     pub(crate) fn row_words(&self, y: usize) -> &[u64] {
         let words_per_row = self.words_per_row();
@@ -171,8 +163,7 @@ impl BitBuffer2 {
         par::chunks_exact_mut(&mut self.words, words_per_row)
     }
 
-    /// The bits of a row's last pixel word that hold pixels: all 64 when the width is a multiple
-    /// of 64.
+    /// The bits of a row's last pixel word that hold pixels.
     #[inline]
     pub(crate) const fn last_word_mask(&self) -> u64 {
         match self.size.width % BITS_PER_WORD {
@@ -214,7 +205,6 @@ impl BitBuffer2 {
         }
     }
 
-    /// Every pixel set to `value`, the padding left clear.
     #[inline]
     pub(crate) fn fill(&mut self, value: bool) {
         if !value || self.words.is_empty() {
@@ -230,7 +220,7 @@ impl BitBuffer2 {
         }
     }
 
-    /// The number of set bits, counted by whole words as the padding holds none.
+    /// The number of set bits.
     #[inline]
     pub(crate) fn count_ones(&self) -> usize {
         self.words
@@ -261,10 +251,10 @@ impl BitBuffer2 {
     /// Fill the mask by testing every pixel, row by row in parallel, accumulating a whole word
     /// before storing it.
     ///
-    /// `predicate` takes the linear pixel index [`Self::get`] takes. It spares a caller converting a
-    /// `Vec<bool>` a `set()` per pixel, a read-modify-write slower than the byte store it replaces,
-    /// and lets one rebuilding a mask every iteration reuse its buffer. A mask made from another
-    /// mask is word-wise instead: [`Self::get`] divides the index back into a position.
+    /// `predicate` takes the linear pixel index [`Self::get`] takes. It spares a `set()` per pixel,
+    /// a read-modify-write slower than a byte store, and lets a caller reuse its buffer. A mask
+    /// made from another mask is better done word-wise, as [`Self::get`] divides the index back
+    /// into a position.
     ///
     /// Every word is stored, padding included, so nothing the previous holder left remains.
     pub(crate) fn fill_from_predicate(&mut self, predicate: impl Fn(usize) -> bool + Sync) {
@@ -284,7 +274,7 @@ impl BitBuffer2 {
         });
     }
 
-    /// Set every bit `other` has set: `self |= other`, a word at a time.
+    /// `self |= other`, a word at a time.
     pub(crate) fn or_with(&mut self, other: &Self) {
         debug_assert_eq!(self.size, other.size, "size mismatch");
         for (word, &other) in self.words.iter_mut().zip(&other.words) {
@@ -292,7 +282,7 @@ impl BitBuffer2 {
         }
     }
 
-    /// Clear every bit `other` has set: `self &= !other`, a word at a time.
+    /// `self &= !other`, a word at a time.
     pub(crate) fn and_not(&mut self, other: &Self) {
         debug_assert_eq!(self.size, other.size, "size mismatch");
         for (word, &other) in self.words.iter_mut().zip(&other.words) {
@@ -301,7 +291,7 @@ impl BitBuffer2 {
     }
 
     /// Whether any pixel of the square `radius` either side of `centre`, clipped to the buffer, is
-    /// set: word by word along each of its rows.
+    /// set.
     pub(crate) fn any_in_square(&self, centre: USizeVec2, radius: usize) -> bool {
         if self.size.width == 0 || self.size.height == 0 {
             return false;
@@ -333,8 +323,7 @@ impl BitBuffer2 {
         })
     }
 
-    /// Call `visit` with the position of every set bit, row by row, skipping each clear word whole
-    /// — a sparse mask costs a pass over its words, not over its pixels.
+    /// Call `visit` with the position of every set bit, row by row, skipping clear words whole.
     pub(crate) fn for_each_set(&self, mut visit: impl FnMut(USizeVec2)) {
         for y in 0..self.size.height {
             for (word_in_row, &word) in self.row_words(y).iter().enumerate() {
@@ -349,8 +338,7 @@ impl BitBuffer2 {
     }
 
     /// Dilate in place by a disk of `radius`: a pixel is set when a set pixel lies within Euclidean
-    /// distance `radius` of it. `scratch`, of any contents and this buffer's size, holds the source
-    /// while the buffer is rewritten.
+    /// distance `radius` of it. `scratch`, of this buffer's size, holds the source meanwhile.
     ///
     /// `radius` is at most 63. A disk rather than a square, as `dilation::dilate_mask` says.
     pub(crate) fn dilate(&mut self, radius: usize, scratch: &mut Self) {
@@ -375,7 +363,6 @@ mod internals {
     use crate::bit_buffer2::BitBuffer2;
 
     impl BitBuffer2 {
-        /// Every bit in row-major order, padding skipped.
         pub(crate) fn iter(&self) -> impl Iterator<Item = bool> + '_ {
             (0..self.size.pixel_count()).map(|idx| self.get(idx))
         }
@@ -392,7 +379,6 @@ mod internals {
             self.words.as_ptr()
         }
 
-        /// Whether every row's padding bits are zero, as the type holds them.
         pub(crate) fn padding_is_clear(&self) -> bool {
             if self.size.width == 0 {
                 return true;

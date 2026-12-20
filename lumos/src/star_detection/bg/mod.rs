@@ -1,8 +1,7 @@
 //! Background estimation for star detection.
 //!
-//! Estimates the sky background using a tiled approach with sigma-clipped statistics, then
-//! interpolates using the mesh's natural bicubic spline to create a C²-continuous background map
-//! (matching SExtractor/SEP).
+//! Sigma-clipped tile statistics, interpolated by the mesh's natural bicubic spline into a
+//! C²-continuous background map (matching SExtractor/SEP).
 
 pub(crate) mod bg_estimate;
 pub(crate) mod sky_noise;

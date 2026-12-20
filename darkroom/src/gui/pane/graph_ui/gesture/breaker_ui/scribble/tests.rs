@@ -3,8 +3,7 @@ use scenarium::{EventPort, PortId};
 
 use super::*;
 
-/// A scribble started at `p`, as `BreakerUi::input` starts one; everything below is about the
-/// polyline rather than the gesture that drives it.
+/// A scribble started at `p`, as `BreakerUi::input` starts one.
 fn scribble_at(p: Vec2) -> Scribble {
     let mut s = Scribble::default();
     s.restart(p);
@@ -13,9 +12,8 @@ fn scribble_at(p: Vec2) -> Scribble {
 
 #[test]
 fn begin_frame_clears_every_broken_collection() {
-    // A target crossed once mid-drag must not stay marked after the scribble
-    // moves away, or the release severs it anyway: `begin_frame` is the one
-    // place all three collections clear.
+    // A target crossed once mid-drag must not stay marked after the scribble moves away, or the
+    // release severs it anyway; `begin_frame` clears all three collections.
     let mut b = scribble_at(Vec2::ZERO);
     let node = NodeId::from_u128(1);
     b.broken.push(InputPort::new(node, PortId::new(1)));
@@ -34,8 +32,8 @@ fn begin_frame_clears_every_broken_collection() {
 
 #[test]
 fn add_point_skips_short_segments() {
-    // Samples below MIN_POINT_DISTANCE on screen are dropped — a slow drag
-    // that crawls 1px/frame must not accumulate one point per frame.
+    // Samples below MIN_POINT_DISTANCE on screen are dropped, so a slow drag that crawls 1px/frame
+    // does not accumulate one point per frame.
     let mut b = scribble_at(Vec2::ZERO);
     b.add_point(Vec2::new(1.0, 0.0), 1.0);
     b.add_point(Vec2::new(2.0, 0.0), 1.0);
@@ -54,11 +52,10 @@ fn add_point_skips_short_segments() {
 
 #[test]
 fn add_point_caps_total_length() {
-    // Past MAX_BREAKER_LENGTH the last segment is clamped and further pushes
-    // are no-ops. From 0, a push to (3000, 0) has seg = 3000 > remaining =
-    // 2000, so t = 2000/3000. That rounds up to 0.66666669 in f32, and
-    // 3000 · t = 2000.00006 is closer to 2000 than to the next f32 (2000.000122),
-    // so the clamped point lands at exactly (2000, 0).
+    // Past MAX_BREAKER_LENGTH the last segment is clamped and further pushes are no-ops. From 0, a
+    // push to (3000, 0) has seg = 3000 > remaining = 2000, so t = 2000/3000. That rounds up to
+    // 0.66666669 in f32, and 3000 · t = 2000.00006 is closer to 2000 than to the next f32
+    // (2000.000122), so the clamped point lands at exactly (2000, 0).
     let mut b = scribble_at(Vec2::ZERO);
     b.add_point(Vec2::new(3000.0, 0.0), 1.0);
     assert_eq!(b.points, [Vec2::ZERO, Vec2::new(MAX_BREAKER_LENGTH, 0.0)]);
@@ -73,8 +70,8 @@ fn add_point_caps_total_length() {
     assert_eq!(far.length, 300.0);
 }
 
-/// A polyline crosses a wire only when one of its segments properly crosses
-/// one of the wire's chords.
+/// A polyline crosses a wire only when one of its segments properly crosses one of the wire's
+/// chords.
 #[test]
 fn intersects_wire_finds_a_proper_crossing() {
     let straight = Wire {
@@ -110,11 +107,8 @@ fn intersects_wire_finds_a_proper_crossing() {
 }
 
 /// A finished gesture leaves its buffers for the next one instead of returning them to the
-/// allocator.
-///
-/// 49 samples 10 units apart are clear of `MIN_POINT_DISTANCE` (4), so every one is kept, and
-/// 490 total is well under `MAX_BREAKER_LENGTH` (2000), so none is clamped away: 50 points
-/// including the start.
+/// allocator. 49 samples 10 units apart are clear of `MIN_POINT_DISTANCE` (4) and 490 total is
+/// under `MAX_BREAKER_LENGTH` (2000), so all 50 points including the start are kept.
 #[test]
 fn restarting_a_scribble_keeps_the_buffer_the_last_one_grew() {
     let mut s = scribble_at(Vec2::ZERO);
@@ -139,9 +133,8 @@ fn restarting_a_scribble_keeps_the_buffer_the_last_one_grew() {
     assert_eq!(s.length, 0.0, "with the length accumulator back to zero");
 }
 
-/// The bounding-box rejection only skips work: over targets placed all
-/// around a zigzag scribble — clear of its box, touching its edges exactly,
-/// and across it — every answer equals the segment tests run alone.
+/// The bounding-box rejection only skips work: over targets clear of a zigzag scribble's box,
+/// touching its edges exactly, and across it, every answer equals the segment tests run alone.
 #[test]
 fn the_box_rejection_answers_as_the_segment_tests_do() {
     let mut b = scribble_at(Vec2::new(0.0, 0.0));
@@ -165,8 +158,8 @@ fn the_box_rejection_answers_as_the_segment_tests_do() {
             .any(|chord| b.segments().any(|segment| segments::cross(chord, segment)))
     };
 
-    // Corners on a grid from well outside the box to well inside it, with the
-    // box's own edges (-10, 0, 30, 80) among the coordinates.
+    // Corners on a grid from well outside the box to well inside it, with the box's own edges
+    // (-10, 0, 30, 80) among the coordinates.
     let coords = [-30.0, -10.0, 0.0, 15.0, 30.0, 50.0, 80.0, 100.0];
     let (mut rect_hits, mut cubic_hits) = (0, 0);
     for &x in &coords {
@@ -197,14 +190,13 @@ fn the_box_rejection_answers_as_the_segment_tests_do() {
             cubic_hits += usize::from(brute_wire(&wire));
         }
     }
-    // Both kinds of answer occur, so the sweep tests the rejection and the
-    // segment tests behind it alike.
+    // Both kinds of answer occur, so the sweep tests the rejection and the segment tests alike.
     assert!(rect_hits > 0 && rect_hits < coords.len() * coords.len());
     assert!(cubic_hits > 0 && cubic_hits < coords.len() * coords.len());
 }
 
-/// A level wire from (0, 0) to (200, 0) has its middle sample at x = 100 exactly, the point two
-/// of its chords share; a scribble straight through it cuts the wire, as one beside it does.
+/// A level wire from (0, 0) to (200, 0) has its middle sample at x = 100 exactly, the point two of
+/// its chords share; a scribble straight through it cuts the wire, as one beside it does.
 #[test]
 fn a_scribble_through_a_sample_point_cuts_the_wire() {
     let level = Wire::new(Vec2::ZERO, Vec2::new(200.0, 0.0));

@@ -21,10 +21,8 @@ use crate::gui::dialogs::{DialogFallback, Dialogs, NativeDialogFlag};
 
 pub use crate::gui::dialogs::DialogAnswer;
 
-/// What a window launch opens and shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunConfig {
-    /// The command-line argument, if there was one.
     pub document: Option<PathBuf>,
     /// The diagnostics painted over the editor; none by default, in every build.
     pub overlay: DebugOverlayConfig,
@@ -47,7 +45,6 @@ pub fn run_driven(
     run_with(config, PreferencesStore::Memory, serve)
 }
 
-/// The window on the preferences `store` holds, its link handed to `serve`.
 fn run_with(
     config: RunConfig,
     store: PreferencesStore,
@@ -104,11 +101,10 @@ fn load_icon() -> Image {
     Image::from_png(ICON_PNG).expect("the embedded icon decodes, as a test holds")
 }
 
-/// The process's logging: `RUST_LOG`-filtered lines on stderr, and the warnings and errors of
-/// every thread in `ring`, for a driver to report. Without `RUST_LOG`, `info` less `rmcp`'s,
-/// which logs each step of a session's handshake and close at `info`, and keeps its warnings. A
-/// second call leaves the first logger in place. Then logs how LibRaw was built, which its build
-/// script leaves out of the build output.
+/// The process's logging: `RUST_LOG`-filtered lines on stderr, and the warnings and errors of every
+/// thread in `ring`, for a driver to report. Without `RUST_LOG`, `info` less `rmcp`'s per-step
+/// handshake logs, keeping its warnings. A second call leaves the first logger in place. Then logs
+/// how LibRaw was built, which its build script leaves out of the build output.
 pub fn init_tracing(ring: Option<&LogRing>) {
     Logger::install_from_env("info,rmcp=warn", LogOutput::Stderr, ring.cloned());
     tracing::info!(openmp = libraw::OPENMP, "libraw tiled decoders");

@@ -10,7 +10,6 @@ use crate::star_detection::deblend::region::Region;
 /// frame after the first allocates nothing here.
 #[derive(Debug, Default)]
 pub(crate) struct DeblendBuffers {
-    /// The pixels of the component being deblended.
     pub(crate) pixels: ComponentPixels,
     /// Local-maxima candidates of one component, before they are ranked.
     pub(crate) maxima: Vec<Pixel>,
@@ -18,9 +17,7 @@ pub(crate) struct DeblendBuffers {
     pub(crate) peaks: Vec<Pixel>,
     /// Which pixels of the component hold a kept local maximum.
     pub(crate) occupied: Vec<bool>,
-    /// The per-peak boxes and areas of that split.
     pub(crate) assignment: Assignment,
-    /// The multi-threshold deblender's working sets.
     pub(crate) tree: TreeBuffers,
     /// The regions this worker's components split into, gathered across them.
     pub(crate) regions: Vec<Region>,
@@ -34,10 +31,9 @@ pub(crate) struct DeblendBuffers {
 const PIXEL_BYTES: usize = 41;
 
 impl DeblendBuffers {
-    /// The component pixels a set keeps room for from one component to the next: a star's
-    /// component is far smaller. A set that grew past it for a larger one, a galaxy or a nebula,
-    /// gives the room back after it ([`Self::release`]), so the largest component a frame holds
-    /// does not stay in the pool for the run.
+    /// The component pixels a set keeps room for between components; a star's component is far
+    /// smaller. A set that grew past it for a galaxy or a nebula gives the room back
+    /// ([`Self::release`]), so the largest component of a frame does not stay in the pool.
     pub(crate) const KEPT_PIXELS: usize = 4096;
 
     /// The bytes a set keeps between components of a frame of `pixels` at most: room for
@@ -68,9 +64,8 @@ mod tests {
     use common::USizeRect2;
     use glam::USizeVec2;
 
-    /// A set that grew to a component of a million pixels gives the room back to
-    /// [`DeblendBuffers::KEPT_PIXELS`] of them, in every vector of each pixel, and keeps the
-    /// regions it gathered.
+    /// A set that grew to a million pixels gives the room back to [`DeblendBuffers::KEPT_PIXELS`],
+    /// keeping the regions it gathered.
     #[test]
     fn a_released_set_keeps_room_for_a_star_and_its_regions() {
         let mut buffers = DeblendBuffers::default();

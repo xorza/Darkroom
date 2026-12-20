@@ -9,7 +9,6 @@ use lumos::{
 
 use crate::astro::config::preset::Preset;
 
-/// Lumos's star-detection presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
 #[config(type_id = "5f3563ab-f65d-4ed2-99ad-c63b9d3377ba")]
 pub(crate) enum DetectionPreset {
@@ -33,7 +32,6 @@ impl Preset for DetectionPreset {
     }
 }
 
-/// Lumos's registration presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
 #[config(type_id = "7f6cfead-d076-4529-9a11-5f4da539168d")]
 pub(crate) enum RegistrationPreset {
@@ -78,8 +76,7 @@ impl Default for DetectionKnobs {
 }
 
 impl DetectionKnobs {
-    /// The knobs of `config`, a config that runs a matched filter: the fields the editor offers,
-    /// the rest left behind.
+    /// The knobs of `config`, a config that runs a matched filter; the rest are left behind.
     const fn of(config: &StarDetectionConfig) -> Self {
         Self {
             sigma_threshold: config.extraction.sigma_threshold,
@@ -107,10 +104,8 @@ impl From<DetectionKnobs> for StarDetectionConfig {
     }
 }
 
-/// The registration knobs the editor offers. `sip_enabled` stands in for the
-/// SIP correction of the model the editor fits, chosen by `Auto` either way:
-/// on means [`TransformModel::WithSip`] with the default SIP fit, off
-/// [`TransformModel::Plain`].
+/// The registration knobs the editor offers. `sip_enabled` on means
+/// [`TransformModel::WithSip`] with the default SIP fit, off [`TransformModel::Plain`].
 #[derive(Debug, Clone, Introspect)]
 #[config(
     type_id = "63cd4de9-b82f-4829-bea5-391da64e296f",
@@ -132,7 +127,6 @@ impl Default for RegistrationKnobs {
 }
 
 impl RegistrationKnobs {
-    /// The knobs of `config`: the fields the editor offers, the rest left behind.
     const fn of(config: &RegistrationConfig) -> Self {
         Self {
             max_stars: config.matching.max_stars,
@@ -162,9 +156,7 @@ impl From<RegistrationKnobs> for RegistrationConfig {
     }
 }
 
-/// Which combination [`CombineKnobs`] builds. A [`Combine`] carries each
-/// method's parameters in its own shape, so the editor picks the method here
-/// and supplies the one shared parameter — `sigma` — as its own field.
+/// Which combination [`CombineKnobs`] builds; the shared `sigma` is its own field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
 #[config(
     type_id = "0ac16ec1-4a1e-48e9-aff5-17df1ff645bc",
@@ -190,8 +182,7 @@ impl Preset for CombineMethodChoice {
     }
 }
 
-/// How much each light counts in the combine: lumos's [`Weighting`], less the
-/// manual weights a graph has no frame list to give.
+/// Lumos's [`Weighting`], less the manual weights a graph has no frame list to give.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
 #[config(type_id = "a1f9be81-a6f8-44a6-b9c4-7a558e98d1df", name = "Weighting")]
 pub(crate) enum WeightingChoice {
@@ -208,9 +199,8 @@ impl From<WeightingChoice> for Weighting {
     }
 }
 
-/// The frame-combination knobs the editor offers. `sigma` is read only by the
-/// two rejecting methods; `normalization` and `weighting` are the lights'
-/// policy, whatever the method.
+/// The frame-combination knobs the editor offers. `sigma` is read only by the two rejecting
+/// methods.
 #[derive(Debug, Clone, Introspect)]
 #[config(type_id = "843bff16-61ec-47db-9a86-64bb53c9c1cc", name = "Combine")]
 pub(crate) struct CombineKnobs {
@@ -297,8 +287,7 @@ mod tests {
         assert_eq!(restored.max_rms_error_px, 0.75);
     }
 
-    /// The one knob that stands for a whole sub-config rather than a field:
-    /// on restores the default SIP fit, off leaves none.
+    /// The one knob that stands for a whole sub-config: on restores the default SIP fit.
     #[test]
     fn registration_sip_flag_stands_for_the_whole_sub_config() {
         let without = RegistrationConfig {
@@ -316,9 +305,8 @@ mod tests {
         assert!(on.model.sip().is_some());
     }
 
-    /// Each choice builds the combination it names, `sigma` reaches the two
-    /// methods that reject on it, and the policy knobs reach the lights'
-    /// normalization and weighting, which default to [`StackConfig::light`]'s.
+    /// Each choice builds its combination, `sigma` reaches the two rejecting methods, and the
+    /// policy knobs reach the lights' normalization and weighting.
     #[test]
     fn each_combine_knob_reaches_its_field() {
         let knobs = |method| CombineKnobs {

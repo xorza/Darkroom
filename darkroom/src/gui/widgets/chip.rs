@@ -11,11 +11,10 @@ use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
 
 /// One square chip button riding a group pill: an opaque rounded chip whose icon is painted by a
-/// caller closure in the ink the chip's state resolves, with a hover tooltip. Momentary by
-/// default — neutral fill lifting on hover, a muted glyph that lights in the chip's ink under the
-/// pointer; [`selected`](Self::selected) shows its on state, a wash of its ink under a glyph in
-/// that ink, as an [`IconButton`]'s is. Builder chain ending in [`show`](Self::show), like a
-/// palantir widget.
+/// caller closure in the ink the chip's state resolves, with a hover tooltip. Momentary by default:
+/// a neutral fill lifting on hover, a muted glyph that lights in the chip's ink under the pointer.
+/// [`selected`](Self::selected) shows its on state, as an [`IconButton`]'s does. Builder chain
+/// ending in [`show`](Self::show), like a palantir widget.
 ///
 /// [`IconButton`]: crate::gui::widgets::icon_button::IconButton
 #[derive(Debug)]
@@ -53,15 +52,13 @@ impl Chip {
         }
     }
 
-    /// Whether the chip shows its on state: a wash of its ink under a glyph in it. Default
-    /// `false`, a momentary action chip.
+    /// Whether the chip shows its on state: a wash of its ink under a glyph in it. Default `false`.
     pub(crate) const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
     }
 
-    /// Glyph ink while off, at rest and under the pointer. Default: the muted ink, lighting in
-    /// the chip's ink under the pointer.
+    /// Glyph ink while off. Default: the muted ink, lighting in the chip's ink under the pointer.
     pub(crate) const fn idle_glyph(mut self, color: RgbaF32) -> Self {
         self.idle_glyph = Some(color);
         self
@@ -74,7 +71,6 @@ impl Chip {
         self
     }
 
-    /// [`Self::show`] with `icon` centered in the button.
     pub(crate) fn show_icon(self, ui: &mut Ui, theme: &Theme, icon: Icon) -> bool {
         let toolbar = theme.icon.toolbar;
         self.show(ui, theme, |ui, _, color| {
@@ -83,9 +79,7 @@ impl Chip {
         })
     }
 
-    /// Draw the chip: state-dependent fill, the icon painted in the toolbar icon box by
-    /// `draw_glyph` in the state's ink, and the hover tooltip. Returns whether it was clicked
-    /// this frame.
+    /// Draw the chip; returns whether it was clicked this frame.
     pub(crate) fn show(
         self,
         ui: &mut Ui,

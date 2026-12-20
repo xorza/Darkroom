@@ -8,20 +8,18 @@ use scenarium::{ConstValue, DynamicValue, InputDecl};
 
 use crate::config_node::{ConfigValue, config_data_type};
 
-/// A config family offered as presets. A pick expands into [`Self::Config`],
-/// what the node runs with; a wired detailed config holds [`Self::Knobs`],
-/// which converts into the same.
+/// A config family offered as presets. A pick expands into [`Self::Config`], what the node runs
+/// with; a wired detailed config holds [`Self::Knobs`], which converts into the same.
 pub(crate) trait Preset: IntrospectEnum + Copy + 'static {
     /// What a wired detailed config carries.
     type Knobs: Introspect + Clone + fmt::Debug + Send + Sync + 'static + Into<Self::Config>;
     /// What the node runs with.
     type Config;
 
-    /// The config this pick stands for.
     fn config(self) -> Self::Config;
 
-    /// The input: a detailed config's wire type, with the picks as its
-    /// constants and the first as its default.
+    /// The input: a detailed config's wire type, with the picks as constants, the first the
+    /// default.
     fn input(name: &str) -> InputDecl {
         let variants = Self::VARIANTS
             .iter()

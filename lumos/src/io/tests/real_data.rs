@@ -1,7 +1,5 @@
-//! Tests that read the calibration image set rather than synthetic pixels.
-//!
-//! Kept apart from the rest of `io`'s tests so the decoder-facing imports they need are
-//! gated once, at the module, instead of one `cfg` per `use` in a file that is mostly feature-free.
+//! Tests that read the calibration image set rather than synthetic pixels, kept apart so the
+//! decoder-facing imports they need are gated once, at the module.
 
 use common::internals;
 

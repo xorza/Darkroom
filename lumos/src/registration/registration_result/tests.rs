@@ -65,7 +65,6 @@ fn result_keeps_matches_and_derives_diagnostics() {
     assert_eq!(result.rms_error_px().to_bits(), expected_rms.to_bits());
 }
 
-/// The result hands out the warp it was built from, borrowed or taken whole.
 #[test]
 fn the_result_hands_out_its_warp() {
     let transform = Transform::translation(DVec2::new(5.0, -3.0));

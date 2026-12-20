@@ -1,7 +1,6 @@
 //! Shared layout for floating view toolbars: the group pill the
-//! [`Chip`](crate::gui::widgets::chip::Chip) buttons ride on. Used by the
-//! graph canvas toolbar and the image viewer's control panel; each caller
-//! keeps its own glyphs and toggle color policy.
+//! [`Chip`](crate::gui::widgets::chip::Chip) buttons ride on, used by the graph canvas toolbar and
+//! the image viewer's control panel.
 
 use palantir::{Configure, Panel, Sense, Separator, SizeSpec, Spacing, Ui};
 

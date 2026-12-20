@@ -69,7 +69,6 @@ impl Offscreen {
         f(&mut self.app, self.harness.ui())
     }
 
-    /// The harness and its app, as palantir's driver verbs take them.
     pub(crate) fn session(&mut self) -> HarnessSession<'_, App> {
         self.harness.session(&mut self.app)
     }
@@ -100,9 +99,9 @@ impl Offscreen {
             .map_err(|error| DriverError::played("the device loss", error))
     }
 
-    /// Play `action`, as palantir's harness plays it, settling after each step it takes, the
-    /// previews converting included ([`App::is_busy`](palantir::App::is_busy)). A step that quits
-    /// the editor ends with [`DriverError::Quit`].
+    /// Play `action` as palantir's harness plays it, settling after each step, the previews
+    /// converting included ([`App::is_busy`](palantir::App::is_busy)). A step that quits the
+    /// editor ends with [`DriverError::Quit`].
     pub(crate) fn play(&mut self, action: &Play) -> Result<u32, DriverError> {
         let played = self
             .painting_session()?
@@ -117,7 +116,7 @@ impl Offscreen {
     }
 
     /// Refuse to go on once the editor asked to quit, as File ▸ Quit and Ctrl+Q do: its window
-    /// closes then, and the session a driver runs ends with it.
+    /// closes then.
     pub(crate) fn running(&self) -> Result<(), DriverError> {
         if self.quit() {
             Err(DriverError::Quit)
@@ -134,15 +133,13 @@ impl Offscreen {
         self.harness.has_pending_wake()
     }
 
-    /// Sleep until background work wakes the app or `timeout` passes.
     pub(crate) fn wait_wake(&self, timeout: Duration) {
         self.harness.wait_for_wake(timeout);
     }
 
     /// Open the absolute `document`, or a new document for none, in place of the open one, as the
-    /// window's open does but discarding unsaved edits, which no one but the driver made here. An
-    /// editor that quit launches again first: a window that quit is gone, and this one has no
-    /// person to lose it.
+    /// window's open does but discarding unsaved edits, which only the driver made. An editor that
+    /// quit launches again first.
     pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<(), DriverError> {
         if self.quit() {
             self.app = launch(self.harness.ui_mut());
@@ -154,10 +151,10 @@ impl Offscreen {
         Ok(())
     }
 
-    /// palantir's settle: frames until one asks no repaint, no screenshot is on its way back from
-    /// the device, no wake waits and no preview converts, bounded in frames and, for a conversion,
-    /// in real time. A frame that quits the editor ends the step with [`DriverError::Quit`]: every
-    /// step ends here, so no call goes on past a quit, whatever it guards at its start.
+    /// palantir's settle: frames until one asks no repaint, no screenshot is on its way back, no
+    /// wake waits and no preview converts, bounded in frames and, for a conversion, in real time.
+    /// A frame that quits the editor ends the step with [`DriverError::Quit`]: every step ends
+    /// here, so no call goes on past a quit.
     pub(crate) fn settle(&mut self, step: &str) -> Result<u32, DriverError> {
         let settled = self.painting_session()?.settle();
         self.running()?;
@@ -183,7 +180,6 @@ fn open_gpu(display: DisplayKind, size: UVec2) -> Result<Option<Gpu>, DriverErro
     Ok(Some(gpu))
 }
 
-/// An app on an empty document.
 fn launch(ui: &mut Ui) -> App {
     App::new(
         ui,

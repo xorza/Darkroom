@@ -13,10 +13,8 @@ use crate::u8x32::{U8_LANES, U8x32};
 use crate::u16x16::{U16_LANES, U16x16};
 
 /// A zero-sized token proving the CPU supports this instruction set. It constructs vectors, whose
-/// methods combine them.
-///
-/// Default methods define composite operations lane by lane. `Portable` uses them directly. Tests
-/// compare each hardware override against that definition.
+/// methods combine them. Default methods define composite operations lane by lane; `Portable` uses
+/// them directly and tests compare each hardware override against them.
 pub trait Isa: Copy + Debug {
     type F32: F32x8<F64 = Self::F64, I32 = Self::I32>;
     type F64: F64x4;
@@ -122,8 +120,8 @@ pub trait Isa: Copy + Debug {
     fn round_clamped_f32_to_i32(self, values: Self::F32, high: Self::F32) -> Self::I32;
 
     /// The lanes of `ints`, in order, each in `[0, 255]`, as bytes. A lane outside it breaks the
-    /// contract, which `Portable` asserts in a debug build; the other Isas then give an
-    /// unspecified value. Each Isa narrows with its cheapest instruction.
+    /// contract, which `Portable` asserts in a debug build; the other Isas then give an unspecified
+    /// value.
     fn narrow_i32_to_u8(self, ints: [Self::I32; 4]) -> Self::U8;
 
     /// [`Self::round_clamped_f64_to_i32`] of `f64s`, in order, as words; `high` is at most 65535.
@@ -246,7 +244,6 @@ pub trait Isa: Copy + Debug {
         self.load_f32(&idx.to_array().map(|idx| lookup_lane(table, last, idx)))
     }
 
-    /// The [`F32_LANES`] samples of `samples` from `start`.
     #[inline(always)]
     fn load_f32_at(self, samples: &[f32], start: usize) -> Self::F32 {
         self.load_f32(

@@ -1,7 +1,6 @@
 //! Configuration types for star detection.
 //!
-//! This module defines the composed [`StarDetectionConfig`] and stage-specific configuration types
-//! used by the star detection pipeline.
+//! The composed [`StarDetectionConfig`] and the stage-specific configuration types it holds.
 
 use std::num::NonZeroUsize;
 
@@ -60,10 +59,9 @@ impl StarDetectionConfig {
         Ok(())
     }
 
-    /// Settings for wide stars, FWHM 5–8 px: oversampled seeing — a long focal length over small
-    /// pixels spreads a star over more of them — or a fast optic whose coma and field curvature
-    /// widen and elongate the stars toward the field's edge. Uses relaxed eccentricity filtering,
-    /// auto FWHM estimation from a 6 px start, and larger area and edge limits.
+    /// Settings for wide stars, FWHM 5–8 px: oversampled seeing, or a fast optic whose coma and
+    /// field curvature widen and elongate stars toward the field's edge. Uses relaxed eccentricity
+    /// filtering, auto FWHM estimation from a 6 px start, and larger area and edge limits.
     pub fn wide_field() -> Self {
         Self {
             fwhm: FwhmConfig {
@@ -85,9 +83,8 @@ impl StarDetectionConfig {
     }
 
     /// Settings for compact stars, FWHM 2–4 px: critically sampled, Nyquist PSFs of symmetric
-    /// profile, as a focal length matched to the seeing gives — a shorter one over the same pixels
-    /// spreads a star over fewer. Uses Gaussian centroid fitting for maximum precision, stricter
-    /// eccentricity and roundness filtering, and a higher SNR threshold to build a clean catalog.
+    /// profile. Uses Gaussian centroid fitting for maximum precision, stricter eccentricity and
+    /// roundness filtering, and a higher SNR threshold to build a clean catalog.
     pub fn high_resolution() -> Self {
         Self {
             fwhm: FwhmConfig {
@@ -113,11 +110,9 @@ impl StarDetectionConfig {
         }
     }
 
-    /// Crowded field settings (globular clusters, dense star fields).
-    ///
-    /// Enables SExtractor-style multi-threshold deblending (32 sub-thresholds)
-    /// with low contrast threshold to separate close blends. Uses iterative
-    /// background refinement to re-estimate background after masking sources.
+    /// Crowded field settings (globular clusters, dense star fields): SExtractor-style
+    /// multi-threshold deblending (32 sub-thresholds) with a low contrast threshold, and iterative
+    /// background refinement after masking sources.
     pub fn crowded_field() -> Self {
         Self {
             bg: BgConfig {
@@ -148,11 +143,9 @@ impl StarDetectionConfig {
         }
     }
 
-    /// Maximum centroid precision settings for ground-based astrophotography.
-    ///
-    /// Optimized for sub-pixel astrometric accuracy. Uses Moffat PSF fitting
-    /// (beta=2.5) which models atmospheric seeing wings better than Gaussian.
-    /// Local annulus background subtraction handles nebulosity near stars.
+    /// Maximum centroid precision for ground-based astrophotography: Moffat PSF fitting (beta=2.5)
+    /// models atmospheric seeing wings better than Gaussian, and local annulus background
+    /// subtraction handles nebulosity near stars.
     pub fn precise_ground() -> Self {
         Self {
             bg: BgConfig {

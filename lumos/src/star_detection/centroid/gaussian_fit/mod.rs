@@ -4,13 +4,12 @@
 //! `f(x, y) = A·exp(−½(a·dx² + 2b·dx·dy + c·dy²)) + B`, with `a·c − b² > 0`, integrated over each
 //! pixel.
 //!
-//! The inverse covariance rather than `(σx, σy, θ)`: it has no angle to wrap, and no angle at all
-//! to be undefined when the star is round — `b = 0, a = c` is an ordinary point of the parameter
-//! space, where `θ` would be degenerate and its derivative zero. The principal widths and the
-//! eccentricity follow from `(a, b, c)` after the fit.
+//! The inverse covariance rather than `(σx, σy, θ)`: it has no angle to wrap, and none to be
+//! undefined for a round star, where `b = 0, a = c` is an ordinary point of the parameter space
+//! but `θ` is degenerate. The principal widths and the eccentricity follow from `(a, b, c)`.
 //!
-//! Uses f64 throughout the fitting pipeline for numerical stability. Each fit reports its
-//! position's standard error, from `(JᵀWJ)⁻¹·χ²/(n − p)`, rather than a fixed accuracy.
+//! All arithmetic is f64 for numerical stability. Each fit reports its position's standard error,
+//! from `(JᵀWJ)⁻¹·χ²/(n − p)`, rather than a fixed accuracy.
 
 mod simd;
 
@@ -30,30 +29,25 @@ use crate::star_detection::centroid::stamp::{FitInputs, StampFit};
 use crate::star_detection::centroid::{profile_problem, stamp};
 use ::simd::Kernel;
 
-/// A converged 2D Gaussian fitted to one star stamp: where its centre landed and its
-/// shape. Build one with [`GaussianFit::new`].
+/// A converged 2D Gaussian fitted to one star stamp. Build one with [`GaussianFit::new`].
 #[derive(Debug, Clone, Copy)]
 pub(super) struct GaussianFit {
     pub(super) pos: DVec2,
-    /// The profile's covariance, in px².
     pub(super) covariance: Cov2,
     /// `√((σ_x² + σ_y²)/2)` of `pos`, from the fit's `(JᵀWJ)⁻¹·χ²/(n − p)`.
     pub(super) pos_sigma: f64,
-    /// Diagnostics only tests read, to check LM convergence against synthetic ground truth: gated,
-    /// so a release build neither stores them nor runs the arithmetic that fills them.
+    /// Diagnostics only tests read, gated so a release build neither stores them nor runs the
+    /// arithmetic that fills them.
     #[cfg(test)]
     debug: internals::GaussianFitDebug,
 }
 
-/// The elliptical Gaussian for L-M optimization (7 parameters):
-/// `[x0, y0, amplitude, a, b, c, bg]`.
+/// The elliptical Gaussian for L-M optimization, `[x0, y0, amplitude, a, b, c, bg]`.
 #[derive(Debug)]
 struct Gaussian2D {
-    /// The σ the fit may take, in px.
     sigma: RangeInclusive<f64>,
     /// The smallest amplitude the fit may take; see `stamp::min_amplitude`.
     min_amplitude: f64,
-    /// The midpoint until [`StampFit::fit`] sets the order the profile needs.
     quadrature: PixelQuadrature,
 }
 
@@ -77,8 +71,7 @@ impl Gaussian2D {
     /// The largest `|b|` beside `a` and `c` within [`Self::curvature_range`] that keeps both
     /// eigenvalues `½(a + c) ± √(¼(a − c)² + b²)` in it: `b² ≤ (K − a)(K − c)` bounds the larger
     /// by `K`, and `b² ≤ (a − k)(c − k)` the smaller by `k > 0`, which keeps the matrix definite.
-    /// [`LmModel::constrain`] holds the fit there, so a fit pinned at it is told apart from a free
-    /// one.
+    /// [`LmModel::constrain`] holds the fit there, which tells a fit pinned at it from a free one.
     fn max_cross_term(&self, a: f64, c: f64) -> f64 {
         let curvature = self.curvature_range();
         let (k, big_k) = (*curvature.start(), *curvature.end());
@@ -116,7 +109,7 @@ impl LmModel<7> for Gaussian2D {
 
     /// Amplitude at least `min_amplitude`, and the principal widths within
     /// [`Gaussian2D::curvature_range`]: `a` and `c` within it, then `b` within
-    /// [`Gaussian2D::max_cross_term`], so every step leaves a profile that is a Gaussian.
+    /// [`Gaussian2D::max_cross_term`], so every step leaves a Gaussian profile.
     #[inline]
     fn constrain(&self, params: &mut [f64; 7]) {
         let curvature = self.curvature_range();
@@ -155,8 +148,8 @@ impl GaussianFit {
     /// `inputs.noise` is set, each pixel is weighted by `1/σ²` from the CCD noise model so the
     /// shot-noisy bright core doesn't bias the fit; `None` is a plain unweighted fit.
     ///
-    /// `None` also when the stamp falls outside the frame, holds too few pixels to constrain seven
-    /// parameters, or the fit lands somewhere the data did not support: a centre that wandered off
+    /// `None` also when the stamp falls outside the frame, holds too few pixels for seven
+    /// parameters, or the fit lands where the data did not support it: a centre that wandered off
     /// ([`profile_problem::fit_is_plausible`]), or an amplitude or shape pinned at one of
     /// [`Gaussian2D::constrain`]'s bounds.
     pub(super) fn new(inputs: FitInputs<'_>) -> Option<Self> {
@@ -250,20 +243,17 @@ mod internals {
         }
     }
 
-    /// Fit diagnostics kept for tests; see [`GaussianFit::debug`].
     #[derive(Debug, Clone, Copy)]
     pub(super) struct GaussianFitDebug {
         pub(super) amplitude: f32,
         pub(super) bg: f32,
         pub(super) rms_residual: f32,
         pub(super) iterations: usize,
-        /// The quadrature order the fit ended at.
         pub(super) order: usize,
     }
 
     impl GaussianFit {
-        /// The profile's σ along x and along y — its covariance's diagonal, which for an
-        /// axis-aligned fixture are the principal widths.
+        /// The profile's σ along x and along y: its covariance's diagonal.
         pub(super) fn axis_sigma(&self) -> Vec2 {
             Vec2::new(
                 self.covariance.xx.sqrt() as f32,
@@ -273,8 +263,8 @@ mod internals {
     }
 
     impl GaussianFitDebug {
-        /// Derive the diagnostics from the optimizer's report, where `n` is the sample count the
-        /// χ² was summed over. Gated with the struct, so a release build runs none of this.
+        /// Derive the diagnostics from the optimizer's report, `n` the sample count the χ² was
+        /// summed over.
         pub(super) fn of(result: &LmFit<7>, n: usize, order: usize) -> Self {
             let [_, _, amplitude, _, _, _, bg] = result.params;
             Self {
@@ -289,11 +279,8 @@ mod internals {
 
     impl Gaussian2D {
         /// The Jacobian row alone at one point, derived independently of
-        /// [`Gaussian2D::point_and_jacobian`]'s fused form.
-        ///
-        /// The vector kernel mirrors the fused path; this is the consistency test's second
-        /// derivation of the same algebra. Keep the two written out separately — sharing a helper
-        /// would make the test compare an expression with itself.
+        /// [`Gaussian2D::point_and_jacobian`]'s fused form. Keep the two written out separately:
+        /// sharing a helper would make the consistency test compare an expression with itself.
         pub(super) fn jacobian_row(x: f64, y: f64, params: &[f64; 7]) -> [f64; 7] {
             let [x0, y0, amp, a, b, c, _bg] = *params;
             let dx = x - x0;

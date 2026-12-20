@@ -20,8 +20,8 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
 use common::USize2;
 
-/// Area below which a square drop is discarded: the transform has collapsed the input pixel to
-/// nothing, so there is no output area to spread its flux over.
+/// Area below which a square drop is discarded: the transform collapsed the input pixel to
+/// nothing.
 const JACOBIAN_MIN: f64 = 1e-30;
 
 /// One input pixel's samples, one per channel, and the flags it carries to every output pixel its
@@ -37,11 +37,8 @@ pub(super) struct Fluxes {
 }
 
 /// One input pixel, as both the coordinate the transform takes and the flat index its samples live
-/// at.
-///
-/// The two travel together because the scan computes the index once per pixel and everything
-/// downstream — samples, pixel weight — is indexed by it; deriving one from the other again is the
-/// multiply the scan exists to hoist.
+/// at. The two travel together because the scan computes the index once per pixel, and deriving
+/// one from the other again is the multiply the scan exists to hoist.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct InputPixel {
     pub(super) pos: USizeVec2,
@@ -52,25 +49,19 @@ pub(super) struct InputPixel {
 /// the weight it deposits in total.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Droplet {
-    /// Where the input pixel's centre lands on the output grid.
     pub(super) centre: DVec2,
     /// The pixel weight, whatever the warp magnifies by, as STScI's fixed-footprint kernels
     /// deposit: a drop's footprint does not follow the magnification, so a magnified frame's drops
-    /// lie further apart and give each output pixel less already. Dividing by the magnification as
-    /// well would count it twice, and weigh a frame of another plate scale unlike the square kernel
-    /// does.
+    /// already give each output pixel less. Dividing by the magnification too would count it twice.
     pub(super) weight: f64,
 }
 
-/// What became of one input pixel's drop.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum DropOutcome<T> {
-    /// The drop, to deposit.
     Landed(T),
-    /// Nothing to deposit: no weight, or an area the transform collapsed.
     Empty,
-    /// The pixel's position could not be inverted through the warp's SIP correction. It deposits
-    /// nothing, and the drizzle counts it.
+    /// The pixel's position could not be inverted through the warp's SIP correction; the drizzle
+    /// counts it.
     Unconverged,
 }
 
@@ -83,26 +74,22 @@ pub(super) const QUAD_CORNERS: [DVec2; 4] = [
     DVec2::new(-1.0, 1.0),
 ];
 
-/// The frame being distributed, as every band sees it: identical for all of them, and read-only.
 #[derive(Debug)]
 pub(super) struct FrameSource<'a> {
-    /// The channel planes, borrowed once for the frame. `StackableImage::channel` is an enum match
-    /// or a release assert, which a per-deposit read would pay for every output pixel a drop
-    /// touches.
+    /// The channel planes, borrowed once for the frame, since `StackableImage::channel` is an enum
+    /// match or a release assert that a per-deposit read would pay for every output pixel.
     planes: ArrayVec<&'a [f32], MAX_CHANNELS>,
-    /// The mosaic whose photosites each reach the channel of their color alone.
     mosaic: Option<Mosaic>,
     size: USize2,
     map: InputMap,
     pixel_weights: Option<&'a [f32]>,
-    /// The frame's flags, when it carries any: those of
-    /// [`QualityFlags::RESAMPLE_EXCLUDED`] keep a pixel's drop out, as the warp leaves such a pixel
-    /// out of every sample, and those of [`QualityFlags::RESAMPLE_CARRIED`] travel with its drop.
+    /// The frame's flags, when it carries any: [`QualityFlags::RESAMPLE_EXCLUDED`] keeps a pixel's
+    /// drop out, [`QualityFlags::RESAMPLE_CARRIED`] travels with its drop.
     flags: Option<&'a PixelFlags>,
 }
 
 impl<'a> FrameSource<'a> {
-    /// `frame`'s image under its warp — reference to input, as registration produces it — onto
+    /// `frame`'s image under its warp (reference to input, as registration produces it) onto
     /// `grid`, its samples reaching the output as `deposit` says.
     pub(super) fn new(
         frame: &'a DrizzleFrame<Frame<impl Samples>>,
@@ -139,9 +126,8 @@ impl<'a> FrameSource<'a> {
     }
 
     /// The drop at `pixel`: where its centre lands, the one thing a fixed-footprint kernel reads
-    /// of the map. Its weight is the pixel's whatever the map magnifies by, so no Jacobian is
-    /// computed — none of a homography's per pixel, nor the one a SIP inverse would add to its
-    /// Newton steps — as STScI's point, turbo, Gaussian and Lanczos kernels compute none.
+    /// of the map. No Jacobian is computed, as STScI's point, turbo, Gaussian and Lanczos kernels
+    /// compute none.
     #[inline]
     pub(super) fn droplet(&self, pixel: InputPixel) -> DropOutcome<Droplet> {
         let Some(weight) = self.deposit_weight(pixel) else {
@@ -161,8 +147,8 @@ impl<'a> FrameSource<'a> {
         self.map.pos(p)
     }
 
-    /// The drop at `pixel` as the quadrilateral its corners map to, shrunk by the pixel fraction to
-    /// `half_drop` either side of its centre.
+    /// The drop at `pixel` as the quadrilateral its corners map to, shrunk to `half_drop` either
+    /// side of its centre.
     #[inline]
     pub(super) fn quad(&self, pixel: InputPixel, half_drop: f64) -> DropOutcome<DropQuad> {
         let centre = DVec2::new(pixel.pos.x as f64, pixel.pos.y as f64);
@@ -191,7 +177,7 @@ impl<'a> FrameSource<'a> {
         }
 
         // The magnification is the quadrilateral's own signed area, from the cross product of its
-        // diagonals — measured rather than modelled, so it holds for any transform.
+        // diagonals: measured, so it holds for any transform.
         let area = 0.5 * (corners[1] - corners[3]).perp_dot(corners[0] - corners[2]);
         if area.abs() < JACOBIAN_MIN {
             return DropOutcome::Empty;
@@ -203,22 +189,19 @@ impl<'a> FrameSource<'a> {
     }
 
     /// The input pixels whose drops can reach output `rows` of a grid `output_width` wide: a drop
-    /// reaching `reach.output` output rows, or `reach.input` input rows, from its pixel's centre.
+    /// reaches `reach.output` output rows, or `reach.input` input rows, from its pixel's centre.
     ///
-    /// The output rows widened by `reach.output` — and the columns too, since a rotated drop
-    /// reaches the band from beside the grid as well as from above and below it — taken back to the
-    /// input, and the pixels within `reach.input` of that. Exact rather than estimated: a drop that
-    /// reaches the band has a point inside it, and that point lies within `reach.input` of its
-    /// pixel's centre, or its output position within `reach.output` of the band. Deliberately
-    /// generous by a row and a column, since over-scanning costs one transform and a rejected test
-    /// per pixel while under-scanning would drop flux.
+    /// The output rows and columns widened by `reach.output` (a rotated drop also reaches the band
+    /// from beside the grid) are taken back to the input, and the pixels within `reach.input` of
+    /// that are scanned. Exact rather than estimated, and generous by a row and a column, since
+    /// over-scanning costs one transform and a rejected test per pixel while under-scanning would
+    /// drop flux.
     ///
     /// A closed-form map also limits each row to the columns its outline spans there, so a band of
-    /// a rotated frame reads the slanted strip of the input that reaches it rather than every
-    /// column of every row the strip touches — at a quarter turn, a few columns of each row instead
-    /// of all of them. A SIP map scans whole rows: its outline is sampled, a fold it does not see
-    /// would lose drops at its columns where whole rows lose none, and every pixel of a row is then
-    /// tried, so the pixels its inverse cannot place are counted the same whatever the bands.
+    /// a rotated frame reads the slanted strip of the input that reaches it. A SIP map scans whole
+    /// rows: its outline is sampled, and a fold it does not see would lose drops at its columns.
+    /// Every pixel of a row is then tried, so the pixels its inverse cannot place are counted the
+    /// same whatever the bands.
     pub(super) fn band_scan(
         &self,
         rows: &Range<usize>,
@@ -237,10 +220,9 @@ impl<'a> FrameSource<'a> {
 
     /// The pixel weight at `pixel`, or `None` when it is zero or the pixel's flags exclude it.
     ///
-    /// Zero is the one value worth testing for: it deposits nothing anywhere, and letting it
-    /// through would have the frame counted as covering every pixel it reached. An excluded pixel
-    /// is the same case: the decoder's fill under a null would otherwise pull every output pixel it
-    /// reaches toward the frame's median.
+    /// A zero weight deposits nothing, and letting it through would count the frame as covering
+    /// every pixel it reached. An excluded pixel's decoder fill under a null would otherwise pull
+    /// every output pixel it reaches toward the frame's median.
     #[inline]
     fn deposit_weight(&self, pixel: InputPixel) -> Option<f64> {
         if self.flags.is_some_and(|flags| {
@@ -267,8 +249,7 @@ pub(crate) mod internals {
     use crate::image::linear_image::LinearImage;
 
     /// The input rows the band of output rows 0 to 3, on a grid `output_width` wide at `frame`'s
-    /// own scale, would scan for drops that `reach` so far, each with its columns, without running
-    /// a drizzle to find out.
+    /// own scale, would scan for drops that `reach` so far, each with its columns.
     pub(crate) fn band_scan(
         frame: &DrizzleFrame<LinearImage>,
         output_width: usize,

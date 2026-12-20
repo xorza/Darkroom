@@ -40,21 +40,17 @@ pub(super) struct WindowedCentroid {
     pub(super) sigma: f64,
 }
 
-/// What a windowed centroid reads of a stamp besides its pixels.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct WindowedInputs {
-    /// Where the centring starts.
     pub(super) start: DVec2,
-    /// The local sky the residual still carries.
     pub(super) offset: f32,
-    /// The noise of the star's pixels, its σ held to the frame's floor.
     pub(super) noise: StarNoise,
 }
 
 impl WindowedCentroid {
     /// The converged centre from the inputs' start; `None` when the stamp leaves the frame, holds
-    /// no positive windowed signal, wanders more than half the stamp radius from the start, or does
-    /// not converge within the step budget.
+    /// no positive windowed signal, wanders more than half the stamp radius from the start, or
+    /// does not converge within the step budget.
     pub(super) fn measure(
         residual: &Buffer2<f32>,
         grid: &MeasureGrid,
@@ -88,8 +84,8 @@ impl WindowedCentroid {
                 return None;
             }
             let length = step.length();
-            // A step at the arithmetic's own noise, a thousand ulps of the coordinate, is no
-            // step: a point-symmetric stamp cancels its mean only to rounding.
+            // A step at the arithmetic's own noise (a thousand ulps of the coordinate) is no step:
+            // a point-symmetric stamp cancels its mean only to rounding.
             let rounding = 1e3 * f64::EPSILON * pos.abs().max_element().max(1.0);
             let settled = length <= rounding
                 || prev_step.is_some_and(|prev| {
@@ -109,8 +105,8 @@ impl WindowedCentroid {
 }
 
 /// The Newton gain `σ_w²·(σ_w²·I − C)⁻¹` for the windowed covariance `C`, as the symmetric
-/// `[g_xx, g_xy, g_yy]`. Where the window's own width does not exceed the profile's windowed
-/// spread on both axes — noise in a faint stamp — the step is the plain fixed point.
+/// `[g_xx, g_xy, g_yy]`. Where the window's width does not exceed the profile's windowed spread on
+/// both axes (noise in a faint stamp) the step is the plain fixed point.
 fn newton_gain(window_sq: f64, covariance: Cov2) -> [f64; 3] {
     let Cov2 { xx, yy, xy } = covariance;
     let (a, b, c) = (window_sq - xx, -xy, window_sq - yy);

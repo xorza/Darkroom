@@ -125,7 +125,6 @@ mod internals {
     use crate::star_detection::median_filter::simd::MedianRow;
 
     impl MedianRow<'_> {
-        /// The scalar reference the kernel is tested and benched against: the interior of one row.
         pub(super) fn run_scalar(self) {
             let Self {
                 above,

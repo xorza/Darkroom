@@ -1,12 +1,9 @@
 //! Detector runs that isolate one stage's contribution.
 //!
-//! Every test here runs the detector — `detect_stars_test` or `StarDetector::detect` — on a field
-//! built to stress one stage, and grades the detections. Cosmic-ray rejection, deblending and
-//! thresholding are visible only in what the detector finally reports, so they cannot be tested
-//! against a stage's own API.
-//!
-//! A test that calls a *single* stage's function directly belongs in that module's own `tests/`,
-//! beside the unit tests for the same code — see the placement rule in the parent module.
+//! Every test here runs the detector (`detect_stars_test` or `StarDetector::detect`) on a field
+//! built to stress one stage and grades the detections. Cosmic-ray rejection, deblending and
+//! thresholding are visible only in what the detector finally reports. A test of a single stage's
+//! function belongs in that module's own `tests/`; see the placement rule in the parent module.
 
 use common::Buffer2;
 use glam::DVec2;
@@ -21,12 +18,10 @@ mod cosmic_ray_tests;
 mod deblend_tests;
 mod detection_tests;
 
-/// Estimate the background of `pixels` at the default tile size.
 fn bg_estimate(pixels: &Buffer2<f32>) -> BgEstimate {
     bg_map::estimate(pixels, &BgConfig::default())
 }
 
-/// The pixel positions of `regions`' peaks.
 fn peaks(regions: &[Region]) -> Vec<DVec2> {
     regions
         .iter()

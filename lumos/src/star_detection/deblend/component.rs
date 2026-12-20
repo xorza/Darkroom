@@ -53,7 +53,6 @@ impl<'a> Component<'a> {
         self.data.bbox
     }
 
-    /// Every pixel of the component, in raster order.
     pub(crate) fn pixels(&self) -> impl Iterator<Item = Pixel> + 'a {
         scan(self.residual, self.runs)
     }
@@ -69,8 +68,8 @@ impl<'a> Component<'a> {
 
     /// The regions `peaks` split the component into, pushed onto `out`: the whole component for
     /// fewer than two peaks, else every pixel assigned to its nearest peak (squared-Euclidean
-    /// Voronoi; the first peak wins ties) and one [`Region`] per peak that captured any — the
-    /// shared tail of both deblenders. Returns how many it pushed.
+    /// Voronoi; the first peak wins ties), one [`Region`] per peak that captured any. Returns how
+    /// many it pushed.
     pub(super) fn split_at(
         &self,
         peaks: &[Pixel],

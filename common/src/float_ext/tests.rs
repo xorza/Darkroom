@@ -49,8 +49,7 @@ fn each_width_uses_its_own_epsilon() {
     // An f32-scaled tolerance is ~1e-6; f64's own is 8 * 2^-52 ≈ 1.8e-15, so
     // a gap of 1e-9 is six orders of magnitude too wide to pass.
     assert!(!1.0_f64.approximately_eq(1.0 + 1e-9));
-    // Stated in ULP the two widths agree, which is the property the shared
-    // impl exists to guarantee.
+    // Stated in ULP the two widths agree, which the shared impl exists to guarantee.
     for ulps in [1u8, 4, 8] {
         assert!(
             1.0_f32.approximately_eq(1.0 + f32::from(ulps) * f32::EPSILON),
@@ -79,9 +78,8 @@ fn nan_and_infinity() {
     assert!(!f32::NAN.approximately_eq(0.0));
     assert!(!0.0_f32.approximately_eq(f32::NAN));
     assert!(!f64::NAN.approximately_eq(f64::NAN));
-    // Only the exact-equality branch may answer for infinities: the
-    // magnitude-scaled tolerance is itself infinite there, and `INF <= INF`
-    // would otherwise call an infinity equal to every finite value.
+    // Only the exact-equality branch answers for infinities: the scaled tolerance is infinite
+    // there, and `INF <= INF` would equal an infinity to every finite value.
     assert!(f32::INFINITY.approximately_eq(f32::INFINITY));
     assert!(f32::NEG_INFINITY.approximately_eq(f32::NEG_INFINITY));
     assert!(!f32::INFINITY.approximately_eq(f32::NEG_INFINITY));

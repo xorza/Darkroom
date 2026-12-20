@@ -4,14 +4,11 @@ use crate::star_detection::roundness::Roundness;
 use crate::star_detection::star_detection_config::fwhm_config::FwhmMode;
 use crate::star_detection::star_detector::stages::fwhm::*;
 
-// FWHM estimation never reads position, so every fixture below sits at the origin, and the
-// remaining `Star::at` defaults clear `filter_config()`.
+// FWHM estimation never reads position, so every fixture sits at the origin.
 
-/// The fallback every case passes, distinguishable from the 3.0 the star fixtures below are
-/// built around.
+/// The fallback every case passes, distinct from the 3.0 the star fixtures are built around.
 const FALLBACK: f32 = 4.0;
 
-/// Estimation settings that fall back to [`FALLBACK`].
 fn fwhm_config(min_stars: usize) -> FwhmConfig {
     FwhmConfig {
         mode: Some(FwhmMode::Auto { fallback: FALLBACK }),
@@ -20,7 +17,6 @@ fn fwhm_config(min_stars: usize) -> FwhmConfig {
     }
 }
 
-/// Quality bounds: the defaults, with eccentricity widened to 0.8.
 fn filter_config() -> FilterConfig {
     FilterConfig {
         max_eccentricity: 0.8,
@@ -34,7 +30,6 @@ fn clean(n: usize, fwhm: f32) -> Vec<Star> {
         .collect()
 }
 
-/// Nine clean 3.0 stars and `spoiled`.
 fn nine_and(spoiled: Star) -> Vec<Star> {
     let mut stars = clean(9, 3.0);
     stars.push(spoiled);
@@ -43,11 +38,11 @@ fn nine_and(spoiled: Star) -> Vec<Star> {
 
 /// Every outcome of `Estimator::estimate`, as the whole `FwhmSource` it returns.
 ///
-/// The quality cases spoil a star whose FWHM is the same 3.0 as the rest, so only the quality
-/// filter can remove it: the outcome is `Estimated { 3.0, 9 }` with the filter and would be
-/// `{ 3.0, 10 }` without. Medians of ten take the mean of the middle two; the MAD floor is
-/// `0.1 · median`, so a 3.0 cluster with MAD 0 keeps `|f − 3| ≤ 3σ`, σ the floor's 0.3 carried to
-/// σ for ten: at least `3 · 1.4826 · 0.3 = 1.33`.
+/// The quality cases spoil a star with the same 3.0 FWHM as the rest, so only the quality filter
+/// can remove it: `Estimated { 3.0, 9 }` with the filter, `{ 3.0, 10 }` without. Medians of ten
+/// take the mean of the middle two; the MAD floor is `0.1 · median`, so a 3.0 cluster with MAD 0
+/// keeps `|f − 3| ≤ 3σ`, σ the floor's 0.3 carried to σ for ten: at least
+/// `3 · 1.4826 · 0.3 = 1.33`.
 #[test]
 fn estimate_over_every_case() {
     let base = Star::at(DVec2::ZERO);
@@ -74,8 +69,8 @@ fn estimate_over_every_case() {
                 stars_used: 10,
             },
         ),
-        // A star 1.2 off the 3.0 cluster sits inside 3σ, though past three of the floor's MADs,
-        // 0.9: the clip is stated in σ, so it is kept and counted.
+        // A star 1.2 off the 3.0 cluster sits inside 3σ though past three floor MADs (0.9): the
+        // clip is stated in σ, so it is kept and counted.
         (
             "inside three sigma",
             nine_and(base.with_fwhm(4.2)),
@@ -133,7 +128,7 @@ fn estimate_over_every_case() {
                 stars_used: 9,
             },
         ),
-        // On each quality bound exactly: kept, as the filter stage keeps it.
+        // On each quality bound exactly: kept.
         (
             "on every bound",
             nine_and(
@@ -212,7 +207,7 @@ fn estimate_over_every_case() {
         ),
     ];
 
-    // One pair of scratch buffers for every case, as a detector keeps them: each case refills them.
+    // One pair of scratch buffers for every case, as a detector keeps them.
     let (mut fwhms, mut deviations) = (Vec::new(), Vec::new());
     for (name, stars, min_stars, expected) in cases {
         assert_eq!(

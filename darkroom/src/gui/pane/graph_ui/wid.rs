@@ -1,14 +1,14 @@
-//! The widget-id vocabulary of the canvas — a node's subtree and a tie's band — plus the
-//! queries keyed by it.
+//! The widget-id vocabulary of the canvas (a node's subtree and a tie's band) plus the queries
+//! keyed by it.
 //!
-//! Every id under a node is reconstructible from its domain coordinates (the pane's [`GraphId`]
-//! and a [`NodeId`], and for the per-port widgets a [`PortRef`]), so any pass can `response_for` last frame's state
-//! without threading a cache. That lets the input stage read clicks before the record, and
-//! the breaker and the geometry rebuild probe arranged rects before the widgets round-trip
-//! their own responses.
+//! Every id under a node is reconstructible from its domain coordinates (the pane's [`GraphId`] and
+//! a [`NodeId`], and for per-port widgets a [`PortRef`]), so any pass can `response_for` last
+//! frame's state without threading a cache. That lets the input stage read clicks before the
+//! record, and the breaker and geometry rebuild probe arranged rects before widgets round-trip
+//! their responses.
 //!
-//! A leaf, apart from the modules that record the widgets: the geometry rebuild, the gestures,
-//! the test harness, and the inspector all derive ids here for widgets they never record.
+//! A leaf, apart from the modules that record the widgets: the geometry rebuild, gestures, test
+//! harness and inspector all derive ids here for widgets they never record.
 //!
 //! # Decisions
 //!
@@ -33,8 +33,7 @@ pub(super) fn of_node(tag: &'static str, graph: GraphId, node_id: NodeId) -> Wid
     WidgetId::from_hash(("darkroom.graph.node", graph, tag, node_id))
 }
 
-/// A port-keyed widget id — [`of_node`] for the per-port widgets, keyed by side
-/// and port id as well.
+/// A port-keyed widget id: [`of_node`] keyed by side and port id as well.
 pub(super) fn of_port(tag: &'static str, graph: GraphId, port: PortRef) -> WidgetId {
     WidgetId::from_hash((
         "darkroom.graph.node",
@@ -46,8 +45,7 @@ pub(super) fn of_port(tag: &'static str, graph: GraphId, port: PortRef) -> Widge
     ))
 }
 
-/// An event-keyed widget id — [`of_node`] for the per-event widgets, keyed by
-/// the event's id as well.
+/// An event-keyed widget id: [`of_node`] keyed by the event's id as well.
 pub(super) fn of_event(tag: &'static str, graph: GraphId, event: EventPort) -> WidgetId {
     WidgetId::from_hash((
         "darkroom.graph.node",
@@ -58,8 +56,7 @@ pub(super) fn of_event(tag: &'static str, graph: GraphId, event: EventPort) -> W
     ))
 }
 
-/// The node's outer body panel, probed by the wire breaker and the geometry rebuild for last
-/// frame's arranged rect.
+/// The node's outer body panel, probed by the wire breaker and the geometry rebuild.
 pub(crate) fn body(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("body", graph, node_id)
 }
@@ -91,8 +88,6 @@ pub(super) fn ghost_event(graph: GraphId, event: EventPort) -> WidgetId {
     of_event("ghost_event", graph, event)
 }
 
-/// An input port's inline const editor (text field, checkbox, or file-pick
-/// button).
 pub(crate) fn const_editor(graph: GraphId, input: InputPort) -> WidgetId {
     of_port("const_editor", graph, input.into())
 }
@@ -127,17 +122,14 @@ pub(crate) fn ghost_trigger_glyph(graph: GraphId, trigger: TriggerPort) -> Widge
     ))
 }
 
-/// A preview's value area, so the canvas-level scan can read last frame's click.
 pub(crate) fn preview_image(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("preview_image", graph, node_id)
 }
 
-/// A node's inspect button in the header.
 pub(super) fn inspect_button(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("inspect_button", graph, node_id)
 }
 
-/// The hover and press target of `tie`'s band.
 pub(super) fn tie_body(graph: GraphId, tie: TieId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.tie", graph, "body", tie))
 }
@@ -148,29 +140,27 @@ pub(super) fn tie_knob(graph: GraphId, tie: TieId) -> WidgetId {
 
 /// Every widget whose drag moves `node_id`'s body.
 ///
-/// Not just the body panel: the header title's idle label senses `DRAG` and swallows the
-/// press, so the body never sees one latched there.
+/// Not just the body panel: the header title's idle label senses `DRAG` and swallows the press.
 ///
-/// Deliberately curated, not everything under the node. Port circles, header chips, and the
-/// inline const editors all latch a drag of their own once the pointer travels (palantir's drag
-/// latch ignores `Sense`, so even a `Sense::CLICK` port circle reports one). Each owns its own
-/// gesture, so a subtree-wide "did anything start a drag" would wrongly move the node along
-/// with them. Palantir's tab chips carry the same shape for the same reason.
+/// Curated, not everything under the node: port circles, header chips and const editors latch a
+/// drag of their own once the pointer travels (palantir's drag latch ignores `Sense`, so even a
+/// `Sense::CLICK` port circle reports one), so a subtree-wide "did anything start a drag" would
+/// wrongly move the node along with them. Palantir's tab chips carry the same shape for the same
+/// reason.
 pub(super) fn drag_handles(graph: GraphId, node_id: NodeId) -> impl Iterator<Item = WidgetId> {
     [body(graph, node_id), rename(graph, node_id)].into_iter()
 }
 
-/// Pointer-over-node for hover-reveal affordances (the const-editor chips). The body
-/// response's own `hovered` flag misses most of the node's area, as ports, chips, and editors
-/// capture the hit, so this asks whether the hover target sits anywhere in the node's
-/// subtree. Target-derived (not a raw `pointer_pos` rect test) on purpose: it changes only
-/// when the hover target does, when a repaint is already scheduled, so no `MOVE` subscription
-/// is needed, and it is occlusion-aware.
+/// Pointer-over-node for hover-reveal affordances (the const-editor chips). The body response's own
+/// `hovered` flag misses most of the node's area, as ports, chips and editors capture the hit, so
+/// this asks whether the hover target sits anywhere in the node's subtree. Target-derived, not a
+/// raw `pointer_pos` rect test: it changes only when the hover target does, when a repaint is
+/// already scheduled, so no `MOVE` subscription is needed, and it is occlusion-aware.
 ///
-/// Resolved against last frame's hover target and cascade, so the answer does not depend on
-/// where in this frame's record it is asked; the record pass settles it once per node with
-/// [`NodeCtx::with_hover`](crate::gui::graph_ctx::node_ctx::NodeCtx::with_hover) before the
-/// subtree that reads it has recorded.
+/// Resolved against last frame's hover target and cascade, so the answer doesn't depend on where in
+/// this frame's record it is asked; the record pass settles it once per node with
+/// [`NodeCtx::with_hover`](crate::gui::graph_ctx::node_ctx::NodeCtx::with_hover) before the subtree
+/// that reads it has recorded.
 pub(crate) fn hover(ui: &Ui, graph: GraphId, node_id: NodeId) -> Hover {
     Hover::from(ui.is_hover_within(body(graph, node_id)))
 }
@@ -194,8 +184,8 @@ mod tests {
     use crate::gui::port_ref::PortRef;
 
     /// A copy of a definition keeps its node ids, so one node id can stand in two panes: each id
-    /// a node, a port, a tie or a canvas derives differs between two graphs, and is the same for
-    /// one graph asked twice.
+    /// derived for a node, port, tie or canvas differs between two graphs and is the same for one
+    /// graph asked twice.
     #[test]
     fn one_node_id_in_two_graphs_has_two_sets_of_ids() {
         let (node, tie) = (NodeId::from_u128(7), TieId::from_u128(9));

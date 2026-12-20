@@ -13,12 +13,10 @@ const fn params(tile_size: usize) -> MeshParams {
     }
 }
 
-/// The mesh of `pixels` in tiles of `tile_size`, unmasked.
 fn make_grid(pixels: &Buffer2<f32>, tile_size: usize) -> BgMesh {
     BgMesh::computed(pixels, None, params(tile_size))
 }
 
-/// The mesh of `pixels` in tiles of `tile_size`, leaving out the pixels `mask` sets.
 fn make_grid_with_mask(pixels: &Buffer2<f32>, tile_size: usize, mask: &BitBuffer2) -> BgMesh {
     BgMesh::computed(pixels, Some(mask), params(tile_size))
 }
@@ -26,16 +24,14 @@ fn make_grid_with_mask(pixels: &Buffer2<f32>, tile_size: usize, mask: &BitBuffer
 #[test]
 #[should_panic(expected = "non-zero")]
 fn new_uninit_zero_dimension_panics() {
-    // A zero-size image is a logic error upstream (PlanarDesc asserts > 0); fail fast
-    // with a clear message instead of a bare div_ceil divide-by-zero.
+    // A zero-size image is a logic error upstream (PlanarDesc asserts > 0).
     BgMesh::new_uninit(USize2::new(0, 100), 64);
 }
 
 /// The grid's shape, and a flat image's statistics on it. A tile size past the image clamps to
-/// its shorter side — 10 × 8 at 64 takes 8, whose remainder of 2 joins the one tile, never a 0-tile
-/// grid — and a remainder under half a tile joins the tile before it, as 100 × 70 at 32 shows. A
-/// flat tile has no spread: σ = 0 sends the sky to the median, which is the value itself, negative
-/// or not.
+/// its shorter side (10 × 8 at 64 takes 8, whose remainder of 2 joins the one tile), and a
+/// remainder under half a tile joins the tile before it, as 100 × 70 at 32 shows. A flat tile has
+/// σ = 0, which sends the sky to the median, the value itself, negative or not.
 #[test]
 fn grid_shape_and_flat_skies() {
     for (size, tile_size, cols, rows, value) in [
@@ -69,8 +65,9 @@ fn grid_shape_and_flat_skies() {
 /// `0.1 + j·2e-5` for j in 0..512, each value at a pixel and at its reflection through the tile's
 /// centre, so the tile's plane is flat, exactly; the top 100 j are raised by 0.005, 200 pixels.
 /// The median of the 1024 averages ranks 511 and 512, j = 255 and 256: 0.1 + 255.5·2e-5 =
-/// 0.10511 (raising the top moves neither); the mean is that plus 200 · 0.005/1024 = 0.000977. The tail's largest deviation, 0.0101, sits inside 3σ ≈ 0.0114, so
-/// nothing clips; `|mean − median|` is under 0.3σ, so the mode applies: 0.105115 − 1.5 · 0.000977 =
+/// 0.10511 (raising the top moves neither); the mean is that plus 200 · 0.005/1024 = 0.000977.
+/// The tail's largest deviation, 0.0101, sits inside 3σ ≈ 0.0114, so nothing clips;
+/// `|mean − median|` is under 0.3σ, so the mode applies: 0.105115 − 1.5 · 0.000977 =
 /// 0.103650. The inputs round to f32 by 3.7e-9 at most, the Pearson weights carry that four times
 /// over, and the products and difference round once each near 0.26: 1e-7 holds it.
 #[test]
@@ -160,8 +157,8 @@ fn mad_sigma_known_value() {
 /// σ = 1.4826·3·1024/1023.2 and 3σ ≈ 13.4 keeps the sky and drops the outliers. The second pass
 /// over the 1000 left: the median averages 104 and 105 to 104.5, the deviations 0.5..4.5 two
 /// hundred each put ranks 499 and 500 at 2.5, and 3σ ≈ 11.1 keeps every value, so the clip
-/// converges. The mean is
-/// 104.5 as well, so the Pearson mode is 2.5·104.5 − 1.5·104.5 = 104.5, every step exact in f32.
+/// converges. The mean is 104.5 as well, so the Pearson mode is 2.5·104.5 − 1.5·104.5 = 104.5,
+/// every step exact in f32.
 ///
 /// With no clip passes the outliers stay: the median of all 1024 is 105, the mean 338.4 is far
 /// past 0.3σ from it, and the sky falls back to that median.
@@ -242,10 +239,10 @@ fn tile_centres_are_the_mean_pixel_index() {
     }
 }
 
-/// The 3×3 median keeps a plane sky exactly at every tile, the edges and corners included, where a
-/// window cut at the grid edge would pull each edge tile half a tile toward the interior. And it
-/// drops spoiled tiles — one at a corner, one on an edge, one inside — to the sky around them:
-/// none of the windows holds more than 4 spoiled values of 9, reflections counted.
+/// The 3×3 median keeps a plane sky exactly at every tile, edges and corners included, where a
+/// window cut at the grid edge would pull each edge tile half a tile inward. It also drops spoiled
+/// tiles (one at a corner, one on an edge, one inside) to the sky around them: no window holds
+/// more than 4 spoiled values of 9, reflections counted.
 ///
 /// The plane's 32×32 tiles are read whole and point-symmetric about their centres, so their
 /// median and mean, and the Pearson mode from them, are the plane at the centre to a few f32

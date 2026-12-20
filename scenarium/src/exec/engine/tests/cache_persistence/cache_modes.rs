@@ -3,17 +3,16 @@ use common::fs;
 use super::*;
 use crate::decl::cache_mode::Keep;
 
-/// A value kept always and on disk remains resident even when a later run neither executes
-/// nor reads it.
+/// A value kept always and on disk remains resident when a later run neither executes nor reads it.
 #[tokio::test]
 async fn both_value_stays_resident_outside_the_active_frontier() {
     let dir = TempDir::new("both-retained");
     let calls = Calls::default();
 
-    // src(1) → sum(Both) = 2 → mult(Both) = 2 → print.
+    // src(1) -> sum(Both) = 2 -> mult(Both) = 2 -> print.
     let mut g = TestGraph::new();
-    // `src` retains in RAM but never persists — the "non-reloadable value"
-    // the last assertion is about.
+    // `src` retains in RAM but never persists: the "non-reloadable value" the last assertion is
+    // about.
     g.add("src", |n| n.counted(1i64, &calls).cache(CacheMode::ALWAYS));
     g.add("sum", |n| {
         n.sum().cache(CacheMode {
@@ -60,8 +59,7 @@ async fn both_value_stays_resident_outside_the_active_frontier() {
         "a non-reloadable memory-only value is kept, never force-recomputed"
     );
 
-    // An empty replacement store proves the later hit comes from retained
-    // RAM, not from disk.
+    // An empty replacement store proves the later hit comes from retained RAM, not disk.
     let empty = TempDir::new("both-retained-empty");
     e.attach_disk_store(empty.path());
     e.edit(|g| g.constant("mult", 1, 3i64));
@@ -82,11 +80,9 @@ async fn both_value_stays_resident_outside_the_active_frontier() {
     );
 }
 
-/// One row of the cache-mode matrix. Over a fresh store, build
-/// `src → mult(mode) → print` (an impure sink, so `mult` is needed every
-/// run), run twice on one engine, then reopen with empty RAM. Asserts the
-/// four modes' *distinct* outcomes on the axes they differ on: cross-run
-/// reuse, RAM retention after the run, and disk persistence.
+/// One row of the cache-mode matrix. Over a fresh store, build `src -> mult(mode) -> print` (an
+/// impure sink, so `mult` is needed every run), run twice on one engine, then reopen with empty
+/// RAM. Asserts the modes' distinct outcomes: cross-run reuse, RAM retention, disk persistence.
 async fn assert_mode_behavior(mode: CacheMode) {
     let dir = TempDir::new(&format!("mode-{:?}-disk-{}", mode.ram, mode.disk));
     let calls = Calls::default();
@@ -120,7 +116,7 @@ async fn assert_mode_behavior(mode: CacheMode) {
         );
     }
 
-    // Slot retention after run 2: RAM-resident iff the mode keeps RAM.
+    // RAM-resident after run 2 iff the mode keeps RAM.
     assert_eq!(
         e.holds_output("mult"),
         mode.caches_in_ram(),
@@ -141,8 +137,7 @@ async fn assert_mode_behavior(mode: CacheMode) {
         "{mode:?}: a blob exists iff persists_to_disk()"
     );
 
-    // Reopen with empty RAM over the same store: only a disk-backed mode
-    // survives.
+    // Reopen with empty RAM over the same store: only a disk-backed mode survives.
     let mut e = e.reopen();
     let reopen = e.run_sinks().await;
     if mode.persists_to_disk() {
@@ -170,8 +165,7 @@ async fn assert_mode_behavior(mode: CacheMode) {
     }
 }
 
-/// The five cache modes the matrix takes produce five distinct reuse / retention / persistence behaviors — the
-/// parameterized proof that the mode drives the engine.
+/// The five cache modes produce five distinct reuse, retention and persistence behaviors.
 #[tokio::test]
 async fn cache_mode_matrix() {
     for mode in [
@@ -190,16 +184,15 @@ async fn cache_mode_matrix() {
     }
 }
 
-/// `None` is storage-only: it never taints downstream reproducibility. `A(None) → B(Disk)` — B
-/// still has a content digest, so it persists and, on reopen, is served from disk with A cut,
-/// exactly as if A were an ordinary cached node. An `Impure` A, by contrast, would strip B of its
-/// digest and force both to rerun.
+/// `None` is storage-only: it never taints downstream reproducibility. `A(None) -> B(Disk)`: B
+/// still has a content digest, so it persists and, on reopen, is served from disk with A cut. An
+/// `Impure` A, by contrast, would strip B of its digest and force both to rerun.
 #[tokio::test]
 async fn none_upstream_does_not_disable_downstream_disk_cache() {
     let dir = TempDir::new("none-orthogonal");
     let calls = Calls::default();
 
-    // src(1) → a = sum(None) = 2 → b = mult(Disk) = 4 → print.
+    // src(1) -> a = sum(None) = 2 -> b = mult(Disk) = 4 -> print.
     let mut g = TestGraph::new();
     g.add("src", |n| n.counted(1i64, &calls));
     g.add("a", |n| n.sum().cache(CacheMode::NEVER));
@@ -228,8 +221,7 @@ async fn none_upstream_does_not_disable_downstream_disk_cache() {
         "B(Disk) persists despite its None upstream"
     );
 
-    // Reopen: B is a disk hit, so A(None) — read only by the reused B — is cut. Setting A to
-    // None disabled neither B's cache nor A's own reuse-cut.
+    // Reopen: B is a disk hit, so A(None), read only by the reused B, is cut.
     let mut e = e.reopen();
     let reopen = e.run_sinks().await;
     assert_eq!(reopen.cached(), ["b"], "B reloads from disk on reopen");
@@ -240,8 +232,7 @@ async fn none_upstream_does_not_disable_downstream_disk_cache() {
     );
 }
 
-/// Disabling RAM retention releases a surviving slot during install rather
-/// than waiting for the end of a later run.
+/// Disabling RAM retention releases a surviving slot during install, not at the end of a later run.
 #[tokio::test]
 async fn disabling_ram_retention_releases_resident_value_on_install() {
     for mode in [
@@ -271,19 +262,17 @@ async fn disabling_ram_retention_releases_resident_value_on_install() {
     }
 }
 
-/// Turning a node's disk bit on publishes its resident value straight away, instead of leaving it
-/// off disk until the node next recomputes — a run that resolves to a RAM reuse never reaches the
-/// executor's store, so a node turned from RAM alone to RAM and disk would stay absent from the store while its inputs
-/// held still.
+/// Turning a node's disk bit on publishes its resident value straight away: a run that resolves to
+/// a RAM reuse never reaches the executor's store, so the node would stay absent from the store
+/// while its inputs held still.
 ///
-/// And only the nodes the *installed program* calls disk-backed: `sum` is named
-/// by the same flush and stays memory-only, so the flush must skip it.
+/// Only nodes the installed program calls disk-backed are flushed: `sum` stays memory-only.
 #[tokio::test]
 async fn enabling_disk_persists_the_resident_value_without_a_run() {
     let dir = TempDir::new("enable-disk-flush");
 
-    // sum(2, 3) = 5 → mult(·, 4) = 20 → print. Both cacheable nodes start
-    // memory-only; the sink is impure, so mult is demanded every run.
+    // sum(2, 3) = 5 -> mult(_, 4) = 20 -> print. Both cacheable nodes start memory-only; the sink
+    // is impure, so mult is demanded every run.
     let mut g = TestGraph::new();
     g.add("sum", |n| n.sum().cache(CacheMode::ALWAYS));
     g.add("mult", |n| n.mult().cache(CacheMode::ALWAYS));
@@ -300,9 +289,8 @@ async fn enabling_disk_persists_the_resident_value_without_a_run() {
     assert!(e.holds_output("mult"), "Ram keeps the value resident");
     assert_eq!(dir.entry_count(), 0, "Ram alone writes no blob");
 
-    // The case the flush exists for: a run that reuses the RAM value skips
-    // the store the executor makes after an invoke, so a second run adds
-    // nothing to disk either.
+    // The case the flush exists for: a run that reuses the RAM value skips the executor's store,
+    // so a second run adds nothing to disk either.
     let rerun = e.run_sinks().await;
     assert_eq!(
         rerun.cached(),
@@ -332,8 +320,8 @@ async fn enabling_disk_persists_the_resident_value_without_a_run() {
         "a named node the program still calls memory-only is skipped"
     );
 
-    // Reopening over the same store — empty RAM — serves mult from that blob, which proves the
-    // flush wrote the value and not an empty frame.
+    // Reopening over the same store, with empty RAM, serves mult from that blob: the flush wrote
+    // the value and not an empty frame.
     let mut e = e.reopen();
     let reopen = e.run_sinks().await;
     assert_eq!(
@@ -349,8 +337,8 @@ async fn enabling_disk_persists_the_resident_value_without_a_run() {
     assert_eq!(reopen.logs(), ["20"], "the blob carries (2 + 3) * 4");
 }
 
-/// A persisted node whose cone contains an impure node has digest `None`, so
-/// it's never disk-cached even with the disk bit — on reopen it recomputes.
+/// A persisted node whose cone contains an impure node has digest `None`, so it is never
+/// disk-cached and recomputes on reopen.
 #[tokio::test]
 async fn impure_cone_persist_node_is_not_disk_cached() {
     let dir = TempDir::new("impure-cone");
@@ -368,8 +356,7 @@ async fn impure_cone_persist_node_is_not_disk_cached() {
     let mut e = TestEngine::over(g).with_disk_store(dir.path());
     e.run_sinks().await;
 
-    // Reopen: mult must recompute — an impure cone has no digest, so it
-    // never caches to disk.
+    // Reopen: mult must recompute; an impure cone has no digest.
     let mut e = e.reopen();
     let run = e.run_sinks().await;
     assert!(
@@ -383,18 +370,16 @@ async fn impure_cone_persist_node_is_not_disk_cached() {
     );
 }
 
-/// A persisted node whose blob is on disk but whose custom output type has
-/// *no registered codec* — a value written by a build that had the codec,
-/// reopened by one that doesn't — is not reused from disk. It recomputes
-/// rather than panicking during loading; with the codec it is served from
-/// disk instead.
+/// A persisted node whose blob is on disk but whose custom output type has no registered codec
+/// (written by a build that had it, reopened by one that doesn't) is not reused from disk. It
+/// recomputes rather than panicking; with the codec it is served from disk.
 #[tokio::test]
 async fn missing_codec_skips_disk_cache_instead_of_panicking() {
     use crate::data::data_type::custom_type::CustomType;
     use crate::internals::blob::{BLOB_TYPE, Blob, BlobCodec};
 
-    // A pure, disk-persisted sink emitting a custom `Blob`. The type's codec is registered only
-    // when `with_codec`, and the program takes its codecs from this same library.
+    // A pure, disk-persisted sink emitting a custom `Blob`. The codec is registered only when
+    // `with_codec`, and the program takes its codecs from this same library.
     let decodes = Calls::default();
     let build = |with_codec: bool, recompute: &Calls| {
         let recompute = recompute.clone();
@@ -413,8 +398,7 @@ async fn missing_codec_skips_disk_cache_instead_of_panicking() {
                 CustomType::new("Blob")
             },
         );
-        // A `Custom` value has no `compute` shape (that writes a `ConstValue`), so this body
-        // counts itself.
+        // A `Custom` value has no `compute` shape, so this body counts itself.
         g.add("make_blob", move |n: NodeSpec| {
             n.pure()
                 .sink()
@@ -448,8 +432,7 @@ async fn missing_codec_skips_disk_cache_instead_of_panicking() {
     assert_eq!(run.cached(), ["make_blob"]);
     assert_eq!(decodes.count(), 1, "the hydration decoded the blob once");
 
-    // Reopen WITHOUT the codec: the blob is present but undecodable, so it
-    // is not flagged available — recompute, no panic.
+    // Reopen WITHOUT the codec: the blob is undecodable, so it is not available; recompute.
     let mut e = TestEngine::over(build(false, &recompute)).with_disk_store(dir.path());
     let run = e.run_sinks().await;
     assert_eq!(recompute.count(), 2, "a missing codec ⇒ recompute");
@@ -464,7 +447,7 @@ async fn missing_codec_skips_disk_cache_instead_of_panicking() {
     );
 
     // Still without the codec, a value kept always and on disk stays in RAM and no blob is
-    // written for it: the store refuses the type before touching the disk.
+    // written: the store refuses the type before touching the disk.
     fs::remove_file(e.blob_path("make_blob")).unwrap();
     e.edit(|g| {
         g.cache(
@@ -485,9 +468,9 @@ async fn missing_codec_skips_disk_cache_instead_of_panicking() {
     assert_eq!(run.cached(), ["make_blob"], "served from RAM");
     assert!(!fs::exists(e.blob_path("make_blob")));
 
-    // An install that brings the codec back owes the resident value its blob,
-    // and the next reuse writes it without recomputing. The rebuilt fixture
-    // mints the same ids, so the slot and its value carry over.
+    // An install that brings the codec back owes the resident value its blob, and the next reuse
+    // writes it without recomputing. The rebuilt fixture mints the same ids, so the slot carries
+    // over.
     e.edit(|g| {
         *g = build(true, &recompute);
         g.cache(

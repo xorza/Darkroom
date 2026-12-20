@@ -13,13 +13,13 @@ use crate::star_detection::star_detector::detection_result::*;
 use crate::star_detection::star_detector::*;
 use crate::star_detection::tests::Scenario;
 
-/// A Gaussian star of FWHM 2 keeps all its flux on a demosaiced frame: the
-/// detection plane takes the 3×3 median there, and measurement reads the plane no filter
-/// touched, so the frame read as demosaiced and as measured gives the same star, bit for bit.
+/// A Gaussian star of FWHM 2 keeps all its flux on a demosaiced frame: the detection plane takes
+/// the 3×3 median there and measurement reads the plane no filter touched, so the frame read as
+/// demosaiced and as measured gives the same star, bit for bit.
 ///
-/// Amplitude 1 on a sky of 0.1, the same in all three channels with a noise of 0.001. The flux
-/// is the rendered star's sum, 4.53, plus the noise over the aperture of 1.75 · 4 = 7 px,
-/// under 0.015 of standard deviation: within 5 of them.
+/// Amplitude 1 on a sky of 0.1, the same in all three channels with a noise of 0.001. The flux is
+/// the rendered star's sum, 4.53, plus the noise over the aperture of 1.75 · 4 = 7 px, under 0.015
+/// of standard deviation: within 5 of them.
 #[test]
 fn a_demosaiced_frame_measures_its_stars_unfiltered() {
     use common::Buffer2;
@@ -61,8 +61,7 @@ fn a_demosaiced_frame_measures_its_stars_unfiltered() {
         }));
         image
     };
-    // A star this narrow, off the pixel grid, reads lopsided marginals; its shape is not what
-    // this measures.
+    // A star this narrow, off the pixel grid, reads lopsided marginals; its shape isn't measured.
     let mut config = StarDetectionConfig::default();
     config.filter.max_roundness = 2.0;
     let brightest = |image: &LinearImage| {
@@ -86,9 +85,9 @@ fn a_demosaiced_frame_measures_its_stars_unfiltered() {
     );
 }
 
-/// Detection does not depend on the frame's scale, its zero point or
-/// its orientation. The star field is put on the exact grid of `Affine::CASES`; its saturation
-/// is flagged by the decoder, with no flags, so no level stated in the frame's units enters.
+/// Detection does not depend on the frame's scale, zero point or orientation. The star field is
+/// put on the exact grid of `Affine::CASES`; its saturation is flagged by the decoder, so no level
+/// in the frame's units enters.
 /// - Under a power-of-two scale every sum, median and product scales exactly, so the stars
 ///   are the same, bit for bit, their flux scaled.
 /// - Under a pedestal each sample rounds by up to half an ulp of the largest sample, `u`,
@@ -184,7 +183,7 @@ fn fwhm_source_distinguishes_measured_from_supplied() {
         Some(3.5)
     );
     assert_eq!(FwhmSource::Disabled.value(), None);
-    // A default-constructed `DetectionDiagnostics` reports no FWHM rather than a bogus 0.0.
+    // A default `DetectionDiagnostics` reports no FWHM rather than a bogus 0.0.
     assert_eq!(DetectionDiagnostics::default().fwhm, FwhmSource::Disabled);
 }
 
@@ -201,13 +200,13 @@ fn constructor_rejects_invalid_configuration() {
     assert_eq!((error.field, error.value), ("sigma_threshold", 0.0));
 }
 
-/// Stars up to 2.5× the 4 px seed come back at their own width: the estimate measures again
-/// at the stamp the first pass implies. Measured once at the seed's stamp they read narrow —
-/// 6.78 for a 10 px star.
+/// Stars up to 2.5× the 4 px seed come back at their own width: the estimate measures again at
+/// the stamp the first pass implies. Measured once at the seed's stamp they read narrow, 6.78 for
+/// a 10 px star.
 ///
-/// Flux scales with FWHM² to hold each star's peak; the brightest have SNR in the hundreds,
-/// so a star's width carries about 1% noise and the median of 13 or more well under that.
-/// 1% bounds it (measured: within 0.02%).
+/// Flux scales with FWHM² to hold each star's peak; the brightest have SNR in the hundreds, so a
+/// star's width carries about 1% noise and the median of 13 or more well under that. 1% bounds it
+/// (measured: within 0.02%).
 #[test]
 fn auto_fwhm_recovers_wide_stars() {
     for fwhm in [5.0f32, 6.0, 8.0, 10.0] {
@@ -302,8 +301,8 @@ fn auto_estimated_fwhm_is_used_for_final_measurement() {
     }
 }
 
-/// A frame smaller than one background tile still finds its star: 40 × 40 under the default
-/// 64 px tile, one Gaussian star of FWHM 4 at its centre over a sky of 0.1 with noise 0.001.
+/// A frame smaller than one background tile still finds its star: 40 × 40 under the default 64 px
+/// tile, one Gaussian star of FWHM 4 at its centre over a sky of 0.1 with noise 0.001.
 #[test]
 fn a_frame_smaller_than_a_tile_finds_its_star() {
     let size = USize2::new(40, 40);

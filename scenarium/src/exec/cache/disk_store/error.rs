@@ -1,8 +1,7 @@
 //! How the store's operations fail, and what the blob format rejects.
 //!
-//! Everything here is recoverable: a cache is an optimization, so a blob that
-//! will not read back, a type with no codec, or a write that did not land
-//! degrades into a miss or a skipped store rather than failing the run.
+//! Everything here is recoverable: a cache is an optimization, so a failure degrades into a miss
+//! or a skipped store rather than failing the run.
 
 use std::io;
 use std::path::PathBuf;
@@ -50,8 +49,8 @@ pub enum StoreError {
 
 pub(crate) type StoreResult = Result<StoreOutcome, StoreError>;
 
-/// A blob that would not go away. A blob that was never there is not one of
-/// these — an eviction wants the file gone, and an absent file already is.
+/// A blob that would not go away. A blob that was never there is not one: an eviction wants the
+/// file gone, and an absent file already is.
 #[derive(Debug, thiserror::Error)]
 #[error("failed to remove {}", path.display())]
 pub struct RemovalError {
@@ -74,8 +73,7 @@ pub enum PruneError {
     Remove(#[from] RemovalError),
 }
 
-/// What the blob format itself rejected — distinct from [`CodecError`], which
-/// is whatever an individual codec handed back and which this wraps.
+/// What the blob format itself rejected, apart from [`CodecError`], which this wraps.
 #[derive(Debug, thiserror::Error)]
 pub enum CodecFormatError {
     #[error("cache I/O failed")]
@@ -96,8 +94,7 @@ pub enum CodecFormatError {
     },
 }
 
-/// How a blob's framing is malformed — the bytes are there, but do not add up
-/// to a blob this build wrote.
+/// How a blob's framing is malformed: the bytes do not add up to a blob this build wrote.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum FrameError {
     #[error("cache header has the wrong magic")]

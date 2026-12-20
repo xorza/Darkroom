@@ -8,9 +8,8 @@ use crate::exec::report::node_status::NodeExecStatus;
 use crate::identity::NodeId;
 use crate::runtime::log_entry::LogLevel;
 
-/// Publishing a completed run is a move, not a reduction: the rows the run produced
-/// reach the host in the order and shape the run gave them, and the only thing the
-/// publisher adds is the whole-run header.
+/// Publishing is a move, not a reduction: the rows reach the host in the order and shape the run
+/// gave them, plus the whole-run header.
 #[test]
 fn a_summary_publishes_the_runs_rows_verbatim() {
     let executed = ProgramId::from(NodeId::unique());
@@ -92,9 +91,8 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
     );
 }
 
-/// A summary the host dropped hands its allocation to the next run; one the host still holds is
-/// never written into, so the next run publishes into a fresh one and the held one stays as it
-/// was.
+/// A summary the host dropped hands its allocation to the next run; one still held is never written
+/// into, so the next run publishes into a fresh one.
 #[test]
 fn a_dropped_summary_is_reused_and_a_held_one_is_left_alone() {
     let row = || NodeStatus {

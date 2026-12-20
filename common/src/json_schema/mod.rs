@@ -2,9 +2,8 @@
 //! to write.
 //!
 //! With Common's `json-schema-derive` feature, derive with `#[derive(JsonSchema)]` beside
-//! `Deserialize`. The derive reads the `serde` attributes and the doc comments the type already
-//! carries, and refuses a `serde` attribute it does not know, so a schema never differs from what
-//! is parsed without a compile error.
+//! `Deserialize`. The derive reads the `serde` attributes and doc comments the type carries and
+//! refuses a `serde` attribute it does not know, so a schema never differs from what is parsed.
 //!
 //! ```
 //! use common::JsonSchema;
@@ -34,7 +33,6 @@ pub use crate::json_schema::definitions::Definitions;
 pub use crate::json_schema::root_schema::RootSchema;
 pub use crate::json_schema::schema::{ObjectShape, Property, Schema, Shape};
 
-/// A type with a JSON Schema.
 pub trait JsonSchema {
     /// Whether a struct's field of this type may be absent, as `serde` lets an `Option`'s be.
     const OPTIONAL: bool = false;

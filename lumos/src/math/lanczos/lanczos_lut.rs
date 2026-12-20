@@ -5,8 +5,8 @@ use std::sync::OnceLock;
 use crate::math::lanczos;
 
 /// Entries per unit of distance. A read interpolates linearly between the two entries around the
-/// distance, which is off the kernel by at most `max|L″|·h²/8`, under 4.5e-8 (see the table test),
-/// and Lanczos4's table, `4·4096 + 1` entries, is 64 KiB.
+/// distance, off the kernel by at most `max|L″|·h²/8`, under 4.5e-8 (see the table test).
+/// Lanczos4's table, `4·4096 + 1` entries, is 64 KiB.
 pub(crate) const LANCZOS_LUT_RESOLUTION: usize = 4096;
 
 /// The Lanczos kernels the resamplers offer, by their support radius `a`.
@@ -18,7 +18,6 @@ pub(crate) enum LanczosOrder {
 }
 
 impl LanczosOrder {
-    /// The support radius `a`: `2a` taps per axis.
     pub(crate) const fn a(self) -> usize {
         match self {
             Self::Two => 2,
@@ -27,7 +26,6 @@ impl LanczosOrder {
         }
     }
 
-    /// This order's table, built on first use.
     pub(crate) fn lut(self) -> &'static LanczosLut {
         static LUTS: [OnceLock<LanczosLut>; 3] =
             [OnceLock::new(), OnceLock::new(), OnceLock::new()];
@@ -56,7 +54,7 @@ impl LanczosLut {
 
     /// The table at `scaled`, a non-negative distance already multiplied by
     /// [`LANCZOS_LUT_RESOLUTION`]: the line between the entries either side, and the kernel's zero
-    /// at `a` past the table's end. The scalar read the warp's vector gathers are held to.
+    /// past the table's end. The scalar read the warp's vector gathers are held to.
     #[inline]
     #[expect(
         clippy::cast_sign_loss,

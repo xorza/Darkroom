@@ -4,10 +4,8 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use crate::mcp::session_thread::Ended;
 
-/// What ended the server.
 #[derive(Clone, Debug)]
 pub(crate) enum ServerEnd {
-    /// The client closed its end of stdin or stdout.
     ClientLeft,
     Session(Ended),
 }

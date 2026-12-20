@@ -2,9 +2,9 @@
 
 use lumos::{RunReport, bench};
 
-/// The heap no plan charges: the combine's reduction scratch on each worker, the frame list and
-/// the result vectors, and each worker's own bookkeeping. None grows with a frame's pixels; at the
-/// peak of a spilled registered run they held 31 KB.
+/// The heap no plan charges: the combine's reduction scratch on each worker, the frame list, the
+/// result vectors and each worker's own bookkeeping. None grows with a frame's pixels; at the peak
+/// of a spilled registered run they held 31 KB.
 pub(crate) const UNPLANNED_BYTES: u64 = 64 << 10;
 
 /// A run's `memory_override`: the memory it plans as if the machine had.
@@ -28,7 +28,6 @@ impl Budget {
         self.memory_override
     }
 
-    /// The heap a run plans to hold at most.
     pub(crate) fn bytes(self) -> u64 {
         bench::usable_memory(self.memory_override)
     }
@@ -45,9 +44,9 @@ impl Budget {
     }
 
     /// [`Self::assert_within`] the overcommit `report` states. A resident run, which holds well
-    /// below its budget, holds no more than the peak its plan expected either, past which a price
-    /// undercounts what it prices; a spilled combine plans its chunks again from the frames it
-    /// reads, against the budget alone.
+    /// below its budget, also holds no more than the peak its plan expected, past which a price
+    /// undercounts; a spilled combine plans its chunks again from the frames it reads, against the
+    /// budget alone.
     pub(crate) fn assert_held(self, label: &str, peak_bytes: usize, report: &RunReport) {
         self.assert_within(label, peak_bytes, report.memory.overcommit_bytes);
         if report.memory.spilled_frames == 0 {

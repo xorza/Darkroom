@@ -21,8 +21,8 @@ use crate::core::edit::step::set_side::SetSide;
 /// One self-contained entry of the undo history: an edit of one graph of the document and its
 /// view, or of the set of graphs, a compound's definition or its interface.
 ///
-/// Only edits of the document's graphs are undoable: pane arrangement records nothing, so Ctrl+Z
-/// walks past a tab switch to the last edit that changed a graph.
+/// Pane arrangement records nothing, so Ctrl+Z walks past a tab switch to the last edit that
+/// changed a graph.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum UndoStep {
     Graph {
@@ -39,7 +39,7 @@ pub(crate) enum UndoStep {
 }
 
 impl UndoStep {
-    /// Write the "to" half to `document`: the initial commit, and redo of a stored step.
+    /// Write the "to" half to `document`: the initial commit, and redo.
     pub(crate) fn apply(&self, document: &mut Document) {
         self.write(document, Direction::Forward);
     }
@@ -83,7 +83,6 @@ impl UndoStep {
         }
     }
 
-    /// What the step changes, and the graphs it changes.
     pub(crate) fn facts(&self) -> EditFacts {
         match self {
             Self::Graph { graph, step } => EditFacts {
@@ -100,7 +99,7 @@ impl UndoStep {
     }
 
     /// Whether `next`, a later step of the same held gesture, is a frame of this one, which
-    /// [`Self::absorb`] folds in: a step of the same kind on the same graph.
+    /// [`Self::absorb`] folds in: the same kind on the same graph.
     pub(crate) fn absorbs(&self, next: &Self) -> bool {
         match (self, next) {
             (
@@ -115,12 +114,11 @@ impl UndoStep {
     }
 
     /// Fold `next`, a later frame of the same held gesture, into this step: keep this step's
-    /// "from" half and adopt `next`'s "to" half, in place.
+    /// "from" half and adopt `next`'s "to" half.
     ///
     /// # Panics
     ///
-    /// If the two are not frames of one gesture on one graph. A gesture emits one kind of intent
-    /// on one graph for its whole life, so a mismatch is the caller's bug.
+    /// If the two are not frames of one gesture on one graph; a mismatch is the caller's bug.
     pub(crate) fn absorb(&mut self, next: &Self) {
         let (
             Self::Graph { graph, step },

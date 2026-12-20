@@ -35,7 +35,6 @@ fn decoded(bytes: Vec<u8>) -> Image {
     Arc::try_unwrap(image).expect("the decode holds the only reference")
 }
 
-/// The record of an image whose samples follow in `order`.
 fn record(order: SampleOrder, flat_gain: Option<FlatGain>, flagged: bool) -> Vec<u8> {
     SerdeFormat::Bitcode
         .serialize(&ImageRecord {
@@ -47,7 +46,6 @@ fn record(order: SampleOrder, flat_gain: Option<FlatGain>, flagged: bool) -> Vec
         .unwrap()
 }
 
-/// The record's length, from the header's last `u64`.
 fn record_len(bytes: &[u8]) -> usize {
     usize::try_from(u64::from_le_bytes(bytes[18..26].try_into().unwrap())).unwrap()
 }
@@ -70,10 +68,9 @@ fn gain() -> FlatGain {
         .unwrap()
 }
 
-/// Every interleaved format comes back with its descriptor, bytes and metadata, still
-/// interleaved; the header is two format bytes, then the width, the height and the record's length
-/// as little-endian `u64`s. An interleaved image keeps its flags and its flat gain too, the flag
-/// plane after the samples.
+/// Every interleaved format comes back with its descriptor, bytes, metadata, flags and flat gain,
+/// still interleaved. The header is two format bytes, then the width, the height and the record's
+/// length as little-endian `u64`s; the flag plane follows the samples.
 #[test]
 fn every_interleaved_format_round_trips_pixel_exact() {
     for format in ColorFormat::ALL {
@@ -149,9 +146,8 @@ fn every_interleaved_format_round_trips_pixel_exact() {
     assert_eq!(&bytes[header_len() + record_len(&bytes)..], pixels);
 }
 
-/// A planar image keeps its planes, its flags, its flat gain and its metadata: the planes written
-/// one after another as little-endian `f32`s and read back planar, so a cached astro output needs
-/// no repack either way, then the flag plane.
+/// A planar image keeps its planes, flags, flat gain and metadata: the planes are written one
+/// after another as little-endian `f32`s, then the flag plane, and read back planar.
 #[test]
 fn a_planar_image_round_trips_whole() {
     let planes = [vec![0.125_f32, 0.5], vec![0.25, 0.625], vec![0.375, 0.75]];

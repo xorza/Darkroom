@@ -26,18 +26,16 @@ pub(super) struct Answered {
 }
 
 impl DiscardGuard {
-    /// Whether the prompt is up, holding a transition.
     pub(super) const fn is_up(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// Raise the prompt for `transition`, in place of any it held.
     pub(super) fn hold(&mut self, transition: PendingTransition) {
         self.pending = Some(transition);
     }
 
-    /// The prompt over this frame while it is up, naming the document `file_name` (`None` for
-    /// one never saved), and the answer given this frame. The window stays open while it is up.
+    /// The prompt over this frame while it is up, naming the document `file_name` (`None` for one
+    /// never saved), and the answer given this frame.
     pub(super) fn record(
         &mut self,
         ui: &mut Ui,
@@ -65,13 +63,12 @@ impl DiscardGuard {
     }
 }
 
-/// A transition that replaces or discards the open document. Held while the unsaved-changes
-/// prompt is up, then carried out or dropped by the answer.
+/// A transition that replaces or discards the open document, held while the prompt is up, then
+/// carried out or dropped by the answer.
 ///
-/// The two open variants differ in where the path comes from: [`Self::OpenPicked`] runs the file
-/// dialog after the prompt clears, so a cancelled prompt leaves no file chosen for nothing, while
-/// [`Self::OpenAt`] holds one handed in from outside the editor (Finder, via
-/// [`crate::platform`]), which is why this is not `Copy`.
+/// [`Self::OpenPicked`] runs the file dialog after the prompt clears, so a cancelled prompt leaves
+/// no file chosen for nothing; [`Self::OpenAt`] holds a path handed in from outside the editor
+/// (Finder, via [`crate::platform`]), which is why this is not `Copy`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PendingTransition {
     Quit,
@@ -91,7 +88,6 @@ impl PendingTransition {
     }
 }
 
-/// The user's answer to the unsaved-changes prompt for one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DiscardChoice {
     /// No button pressed yet — keep the dialog up.
@@ -104,28 +100,24 @@ pub(super) enum DiscardChoice {
     Save,
 }
 
-/// What the exit dialog reported this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DiscardOutcome {
     pub(super) choice: DiscardChoice,
-    /// "Don't ask again" checkbox state. Honored only once the transition goes through: a
-    /// `Cancel`, or a `Save` the user then cancelled, leaves the preference untouched.
+    /// "Don't ask again" checkbox state, honored only once the transition goes through: a `Cancel`
+    /// or a cancelled `Save` leaves the preference untouched.
     pub(super) dont_ask_again: bool,
 }
 
-/// What answering the prompt does, beyond dismissing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DiscardResolution {
-    /// Carry out the pending transition.
     pub(super) proceed: bool,
-    /// Persist "Don't ask again".
     pub(super) silence_prompt: bool,
 }
 
 impl DiscardOutcome {
-    /// Resolve the answer against whether the document is *still* dirty after any save it asked
-    /// for. A `Save` that was cancelled or failed leaves it dirty, so it neither proceeds nor
-    /// silences: silencing would disable the guard on the strength of a save that never happened.
+    /// Resolve the answer against whether the document is still dirty after any save it asked
+    /// for. A `Save` that was cancelled or failed neither proceeds nor silences: silencing would
+    /// disable the guard on the strength of a save that never happened.
     pub(super) const fn resolve(self, still_dirty: bool) -> DiscardResolution {
         let proceed = match self.choice {
             DiscardChoice::Stay | DiscardChoice::Cancel => false,
@@ -156,8 +148,8 @@ fn show(ui: &mut Ui, theme: &Theme, file_name: Option<&str>, tail: &str) -> Disc
     let dont_ask_id = dont_ask_wid();
     ui.with_state::<DontAskAgain, _>(dont_ask_id, |ui, DontAskAgain(dont_ask_again)| {
         let mut choice = DiscardChoice::Stay;
-        // The bands seat flush inside the panel's border, which the layout insets them by, and
-        // each pads its own content.
+        // The bands seat flush inside the panel's border, which the layout insets them by; each
+        // pads its own content.
         let resp = Modal::new()
             .id(modal_wid())
             .padding(Spacing::ZERO)
@@ -229,8 +221,7 @@ fn show(ui: &mut Ui, theme: &Theme, file_name: Option<&str>, tail: &str) -> Disc
         if resp.close == Some(OverlayClose::Dismissed) {
             choice = DiscardChoice::Cancel;
         }
-        // A button's choice ends the dialog, which the caller stops showing: its input goes back
-        // now, not a frame late.
+        // A button's choice ends the dialog, so its input goes back now, not a frame late.
         if choice != DiscardChoice::Stay {
             ui.withdraw_input_scope(resp.id);
         }
@@ -241,8 +232,8 @@ fn show(ui: &mut Ui, theme: &Theme, file_name: Option<&str>, tail: &str) -> Disc
     })
 }
 
-/// The checkbox's row: a type of its own, so no other row a widget keeps at
-/// the checkbox's id can share it.
+/// The checkbox's row: a type of its own, so no other row a widget keeps at the checkbox's id can
+/// share it.
 #[derive(Default, Debug)]
 struct DontAskAgain(bool);
 
@@ -448,8 +439,8 @@ mod tests {
         assert_eq!(picked.prompt_tail(), "opening another document");
         assert_eq!(handed.prompt_tail(), picked.prompt_tail());
 
-        // The other two stay distinct — a shared tail would misdescribe what
-        // the user is about to lose the document to.
+        // The other two stay distinct: a shared tail would misdescribe what the user is about to
+        // lose the document to.
         assert_eq!(PendingTransition::Quit.prompt_tail(), "quitting");
         assert_eq!(PendingTransition::New.prompt_tail(), "closing it");
     }
@@ -492,8 +483,7 @@ mod tests {
             );
         }
 
-        // Neither non-answer proceeds, and neither touches the preference
-        // however the box is left.
+        // Neither non-answer proceeds, and neither touches the preference.
         for choice in [DiscardChoice::Cancel, DiscardChoice::Stay] {
             for dont_ask_again in [true, false] {
                 assert_eq!(
@@ -504,8 +494,7 @@ mod tests {
             }
         }
 
-        // An unchecked box proceeds without disabling anything — the two
-        // effects are independent.
+        // An unchecked box proceeds without disabling anything; the two effects are independent.
         assert_eq!(
             answer(DiscardChoice::Discard, false).resolve(false),
             resolution(true, false)

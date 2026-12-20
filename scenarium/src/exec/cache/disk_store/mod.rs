@@ -21,14 +21,14 @@ use crate::identity::program_id::ProgramId;
 /// program node's path, or nowhere. The codecs belong to each program, so the store is the root
 /// alone.
 ///
-/// A name is a digest of the path, as a file name has a length limit a path of eight ids
-/// passes; the blob holds the path itself, which a read checks, so a name two paths share
-/// serves neither the wrong value.
+/// A name is a digest of the path, as a file name has a length limit a path of eight ids passes;
+/// the blob holds the path itself, which a read checks, so a name two paths share serves neither
+/// the wrong value.
 ///
-/// **A blob keeps its node's name, and a store is pruned against the program it serves**, so
-/// it holds one blob per node of that program at most. Cost: a node deleted and restored after
-/// the prune recomputes, and twins store their payload twice. Refused: naming by digest under a
-/// size cap, as Bazel's disk cache, a content-addressable store that "can be garbage collected"
+/// **A blob keeps its node's name, and a store is pruned against the program it serves**, so it
+/// holds one blob per node of that program at most. Cost: a node deleted and restored after the
+/// prune recomputes, and twins store their payload twice. Refused: naming by digest under a size
+/// cap, as Bazel's disk cache, a content-addressable store that "can be garbage collected"
 /// ([remote caching](https://bazel.build/remote/caching)), and sccache, whose "default cache size
 /// is 10 gigabytes" ([local cache](https://github.com/mozilla/sccache/blob/main/docs/Local.md)):
 /// a cap setting, access times and a collector, a cache policy of its own.
@@ -48,7 +48,6 @@ pub(crate) enum StorePolicy {
 impl DiskStore {
     /// Versions the blob name: a change to it orphans every blob.
     const NAME_DOMAIN: &'static [u8] = b"scenarium-blob-name-v1";
-    /// How many hex digits a blob's name has.
     const NAME_LEN: usize = 32;
     /// A day: longer than any one blob takes to write, so a temporary this old is one a killed
     /// process left, never a write in progress.
@@ -59,8 +58,7 @@ impl DiskStore {
         Self { root }
     }
 
-    /// Where `program_id`'s blob under `digest` lives, or `None` for a
-    /// memory-only store.
+    /// Where `program_id`'s blob under `digest` lives, or `None` for a memory-only store.
     pub(super) fn blob_target(&self, program_id: ProgramId, digest: Digest) -> Option<BlobTarget> {
         let path = self.node_path(program_id)?;
         Some(BlobTarget {
@@ -70,14 +68,12 @@ impl DiskStore {
         })
     }
 
-    /// The file of `program_id`'s blob.
     fn node_path(&self, program_id: ProgramId) -> Option<PathBuf> {
         let root = self.root.as_ref()?;
         Some(root.join(Self::name(program_id)))
     }
 
-    /// `program_id`'s blob name: 32 hex digits of the first 16 bytes of the path's blake3
-    /// digest, as long as a node id's.
+    /// `program_id`'s blob name: 32 hex digits of the first 16 bytes of the path's blake3 digest.
     fn name(program_id: ProgramId) -> String {
         let mut hasher = blake3::Hasher::new();
         hasher.update(Self::NAME_DOMAIN);
@@ -85,8 +81,7 @@ impl DiskStore {
         hasher.finalize().to_hex()[..Self::NAME_LEN].to_owned()
     }
 
-    /// Remove the blobs of `program_ids`, in one blocking pass: an answer for each, in their
-    /// order. A memory-only store has nothing to remove.
+    /// Remove the blobs of `program_ids` in one blocking pass, answering each in order.
     pub(crate) async fn remove_nodes(
         &self,
         program_ids: Vec<ProgramId>,
@@ -105,8 +100,8 @@ impl DiskStore {
     }
 
     /// Remove each blob none of `live` names, and each temporary a write left over
-    /// [`STALE_TEMP`](Self::STALE_TEMP) ago: one listing, in one blocking pass. A file of any
-    /// other name is not the store's, and stays. What would not go is answered.
+    /// [`STALE_TEMP`](Self::STALE_TEMP) ago: one listing, one blocking pass. A file of any other
+    /// name is not the store's and stays. What would not go is answered.
     pub(crate) async fn prune(&self, live: impl IntoIterator<Item = ProgramId>) -> Vec<PruneError> {
         let Some(root) = self.root.clone() else {
             return Vec::new();
@@ -161,8 +156,7 @@ impl DiskStore {
         failures
     }
 
-    /// What `name` is in a store's folder: a blob's name, the temporary of a write to one, or
-    /// neither.
+    /// What `name` is in a store's folder: a blob's name, a write's temporary, or neither.
     fn file_kind(name: &str) -> StoreFile {
         let is_name = |name: &str| {
             name.len() == Self::NAME_LEN
@@ -213,9 +207,8 @@ pub(crate) mod internals {
                 .expect("a disk-backed store has a root")
         }
 
-        /// Replace the first output payload's value tag with an unknown one, leaving the header —
-        /// and so `BlobTarget::covers_demand`'s verdict — intact: a blob that passes the probe and
-        /// then fails to decode.
+        /// Replace the first output payload's value tag with an unknown one, leaving the header
+        /// (and so `BlobTarget::covers_demand`'s verdict) intact: passes the probe, fails decode.
         pub(crate) fn corrupt_payload(&self, program_id: ProgramId, output_count: usize) {
             let path = self
                 .node_path(program_id)

@@ -6,7 +6,6 @@ use crate::registration::resample::warp_config::ClampingThreshold;
 ///
 /// The clamp is defined on light, values at or above zero, so it reads `f⁺ = max(f, 0)` by the
 /// sign of each tap's weight `L`; what lies below zero passes through the plain normalized kernel.
-/// For data that never goes below zero `below_zero` is zero and the clamp is PixInsight's exactly.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct LobeSums {
     /// `Σ L·f⁺` over the taps with `L > 0`.
@@ -28,14 +27,12 @@ pub(crate) struct LobeWeights {
 ///
 /// A kernel with negative lobes undershoots beside a bright source: Lanczos3 reads a single bright
 /// pixel under its first negative lobe at about −13% of its value. The clamp measures the share
-/// `r = −negative / positive` the negative lobes take from what the positive lobes carry. Up to
-/// the threshold the sample is the plain kernel's. Past it, the negative lobes' sum and weight are
-/// both scaled by `1 − ((r − t)/(1 − t))²`, which falls smoothly from 1 at `r = t` to 0 at
-/// `r = 1`, where the sample would otherwise reach zero; from there on the sample is the
-/// positive lobes' weighted mean. A flat field is untouched at every `r`, since its sums scale
-/// with its weights. PCL splits the taps by the sign of `L·f`; here they split by the sign of `L`,
-/// the same partition for data above zero, and one that keeps every weight sum the sign it names
-/// where data dips below.
+/// `r = −negative / positive` the negative lobes take from the positive lobes. Up to the
+/// threshold `t` the sample is the plain kernel's. Past it, the negative lobes' sum and weight are
+/// both scaled by `1 − ((r − t)/(1 − t))²`, falling smoothly from 1 at `r = t` to 0 at `r = 1`,
+/// where the sample is the positive lobes' weighted mean. A flat field is untouched at every `r`.
+/// PCL splits the taps by the sign of `L·f`; here by the sign of `L`, the same partition for data
+/// above zero, and one that keeps every weight sum its sign where data dips below.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RingingClamp {
     threshold: f32,
@@ -48,11 +45,11 @@ impl RingingClamp {
         }
     }
 
-    /// The clamped sample from a window's `sums`, the `total` weight of its taps that hold data,
-    /// which is positive, and their weight by lobe, taken only where the clamp acts.
+    /// The clamped sample from a window's `sums`, the positive `total` weight of its taps that
+    /// hold data, and their weight by lobe, taken only where the clamp acts.
     ///
-    /// With `wₚ` and `wₙ` the two lobes' weights, the light's part is `(sₚ + c·sₙ)/(wₚ + c·wₙ)`
-    /// for the factor `c` above, whose denominator is at least `total`; the part below zero is
+    /// With `wₚ` and `wₙ` the lobes' weights, the light's part is `(sₚ + c·sₙ)/(wₚ + c·wₙ)` for the
+    /// factor `c` above, whose denominator is at least `total`; the part below zero is
     /// `below_zero / total`.
     #[inline(always)]
     pub(crate) fn sample(
@@ -69,8 +66,8 @@ impl RingingClamp {
         if sums.positive == 0.0 {
             return 0.0;
         }
-        // The ratio `−negative / positive` against 1 and the threshold, as products: the positive
-        // sum is above zero here, and most samples stop at the second test.
+        // The ratio `−negative / positive` against 1 and the threshold, as products; most samples
+        // stop at the second test.
         let undershoot = -sums.negative;
         if undershoot < sums.positive && undershoot <= self.threshold * sums.positive {
             return (sums.positive + sums.negative) / total;

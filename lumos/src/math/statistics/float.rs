@@ -20,20 +20,16 @@ pub(crate) trait Float: Copy + Sub<Output = Self> {
     /// `self · factor`, multiplied in `f64` and rounded once to `Self`.
     fn scaled(self, factor: f64) -> Self;
 
-    /// Whether any of `values` has its sign bit set, by one OR over their bits.
     fn any_sign_bit(values: &[Self]) -> bool;
 
-    /// `values` read in place as their bits.
     fn as_keys(values: &mut [Self]) -> &mut [Self::Key];
 
-    /// `keys` read in place as the values whose bits they are.
     fn as_values(keys: &mut [Self::Key]) -> &mut [Self];
 
     /// Flip the bits below the sign of every key whose sign bit is set: what puts a negative
     /// value's bits in `total_cmp`'s order, and, being its own inverse, takes them back out.
     fn map_keys(keys: &mut [Self::Key]);
 
-    /// The value a key in `total_cmp`'s order stands for.
     fn from_key(key: Self::Key) -> Self;
 }
 
@@ -66,7 +62,6 @@ impl<'a, F: Float> OrderKeys<'a, F> {
         self.keys
     }
 
-    /// The values again, in the order the keys were left in.
     pub(super) fn into_values(self) -> &'a mut [F] {
         if self.mapped {
             F::map_keys(self.keys);

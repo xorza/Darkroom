@@ -11,9 +11,8 @@ use common::USize2;
 ///
 /// Integer-centred on both sides: reference pixel `p` spans `[p − ½, p + ½]` and output pixel `o`
 /// spans `[o − ½, o + ½]`, so the reference footprint `[−½, w − ½]` has to land on `[−½, s·w − ½]`,
-/// which is `o = s·p + (s − 1)/2`. A bare `o = s·p` would put the footprint at `[−s/2, s·w − s/2]`,
-/// losing a strip of `(s − 1)/2` output pixels at the top and left of every frame and half-covering
-/// the last row and column.
+/// which is `o = s·p + (s − 1)/2`. A bare `o = s·p` would lose a strip of `(s − 1)/2` output
+/// pixels at the top and left of every frame and half-cover the last row and column.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct OutputGrid {
     scale: f64,
@@ -22,9 +21,8 @@ pub(crate) struct OutputGrid {
 
 impl OutputGrid {
     /// The grid an `input` frame drizzles onto at `scale`: through the last output pixel the
-    /// reference footprint's far edge, `w − ½`, maps into by [`Self::reference_map`] — the same
-    /// `f64` arithmetic, so the grid holds exactly the pixels the mapping reaches. A product `s·w`
-    /// rounded on its own can land a column either side of it.
+    /// reference footprint's far edge, `w − ½`, maps into by [`Self::reference_map`], in the same
+    /// `f64` arithmetic, since a product `s·w` rounded on its own can land a column either side.
     #[expect(
         clippy::cast_sign_loss,
         reason = "a drizzle scale is positive, so each side is non-negative"
@@ -49,8 +47,7 @@ impl OutputGrid {
         Transform::affine([self.scale, 0.0, offset, 0.0, self.scale, offset])
     }
 
-    /// The reference point output pixel `output` lies at: the inverse of
-    /// [`Self::reference_map`].
+    /// The reference point output pixel `output` lies at: the inverse of [`Self::reference_map`].
     pub(crate) fn reference_point(self, output: DVec2) -> DVec2 {
         (output - (self.scale - 1.0) / 2.0) / self.scale
     }

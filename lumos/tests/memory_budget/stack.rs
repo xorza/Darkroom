@@ -22,7 +22,7 @@ const FRAMES: usize = 6;
 /// worker that takes the tile and 136 of bookkeeping, 1 562 376 B. The run reports the 117 512 B
 /// those 1 690 376 B are past it.
 ///
-/// The resident stack's product then saves streamed: each HDU through one chunk of samples and
+/// The resident stack's product is then saved streamed: each HDU through one chunk of samples and
 /// fits-well's encoding of it, a 102 400-byte plane each at this size, never a whole copy of every
 /// HDU.
 #[test]

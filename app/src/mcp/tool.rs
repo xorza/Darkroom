@@ -33,7 +33,6 @@ pub(crate) enum Tool {
     WaitRun,
 }
 
-/// What `darkroom_open` answers.
 #[derive(Debug, Serialize)]
 struct Opened {
     /// The commit the server was built from, and whether the tree differed: a server older than
@@ -44,7 +43,6 @@ struct Opened {
     state: State,
 }
 
-/// What a shot answers beside its picture.
 #[derive(Debug, Serialize)]
 struct ShotLegend<'a> {
     path: &'a PathBuf,
@@ -54,7 +52,6 @@ struct ShotLegend<'a> {
 }
 
 impl Tool {
-    /// Every tool, as the server lists them.
     pub(crate) const ALL: [Self; 6] = [
         Self::Act,
         Self::Open,
@@ -64,7 +61,6 @@ impl Tool {
         Self::WaitRun,
     ];
 
-    /// The name an agent calls it by.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Act => "darkroom_act",
@@ -137,7 +133,6 @@ impl Tool {
         }
     }
 
-    /// The schema of the arguments [`Self::job`] reads.
     pub(crate) fn schema(self) -> RootSchema {
         match self {
             Self::Act => RootSchema::of::<ActParams>(),
@@ -149,7 +144,6 @@ impl Tool {
         }
     }
 
-    /// A call of the tool with `arguments`, for the editor's thread to run.
     pub(crate) fn job(self, arguments: Map<String, Value>) -> Result<Job, serde_json::Error> {
         let arguments = Value::Object(arguments);
         Ok(match self {
@@ -260,7 +254,6 @@ fn wait_run(session: &mut Session, params: &WaitRunParams) -> Result<Vec<Content
     Ok(vec![json(&driver.state(Detail::Concise, None)?)?])
 }
 
-/// A picture of `params`' region, and its legend.
 fn shot(driver: &mut Driver, params: ShotParams) -> Result<Vec<Content>, ToolError> {
     let Some(max_side) = NonZeroU32::new(params.max_side.unwrap_or(MAX_SIDE)) else {
         return Err(ToolError(
@@ -276,7 +269,6 @@ fn shot(driver: &mut Driver, params: ShotParams) -> Result<Vec<Content>, ToolErr
     Ok(vec![Content::Png(shot.png), legend])
 }
 
-/// `value` as a block of JSON text.
 fn json(value: &impl Serialize) -> Result<Content, ToolError> {
     serde_json::to_string(value)
         .map(Content::Text)

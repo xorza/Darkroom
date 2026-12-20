@@ -8,7 +8,6 @@ use crate::internals::panic_message;
 use common::USize2;
 use glam::USizeVec2;
 
-/// Every bit of `buffer` in row-major order.
 fn iter_bits(buffer: &BitBuffer2) -> Vec<bool> {
     buffer.iter().collect()
 }
@@ -162,15 +161,13 @@ fn debug_access_rejects_out_of_bounds_indices_and_coordinates() {
     );
 }
 
-/// A width that is neither a whole word nor a whole 128-bit row: 100 real bits per row, stored in
-/// two words, with 28 bits of padding after them. Readers must ignore those — `new_filled(_, true)`
-/// sets them, so counting whole words would over-report.
+/// A width that is neither a whole word nor a whole 128-bit row: 100 real bits per row in two
+/// words, with 28 bits of padding. Readers must ignore those, as `new_filled(_, true)` sets them.
 const RAGGED: USize2 = USize2 {
     width: 100,
     height: 3,
 };
 
-/// A mask filled from `predicate`, the way a caller with nothing to recycle builds one.
 fn from_predicate(size: USize2, predicate: impl Fn(usize) -> bool + Sync) -> BitBuffer2 {
     let mut buffer = BitBuffer2::new_default(size);
     buffer.fill_from_predicate(predicate);
@@ -204,10 +201,9 @@ fn fill_from_predicate_handles_exact_word_and_empty_sizes() {
 
 /// Every way of setting pixels leaves the row padding clear, on every row shape: all three
 /// strides are 128 bits, so 128 wide has no padding, 100 wide pads 28 bits inside the second word,
-/// and 60 wide pads 4 bits of the first word and the whole second one. A full fill is the buffer
-/// that setting every pixel builds, so whole-word counts and smears read 3 rows of 100 as 300
-/// pixels: a dilation of a full buffer is the full buffer. The last word's mask is the width's
-/// bits within it: 36 at 100, 60 at 60, all 64 at 128.
+/// and 60 wide pads 4 bits of the first word and the whole second one. Whole-word counts and
+/// smears read 3 rows of 100 as 300 pixels, and a dilation of a full buffer is the full buffer.
+/// The last word's mask is the width's bits within it: 36 at 100, 60 at 60, all 64 at 128.
 #[test]
 fn the_padding_stays_clear_whatever_sets_the_pixels() {
     for (width, last_bits) in [(128, 64), (100, 36), (60, 60)] {
@@ -275,9 +271,9 @@ fn a_square_finds_the_bits_inside_it() {
 }
 
 /// Cleared to a smaller size, a buffer keeps its words and holds no bit of the larger one, padding
-/// included; cleared to a larger one, it takes that size's layout. 200 px rows pad to 256 bits,
-/// four words a row: 3 rows are 12 words, 130 px rows of 2 are 2 · 4 = 8, and 400 px rows of 2
-/// pad to 512 bits, 8 words a row, so 16.
+/// included; cleared to a larger one, it takes that layout. 200 px rows pad to 256 bits, four
+/// words a row: 3 rows are 12 words, 130 px rows of 2 are 2 · 4 = 8, and 400 px rows of 2 pad to
+/// 512 bits, 8 words a row, so 16.
 #[test]
 fn clear_to_reuses_the_words_and_clears_every_bit() {
     let mut buffer = BitBuffer2::new_filled(USize2::new(200, 3), true);

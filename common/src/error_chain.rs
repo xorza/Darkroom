@@ -111,9 +111,8 @@ mod tests {
         );
     }
 
-    /// The text a layer repeats from its cause prints once: the separator before it goes with it,
-    /// and a layer that is only its cause's text drops out. Text that only ends like the cause,
-    /// inside a word, is the layer's own.
+    /// The text a layer repeats from its cause prints once, and a layer that is only its cause's
+    /// text drops out. Text that only ends like the cause, inside a word, is the layer's own.
     #[test]
     fn a_cause_a_layer_repeats_prints_once() {
         for (prefix, chain) in [

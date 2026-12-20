@@ -2,10 +2,10 @@
 //! with no plane between them.
 //!
 //! A band of output rows reads its matched filter's taps from a ring of the rows above and below
-//! it, each row the filter's input — the source row, or its 3×3 median — run through the row pass.
-//! A band computes the rows of its halo again rather than share them, so bands run on their own,
-//! and what each worker holds is its ring, a few rows wide, not a plane. SEP filters a ring of
-//! rows the same way, one band the height of the image.
+//! it, each row the filter's input (the source row, or its 3×3 median) run through the row pass. A
+//! band recomputes its halo rows rather than share them, so bands run on their own and each worker
+//! holds a ring a few rows wide, not a plane. SEP filters a ring of rows the same way, with one
+//! band the height of the image.
 
 use std::mem;
 use std::ops::Range;
@@ -55,7 +55,6 @@ impl<'a> FilterSource<'a> {
         }
     }
 
-    /// A reader of the sky a residual subtracts, for one worker.
     fn sky_reader(self) -> Option<SurfaceReader<'a>> {
         match self {
             Self::Plane(_) => None,
@@ -64,17 +63,14 @@ impl<'a> FilterSource<'a> {
     }
 }
 
-/// The filters a detection plane passes through: the 3×3 median of a demosaiced frame, then the
-/// matched filter when a FWHM is known.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DetectionFilter<'a> {
     pub(crate) prefilter: Prefilter,
     pub(crate) matched: Option<MatchedKernel<'a>>,
 }
 
-/// The rows one worker holds while it filters a band, kept from band to band: the ring of rows the
-/// matched filter's taps read, the residual rows a median or a filter reads, three slots by row,
-/// and one row's median.
+/// The rows one worker holds while it filters a band, kept from band to band: the ring the matched
+/// filter's taps read, three residual rows, and one row's median.
 #[derive(Debug, Default)]
 pub(crate) struct BandScratch {
     ring: Vec<f32>,
@@ -86,7 +82,7 @@ impl Shapeless for BandScratch {}
 
 impl BandScratch {
     /// The bytes one worker's scratch holds for frames `width` wide under a matched filter of
-    /// `radius` rows at most: its ring, three residual rows and a median row.
+    /// `radius` rows at most.
     pub(crate) const fn heap_bytes(width: usize, radius: usize) -> usize {
         (2 * radius + 1 + 3 + 1) * width * size_of::<f32>()
     }
@@ -110,7 +106,6 @@ impl DetectionFilter<'_> {
         self.run_in_bands(source, output, scratch, band);
     }
 
-    /// [`Self::run`] in bands of `band` rows.
     fn run_in_bands(
         self,
         source: FilterSource<'_>,
@@ -143,7 +138,6 @@ impl DetectionFilter<'_> {
             });
     }
 
-    /// Output rows `rows` into `output`, from `inputs`, the matched filter's taps from `ring`.
     fn band(
         self,
         inputs: &mut InputRows<'_, '_>,
@@ -193,7 +187,6 @@ struct InputRows<'s, 'w> {
     source: FilterSource<'s>,
     sky: Option<&'w mut SurfaceReader<'s>>,
     median: bool,
-    /// The residual rows `held`, row `n` in slot `n % 3`.
     residual: &'w mut Vec<f32>,
     held: Range<usize>,
     median_row: &'w mut Vec<f32>,
@@ -230,7 +223,6 @@ impl InputRows<'_, '_> {
         };
     }
 
-    /// Source row `n`, which a residual holds.
     fn source_row(&self, n: usize) -> &[f32] {
         match self.source {
             FilterSource::Plane(pixels) => pixels.row(n),
@@ -261,7 +253,6 @@ impl InputRows<'_, '_> {
         }
     }
 
-    /// Row `n`'s 3×3 neighbourhood among the rows held.
     fn neighbourhood(&self, n: usize) -> MedianRows<'_> {
         let height = self.source.pixels().height();
         MedianRows {
@@ -285,7 +276,6 @@ impl InputRows<'_, '_> {
         }
     }
 
-    /// Input row `n` into `out`, a row of the output.
     fn write_row(&mut self, n: usize, out: &mut [f32]) {
         self.hold(n);
         if self.median {

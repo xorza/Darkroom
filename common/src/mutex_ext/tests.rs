@@ -3,7 +3,6 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 
-/// `m` poisoned by a panic that unwinds through its guard.
 fn poison<T>(m: &Mutex<T>) {
     let unwound = panic::catch_unwind(AssertUnwindSafe(|| {
         let _held = m.lock_unpoisoned();
@@ -13,7 +12,6 @@ fn poison<T>(m: &Mutex<T>) {
     assert!(m.is_poisoned());
 }
 
-/// The message `call` panics with, which must be one.
 fn panic_message(call: impl FnOnce()) -> String {
     let payload = panic::catch_unwind(AssertUnwindSafe(call)).expect_err("the call panics");
     payload
@@ -23,9 +21,8 @@ fn panic_message(call: impl FnOnce()) -> String {
         .expect("a text message")
 }
 
-/// A healthy lock gives its value to each call: 7, then 8 after a write, and 9 through `get_mut`;
-/// a free `try_lock` gives the guard and a held one `None`. Once a panic poisons it, each call
-/// panics with [`POISONED`], `try_lock` included.
+/// A healthy lock gives its value to each call; a free `try_lock` gives the guard and a held one
+/// `None`. Once a panic poisons it, each call panics with [`POISONED`], `try_lock` included.
 #[test]
 fn a_poisoned_mutex_panics_on_every_call() {
     let mut m = Mutex::new(7);
@@ -50,9 +47,8 @@ fn a_poisoned_mutex_panics_on_every_call() {
     );
 }
 
-/// A wait on a healthy lock sleeps until a second thread sets the flag and wakes it, through
-/// `wait_while` and through a `wait` loop alike; a wait that takes back a lock a panic poisoned
-/// meanwhile panics with [`POISONED`].
+/// A wait on a healthy lock sleeps until a second thread sets the flag, through `wait_while` and
+/// a `wait` loop alike; a wait that takes back a lock poisoned meanwhile panics with [`POISONED`].
 #[test]
 fn a_wait_panics_when_it_takes_back_a_poisoned_lock() {
     for use_wait_while in [true, false] {

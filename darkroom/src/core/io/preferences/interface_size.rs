@@ -4,12 +4,9 @@ use palantir::UserScale;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// The whole UI's size as a percent of the platform's scale: one of palantir's [`UserScale`]
-/// rungs in [`Self::OFFERED`], as VS Code's zoom and Blender's
-/// Resolution Scale size a whole UI. A rung, not a free number, as each distinct factor
-/// re-rasterizes every glyph.
-///
-/// Persisted as its percent. A saved percent that is no offered rung loads as the nearest one,
-/// so a hand-edited file or a rung palantir drops still opens.
+/// rungs in [`Self::OFFERED`], as VS Code's zoom and Blender's Resolution Scale size a whole UI.
+/// A rung, not a free number, as each distinct factor re-rasterizes every glyph. Persisted as its
+/// percent; a saved percent that is no offered rung loads as the nearest one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct InterfaceSize {
@@ -17,7 +14,6 @@ pub(crate) struct InterfaceSize {
 }
 
 impl InterfaceSize {
-    /// The platform's own size.
     pub(crate) const DEFAULT: Self = Self { percent: 100 };
 
     /// Every size the Preferences tab offers, smallest first: palantir's rungs from 80 to
@@ -31,7 +27,6 @@ impl InterfaceSize {
         Self { percent: 150 },
     ];
 
-    /// [`Self::OFFERED`]'s labels, in its order.
     const LABELS: [&str; 6] = ["80%", "90%", "100%", "110%", "125%", "150%"];
 
     /// The offered size nearest `percent`; a tie takes the smaller.
@@ -42,7 +37,6 @@ impl InterfaceSize {
             .expect("one size is offered")
     }
 
-    /// The size as the Preferences tab lists it; every size is an offered one.
     pub(crate) fn label(self) -> &'static str {
         Self::OFFERED
             .iter()
@@ -51,7 +45,6 @@ impl InterfaceSize {
             .expect("a size is an offered one")
     }
 
-    /// The factor palantir multiplies onto the platform's.
     pub(crate) fn user_scale(self) -> UserScale {
         UserScale::new(f32::from(self.percent) / 100.0).expect("a percent is finite")
     }

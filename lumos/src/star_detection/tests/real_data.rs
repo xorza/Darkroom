@@ -30,7 +30,6 @@ fn rho_opiuchi_path() -> PathBuf {
     dataset_path("rho-opiuchi.jpg")
 }
 
-/// The dataset's `rho-opiuchi.jpg` as one luminance plane.
 pub(crate) fn rho_opiuchi() -> LinearImage {
     let image = read_image(&rho_opiuchi_path())
         .expect("Failed to load image")
@@ -44,7 +43,6 @@ pub(crate) fn rho_opiuchi() -> LinearImage {
     )
 }
 
-/// The dataset's raster at `path`, in the format its extension names.
 fn read_image(path: &Path) -> Result<InterleavedImage, RasterLoadError> {
     let format = RasterFormat::from_path(path).expect("a dataset raster's extension names it");
     raster::read(BufReader::new(fs::open(path)?), format)
@@ -116,8 +114,8 @@ fn detect_rho_opiuchi() {
         println!("\nSaved detection result to: {}", output_path.display());
     }
 
-    // Invariants every detection owes, whatever the field: stars inside the frame with a finite
-    // positive width and signal, brightest first.
+    // Invariants every detection owes: stars inside the frame with a finite positive width and
+    // signal, brightest first.
     assert!(
         !result.stars.is_empty(),
         "Should find stars in rho-opiuchi.jpg"
@@ -183,7 +181,6 @@ fn inspect_pipeline_intermediates_rho_opiuchi() {
     visual::save_mask(&mask, &out("05_threshold_mask"));
     println!("Saved: 05_threshold_mask ({pixels_above} pixels above threshold)");
 
-    // The stage labels the mask undilated, as it stands here.
     let label_map = pool.labeler.label(&mask, config.extraction.connectivity);
     let label_count = label_map.label_count();
     let labels_buf = Buffer2::new((width, height), label_map.labels());
@@ -205,12 +202,11 @@ fn inspect_pipeline_intermediates_rho_opiuchi() {
     assert_eq!(stage.connected_components, label_count);
 }
 
-/// Inverse-variance-weighted PSF fitting should not worsen registration RMS against unweighted:
-/// it gives lower-variance sub-pixel centroids. Runs the pair of lights through `GaussianFit` with
-/// and without a gain, registers each, and compares.
+/// Inverse-variance-weighted PSF fitting should not worsen registration RMS against unweighted,
+/// as it gives lower-variance sub-pixel centroids. Registers the pair of lights through
+/// `GaussianFit` with and without a gain and compares.
 #[test]
 fn weighted_fit_registration_rms() {
-    /// What one registration of the pair reported.
     #[derive(Debug)]
     struct Registered {
         rms: f64,
@@ -236,7 +232,6 @@ fn weighted_fit_registration_rms() {
             model: TransformModel::Plain(ModelChoice::Auto),
             ..RegistrationConfig::default()
         };
-        // Seeded, so the two runs differ only in their centroids.
         reg_config.ransac.seed = 0x5EED;
         let r = Registrar::new(reg_config)
             .register(&s1, &s2)
@@ -260,8 +255,8 @@ fn weighted_fit_registration_rms() {
     println!("  unweighted: RMS {unweighted_rms:.4} px, {unweighted_n} matches");
     println!("  weighted:   RMS {weighted_rms:.4} px, {weighted_n} matches");
 
-    // Weighting must not meaningfully worsen registration. The two catalogs differ, so RANSAC keeps
-    // different inlier sets; 5% is the margin "not meaningfully worse" allows on that.
+    // The two catalogs differ, so RANSAC keeps different inlier sets; 5% is the margin "not
+    // meaningfully worse" allows on that.
     assert!(
         weighted_rms <= unweighted_rms * 1.05,
         "weighted RMS {weighted_rms:.4} should be ≤ unweighted {unweighted_rms:.4} ×1.05"

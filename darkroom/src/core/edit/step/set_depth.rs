@@ -11,7 +11,7 @@ use crate::core::edit::step::reversible::Reversible;
 /// One item's paint depth, before and after.
 ///
 /// Raising writes a depth past every other item rather than reordering a list, so no neighbour
-/// moves and the two directions are the same write with a different number.
+/// moves.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetDepth {
     pub(crate) node_id: NodeId,

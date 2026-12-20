@@ -4,7 +4,6 @@ use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
 use crate::color::luma;
 use crate::color::sample::Sample;
 
-/// A storage type's Rec. 709 luma of one RGB triple, in that type.
 pub(crate) trait Luma: Sample {
     fn luma(r: Self, g: Self, b: Self) -> Self;
 }
@@ -35,7 +34,6 @@ impl Luma for f32 {
     }
 }
 
-/// A row converter: one packed source row of `width` pixels into one packed destination row.
 pub(crate) type ScalarRowFn = fn(src: &[u8], dst: &mut [u8], width: usize);
 
 pub(crate) const fn row_converter(from: ColorFormat, to: ColorFormat) -> ScalarRowFn {

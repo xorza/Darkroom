@@ -1,5 +1,5 @@
-//! The demosaic of a calibrated light, through `CfaImage::demosaic` as production calls it: the
-//! kernels with the camera's white balance applied as their tiles read.
+//! The demosaic of a calibrated light, through `CfaImage::demosaic` as production calls it, with
+//! the camera's white balance applied as the tiles read.
 
 use common::bench::{self, Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};
@@ -15,8 +15,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
     let field = Field::Typical;
     let mut group = Kind::Atomic.group(c, "image/demosaic/frame", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
-    // RCD on a Bayer sensor, which takes no pass count, and Markesteijn on an X-Trans one at both
-    // the counts a user picks between.
+    // RCD on a Bayer sensor (no pass count), and Markesteijn on an X-Trans one at both counts.
     for (operation, cfa_type, passes) in [
         (
             "rcd/rggb",

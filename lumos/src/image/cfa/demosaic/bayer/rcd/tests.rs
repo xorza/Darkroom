@@ -32,9 +32,9 @@ fn canonical_green(neighbor_green: f32, center_lpf: f32, same_color_lpf: f32) ->
     neighbor_green * (center_lpf + center_lpf) / (center_lpf + same_color_lpf)
 }
 
-/// Away from cancellation the estimate is the plain ratio `g·2c/(c + s)` at any level, the faint
-/// ones a level-dependent `eps` would bias among them; with nothing in the low-pass values it is
-/// the neighbour's green, the additive estimate there.
+/// Away from cancellation the estimate is the plain ratio `g·2c/(c + s)` at any level, faint ones
+/// included; with nothing in the low-pass values it is the neighbour's green, the additive
+/// estimate there.
 #[test]
 fn well_conditioned_green_estimate_matches_canonical_ratio() {
     for neighbor_green in [-0.75, 0.0, 1.5] {
@@ -58,8 +58,7 @@ fn well_conditioned_green_estimate_matches_canonical_ratio() {
 }
 
 /// Where `c + s` cancels exactly the estimate is the additive one: `0.25 + (1 − (−1))/8`. Each
-/// lane keeps its own case beside lanes in the others — the plain ratio, the blend, exact
-/// cancellation, and nothing in the low-pass values — and computes what it computes alone.
+/// lane keeps its own case beside lanes in the others and computes what it computes alone.
 #[test]
 fn cancelling_green_estimate_has_the_additive_limit() {
     assert_eq!(estimate(0.25, 1.0, -1.0), 0.25 + 2.0 / 8.0);
@@ -110,10 +109,10 @@ fn cancelling_green_estimate_blends_halfway_at_half_the_condition_limit() {
 
 /// The estimate is continuous where it switches from the ratio to the blend. At the switch,
 /// `t = |denominator| / transition` is 1 and the blend puts all its weight on the ratio, so
-/// denominators just outside and just inside give values that differ by the forms' slopes times
-/// the step. In `t` the ratio's slope is the ratio itself (under 8·|green| by the condition limit)
-/// and the blend's is the additive estimate, so a step of 2e-5 moves either by under
-/// 2e-5 · (8·|green| + |additive|).
+/// denominators just outside and just inside differ by the forms' slopes times the step. In `t`
+/// the ratio's slope is the ratio itself (under 8·|green| by the condition limit) and the blend's
+/// is the additive estimate, so a step of 2e-5 moves either by under 2e-5 · (8·|green| +
+/// |additive|).
 #[test]
 fn the_green_estimate_is_continuous_across_the_switch() {
     let condition = f64::from(MIN_SIGNED_DENOMINATOR_RATIO);
@@ -136,18 +135,16 @@ fn the_green_estimate_is_continuous_across_the_switch() {
 ///
 /// `internals/reference/rcd_librtprocess.py` builds librtprocess's `rcd.cc` at a pinned commit and
 /// prints each case's FNV-1a 64 digest of the output inside [`INTERPOLATED_BORDER`]: the planes in
-/// order, then rows, then columns, each f32's little-endian bytes. The script changes two steps.
-/// One is RCD 2.3's definition: the diagonal statistics of a red or blue site sum the squared
-/// high-pass filter over the site and its two diagonal neighbours, which librtprocess reads partly
-/// from the pixels beside them. The other drops the `eps` from the green ratio's denominator, which
-/// lumos takes level-free; the scenes are positive, so the denominator never cancels. The 160×120
-/// frame fits in one of librtprocess's 194-pixel tiles: its tiles overlap by 9 pixels where RCD
-/// reaches 10, so the two columns at a seam differ from an untiled run (by up to 2e-5 on the
-/// grating). The scenes use only correctly rounded operations, so their samples are the same bits
-/// on every platform.
+/// order, then rows, then columns, each f32's little-endian bytes. The script changes two steps:
+/// RCD 2.3's definition of the diagonal statistics of a red or blue site (the squared high-pass
+/// filter over the site and its two diagonal neighbours, which librtprocess reads partly from the
+/// pixels beside them), and no `eps` in the green ratio's denominator, which lumos takes
+/// level-free (the scenes are positive, so it never cancels). The 160×120 frame fits in one of
+/// librtprocess's 194-pixel tiles: its tiles overlap by 9 pixels where RCD reaches 10, so the two
+/// columns at a seam differ from an untiled run (by up to 2e-5 on the grating). The scenes use
+/// only correctly rounded operations, so their samples are the same bits on every platform.
 #[test]
 fn rcd_matches_librtprocess_bit_for_bit() {
-    /// A scene's sample of `channel` at `(x, y)`.
     type Scene = fn(usize, usize, usize) -> f32;
     const WIDTH: usize = 160;
     const HEIGHT: usize = 120;
@@ -233,8 +230,8 @@ fn rcd_matches_librtprocess_bit_for_bit() {
 }
 
 /// A tile writes the same bits whatever its buffers held before: every cell a pixel it writes
-/// reads, a stage computed for this tile. Run on a frame of one whole tile and on the cut-short
-/// tile at its far corner, after buffers filled with +1000 and with −1000, in each Bayer phase.
+/// reads was computed for this tile. Run on a frame of one whole tile and on the cut-short tile at
+/// its far corner, after buffers filled with +1000 and with −1000, in each Bayer phase.
 #[test]
 fn a_tile_writes_nothing_that_reads_another_tiles_leftovers() {
     let size = USize2::new(TILE + 40, TILE + 30);
@@ -276,8 +273,7 @@ fn a_tile_writes_nothing_that_reads_another_tiles_leftovers() {
 
 /// Under a white balance, the interior is the demosaic of the balanced samples brought back: each
 /// native sample the input's own, and each interpolated one the balanced run's divided by its
-/// color's gain. Green's unit gain leaves its values as they are. On a frame of several tiles, in
-/// each Bayer phase.
+/// color's gain. On a frame of several tiles, in each Bayer phase.
 #[test]
 fn a_balanced_demosaic_divides_the_balanced_one_by_the_gains() {
     let size = USize2::new(TILE + 40, TILE + 30);

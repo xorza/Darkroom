@@ -8,30 +8,29 @@ use crate::star_detection::roundness::Roundness;
 /// A detected star with sub-pixel position and quality metrics.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Star {
-    /// Position (sub-pixel accurate).
     pub pos: DVec2,
     /// The position's standard error, `√((σ_x² + σ_y²)/2)` in pixels: from the profile fit's
     /// covariance `(JᵀWJ)⁻¹·χ²/(n − p)`, or from the windowed centroid's propagated pixel noise when
     /// no fit ran or it failed.
     pub pos_sigma: f64,
-    /// The background-subtracted flux within a circle of 1.75 FWHM — the FWHM the detection
-    /// expected, held to the stamp's 4 to 15 px — about the star's centre, each pixel weighed by
-    /// its area inside: 99.98% of a Gaussian star's, 91% of a β 2.5 Moffat's.
+    /// The background-subtracted flux within a circle of 1.75 FWHM (the FWHM the detection
+    /// expected, held to the stamp's 4 to 15 px) about the star's centre, each pixel weighed by its
+    /// area inside: 99.98% of a Gaussian star's, 91% of a β 2.5 Moffat's.
     pub flux: f32,
-    /// The PSF's full width at half maximum, in pixels, before the pixel integrated it: the width
-    /// the profile fits model, and the moments read once the pixel's own variance is removed. 0
-    /// for a source the moments find narrower than a pixel on either axis.
+    /// The PSF's full width at half maximum in pixels, before the pixel integrated it: what the
+    /// profile fits model, and the moments read once the pixel's own variance is removed. 0 for a
+    /// source the moments find narrower than a pixel on either axis.
     pub fwhm: f32,
-    /// Eccentricity (0 = circular, 1 = elongated), of the same PSF. Used to reject non-stellar
-    /// objects; 0 for a source the moments find narrower than a pixel on both axes, 1 for one
-    /// narrower on one axis alone.
+    /// Eccentricity (0 = circular, 1 = elongated) of the same PSF; 0 for a source the moments find
+    /// narrower than a pixel on both axes, 1 for one narrower on one axis alone.
     pub eccentricity: f32,
     /// The signal-to-noise ratio of [`Self::flux`] by the CCD equation, its background noise
     /// summed over the aperture's area.
     pub snr: f32,
     /// Peak pixel value above the sky.
     pub peak: f32,
-    /// Whether the peak pixel reached the saturation level: its centroid and flux are unreliable.
+    /// Whether the peak pixel reached the saturation level, which makes its centroid and flux
+    /// unreliable.
     pub saturated: bool,
     /// Sharpness: the star's own peak, at its centre pixel, over the 3 × 3 core's flux about it.
     /// A cosmic ray, a single pixel, reads near 1; a star spreads its light, 0.14 for a centred
@@ -42,15 +41,12 @@ pub struct Star {
 }
 
 impl Star {
-    /// Check if star is likely a cosmic ray: sharper than `max_sharpness`, the filter's 0.7 by
-    /// default.
+    /// Whether the star is a cosmic ray: sharper than `max_sharpness`, the filter's default 0.7.
     pub const fn is_cosmic_ray(&self, max_sharpness: f32) -> bool {
         self.sharpness > max_sharpness
     }
 
-    /// Check if star passes roundness filters.
-    ///
-    /// Both roundness metrics should be close to zero for circular sources.
+    /// Whether both roundness metrics are within `max_roundness` of zero.
     pub const fn is_round(&self, max_roundness: f32) -> bool {
         self.roundness.ground.abs() <= max_roundness && self.roundness.sround.abs() <= max_roundness
     }
@@ -71,10 +67,7 @@ pub(crate) mod internals {
     use crate::star_detection::star::Star;
 
     impl Star {
-        /// A clean star at `pos` — the base every test fixture builds on, overriding only the
-        /// fields its assertion is about.
-        ///
-        /// The defaults clear every
+        /// A clean star at `pos`, the base every test fixture builds on. The defaults clear every
         /// [`FilterConfig`](crate::star_detection::star_detection_config::filter_config::FilterConfig)
         /// default with room to spare, so any rejection a test observes is the one it asked for.
         pub(crate) const fn at(pos: DVec2) -> Self {
@@ -146,7 +139,7 @@ pub(crate) mod internals {
 mod tests {
     use crate::star_detection::star::*;
 
-    /// Position is irrelevant to the two predicates below; each test sets only its own field.
+    /// Position is irrelevant to the two predicates below.
     fn star() -> Star {
         Star::at(DVec2::ZERO)
     }
@@ -163,9 +156,9 @@ mod tests {
         let round = |ground, sround| star().with_roundness(Roundness { ground, sround });
 
         assert!(round(0.0, 0.0).is_round(0.3));
-        // Compared by magnitude, so both metrics sitting on the bound with opposite signs pass.
+        // Compared by magnitude: both metrics on the bound with opposite signs pass.
         assert!(round(0.3, -0.3).is_round(0.3));
-        // Either one over the bound fails the whole check.
+        // Either one over the bound fails.
         assert!(!round(0.5, 0.0).is_round(0.3));
         assert!(!round(0.0, -0.5).is_round(0.3));
     }

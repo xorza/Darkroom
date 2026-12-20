@@ -8,9 +8,9 @@ fn correct_at_reference_point_is_identity() {
 }
 
 /// An order-3 fit of a cubic field recovers it: the correction at any point is the field's
-/// displacement there, to [`EXACT_FIT_PX`] — on the grid, off it, and at the corners, under an
-/// identity, a translation and a similarity, for barrel and pincushion fields about different
-/// centres. Up to affine the fit target `J⁻¹·(t − T(r))` is the displacement itself.
+/// displacement there, to [`EXACT_FIT_PX`], under an identity, a translation and a similarity,
+/// for barrel and pincushion fields about different centres. Up to affine the fit target
+/// `J⁻¹·(t − T(r))` is the displacement itself.
 #[test]
 fn an_order_3_fit_recovers_a_cubic_field() {
     let pincushion = RadialField::new(DVec2::new(512.0, 384.0), -5e-8);
@@ -51,8 +51,7 @@ fn an_order_3_fit_recovers_a_cubic_field() {
 }
 
 /// The fit is linear in the targets' displacement: the barrel's correction negated is the
-/// pincushion's of the same strength, and five times the barrel is five times its correction —
-/// to the rounding of each fit.
+/// pincushion's, and five times the barrel is five times its correction, to the fits' rounding.
 #[test]
 fn the_fit_is_linear_in_the_field() {
     let one = fit_field(&barrel(), Grid::DEFAULT, SipOrder::Three);
@@ -85,9 +84,9 @@ fn the_fit_is_linear_in_the_field() {
 }
 
 /// The analytic Jacobian of `correct` against a central difference, for an order-5 fit of a barrel
-/// field at points across it. The difference with step `h` = 1e-2 px has truncation error
-/// `h²/6·|c'''|` — the correction's third derivative is at most `6·k` = 6e-7 per px² here, so 1e-11
-/// — and rounding error `u·|p|/h` ≈ 2e-11 at `|p|` ≈ 1000; 1e-9 holds the sum.
+/// field. With step `h` = 1e-2 px the truncation error is `h²/6·|c'''|`, at most 1e-11 as
+/// `|c'''|` ≤ `6·k` = 6e-7 per px² here, and the rounding error `u·|p|/h` ≈ 2e-11 at `|p|` ≈ 1000;
+/// 1e-9 holds the sum.
 #[test]
 fn jacobian_is_the_derivative_of_correct() {
     let sip = fit_field(

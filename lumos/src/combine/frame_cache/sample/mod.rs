@@ -13,13 +13,12 @@ const SOFT_EXCLUDED: QualityFlags = QualityFlags::SATURATED
     .union(QualityFlags::REPAIRED)
     .union(QualityFlags::FLAT_FLOOR);
 
-/// Everything one combine job needs beyond the pixels themselves: the covering frames' samples
-/// packed to the front, with their weights, flags and noise in the same order, and the
-/// rejection methods' own working buffers.
+/// Everything one combine job needs beyond the pixels: the covering frames' samples packed to the
+/// front, with their weights, flags and noise in the same order, and the rejection methods' own
+/// working buffers.
 ///
-/// Leased from a [`ScratchPool`](crate::scratch_pool::ScratchPool) shaped by the frame count,
-/// since the row loop runs once per chunk per channel. The gather buffers are indexed directly, so
-/// they hold the frame count as their length, not just as capacity.
+/// Leased from a [`ScratchPool`](crate::scratch_pool::ScratchPool) shaped by the frame count. The
+/// gather buffers are indexed directly, so they hold the frame count as their length.
 #[derive(Debug, Default)]
 pub(crate) struct CombineScratch {
     pub(super) values: Vec<f32>,
@@ -82,9 +81,9 @@ fn fit_column<T: Clone + Default>(column: &mut Vec<T>, len: usize) {
     column.resize(len, T::default());
 }
 
-/// What a combine counts as it goes, for its [`RunReport`](crate::RunReport): the flagged samples
-/// it left out, those it had to keep, and the pixels the small-sample fallback took. Each row task
-/// counts its own and the rows fold together, so no count is shared while the rows run.
+/// What a combine counts for its [`RunReport`](crate::RunReport): the flagged samples it left out,
+/// those it had to keep, and the pixels the small-sample fallback took. Each row task counts its
+/// own and the rows fold together.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct RowTallies {
     pub(super) excluded: FlagCounts,
@@ -103,8 +102,7 @@ impl RowTallies {
     }
 }
 
-/// One pixel's gather buffers, borrowed as slices: the gather loop stores into these, so it holds
-/// them as plain slices rather than reaching through the scratch for every sample.
+/// One pixel's gather buffers, borrowed as slices so the gather loop stores into them directly.
 #[derive(Debug)]
 pub(super) struct GatheredSamples<'a> {
     pub(super) values: &'a mut [f32],

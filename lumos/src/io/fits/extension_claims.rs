@@ -67,7 +67,6 @@ impl ExtensionClaims {
         Ok(Self { claims })
     }
 
-    /// The extension for the image at HDU `image`; `None` when it has none.
     pub(crate) fn for_image(
         &self,
         hdus: &[Hdu],
@@ -88,7 +87,6 @@ impl ExtensionClaims {
         Ok(hdu.is_image() && !Self::describes_another(hdu)?)
     }
 
-    /// Whether `hdu` is an extension that describes another image rather than being one.
     fn describes_another(hdu: &Hdu) -> Result<bool, FitsLoadError> {
         for extension in LumosExtension::ALL {
             if extension.names(hdu)? {

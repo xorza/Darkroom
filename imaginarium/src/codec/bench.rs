@@ -18,9 +18,9 @@ use crate::error::CodecError;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
 /// `integration/read_file/cpu/<file>/<format>` and `integration/save_file/cpu/<file>/<format>`:
-/// the standard frame decoded from a file and encoded into one, as a caller does through
-/// `common::fs`, in every format the file stores. The file stays in the page cache, so a read times the decode, not the disk. Per pixel,
-/// in the frame's uncompressed bytes.
+/// the standard frame decoded from and encoded into a file, as a caller does through
+/// `common::fs`, in every format the file stores. The file stays in the page cache, so a
+/// read times the decode, not the disk. Per pixel, in the frame's uncompressed bytes.
 pub(crate) fn integration(c: &mut Criterion) {
     let dir = TempDir::new("imaginarium-bench-file");
     let pixels = FRAME.pixel_count();
@@ -79,7 +79,6 @@ fn read(path: &Path, file: RasterFormat) -> InterleavedImage {
         .unwrap()
 }
 
-/// Every file format with each color format it stores, found by encoding one pixel.
 fn cases() -> Vec<(RasterFormat, ColorFormat)> {
     let pairs = RasterFormat::ALL
         .into_iter()

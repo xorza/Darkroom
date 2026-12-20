@@ -21,12 +21,11 @@ const HOVER_LIFT: f32 = 0.28;
 pub(crate) struct PortTheme {
     /// Color for an untyped (`Any`) input port. No output is untyped.
     pub(crate) input: RgbaF32,
-    /// Event glyphs, trigger glyphs, and event wires — distinct
-    /// from the type-colored data ports.
+    /// Event glyphs, trigger glyphs and event wires, distinct from the type-colored data ports.
     pub(crate) event: RgbaF32,
-    /// Port + event label ink, de-emphasized against the value/editor text so each port row has
-    /// one strong element. Its own slot, as which of the row's three inks recedes is the
-    /// interface's decision to change.
+    /// Port and event label ink, de-emphasized against the value text so each port row has one
+    /// strong element. Its own slot, as which of the row's three inks recedes is the interface's
+    /// decision.
     pub(crate) label: RgbaF32,
     /// The neutral a hovered port blends toward: past every ink, so the port lifts off the canvas
     /// on either ground. The palette cannot carry a lifted color beside each resting one — most
@@ -40,13 +39,12 @@ pub(crate) struct PortTheme {
     pub(crate) row_dot: f32,
     /// Horizontal inset on each side of the ports row, where every port label starts: the header's
     /// and footer's inset, so a label lines up with the title. Circles hang out by
-    /// `Theme::port_margin` (which folds in this inset and the card border)
-    /// so their center sits on the body edge regardless of it.
+    /// `Theme::port_margin`, which folds in this inset and the card border, so their center sits on
+    /// the body edge.
     pub(crate) col_pad_x: f32,
     /// The inset below the header rule before the first port and the gap between adjacent ports:
     /// one field, as a distinct top inset would read as a misaligned first row.
     pub(crate) gap: f32,
-    /// Horizontal gap between the input and output columns.
     pub(crate) cols_gap: f32,
 }
 
@@ -66,8 +64,8 @@ impl PortTheme {
     }
 
     /// A port of resting color `c` as it paints in `hover`: [`HOVER_LIFT`] of the way to
-    /// [`Self::lift`] while hovered, its alpha kept, and `c` itself at rest. Every port, typed,
-    /// untyped or an event's, lifts through this one rule.
+    /// [`Self::lift`] while hovered, alpha kept, and `c` itself at rest. Every port lifts through
+    /// this one rule.
     pub(crate) const fn paint(&self, hover: Hover, c: RgbaF32) -> RgbaF32 {
         match hover {
             Hover::Over => color::toward(c, self.lift, HOVER_LIFT),

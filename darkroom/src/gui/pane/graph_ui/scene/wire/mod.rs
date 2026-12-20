@@ -7,25 +7,23 @@ use palantir::Rect;
 /// visible wire.
 pub(crate) const BEZIER_SAMPLES: usize = 16;
 
-/// Minimum length of a wire's bezier control handles, so a short or backward
-/// link still bows out into a readable curve.
+/// Minimum length of a wire's bezier control handles, so a short or backward link still bows into a
+/// readable curve.
 const MIN_HANDLE: f32 = 30.0;
 
 /// Upper bound on the vertical-gap term of [`Wire::new`]'s handle length, so a tall forward
 /// span bows into a gentle S rather than a huge loop.
 const MAX_HANDLE: f32 = 120.0;
 
-/// Gain on [`Wire::new`]'s *backward-reach* term: `reach = BACKREACH_GAIN * sqrt(distance)`.
-/// A square-root law (not linear, not a fixed cap) so the loop keeps growing as the far end
-/// moves further left — a flat cap reads short across a big gap — yet grows ever more slowly,
-/// so it never sprawls out to the sides the way a linear reach does. Tuned so a node-width
-/// backlink (~180px) reaches ~135px.
+/// Gain on [`Wire::new`]'s *backward-reach* term: `reach = BACKREACH_GAIN * sqrt(distance)`. A
+/// square-root law keeps the loop growing as the far end moves left (a flat cap reads short across
+/// a big gap) yet ever more slowly, so it never sprawls out to the sides as a linear reach does.
+/// Tuned so a node-width backlink (~180px) reaches ~135px.
 const BACKREACH_GAIN: f32 = 10.0;
 
 /// One wire's full cubic: the endpoints `p0` → `p3` plus the interior control points its handle
-/// rule placed, one rule for a data wire and an event wire alike, as each leaves its output or
-/// event rightward and meets its input or trigger from the left. Built through [`Wire::new`], and
-/// every consumer (cull, breaker, paint) takes the finished curve.
+/// rule placed, one rule for data and event wires alike, each leaving rightward and meeting its end
+/// from the left. Built through [`Wire::new`]; cull, breaker and paint all take the finished curve.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Wire {
     pub(crate) p0: Vec2,
@@ -35,19 +33,16 @@ pub(crate) struct Wire {
 }
 
 impl Wire {
-    /// A left-to-right cubic between `p0` (an output or an event) and `p3` (an input or a
-    /// trigger): both handles run horizontally, so the curve leaves `p0` rightward and arrives at
-    /// `p3` from the left. Shared by the permanent and in-flight draws, so a preview matches its
-    /// committed curve exactly.
+    /// A left-to-right cubic between `p0` (an output or an event) and `p3` (an input or a trigger):
+    /// both handles run horizontally. Shared by the permanent and in-flight draws, so a preview
+    /// matches its committed curve exactly.
     ///
     /// The handle length is the larger of two terms:
-    /// - **Forward**: half the vertical gap (clamped to `[MIN_HANDLE, MAX_HANDLE]`), so
-    ///   near-level anchors stay taut and stacked ones bow into a gentle S.
-    /// - **Backward**: when `p3` sits left of `p0` the curve must double back. A short handle
-    ///   whips it straight across whatever sits between; reaching out by
-    ///   `BACKREACH_GAIN * sqrt(distance)` bows both ends into one wide, smooth loop. The
-    ///   `sqrt` keeps the loop scaling with the backward distance while growing slowly enough
-    ///   that it never sprawls out to the sides.
+    /// - **Forward**: half the vertical gap (clamped to `[MIN_HANDLE, MAX_HANDLE]`), so near-level
+    ///   anchors stay taut and stacked ones bow into a gentle S.
+    /// - **Backward**: when `p3` sits left of `p0` the curve must double back, and a short handle
+    ///   whips it straight across whatever sits between; `BACKREACH_GAIN * sqrt(distance)` bows
+    ///   both ends into one wide loop that grows slowly enough never to sprawl out to the sides.
     pub(crate) fn new(p0: Vec2, p3: Vec2) -> Self {
         let vertical = ((p3.y - p0.y).abs() * 0.5).clamp(MIN_HANDLE, MAX_HANDLE);
         let backreach = BACKREACH_GAIN * (p0.x - p3.x).max(0.0).sqrt();
@@ -68,7 +63,6 @@ impl Wire {
         Rect::from_min_max(min, max)
     }
 
-    /// The straight distance between the curve's two ends.
     pub(crate) fn chord(&self) -> f32 {
         self.p0.distance(self.p3)
     }

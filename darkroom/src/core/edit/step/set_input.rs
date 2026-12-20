@@ -29,7 +29,6 @@ impl Reversible for SetInput {
         self.ties.write(document, graph, dir);
     }
 
-    /// The ties change only with the binding.
     fn is_noop(&self) -> bool {
         self.state.unchanged()
     }

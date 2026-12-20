@@ -8,27 +8,21 @@ fn max_of(p: &[f32]) -> f32 {
     p.iter().copied().fold(0.0f32, f32::max)
 }
 
-/// Prototype: run a `StarNet2` ONNX over the full bundled (stretched) frame and write
-/// input / starless / stars PNGs, with the dataset's `StarNet2_weights.onnx`. The
-/// full frame is hundreds of 512² tiles — ~60 s on a 10-core machine. Build/run with
-/// `--features ml,real-data`.
+/// Prototype: run a `StarNet2` ONNX over the full bundled (stretched) frame and write input /
+/// starless / stars PNGs. ~60 s on a 10-core machine. Run with `--features ml,real-data`.
 #[test]
 fn starnet_removes_stars() {
     init_tracing();
     let weights = real_data::dataset_path("StarNet2_weights.onnx");
 
-    // StarNet wants stretched display data in [0,1].
     let img = real_data::display_master();
     visual::save_linear(&img, "star_removal/input");
-    // Captured before `split` below consumes `img` (it repurposes the input's own
-    // buffer for its `stars` output rather than allocating a fresh one).
+    // Captured before `split` consumes `img`.
     let input = img.intensity_plane();
 
     let mut remove = RemoveStars::new(OnnxModel::load(weights).expect("the StarNet model loads"));
-    // The starless-only path (used when a caller doesn't need the `stars` layer) must
-    // reproduce `split`'s `starless` output exactly — it's the same underlying
-    // `OnnxModel` inference either way. `apply` overwrites in place, so it gets its
-    // own copy.
+    // The starless-only path must reproduce `split`'s `starless` exactly; `apply` overwrites in
+    // place, so it gets its own copy.
     let mut starless_only = img.clone();
     remove
         .apply(&mut starless_only, &CancelToken::never())

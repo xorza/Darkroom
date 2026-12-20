@@ -2,12 +2,12 @@
 //!
 //! - **A digest is of the definition alone**: its name and description, its interface, and its
 //!   graph in node id order with its ghosts, each compound an instance places by its own digest.
-//!   A ghost node is encoded as it is, a compound it would place by id: it places nothing, and a
-//!   loop a load broke is held by one. The id is
-//!   left out, so two documents that hold one definition under two ids digest it alike, and a
-//!   paste or an update tells an equal definition from a changed one. As Git names a tree by
-//!   its content and each subtree by its own hash. Refused: the serialized definition hashed as
-//!   it stands, whose node map has no order and whose instances name ids.
+//!   A ghost node is encoded as it is, a compound it would place by id, as it places nothing and
+//!   a loop a load broke is held by one. The id is left out, so two documents holding one
+//!   definition under two ids digest it alike, and a paste or an update tells an equal definition
+//!   from a changed one. As Git names a tree by its content and each subtree by its own hash.
+//!   Refused: the serialized definition hashed as it stands, whose node map has no order and whose
+//!   instances name ids.
 //! - **A digest leaves saved declarations out**: what a ghost node declared and the saved port
 //!   a ghost holds are a library's words, not the author's, so two copies of a definition saved
 //!   against two versions of a library stay equal.
@@ -37,8 +37,8 @@ impl GraphSet {
             self.compound(id).is_some(),
             "a digested compound is in the set"
         );
-        // Each compound after every one it places, so its instances read digests already worked
-        // out, and a compound placed many times is digested once.
+        // Each compound after every one it places, so a compound placed many times is digested
+        // once.
         let walk = dfs::back_edges([id], |owner, next| {
             next.extend(self.placed_compounds(owner).map(|placed| ((), placed)));
         });
@@ -50,7 +50,6 @@ impl GraphSet {
         known[&id]
     }
 
-    /// `id`'s digest, each compound it places read from `known`.
     fn digest_of(
         &self,
         id: CompoundId,
@@ -93,9 +92,8 @@ impl GraphSet {
     }
 }
 
-/// `node`'s encoding, an instance's compound by that compound's digest rather than its id where
-/// `known` holds it; by its id where it does not: a compound the set lacks, or one an instance
-/// returns to on the walk's path, which only a loop no load has broken can hold.
+/// `node`'s encoding, an instance's compound by its digest where `known` holds it, else by its id:
+/// a compound the set lacks, or one on the walk's path, which only an unbroken loop holds.
 fn encode_node(node: &Node, known: &HashMap<CompoundId, CompoundDigest>) -> Vec<u8> {
     match node.kind {
         NodeKind::Instance {
@@ -108,7 +106,7 @@ fn encode_node(node: &Node, known: &HashMap<CompoundId, CompoundDigest>) -> Vec<
     }
 }
 
-/// `value`'s compact binary encoding, one value the same bytes wherever it is encoded.
+/// `value`'s compact binary encoding.
 fn encode<T: Serialize + ?Sized>(value: &T) -> Vec<u8> {
     SerdeFormat::Bitcode
         .serialize(value)

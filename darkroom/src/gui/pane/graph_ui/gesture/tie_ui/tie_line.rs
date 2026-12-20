@@ -8,38 +8,33 @@ use crate::gui::pane::graph_ui::draw::tie::band::BandAxes;
 use crate::gui::pane::graph_ui::gesture::segments;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 
-/// A line shorter than this on screen, in logical px, crosses nothing: a press that barely
-/// moved, which is as far at every zoom.
+/// A line shorter than this on screen, in logical px, crosses nothing: a press that barely moved,
+/// as far at every zoom.
 const MIN_LENGTH: f32 = 3.0;
 
 /// The tie line in flight, from where it latched to where the pointer holds it, in world units,
-/// and what the last record pass found it crossing. The crossing buffers keep their capacity for
-/// the next line.
+/// and what the last record pass found it crossing. The crossing buffers keep their capacity.
 #[derive(Debug, Default)]
 pub(crate) struct TieLine {
     pub(crate) start: Vec2,
     pub(crate) end: Vec2,
-    /// Screen px per world unit when the end last moved, which [`MIN_LENGTH`] is measured at.
+    /// Screen px per world unit when the end last moved, at which [`MIN_LENGTH`] is measured.
     pub(crate) zoom: f32,
-    /// Each wire it crosses, at its first crossing along the line.
     pub(crate) wires: Vec<WireCrossing>,
-    /// Each tie whose band it crosses.
     pub(crate) ties: Vec<TieCrossing>,
 }
 
-/// Where the line first crosses a wire: the piece it crosses, which is the route index a tie
-/// put there takes, and the crossing's place along the line and on the canvas.
+/// Where the line first crosses a wire: the piece it crosses, which is the route index a tie put
+/// there takes, and the crossing's place along the line and on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WireCrossing {
     pub(crate) wire: WireKey,
     pub(crate) piece: usize,
     pub(crate) along: f32,
     pub(crate) point: Vec2,
-    /// The way the wire runs where the line crosses it: its crossed chord's unit direction.
     pub(crate) dir: Vec2,
 }
 
-/// A tie whose band the line crosses, and how far along the line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TieCrossing {
     pub(crate) tie: TieId,
@@ -47,7 +42,6 @@ pub(crate) struct TieCrossing {
 }
 
 impl TieLine {
-    /// Start a line at `at`, drawn at `zoom`, crossing nothing.
     pub(super) fn restart(&mut self, at: Vec2, zoom: f32) {
         self.start = at;
         self.end = at;
@@ -55,26 +49,23 @@ impl TieLine {
         self.begin_pass();
     }
 
-    /// Move the line's end to `at`, drawn at `zoom`.
     pub(super) const fn reach(&mut self, at: Vec2, zoom: f32) {
         self.end = at;
         self.zoom = zoom;
     }
 
-    /// Whether the line is long enough on screen to cross anything.
     fn is_long(&self) -> bool {
         self.start.distance(self.end) * self.zoom >= MIN_LENGTH
     }
 
-    /// Forget last pass's crossings, before this pass's draw finds them again.
     pub(super) fn begin_pass(&mut self) {
         self.wires.clear();
         self.ties.clear();
     }
 
-    /// The band a release would put, when the line crosses wires and no tie: at the mean of
-    /// the crossings, square to the mean of the crossed strands, each turned to run the first's
-    /// way so two strands that cross the line in opposite senses do not cancel.
+    /// The band a release would put, when the line crosses wires and no tie: at the mean of the
+    /// crossings, square to the mean of the crossed strands, each turned to run the first's way so
+    /// two strands that cross the line in opposite senses do not cancel.
     pub(crate) fn preview(&self) -> Option<BandAxes> {
         if !self.ties.is_empty() {
             return None;
@@ -106,7 +97,6 @@ impl TieLine {
         ))
     }
 
-    /// The first crossing of the line with `pieces`, a wire from its output end, or `None`.
     pub(crate) fn first_crossing(&self, wire: WireKey, pieces: &[Wire]) -> Option<WireCrossing> {
         if !self.is_long() {
             return None;
@@ -114,8 +104,8 @@ impl TieLine {
         let (lo, hi) = (self.start.min(self.end), self.start.max(self.end));
         let mut first: Option<WireCrossing> = None;
         for (piece, curve) in pieces.iter().enumerate() {
-            // A cubic stays inside its control points' box, so a piece whose box
-            // misses the line's needs no samples.
+            // A cubic stays inside its control points' box, so a piece whose box misses the
+            // line's needs no samples.
             let hull = curve.hull();
             if hull.max().cmplt(lo).any() || hull.min.cmpgt(hi).any() {
                 continue;
@@ -128,8 +118,8 @@ impl TieLine {
                         wire,
                         piece,
                         along,
-                        // Start plus the fraction of the run, not `lerp`'s weighted sum of
-                        // the ends, which rounds a straight line's own coordinate off it.
+                        // Start plus the fraction of the run, not `lerp`'s weighted sum of the
+                        // ends, which rounds a straight line's own coordinate off it.
                         point: self.start + (self.end - self.start) * along,
                         dir: (b - a).normalize_or_zero(),
                     });
@@ -139,13 +129,13 @@ impl TieLine {
         first
     }
 
-    /// How far along the line, from 0 at its start to 1 at its end, it crosses the segment from
-    /// `a` to `b`, or `None` when it misses it, runs parallel to it, or is too short to cross.
+    /// How far along the line, 0 to 1, it crosses the segment from `a` to `b`, or `None` when it
+    /// misses it, runs parallel to it, or is too short to cross.
     pub(crate) fn crosses(&self, a: Vec2, b: Vec2) -> Option<f32> {
         self.is_long().then(|| self.crossing(a, b)).flatten()
     }
 
-    /// [`Self::crosses`] for a line already known to be long enough, by the strokes' one rule.
+    /// [`Self::crosses`] for a line already known to be long enough.
     fn crossing(&self, a: Vec2, b: Vec2) -> Option<f32> {
         segments::crossing([self.start, self.end], [a, b])
     }
@@ -171,9 +161,9 @@ mod tests {
         line
     }
 
-    /// A line from (0, 0) to (10, 0) crosses the segment x = 5 halfway, misses one past its
-    /// end, and crosses none it runs parallel to. It crosses nothing until it is 3 px long on
-    /// screen: 3 world units at zoom 1, 30 at zoom 0.1.
+    /// A line from (0, 0) to (10, 0) crosses the segment x = 5 halfway, misses one past its end,
+    /// and crosses none it runs parallel to. It crosses nothing until it is 3 px long on screen: 3
+    /// world units at zoom 1, 30 at zoom 0.1.
     #[test]
     fn a_line_crosses_a_segment_at_its_fraction_once_it_is_long_on_screen() {
         let across = line(Vec2::ZERO, Vec2::new(10.0, 0.0), 1.0);
@@ -204,10 +194,10 @@ mod tests {
         }
     }
 
-    /// A line across wires and no tie previews the band a release would put: at the mean of
-    /// the crossings, (2, 0) and (6, 0) give (4, 0), square to the strands, which run along y
-    /// whichever way each was drawn, so the band's axis is x; a line that crosses a tie
-    /// previews none, as the wires join that tie.
+    /// A line across wires and no tie previews the band a release would put: at the mean of the
+    /// crossings, (2, 0) and (6, 0) give (4, 0), square to the strands, which run along y
+    /// whichever way each was drawn, so the band's axis is x; a line that crosses a tie previews
+    /// none, as the wires join that tie.
     #[test]
     fn a_line_previews_its_band_at_the_mean_of_its_crossings() {
         let wire = |x: f32, dir: Vec2| WireCrossing {
@@ -235,15 +225,14 @@ mod tests {
         );
     }
 
-    /// Over a wire of two pieces, the line's first crossing is its earliest along the line,
-    /// whichever piece it is on, at the point the fraction names.
+    /// Over a wire of two pieces, the first crossing is the earliest along the line, whichever
+    /// piece it is on.
     #[test]
     fn the_first_crossing_is_the_earliest_along_the_line() {
         let wire = WireKey::Data(DataWire {
             output: OutputPort::new(NodeId::unique(), PortId::new(1)),
             input: InputPort::new(NodeId::unique(), PortId::new(1)),
         });
-        // Two straight vertical pieces, the first at x = 6 and the second at x = 2.
         let vertical = |x: f32| Wire {
             p0: Vec2::new(x, -4.0),
             p1: Vec2::new(x, -2.0),

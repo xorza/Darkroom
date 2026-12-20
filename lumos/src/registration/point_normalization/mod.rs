@@ -9,10 +9,9 @@ use crate::registration::transform::Transform;
 /// The change of coordinates that conditions a fit: subtract `center`, divide by `scale`, so the
 /// fitted points land in a box of order 1 around the origin.
 ///
-/// Every estimator and distortion model needs it for one reason: its design matrix is built from
-/// products or powers of the input coordinates, and raw pixel magnitudes (thousands) multiplied
-/// together swamp the terms of order one. They pick `center` and `scale` by different rules
-/// ([`Self::hartley`], [`Self::around`], or their own), so only the mapping lives here.
+/// A design matrix built from products or powers of raw pixel magnitudes (thousands) is swamped by
+/// its large terms. Estimators and distortion models pick `center` and `scale` by different rules
+/// ([`Self::hartley`], [`Self::around`], or their own); only the mapping lives here.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PointNormalization {
     center: DVec2,
@@ -34,8 +33,8 @@ impl PointNormalization {
     }
 
     /// Hartley's normalization: the centroid as center, and the scale that puts the average
-    /// distance from it at √2. No points, or points that all coincide, give the identity: there is
-    /// no spread to condition.
+    /// distance from it at √2. No points, or coincident points, give the identity: no spread to
+    /// condition.
     pub(super) fn hartley(points: &[DVec2]) -> Self {
         if points.is_empty() {
             return Self::IDENTITY;
@@ -66,7 +65,6 @@ impl PointNormalization {
         (p - self.center) / self.scale
     }
 
-    /// Map a point from normalized space back to pixel space.
     #[inline]
     pub(super) fn denormalize(self, p: DVec2) -> DVec2 {
         p * self.scale + self.center
@@ -77,7 +75,6 @@ impl PointNormalization {
         d * self.scale
     }
 
-    /// [`Self::normalize`] as a transform.
     pub(super) fn normalizing_transform(self) -> Transform {
         let inverse = 1.0 / self.scale;
         Transform::affine([
@@ -104,7 +101,6 @@ impl PointNormalization {
     }
 }
 
-/// The mean of `points`; the origin for none.
 pub(crate) fn centroid(points: &[DVec2]) -> DVec2 {
     if points.is_empty() {
         return DVec2::ZERO;

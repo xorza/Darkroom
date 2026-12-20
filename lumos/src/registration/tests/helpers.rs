@@ -1,5 +1,3 @@
-//! Shared test helpers for synthetic registration tests.
-
 use glam::DVec2;
 
 use crate::registration::registration_config::RegistrationMatchingConfig;
@@ -18,7 +16,6 @@ pub(super) fn matching_config(min_matches: usize) -> RegistrationMatchingConfig 
     }
 }
 
-/// `stars` moved by `transform`, every other field kept.
 pub(super) fn map_stars(stars: &[Star], transform: &Transform) -> Vec<Star> {
     stars
         .iter()
@@ -27,8 +24,7 @@ pub(super) fn map_stars(stars: &[Star], transform: &Transform) -> Vec<Star> {
 }
 
 /// The largest distance between where `found` and `truth` put a point of the bounding box of
-/// `points`, over a 9×9 grid spanning it: a fit's error where it is used, corners included, rather
-/// than in parameters whose units differ.
+/// `points`, over a 9×9 grid spanning it: a fit's error where it is used, corners included.
 pub(super) fn max_deviation(
     found: &Transform,
     truth: &Transform,
@@ -45,7 +41,6 @@ pub(super) fn max_deviation(
         .fold(0.0, f64::max)
 }
 
-/// `s·R(θ)` of `scale` and `angle_deg`, then `offset`, as a similarity about a centre.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FieldMotion {
     pub(super) offset: DVec2,
@@ -54,7 +49,6 @@ pub(super) struct FieldMotion {
 }
 
 impl FieldMotion {
-    /// This similarity about `(c, c)`.
     pub(super) fn about(self, c: f64) -> Transform {
         let angle = self.angle_deg.to_radians();
         let linear = Transform::similarity(DVec2::ZERO, angle, self.scale);
@@ -67,7 +61,6 @@ impl FieldMotion {
     }
 }
 
-/// A `cols × rows` grid at `spacing`, row by row from the origin.
 pub(crate) fn make_grid(cols: usize, rows: usize, spacing: f64) -> Vec<DVec2> {
     let mut points = Vec::with_capacity(cols * rows);
     for r in 0..rows {
@@ -83,9 +76,9 @@ pub(crate) fn apply_all(transform: &Transform, points: &[DVec2]) -> Vec<DVec2> {
 }
 
 /// How far an exact fit of exact points may miss them: each solve is centred or
-/// Hartley-normalized, which holds its condition number to the hundreds for the point sets here,
-/// against coordinates up to 5000 px whose f64 rounding is 9e-13 px — so ~1e-9 px at worst, and
-/// 1e-8 leaves margin. Coordinates of a million pixels scale this with them.
+/// Hartley-normalized, holding its condition number to the hundreds, against coordinates up to
+/// 5000 px whose f64 rounding is 9e-13 px, so ~1e-9 px at worst; 1e-8 leaves margin. Coordinates
+/// of a million pixels scale this with them.
 pub(crate) fn exact_fit_tolerance(points: &[DVec2]) -> f64 {
     let largest = points
         .iter()

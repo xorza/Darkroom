@@ -14,7 +14,6 @@ use crate::registration::estimate::dlt::Dlt;
 use crate::registration::estimate::moments::{Moments, Scale};
 use crate::registration::transform::{Transform, TransformType};
 
-/// Matched positions paired by index, each pair with its weight.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Pairs<'a> {
     reference: &'a [DVec2],
@@ -30,7 +29,6 @@ enum Weights<'a> {
     Each(&'a [f64]),
 }
 
-/// One weighted pair.
 #[derive(Debug, Clone, Copy)]
 struct Pair {
     reference: DVec2,
@@ -39,7 +37,6 @@ struct Pair {
 }
 
 impl<'a> Pairs<'a> {
-    /// `reference` and `target` paired by index, every pair at weight 1.
     pub(crate) fn unit(reference: &'a [DVec2], target: &'a [DVec2]) -> Self {
         debug_assert_eq!(reference.len(), target.len());
         Self {
@@ -105,7 +102,6 @@ impl<'a> Pairs<'a> {
         }
     }
 
-    /// The weighted mean displacement, which no set of pairs leaves undetermined.
     fn translation(self) -> Transform {
         let mut weighted = DVec2::ZERO;
         let mut total = 0.0;

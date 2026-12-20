@@ -13,14 +13,11 @@ use glam::USizeVec2;
 /// the image data it accompanies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mosaic {
-    /// 2x2 Bayer pattern
     Bayer(BayerPattern),
-    /// 6x6 X-Trans pattern
     XTrans(XTransPattern),
 }
 
 impl Mosaic {
-    /// The color of the photosite at `pos`.
     #[inline(always)]
     pub const fn color_at(&self, pos: USizeVec2) -> CfaColor {
         match self {
@@ -48,7 +45,6 @@ impl Mosaic {
         ChannelLayout::Rgb
     }
 
-    /// The number of distinct colors.
     pub const fn color_count(&self) -> usize {
         self.color_layout().count()
     }

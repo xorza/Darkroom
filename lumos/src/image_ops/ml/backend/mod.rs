@@ -6,7 +6,7 @@
 //! The tile loop is **sequential** and lets ONNX Runtime use its default (all-core) intra-op
 //! threading. These nets are memory-bandwidth-bound (~125 MB of weights streamed per tile), so
 //! running tiles concurrently (one `Session` per worker) was measured slower *and* exhausted RAM.
-//! ~60 s for a full 24 MP frame on a 10-core machine.
+//! A full 24 MP frame takes ~60 s on a 10-core machine.
 
 use std::path::Path;
 
@@ -21,30 +21,28 @@ use crate::image::linear_image::LinearImage;
 use crate::image_ops::error::MlError;
 use glam::USizeVec2;
 
-/// The fixed model processing window — these nets take a `[1, 512, 512, 3]` (NHWC) input.
 pub(crate) const WINDOW: usize = 512;
-/// Feather ramp (px): tiles fade in over this border width so overlaps blend without seams.
+/// Feather ramp (px): tiles fade in over this border width.
 const FEATHER_RAMP: usize = 64;
 const FEATHER_MIN: f32 = 0.02;
 /// The widest stride at which every pixel lies at full feather weight in some tile: a tile's
-/// full-weight core spans `WINDOW − 2·FEATHER_RAMP` pixels, and the next one must start before it
-/// ends. Wider, a band between cores takes its value only from two tiles' ramps, within
-/// `FEATHER_RAMP` of their window edges, where the model sees least context.
+/// full-weight core spans `WINDOW − 2·FEATHER_RAMP` pixels and the next must start before it ends.
+/// Wider, a band between cores takes its value only from two tiles' ramps, where the model sees
+/// least context.
 const MAX_STRIDE: usize = WINDOW - 2 * FEATHER_RAMP;
 
 /// A loaded ONNX model of the shape these filters run: one NHWC `[1, 512, 512, 3]` tile in `[0, 1]`
-/// in, one out. lumos ships **no model**: the caller loads a legally-obtained `.onnx`, once, at its
-/// own edge, and runs it over as many images as it likes.
+/// in, one out. lumos ships **no model**: the caller loads a legally obtained `.onnx` once, at its
+/// own edge.
 #[derive(Debug)]
 pub struct OnnxModel {
     session: Session,
 }
 
 impl OnnxModel {
-    /// The tile stride a filter runs at unless told otherwise: 50% overlap.
     pub const DEFAULT_STRIDE: usize = 256;
 
-    /// The model at `path`, its weights read now: about 125 MB for the nets these filters run.
+    /// The model at `path`, its weights read now (about 125 MB for the nets these filters run).
     ///
     /// # Errors
     /// [`MlError::Read`] when the file cannot be read; [`MlError::Model`] when ONNX Runtime cannot
@@ -59,8 +57,8 @@ impl OnnxModel {
         Ok(Self { session })
     }
 
-    /// The model over `image` in 512² tiles at `stride`, feather-blended, written into `image`'s
-    /// planes, until `cancel` is set: see [`run_tiles`].
+    /// The model over `image` in 512² tiles at `stride`, feather-blended into `image`'s planes,
+    /// until `cancel` is set: see [`run_tiles`].
     pub(crate) fn run(
         &mut self,
         image: &mut LinearImage,
@@ -72,7 +70,7 @@ impl OnnxModel {
         })
     }
 
-    /// [`Self::run`] over `input`, written into `output`'s planes, of `input`'s dimensions.
+    /// [`Self::run`] over `input`, written into `output`'s planes.
     pub(crate) fn run_into(
         &mut self,
         input: &LinearImage,
@@ -89,7 +87,6 @@ impl OnnxModel {
         )
     }
 
-    /// The model's output tile for the `input` tile, written into `output`.
     fn infer(&mut self, input: &[f32], output: &mut [f32]) -> Result<(), MlError> {
         let tensor = TensorRef::from_array_view(([1usize, WINDOW, WINDOW, 3], input))?;
         let outputs = self.session.run(ort::inputs![tensor])?;
@@ -102,8 +99,8 @@ impl OnnxModel {
     }
 }
 
-/// Where a run reads its tiles and writes its blend: one image's planes, read and then
-/// overwritten, or another image's planes, of the input's dimensions.
+/// Where a run reads its tiles and writes its blend: one image's planes read and then
+/// overwritten, or another image's planes of the input's dimensions.
 #[derive(Debug)]
 enum Planes<'a> {
     InPlace(&'a mut LinearImage),
@@ -130,18 +127,16 @@ impl Planes<'_> {
 }
 
 /// Run `infer` over `planes`' input in 512² tiles at `stride` (NHWC `[0,1]` in, NHWC out),
-/// feather-blending the overlaps, and write the blend into its output's planes: their metadata
-/// and flags stay, as every other op keeps them. Mono is replicated to RGB for the model,
-/// then averaged back. Expects a display-domain `[0, 1]` master.
+/// feather-blending the overlaps into its output's planes; metadata and flags stay. Mono is
+/// replicated to RGB for the model, then averaged back. Expects a display-domain `[0, 1]` master.
 ///
-/// The tiles run a row of them at a time, and every row above the next tile row's start is then
-/// final: no later tile adds to it or reads it. So the blend gathers in a band of [`WINDOW`] rows
-/// and writes each final row as the tile row ends, which an image read in place allows too. One
-/// input and one output buffer serve every tile.
+/// Tiles run a row at a time, and every row above the next tile row's start is then final, so the
+/// blend gathers in a band of [`WINDOW`] rows and writes each final row as the tile row ends,
+/// which an image read in place allows too. One input and one output buffer serve every tile.
 ///
-/// `cancel` is polled before each tile: one tile is the unit ONNX Runtime runs without a return,
-/// about 0.17 s on a 10-core machine (60 s over the 23 × 15 tiles of a 6000 × 4000 frame at
-/// the default stride), so a cancel stops the run within one tile.
+/// `cancel` is polled before each tile, the unit ONNX Runtime runs without a return: about 0.17 s
+/// on a 10-core machine (60 s over the 23 × 15 tiles of a 6000 × 4000 frame at the default
+/// stride).
 ///
 /// # Errors
 /// [`MlError::Config`] for a stride that does not cover the frame at full weight, refused before
@@ -178,15 +173,13 @@ fn run_tiles(
     Ok(())
 }
 
-/// A stride that covers the frame at full weight: at least one pixel, and at most [`MAX_STRIDE`].
 fn validate_stride(stride: usize) -> Result<(), InvalidConfigField> {
     ConfigField::count("ML tile stride", stride)
         .must_be("between 1 and 384", (1..=MAX_STRIDE).contains(&stride))
 }
 
-/// Tile origins covering `dim` with 512-px windows at `stride`, the last one flush to the edge. The
-/// loop ends at the first window that reaches the edge, so only that one is clamped and no origin
-/// repeats.
+/// Tile origins covering `dim` with 512-px windows at `stride`, the last one flush to the edge.
+/// Only the first window that reaches the edge is clamped, so no origin repeats.
 fn tile_starts(dim: usize, stride: usize) -> Vec<usize> {
     let mut v = Vec::new();
     let mut x = 0;
@@ -201,7 +194,7 @@ fn tile_starts(dim: usize, stride: usize) -> Vec<usize> {
 }
 
 /// Fill the reused NHWC `[1,512,512,3]` `input` buffer from the tile at `(tx, ty)`, clamped to
-/// `[0,1]`. Mono replicates its single channel to R=G=B. `input` is overwritten in full.
+/// `[0,1]`. Mono replicates to R=G=B.
 fn fill_tile_input(planar: &LinearImage, tile: USizeVec2, input: &mut [f32]) {
     let w = planar.width();
     let chans: [&[f32]; 3] = if planar.is_rgb() {
@@ -227,8 +220,7 @@ fn fill_tile_input(planar: &LinearImage, tile: USizeVec2, input: &mut [f32]) {
 }
 
 /// Per-axis feather weight in `[FEATHER_MIN, 1]` for each of the `WINDOW` tile positions,
-/// precomputed at compile time: it depends only on the distance from the tile edge, not on the
-/// tile, so [`FeatherBlend::add`] reads it per axis rather than ramping and clamping per pixel.
+/// precomputed at compile time since it depends only on the distance from the tile edge.
 const FEATHER_LUT: [f32; WINDOW] = {
     let mut lut = [0.0f32; WINDOW];
     let mut i = 0;
@@ -250,9 +242,9 @@ const fn feather(i: usize) -> f32 {
 }
 
 /// The model's tiles over a band of [`WINDOW`] rows of a frame, each feathered by its weight: the
-/// weighted sum of each output channel and the sum of the weights, row `y` of the frame in band
-/// row `y mod WINDOW`. The rows a tile row spans are `WINDOW` consecutive ones, so none of them
-/// shares a band row, and a row is normalized into the frame's planes and cleared once final.
+/// weighted sum of each output channel and the sum of the weights, row `y` in band row
+/// `y mod WINDOW`. The rows a tile row spans are `WINDOW` consecutive ones, so none shares a band
+/// row; a row is normalized into the frame's planes and cleared once final.
 #[derive(Debug)]
 struct FeatherBlend {
     desc: PlanarDesc,
@@ -263,7 +255,6 @@ struct FeatherBlend {
 }
 
 impl FeatherBlend {
-    /// Nothing yet over a frame of `desc`, whose channel count the image it makes takes.
     fn new(desc: PlanarDesc) -> Self {
         let band = WINDOW * desc.width();
         Self {
@@ -274,7 +265,6 @@ impl FeatherBlend {
         }
     }
 
-    /// Add `out`, the model's NHWC output for the tile at `tile`.
     fn add(&mut self, out: &[f32], tile: USizeVec2) {
         let width = self.desc.width();
         for hh in 0..WINDOW {
@@ -292,9 +282,8 @@ impl FeatherBlend {
         }
     }
 
-    /// Write the normalized blend of every row above `end` not written yet over `image`'s rows,
-    /// of the frame it was made for, and clear their band rows: a mono frame takes the mean
-    /// of the model's three channels.
+    /// Write the normalized blend of every row above `end` not yet written over `image`'s rows
+    /// and clear their band rows. A mono frame takes the mean of the model's three channels.
     fn write_rows(&mut self, image: &mut LinearImage, end: usize) {
         let Self {
             desc,

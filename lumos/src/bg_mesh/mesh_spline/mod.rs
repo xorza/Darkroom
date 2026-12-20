@@ -1,5 +1,5 @@
 //! [`MeshSpline`]: the y pass of the natural bicubic spline through a mesh's tile centres, as
-//! SExtractor and SEP interpolate their background maps; a [`MeshSurface`] reads it out.
+//! SExtractor and SEP interpolate their background maps.
 
 use crate::bg_mesh::BgMesh;
 use crate::bg_mesh::mesh_surface::MeshSurface;
@@ -7,19 +7,17 @@ use crate::bg_mesh::spline::natural_spline::NaturalSpline;
 use crate::bg_mesh::tile_stats::TileComponent;
 
 /// The y pass of the natural bicubic spline through a mesh's tile centres: each tile column's
-/// second derivatives, solved into the [`MeshSurface`] that reads the spline out. Its scratch is
-/// kept across frames.
+/// second derivatives, solved into the [`MeshSurface`] that reads it out. Scratch is kept across
+/// frames.
 #[derive(Debug, Default)]
 pub(crate) struct MeshSpline {
-    /// One tile column's values, second derivatives and solve scratch.
     col: Vec<f32>,
     col_d2: Vec<f32>,
     col_scratch: Vec<f32>,
 }
 
 impl MeshSpline {
-    /// `component` of `mesh` as the surface it carries to every pixel, into `surface`: the tiles'
-    /// values and centres, the y pass's second derivatives, and for the σ the tiles' range.
+    /// `component` of `mesh` as the surface carrying it to every pixel, into `surface`.
     pub(crate) fn solve(
         &mut self,
         mesh: &BgMesh,

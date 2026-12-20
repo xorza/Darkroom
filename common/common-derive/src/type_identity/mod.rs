@@ -4,7 +4,6 @@ use std::fmt;
 
 use syn::{DeriveInput, LitStr};
 
-/// Which derive is reading the attribute, for the message that names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Derive {
     Introspect,
@@ -24,8 +23,7 @@ impl fmt::Display for Derive {
 #[derive(Debug)]
 pub(super) struct TypeIdentity {
     pub(super) type_id: LitStr,
-    /// The name a person reads: `name`, else the type's own name in words, as [`type_label`]
-    /// writes it.
+    /// The name a person reads: `name`, else the type's own name in words ([`type_label`]).
     pub(super) name: LitStr,
 }
 

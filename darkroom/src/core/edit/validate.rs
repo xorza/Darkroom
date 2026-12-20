@@ -2,17 +2,16 @@
 //! establishes before it folds an intent into a step.
 //!
 //! Everything commits through that one entry, so these are the whole precondition set. Whether
-//! the graph may hold a binding or a subscription is scenarium's one rule, [`Graph::admit`] and
+//! the graph may hold a binding or a subscription is scenarium's rule, [`Graph::admit`] and
 //! [`Graph::admit_subscription`].
 //!
-//! A reference that merely went *stale* is not a failure: a gesture spanning frames produces one
+//! A reference that went stale is not a failure: a gesture spanning frames produces one
 //! normally, so [`live_node`] answers `Ok(None)` and the caller yields no step. Only a payload
-//! that could never have applied is an `Err`, a bug in whatever raised it; see
-//! [`MalformedIntent`].
+//! that could never have applied is an `Err`; see [`MalformedIntent`].
 //!
-//! Some checks guard *panics* (`Graph::insert` on a duplicate id, `Graph::attach_node` on a node
-//! already present); the rest guard *corruption*: state that applies cleanly and leaves a
-//! document the load contract does not hold, which every compile asserts.
+//! Some checks guard panics (`Graph::insert` on a duplicate id, `Graph::attach_node` on a node
+//! already present); the rest guard corruption: state that applies cleanly and leaves a
+//! document the load contract does not hold.
 
 use glam::Vec2;
 use scenarium::{Binding, Graph, Node, NodeDecl, NodeId, Scope, Wiring};
@@ -21,8 +20,8 @@ use crate::core::document::tie::TieId;
 use crate::core::edit::error::{MalformedIntent, Role};
 
 /// An id the intent must actually name. A nil id is nothing a widget could have read out of the
-/// document, so it is malformed rather than stale, and is checked first because a lookup would
-/// read it as merely absent.
+/// document, so it is malformed rather than stale; checked first because a lookup would read it
+/// as absent.
 pub(super) const fn non_nil_node(node_id: NodeId, role: Role) -> Result<(), MalformedIntent> {
     if node_id.is_nil() {
         return Err(MalformedIntent::NilNodeId { role });
@@ -38,8 +37,8 @@ pub(super) const fn non_nil_tie(tie: TieId, role: Role) -> Result<(), MalformedI
     Ok(())
 }
 
-/// Resolve a node the intent points at. `Ok(None)` means the node is gone, the ordinary outcome
-/// of input that spans frames, which the caller turns into "no step".
+/// Resolve a node the intent points at. `Ok(None)` means the node is gone, which the caller
+/// turns into "no step".
 pub(super) fn live_node(
     graph: &Graph,
     node_id: NodeId,
@@ -50,10 +49,8 @@ pub(super) fn live_node(
 }
 
 /// A node id an insertion into `graph` introduces: one the graph holds neither as a node nor as
-/// a ghost node, as [`Graph::insert`] refuses both. A node id is unique within its graph alone.
-///
-/// Intents commit one at a time, so a batch that repeats an id fails here on its second intent,
-/// against a graph the first has already been applied to.
+/// a ghost node, as [`Graph::insert`] refuses both. Intents commit one at a time, so a batch that
+/// repeats an id fails on its second intent.
 pub(super) fn fresh_node_id(graph: &Graph, node_id: NodeId) -> Result<(), MalformedIntent> {
     non_nil_node(node_id, Role::New)?;
     if graph.holds(node_id) {
@@ -72,7 +69,6 @@ pub(super) fn resolving_node<'a>(
         .map_err(|reason| MalformedIntent::UnresolvedNode { reason })
 }
 
-/// One node an insertion introduces, as the checks below read it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Insertion<'a> {
     pub(super) node_id: NodeId,
@@ -129,8 +125,7 @@ fn present_node(graph: &Graph, node_id: NodeId, role: Role) -> Result<(), Malfor
     }
 }
 
-/// Positions reach the view verbatim, and nothing after the load repairs a
-/// non-finite one.
+/// Positions reach the view verbatim, and nothing after the load repairs a non-finite one.
 pub(super) fn finite_pos(pos: Vec2, role: Role) -> Result<(), MalformedIntent> {
     if !pos.is_finite() {
         return Err(MalformedIntent::NonFinitePos { role, pos });

@@ -58,16 +58,14 @@ fn milky_way_best_pipeline() {
     assert_displayable(&img, "stretched base");
     visual::save_linear(&img, "milky_way/stretched");
 
-    // HDR: gently compress the bright star-cloud cores to reveal detail (small amount; too much
-    // flattens the large-scale brightness).
+    // HDR: gently compress the bright star-cloud cores; too much flattens large-scale brightness.
     Hdr {
         scales: 6,
         amount: 0.3,
     }
     .apply(&mut img)
     .unwrap();
-    // Local contrast: pop the dust lanes / dark rifts (modest clip + strength so it doesn't crush
-    // the background or over-sharpen the dense starfield).
+    // Local contrast: pop the dust lanes, modest enough not to crush the background.
     LocalContrast {
         tiles: 8,
         clip_limit: 2.0,

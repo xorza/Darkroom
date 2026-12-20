@@ -10,24 +10,24 @@ use crate::math::statistics::median_mad::MedianMad;
 use common::USize2;
 use glam::{DVec2, IVec2, USizeVec2};
 
-/// The ring's inner reach, in pixels: a same-color cluster of up to this many pixels across keeps
-/// most of itself out of its members' rings, and what it leaves in, the clip takes out.
+/// The ring's inner reach, in pixels: a same-color cluster up to this many pixels across keeps
+/// most of itself out of its members' rings, and the clip takes out what it leaves in.
 const RING_INNER: usize = 6;
 /// The ring's outer reach, in pixels: close enough that smooth structure is a plane across it to
-/// well under the noise — glow curving by `f''` departs from its tangent plane by `f''·8²/2`.
+/// well under the noise; glow curving by `f''` departs from its tangent plane by `f''·8²/2`.
 const RING_OUTER: usize = 8;
-/// The fewest photosites a ring needs for a plane and a clip; a frame too small to give a ring
-/// keeps the mesh's verdict.
+/// The fewest photosites a ring needs for a plane and a clip; a smaller frame keeps the mesh's
+/// verdict.
 const MIN_RING_SAMPLES: usize = 12;
-/// The clip, in σ of the residuals about the current fit: hot pixels in the ring are far past it.
+/// The clip, in σ of the residuals about the current fit.
 const CLIP_SIGMAS: f64 = 3.0;
 
 /// The level at a pixel from a robust plane through the photosites of its color 6 to 8 pixels
 /// around it, in the Chebyshev metric.
 ///
 /// The broad tile mesh is the screen, and this the confirmation: a pixel the mesh calls hot is hot
-/// only if it also stands above this plane. Smooth structure the mesh cannot follow — amp glow
-/// curving faster than its tiles, or rising past the outer tile centres — is a plane at the ring's
+/// only if it also stands above this plane. Smooth structure the mesh cannot follow (amp glow
+/// curving faster than its tiles, or rising past the outer tile centres) is a plane at the ring's
 /// scale, which the fit takes in, also at a frame edge where the ring is one-sided and a median
 /// would read the level beside the pixel instead of at it. A defect is a point or a compact
 /// cluster, which the ring passes over. The ring's median level clips the samples first, then a
@@ -47,7 +47,6 @@ pub(crate) struct RingFrame<F> {
 }
 
 impl RingFrame<()> {
-    /// `data` as it holds its samples.
     pub(crate) fn of(data: &Buffer2<f32>) -> RingFrame<impl Fn(usize) -> f64 + Copy + '_> {
         RingFrame {
             size: data.size(),
@@ -102,8 +101,7 @@ impl RingReference {
             return None;
         }
         // Robust from the start: the ring's median level clips what a third of the ring could tilt
-        // a least-squares plane toward, and the plane through what is left clips again at the
-        // noise about itself.
+        // a least-squares plane toward, and the plane through what is left clips again.
         let mut plane = Plane {
             level: median_of(
                 &mut self.residuals,

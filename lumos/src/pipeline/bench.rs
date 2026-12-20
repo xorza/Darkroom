@@ -31,7 +31,6 @@ use crate::registration::resample::source_image::{SourceImage, SourcePlane};
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 
-/// The stage benches, then the entry point end to end.
 pub(crate) fn integration(c: &mut Criterion) {
     prepare(c);
     park(c);

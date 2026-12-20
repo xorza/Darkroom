@@ -23,9 +23,8 @@ fn a_forward_span_uses_half_vertical_gap_clamped() {
     assert_eq!(w.p1, Vec2::new(MIN_HANDLE, 0.0));
     assert_eq!(w.p2, Vec2::new(200.0 - MIN_HANDLE, 0.0));
 
-    // A tall span's half-gap (300) exceeds MAX_HANDLE, so it clamps down.
-    // Only the x component moves — both handles stay level with their
-    // own endpoint's y.
+    // A tall span's half-gap (300) exceeds MAX_HANDLE, so it clamps down; only x moves, both
+    // handles stay level with their endpoint's y.
     let w = Wire::new(Vec2::new(0.0, 0.0), Vec2::new(200.0, 600.0));
     assert_eq!(w.p1, Vec2::new(MAX_HANDLE, 0.0));
     assert_eq!(w.p2, Vec2::new(200.0 - MAX_HANDLE, 600.0));
@@ -33,8 +32,8 @@ fn a_forward_span_uses_half_vertical_gap_clamped() {
 
 #[test]
 fn a_backward_span_loops_via_sqrt_reach() {
-    // p3 sits left of p0 by 400 — forward term is 0 (level), backward
-    // term is 10 * sqrt(400) = 200, which wins.
+    // p3 left of p0 by 400: forward term is 0 (level), backward term is 10 * sqrt(400) = 200, which
+    // wins.
     let w = Wire::new(Vec2::new(400.0, 0.0), Vec2::new(0.0, 0.0));
     assert_close(w.p1.x, 400.0 + 200.0);
     assert_close(w.p2.x, 0.0 - 200.0);

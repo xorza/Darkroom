@@ -6,8 +6,7 @@ use scenarium::{DataType, EnumId};
 /// The `Format` variant that keeps the image's color format.
 pub(super) const AS_IS: &str = "As Is";
 
-/// What a `Format` port picks: keep the image's color format, or convert to
-/// one.
+/// What a `Format` port picks: keep the image's color format, or convert to one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConversionFormat {
     AsIs,
@@ -26,8 +25,7 @@ impl ConversionFormat {
         variants
     };
 
-    /// The format to convert an image in `cur` to, or `None` when it
-    /// stays as it is.
+    /// The format to convert an image in `cur` to, or `None` when it stays.
     pub(super) fn target(self, cur: ColorFormat) -> Option<ColorFormat> {
         match self {
             Self::AsIs => None,
@@ -68,8 +66,7 @@ mod tests {
 
     use crate::image::format::{AS_IS, ConversionFormat, UnknownConversionFormat};
 
-    /// "As Is" leads the dropdown, every color format follows by name, and every variant parses
-    /// back to what it names.
+    /// "As Is" leads the dropdown, every color format follows by name, and each parses back.
     #[test]
     fn as_is_leads_every_format_name() {
         let names = ConversionFormat::NAMES;

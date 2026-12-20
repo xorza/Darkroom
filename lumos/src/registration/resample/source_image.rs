@@ -9,8 +9,7 @@ use crate::image::linear_image::LinearImage;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use common::USize2;
 
-/// A frame as the warp reads it: its planes, its flags and its metadata, borrowed from a
-/// `LinearImage` in memory.
+/// A frame as the warp reads it, borrowed from a `LinearImage` in memory.
 #[derive(Debug)]
 pub(crate) struct SourceImage<'a> {
     pub(crate) desc: PlanarDesc,
@@ -20,7 +19,6 @@ pub(crate) struct SourceImage<'a> {
     pub(crate) flat_gain: Option<&'a FlatGain>,
 }
 
-/// One plane of a [`SourceImage`]: its samples row by row, and the row length.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourcePlane<'a> {
     pub(crate) pixels: &'a [f32],

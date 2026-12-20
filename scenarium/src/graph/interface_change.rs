@@ -3,12 +3,12 @@
 //! # Decisions
 //!
 //! - **An interface edit is the set's, and it changes another graph only by the wiring it
-//!   refuses and the ghosts it names.** A reorder and a rename change no binding anywhere, as
-//!   wiring names a port by id. A removed port refuses the wires and constants on it in every
-//!   graph, a retyped one those it no longer admits, and a ghost already kept that names a removed
-//!   port takes its name, as a func's remap names one; undo puts each back: the record is the two
-//!   interfaces, those bindings and those ghosts. Refused: the interface as a field a host sets,
-//!   which leaves the refused wires in other graphs to each host.
+//!   refuses and the ghosts it names.** A reorder and a rename change no binding, as wiring names
+//!   a port by id. A removed port refuses the wires and constants on it in every graph, a retyped
+//!   one those it no longer admits, and a kept ghost naming a removed port takes its name, as a
+//!   func's remap does; undo puts each back, so the record is the two interfaces, those bindings
+//!   and those ghosts. Refused: the interface as a field a host sets, which leaves the refused
+//!   wires in other graphs to each host.
 //! - **What it refuses is dropped or kept as ghosts, as the caller says** ([`RefusedFate`]). A
 //!   port a person removes or retypes takes its wiring, as they pointed at it; an update from a
 //!   library changes the interface under them, as a func update does, so it keeps the wiring as
@@ -19,9 +19,8 @@
 //!   which leaves a row on every instance for a port removed on purpose; a drop for both, which
 //!   takes your wires for another author's edit.
 //! - **The plan reads a copy of the set under the new interface**, so the one admission rule
-//!   decides what goes. Cost: one copy of the set's graphs per interface edit, a person's action.
-//!   Refused: a second rule that reads the types beside [`Graph::admit`](crate::Graph::admit),
-//!   which would drift from it.
+//!   decides what goes, at the cost of one copy of the graphs per interface edit. Refused: a
+//!   second rule beside [`Graph::admit`](crate::Graph::admit), which would drift from it.
 
 use std::collections::BTreeMap;
 
@@ -41,7 +40,7 @@ use crate::identity::{CompoundId, EventPort, GraphId, InputPort, OutputPort, Tri
 use crate::library::Library;
 
 /// An edit of one compound's interface: the interface before and after, what it changes of each
-/// graph's wiring, and what becomes of the wiring it refuses. [`GraphSet::write_interface`] lands
+/// graph's wiring, and the fate of the wiring it refuses. [`GraphSet::write_interface`] lands
 /// either side.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,7 +49,6 @@ pub struct InterfaceChange {
     before: Interface,
     after: Interface,
     fate: RefusedFate,
-    /// Each graph the edit changes the wiring of, and how.
     #[serde(
         serialize_with = "crate::graph::serde::serialize_pairs",
         deserialize_with = "crate::graph::serde::deserialize_wiring_changes"
@@ -58,13 +56,12 @@ pub struct InterfaceChange {
     graphs: BTreeMap<GraphId, WiringChange>,
 }
 
-/// What an interface edit changes of one graph's wiring, as ghosts under the keys the graph keeps
-/// them by.
+/// What an interface edit changes of one graph's wiring, as ghosts under the graph's own keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WiringChange {
-    /// Each binding and subscription the new interface refuses, as the ghost it would be: with
-    /// the name and type of each of its ends the new interface no longer gives.
+    /// Each binding and subscription the new interface refuses, as the ghost it would be, with
+    /// the name and type of each end the new interface no longer gives.
     refused: GhostWiring,
     /// Each ghost already kept that the edit names an end of, as it was.
     named_before: GhostWiring,
@@ -73,7 +70,6 @@ pub struct WiringChange {
 }
 
 impl WiringChange {
-    /// Each binding and subscription the new interface refuses, as the ghost it would be.
     pub const fn refused(&self) -> &GhostWiring {
         &self.refused
     }
@@ -86,13 +82,10 @@ impl WiringChange {
 /// What an interface edit does with each binding the new interface refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RefusedFate {
-    /// Takes it out, as a person's edit of a port does.
     Drop,
-    /// Keeps it as a ghost, as an update from a library does.
     Ghost,
 }
 
-/// Which side of an [`InterfaceChange`] a write lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeSide {
     Before,
@@ -116,17 +109,15 @@ impl InterfaceChange {
         self.fate
     }
 
-    /// Each graph the edit changes the wiring of, in graph order.
     pub fn graphs(&self) -> impl ExactSizeIterator<Item = (GraphId, &WiringChange)> {
         self.graphs.iter().map(|(graph, change)| (*graph, change))
     }
 }
 
 impl GraphSet {
-    /// What setting compound `id`'s interface to `to` changes: each binding, in any graph, that
-    /// the new interface does not hold — on or from an instance of `id` whose port it lacks or no
-    /// longer admits, and on or from a boundary node of `id`'s graph likewise — which `fate`
-    /// drops or keeps as ghosts.
+    /// What setting compound `id`'s interface to `to` changes: each binding, in any graph, on or
+    /// from an instance of `id`, or a boundary node of its graph, whose port the new interface
+    /// lacks or no longer admits, which `fate` drops or keeps as ghosts.
     ///
     /// # Panics
     /// If this set holds no compound under `id`.
@@ -143,7 +134,7 @@ impl GraphSet {
             .decl
             .interface
             .clone();
-        // The declarations as the edit leaves them: no graph changes, so only they are copied.
+        // Only the declarations are copied; no graph changes.
         let mut decls = self.decls().clone();
         decls
             .get_mut(&id)
@@ -154,8 +145,7 @@ impl GraphSet {
             let mut change = WiringChange::default();
             let scope = Scope::of_graph(library, &decls, graph);
             let was = self.scope(library, graph);
-            // The name and type a port of a node the graph holds had, where the new interface no
-            // longer gives it.
+            // The name and type a port had, where the new interface no longer gives it.
             let lost_input = |port: InputPort| {
                 if scope
                     .decl(held.find(port.node_id)?)
@@ -249,9 +239,8 @@ impl GraphSet {
                     },
                 );
             }
-            // A ghost already kept whose end names a port the edit removes takes the name the
-            // old interface gave it, as a func's remap names one (`port_map`): its row then reads
-            // by name, not by number.
+            // A kept ghost whose end names a removed port takes the old interface's name, as a
+            // func's remap does (`port_map`), so its row reads by name, not number.
             for (port, ghost) in held.ghost_wiring().bindings() {
                 let source = match &ghost.source {
                     GhostSource::Wire { output, saved } => GhostSource::Wire {
@@ -301,8 +290,8 @@ impl GraphSet {
         }
     }
 
-    /// Land `side` of `change`: its interface, with each refused binding taken out, or kept as
-    /// a ghost, for [`ChangeSide::After`], and put back live for [`ChangeSide::Before`].
+    /// Lands `side` of `change`: its interface, with each refused binding taken out or kept as a
+    /// ghost for [`ChangeSide::After`], and put back live for [`ChangeSide::Before`].
     ///
     /// # Panics
     /// If the set is not on the other side of `change`: an input does not hold what was
@@ -346,7 +335,7 @@ impl GraphSet {
                 );
                 held.set_subscription_state(subscription, to);
             }
-            // A ghost the edit names an end of takes the name, and gives it back on the way back.
+            // A ghost the edit names an end of takes the name, and gives it back on undo.
             let [from, to] = match side {
                 ChangeSide::After => [&wiring.named_before, &wiring.named_after],
                 ChangeSide::Before => [&wiring.named_after, &wiring.named_before],
@@ -381,7 +370,6 @@ pub(crate) mod internals {
     use crate::graph::subscription::Subscription;
     use crate::identity::{GraphId, InputPort};
 
-    /// One binding an interface edit refuses, as a test reads it.
     #[derive(Debug)]
     pub(crate) struct RefusedBinding<'a> {
         pub(crate) graph: GraphId,
@@ -389,7 +377,6 @@ pub(crate) mod internals {
         pub(crate) ghost: &'a GhostBinding,
     }
 
-    /// One subscription an interface edit refuses, as a test reads it.
     #[derive(Debug, PartialEq, Eq)]
     pub(crate) struct RefusedSubscription<'a> {
         pub(crate) graph: GraphId,
@@ -398,7 +385,6 @@ pub(crate) mod internals {
     }
 
     impl InterfaceChange {
-        /// Each binding the edit refuses, graph by graph, then by input.
         pub(crate) fn refused_bindings(&self) -> Vec<RefusedBinding<'_>> {
             self.graphs()
                 .flat_map(|(graph, change)| {
@@ -410,7 +396,6 @@ pub(crate) mod internals {
                 .collect()
         }
 
-        /// Each subscription the edit refuses, graph by graph, then by subscription.
         pub(crate) fn refused_subscriptions(&self) -> Vec<RefusedSubscription<'_>> {
             self.graphs()
                 .flat_map(|(graph, change)| {

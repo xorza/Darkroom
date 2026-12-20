@@ -3,7 +3,6 @@ use crate::bg_mesh::spline::spline_segment::SplineSegment;
 use crate::internals::simd_check::{SWEEP_WIDTHS, ScalarSimd, assert_simd_matches_scalar};
 use simd::Kernel;
 
-/// The absolute terms of `segment.eval(t)`, which bound its rounding error.
 fn eval_magnitude(segment: SplineSegment, t: f32) -> f32 {
     let ct = 1.0 - t;
     segment.f0.abs()

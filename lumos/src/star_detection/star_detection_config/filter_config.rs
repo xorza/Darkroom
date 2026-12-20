@@ -6,11 +6,8 @@ use crate::error::InvalidConfigField;
 /// Configuration for final star-quality filtering and duplicate removal.
 #[derive(Debug, Clone)]
 pub struct FilterConfig {
-    /// Minimum accepted signal-to-noise ratio.
     pub min_snr: f32,
-    /// Maximum accepted eccentricity.
     pub max_eccentricity: f32,
-    /// Maximum accepted sharpness.
     pub max_sharpness: f32,
     /// Maximum accepted absolute roundness, on both DAOFIND metrics. Each lies in `[−2, 2]`, so 2
     /// keeps every shape.

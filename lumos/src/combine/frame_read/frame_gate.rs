@@ -34,10 +34,8 @@ pub(crate) enum FrameGate<'a> {
     },
 }
 
-/// What a frame's gathered sample carries beside its value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GateSample {
-    /// The factor that divides the sample's noise.
     pub(crate) confidence: f32,
     /// The factor that multiplies the frame's weight in the mean: 1 but for a drizzled frame,
     /// whose drops weigh what they deposited there.
@@ -108,7 +106,6 @@ impl<'a> FrameGate<'a> {
         }
     }
 
-    /// Whether the frame is gathered at every pixel.
     pub(crate) const fn everywhere(&self) -> bool {
         matches!(self, Self::Everywhere)
     }

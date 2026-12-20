@@ -1,10 +1,8 @@
 //! [`WithUnknownField`]: a RON text with a field added that no type holds, for a test that a load
 //! refuses one wherever it stands.
 
-/// The field each [`WithUnknownField`] adds, which no type of the workspace holds.
 pub const UNKNOWN_FIELD: &str = "unknown_field";
 
-/// A RON text with [`UNKNOWN_FIELD`] added as the first field of one struct.
 #[derive(Debug)]
 pub struct WithUnknownField {
     /// The line the added field stands on, from 1, as a RON error's span counts lines.

@@ -1,53 +1,41 @@
 //! The authoring graph: the [`Graph`] type and the satellite types it owns ([`Node`],
 //! [`Binding`], …).
 //!
-//! The modules beside it keep what its methods work *with*: [`detached`] the reversible-removal
-//! records, [`ghost_node`] a node the graph cannot hold, [`ghost_wiring`] the wiring it cannot
-//! hold, [`error`] what validation and admission reject, [`reconciled`] what a load repaired,
-//! [`compound`] and [`graph_set`] the graphs a document holds, and [`scope`] what a graph's nodes
-//! resolve against. How a node or port is named is [`identity`](crate::identity), and what a
-//! declaration shows is [`decl`](crate::decl).
-//!
-//! A graph a host keeps holds among its nodes only nodes that resolve in its scope, and only
-//! wiring [`Graph::admit`] accepts; each node it cannot hold is a [`GhostNode`] beside them, and
-//! each binding and subscription it cannot hold is among its [`GhostWiring`].
-//! [`GraphSet::reconcile`](crate::GraphSet::reconcile) makes a decoded set so, and the host's
-//! edit gate keeps it so. A node's own id is its only name in its graph.
+//! A graph a host keeps holds only nodes that resolve in its scope and wiring [`Graph::admit`]
+//! accepts; each node it cannot hold is a [`GhostNode`] beside them, and each binding and
+//! subscription it cannot hold is among its [`GhostWiring`].
+//! [`GraphSet::reconcile`](crate::GraphSet::reconcile) makes a decoded set so, and the host's edit
+//! gate keeps it so. A node's own id is its only name in its graph.
 //!
 //! # Decisions
 //!
-//! - **Reconcile at load, assert after.** A host's library keeps its funcs and
-//!   their ports for the life of a process — darkroom's recompose changes only
-//!   an input default, which no binding depends on — so only a load can bring
-//!   in a mismatch with it; the load repairs it, and every later reader
-//!   asserts. Refused: tolerance at each reader, as
-//!   two readers that tolerate in their own way disagree. Source: "parse,
-//!   don't validate".
+//! - **Reconcile at load, assert after.** A host's library keeps its funcs and their ports for
+//!   the life of a process (darkroom's recompose changes only an input default, which no binding
+//!   depends on), so only a load can bring in a mismatch; the load repairs it and every later
+//!   reader asserts. Refused: tolerance at each reader, as two readers that tolerate in their
+//!   own way disagree. Source: "parse, don't validate".
 //! - **One admission rule.** [`Graph::admit`] and [`Graph::admit_subscription`]
 //!   are the rule for the load, the edit gate and the compile's assert.
-//! - **A binding names a port by its id.** An input, an output and an event are
-//!   each a node and the id its declaration gives the port, on a func node, an
-//!   instance and a boundary node alike. A func that gains a port keeps every
-//!   saved node, the new port unbound; a port that leaves strands only its own
-//!   wiring, which the load keeps as ghosts, as any binding the declaration
-//!   does not admit; a rename and a reorder change nothing. As Blender finds a
-//!   group's sockets by identifier
+//! - **A binding names a port by its id.** An input, an output and an event are each a node and
+//!   the id its declaration gives the port, on a func node, an instance and a boundary node
+//!   alike. A func that gains a port keeps every saved node, the new port unbound; a port that
+//!   leaves strands only its own wiring, which the load keeps as ghosts; a rename and a reorder
+//!   change nothing. As Blender finds a group's sockets by identifier
 //!   ([group creation](https://projects.blender.org/archive/blender-archive/commit/fa3ca9afdb6f1ea1b709226af3f085133e5ddc2f))
 //!   and Unreal gives a pin a persistent id as "pin name could be changed"
 //!   ([`UEdGraphPin`](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/UEdGraphPin)).
-//!   Refused: the port's index with a signature of the func's ports on each
-//!   node, which made every saved node of a func a ghost node when the func gained an
-//!   input. The compiled program stays positional: a compile maps each id to
-//!   its position once.
-//! - **A graph keeps the nodes it cannot hold.** Its ghost nodes sit beside its nodes, the ids
-//!   of the two disjoint, so a definition is one value wherever it goes: a clip, a library file,
-//!   a copy, a digest. As Blender, which swaps an unknown node for an "undefined" one in the
-//!   tree and keeps its links
+//!   Refused: the port's index with a signature of the func's ports on each node, which made
+//!   every saved node of a func a ghost node when the func gained an input. The compiled
+//!   program stays positional: a compile maps each id to its position once.
+//! - **A graph keeps the nodes it cannot hold.** Its ghost nodes sit beside its nodes under
+//!   disjoint ids, so a definition is one value wherever it goes: a clip, a library file, a copy,
+//!   a digest. As Blender, which swaps an unknown node for an "undefined" one in the tree and
+//!   keeps its links
 //!   ([undefined node](https://projects.blender.org/blender/blender/pulls/114783)). No reader of
-//!   the nodes sees a ghost node, so none needs a "declares nothing" branch. Refused: the ghost
+//!   the nodes sees a ghost node, so none needs a "declares nothing" branch. Refused: ghost
 //!   nodes in the host beside each graph, where a definition travels in two halves, the host
-//!   writes the attach rules a second time, and every edit of a node asks two containers which
-//!   holds it.
+//!   writes the attach rules a second time, and every node edit asks two containers which holds
+//!   it.
 //! - **A load drops no wiring whose two nodes the graph keeps.** What the scope refuses becomes
 //!   a ghost: an end that is a ghost node, a port its node no longer declares, a type or a
 //!   constant the input no longer takes, a wire that would close a loop. As Unreal keeps a
@@ -59,13 +47,12 @@
 //!   itself, a trigger no node of its subscriber's kind has: no library brings those back.
 //! - **A constant equal to the default its port declared is not kept**, Unreal's "non-default
 //!   value": a func that loses an input would otherwise leave a ghost on every node of it, each
-//!   holding the default nobody set. The input then takes the default the port declares now, if
-//!   the node still has the port. A ghost node keeps every constant: it is the node, whole.
+//!   holding a default nobody set. The input then takes the port's current default, if the node
+//!   still has the port. A ghost node keeps every constant: it is the node, whole.
 //! - **A port a func gained takes its default on each saved node**, when the file's
-//!   [`Manifest`](crate::Manifest) shows the port is new and the input holds nothing. An updated
-//!   node is then what a new node of the func is, with what you set kept. A func the manifest
-//!   does not list gains nothing: nothing says which of its ports are new, and a guess would
-//!   overwrite an input you cleared.
+//!   [`Manifest`](crate::Manifest) shows the port is new and the input holds nothing. A func the
+//!   manifest does not list gains nothing: nothing says which of its ports are new, and a guess
+//!   would overwrite an input you cleared.
 //! - **Nothing matches by name.** A port is its id; a ghost moves to another port only by an
 //!   edit. A saved name is what a ghost shows, never what a load binds by.
 //! - **A ghost becomes live at a load, or when a host asks, through one rule.**
@@ -74,31 +61,27 @@
 //!   behind an unrelated action.
 //! - **A load step reads and writes in one method**, of [`GraphLoad`](load::GraphLoad), which
 //!   holds the graph beside a scope over the set's compound declarations: a scope never reads a
-//!   graph, so one graph can change while it lives. Refused: a read under the scope handing a plan
-//!   to a write once the scope is dropped, a type for each step's plan; taking a graph out of its
-//!   set for the call, which leaves the set wrong while a scope reads it.
+//!   graph, so one graph can change while it lives. Refused: a read under the scope handing a
+//!   plan to a write once the scope is dropped, a type for each step's plan; taking a graph out
+//!   of its set for the call, which leaves the set wrong while a scope reads it.
 //! - **The invariant is the host's contract, not a type.** A graph holds no library, so no type
 //!   can enforce admission; the host's edit gate, [`Graph::admit_bind`] and its kin, is the only
-//!   way an edit lands. Each table is written through the graph's own methods, which keep the live
-//!   wiring and the ghost wiring apart.
-//! - **Broken structure is repaired, not refused.** A node under the nil id
-//!   goes, as no lookup can address it; wiring that names a missing node goes;
-//!   a nil func id is a node that does not resolve. Refused: refusing the
-//!   file, which then does not open.
-//! - **A data cycle is broken in node-id order.** A depth-first walk from each
-//!   node in id order makes a ghost of each wire that returns to the current
-//!   path, so every load makes the same choice. Only a hand-edited file holds
-//!   one among its live wires.
-//! - **A wire through an instance ties every output to every input** in the
-//!   cycle check, which reads nodes and not ports. Cost: a loop through two
-//!   ports that share nothing inside is refused, as Blender refuses it.
-//! - **An output's type is its declaration.** No output is a wildcard, so no
-//!   edit retypes a distant wire and every wire is checkable. No func declares
-//!   an `Any` output; the `Inputs` node of a compound shows one for a port made
-//!   from an `Any` input, held as declared, which feeds only `Any` inputs.
-//!   Refused: wildcard outputs, whose retype either removes wires you did not
-//!   touch or refuses the edit until you remove them by hand. Reroute nodes
-//!   need a new design.
+//!   way an edit lands. Each table is written through the graph's own methods, which keep the
+//!   live and ghost wiring apart.
+//! - **Broken structure is repaired, not refused.** A node under the nil id goes, as no lookup
+//!   can address it; wiring that names a missing node goes; a nil func id is a node that does
+//!   not resolve. Refused: refusing the file, which then does not open.
+//! - **A data cycle is broken in node-id order.** A depth-first walk from each node in id order
+//!   makes a ghost of each wire that returns to the current path, so every load makes the same
+//!   choice. Only a hand-edited file holds one among its live wires.
+//! - **A wire through an instance ties every output to every input** in the cycle check, which
+//!   reads nodes and not ports. Cost: a loop through two ports that share nothing inside is
+//!   refused, as Blender refuses it.
+//! - **An output's type is its declaration.** No output is a wildcard, so no edit retypes a
+//!   distant wire and every wire is checkable. No func declares an `Any` output; the `Inputs`
+//!   node of a compound shows one for a port made from an `Any` input, which feeds only `Any`
+//!   inputs. Refused: wildcard outputs, whose retype either removes wires you did not touch or
+//!   refuses the edit until you remove them by hand. Reroute nodes need a new design.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -155,36 +138,34 @@ pub(crate) mod wiring;
 /// original in one document, as the copy a save rewrites and writes; an editor's duplicate mints
 /// fresh ids instead.
 ///
-/// Every table is reached through the methods below, which keep the live wiring and the ghost
-/// wiring apart: an input holds one binding, live or ghost.
+/// Every table is reached through the methods below, which keep the live and ghost wiring apart:
+/// an input holds one binding, live or ghost.
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Graph {
-    /// Every node, keyed by id, so an id is unique by construction:
-    /// [`insert`](Self::insert) panics rather than replacing, and
-    /// [`serde::deserialize_nodes`](crate::graph::serde) refuses a repeated id
-    /// instead of letting the map absorb it. A `BTreeMap`, as every table of a graph: a save and
-    /// every walk of the nodes go in id order, where a hash map's order is arbitrary and its seed
-    /// differs with each process ([`HashMap::iter`](std::collections::HashMap::iter)), so two
-    /// saves of one document differed. A lookup is a few comparisons for a graph's nodes.
+    /// Every node, keyed by id, so an id is unique by construction: [`insert`](Self::insert)
+    /// panics rather than replacing, and [`serde::deserialize_nodes`](crate::graph::serde)
+    /// refuses a repeated id. A `BTreeMap`, as every table of a graph, so a save and every walk
+    /// go in id order; a hash map's order differs with each process
+    /// ([`HashMap::iter`](std::collections::HashMap::iter)), so two saves of one document
+    /// differed.
     #[serde(deserialize_with = "crate::graph::serde::deserialize_nodes")]
     nodes: BTreeMap<NodeId, Node>,
 
-    /// The bindings and subscriptions, each end a node of this graph.
     wiring: Wiring,
 
-    /// The nodes this graph cannot hold, by id, their ids disjoint from `nodes`'. Decoded entry
-    /// by entry, so a document that repeats an id is refused.
+    /// The nodes this graph cannot hold, their ids disjoint from `nodes`'. Decoded entry by
+    /// entry, so a document repeating an id is refused.
     #[serde(deserialize_with = "crate::graph::serde::deserialize_ghost_nodes")]
     ghost_nodes: BTreeMap<NodeId, GhostNode>,
 
     /// The bindings and subscriptions this graph cannot hold, their keys disjoint from the live
-    /// tables'. Each end of each is a node or a ghost node of this graph.
+    /// tables'. Each end is a node or a ghost node of this graph.
     ghost_wiring: GhostWiring,
 }
 
-/// A node a reconcile takes out of its graph, why, and what it declared: what a read of the
-/// graph under its scope answers, which the write then detaches.
+/// A node a reconcile takes out of its graph, why, and what it declared; a read under the scope
+/// answers it and the write then detaches it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Detaching {
     pub(crate) node_id: NodeId,
@@ -192,9 +173,9 @@ pub(crate) struct Detaching {
     pub(crate) saved: Option<SavedDecl>,
 }
 
-/// Wiring a scope refuses: what a read of a graph under its scope answers, which the load's
-/// ghosting and an interface edit's plan act on. One enum, as each refusal carries its rejection
-/// beside its key. Refused: two lists of pairs, which only move the match.
+/// Wiring a scope refuses, which the load's ghosting and an interface edit's plan act on. One
+/// enum, as each refusal carries its rejection beside its key. Refused: two lists of pairs, which
+/// only move the match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RefusedWiring {
     Binding {
@@ -208,54 +189,47 @@ pub(crate) enum RefusedWiring {
 }
 
 impl Graph {
-    /// How many nodes, the ghost nodes aside.
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
-    /// In node-id order.
+    /// Iterates in node-id order.
     pub fn iter(&self) -> impl Iterator<Item = NodeRef<'_>> {
         self.nodes
             .iter()
             .map(|(id, node)| NodeRef { node_id: *id, node })
     }
 
-    /// The node with `id`, or `None` if this graph has none, as for the nil id or a ghost node.
-    ///
-    /// A bare `&Node` rather than a [`NodeRef`]: the caller supplied the id.
+    /// The node with `id`, or `None` for the nil id, a ghost node or no node. A bare `&Node`, as
+    /// the caller supplied the id.
     pub fn find(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(&id)
     }
 
-    /// The ghost node under `id`, or `None` if this graph keeps none.
     pub fn ghost_node(&self, id: NodeId) -> Option<&GhostNode> {
         self.ghost_nodes.get(&id)
     }
 
-    /// The ghost nodes, in node-id order.
     pub fn ghost_nodes(&self) -> impl ExactSizeIterator<Item = (NodeId, &GhostNode)> {
         self.ghost_nodes.iter().map(|(id, ghost)| (*id, ghost))
     }
 
-    /// The bindings and subscriptions this graph holds.
     pub const fn wiring(&self) -> &Wiring {
         &self.wiring
     }
 
-    /// The bindings and subscriptions this graph keeps and cannot hold.
     pub const fn ghost_wiring(&self) -> &GhostWiring {
         &self.ghost_wiring
     }
 
-    /// Whether this graph holds `id`, as a node or a ghost node: the ids a new node may not
-    /// take.
+    /// Whether this graph holds `id`, as a node or a ghost node, so a new node may not take it.
     pub fn holds(&self, id: NodeId) -> bool {
         self.nodes.contains_key(&id) || self.ghost_nodes.contains_key(&id)
     }
 
-    /// Keep `ghost` beside the nodes under `node_id`, with no wiring.
+    /// Keeps `ghost` under `node_id`, with no wiring.
     ///
     /// # Panics
     /// If this graph holds `node_id` already, as a node or a ghost node.
@@ -271,8 +245,7 @@ impl Graph {
         self.ghost_nodes.insert(node_id, ghost);
     }
 
-    /// The ghost node `node_id` with each ghost that touches it, or `None` if this graph keeps
-    /// no such ghost node: [`Self::snapshot_node`] for one.
+    /// [`Self::snapshot_node`] for a ghost node: it with each ghost that touches it, or `None`.
     pub fn snapshot_ghost_node(&self, node_id: NodeId) -> Option<DetachedGhost> {
         Some(DetachedGhost {
             node_id,
@@ -281,7 +254,7 @@ impl Graph {
         })
     }
 
-    /// Take the ghost node `node_id` out with each ghost that touches it.
+    /// Takes the ghost node `node_id` out with each ghost that touches it.
     ///
     /// # Panics
     /// If this graph keeps no such ghost node.
@@ -297,7 +270,7 @@ impl Graph {
         }
     }
 
-    /// Put back what [`Self::detach_ghost_node`] took out.
+    /// Puts back what [`Self::detach_ghost_node`] took out.
     ///
     /// # Panics
     /// If this graph holds the id already, or holds wiring where a ghost goes back.
@@ -312,9 +285,8 @@ impl Graph {
         self.ghost_wiring.extend(wiring);
     }
 
-    /// Assert each ghost of `wiring` has its key free here, live and ghost: what a record taken
-    /// out puts back. Asked before anything goes in, so a refused attach leaves the graph as it
-    /// was.
+    /// Asserts each ghost of `wiring` has its key free here, live and ghost. Asked before anything
+    /// goes in, so a refused attach leaves the graph as it was.
     ///
     /// # Panics
     /// If an input one goes on is bound or holds a ghost, or a subscription one is of is made or
@@ -342,7 +314,6 @@ impl Graph {
         }
     }
 
-    /// Each constant a binding holds, live or ghost, with the input it is bound to.
     pub fn constants(&self) -> impl Iterator<Item = (InputPort, &ConstValue)> {
         let live = self
             .wiring
@@ -363,7 +334,6 @@ impl Graph {
         live.chain(ghosts)
     }
 
-    /// [`Self::constants`] for writing.
     pub fn constants_mut(&mut self) -> impl Iterator<Item = &mut ConstValue> {
         let live = self
             .wiring
@@ -384,7 +354,6 @@ impl Graph {
         live.chain(ghosts)
     }
 
-    /// What `port` holds: a binding, a ghost, or nothing.
     pub fn input_state(&self, port: InputPort) -> InputState {
         match (
             self.wiring.bindings.get(&port),
@@ -396,8 +365,7 @@ impl Graph {
         }
     }
 
-    /// The output `port` is wired to, live or as a ghost, or `None` for an input that holds a
-    /// constant or nothing: [`Self::input_state`] for a reader that asks of a wire alone.
+    /// The output `port` is wired to, live or ghost, or `None` for a constant or nothing.
     pub fn input_state_wire(&self, port: InputPort) -> Option<OutputPort> {
         match self.wiring.bindings.get(&port) {
             Some(Binding::Wire(output)) => Some(*output),
@@ -406,7 +374,7 @@ impl Graph {
         }
     }
 
-    /// Make `port` hold `state`, in place of what it held, live or ghost.
+    /// Makes `port` hold `state` in place of what it held, live or ghost.
     pub fn set_input_state(&mut self, port: InputPort, state: InputState) {
         self.wiring.bindings.remove(&port);
         self.ghost_wiring.bindings.remove(&port);
@@ -421,7 +389,6 @@ impl Graph {
         }
     }
 
-    /// Whether `subscription` is made, kept as a ghost, or neither.
     pub fn subscription_state(&self, subscription: Subscription) -> SubscriptionState {
         if self.wiring.subscriptions.contains(&subscription) {
             SubscriptionState::Live
@@ -435,7 +402,7 @@ impl Graph {
         }
     }
 
-    /// Make `subscription` what `state` says, in place of what it was.
+    /// Makes `subscription` what `state` says in place of what it was.
     pub fn set_subscription_state(&mut self, subscription: Subscription, state: SubscriptionState) {
         self.wiring.subscriptions.remove(&subscription);
         self.ghost_wiring.subscriptions.remove(&subscription);
@@ -450,9 +417,9 @@ impl Graph {
         }
     }
 
-    /// Whether this graph may hold `binding` on `port`: both of its nodes are nodes, not ghost
-    /// nodes, [`Self::admit`] passes, and a wire closes no data cycle. The rule an edit, a wire
-    /// drag, a load and a host's Restore hold a binding to.
+    /// Whether this graph may hold `binding` on `port`: both nodes are nodes, not ghost nodes,
+    /// [`Self::admit`] passes, and a wire closes no data cycle. The rule an edit, a wire drag, a
+    /// load and a host's Restore hold a binding to.
     pub fn admit_bind(
         &self,
         scope: Scope<'_>,
@@ -480,8 +447,7 @@ impl Graph {
         self.admit_bind(scope, port, &ghost.binding())
     }
 
-    /// [`Self::admit_bind`] without the loop check, which reads the graph alone: whether both
-    /// nodes of `binding` on `port` are nodes and the scope admits it.
+    /// [`Self::admit_bind`] without the loop check, which reads the graph alone.
     fn admit_kept(
         &self,
         scope: Scope<'_>,
@@ -502,8 +468,8 @@ impl Graph {
         Ok(self.admit(scope, port, binding)?)
     }
 
-    /// Whether this graph can hold the ghost of `subscription` now: both of its nodes are nodes
-    /// and [`Self::admit_subscription`] passes.
+    /// Whether this graph can hold the ghost of `subscription` now: both nodes are nodes and
+    /// [`Self::admit_subscription`] passes.
     ///
     /// # Panics
     /// If the graph keeps no ghost of `subscription`.
@@ -525,14 +491,12 @@ impl Graph {
         Ok(self.admit_subscription(scope, subscription)?)
     }
 
-    /// Whether this graph may hold `binding` on `port`: the input is one its
-    /// node declares, a constant is one the input accepts, and a wire reads an
-    /// output its producer declares, of a type the input accepts, into an
-    /// input that is not const-only unless the output holds only a constant
-    /// itself, as the `Inputs` node's mirror of a const-only interface input
-    /// does. The one rule a load, an edit and a
-    /// compile hold wiring to. A cycle is the graph's question, not the
-    /// binding's — see [`Self::produces_cycle`].
+    /// Whether this graph may hold `binding` on `port`: the input is one its node declares, a
+    /// constant is one the input accepts, and a wire reads an output its producer declares, of a
+    /// type the input accepts, into an input that is not const-only unless the output holds only a
+    /// constant itself, as the `Inputs` node's mirror of a const-only interface input does. The
+    /// one rule a load, an edit and a compile hold wiring to. A cycle is the graph's question, not
+    /// the binding's; see [`Self::produces_cycle`].
     ///
     /// # Panics
     ///
@@ -549,9 +513,8 @@ impl Graph {
         );
         self.admit_onto(scope, consumer, port, binding)
     }
-    /// [`Self::admit`] onto a consumer that declares `consumer` — for a
-    /// node an edit is inserting together with its bindings, which the graph
-    /// does not hold yet.
+    /// [`Self::admit`] onto a consumer that declares `consumer`, for a node an edit is inserting
+    /// with its bindings, which the graph does not hold yet.
     ///
     /// # Panics
     ///
@@ -590,9 +553,9 @@ impl Graph {
             }
         }
     }
-    /// Why no library can let this graph hold `subscription`, live or as a ghost, whatever its
-    /// nodes declare: a node's to its own event, or one on a trigger no node of its subscriber's
-    /// kind has. `None` for one a declaration may admit.
+    /// Why no library can let this graph hold `subscription`, live or ghost, whatever its nodes
+    /// declare: a node's to its own event, or one on a trigger no node of its subscriber's kind
+    /// has. `None` for one a declaration may admit.
     ///
     /// # Panics
     ///
@@ -653,26 +616,25 @@ impl Graph {
             Err(SubscriptionRejection::UndeclaredEvent)
         }
     }
-    /// Whether binding an output of `producer` into an input on `consumer`
-    /// would close a directed data cycle. A node wired to itself counts.
+    /// Whether binding an output of `producer` into an input on `consumer` would close a directed
+    /// data cycle. A node wired to itself counts.
     ///
-    /// A compile asserts that no wire closes a cycle ([`Self::validate_with`]), so the editor
-    /// asks this before it commits a bind. Port indices don't enter into it: a cycle is a
-    /// property of the node graph.
+    /// A compile asserts that no wire closes a cycle ([`Self::validate_with`]), so the editor asks
+    /// this before it commits a bind. Ports don't enter into it: a cycle is a property of the node
+    /// graph.
     ///
-    /// Walks *backward* from `producer` over what already feeds it; reaching `consumer` means
-    /// the edge closes the loop. Backward because [`InputPort`] orders by node before port, so
-    /// "what feeds this node" is one range of the bindings; the other way needs a reversed index
-    /// over every binding.
-    /// A walk allocates its own stack: a wire drag asks for the one or two ports under the
-    /// pointer a frame. Refused: a scratch the caller keeps.
+    /// Walks backward from `producer` over what feeds it; reaching `consumer` closes the loop.
+    /// Backward because [`InputPort`] orders by node before port, so "what feeds this node" is one
+    /// range of the bindings; the other way needs a reversed index over every binding. A walk
+    /// allocates its own stack: a wire drag asks for one or two ports a frame. Refused: a scratch
+    /// the caller keeps.
     pub fn produces_cycle(&self, producer: NodeId, consumer: NodeId) -> bool {
         dfs::reaches(producer, consumer, |node_id, next| {
             next.extend(self.wires_into(node_id).map(|(_, source)| source));
         })
     }
-    /// The node `node_id` with the wiring, live and ghost, that touches it, or `None` if this
-    /// graph holds no such node: what [`Self::detach_node`] would take out, left in.
+    /// The node `node_id` with the wiring, live and ghost, that touches it, or `None`: what
+    /// [`Self::detach_node`] would take out, left in.
     pub fn snapshot_node(&self, node_id: NodeId) -> Option<DetachedNode> {
         let node = self.find(node_id)?.clone();
         Some(DetachedNode {
@@ -708,13 +670,11 @@ impl Graph {
         }
     }
 
-    /// Mutable counterpart of [`Self::find`].
     pub fn find_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         self.nodes.get_mut(&id)
     }
 
-    /// Insert `node` under `node_id` with each default its declaration's `ports` state, as
-    /// [`Self::insert`] does a node alone.
+    /// Inserts `node` under `node_id` with each default its declaration's `ports` state.
     ///
     /// # Panics
     /// As [`Self::insert`].
@@ -723,10 +683,10 @@ impl Graph {
         self.wiring.extend(Wiring::defaults(node_id, ports));
     }
 
-    /// Take the node `node_id` out with the wiring, live and ghost, that touches it. One node a
-    /// call: a redirect moves one node's ends, so a wire between two redirected nodes needs the
-    /// first move before the second. Refused: a batch detach, which splits such a wire across
-    /// records; the load ghosts many nodes through one pass of each table instead.
+    /// Takes the node `node_id` out with the wiring, live and ghost, that touches it. One node a
+    /// call, as a wire between two redirected nodes needs the first move before the second.
+    /// Refused: a batch detach, which splits such a wire across records; the load ghosts many
+    /// nodes through one pass of each table instead.
     ///
     /// # Panics
     /// If this graph holds no such node.
@@ -743,7 +703,7 @@ impl Graph {
         }
     }
 
-    /// Put back what [`Self::detach_node`] took out.
+    /// Puts back what [`Self::detach_node`] took out.
     ///
     /// # Panics
     /// If the graph holds the node's id, as a node or a ghost node, or holds wiring, live or
@@ -781,28 +741,24 @@ impl Graph {
         self.ghost_wiring.extend(ghost_wiring);
     }
 
-    /// Bind `port` to `binding`, or unbind it, in place of what it held, a ghost included:
-    /// [`Self::set_input_state`] for a live binding or none.
+    /// [`Self::set_input_state`] for a live binding or none, replacing a ghost too.
     pub fn set_input_binding(&mut self, port: InputPort, binding: impl Into<Option<Binding>>) {
         self.set_input_state(port, InputState::from(binding.into()));
     }
 
-    /// Make the subscription, in place of a ghost of it.
     pub fn subscribe(&mut self, event: EventPort, trigger: impl Into<TriggerPort>) {
         self.set_subscription_state(Subscription::new(event, trigger), SubscriptionState::Live);
     }
 
-    /// End the subscription, a ghost of it included.
     pub fn unsubscribe(&mut self, event: EventPort, trigger: impl Into<TriggerPort>) {
         self.set_subscription_state(Subscription::new(event, trigger), SubscriptionState::Absent);
     }
 
-    /// Validate this graph structurally: everything a document must satisfy to
-    /// *be* a graph, answerable without a library. Decoding checks only what it
-    /// alone can see (a repeated key), never the wiring below.
+    /// Validates this graph structurally: everything a document must satisfy to be a graph,
+    /// answerable without a library. Decoding checks only what it alone can see (a repeated key).
     ///
-    /// Id uniqueness within the nodes and within the ghost nodes is not checked: each is keyed by
-    /// id, and both ways a duplicate could arrive, an insert and decoding, refuse it.
+    /// Id uniqueness is not checked: each table is keyed by id, and an insert and decoding both
+    /// refuse a duplicate.
     pub fn validate(&self) -> ValidationResult<()> {
         if self.holds(NodeId::nil()) {
             return Err(GraphValidationError::NilNodeId);
@@ -870,15 +826,13 @@ impl Graph {
         Ok(())
     }
 
-    /// Validate this graph as one a host may compile in `scope`: the
-    /// structure, then the load contract — every node resolves, a compound's
-    /// graph holds one boundary node a side, every binding and subscription is
-    /// admitted, and no wire closes a data cycle. What lies across graphs, the
-    /// recursion and the bounds, is
-    /// [`GraphSet::validate_with`](crate::GraphSet::validate_with)'s.
+    /// Validates this graph as one a host may compile in `scope`: the structure, then the load
+    /// contract. Every node resolves, a compound's graph holds one boundary node a side, every
+    /// binding and subscription is admitted, and no wire closes a data cycle. Recursion and the
+    /// bounds are [`GraphSet::validate_with`](crate::GraphSet::validate_with)'s.
     ///
-    /// What a load establishes and the edit gate keeps, so a failure here is
-    /// the host's bug: a compile asserts it.
+    /// A load establishes this and the edit gate keeps it, so a failure is the host's bug: a
+    /// compile asserts it.
     pub fn validate_with(&self, scope: Scope<'_>) -> ValidationResult<()> {
         self.validate()?;
         for (node_id, node) in &self.nodes {
@@ -919,9 +873,9 @@ impl Graph {
         Ok(())
     }
 
-    /// Make a ghost node of each node of `refused`, which keeps its reason and what it declared,
-    /// in the order given, and a ghost of each binding and subscription that touched any of them,
-    /// taken in one pass of each table; report each node.
+    /// Makes a ghost node of each node of `refused`, keeping its reason and declaration, in the
+    /// order given, and a ghost of each binding and subscription that touched any of them, in one
+    /// pass of each table. Reports each node.
     pub(crate) fn detach_into_ghosts(
         &mut self,
         refused: Vec<Detaching>,
@@ -967,9 +921,8 @@ impl Graph {
         }
     }
 
-    /// Each binding and subscription `scope` refuses, the bindings first, each in the order the
-    /// graph keeps it: what [`GraphLoad::ghost_refused`](load::GraphLoad::ghost_refused) makes
-    /// ghosts of.
+    /// Each binding and subscription `scope` refuses, bindings first, in the graph's order: what
+    /// [`GraphLoad::ghost_refused`](load::GraphLoad::ghost_refused) makes ghosts of.
     pub(crate) fn refused_wiring(&self, scope: Scope<'_>) -> Vec<RefusedWiring> {
         let bindings = self.wiring.bindings.iter().filter_map(|(port, binding)| {
             self.admit(scope, *port, binding)
@@ -990,7 +943,7 @@ impl Graph {
         bindings.chain(subscriptions).collect()
     }
 
-    /// Make a ghost of the live binding on `port`, and report it with `rejection`.
+    /// Makes a ghost of the live binding on `port` and reports it with `rejection`.
     fn ghost_binding(
         &mut self,
         port: InputPort,
@@ -1012,9 +965,8 @@ impl Graph {
         });
     }
 
-    /// The name and type the input `port` shows, as far as anything knows: its node's
-    /// declaration's, else `saved`, the port a ghost on it holds, else its ghost node's saved
-    /// declaration's. `None` where none knows it.
+    /// The name and type the input `port` shows: its node's declaration's, else `saved`, the port
+    /// a ghost on it holds, else its ghost node's saved declaration's. `None` where none knows.
     pub fn shown_input<'a>(
         &'a self,
         scope: Scope<'a>,
@@ -1037,7 +989,6 @@ impl Graph {
         })
     }
 
-    /// [`Self::shown_input`] for an output.
     pub fn shown_output<'a>(
         &'a self,
         scope: Scope<'a>,
@@ -1058,7 +1009,7 @@ impl Graph {
         })
     }
 
-    /// [`Self::shown_input`] for an event: its name.
+    /// [`Self::shown_input`] for an event's name.
     pub fn shown_event<'a>(
         &'a self,
         scope: Scope<'a>,
@@ -1077,15 +1028,13 @@ impl Graph {
             })
     }
 
-    /// What the ghost node `node_id` declared, if the graph keeps one that knows.
     fn ghost_saved(&self, node_id: NodeId) -> Option<&SavedDecl> {
         self.ghost_nodes.get(&node_id)?.saved.as_ref()
     }
 
-    /// Each wire that returns to a node on the current path of a depth-first
-    /// walk from every node in id order, following wires from consumer to
-    /// producer: removing them all leaves the graph acyclic, and the id order
-    /// makes the choice the same on every load.
+    /// Each wire that returns to a node on the current path of a depth-first walk from every node
+    /// in id order, following wires from consumer to producer. Removing them all leaves the graph
+    /// acyclic, and the id order makes the choice the same on every load.
     fn closing_wires(&self) -> Vec<InputPort> {
         dfs::back_edges(self.nodes.keys().copied(), |node_id, next| {
             next.extend(self.wires_into(node_id));
@@ -1093,7 +1042,6 @@ impl Graph {
         .closing
     }
 
-    /// Each wire into `node_id`'s inputs, as the input it lands on and the node it reads.
     fn wires_into(&self, node_id: NodeId) -> impl Iterator<Item = (InputPort, NodeId)> + '_ {
         self.wiring
             .bindings_on(node_id)
@@ -1103,13 +1051,11 @@ impl Graph {
             })
     }
 
-    /// Each instance and the compound it places, in node-id order.
     pub fn placed(&self) -> impl Iterator<Item = (NodeId, CompoundId)> + '_ {
         self.iter()
             .filter_map(|node| Some((node.node_id, node.compound()?)))
     }
 
-    /// The boundary nodes on `side`, in node-id order.
     pub fn boundary_nodes(&self, side: Boundary) -> impl Iterator<Item = NodeId> + '_ {
         self.iter()
             .filter(move |node| node.boundary() == Some(side))
@@ -1147,15 +1093,12 @@ pub(crate) mod internals {
 
     /// A test's shorthand for [`Graph::insert_seeded`] under a fresh id.
     impl Graph {
-        /// Add a node of `func` with its inputs' defaults, under a fresh id.
         pub fn add_func_node(&mut self, func: &Func) -> NodeId {
             let node_id = NodeId::unique();
             self.insert_seeded(node_id, Node::from(func), func.ports());
             node_id
         }
 
-        /// Add an instance of `compound`, held under `id`, with its inputs' defaults, under a fresh
-        /// id.
         pub fn add_instance(&mut self, id: CompoundId, compound: &Compound) -> NodeId {
             let node_id = NodeId::unique();
             self.insert_seeded(node_id, Node::instance(id), compound.decl.interface.ports());

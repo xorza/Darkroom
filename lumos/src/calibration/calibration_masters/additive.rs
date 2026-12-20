@@ -47,7 +47,6 @@ impl Additive {
         })
     }
 
-    /// The bias a light loses.
     pub(crate) const fn bias(&self) -> Option<&CfaImage> {
         match self {
             Self::Bias(bias) | Self::BiasAndThermal { bias, .. } => Some(bias),
@@ -55,7 +54,6 @@ impl Additive {
         }
     }
 
-    /// The dark a light loses, with or without the bias.
     pub(crate) const fn dark(&self) -> Option<&CfaImage> {
         match self {
             Self::DarkWithBias(dark)
@@ -81,8 +79,6 @@ mod tests {
     use crate::image::metadata::calibration_state::CalibrationState;
     use crate::internals::cfa::constant_cfa;
 
-    /// Each pair of a bias and a dark makes its shape, the dark's record saying whether it lost the
-    /// bias; a bias beside a dark that still holds it is refused.
     #[test]
     fn a_bias_and_a_dark_make_their_shape() {
         let master = |level| constant_cfa(USize2::new(2, 2), level, CfaType::Mono);

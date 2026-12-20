@@ -1,7 +1,6 @@
 //! The tie line: Shift+RMB-drag, or Ctrl+Shift+LMB-drag, across wires ties them into a new tie, or
 //! into the first tie it crosses. `darkroom/AGENTS.md`, "Wire ties", "The line only ties", holds
-//! the decision. The ties themselves, their hover and press targets and their knobs, are
-//! [`tie_widget`].
+//! the decision. The ties themselves, their targets and knobs, are [`tie_widget`].
 
 pub(crate) mod tie_line;
 pub(crate) mod tie_menu_ui;
@@ -27,18 +26,16 @@ use crate::gui::pane::graph_ui::gesture::tie_ui::tie_line::{TieLine, WireCrossin
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_probe::TieProbe;
 
 /// The tie line in flight, as [`BreakerUi`](crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi)
-/// holds the breaker: the stroke holds the latched button, and the line's crossing buffers
-/// outlive the gesture for the next one.
+/// holds the breaker: the stroke holds the latched button, and the crossing buffers outlive the
+/// gesture for the next one.
 #[derive(Default, Debug)]
 pub(crate) struct TieUi {
-    /// The stroke in flight. Idle when no line is in flight, which is also what makes
-    /// [`Self::line`] meaningless.
+    /// The stroke in flight; [`Self::line`] is meaningless while it is idle.
     stroke: ButtonStroke,
     line: TieLine,
 }
 
 impl TieUi {
-    /// Drop the line in flight, keeping its buffers.
     pub(crate) const fn reset(&mut self) {
         self.stroke.reset();
     }
@@ -47,8 +44,8 @@ impl TieUi {
         self.stroke.in_flight()
     }
 
-    /// Drive the line from the outer canvas response: latch it on a tie chord, move its end
-    /// with the pointer, and on release tie what the last record pass found it crossing. The
+    /// Drives the line from the outer canvas response: latches it on a tie chord, moves its end
+    /// with the pointer, and on release ties what the last record pass found it crossing. The
     /// context's Esc drops it.
     pub(crate) fn input(&mut self, ui: &Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         let ctx = stage.ctx;
@@ -65,9 +62,8 @@ impl TieUi {
         }
     }
 
-    /// Hand the line to the wire and band draws, which find what it crosses, or an inert probe
-    /// when no line is in flight. Called once per record pass, which clears last pass's
-    /// crossings.
+    /// Hands the line to the wire and band draws, which find what it crosses, or an inert probe
+    /// when none is in flight. Called once per record pass, which clears last pass's crossings.
     pub(crate) fn probe(&mut self) -> TieProbe<'_> {
         if !self.stroke.in_flight() {
             return TieProbe::new(None);
@@ -76,9 +72,9 @@ impl TieUi {
         TieProbe::new(Some(&mut self.line))
     }
 
-    /// Paint the line, in the selection colour, over the band it will put where it crosses wires
+    /// Paints the line in the selection colour over the band it will put where it crosses wires
     /// and no tie: centered on the mean of its crossings, square to the mean of the crossed
-    /// strands, a slot for each, as feedforward shows a gesture's result before it ends.
+    /// strands, as feedforward shows a gesture's result before it ends.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: DrawCtx<'_>) {
         let (theme, zoom) = (ctx.theme(), ctx.zoom());
         if !self.stroke.in_flight() {
@@ -103,8 +99,8 @@ impl TieUi {
 }
 
 /// What a released `line` ties, selecting the tie: the wires it crossed join the first tie it
-/// crossed, less those the tie holds already, or tie into a new one at the mean of their
-/// crossings. A line across nothing ties nothing.
+/// crossed, less those it holds already, or tie into a new one at the mean of their crossings. A
+/// line across nothing ties nothing.
 fn release(line: &TieLine, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
     let (graph, view) = (graph_ctx.graph(), graph_ctx.view());
     let insert = |crossing: &WireCrossing| RouteInsert {
@@ -139,7 +135,7 @@ fn release(line: &TieLine, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
         None => {
             let tie = TieId::unique();
             // The first crossing plus the mean offset from it: a plain sum of the points rounds
-            // (three of one x is not exactly 3x), which would set the tie a hair off the line.
+            // (three of one x is not exactly 3x), setting the tie a hair off the line.
             let first = line.wires[0].point;
             let offset: Vec2 = line
                 .wires

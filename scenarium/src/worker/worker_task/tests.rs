@@ -18,9 +18,9 @@ fn task_over(mailbox: &Arc<Mailbox>) -> WorkerTask {
     WorkerTask::new(Arc::clone(mailbox), ReportSink::new(|_| {}))
 }
 
-/// Every post since the last batch merges into the next one, a wake whose posts were taken
-/// returns no empty batch, and a shutdown ends the stream with a post waiting. Once the task
-/// drops, a post fails.
+/// Every post since the last batch merges into the next, a wake whose posts were taken returns no
+/// empty batch, and a shutdown ends the stream with a post waiting. Once the task drops, a post
+/// fails.
 #[tokio::test]
 async fn next_batch_takes_every_post_since_the_last_batch() {
     let mailbox = Arc::new(Mailbox::default());
@@ -59,7 +59,7 @@ async fn next_batch_takes_every_post_since_the_last_batch() {
 }
 
 /// The batches swap buffers rather than allocate them, an applied one included: the third batch
-/// gets back the node list the first held, as its run left the list in the batch.
+/// gets back the node list the first held.
 #[tokio::test]
 async fn an_applied_batch_hands_its_buffers_back() {
     let mailbox = Arc::new(Mailbox::default());

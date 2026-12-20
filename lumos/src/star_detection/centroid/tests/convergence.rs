@@ -3,10 +3,9 @@ use super::*;
 /// The windowed centroid lands on noiseless Gaussian stars at sub-pixel offsets, each measured at
 /// its own FWHM, from the nearest pixel and from 2 and 3 px off: its Newton step is exact for a
 /// Gaussian, so it stops within its tolerance of 1e-5 px, held here to 1e-4. The profile fits from
-/// there land on one optimum whatever they start from — the centroid or the nearest pixel, apart
-/// by no more than the optimizer's own convergence (measured 3e-14 px): a Gaussian on the truth,
-/// to the f32 rounding of the residual (2.1e-6 px measured), and a Moffat, a different profile,
-/// within its fixed-β bias (2.6e-4 px measured).
+/// there land on one optimum whatever they start from, within the optimizer's own convergence
+/// (measured 3e-14 px): a Gaussian on the truth to the f32 rounding of the residual (2.1e-6 px
+/// measured), a Moffat, a different profile, within its fixed-β bias (2.6e-4 px measured).
 #[test]
 fn the_windowed_centroid_converges_and_the_fits_ignore_the_seed() {
     for (x, y, sigma) in [(32.3, 32.7, 2.5f32), (32.8, 32.2, 3.5), (32.1, 32.9, 1.8)] {

@@ -8,9 +8,8 @@
 //!   assets](https://www.sidefx.com/docs/houdini/assets/edit.html)). Refused: a draft with Apply, a
 //!   mode to enter and leave.
 //! - **An edit of the set of graphs is a request of its own**, committed into the same history
-//!   entry as the graph edits of its batch, so a collapse, its new definition and the instance that
-//!   places it are one undo. Refused: a graph intent on the main graph that writes other graphs,
-//!   which hides what it touches.
+//!   entry as the graph edits of its batch, so a collapse is one undo. Refused: a graph intent on
+//!   the main graph that writes other graphs, which hides what it touches.
 
 use std::mem;
 
@@ -33,42 +32,52 @@ use crate::core::edit::step::undo_step::UndoStep;
 
 /// An edit of a compound's definition: one coming in or going out, its interface or its name.
 /// Travels as a
-/// [`DocumentRequest::Compound`](crate::core::edit::document_request::DocumentRequest::Compound)
-/// and lands in the same history entry as the graph edits of its batch, as a collapse's new
-/// definition lands with the instance that places it.
+/// [`DocumentRequest::Compound`](crate::core::edit::document_request::DocumentRequest::Compound).
 #[derive(Debug)]
 pub(crate) enum CompoundIntent {
-    /// Put a new definition in, with its side. Boxed: a whole definition dwarfs the rest.
+    /// Put a new definition in, with its side. Boxed: it dwarfs the rest.
     Add(Box<NewCompound>),
-    /// Take out a definition no node places.
-    Remove { id: CompoundId },
-    /// Set a compound's interface: what each instance and both boundary nodes show, dropping
-    /// each binding the new one does not hold, in every graph. Boxed: an interface dwarfs the
-    /// rest.
-    SetInterface { id: CompoundId, to: Box<Interface> },
-    /// Rename a compound to `to`, trimmed: a blank name keeps the one it has, and one another
-    /// compound holds takes the next free number, as Make Unique names its copy.
-    Rename { id: CompoundId, to: String },
+    Remove {
+        id: CompoundId,
+    },
+    /// Set a compound's interface, dropping each binding the new one does not hold, in every
+    /// graph. Boxed: it dwarfs the rest.
+    SetInterface {
+        id: CompoundId,
+        to: Box<Interface>,
+    },
+    /// Rename a compound to `to`, trimmed: a blank name keeps the current one, and one another
+    /// compound holds takes the next free number, as Make Unique does.
+    Rename {
+        id: CompoundId,
+        to: String,
+    },
     /// Mark a compound shared, so the library lists it while the document is a library file, or
     /// take the mark off.
-    SetShared { id: CompoundId, shared: bool },
-    /// Put the library's definition in place of the copy held under its id, keeping each
-    /// instance's bindings that the library's interface holds. Boxed: whole definitions.
+    SetShared {
+        id: CompoundId,
+        shared: bool,
+    },
+    /// Put the library's definition in place of the copy under its id, keeping each instance's
+    /// bindings that the library's interface holds. Boxed: whole definitions.
     Update(Box<Update>),
-    /// Record `digest` as the one compound `id` last shared with the library: what a publish
-    /// leaves.
+    /// Record `digest` as the one compound `id` last shared with the library, as a publish does.
     Synced {
         id: CompoundId,
         digest: CompoundDigest,
     },
-    /// Make compound `id` follow the library, read-only, or Make Local.
-    SetFollows { id: CompoundId, follows: bool },
-    /// Lock compound `id` against edits, or Unlock it.
-    SetLocked { id: CompoundId, locked: bool },
+    SetFollows {
+        id: CompoundId,
+        follows: bool,
+    },
+    SetLocked {
+        id: CompoundId,
+        locked: bool,
+    },
 }
 
 /// What [`CompoundIntent::Update`] puts in: the library's definition under the copy's id, last,
-/// after each definition it places, and the manifest of the file they came from.
+/// after each definition it places, and the manifest of their file.
 #[derive(Debug)]
 pub(crate) struct Update {
     pub(crate) id: CompoundId,
@@ -76,22 +85,20 @@ pub(crate) struct Update {
     pub(crate) manifest: Manifest,
 }
 
-/// A definition [`CompoundIntent::Add`] puts in.
 #[derive(Clone, Debug)]
 pub(crate) struct NewCompound {
     pub(crate) id: CompoundId,
     pub(crate) compound: Compound,
     pub(crate) side: CompoundSide,
-    /// The names the file it came from gave its types, which the set learns
-    /// ([`GraphSet::learn_type_names`](scenarium::GraphSet::learn_type_names)); none for one
-    /// made here.
+    /// The names its file gave its types, which the set learns
+    /// ([`GraphSet::learn_type_names`](scenarium::GraphSet::learn_type_names)); none for one made
+    /// here.
     pub(crate) type_names: TypeNames,
 }
 
 impl CompoundIntent {
     /// Build and apply this edit against `document`, pushing its step onto `steps`: none for a
-    /// stale one, as a compound gone since the request was raised, or a no-op. A removal of a
-    /// compound nodes still place is refused.
+    /// stale one or a no-op. A removal of a compound nodes still place is refused.
     ///
     /// # Panics
     /// On an `Add` under an id the document holds: ids are minted fresh.
@@ -199,8 +206,8 @@ impl CompoundIntent {
                 if document.graphs.compound(id).is_none() {
                     return Ok(());
                 }
-                // The definition itself is parsed against this library with those it places, as
-                // each of them is: a node it holds of a func this build lacks is a ghost node.
+                // Parsed against this library with the definitions it places: a node of a func
+                // this build lacks becomes a ghost node.
                 bring_in::reconcile(&mut carried, library, &manifest);
                 document.graphs.learn_type_names(manifest.types(), library);
                 let definition = carried
@@ -267,8 +274,7 @@ impl CompoundIntent {
     }
 }
 
-/// The step that changes compound `id`'s marks as `edit` does, or `None` for a compound the
-/// document no longer holds.
+/// The step that changes compound `id`'s marks as `edit` does, or `None` if the document lacks it.
 fn mark(
     document: &Document,
     id: CompoundId,

@@ -8,12 +8,11 @@ use crate::exec::report::node_status::NodeStatus;
 use crate::runtime::log_entry::LogEntry;
 use crate::worker::activity::WorkerActivity;
 
-/// One completed run: the worker's activity once it ended, the run's verdicts, one row per node
-/// with something to report, the logs its lambdas wrote, and what the cache holds afterwards.
+/// One completed run: the worker's final activity, the run's verdicts, one row per node with
+/// something to report, its lambdas' logs, and what the cache holds afterwards.
 #[derive(Default, Debug)]
 pub struct RunSummary {
     pub activity: WorkerActivity,
-    /// How many nodes invoked their lambda, successes and failures alike.
     pub executed_node_count: usize,
     pub cancelled: bool,
     /// One row per node, in compiled order, so a node appears at most once.
@@ -22,9 +21,8 @@ pub struct RunSummary {
     pub cache_ram: RamUsage,
 }
 
-/// Publishes each completed run into one retained allocation. A host that dropped the last
-/// summary before the next run ends gets the same buffers back, so the run allocates nothing to
-/// report itself; one that still holds it, as a host whose frames fall behind an event loop does,
+/// Publishes each completed run into one retained allocation. A host that dropped the last summary
+/// gets the same buffers back; one still holding it, as when frames fall behind an event loop,
 /// costs the run a new summary.
 #[derive(Default, Debug)]
 pub(crate) struct RunSummaryPublisher {

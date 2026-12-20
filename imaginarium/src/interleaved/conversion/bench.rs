@@ -1,5 +1,5 @@
-//! The conversion cases, over every ordered pair of distinct formats: each row kernel on one row,
-//! and `InterleavedImage::convert_to` on the standard frame.
+//! The conversion cases over every ordered pair of distinct formats: each row kernel on one
+//! row, and `InterleavedImage::convert_to` on the standard frame.
 
 use std::hint::black_box;
 
@@ -16,9 +16,9 @@ use crate::interleaved::conversion::vector_conversion::VectorConversion;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// `atomic/convert/cpu/<variant>/<from>/<to>`: one row of the standard frame through the scalar
-/// reference and, for a pair with a vector kernel, that kernel on each tier this CPU has. Per
-/// pixel, reading the source row.
+/// `atomic/convert/cpu/<variant>/<from>/<to>`: one row of the standard frame through the
+/// scalar reference and, for a pair with a vector kernel, that kernel on each tier this CPU
+/// has. Per pixel, reading the source row.
 pub(crate) fn atomic(c: &mut Criterion) {
     let mut group = Kind::Atomic.group(c, "convert", Scale::Micros);
     for from in ColorFormat::ALL {
@@ -54,8 +54,8 @@ pub(crate) fn atomic(c: &mut Criterion) {
     group.finish();
 }
 
-/// `integration/convert/cpu/<from>/<to>`: `InterleavedImage::convert_to` on the standard frame, the
-/// allocation of the result included. Per pixel, reading the source frame.
+/// `integration/convert/cpu/<from>/<to>`: `InterleavedImage::convert_to` on the standard
+/// frame, the result's allocation included. Per pixel, reading the source frame.
 pub(crate) fn integration(c: &mut Criterion) {
     let mut group = Kind::Integration.group(c, "convert", Scale::Millis);
     for from in ColorFormat::ALL {
@@ -74,7 +74,6 @@ pub(crate) fn integration(c: &mut Criterion) {
     group.finish();
 }
 
-/// Every format but `from`.
 fn pairs_from(from: ColorFormat) -> impl Iterator<Item = ColorFormat> {
     ColorFormat::ALL.into_iter().filter(move |&to| to != from)
 }

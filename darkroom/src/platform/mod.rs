@@ -25,14 +25,12 @@ use windows as sys;
 
 /// Arrange for documents the desktop hands the app to reach the editor.
 ///
-/// Only macOS has anything to do: a Linux desktop entry's `%f` and a Windows shell association
-/// put the path in argv, where the CLI reads it, while Launch Services sends an Apple Event and
-/// never fills argv.
+/// Only macOS has anything to do: a Linux desktop entry's `%f` and a Windows shell association put
+/// the path in argv, where the CLI reads it, while Launch Services sends an Apple Event. Each
+/// document is handed to `open` on the main thread, once the app exists.
 ///
-/// Each document is handed to `open` on the main thread, once the app exists.
-///
-/// Call once, after the host is built and before it runs, the only window that works, for the
-/// reasons in `macos::open_files`.
+/// Call once, after the host is built and before it runs, the only window that works (see
+/// `macos::open_files`).
 pub(crate) fn route_opened_documents<A>(handle: HostHandle<A>, open: fn(&mut A, PathBuf)) {
     sys::route_opened_documents(handle, open);
 }

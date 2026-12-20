@@ -1,7 +1,7 @@
 //! The fits-well calls that decode or encode tiles on rayon's pool, each behind the check
-//! `common::par` runs at its own entry points: fits-well cannot see `common::par`, so a loop's body
-//! that read a compressed image would start parallel work unrefused. The check runs for a plain
-//! image too, whose read is serial, so a test on a plain file refuses what a compressed one would.
+//! `common::par` runs at its own entry points, which fits-well cannot see. The check runs for a
+//! plain image too, whose read is serial, so a test on a plain file refuses what a compressed one
+//! would.
 
 use std::io::{Read, Seek};
 
@@ -50,8 +50,8 @@ mod tests {
     use crate::internals::fits::fits_bytes;
     use crate::io::fits::tile_parallel;
 
-    /// A plain image's read is serial, yet a loop's body that reads one is refused, as one that
-    /// read a compressed image would be. At top level the same read returns the samples.
+    /// A loop's body that reads a plain image is refused, as one that read a compressed image
+    /// would be. At top level the same read returns the samples.
     #[test]
     #[should_panic(expected = "a parallel loop's body starts no parallel work")]
     fn a_body_that_reads_a_plain_image_panics() {

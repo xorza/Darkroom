@@ -1,13 +1,13 @@
 use super::*;
 
 /// A triangle's ratios are its shorter sides over its longest, its vertices are ordered by the side
-/// they face — shortest first — and its orientation is the sign of that ordering's turn.
+/// they face, shortest first, and its orientation is the sign of that ordering's turn.
 ///
 /// The 3-4-5 triangle's sides are exactly 3, 4 and 5: ratios (0.6, 0.8), correctly rounded. Its
-/// vertex at the origin faces the 5, (3, 0) faces the 4 and (0, 4) the 3, so indices `[a, b, c]`
-/// reorder to `[c, b, a]`; from (0, 4) to (3, 0) to the origin turns clockwise, and the mirror
-/// image turns the other way. Scale and translation change none of it. The equilateral triangle's
-/// sides are 10 to the rounding of its irrational height: ratios 1 to a few ulps.
+/// vertex at the origin faces the 5, (3, 0) the 4 and (0, 4) the 3, so `[a, b, c]` reorders to
+/// `[c, b, a]`; (0, 4) to (3, 0) to the origin turns clockwise, and the mirror image the other way.
+/// The equilateral triangle's sides are 10 to the rounding of its irrational height: ratios 1 to a
+/// few ulps.
 #[test]
 fn triangle_ratios_roles_and_orientation() {
     let mirrored = THREE_FOUR_FIVE.map(|p| DVec2::new(-p.x, p.y));
@@ -149,8 +149,8 @@ fn vertex_ordering_is_the_same_for_every_input_order() {
     }
 }
 
-/// The invariant tree holds each triangle's ratios as a point at the triangle's own index, and an
-/// empty set has no tree.
+/// The invariant tree holds each triangle's ratios as a point at the triangle's own index; an empty
+/// set has no tree.
 #[test]
 fn the_invariant_tree_indexes_triangles_by_their_ratios() {
     assert!(ReferenceTriangles::new(Vec::new()).is_none());

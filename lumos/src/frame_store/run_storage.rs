@@ -39,7 +39,6 @@ impl<'a> RunStorage<'a> {
         Self::new(&config.cache_dir, None)
     }
 
-    /// The decode cache, when the run keeps one.
     pub(crate) const fn kept(self) -> Option<&'a DecodeCache> {
         self.kept
     }

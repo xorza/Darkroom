@@ -1,15 +1,15 @@
 //! 2D Moffat profile fitting for high-precision centroid computation.
 //!
-//! The Moffat profile is a better model for stellar PSFs than Gaussian because
-//! it has extended wings that match atmospheric seeing:
+//! The Moffat profile models stellar PSFs better than a Gaussian because its extended wings match
+//! atmospheric seeing:
 //!
 //! f(x,y) = A × (1 + ((x-x₀)²+(y-y₀)²)/α²)^(-β) + B
 //!
 //! where α is the core width and β controls the wing slope (typically 2.5-4.5), integrated over
 //! each pixel.
 //!
-//! Uses f64 throughout the fitting pipeline for numerical stability. Each fit reports its
-//! position's standard error, from `(JᵀWJ)⁻¹·χ²/(n − p)`, rather than a fixed accuracy.
+//! All arithmetic is f64 for numerical stability. Each fit reports its position's standard error,
+//! from `(JᵀWJ)⁻¹·χ²/(n − p)`, rather than a fixed accuracy.
 
 mod simd;
 
@@ -30,27 +30,25 @@ use crate::star_detection::centroid::stamp::{FitInputs, StampFit};
 use crate::star_detection::centroid::{profile_problem, stamp};
 use ::simd::Kernel;
 
-/// A converged 2D Moffat profile fitted to one star stamp: where its centre landed and
-/// the FWHM that follows from its alpha and beta. Build one with [`MoffatFit::new`].
+/// A converged 2D Moffat profile fitted to one star stamp. Build one with [`MoffatFit::new`].
 #[derive(Debug, Clone, Copy)]
 pub(super) struct MoffatFit {
     pub(super) pos: DVec2,
     pub(super) fwhm: f32,
     /// `√((σ_x² + σ_y²)/2)` of `pos`, from the fit's `(JᵀWJ)⁻¹·χ²/(n − p)`.
     pub(super) pos_sigma: f64,
-    /// Diagnostics only tests read, to check LM convergence against synthetic ground truth: gated,
-    /// so a release build neither stores them nor runs the arithmetic that fills them.
+    /// Diagnostics only tests read, gated so a release build neither stores them nor runs the
+    /// arithmetic that fills them.
     #[cfg(test)]
     debug: internals::MoffatFitDebug,
 }
 
-/// Strategy for computing `u^(-beta)` efficiently.
-/// Pre-computed at model construction to avoid per-pixel branching.
+/// Strategy for computing `u^(-beta)`, chosen at model construction to avoid per-pixel branching.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PowStrategy {
-    /// beta is a half-integer (n + 0.5): use `1 / (u^n * sqrt(u))`
+    /// beta is a half-integer (n + 0.5): `1 / (u^n * sqrt(u))`.
     HalfInt { int_part: u32 },
-    /// beta is an integer: use `1 / u^n`
+    /// beta is an integer: `1 / u^n`.
     Int { n: u32 },
     /// General case: `exp(−β·ln u)`, within about 1e-14 relative of the power, far under the
     /// pixel quadrature's 2⁻²⁵.
@@ -62,14 +60,14 @@ fn fast_pow_neg(u: f64, strategy: PowStrategy) -> f64 {
     match strategy {
         PowStrategy::HalfInt { int_part } => 1.0 / (int_pow(u, int_part) * u.sqrt()),
         PowStrategy::Int { n } => 1.0 / int_pow(u, n),
-        // The vector kernel's power, which every Isa computes to the same bits, so a lane and
-        // this agree bit for bit.
+        // The vector kernel's power, computed to the same bits by every Isa, so a lane and this
+        // agree bit for bit.
         PowStrategy::General { neg_beta } => GeneralPower { u, neg_beta }.dispatch(),
     }
 }
 
-/// `u^n` by squaring — the same multiplications, in the same order, as the vector kernel's powers,
-/// so a lane and the scalar path agree bit for bit at every `n`.
+/// `u^n` by squaring, with the same multiplications in the same order as the vector kernel's
+/// powers, so a lane and the scalar path agree bit for bit at every `n`.
 #[inline]
 fn int_pow(u: f64, n: u32) -> f64 {
     let (mut result, mut base, mut exp) = (1.0, u, n);
@@ -107,17 +105,14 @@ fn select_pow_strategy(beta: f64) -> PowStrategy {
     }
 }
 
-/// Moffat model with fixed beta (5 parameters).
-/// Parameters: [x0, y0, amplitude, alpha, background]
+/// Moffat model with fixed beta, parameters `[x0, y0, amplitude, alpha, background]`.
 #[derive(Debug)]
 struct MoffatFixedBeta {
     beta: f64,
     pow_strategy: PowStrategy,
     /// The smallest amplitude the fit may take; see `stamp::min_amplitude`.
     min_amplitude: f64,
-    /// The α the fit may take, in px: the stamp's [`ProfileBounds`] at this β.
     alpha: RangeInclusive<f64>,
-    /// The midpoint until [`StampFit::fit`] sets the order the profile needs.
     quadrature: PixelQuadrature,
 }
 
@@ -190,13 +185,12 @@ impl LmModel<5> for MoffatFixedBeta {
 }
 
 impl MoffatFit {
-    /// Fit a 2D Moffat profile of `beta` to a star stamp via Levenberg-Marquardt (f64
-    /// throughout). When `inputs.noise` is set, each pixel is weighted by `1/σ²` from the CCD
-    /// noise model so the shot-noisy bright core doesn't bias the fit; `None` is a plain
-    /// unweighted fit.
+    /// Fit a 2D Moffat profile of `beta` to a star stamp via Levenberg-Marquardt (f64). When
+    /// `inputs.noise` is set, each pixel is weighted by `1/σ²` from the CCD noise model so the
+    /// shot-noisy bright core doesn't bias the fit; `None` is a plain unweighted fit.
     ///
-    /// `None` also when the stamp falls outside the frame, holds too few pixels to constrain five
-    /// parameters, or the fit lands somewhere the data did not support: a centre that wandered off
+    /// `None` also when the stamp falls outside the frame, holds too few pixels for five
+    /// parameters, or the fit lands where the data did not support it: a centre that wandered off
     /// ([`profile_problem::fit_is_plausible`]), or an amplitude or α pinned at one of
     /// [`MoffatFixedBeta::constrain`]'s bounds.
     pub(super) fn new(inputs: FitInputs<'_>, beta: f32) -> Option<Self> {
@@ -276,19 +270,16 @@ mod internals {
         }
     }
 
-    /// Fit diagnostics kept for tests; see [`MoffatFit::debug`].
     #[derive(Debug, Clone, Copy)]
     pub(super) struct MoffatFitDebug {
         pub(super) amplitude: f32,
         pub(super) alpha: f32,
         pub(super) bg: f32,
-        /// The quadrature order the fit ended at.
         pub(super) order: usize,
     }
 
     impl MoffatFitDebug {
-        /// Derive the diagnostics from the optimizer's report. Gated with the struct, so a
-        /// release build runs none of this.
+        /// Derive the diagnostics from the optimizer's report.
         pub(super) fn of(result: &LmFit<5>, order: usize) -> Self {
             let [_, _, amplitude, alpha, bg] = result.params;
             Self {
@@ -302,11 +293,9 @@ mod internals {
 
     impl MoffatFixedBeta {
         /// The Jacobian row alone at one point, derived independently of
-        /// [`MoffatFixedBeta::point_and_jacobian`]'s fused form.
-        ///
-        /// The vector kernel mirrors the fused path; this is the consistency test's second
-        /// derivation of the same algebra. Keep the two written out separately — sharing a helper
-        /// would make the test compare an expression with itself.
+        /// [`MoffatFixedBeta::point_and_jacobian`]'s fused form. Keep the two written out
+        /// separately: sharing a helper would make the consistency test compare an expression with
+        /// itself.
         pub(super) fn jacobian_row(&self, x: f64, y: f64, params: &[f64; 5]) -> [f64; 5] {
             let [x0, y0, amp, alpha, _bg] = *params;
             let alpha2 = alpha * alpha;

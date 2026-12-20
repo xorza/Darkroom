@@ -2,10 +2,10 @@
 //! kernel over its tiles.
 //!
 //! A kernel reads its input balanced by the camera's white balance, since its direction decisions
-//! compare neighbours of different colors and would read a color cast as structure; dcraw,
-//! RawTherapee, darktable and ART all balance before they demosaic. The view applies the balance
-//! as a kernel reads a sample, and [`OutputPlanes`] takes it out as the kernel writes: each native
-//! sample goes out as it came in, exact, and each interpolated one is divided by its color's gain.
+//! compare neighbours of different colors and would read a cast as structure; dcraw, RawTherapee,
+//! darktable and ART all balance before they demosaic. [`OutputPlanes`] takes the balance out as
+//! the kernel writes: each native sample goes out as it came in, exact, and each interpolated one
+//! is divided by its color's gain.
 
 use std::ops::Range;
 
@@ -18,13 +18,12 @@ use crate::image::cfa::demosaic::tiled::{NativePixel, OutputPlanes, TileKernel, 
 use common::USize2;
 use glam::USizeVec2;
 
-/// A color filter a demosaic reads a mosaic through, anchored at the mosaic's first pixel.
 pub(crate) trait MosaicPattern: Copy + Sync {
     fn color_at(&self, pos: USizeVec2) -> CfaColor;
 }
 
-/// A frame's mosaic as a demosaic reads it: its samples row by row — calibration may put them
-/// outside `[0, 1]` — its size, its `pattern`, and the gains, red, green and blue, that balance its
+/// A frame's mosaic as a demosaic reads it: its samples row by row (calibration may put them
+/// outside `[0, 1]`), its size, its `pattern`, and the red, green and blue gains that balance its
 /// colors for the direction decisions; one each for samples already balanced.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MosaicView<'a, P> {
@@ -58,12 +57,10 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
         }
     }
 
-    /// This mosaic, its colors balanced by `gains` for the direction decisions.
     pub(super) const fn with_gains(self, gains: [f32; 3]) -> Self {
         Self { gains, ..self }
     }
 
-    /// The frame's width, the stride of its rows.
     pub(super) const fn frame_width(&self) -> usize {
         self.size.width
     }
@@ -72,26 +69,22 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
         self.pattern
     }
 
-    /// The sample at `at`, balanced by its color's gain.
     #[inline(always)]
     pub(crate) fn balanced(&self, at: USizeVec2) -> f32 {
         self.data[at.y * self.size.width + at.x] * self.gain_at(at)
     }
 
-    /// The gain that balances the color of the photosite at `at`.
     #[inline(always)]
     pub(super) fn gain_at(&self, at: USizeVec2) -> f32 {
         self.gains[self.pattern.color_at(at).idx()]
     }
 
-    /// Row `y`'s own samples over `cols`, as the input holds them.
     #[inline(always)]
     pub(crate) fn samples(&self, y: usize, cols: Range<usize>) -> &[f32] {
         let start = y * self.size.width;
         &self.data[start + cols.start..start + cols.end]
     }
 
-    /// The pixel at `at` as a kernel writes it: its index, its color and its own sample.
     #[inline(always)]
     pub(crate) fn native(&self, at: USizeVec2) -> NativePixel {
         let idx = at.y * self.size.width + at.x;
@@ -104,8 +97,8 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
 
     /// Demosaic the frame in tiles placed by `kernel.tiling`: each worker makes its tile with
     /// `kernel.new_tile` and runs `kernel.run` on it at each place, which writes into the planes
-    /// the part of the place `tiling.margin` or more inside its edges, and nothing else. The border
-    /// comes from [`Self::fill_border`].
+    /// the part of the place `tiling.margin` or more inside its edges, and nothing else. The
+    /// border comes from [`Self::fill_border`].
     ///
     /// # Errors
     ///
@@ -132,8 +125,8 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
         let places = tiling.places(self.size);
         let out = OutputPlanes::new(&mut planes, self.gains);
         // A tile is made where it is first used: a loop that splits runs on the workers alone and
-        // one that does not on its caller alone, so the tiles made are the workers' count at most,
-        // which the demosaic's footprint charges.
+        // one that does not on its caller alone, so at most the workers' count are made, which the
+        // demosaic's footprint charges.
         let tiles = PerWorker::new(|| None);
         par::iter(&places).try_for_each(|&place| {
             let mut slot = tiles.get();
@@ -153,8 +146,7 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
         Ok(planes)
     }
 
-    /// Fill the pixels within `border` of the frame's edge of `out`, row by row in parallel: the
-    /// whole of each row in the band at the top and bottom, and the ends of each row between.
+    /// Fill the pixels within `border` of the frame's edge of `out`, row by row in parallel.
     fn fill_border(&self, [out_r, out_g, out_b]: [&mut [f32]; 3], border: usize) {
         let USize2 { width, height } = self.size;
         par::chunks_mut(out_r, width)
@@ -179,13 +171,13 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
             });
     }
 
-    /// Each color at `at` of the border: the pixel's own sample in its color, and each other
-    /// color from its 3×3 neighbours of that color, those beside it weighted twice the diagonal
-    /// ones; where none of those is of the color, the mean of its samples in the smallest square
-    /// window around the pixel that holds any.
+    /// Each color at `at` of the border: the pixel's own sample in its color, and each other color
+    /// from its 3×3 neighbours of that color, those beside it weighted twice the diagonal ones;
+    /// where none is of the color, the mean of its samples in the smallest square window around
+    /// the pixel that holds any.
     ///
     /// A mean of one color's samples is the same whatever gain balances that color, so the border
-    /// reads the input as it is, and its native samples are the input's own.
+    /// reads the input as it is.
     fn border_pixel(&self, at: USizeVec2) -> [f32; 3] {
         let USize2 { width, height } = self.size;
         let USizeVec2 { x, y } = at;
@@ -223,8 +215,7 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
 
     /// The mean of `color`'s samples in the smallest square window around `at` that holds any, for
     /// a border pixel whose 3×3 neighbourhood has none. `None` only when the whole frame has no
-    /// sample of `color`, where there is nothing to interpolate from and the caller keeps the
-    /// pixel's own sample.
+    /// sample of `color`, and the caller keeps the pixel's own sample.
     fn nearest_mean(&self, at: USizeVec2, color: usize) -> Option<f32> {
         let USize2 { width, height } = self.size;
         let USizeVec2 { x, y } = at;

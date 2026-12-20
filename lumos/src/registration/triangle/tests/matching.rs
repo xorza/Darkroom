@@ -29,7 +29,6 @@ fn match_triangles_empty_inputs() {
 
 #[test]
 fn match_identical_star_lists() {
-    // Each of the 5 points matches itself.
     let poss = SQUARE_AND_CENTRE.to_vec();
 
     let matches = match_points(&poss, &poss, &TriangleConfig::default());
@@ -42,7 +41,6 @@ fn match_identical_star_lists() {
 
 #[test]
 fn match_translated_stars() {
-    // Translation preserves triangle ratios → all 5 match
     let ref_poss = SQUARE_AND_CENTRE.to_vec();
 
     let offset = DVec2::new(100.0, 50.0);
@@ -58,7 +56,6 @@ fn match_translated_stars() {
 
 #[test]
 fn match_scaled_stars() {
-    // Uniform scaling preserves triangle ratios → all 5 match
     let ref_poss = SQUARE_AND_CENTRE.to_vec();
 
     let target_poss: Vec<DVec2> = ref_poss.iter().map(|p| *p * 2.0).collect();
@@ -73,7 +70,7 @@ fn match_scaled_stars() {
 
 #[test]
 fn match_rotated_stars() {
-    // 90-degree rotation: (x,y) → (-y,x). Preserves ratios and orientation.
+    // 90-degree rotation (x,y) → (-y,x) preserves ratios and orientation.
     let ref_poss = SQUARE_AND_CENTRE.to_vec();
 
     let target_poss: Vec<DVec2> = ref_poss.iter().map(|p| DVec2::new(-p.y, p.x)).collect();
@@ -84,7 +81,6 @@ fn match_rotated_stars() {
 
 #[test]
 fn match_with_missing_stars() {
-    // Target has 4 of 5 reference stars → should match exactly 4
     let ref_poss = SQUARE_AND_CENTRE.to_vec();
 
     let target_poss = vec![
@@ -104,7 +100,6 @@ fn match_with_missing_stars() {
 
 #[test]
 fn match_with_extra_stars() {
-    // Target has all 4 ref stars plus 2 extras → should match all 4 ref stars
     let ref_poss = vec![
         DVec2::new(0.0, 0.0),
         DVec2::new(10.0, 0.0),
@@ -163,14 +158,12 @@ fn match_with_outliers() {
 
     let matches = match_points(&ref_poss, &target_poss, &config);
 
-    // Should match at least 4 of the 6 real stars
     assert!(
         matches.len() >= 4,
         "With outliers, found only {} matches",
         matches.len()
     );
 
-    // All matches among the 6 real stars should be correct (same index)
     for m in &matches {
         if m.idxs.reference < 6 && m.idxs.target < 6 {
             assert_eq!(m.idxs.reference, m.idxs.target);
@@ -180,8 +173,7 @@ fn match_with_outliers() {
 
 #[test]
 fn match_permuted_idxs() {
-    // Same 5 geometric points, target in reversed order.
-    // ref[i] corresponds to target[4-i]
+    // The same 5 points, target in reversed order: ref[i] corresponds to target[4-i].
     let points = vec![
         DVec2::new(0.0, 0.0),
         DVec2::new(30.0, 0.0),

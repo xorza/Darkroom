@@ -82,10 +82,10 @@ async fn an_eviction_failure_uses_the_general_worker_error_report() {
     w.quiet();
 }
 
-/// A store is pruned once against the program it serves: not at an attach with no program
-/// installed, which names no blob, but at the install after it, and not again at the next. A blob
-/// no node names, and a temporary a killed write left over a day ago, go; each live node's blob, a
-/// fresh temporary and a file not the store's stay. What would not go is reported.
+/// A store is pruned once against the program it serves: not at an attach with no program, but at
+/// the install after it, and not again at the next. A blob no node names, and a temporary a killed
+/// write left over a day ago, go; each live node's blob, a fresh temporary and a file not the
+/// store's stay. What would not go is reported.
 #[tokio::test]
 async fn an_attached_store_is_pruned_once_against_the_installed_program() {
     let dir = TempDir::new("prune");
@@ -173,11 +173,10 @@ fn disk_cached_graph(calls: &Calls) -> TestGraph {
     graph
 }
 
-/// The disk cache wires through `SetDiskStore` and persists across worker
-/// restarts: a disk-backed reproducible node's output, stored on a cold run,
-/// reloads on a fresh worker over the same store so its upstream never
-/// recomputes. `SetDiskStore` shares the batch with `Update`, proving it is
-/// applied before the install hydrates.
+/// The disk cache persists across worker restarts: a disk-backed reproducible node's output, stored
+/// on a cold run, reloads on a fresh worker over the same store so its upstream never recomputes.
+/// `SetDiskStore` shares the batch with `Update`, proving it is applied before the install
+/// hydrates.
 #[tokio::test]
 async fn a_disk_cached_node_survives_a_worker_restart() {
     let dir = TempDir::new("diskcache");
@@ -198,9 +197,9 @@ async fn a_disk_cached_node_survives_a_worker_restart() {
     assert_eq!(calls.count(), 1);
     assert_eq!(cold.logs(), ["49"]);
 
-    // Reopen on a fresh worker over the same store: `square` loads from
-    // disk and is reused. Its input `source` feeds only the reused
-    // `square`, which never reads it, so the pre-run cut prunes it.
+    // Reopen on a fresh worker over the same store: `square` loads from disk and is reused. Its
+    // input `source` feeds only the reused `square`, which never reads it, so the pre-run cut
+    // prunes it.
     let mut w = w.restart();
     w.send_many([
         TestWorker::disk_store(dir.path()),
@@ -222,9 +221,8 @@ async fn a_disk_cached_node_survives_a_worker_restart() {
     assert_eq!(warm.logs(), ["49"]);
 }
 
-/// A flush that wrote nothing reports through the same error the host shows for eviction,
-/// whether the store was just attached or the host named the node; silence would read like
-/// success.
+/// A flush that wrote nothing reports through the error the host shows for eviction, whether the
+/// store was just attached or the host named the node; silence would read like success.
 #[tokio::test]
 async fn a_flush_failure_uses_the_general_worker_error_report() {
     let dir = TempDir::new("flush-error");
@@ -243,8 +241,8 @@ async fn a_flush_failure_uses_the_general_worker_error_report() {
     w.send_many([w.update(), TestWorker::sinks()]);
     w.run().await;
 
-    // A directory where the blob file belongs: the body streams into the
-    // temporary beside it, and the publication onto the destination fails.
+    // A directory where the blob file belongs: the body streams into the temporary beside it, and
+    // the publication onto the destination fails.
     let blocked = w.id("square");
     let blocked_path = DiskStore::new(Some(dir.path().to_path_buf())).blob_path(blocked);
     fs::create_dir(&blocked_path).unwrap();
@@ -294,9 +292,8 @@ async fn a_flush_failure_uses_the_general_worker_error_report() {
     w.quiet();
 }
 
-/// A value whose type has no registered codec will never reach disk. A flush the host asked for
-/// by node reports that; the sweep a store attach performs over every node stays silent, since
-/// nobody named those nodes.
+/// A value whose type has no registered codec never reaches disk. A flush the host asked for by
+/// node reports that; the sweep of a store attach stays silent, since nobody named those nodes.
 #[tokio::test]
 async fn an_unpersistable_type_is_reported_only_when_the_flush_was_requested() {
     use crate::data::data_type::custom_type::CustomType;
@@ -304,8 +301,8 @@ async fn an_unpersistable_type_is_reported_only_when_the_flush_was_requested() {
 
     let dir = TempDir::new("flush-unsupported");
     let mut graph = TestGraph::new();
-    // Registered without a codec — and the store takes its codecs from this
-    // same library, so the value is unwritable by construction.
+    // Registered without a codec; the store takes its codecs from this same library, so the value
+    // is unwritable by construction.
     graph
         .library
         .add_custom_type(BLOB_TYPE, CustomType::new("Blob"));
@@ -362,9 +359,9 @@ async fn an_unpersistable_type_is_reported_only_when_the_flush_was_requested() {
     w.quiet();
 }
 
-/// An install re-measures the cache it reconciled onto, and the report carries the figure: a
-/// program that dropped a node releases its resident value there and then, and the next run may
-/// never correct the host, since an empty program does not execute.
+/// An install re-measures the cache it reconciled onto and the report carries the figure: a program
+/// that dropped a node releases its value there and then, and an empty program never runs to
+/// correct the host.
 #[tokio::test]
 async fn an_install_reports_the_cache_left_after_reconciling() {
     use crate::data::data_type::custom_type::CustomType;
@@ -411,8 +408,8 @@ async fn an_install_reports_the_cache_left_after_reconciling() {
         "the one Ram-cached node's value is the whole resident set"
     );
 
-    // Install a program without that node: reconcile drops its slot, and the
-    // install says so — nothing else will, since an empty program never runs.
+    // Install a program without that node: reconcile drops its slot, and the install says so, since
+    // an empty program never runs.
     w.graph = TestGraph::new();
     w.send(w.update());
     let WorkerReport::Installed { cache_ram, .. } = w.report().await else {
@@ -428,9 +425,9 @@ async fn an_install_reports_the_cache_left_after_reconciling() {
     w.quiet();
 }
 
-/// `FlushAllCaches` writes resident disk-backed values into the attached store: a kept-always, disk-backed
-/// value computed while no store root existed (an unsaved document) would otherwise be a RAM hit
-/// on every later run, which never stores, and recompute on reopen.
+/// `FlushAllCaches` writes resident disk-backed values into the attached store: a kept-always,
+/// disk-backed value computed while no store root existed (an unsaved document) would otherwise be
+/// a RAM hit on every later run, which never stores, and recompute on reopen.
 ///
 /// Attaching the store *alone* writes nothing: a store is swapped for reasons that leave nothing
 /// owed, so the sweep is asked for, not inferred.
@@ -468,14 +465,12 @@ async fn resident_disk_backed_values_are_flushed_when_asked_and_not_on_a_bare_at
     );
 }
 
-/// The batch's graph op is the frame of reference for everything after it: a
-/// batch that repoints the store *and* replaces the graph resolves the graph
-/// first, so nothing of the outgoing program can be written into the incoming
-/// one's root.
+/// The batch's graph op is the frame of reference for everything after it: a batch that repoints
+/// the store *and* replaces the graph resolves the graph first, so nothing of the outgoing program
+/// is written into the incoming root.
 ///
-/// This is the document-open path. In the other order the closed document's resident values
-/// would land in the opened document's cache directory, under ids nothing there would read, and
-/// no cache root is ever pruned.
+/// This is the document-open path. In the other order the closed document's resident values would
+/// land in the opened document's cache directory, under ids nothing there would read.
 #[tokio::test]
 async fn a_batch_resolves_its_graph_before_the_store_it_repoints_to() {
     let outgoing = TempDir::new("outgoing-doc");
@@ -500,9 +495,8 @@ async fn a_batch_resolves_its_graph_before_the_store_it_repoints_to() {
     w.run().await;
     assert_eq!(outgoing.entry_count(), 1, "it wrote its own blob");
 
-    // The control, and what makes the assertion below mean anything: the same
-    // repoint-and-sweep *without* a graph op does write, so the value really is
-    // resident and really would follow the store to a new root.
+    // The control: the same repoint-and-sweep *without* a graph op does write, so the value really
+    // is resident and would follow the store to a new root.
     let elsewhere = TempDir::new("no-graph-op");
     w.settle([
         TestWorker::disk_store(elsewhere.path()),
@@ -515,10 +509,9 @@ async fn a_batch_resolves_its_graph_before_the_store_it_repoints_to() {
         "with the program still installed, the sweep follows the store"
     );
 
-    // Closing it and opening another is one batch — drop the program, repoint
-    // the store — and the host asks for the sweep too, which is the strongest
-    // form of the case: even an explicit sweep has nothing left to write,
-    // because the graph op ran first.
+    // Closing one document and opening another is one batch, drop the program and repoint the store, and the
+    // host asks for the sweep too, the strongest form: even an explicit sweep has nothing left to
+    // write, because the graph op ran first.
     w.settle([
         WorkerMessage::Clear,
         TestWorker::disk_store(incoming.path()),

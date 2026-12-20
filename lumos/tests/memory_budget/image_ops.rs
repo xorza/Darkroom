@@ -11,8 +11,8 @@ use crate::star_field::StarField;
 const SIDE: usize = 256;
 
 /// A three-channel master through background extraction, denoising and a stretch keeps, after
-/// each, exactly the heap it held before: its planes, and nothing an operation kept. On one
-/// worker, as an exact count takes — see [`Session::on_workers`].
+/// each, exactly the heap it held before: its planes. On one worker, as an exact count takes; see
+/// [`Session::on_workers`].
 #[test]
 fn each_operation_gives_back_its_working_set() {
     alone(|| {

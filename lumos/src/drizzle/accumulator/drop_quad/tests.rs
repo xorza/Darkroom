@@ -5,8 +5,8 @@ use glam::DVec2;
 
 use crate::drizzle::accumulator::drop_quad::{DropQuad, sgarea};
 
-/// `sgarea`: the signed area between a segment and the x axis, inside the unit square — positive
-/// left to right. Each row is `(from, to, area, derivation)`. Every area is a sum of products of
+/// `sgarea`: the signed area between a segment and the x axis, inside the unit square, positive
+/// left to right. Each row is `(from, to, area, derivation)`; every area is a sum of products of
 /// halves and quarters, exact in f64.
 #[test]
 fn sgarea_hand_values() {
@@ -75,7 +75,7 @@ fn sgarea_hand_values() {
 }
 
 /// `overlap`: the area a quadrilateral shares with the unit cell whose lower-left corner is given.
-/// Each row is `(corner, quad, area, derivation)`; the axis-aligned ones are exact.
+/// Each row is `(corner, quad, area, derivation)`.
 #[test]
 fn overlap_hand_values() {
     let square = |x: f64, y: f64, side: f64| {

@@ -9,9 +9,9 @@ use crate::gui::dialogs::{
 };
 
 /// A save adds its kind's extension to a bare name and puts it in place of another, and keeps
-/// one that matches without regard to case. Only an extended name that exists and differs
-/// from the pick is owed a second confirmation: a bare name over nothing, and a pick that
-/// already carries the extension (the dialog asked about that very file), are not.
+/// one that matches without regard to case. Only an extended name that exists and differs from
+/// the pick is owed a second confirmation, not a bare name over nothing or a pick that already
+/// carries the extension.
 #[test]
 fn only_an_existing_extended_name_needs_confirming_again() {
     let extended = |kind: SavedFile<'_>, name: &str| kind.extended(PathBuf::from(name));

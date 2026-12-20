@@ -7,7 +7,6 @@ use crate::bit_buffer2::dilation::dilate_mask;
 use common::USize2;
 use glam::USizeVec2;
 
-/// `mask` dilated by `radius` into `dilated`, through the in-place kernel.
 fn dilate_into(mask: &BitBuffer2, radius: usize, dilated: &mut BitBuffer2) {
     dilated.clone_from(mask);
     dilate_mask(dilated, radius, &mut BitBuffer2::new_default(mask.size));
@@ -134,12 +133,10 @@ fn dilate_mask_radius_above_63_panics() {
 /// Every dilation shape against the brute-force reference, at every pixel.
 ///
 /// The reference rescans a `(2r+1)^2` window per pixel, so it shares no structure with the
-/// word-parallel bit implementation under test — an independent oracle, not a second copy of the
-/// same logic — and it checks the whole buffer. The explicit-footprint tests above are the
-/// arithmetic anchor that validates the reference itself.
+/// word-parallel implementation under test. The explicit-footprint tests above validate the
+/// reference itself.
 #[test]
 fn dilation_matches_the_brute_force_reference() {
-    /// How a case seeds its mask before dilating.
     #[derive(Debug)]
     enum Seed {
         /// Individual `(x, y)` pixels.

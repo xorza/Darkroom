@@ -27,9 +27,9 @@ use crate::io::raw::unpacked_raw::UnpackedRaw;
 
 /// The balance left to apply to a file's samples, normalized so its smallest multiplier is 1:
 /// none for a monochrome sensor; unity where LibRaw reports the as-shot balance already in the
-/// samples (`LIBRAW_ASWB_APPLIED` in `as_shot_wb_applied`: a Sony YCC pseudo-RAW, a Nikon sRAW, an
-/// in-camera multi-exposure), as `cam_mul` would apply it twice; else `cam_mul`, a missing second
-/// green and X-Trans's taken from the first, or none when a multiplier is not positive and finite.
+/// samples (`LIBRAW_ASWB_APPLIED`: a Sony YCC pseudo-RAW, a Nikon sRAW, an in-camera
+/// multi-exposure), as `cam_mul` would apply it twice; else `cam_mul`, a missing second green and
+/// X-Trans's taken from the first, or none when a multiplier is not positive and finite.
 fn camera_white_balance(
     cfa_type: Option<CfaType>,
     cam_mul: [f32; 4],
@@ -67,29 +67,26 @@ pub(crate) const fn filter_color(filters: u32, row: usize, col: usize) -> usize 
     ((filters >> ((((row << 1) & 0xE) | (col & 1)) << 1)) & 3) as usize
 }
 
-/// Read `path` whole, for LibRaw to parse in place. One input path on every system: LibRaw's
-/// memory datastream is its simplest, and a path never meets a narrow or wide file API.
+/// Read `path` whole, for LibRaw to parse in place: its memory datastream is its simplest input,
+/// and a path never meets a narrow or wide file API.
 fn read(path: &Path, ctx: &LoadCtx) -> Result<RawFile, ImageError> {
     ctx.check_cancelled(path)?;
     let bytes = fs::read(path).map_err(|source| ImageError::new(path, source))?;
     Ok(RawFile { bytes })
 }
 
-/// `file`, read from `path`, opened in LibRaw, polling the cancel token of `ctx`.
 fn open(file: RawFile, path: &Path, ctx: &LoadCtx) -> Result<Libraw, ImageError> {
     Libraw::open(file.bytes, &ctx.cancel)
         .map_err(|source| ImageError::new(path, RawError::from(source)))
 }
 
-/// Open and unpack `file`, read from `path`.
 fn open_raw(file: RawFile, path: &Path, ctx: &LoadCtx) -> Result<UnpackedRaw, ImageError> {
     UnpackedRaw::unpack(open(file, path, ctx)?, ctx.decode_threads.get())
         .map_err(|source| ImageError::new(path, source))
 }
 
 /// What the decoder of the open `libraw` holds while it makes a mosaic: the file LibRaw parses in
-/// place, until the sensor data is unpacked ([`UnpackedRaw::into_cfa_image`]), and the raw buffer
-/// it unpacks into, beside the frame.
+/// place until unpacked ([`UnpackedRaw::into_cfa_image`]), and the raw buffer it unpacks into.
 const fn decoder_bytes(libraw: &Libraw, layout: &SensorLayout) -> DecoderBytes {
     DecoderBytes {
         source: libraw.file_len(),
@@ -99,10 +96,9 @@ const fn decoder_bytes(libraw: &Libraw, layout: &SensorLayout) -> DecoderBytes {
 
 /// Load a raw file as a linear image within `[0, 1]`: the light-frame preview.
 ///
-/// A sensor lumos demosaics goes the science path — [`load_cfa`]'s frame, its demosaic over
-/// the visible area alone, then a clamp — so the preview and a calibrated frame cannot disagree
-/// anywhere, the masked margins included. Anything else — a linear DNG or sRAW, or an exotic
-/// three-color CFA — is LibRaw's own processing.
+/// A sensor lumos demosaics goes the science path ([`load_cfa`]'s frame, its demosaic over the
+/// visible area alone, then a clamp), so the preview and a calibrated frame cannot disagree,
+/// masked margins included. Anything else is LibRaw's own processing.
 pub(super) fn load_preview(path: &Path, ctx: &LoadCtx) -> Result<LinearImage, ImageError> {
     let raw = open_raw(read(path, ctx)?, path, ctx)?;
     ctx.check_cancelled(path)?;
@@ -110,9 +106,8 @@ pub(super) fn load_preview(path: &Path, ctx: &LoadCtx) -> Result<LinearImage, Im
         .map_err(|source| ImageError::new(path, source))
 }
 
-/// What the CFA frame of `path` is, without the expensive `libraw_unpack`: the file is read whole,
-/// as every load reads it, and kept for the load ([`load_cfa_read`]), but its sensor data is not
-/// decoded.
+/// What the CFA frame of `path` is, without the expensive `libraw_unpack`. The file is read whole
+/// and kept for the load ([`load_cfa_read`]), but its sensor data is not decoded.
 pub(crate) fn cfa_peek(path: &Path, ctx: &LoadCtx) -> Result<Peek<RawFile>, ImageError> {
     let libraw = open(read(path, ctx)?, path, ctx)?;
     let info = frame_info(&libraw).map_err(|source| ImageError::new(path, source))?;
@@ -124,10 +119,9 @@ pub(crate) fn cfa_peek(path: &Path, ctx: &LoadCtx) -> Result<Peek<RawFile>, Imag
     })
 }
 
-/// The refusals LibRaw's identify stage settles, before any decode, which the header read and the
-/// load share: a Fuji SuperCCD's 45° layout, which neither demosaic reads; a Phase One IIQ, whose
-/// black LibRaw subtracts only in its own processing; a float DNG, which LibRaw quantizes on
-/// unpack. Returns the decoder the rest of the decode reads.
+/// The refusals LibRaw's identify stage settles before any decode, shared by the header read and
+/// the load: a Fuji SuperCCD, a Phase One IIQ, a float DNG. Returns the decoder the rest of the
+/// decode reads.
 fn identified(libraw: &Libraw) -> Result<RawDecoder, RawError> {
     if libraw.super_ccd() {
         return Err(RawError::SuperCcd);
@@ -144,7 +138,7 @@ fn identified(libraw: &Libraw) -> Result<RawDecoder, RawError> {
 /// # Errors
 ///
 /// [`identified`]'s refusals, and [`RawError::MosaicSetAtDecode`] for a decoder that settles the
-/// mosaic only as it decodes: the header's pattern is not the frame's.
+/// mosaic only as it decodes.
 fn frame_info(libraw: &Libraw) -> Result<FrameInfo, RawError> {
     if identified(libraw)? == RawDecoder::FiltersAtDecode {
         return Err(RawError::MosaicSetAtDecode);
@@ -160,14 +154,12 @@ fn frame_info(libraw: &Libraw) -> Result<FrameInfo, RawError> {
 }
 
 /// Load a raw file as its CFA frame, un-demosaiced and unclamped: the calibration and science
-/// path, where defects are repaired before any demosaic and a master's noise below its pedestal
-/// stays in.
+/// path, where defects are repaired before any demosaic.
 pub(crate) fn load_cfa(path: &Path, ctx: &LoadCtx) -> Result<CfaImage, ImageError> {
     load_cfa_read(read(path, ctx)?, path, ctx)
 }
 
-/// [`load_cfa`] of `file`, read from `path` already: by the header read that settled the run's
-/// shape ([`cfa_peek`]).
+/// [`load_cfa`] of `file`, already read from `path` by [`cfa_peek`].
 pub(crate) fn load_cfa_read(
     file: RawFile,
     path: &Path,

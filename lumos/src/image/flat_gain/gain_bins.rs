@@ -4,8 +4,8 @@ use std::array;
 
 use serde::{Deserialize, Serialize};
 
-/// Bins of equal count a frame's noise is measured over, by flat gain: enough to fit two terms
-/// with residuals to spare, each holding an eighth of the samples.
+/// Bins of equal count a frame's noise is measured over by flat gain: enough to fit two terms
+/// with residuals to spare.
 pub(crate) const GAIN_BINS: usize = 8;
 
 const _: () = assert!(GAIN_BINS <= 1 << u8::BITS, "a sample's bin is a byte");
@@ -20,8 +20,7 @@ impl GainBins {
     /// The bounds of equal-count bins over `gains`, which this sorts.
     pub(crate) fn of(gains: &mut [f32]) -> Self {
         debug_assert!(!gains.is_empty(), "a gain plane holds a node at least");
-        // The ranks ascend, so each selection runs over the part past the last: everything before
-        // a selected rank is no greater than it, and the next rank's value lies after it.
+        // The ranks ascend, so each selection runs over the part past the last.
         let mut start = 0;
         Self {
             bounds: array::from_fn(|bound| {
@@ -34,8 +33,7 @@ impl GainBins {
         }
     }
 
-    /// The bin `gain` falls in: how many bounds it has reached. The bounds ascend, so this is their
-    /// partition point, counted without a branch per bound.
+    /// The bin `gain` falls in: how many bounds it has reached, counted without a branch per bound.
     pub(crate) fn bin(&self, gain: f32) -> usize {
         self.bounds
             .iter()
@@ -49,7 +47,7 @@ mod tests {
     use crate::image::flat_gain::gain_bins::{GAIN_BINS, GainBins};
 
     /// Sixteen gains 1 to 16 cut into eight bins of two: the bounds are the gains at ranks 2, 4,
-    /// …, 14, so 3, 5, …, 15, and a gain falls in the bin whose bound it has not reached.
+    /// …, 14, so 3, 5, …, 15.
     #[test]
     fn gain_bins_hold_equal_counts() {
         let mut gains: Vec<f32> = (1..=16).rev().map(|gain| gain as f32).collect();
@@ -66,8 +64,8 @@ mod tests {
         }
     }
 
-    /// The selected bounds are the sorted gains at their ranks, bit for bit, over a plane of
-    /// repeated and scattered values whose ranks fall on runs of equal gains, and one of three.
+    /// The selected bounds are the sorted gains at their ranks, bit for bit, over planes whose
+    /// ranks fall on runs of equal gains, and one of three.
     #[test]
     fn selected_bounds_are_the_sorted_ranks() {
         for len in [3_usize, 7, 1000] {

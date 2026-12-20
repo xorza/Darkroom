@@ -114,13 +114,12 @@ fn a_sliver_frame_weighs_in_by_its_sliver() {
     }
 }
 
-/// A satellite trail in one frame of ten is rejected. Ten dithered frames of a sky at 1 with a
-/// noise of ±0.005, and frame 3 crossed by a trail of 100 along input row 64, columns 40 to 87. A
-/// cell the trail reaches by any share `a` reads `1 + 99a` in that frame, hundreds of noise σ off
-/// for any share the dither makes, so the light preset's σ-clip removes it: every cell reads the
-/// sky to within the noise. The plain mean of the same frames shows the trail, so the fixture
-/// does reach the combine. The frame leaves sky beyond the trail's 30-pixel reach in the noise
-/// estimate's coarsest layer, which the light preset's noise weighting needs.
+/// A satellite trail in one frame of ten is rejected. Ten dithered frames of a sky at 1 with noise
+/// ±0.005, and frame 3 crossed by a trail of 100 along input row 64, columns 40 to 87. A cell the
+/// trail reaches by any share `a` reads `1 + 99a` in that frame, hundreds of σ off, so the light
+/// preset's σ-clip removes it and every cell reads the sky to within the noise. The plain mean
+/// shows the trail, so the fixture does reach the combine. The frame leaves sky beyond the
+/// trail's 30-pixel reach in the noise estimate's coarsest layer, which noise weighting needs.
 #[test]
 fn a_satellite_trail_in_one_frame_is_rejected() {
     const FRAMES: usize = 10;

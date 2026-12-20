@@ -41,9 +41,9 @@ fn written(image: &CfaImage) -> Vec<u8> {
 }
 
 /// Every flag survives the trip. `NO_DATA` goes back as NaN, the blank of the float `BITPIX`, so
-/// any reader finds it; without it the repaired sample would reload as a measurement. All of them
-/// go back in the `LUMFLAGS` extension, which is written only when there is more than `NO_DATA`,
-/// but a null's `REPAIRED`: the NaN, not the repair, is what the file holds there.
+/// any reader finds it; all of them go back in the `LUMFLAGS` extension, written only when there is
+/// more than `NO_DATA`, but a null's `REPAIRED`: the NaN, not the repair, is what the file holds
+/// there.
 ///
 /// The 3×2 plane holds, row-major: nothing, `NO_DATA | REPAIRED` (1 + 16 = 17), `SATURATED |
 /// DEFECT` (2 + 4 = 6), nothing, `COSMIC_RAY | REPAIRED` (8 + 16 = 24) and `FLAT_FLOOR` (32). It
@@ -84,13 +84,11 @@ fn a_masters_flags_survive_the_fits_round_trip() {
     assert_eq!(loaded.flags().unwrap().bytes(), &[0, 1, 0, 0, 0, 0]);
 }
 
-/// A flat gain survives the trip in its `LUMGAIN` extension, node for node, so a light saved after
-/// calibration reloads with the gain its noise model reads, a source gain its run shares, under
-/// the key its header states. A 12×6 RGGB mosaic has 4×3 nodes per color. An extension Lumos did
-/// not write is refused, each behind a valid checksum: a node that is no gain, another step,
-/// another version, another grid, a key that is no hex digest, another gain's key, grids for
-/// another count of colors, and one that names no image of the file. One that states no key loads
-/// whole.
+/// A flat gain survives the trip in its `LUMGAIN` extension, node for node, under the key its
+/// header states. A 12×6 RGGB mosaic has 4×3 nodes per color. An extension Lumos did not write is
+/// refused, each behind a valid checksum: a node that is no gain, another step, another version,
+/// another grid, a key that is no hex digest, another gain's key, grids for another count of
+/// colors, and one that names no image of the file. One that states no key loads whole.
 #[test]
 fn a_flat_gain_survives_the_fits_round_trip() {
     type Edit = fn(&mut Header, &mut Vec<u8>);
@@ -258,10 +256,10 @@ fn a_flat_gain_survives_the_fits_round_trip() {
     }
 }
 
-/// Frames of one flat share its gain: a run holds it once, and a file whose `LUMGAIN` states the
-/// key of a gain the run holds is taken without its nodes being read. Two 12×6 RGGB mosaics of one
-/// gain, the second's nodes broken to −1 behind a valid checksum: through one run's gains both
-/// load with the first's gain, one allocation; through a run of its own the second is refused.
+/// Frames of one flat share its gain: a file whose `LUMGAIN` states the key of a gain the run holds
+/// is taken without its nodes being read. Two 12×6 RGGB mosaics of one gain, the second's nodes
+/// broken to −1 behind a valid checksum: through one run's gains both load with the first's gain,
+/// one allocation; through a run of its own the second is refused.
 #[test]
 fn a_gain_the_run_holds_is_not_read_again() {
     let bayer = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
@@ -306,10 +304,9 @@ fn a_gain_the_run_holds_is_not_read_again() {
 }
 
 /// A flags extension that is not the one Lumos wrote is refused, each behind a valid checksum so
-/// the check behind it is what fires: a bit no flag has, a `NO_DATA` the NaNs do not state either
-/// way, another geometry, another version, and an extension that names no image of the file. Its
-/// checksum is judged before its bytes: a byte changed behind the stored checksum reads as that,
-/// not as the `NO_DATA` it also drops.
+/// the check behind it fires: a bit no flag has, a `NO_DATA` the NaNs do not state either way,
+/// another geometry, another version, and an extension that names no image of the file. The
+/// checksum is judged before the bytes: a byte changed behind the stored checksum reads as that.
 #[test]
 fn a_flags_extension_lumos_did_not_write_is_refused() {
     type Edit = fn(&mut Header, &mut Vec<u8>);
@@ -425,11 +422,12 @@ fn a_flags_extension_lumos_did_not_write_is_refused() {
     );
 }
 
-/// A master records its whole domain and its quantization σ, so a reload gives back exactly what
-/// was saved, for every origin and every pedestal: the σ is not divided by the span a second time
-/// (15360× too small for a RAW master), and an assumed scale reloads as assumed rather than as a
-/// scale of 1 the master would be refused for. The scale goes out as `BSCALE`, so a reader that
-/// knows nothing of lumos gets `0.25 × scale` in the stated `BUNIT`.
+/// A master records its whole domain and its quantization σ, so a reload gives back what was saved,
+/// for every origin and pedestal: the σ is not divided by the span a second time (15360× too small
+/// for a RAW master), and an assumed scale reloads as assumed rather than as a scale of 1 the
+/// master would be refused for. The scale goes out as `BSCALE`, so a reader that knows nothing of
+/// lumos gets
+/// `0.25 × scale` in the stated `BUNIT`.
 #[test]
 fn a_masters_sample_domain_and_quantization_survive_the_fits_round_trip() {
     for origin in [ScaleOrigin::Declared, ScaleOrigin::Assumed] {

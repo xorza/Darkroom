@@ -90,9 +90,8 @@ impl Scnr {
         }
     }
 
-    /// Remove the residual green cast from `image` in place.
-    ///
-    /// A no-op on mono, which has no green channel to subtract.
+    /// Remove the residual green cast from `image` in place; a no-op on mono, which has no green
+    /// channel.
     ///
     /// # Errors
     /// [`OpError::Config`] if the strength is outside `[0, 1]`.

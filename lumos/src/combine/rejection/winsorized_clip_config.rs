@@ -10,18 +10,16 @@ use common::Libm;
 
 /// Configuration for winsorized sigma clipping, after PixInsight's `WinsorizedSigmaClipping`.
 ///
-/// The estimate starts from the median and the floored MAD σ of every sample. It then clamps a copy
-/// of them to ±1.5σ about the centre, takes the centre again as the mean of the clamped copy and σ
-/// as its corrected standard deviation, and repeats on the clamped copy until σ moves by at most
-/// 0.05%. Then it rejects the samples outside the bounds about that centre, once. The clamped copy
-/// is only an estimate: no sample is replaced in the mean.
+/// The estimate starts from the median and the floored MAD σ of every sample. It clamps a copy of
+/// them to ±1.5σ about the centre, retakes the centre as the mean of the copy and σ as its
+/// corrected standard deviation, and repeats until σ moves by at most 0.05%. Then it rejects the
+/// samples outside the bounds about that centre, once. No sample is replaced in the mean.
 ///
 /// One clip, where PixInsight and Siril repeat the estimate on the survivors until a clip rejects
-/// nothing: a rejected sample lies beyond the bound, at least as far as the clamp reaches, so the
-/// estimate already holds it at the clamp, which is all its rejection says of it. Estimated again
-/// without it, the survivors look like a complete sample with their tails cut, σ shrinks at each
-/// repeat, and clean samples are rejected at several times the Gaussian tail share: 2.3% instead
-/// of 0.27% at k = 3 over ten samples.
+/// nothing: the estimate already holds a rejected sample at the clamp. Estimated again without it,
+/// the survivors look like a complete sample with cut tails, σ shrinks at each repeat, and clean
+/// samples are rejected at several times the Gaussian tail share: 2.3% instead of 0.27% at k = 3
+/// over ten samples.
 ///
 /// The robust start departs from Siril, which starts from the plain standard deviation: with three
 /// outliers at 10σ among ten samples that start puts all three inside the clamp, and none is
@@ -54,7 +52,6 @@ impl WinsorizedClipConfig {
         sigma: SigmaBounds::symmetric(2.5),
     };
 
-    /// One clip to `sigma` about the winsorized centre.
     /// Validate the clip thresholds.
     pub(crate) fn validate(self) -> Result<(), InvalidConfigField> {
         self.sigma.validate()
@@ -72,12 +69,11 @@ impl WinsorizedClipConfig {
     /// The Huber estimate of an ascending window, in `clamped`'s working copy, with σ floored by
     /// [`Spread::floored`] at every step, at the `floor` a centre has.
     ///
-    /// Each step clamps the last step's copy, as Siril and PixInsight do: a sample once cut short
-    /// stays cut short when σ grows. Clamping the samples themselves at each step is Huber's
-    /// proposal 2, which breaks down here: with three samples at 10σ among ten, the outliers pull
-    /// the centre and σ up step by step until the band holds them. The copy stays sorted, since the
-    /// clamp is monotonic. Sums run in f64: the mean of samples a few steps apart at 0.5 would lose
-    /// those steps in an f32 sum.
+    /// Each step clamps the last step's copy, as Siril and PixInsight do. Clamping the samples
+    /// themselves at each step is Huber's proposal 2, which breaks down here: with three samples at
+    /// 10σ among ten, the outliers pull the centre and σ up until the band holds them. The copy
+    /// stays sorted, since the clamp is monotonic. Sums run in f64: the mean of samples a few steps
+    /// apart at 0.5 would lose those steps in an f32 sum.
     pub(crate) fn estimate(
         sorted: &[f32],
         floor: impl Fn(f32) -> f32,

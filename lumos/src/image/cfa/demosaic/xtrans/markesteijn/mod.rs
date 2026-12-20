@@ -17,11 +17,11 @@
 //!
 //! Each stage reads only what the stage before computed, which lies further from a tile's edge than
 //! its own input, so a tile computes its pixels in full only a margin inside its edges.
-//! librtprocess's tiles write all but 8 pixels at each side, nearer than that, so its pixels beside
-//! a seam depend on where the tiles lie. Here each tile writes only the part its passes compute in
-//! full, and the tiles overlap by twice the margin. The pixels nearest the frame's edge, which no
-//! tile computes in full, come from their neighbours. The interior is librtprocess's to the bit,
-//! run as one tile over the frame, which a test holds it to.
+//! librtprocess's tiles write all but 8 pixels at each side, nearer than that, so its pixels
+//! beside a seam depend on where the tiles lie. Here each tile writes only the part its passes
+//! compute in full, and the tiles overlap by twice the margin. The pixels nearest the frame's
+//! edge come from their neighbours. The interior is librtprocess's to the bit, run as one tile
+//! over the frame, which a test holds it to.
 
 mod hex_table;
 mod tile;
@@ -39,10 +39,10 @@ use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::memory::footprint::Footprint;
 use common::USize2;
 
-/// The side of a tile, where its buffers stay in a core's cache. On a mobile AMD CPU (512 KiB of L2
-/// per core) a 26 MP frame demosaics in 245 ms at one pass and 703 ms at three with tiles of 96,
-/// against 251 and 866 ms at librtprocess's 114 and 431 and 1152 ms at 144; below 84 the overlap
-/// each tile computes again costs more than the cache saves.
+/// The side of a tile, where its buffers stay in a core's cache. On a mobile AMD CPU (512 KiB of
+/// L2 per core) a 26 MP frame demosaics in 245 ms at one pass and 703 ms at three with tiles of
+/// 96, against 251 and 866 ms at librtprocess's 114 and 431 and 1152 ms at 144; below 84 the
+/// overlap each tile computes again costs more than the cache saves.
 const TILE: usize = 96;
 /// How far beyond its own pixels a tile reads the frame: the reach of the green interpolation.
 const READ_REACH: usize = 3;
@@ -50,7 +50,7 @@ const READ_REACH: usize = 3;
 const CROP: usize = TILE + 2 * READ_REACH;
 
 /// How many passes the X-Trans demosaic makes: four directions, or eight with the green computed
-/// again from nearer pixels — LibRaw's default and RawTherapee's best, at about twice the time.
+/// again from nearer pixels, LibRaw's default and RawTherapee's best, at about twice the time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MarkesteijnPasses {
     #[default]
@@ -73,9 +73,9 @@ impl MarkesteijnPasses {
         }
     }
 
-    /// How far inside its edges a tile computes its pixels in full: the least at which none
-    /// reads a color no stage computed, which a test finds at every phase of the pattern. Each
-    /// further pass computes green again from colors 2 to 4 pixels away.
+    /// How far inside its edges a tile computes its pixels in full: the least at which none reads
+    /// a color no stage computed, which a test finds at every phase of the pattern. Each further
+    /// pass computes green again from colors 2 to 4 pixels away.
     const fn margin(self) -> usize {
         match self {
             Self::One => 9,
@@ -83,8 +83,8 @@ impl MarkesteijnPasses {
         }
     }
 
-    /// How the passes tile a frame: tiles start [`READ_REACH`] inside the frame, for the reach of
-    /// the green interpolation, and write from their margin.
+    /// How the passes tile a frame: tiles start [`READ_REACH`] inside the frame and write from
+    /// their margin.
     const fn tiling(self) -> Tiling {
         Tiling {
             tile: TILE,
@@ -94,8 +94,7 @@ impl MarkesteijnPasses {
     }
 }
 
-/// What a demosaic of a frame of `size` in `passes` holds on `workers` — see
-/// [`tiled::footprint`] — its tiles holding the directions the passes take.
+/// What a demosaic of a frame of `size` in `passes` holds on `workers`, see [`tiled::footprint`].
 pub(crate) const fn footprint(
     size: USize2,
     passes: MarkesteijnPasses,
@@ -104,10 +103,8 @@ pub(crate) const fn footprint(
     tiled::footprint(size, Tile::bytes(passes.directions()), workers)
 }
 
-/// Demosaic an X-Trans frame with `passes` passes, its colors balanced by its gains.
-///
-/// Returns unclipped planar channels `[R, G, B]`, each `width * height`, in the frame's own
-/// balance.
+/// Demosaic an X-Trans frame with `passes` passes, its colors balanced by its gains. Returns
+/// unclipped planar channels `[R, G, B]`, each `width * height`, in the frame's own balance.
 pub(crate) fn demosaic(
     xtrans: &MosaicView<'_, XTransPattern>,
     passes: MarkesteijnPasses,
@@ -136,13 +133,11 @@ pub(crate) mod internals {
     use crate::image::cfa::demosaic::xtrans::markesteijn::tile::Tile;
 
     impl MarkesteijnPasses {
-        /// The pixels nearest the frame's edge that come from their neighbours.
         pub(crate) const fn border(self) -> usize {
             self.tiling().border()
         }
     }
 
-    /// The tile buffers of `workers` in `passes` — see [`tiled::workspace_bytes`].
     pub(crate) fn workspace_bytes(passes: MarkesteijnPasses, workers: usize) -> usize {
         tiled::workspace_bytes(Tile::bytes(passes.directions()), workers)
     }

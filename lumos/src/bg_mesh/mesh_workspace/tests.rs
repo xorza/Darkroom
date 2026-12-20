@@ -5,7 +5,6 @@ use crate::bg_mesh::tile_stats::MAX_TILE_SAMPLES;
 use crate::bit_buffer2::BitBuffer2;
 use common::USize2;
 
-/// Tiles of `tile_size`, two σ-clip passes, and `median_filter`.
 const fn params(tile_size: usize, median_filter: MedianFilter) -> MeshParams {
     MeshParams {
         tile_size,

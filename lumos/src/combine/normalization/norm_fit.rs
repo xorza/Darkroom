@@ -64,12 +64,11 @@ pub(super) enum Estimator {
 impl NormFit<'_> {
     /// The fitted norms, measured where the frames allow: over every pixel when each frame covers
     /// all of them, where the statistics measured on the sources at load already describe the
-    /// pixels combined; over the common domain otherwise, since each source was measured over a
-    /// different set of pixels than the one the frames share; and pair by pair when a frame is
-    /// gathered in each channel by its own rule — see [`Self::pairwise`] — or each frame by its own
-    /// statistics — see [`Self::per_frame`] — whichever [`PerChannelNorms::choose`] finds the more
-    /// precise. One rule holds for the whole set, so no two frames are scaled by different
-    /// estimators.
+    /// pixels combined; over the common domain otherwise, since each source was measured over
+    /// different pixels than the frames share; and pair by pair when a frame is gathered in each
+    /// channel by its own rule (see [`Self::pairwise`]) or each frame by its own statistics (see
+    /// [`Self::per_frame`]), whichever [`PerChannelNorms::choose`] finds the more precise. One rule
+    /// holds for the whole set, so no two frames are scaled by different estimators.
     pub(super) fn frame_norms(self) -> Result<Vec<FrameNorm>, StackError> {
         let planes = self.planes;
         let frames = planes.frames;
@@ -127,11 +126,11 @@ impl NormFit<'_> {
     /// same ratio [`multiplicative_norms`] takes.
     ///
     /// The pixels every frame reached are no domain for these: each frame's drops reach a color at
-    /// only part of the grid — at scale 2 and pixfrac 1, a Bayer red at 9 output pixels of 16 — so
+    /// only part of the grid (at scale 2 and pixfrac 1, a Bayer red at 9 output pixels of 16), so
     /// their intersection thins out with every frame added. A pair keeps as many as two frames
-    /// share, and a pair is all either fit compares. Above scale 1 a pair can still share none: two
-    /// frames a photosite apart put one's red where the other's green fell. The pair's domain is
-    /// then empty, and its estimate is `None` rather than a comparison over nothing.
+    /// share. Above scale 1 a pair can still share none: two frames a photosite apart put one's red
+    /// where the other's green fell. The estimate is then `None` rather than a comparison over
+    /// nothing.
     ///
     /// Each estimate carries its gain's relative standard error: the Deming fit's for `Global`
     /// ([`SamplePair::photometric_gain`]), and for `Multiplicative` the two medians' from the
@@ -237,19 +236,17 @@ impl NormFit<'_> {
     /// taken out, `√(spread² − σ²)`: the signal's own spread, which a frame's transparency scales,
     /// where the spread alone would read a noisier frame as a brighter one. Subtracting variances
     /// is exact for independent Gaussian parts and an approximation otherwise; `σ` is the noise
-    /// where no flat amplified it, so on a vignetted frame the noise left in is a little more than
-    /// none, alike in every frame of one setup. `Global` takes the gain as the reference's scale
-    /// over the frame's and puts the medians on each other; `Multiplicative` takes the ratio of the
-    /// medians.
+    /// where no flat amplified it, so on a vignetted frame a little noise is left in, alike in
+    /// every frame of one setup. `Global` takes the gain as the reference's scale over the frame's
+    /// and puts the medians on each other; `Multiplicative` takes the ratio of the medians.
     ///
     /// A slot whose `spread² − σ²` does not clear [`SIGNAL_SIGNIFICANCE`] standard errors of its
-    /// own estimate holds no signal to scale by: on pure noise the difference scatters about zero,
-    /// and its square root would be a gain drawn from that scatter.
+    /// own estimate holds no signal to scale by: on pure noise the difference scatters about zero.
     ///
     /// Each estimate carries its gain's relative standard error, the reference's and the frame's
     /// added in quadrature: for `Global` each scale's, half the relative error of `spread² − σ²`;
-    /// for `Multiplicative` each median's, `√(π/2)·spread/√n` — the spread, not the noise, since
-    /// two frames measured over different pixels differ by their structure too. A frame measured
+    /// for `Multiplicative` each median's, `√(π/2)·spread/√n` (the spread, not the noise, since two
+    /// frames measured over different pixels differ by their structure too). A frame measured
     /// without its spread has no error to state, an infinite one.
     ///
     /// # Errors
@@ -448,7 +445,6 @@ struct ReferenceSlot<'a> {
 }
 
 impl ReferenceSlot<'_> {
-    /// The reference's side of a pair.
     fn side(&self) -> PairSide<'_> {
         PairSide {
             samples: &self.samples,
@@ -493,7 +489,6 @@ impl<'a> SlotSamples<'a> {
         Some(samples.chunk(0..samples.samples()))
     }
 
-    /// Frame `frame`'s values of `slot` at its indices, into `samples`.
     fn gather(&self, frame: usize, slot: usize, samples: &mut Vec<f32>) -> Result<(), StackError> {
         self.sampling(slot)
             .samples(self.planes.values(frame, slot), samples, self.planes.cancel)

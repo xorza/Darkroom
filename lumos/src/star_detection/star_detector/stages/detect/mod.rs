@@ -19,10 +19,8 @@ use crate::star_detection::labeling::LabelMap;
 use crate::star_detection::resources::DetectionResources;
 use crate::star_detection::star_detection_config::extraction_config::{Deblend, ExtractionConfig};
 
-/// The candidate regions a detection plane holds, and what detecting them counted.
-///
-/// The regions' buffer is the detector's, taken for the detection and handed back with
-/// [`Self::release`], so a frame after the first allocates none.
+/// The candidate regions of a detection plane and the counts behind them. The regions' buffer is
+/// the detector's, handed back with [`Self::release`].
 #[derive(Debug)]
 pub(crate) struct Candidates {
     /// Detected regions after filtering.
@@ -50,9 +48,8 @@ struct LabelledPlane<'a> {
 }
 
 impl Candidates {
-    /// Detect star candidate regions on `plane`: threshold it against its own noise, leaving out
-    /// the pixels with no data, label the connected components, deblend them, and keep the regions
-    /// whose size and place the configuration allows.
+    /// Detect star candidate regions on `plane`: threshold against its own noise, label and deblend
+    /// the components, and keep the regions the configuration's size and edge margin allow.
     pub(crate) fn detect(
         input: DetectionInput<'_>,
         config: &ExtractionConfig,
@@ -86,7 +83,6 @@ impl Candidates {
         }
     }
 
-    /// Hand the regions' buffer back to `resources` for the next detection.
     pub(crate) fn release(self, resources: &mut DetectionResources) {
         resources.regions = self.regions;
     }
@@ -96,9 +92,8 @@ impl Candidates {
 /// the next component, few enough that the tasks spread over the workers.
 const COMPONENTS_PER_TASK: usize = 64;
 
-/// Deblend every labelled component on `plane` into `regions`, then keep the regions within the
-/// configured area and clear of the edge margin; the count of components split into more than
-/// one.
+/// Deblend every labelled component on `plane` into `regions`, keep those within the configured
+/// area and edge margin, and return the count of components split.
 fn extract_candidates(
     labelled: LabelledPlane<'_>,
     config: &ExtractionConfig,
@@ -111,9 +106,9 @@ fn extract_candidates(
     } = labelled;
     let values = &plane.values;
     let size = values.size();
-    // `validate()` does not know the image size, so a margin that swallows the image is caught
-    // only here: no bbox satisfies the retain below once `2 * edge_margin >= dim`. Warn rather than
-    // leave an empty result indistinguishable from "no stars in the image".
+    // `validate()` doesn't know the image size, so a margin that swallows the image is caught only
+    // here (no bbox survives once `2 * edge_margin >= dim`). Warn so the empty result isn't read
+    // as "no stars in the image".
     if 2 * config.edge_margin >= size.width.min(size.height) {
         tracing::warn!(
             "edge_margin ({}) leaves no valid interior in a {}x{} image \
@@ -135,9 +130,8 @@ fn extract_candidates(
         "Processing components for candidate extraction"
     );
 
-    // Each task deblends its components into its worker's set, which keeps each region's
-    // component, through one noise reader that keeps the row it last solved; the sets' regions
-    // are then gathered back into the components' order.
+    // Each task deblends into its worker's set through one noise reader that keeps its last solved
+    // row; the regions are gathered back in component order.
     let deblended_components = AtomicUsize::new(0);
     par::chunks(label_map.components(), COMPONENTS_PER_TASK)
         .enumerate()
@@ -209,7 +203,6 @@ fn extract_candidates(
     deblended_components
 }
 
-/// Test helpers that reach into this stage.
 #[cfg(test)]
 pub(crate) mod internals {
     use crate::scratch_pool::Pooled;
@@ -231,8 +224,7 @@ pub(crate) mod internals {
         detect_test(residual, sky, config).regions
     }
 
-    /// [`detect_stars_test`] with the stage's whole result: the regions and the counts behind
-    /// them.
+    /// [`detect_stars_test`] with the stage's whole result.
     pub(crate) fn detect_test(
         residual: &Buffer2<f32>,
         sky: &SkyNoise,

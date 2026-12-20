@@ -1,5 +1,4 @@
-//! The detection benches: the entry `crate::bench` runs them by, and the inputs they share, a
-//! field taken through the detector's first stages.
+//! The detection benches: the entry `crate::bench` runs them by, and their shared inputs.
 
 use criterion::Criterion;
 
@@ -30,17 +29,14 @@ pub(crate) fn integration(c: &mut Criterion) {
     star_detector::bench::integration(c);
 }
 
-/// A field at the standard frame taken through the detector's first stages as
-/// `StarDetector::detect` runs them, under the configuration a user picks for it.
+/// A field taken through the detector's first stages as `StarDetector::detect` runs them.
 #[derive(Debug)]
 pub(crate) struct Stages {
     pub(crate) config: StarDetectionConfig,
-    /// The frame less its sky, which the stars are measured on.
     pub(super) frame: PreparedFrame,
     /// The FWHM the matched filter took, or `None` where the configuration filters with none.
     pub(crate) fwhm: Option<f32>,
     pub(crate) plane: DetectionPlane,
-    /// The plane's pixels above the detection threshold.
     pub(crate) mask: BitBuffer2,
 }
 
@@ -64,8 +60,7 @@ impl Stages {
     }
 }
 
-/// The configuration a user picks for `field`: the default for a sparse or a typical field, the
-/// crowded-field preset for a cluster.
+/// The configuration a user picks for `field`: the crowded-field preset for a cluster.
 pub(crate) fn config(field: Field) -> StarDetectionConfig {
     match field {
         Field::Sparse | Field::Typical => StarDetectionConfig::default(),

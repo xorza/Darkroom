@@ -11,16 +11,15 @@ use crate::ops::blend::{Blend, BlendMode};
 use crate::ops::clamp::Clamp;
 use crate::ops::clamp::internals::hold;
 
-/// Blends `src` over `dst` into a fresh image through the public CPU entry
-/// point, i.e. through whatever vector kernel this CPU dispatches to.
+/// Blends `src` over `dst` into a fresh image through the public CPU entry point.
 fn blend(params: Blend, src: &InterleavedImage, dst: &InterleavedImage) -> InterleavedImage {
     let mut output = InterleavedImage::new_zeroed(dst.desc());
     params.apply_cpu(src, dst, &mut output);
     output
 }
 
-/// Hand-computed from the formulas on `BlendMode`, through the formula and its hold and through
-/// an `f32` image the CPU blends, whose store keeps what the clamp leaves:
+/// Hand-computed from the formulas on `BlendMode`, through an `f32` image whose store keeps what
+/// the clamp leaves:
 ///
 /// - At alpha 1 the mix is the blended value alone: Add 0.6 + 0.2 = 0.8, and 0.7 + 0.6 = 1.3,
 ///   kept under `Black` and held at one under `BlackAndWhite`; Subtract 0.2 − 0.6 = −0.4, kept
@@ -85,8 +84,7 @@ fn blend_mode_formulas() {
 }
 
 /// Every `u8` and `u16` value blended over itself by `Normal` at alpha 0.3 is itself: the mix
-/// `v · 0.3 + v · 0.7` lands within a few f32 ulps of `v`, on either side, and rounding brings
-/// it back. Through whatever kernel dispatch picks.
+/// `v · 0.3 + v · 0.7` lands within a few f32 ulps of `v`, and rounding brings it back.
 #[test]
 fn blending_a_value_over_itself_keeps_it() {
     let bytes: Vec<u8> = (0..=u8::MAX).collect();

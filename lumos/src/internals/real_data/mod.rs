@@ -1,11 +1,10 @@
 //! Shared scaffolding for real-data tests, plus the one that spans more than one subsystem.
 //!
-//! Everything here runs against the bundled `test_data/lumos_data` dataset behind the `real-data`
-//! feature. A real-data test that exercises *one* subsystem lives with that subsystem, in its
-//! `tests/real_data.rs`. What is here is shared or cross-cutting:
+//! Runs against the bundled `test_data/lumos_data` dataset behind the `real-data` feature. A test
+//! of one subsystem lives with it, in its `tests/real_data.rs`; this is shared or cross-cutting:
 //!
-//! - [`milky_way`] — the "best Milky Way" chain: green removal, stretch, denoise, HDR and CLAHE
-//!   together, so it belongs to no single image op.
+//! - [`milky_way`]: the "best Milky Way" chain (green removal, stretch, denoise, HDR and CLAHE),
+//!   which belongs to no single image op.
 
 use std::path::{Path, PathBuf};
 
@@ -27,8 +26,8 @@ use crate::io::raw::raw_files;
 mod milky_way;
 
 /// The bundled dataset, `test_data/lumos_data`. The `real-data` feature states that it is
-/// present, so a missing dataset or entry is a setup error: every accessor here panics and
-/// names what is missing, and none hands back an `Option` to skip on.
+/// present, so a missing dataset or entry is a setup error: every accessor panics and names what
+/// is missing.
 pub(crate) fn dataset_dir() -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test_data/lumos_data");
     assert!(
@@ -39,7 +38,6 @@ pub(crate) fn dataset_dir() -> PathBuf {
     dir
 }
 
-/// A file or directory of the dataset.
 pub(crate) fn dataset_path(name: &str) -> PathBuf {
     let path = dataset_dir().join(name);
     assert!(
@@ -70,7 +68,7 @@ pub(crate) fn raw_light(path: &Path) -> LinearImage {
         .demosaic_measured(MarkesteijnPasses::One)
 }
 
-/// The bundled stacked light master, linear — a real stack, so its bright star cores exceed 1.0.
+/// The bundled stacked light master, linear; its bright star cores exceed 1.0.
 pub(crate) fn linear_master() -> LinearImage {
     LoadCtx::default()
         .linear(dataset_path("stacked_light.tiff"))
@@ -78,7 +76,7 @@ pub(crate) fn linear_master() -> LinearImage {
 }
 
 /// The bundled master in the display domain `[0, 1]`: background neutralized, auto-STF stretched,
-/// green removed — the input the display enhancers and the ML filters take.
+/// green removed.
 pub(crate) fn display_master() -> LinearImage {
     let mut img = linear_master();
     NeutralizeBg.apply(&mut img).unwrap();
@@ -95,7 +93,6 @@ pub(crate) struct CalibrationFrames {
     pub(crate) bias: Vec<PathBuf>,
 }
 
-/// The calibration frames of the bundled dataset.
 pub(crate) fn calibration_frames() -> CalibrationFrames {
     CalibrationFrames {
         darks: raw_frames("Darks"),
@@ -118,7 +115,6 @@ pub(crate) fn calibration_masters() -> CalibrationMasters {
     )
 }
 
-/// Two RAW lights of one field.
 #[derive(Debug)]
 pub(crate) struct LightPair {
     pub(crate) first: LinearImage,

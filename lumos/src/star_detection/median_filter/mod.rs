@@ -1,5 +1,5 @@
-//! 3×3 median filter for the artifacts a demosaic leaves: its interpolation can leave structure a
-//! single pixel wide, which a detection plane of a demosaiced frame passes through this first.
+//! 3×3 median filter for the single-pixel-wide structure a demosaic's interpolation leaves, which
+//! a detection plane of a demosaiced frame passes through first.
 
 pub(super) mod simd;
 
@@ -8,11 +8,10 @@ use ::simd::Kernel;
 
 /// One row's 3×3 neighbourhood: the row, and the rows above and below it where the image has them.
 ///
-/// Border pixels are filtered over the 4 or 6 neighbours that exist rather than over a window
-/// padded out to 9 — no sample is duplicated. That is why the cosmic-ray detector's
-/// `WindowMedian` is a separate filter instead of calling this at `r == 1`: L.A.Cosmic differences
-/// two window sizes against each other and so needs one border convention across all of them, and
-/// it picked replication.
+/// Border pixels are filtered over the 4 or 6 neighbours that exist rather than a window padded
+/// out to 9, so no sample is duplicated. That is why the cosmic-ray detector's `WindowMedian` is a
+/// separate filter: L.A.Cosmic differences two window sizes and needs one border convention across
+/// all of them, and it picked replication.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MedianRows<'a> {
     pub(crate) above: Option<&'a [f32]>,
@@ -136,7 +135,6 @@ pub(crate) mod internals {
     use crate::star_detection::median_filter::MedianRows;
 
     impl<'a> MedianRows<'a> {
-        /// Row `y` of `pixels` and its neighbours.
         pub(crate) fn of(pixels: &'a Buffer2<f32>, y: usize) -> Self {
             Self {
                 above: y.checked_sub(1).map(|above| pixels.row(above)),

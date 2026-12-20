@@ -60,8 +60,8 @@ pub(crate) mod gpu {
 
     use crate::gpu::Gpu;
 
-    /// Share the roughly two-second GPU initialization across tests. The first caller reports an
-    /// unavailable adapter on stderr so a skipped test stays visible.
+    /// Shares the roughly two-second GPU initialization across tests. The first caller
+    /// reports an unavailable adapter on stderr so a skipped test stays visible.
     pub(crate) fn test_gpu() -> Option<&'static Gpu> {
         static TEST_GPU: OnceLock<Option<Gpu>> = OnceLock::new();
         TEST_GPU

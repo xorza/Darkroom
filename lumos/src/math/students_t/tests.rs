@@ -15,7 +15,6 @@ fn df(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()
 }
 
-/// `P(|T| > t)` at `n` degrees, out of its log.
 fn two_sided_tail(n: u32, t: f64) -> f64 {
     Point::new(f64::from(n), t.libm_ln())
         .ln_two_sided_tail(density_scale(n).libm_ln())

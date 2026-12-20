@@ -32,7 +32,7 @@ pub trait U16x16: Copy + Debug + Add<Output = Self> {
 
     /// `self`'s lanes, then `high`'s, each in `[0, 255]`, as bytes. A lane outside it breaks the
     /// contract, which `Portable` asserts in a debug build; the other Isas then give an unspecified
-    /// value. Each Isa narrows with its cheapest instruction.
+    /// value.
     fn narrow_u8(self, high: Self) -> Self::U8;
 
     fn store(self, lanes: &mut [u16; U16_LANES]);

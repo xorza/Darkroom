@@ -1,4 +1,4 @@
-//! Lumos - Astronomical image processing library.
+//! Lumos: astronomical image processing.
 //!
 //! The pipeline stages, in the order a set of sub-exposures passes through them:
 //!

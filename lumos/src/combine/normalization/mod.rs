@@ -1,21 +1,19 @@
 //! Putting every frame on one photometric scale before they are combined.
 //!
 //! Frames of the same field differ in sky level and transparency, so combining them raw would let
-//! the brightest dominate and turn rejection into a vote about exposure rather than about
-//! outliers. Each frame gets an affine `gain`/`offset` per slot — a channel, or a color of a
-//! mosaic, whose colors drift apart over a session of twilight flats — measured against a
-//! reference, the least noisy of the set as recorded, then re-expressed on the frame least noisy
-//! once normalized, whose scale the stack states; the combine applies it as it gathers.
+//! the brightest dominate and turn rejection into a vote about exposure. Each frame gets an affine
+//! `gain`/`offset` per slot (a channel, or a color of a mosaic, whose colors drift apart over a
+//! session of twilight flats), measured against the reference, the least noisy frame as recorded,
+//! then re-expressed on the frame least noisy once normalized, whose scale the stack states. The
+//! combine applies it as it gathers.
 //!
-//! `Normalization::Global` fits every frame's gain against the reference by
-//! [`photometric_gain`]'s errors-in-variables fit over paired pixels, and its offset from the two
-//! medians. `Normalization::Multiplicative` takes the ratio of medians. A slot is measured over
-//! its own pixels — a color over its photosites — and coverage narrows them: frames that each
-//! cover every pixel are measured over all of them, and when any frame contributes at only some
-//! pixels — a warp's edge, or a source's declared nulls — over [`common_domain`], the pixels every
-//! frame reached. Frames gathered in each channel by their own rule, a drizzle of mosaics, are
-//! measured pair by pair against the reference, or one by one when some pair shares no pixel —
-//! see [`FrameNorm::measure`].
+//! `Normalization::Global` fits each frame's gain against the reference by [`photometric_gain`]'s
+//! errors-in-variables fit over paired pixels, and its offset from the two medians.
+//! `Normalization::Multiplicative` takes the ratio of medians. A slot is measured over its own
+//! pixels (a color over its photosites), narrowed by coverage: over all pixels when every frame
+//! covers them, else over [`common_domain`], the pixels every frame reached. Frames gathered in
+//! each channel by their own rule, a drizzle of mosaics, are measured pair by pair against the
+//! reference, or one by one when some pair shares no pixel; see [`FrameNorm::measure`].
 
 pub(crate) mod common_domain;
 mod fit_scratch;
@@ -176,16 +174,15 @@ fn domain_maps(frames: &[StoredFrame]) -> Vec<DomainMap> {
         .collect()
 }
 
-/// Re-express `norms`, fitted against frame `fitted`, on the frame least noisy once normalized —
-/// the lowest mean of `(gain·σ)²` over its slots, the first on a tie — and return it.
+/// Re-expresses `norms`, fitted against frame `fitted`, on the frame least noisy once normalized
+/// (the lowest mean of `(gain·σ)²` over its slots, the first on a tie) and returns it.
 ///
-/// The fit's reference is the least noisy frame as recorded, before the frames share a scale, so a
-/// frame thin cloud dimmed qualifies: its sky's noise fell with its signal, and its norm then
-/// multiplies both back. The stack takes its photometric scale from the reference, so it takes it
-/// from the frame whose scale holds its signal best. Frame `k`'s norm `y = g_k·x + o_k` is inverted
-/// on each: `g_i' = g_i/g_k` and `o_i' = (o_i − o_k)/g_k`, in f64 and rounded once, and frame `k`
-/// becomes the identity. The rejection and the weights see every frame scaled alike, so only the
-/// level the stack states moves.
+/// The fit's reference is the least noisy frame as recorded, so a frame thin cloud dimmed
+/// qualifies: its sky's noise fell with its signal, and its norm then multiplies both back. The
+/// stack takes its photometric scale from the frame whose scale holds its signal best. Frame `k`'s
+/// norm `y = g_k·x + o_k` is inverted on each: `g_i' = g_i/g_k` and `o_i' = (o_i − o_k)/g_k`, in
+/// f64 and rounded once, and frame `k` becomes the identity. Rejection and weights see every frame
+/// scaled alike, so only the level the stack states moves.
 fn rebase_on_least_noisy(norms: &mut [FrameNorm], frames: &[StoredFrame], fitted: usize) -> usize {
     let normalized_variance = |(norm, frame): (&FrameNorm, &StoredFrame)| {
         norm.slots

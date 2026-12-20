@@ -6,7 +6,6 @@ use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::demosaic::mosaic_view::MosaicPattern;
 use glam::USizeVec2;
 
-/// The Bayer CFA phase: how the 2x2 pattern of color filters sits on the sensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BayerPattern {
     /// RGGB: Red at (0,0), Green at (0,1) and (1,0), Blue at (1,1)
@@ -27,10 +26,8 @@ impl MosaicPattern for BayerPattern {
 }
 
 impl BayerPattern {
-    /// The four phases, in `BAYERPAT` spelling order.
     pub const ALL: [Self; 4] = [Self::Rggb, Self::Bggr, Self::Grbg, Self::Gbrg];
 
-    /// The FITS `BAYERPAT` value for this phase.
     pub const fn bayerpat(self) -> &'static str {
         match self {
             Self::Rggb => "RGGB",
@@ -42,10 +39,9 @@ impl BayerPattern {
 
     /// The phase a FITS `BAYERPAT` value names, in any case and with blanks around it.
     ///
-    /// `"TRUE"` is not a phase. Some writers put a boolean there — "yes, this frame is mosaiced" —
-    /// and say nothing about which of the four phases it carries, so it is `None` like any other
-    /// value; the FITS loader then takes the phase from `FitsLoadConfig::unstated_bayer_pattern`
-    /// or refuses the frame rather than guess.
+    /// `"TRUE"` is not a phase: some writers put a boolean there and say nothing about which phase
+    /// it carries, so it is `None` and the FITS loader takes the phase from
+    /// `FitsLoadConfig::unstated_bayer_pattern` or refuses the frame rather than guess.
     pub fn from_bayerpat(s: &str) -> Option<Self> {
         let s = s.trim();
         Self::ALL
@@ -57,8 +53,8 @@ impl BayerPattern {
     ///
     /// What a `BOTTOM-UP` FITS needs when its height is **even**: `BAYERPAT` describes the top-down
     /// image, and reversing an even number of rows lands every row on the opposite phase. An odd
-    /// height leaves the phases where they were, so the caller must not flip there; see
-    /// `read_cfa` in the FITS metadata reader, which is where that parity is checked.
+    /// height leaves the phases where they were, so the caller must not flip there (see `read_cfa`
+    /// in the FITS metadata reader).
     #[must_use]
     pub const fn flip_vertical(self) -> Self {
         match self {
@@ -80,7 +76,6 @@ impl BayerPattern {
         }
     }
 
-    /// The color of the photosite at `pos`.
     #[inline(always)]
     pub const fn color_at(&self, pos: USizeVec2) -> CfaColor {
         use CfaColor::{Blue, Green, Red};

@@ -29,10 +29,8 @@ use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 use crate::gui::pane::graph_ui::wid;
 
-/// The step a knob turned with Shift rounds to, in degrees, as design tools snap.
 const SNAP_DEGREES: f32 = 15.0;
 
-/// The ties' own gesture, the knob drag that turns one.
 #[derive(Default, Debug)]
 pub(crate) struct TieWidgets {
     knob: Option<KnobDrag>,
@@ -56,7 +54,6 @@ pub(crate) struct TiePass<'a, 't> {
     pub(crate) line: &'a mut TieProbe<'t>,
 }
 
-/// Whether a knob turned with Shift snaps to [`SNAP_DEGREES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AngleSnap {
     Free,
@@ -64,7 +61,6 @@ pub(crate) enum AngleSnap {
 }
 
 impl TieWidgets {
-    /// Drop the knob in flight.
     pub(crate) const fn reset(&mut self) {
         self.knob = None;
     }
@@ -73,7 +69,7 @@ impl TieWidgets {
         self.knob.is_some()
     }
 
-    /// Pre-record: turn a held knob's band to the pointer. The frames of one knob drag fold into
+    /// Pre-record: turns a held knob's band to the pointer. The frames of one knob drag fold into
     /// one undo entry; Esc puts the angle back.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
         let ctx = stage.ctx;
@@ -120,7 +116,6 @@ impl TieWidgets {
         }
     }
 
-    /// A knob's left edges: its double-click frees the angle, and its drag latches the turn.
     pub(crate) fn act_on_knob(
         &mut self,
         tie: TieId,
@@ -154,9 +149,9 @@ impl TieWidgets {
 }
 
 impl TiePass<'_, '_> {
-    /// Paint each band with a strand on screen and record its targets: the hover and press
-    /// target, and on a selected tie its knob. Runs after the wires and before the node bodies,
-    /// so a body covers a band as it covers wires, and wins a press over it.
+    /// Paints each band with a strand on screen and records its targets: the hover and press
+    /// target, and on a selected tie its knob. Runs after the wires and before the node bodies, so
+    /// a body covers a band as it covers wires, and wins a press over it.
     pub(crate) fn record(&mut self, ui: &mut Ui) {
         let draw_ctx = self.draw_ctx;
         let (theme, graph) = (draw_ctx.theme(), draw_ctx.graph_ctx().graph());
@@ -202,7 +197,6 @@ impl TiePass<'_, '_> {
     }
 }
 
-/// Record the knob of a selected tie, whose edges [`TieWidgets::act_on_knob`] reads.
 fn record_knob(ui: &mut Ui, graph: GraphId, tie: TieId, center: Vec2) {
     Panel::zstack()
         .id(wid::tie_knob(graph, tie))

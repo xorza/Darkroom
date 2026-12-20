@@ -8,10 +8,7 @@ use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use common::USize2;
 
-/// A Fujifilm X-Trans color layout: 8 red, 20 green and 8 blue, every green with as many red as
-/// blue neighbours.
-///
-/// The one X-Trans fixture, shared by the demosaic, defect-map and cosmic-ray tests and benches.
+/// A Fujifilm X-Trans color layout, the one X-Trans fixture of the tests and benches.
 pub(crate) const XTRANS_PATTERN: XTransPattern = match XTransPattern::new([
     [1, 1, 0, 1, 1, 2],
     [1, 1, 2, 1, 1, 0],
@@ -24,13 +21,11 @@ pub(crate) const XTRANS_PATTERN: XTransPattern = match XTransPattern::new([
     Err(_) => panic!("the X-Trans fixture is a valid layout"),
 };
 
-/// A `CfaImage` over raw pixel data of `size` and `cfa_type`.
 pub(crate) fn make_cfa(size: USize2, pixels: Vec<f32>, cfa_type: CfaType) -> CfaImage {
     cfa_from_plane(Buffer2::new(size, pixels), cfa_type)
 }
 
-/// Wrap an already-built plane. The plane carries its own dimensions, so unlike [`make_cfa`] this
-/// needs no `size` and copies nothing.
+/// Wrap an already-built plane, which carries its own size, without a copy.
 pub(crate) fn cfa_from_plane(data: Buffer2<f32>, cfa_type: CfaType) -> CfaImage {
     CfaImage::from_plane(data, cfa_type, ImageMetadata::default())
 }

@@ -1,8 +1,8 @@
 //! A light warped onto the reference, as the warp stage warps every light into the buffers it
 //! keeps from frame to frame, with the coverage and confidence the combine reads: a mono light
-//! under every interpolation method, and a demosaiced one under the default Lanczos-3, through the
-//! similarity registration fits and through the same with its SIP correction; and a mono light
-//! whose calibration flagged its star cores and its defects, under Lanczos-3.
+//! under every interpolation method, a demosaiced one under the default Lanczos-3, each through the
+//! similarity registration fits and through the same with its SIP correction, and a mono light
+//! whose calibration flagged its star cores and defects, under Lanczos-3.
 
 use std::cell::OnceCell;
 
@@ -108,7 +108,6 @@ const DEFECT_SPACING: u64 = 1000;
 /// Where the scene's brightest stars clip.
 const SATURATION: f32 = 0.8;
 
-/// The bench id's name for `method`.
 const fn name(method: InterpolationMethod) -> &'static str {
     match method {
         InterpolationMethod::Nearest => "nearest",
@@ -120,7 +119,6 @@ const fn name(method: InterpolationMethod) -> &'static str {
     }
 }
 
-/// `light` warped by `transform`, sampled by `method`.
 #[derive(Debug, Clone, Copy)]
 struct WarpCase<'a> {
     light: &'a LinearImage,

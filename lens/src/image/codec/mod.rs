@@ -21,7 +21,7 @@ const VERSION: u32 = 7;
 /// Channel count and sample type, then the width, the height and the record's length as
 /// little-endian `u64`s.
 const HEADER_LEN: u64 = 2 + 8 + 8 + 8;
-/// How many bytes of a plane cross between `f32`s and the stream at once.
+/// Bytes of a plane crossing between `f32`s and the stream at once.
 const PLANE_CHUNK: usize = 16 * 1024;
 
 #[derive(Debug)]
@@ -33,11 +33,9 @@ struct ImageRecord<'a> {
     order: SampleOrder,
     metadata: Cow<'a, ImageMetadata>,
     flat_gain: Option<Cow<'a, FlatGain>>,
-    /// Whether the flag plane follows the samples.
     flagged: bool,
 }
 
-/// How the samples follow the record.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 enum SampleOrder {
     /// One plane after another, as little-endian `f32`s.
@@ -221,7 +219,6 @@ fn read_planes(reader: &mut dyn Read, desc: InterleavedDesc) -> Result<PlanarIma
     Ok(PlanarImage::from_planar_channels(planar_desc, planes))
 }
 
-/// The header for an image of `desc`, whose record is `record_len` bytes.
 fn header(desc: InterleavedDesc, record_len: usize) -> [u8; HEADER_LEN as usize] {
     let mut header = [0; HEADER_LEN as usize];
     header[0..2].copy_from_slice(&format_bytes(desc.color_format()));
@@ -235,7 +232,6 @@ fn extent(len: usize) -> u64 {
     u64::try_from(len).expect("an extent fits u64")
 }
 
-/// One plane as little-endian `f32`s, a `chunk` at a time.
 fn write_plane(writer: &mut dyn Write, plane: &[f32], chunk: &mut [u8]) -> io::Result<()> {
     for samples in plane.chunks(PLANE_CHUNK / size_of::<f32>()) {
         let (words, _) = chunk.as_chunks_mut::<{ size_of::<f32>() }>();

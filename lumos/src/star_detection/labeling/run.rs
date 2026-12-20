@@ -12,9 +12,7 @@ use crate::star_detection::star_detection_config::extraction_config::Connectivit
 /// A horizontal run of foreground pixels.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Run {
-    /// The first x of the run.
     pub(super) start: u32,
-    /// One past the last x of the run.
     pub(super) end: u32,
     /// The provisional label.
     pub(super) label: u32,

@@ -48,8 +48,8 @@ fn measure(values: &[f64], radius: usize, psf_sigma: f64) -> Roundness {
 }
 
 /// photutils' `roundness2` and `roundness1` of the same stamps' DAOFIND cutouts, from its marginal
-/// fit and its quadrant slices reproduced in numpy over f64. Ours are f32, so they agree to its rounding: a
-/// half ulp under 1 is 6e-8.
+/// fit and quadrant slices reproduced in numpy over f64. Ours are f32, so they agree to its
+/// rounding: a half ulp under 1 is 6e-8.
 const PHOTUTILS_F32: f32 = 1e-7;
 
 /// A round star reads 0 on both when centred. Off the centre both read the phase, to second order

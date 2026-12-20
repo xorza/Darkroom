@@ -5,11 +5,9 @@ use std::str::FromStr;
 use lumos::{ColorMode, FrameDescError, OpError, Stretch, StretchMethod};
 use scenarium::{DataType, EnumId};
 
-/// The id of [`DisplayStretch`]'s enum type, which saved documents name: fixed for the life of
-/// the type.
+/// The id of [`DisplayStretch`]'s enum type, which saved documents name.
 pub const DISPLAY_STRETCH_TYPE_ID: EnumId = EnumId::literal("a2400ac8-e657-4a83-8382-ea9b36c15b0c");
 
-/// The data type of a port that takes a [`DisplayStretch`].
 pub const DISPLAY_STRETCH_DATA_TYPE: DataType = DataType::Enum(DISPLAY_STRETCH_TYPE_ID);
 
 /// How a picture of an image maps its samples to the screen; it never changes them. A linear
@@ -23,7 +21,6 @@ pub const DISPLAY_STRETCH_DATA_TYPE: DataType = DataType::Enum(DISPLAY_STRETCH_T
 /// it; an Auto Stretch node before each preview, which puts a display choice into the pipeline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DisplayStretch {
-    /// As the samples are.
     #[default]
     Linear,
     /// Through [`DisplayStretch::AUTO`], lumos's screen-transfer stretch.

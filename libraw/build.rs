@@ -30,8 +30,8 @@ fn compile(root: &Path) {
         root.display()
     );
     sources.sort();
-    // Not part of LibRaw: the accessors for state its C API does not expose. Compiled with it, so
-    // it sees the same headers and defines.
+    // Not part of LibRaw: accessors for state its C API does not expose, compiled with it to see
+    // the same headers and defines.
     sources.push(PathBuf::from("shim/internal.cpp"));
 
     let mut build = cc::Build::new();
@@ -46,8 +46,8 @@ fn compile(root: &Path) {
         // (<https://github.com/llvm/llvm-project/issues/91824>). Cost: possibly slower float code on
         // aarch64. MSVC takes no such flag, and x64 has no FMA to fuse with here.
         .flag_if_supported("-ffp-contract=off")
-        // The decoders at full optimization in every profile, so a dev build decodes at the speed
-        // a release does, while the crate's own Rust keeps its profile's level.
+        // The decoders at full optimization in every profile; the crate's own Rust keeps its
+        // profile's level.
         .opt_level(3)
         .warnings(false)
         .extra_warnings(false);
@@ -55,10 +55,9 @@ fn compile(root: &Path) {
         build.define(define, None);
     }
     build.include(zlib_include());
-    // LibRaw parallelizes its tiled decoders — Canon CR3, compressed Fuji, Panasonic v8 — under
-    // OpenMP alone, which it enables wherever the compiler defines `_OPENMP`. A toolchain without
-    // a runtime builds them single-threaded, silently: Cargo replays a path dependency's
-    // `cargo::warning` on every build, fresh ones included, and `libraw::OPENMP` states the
+    // LibRaw parallelizes its tiled decoders (Canon CR3, compressed Fuji, Panasonic v8) under
+    // OpenMP alone. A toolchain without a runtime builds them single-threaded, silently: Cargo
+    // replays a path dependency's `cargo::warning` on every build, so `libraw::OPENMP` states the
     // outcome at run time instead.
     let openmp = OpenMp::find(&build);
     if let Some(openmp) = &openmp {
@@ -75,12 +74,10 @@ fn compile(root: &Path) {
             Runtime::Implicit => {}
             Runtime::Shared(library) => println!("cargo::rustc-link-lib={library}"),
             Runtime::Static { archive, header } => {
-                // A runtime removed or upgraded reruns the script. One installed after the build
-                // is not seen until a forced rebuild (`cargo clean -p libraw`): watching its path
-                // before it exists would rerun the script, and so recompile LibRaw, on every
-                // build, as Cargo reruns a script while a watched path is missing
-                // (<https://github.com/rust-lang/cargo/issues/4076>). pkg-config and openssl-sys
-                // likewise see no later install.
+                // A runtime installed after the build is not seen until `cargo clean -p libraw`:
+                // watching a missing path reruns the script, and so recompiles LibRaw, on every
+                // build (<https://github.com/rust-lang/cargo/issues/4076>). pkg-config and
+                // openssl-sys likewise see no later install.
                 for file in [&header, &archive] {
                     println!("cargo::rerun-if-changed={}", file.display());
                 }
@@ -95,7 +92,6 @@ fn compile(root: &Path) {
 /// How this toolchain compiles OpenMP, and the runtime the final link needs for it.
 #[derive(Debug)]
 struct OpenMp {
-    /// For every translation unit.
     flags: Vec<String>,
     runtime: Runtime,
 }
@@ -157,8 +153,8 @@ impl OpenMp {
         openmp.links(&compiler).then_some(openmp)
     }
 
-    /// Whether `compiler` compiles and links a program calling the runtime under these flags: the
-    /// flag alone can pass where the runtime is missing, and the link would then fail later.
+    /// Whether `compiler` compiles and links a program calling the runtime under these flags; the
+    /// flag alone can pass where the runtime is missing.
     fn links(&self, compiler: &cc::Tool) -> bool {
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
         let probe = out.join("openmp_probe.cpp");
@@ -192,9 +188,8 @@ fn zlib_include() -> PathBuf {
     PathBuf::from(env::var_os("DEP_Z_INCLUDE").expect("libz-sys states its include directory"))
 }
 
-/// Every translation unit of the library, which is every `.cpp` under `src/` except the `*_ph.cpp`
-/// placeholders: those stub out the processing stages for stripped builds and define the same
-/// symbols as the real ones.
+/// Every `.cpp` under `src/` except the `*_ph.cpp` placeholders, which stub out processing stages
+/// and define the same symbols as the real ones.
 fn collect_sources(dir: &Path, sources: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("readable LibRaw source directory") {
         let path = entry.expect("readable directory entry").path();

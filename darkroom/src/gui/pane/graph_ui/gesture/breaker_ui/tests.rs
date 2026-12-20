@@ -5,18 +5,15 @@ use crate::core::document::internals::DocumentFixture;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 
-/// The breaker cuts a node where the document says it is, not where it last painted.
-///
-/// The two rects are one frame apart whenever something (an undo, say) moves a node out from
-/// under a live gesture, as `NodeCtx::pos` is mirrored pre-record while the body's own arranged
-/// rect is still last frame's. Scribble over empty canvas, move the node onto the scribble
-/// mid-gesture, release: the cut lands only if the probe reads the same `node_world_rect` the
-/// cull and the rubber band do, not one derived off `response_for(wid::body(GraphId::Main, ..))`.
+/// The breaker cuts a node where the document says it is, not where it last painted. The two
+/// rects are one frame apart when something (an undo, say) moves a node under a live gesture, as
+/// `NodeCtx::pos` is mirrored pre-record while the body's arranged rect is still last frame's.
+/// The cut lands only if the probe reads the same `node_world_rect` the cull and the rubber band
+/// do.
 #[test]
 fn the_breaker_cuts_a_node_at_its_current_position_not_its_last_painted_one() {
     use palantir::PointerButton;
 
-    // A short vertical stroke over empty canvas, well clear of where the node starts.
     const SCRIBBLE_FROM: Vec2 = Vec2::new(600.0, 600.0);
     const SCRIBBLE_TO: Vec2 = Vec2::new(600.0, 420.0);
 
@@ -30,7 +27,6 @@ fn the_breaker_cuts_a_node_at_its_current_position_not_its_last_painted_one() {
         "the scribble must start out clear of the node, else the move proves nothing"
     );
 
-    // Right-drag over empty canvas, nowhere near the node, so nothing is marked.
     h.ui.press(SCRIBBLE_FROM, PointerButton::Right);
     h.ui.drag_to(SCRIBBLE_TO);
     let scribbling = h.frame();
@@ -39,8 +35,8 @@ fn the_breaker_cuts_a_node_at_its_current_position_not_its_last_painted_one() {
         "a scribble in flight severs nothing until release: {scribbling:?}"
     );
 
-    // Move the node onto the scribble, centered on its far end: the document says it is here
-    // while its arranged rect still says it is back there.
+    // Move the node onto the scribble's far end: the document says it is here while its arranged
+    // rect still says it is back there.
     h.document_mut()
         .main_view
         .node_placements
@@ -68,8 +64,8 @@ fn the_breaker_cuts_a_node_it_crossed_after_a_pan_moves_it_out_of_view() {
     h.prime(2);
     let body = h.node_rect(node);
 
-    // A stroke across the node's middle, left of it to right of it: it latches where the drag
-    // starts, and each later frame extends it to the pointer.
+    // A stroke across the node's middle: it latches where the drag starts, and each later frame
+    // extends it to the pointer.
     let y = body.center().y;
     let start = Vec2::new(body.min.x - 40.0, y);
     h.ui.press(start, PointerButton::Right);
@@ -78,7 +74,6 @@ fn the_breaker_cuts_a_node_it_crossed_after_a_pan_moves_it_out_of_view() {
     h.ui.drag_to(Vec2::new(body.min.x + body.size.w + 40.0, y));
     assert!(h.frame().is_empty(), "nothing is cut before the release");
 
-    // Pan the canvas far enough that the node and the stroke's segment over it leave the view.
     h.document_mut().main_view.viewport.pan += Vec2::new(-5000.0, 0.0);
     h.frame();
     assert!(
@@ -94,8 +89,7 @@ fn the_breaker_cuts_a_node_it_crossed_after_a_pan_moves_it_out_of_view() {
     );
 }
 
-/// A wire the scribble crossed stays cut when the canvas pans it out of view before the release,
-/// as a node does.
+/// A wire the scribble crossed stays cut when the canvas pans it out of view before the release.
 #[test]
 fn the_breaker_cuts_a_wire_it_crossed_after_a_pan_moves_it_out_of_view() {
     use palantir::PointerButton;
@@ -111,7 +105,6 @@ fn the_breaker_cuts_a_wire_it_crossed_after_a_pan_moves_it_out_of_view() {
         .graphs
         .main_mut()
         .set_input_binding(input, Binding::wire(producer, PortId::new(1)));
-    // Far apart, so the stroke down the wire's middle starts and ends on bare canvas.
     fixture
         .document
         .main_view
@@ -123,8 +116,8 @@ fn the_breaker_cuts_a_wire_it_crossed_after_a_pan_moves_it_out_of_view() {
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
 
-    // Down past the wire's middle, where a cubic with mirrored handles passes; 3 px off it, as
-    // the middle is one of the curve's samples, where the crossing test reads touching as missing.
+    // Down past the wire's middle, where a cubic with mirrored handles passes; 3 px off it, as the
+    // middle is one of the curve's samples, where the crossing test reads touching as missing.
     let middle = (h.port_center(PortRef::output(producer, PortId::new(1)))
         + h.port_center(PortRef::input(consumer, PortId::new(1))))
         * 0.5
@@ -148,9 +141,9 @@ fn the_breaker_cuts_a_wire_it_crossed_after_a_pan_moves_it_out_of_view() {
     );
 }
 
-/// A release that cuts a node drops the cuts of its own inputs: the removal takes its wires, so
-/// a separate unbind of one would only add history. A stroke down across the wire into the
-/// consumer's body cuts the consumer alone.
+/// A release that cuts a node drops the cuts of its own inputs: the removal takes its wires, so a
+/// separate unbind would only add history. A stroke across the wire into the consumer's body cuts
+/// the consumer alone.
 #[test]
 fn a_cut_node_takes_the_cuts_of_its_own_inputs() {
     use palantir::PointerButton;
@@ -175,7 +168,7 @@ fn a_cut_node_takes_the_cuts_of_its_own_inputs() {
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
 
-    // 3 px off the wire's middle, which is one of its samples: see the wire test above.
+    // 3 px off the wire's middle, a curve sample: see the wire test above.
     let middle = (h.port_center(PortRef::output(producer, PortId::new(1)))
         + h.port_center(PortRef::input(consumer, PortId::new(1))))
         * 0.5

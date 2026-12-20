@@ -4,12 +4,12 @@
 //!
 //! A snapshot pins what the code does, not what is right. A change that moves one states why;
 //! one that moves without a stated reason is a regression until shown otherwise. The comparison
-//! demands the same bits on every system, which holds a result to the one behavior every system
-//! owes (`AGENTS.md`): [`common::Libm`] takes the transcendental functions out of the platform's C
-//! library, and each CI lane compares with one committed reference. Refused: a tolerance of 8 ulps
-//! for that library's rounding, which hid a difference between systems that a threshold can turn
-//! into another decision. Cost: a Rust or `libm` update that moves a bit writes the references
-//! anew, which moves the version of each cache hashing one in: the decodes' and the master stack's.
+//! demands the same bits on every system (`AGENTS.md`): [`common::Libm`] takes the transcendental
+//! functions out of the platform's C library, and each CI lane compares with one committed
+//! reference. Refused: a tolerance of 8 ulps for that library's rounding, which hid differences
+//! between systems that a threshold can turn into another decision. Cost: a Rust or `libm` update
+//! that moves a bit writes the references anew, which moves the version of each cache hashing
+//! one in: the decodes' and the master stack's.
 
 mod snapshot;
 
@@ -64,7 +64,6 @@ fn image_snapshot(snapshot: &mut Snapshot, name: &str, image: &LinearImage) {
     }
 }
 
-/// The star field every stage after decoding starts from.
 fn field() -> LinearImage {
     star_field(USize2::new(192, 192), 40, 0x5EED).image
 }
@@ -78,8 +77,7 @@ fn warped(image: &LinearImage, transform: Transform) -> WarpResult {
     WarpConfig::default().warp(image, &WarpTransform::from(transform))
 }
 
-/// A decoded mosaic as a kept cache holds it: its plane, the flags its decoder set, and its
-/// quantization σ, so a change to any of the three moves its reference.
+/// A decoded mosaic as a kept cache holds it: plane, decoder flags and quantization σ.
 fn cfa_snapshot(snapshot: &mut Snapshot, name: &str, cfa: &CfaImage) {
     let flags = cfa.flags();
     snapshot.plane(&format!("{name} plane"), cfa.data()).digest(
@@ -440,7 +438,7 @@ fn stretch_snapshot() {
     snapshot.check("stretch");
 }
 
-/// The first RAW light of the dataset, decoded to its CFA plane — see [`cfa_snapshot`].
+/// The first RAW light of the dataset, decoded to its CFA plane; see [`cfa_snapshot`].
 #[cfg(feature = "real-data")]
 #[test]
 fn raw_decode_snapshot() {

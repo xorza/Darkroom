@@ -1,6 +1,5 @@
 //! The small-sample variance of the median of normal samples.
 
-/// The largest sample count [`median_variance_factor`] answers for.
 pub(crate) const MAX_SAMPLES: usize = 32;
 
 /// `n · Var(median)` of `n` unit-normal samples, `n` from 1, to nine digits: the factor a mean's

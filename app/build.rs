@@ -1,16 +1,12 @@
-//! Embed the Windows application icon into the executable, reserve its main thread stack, and
-//! record the commit the binary is built from.
+//! Embeds the Windows icon, reserves the main thread stack, and records the commit built from.
 //!
-//! For a Windows target, compiles `darkroom/assets/icons/darkroom.ico` into the `.exe` as a Win32
-//! resource so Explorer, the taskbar, and Alt-Tab show the app icon. The target is read from
-//! `CARGO_CFG_TARGET_OS`: a build script runs on the host, so its own `cfg(windows)` is the
-//! host's, as winresource's README warns. A build from another host needs the resource compiler
-//! winresource names: `llvm-rc` for MSVC, MinGW's `windres` for GNU. The in-window title-bar icon
-//! is set separately at runtime — see `load_icon` in `darkroom/src/lib.rs`.
+//! The target is read from `CARGO_CFG_TARGET_OS`: a build script runs on the host, so its own
+//! `cfg(windows)` is the host's, as winresource's README warns. A build from another host needs
+//! the resource compiler winresource names: `llvm-rc` for MSVC, MinGW's `windres` for GNU. The
+//! title-bar icon is set at runtime, see `load_icon` in `darkroom/src/lib.rs`.
 //!
-//! The commit, and whether the tree differed from it, lets `darkroom_open` say when a running
-//! server is older than the source. The script reruns when the checkout moves or any workspace
-//! source changes, so the record follows an edit as the binary does.
+//! The commit and whether the tree differed let `darkroom_open` say when a running server is
+//! older than the source. The script reruns when the checkout or any workspace source changes.
 
 #![expect(
     clippy::disallowed_types,
@@ -42,13 +38,12 @@ fn embed_icon() {
         .expect("embed darkroom.ico into the Windows executable");
 }
 
-/// Reserve the 8 MiB main thread stack Linux and macOS commonly give, where the Windows linker's
+/// Reserve the 8 MiB main thread stack Linux and macOS give, where the Windows linker's
 /// default is 1 MB
 /// ([thread stack size](https://learn.microsoft.com/en-us/windows/win32/procthread/thread-stack-size)).
-/// Rust does not set the main thread's stack, and no test runs on it, as `libtest` runs each on a
-/// spawned thread; `tests/main_stack.rs` reads the reserve the binary states. Slint and Zed's
-/// storybook crate reserve the same. Refused: a spawned thread for the whole app, which AppKit
-/// refuses on macOS, so two routes would remain.
+/// Rust does not set the main thread's stack, and `libtest` runs tests on spawned threads, so
+/// `tests/main_stack.rs` reads the reserve the binary states. Slint and Zed's storybook crate
+/// reserve the same. Refused: a spawned thread for the whole app, which AppKit refuses on macOS.
 fn reserve_main_stack() {
     let reserve =
         if env::var("CARGO_CFG_TARGET_ENV").expect("cargo states the target env") == "msvc" {
@@ -76,10 +71,8 @@ fn record_build() {
     }
 }
 
-/// What the binary is built from: the root manifest and lockfile, and everything in each crate
-/// folder at the root, members and submodules alike, sources and the assets they include. Found
-/// rather than listed, so a new crate is watched without an edit here; a `target` folder, which
-/// every build changes, is never among them.
+/// What the binary is built from: the root manifest and lockfile, and every crate folder at the
+/// root, sources and included assets. Found rather than listed, so a new crate is watched.
 fn sources(root: &Path) -> Vec<PathBuf> {
     let mut sources = vec![root.join("Cargo.toml"), root.join("Cargo.lock")];
     for folder in entries(root) {
@@ -90,7 +83,6 @@ fn sources(root: &Path) -> Vec<PathBuf> {
     sources
 }
 
-/// The entries of `dir`, but for `target` and the hidden ones.
 fn entries(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();

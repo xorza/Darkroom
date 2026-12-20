@@ -8,12 +8,10 @@ use crate::data::data_type::custom_type::CustomTypeId;
 use crate::exec::cache::disk_store::error::{RemovalError, StoreError};
 use crate::identity::program_id::ProgramId;
 
-/// One node a sweep could not do its work on, named by the id the host asked
-/// in.
+/// One node a sweep could not do its work on, named by the id the host asked in.
 ///
-/// Not a `Result`: a sweep covers many nodes and a failure on one says nothing about the rest, so
-/// the whole sweep runs and hands back what it could not do. Shared by eviction and flush; what
-/// the sweep was *trying* to do is said by the report it arrives in.
+/// Not a `Result`: a failure on one node says nothing about the rest, so the whole sweep runs and
+/// hands back what it could not do. Shared by eviction and flush.
 #[derive(Debug)]
 pub struct CacheNodeFailure {
     pub program_id: ProgramId,
@@ -28,8 +26,8 @@ impl fmt::Display for CacheNodeFailure {
     }
 }
 
-/// Why a sweep could not finish with one node — the store operation it asked
-/// for, still carrying its own cause rather than a rendering of it.
+/// Why a sweep could not finish with one node: the store operation it asked for, with its own
+/// cause.
 #[derive(Debug, thiserror::Error)]
 pub enum CacheNodeError {
     #[error(transparent)]
@@ -38,8 +36,7 @@ pub enum CacheNodeError {
     Store(#[from] StoreError),
 }
 
-/// One node holding a value whose custom type has no registered codec, so the
-/// flush wrote nothing for it and no future flush will either.
+/// One node holding a value whose custom type has no registered codec, so the flush wrote nothing.
 #[derive(Debug)]
 pub struct CacheFlushUnsupported {
     pub program_id: ProgramId,

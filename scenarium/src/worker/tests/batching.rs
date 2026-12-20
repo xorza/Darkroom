@@ -12,9 +12,8 @@ async fn clear_resets_the_execution_graph() {
     w.settle_without_run([WorkerMessage::Clear, fire]).await;
 }
 
-/// Scan-then-commit ordering: `Clear` zeroes the execution graph, `Update`
-/// queues a replacement, and the commit phase applies the update — so the
-/// event still executes.
+/// Scan-then-commit ordering: `Clear` zeroes the execution graph, `Update` queues a replacement,
+/// and the commit applies it, so the event still executes.
 #[tokio::test]
 async fn clear_then_update_in_one_batch_applies_the_update() {
     let mut w = TestWorker::frames();
@@ -64,8 +63,7 @@ async fn every_sync_in_a_batch_fires() {
     }
 }
 
-/// Messages that become ready at the same wake reduce into one batch, so
-/// the superseded update never runs.
+/// Messages ready at the same wake reduce into one batch, so the superseded update never runs.
 #[tokio::test(flavor = "current_thread")]
 async fn messages_ready_at_one_wake_reduce_together() {
     let mut w = TestWorker::printing("first");

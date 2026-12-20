@@ -34,7 +34,6 @@ impl Reversible for SetSubscription {
     }
 
     /// Dropping an event wire on a pin that already carries it lands here.
-    /// The ties change only with the subscription.
     fn is_noop(&self) -> bool {
         self.state.unchanged()
     }

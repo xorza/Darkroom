@@ -73,7 +73,6 @@ use crate::gui::state::preview_store::preview_converter::{self, Card};
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 
-/// The document, from the crate's root.
 const DOCUMENT: &str = "src/gui/app/session/bench.darkroom";
 /// The blend the `drag` scenario moves: on screen at the document's camera, with four wires on it.
 const DRAGGED: NodeId = NodeId::literal("fabb092d-f756-441d-b6f5-1d1e629beda1");
@@ -88,9 +87,7 @@ const ZOOM_IN: f32 = 1.1;
 const FULL_IMAGE_WAIT: Duration = Duration::from_secs(60);
 /// Where the `click` scenario presses, in the canvas: bare, past the toolbar and above the nodes.
 const BARE_CANVAS: Vec2 = Vec2::new(80.0, 20.0);
-/// The value of the text const the `typing` scenario edits.
 const TEXT_CONST: &str = "frameNo_";
-/// Frames each scenario runs before its paint is checked.
 const SETTLE_FRAMES: u32 = 4;
 
 /// What changes between two frames of a scenario.
@@ -144,7 +141,6 @@ struct Editor {
     shared: SharedLibrary,
     preferences: Preferences,
     requests: Requests,
-    /// The document's preview nodes.
     previews: Vec<ProgramId>,
     /// The camera the document was saved with, which the `pan` and `zoom` scenarios move from.
     camera: Viewport,
@@ -154,14 +150,12 @@ struct Editor {
     /// Off once the viewer holds one: the `preview` scenario publishes faster than a conversion
     /// runs, so it times what the viewer shows until its next one lands.
     converts_full: bool,
-    /// The two images the `preview` scenario lands in turn, each converted once
-    /// up front: in production the converter's thread does that, off every
-    /// frame, so a frame here times the landing alone.
+    /// The two images the `preview` scenario lands in turn, converted up front as the converter's
+    /// thread does in production, so a frame times the landing alone.
     converted: [Card; 2],
 }
 
 impl Editor {
-    /// The document over the shipped library, every preview publishing an image.
     fn new() -> Self {
         let runtime = RuntimeLibrary::new(&MlModelPaths::default());
         let open = open_document(&runtime);
@@ -198,8 +192,7 @@ impl Editor {
         }
     }
 
-    /// Land an image on every preview node, as a finished run does once its
-    /// conversions finish.
+    /// Land an image on every preview node, as a finished run does.
     fn publish_previews(&mut self, ui: &Ui) {
         for (idx, node) in self.previews.iter().enumerate() {
             let card = self.converted[idx % 2].clone();
@@ -209,7 +202,6 @@ impl Editor {
         }
     }
 
-    /// Set the editor to frame `n` of `scenario`, through the path production takes.
     fn advance(&mut self, scenario: Scenario, ui: &Ui, n: u32) {
         // One held drag for the whole run, so its frames fold into one undo entry.
         let gesture = GestureId::default().next();
@@ -386,8 +378,8 @@ struct FrameCase {
 }
 
 impl FrameCase {
-    /// Measure the case: build the frame with `build` in the case, run it
-    /// through [`SETTLE_FRAMES`], check its paint, then time frames.
+    /// Build the frame with `build`, run it through [`SETTLE_FRAMES`], check its paint, then time
+    /// frames.
     fn measure<F>(self, group: &mut CaseGroup<'_>, build: impl Fn() -> F)
     where
         F: FnMut(&mut Editor, u32) -> FramePaint,

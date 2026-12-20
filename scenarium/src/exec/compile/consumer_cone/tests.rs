@@ -5,13 +5,12 @@ use crate::identity::program_id::ProgramId;
 use crate::internals::test_graph::compiled::Compiled;
 use crate::internals::test_graph::{NodeSpec, TestGraph};
 
-/// The shared source → sink + unwired `loose` graph, compiled — the three
-/// positions a seed can occupy relative to a consumer edge.
+/// The shared source -> sink + unwired `loose` graph, compiled.
 fn fixture() -> Compiled {
     TestGraph::source_sink_loose().compile()
 }
 
-/// The cone back in the fixture's own names, so an assertion says which nodes were reached.
+/// The cone in the fixture's own names.
 fn reached<'n>(cone: &mut ConsumerCone, f: &'n Compiled, seeds: &[&str]) -> Vec<&'n str> {
     seeded(
         cone,
@@ -20,8 +19,7 @@ fn reached<'n>(cone: &mut ConsumerCone, f: &'n Compiled, seeds: &[&str]) -> Vec<
     )
 }
 
-/// [`reached`] for the seeds a fixture spells as raw ids — the one case a name cannot express: an
-/// id the program never held.
+/// [`reached`] for seeds spelled as raw ids, for an id the program never held.
 fn seeded<'n>(cone: &mut ConsumerCone, f: &'n Compiled, seeds: &[ProgramId]) -> Vec<&'n str> {
     cone.of(
         &f.program,
@@ -34,8 +32,7 @@ fn seeded<'n>(cone: &mut ConsumerCone, f: &'n Compiled, seeds: &[ProgramId]) -> 
     .collect()
 }
 
-/// A seed reaches everything downstream of it, reflexively — and stops at a
-/// node nothing connects to.
+/// A seed reaches everything downstream of it, reflexively, and stops at an unconnected node.
 #[test]
 fn the_cone_reaches_downstream_and_stops() {
     let f = fixture();
@@ -61,9 +58,8 @@ fn the_cone_reaches_downstream_and_stops() {
     );
 }
 
-/// [`CompiledGraph::consumer_cone`] is the same walk answered in the *id* space — what a host
-/// projecting an eviction reads. Ascending indices out of the walk over an id-sorted column mean
-/// ascending ids here.
+/// [`CompiledGraph::consumer_cone`] answers the same walk in the *id* space, ascending as the
+/// column is id-sorted.
 #[test]
 fn the_public_cone_answers_in_id_space() {
     let f = fixture();
@@ -85,8 +81,7 @@ fn the_public_cone_answers_in_id_space() {
     assert!(f.program.consumer_cone(Vec::<ProgramId>::new()).is_empty());
 }
 
-/// The set is the visited mark, so a seed named twice — and a seed already
-/// reachable from another — appears exactly once.
+/// The set is the visited mark: a seed named twice, or reachable from another, appears once.
 #[test]
 fn repeated_and_overlapping_seeds_are_visited_once() {
     let f = fixture();
@@ -95,8 +90,7 @@ fn repeated_and_overlapping_seeds_are_visited_once() {
     assert_eq!(reached(cone, &f, &["source", "sink"]), ["source", "sink"]);
 }
 
-/// Ascending indices out, and the walk assigns them in id order — so the
-/// caller reads the cone in a stable order across compiles of one graph.
+/// Indices ascend in id order, so the cone reads in a stable order across compiles.
 #[test]
 fn the_cone_walks_the_dense_space_in_order() {
     let f = fixture();
@@ -109,9 +103,8 @@ fn the_cone_walks_the_dense_space_in_order() {
     assert!(all.iter().is_sorted());
 }
 
-/// Reuse is the point of holding one: every buffer is refilled per call, so
-/// a second query over a *different* program cannot inherit the first's
-/// edges, run lengths, or visited marks.
+/// Every buffer is refilled per call, so a query over a *different* program cannot inherit the
+/// first's edges, run lengths or visited marks.
 #[test]
 fn a_reused_cone_answers_each_program_from_scratch() {
     let f = fixture();
@@ -119,9 +112,8 @@ fn a_reused_cone_answers_each_program_from_scratch() {
 
     assert_eq!(reached(cone, &f, &["source"]), ["source", "sink"]);
 
-    // A second, *smaller* program with no edge at all — the shrink is the
-    // case leftover runs and marks would survive into. The source must now
-    // reach only itself.
+    // A second, *smaller* program with no edge: the shrink is where leftover runs and marks
+    // would survive. The source must now reach only itself.
     let mut unwired = TestGraph::new();
     unwired.add("source", |n| n.pure().output(DataType::Int));
     unwired.add("sink", NodeSpec::records);

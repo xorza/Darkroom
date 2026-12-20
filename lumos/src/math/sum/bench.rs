@@ -65,7 +65,6 @@ pub(crate) fn atomic(c: &mut Criterion) {
     group.finish();
 }
 
-/// Frame trust factors: positive, and not all equal.
 fn weights(len: usize) -> Vec<f32> {
     (0..len).map(|i| 1.0 + i as f32 * 0.001).collect()
 }

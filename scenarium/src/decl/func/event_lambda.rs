@@ -14,10 +14,9 @@ pub struct EventLambda(Arc<dyn Fn(SharedAnyState) -> EventFires + Send + Sync>);
 /// An event's fires over one event loop, without end.
 ///
 /// A poll of the author's future, made again in one pinned box after each fire: two allocations
-/// for each loop start, none for each fire. Refused: a boxed future for each fire, an allocation at
-/// the event's rate; an author's loop that sends to the worker, which puts the worker's mailbox in
-/// the graph layer; `futures_util::stream::unfold`, a crate to save one allocation for each loop
-/// start.
+/// per loop start, none per fire. Refused: a boxed future per fire, an allocation at the event's
+/// rate; an author's loop that sends to the worker, which puts the worker's mailbox in the graph
+/// layer; `futures_util::stream::unfold`, a crate to save one allocation per loop start.
 pub struct EventFires(Box<PollFire>);
 
 /// Polls the fire under way, starting the next one when none is.

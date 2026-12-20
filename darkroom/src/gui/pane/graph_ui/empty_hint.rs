@@ -9,9 +9,9 @@ use crate::gui::pane::graph_ui::canvas;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
-/// One muted line at the center of `graph`'s pane, `Shift+A or a double-click adds a node`, in
-/// place of a bare grid. It takes no input, so a double-click on it lands on the canvas it names.
-/// Nothing records on the first frame, before the pane has a size to center in.
+/// One muted line at the center of `graph`'s pane, `Shift+A or a double-click adds a node`. It
+/// takes no input, so a double-click on it lands on the canvas it names. Nothing records on the
+/// first frame, before the pane has a size to center in.
 pub(super) fn show(ui: &mut Ui, graph: GraphId, theme: &Theme) {
     let Some(pane) = ui.response_for(canvas::outer_wid(graph)).layout_rect else {
         return;
@@ -32,7 +32,6 @@ pub(super) fn show(ui: &mut Ui, graph: GraphId, theme: &Theme) {
         });
 }
 
-/// The hint's panel in `graph`'s pane.
 pub(crate) fn wid(graph: GraphId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.empty_hint", graph))
 }

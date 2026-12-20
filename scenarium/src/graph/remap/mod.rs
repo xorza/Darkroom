@@ -45,8 +45,7 @@ struct Side(BTreeMap<PortId, Landing>);
 
 impl Side {
     /// Place each of `olds` through `map`: a named port on its new one; an unnamed one on a ghost
-    /// port under its own id, or a minted one where `declared`, the new side, or the map gives
-    /// that id to another port.
+    /// port under its own id, or a minted one where that id is another port's.
     fn of(map: &PortMap, declared: &[PortId], olds: impl IntoIterator<Item = PortId>) -> Self {
         let mut landings: BTreeMap<PortId, Landing> = BTreeMap::new();
         let mut minted: Vec<PortId> = Vec::new();
@@ -291,9 +290,9 @@ impl Remapped {
 
 impl DetachedNode {
     /// This record as `node`, a node of the declaration `after`, its wiring moved through
-    /// `remap` from the declaration `before`: what the map names lands on the new ports, live as
-    /// it was; what it does not becomes a ghost with `before`'s name and type. The wiring the new
-    /// declaration refuses for its type is left for the graph to ghost when it takes the record.
+    /// `remap` from `before`: what the map names lands on the new ports, the rest becomes a ghost
+    /// with `before`'s name and type. Wiring the new declaration refuses for its type is left
+    /// for the graph to ghost.
     #[must_use]
     pub fn remapped(
         self,
@@ -345,9 +344,8 @@ impl DetachedGhost {
 
 impl Graph {
     /// `node_id`, a node or a ghost node, as a node of func `to`, its wiring moved through
-    /// `remap` from `before` to `after`: what a load does with a node of a func the library
-    /// redirects. A ghost node stays one, now of `to` and holding `after`, for the load's next
-    /// steps to attach; the wiring the new declaration refuses is theirs to ghost too.
+    /// `remap` from `before` to `after`. A ghost node stays one, now of `to` and holding
+    /// `after`, for the load's next steps to attach.
     ///
     /// # Panics
     /// If the graph holds neither a node nor a ghost node `node_id`, or it runs no func.
@@ -375,10 +373,9 @@ impl Graph {
     }
 
     /// The record `node_id`, a node or a ghost node, would be as `with`, its wiring moved
-    /// through `remap`, read under `scope`: what the map names lands on the new ports, live
-    /// where the new declaration takes it and a ghost where it does not; what the map does not
-    /// name is a ghost under the name and type the old declaration gave it; and a ghost the new
-    /// declaration takes comes back live. What Replace puts in place of the node it takes out.
+    /// through `remap`, read under `scope`: what the map names lands live where the new
+    /// declaration takes it and as a ghost where it does not, and a ghost the new declaration
+    /// takes comes back live. What Replace puts in place of the node it takes out.
     ///
     /// # Panics
     /// If the graph holds neither a node nor a ghost node `node_id`, or `scope` does not

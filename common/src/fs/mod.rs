@@ -1,6 +1,6 @@
-//! The file system: the one route to it outside `common`, as `clippy.toml` holds. The calls of
-//! `std::fs` and of `std::path::Path` that touch the disk, under their own names; atomic
-//! same-directory publication; and the identity a cache keyed on a file compares.
+//! The file system: the one route to it outside `common`, as `clippy.toml` holds. The disk-touching
+//! calls of `std::fs` and `std::path::Path` under their own names, atomic same-directory
+//! publication, and the identity a cache keyed on a file compares.
 
 pub(crate) mod file_identity;
 pub(crate) mod temp_dir;
@@ -102,9 +102,8 @@ pub fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result
     platform::symlink(original.as_ref(), link.as_ref())
 }
 
-/// A link at `link` to the folder `original`, as `mklink /D` makes one on Windows, where a file
-/// link to a folder cannot be opened as one. Windows makes it only in Developer Mode or for an
-/// elevated process, and fails otherwise.
+/// A link at `link` to the folder `original`, as `mklink /D` makes one on Windows. Windows makes
+/// it only in Developer Mode or for an elevated process, and fails otherwise.
 pub fn symlink_dir(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     platform::symlink_dir(original.as_ref(), link.as_ref())
 }
@@ -136,7 +135,6 @@ pub fn create_new(path: impl AsRef<Path>) -> io::Result<File> {
     File::create_new(path)
 }
 
-/// Whether publishing a file must survive an abrupt system shutdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublicationMode {
     Durable,
@@ -187,8 +185,7 @@ impl Drop for Publication {
 }
 
 /// A file that atomically replaces its destination only when [`commit`](Self::commit) succeeds.
-/// Dropping it removes the temporary file and keeps the existing destination. Readers see either
-/// the previous complete file or the new complete file.
+/// Dropping it removes the temporary and keeps the destination, so readers see a complete file.
 #[derive(Debug)]
 pub struct AtomicFile {
     // The handle must close before `Publication` removes the path on Windows.
@@ -225,7 +222,6 @@ impl AtomicFile {
         }
     }
 
-    /// Publish the completed file at its destination.
     pub fn commit(self) -> io::Result<()> {
         let Self { file, publication } = self;
         publication.commit(file)
@@ -269,7 +265,6 @@ fn temporary_path(destination: &Path) -> io::Result<PathBuf> {
     Ok(destination.with_file_name(temp_name))
 }
 
-/// Publish bytes through a unique same-directory temporary file.
 pub fn publish_bytes(
     path: impl AsRef<Path>,
     bytes: &[u8],

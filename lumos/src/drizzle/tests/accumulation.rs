@@ -21,9 +21,9 @@ use crate::progress::progress_callback::ProgressCallback;
 use crate::registration::distortion::sip::SipModel;
 use crate::registration::distortion::sip::sip_order::SipOrder;
 
-/// At scale 2 and pixfrac 0.8 every cell holds a quarter of exactly one drop (see
-/// `one_bright_pixel_fills_its_own_block`), so a flat frame covers the whole grid at weight 0.25
-/// and reads back exactly, the first and last rows and columns included.
+/// At scale 2 and pixfrac 0.8 every cell holds a quarter of one drop (see
+/// `one_bright_pixel_fills_its_own_block`), so a flat frame reads back exactly at weight 0.25,
+/// edges included.
 #[test]
 fn a_flat_frame_at_scale_2_covers_every_cell() {
     let size = USize2::new(100, 100);
@@ -35,9 +35,8 @@ fn a_flat_frame_at_scale_2_covers_every_cell() {
     assert!(weight_plane(&product).pixels().iter().all(|&w| w == 0.25));
 }
 
-/// No frames is `NoFrames`, and an invalid config — its own, or a manual weight count that is not
-/// the frame count — is refused before the first frame is decoded: the path here does not exist,
-/// so a decode would have reported `ImageLoad` instead.
+/// No frames is `NoFrames`; an invalid config is refused before the first frame is decoded (the
+/// path does not exist, so a decode would report `ImageLoad`).
 #[test]
 fn drizzle_paths_refuses_before_decoding() {
     let result = DrizzleConfig {
@@ -73,9 +72,9 @@ fn drizzle_paths_refuses_before_decoding() {
     assert!(matches!(result.unwrap_err(), DrizzleError::Config(_)));
 }
 
-/// From paths, a drizzle gives what the same frames give in memory once loaded, and with
-/// `keep_cache` reads them back from the decode cache on the next run; a file that does not load is
-/// `ImageLoad`; and the run's token governs the decode — a cancelled run reports `Cancelled`.
+/// From paths, a drizzle matches the in-memory result, `keep_cache` reads frames back from the
+/// decode cache on the next run, an unloadable file is `ImageLoad`, and a cancelled token gives
+/// `Cancelled`.
 #[test]
 fn drizzle_paths_loads_its_frames_under_the_run_token() {
     let scratch = TempDir::new("lumos_drizzle_paths");
@@ -132,8 +131,8 @@ fn drizzle_paths_loads_its_frames_under_the_run_token() {
         in_memory.image.channel(0).pixels()
     );
 
-    // Kept, the frames are written on the first run and read back by the next: a kept frame edited
-    // on disk moves the second, which it would not if that run decoded the source.
+    // Kept frames are written on the first run and read back by the next: editing one on disk
+    // moves the second run.
     let kept = IngestConfig {
         keep_cache: true,
         ..IngestConfig::with_cache_dir(scratch.join("kept"))
@@ -238,8 +237,8 @@ fn drizzle_admits_each_frame_before_it_deposits() {
 
 #[test]
 fn drizzle_stops_between_frames_when_cancelled() {
-    // Cancellation is checked between frames, so a run already cancelled distributes the frame
-    // the accumulator was sized from and then stops rather than walking the rest of the set.
+    // Cancellation is checked between frames: a cancelled run distributes the frame the
+    // accumulator was sized from, then stops.
     let cancel = CancelToken::new();
     cancel.cancel();
     let frames: Vec<_> = (0..3)
@@ -288,8 +287,7 @@ fn drizzle_stops_between_frames_when_cancelled() {
     );
 }
 
-/// A SIP fit of `field` about the centre of a `size` frame, on `transform`, as registration would
-/// report it.
+/// A SIP fit of `field` about the centre of a `size` frame, on `transform`.
 fn sip_warp(size: USize2, transform: Transform, field: impl Fn(DVec2) -> DVec2) -> WarpTransform {
     let center = DVec2::new(size.width as f64 / 2.0, size.height as f64 / 2.0);
     let mut reference = Vec::new();
@@ -311,10 +309,10 @@ fn sip_warp(size: USize2, transform: Transform, field: impl Fn(DVec2) -> DVec2) 
 }
 
 /// A frame registered with SIP drizzles through the warp's inverse: `drizzle_images` and the
-/// accumulator give the same image bit for bit — the combine of one frame is its own weighted mean,
-/// `W·x̄/W` exact in f64 — every pixel converges, and a lone bright pixel at
-/// input `t` lands on the output cell nearest `s·r + (s − 1)/2`, where `r` is the warp's inverse
-/// of `t` — at scale 1 and with the point kernel, the cell `round(r)`.
+/// accumulator agree bit for bit (the combine of one frame is its own weighted mean, `W·x̄/W`
+/// exact in f64), every pixel converges, and a lone bright pixel at input `t` lands on the output
+/// cell nearest `s·r + (s − 1)/2`, `r` being the warp's inverse of `t` (cell `round(r)` at
+/// scale 1 with the point kernel).
 #[test]
 fn a_sip_warp_drizzles_through_its_inverse() {
     let size = USize2::new(32, 32);
@@ -370,10 +368,10 @@ fn a_sip_warp_drizzles_through_its_inverse() {
     assert_eq!(out.image.channel(0)[landing], 1.0, "at {r:?}");
 }
 
-/// Past a fold the warp has no inverse, and those input pixels deposit nothing and are counted —
-/// once each, though the 4-row bands' scans overlap. `c(x) = −0.03·x²` about the centre folds the
-/// field where `x + c(x)` peaks, `x = 1/(2·0.03)` ≈ 16.7 px right of it, at `t = 1/(4·0.03)` ≈ 8.3;
-/// every input pixel further right than that has no preimage, and every one left of it has one.
+/// Past a fold the warp has no inverse: those input pixels deposit nothing and are counted once
+/// each, though the 4-row bands' scans overlap. `c(x) = −0.03·x²` folds the field where
+/// `x + c(x)` peaks, `x = 1/(2·0.03)` ≈ 16.7 px right of the centre, at `t = 1/(4·0.03)` ≈ 8.3;
+/// every pixel further right has no preimage and every one left of it has one.
 #[test]
 fn pixels_past_a_fold_are_counted_once_and_deposit_nothing() {
     let size = USize2::new(40, 24);
@@ -429,9 +427,9 @@ fn drizzle_images_dimension_mismatch() {
     ));
 }
 
-/// An RGB drizzle gives each channel its own inverse variance, as its noise is its own: channels
-/// whose quantization σ is 1/8 and whose drops are a single sample each read `(Σw)²/Σw²v` = 64 at
-/// scale 1. The drops' weight is the same in every channel.
+/// An RGB drizzle gives each channel its own inverse variance: with quantization σ 1/8 and one
+/// sample per drop, each reads `(Σw)²/Σw²v` = 64 at scale 1. Drop weight is the same in every
+/// channel.
 #[test]
 fn drizzle_rgb_gives_each_channel_its_variance() {
     let size = USize2::new(8, 8);
@@ -467,12 +465,11 @@ fn drizzle_rgb_gives_each_channel_its_variance() {
 }
 
 /// The weight and inverse variance planes at scale 1 and pixfrac 1, where every input pixel is its
-/// own output pixel, of drop weight 1 and Kish size 1. The frames are constant, so their measured
-/// noise is their quantization σ, which noise weighting weighs each by `1/σ²`. Three frames of σ 1
-/// give `Σw` = 3 and an inverse variance `(Σw)²/Σw²σ²` = 9/3 = 3 — an average of three, the noise
-/// reduction the identical frames' zero RMS cannot show. Frames of σ 1 and 1/2 weigh 1 and 4, and
-/// each weight is its frame's inverse variance, so both planes read `Σw` = 5. Every value is a
-/// correctly rounded quotient of small integers.
+/// own output pixel, of drop weight 1 and Kish size 1. Constant frames measure their quantization
+/// σ, so noise weighting weighs each by `1/σ²`. Three frames of σ 1 give `Σw` = 3 and inverse
+/// variance `(Σw)²/Σw²σ²` = 9/3 = 3, the noise reduction their zero RMS cannot show. Frames of
+/// σ 1 and 1/2 weigh 1 and 4, each weight its frame's inverse variance, so both planes read
+/// `Σw` = 5. Every value is a correctly rounded quotient of small integers.
 #[test]
 fn weight_and_inverse_variance_maps() {
     let size = USize2::new(4, 4);
@@ -509,12 +506,11 @@ fn weight_and_inverse_variance_maps() {
     }
 }
 
-/// A declined plane is not produced, and declining it changes nothing about the image.
+/// A declined plane is not produced and changes nothing about the image.
 ///
-/// The fill gate reads the drops' depth, not the weight plane, so the risk this pins is that
-/// declining the *outputs* disturbs the combine or the gate. Run with a non-zero
-/// `min_weight_fraction` and a transform that leaves the frame's edge thinly covered, so the fill
-/// gate is actually exercised while coverage is declined.
+/// Pins that declining the *outputs* does not disturb the combine or the fill gate, which reads
+/// the drops' depth. Uses a non-zero `min_weight_fraction` and a transform that leaves the
+/// frame's edge thinly covered, so the gate is exercised.
 #[test]
 fn declined_quality_planes_are_absent_and_do_not_disturb_the_image() {
     let size = USize2::new(24, 24);
@@ -547,7 +543,6 @@ fn declined_quality_planes_are_absent_and_do_not_disturb_the_image() {
     let bare = product(QualityPlanes::IMAGE_ONLY);
     assert!(bare.coverage.is_none() && bare.weight.is_none() && bare.inverse_variance.is_none());
 
-    // Each is independent of the others.
     let coverage_only = product(QualityPlanes {
         coverage: true,
         weight: false,
@@ -592,13 +587,12 @@ fn declined_quality_planes_are_absent_and_do_not_disturb_the_image() {
     );
 }
 
-/// Drizzle reports coverage as the share of *frames* that reached a pixel — the same quantity the
-/// statistical combine reports, so a `StackProduct` means one thing whichever produced it.
+/// Drizzle reports coverage as the share of *frames* that reached a pixel, as the statistical
+/// combine does, so a `StackProduct` means one thing whichever produced it.
 ///
-/// The fixture tells that apart from the share of the accumulated weight: two frames overlapping on
-/// part of the grid, the second of half the first's noise, so four times its weight. In the band
-/// only the first frame reaches, one of two frames contributed — coverage 0.5 — while the weight
-/// there is a fifth of the deepest pixel's, which a coverage of `weight / max_weight` would read.
+/// Two frames overlap on part of the grid, the second at half the first's noise, so four times its
+/// weight. Where only the first reaches, coverage is 0.5 while its weight is a fifth of the
+/// deepest pixel's, which `weight / max_weight` would read.
 #[test]
 fn coverage_counts_frames_rather_than_accumulated_weight() {
     let side = 12;
@@ -669,13 +663,11 @@ fn coverage_counts_frames_rather_than_accumulated_weight() {
 
 /// One output band and many must produce the identical result, bit for bit.
 ///
-/// Parallelizing a float accumulation is only sound because each output pixel belongs to exactly
-/// one band and a band walks its inputs in the order the serial loop did, so every pixel's
-/// contributions are summed in the same sequence whatever the band count. Run over warps whose
-/// bands need *different* input pixels — a rotation makes a band's input strip diagonal, a quarter
-/// turn makes it a few columns of every row, a SIP field bends it — so a scan that was even one row
-/// or one column too tight would drop flux and show up here as a mismatch. One band reads the
-/// whole output, so it scans every pixel whose drop lands anywhere on it.
+/// Parallel float accumulation is sound because each output pixel belongs to one band and a band
+/// walks its inputs in serial order, so every pixel sums its contributions in the same sequence.
+/// The warps need *different* input pixels per band (a rotation makes a band's input strip
+/// diagonal, a quarter turn a few columns of every row, a SIP field bends it), so a scan one row
+/// or column too tight would drop flux and show as a mismatch. One band reads the whole output.
 #[test]
 fn band_count_does_not_change_the_result() {
     let image = star_field(USize2::new(64, 64), 24, 4242).image;
@@ -762,9 +754,8 @@ fn band_count_does_not_change_the_result() {
 /// transform's vanishing line scans the whole frame.
 ///
 /// `band_scan` bounds the input by inverse-mapping the band's four corners, which encloses the
-/// interior only while the homogeneous divisor keeps one sign across the band. Where it changes
-/// sign the mapped region is unbounded and four corners bound nothing, so the scan has to widen to
-/// the frame — a tight answer there drops flux with no diagnostic.
+/// interior only while the homogeneous divisor keeps one sign. Where it changes sign the mapped
+/// region is unbounded, so the scan must widen to the frame; a tight answer drops flux silently.
 #[test]
 fn a_band_scan_covers_every_reaching_drop() {
     let image = constant_image(USize2::new(16, 12), 1.0);
@@ -877,10 +868,10 @@ fn drizzle_accumulator_rejects_invalid_frame_inputs() {
     ));
 }
 
-/// A pixel the source holds no measurement for deposits nothing. The last
-/// column of a 6 × 4 frame is null, with a fill of 5.0 under it. Drizzled at scale 1 with a
-/// whole-pixel square drop on the identity, every other output pixel is exactly its 1.0, and the
-/// last column takes the fill value with no weight.
+/// A pixel the source holds no measurement for deposits nothing. The last column of a 6 × 4 frame
+/// is null, with a fill of 5.0 under it. At scale 1 with a whole-pixel square drop on the
+/// identity, every other output pixel is exactly 1.0 and the last column takes the fill with no
+/// weight.
 #[test]
 fn a_null_pixel_deposits_nothing() {
     let size = USize2::new(6, 4);

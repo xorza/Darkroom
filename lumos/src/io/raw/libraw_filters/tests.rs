@@ -9,11 +9,10 @@ use crate::io::raw::libraw_filters;
 
 /// LibRaw's `filters`, `colors` and `cdesc` classify a sensor: one color is mono whatever the
 /// word says, `filters == 0` with three colors is a linear DNG or sRAW that LibRaw processes
-/// itself, `9` is X-Trans with the pattern LibRaw keeps apart, a 2-row-periodic word is Bayer,
-/// and any other word is an exotic CFA that LibRaw processes too. Four colors are no RGB mosaic
+/// itself, `9` is X-Trans with the pattern LibRaw keeps apart, a 2-row-periodic word is Bayer, and
+/// any other word is an exotic CFA that LibRaw processes too. Four colors are no RGB mosaic
 /// whatever the word: the Sony DSC-F828's `0x9c9c9c9c` reads R, E / G, B (emerald where a Bayer
-/// phase has green) and the Nikon E950's CMYG `0x1e1e1e1e` reads as BGGR's phases; LibRaw
-/// describes them `RGBE` and `CMYG`, with four colors.
+/// phase has green) and the Nikon E950's CMYG `0x1e1e1e1e` reads as BGGR's phases.
 #[test]
 fn from_libraw_classifies_the_sensor() {
     let xtrans = XTRANS_PATTERN.rows();

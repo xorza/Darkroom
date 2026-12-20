@@ -1,8 +1,8 @@
 //! The sky a star is measured against, beyond the global map the residual already removed.
 //!
-//! Either nothing — the map's level stands — or a robust median of the residual over an annulus
-//! around the star, the local sky the tiled map smoothed over, at the cost of needing enough
-//! in-bounds samples to be trustworthy.
+//! Either nothing (the map's level stands) or a robust median of the residual over an annulus
+//! around the star, the local sky the tiled map smoothed over, which needs enough in-bounds samples
+//! to be trustworthy.
 
 use std::ops::{Range, RangeInclusive};
 
@@ -14,20 +14,16 @@ use crate::math::statistics::clipped_stats::{ClippedStats, SigmaClip};
 use crate::star_detection::centroid::measure_grid::AnnulusRadii;
 use common::USize2;
 
-/// Flat per-stamp sky: the residual's offset from zero and its noise, valid at the stamp scale.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StampBg {
-    /// The sky the residual still carries here, subtracted from every stamp pixel.
     pub(super) offset: f32,
     pub(super) noise: f32,
-    /// The samples the offset and the noise were measured from.
     pub(super) samples: usize,
 }
 
 impl StampBg {
     /// The residual's sigma-clipped median and σ over `annulus` about `pos`, less the pixels its
-    /// mask names, whose inner radius keeps the star's flux out; `None` when fewer than 10 of its
-    /// pixels lie in the frame.
+    /// mask names; `None` when fewer than 10 of its pixels lie in the frame.
     pub(super) fn measure(
         residual: MaskedPlane<'_>,
         pos: DVec2,
@@ -39,8 +35,7 @@ impl StampBg {
         } = residual;
         let spans = || AnnulusSpans::about(pos, annulus, residual.size());
         let measured = |&at: &USizeVec2| no_data.is_none_or(|no_data| !no_data.get_at(at));
-        // The annulus pixels inside the frame that hold a measurement, row by row, as image
-        // positions.
+        // The annulus pixels inside the frame that hold a measurement, row by row.
         let pixels = || spans().flat_map(RowSpan::pixels).filter(measured);
         let count = match no_data {
             None => spans().map(|span| span.xs.len()).sum(),
@@ -51,7 +46,7 @@ impl StampBg {
         }
         let stride = count.div_ceil(MAX_ANNULUS_SAMPLES);
 
-        // Stack scratch: this runs per star inside the parallel measure loop, so it must not allocate.
+        // Stack scratch: this runs per star in the parallel measure loop and must not allocate.
         let mut values: ArrayVec<f32, MAX_ANNULUS_SAMPLES> = ArrayVec::new();
         values.extend(pixels().step_by(stride).map(|at| residual.row(at.y)[at.x]));
         let mut deviations: ArrayVec<f32, MAX_ANNULUS_SAMPLES> = ArrayVec::new();
@@ -87,11 +82,9 @@ struct AnnulusSpans {
     outer_sq: usize,
     size: USize2,
     rows: RangeInclusive<isize>,
-    /// The right span of the row the left one was handed out of.
     pending: Option<RowSpan>,
 }
 
-/// A span of x on the image row `y`.
 #[derive(Debug, Clone)]
 struct RowSpan {
     y: usize,
@@ -99,7 +92,6 @@ struct RowSpan {
 }
 
 impl RowSpan {
-    /// The span's pixels, left to right.
     fn pixels(self) -> impl Iterator<Item = USizeVec2> {
         let Self { y, xs } = self;
         xs.map(move |x| USizeVec2::new(x, y))
@@ -121,7 +113,6 @@ impl AnnulusSpans {
         }
     }
 
-    /// `centre_x + dx` for `dx` in `span`, held to the frame's columns.
     fn clipped(&self, span: Range<isize>) -> Range<usize> {
         let width = isize::try_from(self.size.width).expect("a frame's width fits an isize");
         let col = |dx: isize| {
@@ -171,7 +162,7 @@ impl Iterator for AnnulusSpans {
 mod tests {
     use crate::star_detection::centroid::stamp_bg::*;
 
-    /// The spans hold exactly the pixels a walk over the annulus' square keeps, in its row-major
+    /// The spans hold exactly the pixels a walk over the annulus' square keeps, in row-major
     /// order: about the frame's middle, past each edge and corner, and with an annulus wider than
     /// the frame.
     #[test]

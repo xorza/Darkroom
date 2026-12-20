@@ -1,14 +1,12 @@
-//! Visual gallery: render every relevant synthetic-data combination to PNG for eyeball
-//! verification. These are `#[test] #[ignore]` so they never run in the normal suite; invoke
-//! them explicitly to (re)generate the images:
+//! Visual gallery: renders synthetic-data combinations to PNG for eyeball verification. The tests
+//! are `#[ignore]`d; regenerate the images with:
 //!
 //! ```bash
 //! cargo test -p lumos gallery -- --ignored --nocapture
 //! ```
 //!
-//! Output lands under `test_output/synthetic_gallery/` (gitignored). Astronomical frames are
-//! mostly dark, so most images use an asinh tone (`ToneMap::Asinh`) to reveal faint stars,
-//! background gradients, and noise texture; flat/level images use `ToneMap::Clamp` to show
+//! Output lands under `test_output/synthetic_gallery/` (gitignored). Dark astronomical frames use
+//! `ToneMap::Asinh` to reveal faint features; flat and level images use `ToneMap::Clamp` to show
 //! true values.
 
 use std::f32::consts::FRAC_PI_4;
@@ -30,7 +28,6 @@ use crate::internals::visual::{self, ToneMap};
 use crate::registration::transform::Transform;
 use common::USize2;
 
-/// Save a mono frame to `synthetic_gallery/<name>.png`, returning the path.
 fn save(pixels: &Buffer2<f32>, name: &str, tone: ToneMap) -> PathBuf {
     let name = format!("synthetic_gallery/{name}");
     let path = visual::debug_file(&name)
@@ -39,12 +36,10 @@ fn save(pixels: &Buffer2<f32>, name: &str, tone: ToneMap) -> PathBuf {
     path
 }
 
-/// Render a forward-model frame and save its sensor image.
 fn save_frame(frame: &SimFrame, name: &str, tone: ToneMap) {
     save(frame.image.channel(0), name, tone);
 }
 
-/// A representative populated star field over `bg`.
 fn demo_field(size: USize2, bg: BgField, seed: u64) -> Scene {
     Scene::scatter(
         size,
@@ -225,7 +220,6 @@ fn gallery_noise() {
         ToneMap::Clamp,
     );
 
-    // A populated field across shot-noise (well depth) and read-noise levels.
     let field = demo_field(size, BgField::Uniform { level: 0.05 }, 7);
     let well = |full_well_e: f32, read_noise_e: f32| Camera {
         full_well_e,
@@ -258,7 +252,6 @@ fn gallery_noise() {
 #[ignore = "visual gallery; run with --ignored"]
 fn gallery_sensor() {
     let size = USize2::new(256, 256);
-    // The multiplicative flat map itself.
     let vignette_flat = FlatField {
         vignette: Some(Vignette {
             center: 1.0,
@@ -273,7 +266,6 @@ fn gallery_sensor() {
         ToneMap::Clamp,
     );
 
-    // A uniform sky seen through that vignette.
     let sky = Scene {
         size,
         sources: vec![],
@@ -289,7 +281,6 @@ fn gallery_sensor() {
         ToneMap::Clamp,
     );
 
-    // Defects + bias on a star field: hot pixels, a dead pixel block, a bad column.
     let field = demo_field(size, BgField::Uniform { level: 0.05 }, 9);
     let defects = SensorDefects {
         hot: (0..40)
@@ -354,7 +345,6 @@ fn gallery_scenes() {
         ToneMap::Asinh,
     );
 
-    // Tracking error: an elliptical PSF across the whole field.
     let elliptical = Camera {
         psf: PsfModel::Gaussian {
             fwhm: 3.5,
@@ -369,7 +359,6 @@ fn gallery_scenes() {
         ToneMap::Asinh,
     );
 
-    // Saturation: very bright sources clip flat at the well.
     let bright = Scene::scatter(
         size,
         Scatter {
@@ -386,7 +375,6 @@ fn gallery_scenes() {
         ToneMap::Asinh,
     );
 
-    // Cosmic rays peppered onto a realistic field.
     let frame = render(&dense, &Camera::realistic(3.5), &Observation::reference(7));
     let mut pixels = frame.image.channel(0).clone();
     CosmicRays {
@@ -465,8 +453,7 @@ fn gallery_patterns() {
 #[test]
 #[ignore = "visual gallery; run with --ignored"]
 fn gallery_fixtures() {
-    // The forward-model fields the benchmarks run on (fixtures::{star_field, cluster_field}), at
-    // inspectable sizes.
+    // The forward-model fields the benchmarks run on (`fixtures`), at inspectable sizes.
     let size = 1024;
     save(
         star_field(USize2::new(size, size), 100, 42)
@@ -498,7 +485,6 @@ fn gallery_fixtures() {
     );
 }
 
-/// Print the gallery directory after generating everything, so the path is easy to find.
 #[test]
 #[ignore = "visual gallery; run with --ignored"]
 fn gallery_print_output_dir() {

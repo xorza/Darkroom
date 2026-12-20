@@ -24,34 +24,30 @@ use common::USize2;
 
 /// Pixels between the grid's nodes on each axis.
 ///
-/// A flat's gain changes over vignetting and dust shadows tens of pixels across, which a node
-/// every 4 pixels follows; what it leaves out is the photosite-to-photosite response, about 1% in
-/// gain, which a dithered stack averages over its frames. The grid is 1/16 of a plane per channel.
+/// Vignetting and dust shadows are tens of pixels across, which this follows. It leaves out the
+/// photosite-to-photosite response, about 1% in gain, which a dithered stack averages out.
 pub(crate) const STEP: usize = 4;
 
-/// The gain `g = 1/f` a normalized flat `f` multiplied an image's pixels by, and so their noise,
-/// per channel — a color of the mosaic, or the channel of the frame demosaiced from it.
+/// The gain `g = 1/f` a normalized flat `f` multiplied an image's pixels and noise by, per
+/// channel: a color of the mosaic, or a channel of the frame demosaiced from it.
 ///
 /// Held on a grid of nodes 4 pixels apart, node `(i, j)` at pixel `(4i, 4j)` and the last on each
 /// axis at or past the image's last pixel, and read bilinearly between them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(into = "FlatGainRecord", try_from = "FlatGainRecord")]
 pub struct FlatGain {
-    /// The image the grid covers.
     size: USize2,
-    /// The node grid over [`Self::size`].
     grid: GainGrid,
     nodes: ArrayVec<Buffer2<f32>, 3>,
     /// Each channel's bins of equal count over the sensor's gain, which a frame's noise is
-    /// measured over before any warp moves it.
+    /// measured over before any warp.
     bins: ArrayVec<GainBins, 3>,
-    /// The gain's [`GainKey`], taken once the first time it is asked for.
+    /// The gain's [`GainKey`], taken on first use.
     key: OnceLock<GainKey>,
 }
 
-/// A [`FlatGain`] as a kept frame's record holds it: the image it covers, each channel's node grid
-/// row-major, and each channel's bins, which a warp carries over from the sensor rather than
-/// measuring again.
+/// A [`FlatGain`] as a kept frame's record holds it, with the bins a warp carries over from the
+/// sensor.
 #[derive(Debug, Serialize, Deserialize)]
 struct FlatGainRecord {
     width: usize,
@@ -79,8 +75,7 @@ impl TryFrom<FlatGainRecord> for FlatGain {
             channels: record.nodes.len(),
             bins: record.bins.len(),
         };
-        // The size first: a zero side has no grid, an overflowing one no pixel count, and one past
-        // the side limit no frame to cover.
+        // A zero side has no grid, an overflowing one no pixel count, one past the limit no frame.
         let size = USize2::new(record.width, record.height);
         if frame_desc::checked(size, ChannelLayout::Mono).is_err() {
             return Err(invalid);
@@ -110,9 +105,9 @@ impl TryFrom<FlatGainRecord> for FlatGain {
 impl FlatGain {
     /// The gain of `divisor`, a normalized flat of `cfa_type` over its own sensor: each node of
     /// color `c` the mean of `1/f` over the color's photosites within half a step of it, those
-    /// `excluded` names left out where any other remains — a photosite the flat did not measure,
-    /// or one its floor raised, would pull every node around it. A window with none of the color
-    /// widens by a step at a time until it holds one.
+    /// `excluded` names left out where any other remains, since an unmeasured or floored
+    /// photosite would pull its neighbours. A window with none of the color widens by a step at a
+    /// time until it holds one.
     pub(crate) fn of_divisor(
         divisor: &Buffer2<f32>,
         cfa_type: &CfaType,
@@ -142,8 +137,7 @@ impl FlatGain {
         Self::from_nodes(size, nodes)
     }
 
-    /// The gain of an image of `size` whose node grids, one per channel, are `nodes`: a grid a
-    /// file stored. Each must be [`GainGrid::of`] `size`.
+    /// The gain of an image of `size` from stored node grids, each [`GainGrid::of`] `size`.
     pub(crate) fn from_nodes(size: USize2, nodes: ArrayVec<Buffer2<f32>, 3>) -> Self {
         let bins = nodes
             .iter()
@@ -152,8 +146,7 @@ impl FlatGain {
         Self::with_bins(size, nodes, bins)
     }
 
-    /// The gain of an image of `size` whose node grids are `nodes`, each channel's bins `bins`: a
-    /// warped gain, whose bins are its sensor's, read back.
+    /// A warped gain read back: node grids `nodes` of an image of `size`, with its sensor's `bins`.
     pub(crate) fn with_bins(
         size: USize2,
         nodes: ArrayVec<Buffer2<f32>, 3>,
@@ -175,16 +168,13 @@ impl FlatGain {
         }
     }
 
-    /// What the gain is known by: see [`GainKey`].
     pub(crate) fn key(&self) -> GainKey {
         *self.key.get_or_init(|| GainKey::of(self))
     }
 
     /// This gain as an output frame of `size` sees it through `to_source`, its output-to-source
-    /// map: each node the source's gain where the map samples it.
-    ///
-    /// A node row at a time, each node located among the source's nodes once for every channel,
-    /// so nothing beside the planes it fills grows with the frame.
+    /// map: each node the source's gain where the map samples it. Works a node row at a time,
+    /// locating each node once for every channel.
     pub(crate) fn warped(&self, to_source: impl Fn(DVec2) -> DVec2 + Sync, size: USize2) -> Self {
         let grid = GainGrid::of(size);
         let source_grid = self.grid;
@@ -219,12 +209,10 @@ impl FlatGain {
         Self::with_bins(size, nodes, self.bins.clone())
     }
 
-    /// The image the grid covers.
     pub(crate) const fn size(&self) -> USize2 {
         self.size
     }
 
-    /// `channel`'s bins of equal count over the sensor's gain.
     pub(crate) fn bins(&self, channel: usize) -> &GainBins {
         &self.bins[channel]
     }
@@ -242,12 +230,10 @@ impl FlatGain {
             .read(self.nodes[channel].pixels(), self.grid.cols, 0)
     }
 
-    /// The colors or channels the gain covers.
     pub(crate) const fn channels(&self) -> usize {
         self.nodes.len()
     }
 
-    /// The bytes the node grids hold.
     pub(crate) const fn ram_bytes(&self) -> usize {
         self.grid.bytes(self.channels())
     }
@@ -267,7 +253,6 @@ pub(crate) struct GainGrid {
 }
 
 impl GainGrid {
-    /// The grid over an image of `size`.
     pub(crate) const fn of(size: USize2) -> Self {
         Self {
             cols: nodes_along(size.width),
@@ -275,7 +260,6 @@ impl GainGrid {
         }
     }
 
-    /// How many nodes the grid holds.
     pub(crate) const fn nodes(self) -> usize {
         self.cols * self.rows
     }
@@ -287,8 +271,7 @@ impl GainGrid {
             .saturating_mul(size_of::<f32>())
     }
 
-    /// The node rows the pixel rows `rows` read: from the low node of the first to the high node of
-    /// the last.
+    /// The node rows the pixel rows `rows` read.
     pub(crate) fn rows_for(self, rows: Range<usize>) -> Range<usize> {
         debug_assert!(!rows.is_empty());
         let first = AxisPoint::locate(rows.start as f32, self.rows);
@@ -296,8 +279,7 @@ impl GainGrid {
         first.low..last.high + 1
     }
 
-    /// Where pixel `(x, y)` falls among the nodes: the same for every grid over an image of this
-    /// size, so located once for all of them.
+    /// Where pixel `(x, y)` falls among the nodes, the same for every grid of this image size.
     pub(crate) fn point(self, x: f32, y: f32) -> GainPoint {
         GainPoint {
             col: AxisPoint::locate(x, self.cols),
@@ -314,8 +296,8 @@ pub(crate) struct GainPoint {
 }
 
 impl GainPoint {
-    /// The gain at this point, bilinear between the four nodes around it, of `plane`: a grid's
-    /// node rows `first..`, `cols` nodes each, row-major.
+    /// The gain at this point of `plane`, a grid's node rows `first..` of `cols` nodes each,
+    /// bilinear between the four nodes around it.
     fn read(self, plane: &[f32], cols: usize, first: usize) -> f32 {
         let Self { col, row } = self;
         let node = |i: usize, j: usize| plane[(j - first) * cols + i];
@@ -327,18 +309,15 @@ impl GainPoint {
     }
 }
 
-/// The node rows `first..` of a grid, each channel's, as the combine reads them for a band of
-/// pixel rows.
+/// Each channel's node rows `first..` of a grid, as the combine reads them for a band of rows.
 #[derive(Debug, Clone)]
 pub(crate) struct GainRows<'a> {
     grid: GainGrid,
-    /// The grid row the planes start at.
     first: usize,
     planes: ArrayVec<&'a [f32], 3>,
 }
 
 impl<'a> GainRows<'a> {
-    /// Each channel's node rows `first..` of `grid`, row-major.
     pub(crate) const fn new(grid: GainGrid, first: usize, planes: ArrayVec<&'a [f32], 3>) -> Self {
         Self {
             grid,
@@ -363,8 +342,7 @@ struct AxisPoint {
 }
 
 impl AxisPoint {
-    /// Pixel coordinate `pos` on an axis of `nodes` nodes, held at the outermost nodes past
-    /// it.
+    /// Pixel coordinate `pos` on an axis of `nodes` nodes, held at the outermost nodes past it.
     #[expect(
         clippy::cast_sign_loss,
         reason = "the node coordinate is clamped to be non-negative before the conversion"

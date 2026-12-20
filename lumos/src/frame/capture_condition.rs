@@ -36,9 +36,7 @@ pub enum CaptureCondition {
     Iso,
     /// The sensor's offset setting, in the camera's own units.
     Offset,
-    /// The binning along a row.
     XBinning,
-    /// The binning along a column.
     YBinning,
 }
 

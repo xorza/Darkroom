@@ -5,12 +5,12 @@
 //!   library, a folder of blend-files whose data is marked an asset. Refused: a format of its
 //!   own, with no place for the wiring that shows a compound working.
 //! - **A library file is read as it is written**, with no library to reconcile it against off
-//!   the frame: a compound with no side is shared by none and shows in a row, and what a place
-//!   copies in is reconciled as it enters ([`bring_in`](crate::core::edit::bring_in)).
+//!   the frame: a compound with no side is shared by none, and what a place copies in is
+//!   reconciled as it enters ([`bring_in`](crate::core::edit::bring_in)).
 //! - **A scan reads the folder whole, off the frame**, once at start and when the folder changes,
-//!   and keeps what it read in memory: a place copies from it and an update reads it with no
-//!   disk read. A file that does not load is listed with its error; an id two files hold is one
-//!   entry when their digests are equal and one per file when not.
+//!   and keeps it in memory, so a place or an update does no disk read. A file that does not load
+//!   is listed with its error; an id two files hold is one entry when their digests are equal and
+//!   one per file when not.
 //! - **A document keeps a copy of each library compound it uses**, and of those that one places,
 //!   under the same ids, so it opens anywhere. As Blender's Append, "the asset and all its
 //!   dependencies will be Appended (copied) into the current file" ([asset
@@ -19,11 +19,11 @@
 //!   the gizmo's name and control settings": the document then needs the library beside it, and a
 //!   result changes with a file it does not hold.
 //! - **A shared file holds no code**: its compounds are graphs over the built-in funcs, and a
-//!   func the receiver lacks comes in as a ghost node inside the compound, as in any document.
+//!   func the receiver lacks comes in as a ghost node, as in any document.
 //! - **Update from Library is an undoable edit; Publish to Library asks first.** An Update keeps
-//!   each instance's bindings, which name ports by id; a Publish replaces the definition inside the
-//!   library file, leaves its main graph, and writes the file whole or not at all. As Simulink's
-//!   Restore Link and Push Link ([disable or break
+//!   each instance's bindings, which name ports by id; a Publish replaces the definition inside
+//!   the library file, leaves its main graph, and writes the file whole or not at all. As
+//!   Simulink's Restore Link and Push Link ([disable or break
 //!   links](https://www.mathworks.com/help/simulink/ug/disable-links-to-library-blocks.html)) and
 //!   Houdini's Match Current Definition and Save Node Type.
 //! - **A copy remembers the digest it last shared with the library** ([`SyncState`]). Refused:
@@ -45,19 +45,17 @@ use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentLoadError;
 
-/// The library folder's shared compounds and the files they came from, as one scan read them.
 #[derive(Debug, Default)]
 pub(crate) struct SharedLibrary {
-    /// Which scan read it: none for the empty library, then one more for each scan that lands,
-    /// so a value cached off it knows when it is stale.
+    /// Which scan read it: none for the empty library, then one more per scan that lands, so a
+    /// cached value knows when it is stale.
     generation: u64,
     files: Vec<LibraryFile>,
     entries: Vec<LibraryEntry>,
     failures: Vec<ScanFailure>,
 }
 
-/// One file of the folder that loaded: its path, the document it decodes to and the manifest
-/// saved beside it.
+/// One file of the folder that loaded: its path, its document and its manifest.
 #[derive(Debug)]
 struct LibraryFile {
     path: PathBuf,
@@ -65,26 +63,22 @@ struct LibraryFile {
     manifest: Manifest,
 }
 
-/// One shared compound the library lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LibraryEntry {
     pub(crate) id: CompoundId,
     pub(crate) name: String,
     pub(crate) digest: CompoundDigest,
-    /// Which of the scan's files holds it.
     file: usize,
 }
 
-/// A file of the folder that did not load, and why.
 #[derive(Debug)]
 pub(crate) struct ScanFailure {
     pub(crate) path: PathBuf,
     pub(crate) error: DocumentLoadError,
 }
 
-/// Read every document of `folder`, each `.darkroom` and `.darkroomz` file in name order, and
-/// list the compounds each marks shared. A folder that cannot be read lists nothing and names
-/// itself as the failure.
+/// Read every `.darkroom` and `.darkroomz` file of `folder` in name order, and list the compounds
+/// each marks shared. A folder that cannot be read lists nothing and names itself as the failure.
 pub(crate) fn scan(folder: &Path) -> SharedLibrary {
     let mut library = SharedLibrary::default();
     let mut paths: Vec<PathBuf> = match fs::read_dir(folder) {
@@ -144,48 +138,40 @@ impl SharedLibrary {
         });
     }
 
-    /// See the field.
     pub(crate) const fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Each compound the library lists, in the order its files were read.
     pub(crate) fn entries(&self) -> &[LibraryEntry] {
         &self.entries
     }
 
-    /// Each file of the folder that did not load.
     pub(crate) fn failures(&self) -> &[ScanFailure] {
         &self.failures
     }
 
-    /// The entry the library lists under `id`, when it lists exactly one: the definition a copy
-    /// under that id syncs with. `None` when it lists none, or two that differ.
+    /// The entry the library lists under `id`, when it lists exactly one, which a copy under that
+    /// id syncs with. `None` when it lists none, or two that differ.
     pub(crate) fn entry(&self, id: CompoundId) -> Option<&LibraryEntry> {
         let mut listed = self.entries.iter().filter(|entry| entry.id == id);
         let entry = listed.next()?;
         listed.next().is_none().then_some(entry)
     }
 
-    /// The file that holds `entry`.
     pub(crate) fn path(&self, entry: &LibraryEntry) -> &Path {
         &self.files[entry.file].path
     }
 
-    /// The document of the file that holds `entry`, as the scan read it.
     pub(crate) fn document(&self, entry: &LibraryEntry) -> &Document {
         &self.files[entry.file].document
     }
 
-    /// The manifest of the file that holds `entry`: what its funcs declared when it was saved,
-    /// which a place and an update read its definitions against.
+    /// The manifest of the file that holds `entry`, which a place and an update read its
+    /// definitions against.
     pub(crate) fn manifest(&self, entry: &LibraryEntry) -> &Manifest {
         &self.files[entry.file].manifest
     }
 
-    /// `entry`'s definition and each one it places, however deep, each after those it places,
-    /// with its view: what placing it copies in. Each remembers its digest as the one it last
-    /// shared with the library.
     /// The update of each compound of `document` that follows the library and whose library copy
     /// moved while it stayed as it last synced, in compound-id order: what a scan brings a
     /// follower.
@@ -236,7 +222,7 @@ impl SharedLibrary {
 /// `file`, a library document, with `document`'s compound `id` and each one it places written in
 /// place of the definitions it holds under their ids, or beside them, each marked as last shared
 /// at its digest and `id` marked shared, then reconciled against `library` and `manifest`, the
-/// file's own, as what places them there may no longer fit their ports. What a publish writes
+/// file's own, as what places them there may no longer fit their ports. A publish writes it
 /// whole over the file.
 pub(crate) fn published(
     file: &Document,

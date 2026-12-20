@@ -121,8 +121,8 @@ impl PlaneSampling<'_> {
     /// `values`' median over the domain; `None` without one.
     ///
     /// The median is exact and holds no copy of the plane: `median`'s histogram, which the caller
-    /// reuses across planes, ranks the domain's values in two walks over it. A copy for every plane
-    /// measured at once would be a plane per worker, which no memory plan charges.
+    /// reuses across planes, ranks the domain's values in two walks. A copy per plane measured at
+    /// once would be a plane per worker, which no memory plan charges.
     pub(super) fn median(
         &self,
         values: &[f32],

@@ -5,8 +5,8 @@
 //! - **A library is composed, then built whole and read.** A [`LibraryBuilder`] takes each
 //!   fragment's funcs and types, and [`LibraryBuilder::build`] checks the whole once and derives
 //!   what readers ask for: each redirect chain flattened, the type list sorted, the codec table.
-//!   So no reader meets a library half-composed, no caller has to remember the check, and nothing
-//!   is derived again per call, as the type list was each frame. The builder pattern of
+//!   So no reader meets a half-composed library and nothing is derived again per call. The
+//!   builder pattern of
 //!   [C-BUILDER](https://rust-lang.github.io/api-guidelines/type-safety.html#c-builder), as
 //!   `std::process::Command` builds a process. Refused: mutators on `Library` beside a `check`
 //!   each composer calls.
@@ -51,10 +51,9 @@ use crate::library::func_redirect::FuncRedirect;
 /// The name a type shows when the library does not register it.
 pub(crate) const UNKNOWN_TYPE: &str = "Unknown Type";
 
-/// The runtime registry every frontend resolves against: the [`Func`]s nodes instantiate, and the
-/// types their ports name, each kind in its own table under its own id type. Not a persistence
-/// format: authored graphs serialize func and type ids and resolve them against a
-/// process-assembled library.
+/// The runtime registry every frontend resolves against: the [`Func`]s nodes instantiate and
+/// the types their ports name. Not a persistence format: authored graphs serialize func and type
+/// ids and resolve them against a process-assembled library.
 #[derive(Default, Debug)]
 pub struct Library {
     funcs: BTreeMap<FuncId, Func>,
@@ -146,7 +145,6 @@ impl Library {
         }
     }
 
-    /// Whether the library registers `type_ref`.
     pub fn knows_type(&self, type_ref: TypeRef) -> bool {
         match type_ref {
             TypeRef::FileKind(kind) => self.file_kinds.contains_key(&kind),
@@ -222,9 +220,8 @@ impl Library {
     }
 
     /// The constant a port of `data_type` starts with where its declaration states none: an
-    /// enum's first variant, an empty text for `Any`, which an editor reads the kind off as it is
-    /// typed, a scalar's zero, an empty path. `None` for a custom type, which has no constant, and
-    /// for an enum the library lacks or that holds no variant.
+    /// enum's first variant, an empty text for `Any`, a scalar's zero, an empty path. `None` for a
+    /// custom type, or for an enum the library lacks or that holds no variant.
     pub fn type_default(&self, data_type: DataType) -> Option<ConstValue> {
         match data_type {
             DataType::Enum(id) => self
@@ -264,9 +261,9 @@ impl Library {
     }
 
     /// Whether an authored `Const` literal `value` may sit on `input`: the `Const` half of
-    /// [`Graph::admit`](crate::Graph::admit), [`Self::admit_wire`] the `Wire` half. The
-    /// registry contributes only the enum arm, a variant *name*, which a constant of an enum the
-    /// library does not register keeps unchecked; the rest is [`InputDecl::accepts_const`].
+    /// [`Graph::admit`](crate::Graph::admit), [`Self::admit_wire`] the `Wire` half. The registry
+    /// contributes only the enum arm, a variant *name*; the rest is
+    /// [`InputDecl::accepts_const`].
     pub(crate) fn const_satisfies(&self, input: &InputDecl, value: &ConstValue) -> bool {
         input.accepts_const(value, Strictness::Authored, |enum_id, name| {
             self.enum_type(enum_id)
@@ -275,9 +272,8 @@ impl Library {
     }
 
     /// Whether a wire from `output`, which holds only a constant when `output_is_const`, may
-    /// feed `input`: of a type the input accepts, into an input that is not const-only unless
-    /// the output holds a constant. The one rule [`Graph::admit_onto`](crate::Graph::admit_onto)
-    /// holds a wire to, which an editor also asks of a node it has not placed yet.
+    /// feed `input`. The one rule [`Graph::admit_onto`](crate::Graph::admit_onto) holds a wire
+    /// to, which an editor also asks of a node it has not placed yet.
     ///
     /// # Errors
     ///
@@ -340,9 +336,7 @@ pub(crate) mod internals {
     use crate::library::library_builder::LibraryBuilder;
 
     /// A test's edits of a library in place, each sugar over a [`LibraryBuilder`] assembled
-    /// again with its types unchecked: a fixture grows the library its graph resolves against
-    /// as a test goes, and a test whose subject is the check builds through
-    /// [`LibraryBuilder::build`].
+    /// again with its types unchecked, so a fixture can grow its library as a test goes.
     impl Library {
         /// This library as a builder again, for an edit to build anew.
         pub fn into_builder(self) -> LibraryBuilder {

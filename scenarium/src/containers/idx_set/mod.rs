@@ -6,12 +6,10 @@ use std::slice;
 
 use crate::containers::col::Idx;
 
-/// A dense bitset over the space `I` indexes — a visited mark for a walk over
-/// it (the schedule validator's, the eviction cone's).
-///
-/// `I` is carried, not stored, as in [`Col`](crate::containers::col::Col). `len` is kept
-/// because word-granular indexing would let an out-of-range index land in the last word's
-/// padding bits instead of panicking.
+/// A dense bitset over the space `I` indexes, a visited mark for a walk over it. `I` is carried,
+/// not stored, as in [`Col`](crate::containers::col::Col). `len` is kept because word-granular
+/// indexing would let an out-of-range index land in the last word's padding instead of
+/// panicking.
 #[derive(Debug)]
 pub(crate) struct IdxSet<I> {
     words: Vec<u64>,
@@ -70,9 +68,8 @@ impl<'a, I: Idx> IntoIterator for &'a IdxSet<I> {
     }
 }
 
-/// [`IdxSet::iter`]'s iterator. Empty words are skipped whole and a set word
-/// yields one index per set bit, so a one-node preview seed costs a scan of
-/// `len / 64` words rather than `len` bits.
+/// [`IdxSet::iter`]'s iterator. Empty words are skipped whole and a set word yields one index per
+/// set bit, so a one-node preview seed costs `len / 64` words rather than `len` bits.
 #[derive(Debug)]
 pub(crate) struct IdxSetIter<'a, I> {
     words: slice::Iter<'a, u64>,

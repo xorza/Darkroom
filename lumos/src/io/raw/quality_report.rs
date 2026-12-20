@@ -1,9 +1,8 @@
 //! Demosaic quality against libraw's own, as a hand-run report on the dataset's RAW files.
 //!
 //! The reports print per-channel and color-structure differences after removing each channel's
-//! affine difference (libraw white-balances, this pipeline does not), so they read pure demosaic
-//! quality. They assert only that the two decodes share a shape: a quality ranking is a judgement
-//! to read, not a number to pin.
+//! affine difference (libraw white-balances, this pipeline does not). They assert only that the
+//! two decodes share a shape: a quality ranking is a judgement to read, not a number to pin.
 
 use common::Libm;
 use std::array;
@@ -201,11 +200,9 @@ impl Compared<'_> {
     }
 }
 
-/// Compare two channels using linear regression to remove scale/offset differences.
 fn compare_channels(a: &Buffer2<f32>, b: &Buffer2<f32>, border: usize) -> ChannelCompareStats {
     let size = a.size();
     debug_assert_eq!(size, b.size(), "two channels of one size");
-    // Linear regression: b ~ scale * a + offset
     let mut sum_a = 0.0f64;
     let mut sum_b = 0.0f64;
     let mut sum_a2 = 0.0f64;

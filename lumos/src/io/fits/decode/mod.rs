@@ -1,21 +1,19 @@
 //! Decoding a FITS image HDU into the pipeline's linear `[0, 1]` domain.
 //!
-//! FITS stores physical values, not normalized ones, so an integer HDU is divided by the span its
-//! own header declares — see [`plan::FitsDecodePlan::sample_scale`]. That is what puts a FITS
-//! frame in the same numeric domain as a RAW one, which every stage after `load` assumes without
-//! being able to check. A floating-point HDU declares no span, so its `DATAMAX` decides: a
-//! maximum well above unity means ADU and is divided by the 16-bit full scale, and anything else
-//! is taken as already normalized — which is what round-trips a Lumos-written master.
+//! FITS stores physical values, so an integer HDU is divided by the span its own header declares
+//! (see [`plan::FitsDecodePlan::sample_scale`]). That puts a FITS frame in the same numeric domain
+//! as a RAW one, which every stage after `load` assumes. A floating-point HDU declares no span, so
+//! its `DATAMAX` decides: a maximum well above unity means ADU and is divided by the 16-bit full
+//! scale, and anything else is taken as already normalized, which round-trips a Lumos-written
+//! master.
 //!
-//! Everything expressed in the file's sample units follows the samples through that division: the
-//! saturation level `SATURATE` states, and the ADC step read off the stored integers. The divisor is recorded in the image's
-//! [`crate::SampleDomain`] so the physical value stays recoverable.
+//! Everything in the file's sample units follows the samples through that division: the
+//! `SATURATE` level and the ADC step read off the stored integers. The divisor is recorded in the
+//! image's [`crate::SampleDomain`] so the physical value stays recoverable.
 //!
-//! The division does not make two frames mean the same thing — `BUNIT` is what says *what* they
-//! measure, and a `Jy/beam` frame and a `count/s` one land on the same `[0, 1]` looking identical.
-//! It is carried into [`crate::SampleDomain`] alongside the divisor rather than checked here: a
-//! single frame in any unit is a legitimate load, and it is combining frames from two of them that
-//! is not.
+//! The division does not make two frames mean the same thing: `BUNIT` says what they measure. It
+//! is carried into [`crate::SampleDomain`] rather than checked here, since a single frame in any
+//! unit is a legitimate load; combining frames of two units is not.
 
 use imaginarium::PlanarImage;
 
@@ -59,7 +57,6 @@ impl DecodedFitsImage {
         Ok(image)
     }
 
-    /// The image as the `cfa_type` mosaic its selection required.
     pub(crate) fn into_cfa(self, cfa_type: CfaType) -> Result<CfaImage, FitsLoadError> {
         check_gain_channels(self.flat_gain.as_deref(), cfa_type.color_count())?;
         let Self {

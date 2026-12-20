@@ -9,14 +9,12 @@ use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 
-/// A much bigger search field and a much roomier popup than the defaults.
 fn enlarge(t: &mut palantir::Theme) {
     t.text.font_size *= 3.0;
     t.menu.padding = palantir::Spacing::all(24.0);
     t.menu.gap = 12.0;
 }
 
-/// `n` stub funcs in one category — enough rows for a palette to overflow.
 fn bulk_library(n: usize) -> Library {
     let mut library = Library::default();
     for i in 0..n {
@@ -29,21 +27,17 @@ fn bulk_library(n: usize) -> Library {
     library
 }
 
-/// The new-node palette keeps its search field and its results inside the
-/// height cap, at whatever height the field actually measures.
-///
-/// The results `Scroll` has to carry an explicit cap of its own: a stack hands every non-`Fill`
-/// child its full main extent, so a `Hug` scroll offered the popup's cap takes all of it and
-/// shoves the search row past the bottom. Both cases below run the same assertion, the second
-/// with the field's text and the popup's padding scaled well up.
+/// The new-node palette keeps its search field and its results inside the height cap, at whatever
+/// height the field measures. The results `Scroll` needs an explicit cap of its own: a stack hands
+/// every non-`Fill` child its full main extent, so a `Hug` scroll offered the popup's cap takes
+/// all of it and shoves the search row past the bottom. The second case scales the field's text
+/// and the popup's padding well up.
 #[test]
 fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
     use palantir::Rect;
 
-    /// The surface the palette opens against, 900 px tall, which the cap is resolved from.
     const SURFACE: UVec2 = UVec2::new(1200, 900);
 
-    /// The two rects the height cap divides between, and the cap itself.
     #[derive(Debug, Clone, Copy)]
     struct Palette {
         field: Rect,
@@ -51,13 +45,10 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
         cap: f32,
     }
 
-    /// Records one palette open, with `restyle` applied to the live
-    /// `Ui::theme` first.
+    /// Records one palette open, with `restyle` applied to the live `Ui::theme` first.
     fn open_palette(restyle: impl Fn(&mut palantir::Theme)) -> Palette {
-        // Enough rows in one category to overflow any sane cap, so the scroll competes for the
-        // popup's height.
+        // Enough rows in one category to overflow any sane cap.
         let library = bulk_library(60);
-        // Real shaping: the search field sizes to its text, which the cap divides around.
         let mut h = CanvasHarness::shaping_text(
             DocumentFixture::with_library(Graph::default(), library),
             SURFACE,
@@ -65,11 +56,9 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
         restyle(h.ui.ui_mut().theme_mut());
 
         h.frame();
-        // Two frames, so the search field has measured and the cap reads its real height.
         h.ui.right_click(Vec2::new(500.0, 400.0));
         h.prime(2);
 
-        // The same cap `NewNodeUi::record` resolves, against this harness's surface.
         let cap = popup_cap(&h.ctx.theme, SURFACE.y as f32);
         Palette {
             field: h.ui.rect(search_row_wid()).expect("search row recorded"),
@@ -78,9 +67,9 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
         }
     }
 
-    /// The field sits above the results, and the two plus the popup's own inset fit the cap with
-    /// no slack the inset doesn't account for, which catches an allowance that over-subtracts as
-    /// well as one that under-subtracts.
+    /// The field sits above the results, and the two plus the popup's inset fit the cap with no
+    /// slack the inset doesn't account for, catching an allowance that over-subtracts as well as
+    /// one that under-subtracts.
     fn assert_fits(palette: Palette, menu: &palantir::MenuTheme, label: &str) {
         let Palette {
             field,
@@ -92,9 +81,9 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
             "{label}: the results overlap the search field ({field:?} vs {results:?})",
         );
         // Spanned from the field's top to the results' bottom rather than rebuilt from the terms
-        // `space_above_results` adds up: a term missing from both sides of a rebuilt sum
-        // cancels. The inset around the span is the theme's padding plus the panel's border,
-        // which palantir folds into the padding on every side.
+        // `space_above_results` adds up: a term missing from both sides of a rebuilt sum cancels.
+        // The inset is the theme's padding plus the panel's border, which palantir folds into the
+        // padding on every side.
         let inset = menu.padding.sums().h + 2.0 * menu.panel.paint.border.width;
         let used = inset + (results.max().y - field.min.y);
         assert!(
@@ -103,8 +92,8 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
             field.size.h,
             results.size.h,
         );
-        // With 60 rows the results always want more room than they get, so the area has to claim
-        // everything the inset didn't; an over-subtracting allowance would leave a dead band.
+        // With 60 rows the results always want more room than they get, so an over-subtracting
+        // allowance would leave a dead band.
         assert!(
             used >= cap - 1.0,
             "{label}: {} px of the {cap} cap went unused (used {used})",
@@ -116,8 +105,8 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
     let small = open_palette(|_| {});
     assert_fits(small, &plain.menu, "default theme");
 
-    // Restyle both terms a fixed allowance could never track: a much bigger search field and a
-    // much roomier popup. The results area has to give up exactly what they took.
+    // Restyle both terms a fixed allowance could never track; the results area has to give up
+    // exactly what they took.
     let mut restyled = palantir::Theme::stock(ColorScheme::Dark);
     enlarge(&mut restyled);
     let big = open_palette(enlarge);
@@ -137,16 +126,13 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
     );
 }
 
-/// An idle frame that only paints must not read as the canvas having been away: the open
-/// palette focuses its search field, whose caret blink wakes the runtime with no input behind
-/// it, and that wake runs no record pass.
-///
-/// A stamp that counted painted frames would see a gap at every blink, and the next real frame
-/// would reset every in-flight gesture. The reset is `GraphUi`-wide, so the palette stands in
-/// for every gesture.
+/// An idle frame that only paints must not read as the canvas having been away: the open palette
+/// focuses its search field, whose caret blink wakes the runtime with no input and no record
+/// pass. A stamp that counted painted frames would see a gap at every blink and reset every
+/// in-flight gesture on the next real frame; the reset is `GraphUi`-wide, so the palette stands
+/// in for every gesture.
 #[test]
 fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
-    /// Past the caret's blink half-period, so the wake has fired by the frame below.
     const IDLE: Duration = Duration::from_millis(600);
 
     let mut h = CanvasHarness::new(DocumentFixture::with_library(
@@ -166,7 +152,6 @@ fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
          this test is about",
     );
 
-    // The smallest input there is: the pointer moves within the row it was already over.
     h.ui.hover(opened.center() + Vec2::new(1.0, 0.0));
     h.prime(1);
     assert_eq!(
@@ -176,8 +161,8 @@ fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
     );
 }
 
-/// The search reports a change only when its fold changed, so the palette filters once per edit
-/// of the query, not every frame and not when the edit only changed the case.
+/// The search reports a change only when its fold changed: once per edit of the query, not every
+/// frame and not when the edit only changed the case.
 #[test]
 fn the_search_reports_only_a_changed_fold() {
     let mut search = Search::default();
@@ -197,8 +182,8 @@ fn the_search_reports_only_a_changed_fold() {
     assert_eq!(search.folded, "blurx");
 }
 
-/// The cap is [`POPUP_MAX_HEIGHT`] inside a tall window, the window less the theme's `lg`
-/// (16) inside a short one, and the floor inside one shorter still.
+/// The cap is [`POPUP_MAX_HEIGHT`] inside a tall window, the window less the theme's `lg` (16)
+/// inside a short one, and the floor inside one shorter still.
 #[test]
 fn the_popup_cap_holds_the_palette_inside_the_window() {
     let theme = Theme::new(ColorScheme::Dark);
@@ -208,8 +193,8 @@ fn the_popup_cap_holds_the_palette_inside_the_window() {
 }
 
 /// The palette keeps the place its first frame took: opened near the window's bottom edge, the
-/// window lifts the whole library above the point, and the first letter, which leaves a few
-/// rows, must not drop the field back to the point.
+/// window lifts the whole library above the point, and the first letter, which leaves a few rows,
+/// must not drop the field back to the point.
 #[test]
 fn the_search_field_stays_where_the_palette_opened() {
     const SURFACE: UVec2 = UVec2::new(1200, 900);
@@ -236,8 +221,8 @@ fn the_search_field_stays_where_the_palette_opened() {
     assert_eq!(h.ui.rect(search_row_wid()), Some(opened), "the field moved");
 }
 
-/// Down walks the focus past the scroll's bottom edge, and the list follows it: the focused
-/// row is inside the results' rect, and the first row has scrolled out.
+/// Down walks the focus past the scroll's bottom edge, and the list follows: the focused row is
+/// inside the results' rect and the first row has scrolled out.
 #[test]
 fn the_list_follows_the_focus_the_keys_move() {
     let mut h = CanvasHarness::new(DocumentFixture::with_library(
@@ -260,7 +245,6 @@ fn the_list_follows_the_focus_the_keys_move() {
         results.contains_rect(focused),
         "row 30 ({focused:?}) is outside the results ({results:?})",
     );
-    // A visible rect is clipped to the viewport, so a row scrolled out has none left.
     let first = h.ui.rect(node_palette::row_wid(0));
     assert!(
         first.is_none_or(|first| first.size.h == 0.0),
@@ -269,8 +253,7 @@ fn the_list_follows_the_focus_the_keys_move() {
 }
 
 /// The focused row's ink keeps 4.5:1 on its tint (WCAG 2.2 SC 1.4.3), and a match's accent on a
-/// resting row keeps it on the popup's fill, which is a node's. The tint is an opaque wash, so
-/// the GPU paints it as it is.
+/// resting row keeps it on the popup's fill, a node's. The tint is an opaque wash.
 #[test]
 fn the_focused_rows_ink_keeps_its_contrast_on_the_tint() {
     let theme = Theme::new(ColorScheme::Dark);

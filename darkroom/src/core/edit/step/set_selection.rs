@@ -12,8 +12,7 @@ use crate::core::edit::step::change::Direction;
 use crate::core::edit::step::reversible::Reversible;
 
 /// The items a selection change toggled: the symmetric difference of the sets before and after.
-/// The caller computes the set it wants and the step keeps what changed, a Shift-click's one item
-/// rather than both whole sets. Toggling is its own inverse, so one write serves both directions.
+/// Toggling is its own inverse, so one write serves both directions.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetSelection {
     pub(crate) toggled: BTreeSet<ItemId>,
@@ -33,7 +32,7 @@ impl Reversible for SetSelection {
         self.toggled.is_empty()
     }
 
-    /// Navigation: what is selected is view state the user does not "save".
+    /// Navigation: selection is view state the user does not save.
     fn dirties_document(&self) -> bool {
         false
     }

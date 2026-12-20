@@ -41,20 +41,17 @@ impl LabelMap {
         self.components.len()
     }
 
-    /// Every component, label `1` first.
     #[inline]
     pub(crate) fn components(&self) -> &[ComponentData] {
         &self.components
     }
 
-    /// The runs of the component with `label`, in raster order.
     #[inline]
     pub(super) fn runs_of(&self, label: u32) -> &[LabelRun] {
         let idx = label as usize - 1;
         &self.runs[self.run_starts[idx] as usize..self.run_starts[idx + 1] as usize]
     }
 
-    /// The size of the mask it labels.
     #[inline]
     pub(crate) const fn size(&self) -> USize2 {
         self.size

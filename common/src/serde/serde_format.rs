@@ -8,14 +8,11 @@ use serde::de::DeserializeOwned;
 
 use crate::serde::{DeserializeError, SerializeError};
 
-/// The encoding of a serialized value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerdeFormat {
     /// Pretty-printed RON text, for files a person reads or edits. Lines end in `\n` on every
-    /// system, so one value is the same bytes wherever it is written: ron's default is `\r\n` on
-    /// Windows.
+    /// system, as ron's default is `\r\n` on Windows.
     Ron,
-    /// Compact binary, for values only the program reads back.
     Bitcode,
 }
 
@@ -74,8 +71,7 @@ pub(crate) mod internals {
     use crate::serde::serde_format::SerdeFormat;
 
     impl SerdeFormat {
-        /// Every format, for a test that runs over all of them. The match
-        /// below stops compiling on a new variant, which is the reminder to
+        /// Every format; the match below stops compiling on a new variant, as a reminder to
         /// list it here.
         pub const ALL: [Self; 2] = [Self::Ron, Self::Bitcode];
     }

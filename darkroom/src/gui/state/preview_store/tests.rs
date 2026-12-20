@@ -9,8 +9,8 @@ use crate::core::document::internals::DocumentFixture;
 use crate::core::preview_sink;
 use crate::core::wake;
 
-/// A document holding one preview node of the main graph at `node`; the id is the caller's, so the same node's
-/// document can be built twice. No viewer tab: retention is the node's alone.
+/// A document holding one preview node of the main graph at `node`, so the same node's document can
+/// be built twice. No viewer tab: retention is the node's alone.
 fn document_with_preview(node: ProgramId) -> Document {
     let mut fixture = DocumentFixture::default();
     let func = preview_sink::func(Arc::default());
@@ -33,8 +33,8 @@ fn document_with_display(node: ProgramId, stretch: DisplayStretch) -> Document {
     document
 }
 
-/// A target is chosen against a ceiling or against none; `None` is the common answer for a
-/// viewer on a device whose limit the source fits under.
+/// A target is chosen against a ceiling or none; `None` is the common answer for a viewer on a
+/// device whose limit the source fits under.
 #[test]
 fn capped_target_preserves_aspect_without_upscaling() {
     let device = NonZeroU32::new(16_384);
@@ -49,14 +49,14 @@ fn capped_target_preserves_aspect_without_upscaling() {
         capped_target(UVec2::new(6000, 4000), device),
         UVec2::new(6000, 4000)
     );
-    // Over it: the longest edge lands exactly on the limit, aspect held —
-    // 32768 → 16384 is a halving, so 20000 → 10000.
+    // Over it: the longest edge lands exactly on the limit, aspect held; 32768 → 16384 is a
+    // halving, so 20000 → 10000.
     assert_eq!(
         capped_target(UVec2::new(32_768, 20_000), device),
         UVec2::new(16_384, 10_000)
     );
-    // A degenerate aspect keeps at least one row: 100000/16384 ≈ 0.164, and
-    // 1 × 0.164 rounds to 0, which the floor lifts back to 1.
+    // A degenerate aspect keeps at least one row: 100000/16384 ≈ 0.164, and 1 × 0.164 rounds to 0,
+    // which the floor lifts back to 1.
     assert_eq!(
         capped_target(UVec2::new(100_000, 1), device),
         UVec2::new(16_384, 1)
@@ -67,9 +67,8 @@ fn capped_target_preserves_aspect_without_upscaling() {
     );
 }
 
-/// The pixels themselves: RGBA8 passes through untouched at its own size, and
-/// a format carrying no alpha channel gains an opaque one — a source that came
-/// back transparent would render as nothing at all.
+/// RGBA8 passes through untouched at its own size, and a format with no alpha channel gains an
+/// opaque one; a source that came back transparent would render as nothing.
 #[test]
 fn conversion_produces_opaque_rgba8_at_the_target_size() {
     let bytes = vec![255, 0, 0, 255, 0, 255, 0, 255];
@@ -94,9 +93,9 @@ fn conversion_produces_opaque_rgba8_at_the_target_size() {
     );
 }
 
-/// An edge one past `u32::MAX` is refused, not wrapped to a 0-wide texture, on either
-/// axis; `u32::MAX` itself fits, and a zero edge is empty. Descriptions only: no image
-/// that wide fits in memory.
+/// An edge one past `u32::MAX` is refused, not wrapped to a 0-wide texture, on either axis;
+/// `u32::MAX` itself fits, and a zero edge is empty. Descriptions only: no image that wide fits in
+/// memory.
 #[test]
 fn native_size_refuses_an_edge_no_texture_holds() {
     let size = |width, height| {
@@ -118,13 +117,10 @@ fn native_size_refuses_an_edge_no_texture_holds() {
     }
 }
 
-/// An image's source becomes a full-resolution texture only when a viewer
-/// asks for one — the card itself needs the thumbnail alone — and neither
-/// conversion runs on the thread that asks. The card lands once its thumbnail
-/// is converted; until the full texture lands, the thumbnail stands in for it
-/// at the full texture's size, unasked and then converting, so the viewer's
-/// framing never moves. An ask of an image asked for already, or of a node
-/// with no value, changes nothing.
+/// An image's source becomes a full-resolution texture only when a viewer asks for one, and neither
+/// conversion runs on the asking thread. Until the full texture lands, the thumbnail stands in at
+/// the full texture's size, unasked and then converting, so the viewer's framing never moves. An
+/// ask of an image asked for already, or of a node with no value, changes nothing.
 #[test]
 fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     let arena = Harness::builder(UVec2::ONE).mono().build();
@@ -144,8 +140,8 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     let StoredContent::Image(image) = &store.entries[&node] else {
         panic!("an image value must create an image resource");
     };
-    // The thumbnail caps the longest side at 256 — 1024 → 256 is a quarter,
-    // so 512 → 128 — and reports the source it was cut from.
+    // The thumbnail caps the longest side at 256 (1024 → 256 is a quarter, so 512 → 128) and
+    // reports the source it was cut from.
     assert_eq!(image.preview.handle.size(), UVec2::new(256, 128));
     assert_eq!(image.preview.texels, UVec2::new(256, 128));
     assert_eq!(image.preview.native_size, UVec2::new(1024, 512));
@@ -157,9 +153,8 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
         "landing a value uploads the thumbnail and nothing else"
     );
 
-    // A deviceless harness imposes no texture ceiling, so the full texture is
-    // the source's own size — and until it lands, the thumbnail is drawn
-    // there.
+    // A deviceless harness imposes no texture ceiling, so the full texture is the source's own
+    // size, and until it lands the thumbnail is drawn there.
     assert_eq!(arena.ui().max_image_dimension(), None);
     let FullView::Unasked(unasked) = image.full(arena.ui()).expect("a valid image converts") else {
         panic!("no viewer asked yet");
@@ -198,8 +193,7 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     );
     assert!(image.is_full_resident());
 
-    // Asking again answers from the stored texture: only an unasked image
-    // converts, though it keeps its source.
+    // Asking again answers from the stored texture: only an unasked image converts.
     store.convert_full(node, None);
     assert!(
         !store.in_flight(),
@@ -213,8 +207,7 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     };
     assert_eq!(again.handle.size(), full.handle.size());
 
-    // Both textures are the store's to release, and a node that has gone
-    // retains neither.
+    // Both textures are the store's to release, and a node that has gone retains neither.
     store.reconcile(&document_with_preview(node));
     assert!(
         store.entries.contains_key(&node),
@@ -227,11 +220,9 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     );
 }
 
-/// A preview's value lives exactly as long as its node, and its publishes land
-/// in order: the card keeps showing what it showed while a newer value
-/// converts, each finished conversion shows even while a newer one is still
-/// converting — so a node that publishes faster than its frames convert still
-/// updates — and removing the node's value voids its conversions in flight.
+/// A preview's value lives exactly as long as its node, and its publishes land in order: the card
+/// keeps what it showed while a newer value converts, each finished conversion shows even while a
+/// newer one still converts, and removing the node's value voids its conversions in flight.
 #[test]
 fn a_previews_value_lives_exactly_as_long_as_its_node() {
     let arena = Harness::builder(UVec2::ONE).mono().build();
@@ -275,8 +266,8 @@ fn a_previews_value_lives_exactly_as_long_as_its_node() {
     assert_eq!(shown(&store).as_deref(), Some("10"));
     assert_eq!(store.entries.len(), 2, "a re-publish replaces in place");
 
-    // Removed after it converted, then published again: the first conversion
-    // lands first, on the one thread, and is void.
+    // Removed after it converted, then published again: the first conversion lands first, on the
+    // one thread, and is void.
     store.publish(node, int(11), DisplayStretch::Linear);
     let eleven = store.next_converted();
     store.remove(node);

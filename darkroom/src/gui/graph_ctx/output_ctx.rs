@@ -9,7 +9,6 @@ use crate::gui::port_ref::PortRef;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OutputCtx<'a> {
     node: NodeCtx<'a>,
-    /// Where the port stands among the node's outputs, the row it draws on.
     idx: usize,
     declared: &'a Numbered<OutputDecl>,
 }
@@ -27,12 +26,10 @@ impl<'a> OutputCtx<'a> {
         }
     }
 
-    /// This port's address in the graph.
     pub(crate) const fn port(self) -> OutputPort {
         OutputPort::new(self.node.node_id, self.declared.id)
     }
 
-    /// This port's address in the canvas's glyph domains.
     pub(crate) const fn port_ref(self) -> PortRef {
         PortRef::output(self.node.node_id, self.declared.id)
     }

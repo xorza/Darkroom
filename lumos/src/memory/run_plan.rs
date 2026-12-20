@@ -5,19 +5,16 @@ use arrayvec::ArrayVec;
 use crate::memory::budget::Budget;
 use crate::memory::stage::{Placement, Stage, Width};
 
-/// The most stages a run has: preparing, warping, normalizing and combining.
 const MAX_STAGES: usize = 4;
 
-/// The tier one run keeps its frames in, and how wide each of its stages runs under its budget —
+/// The tier one run keeps its frames in, and how wide each of its stages runs under its budget:
 /// the one rule every entry decides with. A run's last stage is its combine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunPlan {
     pub(crate) resident: bool,
-    /// The budget the run is planned under, which its combine is budgeted against too.
     pub(crate) budget: Budget,
     widths: ArrayVec<Width, MAX_STAGES>,
-    /// The bytes the run holds at its largest stage, each at its width: what it expects to hold
-    /// at its peak.
+    /// The bytes the run holds at its largest stage, each at its width.
     pub(crate) peak_bytes: u64,
 }
 
@@ -26,9 +23,9 @@ impl RunPlan {
     ///
     /// The run stays resident when every stage's narrowest step fits beside the whole set as that
     /// stage keeps it: each frame at the larger of what the stage before kept of it and what this
-    /// one keeps, since frames not yet through are still as they came. Otherwise every frame lies
-    /// on disk between its stages, and only the frames in work are in memory. Each stage then runs
-    /// as wide as what is left allows.
+    /// one keeps, since frames not yet through are as they came. Otherwise every frame lies on disk
+    /// between its stages and only the frames in work are in memory. Each stage then runs as wide
+    /// as what is left allows.
     pub(crate) fn of(frame_count: usize, stages: &[Stage], budget: Budget) -> Self {
         debug_assert!(frame_count > 0, "a run plans one frame at least");
         let kept_sets: ArrayVec<u64, MAX_STAGES> = stages
@@ -73,7 +70,6 @@ impl RunPlan {
         }
     }
 
-    /// The units stage `stage` runs at once.
     pub(crate) fn width(&self, stage: usize) -> usize {
         self.widths[stage].units
     }

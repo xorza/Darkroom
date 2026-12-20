@@ -2,8 +2,8 @@
 
 use std::path::{Component, Path};
 
-/// What a path input's text is on this system. The other system's absolute forms are read as text,
-/// as Python's `PureWindowsPath` and `PurePosixPath` read them
+/// What a path input's text is on this system. The other system's absolute forms are read as
+/// text, as Python's `PureWindowsPath` and `PurePosixPath` read them
 /// (<https://docs.python.org/3/library/pathlib.html>), since `Path` knows only this system's: a
 /// document saved on one system can name a path outside its folder that way. Cost: a file a Unix
 /// system names `C:\x` reads as another system's path.

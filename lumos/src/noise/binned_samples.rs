@@ -13,13 +13,10 @@ use crate::image::flat_gain::gain_bins::{GAIN_BINS, GainBins};
 /// A variance over 256 samples carries a standard error of √(2/256) ≈ 9%.
 const MIN_BIN_SAMPLES: usize = 256;
 
-/// How many samples one parallel share of [`BinnedSamples::of`] tags.
 const BIN_SHARE: usize = 1 << 14;
 
-/// The noise measured over the samples of one bin of flat gain.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GainBin {
-    /// The bin's mean gain.
     pub(crate) gain: f64,
     pub(crate) variance: f64,
     pub(crate) samples: usize,
@@ -53,12 +50,10 @@ impl GainRun {
 /// Samples [`BinnedSamples`] holds and groups by bin in place: one buffer, or columns that are
 /// permuted together.
 pub(crate) trait Samples {
-    /// A run of consecutive samples, as a measure reads it.
     type Run<'a>: Send
     where
         Self: 'a;
 
-    /// The bytes one sample holds.
     const BYTES: usize;
 
     fn len(&self) -> usize;
@@ -100,9 +95,9 @@ impl<T: Send> Samples for Vec<T> {
     }
 }
 
-/// A frame's noise samples, each tagged with its gain bin, and each bin's sum of gains: what an
-/// estimator fills before it measures each bin's variance. The samples stay in the buffers the
-/// caller sized, and [`Self::measure`] groups them by bin in place, so the samples are held once.
+/// A frame's noise samples, each tagged with its gain bin, and each bin's sum of gains. The
+/// samples stay in the buffers the caller sized, and [`Self::measure`] groups them by bin in
+/// place, so they are held once.
 #[derive(Debug)]
 pub(crate) struct BinnedSamples<S> {
     samples: S,
@@ -111,7 +106,6 @@ pub(crate) struct BinnedSamples<S> {
 }
 
 impl<T> BinnedSamples<Vec<T>> {
-    /// Room for `capacity` samples, more than which [`Self::push`] never takes.
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         Self {
             samples: Vec::with_capacity(capacity),
@@ -133,9 +127,9 @@ impl<T> BinnedSamples<Vec<T>> {
 }
 
 impl<S: Samples> BinnedSamples<S> {
-    /// `samples`, each in the bin of the gain `gain` reads for the sample at its position: tagged
-    /// in parallel shares of [`BIN_SHARE`], each summing its own gains, the shares' sums added in
-    /// order so the bits do not depend on the thread count.
+    /// `samples`, each in the bin of the gain `gain` reads for its position: tagged in parallel
+    /// shares of [`BIN_SHARE`], the shares' gain sums added in order so the bits do not depend on
+    /// the thread count.
     pub(crate) fn of(samples: S, bins: &GainBins, gain: impl Fn(&S, usize) -> f32 + Sync) -> Self
     where
         S: Sync,
@@ -169,17 +163,15 @@ impl<S: Samples> BinnedSamples<S> {
         }
     }
 
-    /// The bytes `count` samples hold here: each sample and its bin.
     pub(crate) const fn heap_bytes(count: usize) -> usize {
         count * (S::BYTES + size_of::<u8>())
     }
 
     /// The bins `variance` measures: each run of bins in gain order merged until it holds
     /// [`MIN_BIN_SAMPLES`], a short last run into the one before it; one run of every sample when
-    /// all of them are fewer. A frame too small to fill the bins still has its noise measured,
-    /// over coarser runs of gain. Within a run the samples come in no particular order. The runs
-    /// are measured in parallel, each on its own; a `variance` that runs parallel work over its
-    /// run goes through [`Self::measure_in_turn`], as a loop's body starts none.
+    /// all of them are fewer. Within a run the samples come in no particular order. The runs are
+    /// measured in parallel; a `variance` that runs parallel work over its run goes through
+    /// [`Self::measure_in_turn`], as a loop's body starts none.
     pub(crate) fn measure(
         self,
         variance: impl Fn(S::Run<'_>) -> f64 + Sync,
@@ -193,8 +185,7 @@ impl<S: Samples> BinnedSamples<S> {
         })
     }
 
-    /// [`Self::measure`], the runs one after another, for a `variance` that runs parallel work
-    /// over its run.
+    /// [`Self::measure`], the runs one after another, for a `variance` that runs parallel work.
     pub(crate) fn measure_in_turn(
         self,
         variance: impl Fn(S::Run<'_>) -> f64,
@@ -206,7 +197,6 @@ impl<S: Samples> BinnedSamples<S> {
         })
     }
 
-    /// The bins whose variances `variances` gives, in order, from the runs it is handed.
     fn measure_runs<V: IntoIterator<Item = f64>>(
         mut self,
         variances: impl for<'a> FnOnce(Vec<S::Run<'a>>) -> V,
@@ -217,7 +207,6 @@ impl<S: Samples> BinnedSamples<S> {
         GainRun::bins(runs, variances(self.samples.runs(&ranges)))
     }
 
-    /// The runs of bins [`Self::measure`] measures, with the samples put in bin order.
     fn gain_runs(&mut self) -> ArrayVec<GainRun, GAIN_BINS> {
         let mut counts = [0usize; GAIN_BINS];
         for &bin in &self.bins {

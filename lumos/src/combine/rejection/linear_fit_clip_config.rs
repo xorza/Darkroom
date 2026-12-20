@@ -12,14 +12,13 @@ use crate::error::InvalidConfigField;
 /// The first pass is a sigma clip about the median. Each later pass fits the line `μ + σ·z` through
 /// the samples still kept, sorted, against `z`, their normal scores among all of the pixel's
 /// samples: a normal Q-Q plot. The rejected samples keep their places in the ranking, so the fit is
-/// a censored regression, and the slope stays an estimate of σ however much the ends lost. The
-/// pass then keeps the samples within `sigma` of `μ`, in units of that σ.
+/// a censored regression and the slope stays an estimate of σ however much the ends lost. The pass
+/// then keeps the samples within `sigma` of `μ`, in units of that σ.
 ///
 /// Siril's linear fit regresses the sorted samples on their rank instead, with the mean absolute
 /// residual as the unit. Sorted Gaussian samples follow the normal quantile curve, not a line in
 /// rank, so its rejection rate on clean data grows with the frame count. On the normal scores the
-/// line is exact, and `sigma` means the same thing in every pass and at every count. The fit uses
-/// every kept sample, so its σ is less noisy than the MAD's.
+/// line is exact and `sigma` means the same in every pass and at every count.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LinearFitClipConfig {
     /// How far either side of the fitted centre a value may sit, in sigma.

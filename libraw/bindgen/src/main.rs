@@ -4,13 +4,11 @@
 //!
 //! The bindings are committed, not generated each build, as the bindgen book allows for a vendored
 //! library pinned at a release tag (<https://rust-lang.github.io/rust-bindgen/>): no build needs
-//! libclang. One file serves every target the workspace builds, all 64-bit: LibRaw's structs hold
-//! fixed-width integers, `time_t`, pointers and `char`, and `time_t` and `FILE` are written here
-//! in place of the platform typedefs clang would name. An enum of no negative value reads as
-//! `c_uint` here where MSVC makes it `int`: the same 32 bits at every call. Each struct's size and
-//! field offsets are asserted at compile time, so a target whose C layout differs fails to build
-//! rather than misreading LibRaw, and a test holds the bindings' LibRaw version to the linked
-//! library's, so a submodule moved without a regeneration fails it. A standalone package, outside the workspace, so bindgen builds only here.
+//! libclang. One file serves every 64-bit target: `time_t` and `FILE` are written here in place
+//! of the platform typedefs clang would name, and an enum of no negative value reads as `c_uint`
+//! where MSVC makes it `int`, the same 32 bits at every call. Each struct's size and field offsets
+//! are asserted at compile time, and a test holds the bindings' LibRaw version to the linked
+//! library's. A standalone package outside the workspace.
 
 #![expect(
     clippy::disallowed_methods,

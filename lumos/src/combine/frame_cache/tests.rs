@@ -183,9 +183,9 @@ fn validate_frames(frames: &[StoredFrame], desc: PlanarDesc) -> Result<(), Stack
 /// caller hands in; the pipeline's own frames hold it as a contract, asserted in debug builds.
 #[test]
 fn stored_frames_of_the_wrong_shape_are_rejected_not_sliced() {
-    // Every read of a stored plane slices it to the cache's pixel count, so a frame that does not
-    // match would fault out of a slice index naming neither the frame nor the field. The geometry
-    // check runs first and names both.
+    // A stored plane is sliced to the cache's pixel count, so a mismatched frame would fault out of
+    // a slice index naming neither the frame nor the field; the geometry check runs first and names
+    // both.
     let desc = PlanarDesc::new((4, 2), ChannelLayout::Mono);
     let core = || CacheCore::plain(StorageTier::UNPLANNED, desc);
     let frame = |pixels: usize| {
@@ -242,8 +242,7 @@ fn stored_frames_of_the_wrong_shape_are_rejected_not_sliced() {
     );
 }
 
-/// A stored frame that breaks the geometry the pipeline promised is a bug in the pipeline, which
-/// a debug build reports at the cache.
+/// A pipeline frame that breaks the promised geometry is reported at the cache in debug builds.
 #[test]
 #[cfg(debug_assertions)]
 #[should_panic(expected = "breaks the pipeline's own frame contract")]
@@ -462,7 +461,8 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     let cache = frames(false);
     // A row of the 2 × 1 output copies `input` bytes a pixel of every frame, into each of the two
     // chunk copies, and the output holds `output` bytes a pixel throughout, beside a combine
-    // scratch for the three frames on each worker of the pool, 266 B (see the drizzle shape's test).
+    // scratch for the three frames on each worker of the pool, 266 B (see the drizzle shape's
+    // test).
     let scratch = par::threads() * 266;
     let stage = |input: usize, output: usize| Stage {
         kept_bytes: 0,

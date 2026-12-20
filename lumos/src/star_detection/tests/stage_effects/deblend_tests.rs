@@ -1,7 +1,6 @@
 //! Deblending stage tests.
 //!
-//! The deblender's defining job is to split N known blended sources into exactly N peaks, so
-//! these assert the *exact* resolved count and that each true position is recovered — a lower
+//! These assert the *exact* resolved count and that each true position is recovered: a lower
 //! bound (`>= N`) would pass a deblender that under-splits or fragments a single star. Every
 //! fixture is checked to be one connected component first, and the contrast and the separation
 //! are each shown to move the split.
@@ -31,7 +30,6 @@ const DETECTION_SKY: Sky = Sky {
     clamp: true,
 };
 
-/// Render `stars` as `(x, y, amplitude)` on a 0.1 sky with light Gaussian noise (σ 0.01).
 fn field(size: USize2, sigma: f32, stars: &[(f32, f32, f32)]) -> Buffer2<f32> {
     let stars: Vec<(Vec2, f32)> = stars
         .iter()
@@ -59,8 +57,8 @@ fn deblend_config(threshold_count: usize, min_contrast: f32) -> ExtractionConfig
 }
 
 /// Detect `stars` (σ for a 4 px FWHM) on [`DETECTION_SKY`] at `contrast`. When they come out as
-/// more than one region, exactly one component must have been split — the stars shared it, so
-/// the split is the deblender's and not the threshold's.
+/// more than one region, exactly one component must have been split, so the split is the
+/// deblender's and not the threshold's.
 fn deblend_blend(size: USize2, stars: &[(f32, f32, f32)], contrast: f32) -> Vec<Region> {
     let pixels = field(size, fwhm::to_sigma(4.0), stars);
     let bg = bg_estimate(&pixels);
@@ -160,10 +158,9 @@ fn deblend_separation_controls_split() {
     assert_eq!(pair_count(2.0), 1, "a near-coincident pair must merge");
 }
 
-/// A group too big for one candidate is still deblended: sixteen 0.3 stars on a 6-px grid form
-/// one component of over 500 px holding sixteen peaks. The area bound
-/// applies to the regions the deblender makes, each a 6-px cell, so every star is a candidate,
-/// under both deblenders.
+/// A group too big for one candidate is still deblended: sixteen 0.3 stars on a 6-px grid form one
+/// component of over 500 px holding sixteen peaks. The area bound applies to the regions the
+/// deblender makes, each a 6-px cell, so every star is a candidate, under both deblenders.
 #[test]
 fn a_crowded_group_splits_into_every_star() {
     let truths: Vec<(f32, f32)> = (0..16)
@@ -189,8 +186,8 @@ fn a_crowded_group_splits_into_every_star() {
             ..Default::default()
         };
         let result = detect_test(&bg.residual_of(&pixels), &bg.sky_noise(), &config);
-        // One component split — the group, the sky's lone noise pixels staying whole and under
-        // the area floor — into sixteen regions that together hold more than 500 px.
+        // One component split (the group; the sky's lone noise pixels stay whole and under the
+        // area floor) into sixteen regions that together hold more than 500 px.
         assert_eq!(result.deblended_components, 1, "{deblend:?}");
         assert_eq!(result.regions.len(), 16, "{deblend:?}");
         let group_area: usize = result.regions.iter().map(|region| region.area).sum();

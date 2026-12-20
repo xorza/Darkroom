@@ -66,8 +66,7 @@ pub(crate) enum DocumentLoadError {
     #[error("{path} is not a valid Darkroom document", path = .path.display())]
     Deserialize {
         path: PathBuf,
-        /// Boxed: a spanned RON error carries its whole span, which every
-        /// `load` on the happy path would otherwise pay for in its `Result`.
+        /// Boxed: a spanned RON error is large, and every `load` would pay for it in its `Result`.
         #[source]
         source: Box<DeserializeError>,
     },

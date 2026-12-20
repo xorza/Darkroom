@@ -1,16 +1,10 @@
-//! What one run reports: live progress while it runs, and the completed
-//! outcome it hands back.
+//! What one run reports: live progress through
+//! [`RunReporter`](run_reporter::RunReporter) while it runs, and the
+//! [`ExecOutcome`](exec_outcome::ExecOutcome) it hands back.
 //!
-//! [`RunReporter`](run_reporter::RunReporter) is called on the run's own thread as each lambda
-//! starts and finishes, so a host sees progress as it happens;
-//! [`ExecOutcome`](exec_outcome::ExecOutcome) is what the run leaves behind — one
-//! [`NodeStatus`](node_status::NodeStatus) row per node, the
-//! [`LogEntry`](crate::runtime::log_entry::LogEntry)s written along the way, and the
-//! [`ArmedEvent`](armed_event::ArmedEvent)s a successful event source armed.
-//!
-//! [`NodeStatus`](node_status::NodeStatus) is the row the executor emits *and* the row the host
-//! consumes — [`RunSummary`](crate::worker::run_summary::RunSummary) publishes it verbatim. A node
-//! appears at most once, so no consumer's fold order can change what a node's result was.
+//! [`NodeStatus`](node_status::NodeStatus) is both the row the executor emits and the row the host
+//! consumes, which [`RunSummary`](crate::worker::run_summary::RunSummary) publishes verbatim. A
+//! node appears at most once, so no consumer's fold order can change its result.
 
 pub(crate) mod armed_event;
 pub(crate) mod exec_outcome;

@@ -1,5 +1,3 @@
-//! Tests for RANSAC module.
-
 use std::f64::consts::PI;
 
 use glam::DVec2;
@@ -12,7 +10,6 @@ fn estimator(max_sigma: f64, config: RansacConfig) -> RansacEstimator {
     RansacEstimator::new(config, max_sigma)
 }
 
-/// `reference` and `target` paired by index.
 fn pairs(reference: &[DVec2], target: &[DVec2]) -> PointPairs {
     PointPairs {
         reference: reference.to_vec(),

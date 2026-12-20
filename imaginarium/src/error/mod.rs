@@ -16,10 +16,8 @@ pub enum DescError {
     ZeroHeight,
     #[error("only 1 (mono) or 3 (RGB) planes supported, got {count}")]
     Channels { count: usize },
-    /// An RGB image's plane of another size than its first.
     #[error("an RGB plane of {got} beside a first of {expected}")]
     PlaneSize { expected: USize2, got: USize2 },
-    /// The pixels of `size`, `pixel_byte_len` bytes each, have more bytes than a `usize` counts.
     #[error("{size} pixels of {pixel_byte_len} bytes overflow usize")]
     TooLarge { size: USize2, pixel_byte_len: usize },
 }
@@ -39,7 +37,6 @@ pub enum PlanesError {
     /// names the drop.
     #[error("a {color_format} image has an alpha channel, which planes do not hold")]
     Alpha { color_format: ColorFormat },
-    /// The image is not `plane_count` channels of `sample_type`.
     #[error("cannot deinterleave a {color_format} image into {plane_count} {sample_type} planes")]
     Mismatch {
         color_format: ColorFormat,
@@ -55,13 +52,10 @@ pub enum CodecError {
     Image(#[from] image::ImageError),
     #[error("TIFF codec error")]
     Tiff(#[from] tiff::TiffError),
-    /// A PNG or JPEG whose color type no format holds.
     #[error("unsupported color type {0:?}")]
     ImageColor(image::ColorType),
-    /// A TIFF whose color type no format holds.
     #[error("unsupported TIFF color type {0:?}")]
     TiffColor(tiff::ColorType),
-    /// A TIFF whose sample type no format holds.
     #[error("unsupported TIFF sample type {0}")]
     TiffSamples(TiffSampleType),
     /// A TIFF of samples neither 8, 16 nor 32 bits wide, which no format holds unpacked at its
@@ -75,19 +69,15 @@ pub enum CodecError {
         desc: InterleavedDesc,
         decoded: usize,
     },
-    /// The file states a size no image has.
     #[error("the file states no image")]
     Desc(#[from] DescError),
-    /// The file format has no way to store the image's color format.
     #[error("{format} cannot store {color_format}")]
     Unstorable {
         format: RasterFormat,
         color_format: ColorFormat,
     },
-    /// A file whose header states more bytes of samples than the caller allows a decode.
     #[error("the file states {stated} bytes of samples, past the {max_bytes} a decode may take")]
     Oversized { stated: u64, max_bytes: u64 },
-    /// An image with a side past the `u32` an encoder takes.
     #[error("{desc} is larger than an image file can hold")]
     TooLarge { desc: InterleavedDesc },
 }
@@ -135,7 +125,6 @@ pub enum GpuError {
         byte_len: u64,
         max: u64,
     },
-    /// A buffer the device did not map for reading.
     #[error("the GPU buffer does not map")]
     Map(#[from] wgpu::BufferAsyncError),
 }

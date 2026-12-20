@@ -42,8 +42,8 @@ fn driver() -> Driver {
     logged(LogRing::default())
 }
 
-/// Turn Run on Change off, so a test that presses Run sees that run alone and not the one an open
-/// starts in On Change, which could end before or after it.
+/// Turn Run on Change off, so a test that presses Run sees that run alone, not the one an open
+/// starts in On Change.
 fn run_manually(driver: &mut Driver) {
     driver
         .act(&[
@@ -126,7 +126,6 @@ fn placed(driver: &Driver, name: &str) -> Vec2 {
         .pos
 }
 
-/// The graph `state` names active, by value.
 fn active(state: State) -> GraphSummary {
     state
         .graphs
@@ -477,7 +476,8 @@ fn a_copied_session_leaves_the_source_alone() {
 }
 
 /// A drag whose target is not found fails before any input goes in, so the next click finds no
-/// button held; a pinch by no positive factor is refused, not dropped; and the error an unanswered dialog logs during `act` reaches the next `state`.
+/// button held; a pinch by no positive factor is refused, not dropped; and the error an
+/// unanswered dialog logs during `act` reaches the next `state`.
 #[test]
 fn a_failed_action_leaves_nothing_held_and_the_log_reaches_state() {
     let log = LogRing::default();
@@ -496,9 +496,9 @@ fn a_failed_action_leaves_nothing_held_and_the_log_reaches_state() {
     let report = driver.act(&[click(node(BRIGHTNESS))]).unwrap();
     assert_eq!(report.selection, [BRIGHTNESS]);
 
-    // tracing-core caches each callsite's interest globally, and another test thread that hits
-    // the dialog's callsite can leave it cached as never for this thread's scoped subscriber:
-    // six of eight full runs dropped the line without this rebuild, none of eight with it.
+    // tracing-core caches each callsite's interest globally, and another test thread that hits the
+    // dialog's callsite can leave it cached as never for this thread's scoped subscriber: six of
+    // eight full runs dropped the line without this rebuild, none of eight with it.
     callsite::rebuild_interest_cache();
     driver.act(&[key("ctrl+o")]).unwrap();
     let log = driver.state(Detail::Concise, None).unwrap().log;
@@ -566,14 +566,14 @@ fn a_folder_a_copy_would_break_is_refused() {
 
 /// A shot of the whole 400 × 380 window, tall enough to hold the node whole on the canvas, is the
 /// frame: the canvas's ground and the node's body show the theme's colours exactly, and the
-/// legend's node rect is the rect `state` reports, as the scale is 1. A `max_side` of 100 scales it
-/// to 100 × 95 and the legend by 1/4, exactly. A node's shot is its body as the canvas shows it,
-/// (40, 119) to (317, 351), with 24 px around it, clamped to the window and rounded out: (16, 95)
-/// to (341, 375), 325 × 280, the body at (24, 24) in it. A rect of the canvas at the node's place,
-/// 100 × 50 at zoom 1, starts at the body's corner, and one past the window or of negative size is
-/// empty. A
-/// pane's shot is its rect, rounded out; a name no visible tab shows lists those that are. The CPU
-/// display lays the node out where the GPU one does, and has no shots and no device to lose.
+/// legend's node rect is the rect `state` reports, as the scale is 1. A `max_side` of 100 scales
+/// it to 100 × 95 and the legend by 1/4, exactly. A node's shot is its body as the canvas shows
+/// it, (40, 119) to (317, 351), with 24 px around it, clamped to the window and rounded out:
+/// (16, 95) to (341, 375), 325 × 280, the body at (24, 24) in it. A rect of the canvas at the
+/// node's place, 100 × 50 at zoom 1, starts at the body's corner, and one past the window or of
+/// negative size is empty. A pane's shot is its rect, rounded out; a name no visible tab shows
+/// lists those that are. The CPU display lays the node out where the GPU one does, and has no
+/// shots and no device to lose.
 #[test]
 fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
     let window = UVec2::new(400, 380);
@@ -801,8 +801,7 @@ fn a_lost_device_is_replaced_and_the_editor_paints_as_before() {
 /// it keeps: after the loss settles, each preview's thumbnail is resident on the new device at its
 /// source's size, and a full texture a viewer had comes back unasked, so the viewer asks again at
 /// the new device's limit and it lands there. Each image publishes its source once, not once a
-/// frame until its card lands. Before the store kept its sources, every preview painted nothing
-/// after a loss.
+/// frame until its card lands.
 #[test]
 fn a_lost_device_takes_the_previews_and_they_convert_again() {
     let mut driver = small(DisplayKind::IsolatedTestGpu);
@@ -1064,10 +1063,10 @@ fn a_window_past_the_device_limit_is_refused() {
 /// 100 × 100 after Auto Stretch. Preview Denoised, whose input is a ghost wire from the ghost
 /// node Denoise, runs with the input unbound and shows nothing. The two instances of Adjust show
 /// the TIFF after the Brightness / Contrast inside them, and the instance of the library's
-/// Stretch the FITS frame stretched.
-/// The Auto Stretch inside Stretch and the one in the main graph read one frame with one method,
-/// and the Brightness / Contrast inside Adjust and the one in the main graph one image with one
-/// setting, so in each pair one takes the other's values and reports cached.
+/// Stretch the FITS frame stretched. The Auto Stretch inside Stretch and the one in the main
+/// graph read one frame with one method, and the Brightness / Contrast inside Adjust and the one
+/// in the main graph one image with one setting, so in each pair one takes the other's values and
+/// reports cached.
 #[test]
 fn the_sample_project_runs_to_its_previews() {
     let mut driver = driver();

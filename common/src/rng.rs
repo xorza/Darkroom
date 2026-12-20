@@ -15,8 +15,8 @@ pub struct Rng {
 }
 
 impl Rng {
-    /// The stream `seed` names: its four words drawn from SplitMix64 at `seed`, which never gives
-    /// the all-zero state xoshiro cannot leave.
+    /// The stream `seed` names: its four words drawn from SplitMix64, which never gives the
+    /// all-zero state xoshiro cannot leave.
     pub const fn seeded(seed: u64) -> Self {
         let mut splitmix = seed;
         let mut state = [0; 4];
@@ -32,15 +32,13 @@ impl Rng {
         Self { state }
     }
 
-    /// A stream no two processes share: seeded from a `RandomState`'s keys, which std draws from
-    /// the operating system's randomness, as `fastrand` seeds itself.
+    /// A stream no two processes share, seeded from a `RandomState`'s keys, as `fastrand` is.
     pub fn from_entropy() -> Self {
         let mut hasher = RandomState::new().build_hasher();
         hasher.write_u64(0);
         Self::seeded(hasher.finish())
     }
 
-    /// The next 64 bits.
     pub const fn next_u64(&mut self) -> u64 {
         let [s0, s1, s2, s3] = self.state;
         let out = s1.wrapping_mul(5).rotate_left(7).wrapping_mul(9);
@@ -104,8 +102,7 @@ mod tests {
     use crate::rng::Rng;
 
     /// From the state `[1, 2, 3, 4]` the stream is xoshiro256**'s reference output, as the
-    /// `rand_xoshiro` tests pin it; SplitMix64 at 0 gives its reference words, as `seeded(0)`'s
-    /// state.
+    /// `rand_xoshiro` tests pin it; SplitMix64 at 0 gives its reference words.
     #[test]
     fn the_stream_is_the_reference_one() {
         let mut rng = Rng {
@@ -139,8 +136,7 @@ mod tests {
     }
 
     /// A unit value is a draw's top 53 or 24 bits over their span: from `[1, 2, 3, 4]` the first
-    /// draw, 11520, keeps 5 in its top 53 bits and 0 in its top 24, and the second draw is 0. A
-    /// thousand draws stay in `[0, 1)`.
+    /// draw, 11520, keeps 5 in its top 53 bits and 0 in its top 24, and the second is 0.
     #[test]
     fn a_unit_value_is_the_top_bits_over_their_span() {
         let mut rng = Rng {
@@ -161,8 +157,7 @@ mod tests {
         }
     }
 
-    /// Indices stay in their range and reach every value of it: a thousand draws of `3..7` hit
-    /// each of 3, 4, 5 and 6, a one-value range gives it, and seeds give their own streams.
+    /// A thousand draws of `3..7` hit each of 3, 4, 5 and 6, and a one-value range gives it.
     #[test]
     fn an_index_covers_its_range_alone() {
         let mut rng = Rng::seeded(42);

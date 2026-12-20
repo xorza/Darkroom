@@ -40,13 +40,10 @@ pub enum Region {
 /// A picture of the window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot {
-    /// The picture as a PNG file holds it.
     pub png: Vec<u8>,
     /// Where the driver writes the PNG, in the session directory.
     pub path: PathBuf,
-    /// Width and height in the picture's pixels.
     pub size: UVec2,
-    /// The visible nodes, in the document's order.
     pub legend: Vec<LegendNode>,
 }
 
@@ -64,7 +61,6 @@ pub struct LegendNode {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LegendPort {
     pub name: String,
-    /// `[x, y, w, h]` in the picture's pixels.
     pub rect: [f32; 4],
 }
 
@@ -161,8 +157,7 @@ fn pane(app: &App, ui: &Ui, name: &str) -> Result<Rect, DriverError> {
         .ok_or_else(|| LocateError::OffScreen { locator }.into())
 }
 
-/// A picture of a screenshot, fitted, and the legend of what it shows: what a backend hands the
-/// driver, which encodes it.
+/// A picture of a screenshot, fitted, and the legend of what it shows, which the driver encodes.
 #[derive(Debug)]
 pub(crate) struct Capture {
     picture: Image,
@@ -171,9 +166,8 @@ pub(crate) struct Capture {
 
 impl Capture {
     /// A shot of `region` as a later frame paints it: the region resolved against the last frame,
-    /// the image taken by the frame it lands in, the fit made here, off a window's thread, and the
-    /// legend read against the frame the image landed in or a later one. See
-    /// [`crate::driver::Driver::shot`].
+    /// the image taken by the frame it lands in, the fit made here off a window's thread, and the
+    /// legend read against that frame or a later one. See [`crate::driver::Driver::shot`].
     pub(crate) fn take(
         window: &mut impl AgentWindow<App>,
         region: &Region,
@@ -205,7 +199,6 @@ impl Capture {
 }
 
 impl Shot {
-    /// `capture` as a PNG, which `path` names.
     pub(crate) fn new(capture: Capture, path: PathBuf) -> Self {
         let size = capture.picture.size();
         let mut png = Vec::new();

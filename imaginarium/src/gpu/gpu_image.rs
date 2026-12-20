@@ -7,9 +7,10 @@ use crate::gpu::Gpu;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// Image data on the GPU, as a storage buffer of tightly packed pixel bytes: no row padding, and
-/// no stride, the shaders addressing it per `u32` word. Only the buffer's total size is rounded
-/// up to a multiple of 4 (`COPY_BUFFER_ALIGNMENT`); those trailing bytes are never read back.
+/// Image data on the GPU, as a storage buffer of tightly packed pixel bytes with no row
+/// padding or stride; shaders address it per `u32` word. Only the buffer's total size is
+/// rounded up to a multiple of 4 (`COPY_BUFFER_ALIGNMENT`); the trailing bytes are never
+/// read back.
 #[derive(Debug)]
 pub struct GpuImage {
     buffer: wgpu::Buffer,
@@ -17,12 +18,10 @@ pub struct GpuImage {
 }
 
 impl GpuImage {
-    /// The image's dimensions and format.
     pub const fn desc(&self) -> InterleavedDesc {
         self.desc
     }
 
-    /// Uploads a CPU image: the bytes go straight into the mapped buffer, one copy.
     pub fn from_image(gpu: &Gpu, image: &InterleavedImage) -> Result<Self, GpuError> {
         let desc = image.desc();
         let buffer = Self::buffer(gpu, desc, true)?;
@@ -40,7 +39,6 @@ impl GpuImage {
         Ok(Self { buffer, desc })
     }
 
-    /// Creates an empty GPU image with the given (packed) descriptor.
     pub fn new_empty(gpu: &Gpu, desc: InterleavedDesc) -> Result<Self, GpuError> {
         Ok(Self {
             buffer: Self::buffer(gpu, desc, false)?,
@@ -72,7 +70,6 @@ impl GpuImage {
         }))
     }
 
-    /// Reads the image back to the CPU, blocking until the device has run it.
     pub fn to_image(&self, gpu: &Gpu) -> Result<InterleavedImage, GpuError> {
         let staging = self.start_readback(gpu).wait(gpu)?;
         Ok(self.finish_readback(&staging))
@@ -86,12 +83,10 @@ impl GpuImage {
         Ok(self.finish_readback(&readback.staging))
     }
 
-    /// Copies the image into a staging buffer and asks for it mapped.
     fn start_readback(&self, gpu: &Gpu) -> Readback {
         Readback::start(gpu, &self.buffer, buffer_byte_len(self.desc))
     }
 
-    /// Copies the mapped staging buffer into a CPU image, the round-to-4 padding dropped.
     fn finish_readback(&self, staging: &wgpu::Buffer) -> InterleavedImage {
         let mut image = InterleavedImage::new_zeroed(self.desc);
         {
@@ -107,7 +102,6 @@ impl GpuImage {
         image
     }
 
-    /// Creates a copy of this GPU image with a new buffer.
     pub fn clone_buffer(&self, gpu: &Gpu) -> Result<Self, GpuError> {
         let copy = Self::new_empty(gpu, self.desc)?;
         let mut encoder = gpu
@@ -120,12 +114,10 @@ impl GpuImage {
         Ok(copy)
     }
 
-    /// The buffer, for binding as a shader's input.
     pub(crate) const fn read_buffer(&self) -> &wgpu::Buffer {
         &self.buffer
     }
 
-    /// The buffer, for binding as a shader's output.
     #[expect(
         clippy::needless_pass_by_ref_mut,
         reason = "`&mut self` keeps a shader from writing an image the caller only lent"
@@ -135,7 +127,6 @@ impl GpuImage {
     }
 }
 
-/// A readback in flight: the staging buffer and the signal that it is mapped.
 #[derive(Debug)]
 struct Readback {
     staging: wgpu::Buffer,
@@ -143,7 +134,6 @@ struct Readback {
 }
 
 impl Readback {
-    /// Copies the first `byte_len` bytes of `buffer` into a staging buffer and asks for it mapped.
     fn start(gpu: &Gpu, buffer: &wgpu::Buffer, byte_len: u64) -> Self {
         let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu_image_staging"),
@@ -171,15 +161,15 @@ impl Readback {
     /// The mapped staging buffer, blocking until the device has run the copy.
     fn wait(self, gpu: &Gpu) -> Result<wgpu::Buffer, GpuError> {
         gpu.wait();
-        // A concurrent poll on a shared device may claim this callback and fire
-        // it just after our wait returns — block on the handoff, not the poll.
+        // A concurrent poll on a shared device may claim this callback and fire it just
+        // after our wait returns, so block on the handoff, not the poll.
         pollster::block_on(self.mapped).expect("the map callback runs once")?;
         Ok(self.staging)
     }
 }
 
-/// The packed byte size rounded up to a multiple of 4, wgpu's `COPY_BUFFER_ALIGNMENT` and a whole
-/// number of `u32` words: the only padding a buffer has, 1-3 bytes at its end.
+/// The packed byte size rounded up to `COPY_BUFFER_ALIGNMENT`, a whole number of `u32`
+/// words: the only padding a buffer has, 1-3 bytes at its end.
 const fn buffer_byte_len(desc: InterleavedDesc) -> u64 {
     desc.byte_len().next_multiple_of(4) as u64
 }
@@ -210,9 +200,9 @@ mod tests {
     use crate::internals::create_test_image;
     use crate::internals::gpu::test_gpu;
 
-    /// Raises its flag as it drops, so the poll thread stops however the read-back ends, a panic
-    /// included: `thread::scope` joins the thread before it passes the panic on, and would wait
-    /// for it for ever. `Relaxed`, as the flag publishes no other data.
+    /// Raises its flag as it drops, so the poll thread stops however the read-back ends, a
+    /// panic included: `thread::scope` joins it before passing the panic on and would wait
+    /// for ever. `Relaxed`, as the flag publishes no other data.
     struct StopOnDrop<'a>(&'a AtomicBool);
 
     impl Drop for StopOnDrop<'_> {
@@ -222,7 +212,7 @@ mod tests {
     }
 
     /// Every format, at a width whose packed size is not a whole number of words, comes
-    /// back byte for byte — through both readback paths and a buffer copy.
+    /// back byte for byte through both readback paths and a buffer copy.
     #[test]
     fn upload_and_read_back_round_trip() {
         let Some(gpu) = test_gpu() else {

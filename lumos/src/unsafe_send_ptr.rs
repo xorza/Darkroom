@@ -5,9 +5,8 @@
 /// Only a raw pointer: wrapping any `Copy` value would make a `&Cell<_>` `Sync` from safe code.
 /// `T: Send` because the writes move `T` values onto other threads.
 ///
-/// Access the inner value via `.get()` — never `.0` — so that Edition 2024
-/// closures capture `&UnsafeSendPtr` (which is Sync) rather than the inner
-/// pointer field.
+/// Access the inner value via `.get()`, never `.0`, so that Edition 2024 closures capture
+/// `&UnsafeSendPtr` (which is Sync) rather than the inner pointer field.
 #[derive(Debug)]
 pub(crate) struct UnsafeSendPtr<T>(*mut T);
 unsafe impl<T: Send> Send for UnsafeSendPtr<T> {}

@@ -1,7 +1,7 @@
-//! Node header: the title and the node's controls (run, the kind mark, disable, the cache menu
-//! and inspect), in one row. What each does is this module's business; how one looks belongs
-//! to [`IconButton`]. Drawn as the first child of each node body by
-//! [`crate::gui::pane::graph_ui::node_ui::NodeUi`], over a rule that divides it from the ports.
+//! Node header: the title and the node's controls (run, kind mark, disable, cache menu and inspect)
+//! in one row, drawn as the first child of each node body by
+//! [`crate::gui::pane::graph_ui::node_ui::NodeUi`] over a rule that divides it from the ports. What
+//! each control does is this module's business; how one looks belongs to [`IconButton`].
 
 use std::collections::BTreeSet;
 
@@ -34,16 +34,15 @@ use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::port_glyph::PortGlyph;
 use crate::gui::widgets::support;
 
-/// The title's width floor, so a short name still presents an easy double-click target and the
-/// editor does not collapse to a caret when the draft is emptied.
+/// The title's width floor, so a short name stays an easy double-click target and the editor
+/// doesn't collapse when the draft is emptied.
 const NODE_NAME_MIN_WIDTH: f32 = 40.0;
 
-/// A node's own trigger, the first item of its header row: an event-colored arrow pointing into
-/// the node, hung on its left edge at the header's middle as an input port's circle hangs on its
-/// row, so an event wire meets it head-on as a data wire meets an input. It is both a drop target
-/// for an event wire and a drag source, which pulls a wire toward an event (see
-/// `SubscriptionUi`); `hover` tints it as drop feedback. A node that lost its trigger to a ghost
-/// subscription shows its ghost there instead, dimmed, where nothing starts or lands.
+/// A node's own trigger, the first item of its header row: an event-colored arrow into the node,
+/// hung on its left edge at the header's middle as an input port's circle hangs on its row. It is a
+/// drop target and drag source for an event wire (see `SubscriptionUi`); `hover` tints it as drop
+/// feedback. A node that lost its trigger to a ghost subscription shows its ghost there instead,
+/// dimmed, where nothing starts or lands.
 fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     let node = record.node;
     let (theme, graph, own) = (
@@ -81,13 +80,11 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     .show(ui, theme);
 }
 
-/// How much of the event ink a ghost trigger keeps over the canvas: dimmed, as it is kept, not
-/// live.
+/// The event ink a ghost trigger keeps over the canvas: dimmed, not live.
 const GHOST_TRIGGER_INK: f32 = 0.55;
 
-/// The header row: the node's own trigger on its left edge, the run button, the title and its
-/// kind mark or an instance's compound mark, then, pinned to the right edge by a `FILL` spacer, the disable button, the cache
-/// button and the inspect button.
+/// The header row: the node's own trigger, the run button, the title and its kind or compound mark,
+/// then, pinned right by a `FILL` spacer, the disable, cache and inspect buttons.
 pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     let (theme, node) = (record.node.theme(), record.node);
     Panel::hstack()
@@ -134,8 +131,7 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
             )
             .show(ui, theme)
             {
-                // Inspect this node: select it alone, and show the inspector that follows the
-                // selection.
+                // Select this node alone, and show the inspector.
                 record.stage.out.push_graph(
                     record.node.graph_ctx.graph(),
                     GraphIntent::SetSelection {
@@ -151,9 +147,9 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
         .show(ui);
 }
 
-/// The one mark that says what kind of node this is, after its title on the node and in the
-/// inspector: the sink icon for a sink, else the impure icon, the tooltip naming every kind the
-/// node has. Nothing for a node of neither kind.
+/// The one mark saying what kind of node this is, after its title on the node and in the inspector:
+/// the sink icon for a sink, else the impure icon; the tooltip names every kind. Nothing for a node
+/// of neither.
 pub(crate) fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
     let (icon, tooltip) = match (node.sink(), node.impure()) {
         (true, true) => (
@@ -171,14 +167,12 @@ pub(crate) fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
     IconButton::mark(icon, wid, theme.badge.kind, tooltip).show(ui, theme);
 }
 
-/// An instance's compound mark, after its title where a func's kind mark goes, which an
-/// instance never takes: the compound it places, and whether that compound is read-only, by the
-/// glyph alone — a small graph while it takes edits, a padlock while its author locked it, a
-/// chain while it follows the library. A press opens the compound, as a double-click on the body
-/// does, as Blender's group node enters its group from the icon in its header. The rest of the
-/// card stays a node's: a lock guards what lies inside the compound, and the instance's wiring,
-/// constants and cache live in the graph that holds it. On the node and in the inspector alike,
-/// as the kind mark is.
+/// An instance's compound mark, after its title where a func's kind mark goes: the glyph alone says
+/// whether the compound takes edits (small graph), is locked by its author (padlock) or follows the
+/// library (chain). A press opens the compound, as a double-click on the body does, as Blender's
+/// group node enters its group from the icon in its header. The rest of the card stays a node's: a
+/// lock guards what lies inside the compound, while the instance's wiring, constants and cache live
+/// in the graph that holds it.
 pub(crate) fn compound_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId, out: &mut Requests) {
     let Some(compound) = node.compound() else {
         return;
@@ -192,8 +186,7 @@ pub(crate) fn compound_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId, out: 
     }
 }
 
-/// The glyph a compound's read-only state wears, on its instances' marks and in its pane's
-/// header alike.
+/// The glyph a compound's read-only state wears, on instance marks and in its pane's header.
 pub(crate) const fn read_only_icon(why: ReadOnly) -> Icon {
     match why {
         ReadOnly::Locked => Icon::Lock,
@@ -201,7 +194,6 @@ pub(crate) const fn read_only_icon(why: ReadOnly) -> Icon {
     }
 }
 
-/// The glyph and tooltip of a compound mark for the compound's read-only state.
 const fn compound_look(read_only: Option<ReadOnly>) -> (Icon, &'static str) {
     match read_only {
         None => (Icon::Compound, "Compound — open it"),
@@ -256,9 +248,9 @@ fn disable_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     }
 }
 
-/// The cache button and the menu it opens below itself: how long RAM keeps the output, one row
-/// a choice with the current one picked, whether disk saves it, and clear what the node and the
-/// nodes after it hold. On while the node keeps its output otherwise than by default.
+/// The cache button and its menu: how long RAM keeps the output (a row per choice, current picked),
+/// whether disk saves it, and clearing what the node and the nodes after it hold. On while the node
+/// keeps its output otherwise than by default.
 fn cache_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     let node = record.node;
     let theme = node.theme();
@@ -341,10 +333,9 @@ fn cache_button_wid(graph: GraphId, node_id: NodeId) -> WidgetId {
     wid::of_node("cache_button", graph, node_id)
 }
 
-/// The node title: an inline-renamable label. Double-click swaps it for
-/// a `TextEdit`; commit emits [`GraphIntent::RenameNode`], single-click
-/// selects (the label would otherwise swallow the body's click). A ghost node's
-/// title is read-only: its record is a frozen snapshot no edit changes.
+/// The node title, an inline-renamable label. Double-click swaps it for a `TextEdit`; commit emits
+/// [`GraphIntent::RenameNode`]; a single click selects (the label would otherwise swallow the
+/// body's click). A ghost node's title is read-only: its record is a frozen snapshot.
 fn title(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     let node = record.node;
     let mode = ClickMode::with_shift(ui.modifiers().contains(Modifiers::SHIFT));

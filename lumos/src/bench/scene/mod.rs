@@ -1,10 +1,9 @@
 //! The scenes the benches measure on: seeded renders of the synthetic forward model, at the
 //! standard frame or, for a test of a bench's input, a smaller one at the same density.
 //!
-//! Every frame is taken on one sensor, with its filters, vignette, bias, dark current and defects.
-//! A light reads all of them, and the masters that calibrate it come from the same sensor. A
-//! calibrated frame is a light as calibration leaves it: the filters' color balance and the hot
-//! pixels stay, the bias, the dark current and the vignette are gone.
+//! Every frame is taken on one sensor, so the masters that calibrate a light come from the sensor
+//! that read it. A calibrated frame keeps the filters' color balance and the hot pixels; the bias,
+//! the dark current and the vignette are gone.
 
 use common::Buffer2;
 use glam::DVec2;
@@ -34,8 +33,8 @@ const WHITE_BALANCE: [f32; 4] = [2.13, 1.0, 1.71, 1.0];
 /// [`WHITE_BALANCE`], so the balanced demosaic gives grey back for grey.
 const FILTER_GAIN: [f32; 3] = [1.0 / 2.13, 1.0, 1.0 / 1.71];
 
-/// The sky of every field, `level` times the first exposure's: a gradient, as light pollution or
-/// the moon lays one.
+/// The sky of every field, `level` times the first exposure's: a gradient, as light pollution
+/// lays one.
 const fn sky(level: f32) -> BgField {
     BgField::Gradient(Gradient {
         start: 0.08 * level,
@@ -48,8 +47,7 @@ const fn sky(level: f32) -> BgField {
 /// 25σ over the sky's noise of 0.0014, and 12 at 0.87, just under saturation with the sky.
 const FLUX: (f32, f32) = (0.5, 12.0);
 
-/// The PSF FWHM of every field, in pixels: average seeing on an APS-C camera at a moderate focal
-/// length.
+/// The PSF FWHM of every field, in pixels: average seeing on an APS-C camera.
 const FWHM: f32 = 3.5;
 
 /// The sensor's pedestal, where a 14-bit camera's 512 ADU black sits in its 16 383.
@@ -96,7 +94,6 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    /// The bench parameter that names the field.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Sparse => "sparse",
@@ -105,7 +102,6 @@ impl Field {
         }
     }
 
-    /// The stars the field holds on the standard frame.
     pub(crate) const fn stars(self) -> usize {
         match self {
             Self::Sparse => 300,
@@ -122,7 +118,6 @@ impl Field {
         }
     }
 
-    /// The true sky of the field over a frame of `size`.
     pub(crate) fn scene(self, size: USize2) -> Scene {
         let (stars, seed) = (at_density(self.stars(), size), self.seed());
         let placement = match self {
@@ -163,10 +158,9 @@ impl Field {
         Buffer2::from_fn((side, side), |at| plane[(left + at.x, top + at.y)])
     }
 
-    /// Exposure `idx` of a sequence on the field, calibrated, on a mono sensor of `size`, as the
-    /// warp leaves it: aligned to the field's frame. From exposure to exposure the sky brightens
-    /// or fades by up to 8% and the transparency falls by up to 9%, as over a night, and the noise
-    /// is the exposure's own.
+    /// Exposure `idx` of a sequence on the field, calibrated, on a mono sensor of `size`, aligned
+    /// to the field's frame as the warp leaves it. The sky changes by up to 8% and the
+    /// transparency falls by up to 9% between exposures, as over a night.
     pub(crate) fn aligned(self, size: USize2, idx: usize) -> SimFrame {
         let shot = Shot::Sequence { idx, aligned: true };
         self.expose(Sensor::calibrated(size, CfaType::Mono), shot)
@@ -183,9 +177,9 @@ impl Field {
     }
 
     /// The field's stacked master over a frame of `size` in linear RGB, as the light preset stacks
-    /// 30 lights of a color sensor: each star its color, from red to blue, on a light-polluted
-    /// sky of 1.2, 1 and 0.8 times the field's in red, green and blue, with a thirtieth of one
-    /// light's noise variance and no hot pixels, which the stack rejects.
+    /// 30 lights of a color sensor: stars from red to blue on a sky of 1.2, 1 and 0.8 times the
+    /// field's in red, green and blue, with a thirtieth of one light's noise variance and no hot
+    /// pixels, which the stack rejects.
     pub(crate) fn stacked_rgb(self, size: USize2) -> LinearImage {
         let mut camera = Sensor::calibrated(size, CfaType::Mono).camera();
         camera.full_well_e *= STACKED_LIGHTS as f32;
@@ -217,15 +211,13 @@ impl Field {
         LinearImage::from_planar_channels(PlanarDesc::new(size, ChannelLayout::Rgb), planes)
     }
 
-    /// The field calibrated, on a sensor of `size` behind `cfa_type`'s filters, with cosmic-ray
-    /// hits.
+    /// The field calibrated, on a sensor of `size` behind `cfa_type`'s filters, with cosmic rays.
     pub(crate) fn mosaic(self, size: USize2, cfa_type: CfaType) -> CfaImage {
         self.hit(Sensor::calibrated(size, cfa_type), Shot::Field)
     }
 
     /// Exposure `idx` of the sequence [`Self::exposure`] gives, calibrated, on a sensor of `size`
-    /// behind `cfa_type`'s filters, with its own cosmic-ray hits: a light of a dithered set as
-    /// calibration leaves it, for a drizzle.
+    /// behind `cfa_type`'s filters, with its own cosmic rays, for a drizzle.
     pub(crate) fn mosaic_exposure(self, size: USize2, cfa_type: CfaType, idx: usize) -> CfaImage {
         let shot = Shot::Sequence {
             idx,
@@ -234,14 +226,14 @@ impl Field {
         self.hit(Sensor::calibrated(size, cfa_type), shot)
     }
 
-    /// The field as a sensor of `size` behind `cfa_type`'s filters reads it, with cosmic-ray hits:
-    /// what [`masters`] calibrate.
+    /// The field as a sensor of `size` behind `cfa_type`'s filters reads it, with cosmic rays; what
+    /// [`masters`] calibrate.
     pub(crate) fn light(self, size: USize2, cfa_type: CfaType) -> CfaImage {
         self.hit(Sensor::raw(size, cfa_type), Shot::Field)
     }
 
-    /// Exposure `idx` of the sequence [`Self::exposure`] gives, as a sensor of `size` behind
-    /// `cfa_type`'s filters reads it, with its own cosmic-ray hits.
+    /// Exposure `idx` of the sequence [`Self::exposure`] gives, as the sensor reads it, with its
+    /// own cosmic rays.
     pub(crate) fn light_exposure(self, size: USize2, cfa_type: CfaType, idx: usize) -> CfaImage {
         let shot = Shot::Sequence {
             idx,
@@ -293,21 +285,21 @@ impl Field {
 /// Which exposure of a field a frame is.
 #[derive(Debug, Clone, Copy)]
 enum Shot {
-    /// The field's own frame.
     Field,
-    /// Exposure `idx` of a sequence: its sky and transparency changed and its noise its own,
-    /// and dithered on the sensor unless `aligned` to the field's frame.
-    Sequence { idx: usize, aligned: bool },
+    /// Exposure `idx` of a sequence, dithered on the sensor unless `aligned` to the field's frame.
+    Sequence {
+        idx: usize,
+        aligned: bool,
+    },
 }
 
 /// The bias, dark and flat masters of the sensor a light of `size` behind `cfa_type` is taken on,
-/// one exposure each: how deep a master is changes none of the work that calibrates with it.
+/// one exposure each, as master depth changes none of the calibration work.
 pub(crate) fn masters(size: USize2, cfa_type: CfaType) -> CalibrationSet<Option<CfaImage>> {
     master_frames(size, cfa_type, 0)
 }
 
-/// Frame `idx` of each of the bias, dark and flat sequences [`masters`] are stacked from, each
-/// with its own noise.
+/// Frame `idx` of each of the bias, dark and flat sequences [`masters`] are stacked from.
 pub(crate) fn master_frames(
     size: USize2,
     cfa_type: CfaType,
@@ -337,10 +329,9 @@ pub(crate) fn master_frames(
     }
 }
 
-/// Where exposure `idx` of a sequence on a frame of `size` lies: the field's frame to the
-/// sensor's. Exposure 0 is the reference; every other is dithered by up to 5 px each way and
-/// turned by up to 0.2° about the frame's centre, along the golden-ratio sequence that spreads a
-/// dither pattern evenly.
+/// Where exposure `idx` lies, from the field's frame to the sensor's. Exposure 0 is the reference;
+/// every other is dithered by up to 5 px each way and turned by up to 0.2° about the frame's
+/// centre, along the golden-ratio sequence.
 pub(crate) fn dither(size: USize2, idx: usize) -> Transform {
     if idx == 0 {
         return Transform::identity();
@@ -370,7 +361,6 @@ fn exposure_transparency(idx: usize) -> f32 {
     (100 - 3 * (idx * 3 % 4)) as f32 / 100.0
 }
 
-/// How much of the sensor a frame shows.
 #[derive(Debug, Clone, Copy)]
 enum Readout {
     /// As calibration leaves a light: the filters' balance and the hot pixels.
@@ -388,7 +378,6 @@ struct Sensor {
 }
 
 impl Sensor {
-    /// The sensor as calibration leaves a light.
     const fn calibrated(size: USize2, cfa_type: CfaType) -> Self {
         Self {
             size,
@@ -397,7 +386,6 @@ impl Sensor {
         }
     }
 
-    /// The sensor as it reads a light.
     const fn raw(size: USize2, cfa_type: CfaType) -> Self {
         Self {
             size,
@@ -406,7 +394,6 @@ impl Sensor {
         }
     }
 
-    /// The camera that renders what this sensor shows.
     fn camera(self) -> Camera {
         let Self {
             size,
@@ -432,7 +419,7 @@ impl Sensor {
     }
 }
 
-/// The sensor's hot and dead pixels on a frame of `size`, the same on every frame of that size.
+/// The sensor's hot and dead pixels, the same on every frame of that `size`.
 fn defects(size: USize2) -> SensorDefects {
     let mut rng = TestRng::new(SENSOR_SEED);
     let pos = |rng: &mut TestRng| {

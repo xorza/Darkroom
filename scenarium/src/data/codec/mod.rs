@@ -17,8 +17,8 @@ use crate::data::dynamic_value::CustomValue;
 /// pool, where an async stream would cost a round trip to the pool for every read and write the
 /// codec makes.
 pub trait CustomValueCodec: Send + Sync + Debug {
-    /// Version of this codec's persisted representation. Increment it whenever
-    /// previously encoded bytes must not be decoded by the current implementation.
+    /// Version of this codec's persisted representation. Increment it whenever previously encoded
+    /// bytes must not be decoded by the current implementation.
     fn version(&self) -> u32;
 
     fn encode(&self, value: &dyn CustomValue, writer: &mut dyn Write) -> Result<(), CodecError>;
@@ -31,9 +31,8 @@ pub trait CustomValueCodec: Send + Sync + Debug {
     ) -> Result<Arc<dyn CustomValue>, CodecError>;
 }
 
-/// The disk codecs by type: kept by the [`Library`](crate::library::Library) as
-/// types register, and shared with every program compiled from it, so cache
-/// I/O reads the codecs of the program it serves.
+/// The disk codecs by type: kept by the [`Library`](crate::library::Library) as types register,
+/// and shared with every program compiled from it.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Codecs {
     by_type: HashMap<CustomTypeId, Arc<dyn CustomValueCodec>>,

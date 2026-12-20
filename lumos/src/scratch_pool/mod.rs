@@ -2,14 +2,13 @@
 //! drops.
 //!
 //! A pool is fixed to one [`Scratch::Shape`], and builds and refits its values at it. A lease
-//! ([`Pooled`]) owns its value and its share of the pool, so a stage can keep several in a struct
-//! across later stages, and rayon workers can lease from one pool concurrently through `&self`.
+//! ([`Pooled`]) owns its value and its share of the pool, so a stage can keep several across later
+//! stages, and rayon workers can lease from one pool concurrently through `&self`.
 //!
-//! A pool is for a loop that runs many times over — once per chunk per channel in the combine —
+//! A pool is for a loop that runs many times over, once per chunk per channel in the combine,
 //! whose body leases its scratch for each item and finds it warm. A loop's body starts no parallel
-//! work (`common::par`), so a worker holds one lease of a loop at a time, and the leases out at
-//! once are at most the bodies running. Scratch that lives for one call only, as the demosaic's
-//! tiles do, is a `common::PerWorker` made for the call instead.
+//! work (`common::par`), so the leases out at once are at most the bodies running. Scratch that
+//! lives for one call only, as the demosaic's tiles do, is a `common::PerWorker` instead.
 
 use common::MutexExt;
 use std::fmt::Debug;
@@ -27,7 +26,6 @@ use common::USize2;
 pub(crate) trait Scratch: Send + Sized {
     type Shape: Copy + Eq + Debug + Send;
 
-    /// A fresh value at `shape`.
     fn build(shape: Self::Shape) -> Self;
 
     /// Make a value that was last used at `shape` ready for reuse at it. Contents stay
@@ -39,8 +37,7 @@ pub(crate) trait Scratch: Send + Sized {
     fn has_shape(&self, shape: Self::Shape) -> bool;
 }
 
-/// Scratch with no shape of its own: working vectors a job sizes as it goes, built by `Default`
-/// and reused as they are.
+/// Scratch with no shape of its own: working vectors a job sizes as it goes, reused as they are.
 pub(crate) trait Shapeless: Default + Send {}
 
 impl<T: Shapeless> Scratch for T {
@@ -57,7 +54,6 @@ impl<T: Shapeless> Scratch for T {
     }
 }
 
-/// An image plane: a value's shape is its dimensions, and it is reused as it is.
 impl<T: Default + Clone + Send> Scratch for Buffer2<T> {
     type Shape = USize2;
 
@@ -83,7 +79,6 @@ pub(crate) struct ScratchPool<T: Scratch> {
     shelf: Arc<Mutex<Shelf<T>>>,
 }
 
-/// The shape a pool serves, and its free values.
 #[derive(Debug)]
 struct Shelf<T: Scratch> {
     shape: T::Shape,
@@ -103,7 +98,6 @@ where
 }
 
 impl<T: Scratch> ScratchPool<T> {
-    /// An empty pool serving `shape`. Nothing is built until the first [`Self::acquire`].
     pub(crate) fn new(shape: T::Shape) -> Self {
         Self {
             shelf: Arc::new(Mutex::new(Shelf {
@@ -137,7 +131,6 @@ impl<T: Scratch> ScratchPool<T> {
         drop(stale);
     }
 
-    /// Drop every free value. Values still leased return as usual.
     #[expect(
         clippy::needless_pass_by_ref_mut,
         reason = "only the pool's owner clears it, never a lease"
@@ -147,7 +140,6 @@ impl<T: Scratch> ScratchPool<T> {
         drop(free);
     }
 
-    /// A free value fitted to the pool's shape, or a fresh one.
     pub(crate) fn acquire(&self) -> Pooled<T> {
         let (reused, shape, generation) = {
             let mut shelf = self.shelf.lock_unpoisoned();
@@ -169,7 +161,6 @@ impl<T: Scratch> ScratchPool<T> {
     }
 }
 
-/// A value on lease from a [`ScratchPool`], returned to it on drop.
 #[derive(Debug)]
 pub(crate) struct Pooled<T: Scratch> {
     /// Moved back to the pool by `drop`, which is why it is not dropped in place.
@@ -222,7 +213,6 @@ pub(crate) mod internals {
     use common::MutexExt;
 
     impl<T: Scratch> Pooled<T> {
-        /// `value` on lease from a pool of its own, for a fixture built outside any pool.
         pub(crate) fn loose(value: T, shape: T::Shape) -> Self {
             debug_assert!(
                 value.has_shape(shape),

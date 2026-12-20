@@ -1,8 +1,5 @@
-//! The fixture that turns a graph into a placed, laid-out [`Document`] and the
-//! library it resolves against.
-//!
-//! Lives with [`Document`] because every layer above composes one: a context fixture and a
-//! canvas harness both start by building it.
+//! The fixture that turns a graph into a placed, laid-out [`Document`] and the library it
+//! resolves against.
 
 #![cfg_attr(
     not(test),
@@ -30,8 +27,7 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 
-/// Lay every placement out along a row so none is culled off-viewport; [`GraphView::new`] seeds
-/// every item at the origin.
+/// Lay every placement out along a row so none is culled off-viewport.
 fn spread(view: &mut GraphView) {
     let mut order = Vec::new();
     view.paint_order(&mut order);
@@ -43,15 +39,14 @@ fn spread(view: &mut GraphView) {
     }
 }
 
-/// Put `compound` into `document` under `id`, with a side whose view places its nodes in a row.
 pub(crate) fn insert_compound(document: &mut Document, id: CompoundId, compound: Compound) {
     let mut side = CompoundSide::new(&compound.graph);
     spread(&mut side.view);
     document.insert_compound(id, compound, side);
 }
 
-/// Place `node_id` at `pos`, frontmost, so paint order is the order constructors added in, which
-/// [`DocumentFixture::node`] indexes.
+/// Place `node_id` at `pos`, frontmost, so paint order is the order [`DocumentFixture::node`]
+/// indexes.
 fn place(view: &mut GraphView, node_id: NodeId, pos: Vec2) {
     let z = view.front_z();
     view.node_placements
@@ -60,8 +55,7 @@ fn place(view: &mut GraphView, node_id: NodeId, pos: Vec2) {
 
 /// The `i`th node in placement order, which [`place`] adds in and the canvas paints in.
 ///
-/// A free fn because the context fixture one level up indexes the same order over an
-/// `OpenDocument` it owns, with no `DocumentFixture` left to ask.
+/// A free fn because the context fixture indexes the same order over an `OpenDocument` it owns.
 pub(crate) fn nth_in_paint_order(view: &GraphView, i: usize) -> NodeId {
     let mut order = Vec::new();
     view.paint_order(&mut order);
@@ -71,7 +65,6 @@ pub(crate) fn nth_in_paint_order(view: &GraphView, i: usize) -> NodeId {
         .node_id
 }
 
-/// The func of [`DocumentFixture::plain_node`].
 fn plain_func() -> Func {
     internals::stub_func(
         FuncId::literal("1ed07f16-02ed-4fb2-9677-5aa67801c7ae"),
@@ -86,7 +79,6 @@ fn plain_func() -> Func {
     .build()
 }
 
-/// The `i`th slot of the row [`spread`] lays out.
 fn row_pos(i: usize) -> Vec2 {
     Vec2::new(40.0 + i as f32 * 220.0, 40.0)
 }
@@ -102,8 +94,8 @@ pub(crate) struct DocumentFixture {
 }
 
 impl DocumentFixture {
-    /// A document over hand-built `graphs` and the library they resolve against, for cases
-    /// [`TestGraph`] can't express, like a node naming a func the library was never given.
+    /// A document over hand-built `graphs` and `library`, for cases [`TestGraph`] can't express,
+    /// like a node naming a func the library was never given.
     pub(crate) fn with_library(graphs: impl Into<GraphSet>, library: Library) -> Self {
         let mut document = Document::from(graphs.into());
         spread(&mut document.main_view);
@@ -113,13 +105,12 @@ impl DocumentFixture {
         Self { document, library }
     }
 
-    /// [`TestGraph::sample`]'s stock multi-node graph.
     pub(crate) fn sample() -> Self {
         TestGraph::sample().into()
     }
 
-    /// `n` nodes laid out along the row, all projected from one `probe` func with an input and an
-    /// output, so each records the full body and a port index means the same on every one.
+    /// `n` nodes along the row, all from one `probe` func with an input and an output, so a port
+    /// index means the same on every one.
     pub(crate) fn probes(n: usize) -> Self {
         let probe = internals::stub_func(FuncId::unique(), "probe")
             .pure()
@@ -133,8 +124,8 @@ impl DocumentFixture {
         fixture
     }
 
-    /// Add one node projected from `func`, at the next slot in the row, and declare `func` in the
-    /// library unless it is already there, so the node resolves rather than reading as a ghost node.
+    /// Add one node from `func` at the next slot in the row, declaring `func` in the library
+    /// unless it is there, so the node resolves.
     pub(crate) fn add(&mut self, func: &Func) -> NodeId {
         if self.library.by_id(func.id()).is_none() {
             self.library.add(func.clone());
@@ -145,7 +136,7 @@ impl DocumentFixture {
         node_id
     }
 
-    /// Add an instance of compound `id`, which the document holds, at the next slot in the row.
+    /// Add an instance of compound `id`, which the document holds, at the next slot.
     pub(crate) fn add_instance(&mut self, id: CompoundId) -> NodeId {
         assert!(
             self.document.graphs.compound(id).is_some(),
@@ -158,8 +149,8 @@ impl DocumentFixture {
         node_id
     }
 
-    /// A node of the fixture's plain func, which the library then holds: a sink, so it hears on
-    /// its pin, with three optional `Int` inputs, one `Int` output and one event.
+    /// A node of the fixture's plain func, which the library then holds: a sink with three
+    /// optional `Int` inputs, one `Int` output and one event.
     pub(crate) fn plain_node(&mut self) -> Node {
         let func = plain_func();
         if self.library.by_id(func.id()).is_none() {
@@ -168,7 +159,6 @@ impl DocumentFixture {
         Node::from(&func)
     }
 
-    /// Add a [`Self::plain_node`] at exactly `pos`.
     pub(crate) fn node_at(&mut self, pos: Vec2) -> NodeId {
         let node = self.plain_node();
         let node_id = self.document.graphs.main_mut().add(node);
@@ -176,14 +166,12 @@ impl DocumentFixture {
         node_id
     }
 
-    /// Add a ghost node at exactly `pos`: a node naming a func no library holds, kept beside
-    /// the graph with no wiring.
+    /// Add a ghost node at `pos`: a node naming a func no library holds, with no wiring.
     pub(crate) fn ghost_node_at(&mut self, pos: Vec2) -> NodeId {
         self.insert_ghost_node(Self::missing_node(), pos)
     }
 
-    /// Keep `node`, which the library must not resolve, as a ghost node with no
-    /// wiring at the next slot in the row.
+    /// Keep `node`, which the library must not resolve, as a ghost node at the next slot.
     pub(crate) fn add_ghost_node(&mut self, node: Node) -> NodeId {
         let slot = self.document.main_view.node_placements.len();
         self.insert_ghost_node(node, row_pos(slot))
@@ -209,8 +197,7 @@ impl DocumentFixture {
         node_id
     }
 
-    /// A `Func`-kind node naming a func no library holds — what
-    /// [`Self::ghost_node_at`] places, for a test that adds it itself.
+    /// A `Func`-kind node naming a func no library holds; what [`Self::ghost_node_at`] places.
     pub(crate) fn missing_node() -> Node {
         internals::unresolved_node(FuncId::unique())
     }
@@ -223,13 +210,11 @@ impl DocumentFixture {
         );
     }
 
-    /// The `i`th node in placement order — the order the constructors add in,
-    /// and the canvas's paint stack.
+    /// The `i`th node in placement order, the order the constructors add in.
     pub(crate) fn node(&self, i: usize) -> NodeId {
         nth_in_paint_order(&self.document.main_view, i)
     }
 
-    /// Move `id` to exactly `at`, overriding the row.
     pub(crate) fn placed(mut self, id: NodeId, at: Vec2) -> Self {
         match self.document.main_view.node_placements.get_mut(&id) {
             // Must not restack: `node(i)` indexes paint order.
@@ -239,8 +224,7 @@ impl DocumentFixture {
         self
     }
 
-    /// Wire `input` to `output`, with no check that the ports exist or the
-    /// types fit.
+    /// Wire `input` to `output`, with no check that the ports exist or the types fit.
     pub(crate) fn wire(&mut self, output: OutputPort, input: InputPort) -> WireKey {
         self.document
             .graphs
@@ -254,8 +238,7 @@ impl DocumentFixture {
         WireKey::Event(Subscription::new(event, subscriber))
     }
 
-    /// Run each of `wires` through a new tie at `pos` that turns itself, last
-    /// on the wire's route.
+    /// Run each of `wires` through a new tie at `pos` that turns itself, last on its route.
     pub(crate) fn tie(&mut self, pos: Vec2, wires: impl IntoIterator<Item = WireKey>) -> TieId {
         let tie = TieId::unique();
         let view = &mut self.document.main_view;
@@ -287,9 +270,8 @@ impl DocumentFixture {
 }
 
 impl From<TestGraph> for DocumentFixture {
-    /// A document over `g`'s graph, resolving against the library `g` declared its funcs in.
-    /// Every fixture above this one takes an `impl Into<DocumentFixture>`, so a test hands its
-    /// [`TestGraph`] straight to a context or a canvas.
+    /// A document over `g`'s graph, resolving against the library `g` declared its funcs in, so
+    /// a test hands its [`TestGraph`] straight to a context or a canvas.
     fn from(g: TestGraph) -> Self {
         let TestGraph {
             graphs, library, ..

@@ -1,7 +1,7 @@
-//! One frame's drops into the drizzle accumulator, as the drizzle adds every frame of a stack: for
-//! every kernel the configuration offers, at the pixfrac it is run at, under each geometry that
-//! takes its own path through the kernel. The output is twice the frame's side, and Lanczos's
-//! the frame's own, the only scale it resamples at.
+//! One frame's drops into the drizzle accumulator, as the drizzle adds every frame of a stack, for
+//! every kernel at the pixfrac it is run at, under each geometry that takes its own path. The
+//! output is twice the frame's side, and Lanczos's the frame's own, the only scale it resamples
+//! at.
 
 use common::bench::{Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};
@@ -18,8 +18,7 @@ use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 
 /// Each sampling: every drop shape at the default pixfrac 0.8, the square at 1 too, where its
-/// drops tile, and the point, at scale 2; Lanczos at the frame's own scale, the only one it
-/// resamples at.
+/// drops tile, and the point, at scale 2; Lanczos at the frame's own scale.
 fn samplings() -> [(&'static str, DrizzleSampling); 6] {
     let scale = DrizzleScale::new(2.0);
     let drops = |shape, pixfrac| DrizzleSampling::Drops {
@@ -37,9 +36,9 @@ fn samplings() -> [(&'static str, DrizzleSampling); 6] {
     ]
 }
 
-/// How the frame lies on the output: a dither alone; a dither and the turn of field rotation; 45°
-/// and 90° turns, where the turbo kernel's axis-aligned drops are worst and exact; and the warp
-/// registration fits through a lens, with its SIP correction.
+/// How the frame lies on the output: a dither alone; a dither and field rotation; 45° and 90°
+/// turns, where the turbo kernel's axis-aligned drops are worst and exact; and the registration's
+/// warp through a lens, with its SIP correction.
 #[derive(Debug, Clone, Copy)]
 enum Geometry {
     Turned { name: &'static str, degrees: f64 },

@@ -23,7 +23,7 @@ use crate::io::load_ctx::LoadCtx;
 
 /// A frame set's files as a run takes them through its storage: each one's state in the decode
 /// cache, read once before any frame is decoded, and the frame the plan is read off, which its
-/// decode takes rather than reads again. So a run reads each file and each commit once.
+/// decode takes rather than reads again.
 #[derive(Debug)]
 pub(crate) struct FileSet<'a, P, D: Decoder> {
     paths: &'a [P],
@@ -64,7 +64,6 @@ enum Probed {
     Found(Box<Probe>),
     /// The source did not read: its decode reads it again, and reports why.
     Unread,
-    /// The path's decode took what its probe found.
     Taken,
 }
 
@@ -113,7 +112,6 @@ impl<D: Decoder> Early<D> {
         })
     }
 
-    /// The bytes held until the decode takes it.
     fn held_bytes(&self) -> usize {
         match self {
             Self::Read(read) => D::read_len(read),
@@ -213,7 +211,6 @@ impl<'a, P: AsRef<Path>, D: Decoder> FileSet<'a, P, D> {
         self.paths[idx].as_ref()
     }
 
-    /// Where the frames are read from and written to.
     pub(crate) fn storage(&self) -> RunStorage<'_> {
         RunStorage::new(&self.cache_dir, self.kept.as_ref().map(|kept| &kept.cache))
     }
@@ -386,7 +383,6 @@ impl<'a, P: AsRef<Path>, D: Decoder> FileSet<'a, P, D> {
         }
     }
 
-    /// What the plan's read left of frame `idx`, taken.
     fn take_early(&self, idx: usize) -> Option<Early<D>> {
         let mut first = self.first.lock_unpoisoned();
         if first.as_ref().is_some_and(|first| first.idx == idx) {
@@ -559,13 +555,12 @@ mod tests {
         );
     }
 
-    /// The decode cache is read once for each frame, before any decode. A set none of whose
-    /// frames it holds peeks frame 0, and keeps each frame as it decodes it. The next set over the
-    /// same files finds all three held: it reads its shape off frame 0's commit, with no decoder,
-    /// and holds nothing. Once frame 1 is rewritten, as 4 × 2, it alone is uncached, and the peek
-    /// decodes it. A frame rewritten after the set probed it, frame 2, is probed again at its
-    /// decode, and decodes as it now is. Each decode comes with the planes the cache keeps of it,
-    /// whether it kept them then or a set before did.
+    /// The decode cache is read once per frame, before any decode. A set none of whose frames it
+    /// holds peeks frame 0 and keeps each frame as it decodes it. The next set over the same files
+    /// finds all three held: it reads its shape off frame 0's commit with no decoder and holds
+    /// nothing. Once frame 1 is rewritten as 4 × 2 it alone is uncached and the peek decodes it.
+    /// Frame 2, rewritten after the set probed it, is probed again at its decode and decodes as it
+    /// now is. Each decode comes with the planes the cache keeps of it.
     #[test]
     fn the_cache_is_probed_once_and_the_peek_reads_the_first_frame_it_lacks() {
         let dir = TempDir::new("file_set_cache");

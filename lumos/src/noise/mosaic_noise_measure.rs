@@ -26,7 +26,7 @@ pub(crate) struct MosaicNoiseMeasure<'a> {
 
 impl<'a> MosaicNoiseMeasure<'a> {
     /// `image` as its noise is measured; `None` for a mono frame, which has no colors to tell
-    /// apart and keeps its own noise through a demosaic.
+    /// apart.
     pub(crate) fn of(image: &'a CfaImage) -> Option<Self> {
         Some(Self {
             plane: image.data(),
@@ -50,7 +50,6 @@ impl<'a> MosaicNoiseMeasure<'a> {
         sampling.noise_heap_bytes().max(medians * size_of::<f32>())
     }
 
-    /// Measured over the photosites no flag names, under the flat gain when there is one.
     pub(crate) fn measure(self) -> MosaicNoise {
         let Self {
             plane,

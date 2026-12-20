@@ -1,32 +1,28 @@
-//! The band floating over the top of every graph pane: at the left the run's controls and the path
-//! of names from the main graph down to the pane, with a compound's count of uses and where it
-//! stands, on one pill; at the right a compound's actions on a pill, and the zoom on a pill of its
-//! own, which opens the camera's commands.
+//! The band floating over the top of every graph pane: the run's controls and the path of names
+//! from the main graph down to the pane (with a compound's count of uses and standing) on one pill;
+//! at the right a compound's actions on a pill, and the zoom, which opens the camera's commands, on
+//! a pill of its own.
 //!
 //! - **Pills floating over the canvas**, the viewer's toolbar pills at their alpha, so the tab
-//!   strip sits on the pane it names and the canvas runs up to it. As Blender's Region Overlap
-//!   draws an editor's toolbar and sidebar over its main region
+//!   strip sits on the pane it names. As Blender's Region Overlap draws an editor's toolbar and
+//!   sidebar over its main region
 //!   ([preferences](https://docs.blender.org/manual/en/latest/editors/preferences/interface.html)).
-//!   Refused: a band fixed above the canvas, a row of surround that set the tabs apart from their
-//!   pane. Cost: the pills cover the nodes under them; between them a press reaches the canvas.
-//! - **The path is the one a pane shows its graph through**, as Blender's node editor and
-//!   ComfyUI's navigation bar show where a group was entered from: the main graph's pane reads
-//!   Main, and a compound's pane shown through no instance names the main graph and the compound
-//!   alone. Where the band runs short the pane's name gives way, cut with an ellipsis, and the
-//!   controls, the actions and the zoom read whole.
+//!   Refused: a band fixed above the canvas, which set the tabs apart from their pane. Cost: the
+//!   pills cover the nodes under them; between them a press reaches the canvas.
+//! - **The path is the one a pane shows its graph through**, as Blender's node editor and ComfyUI's
+//!   navigation bar show where a group was entered from: the main graph's pane reads Main, and a
+//!   compound's pane shown through no instance names the main graph and the compound alone. Where
+//!   the band runs short the pane's name gives way, cut with an ellipsis.
 //! - **The count of uses shows once it passes one**: an edit here changes every one of them, and
 //!   Grasshopper's users report "no visual sign of entanglement"
 //!   ([forum](https://discourse.mcneel.com/t/cluster-disentangled-without-notice/57955)).
-//! - **The count of uses sits here, not on the instance**, whose header has no room for it beside
-//!   its title and marks.
-//! - **A compound's actions are icon chips at the right, its path links at the left**: a link
-//!   goes somewhere, a chip acts, and the actions keep their places however long the path runs. A
-//!   state an action toggles, locked or following the library, shows as its chip's on state, as
-//!   the event loop's does, and in words on the path. Refused: text buttons beside the run chips,
-//!   two looks of a control on one pill.
+//! - **A compound's actions are icon chips at the right, its path links at the left**: a link goes
+//!   somewhere, a chip acts, and the actions keep their places however long the path runs. A state
+//!   an action toggles shows as its chip's on state, as the event loop's does, and in words on the
+//!   path. Refused: text buttons beside the run chips, two looks of a control on one pill.
 //! - **Publish asks in the band**, naming the file it writes and, when the library changed too,
 //!   that it overwrites those changes: one click arms it, a second writes. Refused: a modal dialog
-//!   for one yes or no beside the button that asked it.
+//!   for one yes or no.
 
 use std::path::Path;
 
@@ -63,29 +59,25 @@ use crate::gui::widgets::link::Link;
 use crate::gui::widgets::pill;
 use crate::gui::widgets::support;
 
-/// One name on the path, and where a click on it leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Crumb<'a> {
     pub(crate) name: &'a str,
     pub(crate) target: CrumbTarget,
 }
 
-/// Where a click on a [`Crumb`] leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CrumbTarget {
-    /// The main graph's pane.
     Main,
     /// The pane of an enclosing compound, through the instances down to it.
     Enter {
         compound: CompoundId,
         through: InstancePath,
     },
-    /// The pane the header sits on: no link.
     Here,
 }
 
-/// Hand `visit` each name on the path down to `compound`'s pane, the main graph first and the
-/// compound last: the enclosing graphs come from its side's `through`.
+/// Hands `visit` each name on the path down to `compound`'s pane, main graph first; the enclosing
+/// graphs come from its side's `through`.
 pub(crate) fn for_each_crumb<'a>(
     document: &'a Document,
     compound: CompoundId,
@@ -129,13 +121,12 @@ pub(crate) fn for_each_crumb<'a>(
     });
 }
 
-/// What the header keeps across frames: its standing against the library, worked out when the
-/// document or the library changed, and whether a publish waits on its confirmation.
+/// What the header keeps across frames: its standing against the library, and whether a publish
+/// waits on its confirmation.
 #[derive(Debug, Default)]
 pub(crate) struct PaneHeader {
     sync: Option<SyncCache>,
     publish_asked: bool,
-    /// The camera where a drag of the zoom control latched, while it is held.
     zoom_scrub: Option<Viewport>,
 }
 
@@ -149,7 +140,6 @@ struct SyncCache {
     state: Option<SyncState>,
 }
 
-/// Where a compound shared through the library stands: its entry there, and its state against it.
 #[derive(Debug, Clone, Copy)]
 struct Standing<'a> {
     compound: CompoundId,
@@ -187,8 +177,6 @@ impl PaneHeader {
         state
     }
 
-    /// A compound pane's path, its count of uses and where it stands: following the library, else
-    /// against it, and locked.
     fn compound_path(
         &mut self,
         ui: &mut Ui,
@@ -356,9 +344,8 @@ impl PaneHeader {
     }
 
     /// Publish, which a first click arms and a second confirms: armed, the chip shows its on state
-    /// beside the question, naming the library file of the compound's `standing` and, when the
-    /// library changed too, that the write overwrites those changes, and a check and a cross that
-    /// answer it.
+    /// beside the question, naming the library file and, when the library changed too, that the
+    /// write overwrites those changes, with a check and a cross that answer it.
     fn publish(
         &mut self,
         ui: &mut Ui,
@@ -413,7 +400,6 @@ impl PaneHeader {
         }
     }
 
-    /// The band over `stage`'s graph pane. A click on a name enters that graph's pane.
     pub(super) fn show(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph = stage.ctx.graph();
         let theme = stage.ctx.theme();
@@ -425,7 +411,6 @@ impl PaneHeader {
         let last_w = |id: WidgetId| ui.response_for(id).layout_rect.map(|rect| rect.size.w);
         let controls_w_max = last_w(band_wid(graph)).map_or(f32::INFINITY, |band_w| {
             let right_w = last_w(right_wid(graph)).unwrap_or(0.0);
-            // A margin at each end and one between the two sides.
             (band_w - 3.0 * margin - right_w).max(0.0)
         });
         // A band with no sense of its own: between the pills a press reaches the canvas.
@@ -482,7 +467,6 @@ impl PaneHeader {
     }
 }
 
-/// What the main graph is called, on its tab and in each path.
 pub(crate) const MAIN: &str = "Main";
 
 /// The run chip, the event loop's and Run on Change's: Run while idle, Cancel Run while a run is
@@ -506,7 +490,6 @@ fn run_controls(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
     {
         run.raise(ui, graph_ctx, out);
     }
-    // The runs, Run on Change among them, in the chip's context menu too.
     Menu::context(&ui.response_for(run_chip_wid(graph))).show(ui, |ui| {
         menu::record(ui, RUN_MENU, graph_ctx, out, Unavailable::Greyed);
     });
@@ -599,42 +582,34 @@ fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, scrub: &mut Op
 /// glyphs, and the percent sign is measured with them, as it need not advance as a figure does.
 const WIDEST_ZOOM: &str = "500%";
 
-/// The band over `graph`'s pane.
 fn band_wid(graph: GraphId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.pane_header", graph))
 }
 
-/// The right side of the band over `graph`'s pane: a compound's actions and the zoom.
 fn right_wid(graph: GraphId) -> WidgetId {
     band_wid(graph).with("right")
 }
 
-/// The zoom control's pill in the band over `graph`'s pane.
 fn zoom_pill_wid(graph: GraphId) -> WidgetId {
     band_wid(graph).with("zoom_pill")
 }
 
-/// The run chip in the band over `graph`'s pane.
 pub(crate) fn run_chip_wid(graph: GraphId) -> WidgetId {
     band_wid(graph).with("run")
 }
 
-/// The zoom control in the band over `graph`'s pane.
 pub(crate) fn zoom_control_wid(graph: GraphId) -> WidgetId {
     band_wid(graph).with("zoom")
 }
 
-/// The library part's `part` in the header over `compound`'s pane.
 fn library_wid(compound: CompoundId, part: &'static str) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.pane_header.library", compound, part))
 }
 
-/// The Make Unique link in the header over `compound`'s pane.
 fn make_unique_wid(compound: CompoundId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.pane_header.make_unique", compound))
 }
 
-/// The `idx`th name's link in the header over `compound`'s pane.
 fn crumb_wid(compound: CompoundId, idx: usize) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.pane_header.crumb", compound, idx))
 }

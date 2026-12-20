@@ -1,12 +1,9 @@
 //! Real-data calibration-master checks over the bundled
 //! `test_data/lumos_data/{Bias,Darks,Flats}` Fuji X-Trans RAF set.
 //!
-//! These drive the master-build path `lens` calls — `MasterStack::run` per role, then
-//! `CalibrationMasters::from_images` and its defect-map derivation — including the libraw RAW
-//! decode of every calibration frame.
-//!
-//! Gated behind the `real-data` feature (the dataset is gitignored; fetch it with
-//! `scripts/fetch-test-data.sh`).
+//! These drive the master-build path `lens` calls, including the libraw RAW decode of every
+//! calibration frame. Gated behind the `real-data` feature (the dataset is gitignored; fetch it
+//! with `scripts/fetch-test-data.sh`).
 
 use std::cmp::Ordering;
 use std::path::PathBuf;
@@ -31,8 +28,7 @@ use common::USize2;
 #[test]
 fn raw_frame_info_matches_full_decode() {
     // The stack sizes its memory budget from `raw::cfa_peek` (a header peek, no decode), so the
-    // peek must report exactly the dims a full decode produces; and the file it read decodes to
-    // the frame a read of its own makes.
+    // peek must report exactly the dims a full decode produces.
     let paths = real_data::calibration_frames();
     let path = &paths.darks[0];
     let ctx = LoadCtx::default();
@@ -68,7 +64,7 @@ fn builds_full_master_set() {
         SigmaThreshold::DEFAULT,
     );
 
-    // Every supplied role yields a master; the flat-dark is spent on the flat and not kept.
+    // The flat-dark is spent on the flat and not kept.
     let dark = masters.additive.dark().expect("master dark");
     let flat = masters
         .flat
@@ -77,7 +73,6 @@ fn builds_full_master_set() {
         .divisor();
     let bias = masters.additive.bias().expect("master bias");
 
-    // All masters share the single sensor geometry (one CFA plane each).
     let size = dark.data().size();
     assert!(
         size.width > 0 && size.height > 0,
@@ -96,8 +91,7 @@ fn builds_full_master_set() {
         "bias master dimensions differ from dark"
     );
 
-    // A defect map is derived whenever a dark or flat is present (hot from the dark,
-    // cold from the flat), so the full set must produce one.
+    // A defect map is derived whenever a dark or flat is present.
     assert!(
         masters.defect_map.is_some(),
         "defect map should be derived from dark + flat"
@@ -105,7 +99,7 @@ fn builds_full_master_set() {
     println!("  defects: {:?}", masters.defect_summary().unwrap());
 
     // Masters are unclamped, so a dark or bias keeps its signed noise: black-level subtraction
-    // centers it near 0 and a few pixels dip below. Invariants: every pixel finite (the combine
+    // centers it near 0 and a few pixels dip below. Every pixel must be finite (the combine
     // reducers assume it), each master non-degenerate, and all values within a sane envelope.
     let check_master = |m: &CfaImage, name: &str| {
         let px = m.data().pixels();
@@ -266,10 +260,9 @@ fn hot_mask_spatial_distribution_and_repeatability() {
     // Hot pixels are a property of the sensor, so the masks of two disjoint halves of the darks
     // agree: four in five of the pixels either flags, the other flags too.
     assert!(jaccard >= 0.8, "halves disagree: Jaccard {jaccard}");
-    // And they sit across the frame as the sensor's defects do, uniformly: the band within a
-    // tenth of each edge, 36% of the area, holds its share of them to within 5 points — amp glow
-    // or an edge gradient leaking into the mask would load the band — and no 1/64 cell holds
-    // more than 1.25 times the mean, which a gradient or a cluster of false positives would.
+    // They sit across the frame uniformly: the band within a tenth of each edge, 36% of the area,
+    // holds its share to within 5 points (amp glow or an edge gradient would load it), and no 1/64
+    // cell holds more than 1.25 times the mean (a cluster of false positives would).
     let band_share = 1.0 - 0.8 * 0.8;
     for (name, metrics) in [
         ("first", &first_metrics),

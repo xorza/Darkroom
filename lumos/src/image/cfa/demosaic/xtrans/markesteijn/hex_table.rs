@@ -6,10 +6,10 @@ use crate::image::cfa::demosaic::xtrans::markesteijn::{CROP, TILE};
 use crate::image::cfa::xtrans_pattern::XTransPattern;
 use glam::USizeVec2;
 
-/// Each `(row % 3, col % 3)`'s hexagon as flat offsets — in the input crop's stride, which the
-/// samples are read in, and in the tile's, which its buffers are — beside the pattern's colors and
-/// where its solitary green and its rows of two greens lie: librtprocess's `allhex`, `fc`,
-/// `isgreen`, `sgrow`/`sgcol` and `RightShift`.
+/// Each `(row % 3, col % 3)`'s hexagon as flat offsets, in the input crop's stride (where samples
+/// are read) and the tile's (where its buffers are), beside the pattern's colors and where its
+/// solitary green and its rows of two greens lie: librtprocess's `allhex`, `fc`, `isgreen`,
+/// `sgrow`/`sgcol` and `RightShift`.
 #[derive(Debug)]
 pub(super) struct HexTable {
     input: [[[isize; 8]; 3]; 3],
@@ -53,19 +53,16 @@ impl HexTable {
         }
     }
 
-    /// The hexagon at `(row, col)` in the input crop's stride.
     #[inline(always)]
     pub(super) const fn input(&self, row: usize, col: usize) -> &[isize; 8] {
         &self.input[row % 3][col % 3]
     }
 
-    /// The hexagon at `(row, col)` in the tile's stride.
     #[inline(always)]
     pub(super) const fn tile(&self, row: usize, col: usize) -> &[isize; 8] {
         &self.tile[row % 3][col % 3]
     }
 
-    /// The color index at `(row, col)`: 0 red, 1 green, 2 blue.
     #[inline(always)]
     pub(super) const fn color(&self, row: usize, col: usize) -> usize {
         self.pattern.color_at(USizeVec2::new(col, row)).idx()
@@ -80,8 +77,7 @@ impl HexTable {
         )
     }
 
-    /// Whether row `row` holds two greens in three columns, and its non-green pixels lie three
-    /// apart.
+    /// Whether row `row` holds two greens in three columns, its non-green pixels three apart.
     #[inline(always)]
     pub(super) const fn right_shift(&self, row: usize) -> bool {
         self.right_shift[row % 3]

@@ -25,7 +25,6 @@ impl Kernel for GeneralPower {
     }
 }
 
-/// The Moffat at `[x0, y0, amplitude, alpha, bg]`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct MoffatBatch<'a> {
     model: &'a MoffatFixedBeta,
@@ -59,8 +58,8 @@ impl BatchModel<5> for MoffatBatch<'_> {
     }
 }
 
-/// [`MoffatBatch`]'s parameters, splat across one Isa's lanes, with the per-step constants the
-/// scalar model derives from them.
+/// [`MoffatBatch`]'s parameters, splat across one Isa's lanes, with the scalar model's per-step
+/// constants.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Profile<S: Isa> {
     x0: S::F64,
@@ -98,7 +97,6 @@ impl<S: Isa> LaneProfile<S, 5> for Profile<S> {
 }
 
 impl<S: Isa> Profile<S> {
-    /// `fast_pow_neg`: `u^(−β)` by the model's strategy.
     #[inline(always)]
     fn pow_neg(self, isa: S, u: S::F64) -> S::F64 {
         match self.strategy {
@@ -110,7 +108,6 @@ impl<S: Isa> Profile<S> {
         }
     }
 
-    /// `u^n` by squaring, `int_pow`'s multiplications in its order.
     #[inline(always)]
     fn int_pow(self, u: S::F64, n: u32) -> S::F64 {
         let (mut result, mut base, mut exp) = (self.one, u, n);

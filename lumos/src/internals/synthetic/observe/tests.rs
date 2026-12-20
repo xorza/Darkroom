@@ -5,7 +5,6 @@ use crate::internals::synthetic::observe::*;
 use crate::internals::synthetic::scene::{BgField, TrueSource};
 use common::USize2;
 
-/// Where the brightest pixel is.
 #[derive(Debug)]
 struct Peak {
     x: usize,
@@ -24,10 +23,9 @@ fn argmax_xy(pixels: &[f32], width: usize) -> Peak {
     }
 }
 
-/// The forward model end to end, as the module doc gives it: a 512 × 512 scene of 80 stars
-/// scattered 16 px inside its edge, rendered through a realistic camera for one reference
-/// observation, gives a frame of the scene's size and a truth that holds every star, each on the
-/// sensor and inside the margin, as the reference observation moves nothing.
+/// The forward model end to end, as the module doc gives it: 80 stars scattered 16 px inside a
+/// 512 × 512 scene, rendered through a realistic camera, give a frame of the scene's size and a
+/// truth holding every star on the sensor and inside the margin.
 #[test]
 fn the_forward_model_renders_a_scene_to_grade_against() {
     use crate::internals::synthetic::camera::Camera;

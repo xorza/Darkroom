@@ -4,10 +4,9 @@ use scenarium::{InputPort, NodeId, OutputPort, PortId};
 
 use crate::gui::node_key::NodeKey;
 
-/// Whether a data port consumes a binding (`Input`) or produces a value
-/// (`Output`); an event is addressed by the graph's own [`EventPort`](scenarium::EventPort).
-/// `Input` ports live in the left column, `Output` in the right; `opposite`
-/// flips between them for snap-target tests.
+/// Whether a data port consumes a binding (`Input`) or produces a value (`Output`); an event is
+/// addressed by the graph's own [`EventPort`](scenarium::EventPort). `Input` ports live in the left
+/// column, `Output` in the right; `opposite` flips between them for snap-target tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PortKind {
     Input,
@@ -23,15 +22,13 @@ impl PortKind {
     }
 }
 
-/// One data port as the canvas addresses it: an input and an output in one
-/// key, so a wire drag, a hover and a geometry table can hold either end.
-/// Domain-keyed so UI passes derive its `WidgetId` (see
-/// `wid::port_circle`) without threading a cache. Named by the id the node's
-/// declaration gives the port, so a widget's state stays with its port when
-/// a port before it comes or goes.
+/// One data port as the canvas addresses it: an input and an output in one key, so a wire drag, a
+/// hover and a geometry table can hold either end. Domain-keyed so UI passes derive its `WidgetId`
+/// (see `wid::port_circle`) without a cache. Named by the id the node's declaration gives the port,
+/// so a widget's state stays with its port when a port before it comes or goes.
 ///
-/// An edit names the graph's own [`InputPort`] or [`OutputPort`], reached
-/// through [`Self::input_port`] and [`Self::output_port`], which check the kind.
+/// An edit names the graph's own [`InputPort`] or [`OutputPort`], reached through
+/// [`Self::input_port`] and [`Self::output_port`], which check the kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PortRef {
     pub(crate) node_id: NodeId,
@@ -46,8 +43,6 @@ impl NodeKey for PortRef {
 }
 
 impl PortRef {
-    /// `node_id`'s input `port` — the left-column counterpart of the
-    /// graph's [`InputPort`].
     pub(crate) const fn input(node_id: NodeId, port: PortId) -> Self {
         Self {
             node_id,
@@ -56,8 +51,6 @@ impl PortRef {
         }
     }
 
-    /// `node_id`'s output `port` — the right-column counterpart of the
-    /// graph's [`OutputPort`].
     pub(crate) const fn output(node_id: NodeId, port: PortId) -> Self {
         Self {
             node_id,
@@ -66,7 +59,6 @@ impl PortRef {
         }
     }
 
-    /// The graph's input this names, or `None` when it names an output.
     pub(crate) const fn input_port(self) -> Option<InputPort> {
         match self.kind {
             PortKind::Input => Some(InputPort::new(self.node_id, self.port)),
@@ -74,7 +66,6 @@ impl PortRef {
         }
     }
 
-    /// The graph's output this names, or `None` when it names an input.
     pub(crate) const fn output_port(self) -> Option<OutputPort> {
         match self.kind {
             PortKind::Output => Some(OutputPort::new(self.node_id, self.port)),

@@ -12,11 +12,9 @@ use simd::{F32_LANES, F32x8, Isa, Kernel};
 pub(super) struct SegmentRamp {
     /// Parameter at the first output pixel (0.0 at the left tile center).
     pub(super) start: f32,
-    /// Parameter increment per pixel.
     pub(super) step: f32,
 }
 
-/// Natural cubic spline interpolation of one row segment, as a kernel.
 #[derive(Debug)]
 pub(super) struct InterpolateSegment<'a> {
     pub(super) out: &'a mut [f32],

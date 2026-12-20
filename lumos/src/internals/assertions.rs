@@ -1,12 +1,11 @@
-//! One vocabulary for approximate float comparison in tests: an absolute bound, which the call
-//! states. A bound relative to the expected value is that value times the relative bound, written
-//! at the call — one meaning per number, so a tolerance cannot quietly loosen as values grow.
+//! Approximate float comparison in tests, by an absolute bound the call states. A relative bound
+//! is the expected value times it, written at the call, so a tolerance cannot quietly loosen as
+//! values grow.
 
 /// Whether `a` and `b` agree to the absolute bound `tol`.
 ///
-/// Exact equality short-circuits, which is what makes `±inf` compare equal to itself — the
-/// difference below would be `NaN` there, and every comparison against `NaN` is false. A `NaN`
-/// operand is deliberately never close to anything, including another `NaN`.
+/// Exact equality short-circuits so `±inf` equals itself, as the difference would be `NaN`. A
+/// `NaN` operand is never close to anything, another `NaN` included.
 pub(crate) fn is_close(a: f64, b: f64, tol: f64) -> bool {
     a == b || (a - b).abs() <= tol
 }
@@ -17,8 +16,8 @@ pub(crate) fn bits(values: &[f32]) -> Vec<u32> {
     values.iter().map(|value| value.to_bits()).collect()
 }
 
-/// Assert two floats agree to the absolute bound `tol`. Takes `f32` or `f64` on either
-/// side. An optional trailing `format!` message is appended to the default one.
+/// Assert two floats agree to the absolute bound `tol`. Takes `f32` or `f64` on either side. An
+/// optional trailing `format!` message is appended.
 macro_rules! assert_close {
     ($a:expr, $b:expr, $tol:expr $(,)?) => {{
         let (a, b, tol) = (f64::from($a), f64::from($b), f64::from($tol));
@@ -41,8 +40,7 @@ macro_rules! assert_close {
 pub(crate) use assert_close;
 
 /// Assert two float sequences agree elementwise to `tol`, naming the first index that does not.
-/// An optional trailing `format!` message labels which sequence it was, for tests that compare
-/// several in a row.
+/// An optional trailing `format!` message labels the sequence.
 macro_rules! assert_close_slice {
     ($a:expr, $b:expr, $tol:expr $(,)?) => {
         $crate::internals::assertions::assert_close_slice!($a, $b, $tol, "sequence")
@@ -80,10 +78,9 @@ mod tests {
         assert!(is_close(f64::INFINITY, f64::INFINITY, 0.0));
         assert!(is_close(f64::NEG_INFINITY, f64::NEG_INFINITY, 0.0));
         assert!(!is_close(f64::INFINITY, f64::NEG_INFINITY, 1e300));
-        // NaN is close to nothing, itself included — an assertion on it must fire.
+        // NaN is close to nothing, itself included.
         assert!(!is_close(f64::NAN, f64::NAN, 1.0));
         assert!(!is_close(f64::NAN, 0.0, 1.0));
-        // Zero tolerance still admits exact equality.
         assert!(is_close(2.5, 2.5, 0.0));
         assert!(!is_close(2.5, 2.500_000_1, 0.0));
     }

@@ -2,10 +2,10 @@
 //!
 //! # Decisions
 //!
-//! - **One type owns every graph of a document.** The main graph and the compounds travel
-//!   together, and each rule that lies across graphs is a method here: the scope of a graph, the
-//!   recursion and the bounds, an interface edit, the load's repair. Refused: the main graph and
-//!   the compounds as two parameters, which no call can pass apart.
+//! - **One type owns every graph of a document.** Each rule that lies across graphs is a method
+//!   here: the scope of a graph, the recursion and the bounds, an interface edit, the load's
+//!   repair. Refused: the main graph and the compounds as two parameters, which no call can pass
+//!   apart.
 //! - **The hierarchy lives here, not in a host.** The compounds sit beside the main graph and the
 //!   compile flattens them, as MaterialX keeps node graphs in its core and flattens there
 //!   ([`NodeGraph::flattenCompounds`](https://www.sidefx.com/docs/hdk/class_node_graph.html)).
@@ -17,10 +17,9 @@
 //! - **Every graph's expansion has a bound: [`ProgramShape::MAX_LEVELS`] levels and
 //!   [`ProgramShape::MAX_NODES`] program nodes.** Two instances a level over thirty levels are
 //!   2³⁰ program nodes, and a compile has no expected failure, so the edit that would pass a
-//!   bound is refused and a load detaches the instance that passes it. Held for every graph, not
-//!   the main graph alone, so a compound within its bounds is one that fits where it is placed
-//!   at the top; an add inside a compound grows each graph that places it, so the gate asks them
-//!   all. Cost: a ninth level is refused.
+//!   bound is refused and a load detaches the instance that passes it. Held for every graph, so a
+//!   compound within its bounds fits where it is placed at the top; an add inside a compound
+//!   grows each graph that places it, so the gate asks them all. Cost: a ninth level is refused.
 
 pub(crate) mod digest;
 pub(crate) mod program_shape;
@@ -63,32 +62,27 @@ use crate::library::{Library, UNKNOWN_TYPE};
 
 /// Every graph of a document: its main graph, and the compounds it holds by id.
 ///
-/// The fields are private, so each rule across graphs is a method here and no caller holds the
-/// main graph apart from the compounds it resolves against.
-///
-/// A compound's declaration and its graph sit in two maps of one key set, so a scope borrows the
+/// A compound's declaration and graph sit in two maps of one key set, so a scope borrows the
 /// declarations while a graph changes: [`Self::insert_compound`] and [`Self::remove_compound`]
 /// write both, each a whole [`Compound`]. A file writes one map of whole compounds.
 #[derive(Clone, Default, Debug, Deserialize, PartialEq, Eq)]
 #[serde(from = "GraphSetRepr")]
 pub struct GraphSet {
     main: Graph,
-    /// Each compound's declaration, by id. A `BTreeMap`, so a walk in id order is the map's own.
+    /// A `BTreeMap`, so a walk in id order is the map's own.
     decls: BTreeMap<CompoundId, CompoundDecl>,
-    /// Each compound's graph, under the ids of `decls`.
+    /// Under the ids of `decls`.
     bodies: BTreeMap<CompoundId, Graph>,
-    /// The names files gave the types the library lacks, as [`TypeNames`] says: learned at a
-    /// load and as a definition enters, written by the next save's manifest.
+    /// The names files gave the types the library lacks: learned at a load and as a definition
+    /// enters, written by the next save's manifest.
     type_names: TypeNames,
 }
 
-/// A set as a file holds it: the main graph, and each compound whole.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphSetRepr {
     main: Graph,
-    /// Decoded entry by entry, so a document that repeats an id is refused rather than loaded
-    /// with the last.
+    /// Decoded entry by entry, so a document repeating an id is refused.
     #[serde(deserialize_with = "crate::graph::serde::deserialize_compounds")]
     compounds: BTreeMap<CompoundId, Compound>,
 }
@@ -106,7 +100,6 @@ impl From<GraphSetRepr> for GraphSet {
 
 impl Serialize for GraphSet {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        /// The compounds as one map of whole values, borrowed.
         struct Compounds<'a>(&'a GraphSet);
         impl Serialize for Compounds<'_> {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -121,7 +114,6 @@ impl Serialize for GraphSet {
 }
 
 impl From<Graph> for GraphSet {
-    /// The set of `main` alone.
     fn from(main: Graph) -> Self {
         Self {
             main,
@@ -133,8 +125,6 @@ impl From<Graph> for GraphSet {
 }
 
 impl GraphSet {
-    /// The graph `graph` names: the main graph, or a compound's.
-    ///
     /// # Panics
     /// If `graph` names a compound this set does not hold.
     pub fn graph(&self, graph: GraphId) -> &Graph {
@@ -147,8 +137,6 @@ impl GraphSet {
         }
     }
 
-    /// [`Self::graph`] for writing.
-    ///
     /// # Panics
     /// If `graph` names a compound this set does not hold.
     pub fn graph_mut(&mut self, graph: GraphId) -> &mut Graph {
@@ -161,12 +149,10 @@ impl GraphSet {
         }
     }
 
-    /// [`Self::graph`] of the main graph.
     pub const fn main(&self) -> &Graph {
         &self.main
     }
 
-    /// [`Self::graph_mut`] of the main graph.
     pub const fn main_mut(&mut self) -> &mut Graph {
         &mut self.main
     }
@@ -178,12 +164,11 @@ impl GraphSet {
         })
     }
 
-    /// Each compound's declaration, by id.
     pub(super) const fn decls(&self) -> &BTreeMap<CompoundId, CompoundDecl> {
         &self.decls
     }
 
-    /// In id order.
+    /// Iterates in id order.
     pub fn compounds(&self) -> impl ExactSizeIterator<Item = (CompoundId, CompoundRef<'_>)> {
         self.decls
             .iter()
@@ -194,7 +179,7 @@ impl GraphSet {
             })
     }
 
-    /// Every graph, the main graph first, then the compounds' in id order.
+    /// The main graph first, then the compounds' in id order.
     pub fn graphs(&self) -> impl Iterator<Item = (GraphId, &Graph)> {
         [(GraphId::Main, &self.main)].into_iter().chain(
             self.bodies
@@ -214,7 +199,7 @@ impl GraphSet {
         self.put_compound(id, compound);
     }
 
-    /// Take out the compound under `id`, or `None` if this set holds none.
+    /// Takes out the compound under `id`, or `None` if this set holds none.
     ///
     /// # Panics
     /// If a node or a ghost node in any graph places it: a host removes a compound no one uses.
@@ -231,8 +216,8 @@ impl GraphSet {
         Some(Compound { decl, graph })
     }
 
-    /// Put `interface` on compound `id` and change no binding: what an interface write does once
-    /// it has taken out what the new interface does not hold.
+    /// Puts `interface` on compound `id` and changes no binding, which an interface write does
+    /// once it has taken out what the new interface does not hold.
     pub(super) fn set_interface(&mut self, id: CompoundId, interface: Interface) {
         self.decls
             .get_mut(&id)
@@ -240,8 +225,8 @@ impl GraphSet {
             .interface = interface;
     }
 
-    /// Name compound `id` `name`, and hand back the name it replaces. A name holds no rule
-    /// across graphs, so nothing else changes.
+    /// Names compound `id` `name` and hands back the old name. Nothing else changes, as a name
+    /// holds no rule across graphs.
     ///
     /// # Panics
     /// If the set holds no compound `id`.
@@ -253,9 +238,8 @@ impl GraphSet {
         mem::replace(&mut held.name, name)
     }
 
-    /// Hold `compound` under `id`, in place of the definition held there or beside the others,
-    /// and hand back the one it replaces. No check runs: what places it may no longer fit its
-    /// ports, so the caller reconciles the set after, as a publish into a library file does.
+    /// Holds `compound` under `id` and hands back the definition it replaces. No check runs: what
+    /// places it may no longer fit its ports, so the caller reconciles the set after.
     pub fn put_compound(&mut self, id: CompoundId, compound: Compound) -> Option<Compound> {
         let Compound { decl, graph } = compound;
         let decl = self.decls.insert(id, decl);
@@ -271,9 +255,9 @@ impl GraphSet {
         })
     }
 
-    /// Put `compound` in place of the definition held under `id`, its interface the same, and
-    /// hand back the one it replaces: what an update from the library writes once the interface
-    /// edit before it made the two interfaces one. Each instance keeps its ports and bindings.
+    /// Puts `compound` in place of the definition under `id`, its interface the same, and hands
+    /// back the old one. An update from the library writes it once the interface edit made the two
+    /// interfaces one; each instance keeps its ports and bindings.
     ///
     /// # Panics
     /// If the set holds no compound `id`, or `compound`'s interface is not the held one's.
@@ -290,16 +274,14 @@ impl GraphSet {
             .expect("a replaced compound is in the set")
     }
 
-    /// What the nodes of `graph` resolve against.
-    ///
     /// # Panics
     /// If `graph` names a compound this set does not hold.
     pub fn scope<'a>(&'a self, library: &'a Library, graph: GraphId) -> Scope<'a> {
         Scope::of_graph(library, &self.decls, graph)
     }
 
-    /// The graph `path` ends in: each of its ids an instance in the graph the path before it ends
-    /// in. `None` if one is not, as a path an edit since has broken.
+    /// The graph `path` ends in, each id an instance in the graph the path before it ends in.
+    /// `None` for a path an edit has since broken.
     pub fn graph_at(&self, path: InstancePath) -> Option<GraphId> {
         let mut graph = GraphId::Main;
         for &instance in path.ids() {
@@ -310,13 +292,13 @@ impl GraphSet {
         Some(graph)
     }
 
-    /// Every instance whose expansion is `graph`, as the compile expands them, in path order:
-    /// the main graph's own path for the main graph, none for a compound no node places. A ghost node
-    /// expands nothing, so a path through one is none.
+    /// Every instance whose expansion is `graph`, as the compile expands them, in path order: the
+    /// main graph's own path for the main graph, none for a compound no node places. A ghost node
+    /// expands nothing, so no path runs through one.
     ///
-    /// Walks the expansion from the main graph down, at most [`ProgramShape::MAX_LEVELS`] deep, as the
-    /// depth gate keeps the set. For a user's action, not a frame: a fan-out of instances grows
-    /// the walk with the product of their counts.
+    /// Walks the expansion from the main graph down, at most [`ProgramShape::MAX_LEVELS`] deep.
+    /// For a user's action, not a frame: a fan-out of instances grows the walk with the product of
+    /// their counts.
     pub fn instances(&self, graph: GraphId) -> Vec<InstancePath> {
         let mut found = Vec::new();
         let mut open = vec![(InstancePath::MAIN, GraphId::Main)];
@@ -335,8 +317,8 @@ impl GraphSet {
     }
 
     /// Compound `id` and each compound it places, however deep, each once and after those it
-    /// places: the order a copy of them goes into another set so each instance's compound is
-    /// held before it. Bounded by the depth gate; a placed compound the set lacks is left out.
+    /// places, so a copy into another set holds each instance's compound before it. A placed
+    /// compound the set lacks is left out.
     pub fn placed_first(&self, id: CompoundId) -> Vec<CompoundId> {
         if self.compound(id).is_none() {
             return Vec::new();
@@ -347,8 +329,8 @@ impl GraphSet {
         .post_order
     }
 
-    /// Every node that places compound `id`, each ghost node included, in each graph: the main graph's
-    /// first, then the compounds' in id order.
+    /// Every node that places compound `id`, ghost nodes included: the main graph's first, then
+    /// the compounds' in id order.
     pub fn uses(&self, id: CompoundId) -> impl Iterator<Item = NodeAddr> {
         self.graphs().flat_map(move |(graph, held)| {
             let nodes = held
@@ -366,9 +348,8 @@ impl GraphSet {
     }
 
     /// Whether `nodes` may be added to `graph`: no instance among them places a compound inside
-    /// itself, and with them in place every graph keeps within both bounds — `graph`, and each
-    /// graph that places it, however deep. The edit gate's question for an add, a paste and an
-    /// update.
+    /// itself, and with them in place `graph` and each graph that places it, however deep, stay
+    /// within both bounds. The edit gate's question for an add, a paste and an update.
     ///
     /// # Panics
     /// If an instance among `nodes` places a compound this set does not hold, which the gate
@@ -388,9 +369,8 @@ impl GraphSet {
         }
         let walk = self.walk();
         debug_assert!(walk.closing.is_empty(), "a set a host keeps holds no loop");
-        // What the nodes add, read off the shapes as they are: a compound an added instance
-        // places does not hold `graph`, or the add would recurse, so the add leaves its shape
-        // alone, wherever the walk puts it.
+        // Read off the shapes as they are: a compound an added instance places does not hold
+        // `graph`, or the add would recurse, so the add leaves its shape alone.
         let before = self.shapes(&walk.post_order);
         let grown = nodes.iter().fold(ProgramShape::default(), |grown, node| {
             grown.beside(ProgramShape::of_node(&node.kind, &before))
@@ -419,8 +399,7 @@ impl GraphSet {
         if let Some(rejection) = rejection(own, graph) {
             return Err(rejection);
         }
-        // The graphs that place `graph` grow with it; the first in id order that passes a bound
-        // is the one named.
+        // The graphs that place `graph` grow with it; the first in id order past a bound is named.
         let others = [(GraphId::Main, main)].into_iter().chain(
             shapes
                 .iter()
@@ -432,12 +411,12 @@ impl GraphSet {
             .map_or(Ok(()), |(_, rejection)| Err(rejection))
     }
 
-    /// Validate this set as one a host may compile against `library`: each graph holds the load
+    /// Validates this set as one a host may compile against `library`: each graph holds the load
     /// contract in its own [`Scope`] ([`Graph::validate_with`]), no compound places itself, and
-    /// every graph's expansion fits its bounds.
+    /// every expansion fits its bounds.
     ///
-    /// What [`Self::reconcile`] establishes at load and the edit gate keeps, so a failure here
-    /// is the host's bug: a compile asserts it.
+    /// [`Self::reconcile`] establishes this at load and the edit gate keeps it, so a failure is
+    /// the host's bug: a compile asserts it.
     pub fn validate_with(&self, library: &Library) -> Result<(), GraphSetValidationError> {
         for (graph, held) in self.graphs() {
             held.validate_with(self.scope(library, graph))
@@ -465,10 +444,10 @@ impl GraphSet {
     }
 
     /// The saved declaration of each func a node of this set names, a built-in's included, as
-    /// `library` gives it: what a save writes beside the set, and the next load reads to tell
-    /// what changed. A ghost node holds its own.
+    /// `library` gives it. A save writes it beside the set and the next load reads it to tell what
+    /// changed. A ghost node holds its own.
     pub fn manifest(&self, library: &Library) -> Manifest {
-        // Each func once, however many nodes run it, before its declaration is saved.
+        // Each func once, however many nodes run it.
         let named: BTreeMap<FuncId, &Func> = self
             .graphs()
             .flat_map(|(graph, held)| {
@@ -497,8 +476,8 @@ impl GraphSet {
         funcs.with_types(types)
     }
 
-    /// Every type the set itself names, apart from what its nodes' funcs declare: each
-    /// interface's ports, each ghost node's saved declaration and each ghost's saved ports.
+    /// Every type the set itself names apart from its funcs' declarations: interface ports and
+    /// ghosts' saved declarations and ports.
     fn named_types(&self) -> impl Iterator<Item = DataType> {
         let interfaces = self.decls.values().flat_map(|compound| {
             let interface = &compound.interface;
@@ -526,8 +505,8 @@ impl GraphSet {
         interfaces.chain(ghosts)
     }
 
-    /// The name `data_type` shows: the library's, else the one a file gave it
-    /// ([`TypeNames`]), else "Unknown Type".
+    /// The library's name for `data_type`, else the one a file gave it ([`TypeNames`]), else
+    /// "Unknown Type".
     pub fn type_name<'a>(&'a self, library: &'a Library, data_type: DataType) -> &'a str {
         match TypeRef::of(data_type) {
             None => library.type_name(data_type),
@@ -538,30 +517,27 @@ impl GraphSet {
         }
     }
 
-    /// Learn each name `names` gives a type `library` lacks, as a definition from a file enters
-    /// the set.
+    /// Learns each name `names` gives a type `library` lacks, as a definition from a file enters.
     pub fn learn_type_names(&mut self, names: &TypeNames, library: &Library) {
         self.type_names.learn(names, library);
     }
 
-    /// Make a decoded set one `library` can run, and report each change, graph by graph. In each
-    /// graph: remove a node under the nil id, a ghost node under a node's id and the wiring that
-    /// names a missing node; move each node and ghost node of a func the library redirects to the
-    /// func its redirects end at; attach each ghost node that resolves again; keep one boundary node
-    /// a side in a compound's; make a ghost node of each node its scope does not resolve. Across
-    /// them, make a ghost node of each instance that closes a loop, nests past
-    /// [`ProgramShape::MAX_LEVELS`] or expands past [`ProgramShape::MAX_NODES`], taken in id
-    /// order. Then in each graph make a ghost of each binding and subscription its scope refuses
-    /// and of each wire that closes a data cycle, and make live each ghost it can hold again.
-    /// Afterwards [`Self::validate_with`] holds.
+    /// Makes a decoded set one `library` can run, reporting each change graph by graph. In each
+    /// graph: removes a node under the nil id, a ghost node under a node's id and wiring that
+    /// names a missing node; moves nodes of redirected funcs to where the redirects end; attaches
+    /// each ghost node that resolves again; keeps one boundary node a side in a compound's; makes
+    /// a ghost node of each node its scope does not resolve. Across graphs, makes a ghost node of
+    /// each instance, in id order, that closes a loop, nests past [`ProgramShape::MAX_LEVELS`] or
+    /// expands past [`ProgramShape::MAX_NODES`]. Then in each graph makes a ghost of each refused
+    /// binding and subscription and each wire that closes a data cycle, and makes live each ghost
+    /// it can hold again. Afterwards [`Self::validate_with`] holds.
     ///
-    /// `manifest` is what the set's file says each func declared at the save: a ghost node takes
-    /// its saved declaration from it and a ghost the saved port its node lost; a ghost constant
-    /// that was its port's default goes; and an input a func gained since takes its default.
-    /// With an empty one a load knows none of that and does none of it.
+    /// `manifest` is what the file says each func declared at the save: a ghost node takes its
+    /// saved declaration from it and a ghost the saved port its node lost; a ghost constant that
+    /// was its port's default goes; and an input a func gained since takes its default. With an
+    /// empty one none of that is done.
     ///
-    /// Each step reads a graph under its scope, then writes it: the scope borrows the whole set.
-    /// A ghost node attached and detached again as it was is no change, and its repairs are left
+    /// A ghost node attached and detached again as it was is no change and its repairs are left
     /// out, so a set the load leaves as it found reports nothing.
     pub fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> GraphSetReconciled {
         self.learn_type_names(manifest.types(), library);
@@ -616,7 +592,6 @@ impl GraphSet {
         .detach(manifest, refused);
 
         for &graph in &ids {
-            // What each ghost node this load attached declared.
             let returned: HashMap<NodeId, SavedDecl> = reattached[&graph]
                 .iter()
                 .filter_map(|(node_id, ghost)| Some((*node_id, ghost.saved.clone()?)))
@@ -654,8 +629,8 @@ impl GraphSet {
         report
     }
 
-    /// `graph` under repair, beside the scope it resolves against: the one graph the load
-    /// changes, and the declarations it reads, borrowed apart.
+    /// `graph` under repair beside its scope: the one graph the load changes and the
+    /// declarations it reads, borrowed apart.
     ///
     /// # Panics
     /// If `graph` names a compound this set does not hold.
@@ -680,9 +655,8 @@ impl GraphSet {
         }
     }
 
-    /// Each type an interface names that `library` does not register, in the order the
-    /// interfaces first name it, with the ports that name it: compounds in id order, the inputs
-    /// of each before its outputs.
+    /// Each type an interface names that `library` does not register, in the order first named,
+    /// with its ports: compounds in id order, inputs before outputs.
     pub fn unknown_types(&self, library: &Library) -> Vec<UnknownType> {
         let mut unknown: Vec<UnknownType> = Vec::new();
         for (compound, held) in &self.decls {
@@ -722,8 +696,8 @@ impl GraphSet {
         unknown
     }
 
-    /// Whether placing an instance of `placed` in `graph` would put a compound inside itself:
-    /// `graph` is the graph of `placed`, or of a compound `placed` holds, however deep.
+    /// Whether placing `placed` in `graph` would put a compound inside itself: `graph` is the
+    /// graph of `placed`, or of a compound it holds, however deep.
     fn would_recurse(&self, graph: GraphId, placed: CompoundId) -> bool {
         let GraphId::Compound(owner) = graph else {
             return false;
@@ -733,8 +707,7 @@ impl GraphSet {
         })
     }
 
-    /// The compounds `id`'s instances place that this set holds, in node-id order: the edges of
-    /// what each compound places. None for a compound the set lacks.
+    /// The compounds `id`'s instances place that this set holds, in node-id order.
     fn placed_compounds(&self, id: CompoundId) -> impl Iterator<Item = CompoundId> + '_ {
         self.compound(id)
             .into_iter()
@@ -743,11 +716,10 @@ impl GraphSet {
             .filter(|placed| self.decls.contains_key(placed))
     }
 
-    /// A depth-first walk of what each compound places, from every compound in id order and
-    /// through each one's instances in node-id order: each instance that returns to a compound on
-    /// the current path closes a loop. Instances of a compound the set lacks are passed over.
-    /// Removing the closing instances leaves no loop, and the id order makes the choice the same
-    /// on every load.
+    /// A depth-first walk of what each compound places, from every compound in id order through
+    /// its instances in node-id order. An instance returning to a compound on the current path
+    /// closes a loop; removing those leaves none, and the id order makes the choice the same on
+    /// every load.
     fn walk(&self) -> BackEdges<CompoundId, NodeAddr> {
         dfs::back_edges(self.decls.keys().copied(), |owner, next| {
             next.extend(
@@ -761,8 +733,8 @@ impl GraphSet {
         })
     }
 
-    /// The shape of each compound, taken in `post_order`, so each is known before an instance of
-    /// it is counted.
+    /// The shape of each compound, taken in `post_order` so each is known before an instance of it
+    /// is counted.
     fn shapes(&self, post_order: &[CompoundId]) -> HashMap<CompoundId, ProgramShape> {
         let mut shapes = HashMap::with_capacity(post_order.len());
         for id in post_order {
@@ -772,7 +744,7 @@ impl GraphSet {
     }
 }
 
-/// Whether `repair` is one of the two an attach and a detach of the ghost node `node_id` report.
+/// Whether `repair` is one of the two an attach and detach of ghost node `node_id` report.
 fn reattaches(repair: &Repair, node_id: NodeId) -> bool {
     match repair {
         Repair::Reattached { node_id: ghost } | Repair::GhostedNode { node_id: ghost, .. } => {
@@ -782,7 +754,7 @@ fn reattaches(repair: &Repair, node_id: NodeId) -> bool {
     }
 }
 
-/// Why a graph of `shape` is one a set may not hold, or `None` if it fits.
+/// Why a graph of `shape` is one a set may not hold, `None` if it fits.
 const fn rejection(shape: ProgramShape, graph: GraphId) -> Option<PlacementRejection> {
     if shape.levels > ProgramShape::MAX_LEVELS {
         Some(PlacementRejection::TooDeep {
@@ -799,9 +771,9 @@ const fn rejection(shape: ProgramShape, graph: GraphId) -> Option<PlacementRejec
     }
 }
 
-/// The nodes of `graph` that pass its bounds, in node-id order: each one whose own levels pass
-/// [`ProgramShape::MAX_LEVELS`], and each one that would carry the count of the nodes before it
-/// past [`ProgramShape::MAX_NODES`].
+/// The nodes of `graph` that pass its bounds, in node-id order: each whose own levels pass
+/// [`ProgramShape::MAX_LEVELS`], and each that would carry the count of those before it past
+/// [`ProgramShape::MAX_NODES`].
 fn over_bounds(graph: &Graph, shapes: &HashMap<CompoundId, ProgramShape>) -> Vec<Refusal> {
     let nodes = graph
         .iter()
@@ -826,7 +798,6 @@ fn over_bounds(graph: &Graph, shapes: &HashMap<CompoundId, ProgramShape>) -> Vec
     refused
 }
 
-/// Each type a saved declaration's ports name.
 fn decl_types(decl: &SavedDecl) -> impl Iterator<Item = DataType> {
     let inputs = decl.inputs.iter().map(|input| input.data_type);
     inputs.chain(decl.outputs.iter().map(|output| output.data_type))

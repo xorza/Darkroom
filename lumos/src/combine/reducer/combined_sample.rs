@@ -22,17 +22,16 @@ pub(crate) struct CombinedSample {
 impl CombinedSample {
     /// A weighted mean `value` over the samples of `samples` at `survivors`: the weight is `Σwᵢ`,
     /// and the inverse variance is `(Σwᵢ)² / Σwᵢ²·vᵢ` with each sample's model variance `vᵢ` taken
-    /// at the combined value, the estimate of the true signal. Taken at each sample's own value
-    /// instead, an upward fluctuation would carry a larger variance and pull the figure down.
-    /// Without noise columns, for a reducer whose request has no inverse variance plane, it reads
-    /// `+∞`, which nothing reads.
+    /// at the combined value, the estimate of the true signal. Taken at each sample's own value, an
+    /// upward fluctuation would carry a larger variance and pull the figure down. Without noise
+    /// columns, for a reducer whose request has no inverse variance plane, it reads `+∞`, which
+    /// nothing reads.
     ///
     /// The dispersion is the variance of the same mean as the samples' scatter shows it, with no
     /// noise model: `Σwᵢ(xᵢ − x̄)² / ((n − 1)·Σwᵢ)`. Where each sample's variance is `c / wᵢ`, the
     /// weighted sum of squares has expectation `(n − 1)·c` and the mean's variance is `c / Σwᵢ`, so
-    /// the figure is unbiased; noise weighting makes the weights so at the sky where no warp
-    /// averaged and no flat amplified the samples, and equal weights make it the squared standard
-    /// error of the mean. NaN for fewer than two survivors, whose scatter says nothing.
+    /// the figure is unbiased; equal weights make it the squared standard error of the mean. NaN
+    /// for fewer than two survivors, whose scatter says nothing.
     ///
     /// The three sums run in f64, as the mean's own do ([`crate::math::sum`]), and round once: an
     /// f32 running sum of a thousand frames carries some 2⁻¹⁴ of relative error into each plane.
@@ -101,13 +100,12 @@ impl CombinedSample {
         }
     }
 
-    /// The median of a pixel the small-sample fallback combines, three samples or more of a stack
-    /// whose rejection needs more, which keeps them all: its weight is their `Σwᵢ`, as a mean's is;
-    /// its inverse variance the equal-weight model's, `n / (f(n)·v̄)`, with `v̄` the samples' mean
-    /// model variance at the median and `f(n)` the Gaussian median's small-sample factor
-    /// ([`median_variance_factor`]): exact for samples of one variance, an approximation
-    /// otherwise. Without noise columns it reads `+∞`, as [`Self::from_survivors`]'s does. Its
-    /// dispersion is NaN, as any median's: it is no linear combination to read a scatter of.
+    /// The median of a pixel the small-sample fallback combines (three samples or more of a stack
+    /// whose rejection needs more), which keeps them all: its weight is their `Σwᵢ`, as a mean's
+    /// is; its inverse variance the equal-weight model's, `n / (f(n)·v̄)`, with `v̄` the samples'
+    /// mean model variance at the median and `f(n)` the Gaussian median's small-sample factor
+    /// ([`median_variance_factor`]), exact for samples of one variance. Without noise columns it
+    /// reads `+∞`, as [`Self::from_survivors`]'s does. Its dispersion is NaN, as any median's.
     pub(crate) fn of_small_median(samples: PixelSamples<'_>, quality: SampleQuality) -> Self {
         let PixelSamples {
             values,

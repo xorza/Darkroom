@@ -19,14 +19,12 @@ use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::load_ctx::LoadCtx;
 
-/// `image` as the bytes of a FITS file, with `header`'s cards when given.
 pub(crate) fn fits_bytes(image: Borrowed<'_>, header: Option<&Header>) -> Vec<u8> {
     let mut writer = FitsWriter::new(Vec::new());
     writer.write_image(image, header).unwrap();
     writer.into_inner()
 }
 
-/// Write `image` to `path` as a FITS file, with `header`'s cards when given.
 pub(crate) fn write_fits(path: &Path, image: Borrowed<'_>, header: Option<&Header>) {
     fs::write(path, fits_bytes(image, header)).unwrap();
 }
@@ -70,7 +68,6 @@ pub(crate) fn rewritten_fits(
     writer.into_inner()
 }
 
-/// Rewrite the FITS file at `path` as [`rewritten_fits`] does.
 pub(crate) fn rewrite_fits(
     path: &Path,
     edit: impl FnMut(usize, &mut Header, &mut Vec<u8>) -> bool,
@@ -78,7 +75,6 @@ pub(crate) fn rewrite_fits(
     fs::write(path, rewritten_fits(&fs::read(path).unwrap(), edit)).unwrap();
 }
 
-/// The FITS transfer record of an image the FITS decoder produced.
 pub(crate) fn fits_transfer(image: &LinearImage) -> &FitsTransferProvenance {
     match image
         .metadata

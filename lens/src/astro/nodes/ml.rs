@@ -136,8 +136,8 @@ fn model_input(name: &str, default: Option<&Path>) -> InputDecl {
     }
 }
 
-/// A model's failure as the node reports it: a cancel as the run's own, so the executor reads the
-/// node as stopped rather than failed.
+/// A model's failure as the node reports it; a cancel stays the run's own, so the executor reads
+/// the node as stopped.
 fn invoke_error(error: MlError) -> InvokeError {
     match error {
         MlError::Cancelled => InvokeError::Cancelled,
@@ -145,12 +145,10 @@ fn invoke_error(error: MlError) -> InvokeError {
     }
 }
 
-/// The denoise model at `path`, loaded now.
 fn denoise(path: &Path) -> Result<MlDenoise, MlError> {
     Ok(MlDenoise::new(OnnxModel::load(path)?))
 }
 
-/// The star-removal model at `path`, loaded now.
 fn star_removal(path: &Path) -> Result<RemoveStars, MlError> {
     Ok(RemoveStars::new(OnnxModel::load(path)?))
 }
@@ -162,7 +160,7 @@ fn star_removal(path: &Path) -> Result<RemoveStars, MlError> {
 struct KeptModel<T> {
     path: PathBuf,
     identity: FileIdentity,
-    /// Locked for one run: a node runs one at a time, so nothing waits on it.
+    /// Locked for one run; a node runs one at a time, so nothing waits on it.
     model: Arc<Mutex<T>>,
 }
 
@@ -212,8 +210,6 @@ mod tests {
     use crate::astro::nodes::ml::{KeptModel, invoke_error};
     use common::MutexExt;
 
-    /// A model's cancel reaches the executor as the run's cancel, and its other failures as the
-    /// node's own.
     #[test]
     fn a_cancelled_model_reports_the_run_cancelled() {
         assert!(matches!(

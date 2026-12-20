@@ -7,12 +7,11 @@ use crate::pipeline::error::AlignStackError;
 use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_shape::LightShape;
 
-/// Where a registered stack's lights come from.
 #[derive(Debug)]
 pub(super) enum LightSource<'a> {
-    /// Frames the caller decoded and handed over. They were in memory before the run read the
-    /// machine, so the plan charges them only what the run adds, and they stay resident whatever
-    /// the tier: spilling them would be a write and a read-back for nothing.
+    /// Frames the caller decoded. They were in memory before the run read the machine, so the plan
+    /// charges them only what the run adds, and they stay resident whatever the tier: spilling them
+    /// would be a write and a read-back for nothing.
     Held(Vec<LinearImage>),
     /// Lights read from files, each made ready on a worker. Boxed: the files' readers and
     /// preparation are far larger than the held frames' `Vec`, by a margin that differs per target.
@@ -31,7 +30,6 @@ impl LightSource<'_> {
     /// before the tier is chosen.
     pub(super) fn shape(&self, run: &IngestRun<'_>) -> Result<LightShape, AlignStackError> {
         match self {
-            // They were in memory before the run read the machine: the plan charges them as held.
             Self::Held(frames) => Ok(LightShape::held(
                 FrameInfo::of_decoded(&frames[0], DecoderBytes::default()),
                 frames.len(),

@@ -29,12 +29,11 @@ use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 use crate::gui::pane::graph_ui::wid;
 
 /// The controllers of the gestures in flight, which the canvas drives once a frame on the input
-/// stage, and whose popups and previews it records. A group apart from the geometry, so one borrows
-/// mutably beside a shared borrow of the other, with no context built by hand.
+/// stage and whose popups and previews it records. Apart from the geometry, so one borrows mutably
+/// beside a shared borrow of the other.
 ///
-/// Refused: a `Controller` trait, as the set is closed and the order of calls is the design.
-/// Replacing the group on a reset, which throws away the buffers each grows, so each knows which of
-/// its state is a buffer and which is the gesture.
+/// Refused: a `Controller` trait, as the set is closed and the order of calls is the design;
+/// replacing the group on a reset, which throws away the buffers each grows.
 #[derive(Debug, Default)]
 pub(crate) struct Gestures {
     /// The one group drag a pointer holds, latched off a node's, a tie's or a preview spawn's
@@ -49,19 +48,15 @@ pub(crate) struct Gestures {
     pub(crate) tie_ui: TieUi,
     pub(crate) tie_widgets: TieWidgets,
     pub(crate) tie_menu: TieMenuUi,
-    /// The camera's input in flight: a pan drag's latch, and the run of
-    /// wheel or pinch input. Input bookkeeping, not viewport state.
+    /// The camera's input in flight: a pan drag's latch and the run of wheel or pinch input.
     pub(crate) camera: CameraGesture,
-    /// The frame's edges, a field so each frame reuses one buffer's capacity: at most three a
-    /// button.
+    /// The frame's edges, kept so each frame reuses the capacity: at most three a button.
     actions: Vec<PointerAction>,
 }
 
 impl Gestures {
-    /// Drop every in-flight gesture, keeping the buffers the controllers grow.
-    ///
-    /// Destructured rather than assigned wholesale so the compiler makes the call: a field added
-    /// here does not compile until it is either dropped or named as surviving.
+    /// Drops every in-flight gesture, keeping the buffers the controllers grow. Destructured so a
+    /// field added here does not compile until it is dropped or named as surviving.
     pub(crate) fn reset(&mut self) {
         let Self {
             group_drag,
@@ -90,11 +85,8 @@ impl Gestures {
         camera.reset();
     }
 
-    /// Whether a gesture, a menu or the palette is in flight — what Esc
-    /// cancels before it would deselect.
-    ///
-    /// Destructured like [`Self::reset`], so a new controller does not compile until it is asked
-    /// here too.
+    /// Whether a gesture, a menu or the palette is in flight, which Esc cancels before it would
+    /// deselect. Destructured like [`Self::reset`].
     pub(crate) const fn in_flight(&self) -> bool {
         let Self {
             group_drag,
@@ -123,11 +115,10 @@ impl Gestures {
             || camera.in_flight()
     }
 
-    /// What this frame's input means on the canvas, read once ahead of every controller.
-    ///
-    /// Esc cancels what is in flight, whatever the modifiers: Ctrl still held from a spawn drag's
-    /// chord must not swallow the cancel. Deselect, a command, is plain Esc alone. Both read every
-    /// frame, so each stays watched.
+    /// What this frame's input means on the canvas, read once ahead of every controller. Esc
+    /// cancels what is in flight whatever the modifiers: Ctrl still held from a spawn drag's chord
+    /// must not swallow the cancel. Deselect is plain Esc alone. Both read every frame, so each
+    /// stays watched.
     pub(crate) fn read_input(&self, ui: &mut Ui, graph: GraphId) -> CanvasInput {
         let cancel = ui.key_pressed(Key::Escape);
         let plain = ui.shortcut_pressed(Key::Escape);
@@ -145,18 +136,15 @@ impl Gestures {
         }
     }
 
-    /// The controllers that run ahead of the geometry's rebuild, as none reads it.
     pub(crate) fn before_geometry(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
         self.camera.input(ui, stage);
         self.group_drag.input(ui, stage);
         self.tie_widgets.input(ui, stage);
     }
 
-    /// The controllers that read the settled geometry, each edge of the frame acted on.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         // Both port-drag claimants sit after the rebuild so they read this frame's drag edges and
-        // centers, and `preview_drag::modifier_held` keeps them disjoint: the preview spawn takes
-        // the output column under the chord, the wire gesture takes it otherwise.
+        // centers; `preview_drag::modifier_held` keeps them disjoint.
         if !self.group_drag.in_flight()
             && let Some(start) = preview_drag::start(ui, stage.ctx)
         {
@@ -164,9 +152,8 @@ impl Gestures {
                 .latch(start, stage.ctx.graph_ctx().graph(), ui, stage.out);
         }
         let dropped = self.wire_ui.input(ui, stage);
-        // Subscription wires (emitter → subscriber) latch and commit here, for the same reasons as
-        // the wire gesture above; an emitter glyph and a data port can't both latch (different
-        // widget-id spaces).
+        // Subscription wires latch and commit here; an emitter glyph and a data port can't both
+        // latch (different widget-id spaces).
         self.subscription_ui.input(ui, stage);
         self.selection_ui.input(ui, stage);
         self.breaker_ui.input(ui, stage);
@@ -182,9 +169,8 @@ impl Gestures {
         self.actions = actions;
     }
 
-    /// Act on `action` when it is the canvas's: a click on the bare canvas, and a click or a drag's
-    /// latch on a node's handle, a tie or its knob. A click on a node's title, chip or field is its
-    /// widget's.
+    /// Acts on `action` when it is the canvas's: a click on the bare canvas, and a click or a
+    /// drag's latch on a node's handle, a tie or its knob.
     fn act_on(&mut self, ui: &mut Ui, action: PointerAction, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         let (graph, view) = (stage.ctx.graph_ctx().graph(), stage.ctx.graph_ctx().view());
         if action.id == canvas::outer_wid(graph) {
@@ -219,9 +205,8 @@ impl Gestures {
         }
     }
 
-    /// On a body, a left click selects, Shift toggles and `UndoStep::is_noop` filters a click that
-    /// changes nothing, and a right click opens its menu. A left drag on either handle grabs the
-    /// node, unless the handle is a title whose field is open, where a drag selects text.
+    /// On a body, a left click selects, Shift toggles, and a right click opens its menu; a left
+    /// drag on either handle grabs the node, unless the handle is a title whose field is open.
     fn act_on_node(
         &mut self,
         ui: &mut Ui,
@@ -232,8 +217,7 @@ impl Gestures {
         let graph_ctx = stage.ctx.graph_ctx();
         let on_body = action.id == wid::body(graph_ctx.graph(), node);
         match (action.edge, action.button) {
-            // A double click on an instance enters its compound, through this pane's path and
-            // the instance; its first click selected it.
+            // A double click on an instance enters its compound; its first click selected it.
             (PointerEdge::Clicked { count: 2 }, PointerButton::Left)
                 if let Some(compound) = on_body
                     .then(|| graph_ctx.body().find(node).and_then(Node::compound))
@@ -269,7 +253,6 @@ impl Gestures {
         }
     }
 
-    /// A left click selects the tie, a right click opens its menu, and a left drag grabs it.
     fn act_on_tie(
         &mut self,
         ui: &mut Ui,
@@ -303,7 +286,6 @@ impl Gestures {
 }
 
 /// A left click clears the selection, unless it is the one a double click opens the palette on.
-/// Bodies hit-test first, so a click reaches bare canvas only when it missed every node.
 fn deselect_on_click(action: PointerAction, stage: &mut Stage<'_, CanvasCtx<'_>>) {
     if matches!(action.edge, PointerEdge::Clicked { .. })
         && action.button == PointerButton::Left

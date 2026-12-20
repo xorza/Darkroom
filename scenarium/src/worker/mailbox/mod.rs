@@ -11,26 +11,23 @@ use crate::worker::batch_intent::BatchIntent;
 use crate::worker::error::WorkerExited;
 use crate::worker::protocol::WorkerMessage;
 
-/// The worker merges host messages, loop events, cancellation and shutdown under one lock into
-/// a [`BatchIntent`]. It holds one graph op, node lists bounded by the program, and one entry
-/// per event. Like the channel in tokio's `Notify` docs, its stored permit loses no wake with
-/// one consumer. A bounded channel would make the host handle a full queue for edits merged
-/// anyway; `watch` cannot take and reset the state. A separate event channel would need an
-/// ordering rule against posts.
+/// Merges host messages, loop events, cancellation and shutdown under one lock into a
+/// [`BatchIntent`]: one graph op, program-bounded node lists, one entry per event. Like the
+/// channel in tokio's `Notify` docs, its stored permit loses no wake with one consumer. A bounded
+/// channel would make the host handle a full queue for edits merged anyway; `watch` cannot take
+/// and reset the state.
 #[derive(Debug)]
 pub(crate) struct Mailbox {
     pending: Mutex<Pending>,
     wake: Notify,
     /// What the run in flight polls. Cancelled and reset only under `pending`'s lock, so a cancel
-    /// lands either before a batch is taken, where it voids that batch's runs, or after, where it
-    /// stops that batch's run.
+    /// lands before a batch is taken (voiding its runs) or after (stopping its run).
     cancel: CancelToken,
 }
 
 #[derive(Debug, Default)]
 struct Pending {
     intent: BatchIntent,
-    /// The worker is asked to end.
     shutdown: bool,
     /// Set as the worker task ends: a post after it fails.
     closed: bool,
@@ -56,7 +53,6 @@ impl Default for Mailbox {
 }
 
 impl Mailbox {
-    /// Merge `msgs` into the pending batch, in order, and wake the worker.
     pub(crate) fn post(
         &self,
         msgs: impl IntoIterator<Item = WorkerMessage>,
@@ -92,15 +88,13 @@ impl Mailbox {
         self.pending.lock_unpoisoned().intent.void_events();
     }
 
-    /// Void every run posted so far and cancel the run in flight: what a person who pressed
-    /// Cancel meant, as the editor shows no queue of runs to clear apart.
+    /// Void every run posted so far and cancel the run in flight, as the editor shows no run queue.
     pub(crate) fn cancel(&self) {
         let mut pending = self.pending.lock_unpoisoned();
         pending.intent.void_runs();
         self.cancel.cancel();
     }
 
-    /// The token a run polls, the same for the worker's life.
     pub(crate) fn cancel_token(&self) -> CancelToken {
         self.cancel.clone()
     }
@@ -115,7 +109,6 @@ impl Mailbox {
         self.wake.notify_one();
     }
 
-    /// Whether the worker is asked to end.
     pub(crate) fn shutting_down(&self) -> bool {
         self.pending.lock_unpoisoned().shutdown
     }
@@ -144,7 +137,6 @@ impl Mailbox {
         }
     }
 
-    /// Refuse every later post, as the worker task ends.
     pub(crate) fn close(&self) {
         self.pending.lock_unpoisoned().closed = true;
     }

@@ -2,10 +2,9 @@
 //!
 //! Every mask runs through [`check`]: both connectivities, and every band count in
 //! [`STRIP_COUNTS`] the height allows, each held to a flood-fill reference label for label.
-//! Components are numbered in raster order of their first pixel whatever the bands, and the
-//! reference seeds its fills in raster order, so the two label maps must be equal outright — which
-//! also makes every band count agree with every other — and the boxes and areas collected from the
-//! runs must equal a scan of the labels.
+//! Components are numbered in raster order of their first pixel whatever the bands, so the label
+//! maps must be equal outright, and the boxes and areas collected from the runs must equal a scan
+//! of the labels.
 
 #![expect(
     clippy::cast_sign_loss,

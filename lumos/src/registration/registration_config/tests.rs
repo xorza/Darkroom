@@ -91,7 +91,6 @@ fn config_precise_wide_field_preset() {
     assert_eq!(config.ransac.confidence, 0.9999);
     assert!(config.model.sip().is_some());
     assert_eq!(config.max_rms_error_px, 1.0);
-    // Inherits unlimited rotation/scale from wide_field()
     assert!(config.ransac.max_rotation_rad.is_none());
     assert!(config.ransac.scale_range.is_none());
     config.validate().unwrap();
@@ -114,8 +113,8 @@ fn config_wide_scale_preset() {
     config.validate().unwrap();
 }
 
-/// A scale range is a finite, positive minimum below a finite maximum, and refused otherwise by
-/// the end that breaks it; its ends are kept as given.
+/// A scale range is a finite, positive minimum below a finite maximum, refused otherwise by the end
+/// that breaks it; its ends are kept as given.
 #[test]
 fn a_scale_range_is_checked_where_it_is_made() {
     let range = ScaleRange::checked(0.5, 2.0).unwrap();
@@ -138,7 +137,7 @@ fn a_scale_range_is_checked_where_it_is_made() {
 
 #[test]
 fn config_validation_rejects_invalid() {
-    // Each case: a single out-of-range field and the field name its error must name.
+    // Each case: one out-of-range field and the field name its error must name.
     let cases: &[(RegistrationConfig, &str)] = &[
         (
             RegistrationConfig {

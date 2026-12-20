@@ -16,9 +16,8 @@ fn drizzle_config_default() {
     );
 }
 
-/// The fill value and the fill gate are the fields a config checks, each refused by its name with
-/// the value it carries, before any frame is read or plane allocated; the sampling is valid by
-/// construction.
+/// The fill value and the fill gate are checked, each refused by its name with the value it
+/// carries, before any frame is read or plane allocated; the sampling is valid by construction.
 #[test]
 fn drizzle_config_invalid_parameters_return_exact_errors() {
     let range_checks = [

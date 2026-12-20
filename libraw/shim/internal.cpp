@@ -1,6 +1,5 @@
-// Accessors for LibRaw state its C API does not expose. Each reaches the `LibRaw` object through
-// `libraw_data_t::parent_class`, which the constructor sets, and reads it through the class's own
-// public `get_internal_data_pointer`.
+// Accessors for LibRaw state its C API does not expose, reached through the `LibRaw` object in
+// `libraw_data_t::parent_class` and its public `get_internal_data_pointer`.
 
 #include "libraw/libraw.h"
 

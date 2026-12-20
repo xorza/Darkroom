@@ -18,13 +18,12 @@ pub(crate) enum ScreenshotAsk {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Landed<'ui> {
     Shot(&'ui Screenshot),
-    /// The ask got no image: the window took no ask.
     Refused(ScreenshotRefusal),
 }
 
 impl ScreenshotAsk {
-    /// Ask `ui`'s frame for an image of `region`, the whole window for `None`, unless this ask
-    /// went out already: a replayed record pass of the asking frame must not ask twice.
+    /// Ask `ui`'s frame for an image of `region` (the whole window for `None`), unless this ask
+    /// went out already: a replayed record pass must not ask twice.
     pub(crate) fn ask(&mut self, ui: &mut Ui, region: Option<Rect>) {
         if matches!(self, Self::Unasked) {
             *self = match ui.request_screenshot(region) {
@@ -34,8 +33,7 @@ impl ScreenshotAsk {
         }
     }
 
-    /// What this ask got, once it got it: its image in the frame `ui` it lands in, or the
-    /// window's refusal at once.
+    /// What this ask got: its image in the frame it lands in, or the window's refusal at once.
     pub(crate) fn landed<'c>(&self, ui: &'c Ui) -> Option<Landed<'c>> {
         match *self {
             Self::Unasked => None,

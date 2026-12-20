@@ -1,7 +1,7 @@
-//! Record-time visibility culling for the graph canvas. Only items that intersect the viewport
-//! are recorded, so an off-screen graph costs no measure, arrange or paint work. Pure
-//! world-space math; [`crate::gui::pane::graph_ui::GraphUi::record`] resolves one
-//! [`CullRegion`] per frame and threads it through every recorded canvas item.
+//! Record-time visibility culling for the graph canvas: only items that intersect the viewport are
+//! recorded, so an off-screen graph costs no measure, arrange or paint. Pure world-space math;
+//! [`crate::gui::pane::graph_ui::GraphUi::record`] resolves one [`CullRegion`] per frame and
+//! threads it through every canvas item.
 
 use glam::Vec2;
 use palantir::{Rect, Size};

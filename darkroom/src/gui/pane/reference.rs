@@ -68,8 +68,8 @@ fn line_gap(theme: &Theme) -> f32 {
     theme.space.xs + 2.0 * theme.space.xxs
 }
 
-/// A section's caption in the name column, at `grid_row`, then the next row: a section after
-/// the first stands a section's gap below the last row.
+/// A section's caption in the name column at `grid_row`; a section after the first stands a gap
+/// below the last row.
 fn caption(ui: &mut Ui, theme: &Theme, caption: &'static str, grid_row: &mut u16) {
     let above = if *grid_row == 0 {
         0.0
@@ -85,8 +85,7 @@ fn caption(ui: &mut Ui, theme: &Theme, caption: &'static str, grid_row: &mut u16
     *grid_row += 1;
 }
 
-/// One line at `grid_row`, then the next row: what it does in the name column, its keys in the
-/// keys column in the monospace face, both from that column's left edge.
+/// One line at `grid_row`: what it does in the name column, its keys in the monospace keys column.
 fn row(ui: &mut Ui, theme: &Theme, grid_row: &mut u16, does: &'static str, keys: InternedStr) {
     Text::new(does)
         .id(does_wid(*grid_row))
@@ -106,7 +105,6 @@ fn row(ui: &mut Ui, theme: &Theme, grid_row: &mut u16, does: &'static str, keys:
     *grid_row += 1;
 }
 
-/// What the row at `grid_row` does.
 fn does_wid(grid_row: u16) -> WidgetId {
     WidgetId::from_hash(("darkroom.reference.does", grid_row))
 }

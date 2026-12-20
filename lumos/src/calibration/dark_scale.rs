@@ -22,13 +22,11 @@ const MIN_FIT_PIXELS: usize = 20;
 /// The exposure ratio's relative error where no temperature was compared: a dark of an unknown
 /// temperature can be off by any factor, and a fit known to a third beats a guess.
 const UNCOMPARED_RATIO_ERROR: f64 = 1.0 / 3.0;
-/// The clip, in σ of the residuals' MAD about their median: a star, a cosmic ray or a pixel whose
-/// dark current is unstable sits far past it.
+/// The clip, in σ of the residuals' MAD about their median.
 const FIT_CLIP_SIGMAS: f64 = 3.0;
 /// A bound on the clip passes; a fit settles in a few.
 const MAX_FIT_PASSES: usize = 10;
 
-/// The factor a bias-removed dark was subtracted from a light with, and where it came from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DarkScale {
     pub factor: f64,
@@ -38,18 +36,17 @@ pub struct DarkScale {
 /// Where a [`DarkScale`] came from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DarkScaleSource {
-    /// The light's exposure over the dark's, 1 when they agree or either is not stated: the fit
-    /// kept `fit_pixels` hot pixels and was less precise than the ratio, or there was none to fit.
+    /// The light's exposure over the dark's, 1 when they agree or either is not stated. The fit
+    /// kept `fit_pixels` hot pixels and was less precise than the ratio, or there was none.
     Exposure { fit_pixels: usize },
     /// The slope of the light's excess at the hot pixels on the dark's, through the origin,
-    /// corrected for the dark's noise, after a 3σ clip: from `pixels` of them, with
+    /// corrected for the dark's noise, after a 3σ clip, from `pixels` of them with
     /// `standard_error`. It corrects a dark of another exposure or temperature alike, since it
     /// measures the dark current itself.
     Fitted { pixels: usize, standard_error: f64 },
 }
 
-/// The exposure ratio a fit competes with: the factor, and the relative error it may carry, which
-/// the dark current's change with the temperature difference sets.
+/// The exposure ratio a fit competes with: the factor, and the relative error it may carry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExposureRatio {
     pub(crate) factor: f64,
@@ -57,10 +54,9 @@ pub(crate) struct ExposureRatio {
 }
 
 impl ExposureRatio {
-    /// The ratio `matched` gives the dark: its factor, and an error of
-    /// `12% · max(|ΔT|, 1 °C)` where a temperature was compared, the dark current's change over
-    /// the difference or over the tolerance that counted the two as one, and of a third where none
-    /// was.
+    /// The ratio `matched` gives the dark: its factor, and an error of `12% · max(|ΔT|, 1 °C)`
+    /// where a temperature was compared (the dark current's change over the difference or over the
+    /// tolerance that counted the two as one), and of a third where none was.
     pub(crate) fn of(matched: DarkMatch) -> Self {
         let comparison = matched.comparison;
         let relative_error = match (comparison.temperature, comparison.temperature_difference) {
@@ -79,7 +75,7 @@ impl ExposureRatio {
 }
 
 /// What a fit reads of one light: its raw samples, its bias, how its pixels are flagged before
-/// calibration — the masters' unmeasured pixels among them — and the gain that carries the dark's
+/// calibration (the masters' unmeasured pixels among them) and the gain that carries the dark's
 /// samples into its domain.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FitLight<'a> {
@@ -99,21 +95,20 @@ struct Pair {
 }
 
 impl DarkScale {
-    /// The scale of a bias-removed dark for `light`, fitted on the `hot` pixels, where the fit is
-    /// more precise than `ratio`: a positive slope, which every dark current gives, whose relative
-    /// standard error is below the ratio's relative error, from at least 20 pairs; else `ratio`'s
-    /// factor.
+    /// The scale of a bias-removed dark for `light`, fitted on the `hot` pixels where the fit is
+    /// more precise than `ratio`: a positive slope, whose relative standard error is below the
+    /// ratio's relative error, from at least 20 pairs; else `ratio`'s factor.
     ///
     /// A hot pixel takes part unless the light has no measurement there or saturated it, or a
-    /// master did — a dark that saturated a hot pixel cut its excess short — and is chosen on the
+    /// master did (a dark that saturated a hot pixel cut its excess short), and is chosen on the
     /// dark's excess alone, as selecting on the light would bias the slope. The light's excess is
-    /// its sample less the bias, less the same reference the dark's excess was taken against — a
-    /// robust plane through the ring of its color's photosites — so the sky, a gradient and the
+    /// its sample less the bias, less the same reference the dark's excess was taken against (a
+    /// robust plane through the ring of its color's photosites), so the sky, a gradient and the
     /// dark's uniform current cancel. The flat does not shade dark current, so the fit reads the
     /// light before it.
     ///
     /// The dark's excess carries the dark's noise, which least squares on it attenuates by
-    /// `Σσ²/Σd²` — about 4% for excesses near the detection's 5σ — so the fit is the moment
+    /// `Σσ²/Σd²` (about 4% for excesses near the detection's 5σ), so the fit is the moment
     /// estimator that removes it, for a regressor of known error variance (Fuller, *Measurement
     /// Error Models*, 1987, ch. 1): `k = Σd·l / (Σd² − Σσ²)` through the origin, refitted on the
     /// pairs within 3σ of the residuals' median until they settle; its standard error is that σ
@@ -122,7 +117,6 @@ impl DarkScale {
         Self::chosen(fit_through_origin(&light.pairs(hot)), ratio)
     }
 
-    /// `fit` where it is precise enough to beat `ratio`, else `ratio`.
     fn chosen(fit: Option<Fit>, ratio: ExposureRatio) -> Self {
         match fit {
             Some(Fit {
@@ -153,7 +147,6 @@ impl DarkScale {
 }
 
 impl FitLight<'_> {
-    /// The pair at each hot pixel the light measured unsaturated and whose ring fixes a plane.
     fn pairs(&self, hot: &HotPixels) -> Vec<Pair> {
         let image = self.light;
         let size = image.size();
@@ -197,7 +190,6 @@ impl FitLight<'_> {
     }
 }
 
-/// A clipped slope through the origin, corrected for the noise in its regressor.
 #[derive(Debug, Clone, Copy)]
 struct Fit {
     slope: f64,
@@ -206,7 +198,7 @@ struct Fit {
 }
 
 /// The slope of `light = k·dark` through the origin over `pairs`, `Σd·l / (Σd² − Σσ²)`, refitted
-/// on the pairs within [`FIT_CLIP_SIGMAS`] of the residuals' median, in their MAD's σ, until the
+/// on the pairs within [`FIT_CLIP_SIGMAS`] of the residuals' median (in their MAD's σ) until the
 /// kept set settles; `None` for no pair whose dark excess stands above its noise.
 fn fit_through_origin(pairs: &[Pair]) -> Option<Fit> {
     let mut kept = vec![true; pairs.len()];
@@ -271,8 +263,7 @@ mod tests {
     use crate::math::statistics;
 
     /// The ratio's error is the dark current's change over the temperature difference, at least
-    /// the 1 °C tolerance: 12% for a match within it, 36% for 3 °C apart; a third with no
-    /// temperature compared.
+    /// the 1 °C tolerance: 12% within it, 36% for 3 °C apart; a third with no temperature compared.
     #[test]
     fn the_ratio_s_error_follows_the_temperature_difference() {
         let matched = |temperature, temperature_difference| DarkMatch {
@@ -305,8 +296,8 @@ mod tests {
     }
 
     /// A fit stands where its relative standard error is below the ratio's error: of 100 pairs, a
-    /// slope of 1 known to 0.1 beats a ratio good to 12% and loses to one good to 12% when known to
-    /// 0.2, a hundred weak pairs; a third, a ratio of no temperature, it beats.
+    /// slope of 1 known to 0.1 beats a ratio good to 12% and loses to one known to 0.2 (a hundred
+    /// weak pairs); a third, a ratio of no temperature, it beats.
     #[test]
     fn a_fit_is_taken_where_it_beats_the_ratio() {
         let fit = |standard_error| {

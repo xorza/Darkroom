@@ -8,11 +8,11 @@ use imaginarium::ChannelLayout;
 
 use crate::math::fwhm::FWHM_PER_SIGMA;
 
-/// A frame at half the reference's image scale — B, its pixels twice as far apart, each covering
-/// four of the reference's — gives every output pixel a quarter of the weight per unit area that an
-/// unmagnified frame does, whatever the kernel: every drop deposits its pixel weight in total, and
-/// B's drops lie one per 2×2 cells. So its mean weight over one period of its lattice is ¼, against
-/// 1 unscaled, at scale 1 and pixfrac 1. The square kernel spreads each drop over the quadrilateral
+/// A frame B at half the reference's image scale (pixels twice as far apart, each covering four of
+/// the reference's) gives every output pixel a quarter of the weight per unit area of an
+/// unmagnified frame, whatever the kernel: every drop deposits its pixel weight in total, and B's
+/// drops lie one per 2×2 cells. Its mean weight over one period of its lattice is ¼ against 1
+/// unscaled, at scale 1 and pixfrac 1. The square kernel spreads each drop over the quadrilateral
 /// it maps to, `[3, 5]²` for B's pixel (2, 2); the fixed-footprint kernels keep their footprint, as
 /// STScI's do, so a cell their drop lands on takes it whole and its neighbours little or nothing.
 ///
@@ -73,8 +73,8 @@ fn a_magnified_frame_weighs_less_per_output_pixel() {
     }
 }
 
-/// On a linear ramp the reconstruction is the ramp at each output pixel's preimage — a check that
-/// sees a dropped or wrong Jacobian term.
+/// On a linear ramp the reconstruction is the ramp at each output pixel's preimage, which catches a
+/// dropped or wrong Jacobian term.
 ///
 /// A quarter-pixel shift along x and 0.15 along y, at scale 1 and pixfrac 1: output pixel `o`
 /// takes ¾ of input pixel `o` and ¼ of `o − 1` along x, 0.85 and 0.15 along y, so it reads the ramp

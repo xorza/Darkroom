@@ -1,11 +1,9 @@
-//! [`DrizzleSampling`]: how a drizzle samples each frame onto its output grid — the drop, its
-//! scale and its size, or a point, or a Lanczos resampling — each case holding only the values it
-//! reads.
+//! [`DrizzleSampling`]: how a drizzle samples each frame onto its output grid (a drop, a point, or
+//! a Lanczos resampling), each case holding only the values it reads.
 
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 
-/// How a drizzle samples each frame onto its output grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DrizzleSampling {
     /// Each input pixel shrunk by `pixfrac`, dropped onto a grid `scale` times finer in `shape`.
@@ -19,11 +17,10 @@ pub enum DrizzleSampling {
     Point { scale: DrizzleScale },
     /// A Lanczos-3 interpolation of the frame at each output pixel, on the input's own grid: a
     /// resampling rather than a drizzle, and the slowest. Its weights go negative, so it rings at
-    /// sharp edges as any Lanczos resampling does.
+    /// sharp edges.
     Lanczos,
 }
 
-/// The shape a drop spreads its flux in over the output grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DropShape {
     /// The exact overlap area of each drop's transformed quadrilateral with every output pixel,
@@ -32,8 +29,8 @@ pub enum DropShape {
     #[default]
     Square,
     /// An axis-aligned rectangle centred on the transformed pixel centre: exact only at rotations
-    /// of 0°, 90° and 180°. (Named "turbo" in `STScI` `DrizzlePac`; "square" there integrates the
-    /// transformed polygon's edges, as [`Self::Square`] does.)
+    /// of 0°, 90° and 180°. (`STScI` `DrizzlePac` calls this "turbo"; its "square" integrates the
+    /// polygon's edges, as [`Self::Square`] does.)
     Turbo,
     /// A Gaussian whose FWHM is the drop size, `pixfrac·scale` output pixels, as in `STScI`
     /// drizzle. Smoother output, slight flux redistribution.
@@ -55,7 +52,6 @@ pub struct DrizzleScale(f64);
 pub struct Pixfrac(f64);
 
 impl DrizzleSampling {
-    /// How many output pixels an input pixel spans on each side: 1 for a Lanczos resampling.
     pub const fn scale(self) -> f64 {
         match self {
             Self::Drops { scale, .. } | Self::Point { scale } => scale.0,
@@ -75,19 +71,12 @@ impl Default for DrizzleSampling {
 }
 
 impl DrizzleScale {
-    /// The scale `scale`.
-    ///
-    /// # Panics
-    /// When [`Self::checked`] refuses it.
+    /// The scale `scale`. Panics when [`Self::checked`] refuses it.
     pub fn new(scale: f64) -> Self {
         Self::checked(scale).unwrap_or_else(|invalid| panic!("{invalid}"))
     }
 
-    /// [`Self::new`], or why `scale` is none.
-    ///
-    /// # Errors
-    ///
-    /// A scale that is not finite and positive.
+    /// [`Self::new`], or why `scale` is none: not finite and positive.
     pub fn checked(scale: f64) -> Result<Self, InvalidConfigField> {
         ConfigField::new("drizzle scale", scale)
             .finite_and("finite and positive", |value| value > 0.0)?;
@@ -100,19 +89,12 @@ impl DrizzleScale {
 }
 
 impl Pixfrac {
-    /// The pixel fraction `pixfrac`.
-    ///
-    /// # Panics
-    /// When [`Self::checked`] refuses it.
+    /// The pixel fraction `pixfrac`. Panics when [`Self::checked`] refuses it.
     pub fn new(pixfrac: f64) -> Self {
         Self::checked(pixfrac).unwrap_or_else(|invalid| panic!("{invalid}"))
     }
 
-    /// [`Self::new`], or why `pixfrac` is none.
-    ///
-    /// # Errors
-    ///
-    /// A fraction that is not finite and in `(0, 1]`.
+    /// [`Self::new`], or why `pixfrac` is none: not finite and in `(0, 1]`.
     pub fn checked(pixfrac: f64) -> Result<Self, InvalidConfigField> {
         ConfigField::new("drizzle pixfrac", pixfrac)
             .finite_and("finite and in (0, 1]", |value| value > 0.0 && value <= 1.0)?;
@@ -128,8 +110,7 @@ impl Pixfrac {
 mod tests {
     use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
 
-    /// A scale is finite and positive, a pixfrac finite in `(0, 1]`: each end of each range, and
-    /// the values past it, refused by the field they break.
+    /// Each end of each range, and the values past it, is refused by the field it breaks.
     #[test]
     fn the_scale_and_the_pixfrac_are_checked_where_they_are_made() {
         for scale in [0.5, 1.0, 1.5] {
@@ -150,8 +131,7 @@ mod tests {
                 "drizzle pixfrac"
             );
         }
-        // A point and a drop both state their scale; a Lanczos resampling stays on the input's
-        // grid.
+        // A point and a drop both state their scale; a Lanczos resampling stays on the input's grid.
         let scale = DrizzleScale::new(1.5);
         assert_eq!(DrizzleSampling::Point { scale }.scale(), 1.5);
         assert_eq!(

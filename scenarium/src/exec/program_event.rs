@@ -2,8 +2,8 @@
 
 use crate::identity::program_id::ProgramId;
 
-/// An event of a program node: what the event loop fires and a run seeds, as an
-/// [`EventPort`](crate::identity::EventPort) names one of an authored node.
+/// An event of a program node, as an [`EventPort`](crate::identity::EventPort) names one of an
+/// authored node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ProgramEvent {
     pub(crate) program_id: ProgramId,

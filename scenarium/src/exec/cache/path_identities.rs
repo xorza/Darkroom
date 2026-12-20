@@ -1,5 +1,5 @@
-//! [`PathIdentities`]: what each filesystem path a run reads *was*, identified
-//! once per run and folded by the digest.
+//! [`PathIdentities`]: what each filesystem path a run reads was, identified once per run and
+//! folded by the digest.
 
 use std::mem;
 
@@ -10,21 +10,17 @@ use crate::exec::cache::digest::{DigestHasher, InputTag};
 use crate::exec::cache::stamp_job::error::StampError;
 use crate::exec::cache::stamp_job::{FsPathId, StampJob};
 
-/// The run's memo of path identities, the previous run's keys, and the
-/// off-thread walk that fills the memo.
-///
-/// Held by the [`RuntimeCache`](crate::exec::cache::runtime_cache::RuntimeCache), which decides
-/// which paths a node reads and folds what this hands back.
+/// The run's memo of path identities, the previous run's keys, and the off-thread walk that fills
+/// the memo. Held by the [`RuntimeCache`](crate::exec::cache::runtime_cache::RuntimeCache).
 #[derive(Debug, Default)]
 pub(super) struct PathIdentities {
     /// What each path this run reads was, identified once.
     cur: HashMap<String, FsPathId>,
-    /// The previous run's memo, kept for its keys: a path read again moves its string from here
-    /// to the queue, so a run over the last run's paths allocates none. What no run asked for
-    /// again is dropped a run later, so the two hold at most two runs' paths.
+    /// The previous run's memo, kept for its keys: a path read again moves its string from here to
+    /// the queue, so a repeat run allocates none. What no run asked for again is dropped a run
+    /// later.
     prev: HashMap<String, FsPathId>,
-    /// The off-thread walk that fills `cur`: queue, then pass. Owns only what crosses to the
-    /// blocking pool.
+    /// The off-thread walk that fills `cur`: queue, then pass.
     job: StampJob,
 }
 
@@ -35,7 +31,6 @@ impl PathIdentities {
         self.job.clear_queue();
     }
 
-    /// Start a run's memo afresh, keeping the last run's keys for reuse.
     pub(super) fn begin_run(&mut self) {
         mem::swap(&mut self.cur, &mut self.prev);
         self.cur.clear();
@@ -43,8 +38,7 @@ impl PathIdentities {
     }
 
     /// Queue `path` for the next walk, unless this run already identified or queued it, or it is
-    /// [unset](is_unset_path): nothing to walk, and queueing it would fail the whole pass on a
-    /// `metadata("")`, costing every other node in the batch its pre-run identity.
+    /// [unset](is_unset_path): queueing it would fail the whole pass on `metadata("")`.
     pub(super) fn request(&mut self, path: &str) {
         if is_unset_path(path) || self.cur.contains_key(path) || self.job.is_requested(path) {
             return;
@@ -56,12 +50,11 @@ impl PathIdentities {
         self.job.request(key);
     }
 
-    /// Run the queued pass on the blocking pool, leaving the queue empty and
-    /// what it identified in the memo.
+    /// Run the queued pass on the blocking pool, leaving the queue empty and what it identified in
+    /// the memo.
     ///
-    /// The job owns its queue and scratch, so nothing is borrowed across the boundary. The memo
-    /// takes what the pass stamped whatever its verdict, and the pass walks past a path that will
-    /// not read ([`StampJob::run`]), so one unreadable path costs only its own node's digest.
+    /// The memo takes what the pass stamped whatever its verdict, and the pass walks past a path
+    /// that will not read ([`StampJob::run`]), so one unreadable path costs only its own node.
     pub(super) async fn walk_queued(&mut self, cancel: CancelToken) -> Result<(), StampError> {
         if !self.job.is_queued() {
             return Ok(());
@@ -81,12 +74,11 @@ impl PathIdentities {
     /// Fold the identities behind the paths a value names.
     ///
     /// `None` is the failure: a path this run never stamped, leaving its node without a sound
-    /// cache key. A value naming *no* paths does not call at all — a plain const.
+    /// cache key. A value naming no paths does not call at all.
     ///
-    /// An [unset](is_unset_path) slot is neither. It names nothing to stat, so it folds a marker
-    /// and leaves the node cacheable. The marker stands in the slot rather than being skipped: on
-    /// the Bind side the authored strings are not folded alongside, so skipping would let
-    /// `["", p]` and `[p, ""]` key alike.
+    /// An [unset](is_unset_path) slot is neither. It folds a marker and leaves the node cacheable.
+    /// The marker stands in the slot rather than being skipped: the Bind side folds no authored
+    /// strings alongside, so skipping would let `["", p]` and `[p, ""]` key alike.
     pub(super) fn hash(&self, hasher: &mut DigestHasher, paths: &[String]) -> Option<()> {
         hasher.write_pod(paths.len() as u64);
         for path in paths {
@@ -100,11 +92,11 @@ impl PathIdentities {
     }
 }
 
-/// Whether a path string names nothing — the state before a file is chosen, whose placeholder is
+/// Whether a path string names nothing: the state before a file is chosen, whose placeholder is
 /// [`DataType::default_value`](crate::data::data_type::DataType::default_value)'s empty string.
 ///
-/// Blank after trimming, not merely empty: whitespace is what a typed-in path collects. The path
-/// itself is never trimmed — spaces are legal at either end of a filename.
+/// Blank after trimming, as whitespace is what a typed-in path collects. The path itself is never
+/// trimmed, as spaces are legal at either end of a filename.
 fn is_unset_path(path: &str) -> bool {
     path.trim().is_empty()
 }
@@ -118,8 +110,7 @@ pub(crate) mod internals {
     use crate::exec::cache::stamp_job::error::StampError;
 
     impl PathIdentities {
-        /// [`PathIdentities::walk_queued`] on this thread, without the
-        /// blocking pool a test has no runtime to reach.
+        /// [`PathIdentities::walk_queued`] on this thread, as a test has no runtime to reach.
         pub(crate) fn walk_queued_blocking(
             &mut self,
             cancel: &CancelToken,

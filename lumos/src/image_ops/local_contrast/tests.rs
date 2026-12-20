@@ -34,8 +34,8 @@ fn clahe_strength_zero_is_identity() {
     );
 }
 
-/// On color the enhancement stays in display range on its own — the remap divides by a channel
-/// past white rather than clipping it — on a field whose red runs twice its intensity.
+/// On color the enhancement stays in display range on its own (the remap divides by a channel past
+/// white rather than clipping it), on a field whose red runs twice its intensity.
 #[test]
 fn clahe_keeps_color_in_range() {
     let size = USize2::new(96, 96);
@@ -54,7 +54,7 @@ fn clahe_keeps_color_in_range() {
 
 /// A flat field is held exactly. 64 × 64 caps the grid at 2 × 2 tiles of 1024 pixels, all in bin
 /// 128: clipped at 2 · 1024/256 = 8, the 1016 freed give every bin 3 and bins 0..248 one more, so
-/// 128 bins below put the bin's lower edge at 128 · 4 / 1024 = 0.5 — where 0.5 maps, exactly.
+/// 128 bins below put the bin's lower edge at 128 · 4 / 1024 = 0.5, where 0.5 maps, exactly.
 #[test]
 fn clahe_flat_region_not_blown_up() {
     let mut img = mono_image(USize2::new(64, 64), vec![0.5; 64 * 64]);
@@ -62,9 +62,8 @@ fn clahe_flat_region_not_blown_up() {
     assert!(img.channel(0).pixels().iter().all(|&v| v == 0.5));
 }
 
-/// A low-contrast gradient comes out with a wider spread, and both knobs reach the result: the
-/// clip limit changes how far each tile stretches, the tile count where the tiles fall. 128 × 128
-/// holds `√(16384 / (4 · 256))` = 4 tiles a side before the cap, so 4 and 2 both stand.
+/// A low-contrast gradient comes out with a wider spread, and both knobs reach the result. 128 ×
+/// 128 holds `√(16384 / (4 · 256))` = 4 tiles a side before the cap, so 4 and 2 both stand.
 #[test]
 fn clahe_increases_low_contrast_and_every_knob_matters() {
     let size = USize2::new(128, 128);
@@ -145,7 +144,7 @@ fn clahe_tiles_map_their_data_alone() {
 }
 
 /// A 2:1:1 field keeps its hue exactly: every channel of a pixel is scaled by one factor, and
-/// doubling commutes with rounding, so wherever the input red is twice the green the output is too.
+/// doubling commutes with rounding.
 #[test]
 fn clahe_is_color_preserving() {
     let size = USize2::new(64, 64);
@@ -166,8 +165,8 @@ fn clahe_is_color_preserving() {
 }
 
 /// Clipping hands the excess back evenly. 1000 in bin 0 clipped at 10 frees 990: 3 to every bin
-/// (768), and the remaining 222 one apiece at a stride of ⌊256/222⌋ = 1, so bins 0..222 — bin 0
-/// ends at 10 + 3 + 1. A remainder of 100 strides by 2: bins 0, 2, …, 198. The count is kept.
+/// (768), and the remaining 222 one apiece at a stride of ⌊256/222⌋ = 1, so bin 0 ends at
+/// 10 + 3 + 1. A remainder of 100 strides by 2: bins 0, 2, …, 198. The count is kept.
 #[test]
 fn clipping_spreads_the_excess_across_the_range() {
     let mut hist = [0u32; BIN_COUNT];
@@ -193,8 +192,8 @@ fn clipping_spreads_the_excess_across_the_range() {
 }
 
 /// A tile whose histogram is already flat maps every value to itself: 4096 values `(i + ½)/4096`
-/// put 16 in each bin, under the clip of 2 · 16, so each bin edge sits at its own level and the
-/// mapping between edges is the identity, to the rounding of the interpolation (4ε).
+/// put 16 in each bin, under the clip of 2 · 16, so the mapping is the identity to the rounding of
+/// the interpolation (4ε).
 #[test]
 fn a_flat_histogram_maps_to_the_identity() {
     let size = USize2::new(64, 64);
@@ -213,7 +212,7 @@ fn a_flat_histogram_maps_to_the_identity() {
 }
 
 /// The mapping is continuous, not one level per bin: 4096 distinct values of a skewed ramp come
-/// out strictly increasing, where a 256-entry lookup gives each run of 16 one output.
+/// out strictly increasing.
 #[test]
 fn distinct_values_stay_distinct() {
     let size = USize2::new(64, 64);
@@ -234,8 +233,8 @@ fn distinct_values_stay_distinct() {
 }
 
 /// Tiles split an axis evenly and are never empty: 9 px in 4 tiles have edges 0, 2, 4, 6, 9 and
-/// centres 0.5, 2.5, 4.5, 7. A pixel blends the two tiles whose centres bracket it — x = 1 lies a
-/// quarter of the way from 0.5 to 2.5 — and past the outer centres takes the edge tile alone.
+/// centres 0.5, 2.5, 4.5, 7. A pixel blends the two tiles whose centres bracket it (x = 1 lies a
+/// quarter of the way from 0.5 to 2.5) and past the outer centres takes the edge tile alone.
 #[test]
 fn tiles_split_evenly_and_blend_between_centres() {
     let axis = TileAxis::new(9, 4);

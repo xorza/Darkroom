@@ -11,19 +11,17 @@ use crate::graph::subscription::Subscription;
 use crate::identity::{EventPort, InputPort, NodeId, OutputPort, PortId};
 
 /// The bindings and subscriptions a graph holds, and what a removal takes out with its nodes:
-/// [`GhostWiring`](crate::GhostWiring)'s live counterpart, with its method names. An input holds
-/// one binding by construction, as the table is keyed by it.
+/// [`GhostWiring`](crate::GhostWiring)'s live counterpart. An input holds one binding by
+/// construction, as the table is keyed by it.
 ///
 /// A graph's is read through [`Graph::wiring`](crate::Graph::wiring) and written through the
-/// graph's own methods, which keep it apart from the ghost wiring; a value of its own, as an edit
-/// assembles one, is written here.
+/// graph's own methods, which keep it apart from the ghost wiring.
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Wiring {
     /// Data wiring, keyed by consumer input port; absence means unbound. A `BTreeMap` keeps
-    /// serialization deterministic and a node's ports contiguous. Serialized as `(port, binding)`
-    /// pairs decoded entry by entry, so a document that repeats a port is refused rather than
-    /// loaded with only the last binding.
+    /// serialization deterministic and a node's ports contiguous. Entries decode one by one, so a
+    /// repeated port is refused.
     #[serde(
         serialize_with = "crate::graph::serde::serialize_pairs",
         deserialize_with = "crate::graph::serde::deserialize_bindings"
@@ -54,7 +52,6 @@ impl Wiring {
         self.bindings.is_empty() && self.subscriptions.is_empty()
     }
 
-    /// The binding on `port`, if it is bound.
     pub fn binding(&self, port: InputPort) -> Option<&Binding> {
         self.bindings.get(&port)
     }
@@ -83,7 +80,6 @@ impl Wiring {
             })
     }
 
-    /// Whether `subscription` is made.
     pub fn is_subscribed(&self, subscription: Subscription) -> bool {
         self.subscriptions.contains(&subscription)
     }

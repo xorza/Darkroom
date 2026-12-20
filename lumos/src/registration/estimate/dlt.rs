@@ -12,12 +12,11 @@ use crate::registration::transform::Transform;
 /// The direct linear transform of a set of pairs: the homography `h` whose rows satisfy
 /// `A·h = 0` best in the weighted algebraic sense, solved on Hartley-normalized coordinates.
 ///
-/// Degenerate when the system's null space is more than one line — its rank under the cutoff
-/// [`Lstsq`] decides rank by is below 8 — or the denormalized matrix is not an invertible
-/// homography: four pairs, three of them on one line, leave a null space of two dimensions, and any
-/// vector of it would be an arbitrary homography (Hartley & Zisserman, *Multiple View Geometry*,
-/// ch. 4). A solve on points nearly in a degenerate configuration gives a matrix the RANSAC
-/// plausibility gate and the final fit's reprojection error judge, not this.
+/// Degenerate when the system's null space is more than one line (its rank under [`Lstsq`]'s
+/// cutoff is below 8) or the denormalized matrix is not an invertible homography: four pairs,
+/// three on one line, leave a two-dimensional null space whose every vector would be an arbitrary
+/// homography (Hartley & Zisserman, *Multiple View Geometry*, ch. 4). Points nearly degenerate
+/// give a matrix the RANSAC plausibility gate and the final fit's reprojection error judge.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Dlt {
     pub(crate) reference: PointNormalization,
@@ -25,7 +24,6 @@ pub(crate) struct Dlt {
 }
 
 impl Dlt {
-    /// The normalizations of `pairs`: Hartley's, for each side.
     pub(crate) fn of(pairs: Pairs<'_>) -> Self {
         Self {
             reference: PointNormalization::hartley(pairs.reference),
@@ -57,8 +55,8 @@ impl Dlt {
     }
 
     /// `h`, solved in normalized coordinates, as a homography of the pairs' own:
-    /// `H = D_target · h · N_reference`. The null vector has unit norm and no particular last
-    /// entry, so the product is normalized once, at the end.
+    /// `H = D_target · h · N_reference`. The null vector has no particular last entry, so the
+    /// product is normalized once, at the end.
     pub(crate) fn denormalize(self, h: DMat3) -> Option<Transform> {
         let denormalized = DMat3::from_array(*self.target.denormalizing_transform().matrix())
             .mul_mat(&h)
@@ -100,7 +98,6 @@ impl Dlt {
     }
 }
 
-/// The last right singular vector, the system's null vector, as a 3 × 3 matrix.
 fn null_vector<'a>(row: impl Iterator<Item = &'a f64>) -> DMat3 {
     let mut data = [0.0; 9];
     for (entry, &value) in data.iter_mut().zip(row) {

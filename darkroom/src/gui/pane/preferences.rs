@@ -1,12 +1,10 @@
-//! The Preferences tab's content: a settings form for [`Preferences`]
-//! (the behavior toggles, the lens ML model paths), laid out as a
-//! centered width-capped column of labeled sections.
-//! Rendered by `main_window` when the active tab is `TabRef::Preferences`.
+//! The Preferences tab's content: a settings form for [`Preferences`] (the behavior toggles, the
+//! lens ML model paths) in a centered, width-capped column of labeled sections.
 //!
 //! It edits the borrowed [`Preferences`] **in place**, and `App` finds the change after the record
-//! and persists it, so adding a preference is just another widget here; no new command or handler.
-//! The "Browse…" buttons raise [`AppCommand::PickMlModel`] so `App` can open the blocking dialog
-//! after authoring has released its borrows.
+//! and persists it, so adding a preference is just another widget here. The "Browse…" buttons raise
+//! [`AppCommand::PickMlModel`] so `App` can open the blocking dialog after authoring has released
+//! its borrows.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -30,8 +28,7 @@ use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
 
-/// Cap on the settings column, so the form reads as a column on a wide
-/// window instead of a handful of controls in the corner of a bare sheet.
+/// Cap on the settings column, so the form reads as a column on a wide window.
 const COL_WIDTH: f32 = 720.0;
 
 /// The preferences form for one record pass: the theme it paints with and
@@ -43,7 +40,6 @@ pub(crate) struct PreferencesForm<'a> {
 }
 
 impl PreferencesForm<'_> {
-    /// Draw the form, editing `preferences` in place, and queue a Browse dialog for `App` to run.
     pub(crate) fn show(mut self, ui: &mut Ui, preferences: &mut Preferences) {
         let theme = self.theme;
         Panel::vstack()
@@ -52,10 +48,9 @@ impl PreferencesForm<'_> {
             .padding(theme.pane_padding())
             .child_align(Align::TOP)
             .show(ui, |ui| {
-                // One grid for every section, so a label column, a control column and a button
-                // column line up from section to section. A cell spans no column past the
-                // control column: palantir widens a hug column a span crosses, the fill one
-                // included.
+                // One grid for every section, so the label, control and button columns line up. A
+                // cell spans no column past the control column: palantir widens a hug column a span
+                // crosses, the fill one included.
                 Grid::new()
                     .id_salt("preferences_form")
                     .size(SizeSpec::FILL_W)
@@ -91,8 +86,8 @@ impl PreferencesForm<'_> {
                                 .show(ui);
                         }
 
-                        // ML models — caller-supplied ONNX files the ml_denoise /
-                        // remove_stars nodes load (lumos ships none).
+                        // ML models: caller-supplied ONNX files the ml_denoise / remove_stars nodes
+                        // load (lumos ships none).
                         self.caption(ui, "ML Models", MODELS_ROW);
                         self.model_row(
                             ui,
@@ -126,9 +121,9 @@ impl PreferencesForm<'_> {
             });
     }
 
-    /// The memory left free for everything else: Automatic, or a size in GiB, whose field shows
-    /// only while Automatic is off, as a figure the automatic headroom does not use would read as
-    /// its size. Turning Automatic off starts the field at [`SET_HEADROOM_GIB`].
+    /// The memory left free for everything else: Automatic, or a size in GiB. The field shows only
+    /// while Automatic is off, as a figure the automatic headroom does not use would read as its
+    /// size; turning Automatic off starts it at [`SET_HEADROOM_GIB`].
     fn headroom_row(&self, ui: &mut Ui, headroom: &mut MemoryHeadroom) {
         let row = MEMORY_ROW + 1;
         let theme = self.theme;
@@ -165,8 +160,8 @@ impl PreferencesForm<'_> {
             });
     }
 
-    /// The library folder: an editable path field, empty for none, and a "Browse…" button that
-    /// queues [`AppCommand::PickLibraryFolder`].
+    /// The library folder: a path field, empty for none, and a Browse button that queues
+    /// [`AppCommand::PickLibraryFolder`].
     fn library_row(&mut self, ui: &mut Ui, folder: &mut Option<PathBuf>) {
         let row = LIBRARY_ROW + 1;
         self.label(ui, "Folder", row);
@@ -197,10 +192,9 @@ impl PreferencesForm<'_> {
         }
     }
 
-    /// The scheme: a label and a segmented track of System, Light and Dark, each after its icon,
-    /// all three in view and one click from each other, its pill sliding to a pick, as macOS's
-    /// Appearance setting shows them. A pick writes `scheme` in place; the app hands it to palantir, which shows it from
-    /// the next frame.
+    /// The scheme: a segmented track of System, Light and Dark, each with its icon, all in view, as
+    /// macOS's Appearance setting shows them. A pick writes `scheme` in place; the app hands it to
+    /// palantir from the next frame.
     fn scheme_row(&self, ui: &mut Ui, scheme: &mut Preference<ColorScheme>) {
         let row = APPEARANCE_ROW + 1;
         self.label(ui, "Theme", row);
@@ -223,8 +217,8 @@ impl PreferencesForm<'_> {
             });
     }
 
-    /// The interface size: a label in the form's label column and a dropdown of the offered
-    /// sizes. A pick writes `size` in place; the app applies it from the next frame.
+    /// The interface size dropdown. A pick writes `size` in place; the app applies it from the next
+    /// frame.
     fn interface_size_row(&self, ui: &mut Ui, size: &mut InterfaceSize) {
         let row = APPEARANCE_ROW + 2;
         self.label(ui, "Interface size", row);
@@ -235,12 +229,11 @@ impl PreferencesForm<'_> {
             .show(ui);
     }
 
-    /// One model-path row: a label, an editable path field (Enter or click-away commits, Escape
-    /// drops, a blank commit unsets the model), a "Browse…" button, and beneath the field an error
-    /// line when the committed path is broken, then a download hint.
+    /// One model-path row: a label, a path field (Enter or click-away commits, Escape drops, a
+    /// blank commit unsets the model), a Browse button, and under the field an error line when the
+    /// committed path is broken, then a download hint.
     ///
-    /// Writes the path `kind` names in `paths` in place and queues
-    /// [`AppCommand::PickMlModel`] when Browse is clicked.
+    /// Writes the path `kind` names in `paths` and queues [`AppCommand::PickMlModel`] on Browse.
     fn model_row(&mut self, ui: &mut Ui, row: ModelRow, paths: &mut MlModelPaths) {
         let ModelRow {
             row: at,
@@ -251,9 +244,9 @@ impl PreferencesForm<'_> {
         let theme = self.theme;
         let path = kind.path_mut(paths);
         let wid = path_field_wid(name);
-        // The field is palantir's buffered `TextEdit`: it shows the stored path while idle,
-        // keeps an edit in progress, and hands it over on its commit. The problem is re-statted
-        // only when the stored path changes and on a commit, never per frame.
+        // The field is palantir's buffered `TextEdit`: it shows the stored path while idle, keeps
+        // an edit in progress and hands it over on commit. The problem is re-statted only when the
+        // stored path changes and on a commit.
         ui.with_state::<PathField, _>(wid, |ui, field| {
             if field.checked != *path {
                 field.check(path.as_deref());
@@ -271,7 +264,6 @@ impl PreferencesForm<'_> {
                 .size(SizeSpec::FILL_W)
                 .min_size((ML_PATH_FIELD_MIN, 0.0))
                 .placeholder("/path/to/model.onnx");
-            // A broken committed path tints the field's chrome as an error.
             if problem.is_some() {
                 edit = edit.style(&theme.field_error);
             }
@@ -280,9 +272,9 @@ impl PreferencesForm<'_> {
                 *path = committed_path(text);
             }
             if response.committed {
-                // Re-stat on every commit — even an unchanged path: the file may have appeared
-                // (or vanished) since the last check, and Enter is the natural retry. The stored
-                // path, not the text, which is lossy for a name that is not UTF-8.
+                // Re-stat on every commit, even of an unchanged path: the file may have appeared or
+                // vanished, and Enter is the natural retry. Uses the stored path, as the text is
+                // lossy for a non-UTF-8 name.
                 field.check(path.as_deref());
             }
 
@@ -298,7 +290,6 @@ impl PreferencesForm<'_> {
                 self.out.push_app(AppCommand::PickMlModel(kind));
             }
 
-            // Under the field and the button: the error, then how to get the file.
             Panel::vstack()
                 .id_salt(("notes", name))
                 .grid_cell((at + 1, 1))
@@ -322,8 +313,8 @@ impl PreferencesForm<'_> {
         });
     }
 
-    /// A section's caption in the label column, a section's gap above it past the first, so
-    /// proximity, not dividers, makes the groups read.
+    /// A section's caption in the label column, with a gap above past the first, so proximity, not
+    /// dividers, groups the rows.
     fn caption(&self, ui: &mut Ui, title: &'static str, row: u16) {
         let theme = self.theme;
         let above = if row == 0 {
@@ -339,7 +330,6 @@ impl PreferencesForm<'_> {
             .show(ui);
     }
 
-    /// A row's label in the form's label column.
     fn label(&self, ui: &mut Ui, text: &'static str, row: u16) {
         let theme = self.theme;
         Text::new(text)
@@ -438,21 +428,18 @@ struct PathField {
 }
 
 impl PathField {
-    /// Stat `path`, when one is set, and keep what is wrong with it.
     fn check(&mut self, path: Option<&Path>) {
         self.problem = path.and_then(path_problem);
         self.checked = path.map(Path::to_path_buf);
     }
 }
 
-/// The path field of the model row `label`.
 fn path_field_wid(label: &str) -> WidgetId {
     WidgetId::from_hash(("darkroom.preferences.ml_model_path", label))
 }
 
-/// The CLI tools ship as a zip of self-contained binaries plus the model
-/// weights; only the `.onnx` matters to us, so the guidance is the same for
-/// every model.
+/// The CLI tools ship as a zip of self-contained binaries plus the model weights; only the `.onnx`
+/// matters, so the guidance is the same for every model.
 const DOWNLOAD_HINT: &str = " \u{2014} unzip and point the field above at the .onnx file inside";
 
 /// The schemes the Theme row offers, the system's first, as macOS lists Auto beside Light and
@@ -473,7 +460,6 @@ const fn scheme_icon(scheme: Preference<ColorScheme>) -> Icon {
     }
 }
 
-/// A scheme as the Theme row lists it.
 const fn scheme_label(scheme: Preference<ColorScheme>) -> &'static str {
     match scheme {
         Preference::System => "System",
@@ -490,8 +476,7 @@ fn interface_size_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.preferences.interface_size")
 }
 
-/// Guidance line under a model row: a link to the row's download URL, then muted unzip
-/// instructions.
+/// Guidance line under a model row: a link to the download URL, then muted unzip instructions.
 fn download_hint(ui: &mut Ui, theme: &Theme, row: ModelRow) {
     let ModelRow {
         download_label: link_label,
@@ -532,8 +517,7 @@ mod tests {
     use common::{TempDir, TempFile, internals};
     use palantir::Harness;
 
-    /// Each offered scheme wears its own icon and label: a monitor for the system's, a sun for
-    /// light, a moon for dark.
+    /// Each offered scheme wears its own icon and label.
     #[test]
     fn each_scheme_wears_its_own_icon() {
         assert_eq!(
@@ -578,9 +562,9 @@ mod tests {
         }
     }
 
-    /// Escape in a path field drops the draft: the path and the field go back to the committed
-    /// value and nothing is queued. Enter writes the typed path and queues one change, and the
-    /// missing file it names shows its problem; a blank commit unsets the model, which has none.
+    /// Escape drops the draft: the path and field go back to the committed value and nothing is
+    /// queued. Enter writes the typed path and queues one change, and the missing file it names
+    /// shows its problem; a blank commit unsets the model, which has none.
     #[test]
     fn escape_restores_the_path_and_enter_commits_it() {
         let theme = Theme::new(ColorScheme::Dark);

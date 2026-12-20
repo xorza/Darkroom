@@ -55,7 +55,7 @@ fn load_full_example_fits() {
     assert_eq!(image.metadata.header.sample_type, Some(SampleType::I32));
 
     // BITPIX = 32 with BSCALE = 1, so the samples were divided by the declared span 2³² − 1,
-    // exact in f64, and the domain carries that span back: the physical ADU value stays
+    // exact in f64, and the domain carries that span back so the physical ADU value stays
     // recoverable. The sample is that quotient narrowed once.
     let physical_scale = image.metadata.derived.domain().unwrap().scale;
     assert_eq!(physical_scale, 4_294_967_295.0);
@@ -63,7 +63,6 @@ fn load_full_example_fits() {
     assert_eq!(pixel, (152.0 / 4_294_967_295.0_f64) as f32);
     assert_close!(f64::from(pixel) * physical_scale, 152.0, 1e-5, "{pixel}");
 
-    // The file states none of these.
     assert!(image.metadata.header.filter.is_none());
     assert!(image.metadata.header.gain.is_none());
     assert!(image.metadata.header.ccd_temp.is_none());
@@ -143,7 +142,6 @@ fn a_float_tiffs_nulls_follow_the_load_policy() {
     );
 }
 
-/// `image` as the bytes of a TIFF file, to read from the start.
 fn tiff(image: &InterleavedImage) -> Cursor<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     RasterFormat::Tiff.encode(image, &mut bytes).unwrap();

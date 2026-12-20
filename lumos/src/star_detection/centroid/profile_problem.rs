@@ -5,8 +5,8 @@ use glam::DVec2;
 use crate::math::lm_controller::{LmController, LmFit, LmProblem, NormalEquations};
 use crate::math::pixel_quadrature::PixelQuadrature;
 
-/// How closely a profile fit integrates its model over each pixel, relative to the amplitude:
-/// half an ulp of the f32 samples it is fit to.
+/// How closely a profile fit integrates its model over each pixel, relative to the amplitude: half
+/// an ulp of the f32 samples it is fit to.
 pub(super) const PIXEL_MEAN_TOLERANCE: f64 = 1.0 / (1u64 << 25) as f64;
 
 /// Whether a profile fit's centre landed somewhere its caller can use: finite, and within
@@ -14,8 +14,8 @@ pub(super) const PIXEL_MEAN_TOLERANCE: f64 = 1.0 / (1u64 << 25) as f64;
 /// bounds its `constrain` holds it to.
 ///
 /// The centre needs [`DVec2::is_finite`] of its own: `max_element` reduces with [`f64::max`], which
-/// *ignores* NaN and returns the other lane, so a NaN x-coordinate would silently compare as the
-/// (finite) y-offset.
+/// *ignores* NaN and returns the other lane, so a NaN x-coordinate would compare as the (finite)
+/// y-offset.
 ///
 /// A rejected fit is not an error: the star keeps its windowed centroid.
 pub(super) fn fit_is_plausible(result_pos: DVec2, input_pos: DVec2, stamp_radius: usize) -> bool {
@@ -24,7 +24,7 @@ pub(super) fn fit_is_plausible(result_pos: DVec2, input_pos: DVec2, stamp_radius
 
 /// The position σ of a profile fit whose first two parameters are the centre: `(JᵀWJ)⁻¹·χ²/(n − p)`
 /// per axis, which holds when the weights are right up to a common scale, and `√((σ_x² + σ_y²)/2)`
-/// of them. `None` when the Hessian at the solution is singular, or the stamp holds no more
+/// of them. `None` when the Hessian at the solution is singular or the stamp holds no more
 /// samples than parameters.
 pub(super) fn pos_sigma<const N: usize>(fit: &LmFit<N>, samples: usize) -> Option<f64> {
     let inverse = fit.inverse_hessian_diagonal?;
@@ -33,8 +33,8 @@ pub(super) fn pos_sigma<const N: usize>(fit: &LmFit<N>, samples: usize) -> Optio
     Some(((inverse[0] + inverse[1]) * scale / 2.0).sqrt())
 }
 
-/// The samples a model is fit against, with optional per-pixel inverse-variance
-/// weights (`None` ≡ all 1). All three coordinate slices are indexed in lockstep.
+/// The samples a model is fit against, with optional per-pixel inverse-variance weights (`None` ≡
+/// all 1). The three coordinate slices are indexed in lockstep.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FitData<'a> {
     pub(super) x: &'a [f64],
@@ -44,7 +44,6 @@ pub(super) struct FitData<'a> {
 }
 
 impl<'a> FitData<'a> {
-    /// The samples at `[x, y, z]`, weighted by `weights`.
     pub(super) const fn new(xyz: [&'a [f64]; 3], weights: Option<&'a [f64]>) -> Self {
         let [x, y, z] = xyz;
         debug_assert!(
@@ -58,42 +57,37 @@ impl<'a> FitData<'a> {
     }
 }
 
-/// A profile model that can be fit with L-M optimization. Its samples are pixels, so it is fit
-/// as the profile integrated over each by its [`PixelQuadrature`].
+/// A profile model that can be fit with L-M optimization, as the profile integrated over each
+/// pixel by its [`PixelQuadrature`].
 pub(super) trait LmModel<const N: usize>: std::fmt::Debug {
     fn point(&self, x: f64, y: f64, params: &[f64; N]) -> f64;
 
-    /// The quadrature the profile is integrated over a pixel by.
     fn quadrature(&self) -> &PixelQuadrature;
 
-    /// Integrate the profile by the Gauss–Legendre rule of `order` from now on.
     fn integrate_at(&mut self, order: usize);
 
     /// The smallest order that integrates the profile at `params` over a pixel within
     /// [`PIXEL_MEAN_TOLERANCE`] of its amplitude.
     fn sufficient_order(&self, params: &[f64; N]) -> usize;
 
-    /// The profile integrated over the pixel centred at `(x, y)`.
     fn evaluate(&self, x: f64, y: f64, params: &[f64; N]) -> f64 {
         self.quadrature()
             .integrate(x, y, |x, y| self.point(x, y, params))
     }
 
-    /// Apply parameter constraints after an update.
     fn constrain(&self, params: &mut [f64; N]);
 
     /// The normal equations (`J^T·W·J`, `J^T·W·r`) and χ² over `data`, weighted when `data`
-    /// carries weights, in a single pass: model evaluation, Jacobian and accumulation fused, so
-    /// no Jacobian or residual array is stored. The models implement it with the shared vector
-    /// kernel.
+    /// carries weights, in a single pass with no Jacobian or residual array stored. The models
+    /// implement it with the shared vector kernel.
     fn batch_build_normal_equations(
         &self,
         data: FitData<'_>,
         params: &[f64; N],
     ) -> NormalEquations<N>;
 
-    /// χ² over `data` — the (weighted) sum of squared residuals — from the same residuals
-    /// [`Self::batch_build_normal_equations`] takes.
+    /// χ² over `data`, the (weighted) sum of squared residuals, from the same residuals as
+    /// [`Self::batch_build_normal_equations`].
     fn batch_compute_chi2(&self, data: FitData<'_>, params: &[f64; N]) -> f64;
 
     /// Fit this model to `data` from `initial_params`; `None` when the fit does not converge.
@@ -105,7 +99,6 @@ pub(super) trait LmModel<const N: usize>: std::fmt::Debug {
     }
 }
 
-/// A profile model and the samples it is fit against, as one least-squares problem.
 #[derive(Debug)]
 struct ProfileProblem<'a, M> {
     model: &'a M,
@@ -148,7 +141,6 @@ pub(crate) mod internals {
         }
     }
 
-    /// The model's value at one point and its Jacobian row there.
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct ModelSample<const N: usize> {
         pub(crate) value: f64,
@@ -160,7 +152,6 @@ pub(crate) mod internals {
     pub(crate) trait ModelJacobian<const N: usize>: LmModel<N> {
         fn point_and_jacobian(&self, x: f64, y: f64, params: &[f64; N]) -> ModelSample<N>;
 
-        /// Over the pixel centred at `(x, y)`, by the model's quadrature in its order.
         fn evaluate_and_jacobian(&self, x: f64, y: f64, params: &[f64; N]) -> ModelSample<N> {
             let quadrature = self.quadrature();
             let mut sum = ModelSample {
@@ -181,13 +172,13 @@ pub(crate) mod internals {
         }
     }
 
-    /// Scalar reference for the normal equations: `J^T·J`, `J^T·r`, and `Σr²`, from a jacobian and
+    /// Scalar reference for the normal equations (`J^T·J`, `J^T·r`, `Σr²`) from a jacobian and
     /// residuals computed by the caller.
     ///
-    /// Ground truth in vector-vs-scalar validation tests, so it re-derives the symmetric fill instead
-    /// of calling [`NormalEquations::mirror_lower_triangle`] — sharing that step with the code
-    /// under test would let a bug in it pass unnoticed. Unweighted, matching the unweighted batch
-    /// paths it is compared against.
+    /// Ground truth in vector-vs-scalar tests, so it re-derives the symmetric fill instead of
+    /// calling [`NormalEquations::mirror_lower_triangle`]: sharing that step with the code under
+    /// test would let a bug in it pass unnoticed. Unweighted, like the batch paths it is compared
+    /// against.
     pub(crate) fn reference_normal_equations<const N: usize>(
         jacobian: &[[f64; N]],
         residuals: &[f64],
@@ -210,8 +201,8 @@ pub(crate) mod internals {
         equations
     }
 
-    /// A model's own values on a `size × size` grid of integer coordinates from 0: data the model
-    /// fits exactly at the parameters that made it.
+    /// A model's own values on a `size × size` grid of integer coordinates from 0, which the
+    /// model fits exactly at the parameters that made it.
     #[derive(Debug)]
     pub(crate) struct ModelStamp {
         x: Vec<f64>,
@@ -333,8 +324,8 @@ pub(crate) mod internals {
         }
     }
 
-    /// The fused Jacobian of `model` against central differences of its `evaluate`, at each of
-    /// `points`: a check independent of how either derivative was written.
+    /// The fused Jacobian of `model` against central differences of its `evaluate` at each of
+    /// `points`, independent of how either derivative was written.
     ///
     /// Each step is `h = ε^⅓·max(1, |p|)`, which balances the difference's truncation, `h²·|f‴|/6`,
     /// against its rounding, `ε·|f|/h`: both come to about `ε^⅔ ≈ 4e-11` of the scale. `1e-6` of

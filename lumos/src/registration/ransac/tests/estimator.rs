@@ -11,7 +11,6 @@ struct Case {
     known: Transform,
     points: Vec<DVec2>,
     outliers: Vec<usize>,
-    /// Per-pair confidence; uniform when empty.
     confidences: Vec<f64>,
     max_sigma: f64,
     unconstrained: bool,
@@ -30,9 +29,9 @@ impl Case {
         }
     }
 
-    /// The inliers are exactly the points left in place, and the fit maps each of them onto its
-    /// target to [`exact_fit_tolerance`] — tight enough that the parameters follow: a scale off by
-    /// `δ` moves a point 1000 px out by `1000·δ`, so a 1e-8 px fit pins the scale to 1e-11.
+    /// The inliers are exactly the points left in place, and the fit maps each onto its target to
+    /// [`exact_fit_tolerance`], tight enough that the parameters follow: a scale off by `δ` moves
+    /// a point 1000 px out by `1000·δ`, so a 1e-8 px fit pins the scale to 1e-11.
     fn check(&self) {
         let mut targets = apply_all(&self.known, &self.points);
         for (k, &i) in self.outliers.iter().enumerate() {
@@ -71,7 +70,6 @@ impl Case {
     }
 }
 
-/// Every model, with and without outliers, at the coordinate scales registration meets.
 #[test]
 fn ransac_recovers_every_model_and_exactly_its_inliers() {
     let scattered = vec![
@@ -209,7 +207,6 @@ fn ransac_recovers_every_model_and_exactly_its_inliers() {
     }
 }
 
-/// A seed repeats a run: the same inliers and the same transform, bit for bit.
 #[test]
 fn a_seed_repeats_the_run() {
     let ref_points = make_grid(6, 5, 10.0);
@@ -240,8 +237,8 @@ fn a_seed_repeats_the_run() {
 /// The adaptive bound stops the loop on every iteration, not only on an improvement. Half the 50
 /// matches are a translation's inliers and half sit far from it, and every sample is the inlier at
 /// index 0: the first hypothesis finds the 25 inliers, nothing later beats it, and
-/// `adaptive_iterations(0.5, 1, 0.999)` = ⌈ln 0.001 / ln 0.5⌉ = ⌈9.97⌉ = 10 is the iteration count
-/// — where a bound read only on improvement ran to the 10 000 cap.
+/// `adaptive_iterations(0.5, 1, 0.999)` = ⌈ln 0.001 / ln 0.5⌉ = ⌈9.97⌉ = 10 is the iteration count,
+/// where a bound read only on improvement ran to the 10 000 cap.
 #[test]
 fn ransac_stops_at_the_adaptive_bound_without_a_later_improvement() {
     let shift = Transform::translation(DVec2::new(7.0, 3.0));
@@ -283,8 +280,8 @@ fn ransac_stops_at_the_adaptive_bound_without_a_later_improvement() {
 
 /// The final least-squares refit is kept only when it scores at least as well as the robust fit.
 /// Eight points with no displacement and two displaced 3 px: all ten are inliers of the identity,
-/// but their least-squares translation, the mean 0.6 px, scores worse — the two displaced points
-/// lose less and the eight exact ones lose more — so the identity stands.
+/// but their least-squares translation, the mean 0.6 px, scores worse (the two displaced points
+/// lose less and the eight exact ones lose more), so the identity stands.
 #[test]
 fn final_refit_does_not_degrade_robust_score() {
     let ref_points: Vec<DVec2> = (0..10)
@@ -329,8 +326,8 @@ fn final_refit_does_not_degrade_robust_score() {
 /// translation 0 reaches `0.3·k ≤ 1`: points 0–3.
 ///
 /// Without LO the final refit takes their mean, 0.45, which reaches `|0.3·k − 0.45| ≤ 1`: points
-/// 0–4. With LO each refit reaches one point further — the mean of 0–4 is 0.6, reaching 0–5; the
-/// mean of 0–5 is 0.75, reaching 0–5 again (`0.3·6 − 0.75` = 1.05) — and the final refit of 0–5
+/// 0–4. With LO each refit reaches one point further: the mean of 0–4 is 0.6, reaching 0–5; the
+/// mean of 0–5 is 0.75, reaching 0–5 again (`0.3·6 − 0.75` = 1.05), and the final refit of 0–5
 /// keeps 0.75. Five inliers at 0.45 without, six at 0.75 with. The mean is taken of coordinates up
 /// to 900 px, whose rounding, 1e-13, is what the shift carries.
 #[test]
@@ -378,12 +375,12 @@ fn local_optimization_grows_the_consensus() {
 }
 
 /// Confidence-weighted sampling finds the trusted pairs first. Of 100 pairs, the last 20 agree on a
-/// similarity and the rest are scattered. The first guided phase lasts
-/// `⌈ln 0.005 / ln 0.75⌉` = 19 iterations for a two-point sample, so a run of five samples only the
-/// top quarter by confidence, weighted by `(c + 0.1)²`. With the 20 trusted at confidence 1 and the
-/// rest at 0.01, that quarter holds all 20 at a weight a hundred times the rest's, and a two-point
-/// sample is all trusted with probability 0.99: the 20 come back exactly. With every confidence
-/// equal, the sort keeps index order and the quarter holds only scattered pairs.
+/// similarity and the rest are scattered. The first guided phase lasts `⌈ln 0.005 / ln 0.75⌉` = 19
+/// iterations for a two-point sample, so a run of five samples only the top quarter by confidence,
+/// weighted by `(c + 0.1)²`. With the 20 trusted at confidence 1 and the rest at 0.01, that quarter
+/// holds all 20 at a weight a hundred times the rest's, and a two-point sample is all trusted with
+/// probability 0.99: the 20 come back exactly. With every confidence equal, the sort keeps index
+/// order and the quarter holds only scattered pairs.
 #[test]
 fn confidence_weighted_sampling_finds_the_trusted_pairs_first() {
     let mut rng = TestRng::new(7);

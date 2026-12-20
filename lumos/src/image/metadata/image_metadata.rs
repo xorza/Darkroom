@@ -67,7 +67,7 @@ mod tests {
         }
     }
 
-    /// A default record states nothing: no object, no white balance, no provenance.
+    /// A default record states nothing.
     #[test]
     fn a_default_record_states_nothing() {
         let meta = ImageMetadata::default();

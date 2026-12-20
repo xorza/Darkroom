@@ -14,24 +14,21 @@ use crate::gui::pane::graph_ui::gesture::breaker_ui::breaker_probe::BreakerProbe
 use crate::gui::pane::graph_ui::gesture::breaker_ui::scribble::Scribble;
 use crate::gui::pane::graph_ui::gesture::button_stroke::{ButtonStroke, StrokeStep};
 
-/// Owns the active wire-breaker gesture (RMB / Ctrl+LMB drag on
-/// the outer canvas). Hands out a `BreakerProbe` to the canvas record so node
-/// and wire draws can flag intersections inline.
+/// Owns the active wire-breaker gesture (RMB / Ctrl+LMB drag on the outer canvas) and hands the
+/// canvas record a `BreakerProbe` so draws can flag intersections inline.
 ///
-/// Split in two by what each half is: the stroke holds the gesture, cancelled by a single
-/// reset, while the buffers it fills stay put and are reclaimed by the next scribble, as the tie
-/// line's do.
+/// The stroke holds the gesture and is cancelled by one reset; the buffers it fills stay put and
+/// are reclaimed by the next scribble, as the tie line's do.
 #[derive(Default, Debug)]
 pub(crate) struct BreakerUi {
-    /// The stroke in flight, the whole of the gesture's identity. Idle when no scribble is in
-    /// flight, which is also what makes [`Self::scribble`]'s contents meaningless.
+    /// The stroke in flight, the whole of the gesture's identity; [`Self::scribble`]'s contents
+    /// are meaningless while it is idle.
     stroke: ButtonStroke,
     scribble: Scribble,
 }
 
 impl BreakerUi {
-    /// Drop the in-flight scribble. Only the latch is cleared: the point and broken-target
-    /// buffers are meaningless without it (see [`Self::scribble`]) and keep their capacity.
+    /// Drops the in-flight scribble. Only the latch is cleared; the buffers keep their capacity.
     pub(crate) const fn reset(&mut self) {
         self.stroke.reset();
     }
@@ -40,11 +37,11 @@ impl BreakerUi {
         self.stroke.in_flight()
     }
 
-    /// Drive the gesture from the outer canvas response: start, extend, release. On release,
-    /// drains all three `broken_*` collections into their matching severing `GraphIntent`
-    /// (`RemoveNode`, `SetInput { to: None }`, `SetSubscription { to: false }`). `RemoveNode`
-    /// supersedes any per-edge severing on the same target, as its undo step already detaches
-    /// every incoming edge and pin. The context's Esc drops the scribble without emitting.
+    /// Drives the gesture from the outer canvas response: start, extend, release. On release,
+    /// drains the three `broken_*` collections into their severing `GraphIntent`s (`RemoveNode`,
+    /// `SetInput { to: None }`, `SetSubscription { to: false }`). `RemoveNode` supersedes any
+    /// per-edge severing on the same target, as its undo step already detaches every incoming edge
+    /// and pin. The context's Esc drops the scribble without emitting.
     pub(crate) fn input(&mut self, ui: &Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         let ctx = stage.ctx;
         // The classifier hands back the latching button, which the stroke polls for continuation.
@@ -62,9 +59,9 @@ impl BreakerUi {
         }
     }
 
-    /// Hand the active state to the inline intersection consumers (the node body and both wire
-    /// hit-tests), or an inert probe when no scribble is in flight. Called once per record pass,
-    /// so `begin_frame` clears last pass's marks exactly once.
+    /// Hands the active state to the node body and both wire hit-tests, or an inert probe when no
+    /// scribble is in flight. Called once per record pass, so `begin_frame` clears last pass's
+    /// marks exactly once.
     pub(crate) fn probe(&mut self) -> BreakerProbe<'_> {
         if !self.stroke.in_flight() {
             return BreakerProbe::new(None);
@@ -73,8 +70,7 @@ impl BreakerUi {
         BreakerProbe::new(Some(&mut self.scribble))
     }
 
-    /// Paint the polyline. No-op when no gesture is active or the polyline has fewer than 2
-    /// samples (a `restart` with no `add_point`).
+    /// Paints the polyline; a no-op when no gesture is active or it has fewer than 2 samples.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: DrawCtx<'_>) {
         let (theme, zoom) = (ctx.theme(), ctx.zoom());
         if !self.stroke.in_flight() || self.scribble.points.len() < 2 {
@@ -89,7 +85,7 @@ impl BreakerUi {
     }
 }
 
-/// A released scribble: drain each target set into its severing intent. Drained rather than
+/// A released scribble: drains each target set into its severing intent. Drained rather than
 /// moved out, as moving would hand the allocation to the intent instead of the next gesture.
 fn release(scribble: &mut Scribble, graph: GraphId, out: &mut Requests) {
     let Scribble {
@@ -116,8 +112,8 @@ fn release(scribble: &mut Scribble, graph: GraphId, out: &mut Requests) {
             },
         );
     }
-    // A removed node already drops its subscriptions (its step captures every edge touching
-    // it), so skip any whose emitter or subscriber is doomed, to avoid redundant history.
+    // A removed node already drops its subscriptions, so skip any whose emitter or subscriber is
+    // doomed, to avoid redundant history.
     for s in broken_subscriptions.drain(..) {
         if broken_node_ids.contains(&s.event.node_id)
             || broken_node_ids.contains(&s.trigger.node_id)

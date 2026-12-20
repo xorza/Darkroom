@@ -1,9 +1,8 @@
 //! [`parse`]: the command line, and the [`Command`] it asks for. `darkroom/AGENTS.md`, "The
 //! editor harness", "Flags on one binary".
 //!
-//! Parsed by hand: one optional document and five flags, whose rules are checked in one place.
-//! Refused: `clap`, five crates for that. A usage error exits with 2, as clap's and the
-//! POSIX utilities' do.
+//! Parsed by hand: one optional document and five flags. Refused: `clap`, five crates for that.
+//! A usage error exits with 2, as clap's and the POSIX utilities' do.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -15,13 +14,12 @@ use glam::UVec2;
 use palantir::{DebugOverlayConfig, SystemScale};
 
 /// The largest window side a session takes, in physical pixels: wgpu's default
-/// `max_texture_dimension_2d`, which desktop adapters reach. An adapter below it answers a larger
-/// window with `DriverError::WindowTooLarge`.
+/// `max_texture_dimension_2d`. An adapter below it answers a larger window with
+/// `DriverError::WindowTooLarge`.
 const MAX_WINDOW_SIDE: u32 = 8192;
 /// The smallest scale a session takes: at a quarter, a 12 px label is 3 pixels high.
 const MIN_SCALE: f32 = 0.25;
 
-/// What `--help` prints.
 pub(crate) const HELP: &str = "\
 darkroom node-graph editor
 
@@ -44,7 +42,6 @@ Options:
   -V, --version        Print version
 ";
 
-/// What the command line asks for.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     Launch(Launch),
@@ -52,10 +49,8 @@ pub(crate) enum Command {
     Version,
 }
 
-/// What a launch runs.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Launch {
-    /// The editor's window, on the config's document or the remembered one.
     Window(RunConfig),
     /// The window on the default preferences, which it saves nowhere, and an MCP server that
     /// drives it.
@@ -69,27 +64,21 @@ pub(crate) enum Launch {
     },
 }
 
-/// Why a command line asks for nothing the binary does.
 #[derive(Debug, PartialEq)]
 pub(crate) enum CliError {
-    /// An argument that starts with `-` and is no flag.
     UnknownFlag(String),
-    /// A flag given twice.
     Repeated(&'static str),
-    /// A second document; one opens per launch.
     SecondDocument(PathBuf),
-    /// A flag that takes a value, last on the line.
     MissingValue(&'static str),
-    /// A flag that takes no value, given one after `=`.
     UnexpectedValue(&'static str),
-    /// A flag's value its type refuses, with why.
-    Value { flag: &'static str, why: String },
-    /// A flag given without the one it needs.
+    Value {
+        flag: &'static str,
+        why: String,
+    },
     Requires {
         flag: &'static str,
         needs: &'static str,
     },
-    /// Two flags that exclude each other.
     Conflicts {
         flag: &'static str,
         with: &'static str,
@@ -127,7 +116,6 @@ struct WindowSize(UVec2);
 #[derive(Clone, Copy, Debug)]
 struct WindowScale(SystemScale);
 
-/// The flags as a command line gives them, each at most once.
 #[derive(Debug, Default)]
 struct Flags {
     document: Option<PathBuf>,
@@ -212,7 +200,6 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
     flags.launch().map(Command::Launch)
 }
 
-/// Turn a boolean flag on, refusing it the second time.
 const fn set(flag: &mut bool, name: &'static str) -> Result<(), CliError> {
     if *flag {
         return Err(CliError::Repeated(name));
@@ -221,7 +208,6 @@ const fn set(flag: &mut bool, name: &'static str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Hold a valued flag's value, refusing it the second time.
 fn once<T>(slot: &mut Option<T>, value: T, name: &'static str) -> Result<(), CliError> {
     if slot.is_some() {
         return Err(CliError::Repeated(name));
@@ -230,7 +216,6 @@ fn once<T>(slot: &mut Option<T>, value: T, name: &'static str) -> Result<(), Cli
     Ok(())
 }
 
-/// `text` as a flag's value of `T`.
 fn parsed<T: FromStr<Err = String>>(text: &str, flag: &'static str) -> Result<T, CliError> {
     text.parse().map_err(|why| CliError::Value { flag, why })
 }
@@ -345,11 +330,9 @@ mod tests {
         })
     }
 
-    /// Each launch the flags name, the headless window's defaults and overrides included, a
-    /// value after `=` as after a space, and a document after `--` that starts with a dash; help
-    /// and the version answer whatever follows them; a headless flag without `--mcp`, a size or
-    /// scale without `--headless`, an overlay on no window, a flag twice, a flag with no value, a
-    /// flag of none given one, an unknown flag and a second document are refused.
+    /// Each launch the flags name, a value after `=` as after a space, and every refusal: a
+    /// headless flag without `--mcp`, a size or scale without `--headless`, an overlay on no
+    /// window, a flag twice or without its value, an unknown flag and a second document.
     #[test]
     fn the_flags_pick_the_launch() {
         let scene = || Some(PathBuf::from("graphs/scene.darkroom"));
@@ -479,7 +462,6 @@ mod tests {
         );
     }
 
-    /// Each refusal names what is wrong and with which flag.
     #[test]
     fn each_refusal_says_why() {
         for (error, message) in [

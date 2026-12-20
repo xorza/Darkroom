@@ -20,15 +20,13 @@ use serde::Deserialize;
 /// The longer side of a shot when the call names none: enough to read a node's labels in a
 /// whole window, at about 1,300 tokens for a 16:10 picture.
 pub(crate) const MAX_SIDE: u32 = 1280;
-/// The widgets `darkroom_ui` lists when the call names no limit.
 pub(crate) const UI_LIMIT: usize = 50;
-/// Seconds `darkroom_wait_run` waits when the call names no timeout.
 pub(crate) const RUN_TIMEOUT_S: f32 = 60.0;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct OpenParams {
-    /// The `.darkroom` or `.darkroomz` document to open, absolute or relative to the server's working directory;
-    /// absent, a new unsaved document, which File ▸ Save As names.
+    /// The `.darkroom` or `.darkroomz` document to open, absolute or relative to the server's
+    /// working directory; absent, a new unsaved document, which File ▸ Save As names.
     pub(crate) project: Option<PathBuf>,
     /// Copy the project's folder into the session's directory in RAM and open the copy, so
     /// nothing the session does reaches the original. By default the project opens where it is,
@@ -49,8 +47,7 @@ impl OpenParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct ActParams {
-    /// The steps, played in order; the editor settles after each. The first that fails stops the
-    /// rest.
+    /// The steps, played in order; the editor settles after each. The first to fail stops the rest.
     pub(crate) actions: Vec<ActionParam>,
     /// A shot to take after the last action.
     pub(crate) shot: Option<ShotParams>,
@@ -333,7 +330,6 @@ impl From<RegionParam> for Region {
     }
 }
 
-/// The modifiers `mods` names held at once.
 fn modifiers(mods: &[ModParam]) -> ShortcutMods {
     let mut held = ShortcutMods::NONE;
     for modifier in mods {

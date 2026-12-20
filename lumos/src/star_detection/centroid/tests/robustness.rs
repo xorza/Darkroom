@@ -14,7 +14,7 @@ fn blended(size: USize2, sigma: f32, stars: [(Vec2, f32); 2]) -> Buffer2<f32> {
 }
 
 /// A companion pulls the converged windowed centre toward itself by exactly what the window gives
-/// it. The centre stops where the windowed mean offset vanishes. Under a Gaussian window of `σ_w`
+/// it: the centre stops where the windowed mean offset vanishes. Under a Gaussian window of `σ_w`
 /// about `p`, a Gaussian star of σ and amplitude A at `c` weighs `W = A·e^(−(c − p)²/2(σ² + σ_w²))`
 /// and its windowed light centres a share `σ_w²/(σ² + σ_w²)` of the way from `p` to `c`, so the
 /// offset vanishes where `p = W₂·d / (W₁ + W₂)`, a fixed point solved here by bisection. The pixels
@@ -23,7 +23,7 @@ fn blended(size: USize2, sigma: f32, stars: [(Vec2, f32); 2]) -> Buffer2<f32> {
 /// 5.5e-6 at d 8, 2.8e-5 at d 5). Both windowed products lie well inside the stamp, so the sampled
 /// sums match the integrals, and the centre lands within that and twice its tolerance of 1e-5 px.
 ///
-/// The same companion shows in the shape: a round star alone has eccentricity 0 to rounding, and
+/// The companion shows in the shape too: a round star alone has eccentricity 0 to rounding, and
 /// beside the companion clearly more (measured 0.557 and 0.763).
 #[test]
 fn the_windowed_centre_is_pulled_toward_a_companion_as_derived() {
@@ -96,8 +96,8 @@ fn the_windowed_centre_is_pulled_toward_a_companion_as_derived() {
 }
 
 /// A one-star Gaussian fit to a stamp with a 0.2 companion 7 px off sits on its own optimum of the
-/// two-star light, pulled 0.3817 px toward the companion — no closed form for a model that does not
-/// hold, so pinned to 1e-4 of the measured value, and along x only by symmetry.
+/// two-star light, pulled 0.3817 px toward the companion. No closed form exists for a model that
+/// does not hold, so it is pinned to 1e-4 of the measured value, and along x only by symmetry.
 #[test]
 fn gaussian_fit_with_contamination() {
     let mut pixels = SyntheticStar::new(Vec2::splat(15.0), 0.8, StarProfile::gaussian(2.5))
@@ -118,10 +118,10 @@ fn gaussian_fit_with_contamination() {
 
 /// The windowed centroid where a Gaussian's sampled moments are not exact: a star of σ 0.7 is
 /// undersampled, its windowed light a Gaussian of `σ_e² = σ²σ_w²/(σ² + σ_w²)` = 0.33 at the window
-/// of 1, which pixel-centre samples centre off the truth by a term of order `e^(−2π²σ_e²)`; and one
-/// of σ 8 is cut by the largest stamp at under 2σ, which an off-centre stamp cuts unevenly. From
-/// 0.76 px off both still converge, 0.0065 and 0.0355 px off (measured), held here to 1.5× that.
-/// Their FWHMs read 2.149 against a true 1.648 and 18.02 against 18.84 (measured), pinned to 1e-3
+/// of 1, which pixel-centre samples centre off the truth by a term of order `e^(−2π²σ_e²)`; one of
+/// σ 8 is cut by the largest stamp at under 2σ, which an off-centre stamp cuts unevenly. From
+/// 0.76 px off both still converge, 0.0065 and 0.0355 px off (measured), held to 1.5× that. Their
+/// FWHMs read 2.149 against a true 1.648 and 18.02 against 18.84 (measured), pinned to 1e-3
 /// relative.
 #[test]
 fn the_windowed_centroid_on_undersampled_and_truncated_stars() {
@@ -152,7 +152,6 @@ fn the_windowed_centroid_on_undersampled_and_truncated_stars() {
     }
 }
 
-/// A Gaussian of `sigma_major` along `angle` and `sigma_minor` across it.
 const fn ellipse(sigma_major: f32, sigma_minor: f32, angle: f32) -> StarProfile {
     StarProfile::Gaussian {
         sigma_x: sigma_major,
@@ -161,22 +160,20 @@ const fn ellipse(sigma_major: f32, sigma_minor: f32, angle: f32) -> StarProfile 
     }
 }
 
-/// `star` on a 0.1 sky.
 fn on_sky(size: USize2, star: SyntheticStar) -> Buffer2<f32> {
     let mut pixels = Buffer2::new_filled(size, 0.1f32);
     star.add_to(&mut pixels);
     pixels
 }
 
-/// A 4 × 2 ellipse at every angle.
 ///
 /// Centred on a pixel, the light is point-symmetric about the start, so the windowed centroid
 /// stays put (to 1e-12). Axis-aligned, the moments read [`MomentReading`]: eccentricity 0.866015
 /// and FWHM 6.660577 against the PSF's 0.866025 and 6.660437, to 1e-6. Turned, the window's
 /// response to the box's kurtosis, which lies along the pixel axes, shares out across the
 /// ellipse's axes otherwise: within the size of that response, 1e-5 of either reading (measured
-/// 3.1e-6 and 3.2e-6 across the angles). Started 0.76 px off, the Newton
-/// gain `σ_w²·(σ_w²·I − C)⁻¹` is a matrix, which turns with the ellipse, so the centroid lands on it
+/// 3.1e-6 and 3.2e-6 across the angles). Started 0.76 px off, the Newton gain
+/// `σ_w²·(σ_w²·I − C)⁻¹` is a matrix, which turns with the ellipse, so the centroid lands on it
 /// within its tolerance at every angle.
 #[test]
 fn rotated_ellipse_moments_at_every_angle() {
@@ -225,7 +222,6 @@ fn rotated_ellipse_moments_at_every_angle() {
     }
 }
 
-/// The Gaussian fit recovers a rotated ellipse's full covariance, not only its axis projections.
 #[test]
 fn gaussian_fit_rotated_ellipse() {
     use crate::star_detection::centroid::gaussian_fit::GaussianFit;
@@ -276,8 +272,8 @@ fn gaussian_fit_rotated_ellipse() {
     assert!((result.covariance.fwhm() - 6.230_268).abs() < 1e-5);
 }
 
-/// Under `GaussianFit` a 45° elongated star reports the eccentricity of its true shape —
-/// √(1 − 2²/3.5²) = 0.8207 for σ 3.5 × 2.0 — and the filter rejects it as eccentric at the
+/// Under `GaussianFit` a 45° elongated star reports the eccentricity of its true shape,
+/// √(1 − 2²/3.5²) = 0.8207 for σ 3.5 × 2.0, and the filter rejects it as eccentric at the
 /// `high_resolution` preset's 0.5.
 #[test]
 fn gaussian_fit_rejects_a_diagonal_elongated_star() {

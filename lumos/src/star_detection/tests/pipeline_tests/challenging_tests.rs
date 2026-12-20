@@ -107,7 +107,7 @@ fn bayer_pattern() {
 #[test]
 fn saturated_stars() {
     init_tracing();
-    // Bright sources clip at the well — flux-driven saturation.
+    // Bright sources clip at the well.
     let frame = Scenario {
         star_count: 30,
         flux: (8.0, 250.0),
@@ -262,7 +262,7 @@ fn very_low_snr() {
 #[test]
 fn combined_challenges() {
     init_tracing();
-    // Cluster + elliptical PSF + cosmic rays + bright/saturated + gradient sky.
+    // Cluster, elliptical PSF, cosmic rays, saturated stars and a gradient sky.
     let frame = Scenario {
         star_count: 50,
         flux: (7.0, 200.0),

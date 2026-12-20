@@ -1,10 +1,8 @@
-//! The ports area of a node body, laid out as a grid: input port and label (col 0), the
-//! inline const editor for that input (col 1, so every value lines up regardless of label
-//! width), a fill spacer (col 2), and the output port and label (col 3, right-aligned against
-//! the node edge). Row `i` holds input `i` and output `i`, so the two sides align. Drawn below
-//! the header by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. This module is the grid
-//! orchestration and per-cell rendering; the sensing glyph each cell terminates a wire on is
-//! the shared [`PortGlyph`] widget's.
+//! The ports area of a node body, a grid: input port and label (col 0), the inline const editor
+//! (col 1, so values line up regardless of label width), a fill spacer (col 2), and the output port
+//! and label (col 3, right-aligned). Row `i` holds input `i` and output `i`. Drawn below the header
+//! by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. The sensing glyph each cell terminates a
+//! wire on is the shared [`PortGlyph`] widget's.
 
 use std::fmt;
 use std::fmt::Display;
@@ -42,24 +40,20 @@ use crate::gui::widgets::port_glyph::PortGlyph;
 use crate::gui::widgets::support;
 use scenarium::{EventDecl, EventPort, Numbered, TriggerPort};
 
-/// Grid columns: inputs (hug), input values (hug, capped at `max_width`, so a very long
-/// editor ellipsizes; every editor fills it, so the boxes line up), a fill spacer, then outputs
-/// (hug). The outputs sit in a hug column, not the fill, so the grid's content size includes
-/// them: a `fill` column contributes 0 to a hug-sized grid and would collapse, spilling the
-/// outputs out of the node (palantir `grid_hug_grid_collapses_fill_tracks`). The fill spacer
-/// claims any width beyond the ports, pushing the outputs to the node's right edge.
+/// Grid columns: inputs (hug), input values (hug, capped at `max_width` so a very long editor
+/// ellipsizes; every editor fills it), a fill spacer, then outputs (hug). Outputs sit in a hug
+/// column because a `fill` column contributes 0 to a hug-sized grid and would collapse, spilling
+/// them out of the node (palantir `grid_hug_grid_collapses_fill_tracks`). The spacer claims any
+/// width beyond the ports.
 const COL_INPUT: u16 = 0;
 const COL_VALUE: u16 = 1;
-/// Claims the width beyond the ports; nothing is placed in it.
 const COL_SPACER: u16 = 2;
 const COL_OUTPUT: u16 = COL_SPACER + 1;
 
-/// `row_tracks` is [`NodeUi`](crate::gui::pane::graph_ui::node_ui::NodeUi)'s retained staging
-/// buffer.
 pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, row_tracks: &mut Vec<Track>) {
     let (theme, node) = (record.node.theme(), record.node);
-    // Events list under the outputs in the same column: a row per output and per event. The
-    // ghost ports list under the declared ones on their side.
+    // Events list under the outputs in the same column, a row per output and per event; ghost ports
+    // list under the declared ones on their side.
     let row_count = (node.port_count(PortKind::Input)
         + node.trigger_rows().len()
         + node.ghost_inputs().count()
@@ -73,9 +67,8 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, row_tracks: &mu
     if row_count == 0 {
         return;
     }
-    // Fixed-height rows so a node's ports stay uniform whether or not an input carries an inline
-    // editor. Every row of every node gets the same track, so the buffer is rebuilt only when a
-    // node with more rows needs more of them or the theme moves the height.
+    // Fixed-height rows keep ports uniform with or without an editor; every row takes the same
+    // track, so the buffer is rebuilt only when a node needs more rows or the height moves.
     let track = Track::fixed(theme.row_height());
     if row_tracks.len() < row_count || row_tracks.first() != Some(&track) {
         row_tracks.clear();
@@ -105,8 +98,8 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, row_tracks: &mu
         });
 }
 
-/// A port's hover tooltip: its `description` (the resolved [`InputCtx::description`] text,
-/// empty when the func declares none) above a dimmer type line, else just the type.
+/// A port's hover tooltip: its `description` (empty when the func declares none) above a dimmer
+/// type line, else just the type.
 #[derive(Debug, Clone, Copy)]
 struct PortTooltip<'a> {
     description: &'a str,
@@ -114,10 +107,9 @@ struct PortTooltip<'a> {
 }
 
 impl PortTooltip<'_> {
-    /// The tooltip for a port of `node_ctx`, interned straight into this pass's text arena, so
-    /// no `String` sits between it and the widget. Built only for the node under the pointer;
-    /// `None` off that node, which [`support::tooltip_after`] and [`PortLabel`] take as "no
-    /// tooltip".
+    /// The tooltip for a port of `node_ctx`, interned into this pass's text arena so no `String`
+    /// sits between. Built only for the node under the pointer; `None` off it, which
+    /// [`support::tooltip_after`] and [`PortLabel`] take as "no tooltip".
     fn intern(self, ui: &mut Ui, node_ctx: NodeCtx<'_>) -> Option<InternedStr> {
         let Self {
             description,
@@ -139,9 +131,8 @@ impl PortTooltip<'_> {
     }
 }
 
-/// A port's label, `name`, with `tooltip` (the port's data type) as its hover
-/// tooltip; `None` means no tooltip, as [`PortTooltip::intern`] answers off the
-/// hovered node. `words` hides it, laid out, at the title level.
+/// A port's label `name` with `tooltip` (its data type) as hover tooltip; `None` means none, as
+/// [`PortTooltip::intern`] answers off the hovered node. `words` hides it at the title level.
 #[derive(Debug, Clone, Copy)]
 struct PortLabel<'a> {
     name: &'a str,
@@ -150,9 +141,8 @@ struct PortLabel<'a> {
 }
 
 impl PortLabel<'_> {
-    /// Opts into [`Sense::HOVER`] rather than capturing clicks: the label needs a trigger anchor
-    /// for the tooltip, but the node body below it owns selection and drag. Muted ink, as the
-    /// value column is each row's strong element.
+    /// Opts into [`Sense::HOVER`] rather than capturing clicks: the label needs a tooltip anchor,
+    /// but the node body below owns selection and drag. Muted ink.
     fn show(self, ui: &mut Ui, theme: &Theme) {
         let label = Text::new(self.name)
             .style(&label_style(ui, theme))
@@ -169,7 +159,6 @@ fn input_cells(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
         input_label_cell(ui, record, input);
         value_cell(ui, record, input);
     }
-    // Triggers land on the same (left) side, in the rows directly below the data inputs.
     let input_count = node.port_count(PortKind::Input);
     for (idx, trigger) in node.trigger_rows().iter().enumerate() {
         TriggerRow {
@@ -199,7 +188,6 @@ fn output_cells(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     for output in node.outputs() {
         output_cell(ui, record, output);
     }
-    // Events emit from the same (right) side, in the rows directly below the data outputs.
     for (idx, event) in node.events().iter().enumerate() {
         EventRow {
             row: output_count + idx,
@@ -221,24 +209,20 @@ fn output_cells(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     }
 }
 
-/// The grid row of port or event row `idx`.
 fn grid_row(idx: usize) -> u16 {
     u16::try_from(idx).expect("a node's rows fit the grid's u16 index")
 }
 
-/// Open `menu_id`'s context menu at the pointer, shared by the input and output cells, on a
-/// frame the cell or its port circle was secondary-clicked.
-///
-/// The caller reads the click first, as the cell's `Response` borrows `ui`. It is the cell's
-/// right-click or the port glyph's: the glyph consumes hits over its rect, so the cell alone
-/// misses a right-click landed on the circle (no bubbling).
+/// Opens `menu_id`'s context menu at the pointer on a frame the cell or its port circle was
+/// secondary-clicked. The caller reads the click first, as the cell's `Response` borrows `ui`; the
+/// glyph consumes hits over its rect, so the cell alone misses a right-click on the circle (no
+/// bubbling).
 fn open_port_context_menu(ui: &mut Ui, menu_id: WidgetId) {
     if let Some(p) = ui.pointer_pos() {
         Menu::open_at(ui, menu_id, p);
     }
 }
 
-/// The ink a port or event label wears: the ports' muted label ink.
 fn label_style(ui: &Ui, theme: &Theme) -> TextStyle {
     TextStyle {
         color: theme.port.label,
@@ -246,9 +230,8 @@ fn label_style(ui: &Ui, theme: &Theme) -> TextStyle {
     }
 }
 
-/// Column 0: the input port circle and label, plus the right-click binding menu, anchored here
-/// so right-clicking the circle or label opens it. The circle's `WidgetId` is
-/// `wid::port_circle(port)`, so `CanvasGeometry`, snap and draw reconstruct it.
+/// Column 0: the input port circle and label, plus the right-click binding menu. The circle's
+/// `WidgetId` is `wid::port_circle(port)`, so `CanvasGeometry`, snap and draw reconstruct it.
 fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>) {
     let (node_ctx, draw_ctx) = (record.node, record.stage.ctx);
     let theme = node_ctx.theme();
@@ -267,11 +250,11 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
         Hover::from(draw_ctx.geometry().ports.is_hovered(port)),
         node_ctx.graph_ctx.port_color(input.data_type()),
     );
-    // Flag a port only once a run actually failed on it, so it does not flip as you bind/unbind:
-    // the run named the exact ports it could not feed, and only while the node's status is that
-    // verdict. A ring in the warning ink around the type's own hue keeps the type readable. A
-    // required input's port reads as bigger: a disc of the footprint an optional input's circle
-    // and ring take. An optional one is the plain circle in a ring of the body's fill.
+    // Flag a port only once a run failed on it, so it doesn't flip as you bind/unbind: the run
+    // named the exact ports it could not feed, and only while the node's status is that verdict. A
+    // ring in the warning ink around the type's own hue keeps the type readable. A required input's
+    // port reads bigger: a disc of the footprint an optional input's circle and ring take; an
+    // optional one is the plain circle in a ring of the body's fill.
     let (diameter, outline) = if input.missing() {
         (theme.port.size, Some(theme.status.warning))
     } else if input.required() {
@@ -314,18 +297,17 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
                 Some(glyph)
             }
         });
-    // Open on right-click anywhere on the cell — circle or label.
     let glyph = cell.inner;
     let menu_id = cell.response.id;
     if cell.response.right.clicked() || glyph.is_some_and(|glyph| glyph.right.clicked()) {
         open_port_context_menu(ui, menu_id);
     }
-    // Double-click on the circle or the label toggles the binding: clear it, a ghost included,
-    // or seed the default const when unbound.
+    // Double-click on the circle or label toggles the binding: clear it (a ghost included), or seed
+    // the default const when unbound.
     //
-    // Adding or removing a `Const` resizes the node. The intent drains at the end of this record
-    // pass, and a double-click is action input, which always earns a second pass, so the body
-    // re-arranges at its settled size with its wires re-anchored before the frame paints.
+    // Adding or removing a `Const` resizes the node. The intent drains at the end of this pass and
+    // a double-click earns a second pass, so the body re-arranges at its settled size with wires
+    // re-anchored before the frame paints.
     if cell.response.left.double_clicked() || glyph.is_some_and(|glyph| glyph.left.double_clicked())
     {
         match input.binding() {
@@ -350,7 +332,6 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
         }
     }
     Menu::for_id(menu_id).size(SizeSpec::HUG).show(ui, |ui| {
-        // Resolved once for both the enable test and the value the pick pushes.
         let default = input.default();
         let can_set = !matches!(input.binding(), Some(Binding::Const(_))) && default.is_some();
         if MenuItem::new("Set constant")
@@ -399,9 +380,9 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
     });
 }
 
-/// Column 1: the inline const editor for an input bound to a `Const`, the empty field for one
-/// bound to nothing that could hold one, and a ghost constant's kept value; a wired input's value
-/// is its wire. A hug-sized column, so every editor starts at the same x.
+/// Column 1: the inline const editor for an input bound to a `Const`, the empty field for one bound
+/// to nothing that could hold one, a ghost constant's kept value; a wired input's value is its
+/// wire.
 fn value_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>) {
     let node_ctx = record.node;
     let value = match InputField::of(input) {
@@ -426,10 +407,10 @@ fn value_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>)
     });
 }
 
-/// The value column's cell of `input`: filled, so every editor is the same width
-/// (the column hugs to the widest editor's content). `min_size` on the editors keeps a floor.
-/// Disabled on an input that takes no edit, so its editor keeps its face and font and wears
-/// the disabled look, answering nothing, which the gate would refuse.
+/// The value column's cell of `input`: filled, so every editor is the same width (the column hugs
+/// the widest editor); `min_size` keeps a floor. Disabled on an input that takes no edit, so the
+/// editor keeps its face and wears the disabled look, answering nothing, which the gate would
+/// refuse.
 fn value_column<R>(
     ui: &mut Ui,
     words: Visibility,
@@ -447,8 +428,8 @@ fn value_column<R>(
         .inner
 }
 
-/// Column 3: the output label and circle, right-aligned (the fill column pins it to the node's
-/// right edge); the circle overhangs that edge.
+/// Column 3: the output label and circle; the fill column pins it right and the circle overhangs
+/// the edge.
 fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'_>) {
     let (node_ctx, draw_ctx) = (record.node, record.stage.ctx);
     let theme = node_ctx.theme();
@@ -485,12 +466,10 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
                 .tooltip(tooltip)
                 .show(ui, theme)
         });
-    // Right-click anywhere on the cell opens the port menu, as on the input side.
     let glyph = cell.inner;
     let menu_id = cell.response.id;
-    // An output may feed many inputs, so a double-click on its circle clears each consumer. Same
-    // timing as the input side: the second pass a double-click earns re-arranges every node that
-    // lost a wire.
+    // An output may feed many inputs, so a double-click on its circle clears each consumer; like
+    // the input side, the second pass re-arranges every node that lost a wire.
     if glyph.left.double_clicked() {
         record.stage.out.extend_graph(
             record.node.graph_ctx.graph(),
@@ -534,13 +513,11 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
 /// little above.
 const PREVIEW_SPAWN_OFFSET: Vec2 = Vec2::new(80.0, -60.0);
 
-/// One event (emitter) port row: the event name plus an event-colored triangle glyph,
-/// right-aligned and overhanging the node edge like a data output, in `COL_OUTPUT` below the
-/// data outputs. The glyph senses drags so a wire can be pulled from it to a subscriber pin
-/// (see `SubscriptionUi`).
+/// One event (emitter) port row: the event name and an event-colored triangle glyph, right-aligned
+/// and overhanging the node edge like a data output, in `COL_OUTPUT` below the data outputs. The
+/// glyph senses drags so a wire can be pulled from it (see `SubscriptionUi`).
 #[derive(Debug, Clone, Copy)]
 struct EventRow<'a> {
-    /// The grid row it sits in.
     row: usize,
     event: &'a Numbered<EventDecl>,
 }
@@ -569,7 +546,6 @@ impl EventRow<'_> {
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                // Muted like the data-port labels.
                 Text::new(event.name.as_str())
                     .style(&label_style(ui, theme))
                     .visibility(draw_ctx.words())
@@ -586,7 +562,6 @@ impl EventRow<'_> {
 /// a subscription inside the compound passes out as the interface event of its name.
 #[derive(Debug)]
 struct TriggerRow<'a> {
-    /// The grid row it sits in.
     row: usize,
     trigger: TriggerPort,
     name: &'a str,
@@ -624,7 +599,6 @@ impl TriggerRow<'_> {
     }
 }
 
-/// A ghost row's port: a data port's, an input or an output, an event's or a trigger's.
 #[derive(Debug, Clone, Copy)]
 enum GhostRowPort<'a> {
     Data(GhostPort<'a>),
@@ -638,7 +612,6 @@ enum GhostRowPort<'a> {
 /// input's clears what it holds, as on a declared input.
 #[derive(Debug, Clone, Copy)]
 struct GhostRow<'a> {
-    /// The grid row it sits in.
     row: usize,
     ghost: GhostRowPort<'a>,
 }
@@ -841,11 +814,8 @@ fn kept_value(ui: &mut Ui, theme: &Theme, value: &ConstValue) {
 }
 
 /// Human-readable type for a port tooltip: a path's kind, mode and extensions
-/// ([`PathType::label`]), and the set's name for everything else ([`GraphSet::type_name`]: `Any`
-/// for the untyped boundary placeholder, a registered type's name, the name a file gave a type
-/// the library lacks, or "Unknown Type").
-///
-/// Renders on demand, as [`PortTooltip::intern`] feeds it straight to `fmt!`.
+/// ([`PathType::label`]), and the set's name for everything else ([`GraphSet::type_name`]). Renders
+/// on demand, as [`PortTooltip::intern`] feeds it straight to `fmt!`.
 #[derive(Debug)]
 struct TypeLabel<'a> {
     graphs: &'a GraphSet,

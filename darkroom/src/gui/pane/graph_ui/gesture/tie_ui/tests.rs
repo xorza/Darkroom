@@ -22,8 +22,8 @@ fn held(ctrl: bool, shift: bool) -> Modifiers {
 }
 
 /// A drag on bare canvas latches the gesture its chord names: RMB-drag and Ctrl+LMB-drag the
-/// breaker, Shift+RMB-drag and Ctrl+Shift+LMB-drag the tie line, and Shift+LMB-drag still the
-/// band selection, which Shift extends.
+/// breaker, Shift+RMB-drag and Ctrl+Shift+LMB-drag the tie line, and Shift+LMB-drag still the band
+/// selection, which Shift extends.
 #[test]
 fn the_tie_line_is_the_breakers_chord_plus_shift() {
     #[derive(Debug, PartialEq)]
@@ -60,12 +60,11 @@ fn the_tie_line_is_the_breakers_chord_plus_shift() {
     }
 }
 
-/// Two plain nodes on the left whose outputs feed two plain nodes on the right, each output to
-/// two inputs: four wires between x 240 and 700, which a line down x 470 crosses.
+/// Two plain nodes on the left whose outputs feed two plain nodes on the right, each output to two
+/// inputs: four wires between x 240 and 700, which a line down x 470 crosses.
 struct Crossed {
     h: CanvasHarness,
     wires: [WireKey; 4],
-    /// Where the line runs, between the outputs and the inputs.
     x: f32,
 }
 
@@ -96,9 +95,9 @@ fn crossed(tie_first: bool) -> Crossed {
     Crossed { h, wires, x }
 }
 
-/// Draw a Shift+RMB tie line from `from` to `to` and release it, returning the release
-/// frame's intents. The line latches where the drag first moves, so the first step is a short
-/// one toward `to`.
+/// Draws a Shift+RMB tie line from `from` to `to` and releases it, returning the release frame's
+/// intents. The line latches where the drag first moves, so the first step is a short one toward
+/// `to`.
 fn tie_line(h: &mut CanvasHarness, from: Vec2, to: Vec2) -> Vec<GraphIntent> {
     h.ui.hold_modifiers(held(false, true));
     h.ui.press(from, PointerButton::Right);
@@ -117,7 +116,6 @@ fn tie_line(h: &mut CanvasHarness, from: Vec2, to: Vec2) -> Vec<GraphIntent> {
 #[test]
 fn a_line_across_wires_ties_them() {
     let Crossed { mut h, wires, x } = crossed(false);
-    // From the canvas's top edge to the window's bottom.
     let top = h.screen(Vec2::ZERO).y;
     let intents = tie_line(&mut h, Vec2::new(x, top + 5.0), Vec2::new(x, 790.0));
     let [
@@ -140,13 +138,12 @@ fn a_line_across_wires_ties_them() {
     assert_eq!(*to, [ItemId::Tie(*tie)].into_iter().collect());
 }
 
-/// A line across a tie and wires joins the others to that tie, leaving out the wire it holds,
-/// and selects it. The line slants, as a band across level strands stands upright.
+/// A line across a tie and wires joins the others to that tie, leaving out the wire it holds, and
+/// selects it. The line slants, as a band across level strands stands upright.
 #[test]
 fn a_line_across_a_tie_joins_it() {
     let Crossed { mut h, wires, x } = crossed(true);
     let tie = *h.document().main_view.ties.keys().next().unwrap();
-    // On the line, between the wires.
     let center = Vec2::new(x, 250.0);
     h.document_mut().main_view.ties.get_mut(&tie).unwrap().pos = center;
     h.frame();
@@ -184,9 +181,9 @@ fn a_line_across_nothing_ties_nothing() {
     assert!(intents.is_empty(), "{intents:?}");
 }
 
-/// The knob sets the pointer's angle about the center, from `+x` toward `+y`: at 52° it sets
-/// 52°, and with Shift the nearest 15° step, 45°. Straight up is -90°, which wraps to 270°.
-/// 52° survives `cos`, `sin` and `atan2` to within `1e-4`, the rounding of three `f32` steps.
+/// The knob sets the pointer's angle about the center, from `+x` toward `+y`: at 52° it sets 52°,
+/// and with Shift the nearest 15° step, 45°. Straight up is -90°, which wraps to 270°. 52° survives
+/// `cos`, `sin` and `atan2` to within `1e-4`, the rounding of three `f32` steps.
 #[test]
 fn the_knob_turns_to_the_pointer_in_free_or_fifteen_degree_steps() {
     let (sin, cos) = 52f32.to_radians().libm_sin_cos();
@@ -197,7 +194,6 @@ fn the_knob_turns_to_the_pointer_in_free_or_fifteen_degree_steps() {
     assert_eq!(knob_angle(Vec2::new(10.0, -1e-9), AngleSnap::Steps), 0.0);
 }
 
-/// One tie at (470, 250) on a wire between two plain nodes, selected or not.
 fn one_tie(selected: bool) -> (CanvasHarness, TieId) {
     let mut fixture = DocumentFixture::default();
     let from = fixture.node_at(Vec2::new(40.0, 200.0));
@@ -215,8 +211,8 @@ fn one_tie(selected: bool) -> (CanvasHarness, TieId) {
     (h, tie)
 }
 
-/// A click on a tie selects it alone, as a click on a node does; a drag of it moves it, alone,
-/// by the pointer's travel; and a band over its center sweeps it.
+/// A click on a tie selects it alone, as on a node; a drag moves it alone by the pointer's travel;
+/// and a band over its center sweeps it.
 #[test]
 fn a_tie_clicks_drags_and_sweeps_as_a_node_does() {
     let (mut h, tie) = one_tie(false);
@@ -331,7 +327,6 @@ fn the_knob_of_a_selected_tie_pins_and_frees_its_angle() {
     );
 }
 
-/// A tie at (470, 250) on two wires from one plain node to two inputs of another.
 fn two_wire_tie() -> (CanvasHarness, TieId, [WireKey; 2]) {
     let mut fixture = DocumentFixture::default();
     let from = fixture.node_at(Vec2::new(40.0, 200.0));
@@ -348,10 +343,10 @@ fn two_wire_tie() -> (CanvasHarness, TieId, [WireKey; 2]) {
     (h, tie, wires)
 }
 
-/// A right-click on a tie selects it and opens its menu: a Release entry for each wire, in
-/// wire order, then Pin angle, or Free angle on a pinned tie, and Remove tie. Hovering a Release
-/// entry lights its strand, and each entry raises its edit: the release of its wire, a pin at the
-/// angle the band stands at now, a free, and the tie's removal.
+/// A right-click on a tie selects it and opens its menu: a Release entry for each wire, in wire
+/// order, then Pin angle, or Free angle on a pinned tie, and Remove tie. Hovering a Release entry
+/// lights its strand, and each entry raises its edit: the release of its wire, a pin at the angle
+/// the band stands at now, a free, and the tie's removal.
 #[test]
 fn the_tie_menu_releases_pins_and_removes() {
     use crate::core::document::tie::TieAngle;
@@ -439,7 +434,6 @@ fn the_tie_menu_releases_pins_and_removes() {
         "a pin keeps the band where it stands, at {standing}°: {pinned:?}"
     );
 
-    // On a pinned tie the same row frees the angle.
     let (mut h, tie, _) = two_wire_tie();
     h.document_mut().main_view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(30.0);
     h.prime(2);

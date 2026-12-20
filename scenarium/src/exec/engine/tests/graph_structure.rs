@@ -14,7 +14,7 @@ async fn basic_run() {
     );
     assert!(plan.missing_inputs().is_empty());
 
-    // get_a→sum[0], get_b→sum[1]+mult[1], sum→mult[0], mult→print[0].
+    // get_a->sum[0], get_b->sum[1]+mult[1], sum->mult[0], mult->print[0].
     for name in ["get_a", "get_b", "sum", "mult"] {
         assert_eq!(e.demand(name), [OutputDemand::Produce], "{name} demand");
     }

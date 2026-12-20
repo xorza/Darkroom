@@ -17,9 +17,9 @@ use crate::star_detection::resources::DetectionResources;
 
 /// What a run of lights holds: how many there are, each one's demosaiced dimensions, its way from
 /// its file or the caller to detected, and what the caller held of it before the run read the
-/// machine; what the plan's read of a light left for that light's preparation, held from the
-/// plan until it is taken; the source gains the lights share, held from their decode to the end
-/// of the run; and the bytes their decodes add to the decode cache.
+/// machine; what the plan's read of a light left for its preparation, held until taken; the
+/// source gains the lights share, held from their decode to the end of the run; and the bytes
+/// their decodes add to the decode cache.
 #[derive(Debug)]
 pub(super) struct LightShape {
     pub(super) count: usize,
@@ -32,11 +32,8 @@ pub(super) struct LightShape {
 }
 
 impl LightShape {
-    /// The stage of [`Self::found_reference`] that prepares the lights.
     pub(super) const PREPARE: usize = 0;
-    /// The stage of [`Self::found_reference`] that warps the lights.
     pub(super) const WARP: usize = 1;
-    /// The stage of [`Self::named_reference`] that takes each light through all of it.
     pub(super) const PASS: usize = 0;
 
     /// [`Self::decoded`], but for lights the caller holds, which the plan charges only what the run
@@ -63,14 +60,12 @@ impl LightShape {
         }
     }
 
-    /// The bytes a warped light keeps: its channels, its two quality planes, its flags and its
-    /// gain grid.
+    /// The bytes a warped light keeps: its channels, two quality planes, flags and gain grid.
     const fn warped(&self) -> usize {
         StoredLayout::warped(self.desc).heap_bytes(self.desc)
     }
 
-    /// The most the lights write to a spill: each as it is warped, which is no smaller than as it
-    /// was parked.
+    /// The most the lights write to a spill: each as it is warped, no smaller than as parked.
     const fn spill_bytes(&self) -> u64 {
         (self.warped() as u64).saturating_mul(self.count as u64)
     }
@@ -199,9 +194,9 @@ mod tests {
     /// 64 B.
     ///
     /// Found, a light in work holds its statistics and its detector, 3888 B, and a warp its 80 B
-    /// source and its planes, 144 B. The source gains the lights share stay beside every stage. Named, a worker holds the light at its peak, 1208 B, the
-    /// detector and the warp's planes, 4032 B. Held by the caller, a light keeps nothing until it
-    /// is warped, then 224 − 80 = 144 B.
+    /// source and its planes, 144 B. The source gains the lights share stay beside every stage.
+    /// Named, a worker holds the light at its peak, 1208 B, the detector and the warp's planes,
+    /// 4032 B. Held by the caller, a light keeps nothing until it is warped, then 224 − 80 = 144 B.
     #[test]
     fn a_light_is_kept_as_each_stage_leaves_it() {
         let peek = FrameInfo {

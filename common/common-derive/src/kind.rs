@@ -12,7 +12,6 @@ pub(super) enum Kind {
     Optional(Scalar),
 }
 
-/// The value a field holds. `Int`/`Float` carry the concrete numeric type, `Enum` its type.
 #[derive(Debug)]
 pub(super) enum Scalar {
     Int(Type),
@@ -23,7 +22,6 @@ pub(super) enum Scalar {
 }
 
 impl Kind {
-    /// The kind of a field typed `ty`, by the last segment of its path.
     pub(super) fn of(ty: &Type) -> syn::Result<Self> {
         let segment = last_segment(ty)?;
         if segment.ident != "Option" {
@@ -50,12 +48,10 @@ impl Kind {
         Ok(Self::Optional(Scalar::new(inner, inner_segment)))
     }
 
-    /// Whether a field of this kind must hold a value: every kind but an `Option`.
     pub(super) const fn is_required(&self) -> bool {
         matches!(self, Self::Required(_))
     }
 
-    /// The `common::FieldKind` this kind describes.
     pub(super) fn tokens(&self) -> TokenStream2 {
         match self {
             Self::Required(scalar) => scalar.tokens(),
@@ -69,8 +65,7 @@ impl Kind {
         }
     }
 
-    /// The default `FieldValue` of field `fname`, read from `d`, the `Default` instance in scope
-    /// at the call site.
+    /// The default `FieldValue` of field `fname`, read from `d`, the `Default` instance in scope.
     pub(super) fn default_value(&self, fname: &Ident) -> TokenStream2 {
         match self {
             Self::Required(scalar) => scalar.default_value(&quote!(d.#fname)),

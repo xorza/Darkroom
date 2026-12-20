@@ -9,17 +9,16 @@ use crate::image::error::FrameDimensionMismatch;
 use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::sample_domain::SampleDomain;
 
-/// Why frame `idx` of a set failed the checks every frame passes before it is combined: its
-/// geometry, the facts it must state alike with the others, its samples and its quality planes.
+/// Why frame `idx` of a set failed the checks before it is combined: geometry, shared facts,
+/// samples or quality planes.
 #[derive(Debug, Error)]
 pub enum AdmissionError {
     #[error(transparent)]
     DimensionMismatch(#[from] FrameDimensionMismatch),
 
     /// A frame already in the frame store does not match the geometry the cache was built for.
-    /// Reported as a plane count and sample counts rather than as
-    /// [`PlanarDesc`](imaginarium::PlanarDesc) because a stored plane knows only its length —
-    /// it has no width or height to report.
+    /// Reported as counts, not a [`PlanarDesc`](imaginarium::PlanarDesc), as a stored plane has no
+    /// width or height.
     #[error("stored frame {idx} has {actual} channel planes, expected {expected}")]
     StoredFrameChannels {
         idx: usize,
@@ -36,12 +35,12 @@ pub enum AdmissionError {
     },
 
     /// Two frames were decoded into different sample domains, so combining them would average
-    /// values that do not mean the same thing.
+    /// values of different meaning.
     ///
-    /// Reached when both frames declare a domain and one cannot be expressed in the other's: a
-    /// different stated unit, or a span the decoder had to assume — a `float32` FITS taken as
-    /// already normalized stacked against a `uint16` one divided by 65535. Two declared spans in
-    /// one unit (two RAWs whose `maximum − black` differ) are converted, not refused.
+    /// Reached when one domain cannot be expressed in the other's: a different stated unit, or an
+    /// assumed span (a `float32` FITS taken as normalized against a `uint16` one divided by
+    /// 65535). Two declared spans in one unit (two RAWs whose `maximum − black` differ) are
+    /// converted, not refused.
     #[error(
         "frame {idx} was decoded into sample domain {actual}, but frame {reference_idx} used \
          {expected}; neither can be expressed in the other"
@@ -55,9 +54,9 @@ pub enum AdmissionError {
 
     /// Two frames store their rows from opposite ends, so they are mirrored views of one field.
     ///
-    /// The rows are never reordered on decode, so a `BOTTOM-UP` frame and a `TOP-DOWN` one of the
-    /// same target are upside-down relative to each other. Named here rather than left to surface
-    /// as a registration failure with no stated cause.
+    /// Rows are never reordered on decode, so a `BOTTOM-UP` and a `TOP-DOWN` frame of one target
+    /// are upside-down relative to each other. Named here rather than surfacing as an unexplained
+    /// registration failure.
     #[error(
         "frame {idx} stores its rows {actual}, but frame {reference_idx} stores them \
          {expected}; the two are mirrored views and cannot be combined"
@@ -95,11 +94,10 @@ pub enum AdmissionError {
         value: f32,
     },
 
-    /// The two frame-quality planes disagree about whether the frame has support at a pixel. A warp
-    /// or a drizzle produces support and confidence together or neither, and the combine gates on
-    /// support — `plane`, the coverage or the drop weight — while dividing the noise by
-    /// confidence, so a pixel supported at zero confidence would enter the statistics with no
-    /// finite noise and one confident at zero support would be dropped despite having data.
+    /// The two frame-quality planes disagree about whether the frame has support at a pixel. The
+    /// combine gates on support (`plane`, the coverage or the drop weight) and divides the noise
+    /// by confidence, so a pixel supported at zero confidence would have no finite noise and one
+    /// confident at zero support would be dropped despite having data.
     #[error(
         "frame {idx} has {plane} {support} with confidence {confidence} at pixel {pixel}: a pixel has support and confidence together or neither"
     )]
@@ -117,8 +115,8 @@ pub enum AdmissionError {
 }
 
 impl AdmissionError {
-    /// The error with each frame index it holds, a position in the list it was raised over, read
-    /// through `inputs` into the caller's own numbering of those frames.
+    /// The error with each frame index, a position in the list it was raised over, mapped through
+    /// `inputs` into the caller's numbering.
     pub(crate) fn renumbered(self, inputs: &[usize]) -> Self {
         match self {
             Self::DimensionMismatch(mismatch) => {

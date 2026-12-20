@@ -15,15 +15,14 @@ pub(crate) enum VectorConversion {
 }
 
 impl VectorConversion {
-    /// The kernel of a conversion from `from` to `to`, or `None` when the pair has none.
     pub(crate) fn of(from: ColorFormat, to: ColorFormat) -> Option<Self> {
         ElementPair::of(from, to)
             .map(Self::Elements)
             .or_else(|| ChannelPair::of(from, to).map(Self::Channels))
     }
 
-    /// One packed row of `width` pixels, `src` into `dst`, on `tier`. `src` runs on to the end of
-    /// the image.
+    /// One packed row of `width` pixels, `src` into `dst`, on `tier`; `src` runs on to the
+    /// end of the image.
     #[inline]
     pub(crate) fn convert_row(self, tier: IsaTier, src: &[u8], dst: &mut [u8], width: usize) {
         match self {

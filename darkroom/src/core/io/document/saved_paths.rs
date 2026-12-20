@@ -77,7 +77,6 @@ fn folder(path: &Path) -> PathBuf {
     path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf())
 }
 
-/// Whether `value` needs a folder to read it against.
 fn needs_folder(value: &str) -> bool {
     PathForm::of(value) == PathForm::Relative
 }

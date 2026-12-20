@@ -33,26 +33,21 @@ const MAX_HANDLE: f32 = 140.0;
 /// slot is derived", holds the decision.
 #[derive(Debug, Default)]
 pub(crate) struct TieLayout {
-    /// Every tie of the view, in id order.
     bands: Vec<Band>,
-    /// Every routed wire whose two ends the canvas places, in key order.
     wires: Vec<RoutedWire>,
     /// Each strand through a band, grouped by band: [`Band::strands`] indexes it.
     strands: Vec<Strand>,
     /// For step `k` of wire `w`, the index into [`Self::strands`] of its strand, at
     /// `wires[w].steps.start + k`.
     step_strand: Vec<u32>,
-    /// Each strand's slot, by the strand's index.
     slots: Vec<Vec2>,
     /// The slots the pass in progress writes, swapped with [`Self::slots`] after it.
     next_slots: Vec<Vec2>,
     /// One band's strands with the value that orders them, sorted in place each pass.
     order: Vec<Ordered>,
-    /// Each routed wire's cubics, from its output end to its input end.
     pieces: Vec<Wire>,
 }
 
-/// One tie's band this frame.
 #[derive(Clone, Debug)]
 pub(crate) struct Band {
     pub(crate) tie: TieId,
@@ -68,25 +63,20 @@ pub(crate) struct Band {
 }
 
 impl Band {
-    /// How many strands run through the band.
     pub(crate) const fn strand_count(&self) -> u32 {
         self.strands.end - self.strands.start
     }
 }
 
-/// A wire with a route, and where its pieces are.
 #[derive(Clone, Debug)]
 struct RoutedWire {
     key: WireKey,
     start: Vec2,
     end: Vec2,
-    /// Its route's steps, a range of [`TieLayout::step_strand`].
     steps: Range<u32>,
-    /// Its cubics, a range of [`TieLayout::pieces`].
     pieces: Range<u32>,
 }
 
-/// Step `step` of wire `wire`, through band `band`.
 #[derive(Clone, Copy, Debug)]
 struct Strand {
     band: u32,
@@ -94,7 +84,6 @@ struct Strand {
     step: u32,
 }
 
-/// A strand and the barycenter that orders it in its band.
 #[derive(Clone, Copy, Debug)]
 struct Ordered {
     along: f32,
@@ -128,7 +117,6 @@ impl Span {
 }
 
 impl TieLayout {
-    /// Lay out `view`'s ties, with each wire's ends where `span` puts them.
     pub(crate) fn rebuild(&mut self, view: &GraphView, span: impl Fn(WireKey) -> Option<Span>) {
         self.clear();
         self.bands
@@ -172,7 +160,6 @@ impl TieLayout {
         self.lay_pieces();
     }
 
-    /// Each band, in tie id order.
     pub(crate) fn bands(&self) -> &[Band] {
         &self.bands
     }

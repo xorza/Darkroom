@@ -30,7 +30,6 @@ impl DMat3 {
         &self.data
     }
 
-    /// Matrix multiplication: `self * rhs`.
     #[inline]
     pub(crate) const fn mul_mat(&self, rhs: &Self) -> Self {
         let a = &self.data;
@@ -57,13 +56,13 @@ impl DMat3 {
             + d[2] * (d[3] * d[7] - d[4] * d[6])
     }
 
-    /// Compute the matrix inverse, or `None` if singular.
+    /// The matrix inverse, or `None` if singular.
     ///
     /// The singularity threshold scales **down** with sub-unit element magnitude (`det` scales
-    /// with magnitude cubed, so a fixed epsilon would call a well-conditioned `1e-5·I`,
-    /// det = 1e-15, singular) but is capped at the absolute `1e-12` above unit scale: 2D
-    /// homogeneous transforms legitimately carry translations of ~1e4–1e10 px that inflate the
-    /// element magnitude without inflating the determinant.
+    /// with magnitude cubed, so a fixed epsilon would call a well-conditioned `1e-5·I` singular)
+    /// but is capped at the absolute `1e-12` above unit scale: 2D homogeneous transforms carry
+    /// translations of ~1e4–1e10 px that inflate the element magnitude without inflating the
+    /// determinant.
     pub(crate) fn inverse(&self) -> Option<Self> {
         let det = self.determinant();
         let scale = self.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
@@ -87,7 +86,7 @@ impl DMat3 {
         })
     }
 
-    /// `w = m[6]·x + m[7]·y + m[8]` at `p`: the homogeneous weight its image is divided by.
+    /// The homogeneous weight `w = m[6]·x + m[7]·y + m[8]` at `p`, which its image is divided by.
     #[inline]
     pub(crate) const fn weight_at(&self, p: DVec2) -> f64 {
         let d = &self.data;
@@ -95,9 +94,9 @@ impl DMat3 {
     }
 
     /// Whether a point of homogeneous weight `w` maps to a real image under a matrix with
-    /// `m[8] = 1`, the representation a registration transform keeps: on the side of the
-    /// horizon the origin is on, `w > 0`, and off the horizon itself. A point with `w < 0` lies
-    /// behind the view, and dividing by its `w` gives the antipode of a real position.
+    /// `m[8] = 1`, the representation a registration transform keeps: on the origin's side of the
+    /// horizon and off the horizon itself. A point with `w < 0` lies behind the view, and dividing
+    /// by its `w` gives the antipode of a real position.
     #[inline]
     pub(crate) const fn maps_forward(w: f64) -> bool {
         w > f64::EPSILON
@@ -107,11 +106,10 @@ impl DMat3 {
     /// [`weight_at`](Self::weight_at).
     ///
     /// A point on a homography's horizon or past it ([`Self::maps_forward`] false) maps to
-    /// infinity rather than panicking, so a warp treats it as out-of-bounds (→ border) instead of
-    /// crashing or sampling the mirrored point a negative `w` would give. `INFINITY` (not `NaN`)
-    /// is deliberate: `inf as i32` saturates to `i32::MAX` and fails the sampler's bounds check,
-    /// whereas `NaN as i32` is 0 and would read pixel (0,0). Affine/similarity/euclidean have a
-    /// `[0,0,1]` bottom row, so `w` is structurally 1 and this branch never fires for them.
+    /// infinity, so a warp treats it as out-of-bounds (border). `INFINITY` is deliberate, not
+    /// `NaN`: `inf as i32` saturates to `i32::MAX` and fails the sampler's bounds check, whereas
+    /// `NaN as i32` is 0 and would read pixel (0,0). Affine, similarity and euclidean transforms
+    /// have a `[0,0,1]` bottom row, so this branch never fires for them.
     #[inline]
     pub(crate) const fn transform_point(&self, p: DVec2) -> DVec2 {
         let d = &self.data;

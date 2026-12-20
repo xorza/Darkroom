@@ -1,31 +1,17 @@
-//! Distortion modeling for optical corrections.
+//! Distortion models for optical corrections: SIP, a polynomial correction applied after RANSAC
+//! to refine transformation accuracy, and non-parametric thin-plate spline (TPS) interpolation.
 //!
-//! This module provides a polynomial distortion correction in the form of SIP, and non-parametric
-//! thin-plate spline (TPS) interpolation for correcting optical distortions in astronomical images.
+//! SIP maps the reference frame onto a target frame, not pixels onto the sky. It is no FITS WCS
+//! SIP header, and none is written; see the `sip` module for its form.
 //!
-//! ## SIP Polynomial (Parametric)
-//!
-//! The polynomial form of the Simple Imaging Polynomial convention:
-//!
-//! ```text
-//! u' = u + Σ A_pq × u^p × v^q  (for 2 ≤ p+q ≤ order)
-//! v' = v + Σ B_pq × u^p × v^q
-//! ```
-//!
-//! Used in the registration pipeline after RANSAC to refine transformation accuracy. It maps the
-//! reference frame onto a target frame, not pixels onto the sky, and holds its coefficients in
-//! coordinates normalized about its reference point, with no inverse (`AP`/`BP`): it is no FITS WCS
-//! SIP header, and none is written.
-//!
-//! ## Thin-Plate Spline (Non-Parametric)
-//!
-//! Smooth RBF interpolation that minimizes "bending energy":
+//! TPS is smooth RBF interpolation that minimizes bending energy, for distortion that is
+//! non-radial or non-uniform:
 //!
 //! ```text
 //! f(x,y) = a₀ + a₁x + a₂y + Σᵢ wᵢ U(||(x,y) - (xᵢ,yᵢ)||)
 //! ```
 //!
-//! where U(r) = r² log(r). Use when distortion is non-radial or non-uniform.
+//! where U(r) = r² log(r).
 
 pub(crate) mod sip;
 mod tps;

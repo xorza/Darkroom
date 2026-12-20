@@ -1,5 +1,5 @@
 //! The defect map of a session's masters: hot pixels from the dark, dead ones from the flat, and
-//! the sample of one color that the dark's statistics are taken on.
+//! the one-color sample the dark's statistics are taken on.
 
 use std::hint::black_box;
 

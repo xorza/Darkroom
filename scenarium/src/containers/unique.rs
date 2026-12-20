@@ -1,7 +1,6 @@
 //! Insertion-ordered uniqueness over a plain `Vec`.
 
-/// Append what `incoming` adds, in first-seen order, dropping what is already
-/// there.
+/// Append what `incoming` adds, in first-seen order, dropping what is already there.
 ///
 /// A linear scan rather than a hash set: every list this serves is one batch of worker messages,
 /// a handful of ids, so building a set costs more than the scan it would save.

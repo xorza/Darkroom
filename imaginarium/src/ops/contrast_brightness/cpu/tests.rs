@@ -29,7 +29,7 @@ const SWEEP_LEN: usize = 37;
 /// land exactly on `.5` — so these also pin the round-half-to-even behaviour.
 const CONTRAST_TWO: ContrastBrightness = ContrastBrightness::new(2.0, 0.0);
 
-/// `samples` in `format`'s sample type, one channel's values in its own units, as bytes.
+/// `samples` in `format`'s sample type, as bytes.
 fn sample_bytes(format: ColorFormat, samples: &[f32]) -> Vec<u8> {
     match format.sample_type {
         SampleType::U8 => samples.iter().map(|&value| u8::from_f32(value)).collect(),

@@ -7,7 +7,6 @@ use crate::internals::synthetic::scene::BgField;
 use crate::star_detection::tests::pipeline_tests::PipelineCase;
 use crate::star_detection::tests::{Scenario, synthetic_config};
 
-/// Sparse field with well-separated stars.
 #[test]
 fn pipeline_sparse_field() {
     init_tracing();
@@ -27,7 +26,6 @@ fn pipeline_sparse_field() {
     .check();
 }
 
-/// Dense field with many stars.
 #[test]
 fn pipeline_dense_field() {
     init_tracing();
@@ -47,15 +45,14 @@ fn pipeline_dense_field() {
     .check();
 }
 
-/// Moffat profile stars (more realistic PSF).
+/// Moffat profile stars.
 #[test]
 fn pipeline_moffat_profile() {
     init_tracing();
 
     let frame = Scenario {
-        // Moffat's broad 8α wings merge close neighbours and elevate the local background, so
-        // use fewer, well-separated stars at moderate (unsaturated) brightness — the scenario
-        // still exercises detection on a realistic atmospheric PSF.
+        // Moffat's broad 8α wings merge close neighbours and elevate the local background, so use
+        // fewer, well-separated stars at moderate (unsaturated) brightness.
         star_count: 15,
         psf: Some(PsfModel::Moffat {
             fwhm: 4.0,
@@ -76,7 +73,6 @@ fn pipeline_moffat_profile() {
     .check();
 }
 
-/// A wider PSF, 4.5 px.
 #[test]
 fn pipeline_wider_psf() {
     init_tracing();
@@ -97,7 +93,6 @@ fn pipeline_wider_psf() {
     .check();
 }
 
-/// Wide dynamic range (bright to faint stars).
 #[test]
 fn pipeline_dynamic_range() {
     init_tracing();
@@ -119,14 +114,13 @@ fn pipeline_dynamic_range() {
     .check();
 }
 
-/// Low noise (ideal conditions).
 #[test]
 fn pipeline_low_noise() {
     init_tracing();
 
     let frame = Scenario {
         star_count: 25,
-        // Deep well + low read noise → very clean.
+        // Deep well and low read noise: very clean.
         full_well_e: 120_000.0,
         read_noise_e: 1.0,
         ..Default::default()

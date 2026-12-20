@@ -1,10 +1,9 @@
 //! Drawing a representative sample of one CFA color.
 //!
 //! An exact median over every red pixel of a 60 MP sensor is slower than the detection it feeds,
-//! so each color is capped at [`MAX_MEDIAN_SAMPLES`]. The sample has to be spread rather than
-//! taken from a corner: it is stratified across the color's CFA phases, then across rows, then
-//! across columns within each row, with a per-row rotation so a column-aligned defect cannot land
-//! in every sampled row.
+//! so each color is capped at [`MAX_MEDIAN_SAMPLES`]. The sample is stratified across the color's
+//! CFA phases, then across rows, then across columns within each row, with a per-row rotation so
+//! a column-aligned defect cannot land in every sampled row.
 
 use arrayvec::ArrayVec;
 use common::Buffer2;
@@ -25,7 +24,6 @@ struct CfaSamplePhase {
     sample_count: usize,
 }
 
-/// A master's samples over its color mesh, read color by color of its `cfa_type`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ColorResiduals<'a> {
     pub(super) data: &'a Buffer2<f32>,
@@ -34,7 +32,6 @@ pub(super) struct ColorResiduals<'a> {
 }
 
 impl ColorResiduals<'_> {
-    /// The residuals of `target_color`'s stratified sample.
     pub(super) fn samples(self, target_color: usize) -> Vec<f32> {
         let Self { data, cfa_type, bg } = self;
         let size = data.size();
@@ -148,7 +145,6 @@ pub(crate) mod internals {
     use crate::calibration::defect_map::sampling;
     use crate::image::cfa::cfa_type::CfaType;
 
-    /// The values of [`sampling::color_sample_idxs`]' stratified sample of one color.
     pub(crate) fn color_samples(
         data: &Buffer2<f32>,
         cfa_type: CfaType,

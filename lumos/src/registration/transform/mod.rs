@@ -12,30 +12,23 @@ use glam::{DMat2, DVec2};
 use crate::math::dmat3::DMat3;
 use crate::registration::transform::local_geometry::LocalGeometry;
 
-/// The unit roundoff of f64: half the gap between 1 and the next float.
 const UNIT_ROUNDOFF: f64 = f64::EPSILON / 2.0;
-/// The largest coordinate magnitude a transform is asked to map, in pixels: 2²⁰, far past any
-/// sensor and its dither or mosaic offset.
+/// The largest coordinate magnitude a transform is asked to map, in pixels: 2²⁰.
 const COORDINATE_RANGE: f64 = 1_048_576.0;
-/// How far normalizing a matrix may move a mapped point, in pixels: well under the registration's
-/// sub-pixel residuals.
+/// How far normalizing a matrix may move a mapped point, in pixels.
 const NORMALIZATION_TOLERANCE_PX: f64 = 1e-3;
-/// The smallest `|m[8]|`, relative to the largest entry, that a matrix is normalized from.
+/// The smallest `|m[8]|`, relative to the largest entry `M`, that a matrix is normalized from.
 ///
-/// `m[8]` comes out of the same arithmetic as the entries beside it, so its absolute rounding
-/// error is of order `u·M` for the largest entry `M`, and its relative error `u·M/|m[8]|`. Dividing
-/// by it scales entries 0–7 by that error while `m[8]` itself becomes exactly 1, which moves a
-/// mapped point by about `u·(M/|m[8]|)·|T(p)|`. Holding that to [`NORMALIZATION_TOLERANCE_PX`] for
-/// `|T(p)|` up to [`COORDINATE_RANGE`] needs `|m[8]|/M ≥ u·COORDINATE_RANGE/tolerance`, about
-/// 1.2e-7: a pure translation of over 8 million pixels, or a homography that sends the origin
-/// that far.
+/// `m[8]` has absolute rounding error of order `u·M` (`u` the unit roundoff), so dividing by it
+/// moves a mapped point by about `u·(M/|m[8]|)·|T(p)|`. Holding that to
+/// [`NORMALIZATION_TOLERANCE_PX`] for `|T(p)|` up to [`COORDINATE_RANGE`] needs
+/// `|m[8]|/M ≥ u·COORDINATE_RANGE/tolerance`, about 1.2e-7.
 const MIN_HOMOGENEOUS_SCALE: f64 = UNIT_ROUNDOFF * COORDINATE_RANGE / NORMALIZATION_TOLERANCE_PX;
 
 /// A concrete transformation model, in increasing degrees of freedom.
 ///
 /// Ordered by complexity, which [`Transform::compose`] uses to pick the more general of two.
-/// Choosing a model is [`ModelChoice::Auto`](crate::ModelChoice::Auto), a different type.
-/// No `Default`: nothing asks for "the" model, so any pick would be invented for the derive.
+/// No `Default`: nothing asks for "the" model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TransformType {
     /// Translation only (2 DOF: dx, dy)
@@ -51,8 +44,7 @@ pub enum TransformType {
 }
 
 impl TransformType {
-    /// The transform's free parameters: 2 for a translation, 3 with a rotation, 4 with a scale, 6
-    /// for an affine map and 8 for a homography.
+    /// The transform's free parameters.
     pub const fn parameter_count(self) -> usize {
         match self {
             Self::Translation => 2,
@@ -63,8 +55,7 @@ impl TransformType {
         }
     }
 
-    /// Minimum number of point correspondences required to estimate this transform: each pair
-    /// gives two equations, one per coordinate, so half the parameters, rounded up.
+    /// Minimum number of point correspondences required to estimate this transform.
     pub const fn min_points(self) -> usize {
         self.parameter_count().div_ceil(2)
     }
@@ -125,7 +116,6 @@ impl Display for Transform {
 }
 
 impl Transform {
-    /// Create identity transform.
     pub const fn identity() -> Self {
         Self {
             matrix: DMat3::identity(),
@@ -133,7 +123,6 @@ impl Transform {
         }
     }
 
-    /// Create translation transform.
     pub const fn translation(t: DVec2) -> Self {
         Self {
             matrix: DMat3::from_array([1.0, 0.0, t.x, 0.0, 1.0, t.y, 0.0, 0.0, 1.0]),
@@ -141,7 +130,6 @@ impl Transform {
         }
     }
 
-    /// Create Euclidean transform (translation + rotation).
     pub fn euclidean(t: DVec2, angle: f64) -> Self {
         let cos_a = angle.libm_cos();
         let sin_a = angle.libm_sin();
@@ -151,7 +139,6 @@ impl Transform {
         }
     }
 
-    /// Create similarity transform (translation + rotation + uniform scale).
     pub fn similarity(t: DVec2, angle: f64, scale: f64) -> Self {
         let cos_a = angle.libm_cos() * scale;
         let sin_a = angle.libm_sin() * scale;
@@ -161,7 +148,6 @@ impl Transform {
         }
     }
 
-    /// Create affine transform from 6 parameters [a, b, tx, c, d, ty].
     pub const fn affine(params: [f64; 6]) -> Self {
         Self {
             matrix: DMat3::from_array([
@@ -171,7 +157,6 @@ impl Transform {
         }
     }
 
-    /// Create homography from 8 parameters (9th element is 1.0).
     pub const fn homography(params: [f64; 8]) -> Self {
         Self {
             matrix: DMat3::from_array([
@@ -182,7 +167,6 @@ impl Transform {
         }
     }
 
-    /// Create scale transform.
     pub const fn scale(s: DVec2) -> Self {
         Self {
             matrix: DMat3::from_array([s.x, 0.0, 0.0, 0.0, s.y, 0.0, 0.0, 0.0, 1.0]),
@@ -190,11 +174,9 @@ impl Transform {
         }
     }
 
-    /// Create rotation transform around a specified center point.
     pub fn rotation_around(center: DVec2, angle: f64) -> Self {
         let cos_a = angle.libm_cos();
         let sin_a = angle.libm_sin();
-        // T(c) · R(angle) · T(-c)
         let tx = center.x - cos_a * center.x + sin_a * center.y;
         let ty = center.y - sin_a * center.x - cos_a * center.y;
         Self {
@@ -203,12 +185,11 @@ impl Transform {
         }
     }
 
-    /// Bring `matrix` to the representation every reader assumes, `m[8] = 1`; `None` when that
-    /// division would cost more precision than [`MIN_HOMOGENEOUS_SCALE`] allows, or an entry is
-    /// not finite.
+    /// Bring `matrix` to `m[8] = 1`; `None` when that division would cost more precision than
+    /// [`MIN_HOMOGENEOUS_SCALE`] allows, or an entry is not finite.
     ///
-    /// A model below [`TransformType::Homography`] carries no perspective row: every one of them
-    /// is built with `m[6] = m[7] = 0`, and products and inverses of them keep those exact zeros.
+    /// A model below [`TransformType::Homography`] is built with `m[6] = m[7] = 0`, and its
+    /// products and inverses keep those exact zeros.
     fn from_matrix(matrix: DMat3, transform_type: TransformType) -> Option<Self> {
         let entries = matrix.as_array();
         if !entries.iter().all(|value| value.is_finite()) {
@@ -240,24 +221,18 @@ impl Transform {
         Self::from_matrix(matrix, TransformType::Homography)
     }
 
-    /// Row-major homogeneous matrix coefficients.
     pub const fn matrix(&self) -> &[f64; 9] {
         self.matrix.as_array()
     }
 
-    /// The concrete model represented by this transform.
     pub const fn transform_type(&self) -> TransformType {
         self.transform_type
     }
 
-    /// Apply transform to map a point from REFERENCE coordinates to TARGET coordinates.
+    /// Maps a point from reference coordinates to target coordinates.
     ///
-    /// Given a transform T a registration of `ref_stars` to `target_stars` found:
-    /// - `T.apply(ref_point)` gives the corresponding target point
-    /// - `T.inverse().apply(target_point)` gives the corresponding reference point
-    ///
-    /// Aligning a target image samples it at the target point each reference pixel maps to;
-    /// [`WarpConfig::warp`](crate::WarpConfig::warp) does this.
+    /// `T.inverse().apply` maps back. Aligning a target image samples it at the target point each
+    /// reference pixel maps to; [`WarpConfig::warp`](crate::WarpConfig::warp) does this.
     ///
     /// # Example
     ///
@@ -270,10 +245,8 @@ impl Transform {
     /// let result = Registrar::new(RegistrationConfig::default()).register(ref_stars, target_stars)?;
     /// let transform = result.warp().linear();
     ///
-    /// // Map a reference point to its corresponding target location
     /// let target_pos = transform.apply(ref_pos);
     ///
-    /// // And back again
     /// let round_tripped = transform.inverse().apply(target_pos);
     /// # Ok(())
     /// # }
@@ -283,8 +256,7 @@ impl Transform {
     }
 
     /// The inverse transform, or `None` when the matrix is singular or, for a homography, its
-    /// inverse sends the origin so far out that it cannot be normalized — see
-    /// [`Self::is_valid`], which holds exactly when this is `Some`.
+    /// inverse cannot be normalized; holds exactly when [`Self::is_valid`] does.
     #[must_use]
     pub fn try_inverse(&self) -> Option<Self> {
         Self::from_matrix(self.matrix.inverse()?, self.transform_type)
@@ -312,20 +284,16 @@ impl Transform {
             .expect("the product of two transforms cannot be normalized")
     }
 
-    /// [`Self::compose`], or `None` when the product cannot be normalized — a fit from a
-    /// near-degenerate sample can carry entries so large that its homogeneous scale vanishes
-    /// beside them.
+    /// [`Self::compose`], or `None` when the product cannot be normalized.
     pub fn try_compose(&self, other: &Self) -> Option<Self> {
         let transform_type = self.transform_type.max(other.transform_type);
         Self::from_matrix(self.matrix.mul_mat(&other.matrix), transform_type)
     }
 
-    /// The Jacobian of [`Self::apply`] at `p`: how a small step at `p` moves its image.
+    /// The Jacobian of [`Self::apply`] at `p`, its columns the images of the x and y steps.
     ///
-    /// For `T(p) = (u, v) / w` with `u = a·x + b·y + c`, `v = d·x + e·y + f` and
-    /// `w = g·x + h·y + 1`, it is `[[a − X·g, b − X·h], [d − Y·g, e − Y·h]] / w` at the image
-    /// `(X, Y) = T(p)`; for every model below a homography `g = h = 0` and `w = 1`, so it is the
-    /// constant linear part. Columns are the images of the x and y steps.
+    /// With `T(p) = (u, v) / w`, `u = a·x + b·y + c`, `v = d·x + e·y + f` and `w = g·x + h·y + 1`,
+    /// it is `[[a − X·g, b − X·h], [d − Y·g, e − Y·h]] / w` at `(X, Y) = T(p)`.
     pub fn jacobian(&self, p: DVec2) -> DMat2 {
         let m = self.matrix.as_array();
         let w = m[6] * p.x + m[7] * p.y + m[8];
@@ -336,13 +304,11 @@ impl Transform {
         )
     }
 
-    /// Extract translation components as `DVec2`.
     pub fn translation_components(&self) -> DVec2 {
         DVec2::new(self.matrix[2], self.matrix[5])
     }
 
-    /// What the transform does to a small neighbourhood of `p`: the rotation and the stretch of
-    /// its Jacobian there, one value everywhere for every model below a homography.
+    /// The rotation and stretch of the Jacobian at `p`; one value everywhere below a homography.
     pub fn local_geometry(&self, p: DVec2) -> LocalGeometry {
         LocalGeometry::of(self.jacobian(p))
     }

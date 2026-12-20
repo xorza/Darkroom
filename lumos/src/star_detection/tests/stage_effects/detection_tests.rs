@@ -21,13 +21,13 @@ use glam::{DVec2, Vec2};
 
 /// How far from a star's centre its candidate's peak pixel can lie. Noiseless, the peak is the
 /// nearest pixel, within √2/2; noise can lift a neighbour over it, but every pixel past 2 px holds
-/// at most e^(−4/2s²) = 0.5 of the star's peak (s = 1.70 px) against the nearest one's ≥ 0.92 —
-/// a gap of ≥ 6σ for the faintest star these tests hold to a candidate (16σ).
+/// at most e^(−4/2s²) = 0.5 of the star's peak (s = 1.70 px) against the nearest one's ≥ 0.92, a
+/// gap of ≥ 6σ for the faintest star these tests hold to a candidate (16σ).
 const PEAK_RADIUS: f64 = 2.0;
 
 /// Every isolated star of a sparse field is one candidate, peaked at its nearest pixel, and no
-/// candidate lies anywhere else: the default threshold over the scenario's bright stars, ≥ 5 px
-/// above it, keeps each one whole and the 4σ sky noise below the 5-px area floor.
+/// candidate lies anywhere else: the default threshold over the scenario's bright stars (≥ 5 px
+/// above it) keeps each one whole and the 4σ sky noise below the 5-px area floor.
 #[test]
 fn every_isolated_star_is_one_candidate() {
     init_tracing();
@@ -76,10 +76,10 @@ fn every_isolated_star_is_one_candidate() {
 }
 
 /// Detection is the same when every sample is scaled by 2⁻²⁰: the decoder's span sets a frame's
-/// magnitude — a 32-bit integer FITS arrives near 1e-8 — and every threshold is stated in σ, so
+/// magnitude (a 32-bit integer FITS arrives near 1e-8) and every threshold is stated in σ, so
 /// nothing may hinge on an absolute constant. A power of two scales every sum, median and product
-/// of the estimate and the detector exactly, so the candidates are identical — peak, box and area
-/// — and each peak value is the native one times 2⁻²⁰, bit for bit.
+/// exactly, so the candidates are identical (peak, box and area) and each peak value is the native
+/// one times 2⁻²⁰, bit for bit.
 #[test]
 fn detection_is_invariant_to_the_frames_sample_scale() {
     let scale = 2.0f32.libm_powi(-20);
@@ -116,11 +116,11 @@ fn detection_is_invariant_to_the_frames_sample_scale() {
 }
 
 /// The threshold decides per star: at `k`σ an isolated star whose noiseless residual peak `A` is at
-/// least `2·(k + 5)`σ is a candidate — its footprint above `(k + 5)`σ, where 5σ of noise cannot
-/// sink a pixel, spans r² = 2s²·ln 2 = 4 px² around the peak (s = 1.70 px), ≥ 12 pixels against
-/// the 5-px area floor — and one whose `A` is at most `(k − 5)`σ is not, as no pixel of it can
-/// rise 5σ to the threshold. The noiseless peak is the render's clean signal less the estimated
-/// sky; σ is the map's at the peak. Each sweep step moves stars from the first group to the second.
+/// least `2·(k + 5)`σ is a candidate (its footprint above `(k + 5)`σ, where 5σ of noise cannot
+/// sink a pixel, spans r² = 2s²·ln 2 = 4 px² around the peak with s = 1.70 px, ≥ 12 pixels against
+/// the 5-px area floor), and one whose `A` is at most `(k − 5)`σ is not, as no pixel of it can rise
+/// 5σ to the threshold. The noiseless peak is the render's clean signal less the estimated sky; σ
+/// is the map's at the peak. Each sweep step moves stars from the first group to the second.
 #[test]
 fn the_threshold_decides_per_star() {
     let frame = Scenario {

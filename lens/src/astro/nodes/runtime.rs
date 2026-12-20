@@ -7,8 +7,8 @@ use scenarium::{DynamicValue, InvokeError, InvokeResult};
 use crate::image::Image;
 use std::error;
 
-/// An in-place `lumos` op over the planes of the required image at input 0, on the
-/// blocking pool, handing back the image it leaves.
+/// An in-place `lumos` op over the planes of the required image at input 0, on the blocking pool,
+/// handing back the result.
 pub(crate) async fn run_frame_op<F>(value: DynamicValue, op: F) -> InvokeResult<DynamicValue>
 where
     F: FnOnce(&mut LinearImage) -> Result<(), OpError> + Send + 'static,

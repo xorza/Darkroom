@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn form_triangles_from_neighbors_single_triangle() {
-    // 3 points → exactly 1 triangle: [0, 1, 2]
     let points = vec![
         DVec2::new(0.0, 0.0),
         DVec2::new(1.0, 0.0),
@@ -17,7 +16,6 @@ fn form_triangles_from_neighbors_single_triangle() {
 
 #[test]
 fn form_triangles_from_neighbors_square() {
-    // 4 points forming a square → C(4,3) = 4 triangles with k=3 (all neighbors)
     let points = vec![
         DVec2::new(0.0, 0.0),
         DVec2::new(1.0, 0.0),
@@ -28,10 +26,8 @@ fn form_triangles_from_neighbors_square() {
 
     let triangles = form_triangles_from_neighbors(&tree, 3);
 
-    // With 4 points and k=3 (all neighbors), all C(4,3)=4 triangles should be found
     assert_eq!(triangles.len(), 4);
 
-    // All indices should be sorted and valid
     for tri in &triangles {
         assert!(tri[0] < tri[1] && tri[1] < tri[2]);
         assert!(tri[2] < 4);
@@ -111,7 +107,6 @@ fn form_triangles_kdtree_single_triangle() {
 
 #[test]
 fn form_triangles_kdtree_all_collinear() {
-    // All collinear points produce no valid triangles
     let poss = vec![
         DVec2::new(0.0, 0.0),
         DVec2::new(1.0, 0.0),
@@ -128,8 +123,7 @@ fn form_triangles_kdtree_ratios_in_valid_range() {
 
     assert!(triangles.len() >= 4);
 
-    // All ratios must satisfy 0 < ratio.0 <= ratio.1 <= 1.0
-    // (sides are sorted, so ratio.0 = shortest/longest <= ratio.1 = middle/longest <= 1.0)
+    // Sides are sorted, so 0 < ratio.0 = shortest/longest <= ratio.1 = middle/longest <= 1.
     for tri in &triangles {
         assert!(
             tri.ratios.x > 0.0 && tri.ratios.x <= 1.0,

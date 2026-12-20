@@ -7,8 +7,6 @@ use crate::registration::triangle::matching;
 use crate::registration::triangle::reference_triangles::ReferenceTriangles;
 use crate::registration::triangle::voting::{PointMatch, Votes};
 
-/// Configuration for triangle matching.
-///
 /// A triangle matches only one of its own orientation, never its mirror image, as Astroalign
 /// matches: the estimators fit no reflection and RANSAC refuses a mirrored hypothesis, so a
 /// mirrored match could only vote for wrong pairs. A frame set of mixed row order, the usual
@@ -39,9 +37,8 @@ impl TriangleConfig {
             return Vec::new();
         }
 
-        // At most k = 10: C(10, 2) = 45 triangles per star is enough for robust matching
-        // (Astroalign takes k = 5), and the count grows as k², for diminishing returns (k = 20 gives
-        // 190).
+        // At most k = 10: C(10, 2) = 45 triangles per star is enough (Astroalign takes k = 5), and
+        // the count grows as k², for diminishing returns (k = 20 gives 190).
         let k_neighbors = (ref_count.min(target_count) / 3).clamp(5, 10);
 
         let ref_triangles = matching::form_triangles_kdtree(reference, k_neighbors, noise_scale);
@@ -57,7 +54,6 @@ impl TriangleConfig {
             .resolve(self.min_votes)
     }
 
-    /// Validate the matching invariants this config owns.
     pub(crate) fn validate(&self) -> Result<(), InvalidConfigField> {
         ConfigField::new("ratio_tolerance", self.ratio_tolerance)
             .finite_and("finite and in (0, 1)", |value| value > 0.0 && value < 1.0)?;

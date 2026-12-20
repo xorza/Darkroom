@@ -13,7 +13,6 @@ pub struct UnknownType {
     pub ports: Vec<InterfacePort>,
 }
 
-/// One port of a compound's interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InterfacePort {
     pub compound: CompoundId,

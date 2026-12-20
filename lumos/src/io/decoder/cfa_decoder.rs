@@ -13,7 +13,6 @@ use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::load_ctx::LoadCtx;
 use crate::io::raw::raw_file::RawFile;
 
-/// Frames read as [`CfaImage`]s: [`LoadCtx::cfa`].
 #[derive(Debug)]
 pub(crate) struct CfaDecoder;
 

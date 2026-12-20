@@ -19,15 +19,15 @@ use crate::image::metadata::observation_header::ObservationHeader;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::metadata::dark_comparison_keywords::DarkComparisonKeywords;
 
-/// The keyword that names the Lumos format of an HDU, as `CFAIMAGE` or `LUMFLAGS`'s `PIXFLAGS`.
+/// The keyword that names the Lumos format of an HDU, as `CFAIMAGE` or `PIXFLAGS`.
 pub(crate) const FORMAT_KEYWORD: Keyword = Keyword::new("LUMOSFMT");
-/// The root of the six keywords that state an X-Trans pattern, a row each: `XTRNROW0` to
-/// `XTRNROW5`, the phase of the rows as stored, whatever `ROWORDER` says.
+/// Root of the six keywords `XTRNROW0` to `XTRNROW5`, one X-Trans pattern row each, in the phase of
+/// the rows as stored whatever `ROWORDER` says.
 const XTRANS_ROW: Keyword = Keyword::new("XTRNROW");
 /// The keyword that states the version of an HDU's Lumos format.
 pub(crate) const VERSION_KEYWORD: Keyword = Keyword::new("LUMOSVER");
 
-/// A metadata field and every keyword it is read from: the standard or most common spelling first,
+/// A metadata field and the keywords it is read from: the standard or most common spelling first,
 /// which is also the one written, then the aliases other writers use, as Siril reads them
 /// (`fits_keywords.c`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +61,6 @@ pub(super) enum MetadataField {
 const ABSOLUTE_ZERO_CELSIUS: f64 = -273.15;
 
 impl MetadataField {
-    /// The keywords the field is read from, the first present one winning.
     pub(super) const fn keywords(self) -> &'static [&'static str] {
         match self {
             Self::Object => &["OBJECT"],
@@ -92,12 +91,10 @@ impl MetadataField {
         }
     }
 
-    /// The keyword the field is written as.
     const fn keyword(self) -> &'static str {
         self.keywords()[0]
     }
 
-    /// Whether a finite `value` is one a numeric field can hold; a text field holds any.
     const fn accepts(self, value: f64) -> bool {
         match self {
             // Seconds; a bias is exposed for 0 s.
@@ -123,15 +120,14 @@ impl MetadataField {
         }
     }
 
-    /// The field's real value: the first of its keywords given as a finite number it accepts.
+    /// The first of the field's keywords given as a finite number it accepts.
     fn real(self, header: &Header) -> Option<f64> {
         self.read(header, |header, key| {
             read_real_where(header, key, |value| self.accepts(value))
         })
     }
 
-    /// The field's integer value: the first of its keywords given as an integer of `T` it
-    /// accepts.
+    /// The first of the field's keywords given as an integer of `T` it accepts.
     fn integer<T: TryFrom<i64>>(self, header: &Header) -> Option<T> {
         self.read(header, |header, key| {
             header
@@ -151,8 +147,8 @@ impl MetadataField {
         })
     }
 
-    /// The field's value from `header`: the first of its keywords that `read` finds in a form it
-    /// can have. One given in another form is skipped, with the reason logged, for the next.
+    /// The first of the field's keywords that `read` finds in a form it can have. One in another form
+    /// is skipped, with the reason logged.
     fn read<T>(
         self,
         header: &Header,
@@ -164,9 +160,8 @@ impl MetadataField {
     }
 }
 
-/// The observation keywords a FITS header gives, each one `None` when it is absent or given with
-/// a type or value it cannot have: none of them changes a sample, so a writer's odd choice for
-/// one never costs the frame.
+/// The observation keywords of a header. A missing or malformed one is `None`: none changes a
+/// sample, so it never costs the frame.
 pub(super) fn read(header: &Header, sample_type: SampleType) -> ImageMetadata {
     let text = |field: MetadataField| field.read(header, read_text);
     ImageMetadata {
@@ -204,7 +199,7 @@ pub(super) fn read(header: &Header, sample_type: SampleType) -> ImageMetadata {
     }
 }
 
-/// The logical keyword that records each part calibration removed: bias, dark signal, flat.
+/// The logical keywords recording what calibration removed: bias, dark signal, flat.
 const CALIBRATION_KEYWORDS: [&str; 3] = ["LUMCALB", "LUMCALD", "LUMCALF"];
 
 fn read_calibration(header: &Header) -> CalibrationState {
@@ -216,26 +211,25 @@ fn read_calibration(header: &Header) -> CalibrationState {
     }
 }
 
-/// Each logical keyword's value, `false` when it is absent: a record keyword is written only when
-/// it is set.
+/// Each logical keyword's value, `false` when absent: a record keyword is written only when set.
 fn read_flags<const N: usize>(header: &Header, keywords: [&str; N]) -> [bool; N] {
     keywords.map(|keyword| optional(keyword, header.get_logical(keyword)).unwrap_or(false))
 }
 
-/// The header's `DATAMAX`, in the file's sample units; `None`, with the reason logged, when it is
-/// absent or given in a form it cannot have.
+/// The header's `DATAMAX` in the file's sample units, `None` with the reason logged when absent
+/// or malformed.
 pub(super) fn read_data_max(header: &Header) -> Option<f64> {
     MetadataField::DataMax.real(header)
 }
 
-/// The header's `SATURATE`, the level samples saturate at in the file's sample units; `None`,
-/// with the reason logged, when it is absent or given in a form it cannot have.
+/// The header's `SATURATE` level in the file's sample units, `None` with the reason logged when
+/// absent or malformed.
 pub(super) fn read_saturate(header: &Header) -> Option<f64> {
     MetadataField::Saturate.real(header)
 }
 
-/// An optional keyword's value, or `None` — with the reason logged — when the header gives it in
-/// a form it cannot have.
+/// An optional keyword's value, or `None` with the reason logged when the header gives it in a
+/// form it cannot have.
 fn optional<T, E: Error>(keyword: &str, value: Result<Option<T>, E>) -> Option<T> {
     value.unwrap_or_else(|error| {
         tracing::warn!(
@@ -315,14 +309,14 @@ pub(super) fn write_image(
     Ok(())
 }
 
-/// The order the rows of an image of `metadata` are written in: the order its source stored them
-/// in, as no step reorders them, and first row first for an image this crate synthesized.
+/// The order the rows of an image of `metadata` are written in: its source's, or first row first
+/// for a synthesized image.
 fn written_row_order(metadata: &ImageMetadata) -> RowOrder {
     metadata.derived.row_order().unwrap_or(RowOrder::TopDown)
 }
 
-/// Write the rows' order: the source's, which is the order they go out in, so a reader that takes
-/// `ROWORDER` for the display orientation shows the frame as its source did.
+/// Write the source's row order, so a reader that takes `ROWORDER` for the display orientation
+/// shows the frame as its source did.
 pub(super) fn write_row_order(
     header: &mut Header,
     metadata: &ImageMetadata,
@@ -331,9 +325,8 @@ pub(super) fn write_row_order(
     Ok(())
 }
 
-/// Write the `cfa_type` mosaic of an image of `metadata`, `height` rows high, and the camera's white
-/// balance. `BAYERPAT` goes out in the convention `ROWORDER` sets, the reverse of what
-/// [`Bayerpat::read_cfa`] does, so a reload converts it once.
+/// Write the `cfa_type` mosaic and the camera's white balance. `BAYERPAT` goes out in the
+/// convention `ROWORDER` sets, the reverse of [`Bayerpat::read_cfa`], so a reload converts it once.
 pub(super) fn write_cfa(
     header: &mut Header,
     metadata: &ImageMetadata,
@@ -399,8 +392,7 @@ pub(super) fn read_cfa(
     Bayerpat::Optional.read_cfa(header, height, unstated_bayer_pattern)
 }
 
-/// Which way up the stored rows are, as `ROWORDER` declares it: the frame the Bayer pattern beside
-/// it is expressed in, and what the combine holds frames to agreeing on. The FITS standard has no
+/// Which way up the stored rows are, as `ROWORDER` declares it. The FITS standard has no
 /// `ROWORDER`; a file without it is read as first row first, as its writers mean it.
 pub(super) fn read_row_order(header: &Header) -> Result<RowOrder, FitsLoadError> {
     Ok(header
@@ -408,10 +400,9 @@ pub(super) fn read_row_order(header: &Header) -> Result<RowOrder, FitsLoadError>
         .map_or(RowOrder::TopDown, row_order_of))
 }
 
-/// `pattern`, the phase of an image's first stored row, as the phase of its first row top-down,
-/// for an image of `height` rows stored in `order`: the convention `BAYERPAT` is written in. File
-/// row `f` of a `BOTTOM-UP` frame is displayed row `H - 1 - f`, so the two differ only when `H` is
-/// even. The map is its own inverse, so it converts either way.
+/// `pattern`, the phase of the first stored row, as the phase of the first row top-down, the
+/// convention `BAYERPAT` is written in. File row `f` of a `BOTTOM-UP` frame is displayed row
+/// `H - 1 - f`, so the two differ only when `H` is even. The map is its own inverse.
 fn top_down_phase(pattern: BayerPattern, order: RowOrder, height: usize) -> BayerPattern {
     if order == RowOrder::BottomUp && height.is_multiple_of(2) {
         pattern.flip_vertical()
@@ -420,8 +411,8 @@ fn top_down_phase(pattern: BayerPattern, order: RowOrder, height: usize) -> Baye
     }
 }
 
-/// Anything a keyword does not spell as `BOTTOM-UP` is top-down, the order a writer that says
-/// nothing at all means.
+/// Anything a keyword does not spell as `BOTTOM-UP` is top-down, as a writer that says nothing
+/// means.
 fn row_order_of(value: &str) -> RowOrder {
     if value
         .trim()
@@ -433,8 +424,7 @@ fn row_order_of(value: &str) -> RowOrder {
     }
 }
 
-/// Whether a header has to state `BAYERPAT`: one whose `CFATYPE` names a Bayer mosaic does, and
-/// any other may leave it out.
+/// Whether a header has to state `BAYERPAT`: one whose `CFATYPE` names a Bayer mosaic does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Bayerpat {
     Required,
@@ -442,11 +432,8 @@ enum Bayerpat {
 }
 
 impl Bayerpat {
-    /// The Bayer type `header` declares for an image of `height` decoded rows, `BAYERPAT` held to
-    /// this rule.
-    ///
-    /// The height is the decoded image's, not `NAXIS2`: a tile-compressed HDU is a binary table
-    /// whose `NAXIS2` counts tile rows.
+    /// The Bayer type `header` declares, `BAYERPAT` held to this rule. `height` is the decoded
+    /// image's, not `NAXIS2`, which counts tile rows in a tile-compressed HDU.
     fn read_cfa(
         self,
         header: &Header,
@@ -472,13 +459,11 @@ impl Bayerpat {
             }
         };
 
-        // `BAYERPAT` describes the top-down image and the rows stay in file order. For odd `H`
-        // (LibRaw reports 4015 for the EOS 1500D) the pattern already matches the stored rows, and
-        // flipping would mis-debayer the frame.
+        // `BAYERPAT` describes the top-down image. For odd `H` (LibRaw reports 4015 for the EOS
+        // 1500D) the pattern already matches the stored rows, and flipping would mis-debayer.
         pattern = top_down_phase(pattern, read_row_order(header)?, height);
 
-        // The offsets are in the stored image's coordinates, so they compose onto the pattern
-        // after the row-order correction has put it in file-order terms.
+        // The offsets are in stored coordinates, so they compose after the row-order correction.
         let xoff = header.get_integer("XBAYROFF")?.unwrap_or(0);
         let yoff = header.get_integer("YBAYROFF")?.unwrap_or(0);
         if yoff & 1 != 0 {
@@ -534,7 +519,7 @@ fn read_camera_white_balance(header: &Header) -> Result<Option<[f32; 4]>, FitsLo
 }
 
 /// The pointing right ascension: `RA` in degrees, else `OBJCTRA` in sexagesimal hours, else the
-/// reference value of the WCS axis whose type is right ascension.
+/// WCS reference value of the right-ascension axis.
 fn read_ra_deg(header: &Header) -> Option<f64> {
     optional("RA", header.get_real("RA"))
         .or_else(|| {
@@ -546,7 +531,7 @@ fn read_ra_deg(header: &Header) -> Option<f64> {
 }
 
 /// The pointing declination: `DEC` in degrees, else `OBJCTDEC` in sexagesimal degrees, else the
-/// reference value of the WCS axis whose type is declination.
+/// WCS reference value of the declination axis.
 fn read_dec_deg(header: &Header) -> Option<f64> {
     optional("DEC", header.get_real("DEC"))
         .or_else(|| optional("OBJCTDEC", header.get_text("OBJCTDEC")).and_then(parse_sexagesimal))
@@ -554,11 +539,9 @@ fn read_dec_deg(header: &Header) -> Option<f64> {
 }
 
 /// `CRVALn` of the axis whose `CTYPEn` starts with `prefix`, the four-character equatorial
-/// coordinate name of FITS WCS paper II. Galactic, ecliptic and non-celestial axes name another
-/// coordinate, so a header that has only those gives no pointing, and an axis-swapped one gives
-/// each value from its own axis. §8.2 requires degrees for a celestial `CRVALn`, so the value needs
-/// no unit, and two keywords need no WCS parse, which a `PC`/`CD` conflict or a singular matrix
-/// would fail.
+/// coordinate name of FITS WCS paper II. Other coordinate systems give no pointing. §8.2 requires
+/// degrees for a celestial `CRVALn`, so the two keywords need no unit and no WCS parse, which a
+/// `PC`/`CD` conflict or a singular matrix would fail.
 fn celestial_reference(header: &Header, prefix: &str) -> Option<f64> {
     let axes = optional("NAXIS", header.get_integer(keywords::NAXIS))?;
     (1..=usize::try_from(axes).ok()?).find_map(|axis| {

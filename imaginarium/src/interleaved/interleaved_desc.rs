@@ -16,7 +16,7 @@ pub struct InterleavedDesc {
 impl InterleavedDesc {
     /// # Panics
     ///
-    /// When `size` has a zero side, or its pixels have more bytes than a `usize` counts.
+    /// When `size` has a zero side or its pixels have more bytes than a `usize` counts.
     pub const fn new(size: USize2, color_format: ColorFormat) -> Self {
         match Self::checked(size, color_format) {
             Ok(desc) => desc,
@@ -26,8 +26,7 @@ impl InterleavedDesc {
         }
     }
 
-    /// The descriptor `size` and `color_format` make, or the first rule they break: a zero side,
-    /// or more bytes than a `usize` counts.
+    /// The descriptor `size` and `color_format` make, or the first rule they break.
     pub const fn checked(size: USize2, color_format: ColorFormat) -> Result<Self, DescError> {
         let USize2 { width, height } = size;
         if width == 0 {
@@ -104,7 +103,6 @@ mod tests {
     use crate::error::DescError;
     use crate::interleaved::interleaved_desc::InterleavedDesc;
 
-    /// A 5 × 3 `RGB_U16` descriptor: rows of 5 · 6 = 30 bytes, 90 in all.
     #[test]
     fn a_desc_counts_its_bytes() {
         let desc = InterleavedDesc::new(USize2::new(5, 3), ColorFormat::RGB_U16);

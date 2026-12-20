@@ -68,7 +68,6 @@ use crate::stack_product::quality_planes::QualityPlanes;
 use crate::stack_product::weight_plane::WeightKind;
 use common::USize2;
 
-/// The combine, with no progress reported and no cancel.
 fn combine(frames: Vec<StackFrame>, config: &StackConfig) -> Result<StackProduct, StackError> {
     config.stack_images(frames, ProgressMonitor::unattended())
 }
@@ -167,12 +166,11 @@ fn a_master_states_the_largest_step_of_its_inputs() {
     assert_eq!(rejected, Some(0.01));
 }
 
-/// The load-bearing guarantee for memory-aware stacking: spilling frames to disk (mmap) and
-/// combining must be **bit-identical** to the all-RAM combine — same frames, same math, only the
-/// plane storage differs. Exercises σ-clip rejection + noise weighting + a partial coverage map (so
-/// the coverage spill round-trips too), mono and RGB, with no normalization and with the global
-/// one, whose common-domain medians are then read from mapped planes. A starved budget walks the
-/// 150 rows in three chunks of 64, 64 and 22, each read while the one before it is reduced.
+/// Spilling frames to disk (mmap) and combining must be **bit-identical** to the all-RAM combine.
+/// Exercises σ-clip rejection, noise weighting and a partial coverage map (so the coverage spill
+/// round-trips too), mono and RGB, with no normalization and with the global one, whose
+/// common-domain medians are then read from mapped planes. A starved budget walks the 150 rows in
+/// three chunks of 64, 64 and 22, each read while the one before it is reduced.
 #[test]
 fn disk_tier_output_is_bit_identical_to_memory_tier() {
     let (w, h, n) = (24usize, 150usize, 12usize);
@@ -281,14 +279,15 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                 "{label}: the flagged pixel is left out in each channel"
             );
             assert_eq!(ram.report.combine, disk.report.combine, "{label}");
-            // With no memory at all the floor of 64 rows holds past the budget the resident image,
+            // With no memory at all the floor of 64 rows holds past the budget: the resident image,
             // weight and inverse variance planes, the coverage plane the gather writes and the
             // flag byte a pixel no frame reached is flagged in, 24 × 150 × (12c + 5) B, beside two
-            // chunks — the one reduced and the next one read — of 64 rows of every channel of the
+            // chunks (the one reduced and the next one read) of 64 rows of every channel of the
             // 12 frames and the six coverage-and-confidence pairs, 2 × 24 × 64 × (48c + 48) B, and
-            // of the one frame's flags, 2 × 24 × 64 B; the four flat gain grids are read where they
-            // are mapped, in no chunk: 190 656c + 168 528 B in all, and a combine scratch for the 12 frames on each worker of the
-            // pool, 62 × 12 + 8 × 12² + 8 = 1904 B. The stack is the same.
+            // of the one frame's flags, 2 × 24 × 64 B; the four flat gain grids are read where
+            // they are mapped, in no chunk: 190 656c + 168 528 B in all, and a combine scratch for
+            // the 12 frames on each worker of the pool, 62 × 12 + 8 × 12² + 8 = 1904 B. The stack
+            // is the same.
             let starved = spilled(0);
             assert_eq!(ram.report.combine, starved.report.combine, "{label}");
             assert_eq!(
@@ -421,7 +420,6 @@ fn stack_rejects_invalid_config_before_loading() {
 
 #[test]
 fn stack_images_in_memory_mean() {
-    // In-memory stacking must match the documented mean: (10 + 20 + 30)/3 = 20.
     let desc = PlanarDesc::new((4, 4), ChannelLayout::Mono);
     let images = vec![
         LinearImage::from_interleaved(desc, vec![10.0; 16]),
@@ -443,8 +441,8 @@ fn stack_images_in_memory_mean() {
 #[test]
 fn a_frames_null_pixels_are_excluded_from_the_stack_at_those_pixels_alone() {
     // Three 2x2 frames holding 1, 2 and 3 everywhere. Frame 0 declares pixel 1 null, so the mean
-    // there is over frames 1 and 2 alone — (2 + 3) / 2 = 2.5 — while every other pixel averages all
-    // three to (1 + 2 + 3) / 3 = 2. Normalization is off so the two figures are the plain means.
+    // there is (2 + 3) / 2 = 2.5, and every other pixel is (1 + 2 + 3) / 3 = 2. Normalization is
+    // off so the two figures are the plain means.
     let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
     let frame = |value: f32, null_at: Option<usize>| {
         let mut image = LinearImage::from_interleaved(desc, vec![value; 4]);
@@ -469,9 +467,9 @@ fn a_frames_null_pixels_are_excluded_from_the_stack_at_those_pixels_alone() {
     .unwrap();
 
     assert_eq!(stacked.image.channel(0).pixels(), &[2.0, 2.5, 2.0, 2.0]);
-    // The reported coverage counts the same contributors the value was built from — two of three
-    // frames at the masked pixel, all three elsewhere. It is per-pixel because a frame
-    // declaring nulls is a frame that carries support, which is what makes the plane exist at all.
+    // The reported coverage counts the contributors the value was built from: two of three frames
+    // at the masked pixel, all three elsewhere. A frame declaring nulls carries support, which is
+    // what makes the plane exist.
     let coverage = stacked
         .coverage
         .as_ref()
@@ -532,16 +530,15 @@ fn a_frames_null_pixels_are_excluded_from_the_stack_at_those_pixels_alone() {
 #[test]
 fn normalization_fits_a_masked_set_over_the_pixels_they_all_reached() {
     // A masked frame is partially covering, which sends normalization down the path that
-    // re-measures over the pixels every frame *shares* instead of trusting what each measured over
-    // its own. Those differ as soon as two frames are masked in different places: each frame's own
-    // valid pixels then reach beyond the intersection, so a gradient makes the two answers diverge.
+    // re-measures over the pixels every frame *shares* instead of each frame's own. Those differ
+    // when two frames are masked in different places and a gradient spans them.
     //
     // 1x6, holes at opposite ends, and the second frame ten times the first:
     //
     //   frame 0 = [1, 2, 3, 4, ·, ·]   valid median 2.5, MAD 1
     //   frame 1 = [·, ·, 30, 40, 50, 60]   valid median 45, MAD 10
     //
-    // Frame 0 is the reference, being the quieter of the two. Multiplicative scales frame 1 by
+    // Frame 0 is the reference, being the quieter. Multiplicative scales frame 1 by
     // `reference_median / frame_median`:
     //
     //   over the shared pixels 2 and 3, that is 3.5 / 35 = 0.1, which puts frame 1's 30..60 onto
@@ -549,8 +546,8 @@ fn normalization_fits_a_masked_set_over_the_pixels_they_all_reached() {
     //   over each frame's own valid pixels it is 2.5 / 45 ≈ 0.056, which would land pixel 2 at
     //   about 2.3 instead of 3.
     //
-    // So an exact `[1, 2, 3, 4, 5, 6]` is the fit measured over the shared pixels, and nothing else
-    // produces it: 3.5/35 rounds to the f32 0.1, and 30 … 60 times that round back to 3 … 6.
+    // So an exact `[1, 2, 3, 4, 5, 6]` is the fit over the shared pixels: 3.5/35 rounds to the
+    // f32 0.1, and 30 … 60 times that round back to 3 … 6.
     let desc = PlanarDesc::new((6, 1), ChannelLayout::Mono);
     let mut low = LinearImage::from_interleaved(desc, vec![1.0, 2.0, 3.0, 4.0, 900.0, 900.0]);
     low.set_flags(PixelFlags::of_non_finite(
@@ -575,8 +572,8 @@ fn normalization_fits_a_masked_set_over_the_pixels_they_all_reached() {
         &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     );
 
-    // With no pixel that every frame reached there is nothing to fit on, which is named rather
-    // than divided by: one frame null everywhere leaves the intersection empty.
+    // With no pixel every frame reached there is nothing to fit on, which is named, not divided
+    // by.
     let mut all_null = LinearImage::from_interleaved(desc, vec![10.0; 6]);
     all_null.set_flags(PixelFlags::of_non_finite(desc.size(), &[&[f32::NAN; 6]]));
     assert!(matches!(
@@ -595,8 +592,8 @@ fn normalization_fits_a_masked_set_over_the_pixels_they_all_reached() {
 #[test]
 fn stack_images_rejects_frames_whose_rows_run_from_opposite_ends() {
     // Rows are decoded in the order the file stored them, so a BOTTOM-UP frame and a TOP-DOWN one
-    // of the same field are upside-down relative to each other. Averaging them is meaningless, and
-    // registration cannot reconcile a mirrored field either, so the cause is named here.
+    // of the same field are upside-down relative to each other, which registration cannot
+    // reconcile; the cause is named here.
     let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
     let frame = |row_order: Option<RowOrder>| {
         let mut image = LinearImage::from_interleaved(desc, vec![1.0; 4]);
@@ -638,8 +635,8 @@ fn stack_images_rejects_frames_whose_rows_run_from_opposite_ends() {
         "a mirrored frame must be named, not averaged in"
     );
 
-    // Agreeing on either order stacks, and so does a set where a frame declares none — an
-    // undeclared order is "cannot tell", which must not reject an in-memory frame.
+    // Agreeing on either order stacks, and so does a set where a frame declares none: an
+    // undeclared order is "cannot tell", not a rejection.
     for orders in [
         [Some(RowOrder::TopDown), Some(RowOrder::TopDown)],
         [Some(RowOrder::BottomUp), Some(RowOrder::BottomUp)],
@@ -654,10 +651,10 @@ fn stack_images_rejects_frames_whose_rows_run_from_opposite_ends() {
 fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
     type Declared<'a> = Option<(f64, ScaleOrigin, Option<&'a str>)>;
 
-    // A `uint16` FITS is divided by 65535, a `float32` one holding the same ADU is taken as
-    // already normalized and divided by 1. Both present as `FitsNormalized` and agree on every
-    // other axis, and `Normalization::Global` would absorb the 65535× into its fitted gain and
-    // hand back a plausible-looking stack. FITS files from anyone but lumos record no pedestal.
+    // A `uint16` FITS is divided by 65535, a `float32` one holding the same ADU by 1. Both present
+    // as `FitsNormalized`, and `Normalization::Global` would absorb the 65535× into its fitted
+    // gain and hand back a plausible-looking stack. FITS files from anyone but lumos record no
+    // pedestal.
     let domain = |scale: f64, origin: ScaleOrigin, unit: Option<&str>| SampleDomain {
         scale,
         origin,
@@ -742,8 +739,7 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
     assert_eq!(offset.image.channel(0).pixels(), &[1.25; 4]);
 
     // The same rejection with no span to give it away: one span, two quantities. Without BUNIT
-    // these two frames are indistinguishable, and a surface brightness would be averaged with a
-    // count rate.
+    // a surface brightness would be averaged with a count rate.
     assert!(
         matches!(
             stack([
@@ -760,9 +756,9 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
         "two units on one span must be named"
     );
 
-    // A frame that states no unit cannot vouch for the ones that do, so the unit reference is the
-    // first frame to state one — frame 1 here, which is what the error must name. Comparing every
-    // frame against frame 0 alone would let this set through on frame order.
+    // A frame that states no unit cannot vouch for the ones that do, so the reference is the
+    // first frame to state one, frame 1 here. Comparing every frame against frame 0 alone would
+    // let this set through on frame order.
     assert!(
         matches!(
             combine(
@@ -790,8 +786,8 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
         "a unitless first frame must not vouch for two frames that disagree with each other"
     );
 
-    // Matching domains stack, and so does a set where a frame declares none — an undeclared span
-    // or unit is "cannot tell", which must not reject an in-memory frame.
+    // Matching domains stack, and so does a set where a frame declares none: "cannot tell" is not
+    // a rejection.
     let declared = ScaleOrigin::Declared;
     let assumed = ScaleOrigin::Assumed;
     for domains in [
@@ -1039,11 +1035,10 @@ fn stack_images_rejects_each_nonfinite_sample_class_with_location() {
 
 #[test]
 fn cancelled_combine_reports_cancellation_from_either_exit() {
-    // The chunk walk abandons the output between chunks rather than unwinding, so a cancelled
-    // run still assembles a `StackProduct` — one holding zeros wherever it stopped.
-    // `run_stacking` must report that as an error, with and without a quantization sigma on the
-    // frames. The token is swapped in after the cache is built, so this exercises the combine
-    // itself rather than the loader's own cancellation check.
+    // The chunk walk abandons the output between chunks, so a cancelled run still assembles a
+    // `StackProduct` holding zeros wherever it stopped. `run_stacking` must report that as an
+    // error, with and without a quantization sigma on the frames. The token is swapped in after
+    // the cache is built, so this exercises the combine itself, not the loader's check.
     let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
     let config = StackConfig {
         combine: Combine::Mean,
@@ -1066,8 +1061,8 @@ fn cancelled_combine_reports_cancellation_from_either_exit() {
     );
 
     for mut cache in [without_sigmas, with_sigmas] {
-        // Uncancelled, the same cache and config produce a product — so the error below is
-        // the token talking, not a combine that could never have succeeded.
+        // Uncancelled, the same cache and config produce a product, so the error below is the
+        // token's.
         config
             .combine(&cache)
             .expect("an uncancelled combine produces a product");
@@ -1641,7 +1636,7 @@ fn a_clipped_pixels_dispersion_reads_the_full_scatter() {
 #[test]
 fn requested_planes_decide_what_the_combine_allocates() {
     // Every ancillary plane is a full image-sized allocation the reducer writes per pixel, so
-    // "not requested" has to mean "never built" rather than "built and dropped".
+    // "not requested" must mean "never built".
     let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
     let frames = || {
         (0..6)
@@ -1677,9 +1672,8 @@ fn requested_planes_decide_what_the_combine_allocates() {
     });
     assert!(standard.inverse_variance.is_some() && standard.dispersion.is_none());
 
-    // A median is not a linear combination, so its variance plane is absent even though the
-    // request asked for it — and is never allocated, not allocated and cleared. It weighs no
-    // frame, whatever the weighting, so its weight is a count.
+    // A median is not a linear combination, so its variance plane is absent even when requested,
+    // and never allocated. It weighs no frame, so its weight is a count.
     let median = stack(StackConfig {
         combine: Combine::Median,
         quality: QualityPlanes::ALL,
@@ -1719,9 +1713,9 @@ fn requested_planes_decide_what_the_combine_allocates() {
 #[test]
 fn coverage_keeps_real_values_from_sigma_rejection_at_sparse_edges() {
     // An edge covered by 2/5 frames. Without coverage the 3 zero border-fills dominate SigmaClip
-    // (median 0) and reject the real 0.125 values → a dark edge. Coverage excludes the fills, so
-    // only the 2 real frames combine: 0.125. Without coverage maps a plain mean takes the fills in:
-    // 0.25/5.
+    // (median 0) and reject the real 0.125 values, a dark edge. Coverage excludes the fills, so
+    // only the 2 real frames combine: 0.125. A plain mean without coverage maps takes the fills
+    // in: 0.25/5.
     let desc = PlanarDesc::new((1, 1), ChannelLayout::Mono);
     let frames: Vec<StackFrame> = [0.125, 0.125, 0.0, 0.0, 0.0]
         .iter()
@@ -2188,8 +2182,7 @@ fn median_quality_uses_equal_weights_and_has_no_variance() {
 
 #[test]
 fn disk_backed_stack_combines_via_mmap() {
-    // Force the disk tier (1-byte memory budget) so the full chunked combine reads
-    // memory-mapped `Plane`s: mean(10, 20, 30) = 20 at every pixel.
+    // Force the disk tier (1-byte memory budget): mean(10, 20, 30) = 20 at every pixel.
     let temp_dir = TempDir::new("lumos_disk_stack_combine_test");
 
     let desc = PlanarDesc::new((4, 4), ChannelLayout::Mono);

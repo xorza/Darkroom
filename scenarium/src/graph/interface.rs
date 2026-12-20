@@ -24,34 +24,32 @@ use crate::decl::ports::{EventDecl, InputDecl, Numbered, OutputDecl, Ports, chec
 use crate::graph::node::Boundary;
 use crate::identity::PortId;
 
-/// The ports a compound shows, each a declaration under its id. An interface port's declaration
-/// is that of the port that made it, so a const-only input, a picker and an enum are exposed as
-/// they are, and a port's type is held as its declaration, so no edit inside the compound
-/// retypes the wires on its instances.
+/// The ports a compound shows, each a declaration under its id. A port keeps the declaration of
+/// the port that made it, so a const-only input, a picker and an enum are exposed as they are and
+/// no edit inside the compound retypes the wires on its instances.
 ///
-/// Held to the rules a func's ports pass ([`Ports::check`]), apart from the one that an output is
-/// never `Any`: a port made from an `Any` input is an `Any` output of the `Inputs` node.
-/// Immutable and built by [`Self::checked`] alone, so what it derives, the ports its two boundary
-/// nodes show, is never stale; the file and equality hold the ports alone.
+/// Held to the rules a func's ports pass ([`Ports::check`]), apart from an output never being
+/// `Any`: a port made from an `Any` input is an `Any` output of the `Inputs` node. Immutable and
+/// built by [`Self::checked`] alone, so the ports its boundary nodes derive are never stale; the
+/// file and equality hold the ports alone.
 #[derive(Clone, Debug)]
 pub struct Interface {
     ports: Ports,
     event_ports: EventPorts,
-    /// The ports of the `Inputs` node: each interface input as an output of its type.
+    /// The `Inputs` node's ports: each interface input as an output of its type.
     inputs_node: Ports,
-    /// The ports of the `Outputs` node: each interface output as an optional input, so an
-    /// unwired one leaves the instance's output unbound.
+    /// The `Outputs` node's ports: each interface output as an optional input, so an unwired one
+    /// leaves the instance's output unbound.
     outputs_node: Ports,
     /// The events the `Inputs` node fires: the trigger under [`Self::TRIGGER_EVENT`], or none.
     inputs_node_events: Option<Numbered<EventDecl>>,
 }
 
-/// The events an interface fires, each under an id unique among them, and its one trigger, if
-/// any.
+/// The events an interface fires, each under a unique id, and its one trigger, if any.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventPorts {
-    /// What an instance fires and the `Outputs` node shows as triggers inside.
+    /// What an instance fires, shown as triggers on the `Outputs` node.
     pub events: Vec<Numbered<EventDecl>>,
     /// The instance's own trigger, which the `Inputs` node fires as an event inside.
     pub trigger: Option<EventDecl>,
@@ -72,8 +70,7 @@ struct InterfaceRepr<'a> {
 }
 
 impl Interface {
-    /// The id the `Inputs` node fires the trigger under, its one event: the trigger needs no id
-    /// of its own, as an interface has one at most.
+    /// The id the `Inputs` node fires the trigger under; the trigger needs no id of its own.
     pub const TRIGGER_EVENT: PortId = PortId::new(1);
 
     /// # Panics
@@ -85,7 +82,7 @@ impl Interface {
         }
     }
 
-    /// The interface of `ports`, or why they are none: what [`Ports::check`] refuses.
+    /// Refuses what [`Ports::check`] refuses.
     pub fn checked(ports: Ports) -> Result<Self, PortsError> {
         ports.check()?;
         let inputs_node = Ports {
@@ -129,8 +126,7 @@ impl Interface {
         })
     }
 
-    /// This interface with `event_ports` for its events and trigger, or why they are none: an
-    /// event id twice.
+    /// This interface with `event_ports`, refused for an event id twice.
     pub fn with_event_ports(self, event_ports: EventPorts) -> Result<Self, PortsError> {
         event_ports.check()?;
         let inputs_node_events = event_ports
@@ -144,17 +140,14 @@ impl Interface {
         })
     }
 
-    /// The events and the trigger the interface carries.
     pub const fn event_ports(&self) -> &EventPorts {
         &self.event_ports
     }
 
-    /// What an instance fires.
     pub fn events(&self) -> &[Numbered<EventDecl>] {
         &self.event_ports.events
     }
 
-    /// The instance's own trigger.
     pub const fn trigger(&self) -> Option<&EventDecl> {
         self.event_ports.trigger.as_ref()
     }
@@ -164,7 +157,6 @@ impl Interface {
         self.inputs_node_events.as_slice()
     }
 
-    /// The ports an instance shows.
     pub const fn ports(&self) -> &Ports {
         &self.ports
     }
@@ -177,7 +169,7 @@ impl Interface {
         &self.ports.outputs
     }
 
-    /// The ports the boundary node on `side` shows: the interface from inside the compound.
+    /// The ports the boundary node on `side` shows, the interface from inside the compound.
     pub const fn boundary_ports(&self, side: Boundary) -> &Ports {
         match side {
             Boundary::Inputs => &self.inputs_node,
@@ -187,7 +179,6 @@ impl Interface {
 }
 
 impl Default for Interface {
-    /// The interface of no ports.
     fn default() -> Self {
         Self::new(Ports::default())
     }
@@ -213,8 +204,7 @@ impl Serialize for Interface {
 }
 
 impl<'de> Deserialize<'de> for Interface {
-    /// Decoded as the ports it holds and checked as [`Self::checked`] checks them, so a file
-    /// cannot give two ports one id.
+    /// Checked as [`Self::checked`] checks, so a file cannot give two ports one id.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let InterfaceRepr { ports, event_ports } = InterfaceRepr::deserialize(deserializer)?;
         Self::checked(ports.into_owned())
@@ -256,7 +246,8 @@ mod tests {
         Ports { inputs, outputs }
     }
 
-    /// The rules a func's ports pass: an id unique on its side, and a default its input takes. An input and an output may share an id, as a func's input 1 and output 1 do.
+    /// The rules a func's ports pass: an id unique on its side, and a default its input takes. An
+    /// input and an output may share an id, as a func's input 1 and output 1 do.
     #[test]
     fn checked_refuses_what_a_func_refuses() {
         assert_eq!(
@@ -279,8 +270,7 @@ mod tests {
     }
 
     /// The `Inputs` node shows each interface input as an output of its id, name, type and
-    /// description, and the `Outputs` node each interface output as an optional input of the
-    /// same, with no default.
+    /// description; the `Outputs` node each interface output as an optional input, no default.
     #[test]
     fn each_boundary_node_mirrors_the_ports() {
         let required = Numbered::new(
@@ -313,9 +303,8 @@ mod tests {
         );
     }
 
-    /// A round trip keeps every port, a file input's kind and mode included, and a document that
-    /// repeats a port id is refused at decode rather than loaded with two ports no edit can tell
-    /// apart.
+    /// A round trip keeps every port, a file input's kind and mode included, and a document
+    /// repeating a port id is refused at decode.
     #[test]
     fn an_interface_round_trips_and_a_shared_id_is_refused() {
         let image = Numbered::new(
@@ -346,8 +335,8 @@ mod tests {
         );
     }
 
-    /// An interface's events are held to one id each, round-trip with its ports and its trigger,
-    /// and count in its equality; the `Inputs` node fires the trigger under the one id it takes.
+    /// Events hold one id each, round-trip with the ports and trigger, and count in equality; the
+    /// `Inputs` node fires the trigger under the one id it takes.
     #[test]
     fn events_and_the_trigger_round_trip_and_events_hold_their_ids_apart() {
         use crate::decl::ports::EventDecl;

@@ -2,9 +2,9 @@
 //!
 //! A reused [`StarDetector`] recycles a fixed set of image-sized scratch buffers through its
 //! [`DetectionResources`]. The planner charges [`DetectionResources::heap_bytes`] for it, from the
-//! pool's peak counts, which only means anything while they match what the pool holds:
-//! [`WORKING_SET`] pins the pool, and the counts are checked against the pin. That the detector's
-//! heap stays the same from frame to frame is the `memory_budget` integration test's.
+//! pool's peak counts, which mean something only while they match what the pool holds:
+//! [`WORKING_SET`] pins the pool, and the counts are checked against the pin. That the heap stays
+//! the same from frame to frame is the `memory_budget` integration test's.
 //!
 //! [`StarDetector`]: crate::star_detection::star_detector::StarDetector
 //! [`DetectionResources`]: crate::star_detection::resources::DetectionResources
@@ -23,18 +23,17 @@ use crate::star_detection::star_detector::StarDetector;
 use common::USize2;
 
 /// The detection working set at its high-water mark over every preset: the buffers the pool holds
-/// at rest once every stage has run and returned its scratch. Because buffers are recycled across
-/// stages, this is the *peak concurrent* demand, not the sum of all acquisitions. Pinned exactly so
-/// any change to the pipeline's concurrent buffer demand surfaces here for review rather than
-/// silently growing peak heap.
+/// at rest once every stage has run and returned its scratch. Buffers are recycled across stages,
+/// so this is the *peak concurrent* demand, not the sum of all acquisitions. Pinned exactly so a
+/// change in concurrent buffer demand surfaces here for review.
 const WORKING_SET: BufferCounts = BufferCounts {
     floats: 2,
     bitmasks: 3,
     surfaces: 2,
 };
 
-/// The bitmask a frame with pixels of no data adds to [`WORKING_SET`], which these synthetic fields
-/// do not carry.
+/// The bitmask a frame with pixels of no data adds to [`WORKING_SET`]; these synthetic fields
+/// carry none.
 const NO_DATA_MASK: usize = 1;
 
 /// A stage that grows its scratch fails [`warmed_pool_holds_the_pinned_working_set`] first, and
@@ -68,8 +67,8 @@ fn pinned_working_set_matches_what_the_memory_planner_charges() {
 
 /// A detector's pool, warmed on two fields so every content-dependent stage has run, holds
 /// [`WORKING_SET`] at most over every preset, and that under some preset: the presets differ in the
-/// stages that hold planes — the iterative background refinement, the FWHM estimate's extra
-/// detection, the multi-threshold deblender.
+/// stages that hold planes (the iterative background refinement, the FWHM estimate's extra
+/// detection, the multi-threshold deblender).
 #[test]
 fn warmed_pool_holds_the_pinned_working_set() {
     let size = USize2::new(128, 128);

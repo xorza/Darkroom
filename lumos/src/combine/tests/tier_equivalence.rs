@@ -1,6 +1,6 @@
 //! Whether the tier a budget selects changes the combine: the disk (spill + mmap) and in-memory
-//! tiers must combine the same frames into an identical master. This exercises the file loader
-//! that the in-memory `stack_images` bypasses.
+//! tiers must combine the same frames into an identical master, through the file loader that
+//! `stack_images` bypasses.
 //!
 //! The budget accounting itself is `memory::tests::a_plan_never_overshoots_its_budget`; the live
 //! heap a run holds is measured by the `memory_budget` integration test.
@@ -20,7 +20,6 @@ use crate::io::load_ctx::LoadCtx;
 use crate::progress::progress_monitor::ProgressMonitor;
 use common::USize2;
 
-/// Write a spatially-uniform 16-bit FITS frame (`value` in every pixel) to `path`.
 fn write_const_fits(path: &Path, size: USize2, value: u16) {
     let image = Image::from_u16(
         vec![size.width, size.height],
@@ -35,16 +34,16 @@ fn write_const_fits(path: &Path, size: USize2, value: u16) {
 }
 
 /// The spill tier (`memory_override = 1`) and the resident tier (`u64::MAX`) must combine the same
-/// frames into the same master, and that master must equal the plain mean of the frames — verified
-/// through the loader itself, so FITS normalization can't skew the expectation.
+/// frames into the same master, equal to the plain mean of the frames, verified through the
+/// loader itself so FITS normalization can't skew the expectation.
 #[test]
 fn disk_and_memory_tiers_produce_identical_masters() {
     let dir = TempDir::new("lumos_mem_tier_test");
     let size = USize2::new(24, 24);
     let n = 6usize;
 
-    // Distinct per-frame constant → a spatially-uniform master bracketed by the frame values, so a
-    // per-frame or per-tier bug shows up as a non-uniform or mis-averaged plane.
+    // Distinct per-frame constants give a uniform master bracketed by the frame values, so a
+    // per-frame or per-tier bug shows as a non-uniform or mis-averaged plane.
     let values: Vec<u16> = (0..n).map(|i| 10_000 + i as u16 * 5_000).collect();
     let paths: Vec<PathBuf> = values
         .iter()
@@ -90,8 +89,8 @@ fn disk_and_memory_tiers_produce_identical_masters() {
         "uniform per-frame inputs must yield a uniform master, got a varying plane"
     );
 
-    // Expected = mean of each frame's normalized constant, read back through the same loader (so
-    // the check is independent of how FITS maps u16 → f32). Mean(None) must reproduce it exactly.
+    // Expected = mean of each frame's normalized constant, read back through the same loader, so
+    // the check is independent of how FITS maps u16 → f32. Mean(None) must reproduce it exactly.
     let per_frame: Vec<f32> = paths
         .iter()
         .map(|p| LoadCtx::default().linear(p).unwrap().channel(0).pixels()[0])

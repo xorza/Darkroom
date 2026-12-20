@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Which temperature a dark was matched to a frame on: the sensor's, where both state it, else the
 /// camera body's, which some makers record instead — Canon, Kodak, Leica, Pentax, Samsung.
 ///
-/// A body reads warmer than its sensor and lags it, so a match on it is the weaker check; the
-/// outcome says which one was made.
+/// A body reads warmer than its sensor and lags it, so a match on it is the weaker check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TemperatureSource {
     /// The sensor's temperature: a cooled camera's, or a maker note's sensor reading.

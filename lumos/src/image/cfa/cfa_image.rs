@@ -1,5 +1,5 @@
-//! [`CfaImage`]: a sensor's single-channel mosaic before demosaicing, and what a peek at its
-//! file says about it.
+//! [`CfaImage`]: a sensor's single-channel mosaic before demosaicing, and what a peek at its file
+//! says about it.
 
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::path::Path;
@@ -29,7 +29,7 @@ use crate::io::error::WriteError;
 use crate::io::fits;
 use glam::USizeVec2;
 
-/// Raw CFA image: one channel of sensor data under a color filter pattern, before demosaicing.
+/// Raw CFA image: one channel of sensor data under a color filter pattern.
 pub type CfaImage = Frame<MosaicPlane>;
 
 /// [`CfaImage::data_mut_with_gain`]: the samples, and the flat gain beside them.
@@ -40,15 +40,15 @@ pub(crate) struct MosaicEdit<'a> {
 }
 
 impl Frame<MosaicPlane> {
-    /// Write the image, a sensor-domain image, to `path` as a checksummed floating-point FITS
-    /// file, with its flags in a `LUMFLAGS` extension when they hold more than the NaN of a sample
-    /// with no data; [`LoadCtx::cfa`](crate::LoadCtx::cfa) reads it back.
+    /// Write the image to `path` as a checksummed floating-point FITS file, with its flags in a
+    /// `LUMFLAGS` extension when they hold more than the NaN of a sample with no data;
+    /// [`LoadCtx::cfa`](crate::LoadCtx::cfa) reads it back.
     pub fn write_fits(&self, path: impl AsRef<Path>) -> Result<(), WriteError> {
         fits::cfa::save(path.as_ref(), self)
     }
 
     /// OR `flags` into every pixel whose row-major index satisfies `holds`, creating the flag
-    /// plane when the image has none and some pixel does.
+    /// plane when needed.
     pub(crate) fn add_flags_where(
         &mut self,
         flags: QualityFlags,
@@ -72,8 +72,7 @@ impl Frame<MosaicPlane> {
         }
     }
 
-    /// OR `flags` into the pixels at `idxs`, creating the flag plane when the image has none
-    /// and some index is given.
+    /// OR `flags` into the pixels at `idxs`, creating the flag plane when needed.
     pub(crate) fn add_flags_at(&mut self, flags: QualityFlags, idxs: &[usize]) {
         let size = self.size();
         match &mut self.flags {
@@ -85,7 +84,7 @@ impl Frame<MosaicPlane> {
         }
     }
 
-    /// Create an in-memory sensor image whose CFA classification is supplied by the caller.
+    /// An in-memory sensor image whose CFA classification the caller supplies.
     ///
     /// # Panics
     /// When `data` holds no pixel, or has a side past [`MAX_SIDE`](crate::frame_desc::MAX_SIDE).
@@ -93,13 +92,11 @@ impl Frame<MosaicPlane> {
         Self::of(MosaicPlane { data, cfa_type }, metadata)
     }
 
-    /// The samples, row-major.
     pub const fn data(&self) -> &Buffer2<f32> {
         &self.samples.data
     }
 
-    /// The samples to edit beside the flat gain that divided them: a split borrow, so an edit
-    /// that reads the gain copies nothing of it.
+    /// The samples to edit beside the flat gain that divided them: a split borrow.
     pub(crate) const fn data_mut_with_gain(&mut self) -> MosaicEdit<'_> {
         MosaicEdit {
             data: &mut self.samples.data,
@@ -107,12 +104,10 @@ impl Frame<MosaicPlane> {
         }
     }
 
-    /// The samples, mutably: calibration's arithmetic on the mosaic.
     pub(crate) const fn data_mut(&mut self) -> &mut Buffer2<f32> {
         &mut self.samples.data
     }
 
-    /// The sensor pattern the samples lie under.
     pub const fn cfa_type(&self) -> CfaType {
         self.samples.cfa_type
     }
@@ -122,16 +117,15 @@ impl Frame<MosaicPlane> {
     /// The demosaic reads a neighbourhood, so whatever sits under a null reaches output pixels the
     /// mask does not cover. The resampler normalizes by the weight of the taps that hold data
     /// (`resample::flagged_sources`), but an adaptive kernel like RCD or Markesteijn has no such
-    /// weights. The decoder's frame-median fill would spread a value with no local meaning; a
-    /// same-color neighbour median spreads a plausible one, so what escapes the mask is
-    /// interpolation error rather than fabrication.
+    /// weights. A same-color neighbour median spreads a plausible value where the decoder's
+    /// frame-median fill would spread one with no local meaning.
     ///
     /// The same repair a `DefectMap` applies to hot and cold pixels, through the same neighbour
-    /// search — mask included, so a null is never repaired from another null, nor from a value
-    /// another repair made. Each repaired null is flagged
-    /// [`QualityFlags::REPAIRED`] beside its `NO_DATA`, and a null already flagged so is left as
-    /// it is. Calibration owns the repair and runs it once its arithmetic is done, so a pixel a
-    /// master left without a measurement holds a fill, not a difference against a bound.
+    /// search, mask included, so a null is never repaired from another null or from a value
+    /// another repair made. Each repaired null is flagged [`QualityFlags::REPAIRED`] beside its
+    /// `NO_DATA`, and a null already flagged so is left as it is. Calibration runs it once its
+    /// arithmetic is done, so a pixel a master left without a measurement holds a fill, not a
+    /// difference against a bound.
     pub(crate) fn repair_nulls(&mut self) {
         let Some(nulls) = self.unrepaired_nulls() else {
             return;
@@ -141,15 +135,14 @@ impl Frame<MosaicPlane> {
     }
 
     /// [`Self::repair_nulls`] where `unmeasured` already covers every pixel no repair may read:
-    /// the [`Self::unmeasured_mask`] calibration built, and grew by the defects it repaired.
+    /// the [`Self::unmeasured_mask`] calibration built, grown by the defects it repaired.
     pub(crate) fn repair_nulls_within(&mut self, unmeasured: &BitBuffer2) {
         if let Some(nulls) = self.unrepaired_nulls() {
             self.repair_nulls_at(&nulls, unmeasured);
         }
     }
 
-    /// The pixels no repair may read: every null and every pixel a repair made; `None` for a frame
-    /// that holds neither.
+    /// The pixels no repair may read: every null and every pixel a repair made; `None` if neither.
     pub(crate) fn unmeasured_mask(&self) -> Option<BitBuffer2> {
         let unmeasured = QualityFlags::NO_DATA.union(QualityFlags::REPAIRED);
         self.flags()
@@ -157,7 +150,6 @@ impl Frame<MosaicPlane> {
             .map(|flags| flags.mask_of(unmeasured))
     }
 
-    /// The nulls no repair has filled yet; `None` for a frame that holds none.
     fn unrepaired_nulls(&self) -> Option<BitBuffer2> {
         let bytes = self
             .flags()
@@ -171,9 +163,9 @@ impl Frame<MosaicPlane> {
         (nulls.count_ones() > 0).then_some(nulls)
     }
 
-    /// Fill each of `nulls` from its same-color neighbours outside `unmeasured`, and flag it
+    /// Fill each of `nulls` from its same-color neighbours outside `unmeasured` and flag it
     /// [`QualityFlags::REPAIRED`]; a null with no such neighbour stays a null. The mask keeps every
-    /// null out of every repair, so the order of the repairs is free.
+    /// null out of every repair, so the repairs' order is free.
     fn repair_nulls_at(&mut self, nulls: &BitBuffer2, unmeasured: &BitBuffer2) {
         let lattice = CfaLattice::new(&self.samples.cfa_type);
         let size = self.size();
@@ -206,14 +198,14 @@ impl Frame<MosaicPlane> {
             mosaic_noise.is_some(),
             self.samples.cfa_type.mosaic().is_some()
         );
-        // Calibration repairs a light's nulls, and this leaves those alone; it repairs the rest: a
-        // frame no calibration touched, or one read back from a file, which holds the decoder's
+        // Calibration repairs a light's nulls and this leaves those alone; it repairs the rest, in
+        // a frame no calibration touched or one read back from a file, which hold the decoder's
         // fill under each null.
         self.repair_nulls();
         let cfa_type = self.samples.cfa_type;
         let demosaic = Demosaic::of(cfa_type, passes);
         // Interpolation correlates neighbouring samples, which hides part of their noise from any
-        // later measurement, and mixes them, so one step's σ no longer bounds any of them. A mono
+        // later measurement and mixes them, so one step's σ no longer bounds any of them. A mono
         // sensor's samples pass through untouched and keep it.
         let mut metadata = self.metadata;
         if let Some(provenance) = metadata.derived.provenance_mut() {
@@ -224,24 +216,24 @@ impl Frame<MosaicPlane> {
             metadata.derived.after_interpolation(mosaic_noise);
         }
         // The direction decisions compare neighbours of different colors, so the kernels balance
-        // the colors by these gains as they read and take them back out as they write (see
-        // `tiled`). Relative to green, so the samples keep the sensor's balance.
+        // the colors by these gains as they read and take them out as they write (see `tiled`).
+        // Relative to green, so the samples keep the sensor's balance.
         let gains = (cfa_type != CfaType::Mono)
             .then_some(metadata.header.camera_white_balance)
             .flatten()
             .map_or([1.0; 3], |[red, green, blue, _]| {
                 [red / green, 1.0, blue / green]
             });
-        // A photosite whose value measured nothing — a null, a defect, a hit — holds its
-        // same-color neighbours' value by now, from `repair_nulls` above, the defect correction
-        // and the cosmic-ray in-painting, so the demosaic reads an estimate there as it reads one
-        // for every color a photosite lacks. Those flags stay at their own extent, as Siril,
-        // PixInsight's CosmeticCorrection and dcraw's `.badpixels` repair before the demosaic and
-        // take the result as data; grown by the demosaic's reach, a few percent of warm pixels
-        // would flag every pixel. A bound, saturated or at the flat's floor, is not repaired, and
-        // spreads as far as the demosaic reads. So does a photosite no repair could fill, every
-        // neighbour of its color masked around it: its value measures nothing, and every pixel
-        // the demosaic reads it into is `NO_DATA`.
+        // A photosite whose value measured nothing (a null, a defect, a hit) holds its same-color
+        // neighbours' value by now, from `repair_nulls`, the defect correction and the cosmic-ray
+        // in-painting, so the demosaic reads an estimate there as it does for every color a
+        // photosite lacks. Those flags stay at their own extent, as Siril, PixInsight's
+        // CosmeticCorrection and dcraw's `.badpixels` repair before the demosaic and take the
+        // result as data; grown by the demosaic's reach, a few percent of warm pixels would flag
+        // every pixel. A bound, saturated or at the flat's floor, is not repaired and spreads as
+        // far as the demosaic reads. So does a photosite no repair could fill, every neighbour of
+        // its color masked around it: it measures nothing, and every pixel the demosaic reads it
+        // into is `NO_DATA`.
         let mut flags = self.flags;
         if let Some(flags) = &mut flags {
             let unrepaired = |byte: u8| {
@@ -278,16 +270,16 @@ impl Frame<MosaicPlane> {
 
     /// A plane to register this mosaic on, as Siril registers CFA frames for its CFA drizzle
     /// (`interpolate_nongreen`): each green photosite as it is, and every other filled from the
-    /// green photosites of its 3×3 neighbourhood, weighed 1 beside it and 1/√2 on a diagonal. On
-    /// a Bayer mosaic that is the mean of its four green neighbours, on X-Trans of the hexagon's.
-    /// Stars are measured on green alone, at its full resolution, with no color interpolated
-    /// across an edge as a demosaic would.
+    /// green photosites of its 3×3 neighbourhood, weighed 1 beside it and 1/√2 on a diagonal. On a
+    /// Bayer mosaic that is the mean of its four green neighbours, on X-Trans of the hexagon's.
+    /// Stars are measured on green alone at its full resolution, with no color interpolated across
+    /// an edge as a demosaic would.
     ///
     /// A filled photosite carries the flags of the greens it was filled from, but a repaired
-    /// green's own: its value is an estimate the fill reads as the demosaic reads it, and its
-    /// flags stay on it as `Self::demosaic` keeps them. One with no green neighbour, which only a frame narrower than its pattern has, keeps its own sample and
-    /// flags. A mono frame is its own proxy, its metadata whole: nothing was filled, so its
-    /// quantization step and flat gain still hold.
+    /// green's own: its value is an estimate, and its flags stay on it as `Self::demosaic` keeps
+    /// them. One with no green neighbour, which only a frame narrower than its pattern has, keeps
+    /// its own sample and flags. A mono frame is its own proxy, its metadata whole: nothing was
+    /// filled, so its quantization step and flat gain still hold.
     pub fn green_proxy(&self) -> LinearImage {
         const GREEN: usize = CfaColor::Green.idx();
         let size = self.size();

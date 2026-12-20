@@ -1,18 +1,16 @@
 //! Collapse and Expand: a selection turned into a new compound and one node of it, and one
 //! instance's nodes put back in its graph.
 //!
-//! - **Collapse and Expand are each a plan lowered to ordinary requests**: a new definition,
-//!   graph edits inside it and in the graph around it, raised in one batch so they land as one
-//!   history entry. As Blender's Make Group and Ungroup. Refused: a step of their own, which
-//!   would repeat what adding, removing and wiring nodes already record.
+//! - **Collapse and Expand are each a plan lowered to ordinary requests**, raised in one batch so
+//!   they land as one history entry. As Blender's Make Group and Ungroup. Refused: a step of
+//!   their own, which would repeat what adding, removing and wiring nodes already record.
 //! - **One port per source a crossing wire reads, of the source's type**, and one per inside
-//!   output an outside consumer reads: several inputs that share a source share its port, and
-//!   the source's type is one each of them admitted.
+//!   output an outside consumer reads: inputs that share a source share its port.
 //! - **A collapse is refused when the selection would feed itself**: a wire leaves it and a later
 //!   one returns, through a node the refusal names. Refused: collapsing anyway, which leaves a
 //!   graph no compile accepts.
-//! - **A collapse keeps the nodes' ids** inside the new definition, a graph of its own; an expand
-//!   mints fresh ones, as its nodes join a graph that may hold them already.
+//! - **A collapse keeps the nodes' ids** inside the new definition; an expand mints fresh ones,
+//!   as its nodes join a graph that may hold them already.
 //! - **Collapse and Expand are inverses**, as Blender's Make Group and Ungroup and ComfyUI's
 //!   convert and unpack.
 
@@ -36,41 +34,33 @@ use crate::core::edit::fragment::Fragment;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 
-/// How far left of the selection the new definition's `Inputs` node sits, and right its
-/// `Outputs`, in canvas units.
+/// How far left of the selection the new `Inputs` node sits, and right its `Outputs`, in canvas
+/// units.
 const BOUNDARY_GAP: f32 = 240.0;
 
 /// Why a selection does not collapse.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub(crate) enum CollapseRefusal {
-    /// A wire leaves the selection and a later one returns through `name`: the new instance
-    /// would feed itself.
     #[error("the selection would feed itself through {name:?}")]
     FeedsItself { node: NodeId, name: String },
-    /// An event subscription joins a node of the selection and one outside it, which a collapse,
-    /// making data ports alone, does not carry.
+    /// A subscription joins a node of the selection and one outside it; a collapse makes data
+    /// ports alone.
     #[error("{name:?} is subscribed across the selection's edge")]
     SubscriptionCrosses { node: NodeId, name: String },
-    /// The graph follows the library or is locked: a collapse would add the new compound and
-    /// have every edit of the graph refused.
+    /// The graph follows the library or is locked.
     #[error("{}", EditRefusal::ReadOnly { why: *why })]
     ReadOnly { why: ReadOnly },
 }
 
-/// What a collapse raises, in order: the new definition, the edits that fill it, and the edits
-/// of the graph around the selection.
 #[derive(Debug)]
 pub(crate) struct Collapse {
     pub(crate) compound: NewCompound,
-    /// Edits of the new definition's graph.
     pub(crate) inside: Vec<GraphIntent>,
-    /// Edits of the graph the selection is in.
     pub(crate) outside: Vec<GraphIntent>,
 }
 
 impl Collapse {
-    /// Queue this collapse of `graph` on `queue`, in the order it lands: one batch, so one
-    /// history entry.
+    /// Queue this collapse of `graph` on `queue` as one batch, so one history entry.
     pub(crate) fn queue(self, graph: GraphId, queue: &mut DocumentQueue) {
         let inner = GraphId::Compound(self.compound.id);
         queue.push_compound(CompoundIntent::Add(Box::new(self.compound)));
@@ -79,18 +69,16 @@ impl Collapse {
     }
 }
 
-/// One port of the new interface: where it reads from or feeds, and the ports on the other side.
+/// One port of the new interface.
 #[derive(Debug)]
 struct Crossing {
-    /// The output the crossing wires read.
     source: OutputPort,
-    /// The inputs they feed.
     consumers: Vec<InputPort>,
 }
 
-/// Plan collapsing the graph nodes of `selection` in `graph` of `document` into a new compound
-/// and one instance of it; `None` when the selection holds no graph node. A boundary node and a
-/// ghost node in the selection stay where they are.
+/// Plan collapsing the graph nodes of `selection` in `graph` into a new compound and one instance
+/// of it; `None` when the selection holds no graph node. A boundary node and a ghost node in the
+/// selection stay where they are.
 pub(crate) fn collapse(
     document: &Document,
     graph: GraphId,
@@ -139,7 +127,6 @@ pub(crate) fn collapse(
         }));
     }
 
-    // The crossing wires, grouped by the output they read, in the graph's binding order.
     let mut incoming: Vec<Crossing> = Vec::new();
     let mut outgoing: Vec<Crossing> = Vec::new();
     for (input, binding) in held.wiring().bindings() {
@@ -300,9 +287,9 @@ pub(crate) fn collapse(
 }
 
 /// The edits of `graph` that put the nodes of `instance`'s compound back in its place, under
-/// fresh ids, wired as the instance was: each input the instance's own binding fed takes that
-/// binding, and each consumer of an instance output reads what fed the `Outputs` node there. The
-/// boundary nodes stay behind, and the definition stays in the document.
+/// fresh ids, wired as the instance was: each input the instance's binding fed takes that
+/// binding, and each consumer of an instance output reads what fed the `Outputs` node. The
+/// boundary nodes and the definition stay.
 ///
 /// # Panics
 /// If `graph` holds no instance `instance`.
@@ -340,7 +327,6 @@ pub(crate) fn expand(
                 .cloned()
         });
     }
-    // Fresh ids in the fragment's node order, so the outputs below follow the nodes.
     let fresh: HashMap<NodeId, NodeId> = fragment
         .node_ids()
         .map(|node_id| (node_id, NodeId::unique()))
@@ -364,7 +350,6 @@ pub(crate) fn expand(
     let centroid = poss.iter().copied().sum::<Vec2>() / poss.len() as f32;
     let at = document.view(graph).node_placements[&instance].pos;
     let mut intents = fragment.into_intents(at - centroid);
-    // The selection the fragment raises comes last; keep it so.
     let selection = intents.pop();
     intents.insert(0, GraphIntent::RemoveNode { node_id: instance });
     let fed: BTreeMap<PortId, Binding> = definition
@@ -388,7 +373,6 @@ pub(crate) fn expand(
     intents
 }
 
-/// `binding` with a wire's source under its fresh id.
 fn remapped(binding: &Binding, fresh: &HashMap<NodeId, NodeId>) -> Binding {
     match binding {
         Binding::Wire(source) => Binding::Wire(OutputPort::new(
@@ -403,8 +387,8 @@ fn remapped(binding: &Binding, fresh: &HashMap<NodeId, NodeId>) -> Binding {
 }
 
 /// A node outside `inside` that both reads a node of it and feeds one, through any path of
-/// wires in `graph`: the node between a wire that leaves the selection and a later one that
-/// returns. The least such id, so a refusal names the same node each time.
+/// wires: the node between a wire that leaves the selection and a later one that returns. The
+/// least such id, so a refusal names the same node each time.
 fn feeds_itself(document: &Document, graph: GraphId, inside: &BTreeSet<NodeId>) -> Option<NodeId> {
     let held = document.graphs.graph(graph);
     let mut consumers: HashMap<NodeId, Vec<NodeId>> = HashMap::new();

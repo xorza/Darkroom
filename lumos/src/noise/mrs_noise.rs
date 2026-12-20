@@ -36,8 +36,7 @@ const START: Convergence = Convergence {
     iterations: 10,
 };
 /// The least share of the analysed pixels an MRS estimate stands on, one in this many, as
-/// PixInsight's noise evaluation requires 1%; below it, or with no convergence, the k-σ estimate
-/// stands instead.
+/// PixInsight requires 1%; below it, or with no convergence, the k-σ estimate stands.
 const MIN_NOISE_SHARE: usize = 100;
 /// What an iterated 3σ clip reads for a Gaussian of unit σ: the fixed point of
 /// `s = √(1 − 2cφ(c)/(2Φ(c) − 1))` at `c = 3s`, the variance of a normal truncated at `±c`,
@@ -55,9 +54,9 @@ const MARGIN: usize = 32;
 /// next smooth in f32, and the first layer and the significance in f64.
 const TILE_BYTES_PER_PIXEL: usize = 3 * size_of::<f32>() + 2 * size_of::<f64>();
 
-/// The planes one tile's transform works in, kept by a worker from one tile to the next: the
-/// image, the smooth and the next smooth, the first layer and the significance, and the row each
-/// smoothing step convolves its columns into. Each tile refills them at its own region's size.
+/// The planes one tile's transform works in, kept by a worker across tiles and refilled at each
+/// region's size: the image, the smooth and the next smooth, the first layer, the significance, and
+/// the row each smoothing step convolves its columns into.
 #[derive(Debug)]
 struct TileScratch {
     image: Buffer2<f32>,
@@ -69,9 +68,8 @@ struct TileScratch {
 }
 
 impl TileScratch {
-    /// Empty planes with room for regions of up to `pixels` and rows of up to `width`, made whole
-    /// at once: a plane that grew from a smaller region to a larger one would keep twice the
-    /// smaller, past its price.
+    /// Empty planes with room for regions of up to `pixels` and rows of up to `width`, allocated at
+    /// once: a plane grown from a smaller region would keep twice the smaller.
     fn with_room(pixels: usize, width: usize) -> Self {
         let plane = || Buffer2::new((0, 0), Vec::with_capacity(pixels));
         Self {
@@ -85,10 +83,9 @@ impl TileScratch {
     }
 }
 
-/// The analysed pixels, one column for each figure, so that a pass of the support iteration reads
-/// only the columns it tests and sums: each pixel's row-major index in the image, its first detail
-/// layer, its largest layer significance `max_j |w_j|/σ_j`, and the image minus the smooth
-/// residual.
+/// The analysed pixels, one column per figure so a pass reads only the columns it needs: row-major
+/// index, first detail layer, largest layer significance `max_j |w_j|/σ_j`, and the image minus the
+/// smooth residual.
 #[derive(Debug, Default)]
 struct Coefficients {
     idx: Vec<usize>,
@@ -159,7 +156,6 @@ impl Coefficients {
         shares
     }
 
-    /// Move the `len` pixels from `from` onwards to `to`, in every column.
     fn move_within(&mut self, from: usize, len: usize, to: usize) {
         self.idx.copy_within(from..from + len, to);
         self.first_layer.copy_within(from..from + len, to);
@@ -204,11 +200,10 @@ impl Samples for Coefficients {
     }
 }
 
-/// The most bytes an estimate over a `size` image holds at once, with `threads` workers to share
-/// its tiles: a split's coefficients, each with its gain bin, a [`TileScratch`] for each worker
-/// that takes a tile, with room for the largest region's planes and the widest region's row, and
-/// the tile list beside them. A tile's transform starts no parallel work, so a worker holds one
-/// scratch at a time. An estimate of σ holds no bins and so a byte a coefficient less.
+/// The most bytes an estimate over a `size` image holds at once, with `threads` workers sharing
+/// its tiles: the coefficients with their gain bins, a [`TileScratch`] per worker that takes a tile
+/// (one at a time, as a tile's transform starts no parallel work), and the tile list. An estimate
+/// of σ holds no bins, a byte a coefficient less.
 pub(crate) fn heap_bytes(size: USize2, threads: usize) -> usize {
     let tiles = tiles(size);
     let analysed: usize = tiles.iter().map(|tile| tile.core.area()).sum();
@@ -235,19 +230,18 @@ pub(crate) struct PixelGains<'a, G> {
 /// `c_J`. A pixel belongs to the support when some layer is significant there, `|w_j| ≥ k·σ·σ_j`,
 /// with `σ_j` the layer's response to unit white noise. The noise is the standard deviation of
 /// `I − c_J` over the pixels outside the support, iterated from a k-σ clipped first layer until it
-/// changes by less than 10⁻⁴ of itself. Stars, nebulae and gradients are structure at some scale,
-/// so they leave the estimate, which whole-frame MAD does not do.
+/// changes by less than 10⁻⁴ of itself. Stars, nebulae and gradients leave the estimate, which
+/// whole-frame MAD does not do.
 ///
-/// The reference reads white Gaussian noise 2.2% low: the support also removes the pixels where
-/// the noise itself passes `k·σ·σ_j`, and `c_J` keeps a little of the noise. That response is a
-/// fixed property of `k`, the layer count and the kernel, so it is divided out
-/// ([`WHITE_NOISE_RESPONSE`]) and a white noise reads its own σ: the variance plane needs the
-/// absolute figure, not only the relative one weights use.
+/// The reference reads white Gaussian noise 2.2% low: the support also removes pixels where the
+/// noise itself passes `k·σ·σ_j`, and `c_J` keeps a little of it. That response is fixed by `k`,
+/// the layer count and the kernel, so it is divided out ([`WHITE_NOISE_RESPONSE`]); the variance
+/// plane needs the absolute figure.
 ///
-/// It runs on a fixed grid of at most 16 tiles of 256², each with a margin wider than the transform
-/// reaches, so the memory is bounded whatever the frame size, and each tile's transform equals the
-/// whole frame's at its core. A million pixels give the standard deviation to a standard error of
-/// 0.07%, far below the method's own bias.
+/// It runs on a fixed grid of at most 16 tiles of 256², each with a margin wider than the
+/// transform reaches, so memory is bounded whatever the frame size and each tile's transform
+/// equals the whole frame's at its core. A million pixels give the standard deviation to a
+/// standard error of 0.07%, far below the method's own bias.
 #[derive(Debug)]
 pub(crate) struct NoisePlane<'a, E> {
     pub(crate) samples: &'a Buffer2<f32>,
@@ -261,9 +255,9 @@ impl<E: Fn(usize) -> bool + Sync> NoisePlane<'_, E> {
         sigma(self.coefficients().all(), self.samples.size()) as f32
     }
 
-    /// The background under the flat `gains` names: the noise measured over each of its bins on
-    /// its own — the support thresholds against the bin's own σ — and fitted by
-    /// [`bg_from_gain::fit`]; unflattened, of [`Self::sigma`], for a plane no flat divided.
+    /// The background under the flat `gains` names: the noise measured over each of its bins on its
+    /// own and fitted by [`bg_from_gain::fit`]; unflattened, of [`Self::sigma`], for a plane no
+    /// flat divided.
     pub(crate) fn bg(
         &self,
         gains: Option<PixelGains<'_, impl Fn(usize) -> f32 + Sync>>,
@@ -279,8 +273,7 @@ impl<E: Fn(usize) -> bool + Sync> NoisePlane<'_, E> {
     }
 
     /// The coefficients of every tile's core pixels that `excluded` does not name, in tile order
-    /// and row-major within a tile: each tile writes its core into its own share of columns sized
-    /// for every core pixel, and the shares close up over the pixels excluded.
+    /// and row-major within a tile.
     fn coefficients(&self) -> Coefficients {
         let size = self.samples.size();
         let scales = SCALES.min(wavelet::max_scales(size));
@@ -312,9 +305,8 @@ impl<E: Fn(usize) -> bool + Sync> NoisePlane<'_, E> {
         coefficients
     }
 
-    /// The transform of one tile in `scratch`, and the coefficients of its core pixels that
-    /// `excluded` does not name, written to the front of `share`, one place a core pixel; how many
-    /// it wrote.
+    /// The transform of one tile in `scratch`; writes the coefficients of its core pixels that
+    /// `excluded` does not name to the front of `share` and returns how many.
     fn tile_coefficients(
         &self,
         tile: Tile,
@@ -401,12 +393,12 @@ impl<E: Fn(usize) -> bool + Sync> NoisePlane<'_, E> {
 }
 
 /// The noise standard deviation the support iteration settles on over `coefficients`, of a `size`
-/// image, corrected for the method's response to white noise; `0` for fewer than two. Where the
-/// iteration leaves too few pixels outside the support or does not converge — a small frame whose
-/// coarse layers reach every pixel from one bright structure — or the frame is too small for the
-/// [`SCALES`] layers [`WHITE_NOISE_RESPONSE`] was measured with, the k-σ estimate of the first
-/// layer over the pixels its kernel lies inside the frame at, run to the same convergence and
-/// corrected for its own response; `0` when no two such pixels remain.
+/// image, corrected for the method's response to white noise; `0` for fewer than two.
+///
+/// Where the iteration leaves too few pixels outside the support, does not converge, or the frame
+/// is too small for the [`SCALES`] layers [`WHITE_NOISE_RESPONSE`] was measured with, this is the
+/// corrected k-σ estimate of the first layer (`k_sigma_sigma`); `0` when no two pixels
+/// remain.
 fn sigma(coefficients: CoefficientRun<'_>, size: USize2) -> f64 {
     let count = coefficients.idx.len();
     if count < 2 {
@@ -486,7 +478,7 @@ fn layer_sigmas() -> [f64; SCALES] {
     std::array::from_fn(wavelet::white_noise_sigma)
 }
 
-/// The pixels of the largest of `tiles`' regions; none for no tile.
+/// The pixels of the largest of `tiles`' regions; `0` for no tile.
 fn largest_region(tiles: &[Tile]) -> usize {
     tiles
         .iter()
@@ -495,7 +487,7 @@ fn largest_region(tiles: &[Tile]) -> usize {
         .unwrap_or(0)
 }
 
-/// The width of the widest of `tiles`' regions; none for no tile.
+/// The width of the widest of `tiles`' regions; `0` for no tile.
 fn widest_region(tiles: &[Tile]) -> usize {
     tiles
         .iter()
@@ -614,10 +606,9 @@ struct Kept<'a, W> {
 }
 
 impl<W: Fn(usize) -> bool + Sync> Kept<'_, W> {
-    /// The sample standard deviation of the kept values; `0` for fewer than two. The mean in one
-    /// pass, then the deviations from it in a second, their square sum corrected by their sum:
-    /// Chan, Golub & LeVeque's two-pass algorithm, which errs less than an update per value and
-    /// divides by nothing per value.
+    /// The sample standard deviation of the kept values; `0` for fewer than two. Two passes (the
+    /// mean, then the deviations from it, their square sum corrected by their sum): Chan, Golub &
+    /// LeVeque's algorithm, which errs less than an update per value.
     fn deviation(&self) -> Deviation {
         let first = self.sums(0.0);
         if first.count < 2 {
@@ -626,16 +617,15 @@ impl<W: Fn(usize) -> bool + Sync> Kept<'_, W> {
         self.deviation_around(first.sum / first.count as f64)
     }
 
-    /// The same in one pass, the deviations taken from `shift` and corrected by their sum, which
-    /// is exact whatever the shift and rounds as the two-pass algorithm's second pass does while
-    /// the shift is a small part of σ from the mean. An iteration passes the mean the one before it
-    /// found, which its own differs from by a sliver of σ.
+    /// The same in one pass, with deviations taken from `shift` and corrected by their sum: exact
+    /// whatever the shift, and rounding as the two-pass second pass does while the shift is a small
+    /// part of σ from the mean. An iteration passes the mean the one before it found.
     fn deviation_around(&self, shift: f64) -> Deviation {
         Deviation::from_sums(self.sums(shift), shift)
     }
 
     /// The count, sum and square sum of the kept values' offsets from `shift`, in shares of
-    /// [`PASS_SHARE`], each summed in four lanes so that no one chain of additions serializes it.
+    /// [`PASS_SHARE`], each summed in four lanes so no one chain of additions serializes it.
     fn sums(&self, shift: f64) -> Sums {
         debug_assert_eq!(self.values.len(), self.gate.len());
         let mut shares = Vec::with_capacity(self.values.len().div_ceil(PASS_SHARE));
@@ -658,7 +648,6 @@ impl<W: Fn(usize) -> bool + Sync> Kept<'_, W> {
 }
 
 impl<W: Fn(usize) -> bool> Kept<'_, W> {
-    /// [`Self::sums`] over one share, in four lanes.
     fn share_sums(self, shift: f64) -> Sums {
         let Self {
             values,

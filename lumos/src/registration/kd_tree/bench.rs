@@ -1,6 +1,6 @@
 //! The kd-tree the final fit finds each predicted star's nearest target in: its build over a
-//! typical field's catalogue, and a nearest query for every reference star at the position the
-//! fitted transform predicts.
+//! typical field's catalogue, and a nearest query for every reference star at its predicted
+//! position.
 
 use std::cell::OnceCell;
 use std::hint::black_box;

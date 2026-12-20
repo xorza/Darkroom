@@ -11,8 +11,8 @@ const TOLERANCE_ULPS: u8 = 8;
 /// Zero equals only zero. For cancellation near zero, use an absolute bound in the caller's units,
 /// such as `(a - b).abs() < HALF_PIXEL`.
 pub trait FloatExt: Copy {
-    /// Whether the two are the same value within the tolerance. NaN matches nothing, an infinity
-    /// only itself.
+    /// Whether the two are the same within the tolerance. NaN matches nothing, an infinity only
+    /// itself.
     fn approximately_eq(self, other: Self) -> bool;
 }
 

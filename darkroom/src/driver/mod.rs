@@ -1,7 +1,7 @@
 //! The editor driver: the whole editor, played and read as a person at its window would. It opens
-//! a project, plays input into the window, waits for it to settle, and reads back what it shows.
-//! The window is offscreen, on the driver's thread, or the desktop one, on the main thread.
-//! `darkroom/AGENTS.md`, "The editor harness", holds the decisions.
+//! a project, plays input, waits for it to settle, and reads back what it shows, offscreen on the
+//! driver's thread or in the desktop window on the main thread. `darkroom/AGENTS.md`, "The editor
+//! harness", holds the decisions.
 
 pub mod action;
 mod backend;
@@ -49,15 +49,14 @@ pub enum DisplayKind {
     /// palantir's deviceless frontend: input, layout and hit tests, no pixels. Test code.
     #[cfg(feature = "internals")]
     Cpu,
-    /// [`DisplayKind::Gpu`] on the device palantir's `headless_test_gpu` lends the tests that run
-    /// at once; it panics where no adapter is. Test code: a device created on one Vulkan instance
+    /// [`DisplayKind::Gpu`] on the device palantir's `headless_test_gpu` lends tests that run at
+    /// once; it panics where no adapter is. Test code: a device created on one Vulkan instance
     /// while another enumerated its adapters crashed in the Vulkan loader on lavapipe (CI run
     /// 40528808017).
     #[cfg(feature = "internals")]
     TestGpu,
-    /// [`DisplayKind::TestGpu`] on a device of its own, palantir's `isolated_headless_test_gpu`
-    /// on the same adapter, for a test that loses it: the shared device is every test's. Test
-    /// code.
+    /// [`DisplayKind::TestGpu`] on a device of its own, palantir's `isolated_headless_test_gpu`,
+    /// for a test that loses it: the shared device is every test's. Test code.
     #[cfg(feature = "internals")]
     IsolatedTestGpu,
 }
@@ -101,19 +100,16 @@ pub struct Driver {
 /// What an action changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ActReport {
-    /// Frames the actions recorded.
     pub frames: u32,
-    /// The selected nodes after them, by name.
     pub selection: Vec<String>,
     pub dirty: bool,
-    /// The focused widget's text after them.
     pub focus: Option<String>,
 }
 
 impl Driver {
     /// A driver of an offscreen editor on an empty document, whose logs `log` keeps once
-    /// [`crate::init_tracing`] feeds it, or [`DriverError::NoAdapter`] for [`DisplayKind::Gpu`] on
-    /// a machine with no usable adapter.
+    /// [`crate::init_tracing`] feeds it, or [`DriverError::NoAdapter`] for [`DisplayKind::Gpu`]
+    /// with no usable adapter.
     pub fn new(config: SessionConfig, log: LogRing) -> Result<Self, DriverError> {
         let offscreen = Offscreen::new(config)?;
         Self::over(Backend::Offscreen(Box::new(offscreen)), log)
@@ -156,13 +152,12 @@ impl Driver {
         self.reopen(Some(opened), "the open")
     }
 
-    /// A new unsaved document, which a Save As names, in place of the open one.
     pub fn new_document(&mut self) -> Result<(), DriverError> {
         self.reopen(None, "the new document")
     }
 
     /// An offscreen editor that quit opens again as a new app; a window that quit has closed. The
-    /// run the open owes starts on the settle's first frame, so a [`Self::wait_run`] waits for it.
+    /// open's run starts on the settle's first frame, so a [`Self::wait_run`] waits for it.
     fn reopen(&mut self, document: Option<PathBuf>, step: &str) -> Result<(), DriverError> {
         self.backend.open(document)?;
         self.runs_before = self.backend.read(|app, _| app.run_state().runs_ended())?;
@@ -196,8 +191,7 @@ impl Driver {
         })
     }
 
-    /// The editor as its last frame shows it, keeping the nodes whose name contains `nodes`, when
-    /// given.
+    /// The editor as its last frame shows it, keeping the nodes whose name contains `nodes`.
     pub fn state(&mut self, detail: Detail, nodes: Option<&str>) -> Result<State, DriverError> {
         let log = self.log.drain();
         let nodes = nodes.map(str::to_owned);
@@ -226,8 +220,8 @@ impl Driver {
         Ok(shot)
     }
 
-    /// Wait until a run asked for after the last `act` or open began has ended, as the run state's
-    /// `ended_since` tells, and the editor settles, its previews landed.
+    /// Wait until a run asked for after the last `act` or open has ended and the editor settles,
+    /// its previews landed.
     pub fn wait_run(&mut self, timeout: Duration) -> Result<(), DriverError> {
         self.backend.running()?;
         let deadline = Instant::now() + timeout;
@@ -252,8 +246,8 @@ impl Driver {
     }
 
     /// Play one action and settle, as palantir plays it: every locator resolves before any input
-    /// goes in, and nothing between a press or a modifier and its release can fail, so an error
-    /// never leaves a button or a modifier held for the next action.
+    /// goes in, and nothing between a press or modifier and its release can fail, so an error
+    /// never leaves one held for the next action.
     fn play(&mut self, action: &Action) -> Result<u32, DriverError> {
         let step = format!("{action:?}");
         match action {
@@ -309,7 +303,7 @@ impl Driver {
 }
 
 /// What a project folder holds, by path relative to it: the folders to make and the files to
-/// copy, and the files' bytes. A link to a file counts and copies as the file it names.
+/// copy with their bytes. A link to a file copies as the file it names.
 #[derive(Debug, Default)]
 struct ProjectFiles {
     folders: Vec<PathBuf>,

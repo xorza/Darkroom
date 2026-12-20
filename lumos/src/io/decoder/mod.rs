@@ -1,6 +1,6 @@
-//! [`Decoder`]: how the frames of a set are read from their files, as one image type; and what
-//! identifies a decode: which decoder ran, at which version, under which options — what any record
-//! of a decoded frame is keyed on, the decode cache's and a calibration master's alike.
+//! [`Decoder`]: how the frames of a set are read from their files as one image type, and what
+//! identifies a decode (decoder, version, options): the key of the decode cache and of a
+//! calibration master alike.
 
 pub(crate) mod cfa_decoder;
 pub(crate) mod decode_version;

@@ -92,9 +92,9 @@ fn gaussian_kernel_1d_negative_sigma_panics() {
 
 #[test]
 fn gaussian_convolve_keeps_a_uniform_image() {
-    // Each pass sums the n weights times one value, so a uniform v comes back as v·Σk twice, off
-    // by at most 2n·ε relative. 8×8 at σ = 2 has a kernel (13 taps) wider than the image, and
-    // 512×512 runs the vector paths across long rows.
+    // Each pass sums n weights times one value, so a uniform v comes back off by at most 2n·ε
+    // relative. 8×8 at σ = 2 has a kernel (13 taps) wider than the image; 512×512 runs the vector
+    // paths across long rows.
     for (side, sigma) in [(8, 2.0), (32, 2.0), (512, 3.0)] {
         let pixels = Buffer2::new_filled((side, side), 0.5f32);
         let mut result = Buffer2::new_default((side, side));
@@ -356,8 +356,7 @@ fn matched_filter_preserves_negative_residuals() {
         &mut temp,
     );
 
-    // Negative residuals are preserved for correct noise statistics.
-    // Uniform below-background input should produce negative convolved output.
+    // Negative residuals are preserved: uniform below-background input convolves negative.
     for &v in &result {
         assert!(
             v < 0.0,
@@ -368,9 +367,7 @@ fn matched_filter_preserves_negative_residuals() {
 
 #[test]
 fn matched_filter_noise_normalization() {
-    // After noise normalization, the standard deviation of the output on a
-    // pure-noise image should approximately match the input noise level.
-    // This verifies the sqrt(sum(K^2)) normalization is correct.
+    // Normalizing by sqrt(sum(K^2)) makes pure noise come out at the input noise level.
     let width = 256;
     let height = 256;
     let bg_level = 1000.0f32;
@@ -432,9 +429,8 @@ fn matched_filter_noise_normalization() {
 fn separable_matches_outer_product_2d() {
     // The separable passes against one 2D pass with the outer-product kernel, both mirroring per
     // axis: equal algebraically. On 16×16 the σ = 1.5 kernel fits (radius 5); on 8×8 the σ = 3
-    // kernel (radius 9) is wider than the image, the case that once took a separate direct path.
-    // A 2D tap sum adds n² products of values ≤ 1 against the separable 2n, so the two agree to
-    // n²·ε of f32.
+    // kernel (radius 9) is wider than the image. A 2D tap sum adds n² products of values ≤ 1
+    // against the separable 2n, so the two agree to n²·ε of f32.
     for (side, sigma) in [(16, 1.5f32), (8, 3.0)] {
         let mut pixels = Buffer2::new_filled((side, side), 0.0f32);
         for (i, p) in pixels.iter_mut().enumerate() {
@@ -469,10 +465,9 @@ fn separable_matches_outer_product_2d() {
 /// An ellipse along the pixel axes filters in two passes as its 2D kernel does, and with the same
 /// `sqrt(ΣK²)`: at no turn, a half turn, and a quarter turn each way, which sets the major axis on
 /// the columns. The 2D weights are the quadrature's pixel means of the rotated profile, the 1D ones
-/// exact, both to well under f32's rounding, and the f32 nearest π/2 turns the 2D kernel 4e-8 off
-/// the axis, which moves a weight by under 1e-6 of itself; a 2D tap sum adds n² products of values
-/// ≤ 1, so the two agree to n²·ε. A quarter turn that took the major axis on the rows would differ
-/// by far more.
+/// exact, both to well under f32's rounding. The f32 nearest π/2 turns the 2D kernel 4e-8 off the
+/// axis, which moves a weight by under 1e-6 of itself; a 2D tap sum adds n² products of values
+/// ≤ 1, so the two agree to n²·ε. A quarter turn on the rows instead would differ by far more.
 #[test]
 fn an_axis_aligned_ellipse_filters_separably_as_its_2d_kernel() {
     let (side, sigma, axis_ratio) = (24, 1.5f32, 0.6f32);
@@ -595,7 +590,6 @@ fn elliptical_kernel_symmetry_at_zero_angle() {
 
 #[test]
 fn elliptical_kernel_elongation() {
-    // With axis_ratio < 1, kernel should be elongated along major axis
     let kernel = elliptical_gaussian_kernel_2d(EllipticalGaussian {
         sigma: 2.0,
         axis_ratio: 0.3,
@@ -603,8 +597,7 @@ fn elliptical_kernel_elongation() {
     });
     let center = kernel.size / 2;
 
-    // At angle=0, major axis is horizontal (x), minor axis is vertical (y)
-    // Check that horizontal extent > vertical extent at same distance from center
+    // At angle 0 the major axis is horizontal: wider than tall at equal distance.
     let dist = 2;
     let horizontal_val = kernel.weights[center * kernel.size + (center + dist)];
     let vertical_val = kernel.weights[(center + dist) * kernel.size + center];
@@ -768,8 +761,7 @@ fn elliptical_convolve_axis_ratio_1_matches_circular() {
 
 #[test]
 fn elliptical_convolve_rotation_invariance() {
-    // A point source convolved with elliptical kernel at different angles
-    // should produce different orientations but same total flux
+    // Different angles orient the pattern differently but keep the total flux.
     let width = 64;
     let height = 64;
     let mut pixels = Buffer2::new_filled((width, height), 0.0f32);
@@ -813,9 +805,7 @@ fn elliptical_convolve_rotation_invariance() {
         "Total flux should be same at different angles: {sum_0} vs {sum_90}"
     );
 
-    // The patterns should be rotated 90 degrees
-    // At angle=0, horizontal spread > vertical
-    // At angle=90, vertical spread > horizontal
+    // At angle 0 the spread is wider horizontally, at 90 wider vertically.
     let h_spread_0 = result_0.row(32)[34]; // +2 in x
     let v_spread_0 = result_0.row(34)[32]; // +2 in y
 
@@ -834,7 +824,6 @@ fn elliptical_convolve_rotation_invariance() {
 
 #[test]
 fn elliptical_convolve_various_axis_ratios() {
-    // For a point source at (16,16), elliptical convolution should preserve flux
     let width = 32;
     let height = 32;
     let mut pixels = Buffer2::new_filled((width, height), 0.0f32);
@@ -905,7 +894,6 @@ fn gaussian_kernel_known_values() {
 
 #[test]
 fn convolution_linearity() {
-    // Convolution should be linear: conv(a + b) = conv(a) + conv(b)
     let width = 32;
     let height = 32;
     let sigma = 2.0;
@@ -954,7 +942,6 @@ fn convolution_linearity() {
 
 #[test]
 fn convolution_scaling() {
-    // conv(k * f) = k * conv(f)
     let width = 32;
     let height = 32;
     let sigma = 2.0;
@@ -999,7 +986,7 @@ fn convolution_scaling() {
 /// An elliptical kernel's pixel rule follows its narrowest σ across the pixel axes: at FWHM 4 and
 /// angle 0.3 a round-ish ellipse (ratio 0.9) takes one cell per pixel and a modest order; a thin
 /// one (0.05), σ 0.087 px across the axes, splits each pixel so the 16-point rule resolves it, and
-/// its kernel still sums to 1 with every weight finite, where one fixed order 16 lost the ridge.
+/// its kernel still sums to 1 with every weight finite.
 #[test]
 fn the_elliptical_kernels_pixel_rule_follows_its_thinnest_width() {
     let ellipse = |axis_ratio| EllipticalGaussian {

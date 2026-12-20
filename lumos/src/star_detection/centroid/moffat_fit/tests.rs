@@ -18,10 +18,10 @@ use common::USize2;
 /// One Moffat recovery case, as `gaussian_fit`'s `RecoveryCase` with one more axis: `fixed_beta`,
 /// the shape the fitter is told to assume, which `wrong_beta` sets apart from the rendered `beta`.
 ///
-/// A clean stamp with the right β is samples of the fitted model itself, held to [`EXACT`] times
-/// `(A + B)/A` as there. A noisy one is held to five times the position's Cramér–Rao bound,
-/// computed from the model's own Jacobian ([`MoffatCase::pos_bound`]). A wrong β has no
-/// closed-form bias: it is held to what was measured, 9.2e-3 px, with room.
+/// A clean stamp with the right β is held to [`EXACT`] times `(A + B)/A` as there. A noisy one is
+/// held to five times the position's Cramér–Rao bound, computed from the model's own Jacobian
+/// ([`MoffatCase::pos_bound`]). A wrong β has no closed-form bias: it is held to what was
+/// measured, 9.2e-3 px, with room.
 #[derive(Debug)]
 struct MoffatCase {
     name: &'static str,
@@ -29,7 +29,6 @@ struct MoffatCase {
     center: DVec2,
     amplitude: f32,
     alpha: f32,
-    /// Shape the stamp is rendered with.
     beta: f32,
     /// Shape the fitter is told to assume; differs from `beta` only in `wrong_beta`.
     fixed_beta: f32,
@@ -37,15 +36,13 @@ struct MoffatCase {
     guess: DVec2,
     fit_radius: usize,
     perturbation: Perturbation,
-    /// Background handed to the fitter; `None` gives it the true one.
     fit_bg: Option<f32>,
 }
 
-/// The relative error a clean stamp's fitted parameters keep where the star dominates its
-/// samples; see `gaussian_fit`'s `RecoveryCase`.
+/// The relative error a clean stamp's fitted parameters keep where the star dominates its samples;
+/// see `gaussian_fit`'s `RecoveryCase`.
 const EXACT: f64 = 1e-6;
 
-/// What a wrong β leaves in the centre; see [`MoffatCase`].
 const WRONG_BETA_POS: f64 = 0.02;
 
 impl MoffatCase {
@@ -262,7 +259,6 @@ fn moffat_fit_recovers_known_parameters() {
     }
 }
 
-/// A stamp with no star, or one that leaves the frame, gives no fit.
 #[test]
 fn moffat_fit_rejects_what_the_data_cannot_support() {
     let star = SyntheticStar::new(
@@ -300,8 +296,8 @@ fn moffat_fit_rejects_what_the_data_cannot_support() {
     }
 }
 
-/// β picks its power's strategy, with the integer it carries: a whole β is `u^−n`, a half-integer
-/// `1/(uⁿ·√u)`, any other `exp(−β·ln u)`.
+/// β picks its power's strategy: a whole β is `u^−n`, a half-integer `1/(uⁿ·√u)`, any other
+/// `exp(−β·ln u)`.
 #[test]
 fn each_beta_selects_its_strategy() {
     for (beta, expected) in [
@@ -319,8 +315,8 @@ fn each_beta_selects_its_strategy() {
 }
 
 /// Each strategy's power against libm's: the half-integer and integer ones within 1e-14 relative,
-/// and the general `exp(−β·ln u)` too, from just above 1 out to `u = 10⁶`, a radius of a thousand
-/// α, at β from barely above 1 to the configured bound of 10.
+/// and the general `exp(−β·ln u)` too, from just above 1 out to `u = 10⁶` (a radius of a thousand
+/// α), at β from barely above 1 to the configured bound of 10.
 #[test]
 fn fast_pow_neg_accuracy_every_strategy() {
     let u_values = [1.000_001, 1.01, 1.1, 1.5, 2.0, 5.0, 10.0, 100.0, 1e4, 1e6];
@@ -368,7 +364,6 @@ fn moffat_fixed_beta_evaluate_and_jacobian_consistency() {
     ];
     let points = [(8.0, 9.0), (10.0, 10.0), (12.0, 11.0), (5.0, 7.0)];
 
-    // Every `PowStrategy`: integers, half-integers and the general power.
     for beta in [2.0, 2.3, 2.5, 3.0, 3.5, 4.5] {
         let mut model = MoffatFixedBeta::new(15.0, beta, 1e-6);
         model.integrate_at(3);

@@ -1,13 +1,10 @@
 //! One shape table and one sweep for cross-checking a vector kernel against its scalar reference.
 //!
-//! The inputs live here — uniform rows, a ramp, a spike, negatives, alternating values — rather
-//! than as one `#[test]` per shape per module with an identical body: that shape makes a new case
-//! an edit in every module, which in practice leaves each module covering a different subset.
+//! The inputs live here rather than in one `#[test]` per shape per module, where a new case is an
+//! edit in every module and each ends up covering a different subset.
 //!
-//! The kernels themselves are too varied to share a call signature: the median filter takes three
-//! rows, convolution takes a kernel, the background interpolator writes two outputs, and resample
-//! takes a transform. So the caller keeps its own call and this owns the inputs, the width sweep,
-//! the comparison, and the walk over every tier the host has.
+//! Kernel call signatures are too varied to share, so the caller keeps its own call and this owns
+//! the inputs, the width sweep, the comparison, and the walk over every tier the host has.
 
 pub(crate) mod data_shape;
 
@@ -15,8 +12,7 @@ use crate::internals::simd_check::data_shape::DataShape;
 use crate::internals::test_rng::TestRng;
 use simd::IsaTier;
 
-/// The inputs every SIMD cross-check runs over. Adding one here covers every kernel at once,
-/// which is the point — the per-module copies could not do that.
+/// The inputs every SIMD cross-check runs over. Adding one here covers every kernel at once.
 pub(crate) const DATA_SHAPES: &[DataShape] = &[
     DataShape {
         name: "uniform",
@@ -117,11 +113,10 @@ pub(crate) const DATA_SHAPES: &[DataShape] = &[
     },
 ];
 
-/// Widths spanning every lane boundary a kernel switches on: below a vector, exactly one,
-/// one-past, and several multiples plus an odd tail.
+/// Widths spanning every lane boundary: below a vector, exactly one, one past, and several
+/// multiples plus an odd tail.
 pub(crate) const SWEEP_WIDTHS: &[usize] = &[3, 4, 5, 7, 8, 9, 11, 15, 16, 17, 31, 32, 33, 64, 100];
 
-/// What one run of a kernel pair produced, for the harness to compare.
 #[derive(Debug)]
 pub(crate) struct ScalarSimd {
     scalar: Vec<f32>,
@@ -146,7 +141,7 @@ impl ScalarSimd {
 /// reference's bits (see [`ScalarSimd`]).
 ///
 /// `kernels` is handed one tier, a shape and a width, and returns the scalar and the vector
-/// output; whatever else the kernel needs, it closes over.
+/// output.
 pub(crate) fn assert_simd_matches_scalar(
     widths: &[usize],
     kernels: impl Fn(IsaTier, &DataShape, usize) -> ScalarSimd,

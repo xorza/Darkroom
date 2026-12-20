@@ -72,9 +72,9 @@ pub(crate) fn record(
     let port = input.port();
     let graph = input.graph();
     let data_type = input.data_type();
-    // A path editor draws a pick button; a click on it raises a blocking file dialog, which only
-    // `App` can run. Whether a click means "pick a path" is a question about the port's type,
-    // which decided to draw the button, so it is answered here.
+    // A path editor's pick button raises a blocking file dialog only `App` can run. Whether a click
+    // means "pick a path" depends on the port's type, which decided to draw the button, so it is
+    // answered here.
     if ui.response_for(field.id).clicked()
         && matches!(value, ConstValue::FsPath(_) | ConstValue::FsPaths(_))
         && let Some(path_type) = PathType::of(data_type)

@@ -1,10 +1,8 @@
 //! Walking the output in memory-bounded row chunks.
 //!
-//! The part of the combine that does not depend on what is being combined: pick a chunk height
-//! the budget allows, take each frame's part of the chunk as a [`FrameChunk`], and hand it to the
-//! reducer. An in-memory stack is a single chunk, borrowed from its planes; a spilled one is as
-//! many as the budget dictates, each copied out of the planes' maps by reader threads while the
-//! chunk before it is reduced.
+//! An in-memory stack is a single chunk, borrowed from its planes; a spilled one is as many as the
+//! budget dictates, each copied out of the planes' maps by reader threads while the chunk before it
+//! is reduced.
 
 use std::mem;
 
@@ -45,7 +43,6 @@ pub(super) struct ChunkCtx<'a> {
     pub(super) chunks: &'a [FrameChunk<'a>],
     /// Row width in pixels.
     pub(super) width: usize,
-    /// Channel currently being combined.
     pub(super) channel: usize,
     /// Global pixel index of this chunk's first pixel — for indexing full-frame,
     /// channel-independent maps such as coverage.
@@ -53,13 +50,12 @@ pub(super) struct ChunkCtx<'a> {
 }
 
 impl CacheCore {
-    /// The rows the combine `stage` reads at once, and the bytes the run holds past the budget:
-    /// the whole image for a resident stack, which reads its frames where they lie; on the disk
-    /// tier the rows the budget leaves room for beside what `stage` and the combine hold, each row
-    /// priced by its [`CombineCost`](crate::combine::stack::combine_cost::CombineCost). The
-    /// overcommit is the larger of the
-    /// combine's own and the earlier stages'. A pass the floor puts past the budget says so in the
-    /// log.
+    /// The rows the combine `stage` reads at once, and the bytes the run holds past the budget: the
+    /// whole image for a resident stack; on the disk tier the rows the budget leaves room for
+    /// beside what `stage` and the combine hold, each row priced by its
+    /// [`CombineCost`](crate::combine::stack::combine_cost::CombineCost). The overcommit is the
+    /// larger of the combine's and the earlier stages'. A pass the floor puts past the budget says
+    /// so in the log.
     pub(super) fn chunk_rows(&self, stage: Stage) -> Width {
         let Some(combine) = self.tier.combine_budget() else {
             return Width {
@@ -85,13 +81,13 @@ impl CacheCore {
         }
     }
 
-    /// Walk the output in chunks of `chunk_rows` rows (see [`Self::chunk_rows`]), and every channel
-    /// within a chunk, handing `(output_slice, ChunkCtx)` to `process`.
+    /// Walks the output in chunks of `chunk_rows` rows (see [`Self::chunk_rows`]), and every
+    /// channel within a chunk, handing `(output_slice, ChunkCtx)` to `process`.
     ///
     /// Chunk-outer, so a frame's quality planes and flags, which every channel reads, are taken
-    /// once per chunk rather than once per channel. On the disk tier a chunk is copied out of the
-    /// maps ([`ChunkCopy`]) on reader threads while the chunk before it is reduced, so the reads
-    /// overlap the reduction and the bytes they bring in sit in the two buffers the budget counts.
+    /// once per chunk. On the disk tier a chunk is copied out of the maps ([`ChunkCopy`]) on reader
+    /// threads while the chunk before it is reduced, so the bytes they bring in sit in the two
+    /// buffers the budget counts.
     pub(super) fn process_chunks<Process>(
         &self,
         frames: &[StoredFrame],

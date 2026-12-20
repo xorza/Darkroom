@@ -1,8 +1,5 @@
-//! The per-step predicates the undo history and the frame pipeline read off a
-//! step.
-//!
-//! The frame-cost questions are swept over one representative of every kind,
-//! and a held gesture's fold is checked on the kinds that fold.
+//! The per-step predicates the undo history and the frame pipeline read off a step, swept over
+//! one representative of every kind, and the fold of a held gesture on the kinds that fold.
 
 use std::collections::BTreeSet;
 
@@ -104,8 +101,8 @@ fn renamed(node_id: NodeId, from: &str, to: &str) -> UndoStep {
     }))
 }
 
-/// A removal of a ghost node — the one kind that can only be built by reading a
-/// document, since it carries everything the document held about the node.
+/// A removal of a ghost node, which can only be built by reading a document, since it carries
+/// everything the document held about the node.
 fn node_removal() -> UndoStep {
     let mut fixture = DocumentFixture::default();
     let node_id = fixture.ghost_node_at(Vec2::ZERO);
@@ -132,19 +129,17 @@ fn tie_removal() -> UndoStep {
         .expect("a held tie's removal is a step")
 }
 
-/// The frame-cost questions, over one representative of *every* kind — a
-/// kind whose answer is wrong shows up here rather than as a save prompt that
-/// never fires, a drag that pays for two record passes, or a removed node's
-/// cache entries left behind:
+/// The frame-cost questions, over one representative of every kind, so a wrong answer shows up
+/// here rather than as a save prompt that never fires, a drag that pays for two record passes, or
+/// a removed node's cache entries left behind:
 ///
-/// - **dirties**: navigation (selection, stacking) leaves the unsaved flag
-///   alone; graph data and layout flip it.
-/// - **facts**: only a node coming or going changes the node set, so a drag frame
-///   sweeps no node cache; only a rename renames; and only an input that turns between a const
-///   and a wire or nothing changes its binding kind, which a value edit does not.
+/// - **dirties**: navigation (selection, stacking) leaves the unsaved flag alone; graph data and
+///   layout flip it.
+/// - **facts**: only a node coming or going changes the node set, only a rename renames, and only
+///   an input that turns between a const and a wire or nothing changes its binding kind.
 ///
-/// The cases are matched against every variant, so a new kind does not
-/// compile until it has one here.
+/// The cases are matched against every variant, so a new kind does not compile until it has one
+/// here.
 #[test]
 fn every_kind_answers_the_frame_questions() {
     let node_id = NodeId::unique();
@@ -444,9 +439,8 @@ fn every_kind_answers_the_frame_questions() {
     }
 }
 
-/// A later frame of a held gesture folds into the open step in place: each
-/// member keeps its first `from` and takes the latest `to`, and a member the
-/// later frame no longer carries keeps the position it last had.
+/// A later frame of a held gesture folds into the open step in place: each member keeps its
+/// first `from` and takes the latest `to`, and one the later frame lacks keeps its last position.
 #[test]
 fn a_held_gesture_absorbs_its_next_frame_in_place() {
     let (a, b) = (NodeId::unique(), NodeId::unique());
@@ -505,8 +499,7 @@ fn a_held_gesture_absorbs_its_next_frame_in_place() {
     );
 }
 
-/// A gesture emits one kind of intent for its whole life, so a frame of
-/// another kind is a caller bug, not a fold.
+/// A gesture emits one kind of intent, so a frame of another kind is a caller bug, not a fold.
 #[test]
 #[should_panic(expected = "a gesture cannot fold")]
 fn a_gesture_refuses_a_frame_of_another_kind() {

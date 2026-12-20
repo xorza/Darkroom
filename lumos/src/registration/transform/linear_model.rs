@@ -3,8 +3,7 @@
 use crate::registration::transform::TransformType;
 
 /// A [`TransformType`] up to affine: the linear map a SIP correction sits under. A homography's
-/// perspective terms are the correction's quadratic ones, so the two are not determined together
-/// — which is why the SIP convention puts an affine map under the polynomial.
+/// perspective terms are the correction's quadratic ones, so the two are not determined together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinearModel {
     Translation,
@@ -14,8 +13,7 @@ pub enum LinearModel {
 }
 
 impl LinearModel {
-    /// The models `Auto` chooses among under a SIP correction, from the fewest degrees of freedom
-    /// to the most.
+    /// The models `Auto` chooses among under a SIP correction, fewest degrees of freedom first.
     pub(crate) const AUTO: [Self; 3] = [Self::Euclidean, Self::Similarity, Self::Affine];
 }
 

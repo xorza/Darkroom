@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use crate::MutexExt;
 use crate::logging::logger::Logger;
 
-/// Lines kept; older ones go first.
 const CAPACITY: usize = 200;
 
 /// The last warnings and errors logged, as lines, `LEVEL target: message fields`, which a
@@ -23,7 +22,6 @@ impl LogRing {
         Logger::ring_only(self.clone())
     }
 
-    /// The lines logged since the last call, oldest first.
     pub fn drain(&self) -> Vec<String> {
         self.lines.lock_unpoisoned().drain(..).collect()
     }

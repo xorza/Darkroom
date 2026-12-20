@@ -43,11 +43,9 @@ pub(crate) struct InterfaceCard<'a> {
     pub(crate) graphs: &'a GraphSet,
     pub(crate) compound: CompoundId,
     pub(crate) shared: bool,
-    /// Why the compound takes no edit of its interface, if it takes none.
     pub(crate) read_only: Option<ReadOnly>,
 }
 
-/// Record the interface card, raising the edits a frame's input makes of its compound.
 pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
     let InterfaceCard {
         theme,
@@ -85,9 +83,9 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                     shared: marked,
                 });
             }
-            // A compound that is locked or follows the library takes no edit of its interface:
-            // its ports show disabled, as the gate would refuse each edit. Its library mark above
-            // is not its interface and stays.
+            // A locked or library-following compound takes no interface edit: its ports show
+            // disabled, as the gate would refuse each edit. Its library mark above is not its
+            // interface and stays.
             Panel::vstack()
                 .id_salt("ports")
                 .size(SizeSpec::FILL_W)
@@ -216,9 +214,8 @@ struct RowData<'a> {
     default: RowDefault<'a>,
 }
 
-/// The trigger's caption, with its add while the interface has none, and its row: its name and
-/// its removal, and no moves, as an interface has one trigger at most. The edit its input made
-/// this frame, if any.
+/// The trigger's caption, with its add while the interface has none, and its row: name and removal,
+/// no moves, as an interface has one trigger at most.
 fn trigger_section(ui: &mut Ui, theme: &Theme, trigger: Option<&EventDecl>) -> Option<PortEdit> {
     let mut edit = None;
     let muted = support::muted_text(ui, theme, theme.font.caption);
@@ -279,7 +276,6 @@ fn event_row(event: &Numbered<EventDecl>) -> PortRow<'_> {
 }
 
 impl PortRow<'_> {
-    /// Record the row; the edit its input made this frame, if any.
     fn show(
         self,
         ui: &mut Ui,
@@ -313,8 +309,8 @@ impl PortRow<'_> {
                     });
                 }
                 if let Some(data) = &data {
-                    // The choices a port's type picks among: the scalars, then the library's
-                    // types by name, walked where they are read rather than collected each frame.
+                    // The choices a port's type picks among: the scalars, then the library's types
+                    // by name, walked where read rather than collected each frame.
                     let types = SCALARS
                         .into_iter()
                         .chain(library.data_types().iter().copied())
@@ -412,7 +408,6 @@ fn card_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.inspector.interface")
 }
 
-/// The `part` of `port`'s row on `side`.
 fn port_wid(side: InterfaceSide, port: PortId, part: &'static str) -> WidgetId {
     let side = match side {
         InterfaceSide::Inputs => "inputs",
@@ -422,7 +417,6 @@ fn port_wid(side: InterfaceSide, port: PortId, part: &'static str) -> WidgetId {
     WidgetId::from_hash(("darkroom.inspector.interface.port", side, port, part))
 }
 
-/// The `part` of the trigger's caption or row.
 fn trigger_wid(part: &'static str) -> WidgetId {
     WidgetId::from_hash(("darkroom.inspector.interface.trigger", part))
 }
@@ -442,10 +436,9 @@ mod tests {
     use crate::gui::app::session::internals::SessionHarness;
     use crate::gui::pane::interface_card::{port_wid, shared_wid, trigger_wid};
 
-    /// An instance's inspector shows its compound's ports, and a click on a port's removal
-    /// takes it out of the interface, as one history entry. The trigger's add gives the
-    /// interface its one trigger and goes, and its removal takes it away. A locked compound's
-    /// ports show disabled.
+    /// An instance's inspector shows its compound's ports, and a click on a port's removal takes it
+    /// out as one history entry. The trigger's add gives the interface its one trigger and goes;
+    /// its removal takes it away. A locked compound's ports show disabled.
     #[test]
     fn the_inspector_removes_an_interface_port() {
         let mut fixture = DocumentFixture::default();

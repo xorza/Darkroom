@@ -44,18 +44,16 @@ pub(crate) struct FrameStats {
 }
 
 impl FrameStats {
-    /// Measure each slot's median on `image`, and its white noise before any interpolation: on a
-    /// mosaic, per color; on a demosaiced frame, the
-    /// [`MosaicNoise`](crate::image::metadata::mosaic_noise::MosaicNoise) its demosaic measured, because the
-    /// frame's own correlated pixels would understate it; elsewhere, per channel.
+    /// Measure each slot's median on `image`, and its white noise before any interpolation: per
+    /// color on a mosaic; on a demosaiced frame the
+    /// [`MosaicNoise`](crate::image::metadata::mosaic_noise::MosaicNoise) its demosaic measured,
+    /// because the frame's own correlated pixels would understate it; elsewhere per channel.
     ///
     /// Pixels the source declared no measurement for are left out: the decoder fills a null with
-    /// the frame's own median, so a frame with a large masked region would otherwise report the
-    /// fill's level.
-    ///
-    /// Other whole-plane stages need no such exclusion: the fill sits at the background, so it
-    /// yields no star peak and no defect outlier, and normalization re-measures over the shared
-    /// pixels once any frame is partially covering.
+    /// the frame's own median, so a large masked region would otherwise report the fill's level.
+    /// Other whole-plane stages need no such exclusion: the fill yields no star peak or defect
+    /// outlier, and normalization re-measures over the shared pixels once any frame is partially
+    /// covering.
     pub(crate) fn measure(image: &Frame<impl Samples>) -> Self {
         Self::measure_as(image, Spreads::Skipped)
     }
@@ -209,9 +207,9 @@ struct SlotLevel {
 
 impl SlotLevel {
     /// The median of the samples of `plane` whose index and position `keep` names, and with
-    /// [`Spreads::Measured`] their σ from the MAD. Both 0 when `keep` names none: a frame with
-    /// nothing measured there contributes at none of them, so the figures are never read — but the
-    /// median of nothing would panic.
+    /// [`Spreads::Measured`] their σ from the MAD. Both 0 when `keep` names none: such a frame
+    /// contributes at none of them so the figures are never read, but the median of nothing would
+    /// panic.
     fn of(plane: &Buffer2<f32>, spreads: Spreads, keep: impl Fn(usize, USizeVec2) -> bool) -> Self {
         let width = plane.width();
         let kept = |y: usize, x: usize| keep(y * width + x, USizeVec2::new(x, y));

@@ -1,18 +1,16 @@
-//! [`DrizzleRun`]: one drizzle under way, the body of the drizzle entries of [`DrizzleConfig`]:
-//! from paths, or from frames already in memory, of demosaiced or mono frames or of calibrated
-//! mosaics.
+//! [`DrizzleRun`]: one drizzle under way, the body of the drizzle entries of [`DrizzleConfig`],
+//! from paths or from frames in memory, of demosaiced or mono frames or of calibrated mosaics.
 //!
-//! Each frame is drizzled onto the output grid on its own, as Siril does: its drops' weighted mean,
-//! their summed weight and their Kish size, the noise factor of the mean. The drizzled frames then
-//! go through the combine every stack takes — normalization, weighting, rejection and the quality
-//! planes — with each frame's drop weight multiplying its frame weight in the mean, as Siril's
-//! (`median_and_mean.c`, `n *= dstack[frame]`) and DrizzlePac's weights do. Without rejection, and
-//! with equal frame weights, that is the single-pass drizzle.
+//! Each frame is drizzled onto the output grid on its own, as Siril does: its drops' weighted
+//! mean, their summed weight and their Kish size, the noise factor of the mean. The drizzled
+//! frames then go through the combine every stack takes, with each frame's drop weight
+//! multiplying its frame weight in the mean, as Siril's (`median_and_mean.c`, `n *= dstack[frame]`)
+//! and DrizzlePac's weights do. Without rejection and with equal frame weights, that is the
+//! single-pass drizzle.
 //!
-//! A mosaic drizzles each photosite into the channel of its color alone, so its color planes come
-//! out with no color interpolated from another: a demosaic, and the second interpolation a warp
-//! would add, are both skipped. Each channel then has its own weights, and the combine gathers it
-//! by them.
+//! A mosaic drizzles each photosite into the channel of its color alone, so no color is
+//! interpolated from another and a demosaic is skipped. Each channel has its own weights, and the
+//! combine gathers it by them.
 //!
 //! The path form keeps one decoded input resident: a frame is loaded, drizzled, stored, and
 //! dropped before the next is read.
@@ -65,7 +63,7 @@ pub(super) struct DrizzleRun<'a> {
 }
 
 /// A frame as it reaches the drizzle, and what a decode cache measured of its source, which its
-/// admission takes rather than measuring the source again.
+/// admission takes rather than measuring again.
 #[derive(Debug)]
 struct Arrival<I> {
     frame: DrizzleFrame<I>,
@@ -137,8 +135,7 @@ impl DrizzleRun<'_> {
         )
     }
 
-    /// Refuse a run of `frame_count` frames the configuration dooms, before any frame is read: for
-    /// the path entry, its plan's peek and its first frame are a decode.
+    /// Refuse a run of `frame_count` frames the configuration dooms, before any frame is read.
     fn validate(&self, frame_count: usize) -> Result<(), DrizzleError> {
         if frame_count == 0 {
             return Err(StackError::NoFrames.into());
@@ -148,12 +145,12 @@ impl DrizzleRun<'_> {
         Ok(())
     }
 
-    /// Drizzle every frame on its own, store it, combine the stored frames, and gate the product —
-    /// the body every entry point shares, once [`Self::validate`] passed.
+    /// Drizzle every frame on its own, store it, combine the stored frames, and gate the product,
+    /// once [`Self::validate`] passed: the body every entry point shares.
     ///
-    /// Frames arrive as a lazy fallible iterator so the path entries keep one input image resident:
-    /// an item is produced, drizzled, stored, and dropped before the next is loaded. `files` is
-    /// what the plan read off the files they are decoded from, `None` for frames handed over.
+    /// Frames arrive as a lazy fallible iterator so the path entries keep one input image
+    /// resident. `files` is what the plan read off the files they are decoded from, `None` for
+    /// frames handed over.
     fn accumulate<S: Samples>(
         &self,
         mut frames: impl ExactSizeIterator<Item = Result<Arrival<Frame<S>>, DrizzleError>>,
@@ -197,7 +194,7 @@ impl DrizzleRun<'_> {
         .tier(run.budget, storage)?;
         // Measured on each frame as it arrives, before its drops are spread: the drizzled pixels
         // average several, and would understate it. A mosaic's are measured per color, which its
-        // drizzle makes the channels, with the spread its per-frame normalization scales by.
+        // drizzle makes the channels.
         let intake = FrameIntake::new(
             IntakePlan {
                 desc: input_desc,
@@ -213,8 +210,8 @@ impl DrizzleRun<'_> {
         };
 
         let mut stored = Vec::with_capacity(frame_count);
-        // Every frame's drops' weight at each output pixel, before any frame weight, in the planes
-        // of their weights: how much signal landed there, which the fill gate reads.
+        // Every frame's drop weight at each output pixel, before any frame weight: how much signal
+        // landed there, which the fill gate reads.
         let mut depth: ArrayVec<Buffer2<f32>, MAX_CHANNELS> = (0..deposit.weight_planes())
             .map(|_| Buffer2::new_default(output.size()))
             .collect();
@@ -283,11 +280,10 @@ impl DrizzleRun<'_> {
                 monitor: run.monitor(),
             },
         )?;
-        // A pixel below the gate is held at the fill value: what the frames left there is too thin
-        // a share of the deepest pixel's to stand. Floored at the smallest positive float, so
-        // "reached at all" and "reached enough" are one comparison. Each weight plane against its
-        // own deepest: a mosaic's green photosites outnumber its red and blue ones, and each color
-        // plane is gated as the image of its own photosites.
+        // A pixel below the gate is held at the fill value. Floored at the smallest positive
+        // float, so "reached at all" and "reached enough" are one comparison. Each weight plane is
+        // gated against its own deepest: a mosaic's green photosites outnumber its red and blue
+        // ones.
         let thresholds: ArrayVec<f32, MAX_CHANNELS> = depth
             .iter()
             .map(|depth| {

@@ -1,8 +1,8 @@
 use super::*;
 
-/// A vote matrix counts each pair's votes at the pair it was given, at any star count — corners
-/// of a 600×600 field and of a 3×4 one alike — and visits the pairs in `(reference, target)`
-/// order, whatever order the votes came in. 70 000 votes on one pair count exactly.
+/// A vote matrix counts each pair's votes at the pair it was given, at any star count, and visits
+/// the pairs in `(reference, target)` order whatever order the votes came in. 70 000 votes on one
+/// pair count exactly.
 #[test]
 fn vote_matrices_count_each_pair_in_order() {
     for (ref_count, target_count) in [(10, 10), (3, 4), (600, 600)] {
@@ -35,7 +35,6 @@ fn vote_matrices_count_each_pair_in_order() {
     assert_eq!(matrix.nonzero_entries(), [tally(599, 3, 70_000)]);
 }
 
-/// One case of [`resolve_claims_each_star_once_by_votes`].
 #[derive(Debug)]
 struct ResolveCase<'a> {
     entries: &'a [PairVotes],
@@ -135,10 +134,10 @@ fn similar_triangles_vote_for_their_vertices() {
 /// A near-isosceles triangle whose two shorter sides trade places under noise still votes for its
 /// true vertices. Over (0, 0)–(10, 0), the apex 0.01 px left of the axis, (4.99, 3), makes the
 /// side from the origin the shortest, √33.9001 against √34.1001; 0.01 px right, the other side is.
-/// The roles of the base vertices swap, and with them the orientation each triangle reads, so the
-/// order alone pairs each base vertex with the other, and its orientation refuses even that.
-/// The sides differ by 0.0017 of the longest, inside the 0.01 tolerance: the swapped order votes,
-/// once for each true pair.
+/// The base vertices' roles swap, and with them the orientation each triangle reads, so the order
+/// alone pairs each base vertex with the other, and its orientation refuses even that. The sides
+/// differ by 0.0017 of the longest, inside the 0.01 tolerance: the swapped order votes, once for
+/// each true pair.
 #[test]
 fn a_near_isosceles_triangle_votes_in_both_orders() {
     let base = [DVec2::new(0.0, 0.0), DVec2::new(10.0, 0.0)];

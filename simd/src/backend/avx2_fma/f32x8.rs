@@ -10,7 +10,6 @@ use crate::f32x8::{F32_LANES, F32x8};
 use crate::frexp::Frexp;
 use crate::halves::Halves;
 
-/// Eight f32 lanes in one `__m256`.
 #[derive(Debug, Clone, Copy)]
 pub struct Avx2F32(pub(super) __m256);
 

@@ -13,9 +13,9 @@ const LINK_HOVER_LIFT: f32 = 0.5;
 /// The colors that belong to no single widget.
 #[derive(Clone, Debug)]
 pub(crate) struct AppColors {
-    /// The accent: the inspect button, the inspector's pin, a memory readout's VRAM pool, and the
-    /// selection (the rubber band and the selected node's border), so "in the selection" reads
-    /// as one color from sweep to committed halo.
+    /// The accent: the inspect button, the inspector's pin, a memory readout's VRAM pool and the
+    /// selection (the rubber band and the selected node's border), so "in the selection" reads as
+    /// one color from sweep to committed halo.
     pub(crate) accent: RgbaF32,
     /// The band the menu bar, the status bar and every tab strip sit on: between `canvas.bg` and
     /// the nodes, so the surround recedes and the selected tab, which takes `canvas.bg`, reads
@@ -37,8 +37,8 @@ impl AppColors {
         }
     }
 
-    /// Rubber-band interior — `accent` at 12%, pairing with [`Self::selection_border`].
-    /// A translucent layer, not a wash: the nodes and wires the band sweeps show through it.
+    /// Rubber-band interior: `accent` at 12%, pairing with [`Self::selection_border`]. Translucent,
+    /// so the nodes and wires the band sweeps show through.
     pub(crate) const fn selection_fill(&self) -> RgbaF32 {
         self.accent.with_alpha(0.12)
     }

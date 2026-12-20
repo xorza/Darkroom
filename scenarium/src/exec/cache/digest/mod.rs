@@ -1,67 +1,52 @@
-//! Content digests for node outputs — the validity key for the per-slot RAM cache
-//! and the node-keyed disk cache.
+//! Content digests for node outputs: the validity key for the per-slot RAM cache and the
+//! node-keyed disk cache.
 //!
-//! A node's output is a pure function of its function identity, its resolved input
-//! values, the outputs of its upstream producers, and the prepared identities of
-//! external resources it reads.
+//! A node's output is a pure function of its function identity, its resolved input values, the
+//! outputs of its upstream producers, and the prepared identities of external resources it reads.
 //! [`RuntimeCache::node_digest`](crate::exec::cache::runtime_cache::RuntimeCache::node_digest)
-//! folds that into a 256-bit BLAKE3 digest, reading each `Wire` producer's *already-stamped*
-//! stamp (the resolver computes digests producer-first, so no recursive traversal is
-//! needed). This module owns the *encoding* — the hasher, the tags, and the [`DOMAIN`]
-//! versioning them; the fold itself is a cache method, since what it reads (slots, the path memo)
-//! is the cache's. External identities come from that memo, filled once per run by a
-//! [`StampJob`](crate::exec::cache::stamp_job::StampJob), keeping the fold I/O-free. Equal
-//! digests ⇒ identical computation, so the digest is at once the cache key and the invalidation
-//! signal: change anything upstream and every downstream digest changes — on this machine or any
-//! other.
+//! folds that into a 256-bit BLAKE3 digest, reading each `Wire` producer's already-stamped digest
+//! (the resolver computes digests producer-first). This module owns the encoding: the hasher, the
+//! tags, and the [`DOMAIN`] versioning them. External identities come from the path memo, filled
+//! once per run by a [`StampJob`](crate::exec::cache::stamp_job::StampJob), keeping the fold
+//! I/O-free. Equal digests mean an identical computation, on this machine or any other.
 //!
-//! **Trust boundary (what is *not* folded).** The digest is only as honest as these
-//! assumptions; violating one is a *false hit* (a stale value served):
+//! **Trust boundary (what is not folded).** Violating one of these is a false hit, a stale value
+//! served:
 //! - **A func's id is the implementation contract.** The fold reads the func's
-//!   [`FuncRef`](crate::decl::func::func_signature::FuncRef) — its id and the signature of its ports —
-//!   never the lambda behind it, so rewriting a lambda to return different values for the
-//!   same inputs reuses every digest it already produced. Give the changed implementation a
-//!   new id — that also drops the node's persistent `state`/`event_state` at the next install
-//!   ([`Executor::reconcile`](crate::exec::executor::Executor::reconcile)), as a change
-//!   of ports does, so a new implementation never inherits its predecessor's state.
-//! - **`Pure` must be pure.** A `Pure` node that reads hidden state (context resources,
-//!   time, RNG) has a stable digest regardless — declare it `Impure` (no digest, never
-//!   cached).
-//! - **`FsPath` identity is the file's [`FileIdentity`]** — a file's own, or that of every
-//!   file beneath a directory (empty directories are not part of it), prepared by
-//!   [`RuntimeCache::prepare`](crate::exec::cache::runtime_cache::RuntimeCache::prepare),
-//!   so a folder-reading node can be `Pure` and still re-key when its contents change. A
-//!   same-size edit within one timestamp tick, on a system that states no change time or
-//!   file id, can slip through; explicit runtime cache eviction removes the affected node
-//!   and downstream blobs.
-//! - **A reference is dereferenced only through an input declared with its resource
-//!   type.** Const and Bind-delivered references both fold the referent's identity, but
-//!   only where the consumer's input is declared a directory or a file — a lambda that reads a
-//!   file through an `Any`/`String` input keys nothing and can serve stale content. Declare the
-//!   type.
-//! - **Custom-value blob format** is disk identity, not value identity. Each blob separately
-//!   stamps the versions of the codecs its values use; changing one invalidates only relevant
-//!   disk blobs without discarding semantically unchanged RAM values or downstream digests.
+//!   [`FuncRef`](crate::decl::func::func_signature::FuncRef), its id and port signature, never the
+//!   lambda. Give a changed implementation a new id; that also drops the node's persistent
+//!   `state`/`event_state` at the next install
+//!   ([`Executor::reconcile`](crate::exec::executor::Executor::reconcile)).
+//! - **`Pure` must be pure.** A `Pure` node that reads hidden state (context resources, time, RNG)
+//!   has a stable digest regardless; declare it `Impure` (no digest, never cached).
+//! - **`FsPath` identity is the file's [`FileIdentity`]**, or that of every file beneath a
+//!   directory (empty directories are not part of it), prepared by
+//!   [`RuntimeCache::prepare`](crate::exec::cache::runtime_cache::RuntimeCache::prepare). A
+//!   same-size edit within one timestamp tick, on a system that states no change time or file id,
+//!   can slip through; explicit runtime cache eviction removes the affected node and downstream
+//!   blobs.
+//! - **A reference is dereferenced only through an input declared with its resource type.** A
+//!   lambda that reads a file through an `Any`/`String` input keys nothing and can serve stale
+//!   content.
+//! - **Custom-value blob format** is disk identity, not value identity. Each blob stamps the
+//!   versions of the codecs its values use; changing one invalidates only the relevant disk blobs.
 
 use blake3::Hasher;
 use common::FileIdentity;
 
 use crate::data::const_value::ConstValue;
 
-/// Domain separator mixed into every node digest. Bump the suffix to invalidate
-/// every cached digest when the hashing scheme itself changes.
+/// Domain separator mixed into every node digest. Bump the suffix when the hashing scheme changes.
 pub(super) const DOMAIN: &[u8] = b"scenarium-cache-v8";
 
-/// 256-bit content digest. Cross-machine stable for a given binary: equal digests mean the same
-/// function identity, params, upstream outputs, and file inputs. A newtype so an arbitrary byte
-/// array can't silently pose as a digest.
+/// 256-bit content digest. Cross-machine stable for a given binary. A newtype so an arbitrary byte
+/// array can't pose as a digest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Digest(pub(crate) [u8; 32]);
 
-/// A fixed-size value that folds into a [`DigestHasher`] as its **little-endian** bytes, so a
-/// digest is stable across architectures. Implemented for the primitive number types plus
-/// `f32`/`f64` (by bit pattern) and `bool`. `usize`/`isize` are deliberately *not* included —
-/// their width is platform-dependent; cast to a fixed width first.
+/// A fixed-size value that folds into a [`DigestHasher`] as its little-endian bytes, so a digest
+/// is stable across architectures. `usize`/`isize` are deliberately excluded: their width is
+/// platform-dependent.
 pub(super) trait DigestPod {
     fn write_le(self, hasher: &mut DigestHasher);
 }
@@ -95,9 +80,8 @@ impl DigestPod for bool {
 
 /// One input's discriminant in a node digest.
 ///
-/// The whole space in one place, because it is written from three folds (the per-input match, the
-/// bound-path fold, and the per-path slots) and a value repeated between them would silently make
-/// two different inputs key alike. Written through [`DigestHasher::write_input_tag`].
+/// The whole space in one place, because three folds write it and a value repeated between them
+/// would make two different inputs key alike. Written through [`DigestHasher::write_input_tag`].
 #[derive(Clone, Copy, Debug)]
 pub(super) enum InputTag {
     /// Nothing bound.
@@ -108,11 +92,10 @@ pub(super) enum InputTag {
     Wire = 2,
     /// A resource input, the referent's identity following.
     BoundPaths = 3,
-    /// A resource input handed something that is not a path — the marker
-    /// stands alone.
+    /// A resource input handed something that is not a path; the marker stands alone.
     BoundMistyped = 4,
-    /// One path slot naming nothing — the state before a file is chosen. Stands in place of the
-    /// identity a named path would fold, so an unset slot keys on its position.
+    /// One path slot naming nothing. Stands in place of the identity a named path would fold, so
+    /// an unset slot keys on its position.
     UnsetPath = 5,
     /// One path slot naming a file, its identity following.
     FilePath = 6,
@@ -120,10 +103,9 @@ pub(super) enum InputTag {
     DirPath = 7,
 }
 
-/// A fluent builder for a [`Digest`] — a thin wrapper over the BLAKE3 hasher with digest-friendly
-/// writers. Deterministic and cross-architecture stable: PODs fold little-endian
-/// ([`DigestPod`]), and variable-length data is length-prefixed ([`write_str`](Self::write_str))
-/// so `"ab"+"c"` can't collide with `"a"+"bc"`.
+/// A fluent builder for a [`Digest`], a thin wrapper over the BLAKE3 hasher. PODs fold
+/// little-endian ([`DigestPod`]), and variable-length data is length-prefixed
+/// ([`write_str`](Self::write_str)) so `"ab"+"c"` can't collide with `"a"+"bc"`.
 #[derive(Clone, Debug)]
 pub(super) struct DigestHasher(Hasher);
 
@@ -132,43 +114,36 @@ impl DigestHasher {
         Self(Hasher::new())
     }
 
-    /// Fold raw bytes verbatim (no length prefix) — for fixed-size data: a discriminant
-    /// tag, a domain separator, an already-fixed-width field.
+    /// Fold raw bytes verbatim (no length prefix), for fixed-size data.
     pub(super) fn write_bytes(&mut self, bytes: &[u8]) -> &mut Self {
         self.0.update(bytes);
         self
     }
 
-    /// Fold one input's discriminant — the one place an [`InputTag`] name
-    /// becomes a byte.
+    /// Fold one input's discriminant; the one place an [`InputTag`] becomes a byte.
     pub(super) fn write_input_tag(&mut self, tag: InputTag) -> &mut Self {
         self.write_bytes(&[tag as u8])
     }
 
-    /// Fold a fixed-size plain-old-data value ([`DigestPod`]) as its little-endian bytes.
     pub(super) fn write_pod<T: DigestPod>(&mut self, value: T) -> &mut Self {
         value.write_le(self);
         self
     }
 
-    /// Fold a length-prefixed byte string (a `u64` length then the bytes), so
-    /// concatenations of variable-length data can't collide.
+    /// Fold a `u64` length then the bytes, so concatenations can't collide.
     pub(super) fn write_len_prefixed(&mut self, bytes: &[u8]) -> &mut Self {
         self.write_pod(bytes.len() as u64).write_bytes(bytes)
     }
 
-    /// Fold a length-prefixed string.
     pub(super) fn write_str(&mut self, s: &str) -> &mut Self {
         self.write_len_prefixed(s.as_bytes())
     }
 
-    /// Fold another digest (its fixed 32 bytes).
     pub(super) fn write_digest(&mut self, digest: &Digest) -> &mut Self {
         self.write_bytes(&digest.0)
     }
 
-    /// Fold a file's identity, every field it states, in
-    /// [`FileIdentity::write_to`]'s fixed layout.
+    /// Fold a file's identity in [`FileIdentity::write_to`]'s fixed layout.
     pub(super) fn write_file_identity(&mut self, file: &FileIdentity) -> &mut Self {
         file.write_to(|bytes| {
             self.write_bytes(bytes);
@@ -180,11 +155,10 @@ impl DigestHasher {
         Digest(self.0.finalize().into())
     }
 
-    /// Fold one constant's *own value*: a discriminant tag plus a length-prefixed payload.
+    /// Fold one constant's own value: a discriminant tag plus a length-prefixed payload.
     ///
-    /// Filesystem-path values fold only their authored path string(s) here — the files/dirs they
-    /// point at are folded by the caller through `PathIdentities::hash`, so this stays a pure,
-    /// no-I/O structural fold.
+    /// Filesystem-path values fold only their authored path strings; the caller folds the files
+    /// they point at through `PathIdentities::hash`.
     pub(super) fn write_static(&mut self, value: &ConstValue) {
         match value {
             ConstValue::Null => {

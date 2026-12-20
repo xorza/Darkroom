@@ -20,14 +20,13 @@ pub(crate) enum LoopCommand {
     Stop,
 }
 
-/// One wake's messages reduced to what the worker will actually do, one slot
-/// per kind — so a burst of edits installs once rather than N times.
+/// One wake's messages reduced to what the worker will do, one slot per kind, so a burst of
+/// edits installs once.
 ///
 /// **The graph op is the batch's frame of reference.** Reducing to slots loses arrival order, so
 /// the apply order is a standing rule, stated by
 /// [`WorkerTask::apply_intent`](crate::worker::worker_task::WorkerTask): `graph_state` lands
-/// first, and every later stage (store, cache maintenance, run) is about the program it left
-/// installed. Anything added here that reads "the installed program" belongs after it too.
+/// first, and every later stage is about the program it left installed.
 #[derive(Debug, Default)]
 pub(crate) struct BatchIntent {
     pub(crate) graph_state: Option<GraphOp>,

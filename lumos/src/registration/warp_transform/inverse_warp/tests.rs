@@ -6,7 +6,6 @@ use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::registration::warp_transform::inverse_warp::NEWTON_TOLERANCE_PX;
 
-/// A SIP fit of `field` over a grid on `[-extent, extent]²` about the origin, on `transform`.
 fn sip_on(transform: Transform, extent: i32, field: impl Fn(DVec2) -> DVec2) -> WarpTransform {
     let mut reference = Vec::new();
     for y in (-extent..=extent).step_by(5) {
@@ -26,8 +25,8 @@ fn sip_on(transform: Transform, extent: i32, field: impl Fn(DVec2) -> DVec2) -> 
     WarpTransform::with_sip(transform, sip)
 }
 
-/// Back through the inverse lands where the forward warp started, to the Newton tolerance, and
-/// without SIP it is `T⁻¹` exactly.
+/// Back through the inverse lands where the forward warp started, to the Newton tolerance; without
+/// SIP it is `T⁻¹` exactly.
 #[test]
 fn the_inverse_undoes_the_forward_warp() {
     let transform = Transform::similarity(DVec2::new(12.0, -7.0), 0.3, 1.05);

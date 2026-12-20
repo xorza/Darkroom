@@ -39,7 +39,6 @@ fn stars(size: USize2, sigma: f32, stars: &[(f32, f32, f32)]) -> TestComponent {
     make_test_component(size, &stars)
 }
 
-/// `LocalMaximaParams::find_local_maxima` into a fresh list.
 fn maxima(
     component: &Component<'_>,
     min_separation: usize,
@@ -83,7 +82,6 @@ fn indexed(component: &Component<'_>) -> usize {
     pixels.pixels.len()
 }
 
-/// `LocalMaximaParams::deblend` into a fresh list.
 fn deblended(
     component: &Component<'_>,
     min_separation: usize,
@@ -477,9 +475,9 @@ fn noise_component(size: USize2, seed: u64) -> TestComponent {
 }
 
 /// The windowed suppression and the cell-grid split give what the plain definitions give: every
-/// candidate checked against every kept peak, every pixel against every peak. On a noise field of
-/// tied values and tied distances, over separations from none to wide and peak counts from a few,
-/// under the grid's crossover, to hundreds.
+/// candidate against every kept peak, every pixel against every peak. A noise field of tied values
+/// and distances, separations from none to wide, peak counts from under the grid's crossover to
+/// hundreds.
 #[test]
 fn fast_paths_match_the_definitions() {
     for (seed, separation, relative_height) in [

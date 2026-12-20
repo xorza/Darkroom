@@ -2,41 +2,38 @@
 
 use std::path::{Path, PathBuf};
 
-/// The mounts of this process's mount namespace, as `proc(5)` lists them in
-/// `/proc/self/mountinfo`.
+/// The mounts of this process's mount namespace, from `/proc/self/mountinfo` as `proc(5)` lists
+/// them.
 #[derive(Debug, Default)]
 pub(crate) struct MountTable {
-    /// In the order the kernel lists them, so a later mount over the same point shadows an earlier.
+    /// In kernel order, so a later mount over the same point shadows an earlier.
     mounts: Vec<Mount>,
 }
 
-/// One line of `mountinfo`: what part of a file system is mounted where, and its type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mount {
-    /// The directory of the file system that forms the mount's root: `/` for a whole file system,
-    /// a subdirectory for a bind mount or a cgroup namespace's view.
+    /// The directory of the file system that forms the mount's root: `/` for a whole file
+    /// system, a subdirectory for a bind mount or a cgroup namespace's view.
     pub(crate) root: PathBuf,
     pub(crate) mount_point: PathBuf,
     pub(crate) filesystem: String,
-    /// The per-superblock options, comma-separated; a v1 cgroup hierarchy names its controllers
+    /// The comma-separated per-superblock options; a v1 cgroup hierarchy names its controllers
     /// here.
     pub(crate) super_options: String,
 }
 
 impl Mount {
-    /// A file system that keeps its files in memory: writing to it spends RAM, not disk.
     pub(super) fn is_memory_backed(&self) -> bool {
         matches!(self.filesystem.as_str(), "tmpfs" | "ramfs")
     }
 }
 
 impl MountTable {
-    /// This process's mounts; empty where there is no `/proc/self/mountinfo` to read.
     pub(crate) fn read() -> Self {
         std::fs::read_to_string("/proc/self/mountinfo").map_or_default(|text| Self::parse(&text))
     }
 
-    /// The mounts of `mountinfo`'s text, skipping a line that does not have its fields.
+    /// The mounts of `mountinfo`'s text, skipping a line that lacks its fields.
     ///
     /// A line is `id parent major:minor root mount-point options [optional…] - type source
     /// super-options`; the optional fields end at the lone `-`. Paths escape space, tab, newline
@@ -62,9 +59,8 @@ impl MountTable {
         Self { mounts }
     }
 
-    /// The mount `path` lies on: the one whose mount point is the longest ancestor of the path,
-    /// the last listed of those on the same point. `path` is taken as given, so the caller
-    /// resolves symbolic links first.
+    /// The mount `path` lies on: the longest ancestor mount point, the last listed of those on
+    /// the same point. `path` is taken as given, so the caller resolves symbolic links first.
     pub(super) fn mount_of(&self, path: &Path) -> Option<&Mount> {
         self.mounts
             .iter()
@@ -72,7 +68,6 @@ impl MountTable {
             .max_by_key(|mount| mount.mount_point.components().count())
     }
 
-    /// The last mount of file system type `filesystem` whose super options satisfy `options`.
     pub(crate) fn find(&self, filesystem: &str, options: impl Fn(&str) -> bool) -> Option<&Mount> {
         self.mounts
             .iter()
@@ -81,8 +76,8 @@ impl MountTable {
     }
 }
 
-/// `mountinfo`'s octal escapes undone: `\040` is a space, `\011` a tab, `\012` a newline and
-/// `\134` a backslash.
+/// `mountinfo`'s octal escapes undone: `\040` a space, `\011` a tab, `\012` a newline, `\134` a
+/// backslash.
 fn unescape(field: &str) -> String {
     let bytes = field.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -112,9 +107,9 @@ mod tests {
 
     use crate::platform::linux::mount_table::MountTable;
 
-    /// Lines in the shape `proc(5)` documents: optional fields of any count before the `-`, an
+    /// Lines in the shape `proc(5)` documents: any count of optional fields before the `-`, an
     /// escaped space in a mount point, a bind mount with its own root, and `/tmp` mounted twice,
-    /// the second time as tmpfs over a disk directory.
+    /// the second as tmpfs over a disk directory.
     const MOUNTINFO: &str = "\
 22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw,errors=remount-ro
 25 22 0:22 / /sys/fs/cgroup rw,nosuid shared:9 - cgroup2 cgroup2 rw,nsdelegate

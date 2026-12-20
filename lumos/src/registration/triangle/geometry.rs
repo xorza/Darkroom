@@ -6,17 +6,14 @@
 
 use glam::DVec2;
 
-/// Orientation of a triangle (clockwise or counter-clockwise).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Orientation {
     Clockwise,
     CounterClockwise,
 }
 
-/// A triangle formed from three points.
 #[derive(Debug, Clone)]
 pub(super) struct Triangle {
-    /// Indices of the three points in the original list.
     pub(super) idxs: [usize; 3],
     /// Invariant ratios: `(sides[0]/sides[2], sides[1]/sides[2])`, the point a triangle is
     /// matched at.
@@ -25,13 +22,12 @@ pub(super) struct Triangle {
 }
 
 impl Triangle {
-    /// Create a triangle from three positions; `None` when it stands lower than `min_height` over
-    /// its longest side, where noise of that scale can turn it over.
+    /// A triangle from three positions; `None` when it stands lower than `min_height` over its
+    /// longest side, where noise of that scale can turn it over.
     ///
-    /// The ratios move by about `σ/longest` under positional noise σ whatever the shape, so a
-    /// short side costs them nothing; Groth's (1986) limit on the side ratio protects invariants
-    /// built on the shortest side, which these are not. What a flat triangle loses is its
-    /// orientation, which a height within the noise does not fix.
+    /// The ratios move by about `σ/longest` under positional noise σ whatever the shape, so Groth's
+    /// (1986) limit on the side ratio, which protects invariants built on the shortest side, does
+    /// not apply. What a flat triangle loses is its orientation.
     pub(super) fn from_poss(idxs: [usize; 3], poss: [DVec2; 3], min_height: f64) -> Option<Self> {
         let p0 = poss[0];
         let p1 = poss[1];
@@ -83,7 +79,6 @@ impl Triangle {
         })
     }
 
-    /// Whether both ratios are within `tolerance` of `other`'s.
     pub(super) fn is_similar(&self, other: &Self, tolerance: f64) -> bool {
         let dr0 = (self.ratios.x - other.ratios.x).abs();
         let dr1 = (self.ratios.y - other.ratios.y).abs();
@@ -96,7 +91,6 @@ impl Triangle {
         (self.ratio(i) - self.ratio(j)).abs() < tolerance
     }
 
-    /// Side `side`, by length from the shortest, over the longest.
     const fn ratio(&self, side: usize) -> f64 {
         match side {
             0 => self.ratios.x,

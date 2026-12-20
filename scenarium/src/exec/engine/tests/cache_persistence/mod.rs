@@ -7,8 +7,8 @@ use crate::exec::schedule::NodeState;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `src → mult(mode) → print`, both of mult's inputs fed by the source.
-/// The sink is impure, so `mult` is demanded every run.
+/// `src -> mult(mode) -> print`, both of mult's inputs fed by the source. The sink is impure, so
+/// `mult` is demanded every run.
 fn source_mult_print(mode: CacheMode, value: i64, calls: &Calls) -> TestGraph {
     let mut g = TestGraph::new();
     g.add("src", |n| n.counted(value, calls));

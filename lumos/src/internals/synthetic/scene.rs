@@ -1,9 +1,9 @@
 //! The true sky: a resolution-independent catalog of point sources plus an astrophysical
 //! background, in reference-frame ("sky") coordinates.
 //!
-//! A `Scene` is ground truth. A [`Camera`](crate::internals::synthetic::camera::Camera) and
+//! A `Scene` is ground truth: a [`Camera`](crate::internals::synthetic::camera::Camera) and
 //! [`Observation`](crate::internals::synthetic::observe::Observation) render it forward into a
-//! frame; a lumos stage runs backward and is graded against this truth.
+//! frame, and a lumos stage is graded against it.
 
 use common::Buffer2;
 use common::Libm;
@@ -34,7 +34,6 @@ pub(crate) enum BgField {
 }
 
 impl BgField {
-    /// Render this background into a fresh `size`-sized buffer of normalized values.
     pub(crate) fn render(&self, size: USize2) -> Buffer2<f32> {
         let mut pixels = Buffer2::new_default(size);
         match self {
@@ -70,7 +69,6 @@ impl LogUniformFlux {
     }
 }
 
-/// The true sky for a simulated observation session.
 #[derive(Debug, Clone)]
 pub(crate) struct Scene {
     /// Sky extent in reference-frame pixels; sources/background live within this.
@@ -84,8 +82,7 @@ pub(crate) struct Scene {
 pub(crate) enum Placement {
     /// Uniformly over the frame, `margin` pixels clear of every edge.
     Uniform { margin: f64 },
-    /// Most sources packed into a central Gaussian core, the rest a sparse halo — a crowded
-    /// cluster for deblend/labeling stress.
+    /// Most sources in a central Gaussian core, the rest a sparse halo: a crowded cluster.
     Cluster,
 }
 
@@ -93,16 +90,14 @@ pub(crate) enum Placement {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Scatter {
     pub(crate) count: usize,
-    /// Fluxes are drawn **log-uniformly** in this range: a realistic brightness spread, not a
-    /// flat one.
+    /// Fluxes are drawn **log-uniformly** in this range.
     pub(crate) flux: (f32, f32),
     pub(crate) placement: Placement,
     pub(crate) seed: u64,
 }
 
 impl Scene {
-    /// A single `source` over `bg`. Useful for precise photometric/astrometric
-    /// verification.
+    /// A single `source` over `bg`, for precise photometric/astrometric verification.
     pub(crate) fn single(size: USize2, source: TrueSource, bg: BgField) -> Self {
         Self {
             size,
@@ -111,7 +106,6 @@ impl Scene {
         }
     }
 
-    /// The sources `scatter` draws over `bg`. Deterministic in its seed.
     #[expect(
         clippy::cast_sign_loss,
         reason = "synthetic fixtures are small images with non-negative coordinates"

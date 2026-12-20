@@ -16,7 +16,6 @@ pub(crate) struct Stage {
     pub(crate) units: Units,
 }
 
-/// What a stage's work comes in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Units {
     /// Frames, as many at once as the budget and the workers allow. A frame in work on the spill
@@ -32,12 +31,9 @@ pub(crate) enum Units {
     Rows(usize),
 }
 
-/// Where a run keeps its frames while a stage works over them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Placement {
-    /// In memory, `kept_set` bytes of them beside the stage.
     Resident { kept_set: u64 },
-    /// On disk, only the frames in work in memory.
     Spilled,
 }
 
@@ -58,7 +54,6 @@ struct Charge {
 }
 
 impl Stage {
-    /// What this stage holds kept as `placement` says.
     const fn charge(&self, placement: Placement) -> Charge {
         let (kept_set, spilled) = match placement {
             Placement::Resident { kept_set } => (kept_set, false),

@@ -58,7 +58,6 @@ fn scale_transform() {
 fn similarity_with_rotation_and_scale() {
     let t = Transform::similarity(DVec2::new(5.0, 10.0), PI / 2.0, 2.0);
     let p = t.apply(DVec2::new(1.0, 0.0));
-    // Rotate 90° then scale 2x: (1,0) -> (0,1) -> (0,2), then translate
     assert_close!(p.x, 5.0, EPSILON);
     assert_close!(p.y, 12.0, EPSILON);
 }
@@ -84,7 +83,6 @@ fn is_valid_rejects_degenerate_and_singular_matrices() {
     let valid = Transform::similarity(DVec2::new(1.0, 2.0), 0.5, 1.5);
     assert!(valid.is_valid());
 
-    // Degenerate matrix (zero scale)
     let degenerate = Transform::from_matrix(
         DMat3::from_array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
         TransformType::Affine,
@@ -92,15 +90,13 @@ fn is_valid_rejects_degenerate_and_singular_matrices() {
     .unwrap();
     assert!(!degenerate.is_valid());
 
-    // The upper-left 2×2 block is nonsingular, but the complete projective
-    // matrix has duplicate rows and therefore no inverse.
+    // The upper-left 2×2 block is nonsingular, but the projective matrix has duplicate rows.
     let singular_homography = Transform::homography([1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
     assert!(!singular_homography.is_valid());
 }
 
 #[test]
 fn homography_transform() {
-    // Simple homography that acts like translation
     let t = Transform::homography([1.0, 0.0, 5.0, 0.0, 1.0, 3.0, 0.0, 0.0]);
     let p = t.apply(DVec2::new(2.0, 4.0));
     assert_close!(p.x, 7.0, EPSILON);
@@ -152,8 +148,8 @@ fn rotation_around_center() {
 
 /// The inverse undoes the transform, as a transform and through `apply`, for a translation, a
 /// similarity and a homography; composing a homography with its inverse is the identity, and the
-/// composition applies its right operand first. The round trips are a matrix inverse and a product
-/// in f64 on coordinates up to 500: a few ulps of 500, 1e-12.
+/// composition applies its right operand first. A matrix inverse and a product in f64 on
+/// coordinates up to 500 give a few ulps of 500, 1e-12.
 #[test]
 fn inverse_and_compose_round_trip_every_model() {
     let homography = Transform::homography([1.02, 0.01, 10.0, -0.015, 0.98, -4.0, 2e-4, -1e-4]);
@@ -202,8 +198,7 @@ fn inverse_and_compose_round_trip_every_model() {
 
 #[test]
 fn compose_translation_translation() {
-    // Composing T(3,4) * T(5,-2) should give T(8,2)
-    // compose(other) = self * other, apply other first then self
+    // T(3,4) * T(5,-2) = T(8,2); compose(other) applies `other` first.
     let t1 = Transform::translation(DVec2::new(3.0, 4.0));
     let t2 = Transform::translation(DVec2::new(5.0, -2.0));
 
@@ -232,11 +227,9 @@ fn compose_takes_more_complex_type() {
 
 #[test]
 fn compose_rotation_then_translation() {
-    // Rotate 90° then translate by (10, 0)
     let rot = Transform::euclidean(DVec2::ZERO, PI / 2.0);
     let trans = Transform::translation(DVec2::new(10.0, 0.0));
 
-    // trans.compose(rot): apply rot first, then trans
     let composed = trans.compose(&rot);
     // (1, 0) -> rot 90° -> (0, 1) -> translate -> (10, 1)
     let p = composed.apply(DVec2::new(1.0, 0.0));
@@ -281,8 +274,8 @@ fn display_similarity() {
     );
 }
 
-/// Affine and Homography print a stretch per principal axis, so they share one arm that names the
-/// model from its own `Debug`. Each has to come back under its own name, and a y-stretch the first
+/// Affine and Homography print a stretch per principal axis through one arm that names the model
+/// from its own `Debug`. Each has to come back under its own name, and a y-stretch the first
 /// column cannot see is printed: `[[1.5, 0], [0, 3]]` stretches 3 and 1.5.
 #[test]
 fn display_names_every_model_that_shares_the_stretch_form() {
@@ -316,8 +309,8 @@ fn from_matrix_keeps_the_matrix_its_type_and_its_mapping() {
 }
 
 /// Every matrix is stored with `m[8] = 1`. A homography of scale 2 is its normalized twin bit for
-/// bit — dividing by a power of two is exact — so every reader, the SIMD kernels' `h·y + 1` among
-/// them, sees the same matrix; and an affine `m[8]` one ulp off 1 comes back as exactly 1.
+/// bit (dividing by a power of two is exact), so every reader sees the same matrix; and an affine
+/// `m[8]` one ulp off 1 comes back as exactly 1.
 #[test]
 fn from_matrix_normalizes_the_homogeneous_scale() {
     let twin = Transform::homography([1.1, 0.02, 30.0, -0.01, 0.95, -12.0, 1e-5, -2e-5]);
@@ -357,9 +350,9 @@ fn from_matrix_rejects_a_projective_bottom_row() {
 }
 
 /// The closed-form Jacobian against a central difference. For an affine model it is the linear part
-/// exactly, wherever it is taken. For a homography the difference with step `h` has truncation error
-/// `h²/6·|T'''|`, far below 1e-12 for perspective terms of 1e-5, and rounding error `u·|T|/h`, about
-/// 3.3e-10 at `|T|` ≈ 3000; 1e-9 holds the sum.
+/// exactly. For a homography the difference with step `h` has truncation error `h²/6·|T'''|`, far
+/// below 1e-12 for perspective terms of 1e-5, and rounding error `u·|T|/h`, about 3.3e-10 at
+/// `|T|` ≈ 3000; 1e-9 holds the sum.
 #[test]
 fn jacobian_is_the_derivative_of_apply() {
     let affine = Transform::affine([1.2, -0.3, 40.0, 0.25, 0.9, -7.0]);

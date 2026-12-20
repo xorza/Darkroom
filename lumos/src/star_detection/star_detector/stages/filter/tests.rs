@@ -6,12 +6,10 @@ use crate::star_detection::duplicates::Duplicates;
 use crate::star_detection::roundness::Roundness;
 use crate::star_detection::star_detector::stages::filter::*;
 
-/// The cell pass on a fresh scratch, as one call.
 fn remove_duplicate_stars(stars: &mut Vec<Star>, min_separation: f32) -> usize {
     Duplicates::default().remove(stars, min_separation)
 }
 
-/// [`FilterOutcome::from_stars`] on fresh scratch.
 fn filter(stars: Vec<Star>, config: &FilterConfig) -> FilterOutcome {
     FilterOutcome::from_stars(stars, config, &mut DetectionResources::default())
 }
@@ -71,7 +69,7 @@ fn filter_returns_the_diagnostics_stored_by_the_detector() {
         }
     );
 
-    // With no FWHM deviation bound the 20.0-px star stays, and nothing counts as an outlier.
+    // With no FWHM deviation bound the 20.0-px star stays.
     let unbounded = filter(
         stars,
         &FilterConfig {
@@ -92,16 +90,12 @@ fn filter_returns_the_diagnostics_stored_by_the_detector() {
 
 /// FWHM outlier rejection over every case that mattered, as one table.
 ///
-/// Each row pins the *surviving fluxes in order*. Fluxes are distinct and exactly representable,
-/// so the sequence identifies precisely which stars survived, and in what order.
-///
-/// The reference set is the first `max(len / 2, 5)` stars *in the order given*, which is why every
-/// fixture is built brightest-first: production sorts by flux before calling this. `max_fwhm` is
-/// `median + deviation · max(mad, median · 0.1)`, and the floor is what stops an all-identical
-/// reference from rejecting everything.
+/// Each row pins the surviving fluxes in order; fluxes are distinct and exactly representable.
+/// The reference set is the first `max(len / 2, 5)` stars in the order given, so every fixture is
+/// built brightest-first as production sorts. `max_fwhm` is `median + deviation · max(mad, median ·
+/// 0.1)`; the floor stops an all-identical reference from rejecting everything.
 #[test]
 fn filter_fwhm_outliers_over_every_case() {
-    /// One `filter_fwhm_outliers` call and the stars it must leave behind.
     #[derive(Debug)]
     struct Case {
         name: &'static str,
@@ -112,7 +106,6 @@ fn filter_fwhm_outliers_over_every_case() {
         survivors: Vec<f32>,
     }
 
-    /// `(fwhm, flux)` pairs, brightest first.
     fn stars(pairs: &[(f32, f32)]) -> Vec<Star> {
         pairs
             .iter()
@@ -188,8 +181,7 @@ fn filter_fwhm_outliers_over_every_case() {
             deviation: 3.0,
             survivors: fluxes(100.0, 7),
         },
-        // Nothing stands out: reference median 3.1, floor 0.31, σ 0.5593 → max_fwhm 4.78, and the
-        // widest star is 3.45.
+        // Nothing stands out: median 3.1, floor 0.31, σ 0.5593 → max_fwhm 4.78; widest star 3.45.
         Case {
             name: "uniform",
             stars: ramp(10, 3.0, 0.05),
@@ -208,9 +200,8 @@ fn filter_fwhm_outliers_over_every_case() {
             deviation: 3.0,
             survivors: fluxes(100.0, 9),
         },
-        // The reference is the bright half only, so the faint half is judged against it: median
-        // 3.0, mad 0.1, floor 0.3, σ 0.5413 → max_fwhm 4.62. The 4.0 stays, the 8.0 and the 15.0
-        // go.
+        // The reference is the bright half only: median
+        // 3.0, mad 0.1, floor 0.3, σ 0.5413 → max_fwhm 4.62. The 4.0 stays, the 8.0 and 15.0 go.
         Case {
             name: "reference is the bright half",
             stars: mixed_flux_order.to_vec(),
@@ -263,20 +254,17 @@ fn filter_fwhm_outliers_over_every_case() {
 }
 
 /// Deduplication over every geometry that mattered, as one table, through both the brute-force
-/// reference and the cell pass.
-///
-/// Each case pins the *surviving fluxes in order*. Fluxes are distinct within every case, so the
-/// expected sequence identifies exactly which stars survived and in what order.
+/// reference and the cell pass. Each case pins the surviving fluxes in order; fluxes are distinct
+/// within every case.
 #[test]
 fn remove_duplicate_stars_over_every_geometry() {
     type Path = fn(&mut Vec<Star>, f32) -> usize;
 
     #[derive(Debug)]
     struct Case {
-        /// `(x, y, flux)` in input order — the order the function actually honours.
+        /// `(x, y, flux)` in input order.
         stars: Vec<(f64, f64, f32)>,
         separation: f32,
-        /// Fluxes of the survivors, in order.
         survivors: Vec<f32>,
         why: &'static str,
     }
@@ -328,7 +316,7 @@ fn remove_duplicate_stars_over_every_geometry() {
         },
         Case {
             // The documented precondition: it keeps the FIRST of a cluster and never reads
-            // `.flux`. Callers sort by flux beforehand; this is what skipping that gets you.
+            // `.flux`; callers sort by flux beforehand.
             stars: vec![(11.0, 11.0, 50.0), (10.0, 10.0, 100.0)],
             separation: 8.0,
             survivors: vec![50.0],
@@ -341,8 +329,7 @@ fn remove_duplicate_stars_over_every_geometry() {
             why: "sqrt(6^2+6^2) = 8.485, outside 8.0",
         },
         Case {
-            // The boundary itself. The comparison is strictly less than, so a pair exactly
-            // `separation` apart survives; a hair inside it does not.
+            // The comparison is strictly less than: a pair exactly `separation` apart survives.
             stars: vec![(10.0, 10.0, 100.0), (18.0, 10.0, 90.0)],
             separation: 8.0,
             survivors: vec![100.0, 90.0],
@@ -468,8 +455,8 @@ fn remove_duplicate_stars_over_every_geometry() {
     }
 }
 
-/// `duplicate_min_separation = 0` passes validation and means "no deduplication", at any count —
-/// the cells must not divide every coordinate by a zero size.
+/// `duplicate_min_separation = 0` means "no deduplication" at any count; the cells must not
+/// divide every coordinate by a zero size.
 #[test]
 fn zero_separation_removes_nothing() {
     for count in [10, 150] {
@@ -508,8 +495,8 @@ fn remove_duplicate_stars_matches_the_brute_force() {
     assert_eq!(poss(&stars_hash), poss(&stars_simple));
 }
 
-/// Each quality test on its bound passes — every criterion rejects strictly beyond it — and a star
-/// failing two criteria is counted under the first one checked: saturation, SNR, eccentricity,
+/// Each quality test on its bound passes (every criterion rejects strictly beyond it), and a star
+/// failing two criteria is counted under the first checked: saturation, SNR, eccentricity,
 /// sharpness, roundness.
 #[test]
 fn rejection_bounds_and_precedence() {
@@ -558,7 +545,6 @@ fn rejection_bounds_and_precedence() {
     }
 }
 
-/// The stars go brightest first, a negative flux last.
 #[test]
 fn sort_by_flux_puts_the_brightest_first() {
     let mut stars: Vec<Star> = [3.0, 7.0, -1.0, 5.0]
@@ -570,8 +556,8 @@ fn sort_by_flux_puts_the_brightest_first() {
     assert_eq!(fluxes, [7.0, 5.0, 3.0, -1.0]);
 }
 
-/// The reference the cell pass is held to: every pair, O(n²), each kept star dropping the later
-/// stars strictly closer than `min_separation`.
+/// The reference the cell pass is held to: every pair, O(n²), each kept star dropping later stars
+/// strictly closer than `min_separation`.
 fn brute_force_dedup(stars: &mut Vec<Star>, min_separation: f32) -> usize {
     let min_sep_sq = f64::from(min_separation).libm_powi(2);
     let mut kept = vec![true; stars.len()];

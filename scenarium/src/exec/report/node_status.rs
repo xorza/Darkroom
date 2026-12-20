@@ -4,16 +4,15 @@ use crate::data::ram_usage::RamUsage;
 use crate::exec::error::RunError;
 use crate::identity::program_id::ProgramId;
 
-/// What one node did this run, at the host boundary — the published projection of the
-/// executor's private per-node verdict.
+/// What one node did this run, as published to the host.
 #[derive(Debug)]
 pub enum NodeExecStatus {
-    /// Served from a cache, or left resident by the pre-run cut — available, not recomputed.
+    /// Served from a cache, or left resident by the pre-run cut.
     Cached,
     Executed {
         elapsed_secs: f64,
     },
-    /// The run could not satisfy these input ports, by index on the node. Never empty.
+    /// The input ports, by index on the node, the run could not satisfy. Never empty.
     MissingInputs {
         ports: Vec<usize>,
     },
@@ -24,9 +23,8 @@ pub enum NodeExecStatus {
     },
 }
 
-/// One node's whole result for one run. `status` is `None` for a node the run had nothing
-/// to say about that nonetheless holds RAM — a value resident from an earlier run, which
-/// this run neither recomputed nor released.
+/// One node's whole result for one run. `status` is `None` for a node that holds RAM from an
+/// earlier run, neither recomputed nor released by this one.
 #[derive(Debug)]
 pub struct NodeStatus {
     pub program_id: ProgramId,

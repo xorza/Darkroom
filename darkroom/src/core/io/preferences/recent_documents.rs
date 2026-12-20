@@ -6,12 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 /// The documents last opened or saved, newest first, each once, at most [`Self::CAP`].
 ///
-/// Beside [`Preferences::document_path`](crate::core::io::preferences::Preferences), not in
-/// its place: the document open at the last quit is `None` after File ▸ New while this list
-/// still names files, so neither derives from the other.
-///
-/// Persisted as its paths. A file that repeats one or holds more than the cap loads as the
-/// first of each, up to the cap, so a hand-edited file opens and the type holds its bound.
+/// Kept beside [`Preferences::document_path`](crate::core::io::preferences::Preferences), not
+/// derived from it: that is `None` after File ▸ New while this list still names files.
+/// A file that repeats a path or exceeds the cap loads as the first of each, up to the cap.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct RecentDocuments {
@@ -22,19 +19,16 @@ impl RecentDocuments {
     /// One menu section a glance takes in.
     pub(crate) const CAP: usize = 10;
 
-    /// Put `path` first, where it was listed or not, and drop what falls past the cap.
     pub(crate) fn note(&mut self, path: &Path) {
         self.forget(path);
         self.paths.insert(0, path.to_path_buf());
         self.paths.truncate(Self::CAP);
     }
 
-    /// Take out `path`, one that no longer opens; nothing for a path not listed.
     pub(crate) fn forget(&mut self, path: &Path) {
         self.paths.retain(|listed| listed != path);
     }
 
-    /// The paths, newest first.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Path> {
         self.paths.iter().map(PathBuf::as_path)
     }
@@ -68,8 +62,8 @@ mod tests {
         recent.iter().map(|path| path.to_str().unwrap()).collect()
     }
 
-    /// A noted path goes first; one already listed moves there and is listed once; the eleventh
-    /// falls off the end; a forgotten one goes, and forgetting a path not listed changes nothing.
+    /// Noting moves a listed path to the front; the eleventh falls off; forgetting an unlisted
+    /// path changes nothing.
     #[test]
     fn note_puts_a_path_first_once_under_the_cap() {
         let mut recent = RecentDocuments::default();
@@ -98,8 +92,7 @@ mod tests {
         );
     }
 
-    /// The list round-trips as its paths, and a file of twelve with a repeat loads as the first
-    /// ten distinct ones.
+    /// A file of twelve with a repeat loads as the first ten distinct paths.
     #[test]
     fn a_decode_holds_the_cap_and_drops_repeats() {
         let mut recent = RecentDocuments::default();

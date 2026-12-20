@@ -1,6 +1,5 @@
 use std::fmt;
 
-/// How many interleaved channels a pixel holds.
 #[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
 #[repr(u8)]
 pub enum ChannelCount {
@@ -9,7 +8,6 @@ pub enum ChannelCount {
     Rgba = 4,
 }
 
-/// The storage type of one channel value.
 #[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
 pub enum SampleType {
     U8,
@@ -17,8 +15,8 @@ pub enum SampleType {
     F32,
 }
 
-/// A pixel format: channel count × sample type. Every one of the nine products is a format the
-/// crate stores, converts and processes, so no value of this type is invalid.
+/// A pixel format: channel count × sample type. All nine products are stored, converted
+/// and processed, so no value is invalid.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct ColorFormat {
     pub channel_count: ChannelCount,
@@ -32,7 +30,6 @@ impl ChannelCount {
 }
 
 impl SampleType {
-    /// Bytes one channel value occupies.
     pub const fn byte_len(self) -> usize {
         match self {
             Self::U8 => 1,
@@ -61,7 +58,6 @@ impl ColorFormat {
     pub const RGBA_U16: Self = Self::new(ChannelCount::Rgba, SampleType::U16);
     pub const RGBA_F32: Self = Self::new(ChannelCount::Rgba, SampleType::F32);
 
-    /// Every color format.
     pub const ALL: [Self; 9] = [
         Self::MONO_U8,
         Self::MONO_U16,
@@ -81,7 +77,6 @@ impl ColorFormat {
         }
     }
 
-    /// Bytes one pixel occupies.
     pub const fn byte_len(self) -> usize {
         self.channel_count.count() * self.sample_type.byte_len()
     }
@@ -95,7 +90,6 @@ impl ColorFormat {
         }
     }
 
-    /// Whether the last channel is alpha.
     pub const fn has_alpha(self) -> bool {
         matches!(self.channel_count, ChannelCount::Rgba)
     }

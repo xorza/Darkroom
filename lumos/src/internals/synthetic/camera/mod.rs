@@ -1,9 +1,7 @@
-//! The instrument + sensor model: PSF, charge capacity & noise, color filters, flat field, sensor
-//! defects, and bias. A [`Camera`] turns true sky flux into raw sensor pixels.
+//! The instrument and sensor model: [`Camera`] turns true sky flux into raw sensor pixels.
 //!
-//! Pixel values are normalized flux where `1.0` == sensor full well; `full_well_e` is the
-//! electron count at that level and sets the Poisson shot-noise scale (see
-//! [`noise`](crate::internals::synthetic::noise)).
+//! Pixel values are normalized flux where `1.0` is the sensor's full well; `full_well_e` sets the
+//! Poisson shot-noise scale (see [`noise`](crate::internals::synthetic::noise)).
 
 use std::f32::consts::PI;
 
@@ -32,7 +30,6 @@ pub(crate) enum PsfModel {
 }
 
 impl PsfModel {
-    /// The round Gaussian of `fwhm` pixels.
     pub(crate) const fn gaussian(fwhm: f32) -> Self {
         Self::Gaussian {
             fwhm,
@@ -67,9 +64,8 @@ impl PsfModel {
         }
     }
 
-    /// Render a source of total `flux` centred at `centre` into `pixels`. Amplitudes are
-    /// normalized so the rendered profile integrates to `flux` (flux is conserved up to the
-    /// kernel's radius truncation).
+    /// Renders a source of total `flux` at `centre` into `pixels`; flux is conserved up to the
+    /// kernel's radius truncation.
     pub(crate) fn render(&self, pixels: &mut Buffer2<f32>, centre: Vec2, flux: f32) {
         let (profile, amplitude) = match *self {
             Self::Moffat { fwhm, beta } => {
@@ -106,7 +102,6 @@ impl PsfModel {
 /// A multiplicative flat field (sensor response): optional radial vignette × per-color gain.
 #[derive(Debug, Clone)]
 pub(crate) struct FlatField {
-    /// Radial vignette multiplier, or `None` for a flat 1.0 response.
     pub(crate) vignette: Option<Vignette>,
     /// The gain of each color's filter, in [`CfaType::slot_at`]'s slots (1.0 == no shift). A
     /// mono sensor uses slot 0.
@@ -123,8 +118,8 @@ impl Default for FlatField {
 }
 
 impl FlatField {
-    /// The response of every photosite of a `size` sensor behind `cfa_type`'s filters: its
-    /// color's gain times the vignette.
+    /// Per-photosite response of a `size` sensor behind `cfa_type`'s filters: color gain times
+    /// vignette.
     pub(crate) fn render(&self, size: USize2, cfa_type: &CfaType) -> Buffer2<f32> {
         Buffer2::from_fn(size, |at| {
             let gain = self.color_gain[cfa_type.slot_at(at)];
@@ -148,13 +143,11 @@ pub(crate) struct SensorDefects {
 /// Bias structure: a constant pedestal plus optional anomalous columns.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BiasField {
-    /// Constant additive pedestal (normalized).
     pub(crate) offset: f32,
     /// `(col_x, excess_offset)` — bad columns sit above the base bias.
     pub(crate) bad_cols: Vec<(usize, f32)>,
 }
 
-/// The instrument + sensor: PSF, charge capacity & noise, flat, defects, bias.
 #[derive(Debug, Clone)]
 pub(crate) struct Camera {
     pub(crate) psf: PsfModel,
@@ -167,19 +160,18 @@ pub(crate) struct Camera {
     pub(crate) dark_current_e_per_s: f32,
     /// Saturation clip level in normalized units (typically 1.0).
     pub(crate) saturation: f32,
-    /// The color filters over the photosites: `Mono` for none.
     pub(crate) cfa_type: CfaType,
     pub(crate) flat: FlatField,
     pub(crate) defects: SensorDefects,
     pub(crate) bias: BiasField,
-    /// When set, render emits the clean signal — the stochastic layers (shot/dark/read) are
-    /// skipped, so the frame *is* its own ground truth.
+    /// When set, render skips the stochastic layers (shot, dark, read), so the frame is its own
+    /// ground truth.
     pub(crate) noiseless: bool,
 }
 
 impl Camera {
-    /// A noiseless camera (Gaussian PSF, no read/dark/shot noise, unit flat, no defects or
-    /// bias). Rendering a scene through it yields the clean ground-truth image.
+    /// A noiseless camera with a Gaussian PSF, unit flat, no defects or bias: renders the clean
+    /// ground truth.
     pub(crate) fn ideal(fwhm: f32) -> Self {
         Self {
             psf: PsfModel::gaussian(fwhm),

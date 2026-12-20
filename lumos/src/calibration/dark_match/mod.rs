@@ -8,17 +8,16 @@ use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 
-/// How a master holding dark signal is taken from a frame — a dark from a light, a flat-dark from
-/// a flat: the factor on its signal, and what could not be compared.
+/// How a master holding dark signal is taken from a frame (a dark from a light, a flat-dark from a
+/// flat): the factor on its signal, and what could not be compared.
 ///
 /// Exposures within tolerance count as one and leave the dark unscaled. A dark of another exposure
 /// is scaled by the frame's exposure over its own only once its bias is gone, since the bias does
 /// not grow with exposure. The temperatures compared are the sensor's where both state it, else the
-/// camera body's where both state that; a difference past the tolerance is recorded, not refused.
-/// A condition one side does not state is not compared.
+/// camera body's; a difference past the tolerance is recorded, not refused. A condition one side
+/// does not state is not compared.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DarkMatch {
-    /// The frame's exposure over the dark's, when the two differ and the dark could be scaled.
     pub(crate) scale: Option<f64>,
     pub(crate) comparison: DarkComparison,
 }
@@ -32,15 +31,13 @@ pub(crate) enum DarkBias {
 }
 
 impl DarkBias {
-    /// Whether `held`, the parts a dark still holds, names the bias.
     pub(super) const fn held_in(held: CalibrationState) -> Self {
         if held.bias { Self::Held } else { Self::Removed }
     }
 }
 
 impl DarkMatch {
-    /// Match a dark taken under `dark`, holding the bias as `bias` says, to a frame taken under
-    /// `frame`.
+    /// Match a dark taken under `dark`, holding the bias as `bias` says, to a frame under `frame`.
     ///
     /// # Errors
     ///
@@ -102,7 +99,6 @@ impl DarkMatch {
         })
     }
 
-    /// The factor the dark's signal is subtracted with.
     pub(crate) const fn factor(self) -> f64 {
         match self.scale {
             Some(scale) => scale,

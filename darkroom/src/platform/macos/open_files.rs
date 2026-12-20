@@ -1,9 +1,6 @@
-//! Documents opened from Finder, on macOS.
-//!
-//! Launch Services delivers them as `application:openURLs:` on the
-//! `NSApplicationDelegate` and never in argv, so without this the association
+//! Documents opened from Finder, on macOS. Launch Services delivers them as `application:openURLs:`
+//! on the `NSApplicationDelegate`, never in argv, so without this the association
 //! `packaging/macos/Info.plist` declares launches the editor empty.
-//!
 //! **Why the selector is bolted onto winit's delegate rather than our own.** winit registers a
 //! `WinitApplicationDelegate` in `EventLoop::new` and reads it back with an `is_kind_of` check
 //! that panics on anything else (rust-windowing/winit#4458), so the slot cannot be taken over
@@ -26,7 +23,6 @@ use objc2::{ffi, sel};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{MainThreadMarker, NSArray, NSURL};
 
-/// What a delivered path is handed to: `install`'s argument.
 type Sink = Box<dyn Fn(PathBuf)>;
 
 // Thread-local because `install` and every callback run on the main thread, which lets the sink
@@ -73,7 +69,6 @@ pub(super) fn install(deliver: impl Fn(PathBuf) + 'static) {
 
 type OpenUrls = extern "C" fn(&AnyObject, Sel, &AnyObject, &NSArray<NSURL>);
 
-/// The added method. Runs on the main thread, called by AppKit.
 extern "C" fn open_urls(_: &AnyObject, _: Sel, _: &AnyObject, urls: &NSArray<NSURL>) {
     let Some(path) = first_path(urls) else {
         return;

@@ -6,7 +6,6 @@ use crate::registration::distortion::tps::tests::{
 };
 use common::USize2;
 
-/// `DistortionMap` from pure translation: grid dimensions, vectors, and statistics.
 #[test]
 fn distortion_map_translation() {
     let source = square_source_4();
@@ -66,7 +65,6 @@ fn distortion_map_get_out_of_bounds() {
     assert!(map.get(USizeVec2::new(1000, 1000)).is_none());
 }
 
-/// `DistortionMap::interpolate` with bilinear on translation: exact at grid and mid-points.
 #[test]
 fn distortion_map_interpolation() {
     let source = square_source_4();
@@ -92,9 +90,7 @@ fn distortion_map_non_uniform_gradient() {
         for x in (0..=200).step_by(50) {
             let s = DVec2::new(f64::from(x), f64::from(y));
             source.push(s);
-            // Distortion: dx = 0.05*x, dy = 0.02*y
-            // At x=0: dx=0. At x=200: dx=10.
-            // At y=0: dy=0. At y=200: dy=4.
+            // dx = 0.05*x (10 at x=200), dy = 0.02*y (4 at y=200).
             let dx = s.x * 0.05;
             let dy = s.y * 0.02;
             target.push(s + DVec2::new(dx, dy));
@@ -116,8 +112,7 @@ fn distortion_map_non_uniform_gradient() {
         d_left.x
     );
 
-    // The field is linear, which the spline holds exactly and the map's bilinear interpolation
-    // reproduces.
+    // The field is linear, which the spline holds exactly and bilinear interpolation reproduces.
     assert_near(d_left, DVec2::new(1.25, 2.0), EXACT_PX);
     assert_near(d_right, DVec2::new(8.75, 2.0), EXACT_PX);
 }

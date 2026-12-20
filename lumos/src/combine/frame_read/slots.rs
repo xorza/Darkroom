@@ -47,7 +47,6 @@ impl Slots {
         self.mosaic
     }
 
-    /// The channel a slot's pixels are in.
     pub(crate) const fn channel(self, slot: usize) -> usize {
         if self.mosaic.is_some() { 0 } else { slot }
     }

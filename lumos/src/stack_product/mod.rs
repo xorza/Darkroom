@@ -26,52 +26,46 @@ use crate::stack_product::weight_plane::WeightPlane;
 
 /// A stacked science product, of a statistical combine or of a drizzle.
 ///
-/// Every product comes out of the one combine: a drizzle drizzles each frame onto the output grid
-/// on its own, then combines those frames, each sample weighted by the drops that formed it and
-/// its noise divided by their Kish size. Each plane is `Some` only when it was requested (see
-/// [`QualityPlanes`](crate::QualityPlanes)) and the combine could produce it. The weight, inverse
-/// variance and dispersion are per channel for a color product, because rejection can keep
-/// different samples in each channel, and one shared plane for a monochrome one.
+/// A drizzle drizzles each frame onto the output grid, then combines those frames, each sample
+/// weighted by the drops that formed it and its noise divided by their Kish size. Each plane is
+/// `Some` only when requested (see [`QualityPlanes`](crate::QualityPlanes)) and producible. The
+/// weight, inverse variance and dispersion are per channel for a color product, because rejection
+/// can keep different samples in each channel, and shared for a monochrome one.
 #[derive(Debug)]
 pub struct StackProduct {
-    /// The combined linear image.
     pub image: LinearImage,
     /// The share of frames that reached each pixel, in `[0, 1]`, for masking and fill gating.
     ///
-    /// A frame counts where its sample cleared the coverage floor, and a drizzled frame where any
-    /// of its drops landed. Neither says how much signal landed there — a pixel every frame reached
-    /// through a sliver of a drop reads 1.0 — which is what `weight` answers, and what drizzle's
-    /// `min_weight_fraction` gates on, on the drops' own weight.
+    /// A frame counts where its sample cleared the coverage floor, a drizzled frame where any of
+    /// its drops landed. It does not say how much signal landed (a sliver of a drop reads 1.0);
+    /// `weight` does, and drizzle's `min_weight_fraction` gates on it.
     pub coverage: Option<Coverage>,
     /// WHT map: `Σwᵢ` over whatever formed the pixel, with what the frame weights were.
     ///
-    /// The combine sums, per channel, each surviving frame's weight. `Equal` weighting gives unit
-    /// frame weights, so the sum is the survivor count. `Noise` weighting gives each frame its
-    /// inverse noise variance, not normalized, so where no warp averaged and no flat amplified the
-    /// samples the sum is the inverse variance of the mean. A warp's confidence enters the
-    /// variance, not the weight — see
-    /// [`WarpResult`](crate::WarpResult). A drizzled frame's weight is multiplied by its drops'
-    /// summed weight at the pixel: how much of its input pixels' flux landed there.
+    /// `Equal` weighting gives unit frame weights, so the sum is the survivor count. `Noise`
+    /// weighting gives each frame its inverse noise variance, not normalized, so where no warp
+    /// averaged and no flat amplified the samples the sum is the inverse variance of the mean. A
+    /// warp's confidence enters the variance, not the weight (see
+    /// [`WarpResult`](crate::WarpResult)). A drizzled frame's weight is multiplied by its drops'
+    /// summed weight at the pixel.
     ///
-    /// At a mean pixel it is the denominator the image was divided by, under the same weights as
-    /// [`Self::inverse_variance`]. A median pixel — of a median stack, or of the small-sample
-    /// fallback — divided by nothing; it reads its samples' `Σwᵢ` all the same, which overstates
-    /// the median's precision by up to `π/2` under `Noise` weighting.
+    /// At a mean pixel it is the denominator the image was divided by. A median pixel, of a median
+    /// stack or the small-sample fallback, divided by nothing but reads its samples' `Σwᵢ` all the
+    /// same, which overstates the median's precision by up to `π/2` under `Noise` weighting.
     pub weight: Option<WeightPlane>,
     /// The inverse variance of each pixel's value, in the image's units to the power −2:
     /// `(Σwᵢ)² / Σwᵢ²·vᵢ` over the samples that formed it. A pixel nothing formed reads 0, no
-    /// information, which is what an inverse-variance consumer gives it; a variance plane would
-    /// read 0 there too and claim the pixel exact. A pixel whose noise model is 0 reads `+∞`.
+    /// information; a variance plane would read 0 there too and claim the pixel exact. A pixel
+    /// whose noise model is 0 reads `+∞`.
     ///
     /// `vᵢ` is the sample's CCD noise model: the frame's measured background noise, plus the photon
     /// noise of the signal above the sky when the frame states its gain
     /// ([`CombineReport::variance_bg_only`](crate::CombineReport::variance_bg_only) says when one
-    /// did not), both scaled by the gain the frame's flat applied at the sample — the read noise
-    /// and dark current by its square — carried through normalization and divided by the warp's
-    /// confidence, or a drizzled frame's drops' Kish size. The combine takes it at the combined
-    /// value. Drizzle spreads one input pixel over several output pixels, so its noise correlates
-    /// between neighbours (Fruchter & Hook 2002): this plane is each pixel's own variance, not
-    /// their covariance.
+    /// did not), both scaled by the gain the frame's flat applied at the sample (the read noise
+    /// and dark current by its square), carried through normalization and divided by the warp's
+    /// confidence, or a drizzled frame's drops' Kish size. Drizzle correlates noise between
+    /// neighbouring output pixels (Fruchter & Hook 2002); this plane is each pixel's own variance,
+    /// not their covariance.
     ///
     /// A rejecting mean states the variance of the clipped mean: a clip in a band of σ chooses its
     /// survivors from the data, which costs `1/tv` of their variance as fixed, `tv` a unit normal's
@@ -83,28 +77,27 @@ pub struct StackProduct {
     /// The variance of each pixel's value as its surviving samples' scatter shows it, in the
     /// image's units squared: `Σwᵢ(xᵢ − x̄)² / ((n − 1)·Σwᵢ)`, with no noise model.
     ///
-    /// Unbiased where each sample's variance is inversely proportional to its weight — as `Noise`
-    /// weighting makes it at the sky where no warp averaged and no flat amplified the samples — and
-    /// with equal weights the squared standard error of the mean. It checks
+    /// Unbiased where each sample's variance is inversely proportional to its weight (as `Noise`
+    /// weighting makes it at the sky where no warp averaged and no flat amplified the samples),
+    /// and with equal weights the squared standard error of the mean. It checks
     /// [`Self::inverse_variance`], whose reciprocal it estimates: where the two disagree beyond the
-    /// scatter of a scatter, the noise model or the frames are off. A clip in a band of σ — sigma
-    /// clip, winsorized, linear fit — leaves survivors that scatter as a Gaussian truncated to the
-    /// band, `σ²·tv`, and its mean's variance is `1/tv` above theirs, so the sum of squares is
-    /// divided by `tv²`, as [`Self::inverse_variance`] states; trim and GESD cut by rank and by
-    /// test, and read below the variance of their mean. NaN where fewer than two samples survive,
-    /// and at a pixel the small-sample fallback took by its median.
+    /// scatter of a scatter, the noise model or the frames are off. A clip in a band of σ leaves
+    /// survivors that scatter as a Gaussian truncated to the band, `σ²·tv`, and its mean's
+    /// variance is `1/tv` above theirs, so the sum of squares is divided by `tv²`, as
+    /// [`Self::inverse_variance`] states; trim and GESD cut by rank and by test, and read below
+    /// the variance of their mean. NaN where fewer than two samples survive, and at a pixel the
+    /// small-sample fallback took by its median.
     ///
     /// Absent for median output, and unless asked for.
     pub dispersion: Option<QualityMap>,
-    /// The sensor pattern every frame shared, for a stack of undemosaiced sensor frames; `None`
-    /// for any other stack.
+    /// The sensor pattern every frame shared, for a stack of undemosaiced sensor frames.
     pub cfa_type: Option<CfaType>,
-    /// What the combine decided on its own: the samples it left out for their flags, and the
-    /// flagged ones it had to keep.
+    /// What the combine decided on its own: samples left out for their flags, and flagged ones
+    /// it had to keep.
     pub report: RunReport,
 }
 
-/// What each quality plane of a [`StackProduct`] holds at one pixel.
+/// What each quality plane holds at one pixel.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PixelQuality {
     pub(crate) coverage: f32,
@@ -114,8 +107,8 @@ pub(crate) struct PixelQuality {
 }
 
 impl PixelQuality {
-    /// A pixel nothing measured: no frame reached it, no weight formed it, no information, and no
-    /// scatter, which is NaN because a dispersion of 0 claims samples that agree exactly.
+    /// A pixel nothing measured. Its dispersion is NaN because 0 claims samples that agree
+    /// exactly.
     pub(crate) const UNMEASURED: Self = Self {
         coverage: 0.0,
         weight: 0.0,
@@ -125,8 +118,7 @@ impl PixelQuality {
 }
 
 impl StackProduct {
-    /// The product a FITS file at `path` holds, as [`Self::write_fits`] wrote it: its image,
-    /// every quality plane it holds, and its run report.
+    /// The product a FITS file at `path` holds, as [`Self::write_fits`] wrote it.
     pub fn read_fits(path: impl AsRef<Path>, ctx: &LoadCtx) -> Result<Self, ProductError> {
         let path = path.as_ref();
         ctx.check_cancelled(path)?;
@@ -134,18 +126,18 @@ impl StackProduct {
     }
 
     /// Write the product to `path` as one checksummed FITS file that astropy's `CCDData.read`
-    /// loads: the image as [`LinearImage::write_fits`] writes it, its `NO_DATA` pixels as `MASK`,
-    /// its inverse variance as `UNCERT`, and its coverage, weight and dispersion as `COVERAGE`,
-    /// `WEIGHT` and `DISPERSION`.
+    /// loads: the image as [`LinearImage::write_fits`] writes it, `NO_DATA` pixels as `MASK`,
+    /// inverse variance as `UNCERT`, and coverage, weight and dispersion as `COVERAGE`, `WEIGHT`
+    /// and `DISPERSION`.
     pub fn write_fits(&self, path: impl AsRef<Path>) -> Result<(), WriteError> {
         fits::save(path.as_ref(), self)
     }
 
-    /// Hold every pixel of each channel that `empty(channel, idx)` names at `fill_value`, a value
-    /// no frame measured, and each quality plane there at [`PixelQuality::UNMEASURED`], so no plane
-    /// claims a measurement there. A plane every channel shares holds none only where no channel
-    /// does. A pixel with any channel filled is flagged [`QualityFlags::NO_DATA`], as the combine
-    /// flags one any channel of which no frame reached (see [`PixelFlags`]).
+    /// Hold every pixel of each channel that `empty(channel, idx)` names at `fill_value`, and each
+    /// quality plane there at [`PixelQuality::UNMEASURED`]. A plane every channel shares holds none
+    /// only where no channel does. A pixel with any channel filled is flagged
+    /// [`QualityFlags::NO_DATA`], as the combine flags one any channel of which no frame reached
+    /// (see [`PixelFlags`]).
     pub(crate) fn fill_where(
         &mut self,
         empty: impl Fn(usize, usize) -> bool + Sync,
@@ -172,7 +164,7 @@ impl StackProduct {
         }
         let unmeasured = PixelQuality::UNMEASURED;
         let size = self.image.desc().size();
-        // A full coverage filled anywhere is full no longer: it becomes the plane it stood for.
+        // A full coverage filled anywhere becomes the plane it stood for.
         if matches!(self.coverage, Some(Coverage::Full))
             && (0..size.pixel_count()).any(|idx| (0..channels).all(|channel| empty(channel, idx)))
         {
@@ -225,8 +217,7 @@ impl StackProduct {
     /// # Panics
     ///
     /// If the product has more than one channel, or is not a stack of mosaic frames. A CFA frame
-    /// is a single mosaic plane, so a stack of them is too — `CfaImage` has nowhere to put a
-    /// second channel and no loader produces one.
+    /// is a single mosaic plane; `CfaImage` has nowhere to put a second channel.
     pub(crate) fn into_cfa_master(self) -> CfaImage {
         assert_eq!(
             self.image.channel_count(),
@@ -282,8 +273,6 @@ mod tests {
         }
     }
 
-    /// A mono mosaic stack becomes the master it is: the plane, the pattern, the metadata and the
-    /// quantization σ all carry over.
     #[test]
     fn a_mosaic_stack_becomes_its_master() {
         let pattern = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
@@ -307,10 +296,9 @@ mod tests {
         product(1, None).into_cfa_master();
     }
 
-    /// Filling names each plane's own empty value: of a 2×1 RGB product whose pixel 1 is empty in
-    /// every channel and pixel 0 in channel 0 alone, the image reads the fill value at each empty
-    /// sample, the per-channel planes 0 or NaN there, the shared coverage only at pixel 1, and both
-    /// pixels are flagged `NO_DATA`, each holding a fill in some channel.
+    /// Of a 2×1 RGB product whose pixel 1 is empty in every channel and pixel 0 in channel 0
+    /// alone, the image reads the fill value at each empty sample, the per-channel planes 0 or NaN
+    /// there, the shared coverage only at pixel 1, and both pixels are flagged `NO_DATA`.
     #[test]
     fn filling_holds_each_plane_at_its_empty_value() {
         let measured =
@@ -360,8 +348,7 @@ mod tests {
         one_pixel.fill_where(|channel, idx| idx == 1 && channel == 2, -1.0);
         assert_eq!(one_pixel.image.flags().unwrap().bytes(), &[0, no_data]);
 
-        // A full coverage stays full where no pixel is empty in every channel, and becomes its
-        // plane, 0 at the filled pixel, where one is.
+        // A full coverage stays full where no pixel is empty in every channel.
         let full = |empty: fn(usize, usize) -> bool| {
             let mut product = StackProduct {
                 coverage: Some(Coverage::Full),
@@ -379,7 +366,6 @@ mod tests {
         assert_eq!(filled.per_pixel().unwrap().channel(0).pixels(), &[1.0, 0.0]);
     }
 
-    /// A full coverage becomes an image of 1 at the size asked, and a measured one its planes.
     #[test]
     fn a_coverage_becomes_its_image() {
         let size = USize2::new(3, 2);

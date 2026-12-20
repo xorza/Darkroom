@@ -100,8 +100,8 @@ fn register_save(library: &mut LibraryBuilder) {
                             .required_fs_path(),
                     );
                     let format = inputs[2].required_enum_as::<ConversionFormat>();
-                    // Saving reads the pixels, so the value moves to the save and is read where it
-                    // lies: an interleaved image is not copied, a planar one is interleaved once.
+                    // Read where it lies: an interleaved image is not copied, a planar one is
+                    // interleaved once.
                     task::run_blocking(move || {
                         let image = value.required_custom::<Image>();
                         let pixels = image.interleaved();

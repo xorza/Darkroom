@@ -10,8 +10,8 @@ use crate::runtime::any_state::AnyState;
 use crate::runtime::ctx_manager::CtxManager;
 use crate::runtime::shared_any_state::SharedAnyState;
 
-/// Whether a node output must be produced for this run. The planner marks an output
-/// demanded when a node that runs reads it, or when the host seeded the node itself.
+/// Whether a node output must be produced for this run: a node that runs reads it, or the host
+/// seeded the node itself.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OutputDemand {
     #[default]
@@ -27,10 +27,9 @@ impl OutputDemand {
 
 /// Invocation state is bundled so additions do not rewrite every registered lambda.
 ///
-/// `inputs` is `&mut` so a lambda can `std::mem::take` a value it wants to own — the
-/// executor never reads them again after the invoke, and a taken `Custom` value is uniquely
-/// held whenever the producer was non-RAM single-consumer (see the executor's
-/// move-on-last-use).
+/// `inputs` is `&mut` so a lambda can `std::mem::take` a value it wants to own: the executor
+/// never reads them after the invoke, and a taken `Custom` value is uniquely held whenever the
+/// producer was non-RAM single-consumer (see the executor's move-on-last-use).
 #[derive(Debug)]
 pub struct Invocation<'a> {
     pub ctx: &'a mut CtxManager,

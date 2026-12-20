@@ -26,8 +26,8 @@ impl Spread {
     }
 
     /// The median of an ascending window: the middle sample, or the mean of the two middle ones.
-    /// The upper-middle sample alone sits high by up to half the gap between the two, which makes a
-    /// symmetric band about it clip the low side harder.
+    /// The upper-middle sample alone sits high by up to half the gap, so a symmetric band about it
+    /// would clip the low side harder.
     pub(crate) fn median_of_sorted(sorted: &[f32]) -> f32 {
         let n = sorted.len();
         debug_assert!(n > 0);
@@ -59,10 +59,9 @@ impl Spread {
 }
 
 /// The MAD about `centre` of an ascending window, without a scratch buffer: the deviations form two
-/// ascending runs, the samples below `centre` read backwards and the rest read forwards, so the
-/// middle rank of their union is found by a binary search over how many of it each run gives, in
-/// as many steps as the window's length has bits. An even count takes the mean of the two middle
-/// deviations, as [`Spread::median_of_sorted`] does for the samples.
+/// ascending runs (samples below `centre` read backwards, the rest forwards), so the middle rank
+/// of their union is found by a binary search over how many of it each run gives. An even count
+/// takes the mean of the two middle deviations, as [`Spread::median_of_sorted`] does.
 fn mad_of_sorted(sorted: &[f32], centre: f32) -> f32 {
     let n = sorted.len();
     let split = sorted.partition_point(|&v| v < centre);

@@ -7,8 +7,7 @@ use crate::combine::rejection::winsorized_clip_config::WinsorizedClipConfig;
 use crate::combine::stack_config::*;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 
-/// A pixel of fewer samples than the floor falls back; at and above it, the rejection runs. The
-/// flat preset's stricter floor of 8 is honoured.
+/// A pixel of fewer samples than the floor falls back; at and above it, the rejection runs.
 #[test]
 fn small_n_falls_back_below_min_frames() {
     let floor5 = SmallN::median_below(5);
@@ -68,9 +67,7 @@ fn method_presets_set_the_method_alone() {
     }
 }
 
-/// Every role preset's combine, weighting and normalization: lights are normalized and weighted
-/// by their noise, masters neither weighted nor normalized but the flats, which are scaled to one
-/// another.
+/// Every role preset's combine, weighting and normalization.
 #[test]
 fn role_presets_set_the_policy_of_their_frames() {
     for (name, config, combine, weighting, normalization) in [
@@ -105,7 +102,6 @@ fn role_presets_set_the_policy_of_their_frames() {
         assert_eq!(config.quality, QualityPlanes::STANDARD, "{name}");
         assert_eq!(config.min_survivors, DEFAULT_MIN_SURVIVORS, "{name}");
     }
-    // A registered stack is of lights unless its caller says otherwise.
     assert_eq!(AlignStackConfig::default().stack, StackConfig::light());
 }
 

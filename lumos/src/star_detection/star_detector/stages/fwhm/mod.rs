@@ -1,7 +1,4 @@
-//! FWHM estimation stage.
-//!
-//! Determines the effective FWHM for matched filtering by either using
-//! a manual value, auto-estimating from bright stars, or disabling.
+//! FWHM estimation stage: a manual value, an estimate from bright stars, or disabled.
 
 use crate::math::statistics;
 use crate::star_detection::convolution::{MAX_FWHM, MIN_FWHM};
@@ -17,11 +14,10 @@ use crate::star_detection::star_detector::stages::detect::{Candidates, Detection
 use crate::star_detection::star_detector::stages::filter::FilterRejection;
 use crate::star_detection::star_detector::stages::prepared_frame::{MeasureRequest, PreparedFrame};
 
-/// The σ past the median FWHM a star's is an outlier at in the estimate: the filter's default clip.
+/// The σ past the median at which a star's FWHM is an outlier; the filter's default clip.
 const FWHM_OUTLIER_SIGMA: f32 = 3.0;
 
-/// The FWHM estimate from a frame's bright stars: the frame, its configuration, and `fallback`,
-/// the configured seed.
+/// The FWHM estimate from a frame's bright stars, with `fallback` the configured seed.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BrightStars<'a> {
     pub(super) frame: &'a PreparedFrame,
@@ -33,10 +29,10 @@ impl BrightStars<'_> {
     /// Detect bright stars on the detection plane without a matched filter, measure them on the
     /// measurement plane, and estimate the FWHM from them.
     ///
-    /// The measurement's stamp radius and the moments' weighting width both scale with the FWHM
-    /// they assume, so a star measured at a seed far from its own width comes out biased toward
-    /// the seed — a wide star clipped by too small a stamp reads narrow. The first measurement uses
-    /// the seed; a second at the radius the first estimate implies corrects for it.
+    /// The stamp radius and the moments' weighting width scale with the FWHM they assume, so a star
+    /// measured at a far-off seed is biased toward it (a wide star clipped by a small stamp reads
+    /// narrow). The first measurement uses the seed; a second at the first estimate's radius
+    /// corrects for it.
     pub(super) fn fwhm(self, resources: &mut DetectionResources) -> FwhmSource {
         let Self {
             frame,
@@ -101,8 +97,7 @@ impl BrightStars<'_> {
     }
 }
 
-/// What an estimate from measured stars reads: the estimation settings, the quality filter a star
-/// passes to count, and the FWHM to fall back to.
+/// What an estimate reads: the estimation settings, the quality filter, and the fallback FWHM.
 #[derive(Debug, Clone, Copy)]
 struct Estimator<'a> {
     fwhm: &'a FwhmConfig,
@@ -111,11 +106,10 @@ struct Estimator<'a> {
 }
 
 impl Estimator<'_> {
-    /// Estimate FWHM from a set of detected stars.
-    ///
-    /// Keeps the stars that pass the quality filter ([`FilterRejection::of`]) with a plausible
-    /// FWHM, rejects those past [`FWHM_OUTLIER_SIGMA`] σ of their median, σ from the MAD
-    /// ([`FwhmSpread`]), and takes the median of the rest. `fwhms` and `deviations` are scratch.
+    /// Estimate FWHM from detected stars: keep those passing the quality filter
+    /// ([`FilterRejection::of`]) with a plausible FWHM, reject those past [`FWHM_OUTLIER_SIGMA`] σ
+    /// of their median (σ from the MAD, [`FwhmSpread`]), and take the median of the rest. `fwhms`
+    /// and `deviations` are scratch.
     fn estimate(
         self,
         stars: &[Star],
@@ -161,8 +155,8 @@ impl Estimator<'_> {
                 "Too many outliers rejected ({count_before} -> {}), using pre-rejection median {median:.2}",
                 fwhms.len(),
             );
-            // `median` was computed over the pre-rejection set (`count_before` stars), not the
-            // shrunken post-retain `fwhms` — report the count that actually produced the value.
+            // `median` covers the pre-rejection set, so report `count_before`, the count that
+            // produced it.
             return FwhmSource::Estimated {
                 fwhm: median,
                 stars_used: count_before,

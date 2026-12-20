@@ -19,7 +19,7 @@ use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
 
-/// What a Make Unique raises: the copy, and the instances of `graph` it points at it.
+/// A Make Unique: the copy, and the instances of `graph` it re-points.
 #[derive(Debug)]
 pub(crate) struct MakeUnique {
     pub(crate) copy: NewCompound,
@@ -28,7 +28,7 @@ pub(crate) struct MakeUnique {
 }
 
 impl MakeUnique {
-    /// Plan giving `instances`, instances of `graph` that all place one compound, a copy of it;
+    /// Plan giving `instances`, instances of `graph` that all place one compound, a copy of it.
     /// `None` when they place none, or more than one.
     pub(crate) fn plan(document: &Document, graph: GraphId, instances: &[NodeId]) -> Option<Self> {
         let id = Self::placed(document, graph, instances)?;
@@ -49,10 +49,9 @@ impl MakeUnique {
         })
     }
 
-    /// The one compound `instances`, nodes of `graph`, all place, or `None` when they place none
-    /// or more than one, or `graph` takes no edit, as its re-pointing would be refused and leave
-    /// the copy behind: whether a Make Unique of them is offered, answered without the copy a
-    /// plan makes.
+    /// The one compound `instances` of `graph` all place, or `None` when they place none or more
+    /// than one, or `graph` takes no edit (the re-pointing would be refused, leaving the copy
+    /// behind). Whether a Make Unique is offered, without making the copy.
     pub(crate) fn placed(
         document: &Document,
         graph: GraphId,
@@ -69,7 +68,7 @@ impl MakeUnique {
         placed.all(|other| other == Some(id)).then_some(id)
     }
 
-    /// Queue the copy and the re-pointing, in the order they land: one batch, so one entry.
+    /// Queue the copy and the re-pointing as one batch, so one entry.
     pub(crate) fn queue(self, queue: &mut DocumentQueue) {
         let to = self.copy.id;
         queue.push_compound(CompoundIntent::Add(Box::new(self.copy)));
@@ -94,9 +93,9 @@ mod tests {
     use crate::core::edit::make_unique::MakeUnique;
     use crate::core::open_document::OpenDocument;
 
-    /// Making one of two instances unique gives it a copy under a fresh id, holding the same
-    /// nodes under the same ids, named apart, while the other keeps the original; one undo takes
-    /// both back. Instances of two compounds make nothing.
+    /// Making one of two instances unique gives it a copy under a fresh id with the same nodes,
+    /// named apart, while the other keeps the original; one undo takes both back. Instances of
+    /// two compounds make nothing.
     #[test]
     fn make_unique_gives_the_picked_instance_a_copy_of_its_own() {
         let mut fixture = DocumentFixture::default();

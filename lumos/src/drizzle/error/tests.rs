@@ -6,8 +6,7 @@ use crate::drizzle::error::*;
 use crate::image::error::FrameDimensionMismatch;
 use crate::io::error::LoadError;
 
-/// The shared failures read the same from a drizzle as from a stack, their wording kept with
-/// the payload that owns it.
+/// The shared failures read the same from a drizzle as from a stack.
 #[test]
 fn shared_failures_report_through_the_stack_error() {
     assert_eq!(
@@ -26,8 +25,8 @@ fn shared_failures_report_through_the_stack_error() {
     );
 }
 
-/// A cancel is one case whichever phase met it — a decode, an admission check, the combine —
-/// and any other decode failure is the file's, its error kept whole.
+/// A cancel is one case whichever phase met it, and any other decode failure is the file's, its
+/// error kept whole.
 #[test]
 fn a_cancel_is_one_case_from_every_phase() {
     let cancels = [

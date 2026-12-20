@@ -14,9 +14,8 @@ use crate::star_detection::labeling::{LabelMap, LabelRun, run};
 use crate::star_detection::star_detection_config::extraction_config::Connectivity;
 use glam::USizeVec2;
 
-/// Rows a strip must cover to be worth splitting off, so an image is not cut into bands whose
-/// per-strip overhead and boundary stitching outweigh the labeling. An image under this height
-/// stays a single strip.
+/// Rows a strip must cover to be worth splitting off; an image under this height stays a single
+/// strip.
 const MIN_ROWS_PER_STRIP: usize = 64;
 
 /// RLE-based connected-component labeling: strip the mask into horizontal bands, label each in
@@ -24,8 +23,7 @@ const MIN_ROWS_PER_STRIP: usize = 64;
 /// gather each component's runs, and its box and area from them. Components are numbered in
 /// raster order of their first pixel, whatever the strips.
 ///
-/// Every buffer this needs lives here and is refilled, never reallocated once it is large
-/// enough, so a frame after the first allocates nothing.
+/// Every buffer lives here and is refilled, so a frame after the first allocates nothing.
 #[derive(Debug, Default)]
 pub(crate) struct Labeler {
     union_find: UnionFind,
@@ -235,13 +233,12 @@ pub(crate) mod internals {
     use crate::star_detection::star_detection_config::extraction_config::Connectivity;
 
     impl Labeler {
-        /// The last mask's components, kept past the labeler.
         pub(crate) fn into_map(self) -> LabelMap {
             self.map
         }
     }
 
-    /// Label `mask` in exactly `strip_count` bands, whatever the thread count — so a test reaches
+    /// Label `mask` in exactly `strip_count` bands, whatever the thread count, so a test reaches
     /// the stitch across band boundaries on any machine.
     #[cfg(test)]
     pub(crate) fn label_in_strips(

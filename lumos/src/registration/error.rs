@@ -7,12 +7,9 @@ use glam::DVec2;
 
 use crate::registration::transform::TransformType;
 
-/// Input catalog supplied to image registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistrationCatalog {
-    /// Stars detected in the reference image.
     Reference,
-    /// Stars detected in the image being aligned.
     Target,
 }
 
@@ -54,25 +51,20 @@ impl Display for StarField {
     }
 }
 
-/// Why RANSAC produced no model: no hypothesis gathered a minimal sample's worth of inliers in
-/// the iterations it ran.
+/// Why RANSAC produced no model: no hypothesis gathered a minimal sample's worth of inliers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(
     "RANSAC found no inliers (iterations: {iterations}, best inlier count: {best_inlier_count})"
 )]
 pub struct RansacFailure {
-    /// Number of iterations completed.
     pub iterations: usize,
     /// The most inliers any hypothesis gathered, below a minimal sample.
     pub best_inlier_count: usize,
 }
 
-/// One model `Auto` tried and the reason it did not produce a fit.
 #[derive(Debug, Clone)]
 pub struct FailedModel {
-    /// The model that was attempted.
     pub model: TransformType,
-    /// Why it failed.
     pub failure: ModelFailure,
 }
 
@@ -82,8 +74,8 @@ impl Display for FailedModel {
     }
 }
 
-/// Why one model's fit of a pair's matches failed: the cases a model's estimate and its refinement
-/// end in, each also a [`RegistrationError`] of a registration under that model alone.
+/// Why one model's fit of a pair's matches failed: the cases a model's estimate and refinement end
+/// in, each also a [`RegistrationError`] when that model was the only one asked for.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ModelFailure {
     /// RANSAC found no transformation.
@@ -101,7 +93,6 @@ pub enum ModelFailure {
     DegenerateFit { model: TransformType },
 }
 
-/// A model's failure is the registration's when it was the one model asked for.
 impl From<ModelFailure> for RegistrationError {
     fn from(failure: ModelFailure) -> Self {
         match failure {
@@ -117,8 +108,7 @@ impl From<ModelFailure> for RegistrationError {
     }
 }
 
-/// The failures on one line: a dropped frame logs its error as a single tracing field, so a message
-/// spanning lines would be unreadable where it is actually read.
+/// The failures on one line, so a dropped frame's error fits a single tracing field.
 fn joined(failures: &[FailedModel]) -> String {
     failures
         .iter()
@@ -127,10 +117,8 @@ fn joined(failures: &[FailedModel]) -> String {
         .join("; ")
 }
 
-/// Why a registration found no transform.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum RegistrationError {
-    /// Not enough stars detected.
     #[error("{catalog} catalog has {found} stars, and registration needs {required}")]
     TooFewStars {
         catalog: RegistrationCatalog,
@@ -171,7 +159,6 @@ pub enum RegistrationError {
     /// RANSAC found no transformation.
     #[error(transparent)]
     RansacFailed(#[from] RansacFailure),
-    /// Registration accuracy too low.
     #[error("registration accuracy too low: {rms_error:.3} pixels (max: {max_allowed:.3})")]
     AccuracyTooLow { rms_error: f64, max_allowed: f64 },
     /// Not enough matched points are available for a stable SIP fit.
@@ -180,13 +167,9 @@ pub enum RegistrationError {
     /// The final fit's matched pairs do not determine the model.
     #[error("the matched pairs do not determine a {model:?} transform")]
     DegenerateFit { model: TransformType },
-    /// Every model `Auto` tries failed, each with its own reason.
-    ///
-    /// Distinct from any single model's error because the models fail independently: RANSAC
-    /// estimates the model it was given, so a homography that cannot be estimated says nothing
-    /// about whether Euclidean could, and no single reason stands in for the others.
-    ///
-    /// Only reachable when *no* model produced a fit — any model that fit is a candidate.
+    /// Every model `Auto` tries failed, each with its own reason. Distinct from a single model's
+    /// error because the models fail independently: a homography that cannot be estimated says
+    /// nothing about whether Euclidean could. Only reachable when *no* model produced a fit.
     #[error("no transform model fit: {}", joined(failures))]
     EveryModelFailed {
         /// Every model tried, from the fewest degrees of freedom to the most.

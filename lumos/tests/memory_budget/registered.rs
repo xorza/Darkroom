@@ -16,7 +16,6 @@ use crate::star_field::{Layout, StarField};
 const SIDE: usize = 160;
 const LIGHTS: usize = 4;
 const STARS: usize = 40;
-/// A budget the lights do not fit in that holds every stage's smallest step.
 const SPILLED: Budget = Budget::kib(4608);
 
 /// `AlignStackConfig::calibrate_align_stack_paths` of `lights` mosaics of `side` calibrated by
@@ -33,7 +32,6 @@ struct Mosaics<'a> {
 }
 
 impl Mosaics<'_> {
-    /// The run held to its budget once every light registered: its report.
     fn report(self) -> RunReport {
         let Self {
             label,
@@ -72,7 +70,6 @@ impl Mosaics<'_> {
     }
 }
 
-/// The lights parked, the frames spilled and the overcommit a report states.
 #[derive(Debug, PartialEq, Eq)]
 struct Tiering {
     parked_lights: u64,
@@ -223,7 +220,7 @@ fn held_lights_add_no_more_than_the_budget() {
 #[test]
 fn a_flat_divided_run_stays_within_its_budget() {
     alone(|| {
-        // The first session builds the pool, before the masters' build is the first to use it.
+        // The first session builds the pool, before the masters' build first uses it.
         let _pool = Session::new("lumos_budget_flat_masters");
         let masters = flat::masters(SIDE);
         for (label, budget, spilled) in [

@@ -6,12 +6,11 @@ use serde::{Deserialize, Serialize};
 /// multiplied by `g = 1/f`.
 ///
 /// The read noise and the dark current were added before the flat shaped the light, so the
-/// division scales their variance `A` by `g²`. The sky's photons arrived through the vignetting:
-/// their count, and with it their variance, is `f` times the unvignetted one, which the division
-/// leaves at `S·g`. That is the CCD equation carried through a flat, as ccdproc propagates it. Most
-/// frames state no gain to separate the two by, so the frame's own noise, measured over bins of
-/// `g`, is fitted by `A·g² + S·g` with both terms at least 0; then `σ² = A + S` and
-/// `ρ = A / (A + S)`.
+/// division scales their variance `A` by `g²`. The sky's photons arrived through the vignetting,
+/// so their variance is `f` times the unvignetted one, which the division leaves at `S·g`. That
+/// is the CCD equation carried through a flat, as ccdproc propagates it. Most frames state no gain
+/// to separate the two, so the frame's noise, measured over bins of `g`, is fitted by
+/// `A·g² + S·g` with both terms at least 0; then `σ² = A + S` and `ρ = A / (A + S)`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BgSplit {
     /// The variance where the flat did nothing, `g = 1`.
@@ -29,17 +28,14 @@ impl BgSplit {
         }
     }
 
-    /// A frame no flat divided, of white noise `sigma`.
     pub const fn of_sigma(sigma: f32) -> Self {
         Self::unflattened(sigma * sigma)
     }
 
-    /// The variance at flat gain `gain`.
     pub(crate) const fn at(self, gain: f32) -> f32 {
         self.variance * gain * (self.read_share * gain + 1.0 - self.read_share)
     }
 
-    /// The standard deviation where the flat did nothing.
     pub fn sigma(self) -> f32 {
         self.variance.sqrt()
     }

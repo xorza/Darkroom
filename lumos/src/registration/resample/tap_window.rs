@@ -1,9 +1,8 @@
 //! [`TapWindow`]: the taps of one output pixel that land in the source, and the sums a sample and
 //! its quality are made of.
 //!
-//! A window row is one vector per [`F32_LANES`] taps, zero-padded past the last, so a row reads
-//! exactly its own pixels. Every Isa folds the products in one order, so a sample is the same bits
-//! on every CPU.
+//! A window row is one vector per [`F32_LANES`] taps, zero-padded past the last. Every Isa folds
+//! the products in one order, so a sample is the same bits on every CPU.
 
 use crate::registration::resample::flagged_sources::Validity;
 use crate::registration::resample::ringing_clamp::{LobeSums, LobeWeights};
@@ -13,7 +12,7 @@ use common::USize2;
 use glam::USizeVec2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
 
-/// Weight sums over the taps of a window that hold data, the weight of a tap being `L = wₓ·w_y`.
+/// Weight sums over the taps of a window that hold data; a tap weighs `L = wₓ·w_y`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WindowWeights {
     /// `Σ L` over the taps with `L > 0`.
@@ -45,19 +44,18 @@ impl WindowWeights {
     /// `(Σ L)² ≥ Σ L²` with `Σ L > 0`.
     ///
     /// Normalized convolution is a weighted mean only while its applicability is positive (Knutsson
-    /// and Westin 1993); a signed kernel cut down to a few taps can sum to nearly nothing, or below
-    /// zero, and dividing by that amplifies the noise without bound. The white-noise variance of a
-    /// normalized sample is `Σ L² / (Σ L)²` times a pixel's, so the test admits exactly the windows
-    /// that do not raise it past one pixel. A whole kernel passes at every fraction — at an integer
-    /// one it is the centre tap alone, at the boundary — so the test only decides the windows the
+    /// and Westin 1993); a signed kernel cut down to a few taps can sum to nearly nothing and
+    /// amplify the noise without bound. The white-noise variance of a normalized sample is
+    /// `Σ L² / (Σ L)²` times a pixel's, so the test admits exactly the windows that do not raise
+    /// it. A whole kernel passes at every fraction, so the test only decides the windows the
     /// source edge or a null has cut.
     pub(super) fn well_conditioned(self) -> bool {
         let total = self.total();
         total > 0.0 && total * total >= self.square
     }
 
-    /// Kish's effective sample size `(Σ L)² / Σ L²`: how many equally weighted pixels the
-    /// normalized weights are worth, the inverse of the white-noise variance they leave.
+    /// Kish's effective sample size `(Σ L)² / Σ L²`, the inverse of the white-noise variance the
+    /// normalized weights leave.
     pub(crate) fn confidence(self) -> f32 {
         let total = self.total();
         total * total / self.square
@@ -86,7 +84,6 @@ impl AxisSums {
         sums
     }
 
-    /// The sums of one vector of weights, its lanes past the taps cleared.
     #[inline(always)]
     pub(super) fn of_lanes<S: Isa>(isa: S, weights: S::F32) -> Self {
         let zero = isa.splat_f32(0.0);
@@ -97,8 +94,8 @@ impl AxisSums {
         }
     }
 
-    /// The weight sums of the window whose taps weigh `L = wₓ·w_y` over these x sums and `y`'s:
-    /// products of the axes' own sums, since `L` takes the sign of the two factors together.
+    /// The weight sums of the window whose taps weigh `L = wₓ·w_y`: products of the axes' own
+    /// sums, since `L` takes the sign of the two factors together.
     pub(crate) fn window(self, y: Self) -> WindowWeights {
         WindowWeights {
             positive: self.positive * y.positive + self.negative * y.negative,
@@ -108,8 +105,7 @@ impl AxisSums {
     }
 }
 
-/// Products on one window row's taps, split by the sign of their x weight, or the window's sums of
-/// them.
+/// Products on one window row's taps, split by the sign of their x weight, or the window's sums.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Lobes<V> {
     pub(crate) positive: V,
@@ -125,8 +121,7 @@ impl<V: F32x8> Lobes<V> {
         }
     }
 
-    /// `row` carried into these sums by its weight `wy`: a negative `wy` turns each split's sign,
-    /// so each goes to the other lobe.
+    /// `row` carried into these sums by its weight `wy`; a negative `wy` swaps the lobes.
     #[inline(always)]
     pub(super) fn add_row<S: Isa<F32 = V>>(&mut self, isa: S, row: Self, wy: f32) {
         let (to_positive, to_negative) = if wy > 0.0 {
@@ -140,21 +135,18 @@ impl<V: F32x8> Lobes<V> {
     }
 }
 
-/// One output pixel's window clipped to the source: where its first in-bounds tap is, and the
-/// weights of the in-bounds taps on each axis.
+/// One output pixel's window clipped to the source: its first in-bounds tap and the in-bounds
+/// weights on each axis.
 #[derive(Debug)]
 pub(crate) struct TapWindow<'a> {
-    /// The window's first in-bounds tap.
     first: USizeVec2,
     wx: &'a [f32],
     wy: &'a [f32],
-    /// `wx` and the slots after it, at least a vector's worth.
     wx_padded: &'a [f32],
     whole_x: &'a [f32],
     whole_y: &'a [f32],
 }
 
-/// Lane indices, for the mask that keeps a row's first vector to the window's taps.
 const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
 
 /// The weights of one chunk of a window row, split by sign as the lobe sums take them.
@@ -178,7 +170,6 @@ impl<V: F32x8> SignedLanes<V> {
     }
 }
 
-/// Clipping of one axis: the first in-bounds tap's coordinate and the range of its weights.
 #[derive(Debug, Clone, Copy)]
 struct Clip {
     first: usize,
@@ -219,12 +210,10 @@ impl<'a> TapWindow<'a> {
         })
     }
 
-    /// Whether the source edge cut some tap of the kernel.
     pub(super) const fn is_clipped(&self) -> bool {
         self.wx.len() < self.whole_x.len() || self.wy.len() < self.whole_y.len()
     }
 
-    /// `Σ |L|` over the whole kernel, in bounds or not.
     pub(super) fn whole_magnitude(&self) -> f32 {
         let magnitude = |weights: &[f32]| weights.iter().map(|weight| weight.abs()).sum::<f32>();
         magnitude(self.whole_x) * magnitude(self.whole_y)
@@ -235,8 +224,8 @@ impl<'a> TapWindow<'a> {
         AxisSums::of(self.wx).window(AxisSums::of(self.wy))
     }
 
-    /// The weight sums over the taps that `validity` holds: a source with nulls, where the window
-    /// is no longer a product of its axes.
+    /// The weight sums over the taps that `validity` holds; with nulls the window is no longer a
+    /// product of its axes.
     #[inline(always)]
     pub(super) fn masked_weights<S: Isa>(&self, isa: S, validity: Validity<'_>) -> WindowWeights {
         let mut lobes = Lobes::zero(isa);
@@ -270,7 +259,6 @@ impl<'a> TapWindow<'a> {
         }
     }
 
-    /// `Σ L·f` over the window of `plane`, over the taps `validity` holds when it is given.
     #[inline(always)]
     pub(crate) fn total<S: Isa>(
         &self,
@@ -298,8 +286,6 @@ impl<'a> TapWindow<'a> {
         sum.reduce_sum()
     }
 
-    /// The window of `plane` summed as [`LobeSums`] reads it, over the taps `validity` holds when
-    /// it is given.
     #[inline(always)]
     pub(super) fn lobe_sums<S: Isa>(
         &self,
@@ -370,15 +356,14 @@ impl<'a> TapWindow<'a> {
         }
     }
 
-    /// Where row `j` of the window starts in a plane `width` wide, the source's.
     #[inline(always)]
     const fn row(&self, width: usize, j: usize) -> usize {
         (self.first.y + j) * width + self.first.x
     }
 }
 
-/// `values` where `valid` holds data, zero elsewhere — selected, not multiplied, so a NaN under an
-/// excluded tap never reaches a sum — or `values` whole for a source that excludes none.
+/// `values` where `valid` holds data, zero elsewhere. Selected, not multiplied, so a NaN under an
+/// excluded tap never reaches a sum; `values` whole for a source that excludes none.
 #[inline(always)]
 fn valid_only<S: Isa>(isa: S, values: S::F32, valid: Option<S::F32>) -> S::F32 {
     match valid {
@@ -387,8 +372,7 @@ fn valid_only<S: Isa>(isa: S, values: S::F32, valid: Option<S::F32>) -> S::F32 {
     }
 }
 
-/// [`TapWindow::head`]: the weights of a row's first vector, split by sign, and the lanes they
-/// occupy.
+/// [`TapWindow::head`]: the weights of a row's first vector, split by sign, and their lanes.
 #[derive(Debug, Clone, Copy)]
 struct Head<V: F32x8> {
     weights: SignedLanes<V>,
@@ -401,14 +385,12 @@ impl<V: F32x8> Head<V> {
         self.lanes.load(isa, pixels, row)
     }
 
-    /// The [`Validity::lanes`] of the row starting at `row`, past the window cleared.
     #[inline(always)]
     fn valid<S: Isa<F32 = V>>(self, isa: S, validity: Validity<'_>, row: usize) -> V {
         validity.lanes(isa, row, self.lanes.count)
     }
 }
 
-/// The lanes of a window row's first vector: the mask that keeps the row's taps, and their count.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RowLanes<V: F32x8> {
     keep: V::Mask,
@@ -416,7 +398,6 @@ pub(crate) struct RowLanes<V: F32x8> {
 }
 
 impl<V: F32x8> RowLanes<V> {
-    /// The first `count` lanes, at most [`F32_LANES`].
     #[inline(always)]
     pub(crate) fn first<S: Isa<F32 = V>>(isa: S, count: usize) -> Self {
         Self {
@@ -428,8 +409,7 @@ impl<V: F32x8> RowLanes<V> {
     }
 
     /// The first vector of the row starting at `row` in `pixels`: one whole load with the lanes
-    /// past the window cleared — so a pixel beside the window, whatever it holds, adds nothing —
-    /// or, at the end of the plane where a whole vector would run past it, a partial one.
+    /// past the window cleared, or a partial one at the end of the plane.
     #[inline(always)]
     pub(crate) fn load<S: Isa<F32 = V>>(self, isa: S, pixels: &[f32], row: usize) -> V {
         match pixels.get(row..row + F32_LANES) {

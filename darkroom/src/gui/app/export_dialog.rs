@@ -59,7 +59,6 @@ impl ExportDialog {
         self.compound
     }
 
-    /// The input paths picked to bundle.
     pub(super) fn bundled(&self) -> BTreeSet<String> {
         self.paths
             .iter()
@@ -187,7 +186,6 @@ fn export_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.export.export")
 }
 
-/// The bundle tick of the `idx`th path.
 fn bundle_wid(idx: usize) -> WidgetId {
     WidgetId::from_hash(("darkroom.export.bundle", idx))
 }

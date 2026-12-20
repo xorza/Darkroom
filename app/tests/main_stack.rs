@@ -4,10 +4,8 @@ use std::io::Read;
 
 use common::fs;
 
-/// What `build.rs` reserves.
 const RESERVE: u64 = 8 * 1024 * 1024;
 
-/// Past a PE image's headers up to its stack reserve.
 const HEADER_LEN: usize = 1024;
 
 /// A PE image's `SizeOfStackReserve`, as the PE format lays it out: the offset of the signature at

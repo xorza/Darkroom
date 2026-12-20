@@ -13,7 +13,6 @@ use crate::gpu::Gpu;
 use crate::gpu::gpu_image::GpuImage;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// Filter mode for image sampling during transformation.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FilterMode {
     /// Nearest neighbor sampling - fast but can produce aliasing.
@@ -48,7 +47,6 @@ fn turn(angle: f32) -> Affine2 {
 }
 
 impl AffineWarp {
-    /// Creates a new identity transform.
     pub fn new() -> Self {
         Self::default()
     }
@@ -59,14 +57,14 @@ impl AffineWarp {
         self
     }
 
-    /// Applies a rotation transformation (angle in radians).
+    /// Applies a rotation by `angle` radians.
     #[must_use]
     pub fn rotate(mut self, angle: f32) -> Self {
         self.transform *= turn(angle);
         self
     }
 
-    /// Applies a rotation around a center point (angle in radians).
+    /// Applies a rotation by `angle` radians around `center`.
     #[must_use]
     pub fn rotate_around(mut self, angle: f32, center: Vec2) -> Self {
         self.transform *=

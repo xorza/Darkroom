@@ -1,23 +1,19 @@
-//! The tiling both demosaics run on: where the tiles lie, the frame's output planes each tile
-//! writes its own part of, and the memory a run holds.
+//! The tiling both demosaics run on: where the tiles lie, the output planes each tile writes its
+//! part of, and the memory a run holds.
 
 use crate::memory::footprint::Footprint;
 use crate::unsafe_send_ptr::UnsafeSendPtr;
 use common::USize2;
 
-/// How a kernel tiles a frame.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Tiling {
-    /// The side of a tile.
     pub(crate) tile: usize,
     /// How far inside the frame's edges the first tile starts and the last ends: the reach of a
-    /// kernel that reads its input beyond its tile.
+    /// kernel that reads beyond its tile.
     pub(crate) inset: usize,
-    /// How far inside its edges a tile computes its pixels in full, and writes them.
     pub(crate) margin: usize,
 }
 
-/// Where a tile lies in the frame, and how much of it the frame holds.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TilePlace {
     pub(crate) top: usize,
@@ -47,7 +43,7 @@ pub(crate) struct NativePixel {
 }
 
 /// The frame's output planes, which every tile writes at the pixels it alone owns, and the gains
-/// the kernels balanced the colors by, which a write takes back out.
+/// the kernels balanced the colors by.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OutputPlanes {
     planes: [UnsafeSendPtr<f32>; 3],
@@ -55,13 +51,13 @@ pub(crate) struct OutputPlanes {
 }
 
 impl Tiling {
-    /// The pixels nearest the frame's edge that no tile writes: the inset, and a tile's margin.
+    /// The pixels nearest the frame's edge that no tile writes: the inset and a tile's margin.
     pub(crate) const fn border(self) -> usize {
         self.inset + self.margin
     }
 
-    /// The tiles over a frame of `size`, overlapping by twice the margin so that the parts they
-    /// write tile the frame within the border; none when the frame is all border.
+    /// The tiles over a frame of `size`, overlapping by twice the margin so the parts they write
+    /// tile the frame within the border; none when the frame is all border.
     pub(crate) fn places(self, size: USize2) -> Vec<TilePlace> {
         let border = self.border();
         if size.width <= 2 * border || size.height <= 2 * border {
@@ -91,7 +87,6 @@ impl Tiling {
 }
 
 impl OutputPlanes {
-    /// The planes over `planes`, written in the balance `gains` take out.
     pub(crate) fn new(planes: &mut [Vec<f32>; 3], gains: [f32; 3]) -> Self {
         Self {
             planes: planes
@@ -101,7 +96,7 @@ impl OutputPlanes {
         }
     }
 
-    /// `values` into plane `channel` from `idx` on, as they are: native samples, and values
+    /// `values` into plane `channel` from `idx` on, as they are: native samples and values
     /// [`Self::unbalanced`] brought back.
     ///
     /// # Safety
@@ -118,16 +113,14 @@ impl OutputPlanes {
         }
     }
 
-    /// `value` of `channel`, as a kernel computed it in balanced units, in the frame's own
-    /// balance.
+    /// `value` of `channel`, as computed in balanced units, in the frame's own balance.
     #[inline(always)]
     pub(crate) fn unbalanced(self, channel: usize, value: f32) -> f32 {
         value / self.gains[channel]
     }
 
-    /// The three channels of `pixel`: each of `values`, as a kernel computed it in balanced units,
-    /// brought back by its channel's gain — but at the pixel's native color its own sample, as
-    /// the input held it, so it leaves exact.
+    /// The three channels of `pixel`: each of `values` brought back by its channel's gain, but at
+    /// the pixel's native color its own sample, so it leaves exact.
     ///
     /// # Safety
     ///
@@ -151,8 +144,8 @@ impl OutputPlanes {
 }
 
 /// The output's three planes, and the peak: the caller's input, the output, and the buffers of
-/// `tile_bytes` each of `workers` holds. Demosaics running at once share the workers, so the charge
-/// to each is an upper bound.
+/// `tile_bytes` each of `workers` holds. Demosaics running at once share the workers, so the
+/// charge to each is an upper bound.
 pub(crate) const fn footprint(size: USize2, tile_bytes: usize, workers: usize) -> Footprint {
     let plane_bytes = size
         .width
@@ -168,13 +161,13 @@ pub(crate) const fn footprint(size: USize2, tile_bytes: usize, workers: usize) -
 }
 
 /// The tile buffers of `workers`, at most one each: a worker makes its tile for a run of tiles and
-/// drops it before it takes other work.
+/// drops it before taking other work.
 pub(crate) const fn workspace_bytes(tile_bytes: usize, workers: usize) -> usize {
     workers.saturating_mul(tile_bytes)
 }
 
-/// How a kernel runs over a frame's tiles: where they lie, how a worker makes the tile it works
-/// in, and `run`, which demosaics one place with it.
+/// How a kernel runs over a frame's tiles: where they lie, how a worker makes its tile, and `run`,
+/// which demosaics one place with it.
 #[derive(Debug)]
 pub(crate) struct TileKernel<N, R> {
     pub(crate) tiling: Tiling,

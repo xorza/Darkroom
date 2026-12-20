@@ -1,20 +1,19 @@
-//! [`bring_in`]: definitions from another file entering a document, as a paste and a place from
-//! the library take them in.
+//! [`bring_in`]: definitions from another file entering a document, by a paste or a place from
+//! the library.
 //!
-//! - **Nothing but an explicit Update changes a definition the document holds.** One equal to the
-//!   definition held under its id, by digest, is that definition; a different one comes in beside
-//!   it under a fresh id, and what came with it names that one. As Cargo builds two copies of a
-//!   dependency two packages need at incompatible versions. Refused: one version per document,
-//!   which changes a compound nobody touched.
-//! - **A definition that enters from another file is parsed against this library**, as a load
-//!   parses a document ([`GraphSet::reconcile`]), with the manifest its file held: a node its
-//!   graph cannot hold here stays a ghost node that says what it was, so the definition travels
-//!   whole. Refused: taking it in as the other file held it, which leaves the document a graph
-//!   the compile refuses.
-//! - **A definition that enters from another file loses its output paths**, as a write inside a
-//!   compound is one the receiver did not pick and cannot see; the input takes the receiver's
-//!   library default, as a new node's input does. A node pasted onto the canvas keeps its own,
-//!   which is in view.
+//! - **Nothing but an explicit Update changes a definition the document holds.** One equal by
+//!   digest to the definition held under its id is that definition; a different one comes in
+//!   beside it under a fresh id, and what came with it names that one. As Cargo builds two copies
+//!   of a dependency two packages need at incompatible versions. Refused: one version per
+//!   document, which changes a compound nobody touched.
+//! - **A definition from another file is parsed against this library**, as a load parses a
+//!   document ([`GraphSet::reconcile`]), with the manifest its file held: a node its graph cannot
+//!   hold here stays a ghost node, so the definition travels whole. Refused: taking it in as the
+//!   other file held it, which leaves the document a graph the compile refuses.
+//! - **A definition from another file loses its output paths**, as a write inside a compound is
+//!   one the receiver did not pick and cannot see; the input takes the receiver's library
+//!   default, as a new node's input does. A node pasted onto the canvas keeps its own, which is
+//!   in view.
 
 use std::collections::HashMap;
 
@@ -36,7 +35,6 @@ pub(crate) struct Carried {
     pub(crate) compound: Compound,
     pub(crate) view: GraphView,
     pub(crate) synced: Option<CompoundDigest>,
-    /// Its author's lock, which travels with every copy.
     pub(crate) locked: bool,
 }
 
@@ -49,16 +47,15 @@ pub(crate) struct BroughtIn {
 }
 
 impl BroughtIn {
-    /// The id the definition carried under `id` goes by in the document; `id` itself for one it
-    /// did not carry.
+    /// The id the definition carried under `id` goes by in the document; `id` for one not carried.
     pub(crate) fn id(&self, id: CompoundId) -> CompoundId {
         self.ids.get(&id).copied().unwrap_or(id)
     }
 }
 
-/// Make each definition of `carried` one `library` can run, as a load makes a document's, read
-/// against `manifest`, the one of the file they came from: together, as each resolves the
-/// instances it places against the others. The set they make is handed back for its digests.
+/// Make each definition of `carried` one `library` can run, as a load does, against `manifest`,
+/// the one of their file. They reconcile together, as each resolves the instances it places
+/// against the others. The set they make is handed back for its digests.
 pub(crate) fn reconcile(
     carried: &mut [Carried],
     library: &Library,
@@ -83,8 +80,7 @@ pub(crate) fn reconcile(
 }
 
 /// Take `carried`, each definition after those it places, into `document` by the rules in the
-/// module doc, reconciled against `library` and `manifest`, their file's, and its output paths
-/// stripped.
+/// module doc.
 pub(crate) fn bring_in(
     document: &Document,
     library: &Library,
@@ -128,10 +124,9 @@ pub(crate) fn bring_in(
     BroughtIn { compounds, ids }
 }
 
-/// Ready `compound`, carried in from another file, for the document: each instance pointed at
-/// the id `ids` gives the compound it places, and its output paths stripped against `library`.
+/// Point each instance of `compound` at the id `ids` gives the compound it places, and strip its
+/// output paths against `library`.
 fn enter(compound: &mut Compound, ids: &HashMap<CompoundId, CompoundId>, library: &Library) {
-    // Read before the graph is written.
     let nodes: Vec<NodeId> = compound.graph.iter().map(|node| node.node_id).collect();
     for node_id in nodes {
         let node = compound.graph.find_mut(node_id).expect("listed above");
@@ -143,9 +138,8 @@ fn enter(compound: &mut Compound, ids: &HashMap<CompoundId, CompoundId>, library
     take_path_defaults(compound, library);
 }
 
-/// Put the library's default on each path input of `compound`'s func nodes that holds nothing, as
-/// a new node's input takes it: an input an export stripped follows the receiver's preferences,
-/// a model path among them.
+/// Put the library's default on each empty path input of `compound`'s func nodes, as a new
+/// node's input takes it, so an input an export stripped follows the receiver's preferences.
 fn take_path_defaults(compound: &mut Compound, library: &Library) {
     let graph = &mut compound.graph;
     let mut defaults = Vec::new();
@@ -170,8 +164,8 @@ fn take_path_defaults(compound: &mut Compound, library: &Library) {
 }
 
 impl BroughtIn {
-    /// Ready `compound`, carried in beside what this brought in, for the document, as each
-    /// definition it brought in was: what an update does with the definition it puts in place.
+    /// Ready `compound`, carried in beside what this brought in, as each definition it brought
+    /// in was; an update does this to the definition it puts in place.
     pub(crate) fn enter(&self, compound: &mut Compound, library: &Library) {
         enter(compound, &self.ids, library);
     }
@@ -214,9 +208,8 @@ mod tests {
     use crate::core::document::graph_view::GraphView;
     use crate::core::edit::bring_in::{Carried, bring_in};
 
-    /// A definition entering from another file loses the constant on an input that names a file
-    /// to write, keeps the one on an input that names a file to read, and an empty path input
-    /// takes the library's default.
+    /// An entering definition loses the constant on a file-to-write input, keeps the one on a
+    /// file-to-read input, and an empty path input takes the library's default.
     #[test]
     fn a_definition_that_enters_loses_its_output_paths() {
         let file = |mode| DataType::File {

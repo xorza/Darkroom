@@ -1,8 +1,6 @@
-//! One frame plane, wherever the memory tier put it.
-//!
-//! The whole of what makes a spilled run and a resident run the same code downstream: a plane is
-//! either a `Buffer2` in RAM or a memory map over a file, and every read goes through the same
-//! [`StoredPlane::chunk`] either way.
+//! One frame plane, wherever the memory tier put it: a `Buffer2` in RAM or a memory map over a
+//! file, read through the same [`StoredPlane::chunk`] either way, so a spilled and a resident run
+//! share their downstream code.
 
 use std::fs::File;
 use std::io::{self, Write};

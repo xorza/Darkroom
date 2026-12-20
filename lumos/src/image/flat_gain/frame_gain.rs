@@ -6,15 +6,13 @@ use std::sync::Arc;
 use crate::image::flat_gain::FlatGain;
 
 /// The flat gain an image carries: a calibration product the frames of a run share, or a grid made
-/// for this frame alone. What made the gain says which, so a store and a plan know what the frame
-/// holds of its own without asking who else holds the grid.
+/// for this frame alone, so a store and a plan know what the frame holds of its own.
 #[derive(Debug, Clone)]
 pub enum FrameGain {
-    /// A source gain: the masters' flat's, or one a file stored, held once for every frame equal
-    /// to it.
+    /// A source gain, the masters' flat's or one a file stored, held once for every equal frame.
     Shared(Arc<FlatGain>),
-    /// A grid this frame alone holds: its source gain read through its warp or its drizzle, or a
-    /// gain read back with the frame from a cache of its own.
+    /// A grid this frame alone holds: its source gain read through its warp or drizzle, or read
+    /// back with the frame from its own cache.
     Own(Box<FlatGain>),
 }
 
@@ -30,8 +28,8 @@ impl Deref for FrameGain {
 }
 
 impl FrameGain {
-    /// Resident RAM the gain adds to the image that carries it: the grid of a gain it holds
-    /// alone. A shared gain's owner counts it.
+    /// Resident RAM the gain adds to its image: the grid of an own gain. A shared gain's owner
+    /// counts it.
     pub fn own_ram_bytes(&self) -> usize {
         match self {
             Self::Own(gain) => gain.ram_bytes(),

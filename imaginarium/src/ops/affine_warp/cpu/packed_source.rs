@@ -8,8 +8,8 @@ use glam::{USizeVec2, Vec2};
 use crate::color::sample::Sample;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
-/// The input image a transform samples: its pixels in row-major order, each its `N` channels of
-/// `T` side by side.
+/// The input image a transform samples: its pixels in row-major order, each its `N`
+/// channels of `T` side by side.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PackedSource<'a, T> {
     pub(super) pixels: &'a [T],
@@ -17,7 +17,6 @@ pub(super) struct PackedSource<'a, T> {
 }
 
 impl<'a, T: Sample> PackedSource<'a, T> {
-    /// `image`'s pixels as samples of `T`.
     pub(super) fn of(image: &'a InterleavedImage) -> Self {
         Self {
             pixels: bytemuck::cast_slice(image.bytes()),
@@ -25,7 +24,6 @@ impl<'a, T: Sample> PackedSource<'a, T> {
         }
     }
 
-    /// The index of the first of pixel `(x, y)`'s `N` channels, or `None` outside the image.
     #[inline]
     fn tap<const N: usize>(self, x: i32, y: i32) -> Option<usize> {
         let pos = USizeVec2::new(usize::try_from(x).ok()?, usize::try_from(y).ok()?);
@@ -33,7 +31,7 @@ impl<'a, T: Sample> PackedSource<'a, T> {
     }
 
     /// The `N` channels of the pixel at integer `(x, y)` in the low lanes of an `[f32; 4]`
-    /// (unused lanes stay zero); out-of-bounds reads as all-zero. Only the low `N` lanes are ever
+    /// (unused lanes stay zero); out-of-bounds reads as all-zero. Only the low `N` lanes are
     /// written back, so the padding never affects output.
     #[inline]
     fn read<const N: usize>(self, x: i32, y: i32) -> [f32; 4] {

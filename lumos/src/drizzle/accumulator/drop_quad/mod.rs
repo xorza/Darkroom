@@ -4,21 +4,19 @@
 
 use glam::DVec2;
 
-/// One input pixel's drop as the quadrilateral it maps to, for the kernel that clips exactly.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DropQuad {
     /// The shrunken drop's corners in output coordinates, wound counterclockwise: BL, BR, TR, TL.
     pub(super) corners: [DVec2; 4],
-    /// The pixel weight ÷ |signed area of `corners`|: the square kernel spreads it over the area
-    /// the drop maps to, so it deposits the pixel weight in total.
+    /// The pixel weight ÷ |signed area of `corners`|, so the drop deposits the pixel weight in
+    /// total.
     pub(super) weight: f64,
 }
 
 impl DropQuad {
     /// The area the drop shares with the output pixel whose lower-left corner is `corner`.
-    ///
-    /// Output pixels are integer-centred (pixel `o` spans `[o - 0.5, o + 0.5]`, as at `STScI`), so a
-    /// caller passes the cell's corner `o - 0.5`. Port of `boxer()`.
+    /// Output pixels are integer-centred (pixel `o` spans `[o - 0.5, o + 0.5]`, as at `STScI`), so
+    /// a caller passes `o - 0.5`. Port of `boxer()`.
     #[inline]
     pub(super) fn overlap(&self, corner: DVec2) -> f64 {
         let shifted = self.corners.map(|vertex| vertex - corner);
@@ -32,16 +30,15 @@ impl DropQuad {
 
 const SGAREA_DX_MIN: f64 = 1e-14;
 
-/// Compute signed area between the segment `from → to` and the x-axis, clipped to the unit square
-/// `[0,1]×[0,1]`. Uses Green's theorem. Port of `STScI` `sgarea()` from cdrizzlebox.c.
+/// The signed area between the segment `from → to` and the x-axis, clipped to the unit square
+/// `[0,1]×[0,1]`, by Green's theorem. Port of `STScI` `sgarea()` from cdrizzlebox.c.
 ///
-/// The sign depends on the direction of traversal (left-to-right = positive).
-/// When summed over all 4 edges of a convex quadrilateral (counterclockwise winding),
-/// the total gives the overlap area between the quadrilateral and the unit square.
+/// Left-to-right is positive. Summed over the 4 edges of a counterclockwise convex quadrilateral,
+/// it gives the overlap area between the quadrilateral and the unit square.
 ///
 /// The body works in components rather than vectors on purpose: Green's theorem integrates along
-/// x with y as the integrand, so the axes have different jobs, and points would hide which axis
-/// each term comes from. Only the endpoint difference and the cross product `det` are vectors.
+/// x with y as the integrand, so the axes have different jobs. Only the endpoint difference and
+/// the cross product `det` are vectors.
 #[inline]
 fn sgarea(from: DVec2, to: DVec2) -> f64 {
     let delta = to - from;

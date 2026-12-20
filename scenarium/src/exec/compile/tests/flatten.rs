@@ -26,10 +26,9 @@ fn wire(graph: &mut Graph, consumer: (NodeId, PortId), producer: (NodeId, PortId
     );
 }
 
-/// The first port of each func the library declares, as it numbers them; `add`'s `b` is 2.
+/// The first port of each func the library declares; `add`'s `b` is 2.
 const FIRST: PortId = PortId::new(1);
 const SECOND: PortId = PortId::new(2);
-/// The adder's interface ports, on its instances and its boundary nodes alike.
 const A: PortId = PortId::new(101);
 const B: PortId = PortId::new(102);
 const SUM: PortId = PortId::new(201);
@@ -64,7 +63,6 @@ fn adder(library: &Library) -> Compound {
     compound
 }
 
-/// A document's graphs and the library they resolve against.
 #[derive(Debug, Default)]
 struct Doc {
     graphs: GraphSet,
@@ -108,8 +106,8 @@ fn adder_doc() -> Doc {
     doc
 }
 
-/// Every program node's lowered form under its label, its bindings and subscribers by the label
-/// they name: two programs compare node for node whatever ids they place them under.
+/// Every program node's lowered form under its label, bindings and subscribers by label, so two
+/// programs compare whatever ids they place nodes under.
 fn labelled(
     compiled: &CompiledGraph,
     labels: &HashMap<ProgramId, &str>,
@@ -150,10 +148,10 @@ fn labelled(
         .collect()
 }
 
-/// The proposal's own test: a graph with a compound compiles to the program of its twin with the
-/// compound's nodes written in by hand. The instance and both boundary nodes emit nothing; the
-/// `add` inside reads `src` across the `Inputs` node and the instance's constant across both; the
-/// passthrough sink reads `src` directly, as nothing stands between them once the boundary goes.
+/// A graph with a compound compiles to the program of its twin with the compound's nodes written
+/// in by hand. The instance and both boundary nodes emit nothing; the `add` inside reads `src`
+/// across the `Inputs` node and the instance's constant across both; the passthrough sink reads
+/// `src` directly.
 #[test]
 fn a_compound_compiles_to_its_hand_inlined_twin() {
     let doc = adder_doc();
@@ -196,9 +194,9 @@ fn a_compound_compiles_to_its_hand_inlined_twin() {
 
 /// An instance's cache mode joins the node inside it that makes a value leaving it, at that
 /// instance's path alone: with `adder` placed twice and instance 2 kept in RAM always, its `add`
-/// keeps its value always and instance 5's while memory allows, the default; `pass`, which only
-/// passes `src` through, leaves `src` as it was; and an `add` that saves to disk and keeps
-/// nothing in RAM keeps both instance 2's RAM and its own disk.
+/// keeps its value always and instance 5's while memory allows, the default; `pass` leaves `src`
+/// as it was; an `add` that saves to disk and keeps nothing in RAM keeps both instance 2's RAM
+/// and its own disk.
 #[test]
 fn an_instances_cache_mode_caches_the_values_that_leave_it() {
     let cache_of = |doc: &Doc, path: ProgramId| {
@@ -242,8 +240,7 @@ fn an_instances_cache_mode_caches_the_values_that_leave_it() {
     );
 }
 
-/// A wire from a second `Inputs` node reads what the instance holds as one from the first does:
-/// with `add`'s `b` moved onto `Inputs` node 14, the program is the one the first node gives.
+/// A wire from a second `Inputs` node reads what the instance holds as one from the first does.
 #[test]
 fn a_second_inputs_node_reads_the_instances_bindings_as_the_first_does() {
     let doc = adder_doc();
@@ -266,7 +263,7 @@ fn a_second_inputs_node_reads_the_instances_bindings_as_the_first_does() {
 }
 
 /// A const-only interface input reaches a const-only input inside by a wire from the `Inputs`
-/// node, and the instance holds a constant there alone, so the wire lowers to that constant.
+/// node, so the wire lowers to the instance's constant.
 #[test]
 fn a_const_only_port_lowers_to_the_instances_constant() {
     const CONFIGURED: CompoundId = s(80);
@@ -299,7 +296,7 @@ fn a_const_only_port_lowers_to_the_instances_constant() {
     assert_eq!(program["config sink"][1..], ["const Int(3)".to_owned()]);
 }
 
-/// Two levels down, a node's id is the path of both instances, and a binding is followed out
+/// Two levels down, a node's id is the path of both instances and a binding is followed out
 /// through both boundaries: `add`'s `a` reaches `src` in the main graph, and its `b`, which no
 /// level binds, lowers to nothing.
 #[test]
@@ -345,9 +342,8 @@ fn a_nested_node_is_named_by_its_path_and_reads_across_both_boundaries() {
     assert_eq!(program["sum sink"][1..], ["wire add in 31#0".to_owned()]);
 }
 
-/// Each instance expands its compound apart: two instances of `adder` are two `add` nodes, each
-/// reading its own instance's inputs. A disabled instance disables every node inside it and
-/// nothing outside.
+/// Each instance expands its compound apart: two instances of `adder` are two `add` nodes. A
+/// disabled instance disables every node inside it and nothing outside.
 #[test]
 fn each_instance_expands_apart_and_a_disabled_one_disables_its_nodes() {
     let mut doc = adder_doc();
@@ -391,8 +387,8 @@ fn each_instance_expands_apart_and_a_disabled_one_disables_its_nodes() {
     assert!(program["src"][0].contains("disabled=false"));
 }
 
-/// Whether a program writes to disk is a question about its program nodes: an `add` inside the
-/// instance saved to disk makes it so though no node of the main graph is.
+/// Whether a program writes to disk is a question about its program nodes: an `add` inside an
+/// instance saved to disk makes it so.
 #[test]
 fn a_node_inside_an_instance_makes_the_program_persist_to_disk() {
     let mut doc = adder_doc();
@@ -409,9 +405,8 @@ fn a_node_inside_an_instance_makes_the_program_persist_to_disk() {
     assert!(doc.compile().persists_to_disk());
 }
 
-/// A subscription inside a compound wires the emitter and subscriber of the same instance, and
-/// none of another; inside a disabled instance it wires nothing, as between disabled nodes
-/// anywhere.
+/// A subscription inside a compound wires the emitter and subscriber of the same instance only;
+/// inside a disabled instance it wires nothing.
 #[test]
 fn a_subscription_inside_a_compound_stays_inside_each_instance() {
     let library = library();
@@ -444,11 +439,10 @@ fn a_subscription_inside_a_compound_stays_inside_each_instance() {
 
 /// An event crosses a compound's boundary on its interface. `relay` fires its event `out` 301
 /// when its trigger `in` is triggered, by its `Inputs` node firing it into its `Outputs` node;
-/// `outer` places a `relay` 61 inside, wiring `outer`'s trigger into its own and its event out, so
-/// an event goes two levels in and two out. In the main graph `ticker` 1 fires into instance 2's
-/// trigger, instance 2's event lands on `sink` 3, and a disabled instance 4 passes nothing: the ticker's
-/// subscribers are the sink alone, with no node in between, and a ticker inside `relay` that
-/// fires its `Outputs` node reaches the main graph's sink too.
+/// `outer` places a `relay` 61 inside, so an event goes two levels in and two out. In the main
+/// graph `ticker` 1 fires into instance 2's trigger, instance 2's event lands on `sink` 3, and a
+/// disabled instance 4 passes nothing: the ticker's subscribers are the sink alone, and a ticker
+/// inside `relay` that fires its `Outputs` node reaches the main graph's sink too.
 #[test]
 fn an_event_crosses_boundaries_on_the_interface() {
     use crate::decl::ports::EventDecl;
@@ -517,8 +511,8 @@ fn an_event_crosses_boundaries_on_the_interface() {
     assert_eq!(program["disabled inner ticker"][1..], ["subscribers []"]);
 }
 
-/// A program the flatten built runs: the sum inside the instance reaches the sink in the main
-/// graph, `4 + 7`, and the passthrough hands `src`'s 4 on unchanged.
+/// A program the flatten built runs: the sum inside the instance reaches the sink, `4 + 7`, and
+/// the passthrough hands `src`'s 4 on unchanged.
 #[tokio::test]
 async fn a_flattened_program_runs() {
     let mut g = TestGraph::new();

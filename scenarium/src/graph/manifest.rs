@@ -4,13 +4,12 @@
 //!
 //! - **The file carries a manifest, and memory holds none.** A save derives it from the library
 //!   ([`GraphSet::manifest`](crate::GraphSet::manifest)) and a load spends it
-//!   ([`GraphSet::reconcile`](crate::GraphSet::reconcile)): it is how a load whose library lost
-//!   a func, or a port of one, still knows what the func showed. As `Cargo.lock` records what a
-//!   build resolved, and as ComfyUI writes each node's inputs and outputs with name and type
-//!   into the workflow ([workflow JSON](https://docs.comfy.org/specs/workflow_json)). Refused:
-//!   the declaration on every node, as ComfyUI, Blender and Unreal write it, one copy for each
-//!   node of a func; a table kept in memory for live funcs, a copy of the library that each edit
-//!   and each undo has to keep in step.
+//!   ([`GraphSet::reconcile`](crate::GraphSet::reconcile)), so a load whose library lost a func,
+//!   or a port of one, still knows what the func showed. As `Cargo.lock` records what a build
+//!   resolved, and as ComfyUI writes each node's inputs and outputs into the workflow
+//!   ([workflow JSON](https://docs.comfy.org/specs/workflow_json)). Refused: the declaration on
+//!   every node, as ComfyUI, Blender and Unreal write it; a table kept in memory for live
+//!   funcs, a copy of the library that each edit and undo has to keep in step.
 //! - **What a load learns from it, it moves onto what needs it**: a ghost node's saved
 //!   declaration, a ghost's saved port. So a definition with its ghosts is one value in a clip,
 //!   an undo step and a library file. Refused: missing funcs' declarations in a table of the
@@ -36,17 +35,14 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// The name of each registered type the file's ports name.
     pub const fn types(&self) -> &TypeNames {
         &self.types
     }
 
-    /// This manifest naming its types as `types` does.
     pub(crate) fn with_types(self, types: TypeNames) -> Self {
         Self { types, ..self }
     }
 
-    /// The saved declaration of func `id`, if the file named a func under it.
     pub fn func(&self, id: FuncId) -> Option<&SavedDecl> {
         self.funcs.get(&id)
     }
@@ -59,14 +55,14 @@ impl Manifest {
         self.funcs.is_empty()
     }
 
-    /// In func-id order.
+    /// Iterates in func-id order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (FuncId, &SavedDecl)> {
         self.funcs.iter().map(|(id, saved)| (*id, saved))
     }
 }
 
 impl FromIterator<(FuncId, SavedDecl)> for Manifest {
-    /// The manifest of `funcs`, the first declaration given for an id kept.
+    /// Keeps the first declaration given for an id.
     fn from_iter<I: IntoIterator<Item = (FuncId, SavedDecl)>>(funcs: I) -> Self {
         let mut held = BTreeMap::new();
         for (id, saved) in funcs {

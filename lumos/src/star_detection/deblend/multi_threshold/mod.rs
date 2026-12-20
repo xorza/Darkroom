@@ -28,7 +28,6 @@ const NO_OBJECT: u32 = u32::MAX;
 pub(crate) struct MultiThresholdParams {
     /// The levels of the ladder, the detection threshold included.
     pub(crate) threshold_count: usize,
-    /// A branch's share of the component's flux.
     pub(crate) min_contrast: f32,
     /// Minimum distance between the peaks of two stars of one component, in pixels.
     pub(crate) min_separation: usize,
@@ -124,8 +123,7 @@ struct TreeObject {
     flux_above: f32,
 }
 
-/// The multi-threshold deblender's working sets, reused from component to component. Every one
-/// is in proportion to the component's pixels or to its tree.
+/// The multi-threshold deblender's working sets, reused from component to component.
 #[derive(Debug, Default)]
 pub(crate) struct TreeBuffers {
     /// Per pixel: the object of the current level it lies in, or [`NO_OBJECT`].
@@ -135,16 +133,13 @@ pub(crate) struct TreeBuffers {
     /// The pixels the current level may seed a region from, in index order: those of the level
     /// below at or above its threshold and in an object, which shrink level by level.
     active: Vec<u32>,
-    /// The region being grown, as pixel indices.
     members: Vec<u32>,
     queue: Vec<u32>,
     objects: Vec<TreeObject>,
     /// The sons of each object, by object, delimited by `son_starts`.
     sons: Vec<u32>,
     son_starts: Vec<u32>,
-    /// Per object: no object under it split.
     unsplit: Vec<bool>,
-    /// The objects that stand as stars.
     stars: Vec<u32>,
 }
 
@@ -158,8 +153,7 @@ struct ThresholdLadder {
     threshold_count: usize,
 }
 
-/// What a tree is cut by: its root, the whole component with its brightest pixel; the ladder of
-/// levels; the fewest pixels an object holds; and how pixels join into one.
+/// What a tree is cut by: its root, ladder, least object area and connectivity.
 #[derive(Debug, Clone, Copy)]
 struct TreeCut {
     root: Pixel,
@@ -168,8 +162,7 @@ struct TreeCut {
     connectivity: Connectivity,
 }
 
-/// One level of a tree: the threshold its objects stand above, the stamp its visits are marked
-/// with, and how pixels join.
+/// One level of a tree: its threshold, the stamp its visits are marked with, and the connectivity.
 #[derive(Debug, Clone, Copy)]
 struct LevelCut {
     threshold: f32,
@@ -199,10 +192,10 @@ impl TreeBuffers {
         }
     }
 
-    /// Build the tree of `pixels`, whose brightest is `cut.root`: the root is the whole
-    /// component, and levels `1..threshold_count` cut every object of the level below into its
-    /// regions above the level holding at least `min_area` pixels. Exponential spacing puts the
-    /// levels densest at the faint end, where neighbours first separate.
+    /// Build the tree of `pixels`, whose brightest is `cut.root`: levels `1..threshold_count` cut
+    /// every object of the level below into its regions above the level holding at least
+    /// `min_area` pixels. Exponential spacing puts the levels densest at the faint end, where
+    /// neighbours first separate.
     fn build(&mut self, pixels: &mut ComponentPixels, cut: TreeCut) {
         let TreeCut {
             root: peak,
@@ -315,10 +308,10 @@ impl TreeBuffers {
     /// Into `stars`, the objects that stand as stars when a significant one holds more than
     /// `min_flux` above its level.
     ///
-    /// The objects are visited from the last cut down, so every object's sons are decided before
-    /// it is. An object with two or more significant sons splits, and each of them that is
-    /// unsplit is a star. As in SEP, the bar is one value for the component, not a share of the
-    /// parent: a parent-relative bar over-splits the bright wings of large stars.
+    /// Objects are visited from the last cut down, so every object's sons are decided before it
+    /// is. An object with two or more significant sons splits, and each unsplit one is a star. As
+    /// in SEP, the bar is one value for the component: a parent-relative bar over-splits the bright
+    /// wings of large stars.
     fn find_stars(&mut self, min_flux: f32) {
         let Self {
             objects,
@@ -379,7 +372,6 @@ pub(crate) mod internals {
     use crate::star_detection::deblend::multi_threshold::TreeBuffers;
 
     impl TreeBuffers {
-        /// Room for `pixels` in each vector of each pixel.
         pub(crate) fn reserve_per_pixel(&mut self, pixels: usize) {
             for per_pixel in [
                 &mut self.object_of,
@@ -392,7 +384,6 @@ pub(crate) mod internals {
             }
         }
 
-        /// The most room any vector of each pixel holds.
         pub(crate) fn per_pixel_capacity(&self) -> usize {
             [
                 &self.object_of,

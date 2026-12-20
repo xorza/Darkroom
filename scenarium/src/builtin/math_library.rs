@@ -48,9 +48,8 @@ impl FloatOutputSpec {
     }
 }
 
-/// A pure `Math` func over `N` float inputs and one float output: everything
-/// but the operation, which [`unary`](FloatFunc::unary) and
-/// [`binary`](FloatFunc::binary) take by arity.
+/// A pure `Math` func over `N` float inputs and one float output: everything but the operation,
+/// which [`unary`](FloatFunc::unary) and [`binary`](FloatFunc::binary) take by arity.
 #[derive(Debug, Clone, Copy)]
 struct FloatFunc<const N: usize> {
     id: FuncId,
@@ -448,8 +447,8 @@ mod tests {
         let zero_by_zero = invoke("Divide", &[float(0.0), float(0.0)]).await.unwrap();
         assert!(zero_by_zero[0].as_f64().unwrap().is_nan());
 
-        // One input at which the seven functions all differ, so a func wired
-        // to another's kernel fails its row.
+        // One input at which the seven functions all differ, so a func wired to another's kernel
+        // fails its row.
         let unary: [(&str, Kernel); 7] = [
             ("Square Root", f64::sqrt),
             ("Sine", f64::libm_sin),

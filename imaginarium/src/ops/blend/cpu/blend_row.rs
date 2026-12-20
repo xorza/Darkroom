@@ -21,10 +21,8 @@ pub(super) struct BlendRow<'a, T> {
     pub(super) out: &'a mut [T],
 }
 
-/// Whether a row's pixels carry alpha, which the mode leaves to the mix alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Alpha {
-    /// Mono or RGB: every channel takes the mode.
     Absent,
     /// RGBA: the fourth channel of each pixel blends as `Normal`.
     Mixed,

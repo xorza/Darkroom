@@ -9,10 +9,9 @@ const VALUE_EDITOR_WIDTH: f32 = 100.0;
 /// Upper bound on the value column: a longer value ellipsizes instead of stretching the node.
 const VALUE_EDITOR_MAX_WIDTH: f32 = 240.0;
 
-/// Per-widget theme bundle for the inline const editor on a
-/// `Binding::Const` input port: the `Button`/`ComboBox` look the path pick, enum and presets
-/// wear, the `DragValue` look of a number in the same box, the text field a string types into,
-/// and the bounds of the value column every editor fills.
+/// Per-widget theme bundle for the inline const editor on a `Binding::Const` input port: the
+/// `Button`/`ComboBox` look the path pick, enum and presets wear, the `DragValue` look of a number
+/// in the same box, the text field a string types into, and the bounds of the value column.
 ///
 /// A value reads as a field at rest, as Blender's and Unreal's node inputs do: its chip wears a
 /// quiet box, a step over the node's fill at half strength.
@@ -56,10 +55,9 @@ pub(crate) struct ConstEditorLooks {
 }
 
 impl ConstEditorLooks {
-    /// Shared shape: palantir's `subtle` button over `p` and `m` (no border) as the chip,
-    /// inset as the bridged `field`, the app's text edit, with the inline editor derived from
-    /// that chip so both modes share one box, and caret, selection and placeholder from `field`
-    /// so it matches the app's other fields.
+    /// Shared shape: palantir's `subtle` button over `p` and `m` (no border) as the chip, inset as
+    /// the bridged `field`; the inline editor derives from that chip so both modes share one box,
+    /// and caret, selection and placeholder come from `field`.
     pub(super) fn new(p: &palantir::Palette, m: &palantir::Metrics, field: &TextEditTheme) -> Self {
         let mut button = ButtonTheme::subtle(p, m);
         button.defaults.padding = field.defaults.padding;
@@ -69,7 +67,6 @@ impl ConstEditorLooks {
         }
     }
 
-    /// The look for a node under the pointer or at rest.
     pub(crate) const fn at(&self, hover: Hover) -> &ConstEditorTheme {
         match hover {
             Hover::Over => &self.revealed,
@@ -79,9 +76,9 @@ impl ConstEditorLooks {
 }
 
 impl ConstEditorTheme {
-    /// `button`'s resting box at `alpha` of the hover fill, worn by the button, the number and
-    /// the field alike, so every kind of value surfaces together; the number and the field take
-    /// the caret, selection and placeholder of the app's `field`.
+    /// `button`'s resting box at `alpha` of the hover fill, worn by button, number and field alike
+    /// so every value surfaces together; number and field take the caret, selection and placeholder
+    /// of the app's `field`.
     fn with_box(
         button: &ButtonTheme,
         field: &TextEditTheme,

@@ -1,7 +1,7 @@
 //! Testing utilities for lumos: the synthetic data and helpers the tests and the benches use.
 //!
 //! The one exception to gating test code by its callers: this tree is fixtures, compiled whole
-//! wherever `internals` is on, and a bench build uses only part of them.
+//! wherever `internals` is on, though a bench build uses only part of them.
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "a bench build uses part of the test fixtures")
@@ -24,7 +24,7 @@ pub(crate) mod test_rng;
 #[cfg(test)]
 pub(crate) mod visual;
 
-/// The text a caught panic carried: its `&str` or `String` payload, the two `panic!` produces.
+/// The text of a caught panic's `&str` or `String` payload.
 #[cfg(test)]
 pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
@@ -38,7 +38,6 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// call leaves the first logger in place.
 #[cfg(test)]
 pub(crate) fn init_tracing() {
-    // `ort` (ONNX Runtime) logs its arena allocations at INFO — far too chatty; quiet it by
-    // default.
+    // `ort` (ONNX Runtime) logs its arena allocations at INFO; far too chatty.
     common::Logger::install_from_env("info,ort=warn", common::LogOutput::Test, None);
 }

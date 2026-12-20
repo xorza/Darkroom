@@ -6,25 +6,24 @@
 //!   new entry. Refused: the file name alone with a size and modified-time check, which is a guess
 //!   about what a name holds.
 //! - **Resources unpack beside the archive**, into `<archive file name>-resources/`, as the disk
-//!   cache sits in `-cache/`, so a path in memory is an absolute path as any other and no node,
-//!   codec or digest changes. Refused: reading the archive in place, which every path reader would
-//!   have to know; a temp folder per session, which unpacks at every open. Cost: the bytes are on
-//!   disk twice.
+//!   cache sits in `-cache/`, so a path in memory is an absolute path as any other. Refused:
+//!   reading the archive in place, which every path reader would have to know; a temp folder per
+//!   session, which unpacks at every open. Cost: the bytes are on disk twice.
 //! - **An unpacked file is whole, checked and read-only**: written under a temporary name, held to
-//!   the digest its entry's name gives and renamed into place, so a file that is there is the one
-//!   the archive holds. As Go keeps its module cache read-only.
+//!   the digest its entry's name gives and renamed into place. As Go keeps its module cache
+//!   read-only.
 //! - **A save of an archive bundles each unpacked file its document names**, of any archive's
 //!   resources folder, under the digest its folder gives, so a Save As keeps them; an export adds
-//!   the files the person picked, hashed as they are read. A bundled file streams from disk into
-//!   the archive, and an archive is read where it lies, so neither holds every file in memory.
+//!   the files the person picked, hashed as they are read. Files stream from disk, so none holds
+//!   every file in memory.
 //! - **Only a regular file under `resources/` is unpacked**: an entry whose name the zip crate's
 //!   `enclosed_name` refuses, a link, a name not of the digest form, or an entry longer or shorter
 //!   than its header says is refused and named in the load report, as an archive is another
 //!   person's data ([CVE-2025-29787](https://www.sentinelone.com/vulnerability-database/cve-2025-29787/)).
 //! - **An entry unpacks when a path that names it enters memory**: every one at the open of the
-//!   archive, and those a compound names when the library copies it in. A document that copies a
-//!   compound from an archive names the unpacked file where it lies, in the library folder. Cost:
-//!   sending that document on means exporting it with the resource again.
+//!   archive, and those a compound names when the library copies it in, by the unpacked file's
+//!   place in the library folder. Cost: sending that document on means exporting it with the
+//!   resource again.
 
 pub(crate) mod pack;
 
@@ -48,7 +47,7 @@ pub(crate) const RESOURCES: &str = "resources";
 /// cannot fill a disk.
 pub(crate) const MAX_RESOURCE_BYTES: u64 = 4 << 30;
 
-/// The folder an archive's resources unpack into: `<archive file name>-resources` beside it.
+/// The folder an archive's resources unpack into, `<archive file name>-resources` beside it.
 pub(crate) fn folder(archive: &Path) -> PathBuf {
     let mut name = archive
         .file_name()
@@ -57,7 +56,6 @@ pub(crate) fn folder(archive: &Path) -> PathBuf {
     archive.with_file_name(name)
 }
 
-/// One file a save bundles: its entry name and the file it copies.
 #[derive(Debug)]
 pub(crate) struct Bundled {
     pub(crate) name: String,
@@ -129,7 +127,6 @@ pub(crate) fn unpack(
     refused
 }
 
-/// The digest part of `name`, a `resources/<digest>/<file name>` entry name, when it has that form.
 fn digest_of(name: &str) -> Option<&str> {
     let mut parts = name.split('/');
     let (prefix, digest, file) = (parts.next()?, parts.next()?, parts.next()?);
@@ -138,8 +135,7 @@ fn digest_of(name: &str) -> Option<&str> {
     well_formed.then_some(digest)
 }
 
-/// Whether `name` reads as a digest an entry's name gives: 64 lowercase hex digits, as blake3
-/// writes one.
+/// Whether `name` reads as a digest an entry's name gives: 64 lowercase hex digits, as blake3.
 fn is_digest(name: &str) -> bool {
     name.len() == 64
         && name
@@ -147,14 +143,12 @@ fn is_digest(name: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Whether `name` is one plain file name, no folder, root or `..` in it.
 fn is_file_name(name: &str) -> bool {
     let mut components = Path::new(name).components();
     matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
-/// The entry an unpacked file at `path`, `<archive>-resources/<digest>/<file name>`, came from,
-/// when `path` has that form.
+/// The entry an unpacked file at `path`, `<archive>-resources/<digest>/<file name>`, came from.
 fn unpacked_entry(path: &Path) -> Option<String> {
     let file = path.file_name()?.to_str()?;
     let digest_folder = path.parent()?;
@@ -238,8 +232,8 @@ fn unpack_entry(
     Ok(path)
 }
 
-/// Remove each folder of `root` named as a digest that `named` does not hold: what an earlier
-/// open unpacked and the document no longer names. Anything else there stays.
+/// Remove each folder of `root` named as a digest that `named` does not hold; anything else there
+/// stays.
 fn remove_unnamed(root: &Path, named: &BTreeSet<String>) {
     let Ok(read) = fs::read_dir(root) else {
         return;
@@ -250,7 +244,6 @@ fn remove_unnamed(root: &Path, named: &BTreeSet<String>) {
             continue;
         };
         if is_digest(name) && !named.contains(name) {
-            // A folder that does not go stays, as nothing reads it.
             fs::remove_dir_all(entry.path()).ok();
         }
     }
@@ -265,8 +258,8 @@ pub(crate) struct Bundle {
 }
 
 /// The files a save of `document` bundles: each unpacked file it names, under the entry it came
-/// from, and each path in `extra`, hashed off the disk. A file of `extra` that cannot be read is
-/// the error, with its path.
+/// from, and each path in `extra`, hashed off the disk; an `extra` file that cannot be read is the
+/// error.
 pub(crate) fn bundle(
     document: &Document,
     extra: &BTreeSet<String>,

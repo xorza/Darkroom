@@ -107,10 +107,10 @@ pub fn worker_events_library() -> LibraryBuilder {
                         frame_no = prev.frame_no;
                         prev.period = period;
                         prev.last_exec = now;
-                        // `last_fps_emit` is stamped by `wait_for_fps_event` alone: here
-                        // too, every execution would restart the countdown and a
-                        // subscriber re-reading this source faster than the period would
-                        // postpone the event indefinitely.
+                        // `last_fps_emit` is stamped by `wait_for_fps_event` alone: stamping it
+                        // here too would restart the countdown on every execution and postpone
+                        // the event indefinitely for a subscriber re-reading faster than the
+                        // period.
                         prev.frame_no += 1;
                     } else {
                         delta = period.map_or(0.0, |period| period.as_secs_f64());

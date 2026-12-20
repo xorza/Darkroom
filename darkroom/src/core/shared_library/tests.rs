@@ -148,10 +148,9 @@ fn inputs(ids: &[u32]) -> Interface {
 
 /// A local copy that last shared `original`, with an instance holding a constant on input 1, and
 /// a library file sharing a changed definition under the same id, input 1 gone: an update puts
-/// the library's definition in place, keeps the constant the new interface does not hold as a ghost,
-/// records the library's digest as shared, and one undo takes it all back. A publish of the
-/// local copy writes it over the file's, marked shared, and the file's own instance loses what
-/// the local interface does not hold.
+/// the library's definition in place, keeps the constant as a ghost, records the library's digest
+/// as shared, and one undo takes it all back. A publish of the local copy writes it over the
+/// file's, marked shared, and the file's own instance loses what the local interface lacks.
 #[test]
 fn an_update_takes_the_librarys_definition_and_a_publish_gives_ours() {
     let dir = TempDir::new("darkroom-library-update");
@@ -254,8 +253,8 @@ fn an_update_takes_the_librarys_definition_and_a_publish_gives_ours() {
 }
 
 /// An update whose definition holds a node of a func this build lacks: the definition is parsed
-/// against this library as it comes in, with its file's manifest, so the node is a ghost node
-/// that holds what its func declared and the document stays one a compile takes.
+/// against this library with its file's manifest, so the node is a ghost node that keeps what its
+/// func declared and the document stays one a compile takes.
 #[test]
 fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
     use scenarium::{DetachReason, FuncId, OutputDecl, Unresolved, internals};
@@ -315,9 +314,8 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
     updated.graphs.validate_with(&library).unwrap();
 }
 
-/// A library file is read as written, with no reconcile: a shared compound placing one that has
-/// no side lists the shared one alone, and placing it copies both in, the sideless one laid out
-/// in a row.
+/// A library file is read as written, with no reconcile: a shared compound placing a sideless one
+/// lists the shared one alone, and placing it copies both in, the sideless one laid out in a row.
 #[test]
 fn a_compound_with_no_side_in_a_library_file_is_carried_in_a_row() {
     use crate::core::document::graph_view::GraphView;
@@ -421,8 +419,8 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
             why: ReadOnly::Follows
         }))
     );
-    // Every planner that adds a compound beside its edits of the graph refuses up front, so no
-    // copy is left behind by edits the gate refuses.
+    // Every planner that adds a compound beside graph edits refuses up front, so the gate never
+    // refuses edits that leave a copy behind.
     let selection = [ItemId::Node(original.graph.inputs_node())]
         .into_iter()
         .collect();

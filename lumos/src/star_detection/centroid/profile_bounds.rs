@@ -5,13 +5,13 @@ use std::ops::RangeInclusive;
 use crate::math::fwhm;
 use crate::math::fwhm::FWHM_PER_SIGMA;
 
-/// The narrowest principal σ a profile fit may take, in px: a Gaussian's, and for a Moffat, the
-/// σ of a Gaussian of its FWHM, 1.18 px.
+/// The narrowest principal σ a profile fit may take, in px: a Gaussian's, and for a Moffat the σ
+/// of a Gaussian of its FWHM, 1.18 px.
 pub(super) const MIN_PROFILE_SIGMA: f64 = 0.5;
 
 /// The FWHM range a profile fit may take on a stamp, stated once so the Gaussian and the Moffat
 /// are held to the same widths: from that of a Gaussian of [`MIN_PROFILE_SIGMA`] to that of a
-/// Gaussian whose σ is the stamp radius. Each model reads it in its own parameter — a σ, or an α at
+/// Gaussian whose σ is the stamp radius. Each model reads it in its own parameter, a σ or an α at
 /// its β, whose FWHM per unit `2·√(2^(1/β) − 1)` falls below 1 past β ≈ 3, so an α capped at the
 /// radius would refuse stars of the expected width.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,7 +21,6 @@ pub(super) struct ProfileBounds {
 }
 
 impl ProfileBounds {
-    /// The bounds on a stamp of `radius` px.
     pub(super) fn of_stamp(radius: f64) -> Self {
         Self {
             min_fwhm: FWHM_PER_SIGMA * MIN_PROFILE_SIGMA,
@@ -29,12 +28,10 @@ impl ProfileBounds {
         }
     }
 
-    /// The bounds as a Gaussian σ.
     pub(super) fn sigma(self) -> RangeInclusive<f64> {
         self.min_fwhm / FWHM_PER_SIGMA..=self.max_fwhm / FWHM_PER_SIGMA
     }
 
-    /// The bounds as a Moffat α at `beta`.
     pub(super) fn alpha(self, beta: f64) -> RangeInclusive<f64> {
         fwhm::to_alpha(self.min_fwhm, beta)..=fwhm::to_alpha(self.max_fwhm, beta)
     }

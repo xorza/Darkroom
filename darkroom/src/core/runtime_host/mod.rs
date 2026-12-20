@@ -25,44 +25,39 @@ pub(crate) mod error;
 pub(crate) struct RuntimeHost {
     pub(crate) library: RuntimeLibrary,
     worker: WorkerBridge,
-    /// The active disk-store root (`None` = memory-only), remembered so a
-    /// repeated [`set_document_cache`](Self::set_document_cache) can tell
-    /// whether the root changed.
+    /// The active disk-store root (`None` = memory-only), so a repeated
+    /// [`set_document_cache`](Self::set_document_cache) can tell whether it changed.
     disk_root: Option<DiskRoot>,
-    /// Whether the last compiled program holds a disk-backed node, the one kind whose values reach
-    /// the store.
+    /// Whether the last compiled program holds a disk-backed node.
     disk_backed: bool,
-    /// The memory the process could allocate at launch, which an automatic headroom is a share
-    /// of: read once, as the free memory a run leaves behind is what the headroom measures.
+    /// The memory the process could allocate at launch, which an automatic headroom is a share of.
+    /// Read once, as the headroom measures the free memory a run leaves behind.
     allocatable_at_launch: u64,
     /// Long-lived so the lowering scratch is reused across compiles.
     compiler: Compiler,
 }
 
-/// A disk-store root, and whether it was created with its `.gitignore`: done once per root, and
-/// only when a blob can land there. A new root starts unprepared, so no change can skip it.
+/// A disk-store root, and whether it was prepared with its `.gitignore`: done once per root, and
+/// only when a blob can land there. A new root starts unprepared.
 #[derive(Debug)]
 struct DiskRoot {
     path: PathBuf,
     prepared: bool,
 }
 
-/// What a [`RuntimeHost::set_document_cache`] call did to the disk-store root, and therefore
-/// what the worker has to be told. The worker cannot decide this itself: a store is replaced for
-/// several reasons, and only the host knows whether the document kept its identity across one.
+/// What a [`RuntimeHost::set_document_cache`] call did to the disk-store root, and so what the
+/// worker is told. Only the host knows whether the document kept its identity across a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CacheRootChange {
-    /// The same root: the store this would build is the one already installed. A plain re-save
-    /// lands here, and rebuilding would cost a header read per resident disk-backed node.
+    /// The same root. A plain re-save lands here; rebuilding would cost a header read per
+    /// resident disk-backed node.
     Unchanged,
-    /// A different root, or none at all: a document opened, closed, or saved somewhere else. The
-    /// worker takes the new store and writes nothing into it: each location keeps its own store
-    /// and refills lazily, per [`cache::root`].
+    /// A different root, or none: a document opened, closed, or saved elsewhere. The worker takes
+    /// the new store and writes nothing into it; each location refills lazily, per [`cache::root`].
     Repointed,
-    /// A document that had nowhere to persist gained a root: the first save of an unsaved
-    /// document. **The one transition that owes a flush**: its values kept in RAM and on disk were computed
-    /// memory-only, and a RAM hit never stores, so without one they would be served from RAM for
-    /// the session and silently recompute on reopen.
+    /// A document with nowhere to persist gained a root: its first save. **The one transition
+    /// that owes a flush**: values kept in RAM were computed memory-only, and a RAM hit never
+    /// stores, so without one they would silently recompute on reopen.
     Gained,
 }
 
@@ -76,8 +71,7 @@ impl CacheRootChange {
     }
 }
 
-/// A compile and the program nodes of one authored node it holds work for, one per instance:
-/// what an eviction or a flush of that node sends.
+/// A compile and the program nodes of one authored node it holds work for, one per instance.
 #[derive(Debug)]
 struct NodeWork {
     compiled: Arc<CompiledGraph>,
@@ -85,8 +79,8 @@ struct NodeWork {
 }
 
 impl RuntimeHost {
-    /// Assemble the func library, its ML nodes defaulting to `ml_models`, and
-    /// spin up the evaluation worker, which is woken through `wake` and keeps `headroom` free.
+    /// Assemble the func library, its ML nodes defaulting to `ml_models`, and spin up the
+    /// evaluation worker, woken through `wake`, keeping `headroom` free.
     pub(crate) fn new(wake: Wake, ml_models: &MlModelPaths, headroom: MemoryHeadroom) -> Self {
         let library = RuntimeLibrary::new(ml_models);
         let worker = WorkerBridge::new(wake);
@@ -104,8 +98,8 @@ impl RuntimeHost {
         host
     }
 
-    /// Keep `headroom` of memory free for everything else, past which the worker drops the kept
-    /// node outputs used least recently.
+    /// Keep `headroom` of memory free, past which the worker drops the least recently used node
+    /// outputs.
     pub(crate) fn set_memory_headroom(&self, headroom: MemoryHeadroom) {
         let bytes = headroom.bytes(self.allocatable_at_launch);
         self.dispatch(|worker| worker.set_ram_headroom(bytes));
@@ -122,8 +116,8 @@ impl RuntimeHost {
         self.dispatch(|worker| worker.set_disk_store(DiskStore::new(root)));
     }
 
-    /// Compile `graphs` against the current library. The document keeps its
-    /// graphs ones the library can run, so a compile cannot fail.
+    /// Compile `graphs` against the current library. The document keeps its graphs runnable by
+    /// the library, so a compile cannot fail.
     fn compile(&mut self, graphs: &GraphSet) -> Arc<CompiledGraph> {
         let compiled = self.compiler.compile(graphs, self.library.cur());
         self.disk_backed = compiled.persists_to_disk();
@@ -131,23 +125,19 @@ impl RuntimeHost {
         Arc::new(compiled)
     }
 
-    /// Drop the worker's installed program and the whole runtime cache behind it, as a document
-    /// swap owes: nothing the outgoing document computed can serve the incoming one, and those
-    /// values (decoded frames and GPU textures) are the editor's largest RAM tenant. Without it
-    /// they sit resident until the *next* install reconciles them away, so a File ▸ New taken to
-    /// free memory frees nothing.
-    ///
-    /// The disk store is untouched: [`Self::set_document_cache`] repoints it, and the blobs the
-    /// old document wrote stay for when it is reopened.
+    /// Drop the worker's installed program and the runtime cache behind it, as a document swap
+    /// owes: nothing the outgoing document computed can serve the incoming one, and those values
+    /// (decoded frames, GPU textures) are the editor's largest RAM tenant. The disk store is
+    /// untouched: [`Self::set_document_cache`] repoints it, and the old document's blobs stay for
+    /// when it is reopened.
     pub(crate) fn clear_program(&mut self) {
         self.disk_backed = false;
         self.dispatch(WorkerBridge::clear);
     }
 
-    /// Create the disk root, with its `.gitignore`, before the first blob can land there: once
-    /// per root, and only while the program holds a disk-backed node. A failure is logged and
-    /// retried: the cache still works, as blob writes make the folder, but it would show in
-    /// version control.
+    /// Create the disk root with its `.gitignore` before the first blob can land there: once per
+    /// root, and only while the program holds a disk-backed node. A failure is logged and
+    /// retried; the cache still works but would show in version control.
     fn prepare_root(&mut self) {
         if !self.disk_backed {
             return;
@@ -166,11 +156,9 @@ impl RuntimeHost {
     }
 
     /// Point the disk cache at `document_path`'s project-local store (`<stem>.<extension>-cache/`
-    /// beside the file), so disk-backed nodes reload across sessions. `None` (an
-    /// unsaved document) is memory-only. Explicit-path cache nodes are unaffected: they always use
-    /// their own path.
-    ///
-    /// What the worker is told is [`CacheRootChange`]'s to decide.
+    /// beside the file), so disk-backed nodes reload across sessions. `None` is memory-only.
+    /// Explicit-path cache nodes always use their own path. [`CacheRootChange`] decides what the
+    /// worker is told.
     pub(crate) fn set_document_cache(&mut self, document_path: Option<&Path>) {
         let cur = document_path.map(cache::root);
         let change = CacheRootChange::of(
@@ -184,21 +172,19 @@ impl RuntimeHost {
             path,
             prepared: false,
         });
-        // Before the store moves: a disk-backed program installed before the
-        // change, a run in flight or an event loop, writes into the new root
-        // at once, as the flush below does.
+        // Before the store moves: a disk-backed program installed before the change, a run in
+        // flight or an event loop, writes into the new root at once, as the flush below does.
         self.prepare_root();
-        // The attach must lead the flush: usually both reduce into one batch, where the worker's
-        // apply order decides, but the worker can wake between the sends and split them, and then
-        // the flush would land before the store it is for, writing into the root being left.
+        // The attach must lead the flush: both usually reduce into one batch, but the worker can
+        // wake between the sends and split them, and the flush would land before its store.
         self.sync_worker_disk_store();
         if change == CacheRootChange::Gained {
             self.dispatch(WorkerBridge::flush_all_caches);
         }
     }
 
-    /// Compile `graphs` against the current library and send it to the worker
-    /// for one evaluation. Results arrive via [`Self::drain_worker`].
+    /// Compile `graphs` and send it to the worker for one evaluation. Results arrive via
+    /// [`Self::drain_worker`].
     pub(crate) fn run_once(&mut self, graphs: &GraphSet) {
         let compiled = self.compile(graphs);
         self.dispatch(|worker| {
@@ -207,9 +193,8 @@ impl RuntimeHost {
         });
     }
 
-    /// Compile `document` and evaluate the upstream cone of each preview it runs on change,
-    /// delivering their outputs: the previews alone are seeds, so no other sink runs. Nothing
-    /// reaches the worker when the document runs none.
+    /// Compile `document` and evaluate the upstream cone of each preview it runs on change; the
+    /// previews alone are seeds. Nothing reaches the worker when the document runs none.
     pub(crate) fn run_previews(&mut self, document: &Document) {
         let compiled = self.compile(&document.graphs);
         let seeds: Vec<ProgramId> = compiled
@@ -225,13 +210,10 @@ impl RuntimeHost {
         });
     }
 
-    /// Compile `graphs` and evaluate program node `program_id`, delivering its outputs
-    /// for the preview fetch ("run to this node"). The node seeds the run
-    /// explicitly, which overrides its `disabled` flag during planning.
-    ///
-    /// Nothing reaches the worker when the program holds no work for the
-    /// node, which an edit in the same frame removed. Results arrive via
-    /// [`Self::drain_worker`].
+    /// Compile `graphs` and evaluate program node `program_id` ("run to this node"). The node
+    /// seeds the run explicitly, overriding its `disabled` flag. Nothing reaches the worker when
+    /// the program holds no work for the node, which an edit in the same frame removed. Results
+    /// arrive via [`Self::drain_worker`].
     pub(crate) fn run_node(
         &mut self,
         graphs: &GraphSet,
@@ -260,14 +242,13 @@ impl RuntimeHost {
     }
 
     /// Compile the current graph and atomically install it with a runtime-cache eviction for
-    /// every program node of the authored node `addr` — one per instance of its graph — and
-    /// their compiled downstream cone.
+    /// every program node of the authored node `addr` (one per instance) and their compiled
+    /// downstream cone.
     ///
-    /// Answers with the nodes that eviction reaches, resolved against the very artifact it
-    /// installs, so a caller drops exactly what the worker drops. The cone is a pure function of
-    /// the artifact, and a successful eviction is fire-and-forget (the worker reports only
-    /// failures), so no reply is read. Nothing reaches the worker when the program holds no work
-    /// for `addr`, as for [`Self::run_node`].
+    /// Answers with the nodes the eviction reaches, resolved against the artifact it installs, so
+    /// a caller drops exactly what the worker drops. A successful eviction is fire-and-forget
+    /// (the worker reports only failures). Nothing reaches the worker when the program holds no
+    /// work for `addr`, as for [`Self::run_node`].
     pub(crate) fn evict_cache(
         &mut self,
         graphs: &GraphSet,
@@ -282,14 +263,12 @@ impl RuntimeHost {
         Ok(evicted)
     }
 
-    /// Compile the current graph and atomically install it with a request to persist the
-    /// resident value of every program node of the authored node `addr`, which a node needs the
-    /// moment its cache mode gains the disk bit, since a run that reuses the RAM value never
-    /// publishes a blob. Every instance, as the cache mode is the authored node's.
-    ///
-    /// The install travels with it because the worker reads the cache mode off the installed
-    /// program, still the pre-edit one here. Nothing reaches the worker when the program holds no
-    /// work for `addr`.
+    /// Compile the current graph and atomically install it with a request to persist the resident
+    /// value of every program node of the authored node `addr`, which a node needs the moment its
+    /// cache mode gains the disk bit, since a run that reuses the RAM value never publishes a
+    /// blob. The install travels with it because the worker reads the cache mode off the
+    /// installed program, still the pre-edit one here. Nothing reaches the worker when the
+    /// program holds no work for `addr`.
     pub(crate) fn flush_cache(
         &mut self,
         graphs: &GraphSet,
@@ -304,8 +283,8 @@ impl RuntimeHost {
     }
 
     /// Compile `graphs`, and name each program node of the authored node `addr` it holds work
-    /// for, refusing when it holds none: for an instance, each program node inside it, as its
-    /// cache mode reaches the values that leave it and a clear reaches what it holds.
+    /// for, refusing when it holds none. For an instance that is each program node inside it, as
+    /// its cache mode reaches the values that leave it and a clear reaches what it holds.
     fn compiled_for_node(
         &mut self,
         graphs: &GraphSet,
@@ -334,8 +313,8 @@ impl RuntimeHost {
         }
     }
 
-    /// Request cancellation of the in-flight run: coarse, the running node finishes and nothing
-    /// further is scheduled.
+    /// Request cancellation of the in-flight run: the running node finishes and nothing further is
+    /// scheduled.
     pub(crate) fn cancel_run(&self) {
         self.worker.cancel_run();
     }
@@ -353,11 +332,8 @@ impl RuntimeHost {
         self.dispatch(WorkerBridge::stop_event_loop);
     }
 
-    /// Send a batch of worker commands.
-    ///
-    /// A send only fails once the worker task is gone, and the host owns that task for the whole
-    /// session, stopping it once in [`WorkerBridge`]'s `Drop`. A failure therefore means the
-    /// worker panicked: nothing can compute afterwards and no report will arrive, so it fails
+    /// Send a batch of worker commands. A send only fails once the worker task is gone, and the
+    /// host owns that task for the session, so a failure means the worker panicked: it fails
     /// loudly rather than leave the editor alive and inert.
     fn dispatch(&self, commands: impl FnOnce(&WorkerBridge) -> Result<(), WorkerExited>) {
         if let Err(error) = commands(&self.worker) {
@@ -367,19 +343,15 @@ impl RuntimeHost {
         }
     }
 
-    /// Swap the worker results posted since the last frame into `reports`, which is empty; the
-    /// returned count is of runs that ended in a result a later one superseded
-    /// ([`WorkerBridge::drain`]).
+    /// Swap the worker results posted since the last frame into the empty `reports`; the returned
+    /// count is of runs that ended in a result a later one superseded ([`WorkerBridge::drain`]).
     pub(crate) fn drain_worker(&self, reports: &mut VecDeque<WorkerReport>) -> u64 {
         self.worker.drain(reports)
     }
 
     /// Non-blocking drain of every preview value the worker's lambdas published since the last
-    /// frame.
-    ///
-    /// Separate from [`Self::drain_worker`] because it does not travel the report stream: a
-    /// preview node's lambda writes it directly. Ordering against the reports does not matter, as
-    /// a value is only ever the *latest* for its node.
+    /// frame. Separate from [`Self::drain_worker`] because a preview lambda writes it directly;
+    /// ordering against the reports does not matter, as a value is only the latest for its node.
     pub(crate) fn drain_previews(&self, buffer: &mut HashMap<ProgramId, DynamicValue>) {
         self.library.previews.drain_into(buffer);
     }

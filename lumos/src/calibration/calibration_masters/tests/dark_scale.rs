@@ -73,7 +73,6 @@ fn dark(count: usize, saturated: usize) -> HotDark {
 #[derive(Debug, Clone, Copy)]
 struct Light {
     scale: f32,
-    /// How many of the hot pixels, from the first, a star sits on.
     starred: usize,
     exposure: f64,
     temperature: f64,
@@ -135,13 +134,12 @@ fn masters(dark: CfaImage) -> CalibrationMasters {
 /// 256 hot pixels, 10 under stars, and the 5 brightest read 0.002 short in the dark and flagged
 /// saturated there, which the masters impose on the light as no measurement, so the fit leaves
 /// them out: their residuals, `0.002·k` ≈ 0.003, are half the clip's 3σ ≈ 0.006, so only the
-/// flags keep them out. The fit recovers the scale the light's dark signal was made
-/// with — 1.37 at the dark's own temperature, and 1.42 for a light 3 °C warmer, the kind of
-/// change a temperature makes — whatever the exposures say, which agree. The 10 starred pixels
-/// stand 0.2 above the line, a hundred times the noise, and are clipped: at most 241 are kept, and
-/// of those a 3σ clip of Gaussian residuals takes about 0.27%, 0.7 on average. A starred pixel
-/// kept would pull the slope by `Σ d·0.2 / Σd²` ≈ 10 · 0.025 · 0.2 / 9.1 ≈ 0.0055, past the bound
-/// below, so the bound is what shows them clipped.
+/// flags keep them out. The fit recovers the scale the light's dark signal was made with, 1.37 at
+/// the dark's own temperature and 1.42 for a light 3 °C warmer, whatever the (agreeing) exposures
+/// say. The 10 starred pixels stand 0.2 above the line, a hundred times the noise, and are
+/// clipped: at most 241 are kept, and a 3σ clip of Gaussian residuals takes about 0.27% of those,
+/// 0.7 on average. A starred pixel kept would pull the slope by `Σ d·0.2 / Σd²` ≈
+/// 10 · 0.025 · 0.2 / 9.1 ≈ 0.0055, past the bound below, so the bound shows them clipped.
 ///
 /// The light's excess at a hot pixel is its noise plus the noise of its ring's plane, an intercept
 /// over 168 photosites: `σ·√(1 + 1/168)`. Through the origin the slope's error is that over `√Σd²`,

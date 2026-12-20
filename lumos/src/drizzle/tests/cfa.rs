@@ -28,26 +28,25 @@ use crate::star_detection::star_detector::StarDetector;
 use common::TempDir;
 use glam::{DVec2, USizeVec2};
 
-/// The known scene: color `color`'s value at reference pixel `(x, y)`, distinct in every
-/// color and every pixel of a period, and a multiple of 1/64 so every sum below is exact.
+/// The known scene: color `color`'s value at reference pixel `(x, y)`, distinct per color and
+/// pixel of a period and a multiple of 1/64 so every sum below is exact.
 fn scene(color: usize, x: i64, y: i64) -> f32 {
     1.0 + color as f32 + (x * 31 + y * 17 + color as i64 * 7).rem_euclid(64) as f32 / 64.0
 }
 
 /// A mosaic drizzled at scale 1 and pixfrac 1 under whole-pixel dithers puts each photosite on one
-/// output pixel whole, in the channel of its color alone, so each color plane reads the scene
-/// exactly wherever a photosite of that color landed, and the fill everywhere else.
+/// output pixel whole, in its color's channel alone, so each plane reads the scene exactly where a
+/// photosite of that color landed and the fill elsewhere.
 ///
-/// Frame `k`, dithered by `d_k`, sees the scene at reference pixel `p + d_k` through its photosite
-/// `p`. Output pixel `o` of channel `c` gathers the frames whose photosite `o − d_k` is on the
-/// sensor and of color `c`: `n` of them, each the scene's own value at weight 1, so their mean
-/// is that value exactly, the weight `n`, and the coverage `n` of the frames. RGGB under the four
-/// dithers of a period reads red and blue once and green twice inside the first row and column;
-/// output pixel (0, 0) is reached only by frame 0's red photosite, so its green and blue hold no
-/// weight and take the fill. X-Trans under nine dithers leaves pixels some color never reached.
+/// Frame `k`, dithered by `d_k`, sees the scene at reference pixel `p + d_k` through photosite
+/// `p`. Output pixel `o` of channel `c` gathers the `n` frames whose photosite `o − d_k` is on the
+/// sensor and of color `c`: their mean is the scene's value exactly, the weight `n`, the coverage
+/// `n`. RGGB under the four dithers of a period reads red and blue once and green twice inside
+/// the first row and column; output pixel (0, 0) is reached only by frame 0's red photosite, so
+/// its green and blue take the fill. X-Trans under nine dithers leaves pixels some color never
+/// reached.
 ///
-/// Each set runs twice: with its drizzled frames resident, and spilled to disk under a memory
-/// budget of nothing, which writes and maps back every channel's drops.
+/// Each set runs twice: resident, and spilled to disk under a zero memory budget.
 #[test]
 fn a_cfa_drizzle_puts_each_photosite_in_its_color_alone() {
     const FILL: f32 = -1.0;
@@ -156,17 +155,16 @@ fn a_cfa_drizzle_puts_each_photosite_in_its_color_alone() {
     }
 }
 
-/// The light preset — global normalization, noise weights, σ-clipping — takes a CFA drizzle
-/// whole: eight RGGB frames of a sky `level_c·(1 + x/256)` in reference pixels, with levels
-/// (0.2, 0.5, 0.3), white noise of σ 0.002 and sub-pixel dithers, drizzled at pixfrac and scale
-/// one. A red drop is one pixel wide on a lattice of two, so under a sub-pixel dither it reaches
-/// every output pixel beside its photosite, and each frame shares every interior pixel of every
-/// color with the reference, which the frames' pair-by-pair normalization measures over.
+/// The light preset (global normalization, noise weights, σ-clipping) takes a CFA drizzle whole:
+/// eight RGGB frames of a sky `level_c·(1 + x/256)` in reference pixels, levels (0.2, 0.5, 0.3),
+/// white noise σ 0.002 and sub-pixel dithers, at pixfrac and scale one. A red drop is one pixel
+/// wide on a lattice of two, so under a sub-pixel dither it reaches every output pixel beside its
+/// photosite, and each frame shares every interior pixel of every color with the reference, which
+/// the pair-by-pair normalization measures over.
 ///
-/// Every output pixel of every color reads the sky at its reference point to within 6σ — the
-/// combine averages several samples, so its noise is below one sample's — plus the slope over a
-/// drop's reach: a photosite whose drop covers an output pixel lies within one pixel of it on
-/// each axis, where the sky differs by `0.5·√2/256` at most.
+/// Every output pixel reads the sky at its reference point to within 6σ (the combine averages
+/// several samples) plus the slope over a drop's reach: a covering photosite lies within one pixel
+/// on each axis, where the sky differs by `0.5·√2/256` at most.
 #[test]
 fn the_light_preset_combines_a_cfa_drizzle() {
     const SIGMA: f32 = 0.002;
@@ -236,23 +234,21 @@ fn the_light_preset_combines_a_cfa_drizzle() {
 }
 
 /// Above scale 1 a normalized CFA drizzle needs no pixel shared between frames: eight RGGB frames
-/// dithered by whole pixels along x, drizzled at scale 2 and pixfrac 0.8, so a frame shifted by an
-/// odd pixel puts its red where the reference's green fell and shares no red pixel with it. The
-/// frames are normalized one by one from their source statistics instead of pair by pair.
+/// dithered by whole pixels along x, at scale 2 and pixfrac 0.8, so a frame shifted by an odd
+/// pixel puts its red where the reference's green fell and shares no red pixel with it. Frames are
+/// normalized one by one from their source statistics instead of pair by pair.
 ///
-/// The scene varies along y alone, `f(y) = 1/4 + (y mod 8)/32`, with no noise, and frame `k` reads
-/// `g_k·f + o_k` at gains that are powers of 2 and dyadic offsets. A whole-pixel shift along x
-/// leaves every color's samples the same multiset, so each frame's median and spread are exactly
-/// `g_k` times the reference's, and its white noise is 0: every norm is exact. Red and blue
-/// photosites sit on a product lattice, so a drop's x-weights factor out of every red and blue
-/// output pixel, which then reads the same mean over source rows in every frame. Normalized, each
-/// frame there reads what frame 0 (the reference: all frames tie at no noise, and the first wins)
-/// reads alone. Green photosites alternate their columns by row, which ties their mix of rows to
-/// the shift's parity, so green is not compared.
+/// The scene varies along y alone, `f(y) = 1/4 + (y mod 8)/32`, with no noise, and frame `k`
+/// reads `g_k·f + o_k` at power-of-2 gains and dyadic offsets. A whole-pixel shift along x leaves
+/// every color's samples the same multiset, so each frame's median and spread are exactly `g_k`
+/// times the reference's and its noise is 0: every norm is exact. Red and blue photosites sit on
+/// a product lattice, so a drop's x-weights factor out and every frame reads the same mean over
+/// source rows; normalized, each reads what frame 0 reads (all frames tie at no noise and the
+/// first wins). Green alternates its columns by row, tying its mix of rows to the shift's parity,
+/// so it is not compared.
 ///
-/// The bound is rounding: a drizzled pixel sums a few drops in f32, the normalization scales by a
-/// power of 2 and adds a dyadic offset, and the combine averages in f64; a few ulps at a level
-/// under 4, so 16 ulps of 4.
+/// The bound is rounding: a few f32 drop sums, a power-of-2 scale, a dyadic offset and an f64
+/// mean, a few ulps at a level under 4, so 16 ulps of 4.
 #[test]
 fn a_cfa_drizzle_above_scale_one_is_normalized_frame_by_frame() {
     let size = USize2::new(32, 32);
@@ -368,10 +364,10 @@ fn a_cfa_drizzle_refuses_a_frame_of_another_pattern() {
 
 /// The green proxy registers a dithered pair to the transform the demosaiced pair registers to,
 /// and both to the truth: an RGGB rendering of one star field, the second frame shifted by
-/// (3.37, −2.61), its red and blue photosites at 0.6 and 0.8 of the green's response.
+/// (3.37, −2.61), red and blue photosites at 0.6 and 0.8 of the green's response.
 ///
 /// The bound is the registration's own error: a translation fitted to `n` pairs is their mean
-/// offset, off by `σ√2/√n` per axis for a centroid error `σ` per axis, measured here against the
+/// offset, off by `σ√2/√n` per axis for centroid error `σ` per axis, measured against the
 /// render's truth on the proxies' detections; five of those, √2 for the distance. The two fits
 /// differ by no more than both errors together.
 #[test]

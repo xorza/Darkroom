@@ -6,7 +6,6 @@ use std::ops::{Add, Div, Mul, Sub};
 use crate::f64x4::{F64_LANES, F64x4};
 use crate::frexp::Frexp;
 
-/// Four f64 lanes held as an array.
 #[derive(Debug, Clone, Copy)]
 pub struct PortableF64(pub(super) [f64; F64_LANES]);
 

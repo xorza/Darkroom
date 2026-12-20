@@ -1,4 +1,4 @@
-//! Gaussian convolution for matched filtering in star detection: the key technique DAOFIND and
+//! Gaussian convolution for matched filtering in star detection, the technique DAOFIND and
 //! SExtractor use to lift faint stars above the noise.
 //!
 //! A Gaussian along the pixel axes is separable, a row pass and a column pass at O(n×k) for a
@@ -13,8 +13,8 @@ use std::f64::consts::FRAC_PI_2;
 use crate::math::fwhm;
 use crate::math::pixel_gaussian::PixelGaussian;
 
-/// The quarter turns of `angle` when it is the f32 nearest a multiple of π/2, which is as near
-/// to the pixel axes as a stored angle comes.
+/// The quarter turns of `angle` when it is the f32 nearest a multiple of π/2, as near to the pixel
+/// axes as a stored angle comes.
 fn quarter_turns(angle: f32) -> Option<i64> {
     let turns = (f64::from(angle) / FRAC_PI_2).round();
     ((turns * FRAC_PI_2) as f32 == angle).then_some(turns as i64)
@@ -29,13 +29,12 @@ pub(crate) const MIN_FWHM: f32 = 0.5;
 /// reaches 3σ.
 pub(crate) const MAX_FWHM: f32 = 20.0;
 
-/// The widest kernel's half-width: a star's [`MAX_FWHM`] out to `3σ`, along an ellipse's major
-/// axis too.
+/// The widest kernel's half-width: a star's [`MAX_FWHM`] out to `3σ`, along an ellipse's major axis
+/// too.
 pub(crate) fn max_kernel_radius() -> usize {
     kernel_radius(fwhm::to_sigma(MAX_FWHM))
 }
 
-/// A kernel's half-width: out to `3σ`.
 #[expect(
     clippy::cast_sign_loss,
     reason = "σ derives from a validated, positive FWHM"
@@ -153,7 +152,6 @@ pub(crate) mod internals {
         (squares(&rows) * squares(&cols)).sqrt()
     }
 
-    /// A 2D kernel's weights, row by row, and its side.
     #[derive(Debug)]
     pub(super) struct GaussianKernel2d {
         pub(super) weights: Vec<f32>,

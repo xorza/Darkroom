@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 /// The "wake the host loop" callback the worker fires after it posts a result, so the main loop
 /// re-drains. Wired to [`palantir::Waker::wake`], which keeps `core` free of a frontend type.
-/// Refused: `palantir::Waker` itself, which saves one indirect call a wake and puts a GUI type
-/// in `core`.
+/// Refused: `palantir::Waker` itself, which puts a GUI type in `core`.
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(feature = "internals")]

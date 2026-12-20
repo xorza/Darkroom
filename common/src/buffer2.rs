@@ -30,7 +30,7 @@ impl<T> Buffer2<T> {
     }
 
     /// The buffer of `size` whose value at each pixel is `f` of its position, called once per
-    /// pixel in row-major order — so a stateful `f`, a random draw, lays its values out row by row.
+    /// pixel in row-major order, so a stateful `f` lays its values out row by row.
     pub fn from_fn(size: impl Into<USize2>, mut f: impl FnMut(USizeVec2) -> T) -> Self {
         let size = size.into();
         let mut pixels = Vec::with_capacity(size.pixel_count());
@@ -85,8 +85,7 @@ impl<T> Buffer2<T> {
         &mut self.pixels
     }
 
-    /// The values its allocation holds, which [`reshape`](Self::reshape) grows only for a larger
-    /// size.
+    /// The values its allocation holds; [`reshape`](Self::reshape) grows it only for a larger size.
     #[inline]
     pub const fn capacity(&self) -> usize {
         self.pixels.capacity()
@@ -124,9 +123,9 @@ impl<T: Clone> Buffer2<T> {
         }
     }
 
-    /// This buffer as `size`, in the allocation it has: the first `width · height` of its values
-    /// stay where they lie in row-major order, and any past the old length are `value`. For a
-    /// scratch plane reused across sizes, which grows only for a larger one.
+    /// This buffer as `size`, in its allocation: the first `width · height` values stay where they
+    /// lie in row-major order and any past the old length are `value`. Grows only for a larger
+    /// size, for a scratch plane reused across sizes.
     pub fn reshape(&mut self, size: impl Into<USize2>, value: T) {
         self.size = size.into();
         self.pixels.resize(self.size.pixel_count(), value);
@@ -149,7 +148,6 @@ impl<T: Copy + Send + Sync, const N: usize> Buffer2<[T; N]> {
         Self::new(size, pixels)
     }
 
-    /// The `N` channel planes of this pixel buffer.
     pub fn deinterleave(&self) -> [Buffer2<T>; N]
     where
         T: Default,
@@ -157,8 +155,7 @@ impl<T: Copy + Send + Sync, const N: usize> Buffer2<[T; N]> {
         self.channel_planes(|sample| sample)
     }
 
-    /// The first `C` channels of this pixel buffer as planes, each sample through `sample`: one
-    /// row-parallel pass that reads each pixel once and writes every plane.
+    /// The first `C` channels as planes, each sample through `sample`: one row-parallel pass.
     pub fn channel_planes<U: Copy + Default + Send, const C: usize>(
         &self,
         sample: impl Fn(T) -> U + Sync,
@@ -189,8 +186,7 @@ impl<T: Copy + Send + Sync, const N: usize> Buffer2<[T; N]> {
         planes.map(|plane| Buffer2::new(self.size, plane))
     }
 
-    /// [`Self::deinterleave`], taking the buffer: one channel keeps its allocation, as its pixels
-    /// already are its plane.
+    /// [`Self::deinterleave`], taking the buffer: one channel keeps its allocation.
     pub fn into_planes(self) -> [Buffer2<T>; N]
     where
         T: Default,

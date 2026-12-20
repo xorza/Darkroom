@@ -1,7 +1,4 @@
-//! Synthetic data generation for testing.
-//!
-//! Tools for generating synthetic astronomical images and star fields for testing the
-//! lumos pipeline.
+//! Synthetic data generation for testing the lumos pipeline.
 //!
 //! # Forward model (preferred)
 //!
@@ -14,8 +11,7 @@
 //! The test `the_forward_model_renders_a_scene_to_grade_against`, beside [`observe`], walks it end
 //! to end: a scattered scene rendered through a realistic camera, its frame and truth read back.
 //!
-//! Ready-made fields live in [`fixtures`] (`star_field` / `cluster_field`), used by the
-//! detection tests.
+//! Ready-made fields live in [`fixtures`].
 //!
 //! # Modules
 //!
@@ -35,8 +31,7 @@ pub(crate) mod camera;
 pub(crate) mod distortion;
 pub(crate) mod fixtures;
 /// Eyeball-verification tool, not dead code: `#[ignore]`d generators that render every synthetic
-/// combination to PNG. Nothing calls into it — that is the point, it is run by hand. See its
-/// module docs for the invocation.
+/// combination to PNG, run by hand. See its module docs.
 #[cfg(test)]
 mod gallery;
 pub(crate) mod metrics;

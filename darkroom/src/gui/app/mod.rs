@@ -62,40 +62,31 @@ pub(crate) mod screenshot_ask;
 pub(crate) mod session;
 pub(crate) mod view_capture;
 
-/// The editor shell: it owns the open document and the runtime services
-/// evaluating it, and lends the document to the [`Session`] that authors each
-/// frame. `App` also owns preferences, dialogs, theme, and exit policy.
-/// `record` runs for each pass: the first drains external queues and runs `Session::input`, the
-/// others run `Session::settle`, and each runs `Session::record`.
+/// The editor shell: it owns the open document and the runtime services evaluating it, and lends
+/// the document to the [`Session`] that authors each frame, plus preferences, dialogs, theme and
+/// exit policy. `record` runs once per pass: the first drains external queues and runs
+/// `Session::input`, the others `Session::settle`, and each runs `Session::record`.
 #[derive(Debug)]
 pub(crate) struct App {
-    /// The document being edited and the UI showing it — replaced as a unit
-    /// when a different file is opened, since neither outlives the other.
+    /// Replaced as a unit when a different file is opened, as neither outlives the other.
     session: Session,
-    /// The func library, the evaluation worker, and the status log they
-    /// report into — everything the document is executed against.
+    /// The func library, the evaluation worker, and the status log they report into.
     runtime: RuntimeHost,
-    /// The last completed run's per-node state, keyed by the document's `NodeId`s: execution
-    /// status, log lines, and the values preview cards and viewers read. Owned here because `App`
-    /// is its only writer, as the worker is drained; lent to the frame through [`AppCtx`]. Off the
-    /// serialized state.
+    /// The last completed run's per-node state, keyed by `NodeId`: status, log lines, and the
+    /// values previews and viewers read. `App` is its only writer; lent through [`AppCtx`].
     run_state: RunState,
-    /// The library folder's shared compounds, scanned off the frame; lent to the frame through
-    /// [`AppCtx`].
+    /// The library folder's shared compounds, scanned off the frame; lent through [`AppCtx`].
     library_scan: LibraryScanner,
-    /// The user-facing outcome log behind the status bar's sticky slot.
-    ///
-    /// On `App` rather than inside the runtime because most of what reports here is not the
-    /// runtime's: file load/save outcomes, load repairs, preferences failures and the startup
-    /// document restore; only run outcomes come from the worker side.
+    /// The outcome log behind the status bar's sticky slot. On `App` rather than the runtime as
+    /// most of what reports here is not the runtime's: file outcomes, load repairs, preferences
+    /// failures and the startup restore.
     status: StatusLog,
     /// The theme in each scheme; a frame reads the one `Ui` shows.
     themes: Themes,
     /// A quit asked, which closes the window as the pass ends.
     quitting: QuitFlag,
-    /// Persisted session state: the last document, the window, the viewer
-    /// and model choices. A form edits it in place, and [`Self::sync_preferences`] finds the
-    /// change, so the next launch reopens where the user left off.
+    /// Persisted session state. A form edits it in place and [`Self::sync_preferences`] finds the
+    /// change.
     preferences: Preferences,
     /// The copy last handed to the store, which [`Self::sync_preferences`] compares with.
     saved_preferences: Preferences,
@@ -106,21 +97,18 @@ pub(crate) struct App {
     dialogs: Dialogs,
     /// The unsaved-changes prompt, and the transition it holds while it is up.
     discard: DiscardGuard,
-    /// The export waiting on its dialog, while the dialog is up.
+    /// The export waiting on its dialog.
     export: Option<ExportDialog>,
-    /// The replace waiting on its dialog, while the dialog is up.
+    /// The replace waiting on its dialog.
     replace: Option<ReplaceDialog>,
     /// The image of the window a View command waits on; a second command replaces the first.
     capture: Option<ViewCapture>,
-    /// Throttled sampler behind the status bar's `MEM` clause. On `App` rather than `Session`
-    /// because it measures the process. Sampled where consumed, not in a sweep:
+    /// Throttled sampler behind the status bar's `MEM` clause. On `App` as it measures the process;
     /// [`MemorySampler::sample`] refreshes at most once per interval, so a second record pass
     /// repeats the first one's reading.
     memory_sampler: MemorySampler,
     /// The frame's request queue, lent to [`Session::input`] and [`Session::record`] and drained of
-    /// its app tier here once the pass is over. On `App` because both levels drain it: the
-    /// editor takes what the document owns, and what is left is ours. Carries no state between
-    /// frames; a field only so the allocation is reused.
+    /// its app tier once the pass is over. A field only so the allocation is reused.
     requests: Requests,
 }
 
@@ -147,13 +135,12 @@ pub(crate) struct LaunchInputs {
 }
 
 impl App {
-    /// Build the app before the first frame: open the startup document — the `launch` document when
-    /// the command line named one, else the preferred one — assemble runtime services, and push the
-    /// resolved palantir theme onto `Ui`. Document restore failures degrade to an empty document
-    /// and are retained in the shared status log rather than blocking launch.
+    /// Build the app before the first frame: open the startup document (the `launch` one, else the
+    /// preferred), assemble runtime services, and push the resolved palantir theme onto `Ui`. A
+    /// document restore failure degrades to an empty document and is kept in the status log.
     ///
-    /// Handed to [`palantir::WinitHost::run`], which calls it once the
-    /// `Ui` + host handle exist (before the first frame); the driver calls it over its own host.
+    /// Handed to [`palantir::WinitHost::run`], which calls it once the `Ui` and host handle exist;
+    /// the driver calls it over its own host.
     pub(crate) fn new(ui: &mut Ui, launch: LaunchInputs) -> Self {
         let LaunchInputs {
             preferences:
@@ -254,11 +241,9 @@ impl App {
         app
     }
 
-    /// Run a command the frame raised, once the pass that raised it is over:
-    /// every one needs `&mut App`, a blocking dialog, or both.
-    ///
-    /// Only an edit can strand the canvas's cached geometry, and it owes that on the requests: the
-    /// rest touch state no canvas measures against.
+    /// Run a command the frame raised, once the pass is over: each needs `&mut App`, a blocking
+    /// dialog, or both. Only an edit can strand the canvas's cached geometry, and it owes that on
+    /// the requests.
     fn run_command(&mut self, command: AppCommand) {
         match command {
             // Both replace the open document, so they clear the
@@ -500,10 +485,8 @@ impl App {
         }
     }
 
-    /// Open a file dialog for a node's path const input and, if the
-    /// user makes a selection, apply the chosen paths as a `SetInput` edit. Runs after
-    /// authoring, so it goes through [`Session::apply_edit`] rather than
-    /// the frame's intent drain.
+    /// Open a file dialog for a node's path const input and apply the chosen paths as a `SetInput`
+    /// edit through [`Session::apply_edit`], after authoring.
     fn pick_input_path(&mut self, pick: PathPick) {
         let extensions: Vec<&str> = pick
             .path_type
@@ -552,24 +535,19 @@ impl App {
         self.adopt_document(OpenDocument::new_document());
     }
 
-    /// Swap in `open` and reset every piece of state derived from the
-    /// document it replaces.
+    /// Swap in `open` and reset every piece of state derived from the document it replaces.
     ///
-    /// A fresh [`Session`] covers what it owns in one move: empty undo history (Cmd-Z would
-    /// otherwise replay intents that no longer match the live tree) and dropped gesture state.
-    ///
-    /// The run projections are `App`'s, so they are cleared here: node ids are persisted, so
-    /// reopening a document would otherwise reattach the previous session's statuses, timings,
-    /// logs and preview images to nodes that have not run.
-    /// [`RunState::clear`](crate::gui::state::run_state::RunState::clear) drops exactly the
+    /// A fresh [`Session`] drops the undo history (Cmd-Z would otherwise replay intents that no
+    /// longer match the live tree) and gesture state. The run projections are `App`'s, so they are
+    /// cleared here: node ids are persisted, so reopening a document would otherwise reattach the
+    /// previous session's statuses, logs and previews to nodes that have not run.
+    /// [`RunState::clear`](crate::gui::state::run_state::RunState::clear) drops the
     /// document-derived half and leaves the worker-stream half (`compiled`, `activity`,
-    /// `cache_ram`) standing, as an in-flight run still reports against the program the worker
-    /// acknowledged; the worker's `Cleared` acknowledgement resets that half, as the program and
-    /// its runtime cache go with the document.
+    /// `cache_ram`), as an in-flight run still reports against the program the worker
+    /// acknowledged; the worker's `Cleared` acknowledgement resets that half.
     ///
-    /// The worker's disk cache repoints to the new document's store. A document failure on the
-    /// status bar was about the replaced document, so every adoption clears it. The new document
-    /// owes a run, which On Change spends on its previews.
+    /// The worker's disk cache repoints to the new document's store, a status-bar failure about the
+    /// replaced document is cleared, and the new document owes a run.
     fn adopt_document(&mut self, open: OpenDocument) {
         self.run_state.clear();
         self.runtime.clear_program();
@@ -598,8 +576,7 @@ impl App {
         true
     }
 
-    /// Cmd+S: overwrite the current file, in the format its extension names, if
-    /// there is one, else fall back to Save As (first save of a fresh document).
+    /// Cmd+S: overwrite the current file in the format its extension names, else Save As.
     fn save_cur(&mut self) {
         match self.session.open.path().map(Path::to_path_buf) {
             Some(path) => self.save_document(&path),
@@ -653,9 +630,8 @@ impl App {
         self.status.succeeded(StatusFamily::Document);
     }
 
-    /// Write the document to `path` and adopt it as the save target. Save-As
-    /// moves the document, so the worker's disk cache repoints to the new
-    /// location's store — the old one stays where it is.
+    /// Write the document to `path` and adopt it as the save target. Save As moves the document, so
+    /// the worker's disk cache repoints to the new location's store; the old one stays.
     fn save_document(&mut self, path: &Path) {
         match self.session.open.save_to(
             self.runtime.library.cur(),
@@ -685,9 +661,9 @@ impl App {
     }
 
     /// Carry a changed choice to what depends on it and persist it, once each pass past everything
-    /// that edits one. Edits come in place, so no surface reports one and none can forget to, as a
-    /// lost save shows no error. Allocates only on a change. Refused: a clone per frame, which
-    /// allocates each frame; a setter per field, against palantir's bound widgets.
+    /// that edits one. Edits come in place, so no surface reports one and none can forget to.
+    /// Allocates only on a change. Refused: a clone per frame; a setter per field, against
+    /// palantir's bound widgets.
     fn sync_preferences(&mut self) {
         if self.preferences.same_choices(&self.saved_preferences) {
             return;
@@ -698,9 +674,8 @@ impl App {
         self.save_preferences();
     }
 
-    /// Persist the preferences, surfacing a failed write in the status bar: the one save path, so
-    /// a broken preferences file cannot fail silently. A failed write counts as saved too: the
-    /// next change tries again, and an unchanged frame writes nothing.
+    /// Persist the preferences, surfacing a failed write in the status bar. A failed write counts
+    /// as saved: the next change tries again, and an unchanged frame writes nothing.
     fn save_preferences(&mut self) {
         match self.preferences_store.save(&self.preferences) {
             Ok(Saved::File) => self.status.succeeded(StatusFamily::Preferences),
@@ -756,10 +731,9 @@ impl App {
         }
     }
 
-    /// Hand `command` to the runtime and report its outcome. A command that
-    /// compiles supersedes the last run's failure; the ids were read frames
-    /// ago, so a node may be gone by now, which the runtime answers as nothing
-    /// to run.
+    /// Hand `command` to the runtime and report its outcome. A command that compiles supersedes the
+    /// last run's failure; the ids were read frames ago, so a node may be gone, which the runtime
+    /// answers as nothing to run.
     fn run(&mut self, command: RunCommand) {
         let graphs = self.session.graphs();
         let outcome = match command {
@@ -812,7 +786,6 @@ impl App {
         self.run(RunCommand::Previews);
     }
 
-    /// When a run starts unasked.
     #[cfg(test)]
     pub(crate) const fn run_mode(&self) -> RunMode {
         self.preferences.run_mode
@@ -822,16 +795,13 @@ impl App {
     fn sweep(&mut self, ui: &Ui) {
         self.track_window_state(ui);
 
-        // Everything derived from the run and the document is swept here, once a frame, and
-        // nowhere else. These caches outlive the scene on purpose (a closed tab must resolve its
-        // port centers the frame it comes back), so only the document knows an entry is dead; a
-        // node id is never reused. Two owners, so two calls: the run projection, and everything
-        // the window caches through the session. A new cache gets a line here, not a third call
-        // site.
+        // Everything derived from the run and the document is swept here, once a frame. These
+        // caches outlive the scene on purpose (a closed tab must resolve its port centers the frame
+        // it comes back), so only the document knows an entry is dead; a node id is never reused. A
+        // new cache gets a line here, not a third call site.
         //
-        // A node deleted later in the frame's record is swept next frame; nothing reads a dead
-        // entry meanwhile, as geometry is reached through a `NodeCtx` that resolves only live
-        // nodes, so the lag costs memory alone.
+        // A node deleted later in the frame is swept next frame; nothing reads a dead entry
+        // meanwhile, as geometry is reached through a `NodeCtx` that resolves only live nodes.
         self.run_state.sync(
             RunFeed {
                 runtime: &self.runtime,
@@ -938,7 +908,6 @@ impl App {
     }
 }
 
-/// One picked path as an `FsPath` input value.
 fn fs_path(path: PathBuf) -> Result<ConstValue, NonUnicodePath> {
     unicode(path).map(ConstValue::FsPath)
 }
@@ -986,16 +955,15 @@ impl palantir::App for App {
             );
         }
 
-        // Ahead of the session, so a menu open when the prompt comes up closes before it records,
-        // with no second pass. A close request raises it in `read_input`, a file handed over between
-        // frames.
+        // Ahead of the session, so a menu open when the prompt comes up closes before it
+        // records, with no second pass. A close request raises it in `read_input`, a file handed
+        // over between frames.
         let prompted = self.discard.is_up();
         if prompted {
             self.record_discard_prompt(ui);
         }
-        // While nodes are computing, wake ten times a second so the running node's live
-        // elapsed-so-far timer ticks — a single long node emits no progress events between its
-        // start and finish.
+        // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
+        // timer ticks; a long node emits no progress events.
         if self.run_state.activity().is_executing() {
             ui.request_repaint_after(Duration::from_millis(100));
         }
@@ -1086,7 +1054,6 @@ impl App {
         &self.run_state
     }
 
-    /// The library this session resolves the document's funcs against.
     pub(crate) const fn library(&self) -> &Library {
         self.runtime.library.cur()
     }
@@ -1173,9 +1140,8 @@ mod tests {
 
     use super::*;
 
-    /// A Unicode pick becomes the value as it is. One unit that is not Unicode
-    /// refuses the whole pick and names that path, instead of replacing the
-    /// unit and pointing the node at a file that does not exist.
+    /// A pick with a unit that is not Unicode is refused whole, naming that path, rather than
+    /// pointing the node at a file that does not exist.
     #[test]
     fn a_pick_that_is_not_unicode_is_refused_whole() {
         use common::internals::non_unicode_name;
@@ -1250,8 +1216,7 @@ mod tests {
         }
     }
 
-    /// A launch owes one run for the document it opened, as a later open does, which On Change
-    /// spends on its previews.
+    /// A launch owes one run for the document it opened, as a later open does.
     #[test]
     fn a_launch_owes_a_run_for_its_document() {
         use common::TempDir;
@@ -1381,7 +1346,6 @@ mod tests {
         use crate::gui::dialogs::DialogAnswer;
         use crate::gui::dialogs::DialogFallback;
 
-        /// What the preferences file holds at launch.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         enum File {
             Valid,
@@ -1482,8 +1446,8 @@ mod tests {
         }
     }
 
-    /// The app, counting the record passes it runs. With `undo_after_pass`, it undoes once after
-    /// its next pass, where a menu's Undo lands, and asks a second pass as that click does.
+    /// The app, counting its record passes. With `undo_after_pass`, it undoes once after its next
+    /// pass, where a menu's Undo lands, and asks a second pass as that click does.
     #[derive(Debug)]
     struct CountedPasses {
         app: App,
@@ -1502,7 +1466,6 @@ mod tests {
         }
     }
 
-    /// The wires of `app`'s document whose two ports both have a place on the canvas.
     fn wires_anchored(app: &App) -> usize {
         use crate::gui::port_ref::PortRef;
 
@@ -1525,8 +1488,8 @@ mod tests {
             .count()
     }
 
-    /// A window's first frame opens with the warmup, as no frame is on screen to read, so it and the
-    /// pass past it take the document from no rects to every wire anchored, in two records.
+    /// A window's first frame opens with the warmup, as no frame is on screen to read, so it and
+    /// the pass past it take the document from no rects to every wire anchored, in two records.
     #[test]
     fn a_cold_window_anchors_every_wire_in_its_first_frame() {
         use glam::UVec2;
@@ -1549,10 +1512,9 @@ mod tests {
         assert_eq!(wires_anchored(&counted.app), 13);
     }
 
-    /// The input stage acts on a frame's input once, over the frame's two passes: a click on a node's
-    /// body, which selects, on bare canvas, which clears it, and a right click, which opens the
-    /// node's menu. So does a drag's latch and stop, a node's, which moves it once, and a rubber
-    /// band's.
+    /// The input stage acts on a frame's input once, over the frame's two passes: a click on a
+    /// node's body selects, on bare canvas clears, a right click opens the node's menu, and a
+    /// drag's latch and stop move a node, or a rubber band, once.
     #[test]
     fn the_input_stage_acts_once_over_a_frames_two_passes() {
         use glam::{UVec2, Vec2};

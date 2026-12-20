@@ -12,34 +12,28 @@ use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 
-/// Owns the in-flight event wire, from an event or from a trigger. One wire at a time, so a
-/// single `Option` suffices. The committed wires live on the authoring graph and are painted off
-/// it by
+/// Owns the in-flight event wire, from an event or from a trigger. One wire at a time, so a single
+/// `Option` suffices. Committed wires are painted by
 /// [`WirePass::draw_event_wires`](crate::gui::pane::graph_ui::draw::wire::WirePass::draw_event_wires).
 ///
 /// A sibling of [`crate::gui::pane::graph_ui::gesture::wire_ui::WireUi`] rather than a mode of
 /// it: an event wire carries no data type, runs no cycle or const checks, and joins an event
-/// glyph to a trigger glyph. What the two share (latching, the release edge, the fixed end's
-/// node, the preview's free end) is [`GlyphDrag`]'s. The drag can start from either end: pull
-/// from an event and drop on a trigger, or pull from a trigger and drop on an event. Held-drag
-/// only.
+/// glyph to a trigger glyph. What the two share is [`GlyphDrag`]'s. The drag starts from either
+/// end. Held-drag only.
 #[derive(Default, Debug)]
 pub(crate) struct SubscriptionUi {
     state: Option<InFlight>,
 }
 
-/// The in-flight event wire, discriminated by the glyph it started from, which flips the drag's
-/// glyph domains. Each commits the same `SetSubscription { to: true }`.
+/// The in-flight event wire, by the glyph it started from, which flips the drag's glyph domains.
+/// Each commits the same `SetSubscription { to: true }`.
 #[derive(Clone, Copy, Debug)]
 enum InFlight {
-    /// Started on an event glyph; snapping to a trigger.
     Event(GlyphDrag<EventPort, TriggerPort>),
-    /// Started on a trigger glyph; snapping to an event.
     Trigger(GlyphDrag<TriggerPort, EventPort>),
 }
 
 impl InFlight {
-    /// The node at the drag's fixed end: whichever glyph the press latched.
     fn node(self) -> NodeId {
         match self {
             Self::Event(drag) => drag.node(),
@@ -47,7 +41,6 @@ impl InFlight {
         }
     }
 
-    /// The subscription the drag would commit, once its free end has snapped.
     const fn subscription(self) -> Option<Subscription> {
         match self {
             Self::Event(GlyphDrag {
@@ -70,25 +63,23 @@ impl InFlight {
 }
 
 impl SubscriptionUi {
-    /// Drop the in-flight event wire.
     pub(crate) const fn reset(&mut self) {
         self.state = None;
     }
 
-    /// Whether an event wire is being dragged, which answers both the Esc policy and the
-    /// wire-fade tier.
+    /// Whether an event wire is being dragged: the Esc policy and the wire-fade tier read it.
     pub(crate) const fn in_flight(&self) -> bool {
         self.state.as_ref().is_some()
     }
 
-    /// Drive the in-flight event wire: latch a fresh drag from an event or a trigger glyph, track
-    /// the snapped opposite end, and commit a `SetSubscription { to: true }` on release over a
-    /// valid target. The context's Esc drops the wire.
+    /// Drives the in-flight event wire: latches a fresh drag from an event or a trigger glyph,
+    /// tracks the snapped opposite end, and commits `SetSubscription { to: true }` on release over
+    /// a valid target. The context's Esc drops the wire.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         let ctx = stage.ctx;
         let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
-        // Latch a fresh drag only when idle. Distinct widget-id spaces and one press mean at most
-        // one glyph starts a drag this frame, so the scan order is arbitrary.
+        // Latch only when idle. Distinct widget-id spaces and one press mean at most one glyph
+        // starts a drag this frame, so the scan order is arbitrary.
         if self.state.is_none() {
             let latched = GlyphDrag::latch(&geometry.events, |_| true)
                 .map(InFlight::Event)
@@ -105,7 +96,6 @@ impl SubscriptionUi {
         let Some(mut state) = self.state.take() else {
             return;
         };
-        // A fixed end deleted under the drag drops the wire; it is not re-latched.
         if !graph_ctx.contains(state.node()) {
             return;
         }
@@ -139,9 +129,9 @@ impl SubscriptionUi {
         self.state = None;
     }
 
-    /// Force the hover flag on the glyph the wire is currently snapped to, so it paints as the
-    /// drop target. Palantir suppresses `response.hovered` on every widget but the drag-capture
-    /// owner while a drag is live, so the snapped target would stay at its idle color.
+    /// Forces the hover flag on the glyph the wire is snapped to, so it paints as the drop target:
+    /// palantir suppresses `response.hovered` on every widget but the drag-capture owner while a
+    /// drag is live.
     pub(crate) fn bake_snap_hover(&self, geometry: &mut CanvasGeometry) {
         match self.state {
             Some(InFlight::Event(GlyphDrag {
@@ -155,10 +145,9 @@ impl SubscriptionUi {
         }
     }
 
-    /// Paint the in-flight drag preview: a cubic between the event side (`p0`) and the trigger
-    /// side (`p3`). The end the drag started from is fixed to its glyph; the free end follows the
-    /// snapped opposite glyph (when set) or the pointer. The event is always `p0`, so the preview
-    /// keeps a committed wire's shape in either direction.
+    /// Paints the in-flight drag preview: a cubic from the event side (`p0`) to the trigger side
+    /// (`p3`), so it keeps a committed wire's shape in either direction. The started-from end is
+    /// fixed to its glyph; the free end follows the snapped glyph, else the pointer.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: DrawCtx<'_>) {
         let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
         let Some(state) = self.state.as_ref().copied() else {
@@ -183,8 +172,8 @@ impl SubscriptionUi {
     }
 }
 
-/// The trigger under the pointer that's a valid drop for `event`: a trigger glyph on a node other
-/// than the event's own, which a node cannot subscribe to.
+/// The trigger under the pointer that's a valid drop for `event`: on a node other than the
+/// event's own, which a node cannot subscribe to.
 fn scan_trigger_target(ui: &mut Ui, ctx: CanvasCtx<'_>, event: EventPort) -> Option<TriggerPort> {
     let pointer = ui.pointer_pos()?;
     let candidates = ctx
@@ -223,8 +212,8 @@ mod tests {
     use crate::gui::pane::graph_ui::wid;
 
     /// An instance whose interface declares a trigger shows it on its header, as a sink does; an
-    /// event wire pulled from a node's event lands on the trigger and commits the subscription to
-    /// it, and one pulled back from the trigger to the event commits the same edge.
+    /// event wire pulled from a node's event lands on the trigger and commits the subscription,
+    /// and one pulled back from the trigger to the event commits the same edge.
     #[test]
     fn an_event_wire_lands_on_an_instances_trigger() {
         let mut fixture = DocumentFixture::probes(0);

@@ -17,16 +17,15 @@ use simd::{F32_LANES, F32x8, Isa, Mask8};
 
 /// The spacing, in output pixels, of the grid a non-affine warp's local scale is read on.
 ///
-/// A homography's or a SIP correction's Jacobian is smooth, and over a registration it moves by
-/// parts in 10⁴ across the frame, so between nodes 32 px apart its largest singular value exceeds
-/// the nodes' by a second-order fraction of that.
+/// A homography's or SIP correction's Jacobian is smooth, moving by parts in 10⁴ across the frame,
+/// so between nodes 32 px apart the largest singular value differs by a second-order fraction.
 const STRETCH_GRID: usize = 32;
 
 /// The weight below which a tap is left out of a window: `2⁻²⁷`, a sixteenth of f32's step at 1.
-/// The band it cuts from the kernel's ends is under a source pixel wide at any stretch below 2800,
-/// so an axis drops at most a tap at each end. An axis's weight sum is about its stretch, so at
-/// least near 1, and its `Σ|w|` stays under twice that sum: an axis drops under `2·2·2⁻²⁷` of the
-/// window's weight sum, the two together under `2⁻²⁴`, half of f32's step at 1.
+///
+/// The cut band is under a source pixel wide at any stretch below 2800, so an axis drops at most a
+/// tap at each end. An axis's `Σ|w|` stays under twice its weight sum (about its stretch), so the
+/// two axes together drop under `2⁻²⁴` of the window's weight sum, half of f32's step at 1.
 const NEGLIGIBLE_WEIGHT: f64 = 1.0 / (1u32 << 27) as f64;
 
 /// A separable filter the warp offers: every method but Nearest, which reads one pixel.
@@ -38,7 +37,6 @@ pub(crate) enum Filter {
 }
 
 impl Filter {
-    /// The filter `method` names; `None` for Nearest.
     pub(crate) const fn of(method: InterpolationMethod) -> Option<Self> {
         match method {
             InterpolationMethod::Nearest => None,
@@ -50,7 +48,6 @@ impl Filter {
         }
     }
 
-    /// The distance at which the unstretched kernel reaches zero.
     const fn radius(self) -> usize {
         match self {
             Self::Bilinear => 1,
@@ -74,7 +71,7 @@ impl Filter {
         }
     }
 
-    /// Whether some tap can weigh less than zero: what the ringing clamp acts on.
+    /// Whether some tap can weigh less than zero, which the ringing clamp acts on.
     pub(super) const fn has_negative_lobes(self) -> bool {
         !matches!(self, Self::Bilinear)
     }
@@ -82,22 +79,20 @@ impl Filter {
 
 /// A [`Filter`] at the stretch one frame's warp needs.
 ///
-/// Where the warp shrinks the frame — an output pixel spans more than one source pixel — the source
-/// holds frequencies past the output's Nyquist limit, and an unstretched kernel folds them back as
-/// aliases. Widening the kernel by the scale lowers its cut-off by the same factor, the prefilter
-/// every minifying resampler applies (DeForest 2004, "On re-sampling of solar images"; astropy's
-/// `reproject` adaptive mode): the stretch is the largest singular value of the output-to-source
-/// Jacobian, held to at least 1, so a warp that keeps or enlarges the scale leaves the kernel as it
-/// is. One stretch serves the whole frame, at the largest scale on it: a per-pixel stretch would
-/// move every window's reach, which the masked sources read once per frame to mark where a window
-/// can meet a flagged pixel. The stretch is isotropic, so a warp that shrinks one axis only blurs
-/// the other too.
+/// Where the warp shrinks the frame, the source holds frequencies past the output's Nyquist limit
+/// that an unstretched kernel folds back as aliases. Widening the kernel by the scale lowers its
+/// cut-off by the same factor, the prefilter every minifying resampler applies (DeForest 2004,
+/// "On re-sampling of solar images"; astropy's `reproject` adaptive mode). The stretch is the
+/// largest singular value of the output-to-source Jacobian, held to at least 1.
+///
+/// One isotropic stretch serves the whole frame: a per-pixel stretch would move every window's
+/// reach, which the masked sources read once per frame to mark where a window can meet a flagged
+/// pixel.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WarpKernel {
     shape: KernelShape,
     stretch: f32,
     inverse_stretch: f32,
-    /// The table's entries per unit of stretched distance.
     lut_scale: f32,
     /// `(radius − edge tolerance) · stretch`: a tap this far from the sample or farther weighs
     /// nothing.
@@ -130,14 +125,14 @@ impl KernelShape {
     }
 }
 
-/// One axis of an output pixel's window: the source coordinate of its first tap, and each tap's
-/// weight. The weights are the kernel's own, not normalized.
+/// One axis of an output pixel's window: the source coordinate of its first tap and each tap's
+/// unnormalized weight.
 #[derive(Debug)]
 pub(crate) struct TapAxis {
     pub(crate) start: i32,
     len: usize,
-    /// The weights, then at least [`F32_LANES`] more slots, so a vector of weights loads or stores
-    /// whole from any tap. Grown once to the widest window a frame needs, never shrunk.
+    /// The weights, then at least [`F32_LANES`] more slots so a vector load or store is whole from
+    /// any tap. Grown once to the widest window a frame needs.
     storage: Vec<f32>,
 }
 
@@ -156,12 +151,10 @@ impl TapAxis {
         &self.storage[..self.len]
     }
 
-    /// The weights from tap `from` on, with the slack after them: what a vector load starts at.
     pub(super) fn padded_from(&self, from: usize) -> &[f32] {
         &self.storage[from..]
     }
 
-    /// `len` taps from `start`, their slots to be written.
     fn reset(&mut self, start: i32, len: usize) {
         if self.storage.len() < len + F32_LANES {
             self.storage.resize(len + F32_LANES, 0.0);
@@ -171,18 +164,16 @@ impl TapAxis {
     }
 }
 
-/// One axis's taps for a sample at `cell + frac`: the first, relative to the cell, and how many.
+/// One axis's taps for a sample at `cell + frac`: the first, relative to the cell, and the count.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TapRange {
     pub(crate) first: i32,
     pub(crate) count: usize,
 }
 
-/// Lane indices, the tap offsets of one vector of weights.
 const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
 
 impl WarpKernel {
-    /// `filter` widened by `stretch`, which is at least 1.
     pub(crate) fn new(filter: Filter, stretch: f32) -> Self {
         debug_assert!(
             stretch >= 1.0 && stretch.is_finite(),
@@ -197,19 +188,17 @@ impl WarpKernel {
         }
     }
 
-    /// `filter` at the stretch `warp` needs over an output frame of `size`, the source's own.
     pub(super) fn for_frame(filter: Filter, warp: &WarpTransform, size: USize2) -> Self {
         Self::new(filter, frame_stretch(warp, size))
     }
 
-    /// Bilinear at this kernel's stretch: the fallback where this kernel's surviving taps cannot
-    /// be trusted to normalize.
+    /// Bilinear at this kernel's stretch, the fallback where the surviving taps cannot be trusted
+    /// to normalize.
     pub(crate) fn bilinear(self) -> Self {
         Self::new(Filter::Bilinear, self.stretch)
     }
 
-    /// The taps any window of this kernel reads around its sample's cell: from
-    /// `cell − (⌈reach⌉ − 1)` to `cell + ⌈reach⌉`.
+    /// The taps any window of this kernel reads around its sample's cell.
     #[expect(
         clippy::cast_sign_loss,
         reason = "a reach is a positive radius times a stretch of at least 1"
@@ -224,11 +213,10 @@ impl WarpKernel {
 
     /// The taps of the sample at `cell + frac` on one axis, `frac` in `[0, 1]`.
     ///
-    /// Unstretched, the window is the kernel's `2·radius` taps from `cell − (radius − 1)`, a tap at
-    /// or past the reach weighing zero. Stretched, it is every source coordinate whose distance,
-    /// as [`Self::weight_lanes`] rounds it, is within the reach, which leaves such a tap out. The
-    /// bounds from `frac ± reach` round apart from those distances by at most a tap, which the
-    /// distances themselves then settle.
+    /// Unstretched, the window is the kernel's `2·radius` taps from `cell − (radius − 1)`.
+    /// Stretched, it is every source coordinate whose distance, as [`Self::weight_lanes`] rounds
+    /// it, is within the reach. The bounds from `frac ± reach` may round a tap apart from those
+    /// distances, which the distances then settle.
     #[inline(always)]
     pub(crate) fn taps(&self, frac: f32) -> TapRange {
         let (first, last) = if self.stretch == 1.0 {
@@ -249,11 +237,11 @@ impl WarpKernel {
         }
     }
 
-    /// The weights of the [`F32_LANES`] taps from `cell + first` on, for a sample at `cell + frac`:
-    /// the kernel at each tap's distance, and zero at or past the reach.
+    /// The weights of the [`F32_LANES`] taps from `cell + first` on, for a sample at
+    /// `cell + frac`: zero at or past the reach.
     ///
-    /// A tap's distance is `|t − frac|`, which rounds as `−t + frac` at or below the cell and
-    /// `t − frac` above it.
+    /// A tap's distance `|t − frac|` rounds as `−t + frac` at or below the cell and `t − frac`
+    /// above it.
     #[inline(always)]
     pub(super) fn weight_lanes<S: Isa>(&self, isa: S, first: i32, frac: f32) -> S::F32 {
         let signed = isa.load_f32(&LANE_IDX) + isa.splat_f32(first as f32) - isa.splat_f32(frac);
@@ -277,7 +265,6 @@ impl WarpKernel {
         distance.lanes_lt(isa.splat_f32(self.reach)).keep(weight)
     }
 
-    /// The taps of the sample at `at` and their weights, into `axis`.
     #[inline(always)]
     pub(crate) fn axis<S: Isa>(&self, isa: S, at: AxisPos, axis: &mut TapAxis) {
         let AxisPos { cell, frac } = at;
@@ -312,8 +299,8 @@ fn bicubic_lanes<S: Isa>(isa: S, x: S::F32) -> S::F32 {
 
 /// The largest local scale of `warp` over the output pixels that land in the source, held to
 /// at least one. An affine map has one Jacobian; any other is read on [`STRETCH_GRID`] and the
-/// frame's last row and column. A node that lands outside the source has nothing to alias and
-/// is left out: near a homography's horizon the scale grows without bound.
+/// frame's last row and column. A node outside the source is left out: near a homography's
+/// horizon the scale grows without bound.
 fn frame_stretch(warp: &WarpTransform, size: USize2) -> f32 {
     let largest = if warp.sip().is_none()
         && warp.linear().transform_type() != TransformType::Homography

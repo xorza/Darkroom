@@ -27,18 +27,15 @@ use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 #[derive(Debug, Clone)]
 pub struct LoadCtx {
     pub decode: DecodeConfig,
-    /// Cooperative cancellation token polled between bounded decode stages.
+    /// Cancellation token polled between bounded decode stages.
     pub cancel: CancelToken,
-    /// How many threads one decode may run inside a decoder that parallelizes itself — LibRaw's
-    /// tiled CR3, compressed Fuji and Panasonic v8 decoders. Every thread rayon has for one decode
-    /// at a time; a run decoding several frames at once shares them out, so the decodes together
-    /// stay within the cores.
+    /// Threads one decode may use inside a decoder that parallelizes itself (LibRaw's tiled CR3,
+    /// compressed Fuji and Panasonic v8). A run decoding several frames at once shares them out.
     pub(crate) decode_threads: NonZeroUsize,
 }
 
 impl LoadCtx {
-    /// A context decoding under `decode` and polling `cancel`, one decode at a time on every
-    /// thread rayon has.
+    /// A context decoding under `decode` and polling `cancel`, one decode at a time.
     pub fn new(decode: DecodeConfig, cancel: CancelToken) -> Self {
         Self {
             decode,
@@ -47,8 +44,8 @@ impl LoadCtx {
         }
     }
 
-    /// This context for `slots` decodes running at once: each with an equal share of this one's
-    /// threads, one at least — see [`Self::decode_threads`].
+    /// This context for `slots` decodes at once, each with an equal share of the threads, one at
+    /// least; see [`Self::decode_threads`].
     pub(crate) fn for_decode_slots(&self, slots: usize) -> Self {
         Self {
             decode_threads: threads_per_decode(self.decode_threads.get(), slots),
@@ -57,7 +54,7 @@ impl LoadCtx {
     }
 
     /// Load an already-linear scientific image: FITS without CFA metadata, or a floating-point
-    /// TIFF, taken as linear.
+    /// TIFF.
     ///
     /// Camera RAW, mosaic FITS, integer TIFF, alpha TIFF, PNG, and JPEG are refused: load those
     /// with [`Self::cfa`] or [`Self::preview`].
@@ -113,10 +110,10 @@ impl LoadCtx {
     }
 
     /// Load a display or inspection image from FITS, camera RAW, TIFF, PNG, or JPEG, as planes: a
-    /// mosaic demosaiced and clamped to `[0, 1]`, a raster in `f32` with its alpha
-    /// dropped, and a three-plane FITS cube as RGB whatever [`FitsLoadConfig::cube`](crate::FitsLoadConfig::cube) says: three
-    /// planes are RGB in what every stacker writes, and a preview is for looking. The science
-    /// loaders, [`Self::linear`] and [`Self::cfa`], refuse an undeclared cube.
+    /// mosaic demosaiced and clamped to `[0, 1]`, a raster in `f32` with its alpha dropped, and a
+    /// three-plane FITS cube as RGB whatever [`FitsLoadConfig::cube`](crate::FitsLoadConfig::cube)
+    /// says, since a preview is for looking. The science loaders, [`Self::linear`] and
+    /// [`Self::cfa`], refuse an undeclared cube.
     pub fn preview(&self, path: impl AsRef<Path>) -> Result<LinearImage, ImageError> {
         let path = path.as_ref();
         self.check_cancelled(path)?;
@@ -133,11 +130,11 @@ impl LoadCtx {
         }
     }
 
-    /// `cfa` demosaiced for display, as [`Self::preview`] returns a mosaic from either container: its
-    /// noise measured, demosaiced in this context's passes, then clamped to `[0, 1]` and recorded as
-    /// clipped. The demosaic's own reach leaves the range, ~1.06 out of RCD and ~1.16 out of
-    /// Markesteijn at a step edge, and a frame arrives with its noise below black: the clamp takes
-    /// both, after the demosaic, so the interpolation sees the samples as they are.
+    /// `cfa` demosaiced for display, as [`Self::preview`] returns a mosaic: noise measured,
+    /// demosaiced, then clamped to `[0, 1]` and recorded as clipped. The demosaic itself leaves
+    /// the range (~1.06 out of RCD, ~1.16 out of Markesteijn at a step edge) and a frame's noise
+    /// goes below black, so the clamp comes after the demosaic and the interpolation sees the
+    /// samples as they are.
     pub(crate) fn demosaic_preview(&self, cfa: CfaImage) -> Result<LinearImage, Cancelled> {
         let noise = MosaicNoiseMeasure::of(&cfa).map(MosaicNoiseMeasure::measure);
         let mut image = cfa.demosaic(self.decode.xtrans_passes, noise, &self.cancel)?;
@@ -180,7 +177,6 @@ impl LoadCtx {
         }
     }
 
-    /// `load` of the FITS file at `path`, open with the image this context selects.
     pub(crate) fn fits<T>(
         &self,
         path: &Path,
@@ -189,7 +185,6 @@ impl LoadCtx {
         load(FitsFile::open(path, self)?).map_err(|error| ImageError::new(path, error))
     }
 
-    /// `load` of the raster at `path`, read through a buffer.
     fn raster<T>(
         &self,
         path: &Path,
@@ -210,7 +205,7 @@ impl LoadCtx {
 }
 
 /// The threads each of `slots` decodes running at once gets of `cores`: an equal share, one at
-/// least, so the decodes together use the cores and no more.
+/// least.
 const fn threads_per_decode(cores: usize, slots: usize) -> NonZeroUsize {
     debug_assert!(slots > 0, "a run decodes in one slot at least");
     match NonZeroUsize::new(cores / slots) {
@@ -220,7 +215,6 @@ const fn threads_per_decode(cores: usize, slots: usize) -> NonZeroUsize {
 }
 
 impl Default for LoadCtx {
-    /// A load of one file outside any run, which nothing cancels.
     fn default() -> Self {
         Self::new(DecodeConfig::default(), CancelToken::never())
     }

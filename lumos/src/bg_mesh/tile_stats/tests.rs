@@ -13,18 +13,18 @@ fn sextractor_sky_hand_computed() {
         sigma,
         mean,
     };
-    // Mild skew (|mean−median| = 0.2 < 0.3σ): Pearson mode 2.5·100 − 1.5·100.2 = 99.7,
-    // pulled below the median toward the histogram peak. 2.5·100 is exact; 1.5·100.2 and the
-    // difference round once each, by half an ulp of 150 and of 99.7: 1.2e-5.
+    // Mild skew (|mean−median| = 0.2 < 0.3σ): Pearson mode 2.5·100 − 1.5·100.2 = 99.7.
+    // 2.5·100 is exact; 1.5·100.2 and the difference round once each, by half an ulp of 150 and
+    // of 99.7: 1.2e-5.
     let sky = sextractor_sky(&stats(100.0, 100.2, 1.0));
     let mode = 250.0 - 1.5 * f64::from(100.2f32);
     assert!(
         (f64::from(sky) - mode).abs() <= 1.2e-5,
         "mode = {mode}, got {sky}"
     );
-    // Strong skew (1.0 ≥ 0.3σ): the mode extrapolation is unreliable → plain median.
+    // Strong skew (1.0 ≥ 0.3σ): plain median.
     assert_eq!(sextractor_sky(&stats(100.0, 101.0, 1.0)), 100.0);
-    // Symmetric histogram: mode = 2.5·m − 1.5·m = m — estimator changes nothing.
+    // Symmetric histogram: mode = 2.5·m − 1.5·m = m.
     assert_eq!(sextractor_sky(&stats(100.0, 100.0, 1.0)), 100.0);
     // Uniform tile (σ = 0): |0| < 0 is false → median fallback.
     assert_eq!(sextractor_sky(&stats(5.0, 5.0, 0.0)), 5.0);
@@ -206,11 +206,11 @@ fn masked_sampling_reads_the_unmasked_ordinals() {
 
 /// A tile's sky reads its samples less the tile's own plane, so on a planar sky it equals the sky
 /// of the same tile levelled to the plane's value at its centre (19.5, 21.5):
-/// `0.25·19.5 + 2·21.5 = 47.875`. Exactly: every value, the fitted slope and every difference are
-/// exact. A ±0.5 checkerboard gives both tiles the same noise, and is uncorrelated with the
-/// position over the tile, so the fit leaves it alone. A masked 4×4 block removes as many of each
-/// sign from every row and column it covers, which keeps that true. σ reads the raw samples, so
-/// the slope's spread counts in it.
+/// `0.25·19.5 + 2·21.5 = 47.875`, exactly: every value, the fitted slope and every difference are
+/// exact. A ±0.5 checkerboard gives both tiles the same noise and is uncorrelated with position,
+/// so the fit leaves it alone; a masked 4×4 block removes as many of each sign from every row and
+/// column it covers, which keeps that true. σ reads the raw samples, so the slope's spread counts
+/// in it.
 #[test]
 fn a_tile_reads_its_sky_about_its_own_plane() {
     let size = USize2::new(40, 40);

@@ -42,9 +42,9 @@ pub(super) fn native_pixel(at: Vec2, image: Vec2, v: Viewport, native: UVec2) ->
     Some(pixel.as_usizevec2())
 }
 
-/// Aspect-preserving fit of `image` (its 1:1 logical footprint) in `pane`
-/// (`Fit::Contain` semantics, upscaling small images too), as an
-/// explicit viewport so the drawn fit and the gesture math can't drift.
+/// Aspect-preserving fit of `image` (its 1:1 logical footprint) in `pane` (`Fit::Contain`
+/// semantics, upscaling small images too), as an explicit viewport so the drawn fit and gesture
+/// math can't drift.
 pub(super) fn fit_viewport(image: Vec2, pane: Vec2) -> Viewport {
     let zoom = (pane.x / image.x).min(pane.y / image.y);
     Viewport {

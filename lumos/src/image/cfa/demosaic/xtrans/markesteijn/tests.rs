@@ -20,11 +20,9 @@ const PASSES: [MarkesteijnPasses; 2] = [MarkesteijnPasses::One, MarkesteijnPasse
 /// blocks take red and blue in all four of one pass's directions, not two, and one tile covers the
 /// frame, whose seams would differ from an untiled run. The 160×120 frame spans several of lumos's
 /// tiles, so their seams are in the digest. The scenes use only correctly rounded operations, so
-/// their samples are the same bits on every platform. The two pass counts give different digests,
-/// so the count reaches the output.
+/// their samples are the same bits on every platform.
 #[test]
 fn markesteijn_matches_librtprocess_bit_for_bit() {
-    /// A scene's sample of `channel` at `(x, y)`.
     type Scene = fn(usize, usize, usize) -> f32;
     const WIDTH: usize = 160;
     const HEIGHT: usize = 120;
@@ -97,13 +95,12 @@ fn markesteijn_matches_librtprocess_bit_for_bit() {
     }
 }
 
-/// A constant color per channel — uniform grey and two distinct (R, G, B) — comes back as itself
-/// at every pixel, border included, at every frame size: 12 and 24 have no tile and are all border
+/// A constant color per channel (uniform grey and two distinct (R, G, B)) comes back as itself at
+/// every pixel, border included, at every frame size: 12 and 24 have no tile and are all border
 /// fill, 25 one tile cut short by the frame at one pass and none at three, 37 one at both, 130 two
-/// tiles each way. The output starts as
-/// zeros, so a pixel nobody writes fails. Every stage averages or blends equal values, so each
-/// output is the input to a few f32 roundings: under 2e-7, where one rounding of a value below 1 is
-/// up to 6e-8.
+/// tiles each way. The output starts as zeros, so a pixel nobody writes fails. Every stage
+/// averages or blends equal values, so each output is the input to a few f32 roundings: under
+/// 2e-7, where one rounding of a value below 1 is up to 6e-8.
 #[test]
 fn constant_color_reconstructs_to_rounding_at_every_size() {
     let pattern = XTRANS_PATTERN;
@@ -133,8 +130,8 @@ fn constant_color_reconstructs_to_rounding_at_every_size() {
     }
 }
 
-/// A ramp stays finite, and all zeros stay zero exactly: no stage divides by a sum of differences
-/// that a flat field makes zero.
+/// A ramp stays finite and all zeros stay zero exactly: no stage divides by a sum of differences
+/// a flat field makes zero.
 #[test]
 fn markesteijn_ramp_is_finite_and_zeros_stay_zero() {
     let size = USize2::new(40, 40);
@@ -169,12 +166,11 @@ fn markesteijn_ramp_is_finite_and_zeros_stay_zero() {
 ///
 /// The tile runs twice, with every channel no sample gives seeded at +1000 and at −1000: a cell
 /// whose colors differ reads, through some chain of stages, a value no stage computed. A pixel's
-/// output reads the colors of every direction within 4 of it — the second differences reach 1, the
-/// 3×3 homogeneity counts 1 more, their 5×5 sums 2 more — so a margin `m` holds when no such cell
-/// lies within 4 of the part `[m, M − m)` a tile of extent `M` writes. The reads repeat every three
+/// output reads the colors of every direction within 4 of it (second differences reach 1, the 3×3
+/// homogeneity counts 1 more, their 5×5 sums 2 more), so a margin `m` holds when no such cell lies
+/// within 4 of the part `[m, M − m)` a tile of extent `M` writes. The reads repeat every three
 /// rows and columns, so three tiles, starting at each phase and cut short by the frame at each,
-/// meet every case at both edges. Random samples, so opposite colors take both of their axes
-/// often at every phase.
+/// meet every case at both edges. Random samples make opposite colors take both axes often.
 #[test]
 fn margin_is_the_least_that_reads_only_computed_colors() {
     const POISON: f32 = 1000.0;
@@ -213,8 +209,8 @@ fn margin_is_the_least_that_reads_only_computed_colors() {
                     continue;
                 }
                 let (row, col) = ((idx % plane) / TILE, idx % TILE);
-                // Below `row + READ_REACH + 1`, above `M − row + READ_REACH`, or likewise for the
-                // column, the written part keeps clear of the cell.
+                // The written part keeps clear of the cell below `row + READ_REACH + 1`, above
+                // `M − row + READ_REACH`, or likewise for the column.
                 let clear = (row + READ_REACH + 1)
                     .min((extent.height + READ_REACH).saturating_sub(row))
                     .min(col + READ_REACH + 1)
@@ -227,10 +223,10 @@ fn margin_is_the_least_that_reads_only_computed_colors() {
 }
 
 /// Inside its border, every frame demosaics bit for bit as the same pixels inside a larger frame,
-/// though its tiles lie elsewhere on the pixels: the tiles cover the frame, no two write a pixel,
-/// and a seam changes nothing. The crops start at three offsets, with the 6×6 layout shifted to
-/// match, and their sizes vary, so the tiles' edges and the frame's meet each phase of the reads.
-/// Random samples, so no stencil can hide behind equal neighbours.
+/// though its tiles lie elsewhere: the tiles cover the frame, no two write a pixel, and a seam
+/// changes nothing. The crops start at three offsets, with the 6×6 layout shifted to match, and
+/// their sizes vary, so tile and frame edges meet each phase of the reads. Random samples, so no
+/// stencil hides behind equal neighbours.
 #[test]
 fn markesteijn_inside_the_border_matches_a_larger_frame() {
     let large = USize2::new(152, 144);

@@ -1,10 +1,9 @@
-//! A flat sky with Gaussian stars drawn straight onto it — the fixture most star-detection tests
+//! A flat sky with Gaussian stars drawn directly onto it, the fixture most star-detection tests
 //! start from.
 //!
-//! This is the *direct* render: no camera, no exposure, no sensor chain. Reach for
-//! [`fixtures::star_field`](crate::internals::synthetic::fixtures::star_field) instead when the test
-//! wants the full forward model and a `FrameTruth` to grade against; reach for this one when it
-//! just needs pixels with stars at positions it chose.
+//! This is the *direct* render, with no camera or sensor chain. Use
+//! [`fixtures::star_field`](crate::internals::synthetic::fixtures::star_field) when the test wants
+//! the full forward model and a `FrameTruth` to grade against.
 
 use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
@@ -14,7 +13,6 @@ use glam::{USizeVec2, Vec2};
 /// The sky a field is drawn on.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sky {
-    /// Flat background level.
     pub(crate) level: f32,
     /// The Gaussian noise added per pixel; `None` for a noiseless sky.
     pub(crate) noise: Option<SkyNoise>,
@@ -46,7 +44,6 @@ pub(crate) struct SkyField {
 }
 
 impl SkyField {
-    /// Draw `stars` on `sky`.
     #[expect(
         clippy::cast_sign_loss,
         reason = "synthetic fixtures are small images with non-negative coordinates"

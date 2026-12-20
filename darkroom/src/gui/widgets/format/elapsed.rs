@@ -15,13 +15,11 @@ pub(crate) struct Elapsed(f64);
 impl Elapsed {
     /// Compact run-time label from `secs`: `s` / `ms` / `µs` / `ns` at the scale that keeps 2–3
     /// significant digits, and `<1ns` for a time above 0 that would print as `0ns`, so a run that
-    /// took time never reads as none. Read by the node footer's live timer and the inspector's
-    /// status line.
+    /// took time never reads as none.
     ///
-    /// Stays within 7 characters up to `999999s` (decimals drop past `999.99s`),
-    /// which is what `RUN_TIME_GLYPHS` in `gui::pane::graph_ui::node_ui::run_status`
-    /// reserves so a running node's label measures identically across
-    /// digit-count changes (see the test).
+    /// Stays within 7 characters up to `999999s` (decimals drop past `999.99s`), which is what
+    /// `RUN_TIME_GLYPHS` in `gui::pane::graph_ui::node_ui::run_status` reserves so a running node's
+    /// label measures identically across digit-count changes (see the test).
     pub(crate) const fn new(secs: f64) -> Self {
         Self(secs)
     }

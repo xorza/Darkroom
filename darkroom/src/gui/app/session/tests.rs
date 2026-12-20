@@ -44,23 +44,19 @@ const RUN_WAIT: Duration = Duration::from_secs(30);
 const AUDITED_FRAMES: usize = 64;
 
 /// A whole frame of the app performs no heap operation once the editor has settled: its sweeps
-/// and every record pass, as the window runs them. Settled means the run the adopted document
-/// owes has ended too, with no work off the frame left and no wake waiting, as the driver's
-/// `wait_run` holds a run to: reports land on the worker's time, and the frame that folds them
-/// is not a steady one, so a slow machine would audit that frame.
+/// and every record pass. Settled means the run the adopted document owes has ended too, with no
+/// work off the frame left and no wake waiting, as the driver's `wait_run` holds a run to; the
+/// frame that folds a report is not a steady one.
 ///
-/// Strict zero, because every allocation on this path would be the editor's own: a `format!`
-/// for a label palantir copies into its text arena anyway, or a `collect()` for a list that
-/// could refill a buffer the editor owns. One frame's worth is too small to show in a profile;
-/// the cost is the tail it puts on the frames that trip the allocator.
+/// Strict zero, as every allocation on this path would be the editor's own, and one frame's worth
+/// is too small to show in a profile but puts a tail on the frames that trip the allocator.
 ///
-/// The scene is the one the record path is widest over: a graph pane of
-/// nodes with const editors, wires run through two ties, one selected and pinned, a preview card
-/// holding an image, and the status bar's memory readout, which recomputes its whole line every
-/// frame.
+/// The scene is the one the record path is widest over: a graph pane of nodes with const editors,
+/// wires run through two ties, one selected and pinned, a preview card holding an image, and the
+/// status bar's memory readout, which recomputes its whole line every frame.
 ///
-/// Each frame is audited on its own rather than summed, so a grow-on-the-Nth-frame allocation,
-/// a `Vec` doubling or a map rehash, fails on the frame that performed it.
+/// Each frame is audited on its own rather than summed, so a grow-on-the-Nth-frame allocation, a
+/// `Vec` doubling or a map rehash, fails on the frame that performed it.
 #[test]
 fn a_settled_frame_records_without_allocating() {
     let mut ui = Harness::new(UVec2::new(1200, 800));
@@ -141,10 +137,10 @@ fn a_menu_chord_leaves_the_others_watched() {
 }
 
 /// A click on a preview card makes it the active preview and shows the viewer that follows it
-/// *inside* the record that read the click, in a sidebar at the graph's right, the graph keeping
-/// the focus. The tab is drawn by the pass after that one — a click makes the frame record twice
-/// — and a viewer asks for its full-resolution conversion as it draws, so the frame the click
-/// opened it raises the one ask, with the thumbnail standing in until the texture lands.
+/// inside the record that read the click, in a sidebar at the graph's right, the graph keeping
+/// the focus. The tab is drawn by the pass after that one, and a viewer asks for its
+/// full-resolution conversion as it draws, so the frame the click opened it raises the one ask,
+/// with the thumbnail standing in until the texture lands.
 #[test]
 fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     let mut fixture = DocumentFixture::default();
@@ -210,10 +206,8 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     );
 }
 
-/// A widget cannot legitimately build a malformed intent — it reads
-/// every identity it emits out of the live document — so one is our own
-/// bug and fails loudly in every build: no caller is there to take a
-/// refusal back.
+/// A widget reads every identity it emits out of the live document, so a malformed intent is our
+/// own bug and fails loudly in every build.
 #[test]
 #[should_panic(expected = "a widget built a malformed intent")]
 fn a_widget_built_malformed_intent_is_a_bug_not_a_refusal() {
@@ -225,8 +219,7 @@ fn a_widget_built_malformed_intent_is_a_bug_not_a_refusal() {
     ));
 }
 
-/// The exit prompt's signal: content edits flip `dirty`, navigation
-/// doesn't.
+/// The exit prompt's signal: content edits flip `dirty`, navigation doesn't.
 #[test]
 fn dirty_flag_tracks_content_edits_not_navigation() {
     let mut fixture = DocumentFixture::default();
@@ -247,10 +240,8 @@ fn dirty_flag_tracks_content_edits_not_navigation() {
     assert!(!test.session.open.is_dirty(), "selecting is navigation");
 }
 
-/// Pane arrangement is navigation: the op lands on the layout but
-/// records no undo step and doesn't flip the unsaved flag, so Ctrl+Z
-/// walks straight past it to the last graph edit and quitting after a
-/// rearrangement doesn't prompt.
+/// Pane arrangement is navigation: it records no undo step and doesn't flip the unsaved flag, so
+/// Ctrl+Z walks past it and quitting after a rearrangement doesn't prompt.
 #[test]
 fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
     let mut fixture = DocumentFixture::default();
@@ -302,14 +293,13 @@ fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
     assert!(!test.undo(), "the dock op recorded nothing of its own");
 }
 
-/// Two surfaces answering the same frame both reach `App`, in the order
-/// they answered. A queue that kept only the first claim would drop a
-/// Ctrl+S that landed on the frame a run chip was clicked.
+/// Two surfaces answering the same frame both reach `App`, in the order they answered: a queue
+/// that kept only the first claim would drop a Ctrl+S on the frame a run chip was clicked.
 #[test]
 fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
-    // Two frames so the toolbar chip has a rect to aim at, and so the
-    // Ctrl+S chord is subscribed for palantir's keyboard wake-gate.
+    // Two frames so the toolbar chip has a rect to aim at and Ctrl+S is subscribed for palantir's
+    // keyboard wake-gate.
     test.prime(2);
 
     test.ui.hold_modifiers(Modifiers::CTRL);
@@ -349,8 +339,7 @@ fn the_run_chip_menu_switches_run_on_change() {
 /// closes.
 #[test]
 fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
-    // A preview node the graph holds: a viewer tab names the preview node
-    // whose value it shows, and a document holds no viewer on any other.
+    // A viewer tab names the preview node whose value it shows.
     let mut fixture = DocumentFixture::default();
     let node_id = fixture.add(&preview_sink::func(Arc::default()));
     let mut test = SessionHarness::new(fixture);

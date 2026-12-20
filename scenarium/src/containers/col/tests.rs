@@ -5,8 +5,7 @@ idx_type! {
     struct TestIdx, "a test index"
 }
 
-/// `iter_indexed` is what lets a walk carry the index without reconstructing it
-/// from a counter, so it must agree with indexing on every entry.
+/// `iter_indexed` must agree with indexing on every entry.
 #[test]
 fn iter_indexed_pairs_each_entry_with_the_index_that_addresses_it() {
     let mut col = Col::<TestIdx, _>::default();
@@ -41,9 +40,8 @@ fn iter_indexed_pairs_each_entry_with_the_index_that_addresses_it() {
     );
 }
 
-/// The second way a column is addressed: an owner keeps the run `append` hands
-/// back, and every way of reaching an entry through it — the whole slice, one
-/// index inside it, the checked form — must name the same entries.
+/// The second way a column is addressed: every way of reaching an entry through the run `append`
+/// hands back must name the same entries.
 #[test]
 fn append_hands_back_the_run_it_packed_and_every_address_into_it_agrees() {
     let mut col = Col::<TestIdx, _>::default();
@@ -104,9 +102,8 @@ fn a_column_refilled_from_another_keeps_its_buffer() {
     assert_eq!(dest.capacity(), 8);
 }
 
-/// A span from a longer column reaches past a shorter one — the case
-/// `get_span` exists for, and the one a validator meets when a column and the
-/// program its spans came from disagree.
+/// A span from a longer column reaches past a shorter one: the case `get_span` exists for, met
+/// by a validator when a column and the program its spans came from disagree.
 #[test]
 fn a_span_past_the_end_is_none_rather_than_a_panic() {
     let mut long = Col::<TestIdx, _>::default();

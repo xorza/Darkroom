@@ -7,57 +7,51 @@ use scenarium::{InputPort, NodeId, Subscription};
 use crate::gui::pane::graph_ui::gesture::segments;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 
-/// Polyline samples closer than this on screen, in logical px, are dropped — keeps the breaker
-/// from accumulating sub-pixel duplicates on a slow drag. On screen rather than in world units,
-/// so the spacing a hand sees is the same at every zoom.
+/// Polyline samples closer than this on screen, in logical px, are dropped, so a slow drag does
+/// not accumulate sub-pixel duplicates. On screen rather than in world units, so the spacing is
+/// the same at every zoom.
 const MIN_POINT_DISTANCE: f32 = 4.0;
-/// Hard cap on the total polyline length on screen, in logical px, each segment counted at the
-/// zoom it was drawn at. Once hit, further points stop appending; the last segment is clamped to
-/// land exactly on the limit. With [`MIN_POINT_DISTANCE`] spacing it holds a scribble to 500
-/// segments, which bounds the per-frame intersection work at every zoom.
+/// Hard cap on the polyline length on screen, in logical px, each segment counted at the zoom it
+/// was drawn at. Once hit, further points stop appending and the last segment is clamped to land
+/// on the limit. With [`MIN_POINT_DISTANCE`] it holds a scribble to 500 segments, bounding the
+/// per-frame intersection work at every zoom.
 const MAX_BREAKER_LENGTH: f32 = 2000.0;
 
 /// The breaker scribble: its samples, how far they run, and the three target sets a frame's
-/// probing marks against them. Lives in inner-canvas world (pre-transform) coords, so render
-/// inside the inner canvas can use the points verbatim and intersection tests share the frame
-/// of the cubic bezier endpoints.
+/// probing marks against them. Lives in inner-canvas world (pre-transform) coords.
 ///
-/// **Buffers, not gesture state.** This sits beside
-/// [`BreakerUi`](crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi)'s slot rather than
-/// inside it, so a gesture that ends returns four allocations to the next one instead of to the
-/// allocator, as `SelectionUi::swept` and `NodeUi::row_tracks` do. That is safe because
-/// [`BreakerUi::probe`](crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi::probe) only
-/// hands these out while it is latched, so between gestures the leftovers are unreachable.
+/// These are buffers, not gesture state: they sit beside
+/// [`BreakerUi`](crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi)'s slot so a finished
+/// gesture returns its allocations to the next one, as `SelectionUi::swept` and
+/// `NodeUi::row_tracks` do. `BreakerUi::probe` hands them out only while latched, and
 /// [`Self::restart`] is where a fresh gesture claims them.
 ///
-/// The three `broken_*` collections are each filled by one render pass's hit-test (via
-/// `BreakerProbe::mark_broken_*`) and drained on release into the matching severing
-/// `GraphIntent`. All three are cleared together at the start of every frame's probing
-/// (`begin_frame`, called from `BreakerUi::probe`) rather than by each renderer; every render
-/// pass visits its own targets at most once per frame, so there are no within-frame duplicates.
+/// Each `broken_*` collection is filled by one render pass's hit-test (via
+/// `BreakerProbe::mark_broken_*`), drained on release into the matching severing `GraphIntent`,
+/// and cleared with the others by `begin_frame`. Each pass visits its targets at most once per
+/// frame, so there are no within-frame duplicates.
 #[derive(Default, Debug)]
 pub(crate) struct Scribble {
     pub(super) points: Vec<Vec2>,
     length: f32,
-    /// The corners of the polyline's bounding box, kept as points arrive.
-    /// Every segment lies inside it, so a target whose own box misses it
-    /// cannot cross, and is rejected before any segment test.
+    /// The corners of the polyline's bounding box. Every segment lies inside it, so a target whose
+    /// own box misses it is rejected before any segment test.
     lo: Vec2,
     hi: Vec2,
-    /// Target input ports whose data binding the breaker intersects this
-    /// frame, drained on release into an unbound `GraphIntent::SetInput`.
+    /// Target input ports whose binding the breaker intersects, drained on release into an
+    /// unbound `GraphIntent::SetInput`.
     pub(super) broken: Vec<InputPort>,
-    /// Nodes whose body rect the breaker crosses this frame, drained on
-    /// release into `GraphIntent::RemoveNode`.
+    /// Nodes whose body rect the breaker crosses, drained on release into
+    /// `GraphIntent::RemoveNode`.
     pub(super) broken_node_ids: Vec<NodeId>,
-    /// Event subscriptions whose wire the breaker intersects this frame,
-    /// drained on release into `SetSubscription { to: false }`.
+    /// Subscriptions whose wire the breaker intersects, drained on release into
+    /// `SetSubscription { to: false }`.
     pub(super) broken_subscriptions: Vec<Subscription>,
 }
 
 impl Scribble {
-    /// Begin a fresh scribble at `p`, keeping every buffer's capacity. The one place a
-    /// gesture's leftovers are dropped.
+    /// Begins a fresh scribble at `p`, keeping every buffer's capacity. The one place a gesture's
+    /// leftovers are dropped.
     pub(super) fn restart(&mut self, p: Vec2) {
         self.points.clear();
         self.points.push(p);
@@ -67,15 +61,13 @@ impl Scribble {
         self.begin_frame();
     }
 
-    /// Clear every `broken_*` collection at the start of a frame's probing, called once from
-    /// [`BreakerUi::probe`](crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi::probe).
+    /// Clears every `broken_*` collection at the start of a frame's probing.
     pub(super) fn begin_frame(&mut self) {
         self.broken.clear();
         self.broken_node_ids.clear();
         self.broken_subscriptions.clear();
     }
 
-    /// Extend the scribble to the world point `p`, drawn at `zoom` screen px per world unit.
     pub(super) fn add_point(&mut self, p: Vec2, zoom: f32) {
         debug_assert!(zoom > 0.0, "a zoom is positive");
         let last = *self.points.last().unwrap();
@@ -99,9 +91,8 @@ impl Scribble {
         self.hi = self.hi.max(clamped);
     }
 
-    /// Whether the box `min..=max` lies wholly outside the polyline's own, so
-    /// nothing inside it can touch the polyline. Closed on both sides: a box
-    /// that only touches the polyline's still counts as overlapping.
+    /// Whether the box `min..=max` lies wholly outside the polyline's own. Closed on both sides: a
+    /// box that only touches still counts as overlapping.
     fn misses(&self, min: Vec2, max: Vec2) -> bool {
         max.x < self.lo.x || min.x > self.hi.x || max.y < self.lo.y || min.y > self.hi.y
     }
@@ -110,10 +101,8 @@ impl Scribble {
         self.points.windows(2).map(|w| [w[0], w[1]])
     }
 
-    /// True if the breaker polyline crosses `rect`: either any sample
-    /// falls inside, or any breaker segment crosses one of the four
-    /// edges. `rect` is in the same frame as the polyline (inner-
-    /// canvas pre-transform world coords).
+    /// True if the polyline crosses `rect`: any sample inside, or any segment crossing one of its
+    /// four edges.
     pub(super) fn intersects_rect(&self, rect: Rect) -> bool {
         if self.points.is_empty() {
             return false;
@@ -137,11 +126,11 @@ impl Scribble {
             .any(|segment| edges.iter().any(|&edge| segments::cross(segment, edge)))
     }
 
-    /// True if any chord of `wire` crosses any breaker segment. This runs once per wire per frame
-    /// while the gesture is active, so nothing is cached.
+    /// True if any chord of `wire` crosses any breaker segment. Runs once per wire per frame while
+    /// the gesture is active, so nothing is cached.
     pub(super) fn intersects_wire(&self, wire: &Wire) -> bool {
-        // A cubic stays inside its control points' box, and so does every
-        // chord between two of its samples.
+        // A cubic stays inside its control points' box, and so does every chord between two of
+        // its samples.
         let hull = wire.hull();
         if self.points.len() < 2 || self.misses(hull.min, hull.max()) {
             return false;

@@ -8,7 +8,6 @@ use crate::combine::normalization::common_domain::CommonDomain;
 use crate::combine::normalization::slot_planes::SlotPlanes;
 use crate::frame_store::stratified_samples::StratifiedSamples;
 
-/// The pixels one slot is measured over.
 #[derive(Debug)]
 pub(super) enum SlotPixels<'a> {
     /// Every pixel of the slot — a channel's, or a color's photosites — each frame covering all of
@@ -61,7 +60,6 @@ impl<'a> SlotPixels<'a> {
         }
     }
 
-    /// The sampled pixel indices, ascending.
     pub(super) fn idxs(&self, cancel: &CancelToken) -> Result<Vec<usize>, StackError> {
         match self {
             Self::Everywhere(samples) => Ok(samples.idxs().collect()),

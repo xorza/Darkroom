@@ -11,8 +11,7 @@ use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::preview::Preview;
 use crate::planar::planar_image::PlanarImage;
 
-/// Area-averages `input` to `params`' target size, fused with the conversion to
-/// `RGBA_U8`. See [`Preview`] for the algorithm.
+/// Area-averages `input` to `params`' target size, fused with the conversion to `RGBA_U8`.
 pub(super) fn generate(params: &Preview, input: &InterleavedImage) -> InterleavedImage {
     let target = target(params);
     let format = input.desc().color_format();
@@ -44,7 +43,6 @@ pub(super) fn generate_planar(params: &Preview, input: &PlanarImage) -> Interlea
     }
 }
 
-/// The preview's size, at least one pixel on each side.
 fn target(params: &Preview) -> USize2 {
     USize2::new(params.size.width.max(1), params.size.height.max(1))
 }

@@ -5,18 +5,15 @@ use crate::containers::idx_set::IdxSet;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::idx::NodeIdx;
 
-/// What a set of seed nodes reaches downstream: every node that reads a seed's
-/// outputs, transitively, plus the seeds themselves.
+/// What a set of seed nodes reaches downstream: every node that reads a seed's outputs,
+/// transitively, plus the seeds themselves.
 ///
-/// Answering that needs the program's wires reversed, a pure function of the program, so it is
-/// **derived per call, never kept**: the question is a user's action, an eviction, rare beside
-/// the runs that would carry a kept index for nothing. What persists is the *storage*: [`RuntimeCache`] owns one of these, so the
-/// second eviction refills the buffers below instead of allocating them again.
-/// [`CompiledGraph::consumer_cone`], answering the same question for a host ahead of the
-/// eviction, has nowhere to keep one and allocates per call.
+/// Needs the program's wires reversed, **derived per call, never kept**: eviction is a rare user
+/// action beside the runs that would carry a kept index. What persists is the storage:
+/// [`RuntimeCache`] owns one of these, so the second eviction refills the buffers instead of
+/// allocating. [`CompiledGraph::consumer_cone`] has nowhere to keep one and allocates per call.
 ///
-/// The reversed edges are one packed run per node rather than a `Vec` per node: the walk visits
-/// one node after another, so a run only has to be a slice, and the structure is a few flat
+/// The reversed edges are one packed run per node rather than a `Vec` per node, a few flat
 /// allocations instead of one per node.
 ///
 /// [`RuntimeCache`]: crate::exec::cache::runtime_cache::RuntimeCache
@@ -24,25 +21,21 @@ use crate::exec::idx::NodeIdx;
 pub(crate) struct ConsumerCone {
     /// Reader runs, concatenated in node order.
     readers: Vec<NodeIdx>,
-    /// `starts[i]..starts[i + 1]` is node `i`'s run, so this holds one more
-    /// entry than the program has nodes.
+    /// `starts[i]..starts[i + 1]` is node `i`'s run, so this holds one more entry than the program
+    /// has nodes.
     starts: Vec<u32>,
-    /// The cursor the placement pass walks each run with, each ending where the next run begins —
-    /// which makes that pass a placement rather than a search.
+    /// The cursor the placement pass walks each run with, each ending where the next run begins.
     filled: Vec<u32>,
     /// The walk's frontier.
     pending: Vec<NodeIdx>,
-    /// The walk's answer, doubling as its visited mark — so a seed named twice,
-    /// and a node two consumers reach, each cost one visit.
+    /// The walk's answer, doubling as its visited mark, so a node several seeds or consumers
+    /// reach costs one visit.
     reached: IdxSet<NodeIdx>,
 }
 
 impl ConsumerCone {
-    /// The reflexive transitive closure of `seeds` over `program`'s reversed
-    /// wires.
-    ///
-    /// Handed back in the dense index space rather than as ids: the caller walks the same space.
-    /// Borrowed from `self`, so it lives until the next call.
+    /// The reflexive transitive closure of `seeds` over `program`'s reversed wires, in the dense
+    /// index space. Borrowed from `self`, so it lives until the next call.
     pub(crate) fn of(
         &mut self,
         program: &CompiledGraph,
@@ -53,10 +46,8 @@ impl ConsumerCone {
         &self.reached
     }
 
-    /// Reverse every wire in `program` into `readers`/`starts`.
-    ///
-    /// Counting sort rather than a comparison sort: the key is a dense index,
-    /// so one pass tallies each node's readers and a second places them.
+    /// Reverse every wire in `program` into `readers`/`starts`: a counting sort, as the key is a
+    /// dense index, tallying each node's readers in one pass and placing them in a second.
     fn reverse(&mut self, program: &CompiledGraph) {
         let Self {
             readers,

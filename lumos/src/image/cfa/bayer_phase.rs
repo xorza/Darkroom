@@ -8,15 +8,13 @@ use common::USize2;
 use glam::USizeVec2;
 
 /// One of a 2×2 pattern's four phases: the photosites at `(x + 2i, y + 2j)` from its origin
-/// `(x, y)`, all behind one filter. A Bayer phase is one color, and its photosites, side by side,
-/// make a dense plane of it.
+/// `(x, y)`, all behind one filter. Side by side they make a dense plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BayerPhase {
     origin: USizeVec2,
 }
 
 impl BayerPhase {
-    /// The four phases, row by row: `(0, 0)`, the largest, first.
     pub(crate) const ALL: [Self; 4] = [
         Self::at(0, 0),
         Self::at(1, 0),
@@ -30,12 +28,10 @@ impl BayerPhase {
         }
     }
 
-    /// The phase's first photosite.
     pub(crate) const fn origin(self) -> USizeVec2 {
         self.origin
     }
 
-    /// The size of the phase's dense plane in a `size` mosaic.
     pub(crate) const fn size(self, size: USize2) -> USize2 {
         USize2::new(
             (size.width - self.origin.x).div_ceil(2),
@@ -43,15 +39,13 @@ impl BayerPhase {
         )
     }
 
-    /// The mosaic position of `at` of the phase's dense plane.
     pub(crate) const fn to_mosaic(self, at: USizeVec2) -> USizeVec2 {
         USizeVec2::new(2 * at.x + self.origin.x, 2 * at.y + self.origin.y)
     }
 
-    /// Copy the phase of `mosaic` into `plane`, of [`Self::size`], row-major.
-    ///
-    /// Row-parallel, as [`Self::interleave`] is: they are a few percent of a cosmic-ray pass, but
-    /// they are the whole of its serial fraction otherwise.
+    /// Copy the phase of `mosaic` into `plane`, of [`Self::size`], row-major. Row-parallel, as
+    /// [`Self::interleave`] is, since they are the whole of a cosmic-ray pass's serial fraction
+    /// otherwise.
     pub(crate) fn deinterleave(self, mosaic: &Buffer2<f32>, plane: &mut Buffer2<f32>) {
         let plane_size = self.size(mosaic.size());
         let origin = self.origin;
@@ -67,10 +61,9 @@ impl BayerPhase {
     }
 
     /// Copy the phase of the `mosaic` mask into `plane`, of [`Self::size`]: [`Self::deinterleave`]
-    /// word by word, a plane word from the even or odd bits of two mosaic words.
-    ///
-    /// The plane's padding stays clear: a plane pixel past its width reads the mosaic past its
-    /// width, which is padding or no word at all.
+    /// word by word, a plane word from the even or odd bits of two mosaic words. The plane's
+    /// padding stays clear: a plane pixel past its width reads the mosaic past its width, which is
+    /// padding or no word at all.
     pub(crate) fn deinterleave_mask(self, mosaic: &BitBuffer2, plane: &mut BitBuffer2) {
         let origin = self.origin;
         plane.clear_to(self.size(mosaic.size()));
@@ -87,7 +80,6 @@ impl BayerPhase {
         });
     }
 
-    /// Write `plane` back into the phase of `mosaic`: the inverse of [`Self::deinterleave`].
     pub(crate) fn interleave(self, plane: &Buffer2<f32>, mosaic: &mut Buffer2<f32>) {
         let size = mosaic.size();
         debug_assert_eq!(plane.size(), self.size(size), "the plane is the phase's");
@@ -103,7 +95,6 @@ impl BayerPhase {
     }
 }
 
-/// The even bits of `word`, packed into its low 32 bits in order.
 const fn even_bits(word: u64) -> u64 {
     let mut bits = word & 0x5555_5555_5555_5555;
     bits = (bits | (bits >> 1)) & 0x3333_3333_3333_3333;
@@ -154,8 +145,8 @@ mod tests {
     ///
     /// A mask's phase is the pixels `to_mosaic` reads, on every width about the word edges: 64 and
     /// 128 split a row's words evenly, 63, 65, 127, 129 and 257 leave a phase a bit more or less
-    /// than the mosaic's half, and at 100 the plane's two words read past the mosaic row's two.
-    /// A width of 1 leaves the odd columns no pixels. A plane reused across phases keeps no bit.
+    /// than the mosaic's half, and at 100 the plane's two words read past the mosaic row's two. A
+    /// width of 1 leaves the odd columns no pixels. A plane reused across phases keeps no bit.
     #[test]
     fn deinterleave_mask_takes_one_phase_word_by_word() {
         assert_eq!(even_bits(0b0110_0101), 0b1011);

@@ -85,9 +85,8 @@ fn late_gaussian_split_uses_full_threshold_ladder() {
         ],
     );
 
-    // The ladder `deblend_multi_threshold_test` cuts at: from the component's faintest pixel to
-    // its peak. The pair only separates above their saddle, late in it — so the deblender must
-    // run the ladder that far, not stop after its first few levels.
+    // The ladder `deblend_multi_threshold_test` cuts at, from the faintest pixel to the peak. The
+    // pair separates only late above their saddle, so the deblender must run the ladder that far.
     let threshold_count = 32;
     let component = Component::new(&data, &pixels, &labels);
     let ladder = ThresholdLadder {
@@ -553,11 +552,10 @@ fn flat_profile_no_deblend() {
 
 #[test]
 fn zero_valued_pixels_below_the_floor_do_not_prevent_deblending() {
-    // A component whose residual is exactly 0.0 over most of it (a bounding box padded well past
-    // both stars' Gaussian falloff), as a matched-filter detection's wings can be. The ladder
-    // starts at the detection threshold, not at the component's faintest pixel, so those pixels
-    // sit below every level, join no branch, and go to their nearest peak at the end: the two
-    // well-separated stars must still deblend into two objects that share the whole area.
+    // A component whose residual is exactly 0.0 over most of it (a box padded past both stars'
+    // falloff), as a matched-filter detection's wings can be. The ladder starts at the detection
+    // threshold, not the faintest pixel, so those pixels sit below every level and go to their
+    // nearest peak at the end: the two stars must still deblend into two objects sharing the area.
     let width = 100;
     let height = 100;
     let mut pixels = Buffer2::new_filled((width, height), 0.0f32);
@@ -565,7 +563,6 @@ fn zero_valued_pixels_below_the_floor_do_not_prevent_deblending() {
 
     let mut bbox = USizeRect2::empty();
     let mut area = 0;
-    // The whole rectangle is one connected component; most of it stays at 0.0.
     for y in 10..90 {
         for x in 10..90 {
             labels_buf[(x, y)] = 1;
@@ -600,7 +597,6 @@ fn zero_valued_pixels_below_the_floor_do_not_prevent_deblending() {
         area,
     };
 
-    // The setup must reach the precondition of the case.
     let min_value = Component::new(&data, &pixels, &labels)
         .pixels()
         .map(|p| p.value)

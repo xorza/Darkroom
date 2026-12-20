@@ -1,9 +1,8 @@
-//! The bridge between the editor's `RuntimeHost` and the background
-//! graph-evaluation `Worker` (`scenarium::worker`). The worker runs on its
-//! own tokio runtime; this type owns that runtime, the worker handle, and the
+//! The bridge between the editor's `RuntimeHost` and the background graph-evaluation `Worker`
+//! (`scenarium::worker`). It owns the worker's tokio runtime, the worker handle, and the
 //! [`ReportMailbox`] the worker's callback posts results into. The host loop
-//! ([`App::record`](crate::gui::app::App)) drains it each frame and is woken
-//! from off-thread via the [`Wake`] callback.
+//! ([`App::record`](crate::gui::app::App)) drains it each frame and is woken from off-thread via
+//! the [`Wake`] callback.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -27,22 +26,22 @@ use crate::core::worker_bridge::report_mailbox::ReportMailbox;
 pub(crate) mod report_mailbox;
 
 /// How long quitting waits for the running node once it is cancelled. A lambda polls its cancel
-/// token between chunks of its work, so a cancelled node returns within one; ten seconds is past
-/// a chunk and short of a person force-quitting a window that will not close.
+/// token between chunks, so a cancelled node returns within one; ten seconds is past a chunk and
+/// short of a person force-quitting.
 const QUIT_PATIENCE: Duration = Duration::from_secs(10);
 
-/// A node's lambda may hold the worker it runs on for as long as it computes, so a second one
-/// keeps the event sources, the timers and the quit's patience going beside it. A run waits for
-/// each blocking body before the next, so one thread is the run's and the other an event source's.
-/// More would idle: loops inside a node run on `common::par`'s pool.
+/// A node's lambda may hold the worker it runs on while it computes, so a second thread keeps the
+/// event sources, the timers and the quit's patience going. A run waits for each blocking body
+/// before the next, so one thread is the run's and the other an event source's. More would idle:
+/// loops inside a node run on `common::par`'s pool.
 const WORKER_THREADS: BgThreads = BgThreads {
     workers: 2,
     blocking_max: 2,
 };
 
 /// Every command here answers whether the worker took it. A send only fails once the worker task
-/// is gone, and then *no report will ever arrive*, so a caller that assumed success would leave
-/// the UI waiting on a run that can never report back.
+/// is gone, and then no report will ever arrive, so a caller that assumed success would leave the
+/// UI waiting forever.
 pub(crate) struct WorkerBridge {
     worker: Worker,
     reports: Arc<ReportMailbox>,
@@ -56,10 +55,9 @@ impl Debug for WorkerBridge {
 }
 
 impl WorkerBridge {
-    /// Spin up the worker on a fresh multi-thread runtime. Starts memory-only; the host installs
-    /// the disk-backed output cache via [`Self::set_disk_store`]. The callback runs on a worker
-    /// thread: it posts the result into the mailbox and wakes the host, so the next frame drains
-    /// it.
+    /// Spin up the worker on a fresh multi-thread runtime, memory-only until the host installs the
+    /// disk-backed output cache via [`Self::set_disk_store`]. The callback runs on a worker
+    /// thread: it posts the result into the mailbox and wakes the host.
     pub(crate) fn new(wake: Wake) -> Self {
         let runtime = BgRuntime::new("darkroom-worker", WORKER_THREADS);
         let reports = Arc::new(ReportMailbox::default());
@@ -81,14 +79,14 @@ impl WorkerBridge {
         }
     }
 
-    /// Install a compiled program. The worker acknowledges it with
-    /// `WorkerReport::Installed` before processing reports from later commands.
+    /// Install a compiled program. The worker acknowledges it with `WorkerReport::Installed`
+    /// before processing reports from later commands.
     pub(crate) fn install(&self, compiled: Arc<CompiledGraph>) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::Update { compiled })
     }
 
-    /// Drop the installed program and everything its cache holds. The worker
-    /// acknowledges it with `WorkerReport::Cleared`.
+    /// Drop the installed program and everything its cache holds, acknowledged with
+    /// `WorkerReport::Cleared`.
     pub(crate) fn clear(&self) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::Clear)
     }
@@ -107,13 +105,10 @@ impl WorkerBridge {
         ])
     }
 
-    /// Install the current program and persist program nodes' resident disk-backed values as
-    /// one worker commit. The install has to lead: the engine reads each node's cache mode off the
-    /// *installed* program, so a flush against the previous one would find the node not yet
-    /// disk-backed and write nothing.
-    ///
-    /// No `StopEventLoop`, unlike the eviction: a flush leaves nothing for a running loop to
-    /// repopulate.
+    /// Install the current program and persist program nodes' resident disk-backed values as one
+    /// worker commit. The install has to lead: the engine reads each node's cache mode off the
+    /// installed program, so a flush against the previous one would write nothing. No
+    /// `StopEventLoop`, unlike the eviction: a flush leaves nothing for a loop to repopulate.
     pub(crate) fn install_and_flush_cache(
         &self,
         compiled: Arc<CompiledGraph>,
@@ -125,7 +120,6 @@ impl WorkerBridge {
         ])
     }
 
-    /// Execute every sink in the installed program.
     pub(crate) fn run_sinks(&self) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::RunSinks)
     }
@@ -140,43 +134,41 @@ impl WorkerBridge {
         })
     }
 
-    /// Point the engine's output cache at another store root, such as the active document's.
-    /// Attaching writes nothing; see [`Self::flush_all_caches`].
+    /// Point the engine's output cache at another store root. Attaching writes nothing; see
+    /// [`Self::flush_all_caches`].
     pub(crate) fn set_disk_store(&self, cache: DiskStore) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::SetDiskStore(cache))
     }
 
-    /// Keep `bytes` of memory free for everything else, dropping kept values past it after each
-    /// run ([`WorkerMessage::SetRamHeadroom`]).
+    /// Keep `bytes` of memory free, dropping kept values past it after each run
+    /// ([`WorkerMessage::SetRamHeadroom`]).
     pub(crate) fn set_ram_headroom(&self, bytes: u64) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::SetRamHeadroom(bytes))
     }
 
     /// Write every installed node's resident disk-backed value into the attached store, owed by
-    /// values computed while there was nowhere to put them. The worker's apply order puts it
-    /// after any `SetDiskStore` in the same batch.
+    /// values computed while there was nowhere to put them. The worker applies it after any
+    /// `SetDiskStore` in the same batch.
     pub(crate) fn flush_all_caches(&self) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::FlushAllCaches)
     }
 
-    /// Cancel the in-flight run and void every run requested before it. Coarse: the running node
-    /// finishes, but no further nodes are scheduled.
+    /// Cancel the in-flight run and void every run requested before it. The running node
+    /// finishes; no further nodes are scheduled.
     pub(crate) fn cancel_run(&self) {
         self.worker.cancel();
     }
 
-    /// Start the installed program's event loop.
     pub(crate) fn start_event_loop(&self) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::StartEventLoop)
     }
 
-    /// Stop the event loop (aborts the per-event tasks).
     pub(crate) fn stop_event_loop(&self) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::StopEventLoop)
     }
 
-    /// Swap everything the worker posted since the last frame into `reports`, which is empty,
-    /// merged ([`ReportMailbox`]); returns the count of runs that ended in a report a later one
+    /// Swap everything the worker posted since the last frame into the empty `reports`, merged
+    /// ([`ReportMailbox`]); returns the count of runs that ended in a report a later one
     /// superseded.
     pub(crate) fn drain(&self, reports: &mut VecDeque<WorkerReport>) -> u64 {
         self.reports.drain(reports)
@@ -184,7 +176,7 @@ impl WorkerBridge {
 }
 
 /// A worker that panicked takes the editor down with its own panic, as the release build aborts
-/// on it anyway; resumed only when this thread is not unwinding already, which would abort.
+/// on it anyway; resumed only when this thread is not already unwinding, which would abort.
 impl Drop for WorkerBridge {
     fn drop(&mut self) {
         match self.runtime.block_on(self.worker.exit(QUIT_PATIENCE)) {
@@ -200,9 +192,8 @@ impl Drop for WorkerBridge {
     }
 }
 
-/// What a report records in the log, logged as the worker posts it. The log then holds each run in
-/// the order and at the time it ran, also while a hidden window folds nothing and the mailbox
-/// merges the report away; the fold only shows it.
+/// What a report records in the log, logged as the worker posts it, so the log holds each run in
+/// order and at the time it ran, also while a hidden window folds nothing.
 #[derive(Debug, PartialEq, Eq)]
 enum Arrival {
     /// A worker error, in the line the status log shows it with.

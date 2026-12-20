@@ -6,16 +6,14 @@ use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use crate::bit_buffer2::BitBuffer2;
 
 /// Dilate `mask` in place by a disk of `radius`: a pixel is set when a set pixel lies within
-/// Euclidean distance `radius` of it. `scratch`, of any contents and the mask's size, holds the
-/// source while the mask is rewritten.
+/// Euclidean distance `radius` of it. `scratch`, of the mask's size, holds the source meanwhile.
 ///
 /// A disk rather than a square, as photutils dilates its source masks: a square reaches √2 times
 /// further along the diagonals and masks sky that no source touches.
 ///
 /// Each output row ORs the rows within `radius` of it, each smeared horizontally by the disk's
 /// half-width at that offset, `⌊√(radius² − dy²)⌋`, on packed 64-bit words. A source word that it
-/// and its neighbours leave clear adds nothing and is skipped, so a sparse mask costs a load per
-/// word and offset. Rows run in parallel over contiguous memory.
+/// and its neighbours leave clear is skipped, so a sparse mask costs a load per word and offset.
 pub(super) fn dilate_mask(mask: &mut BitBuffer2, radius: usize, scratch: &mut BitBuffer2) {
     debug_assert_eq!(mask.size, scratch.size, "size mismatch");
     if radius == 0 {
@@ -30,8 +28,7 @@ pub(super) fn dilate_mask(mask: &mut BitBuffer2, radius: usize, scratch: &mut Bi
     if words_per_row == 0 {
         return;
     }
-    // The words that hold pixels; a row's stride may pad it with more, which stay clear. The smear
-    // must not set the bits past the width in the last of them either.
+    // The words that hold pixels; padding words stay clear, and so must the bits past the width.
     let used_words = width.div_ceil(64);
     let last_word_mask = mask.last_word_mask();
     let mut reaches = [0; 64];

@@ -17,9 +17,8 @@ async fn node_error_propagates_to_dependents() {
 
     let run = e.run_sinks().await;
 
-    // The failure and the three consumers that inherit it — errors are
-    // reported through the run, not the cross-run cache, which only
-    // reflects which outputs survived.
+    // The failure and the three consumers that inherit it: errors are reported through the run,
+    // not the cross-run cache.
     assert_eq!(run.errored(), ["Print", "get_a", "mult", "sum"]);
     assert!(matches!(
         run.error("get_a"),

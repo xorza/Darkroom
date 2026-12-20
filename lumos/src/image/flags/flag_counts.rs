@@ -12,18 +12,16 @@ use crate::image::flags::quality_flags::QualityFlags;
 pub struct FlagCounts([u64; 8]);
 
 impl FlagCounts {
-    /// The counts of `per_bit`, entry `i` under the flag `1 << i`.
+    /// Entry `i` of `per_bit` counts the flag `1 << i`.
     pub(crate) const fn from_per_bit(per_bit: [u64; 8]) -> Self {
         Self(per_bit)
     }
 
-    /// Each count, entry `i` under the flag `1 << i`.
+    /// Entry `i` counts the flag `1 << i`.
     pub(crate) const fn per_bit(&self) -> &[u64; 8] {
         &self.0
     }
 
-    /// How many hold `flag`.
-    ///
     /// # Panics
     ///
     /// If `flag` is not a single flag.
@@ -31,7 +29,6 @@ impl FlagCounts {
         self.0[flag.idx()]
     }
 
-    /// Whether any holds a flag of `flags`.
     pub const fn any_of(&self, flags: QualityFlags) -> bool {
         let mut bit = 0;
         while bit < self.0.len() {
@@ -43,12 +40,10 @@ impl FlagCounts {
         false
     }
 
-    /// Whether any holds a flag at all.
     pub(crate) const fn any(&self) -> bool {
         self.any_of(QualityFlags::from_byte(u8::MAX))
     }
 
-    /// Whether any holds a flag other than those in `except`.
     pub(crate) const fn any_other_than(&self, except: QualityFlags) -> bool {
         self.any_of(QualityFlags::from_byte(!except.byte()))
     }
@@ -63,7 +58,6 @@ impl FlagCounts {
         }
     }
 
-    /// The two counts together.
     pub(crate) const fn merged(mut self, other: Self) -> Self {
         let mut bit = 0;
         while bit < self.0.len() {
@@ -73,7 +67,7 @@ impl FlagCounts {
         self
     }
 
-    /// The counts of `bytes`, each a pixel's flags, in parallel spans.
+    /// The counts of `bytes`, each a pixel's flags, tallied in parallel spans.
     pub(crate) fn of(bytes: &[u8]) -> Self {
         par::chunks(bytes, 1 << 16)
             .map(|span| {

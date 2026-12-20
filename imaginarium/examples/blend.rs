@@ -24,7 +24,6 @@ fn main() {
     on_gpu(&src, &dst);
 }
 
-/// Upload both inputs, allocate the output on the device, run, read back.
 #[cfg(feature = "wgpu")]
 fn on_gpu(src: &InterleavedImage, dst: &InterleavedImage) {
     use imaginarium::{Gpu, GpuImage};

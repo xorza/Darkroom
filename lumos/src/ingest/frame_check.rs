@@ -1,9 +1,8 @@
 //! What a frame has to satisfy before the combine will read it.
 //!
-//! Geometry first, then contents: every read below and in the combine slices a plane to
-//! `pixel_count`, so a short plane has to be named here rather than reported as a slice index
-//! panic. Each pass is chunked so cancellation is polled once per chunk instead of once per
-//! sample — the index is only wanted on the error path, where recomputing it is free.
+//! Geometry first, then contents: every read slices a plane to `pixel_count`, so a short plane is
+//! named here rather than panicking on a slice index. Each pass is chunked so cancellation is
+//! polled once per chunk; the sample index is recomputed only on the error path.
 
 use common::CancelToken;
 use imaginarium::PlanarDesc;
@@ -25,17 +24,15 @@ pub(crate) struct FrameCheck<'a> {
 }
 
 impl FrameCheck<'_> {
-    /// Every sample of a decoded image is finite.
     pub(crate) fn samples(self, image: &Frame<impl Samples>) -> Result<(), AdmissionError> {
         self.sample_channels(
             (0..image.desc().channel_count()).map(|channel| image.channel(channel).pixels()),
         )
     }
 
-    /// A stored frame, in the one fixed order every cache constructor uses: its geometry against
-    /// the cache's, then its samples and its quality planes. Geometry first because every later
-    /// read slices a plane to `pixel_count`. Its facts are the set's to check, before any frame's
-    /// pixels: see [`SetFacts::check_set`](crate::ingest::set_facts::SetFacts::check_set).
+    /// A stored frame, in the one order every cache constructor uses: its geometry against the
+    /// cache's, then its samples and quality planes. Its facts are the set's to check, before any
+    /// frame's pixels: see [`SetFacts::check_set`](crate::ingest::set_facts::SetFacts::check_set).
     pub(crate) fn stored(
         self,
         frame: &StoredFrame,
@@ -47,7 +44,7 @@ impl FrameCheck<'_> {
         self.stored_quality(frame, desc)
     }
 
-    /// The quality pair of a stored frame, if it carries one — see [`Self::quality_pair`].
+    /// The quality pair of a stored frame, if it carries one; see [`Self::quality_pair`].
     pub(crate) fn stored_quality(
         self,
         frame: &StoredFrame,
@@ -74,7 +71,6 @@ impl FrameCheck<'_> {
         }
     }
 
-    /// Every sample of a stored frame's channel planes is finite.
     pub(crate) fn stored_samples(
         self,
         channels: &[StoredPlane],
@@ -86,14 +82,10 @@ impl FrameCheck<'_> {
     /// A frame-quality pair: the `support` plane, a warp's coverage or a drizzle's drop weight,
     /// and its confidence, each in its own range, and agreeing on where the frame has support.
     ///
-    /// That agreement — `support == 0` exactly where `confidence == 0`, the invariant
-    /// [`FrameQuality`] documents — is what lets the combine gate a sample on support and be sure
-    /// of a positive confidence to divide its noise by, and what keeps
-    /// `SlotPlanes::noise_variance`'s reciprocal finite. The warp and the drizzle produce planes
-    /// that satisfy it; this is where caller-supplied and spilled ones are held to it.
-    ///
-    /// One walk over the pair rather than one per plane, so the pairing costs nothing beyond the
-    /// range checks that were already reading both.
+    /// That agreement, `support == 0` exactly where `confidence == 0` (the invariant
+    /// [`FrameQuality`] documents), lets the combine gate a sample on support and divide its noise
+    /// by a positive confidence, and keeps `SlotPlanes::noise_variance`'s reciprocal finite. This
+    /// is where caller-supplied and spilled planes are held to it, in one walk over the pair.
     fn quality_pair(
         self,
         kind: FramePlane,
@@ -138,10 +130,9 @@ impl FrameCheck<'_> {
         Ok(())
     }
 
-    /// A stored frame's shape against the geometry the cache was built for.
-    ///
-    /// A stored plane carries no width or height, so this compares plane counts and sample counts
-    /// — enough to guarantee every `chunk(..)` below is in range.
+    /// A stored frame's shape against the geometry the cache was built for. A stored plane carries
+    /// no width or height, so this compares plane and sample counts, enough to keep every
+    /// `chunk(..)` below in range.
     fn geometry(self, frame: &StoredFrame, desc: PlanarDesc) -> Result<(), AdmissionError> {
         let idx = self.idx;
         if frame.channels.len() != desc.channel_count() {
@@ -178,7 +169,6 @@ impl FrameCheck<'_> {
         Ok(())
     }
 
-    /// Every sample of `channels` is finite.
     fn sample_channels<'s>(
         self,
         channels: impl IntoIterator<Item = &'s [f32]>,

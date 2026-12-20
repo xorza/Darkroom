@@ -33,7 +33,6 @@ impl LogLine {
         }
     }
 
-    /// `LEVEL target: message fields`, as the ring keeps it.
     pub(super) fn ring_text(&self, level: Level, target: &str) -> String {
         let mut out = format!("{level} {target}:");
         self.write_text(&mut out);
@@ -77,7 +76,6 @@ impl LogLine {
         out
     }
 
-    /// The message and fields, each after a space.
     fn write_text(&self, out: &mut String) {
         for part in [&self.message, &self.fields] {
             if !part.is_empty() {

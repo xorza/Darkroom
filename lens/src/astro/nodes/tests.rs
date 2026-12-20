@@ -19,8 +19,7 @@ use crate::config_node::config_data_type;
 use crate::image::nodes::image_library;
 use crate::image::{IMAGE_DATA_TYPE, Image};
 
-/// The astro library as the editor composes it, over the image library whose `Image` type its
-/// ports name.
+/// The astro library as the editor composes it, over the image library.
 fn library(model_paths: &MlModelPaths) -> Library {
     let mut library = astro_library(model_paths);
     library.merge(image_library());
@@ -122,9 +121,9 @@ async fn load_astro_image_keeps_the_decoded_metadata() {
     }
 }
 
-/// Every preset input is one required, wireable input of its detailed config's
-/// wire type, the builder's output, holding a pick by default: on the three
-/// preset processing nodes and on the stacking node's three stages.
+/// Every preset input is one required, wireable input of its detailed config's wire type,
+/// holding a pick by default: on the three preset processing nodes and the stacking node's
+/// three stages.
 #[test]
 fn every_preset_input_takes_a_pick_or_its_builders_config() {
     let lib = library(&MlModelPaths::default());
@@ -160,8 +159,8 @@ fn every_preset_input_takes_a_pick_or_its_builders_config() {
     }
 }
 
-/// An op of a few plain knobs takes them as its own inputs after the image,
-/// one per field at the op's default, and has no config builder.
+/// An op of a few plain knobs takes them as inputs after the image, at the op's defaults, with no
+/// config builder.
 #[test]
 fn a_few_knobs_are_the_nodes_own_inputs() {
     let lib = library(&MlModelPaths::default());
@@ -219,8 +218,7 @@ fn a_few_knobs_are_the_nodes_own_inputs() {
 #[tokio::test]
 async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
     let lib = library(&MlModelPaths::default());
-    // The builder exposes one labeled input per BackgroundConfig field, in
-    // struct order; all required (none are `Option`s).
+    // One input per BackgroundConfig field, in struct order, all required.
     let builder = lib.by_name("Build Background Config").unwrap();
     assert_eq!(builder.category(), "Astro");
     let labels: Vec<&str> = builder.inputs().iter().map(|i| i.name.as_str()).collect();
@@ -258,9 +256,8 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
     );
 }
 
-/// Each astro node is registered in the Astro category under its inputs and outputs, every output
-/// an image but Build Masters', with what each states beside them: the picker types, the
-/// optional sets, the defaults and the purity a digest relies on.
+/// Each astro node is registered in the Astro category with its inputs and outputs, every output
+/// an image but Build Masters', and states its picker types, optional sets, defaults and purity.
 #[test]
 fn astro_nodes_are_registered_with_their_ports() {
     let lib = library(&MlModelPaths::default());

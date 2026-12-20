@@ -1,7 +1,6 @@
-//! Turning similar triangles into point correspondences.
-//!
-//! Every pair of matching triangles votes for the three vertex correspondences it implies;
-//! the accumulated votes are then resolved greedily so each point is claimed at most once.
+//! Turning similar triangles into point correspondences: every pair of matching triangles votes
+//! for the three vertex correspondences it implies, and the votes are resolved greedily so each
+//! point is claimed at most once.
 
 use std::cmp::Reverse;
 
@@ -24,10 +23,9 @@ pub(super) struct PairVotes {
 /// The votes each pair drew, a count per `(reference, target)` cell, row-major.
 ///
 /// Dense, at `ref_count·target_count` cells: every pair of similar triangles casts three votes, and
-/// their count grows with both star counts' squares — about 4·10⁶ at 500 stars a side — where the
-/// cells are 2.5·10⁵, so a list of every vote, sorted to count it, holds and sorts more than the
-/// matrix holds. The scan visits the pairs in `(reference, target)` order, as a hash map, seeded,
-/// would not.
+/// their count grows with the squares of both star counts, about 4·10⁶ at 500 stars a side against
+/// 2.5·10⁵ cells, so a sorted list of every vote would hold and sort more. The scan visits the
+/// pairs in `(reference, target)` order, as a seeded hash map would not.
 #[derive(Debug)]
 pub(super) struct Votes {
     counts: Vec<u32>,
@@ -35,7 +33,6 @@ pub(super) struct Votes {
 }
 
 impl Votes {
-    /// No votes yet, for `ref_count` reference and `target_count` target stars.
     pub(super) fn new(ref_count: usize, target_count: usize) -> Self {
         Self {
             counts: vec![0; ref_count * target_count],
@@ -52,9 +49,8 @@ impl Votes {
         self.counts[ref_idx * self.target_count + target_idx] += 1;
     }
 
-    /// Every pair that drew votes, with how many it drew, by `(reference, target)`. The pair
-    /// travels as a [`MatchIdxs`] rather than two `usize`s, which are the same type and so could
-    /// be handed over transposed without the compiler noticing.
+    /// Every pair that drew votes, with how many it drew, by `(reference, target)`. The pair is a
+    /// [`MatchIdxs`], not two `usize`s that could be handed over transposed.
     pub(super) fn counts(&self) -> impl Iterator<Item = PairVotes> + '_ {
         self.counts
             .iter()
@@ -69,8 +65,8 @@ impl Votes {
             })
     }
 
-    /// The matches the votes resolve to: each pair of at least `min_votes`, most votes first,
-    /// greedily, so each reference and each target star is claimed at most once.
+    /// The pairs of at least `min_votes`, most votes first, resolved greedily so each reference and
+    /// target star is claimed at most once.
     pub(super) fn resolve(self, min_votes: usize) -> Vec<PointMatch> {
         let target_count = self.target_count;
         let ref_count = self.counts.len().checked_div(target_count).unwrap_or(0);
@@ -94,7 +90,7 @@ impl Votes {
             free
         });
 
-        // Confidence is relative to the most-voted resolved match — the first, after the sort.
+        // Confidence is relative to the most-voted resolved match, the first after the sort.
         let max_votes = voted.first().map_or(1, |counted| counted.votes);
         voted
             .into_iter()
@@ -111,8 +107,8 @@ pub(super) mod internals {
     use crate::registration::triangle::voting::{PairVotes, Votes};
 
     impl Votes {
-        /// Every pair that drew votes, in `(reference, target)` order, as an owned list — the
-        /// shape the tests assert against, which production has no use for.
+        /// Every pair that drew votes, in `(reference, target)` order, as an owned list for the
+        /// tests.
         pub(crate) fn nonzero_entries(&self) -> Vec<PairVotes> {
             self.counts().collect()
         }

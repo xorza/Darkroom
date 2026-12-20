@@ -21,7 +21,6 @@ const FILTERS: [Filter; 5] = [
     Filter::Lanczos(LanczosOrder::Four),
 ];
 
-/// [`WarpKernel::axis`] on whichever Isa a tier runs.
 #[derive(Debug)]
 struct Axis<'a> {
     kernel: WarpKernel,
@@ -42,9 +41,9 @@ impl Kernel for Axis<'_> {
     }
 }
 
-/// The scalar definition of one tap's weight: the distance `|t − frac|` as f32 rounds it, then the
-/// table read, the Catmull-Rom polynomial or the tent at the stretched distance, and zero at or
-/// past the reach.
+/// The scalar definition of one tap's weight: the f32-rounded distance `|t − frac|`, then the
+/// table read, the Catmull-Rom polynomial or the tent at the stretched distance, zero at or past
+/// the reach.
 fn scalar_weight(kernel: WarpKernel, t: i32, frac: f32) -> f32 {
     let stretch = kernel.stretch;
     let distance = (t as f32 - frac).abs();
@@ -61,8 +60,8 @@ fn scalar_weight(kernel: WarpKernel, t: i32, frac: f32) -> f32 {
 }
 
 /// The vector weights are the scalar definitions bit for bit, on every tier, for every filter at
-/// five stretches — two inside the edge tolerance of 1 — and at every 1/256 of a pixel, the
-/// fraction just below 1, and 1 itself; and the slots of a vector past the window weigh nothing.
+/// five stretches (two inside the edge tolerance of 1) and at every 1/256 of a pixel, the fraction
+/// just below 1, and 1 itself; the slots past the window weigh nothing.
 #[test]
 fn vector_weights_are_the_scalar_definitions() {
     let fracs: Vec<f32> = (0..256)

@@ -3,8 +3,8 @@ use super::*;
 use crate::decl::func::event_lambda::EventLambda;
 use crate::graph::node::special::SpecialNode;
 
-/// An impure source carrying a `tick` event and emitting its own call count —
-/// so one logged value says both that it ran and how many times it has.
+/// An impure source carrying a `tick` event and emitting its own call count, so one logged value
+/// says both that it ran and how many times.
 fn emitter(calls: &Calls) -> impl FnOnce(NodeSpec) -> NodeSpec {
     let body = calls.tally();
     move |n: NodeSpec| {
@@ -21,8 +21,8 @@ struct EventPair {
     calls: Calls,
 }
 
-/// `emit`: impure source with an output and one `tick` event, subscribed to
-/// by `recv`, a sink that records emit's output.
+/// `emit`: impure source with an output and one `tick` event, subscribed to by `recv`, a sink that
+/// records emit's output.
 fn event_pair() -> EventPair {
     let calls = Calls::default();
     let mut g = TestGraph::new();
@@ -41,8 +41,7 @@ async fn execute_events_runs_subscribers() {
     let tick = e.graph.event("emit", 0);
     let run = e.run_events([tick]).await;
 
-    // recv subscribes to emit's tick, so recv is the root and emit runs as
-    // its dependency.
+    // recv subscribes to emit's tick, so recv is the root and emit runs as its dependency.
     assert_eq!(run.ran(), ["emit", "recv"]);
     assert_eq!(calls.count(), 1);
     assert_eq!(run.logs(), ["1"]);
@@ -53,8 +52,8 @@ async fn event_sources_collects_nodes_with_subscribers() {
     let EventPair { g, calls } = event_pair();
     let mut e = TestEngine::over(g);
 
-    // sinks=false, event_sources=true → emit (which owns a subscribed
-    // event) becomes a root; recv is downstream of emit, not a root.
+    // sinks=false, event_sources=true: emit (which owns a subscribed event) is a root; recv is
+    // downstream of emit.
     let run = e.run_event_sources().await;
 
     assert_eq!(run.ran(), ["emit"]);
@@ -62,8 +61,8 @@ async fn event_sources_collects_nodes_with_subscribers() {
     assert!(run.logs().is_empty(), "recv is not reached");
 }
 
-/// The bootstrap run re-initializes its event sources every time, bypassing the cache — the
-/// shared state its event lambdas read has to be freshly built even when the digest is unchanged.
+/// The bootstrap run re-initializes its event sources every time, bypassing the cache: the shared
+/// state its event lambdas read has to be freshly built even when the digest is unchanged.
 #[tokio::test]
 async fn bootstrap_prepares_events_and_bypasses_source_cache() {
     let EventPair { mut g, calls } = event_pair();
@@ -108,11 +107,9 @@ async fn failed_event_source_prepares_no_trigger() {
     assert!(run.armed_events.is_empty());
 }
 
-/// A `RunSinks` special node subscribed to an event fires no cone of its own
-/// (it has no ports) — instead firing that event runs *every* sink, exactly
-/// as pressing "Run" would. Here `emit`'s tick reaches only the `RunSinks`
-/// sink, yet the independent `source → sink` cone runs, while `emit`
-/// (neither a sink nor in that cone) does not.
+/// A `RunSinks` special node subscribed to an event fires no cone of its own (it has no ports);
+/// firing that event runs *every* sink, as pressing "Run" would. `emit`'s tick reaches only the
+/// `RunSinks` sink, yet the independent `source -> sink` cone runs, while `emit` does not.
 #[tokio::test]
 async fn run_sinks_node_runs_all_sinks_on_event() {
     let source_calls = Calls::default();
@@ -122,7 +119,7 @@ async fn run_sinks_node_runs_all_sinks_on_event() {
     g.add("source", emitter(&source_calls));
     g.add("sink", NodeSpec::records);
     g.add_special("trigger", SpecialNode::RunSinks);
-    // The sink's cone (source → sink) is wholly independent of emit.
+    // The sink's cone (source -> sink) is independent of emit.
     g.wire("source", "sink");
     g.subscribe("emit", 0, "trigger");
 
@@ -130,15 +127,15 @@ async fn run_sinks_node_runs_all_sinks_on_event() {
     let run = e.run_events([e.graph.event("emit", 0)]).await;
 
     // The sink cone ran; emit did not. The `RunSinks` node is itself a sink, so it runs its no-op
-    // lambda alongside the promoted sinks. The stack pops the later-declared root first, so the
-    // portless trigger settles before the cone it promoted.
+    // lambda too. The stack pops the later-declared root first, so the portless trigger settles
+    // before the cone it promoted.
     assert_eq!(run.ran(), ["trigger", "source", "sink"]);
     assert_eq!(source_calls.count(), 1);
     assert_eq!(run.logs(), ["1"]);
 }
 
-/// Without the `RunSinks` sink, firing `emit`'s tick reaches no subscriber,
-/// so the same sink cone is left untouched — isolating the sink as the cause.
+/// Without the `RunSinks` sink, firing `emit`'s tick reaches no subscriber, isolating the sink as
+/// the cause.
 #[tokio::test]
 async fn event_without_run_sinks_sink_runs_nothing() {
     let source_calls = Calls::default();

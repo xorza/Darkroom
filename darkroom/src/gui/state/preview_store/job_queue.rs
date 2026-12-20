@@ -42,8 +42,8 @@ pub(super) fn queue() -> (Jobs, Inbox) {
 }
 
 impl Jobs {
-    /// Queue `job`. A card conversion replaces the one of its node still waiting, where it waits:
-    /// its node keeps its place, and the value it replaces is dropped unconverted.
+    /// Queue `job`. A card conversion replaces the one of its node still waiting, where it waits,
+    /// and the replaced value is dropped unconverted.
     ///
     /// # Panics
     ///
@@ -76,7 +76,6 @@ impl Drop for Jobs {
 impl Iterator for Inbox {
     type Item = Job;
 
-    /// The next job, waiting for one; `None` once the [`Jobs`] is dropped and none waits.
     fn next(&mut self) -> Option<Job> {
         let mut queue = self.0.queue.lock_unpoisoned();
         loop {
@@ -132,8 +131,8 @@ mod tests {
         }
     }
 
-    /// A node's second card conversion replaces its first where it waits, and another node's and
-    /// a full raster's queue behind it; the inbox hands them out in that order, and ends once the
+    /// A node's second card conversion replaces its first where it waits, and another node's and a
+    /// full raster's queue behind it; the inbox hands them out in that order and ends once the
     /// sender is dropped and nothing waits.
     #[test]
     fn a_newer_card_replaces_the_one_waiting_and_the_inbox_ends_with_its_sender() {

@@ -3,13 +3,12 @@ use palantir::{Harness, Rect, WheelDelta, WidgetId};
 
 use super::*;
 
-/// The canvas's range — any range does, and this one has room on both sides
-/// of 1:1.
+/// The canvas's range; any range does, and this one has room on both sides of 1:1.
 const RANGE: ZoomRange = ZoomRange { min: 0.1, max: 5.0 };
 
-/// Wheel up zooms in, wheel down zooms out, and each notch multiplies by the
-/// same step. The expected values are `1.00250005722045898^n` in f64 — the
-/// base is `1.0025` as f32 rounds it — so they test the formula, not repeat it.
+/// Wheel up zooms in, wheel down zooms out, and each notch multiplies by the same step. The
+/// expected values are `1.00250005722045898^n` in f64, the base being `1.0025` as f32 rounds it, so
+/// they test the formula, not repeat it.
 #[test]
 fn scroll_to_zoom_factor_is_one_step_per_pixel() {
     assert_eq!(scroll_to_zoom_factor(0.0), 1.0, "no scroll, no zoom");
@@ -143,8 +142,7 @@ fn zoom_about_ignores_non_positive_or_non_finite_factor() {
     }
 }
 
-/// A frame scrolls when any of the three scroll channels carries input, and
-/// a frame with none of them does not.
+/// A frame scrolls when any of the three scroll channels carries input, and not otherwise.
 #[test]
 fn a_frame_scrolls_on_any_scroll_channel() {
     let idle = Response::idle(WidgetId::from_hash("probe"));

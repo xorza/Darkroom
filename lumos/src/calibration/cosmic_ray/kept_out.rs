@@ -14,8 +14,8 @@ use glam::USizeVec2;
 /// saturated hit.
 const CORE_RADIUS: usize = 2;
 /// The grown star mask's reach on each axis: astroscrappy's `dilate5(satpixels, 2)`, two dilations
-/// by the 5×5 kernel less its corners. A step of the kernel moves at most 2 on each axis and not 2
-/// on both, so two of them reach `max(|dx|, |dy|) ≤ 4` with `|dx| + |dy| ≤ 6`, an octagon.
+/// by the 5×5 kernel less its corners. A step moves at most 2 on each axis and not 2 on both, so
+/// two reach `max(|dx|, |dy|) ≤ 4` with `|dx| + |dy| ≤ 6`, an octagon.
 const STAR_REACH: isize = 4;
 /// The octagon's bound on `|dx| + |dy|`.
 const STAR_TAXICAB: isize = 6;
@@ -29,8 +29,8 @@ const CORE_SHARE: f32 = 0.1;
 /// A saturated star's core is a flat top with steep edges, L.A.Cosmic's classic false positive: a
 /// saturated pixel whose 5×5 median passes a tenth of the saturation level is one, and the mask
 /// grows 4 pixels around it. A hit that saturates a single pixel has a low median and stays a
-/// candidate. The frame's saturation level is the median of its saturated samples: calibration
-/// moved the units, and they sit at it.
+/// candidate. The frame's saturation level is the median of its saturated samples, as calibration
+/// moved the units and they sit at it.
 #[derive(Debug)]
 pub(crate) struct KeptOut {
     /// The star cores, grown, and the pixels with no measurement: never a candidate, never grown
@@ -56,7 +56,6 @@ impl KeptOut {
         })
     }
 
-    /// Nothing kept out, of no pixels: what [`Self::sample_into`] fills.
     pub(crate) const fn empty() -> Self {
         Self {
             never_flagged: BitBuffer2::empty(),
@@ -64,7 +63,7 @@ impl KeptOut {
         }
     }
 
-    /// Into `plane`, the same over the photosites of `phase`. Fills `plane`'s allocations, which
+    /// Into `plane`, the same over the photosites of `phase`. Reuses `plane`'s allocations, which
     /// grow only for a larger plane.
     pub(super) fn sample_into(&self, plane: &mut Self, phase: BayerPhase) {
         phase.deinterleave_mask(&self.never_flagged, &mut plane.never_flagged);
@@ -99,8 +98,8 @@ fn grown(cores: &BitBuffer2) -> BitBuffer2 {
 fn star_cores(data: &Buffer2<f32>, saturated: &BitBuffer2) -> BitBuffer2 {
     let size = saturated.size();
     let mut cores = BitBuffer2::new_default(size);
-    // Ranked in place rather than gathered: a frame can be saturated anywhere, and a copy of its
-    // saturated samples would be a plane no budget charges.
+    // Ranked in place rather than gathered: a copy of the saturated samples would be a plane no
+    // budget charges.
     let mut level = RadixMedian::default();
     let mut high = level.high_pass();
     saturated.for_each_set(|pos| high.add(data[size.idx_of(pos)]));

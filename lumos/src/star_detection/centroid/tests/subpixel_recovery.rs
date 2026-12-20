@@ -1,5 +1,5 @@
 //! Sub-pixel recovery of noisy stars through an estimated sky: each method lands within the
-//! scatter the noise propagates to it, so the error falls with the star's amplitude as derived.
+//! scatter the noise propagates to it, so the error falls with the star's amplitude.
 
 use super::*;
 use common::par;
@@ -11,7 +11,7 @@ use rayon::prelude::*;
 /// centre is not moved by a flat sky error, whose windowed offset vanishes at the centre, so the
 /// reported σ, the pixel noise's alone, bounds it.
 ///
-/// The fit is checked to have converged — a failed fit falls back to the windowed centre — by its
+/// The fit is checked to have converged (a failed fit falls back to the windowed centre) by its
 /// FWHM, which replaces the moments' only then.
 #[test]
 fn noisy_stars_land_within_their_reported_sigma() {
@@ -65,7 +65,6 @@ fn noisy_stars_land_within_their_reported_sigma() {
     }
 }
 
-/// One draw's squared error per axis and reported σ², from each source.
 #[derive(Debug, Clone, Copy)]
 struct Draw {
     windowed_scatter: f64,
@@ -78,8 +77,8 @@ struct Draw {
 /// and σ 1.7 at a sub-pixel offset under 1000 fixed-seed draws of white noise σₙ = 0.01. The mean
 /// square error about the truth, per axis, is a variance from 2000 samples (x and y), so it
 /// carries a standard error of `√(2/2000)` = 3.2% of itself; the mean reported σ² must lie within
-/// 3 of those, 9.5%. The truth's own bias is far below the noise: a Gaussian is its own model
-/// and the windowed centre lands on it within 1e-5 px.
+/// 3 of those, 9.5%. The truth's own bias is far below the noise: a Gaussian is its own model and
+/// the windowed centre lands on it within 1e-5 px.
 #[test]
 fn the_position_sigma_matches_the_scatter() {
     const DRAWS: u64 = 1000;

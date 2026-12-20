@@ -124,7 +124,6 @@ impl PlanarImage {
         image
     }
 
-    /// Black planes of `desc`.
     pub fn new_zeroed(desc: PlanarDesc) -> Self {
         match desc.layout() {
             ChannelLayout::Mono => Self::new_mono(Buffer2::new_default(desc.size())),
@@ -165,12 +164,10 @@ impl PlanarImage {
         &self.planes()[idx]
     }
 
-    /// [`Self::channel`], mutable.
     pub const fn channel_mut(&mut self, idx: usize) -> &mut Buffer2<f32> {
         &mut self.planes_mut()[idx]
     }
 
-    /// Every plane, in channel order.
     /// The pixel at `pos`, one `f32` a plane, or `None` outside the image.
     pub fn sample(&self, pos: USizeVec2) -> Option<PixelSample> {
         if !self.desc().size().contains(pos) {
@@ -184,6 +181,7 @@ impl PlanarImage {
         Some(PixelSample::F32(channels))
     }
 
+    /// Every plane, in channel order.
     pub const fn planes(&self) -> &[Buffer2<f32>] {
         match &self.planes {
             Planes::Mono(plane) => std::slice::from_ref(plane),
@@ -191,7 +189,6 @@ impl PlanarImage {
         }
     }
 
-    /// [`Self::planes`], mutable.
     pub const fn planes_mut(&mut self) -> &mut [Buffer2<f32>] {
         match &mut self.planes {
             Planes::Mono(plane) => std::slice::from_mut(plane),
@@ -211,8 +208,6 @@ impl PlanarImage {
         }
     }
 
-    /// The one plane of a mono image.
-    ///
     /// # Panics
     /// On an RGB image.
     pub fn into_mono(self) -> Buffer2<f32> {
@@ -222,8 +217,6 @@ impl PlanarImage {
         }
     }
 
-    /// The three planes of an RGB image.
-    ///
     /// # Panics
     /// On a mono image.
     pub fn into_rgb(self) -> [Buffer2<f32>; 3] {

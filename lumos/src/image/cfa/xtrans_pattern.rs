@@ -10,27 +10,25 @@ use glam::USizeVec2;
 /// A Fujifilm X-Trans color filter layout: 6×6 color indices (0 = red, 1 = green, 2 = blue),
 /// the color at `(x, y)` the index at row `y % 6` and column `x % 6`.
 ///
-/// Only a layout the demosaic can work on exists: every value is a color, the counts are the
-/// X-Trans 8 red, 20 green and 8 blue, every green has as many red as blue neighbours, the greens
-/// repeat every three rows and columns, and their 3×3 cell holds the solitary green Markesteijn's
-/// hexagons are built around. Deserializing checks the same, so a stored pattern cannot bring
-/// an invalid one back.
+/// Only a layout the demosaic can work on exists: every value is a color, the counts are 8 red,
+/// 20 green and 8 blue, every green has as many red as blue neighbours, the greens repeat every
+/// three rows and columns, and their 3×3 cell holds the solitary green Markesteijn's hexagons are
+/// built around. Deserializing checks the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct XTransPattern {
     colors: [[CfaColor; 6]; 6],
 }
 
 /// Markesteijn's hexagons over a pattern's 3×3 cell of greens, as dcraw's `xtrans_interpolate`
-/// builds them (`allhex`, `sgrow`, `sgcol`): for each `(x % 3, y % 3)`, the eight
-/// `(dy, dx)` offsets its interpolation reads, and the cell's solitary green, the one whose four
-/// neighbours are none of them green.
+/// builds them (`allhex`, `sgrow`, `sgcol`): for each `(x % 3, y % 3)`, the eight `(dy, dx)`
+/// offsets its interpolation reads, and the cell's solitary green, the one with no green among
+/// its four neighbours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hexagons {
     offsets: [[[HexOffset; 8]; 3]; 3],
     solitary: USizeVec2,
 }
 
-/// One hexagon neighbour's offset from its pixel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HexOffset {
     pub(crate) dy: i8,
@@ -38,7 +36,6 @@ pub(crate) struct HexOffset {
 }
 
 impl Hexagons {
-    /// The eight offsets of the hexagon at `pos`.
     #[inline(always)]
     pub(crate) const fn at(&self, pos: USizeVec2) -> &[HexOffset; 8] {
         &self.offsets[pos.y % 3][pos.x % 3]
@@ -70,7 +67,6 @@ impl MosaicPattern for XTransPattern {
 }
 
 impl XTransPattern {
-    /// Check `rows` as an X-Trans layout.
     pub const fn new(rows: [[u8; 6]; 6]) -> Result<Self, XTransPatternError> {
         let mut counts = [0usize; 3];
         let mut row = 0;
@@ -145,8 +141,7 @@ impl XTransPattern {
         Ok(Self { colors })
     }
 
-    /// Markesteijn's hexagons over the layout, built by the function [`Self::new`] checks them
-    /// with.
+    /// Markesteijn's hexagons over the layout, built by the function [`Self::new`] checks with.
     pub(crate) const fn hexagons(&self) -> Hexagons {
         hexagons(&self.rows()).expect("a pattern's hexagons were checked when it was made")
     }
@@ -166,7 +161,6 @@ impl XTransPattern {
         rows
     }
 
-    /// The color at `pos`.
     #[inline(always)]
     pub const fn color_at(&self, pos: USizeVec2) -> CfaColor {
         self.colors[pos.y % 6][pos.x % 6]
@@ -234,7 +228,7 @@ const fn hexagons(rows: &[[u8; 6]; 6]) -> Option<Hexagons> {
     }
 }
 
-/// As its color indices, [`XTransPattern::rows`].
+/// Serialized as its color indices, [`XTransPattern::rows`].
 impl Serialize for XTransPattern {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.rows().serialize(serializer)

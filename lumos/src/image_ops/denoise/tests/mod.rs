@@ -16,7 +16,6 @@ use crate::internals::synthetic::sky_field::SkyNoise;
 use crate::internals::test_rng::TestRng;
 use common::USize2;
 
-/// A flat `bg` with white Gaussian `noise`.
 fn noisy(size: USize2, bg: f32, noise: SkyNoise) -> Vec<f32> {
     let mut px = vec![bg; size.pixel_count()];
     patterns::add_gaussian_noise(&mut px, noise.sigma, noise.seed);
@@ -52,9 +51,9 @@ fn denoise_reduces_white_noise_and_preserves_mean() {
         out_std < 0.6 * in_std,
         "white noise reduced: out_std {out_std} vs in_std {in_std}"
     );
-    // What denoising removes is thresholded white noise, zero-mean: over 16 384 pixels its mean
-    // is of order σ/√n = 4e-4, and the input's own mean sits that close to the background too.
-    // 2e-3 is five of those.
+    // What denoising removes is thresholded white noise, zero-mean: over 16 384 pixels its mean is
+    // of order σ/√n = 4e-4, and the input's own mean sits that close to the background. 2e-3 is
+    // five of those.
     assert_close!(pixel_stats(&out).mean, bg, 2e-3, "DC preserved");
 }
 
@@ -103,7 +102,6 @@ fn strength_zero_is_identity_and_blends_between() {
         },
     );
 
-    // strength 0 removes nothing — bit-for-bit identity.
     let mut img0 = mono_image(size, px.clone());
     Denoise {
         strength: 0.0,
@@ -119,7 +117,7 @@ fn strength_zero_is_identity_and_blends_between() {
 
     // The removed noise depends on the input alone, so the output is affine in the strength: half
     // strength is the midpoint of none and full, to the rounding of each scale's arithmetic over
-    // the default scales, of values ≤ 0.8: bounded at 16ε of 0.8.
+    // the default scales, of values ≤ 0.8: 16ε of 0.8.
     let mut half = mono_image(size, px.clone());
     let mut full = mono_image(size, px.clone());
     Denoise {
@@ -188,7 +186,7 @@ fn hard_and_soft_thresholds_differ() {
 
 #[test]
 fn denoise_preserves_bright_feature() {
-    // A bright 8x8 block on a faintly-noisy background: hard thresholding keeps its large
+    // A bright 8x8 block on a faintly noisy background: hard thresholding keeps its large
     // coefficients, so the block stays bright while the flat background is smoothed.
     let size = USize2::new(64, 64);
     let mut px = noisy(
@@ -208,7 +206,6 @@ fn denoise_preserves_bright_feature() {
     Denoise::default().apply(&mut img).unwrap();
     let out = img.channel(0).to_vec();
 
-    // 4x4 interior of the block stays near 0.9.
     let interior: Vec<f32> = (30..34)
         .flat_map(|yy| (30..34).map(move |xx| (yy, xx)))
         .map(|(yy, xx)| out[yy * size.width + xx])
@@ -230,8 +227,8 @@ fn denoise_preserves_bright_feature() {
     );
 }
 
-/// Color is denoised channel by channel, through one shared scratch: each channel comes out
-/// exactly as that plane alone would, nothing carried over from the one before.
+/// Color is denoised channel by channel through one shared scratch: each channel comes out exactly
+/// as that plane alone would.
 #[test]
 fn denoise_is_per_channel_on_rgb() {
     let size = USize2::new(48, 48);
@@ -275,7 +272,6 @@ fn denoise_is_per_channel_on_rgb() {
 
 #[test]
 fn denoise_handles_images_smaller_than_the_kernel() {
-    // Scale count clamps to the dimensions — these must not panic.
     let mut tiny = mono_image(
         USize2::new(3, 3),
         vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
@@ -290,8 +286,8 @@ fn denoise_handles_images_smaller_than_the_kernel() {
     );
 }
 
-/// A zero variance plane says no frame reached any pixel: every threshold is 0, and the denoise
-/// leaves the image bit for bit, hard or soft.
+/// A zero variance plane says no frame reached any pixel: every threshold is 0 and the image is
+/// left bit for bit, hard or soft.
 #[test]
 fn a_zero_variance_plane_leaves_the_image() {
     let size = USize2::new(64, 48);
@@ -321,7 +317,7 @@ fn a_zero_variance_plane_leaves_the_image() {
 }
 
 /// The threshold scales with the root of the variance: the image times 4 with the variance times
-/// 16 denoises to the output times 4, bit for bit, since every step scales by a power of two.
+/// 16 denoises to the output times 4, bit for bit, as every step scales by a power of two.
 #[test]
 fn the_variance_threshold_scales_with_the_data() {
     let size = USize2::new(64, 64);
@@ -353,12 +349,12 @@ fn the_variance_threshold_scales_with_the_data() {
     }
 }
 
-/// Structure that fills the frame is not noise. A 0.05 checker of sines with a 32 px
-/// period over the whole 128 × 128 frame, and white noise of σ 0.001. Each scale's threshold is 3
-/// × 0.001 × its white-noise response, at most 0.0027, so the sines' coefficients stay; what the
-/// four scales remove is noise, at most 3σ times the responses' sum, about 0.0037 at a pixel. A σ
-/// read off each scale's coefficients would see the sines at the coarse scales, put the threshold
-/// above them, and take them out, moving pixels by up to 0.05.
+/// Structure that fills the frame is not noise. A 0.05 checker of sines with a 32 px period over
+/// the whole 128 × 128 frame, and white noise of σ 0.001. Each scale's threshold is 3 × 0.001 × its
+/// white-noise response, at most 0.0027, so the sines' coefficients stay; what the four scales
+/// remove is noise, at most 3σ times the responses' sum, about 0.0037 at a pixel. A σ read off
+/// each scale's coefficients would see the sines at the coarse scales, put the threshold above
+/// them, and take them out, moving pixels by up to 0.05.
 #[test]
 fn structure_filling_the_frame_survives() {
     let size = USize2::new(128, 128);

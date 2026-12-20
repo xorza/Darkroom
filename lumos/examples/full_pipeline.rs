@@ -1,12 +1,11 @@
-//! Example: full astrophotography pipeline — raw lights to a stacked master.
+//! Full astrophotography pipeline: raw lights to a stacked master.
 //!
-//! Two public steps:
 //! 1. Build calibration masters from raw dark/flat/bias frames.
-//! 2. [`AlignStackConfig::calibrate_align_stack_paths`] — load each raw light → calibrate →
-//!    demosaic → detect → register → warp → stack, in a single call.
+//! 2. [`AlignStackConfig::calibrate_align_stack_paths`] loads, calibrates, demosaics, detects,
+//!    registers, warps and stacks each light in one call.
 //!
-//! Reads `Darks/`, `Flats/`, `Bias/`, `Lights/` subdirectories of raw frames from the bundled
-//! dataset (`test_data/lumos_data`). The stacked master is written to `test_output/`.
+//! Reads the `Darks/`, `Flats/`, `Bias/` and `Lights/` subdirectories of `test_data/lumos_data`
+//! and writes the stacked master to `test_output/`.
 //!
 //! ```bash
 //! cargo run --profile release-dev --example full_pipeline
@@ -85,12 +84,10 @@ fn main() {
     );
 }
 
-/// Seconds elapsed since `since`, formatted for a tracing field (e.g. `"12.3s"`).
 fn elapsed(since: Instant) -> String {
     format!("{:.1}s", since.elapsed().as_secs_f32())
 }
 
-/// Build calibration masters from raw frames in `Darks/`, `Flats/`, and `Bias/`.
 fn create_calibration_masters(calibration_dir: &Path) -> CalibrationMasters {
     let load = |subdir: &str| -> Vec<PathBuf> {
         let dir = calibration_dir.join(subdir);
@@ -110,8 +107,7 @@ fn create_calibration_masters(calibration_dir: &Path) -> CalibrationMasters {
         "Calibration frames"
     );
 
-    // Each role stacks under its own preset, the flats with the bias taken from every frame; the
-    // set is assembled once every master exists.
+    // Each role stacks under its own preset; the set is assembled once every master exists.
     let masters = CalibrationMasters::build(
         CalibrationSet {
             dark: darks.as_slice(),

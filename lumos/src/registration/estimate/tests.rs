@@ -72,7 +72,6 @@ fn every_model_recovers_its_transform_exactly() {
     }
 }
 
-/// One point short of a model's minimal set gives no transform, for every model.
 #[test]
 fn too_few_points_give_no_transform() {
     let points = [
@@ -99,7 +98,7 @@ fn too_few_points_give_no_transform() {
 
 /// A translation fit is the mean displacement: (0, 0) → (5, −3), (10, 0) → (16, −3),
 /// (0, 10) → (5, 9) and (10, 10) → (14, 5) move by (5, −3), (6, −3), (5, −1) and (4, −5), whose
-/// mean (5, −3) is exact.
+/// mean is (5, −3).
 #[test]
 fn a_translation_fit_is_the_mean_displacement() {
     let reference = [
@@ -120,9 +119,9 @@ fn a_translation_fit_is_the_mean_displacement() {
     assert_eq!(fit.translation_components(), DVec2::new(5.0, -3.0));
 }
 
-/// A Euclidean fit of scaled data keeps the rotation and drops the scale: the constrained
-/// least-squares rotation of centred points `q = s·R(θ)·p` is the angle of `Σ(p × q, p · q)`, which
-/// is θ whatever `s` is. Scale 1 and the angle hold to rounding.
+/// A Euclidean fit of scaled data keeps the rotation and drops the scale: the least-squares
+/// rotation of centred points `q = s·R(θ)·p` is the angle of `Σ(p × q, p · q)`, which is θ
+/// whatever `s` is.
 #[test]
 fn a_euclidean_fit_of_scaled_data_keeps_the_rotation() {
     let reference = make_grid(3, 3, 10.0);

@@ -18,12 +18,10 @@ use crate::image::metadata::image_metadata::ImageMetadata;
 pub struct Frame<S> {
     pub metadata: ImageMetadata,
     pub(super) samples: S,
-    /// The data-quality flags of the pixels that carry any — see [`PixelFlags`]. The samples under
-    /// [`QualityFlags::NO_DATA`](crate::QualityFlags::NO_DATA) are a finite fill, not data.
+    /// The samples under [`QualityFlags::NO_DATA`](crate::QualityFlags::NO_DATA) are a finite
+    /// fill, not data.
     pub(super) flags: Option<PixelFlags>,
-    /// The gain a flat applied to each pixel's value and noise — see [`FrameGain`]: of the planes'
-    /// channels, or of a mosaic's colors. `None` for a frame no flat divided, and for a master,
-    /// which the combine made.
+    /// `None` for a frame no flat divided, and for a master.
     pub(super) flat_gain: Option<FrameGain>,
 }
 
@@ -57,7 +55,6 @@ pub(crate) mod sealed {
         reason = "the seal of `Samples`: nameable in the crate alone, so no other type implements it"
     )]
     pub trait Planes: Send + Sync + fmt::Debug + Sized {
-        /// What the planes alone do not say: nothing for planes, the pattern for a mosaic.
         type Pattern: Copy + fmt::Debug + Send + Sync;
 
         fn desc(&self) -> PlanarDesc;
@@ -69,12 +66,10 @@ pub(crate) mod sealed {
         /// The sensor pattern of an undemosaiced mosaic; `None` for planes.
         fn cfa_type(&self) -> Option<CfaType>;
 
-        /// The pattern samples of this layout have where a record states `cfa_type`, the inverse
-        /// of [`Self::cfa_type`]: `None` when the record is of the other layout.
+        /// The inverse of [`Self::cfa_type`]: `None` when the record is of the other layout.
         fn pattern_of(cfa_type: Option<CfaType>) -> Option<Self::Pattern>;
 
-        /// The channels a flat gain over these samples covers: the planes', or the pattern's
-        /// colors.
+        /// The channels a flat gain over these samples covers.
         fn gain_channels(&self) -> usize;
 
         fn into_planes(self) -> ArrayVec<Buffer2<f32>, 3>;
@@ -110,7 +105,7 @@ impl<S: Samples> Frame<S> {
         self.desc().size()
     }
 
-    /// The plane of channel `c`: 0 is mono, R or the mosaic, 1 is G, 2 is B.
+    /// Channel 0 is mono, R or the mosaic, 1 is G, 2 is B.
     pub fn channel(&self, c: usize) -> &Buffer2<f32> {
         self.samples.channel(c)
     }
@@ -133,7 +128,6 @@ impl<S: Samples> Frame<S> {
         self.flags.as_ref()
     }
 
-    /// How many pixels hold each flag, for a frame that carries any.
     pub(crate) fn flag_counts(&self) -> Option<&FlagCounts> {
         self.flags.as_ref().map(PixelFlags::counts)
     }
@@ -152,7 +146,6 @@ impl<S: Samples> Frame<S> {
         self.flags = flags;
     }
 
-    /// The flags, moved out.
     pub(crate) const fn take_flags(&mut self) -> Option<PixelFlags> {
         self.flags.take()
     }

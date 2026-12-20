@@ -12,7 +12,6 @@ use crate::gpu::gpu_image::GpuImage;
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::clamp::Clamp;
 
-/// Parameters for contrast and brightness adjustment.
 #[derive(Debug, Clone, Copy)]
 pub struct ContrastBrightness {
     /// Contrast multiplier. 1.0 = no change, >1.0 = more contrast, <1.0 = less contrast.
@@ -66,8 +65,7 @@ impl ContrastBrightness {
         cpu::apply(*self, image);
     }
 
-    /// Applies contrast and brightness adjustment on the GPU, in place, as [`Self::apply_cpu`]
-    /// does.
+    /// Adjusts `image` in place on the GPU, as [`Self::apply_cpu`] does.
     #[cfg(feature = "wgpu")]
     pub fn apply_gpu(&self, gpu: &Gpu, image: &mut GpuImage) {
         gpu::apply(*self, gpu, image);

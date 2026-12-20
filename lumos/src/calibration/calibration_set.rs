@@ -2,17 +2,12 @@
 
 use crate::calibration::master_role::MasterRole;
 
-/// Four calibration roles carrying values of one common type.
-///
-/// Named fields prevent swapping roles when `T` is the same for all four. Raw inputs use path
-/// slices, while prebuilt inputs use optional CFA images.
+/// Four calibration roles carrying values of one common type; named fields prevent swapping roles
+/// when `T` is the same for all four.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CalibrationSet<T> {
-    /// Thermal-noise calibration data.
     pub dark: T,
-    /// Vignetting and dust correction data.
     pub flat: T,
-    /// Read-noise calibration data.
     pub bias: T,
     /// Dark calibration data taken at the flat exposure time.
     pub flat_dark: T,
@@ -29,7 +24,6 @@ impl<T> CalibrationSet<T> {
         }
     }
 
-    /// [`Self::get`] by unique reference, for filling a set one role at a time.
     pub(crate) const fn get_mut(&mut self, role: MasterRole) -> &mut T {
         match role {
             MasterRole::Dark => &mut self.dark,
@@ -39,7 +33,6 @@ impl<T> CalibrationSet<T> {
         }
     }
 
-    /// Each role's value made into another by `f`, in [`MasterRole::ALL`] order.
     pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> CalibrationSet<U> {
         let Self {
             dark,
@@ -59,7 +52,7 @@ impl<T> CalibrationSet<T> {
     }
 
     /// The four roles in [`MasterRole::ALL`] order, each with its value. The one place that
-    /// decides what "all the roles" means: a fifth role is a compile error here, not an omission.
+    /// decides what "all the roles" means: a fifth role is a compile error here.
     pub fn iter(&self) -> impl Iterator<Item = (MasterRole, &T)> {
         MasterRole::ALL
             .into_iter()

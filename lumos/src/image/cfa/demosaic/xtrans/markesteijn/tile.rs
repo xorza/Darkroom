@@ -21,14 +21,11 @@ const THIRD: f32 = 0.333_333_34;
 
 /// The working buffers of one tile, kept from tile to tile by the worker that holds it.
 ///
-/// Laid out as librtprocess lays its tile out, each in its own buffer rather than aliased: per
-/// direction, the tile's RGB; its perceptual planes; per direction, their derivatives, the
-/// homogeneity counts and their 5×5 sums; the largest sum; and the green bounds.
+/// Laid out as librtprocess lays its tile out, each in its own buffer rather than aliased.
 #[derive(Debug)]
 pub(super) struct Tile {
     directions: usize,
-    /// The tile's region of the frame and [`READ_REACH`] around it, balanced: every sample the
-    /// stages read of the frame, in the crop's stride.
+    /// The tile's region of the frame and [`READ_REACH`] around it, balanced, in the crop's stride.
     input: Vec<f32>,
     rgb: Vec<[f32; 3]>,
     yuv: Vec<f32>,
@@ -76,7 +73,6 @@ impl Tile {
         }
     }
 
-    /// The bytes one tile's buffers hold at `directions`.
     pub(super) const fn bytes(directions: usize) -> usize {
         CROP * CROP * size_of::<f32>()
             + directions * TILE * TILE * size_of::<[f32; 3]>()
@@ -88,7 +84,7 @@ impl Tile {
     }
 
     /// Demosaic the tile at `place` of `xtrans` with `passes` passes, balanced by its gains, and
-    /// write the part of it that is its own into `out` in the frame's own balance.
+    /// write its own part into `out` in the frame's own balance.
     ///
     /// # Safety
     ///
@@ -153,14 +149,12 @@ impl Tile {
         }
     }
 
-    /// The index in [`Self::input`] of frame pixel `(row, col)` of the tile at `place`.
     #[inline(always)]
     const fn input_at(place: TilePlace, row: usize, col: usize) -> usize {
         (row + READ_REACH - place.top) * CROP + col + READ_REACH - place.left
     }
 
-    /// Each direction's colors from the seeded samples: green, then `passes` passes of red and
-    /// blue.
+    /// Each direction's colors from the seeded samples: green, then `passes` of red and blue.
     fn interpolate(&mut self, hex: &HexTable, place: TilePlace, passes: usize) {
         self.green_bounds(hex, place);
         self.interpolate_green(hex, place);
@@ -237,7 +231,6 @@ impl Tile {
         }
     }
 
-    /// The tile's samples, each in its own color, in the first four directions.
     fn seed(&mut self, hex: &HexTable, place: TilePlace) {
         let TilePlace { top, left, .. } = place;
         let (mrow, mcol) = (place.bottom(), place.right());
@@ -539,7 +532,6 @@ impl Tile {
     /// own direction.
     #[inline(always)]
     fn derivatives<S: Isa>(&mut self, isa: S, mrow: usize, mcol: usize) {
-        /// Each direction's step, as rows and columns.
         const DIRECTION_STEPS: [[isize; 2]; 4] = [[0, 1], [1, 0], [1, 1], [1, -1]];
         let plane = YUV_SIDE * YUV_SIDE;
         let two = isa.splat_f32(2.0);
@@ -742,9 +734,9 @@ impl Tile {
     }
 }
 
-/// The tile's plane stages, the directions' derivatives and their homogeneity, over `rows` and
-/// `cols` of it, on the widest Isa the CPU has. The homogeneity counts in bytes, which no Isa op
-/// holds: its loops are written plainly, and compiled with the Isa's features, as the kernel is.
+/// The tile's derivative and homogeneity stages over `rows` and `cols`, on the widest Isa the
+/// CPU has. Homogeneity counts bytes, which no Isa op holds, so its loops are plain code compiled
+/// with the Isa's features.
 #[derive(Debug)]
 struct PlaneStages<'a> {
     tile: &'a mut Tile,
