@@ -235,7 +235,7 @@ fn noise_weights_survive_rejection() {
 }
 
 /// Three frames covering pixels 2 and 3 alone. Their stated medians 12, 24, 31 and MADs 2, 4, 1
-/// make frame 2 the reference and the multiplicative gains 31/12, 31/24 and 1. As combined, each
+/// make frame 2 the least noisy and the multiplicative gains 31/12, 31/24 and 1. As combined, each
 /// frame's σ is its gain times its noise, 1.4826 × MAD here — 31/6, 31/6 and 1 in units of 1.4826 —
 /// so the inverse-variance weights stand 36 : 36 : 961, out of 1033. Pixel 2 is
 /// (36·(10·31/12 + 20·31/24) + 961·30)/1033 = 30 690/1033, pixel 3 likewise 33 356/1033, and the
@@ -280,8 +280,16 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
     ];
     for measured in &sets {
         let norms = measured.norms.as_ref().unwrap();
-        assert_eq!(norms[0].slots[0].gain, 31.0 / 12.0);
-        assert_eq!(norms[1].slots[0].gain, 31.0 / 24.0);
+        // Fitted to frame 0 and re-expressed on frame 2: a gain, its inverse and their product round
+        // once each.
+        for (norm, median) in norms.iter().zip([12.0, 24.0]) {
+            let gain = 31.0 / median;
+            assert_close!(
+                norm.slots[0].gain,
+                gain,
+                1.5 * f64::from(f32::EPSILON) * gain
+            );
+        }
         assert_eq!(norms[2].slots[0].gain, 1.0);
         assert!(norms.iter().all(|norm| norm.slots[0].offset == 0.0));
 

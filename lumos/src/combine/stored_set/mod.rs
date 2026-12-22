@@ -49,7 +49,8 @@ pub(super) enum FrameOrigin {
 pub(crate) struct StoredSet {
     origin: FrameOrigin,
     frames: Vec<StoredFrame>,
-    /// The frame whose metadata the product takes.
+    /// The frame whose metadata the product takes and every other is normalized against: a
+    /// registered set's reference, which each frame overlaps, or the first of another set.
     reference: usize,
     tier: StorageTier,
     /// Where the combine reports, and the cancel token polled during validation and normalization
@@ -183,6 +184,10 @@ impl StoredSet {
     /// The descriptor every frame has.
     pub(super) fn desc(&self) -> PlanarDesc {
         self.frames[0].image.desc
+    }
+
+    pub(super) const fn reference(&self) -> usize {
+        self.reference
     }
 
     /// The reference frame's metadata.

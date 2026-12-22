@@ -863,11 +863,11 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                         |_| false,
                     )))));
                 }
-                // One frame flags a saturated pixel, which the combine leaves out and tallies.
+                // One frame flags a defect, which the combine leaves out and tallies.
                 if f == 1 {
                     image.set_flags(PixelFlags::from_fn(desc.size(), |idx| {
                         if idx == 5 {
-                            QualityFlags::SATURATED
+                            QualityFlags::DEFECT
                         } else {
                             QualityFlags::default()
                         }
@@ -921,7 +921,7 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                 ram.report
                     .combine
                     .excluded_samples
-                    .count(QualityFlags::SATURATED),
+                    .count(QualityFlags::DEFECT),
                 channels as u64,
                 "{label}: the flagged pixel is left out in each channel"
             );

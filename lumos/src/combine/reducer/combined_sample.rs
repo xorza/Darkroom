@@ -2,6 +2,7 @@
 
 use crate::combine::reducer::pixel_samples::PixelSamples;
 use crate::combine::reducer::sample_quality::SampleQuality;
+use crate::combine::rejection::end_counts::EndCounts;
 use crate::math::statistics;
 use crate::math::statistics::median_variance::median_variance_factor;
 use crate::stack_product::PixelQuality;
@@ -17,6 +18,7 @@ pub(crate) struct CombinedSample {
     /// Whether the pixel was combined by the small-sample fallback, too few frames having reached
     /// it for the rejection asked for.
     pub(crate) small_n_fallback: bool,
+    pub(crate) rejected: EndCounts,
 }
 
 impl CombinedSample {
@@ -75,6 +77,7 @@ impl CombinedSample {
                 PixelQuality::UNMEASURED.dispersion
             },
             small_n_fallback: false,
+            rejected: EndCounts::NONE,
         }
     }
 
@@ -95,6 +98,7 @@ impl CombinedSample {
                 inverse_variance: PixelQuality::UNMEASURED.inverse_variance,
                 dispersion: PixelQuality::UNMEASURED.dispersion,
                 small_n_fallback: false,
+                rejected: EndCounts::NONE,
             },
             SampleQuality::ValueOnly => Self::value_only(value),
         }
@@ -134,6 +138,7 @@ impl CombinedSample {
                 as f32,
             dispersion: PixelQuality::UNMEASURED.dispersion,
             small_n_fallback: false,
+            rejected: EndCounts::NONE,
         }
     }
 
@@ -151,6 +156,7 @@ impl CombinedSample {
             inverse_variance,
             dispersion,
             small_n_fallback: false,
+            rejected: EndCounts::NONE,
         }
     }
 
@@ -163,6 +169,7 @@ impl CombinedSample {
             inverse_variance: 0.0,
             dispersion: 0.0,
             small_n_fallback: false,
+            rejected: EndCounts::NONE,
         }
     }
 }

@@ -3,7 +3,6 @@
 use imaginarium::PlanarDesc;
 
 use crate::combine::frame_read::slots::Slots;
-use crate::combine::normalization::planned_normalization::SetCoverage;
 use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
 use crate::frame::frame_info::FrameInfo;
 use crate::frame_store::run_shape::RunShape;
@@ -151,7 +150,7 @@ impl LightShape {
                 desc,
                 layout: StoredLayout::warped(desc),
                 slots: Slots::new(None, desc.channel_count()),
-                coverage: SetCoverage::Common,
+                coverage_planes: 1,
                 workers,
             },
             kept,

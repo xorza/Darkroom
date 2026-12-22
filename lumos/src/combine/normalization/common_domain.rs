@@ -1,25 +1,23 @@
-//! The pixels every registered frame actually covers.
+//! The pixels two frames both cover.
 //!
-//! Normalization compares frames, so it can only measure where all of them have real data: the
-//! intersection of the pixels each frame contributes at, by the same [`FrameGate`] the combine
+//! Normalization compares a frame with the reference, so it can only measure where both have real
+//! data: the intersection of the pixels each contributes at, by the same [`FrameGate`] the combine
 //! gathers by. Held as one bit per pixel and accumulated 64 predicate results at a time, so
 //! intersecting is one read-modify-write per word.
 //!
 //! Confidence needs no pass of its own: it is positive wherever coverage is, so it could only
-//! remove a pixel the coverage floor already removed. That also lets a slot's noise variance divide
-//! by the confidence at these pixels.
+//! remove a pixel the coverage floor already removed.
 
 use std::slice;
 
-use common::{CancelToken, par};
-use rayon::prelude::*;
+use common::CancelToken;
 
 use crate::bit_buffer2::BitBuffer2;
-use crate::combine::error::StackError;
+use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::frame_read::frame_gate::FrameGate;
 use crate::error::Cancelled;
-use crate::frame_store::stored_frame::StoredFrame;
 use crate::frame_store::stratified_samples::SAMPLE_LIMIT;
+use crate::math::statistics::radix_median::RadixMedian;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -52,92 +50,79 @@ impl CommonDomain {
         BitBuffer2::heap_bytes(USize2::new(pixel_count, 1))
     }
 
-    /// Intersect every frame's coverage into the pixels all of them contribute at.
+    /// The pixels of `channel` both `frames` contribute at, each its frame's whole planes; `None`
+    /// when they share none.
     ///
-    /// In parallel over spans of the mask, each reading its span of every frame: AND is
-    /// order-independent, so the mask is the serial one, and only one mask is ever held.
+    /// One span after another: its caller is already parallel over its pairs, and parallel loops do
+    /// not nest.
     pub(super) fn build(
-        coverage: ChannelCoverage<'_>,
+        frames: [&FrameChunk<'_>; 2],
+        channel: usize,
         cancel: &CancelToken,
-    ) -> Result<Self, StackError> {
-        let mut common_domain = Self::full_mask(coverage.pixel_count);
-        par::chunks_mut(
-            common_domain.row_words_mut(0),
-            CancelToken::POLL_CHUNK / WORD_BITS,
-        )
-        .enumerate()
-        .try_for_each(|(span, words)| coverage.intersect(span, words, cancel))?;
-        Self::of_mask(common_domain)
-    }
-
-    /// [`Self::build`] one span after another, for a caller already parallel over its jobs: a job
-    /// that waited on a nested parallel loop would let its worker take up another job meanwhile,
-    /// and the jobs alive at once, each holding its scratch, would outnumber the workers.
-    pub(super) fn build_in_job(
-        coverage: ChannelCoverage<'_>,
-        cancel: &CancelToken,
-    ) -> Result<Self, StackError> {
-        let mut common_domain = Self::full_mask(coverage.pixel_count);
-        for (span, words) in common_domain
-            .row_words_mut(0)
-            .chunks_mut(CancelToken::POLL_CHUNK / WORD_BITS)
-            .enumerate()
-        {
-            coverage.intersect(span, words, cancel)?;
+    ) -> Result<Option<Self>, Cancelled> {
+        let pixel_count = frames[0].channels[channel].len();
+        let mut valid = Self::full_mask(pixel_count);
+        for gate in frames.map(|frame| FrameGate::of_chunk(frame, channel)) {
+            if !gate.everywhere() {
+                intersect(&mut valid, pixel_count, cancel, |idx| {
+                    gate.sample(idx).is_some()
+                })?;
+            }
         }
-        Self::of_mask(common_domain)
+        Ok(Self::of_mask(valid))
     }
 
-    /// The domain `valid` holds; [`StackError::NoCommonCoverage`] when it holds no pixel.
-    fn of_mask(valid: BitBuffer2) -> Result<Self, StackError> {
+    /// The domain `valid` holds; `None` when it holds no pixel.
+    fn of_mask(valid: BitBuffer2) -> Option<Self> {
         let sample_count = valid.count_ones();
-        if sample_count == 0 {
-            return Err(StackError::NoCommonCoverage);
-        }
-        Ok(Self {
+        (sample_count > 0).then_some(Self {
             valid,
             sample_count,
         })
     }
 
-    /// The pixels of this domain over an image of `size` at whose position `keeps` holds: the
-    /// photosites of one color of a mosaic, for one.
-    ///
-    /// # Errors
-    /// [`StackError::NoCommonCoverage`] when it keeps none of them.
+    /// The pixels of this domain over an image of `size` at whose position `keeps` holds — the
+    /// photosites of one color of a mosaic, for one — or `None` when it keeps none of them.
     pub(super) fn restricted(
         &self,
         size: USize2,
-        keeps: impl Fn(USizeVec2) -> bool + Sync,
+        keeps: impl Fn(USizeVec2) -> bool,
         cancel: &CancelToken,
-    ) -> Result<Self, StackError> {
-        let pixel_count = size.pixel_count();
+    ) -> Result<Option<Self>, Cancelled> {
         let mut valid = self.valid.clone();
-        par::chunks_mut(valid.row_words_mut(0), CancelToken::POLL_CHUNK / WORD_BITS)
-            .enumerate()
-            .try_for_each(|(span, words)| {
-                Cancelled::check(cancel)?;
-                let base = span * CancelToken::POLL_CHUNK;
-                if base < pixel_count {
-                    let end = (base + words.len() * WORD_BITS).min(pixel_count);
-                    intersect_span(words, end - base, |idx| {
-                        let pixel = base + idx;
-                        keeps(USizeVec2::new(pixel % size.width, pixel / size.width))
-                    });
-                }
-                Ok::<_, StackError>(())
-            })?;
-        Self::of_mask(valid)
+        intersect(&mut valid, size.pixel_count(), cancel, |idx| {
+            keeps(USizeVec2::new(idx % size.width, idx / size.width))
+        })?;
+        Ok(Self::of_mask(valid))
+    }
+
+    /// `values`' median over the domain.
+    ///
+    /// The median is exact and holds no copy of the plane: `median`'s histogram, which the caller
+    /// reuses across planes, ranks the domain's values in two walks. A copy per plane measured at
+    /// once would be a plane per worker, which no memory plan charges.
+    pub(super) fn median(
+        &self,
+        values: &[f32],
+        median: &mut RadixMedian,
+        cancel: &CancelToken,
+    ) -> Result<f32, Cancelled> {
+        let mut high = median.high_pass();
+        self.for_each_in(values, cancel, |run| high.add_all(run))?;
+        debug_assert_eq!(high.len(), self.sample_count, "the walk visits the domain");
+        let mut low = high.finish();
+        self.for_each_in(values, cancel, |run| low.add_all(run))?;
+        Ok(low.median())
     }
 
     /// Call `visit` with the values of `values` the domain holds, in pixel order: a mask word's 64
     /// values as one run when it holds them all, the others one value a run.
-    pub(super) fn for_each_in(
+    fn for_each_in(
         &self,
         values: &[f32],
         cancel: &CancelToken,
         mut visit: impl FnMut(&[f32]),
-    ) -> Result<(), StackError> {
+    ) -> Result<(), Cancelled> {
         for (chunk, chunk_values) in values.chunks(CancelToken::POLL_CHUNK).enumerate() {
             Cancelled::check(cancel)?;
             let base = chunk * CancelToken::POLL_CHUNK;
@@ -164,13 +149,18 @@ impl CommonDomain {
 
     /// Up to [`SAMPLE_LIMIT`] pixel indices, ascending and evenly spread by rank over the pixels
     /// the domain holds, as [`StratifiedSamples`] spreads them over every pixel: the `k`-th of `m`
-    /// is the one of rank `⌊k·n/m⌋` among the `n`.
+    /// is the one of rank `⌊k·n/m⌋` among the `n`. Into `idxs`, cleared first.
     ///
     /// [`StratifiedSamples`]: crate::frame_store::stratified_samples::StratifiedSamples
-    pub(super) fn stratified_idxs(&self, cancel: &CancelToken) -> Result<Vec<usize>, StackError> {
+    pub(super) fn stratified_idxs(
+        &self,
+        idxs: &mut Vec<usize>,
+        cancel: &CancelToken,
+    ) -> Result<(), Cancelled> {
         let sample_count = self.sample_count;
         let retained = sample_count.min(SAMPLE_LIMIT);
-        let mut idxs = Vec::with_capacity(retained);
+        idxs.clear();
+        idxs.reserve_exact(retained);
         let mut rank = 0;
         // The cancel poll runs per word group rather than per pixel.
         for (group, words) in self
@@ -194,58 +184,35 @@ impl CommonDomain {
             }
         }
         debug_assert_eq!(idxs.len(), retained);
-        Ok(idxs)
-    }
-}
-
-/// Every frame's coverage of one channel of a plane of `pixel_count` pixels: what a
-/// [`CommonDomain`] intersects.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ChannelCoverage<'a> {
-    pub(super) frames: &'a [&'a StoredFrame],
-    pub(super) channel: usize,
-    pub(super) pixel_count: usize,
-}
-
-impl ChannelCoverage<'_> {
-    /// Intersect span `span` of a mask, its `words`, with every frame's coverage there.
-    fn intersect(
-        &self,
-        span: usize,
-        words: &mut [u64],
-        cancel: &CancelToken,
-    ) -> Result<(), StackError> {
-        Cancelled::check(cancel)?;
-        let base = span * CancelToken::POLL_CHUNK;
-        if base < self.pixel_count {
-            let end = (base + words.len() * WORD_BITS).min(self.pixel_count);
-            for frame in self.frames {
-                let gate = FrameGate::of(frame, self.channel, base..end);
-                if !gate.everywhere() {
-                    intersect_span(words, end - base, |idx| gate.sample(idx).is_some());
-                }
-            }
-        }
         Ok(())
     }
 }
 
-/// Intersect `words`, the mask over `pixels` pixels from a word's start, with the pixels `is_valid`
-/// names by their index from that start; past the last pixel a word's bits are cleared.
-fn intersect_span(words: &mut [u64], pixels: usize, is_valid: impl Fn(usize) -> bool) {
-    for (w, word) in words.iter_mut().enumerate() {
+/// Intersect `valid`, a mask over `pixel_count` pixels, with the pixels `is_valid` names; past the
+/// last pixel a word's bits stay clear.
+fn intersect(
+    valid: &mut BitBuffer2,
+    pixel_count: usize,
+    cancel: &CancelToken,
+    is_valid: impl Fn(usize) -> bool,
+) -> Result<(), Cancelled> {
+    for (w, word) in valid.row_words_mut(0).iter_mut().enumerate() {
+        if w % (CancelToken::POLL_CHUNK / WORD_BITS) == 0 {
+            Cancelled::check(cancel)?;
+        }
         let base = w * WORD_BITS;
-        if base >= pixels {
+        if base >= pixel_count {
             break;
         }
         let mut incoming = 0u64;
-        for bit in 0..WORD_BITS.min(pixels - base) {
+        for bit in 0..WORD_BITS.min(pixel_count - base) {
             if is_valid(base + bit) {
                 incoming |= 1u64 << bit;
             }
         }
         *word &= incoming;
     }
+    Ok(())
 }
 
 #[cfg(test)]

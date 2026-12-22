@@ -773,6 +773,15 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - **Denoise takes one measured ratio for its coarser layers.** Refused: a σ a layer, which counts nebula
   as noise, up to 12 times too high. The rule is this review's own; the shrink is Siril's BiShrink.
 
+- **A trim of three samples falls back to the median, as Winsorized does.** Batch 1's item named Winsorized alone, but the
+  survivor floor of three turns a trimmed three into the plain mean too, and one sample trimmed from each end of three is their median. The
+  practice followed is `Rejection::small_n`'s own. Refused: a survivor floor of one for a trim, a second rule for one count.
+- **A trim's model variance is corrected beside its dispersion**, by the Gaussian variance at the shares cut (Huber, *Robust
+  Statistics*, §3.3): taken as fixed, the survivors state 16 % too much at fifty samples and 47 % at five. Refused: leaving one of two planes
+  beside each other wrong.
+- **A trim's dispersion is Tukey and McLaughlin's form**, `S²/((h − 1)·Σw)` (*Sankhyā* A 25, 1963). Over 24 000 to 120 000 simulated pixels it
+  stated 0.99 to 1.02 of the variance at 5, 10 and 50 samples. Refused: `S²·n/((n − 1)·h²)`, which stated 0.85 at five.
+
 ### Decisions of `lumos/AGENTS.md` this changes
 
 Each is rewritten there by the batch named.
@@ -784,32 +793,25 @@ Each is rewritten there by the batch named.
 - *A dark-scale fit replaces the exposure ratio*: the same rule, its error in the sandwich form (7).
 - The doc of `flagged_sources.rs`: an excluded tap is filled, not dropped (2).
 
+# Outcomes
+
+## Changed
+
+- Batch 1, the real-data test of a gain: it holds the pixel gain to the star ratio within four of their combined standard errors, not
+  5 %. The 65 536 sampled pixels of a 26 MP light hold 150 to 180 bright ones, so the gain's own error is 3 to 4 %. Batch 8's star gain takes the
+  5 % bound.
+- Batch 1, `lever_gain`: the median ratio replaces the Deming fit, but a drizzled set's pairwise route is a case of `PairFit` rather than kept as
+  `PerChannelNorms`, whose choice between the routes is one function now. Batch 12 deletes both.
+
+## Declined
+
+None yet.
+
 # Plan
 
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 1: the combine's wrong values, on today's structure
-
-`combine/{normalization, rejection, reducer, measured_set, stack_config}`, `lens/src/astro/config`. Moves every stack snapshot.
-
-- [ ] `normalization/photometric_gain.rs`: the Deming fit moves a sound seed by up to 34 %. Return the seed when `MIN_LEVER_PAIRS`
-  pairs exist, else gain 1; delete the fit and its error. Tests: 100 stars, equal exposures, 12 seeds: every gain within 5 % of 1 (today 0.41–1.33); a
-  blank field: exactly 1; a real-data test holding each gain within 5 % of the star ratio.
-- [ ] `norm_fit.rs:72-115`: one far-off frame empties every frame's sample. `PairFit` over `FitSide` fits each frame to the set's reference over their own overlap;
-  `NoCommonCoverage { idx }` names the frame that shares nothing. Drizzled sets keep `PerChannelNorms` until batch 12. Test: A covers the left 40 %, B the right 40 %, gains 1/2 and 1/4: exactly 1, 2, 4.
-- [ ] `measured_set/sample/mod.rs:121-160`: saturated samples left out bias a core by up to −31 % and unflag it. Apply the lower-bound rule.
-  Tests: 0.90 × 6 and 1.0 × 4 saturated → 0.94, flagged; 2.0 × 5 and 1.0 × 5 saturated → 2.0, unflagged; `measured_set/tests.rs:571` pins the old rule and becomes 0.475, flagged.
-- [ ] `rejection/mod.rs:97`: three darks stack as a plain mean, so one hit enters the master. `SmallN::median_below(4)` for Winsorized; a trim takes at least one sample from each end
-  asked for a share, from three samples up. Tests: {1, 1, 100} → 1 with the fallback counted; trim 10 % of {1, 1, 1, 1, 100} → 1.
-- [ ] `stack_config/mod.rs`: `LIGHT_SIGMA` and `SigmaClipConfig::DEFAULT` to 3.0.
-- [ ] `StackConfig::flat`: flats below eight frames take the median, 1.4 times the variance. Use `Combine::winsorized(3.0)`.
-- [ ] `small_n` returns `None` for `SigmaClip` with `CcdModel`, which measures no spread; its floor of survivors is then 2 at three frames.
-- [ ] `rejection/mod.rs:137`: a trim's dispersion is 37–45 % low. State the trimmed mean's own variance. Test: within 2 % of a Monte-Carlo variance at N = 50.
-- [ ] Delete `Rejection::LinearFit`: it is sigma clip about another centre. No node offers it.
-- [ ] `CombineReport` gains `rejected_low` and `rejected_high`. Test: ten samples with one at ±50σ each → 1 and 1.
-- [ ] `normalization/mod.rs:222` and `registration/model_search.rs:179`: `min_by` with `total_cmp` for the two hand-written minima.
 
 ## Batch 2: the warp
 
@@ -908,6 +910,7 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 - [ ] `StarPhotometry`, `StarGain` in `FrameRegistrar::park`. Tests: FWHM 3.0 and 4.2 at transparency 0.7 → 1.4286 within 1 % (today 2.07); channels at 1, 0.8, 0.6 → 1, 1.25, 1.667.
 - [ ] `HeldReference`: `park` fits each light against it by `PairFit`, `into_reference` stores it, and `light_shape.rs` plans both. A spilled run then reads 96 GB less at 200 lights of 24 MP. Test: a spilled and a resident run give equal norms, bit for bit.
 - [ ] `BackgroundMatch::Quadratic` in the fit and in the gather's kernel. Tests: planes `0.1` and `0.1 + 0.01u − 0.02v` → (0, −0.01, 0.02, 0, 0, 0) within 1e-6; a gradient of 10 % turning through 20 frames: corner noise under 1.10.
+- [ ] The real-data gain test holds each light's gain within 5 % of the star ratio, as the pixel route could not.
 - [ ] `CombineReport` counts `pixel_gain_frames` and `assumed_gain_frames`.
 - [ ] `Weighting::PointSource`, off by default; `UnknownFwhm` for a frame no detection measured. Test: equal noise at FWHM 2 and 4 → 2 to 1.
 

@@ -197,9 +197,30 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   three or more it keeps the median and states `f(n)·mean(vᵢ)/n`, `f` the Gaussian median's
   small-sample factor, tabulated to 32 samples and checked against quadrature. Refused: 0, which a
   consumer reads as no data.
-- **The norms' reference is the frame least noisy once normalized**, `min Σ(g·σ)²`, the frame a
-  weighting by `1/(g·σ)²` ranks first. Refused: the offset from paired sample medians, which
+- **Each frame is fitted to the set's reference over their own overlap**, as Siril solves its
+  overlaps pair by pair (`src/stacking/normalization.c`), and a frame that shares nothing with it
+  is named. Refused: the intersection of all frames, which one far frame empties.
+- **A gain is the median ratio of the pixels bright in both frames**, and 1 where fewer than
+  sixteen are. Refused: a Deming fit over the pairs, which assumes one noise variance where the
+  residual grows with the signal and moved a sound ratio by up to a third; the ratio of two blank
+  skies' spreads, which is that of their noises.
+- **The stack's scale is that of the frame least noisy once normalized**, `min Σ(g·σ)²`, the frame
+  a weighting by `1/(g·σ)²` ranks first. Refused: the offset from paired sample medians, which
   widens the offset's error from 0.0003σ to 0.005σ.
+- **A saturated sample is a lower bound.** Above the mean of a pixel's unflagged samples it stays
+  and flags the pixel; at or below it, it leaves. Refused: leaving it out always, which picks the
+  frames by their value and reads a core up to 31 % low; keeping it always, which spoils a set of
+  mixed exposures.
+- **3σ for lights**, as Siril (`src/core/settings.c`) and ccdproc's `combine`. Refused: 2.5σ, which
+  costs 5 % of the exposure at every pixel for a gain where an outlier lies.
+- **Three samples take their median**, under every rejection but the CCD model's, which knows the
+  outlier of three without a spread to measure: the survivor floor would average a hit in. Flats
+  are clipped as darks are, from four frames up. Refused: a floor of eight for flats, whose median
+  costs up to 1.5 times the mean's variance.
+- **A trim's planes state the trimmed mean's variance**, the scatter's by
+  Tukey and McLaughlin's winsorized squares (*Sankhyā* A 25, 1963), the model's by a Gaussian's at
+  the shares cut. Refused: the survivors' own scatter, which leaves out the tails
+  the trim took.
 - **`RunShape` lives in `frame_store`**: it joins a plan to the storage the run writes, and in
   `memory` it would make the two depend on each other.
 

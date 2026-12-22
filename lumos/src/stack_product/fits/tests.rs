@@ -95,6 +95,8 @@ fn rgb_product() -> StackProduct {
             combine: CombineReport {
                 excluded_samples: FlagCounts::from_per_bit(excluded_samples),
                 kept_flagged_samples: FlagCounts::from_per_bit(kept_flagged_samples),
+                rejected_low: 17,
+                rejected_high: 18,
                 small_n_fallback_pixels: 10,
                 variance_bg_only: true,
             },

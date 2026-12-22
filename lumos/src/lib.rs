@@ -196,7 +196,6 @@ pub use combine::error::StackError;
 pub use combine::normalization::Normalization;
 pub use combine::rejection::Rejection;
 pub use combine::rejection::gesd_config::GesdConfig;
-pub use combine::rejection::linear_fit_clip_config::LinearFitClipConfig;
 pub use combine::rejection::rejection_scale::RejectionScale;
 pub use combine::rejection::sigma_bounds::SigmaBounds;
 pub use combine::rejection::sigma_clip_config::SigmaClipConfig;

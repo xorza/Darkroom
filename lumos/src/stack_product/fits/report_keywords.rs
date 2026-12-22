@@ -12,9 +12,13 @@ use crate::stack_product::run_report::{
 
 type Field<R, T> = (Keyword, fn(&mut R) -> &mut T);
 
-const COMBINE_COUNTS: [Field<CombineReport, u64>; 1] = [(Keyword::new("LUMSMLN"), |report| {
-    &mut report.small_n_fallback_pixels
-})];
+const COMBINE_COUNTS: [Field<CombineReport, u64>; 3] = [
+    (Keyword::new("LUMSMLN"), |report| {
+        &mut report.small_n_fallback_pixels
+    }),
+    (Keyword::new("LUMREJL"), |report| &mut report.rejected_low),
+    (Keyword::new("LUMREJH"), |report| &mut report.rejected_high),
+];
 
 const COMBINE_DECISIONS: [Field<CombineReport, bool>; 1] = [(Keyword::new("LUMVBKG"), |report| {
     &mut report.variance_bg_only

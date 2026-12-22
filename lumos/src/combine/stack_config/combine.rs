@@ -39,21 +39,15 @@ impl Combine {
         Self::rejected(Rejection::sigma_clip(sigma))
     }
 
-    /// Winsorized sigma clipping, with no median fallback: it clips once, about a Huber estimate of
-    /// every sample. On ten clean samples at k = 3 it rejects 0.12% under the frames' noise floor
+    /// Winsorized sigma clipping, with the median below four samples: it clips once, about a Huber
+    /// estimate of every sample. On ten clean samples at k = 3 it rejects 0.12% under the frames' noise floor
     /// and 1.5% with none, against the Gaussian tail share of 0.27%.
     pub const fn winsorized(sigma: f32) -> Self {
         Self::rejected(Rejection::winsorized(sigma))
     }
 
-    /// Linear fit clipping (good for sky gradients), with the median below the frames its fit
-    /// needs.
-    pub const fn linear_fit(sigma: f32) -> Self {
-        Self::rejected(Rejection::linear_fit(sigma))
-    }
-
-    /// A trimmed mean, dropping `percent` of the samples from each end. A trim measures no spread,
-    /// so a small stack needs no median fallback.
+    /// A trimmed mean, dropping `percent` of the samples from each end, with the median below four
+    /// samples.
     pub const fn trim(percent: f32) -> Self {
         Self::rejected(Rejection::trim(percent))
     }

@@ -8,13 +8,15 @@ use crate::calibration::error::MasterStackError;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
 use crate::combine::reducer::sample_quality::SampleQuality;
+use crate::combine::rejection::Rejection;
 use crate::combine::rejection::gesd_config::GesdConfig;
-use crate::combine::rejection::linear_fit_clip_config::LinearFitClipConfig;
+use crate::combine::rejection::rejection_scale::RejectionScale;
 use crate::combine::rejection::sigma_bounds::SigmaBounds;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::rejection::trim_config::{TrimBounds, TrimConfig};
 use crate::combine::rejection::winsorized_clip_config::WinsorizedClipConfig;
 use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stack_config::*;
 use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
@@ -34,43 +36,34 @@ fn small_n_falls_back_below_min_frames() {
     assert!(floor5.falls_back(4));
     assert!(!floor5.falls_back(5));
     assert!(!floor5.falls_back(50));
-    let Combine::RejectedMean {
-        small_n: Some(flat),
-        ..
-    } = StackConfig::flat().combine
-    else {
-        panic!("the flat preset rejects with a floor")
-    };
-    assert!(flat.falls_back(7));
-    assert!(!flat.falls_back(8));
 }
 
 /// Every method preset's rejection and small-stack fallback, and nothing else: the policy around
-/// it is the role's. Sigma clip and linear fit fall back to the median below 5 frames, GESD below
-/// 15; Winsorized and trim, which clip once about every sample or measure no spread, never.
+/// it is the role's. Sigma clip falls back to the median below 5 frames, GESD below 15, Winsorized
+/// and trim, which clip once about every sample or measure no spread, below 4, and a clip by the
+/// CCD model, which estimates nothing, never.
 #[test]
 fn method_presets_set_the_method_alone() {
-    let floor = Some(SmallN::median_below(5));
+    let of_three = Some(SmallN::median_below(4));
+    let ccd = Rejection::SigmaClip(SigmaClipConfig {
+        scale: RejectionScale::CcdModel,
+        ..SigmaClipConfig::DEFAULT
+    });
     for (name, combine, rejection, small_n) in [
         (
             "sigma clipped",
             Combine::sigma_clip(2.0),
             Rejection::sigma_clip(2.0),
-            floor,
+            Some(SmallN::median_below(5)),
         ),
+        ("ccd", Combine::rejected(ccd), ccd, None),
         (
             "winsorized",
             Combine::winsorized(2.0),
             Rejection::winsorized(2.0),
-            None,
+            of_three,
         ),
-        (
-            "linear fit",
-            Combine::linear_fit(2.0),
-            Rejection::linear_fit(2.0),
-            floor,
-        ),
-        ("trim", Combine::trim(15.0), Rejection::trim(15.0), None),
+        ("trim", Combine::trim(15.0), Rejection::trim(15.0), of_three),
         (
             "gesd",
             Combine::gesd(),
@@ -94,7 +87,7 @@ fn role_presets_set_the_policy_of_their_frames() {
         (
             "light",
             StackConfig::light(),
-            Combine::sigma_clip(2.5),
+            Combine::sigma_clip(3.0),
             Weighting::Noise,
             Normalization::Global,
         ),
@@ -108,10 +101,7 @@ fn role_presets_set_the_policy_of_their_frames() {
         (
             "flat",
             StackConfig::flat(),
-            Combine::RejectedMean {
-                rejection: Rejection::sigma_clip(3.0),
-                small_n: Some(SmallN::median_below(8)),
-            },
+            Combine::winsorized(3.0),
             Weighting::Equal,
             Normalization::Multiplicative,
         ),
@@ -208,39 +198,6 @@ fn validate_invalid_config_returns_exact_errors() {
             },
             "sigma.low",
             0.0,
-        ),
-        (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::LinearFit(LinearFitClipConfig {
-                        sigma: SigmaBounds::asymmetric(2.0, 0.0),
-                        max_iterations: 4,
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-            "sigma.high",
-            0.0,
-        ),
-        // One pass is the median clip alone: the line is never fitted.
-        (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::LinearFit(LinearFitClipConfig {
-                        sigma: SigmaBounds::symmetric(3.0),
-                        max_iterations: 1,
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-            "max_iterations",
-            1.0,
         ),
         (
             StackConfig {

@@ -110,7 +110,7 @@ impl Pass<'_> {
     }
 
     /// The sigma-clip step: a band about the median. The first pass scales it by the MAD σ of every
-    /// sample; a later one by [`Self::rank_fit`]'s σ, because the window it measures is what the
+    /// sample; a later one by [`Self::rank_sigma`]'s σ, because the window it measures is what the
     /// earlier passes left, whose tails they cut: its own MAD, scaled as a complete sample, would
     /// shrink at every pass and reject clean samples at several times the Gaussian tail share.
     pub(super) fn clip_about_median(
@@ -123,18 +123,17 @@ impl Pass<'_> {
         } else {
             Spread {
                 centre: Spread::median_of_sorted(self.samples()),
-                sigma: self.rank_fit(scores).sigma,
+                sigma: self.rank_sigma(scores),
             }
         };
         self.keep(bounds, spread.centre, self.floored(spread))
     }
 
-    /// The least-squares line through the kept samples against their normal scores among all of
-    /// the pixel's samples: the intercept is the centre and the slope the σ. The scores are of the
-    /// full count, so the window's ranks place it where it sits in the whole sample, and a window
+    /// The slope of the least-squares line through the kept samples against their normal scores
+    /// among all of the pixel's samples, which is their σ. The scores are of the full count, so the window's ranks place it where it sits in the whole sample, and a window
     /// whose tails a pass cut still measures the σ of the whole. Sums run in f64 about the means,
     /// so neither cancels.
-    pub(super) fn rank_fit(&self, scores: &mut NormalScores) -> Spread {
+    pub(super) fn rank_sigma(&self, scores: &mut NormalScores) -> f32 {
         debug_assert!(
             self.sorted.is_sorted(),
             "ranks are read only where no per-sample band reordered the samples"
@@ -152,11 +151,7 @@ impl Pass<'_> {
             score_squares += score * score;
             products += score * (f64::from(sample) - sample_mean);
         }
-        let slope = products / score_squares;
-        Spread {
-            centre: (sample_mean - slope * score_mean) as f32,
-            sigma: slope as f32,
-        }
+        (products / score_squares) as f32
     }
 
     /// The sigma-clip step in units of each sample's own noise model at the median, as IRAF

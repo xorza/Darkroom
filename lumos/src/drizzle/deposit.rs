@@ -2,7 +2,6 @@
 
 use imaginarium::ChannelLayout;
 
-use crate::combine::normalization::planned_normalization::SetCoverage;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::frame::{Frame, Samples};
@@ -45,15 +44,6 @@ impl Deposit {
         match self {
             Self::Channels(_) => 1,
             Self::Mosaic(mosaic) => mosaic.color_count(),
-        }
-    }
-
-    /// Where the frames of this deposit cover the output: in every channel at once, or each channel
-    /// at the pixels its own color's photosites reached.
-    pub(super) const fn set_coverage(self) -> SetCoverage {
-        match self {
-            Self::Channels(_) => SetCoverage::Common,
-            Self::Mosaic(_) => SetCoverage::PerChannel,
         }
     }
 

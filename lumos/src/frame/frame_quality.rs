@@ -26,7 +26,7 @@ use crate::image::flags::quality_flags::QualityFlags;
 /// `registration::resample::frame_sampler` establishes that and
 /// `ingest::frame_check::FrameCheck::quality_pair` holds caller-supplied planes to it, because the
 /// combine leans on it: a sample that clears the coverage floor is guaranteed a positive
-/// confidence to divide its noise by, and `SlotPlanes::noise_variance` a non-zero one too.
+/// confidence to divide its noise by.
 #[derive(Debug, Clone)]
 pub(crate) enum FrameQuality<P> {
     /// No quality planes: a frame never warped whose source declared every pixel measured, which
@@ -103,17 +103,6 @@ impl<P> FrameQuality<P> {
 }
 
 impl<P> FrameQuality<P> {
-    /// The factor the frame's noise is divided by at each pixel of `channel` — a warp's
-    /// interpolation confidence, a drizzle's Kish size — or `None` for a frame that carries no such
-    /// plane.
-    pub(crate) fn confidence(&self, channel: usize) -> Option<&P> {
-        match self {
-            Self::None | Self::Mask { .. } => None,
-            Self::Planes { confidence, .. } => Some(confidence),
-            Self::Drizzled { .. } => self.drops(channel).map(|drops| &drops.confidence),
-        }
-    }
-
     /// A drizzled frame's drops in `channel`; `None` for another form.
     ///
     /// # Panics
@@ -272,6 +261,16 @@ pub(crate) mod internals {
             match self {
                 Self::None | Self::Mask { .. } | Self::Drizzled { .. } => None,
                 Self::Planes { coverage, .. } => Some(coverage),
+            }
+        }
+
+        /// The factor the frame's noise is divided by at each pixel of `channel`, or `None` for a
+        /// frame that carries no such plane.
+        pub(crate) fn confidence(&self, channel: usize) -> Option<&P> {
+            match self {
+                Self::None | Self::Mask { .. } => None,
+                Self::Planes { confidence, .. } => Some(confidence),
+                Self::Drizzled { .. } => self.drops(channel).map(|drops| &drops.confidence),
             }
         }
     }

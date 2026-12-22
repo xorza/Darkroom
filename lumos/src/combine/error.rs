@@ -27,8 +27,9 @@ pub enum StackError {
     #[error("cancelled")]
     Cancelled,
 
-    #[error("registered frames have no pixels with common valid warp support")]
-    NoCommonCoverage,
+    /// A normalization fits each frame to the set's reference over the pixels both measured.
+    #[error("frame {idx} shares no measured pixel with the reference frame")]
+    NoCommonCoverage { idx: usize },
 
     /// Multiplicative normalization divides by each frame's median, and this one is not positive.
     #[error(
@@ -109,6 +110,7 @@ impl StackError {
                 spread,
                 noise,
             },
+            Self::NoCommonCoverage { idx } => Self::NoCommonCoverage { idx: inputs[idx] },
             Self::NoNoiseToWeigh { idx } => Self::NoNoiseToWeigh { idx: inputs[idx] },
             Self::UnknownGain { idx } => Self::UnknownGain { idx: inputs[idx] },
             Self::PlaneDimensionMismatch {
@@ -127,7 +129,6 @@ impl StackError {
             | Self::FrameStore(_)
             | Self::NoFrames
             | Self::Cancelled
-            | Self::NoCommonCoverage
             | Self::ImageLoad(_)) => error,
         }
     }
@@ -221,8 +222,12 @@ mod tests {
             StackError::NoNoiseToWeigh { idx: 3 }
         ));
         assert!(matches!(
-            StackError::NoCommonCoverage.renumbered(&inputs),
-            StackError::NoCommonCoverage
+            StackError::NoCommonCoverage { idx: 2 }.renumbered(&inputs),
+            StackError::NoCommonCoverage { idx: 5 }
+        ));
+        assert!(matches!(
+            StackError::NoFrames.renumbered(&inputs),
+            StackError::NoFrames
         ));
     }
 
@@ -265,8 +270,8 @@ mod tests {
         let err = StackError::NoFrames;
         assert_eq!(err.to_string(), "no frames provided");
         assert_eq!(
-            StackError::NoCommonCoverage.to_string(),
-            "registered frames have no pixels with common valid warp support"
+            StackError::NoCommonCoverage { idx: 3 }.to_string(),
+            "frame 3 shares no measured pixel with the reference frame"
         );
     }
 

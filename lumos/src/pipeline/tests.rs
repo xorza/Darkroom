@@ -1379,7 +1379,7 @@ fn combine_failures_arrive_on_one_path() {
         AlignStackError::NoFrames
     ));
     assert!(matches!(
-        AlignStackError::from(StackError::NoCommonCoverage),
-        AlignStackError::Stack(StackError::NoCommonCoverage)
+        AlignStackError::from(StackError::NoCommonCoverage { idx: 1 }),
+        AlignStackError::Stack(StackError::NoCommonCoverage { idx: 1 })
     ));
 }

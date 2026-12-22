@@ -187,7 +187,7 @@ fn all_rejection_methods_remove_outliers() {
         inject_spike(&mut sims[f], USizeVec2::new(x, y), 1.0);
     }
 
-    let configs: [(&str, StackConfig); 6] = [
+    let configs: [(&str, StackConfig); 5] = [
         (
             "sigma_clip",
             StackConfig {
@@ -201,15 +201,6 @@ fn all_rejection_methods_remove_outliers() {
             "winsorized",
             StackConfig {
                 combine: Combine::winsorized(2.5),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "linear_fit",
-            StackConfig {
-                combine: Combine::linear_fit(2.5),
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
                 ..StackConfig::light()

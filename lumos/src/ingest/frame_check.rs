@@ -84,7 +84,7 @@ impl FrameCheck<'_> {
     ///
     /// That agreement, `support == 0` exactly where `confidence == 0` (the invariant
     /// [`FrameQuality`] documents), lets the combine gate a sample on support and divide its noise
-    /// by a positive confidence, and keeps `SlotPlanes::noise_variance`'s reciprocal finite. This
+    /// by a positive confidence. This
     /// is where caller-supplied and spilled planes are held to it, in one walk over the pair.
     fn quality_pair(
         self,

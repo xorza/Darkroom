@@ -1,13 +1,18 @@
 //! [`RejectedMean`]: a pixel's samples rejected, then averaged, or combined by the small-sample
 //! fallback at a pixel too few frames reached.
 
+use std::ops::Range;
+
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::pixel_samples::PixelSamples;
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
+use crate::combine::rejection::end_counts::EndCounts;
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::combine::rejection::sorted_samples::SortedSamples;
 use crate::combine::stack_config::small_n::{Fallback, SmallN};
 use crate::math::sum;
+use crate::stack_product::PixelQuality;
 
 /// What a [`Combine::RejectedMean`](crate::Combine::RejectedMean) reduces each pixel to: its
 /// samples rejected by `rejection`, which keeps at least `min_survivors`, then averaged by their
@@ -30,7 +35,10 @@ impl RejectedMean {
     /// is multiplied by `tv`, and the dispersion, whose survivors scatter as a Gaussian truncated
     /// to the band, `σ²·tv`, by `1/tv²`. At ±2.5σ `tv` is 0.911, and ten frames' planes read 6%
     /// and 12.5% low without it; the correction is asymptotic and overstates them a little at so
-    /// few, the conservative side.
+    /// few, the conservative side. A trim's planes state the trimmed mean's variance: the model's
+    /// by [`TrimScratch::variance_ratio`], the scatter's by [`trimmed_dispersion`].
+    ///
+    /// [`TrimScratch::variance_ratio`]: crate::combine::rejection::scratch_buffers::TrimScratch::variance_ratio
     ///
     /// Only the mean is weighted; the rejection decides survivors from the values alone, as
     /// `ImageIntegration`, Siril and DSS do. It also keeps GESD a valid test: its critical values
@@ -63,6 +71,7 @@ impl RejectedMean {
                     ..sample
                 };
             }
+            let min_survivors = rejection.survivor_floor(count, min_survivors);
             if count <= min_survivors {
                 return mean_of_all(&samples, quality);
             }
@@ -74,21 +83,69 @@ impl RejectedMean {
             scratch
                 .weights
                 .extend(poss.iter().map(|&pos| samples.weights[pos as usize]));
-            let value = sum::weighted_mean_f32(&scratch.sorted.values()[window], &scratch.weights);
-            match quality {
+            let rejected = EndCounts {
+                low: window.start,
+                high: count - window.end,
+            };
+            let value =
+                sum::weighted_mean_f32(&scratch.sorted.values()[window.clone()], &scratch.weights);
+            let sample = match quality {
                 SampleQuality::Measured => {
                     let mut sample = CombinedSample::from_survivors(
                         value,
                         &samples,
                         poss.iter().map(|&pos| pos as usize),
                     );
-                    sample.inverse_variance *= inverse_variance_correction;
-                    sample.dispersion *= dispersion_correction;
+                    if let Rejection::Trim(_) = rejection {
+                        let ratio = scratch.methods.trim.variance_ratio(rejected, count);
+                        sample.inverse_variance =
+                            (f64::from(sample.inverse_variance) / ratio) as f32;
+                        sample.dispersion =
+                            trimmed_dispersion(&scratch.sorted, window, samples.weights);
+                    } else {
+                        sample.inverse_variance *= inverse_variance_correction;
+                        sample.dispersion *= dispersion_correction;
+                    }
                     sample
                 }
                 SampleQuality::ValueOnly => CombinedSample::value_only(value),
-            }
+            };
+            CombinedSample { rejected, ..sample }
         }
+    }
+}
+
+/// The variance of the mean of `sorted`'s samples in `kept`, `weights` by gather position, as the
+/// samples' scatter shows it: Tukey and McLaughlin's `S²/((h − 1)·Σw)` over the `h` kept (1963),
+/// `S²` the weighted squares of every sample about their mean, each trimmed one moved to the nearest
+/// kept. The kept samples' own scatter leaves out the tails the trim took, and reads 37 to 45% low.
+/// NaN for one kept sample, whose scatter says nothing.
+fn trimmed_dispersion(sorted: &SortedSamples, kept: Range<usize>, weights: &[f32]) -> f32 {
+    let values = sorted.values();
+    let (low, high) = (values[kept.start], values[kept.end - 1]);
+    let winsorized = || {
+        values.iter().zip(sorted.poss()).map(|(&value, &pos)| {
+            (
+                f64::from(value.clamp(low, high)),
+                f64::from(weights[pos as usize]),
+            )
+        })
+    };
+    let (total, sum) = winsorized().fold((0.0, 0.0), |(total, sum), (value, weight)| {
+        (total + weight, sum + weight * value)
+    });
+    let mean = sum / total;
+    let squares: f64 = winsorized()
+        .map(|(value, weight)| weight * (value - mean) * (value - mean))
+        .sum();
+    let kept_weight: f64 = sorted.poss()[kept.clone()]
+        .iter()
+        .map(|&pos| f64::from(weights[pos as usize]))
+        .sum();
+    if kept.len() > 1 && kept_weight > 0.0 {
+        (squares / ((kept.len() - 1) as f64 * kept_weight)) as f32
+    } else {
+        PixelQuality::UNMEASURED.dispersion
     }
 }
 

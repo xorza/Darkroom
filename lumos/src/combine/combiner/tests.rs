@@ -197,9 +197,9 @@ fn median_quality_uses_equal_weights_and_has_no_variance() {
             },
         ),
         (
-            "linear fit",
+            "trim",
             StackConfig {
-                combine: Combine::linear_fit(3.0),
+                combine: Combine::trim(10.0),
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
                 ..StackConfig::light()

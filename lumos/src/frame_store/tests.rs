@@ -10,6 +10,7 @@ use imaginarium::PlanarImage;
 
 use crate::image::cfa::mosaic_plane::MosaicPlane;
 
+use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::frame_read::frame_gate::FrameGate;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
@@ -181,7 +182,7 @@ fn an_unwarped_frames_nulls_become_the_pair_the_combine_gates_on() {
     let quality = FrameQuality::<Buffer2<f32>>::for_unwarped(image.flag_counts());
     assert_eq!(quality.mask(), Some(QualityFlags::NO_DATA));
     let frame = StoredFrame::from_memory(image.clone(), quality, Admitted::measure(&image));
-    let gate = FrameGate::of(&frame, 0, 0..4);
+    let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&frame, 0..4), 0);
     assert_eq!(
         (0..4)
             .map(|idx| gate.sample(idx).map(|sample| sample.confidence))

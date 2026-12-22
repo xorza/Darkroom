@@ -33,9 +33,9 @@ impl Default for SigmaClipConfig {
 }
 
 impl SigmaClipConfig {
-    /// 2.5σ either side, for at most 3 passes, in the robust unit.
+    /// 3σ either side, for at most 3 passes, in the robust unit.
     pub const DEFAULT: Self = Self {
-        sigma: SigmaBounds::symmetric(2.5),
+        sigma: SigmaBounds::symmetric(3.0),
         max_iterations: 3,
         scale: RejectionScale::Robust,
     };

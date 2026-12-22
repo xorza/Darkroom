@@ -9,8 +9,7 @@ use crate::math::normal;
 /// How far either side of the reference a value may sit before it is rejected, in units of the
 /// spread estimate.
 ///
-/// Sigma clipping, winsorized clipping and linear-fit clipping all reject on this same asymmetric
-/// band and differ only in what they take as the reference and the spread, so the pair travels as
+/// Sigma clipping and winsorized clipping reject on this same asymmetric band and differ only in what they take as the reference and the spread, so the pair travels as
 /// one value, which also stops a low threshold reaching a rejector as its high one: two bare `f32`
 /// parameters in a row can be swapped silently.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -1,12 +1,13 @@
 //! What one reduced pixel carries out of the combine, and the buffers that get it there.
 
+use crate::combine::rejection::end_counts::EndCounts;
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::scratch_pool::Scratch;
 
 /// The flags a combine leaves a sample out for, while enough unflagged samples remain: each says
-/// the value is not the photosite's own measurement.
+/// the value is not the photosite's own measurement. Saturation says it is a lower bound of it.
 const SOFT_EXCLUDED: QualityFlags = QualityFlags::SATURATED
     .union(QualityFlags::DEFECT)
     .union(QualityFlags::COSMIC_RAY)
@@ -82,12 +83,13 @@ fn fit_column<T: Clone + Default>(column: &mut Vec<T>, len: usize) {
 }
 
 /// What a combine counts for its [`RunReport`](crate::RunReport): the flagged samples it left out,
-/// those it had to keep, and the pixels the small-sample fallback took. Each row task counts its
-/// own and the rows fold together.
+/// those it kept, those the rejection took from either end, and the pixels the small-sample fallback
+/// took. Each row task counts its own and the rows fold together.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct RowTallies {
     pub(super) excluded: FlagCounts,
     pub(super) kept: FlagCounts,
+    pub(super) rejected: EndCounts,
     pub(super) small_n_fallback_pixels: u64,
 }
 
@@ -97,6 +99,7 @@ impl RowTallies {
         Self {
             excluded: self.excluded.merged(other.excluded),
             kept: self.kept.merged(other.kept),
+            rejected: self.rejected.merged(other.rejected),
             small_n_fallback_pixels: self.small_n_fallback_pixels + other.small_n_fallback_pixels,
         }
     }
@@ -118,35 +121,47 @@ impl GatheredSamples<'_> {
     /// the rest in order with everything gathered beside them, when at least `min_survivors`
     /// unflagged samples remain; otherwise keep every sample. Returns how many samples stay at the
     /// front, and counts each flagged sample in `tallies` as left out or as kept.
+    ///
+    /// A sample whose only such flag is saturation is a lower bound. Above the weighted mean of the
+    /// unflagged ones it stays: they are the samples that happened to read low, and the mean of them
+    /// alone is further from the signal than the bound is. At or below that mean it says nothing
+    /// and leaves.
     pub(super) fn leave_out_flagged(
         &mut self,
         count: usize,
         min_survivors: usize,
         tallies: &mut RowTallies,
     ) -> usize {
-        let flagged = self.sample_flags[..count]
-            .iter()
-            .filter(|&&byte| QualityFlags::from_byte(byte).intersects(SOFT_EXCLUDED))
-            .count();
-        if flagged == 0 {
+        let soft = |byte: u8| QualityFlags::from_byte(byte).intersection(SOFT_EXCLUDED);
+        let mut clean = 0;
+        let mut weight = 0.0f64;
+        let mut weighted = 0.0f64;
+        for idx in 0..count {
+            if soft(self.sample_flags[idx]) == QualityFlags::default() {
+                clean += 1;
+                let sample_weight = f64::from(self.eff_weights[idx]);
+                weight += sample_weight;
+                weighted += sample_weight * f64::from(self.values[idx]);
+            }
+        }
+        if clean == count {
             return count;
         }
-        if count - flagged < min_survivors {
+        if clean < min_survivors {
             for &byte in &self.sample_flags[..count] {
-                tallies
-                    .kept
-                    .tally(QualityFlags::from_byte(byte).intersection(SOFT_EXCLUDED));
+                tallies.kept.tally(soft(byte));
             }
             return count;
         }
+        let clean_mean = weighted / weight;
         let mut write = 0;
         for read in 0..count {
-            let sample_flags = QualityFlags::from_byte(self.sample_flags[read]);
-            if sample_flags.intersects(SOFT_EXCLUDED) {
-                tallies
-                    .excluded
-                    .tally(sample_flags.intersection(SOFT_EXCLUDED));
-            } else {
+            let flags = soft(self.sample_flags[read]);
+            let bound = flags == QualityFlags::SATURATED;
+            if flags == QualityFlags::default()
+                || (bound && f64::from(self.values[read]) > clean_mean)
+            {
+                tallies.kept.tally(flags);
                 self.values[write] = self.values[read];
                 self.eff_weights[write] = self.eff_weights[read];
                 self.sample_flags[write] = self.sample_flags[read];
@@ -154,6 +169,8 @@ impl GatheredSamples<'_> {
                 self.noise_sky[write] = self.noise_sky[read];
                 self.noise_per_unit[write] = self.noise_per_unit[read];
                 write += 1;
+            } else {
+                tallies.excluded.tally(flags);
             }
         }
         write

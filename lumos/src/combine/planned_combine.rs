@@ -6,7 +6,7 @@ use imaginarium::PlanarDesc;
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::sample::CombineScratch;
 use crate::combine::normalization::Normalization;
-use crate::combine::normalization::planned_normalization::{PlannedNormalization, SetCoverage};
+use crate::combine::normalization::planned_normalization::PlannedNormalization;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::memory::stage::{Stage, Units};
 use crate::stack_product::quality_planes::QualityPlanes;
@@ -19,20 +19,22 @@ pub(crate) struct PlannedCombine {
 }
 
 /// The frames a planned combine reads: `count` frames of `desc` stored in `layout`, read in
-/// `slots`, covering the pixels as `coverage` says, on `workers`.
+/// `slots`, their coverage told in `coverage_planes`, on `workers`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlannedFrames {
     pub(crate) count: usize,
     pub(crate) desc: PlanarDesc,
     pub(crate) layout: StoredLayout,
     pub(crate) slots: Slots,
-    pub(crate) coverage: SetCoverage,
+    /// One for frames that cover a pixel in every channel at once, one a channel for frames each
+    /// channel of which has its own rule.
+    pub(crate) coverage_planes: usize,
     pub(crate) workers: usize,
 }
 
 impl PlannedCombine {
     /// The normalization and the combine of `frames`, each kept at `kept`. The combine is the
-    /// [`CombineCost`] of a coverage plane (one per channel when channels have their own rule), the
+    /// [`CombineCost`] of the coverage planes, the
     /// flag plane and every frame in its layout: an upper bound for frames that carry no quality
     /// planes or flags.
     pub(crate) fn stages(self, frames: PlannedFrames, kept: usize) -> [Stage; 2] {
@@ -41,14 +43,9 @@ impl PlannedCombine {
             desc,
             layout,
             slots,
-            coverage,
+            coverage_planes,
             workers,
         } = frames;
-        let coverage_planes = usize::from(self.quality.coverage)
-            * match coverage {
-                SetCoverage::Common => 1,
-                SetCoverage::PerChannel => desc.channel_count(),
-            };
         [
             Stage {
                 kept_bytes: kept,
@@ -57,7 +54,6 @@ impl PlannedCombine {
                     desc,
                     slots,
                     normalization: self.normalization,
-                    coverage,
                     threads: workers,
                 }
                 .heap_bytes(),
@@ -67,7 +63,7 @@ impl PlannedCombine {
             CombineCost {
                 desc,
                 quality: self.quality,
-                coverage_planes,
+                coverage_planes: usize::from(self.quality.coverage) * coverage_planes,
                 flag_planes: 1,
                 frame_pixel_bytes: count * layout.pixel_bytes(),
                 frame_count: count,

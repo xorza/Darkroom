@@ -22,7 +22,7 @@ use crate::combine::measured_set::output_planes::{OutputPlanes, QualityRows};
 use crate::combine::measured_set::row_gather::RowGather;
 use crate::combine::measured_set::sample::{CombineScratch, RowTallies};
 use crate::combine::measured_set::sample_noise::SampleNoise;
-use crate::combine::normalization::slot_planes::SlotPlanes;
+use crate::combine::normalization::norm_fit::NormFit;
 use crate::combine::normalization::{FrameNorm, Normalization};
 use crate::combine::planned_combine::CombineCost;
 use crate::combine::reducer::combined_sample::CombinedSample;
@@ -93,15 +93,13 @@ impl MeasuredSet {
     /// `set`, its norms measured under `normalization`.
     pub(super) fn new(set: StoredSet, normalization: Normalization) -> Result<Self, StackError> {
         let slots = Slots::of_frames(set.frames(), set.desc());
-        let norms = FrameNorm::measure(
-            SlotPlanes {
-                frames: set.frames(),
-                desc: set.desc(),
-                slots,
-                cancel: set.cancel(),
-            },
-            normalization,
-        )?;
+        let norms = NormFit {
+            frames: set.frames(),
+            reference: set.reference(),
+            slots,
+            cancel: set.cancel(),
+        }
+        .norms(normalization)?;
         Ok(Self { set, slots, norms })
     }
 
@@ -317,6 +315,8 @@ impl MeasuredSet {
                 combine: CombineReport {
                     excluded_samples: tallies.excluded,
                     kept_flagged_samples: tallies.kept,
+                    rejected_low: tallies.rejected.low as u64,
+                    rejected_high: tallies.rejected.high as u64,
                     small_n_fallback_pixels: tallies.small_n_fallback_pixels,
                     variance_bg_only: planes.inverse_variance
                         && noise.is_some_and(|noise| noise.first_without_gain().is_some()),

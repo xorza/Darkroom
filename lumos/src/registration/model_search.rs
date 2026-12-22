@@ -176,10 +176,9 @@ impl ModelSearch<'_> {
                 }
             })
             .collect();
-        let best = scores.iter().enumerate().fold(
-            0,
-            |best, (i, &score)| if score < scores[best] { i } else { best },
-        );
+        let best = (0..scores.len())
+            .min_by(|&a, &b| scores[a].total_cmp(&scores[b]))
+            .expect("the fits that failed returned before");
         tracing::debug!(?scores, chosen = ?fitted[best].0.transform_type(), "Auto chose by GRIC");
         Ok(fitted.swap_remove(best).1)
     }

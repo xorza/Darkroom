@@ -14,7 +14,6 @@ use crate::combine::reducer::pixel_samples::{NoiseCols, PixelSamples};
 use crate::combine::reducer::rejected_mean::RejectedMean;
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
-use crate::combine::rejection::linear_fit_clip_config::LinearFitClipConfig;
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
 use crate::combine::rejection::trim_config::TrimConfig;
 use crate::combine::stack_config::DEFAULT_MIN_SURVIVORS;
@@ -31,14 +30,10 @@ const FULL_WELL_E: f32 = 50_000.0;
 const READ_NOISE_E: f32 = 3.0;
 
 /// Every rejection the configuration offers, at the settings a user starts from, and its name.
-pub(crate) fn rejections() -> [(&'static str, Rejection); 5] {
+pub(crate) fn rejections() -> [(&'static str, Rejection); 4] {
     [
-        ("sigma_clip", Rejection::sigma_clip(2.5)),
+        ("sigma_clip", Rejection::sigma_clip(3.0)),
         ("winsorized", Rejection::winsorized(3.0)),
-        (
-            "linear_fit",
-            Rejection::LinearFit(LinearFitClipConfig::default()),
-        ),
         ("trim", Rejection::Trim(TrimConfig::default())),
         ("gesd", Rejection::gesd()),
     ]

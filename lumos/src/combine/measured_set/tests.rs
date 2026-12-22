@@ -560,29 +560,46 @@ fn coverage_decides_which_frames_reach_each_pixel() {
 }
 
 /// A flagged sample is left out while `min_survivors` (3) unflagged samples remain at its pixel,
-/// and kept otherwise. Ten frames, no rejection, three pixels:
-/// - pixel 0: frames 0..3 saturated at 1.0, the rest 0.25 — the mean of the seven is 0.25;
-/// - pixel 1: every frame saturated at 1.0 — all are kept, and the stack's pixel is flagged;
-/// - pixel 2: frames 0..8 saturated at 0.5, two clean at 0.25 — two is below three, so all ten
-///   stay: (8 × 0.5 + 2 × 0.25) / 10 = 0.45, flagged.
+/// and kept otherwise; a saturated one, a lower bound, also stays above the mean of the unflagged.
+/// Ten frames, no rejection, the first of them flagged at each pixel:
+/// - pixel 0: three saturated at 1, seven clean at 0.25: the bounds stay, (3 + 7 × 0.25)/10 =
+///   0.475, and the stack's pixel is flagged;
+/// - pixel 1: every frame saturated at 1: all are kept, flagged;
+/// - pixel 2: eight saturated at 0.5, two clean at 0.25: two is below three, so all ten stay,
+///   (8 × 0.5 + 2 × 0.25)/10 = 0.45, flagged;
+/// - pixel 3: four saturated at 1, six clean at 0.9: (4 + 6 × 0.9)/10 = 0.94, flagged;
+/// - pixel 4: five saturated at 1, five clean at 2: a bound below what the others measured says
+///   nothing, so 2, unflagged; and pixel 5 the same at the clean mean itself, 1;
+/// - pixel 6: four saturated defects at 1, six clean at 0.25: a defect bounds nothing, so 0.25,
+///   unflagged.
 ///
-/// The report counts the 3 left out, and the 10 + 8 kept.
+/// The report counts the 5 + 5 + 4 left out, and the 3 + 10 + 8 + 4 kept.
 #[test]
 fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
-    let desc = PlanarDesc::new((3, 1), ChannelLayout::Mono);
+    let saturated = QualityFlags::SATURATED;
+    let sites = [
+        (3, saturated, 1.0, 0.25),
+        (10, saturated, 1.0, 0.0),
+        (8, saturated, 0.5, 0.25),
+        (4, saturated, 1.0, 0.9),
+        (5, saturated, 1.0, 2.0),
+        (5, saturated, 1.0, 1.0),
+        (4, saturated.union(QualityFlags::DEFECT), 1.0, 0.25),
+    ];
+    let desc = PlanarDesc::new((sites.len(), 1), ChannelLayout::Mono);
     let frames: Vec<StackFrame> = (0..10)
         .map(|frame| {
-            let saturated = [frame < 3, true, frame < 8];
-            let values = [
-                if saturated[0] { 1.0 } else { 0.25 },
-                1.0,
-                if saturated[2] { 0.5 } else { 0.25 },
-            ];
+            let values = sites.map(
+                |(count, _, flagged, clean)| {
+                    if frame < count { flagged } else { clean }
+                },
+            );
             let mut image = LinearImage::from_interleaved(desc, values.to_vec());
             image.metadata.derived.set_saturation_flagged(true);
             image.set_flags(PixelFlags::from_fn(desc.size(), |idx| {
-                if saturated[idx] {
-                    QualityFlags::SATURATED
+                let (count, flags, ..) = sites[idx];
+                if frame < count {
+                    flags
                 } else {
                     QualityFlags::default()
                 }
@@ -598,23 +615,23 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
     };
     let product = combine(frames, &config).unwrap();
     let pixels = product.image.channel(0).pixels();
-    assert_eq!(pixels[0], 0.25);
-    assert_eq!(pixels[1], 1.0);
-    assert_close!(pixels[2], 0.45, f32::EPSILON);
+    for (&pixel, expected) in pixels.iter().zip([0.475, 1.0, 0.45, 0.94, 2.0, 1.0, 0.25]) {
+        assert_close!(pixel, expected, f32::EPSILON);
+    }
 
     assert!(product.image.metadata.derived.saturation_flagged());
     let flags = product.image.flags().unwrap();
-    let saturated: Vec<bool> = (0..3)
+    let saturated: Vec<bool> = (0..sites.len())
         .map(|idx| flags.at(idx).intersects(QualityFlags::SATURATED))
         .collect();
-    assert_eq!(saturated, [false, true, true]);
+    assert_eq!(saturated, [true, true, true, true, false, false, false]);
     assert_eq!(
         product
             .report
             .combine
             .excluded_samples
             .count(QualityFlags::SATURATED),
-        3
+        14
     );
     assert_eq!(
         product
@@ -622,7 +639,7 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
             .combine
             .kept_flagged_samples
             .count(QualityFlags::SATURATED),
-        18
+        25
     );
     assert_eq!(
         product
@@ -632,6 +649,31 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
             .count(QualityFlags::COSMIC_RAY),
         0
     );
+}
+
+/// The report counts what the rejection took from either end: of ten samples of σ 1, eight within
+/// ±1 of 100, the one at −50σ and the one at +50σ; and at a pixel of two high ones, both.
+#[test]
+fn the_report_counts_the_rejected_samples_of_either_end() {
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
+    let frames: Vec<StackFrame> = (0..10)
+        .map(|frame| {
+            let clean = 99.0 + (frame % 5) as f32 * 0.5;
+            let values = match frame {
+                0 => vec![50.0, 150.0],
+                1 => vec![150.0, 150.0],
+                _ => vec![clean; 2],
+            };
+            with_noise(LinearImage::from_interleaved(desc, values).into(), 1.0)
+        })
+        .collect();
+    let config = StackConfig {
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    };
+    let report = combine(frames, &config).unwrap().report.combine;
+    assert_eq!((report.rejected_low, report.rejected_high), (1, 3));
 }
 
 /// A star core that saturates in every frame of a registered stack keeps its clipped value: the

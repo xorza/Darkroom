@@ -11,15 +11,15 @@ use lumos::{
     FitsChecksumState, FitsCubeInterpretation, FitsDataMax, FitsFloatScale, FitsHduProvenance,
     FitsHduSelector, FitsLoadConfig, FitsTransferProvenance, FlagCounts, FrameRegistration,
     FrameStoreError, FwhmConfig, GesdConfig, ImageMetadata, IngestConfig, InterpolationMethod,
-    InvalidConfigField, LightOutcome, LinearFitClipConfig, LinearImage, LinearModel, LoadCtx,
-    MarkesteijnPasses, MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice,
-    Normalization, NullPolicy, ObservationHeader, Pedestal, ProgressMonitor,
-    QualityFilterDiagnostics, QualityMap, QualityPlanes, RansacConfig, Registrar,
-    RegistrationCatalog, RegistrationConfig, RegistrationError, RegistrationMatchingConfig,
-    Rejection, RunReport, SampleDomain, ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN,
-    SourceProvenance, StackConfig, StackError, StackProduct, StarDetectionConfig, StarDetector,
-    StarField, StarMatch, Transform, TransformModel, TransformType, TriangleConfig, TrimConfig,
-    WarpConfig, WarpTransform, WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
+    InvalidConfigField, LightOutcome, LinearImage, LinearModel, LoadCtx, MarkesteijnPasses,
+    MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Normalization, NullPolicy,
+    ObservationHeader, Pedestal, ProgressMonitor, QualityFilterDiagnostics, QualityMap,
+    QualityPlanes, RansacConfig, Registrar, RegistrationCatalog, RegistrationConfig,
+    RegistrationError, RegistrationMatchingConfig, Rejection, RunReport, SampleDomain, ScaleOrigin,
+    SigmaClipConfig, SipConfig, SipOrder, SmallN, SourceProvenance, StackConfig, StackError,
+    StackProduct, StarDetectionConfig, StarDetector, StarField, StarMatch, Transform,
+    TransformModel, TransformType, TriangleConfig, TrimConfig, WarpConfig, WarpTransform,
+    WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
 };
 
 #[test]
@@ -86,10 +86,9 @@ fn file_loading_policy_is_available_from_the_crate_root() {
 
 #[test]
 fn stacking_configuration_types_are_available_from_the_crate_root() {
-    let _: [Rejection; 5] = [
+    let _: [Rejection; 4] = [
         Rejection::SigmaClip(SigmaClipConfig::default()),
         Rejection::Winsorized(WinsorizedClipConfig::default()),
-        Rejection::LinearFit(LinearFitClipConfig::default()),
         Rejection::Trim(TrimConfig::default()),
         Rejection::Gesd(GesdConfig::default()),
     ];
@@ -365,6 +364,8 @@ fn stacking_outputs_and_relationships_use_named_public_types() {
             combine: CombineReport {
                 excluded_samples: FlagCounts::default(),
                 kept_flagged_samples: FlagCounts::default(),
+                rejected_low: 0,
+                rejected_high: 0,
                 small_n_fallback_pixels: 0,
                 variance_bg_only: true,
             },

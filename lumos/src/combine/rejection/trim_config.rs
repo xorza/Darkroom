@@ -1,5 +1,6 @@
 //! Trimming: drop a fixed share of the sorted samples from each end, and average the rest.
 
+use crate::combine::rejection::end_counts::EndCounts;
 use crate::combine::rejection::pass::{Narrowing, Pass, Proposal};
 use crate::combine::rejection::percent;
 use crate::combine::rejection::scratch_buffers::MethodScratch;
@@ -9,8 +10,10 @@ use crate::math::statistics::spread::Spread;
 
 /// Configuration for a trimmed mean.
 ///
-/// Drops `⌊p·n/100⌋` samples from each end of the `n` sorted samples. It measures no spread, so it
-/// works on stacks too small to estimate one from, but it drops samples from a clean pixel too.
+/// Drops `⌊p·n/100⌋` samples from each end of the `n` sorted samples, and from three samples up at
+/// least one from an end asked for any share, so a short stack does not become the plain mean. It
+/// measures no spread, so it works on stacks too small to estimate one from, but it drops samples
+/// from a clean pixel too.
 /// Siril's percentile clipping is a different method: it rejects by the deviation from the median.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrimConfig {
@@ -39,13 +42,6 @@ impl TrimBounds {
     }
 }
 
-/// How many samples a [`TrimConfig`] drops from each end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TrimCounts {
-    pub(crate) low: usize,
-    pub(crate) high: usize,
-}
-
 impl Default for TrimConfig {
     fn default() -> Self {
         Self::DEFAULT
@@ -71,17 +67,23 @@ impl TrimConfig {
         ConfigField::new("percent.low + percent.high", total).must_be("below 100", total < 100.0)
     }
 
-    pub(crate) fn counts(self, n: usize) -> TrimCounts {
-        TrimCounts {
-            low: percent::share_of(self.percent.low, n),
-            high: percent::share_of(self.percent.high, n),
+    /// The samples dropped from each end of `n`, together fewer than `n`: validation holds the
+    /// shares to 50% each and below 100% together, and one more on an end whose share floors to
+    /// none stays below `n` from three up.
+    pub(crate) fn counts(self, n: usize) -> EndCounts {
+        let of = |percent: f32| {
+            let least = usize::from(n >= 3 && percent > 0.0);
+            percent::share_of(percent, n).max(least)
+        };
+        EndCounts {
+            low: of(self.percent.low),
+            high: of(self.percent.high),
         }
     }
 
-    /// The trim, over the whole window: one pass. Validation holds the shares below 100% together,
-    /// so the counts leave at least one sample; the driver raises that to its minimum.
+    /// The trim, over the whole window: one pass. The driver raises what it leaves to its minimum.
     pub(crate) fn narrow(self, pass: &Pass<'_>, _: &mut MethodScratch) -> Narrowing {
-        let TrimCounts { low, high } = self.counts(pass.window.len());
+        let EndCounts { low, high } = self.counts(pass.window.len());
         debug_assert!(low + high < pass.window.len());
         Narrowing::Window(Proposal {
             window: pass.window.start + low..pass.window.end - high,

@@ -113,7 +113,7 @@ impl DrizzleShape {
                     desc: output,
                     layout: drizzled,
                     slots: Slots::new(None, output.channel_count()),
-                    coverage: deposit.set_coverage(),
+                    coverage_planes: deposit.weight_planes(),
                     workers,
                 },
                 kept,

@@ -1,12 +1,9 @@
 //! [`FrameGate`]: where the combine gathers one frame's samples over a chunk, and at what
 //! confidence.
 
-use std::ops::Range;
-
 use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::pixel_coverage::PixelCoverage;
 use crate::frame::frame_quality::FrameQuality;
-use crate::frame_store::stored_frame::StoredFrame;
 use crate::image::flags::quality_flags::QualityFlags;
 
 /// One frame's quality over a chunk of pixels: whether its sample at each is gathered, the
@@ -43,11 +40,6 @@ pub(crate) struct GateSample {
 }
 
 impl<'a> FrameGate<'a> {
-    /// `frame`'s gate over the pixels `range` of `channel`, read in place from its planes.
-    pub(crate) fn of(frame: &'a StoredFrame, channel: usize, range: Range<usize>) -> Self {
-        Self::of_chunk(&FrameChunk::borrowed(frame, range), channel)
-    }
-
     /// A frame's gate over `chunk`, in `channel`.
     pub(crate) fn of_chunk(chunk: &FrameChunk<'a>, channel: usize) -> Self {
         match &chunk.quality {

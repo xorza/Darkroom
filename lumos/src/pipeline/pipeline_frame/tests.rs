@@ -1,6 +1,7 @@
 use common::TempDir;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
+use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::frame_read::frame_gate::FrameGate;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
@@ -104,7 +105,7 @@ fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
             let stored = frame
                 .store_reference(&tier, Admitted::measure(&image))
                 .unwrap();
-            let gate = FrameGate::of(&stored, 0, 0..4);
+            let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&stored, 0..4), 0);
             assert_eq!(
                 (0..4)
                     .map(|idx| gate.sample(idx).map(|sample| sample.confidence))

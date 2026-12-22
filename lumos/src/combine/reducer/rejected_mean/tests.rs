@@ -244,10 +244,12 @@ fn rejection_emits_channel_shaped_survivor_weight_and_inverse_variance() {
     // keeps f1/f2, B keeps f0/f2. The frames' noise of 1, 1/2 and 1/4 weighs them 1, 4 and 16, and
     // each weight is its frame's inverse variance, so a pixel's is Σw: R 5, G 20, B 17, its
     // value (1 + 8)/5 = 9/5, (8 + 48)/20 = 14/5 and (1 + 48)/17 = 49/17. Three frames leave two
-    // survivors, so the minimum comes down to 2. The dispersion is Σw(x − x̄)² / ((n − 1)·Σw): R's
-    // 1 and 2 lie −4/5 and 1/5 about 9/5, so (16/25 + 4/25) / 5 = 4/25; G's 2 and 3 lie the same
-    // about 14/5, so (64/25 + 16/25) / 20 = 4/25; B's 1 and 3 lie −32/17 and 2/17 about 49/17, so
-    // (1024 + 64) / 289 / 17 = 64/289.
+    // survivors, so the minimum comes down to 2. The inverse variance is Σw over a Gaussian mean's
+    // ratio for one of three trimmed high, 0.7852 (`TrimScratch::variance_ratio`). The dispersion
+    // is Σw(x − x̄)² / Σw_kept with the trimmed sample moved to the higher kept one: R's 1, 2 and 2
+    // weigh 1, 4 and 16 about 41/21, so (400 + 20)/441 / 5 = 4/21; G's 2, 3 and 3 weigh 4, 16 and 1
+    // about 59/21, so (4·289 + 17·16)/441 / 20 = 17/105; B's 1, 3 and 3 weigh 1, 16 and 4 about
+    // 61/21, so (1600 + 20·4)/441 / 17 = 80/357.
     let desc = PlanarDesc::new((1, 1), ChannelLayout::Rgb);
     let frame = |pixels: Vec<f32>, sigma: f32| {
         with_noise(LinearImage::from_interleaved(desc, pixels).into(), sigma)
@@ -274,9 +276,10 @@ fn rejection_emits_channel_shaped_survivor_weight_and_inverse_variance() {
 
     assert_eq!(result.coverage.as_ref().unwrap()[0], 1.0);
     let expected_values: [f64; 3] = [9.0 / 5.0, 14.0 / 5.0, 49.0 / 17.0];
-    let expected_dispersions: [f64; 3] = [4.0 / 25.0, 4.0 / 25.0, 64.0 / 289.0];
+    let expected_dispersions: [f64; 3] = [4.0 / 21.0, 17.0 / 105.0, 80.0 / 357.0];
     let expected_weights: [f64; 3] = [5.0, 20.0, 17.0];
-    let expected_inverse_variances: [f64; 3] = [5.0, 20.0, 17.0];
+    let expected_inverse_variances =
+        expected_weights.map(|weight| weight / 0.785_228_633_418_371_9);
     let inverse_variance = result.inverse_variance.as_ref().unwrap();
     assert!(matches!(
         result.weight.as_ref().map(|weight| &weight.map),

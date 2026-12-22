@@ -4,7 +4,6 @@ use std::path::Path;
 
 use crate::combine::error::StackError;
 use crate::combine::frame_read::slots::Slots;
-use crate::combine::normalization::planned_normalization::SetCoverage;
 use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
 use crate::combine::stored_set::frame_step::FrameStep;
 use crate::combine::stored_set::{FrameOrigin, StoredSet};
@@ -162,7 +161,7 @@ fn stages(
                 frame.cfa_type.and_then(CfaType::mosaic),
                 desc.channel_count(),
             ),
-            coverage: SetCoverage::Common,
+            coverage_planes: 1,
             workers,
         },
         decoded.kept,

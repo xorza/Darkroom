@@ -22,10 +22,15 @@ pub struct CombineReport {
     /// left to keep the minimum survivor count. Only saturated, defect, cosmic ray, repaired and
     /// flat floor flags count.
     pub excluded_samples: FlagCounts,
-    /// Channel samples kept although their pixel carried a flag, because leaving them out would
-    /// have dropped the pixel below the minimum survivor count. The same flags as
+    /// Channel samples kept although their pixel carried a flag: because leaving them out would
+    /// have dropped the pixel below the minimum survivor count, or because a saturated sample, a
+    /// lower bound, lies above the mean of the unflagged ones. The same flags as
     /// [`Self::excluded_samples`] count.
     pub kept_flagged_samples: FlagCounts,
+    /// Channel samples the rejection took from below its centre.
+    pub rejected_low: u64,
+    /// Channel samples the rejection took from above its centre.
+    pub rejected_high: u64,
     /// Channel pixels combined by the small-sample fallback: too few frames reached them for the
     /// rejection asked for.
     pub small_n_fallback_pixels: u64,

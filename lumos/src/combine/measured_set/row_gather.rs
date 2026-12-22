@@ -170,6 +170,7 @@ impl RowGather<'_> {
                 row_flags[x] |= pixel_flags.byte();
             }
             tallies.small_n_fallback_pixels += u64::from(sample.small_n_fallback);
+            tallies.rejected = tallies.rejected.merged(sample.rejected);
             row.value[x] = sample.value;
             if let Some(coverage) = row.coverage.as_deref_mut() {
                 coverage[x] = covered as f32 * inverse_frame_count;
