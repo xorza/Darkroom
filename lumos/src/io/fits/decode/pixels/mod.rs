@@ -12,9 +12,8 @@ use imaginarium::PlanarImage;
 use rayon::prelude::*;
 
 use crate::error::Cancelled;
-use crate::image::cfa::cfa_type::CfaType;
 use crate::image::flags::pixel_flags::PixelFlags;
-use crate::image::flags::quality_flags::QualityFlags;
+use crate::image::flags::quality_flags::{QualityFlags, SATURATION_FRACTION};
 use crate::image::metadata::fits_checksum_provenance::FitsChecksumProvenance;
 use crate::image::metadata::fits_transfer_provenance::{FitsHduProvenance, FitsTransferProvenance};
 use crate::image::metadata::image_provenance::{
@@ -39,8 +38,8 @@ pub(super) struct HduDecode<'a> {
     pub(super) hdu: FitsHduProvenance,
     pub(super) header: &'a Header,
     pub(super) plan: &'a FitsDecodePlan,
-    /// The pattern the header declares, which the selection resolved.
-    pub(super) cfa_type: Option<CfaType>,
+    /// Whether the image is a sensor's mosaic, which the selection resolved.
+    pub(super) mosaic: bool,
     pub(super) ctx: &'a LoadCtx,
 }
 
@@ -76,7 +75,7 @@ impl HduDecode<'_> {
         let Self {
             header,
             plan,
-            cfa_type,
+            mosaic,
             ctx,
             ..
         } = self;
@@ -102,11 +101,7 @@ impl HduDecode<'_> {
             .iter()
             .map(|plane| plane.scan)
             .fold(SampleScan::EMPTY, SampleScan::merge);
-        if !plan.sample_scale.accepts_maximum(scan.maximum) {
-            return Err(FitsLoadError::from(FitsRefusal::UndeclaredFloatScale {
-                maximum: scan.maximum,
-            }));
-        }
+        plan.sample_scale.check_maximum(scan.maximum)?;
         let quantization_sigma = match domain_keywords::read_quantization_sigma(header)? {
             Some(sigma) => Some(sigma),
             None => plan.sample_type.is_integer().then(|| {
@@ -116,11 +111,10 @@ impl HduDecode<'_> {
         };
         let pedestal = domain_keywords::read_pedestal(header)?.unwrap_or(ctx.decode.fits.pedestal);
         let mut metadata = metadata::read(header, plan.sample_type);
-        // The level is in the file's sample units, so it only stays comparable to the samples once
-        // divided by the same span they were.
         let saturation = plan
             .saturation
-            .map(|level| (level / plan.sample_scale.divisor) as f32);
+            .or_else(|| self.clipped_level(&planes, scan))
+            .map(|level| plan.sample_scale.decoded(level));
         let saturation_flagged =
             saturation.is_some() || domain_keywords::read_saturation_flagged(header)?;
         let flags = self.resolve_flags(&mut planes, saturation)?;
@@ -132,10 +126,11 @@ impl HduDecode<'_> {
             source: SourceProvenance::Fits(FitsTransferProvenance {
                 bscale: plan.scaling.bscale,
                 bzero: plan.scaling.bzero,
+                pedestal: plan.sample_scale.pedestal,
                 hdu: self.hdu,
                 checksum,
             }),
-            color: if cfa_type.and_then(CfaType::mosaic).is_some() {
+            color: if mosaic {
                 ColorProvenance::SensorCfa
             } else if plan.desc.is_mono() {
                 ColorProvenance::Monochrome
@@ -152,7 +147,7 @@ impl HduDecode<'_> {
             .rebuild()
             .saturation_flagged(saturation_flagged)
             .domain(SampleDomain {
-                scale: plan.sample_scale.divisor,
+                scale: plan.sample_scale.scale,
                 origin: plan.sample_scale.origin,
                 pedestal,
                 unit,
@@ -167,6 +162,49 @@ impl HduDecode<'_> {
             flags,
             flat_gain: None,
         })
+    }
+
+    /// The level, in the file's sample units, at which an integer image that states none shows its
+    /// converter clipped: [`SATURATION_FRACTION`] of its `maximum`, where that lies within 1 % of the
+    /// top of 10 to 16 bits and at least [`CLIPPED_SAMPLES`] share it. A 14-bit camera stored
+    /// unscaled in 16 bits tops out at a quarter of the span, below the level its container gives.
+    ///
+    /// `None` where half the samples reach the level: a bias or a dark whose offset lies at a power
+    /// of two reads there too, and its noise ends in a value many samples share.
+    fn clipped_level(&self, planes: &[DecodedPlane], scan: SampleScan) -> Option<f64> {
+        let FitsDecodePlan {
+            sample_type,
+            scaling,
+            sample_scale,
+            desc,
+            ..
+        } = self.plan;
+        if !sample_type.is_integer()
+            || scan.at_maximum < CLIPPED_SAMPLES
+            || scan.maximum >= SATURATION_FRACTION
+        {
+            return None;
+        }
+        let maximum = f64::from(scan.maximum) * sample_scale.divisor + sample_scale.pedestal;
+        let steps = maximum / scan.integer_step(scaling.bscale);
+        let full = (10..=16).any(|bits| {
+            let top = f64::from((1u32 << bits) - 1);
+            (steps - top).abs() <= 0.01 * top
+        });
+        if !full {
+            return None;
+        }
+        let level = f64::from(SATURATION_FRACTION) * maximum;
+        let decoded = sample_scale.decoded(level);
+        let reached: usize = planes
+            .iter()
+            .map(|plane| {
+                par::iter(&plane.samples)
+                    .filter(|&&sample| sample >= decoded)
+                    .count()
+            })
+            .sum();
+        (reached < desc.sample_count() / 2).then_some(level)
     }
 
     /// Applies the load's null policy to a decoded image's planes, with the counted nulls and the
@@ -237,8 +275,12 @@ impl HduDecode<'_> {
                 }));
             }
             let start = rows.start * width;
+            let stored = section.scaling();
             let conversion = Conversion {
-                scaling: section.scaling(),
+                scaling: Scaling {
+                    bzero: stored.bzero - plan.sample_scale.pedestal,
+                    ..stored
+                },
                 divisor: plan.sample_scale.divisor,
                 cancel: &ctx.cancel,
             };
@@ -276,6 +318,10 @@ struct DecodedPlane {
     scan: SampleScan,
 }
 
+/// How many samples share the maximum of a clipped image: a hot pixel or the one brightest star
+/// reaches a value alone.
+const CLIPPED_SAMPLES: usize = 8;
+
 /// Samples per parallel work item in the per-chunk passes below.
 const CHUNK_SAMPLES: usize = 64 * 1024;
 
@@ -286,6 +332,8 @@ struct SampleScan {
     raw_bits: u64,
     /// The largest finite sample after the division.
     maximum: f32,
+    /// How many samples equal [`Self::maximum`].
+    at_maximum: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -298,12 +346,23 @@ impl SampleScan {
     const EMPTY: Self = Self {
         raw_bits: 0,
         maximum: f32::NEG_INFINITY,
+        at_maximum: 0,
     };
 
     const fn merge(self, other: Self) -> Self {
+        let maximum = self.maximum.max(other.maximum);
         Self {
             raw_bits: self.raw_bits | other.raw_bits,
-            maximum: self.maximum.max(other.maximum),
+            maximum,
+            at_maximum: self.count_at(maximum) + other.count_at(maximum),
+        }
+    }
+
+    const fn count_at(self, maximum: f32) -> usize {
+        if self.maximum == maximum {
+            self.at_maximum
+        } else {
+            0
         }
     }
 
@@ -437,11 +496,16 @@ impl Conversion<'_> {
                     nonfinite |= !finite;
                     maximum = maximum.max(if finite { pixel } else { f32::NEG_INFINITY });
                 }
+                let at_maximum = out.iter().filter(|&&pixel| pixel == maximum).count();
                 Ok(ChunkScan {
                     nulls: nonfinite
                         .then(|| PlaneNulls::of(out, chunk_idx * CHUNK_SAMPLES))
                         .flatten(),
-                    scan: SampleScan { raw_bits, maximum },
+                    scan: SampleScan {
+                        raw_bits,
+                        maximum,
+                        at_maximum,
+                    },
                 })
             })
             .try_reduce(

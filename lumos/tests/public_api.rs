@@ -12,14 +12,14 @@ use lumos::{
     FitsHduSelector, FitsLoadConfig, FitsTransferProvenance, FlagCounts, FrameRegistration,
     FrameStoreError, FwhmConfig, GesdConfig, ImageMetadata, IngestConfig, InterpolationMethod,
     InvalidConfigField, LightOutcome, LinearImage, LinearModel, LoadCtx, MarkesteijnPasses,
-    MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Normalization, NullPolicy,
-    ObservationHeader, Pedestal, ProgressMonitor, QualityFilterDiagnostics, QualityMap,
+    MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Mosaic, Normalization,
+    NullPolicy, ObservationHeader, Pedestal, ProgressMonitor, QualityFilterDiagnostics, QualityMap,
     QualityPlanes, RansacConfig, Registrar, RegistrationCatalog, RegistrationConfig,
     RegistrationError, RegistrationMatchingConfig, Rejection, Ringing, RunReport, SampleDomain,
     ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN, SourceProvenance, StackConfig,
     StackError, StackProduct, StarDetectionConfig, StarDetector, StarField, StarMatch, Transform,
-    TransformModel, TransformType, TriangleConfig, TrimConfig, WarpConfig, WarpTransform,
-    WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
+    TransformModel, TransformType, TriangleConfig, TrimConfig, UndeclaredCfa, WarpConfig,
+    WarpTransform, WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
 };
 
 #[test]
@@ -35,7 +35,7 @@ fn file_loading_policy_is_available_from_the_crate_root() {
                 checksum: FitsChecksumPolicy::RequireValid,
                 float_scale: FitsFloatScale::FullScale(65_535.0),
                 data_max: FitsDataMax::SaturationLevel,
-                unstated_bayer_pattern: Some(BayerPattern::Grbg),
+                undeclared_cfa: UndeclaredCfa::Pattern(Mosaic::Bayer(BayerPattern::Grbg)),
                 pedestal: Pedestal::Unknown,
             },
             nulls: NullPolicy::Reject,
@@ -50,6 +50,7 @@ fn file_loading_policy_is_available_from_the_crate_root() {
     let _ = SourceProvenance::Fits(FitsTransferProvenance {
         bscale: 1.0,
         bzero: 0.0,
+        pedestal: 0.0,
         hdu: FitsHduProvenance {
             idx: 3,
             extname: Some("SCI".to_owned()),

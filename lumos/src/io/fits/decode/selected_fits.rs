@@ -21,26 +21,29 @@ use crate::io::fits::decode::pixels::HduDecode;
 use crate::io::fits::decode::plan::{self, FitsDecodePlan, FitsHduDescription, HduRule};
 use crate::io::fits::decode::{DecodedFitsImage, selection};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
-use crate::io::fits::fits_load_config::{FitsChecksumPolicy, FitsCubeInterpretation};
+use crate::io::fits::fits_load_config::{
+    FitsChecksumPolicy, FitsCubeInterpretation, UndeclaredCfa,
+};
 use crate::io::fits::flags_extension;
 use crate::io::fits::gain_extension::{self, LocatedGain};
 use crate::io::fits::lumos_extension::{DescribedImage, WeightUnits};
+use crate::io::fits::metadata::stated_cfa::{CfaOrigin, SensorCfa};
 use crate::io::fits::tile_parallel;
-use crate::io::fits::{cfa, linear, metadata};
+use crate::io::fits::{cfa, linear};
 use crate::io::load_ctx::LoadCtx;
 
 /// One image HDU of an open FITS file: the HDU, its decode plan, the mosaic its header declares
 /// and the extensions beside it, each resolved once. Every decode starts here, a file's and a
 /// calibration bundle's master alike, so each refuses the same things in the same order: an HDU the
-/// options do not select, a Lumos CFA image of another version, a header that declares no pattern
-/// lumos reads, then a size that overflows.
+/// options do not select, a Lumos CFA image of another version, a header that names a pattern lumos
+/// does not read, then a size that overflows.
 #[derive(Debug)]
 pub(crate) struct SelectedFits {
     pub(super) selected: FitsHduProvenance,
     pub(super) plan: FitsDecodePlan,
-    /// The pattern the header declares for a single-plane image; a cube's mosaic keywords describe
-    /// the frame before someone else's demosaic, so they say nothing about its planes.
-    pub(super) cfa_type: Option<CfaType>,
+    /// The sensor pattern of a single-plane image; a cube's mosaic keywords describe the frame
+    /// before someone else's demosaic, so they say nothing about its planes.
+    cfa: Option<SensorCfa>,
     /// Whether the image is one Lumos wrote, whose checksum is then required to be valid.
     lumos_written: bool,
     flags_hdu: Option<usize>,
@@ -131,20 +134,22 @@ impl SelectedFits {
         let held_bytes = usize::try_from(image.view_bytes(std::iter::empty())?.kept)
             .expect("a tile index read fits the address space");
         let hdu = &reader.hdus()[selected.idx];
-        let cfa_type = if plan.desc.is_mono() {
-            metadata::read_cfa(
-                &hdu.header,
-                plan.desc.height(),
-                ctx.decode.fits.unstated_bayer_pattern,
-            )?
+        // A Lumos linear image that names no mosaic has none, whatever the options say of others.
+        let undeclared = if lumos_linear {
+            UndeclaredCfa::Infer
         } else {
-            None
+            ctx.decode.fits.undeclared_cfa
         };
+        let cfa = plan
+            .desc
+            .is_mono()
+            .then(|| SensorCfa::read(&hdu.header, plan.desc.height(), undeclared))
+            .transpose()?;
         let size = plan.desc.size();
         let described = DescribedImage {
             size,
             channels: plan.desc.channel_count(),
-            scale: Some(plan.sample_scale.divisor),
+            scale: Some(plan.sample_scale.scale),
             weight_units: WeightUnits::Unitless,
         };
         let flags_hdu = flags_extension::locate(reader.hdus(), selected.idx, &described)?;
@@ -167,7 +172,7 @@ impl SelectedFits {
         Ok(Self {
             selected,
             plan,
-            cfa_type,
+            cfa,
             lumos_written: lumos_cfa || lumos_linear,
             flags_hdu,
             gain,
@@ -177,37 +182,36 @@ impl SelectedFits {
         })
     }
 
-    pub(crate) const fn cfa_type(&self) -> Option<CfaType> {
-        self.cfa_type
+    /// The pattern the header names, `None` where it names none.
+    pub(crate) fn stated_cfa_type(&self) -> Option<CfaType> {
+        self.cfa
+            .filter(|cfa| cfa.origin == CfaOrigin::Header)
+            .map(|cfa| cfa.cfa_type)
     }
 
-    /// Whether the header declares a mosaic, which loads as a `CfaImage`: a mono sensor frame has
-    /// none to demosaic, so it is linear data like any other single-plane image.
-    pub(super) fn is_mosaic(&self) -> bool {
-        self.cfa_type.and_then(CfaType::mosaic).is_some()
+    /// The image's pattern when it is a mosaic, which loads as a `CfaImage`: a mono sensor frame
+    /// has none to demosaic, so it is linear data like any other single-plane image.
+    pub(super) fn mosaic(&self) -> Option<SensorCfa> {
+        self.cfa.filter(|cfa| cfa.cfa_type.mosaic().is_some())
     }
 
-    /// The pattern of a sensor frame, which a CFA load requires: one plane, and a pattern its
-    /// header declares.
-    pub(crate) fn require_cfa(&self) -> Result<CfaType, FitsLoadError> {
-        let desc = self.plan.desc;
-        if !desc.is_mono() {
-            return Err(FitsRefusal::CfaPlanes {
-                planes: desc.channel_count(),
+    /// The pattern of a sensor frame, which a CFA load requires to be of one plane.
+    pub(crate) fn require_cfa(&self) -> Result<SensorCfa, FitsLoadError> {
+        self.cfa.ok_or_else(|| {
+            FitsRefusal::CfaPlanes {
+                planes: self.plan.desc.channel_count(),
             }
-            .into());
-        }
-        self.cfa_type
-            .ok_or_else(|| FitsRefusal::MissingCfaPattern.into())
+            .into()
+        })
     }
 
     /// The sensor frame as its header states it, which a CFA load requires ([`Self::require_cfa`]).
     pub(super) fn cfa_frame_info(&self) -> Result<FrameInfo, FitsLoadError> {
-        Ok(self.frame_info(Some(self.require_cfa()?)))
+        Ok(self.frame_info(Some(self.require_cfa()?.cfa_type)))
     }
 
     pub(super) fn linear_frame_info(&self) -> FrameInfo {
-        debug_assert!(!self.is_mosaic(), "a linear load refuses a mosaic");
+        debug_assert!(self.mosaic().is_none(), "a linear load refuses a mosaic");
         self.frame_info(None)
     }
 
@@ -238,12 +242,13 @@ impl SelectedFits {
         gains: &SharedGains,
     ) -> Result<DecodedFitsImage, FitsLoadError> {
         let size = self.plan.desc.size();
+        let mosaic = self.mosaic().is_some();
         let image = reader.image(self.selected.idx)?;
         let decode = HduDecode {
             hdu: self.selected,
             header: image.header(),
             plan: &self.plan,
-            cfa_type: self.cfa_type,
+            mosaic,
             ctx,
         };
         let mut decoded = match checksum {

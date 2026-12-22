@@ -115,6 +115,23 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   with `BAYERPAT` in that convention; a frame of no source order is written `TOP-DOWN`. Refused:
   `TOP-DOWN` always with the truth in a keyword only lumos reads; reordering rows on write, which
   mirrors a master against its sub-frames.
+- **A sensor frame that names no pattern is mono unless its pixels show a mosaic.** No capture
+  program states that a sensor is mono, and Siril takes such a file as mono
+  ([source](https://gitlab.com/free-astro/siril/-/blob/master/src/algos/demosaicing.c)); the check
+  of the pixels is lumos's own, on the medians of the four positions of a 2 × 2 grid. A bias or a
+  dark of such files states no pattern, as it is subtracted by position, and the report counts
+  them. Refused: mono with a warning alone, which gives a color camera a gray master; a refusal by
+  default, which shuts out every mono camera; an inferred flat under a mosaic light, as a flat is
+  normalized per color. Not caught: a sky too dark to tell the colors apart, and X-Trans, whose
+  2 × 2 positions hold nearly equal shares of green.
+- **`PEDESTAL` is taken off at decode, its sign ignored**, as PixInsight writes positive and MaxIm
+  DL negative what both mean as an added constant
+  ([forum](https://pixinsight.com/forum/index.php?threads/fits-pedestal-values-in-files-calibrated-using-maxim-dl.6820/)).
+  Beside normalized samples it is read in 16-bit units, which is lumos's own reading of a keyword
+  no standard defines. Refused: keeping it in the samples, which leaves two programs' masters apart.
+- **An integer FITS that states no saturation level shows its own**: a maximum near `2^b − 1` that
+  eight samples share, as a 14-bit camera stored unscaled in 16 bits clips at a quarter of its
+  container. Refused: the container's level alone, which flags none of its stars.
 - **`preview` reads a three-plane FITS cube as RGB** whatever `FitsCubeInterpretation` says, and
   clamps a mosaic's preview to `[0, 1]` from either container, recorded as `clipped`, through one
   `LoadCtx::demosaic_preview`; `linear` and `cfa` keep refusing an undeclared cube.

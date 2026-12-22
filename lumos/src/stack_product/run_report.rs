@@ -68,6 +68,11 @@ pub struct CalibrationReport {
     pub unverified_settings: u64,
     /// Lights calibrated with a flat of another filter than theirs, both stating one.
     pub filter_differences: u64,
+    /// Lights whose files name no color pattern, taken as mono: their pixels showed no mosaic.
+    pub inferred_mono_lights: u64,
+    /// Lights of a mosaic calibrated with a bias or a dark whose files name no pattern, taken as of
+    /// the same sensor.
+    pub patternless_masters: u64,
     /// Lights whose dark was matched on the camera body's temperature, the two not both stating
     /// the sensor's: a weaker check, as a body reads warmer than its sensor and lags it.
     pub camera_temperature_darks: u64,

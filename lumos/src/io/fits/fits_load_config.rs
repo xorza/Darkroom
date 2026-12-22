@@ -1,7 +1,7 @@
 use fits_well::io::{ChecksumReport, ChecksumStatus};
 use serde::Serialize;
 
-use crate::image::cfa::bayer_pattern::BayerPattern;
+use crate::image::cfa::mosaic::Mosaic;
 use crate::image::metadata::fits_checksum_provenance::{FitsChecksumProvenance, FitsChecksumState};
 use crate::image::metadata::sample_domain::Pedestal;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
@@ -47,12 +47,34 @@ pub enum FitsFloatScale {
     /// divided by the 16-bit full scale; anything else — a `DATAMAX` of about 1, or none at all —
     /// is taken as already normalized.
     Auto,
-    /// Take the samples as already normalized, whatever `DATAMAX` says. For a file whose
-    /// `DATAMAX` describes the sensor rather than the samples.
-    Normalized,
+    /// Take the samples as already normalized, whatever `DATAMAX` says: for a file whose
+    /// `DATAMAX` describes the sensor rather than the samples, or one another program normalized.
+    Normalized {
+        /// What one unit of the samples is worth in the source's own units, as 65535 for a master
+        /// Siril or DeepSkyStacker wrote from 16-bit frames. It relates the file to frames of a
+        /// declared scale; with `None` it relates only to others read as normalized.
+        unit: Option<f64>,
+    },
     /// Divide by an explicit full scale: what one normalized unit is worth in the file's own units.
-    /// The answer for an ADU frame carrying no `DATAMAX`, which no header rule can identify.
+    /// The answer for an ADU frame carrying no `DATAMAX`, which no header rule can identify. A file
+    /// whose samples are normalized already is refused: it takes [`Self::Normalized`].
     FullScale(f64),
+}
+
+/// The sensor of a file that names no color pattern, as a mono camera's files do: no capture
+/// program writes a keyword that says mono.
+///
+/// `BAYERPAT = 'TRUE'` names a mosaic without its phase, so it takes [`Self::Pattern`] or is
+/// refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub enum UndeclaredCfa {
+    /// Mono, unless the pixels of a sensor frame show a mosaic, which is refused.
+    #[default]
+    Infer,
+    /// Mono, whatever the pixels show.
+    Mono,
+    /// This mosaic, in the convention `BAYERPAT` gives one.
+    Pattern(Mosaic),
 }
 
 /// What a FITS `DATAMAX` states.
@@ -143,10 +165,8 @@ pub struct FitsLoadConfig {
     pub float_scale: FitsFloatScale,
     /// What `DATAMAX` states: the array's maximum by default.
     pub data_max: FitsDataMax,
-    /// The Bayer phase of a frame whose `BAYERPAT` says only `'TRUE'` — mosaiced, phase unstated —
-    /// given as `BAYERPAT` would give it. `None` refuses such a frame rather than guess one of
-    /// four.
-    pub unstated_bayer_pattern: Option<BayerPattern>,
+    /// The sensor of a file that names no pattern, or a mosaic of no stated phase.
+    pub undeclared_cfa: UndeclaredCfa,
     /// The pedestal a frame's values carry, in its physical units, when the header records none.
     /// Only a lumos-written file records one; a third-party file usually keeps the camera offset in
     /// the data and says nothing, so the default is [`Pedestal::Unknown`], which calibration then
@@ -162,7 +182,7 @@ impl Default for FitsLoadConfig {
             checksum: FitsChecksumPolicy::VerifyIfPresent,
             float_scale: FitsFloatScale::Auto,
             data_max: FitsDataMax::DataMaximum,
-            unstated_bayer_pattern: None,
+            undeclared_cfa: UndeclaredCfa::Infer,
             pedestal: Pedestal::Unknown,
         }
     }

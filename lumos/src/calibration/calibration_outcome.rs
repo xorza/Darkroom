@@ -13,6 +13,11 @@ pub struct CalibrationOutcome {
     pub settings_compared: bool,
     /// Whether the flat was taken through another filter than the light, both stating one.
     pub filter_differs: bool,
+    /// Whether the light's file names no color pattern, and it was taken as mono for that.
+    pub pattern_inferred: bool,
+    /// Whether the light is a mosaic and its bias or dark is of files that name no pattern, taken
+    /// as of the light's sensor.
+    pub patternless_master: bool,
 }
 
 /// What became of a light's dark: what it was compared to the light on (the record the light's

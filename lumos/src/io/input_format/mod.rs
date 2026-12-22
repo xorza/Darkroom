@@ -21,14 +21,20 @@ pub const RAW_EXTENSIONS: &[&str] = &[
     "sr2", "srf", "srw", "sti",
 ];
 
+/// The extension of every file a camera's frame comes in, FITS then camera RAW: what
+/// [`LoadCtx::cfa`](crate::LoadCtx::cfa) decodes.
+pub const CFA_EXTENSIONS: &[&str] =
+    &joined::<{ FITS_EXTENSIONS.len() + RAW_EXTENSIONS.len() }>(&[FITS_EXTENSIONS, RAW_EXTENSIONS]);
+
 /// Every file extension [`LoadCtx::preview`](crate::LoadCtx::preview) accepts, in the order its
 /// loader tries them: FITS, camera RAW, then imaginarium's formats.
-pub const PREVIEW_IMAGE_EXTENSIONS: &[&str] = &PREVIEW_EXTENSION_TABLE;
+pub const PREVIEW_IMAGE_EXTENSIONS: &[&str] = &joined::<
+    { CFA_EXTENSIONS.len() + SUPPORTED_EXTENSIONS.len() },
+>(&[CFA_EXTENSIONS, &SUPPORTED_EXTENSIONS]);
 
-const PREVIEW_EXTENSION_TABLE: [&str;
-    FITS_EXTENSIONS.len() + RAW_EXTENSIONS.len() + SUPPORTED_EXTENSIONS.len()] = {
-    let lists = [FITS_EXTENSIONS, RAW_EXTENSIONS, &SUPPORTED_EXTENSIONS];
-    let mut table = [""; FITS_EXTENSIONS.len() + RAW_EXTENSIONS.len() + SUPPORTED_EXTENSIONS.len()];
+/// The extensions of `lists`, `N` in all, one list after the other.
+const fn joined<const N: usize>(lists: &[&[&'static str]]) -> [&'static str; N] {
+    let mut table = [""; N];
     let mut next = 0;
     let mut list = 0;
     while list < lists.len() {
@@ -40,8 +46,9 @@ const PREVIEW_EXTENSION_TABLE: [&str;
         }
         list += 1;
     }
+    assert!(next == N);
     table
-};
+}
 
 /// The container a file's extension names, which decides the decoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

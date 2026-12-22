@@ -45,8 +45,9 @@ use common::USize2;
 /// frame weights of the weight plane were, which a plane of inverse variances is scaled by. 3: the
 /// weights' kind only beside their plane, a full coverage a logical, and the report in groups, the
 /// calibration's and the drizzle's present for a run that had them. 4: the calibration group counts
-/// the settings it could not compare and the flats of another filter.
-const PRODUCT_VERSION: i64 = 4;
+/// the settings it could not compare and the flats of another filter. 5: and the lights and the
+/// masters whose files name no color pattern.
+const PRODUCT_VERSION: i64 = 5;
 /// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 
@@ -211,7 +212,7 @@ pub(crate) fn read(source: impl Read + Seek, ctx: &LoadCtx) -> Result<StackProdu
     };
 
     let selected = SelectedFits::primary(&mut reader, ctx)?;
-    let cfa_type = selected.cfa_type();
+    let cfa_type = selected.stated_cfa_type();
     let image = selected
         .read(&mut reader, ctx, Checksum::Judged, &SharedGains::default())?
         .into_linear()?;

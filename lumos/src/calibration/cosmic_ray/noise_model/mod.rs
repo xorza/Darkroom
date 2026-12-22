@@ -37,19 +37,17 @@ impl NoiseModel {
                 },
             }),
             NoiseEstimation::Gain { electrons_per_adu } => {
-                let adu_per_unit = match metadata.derived.adu_per_unit() {
-                    Some(adu_per_unit) => adu_per_unit as f32,
-                    None => {
-                        QUANTIZATION_SIGMA_PER_STEP
-                            / metadata
-                                .derived
-                                .quantization_sigma()
-                                .ok_or(CosmicRayError::UnknownAdcStep)?
-                    }
+                let stated = metadata.electrons_per_unit_at(Some(f64::from(electrons_per_adu)));
+                let electrons_per_unit = if let Some(electrons_per_unit) = stated {
+                    electrons_per_unit
+                } else {
+                    let step_sigma = metadata
+                        .derived
+                        .quantization_sigma()
+                        .ok_or(CosmicRayError::UnknownAdcStep)?;
+                    electrons_per_adu * (QUANTIZATION_SIGMA_PER_STEP / step_sigma)
                 };
-                Ok(Self::Gain {
-                    electrons_per_unit: electrons_per_adu * adu_per_unit,
-                })
+                Ok(Self::Gain { electrons_per_unit })
             }
         }
     }

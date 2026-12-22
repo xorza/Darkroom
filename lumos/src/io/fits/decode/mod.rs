@@ -4,11 +4,11 @@
 //! (see [`plan::FitsDecodePlan::sample_scale`]). That puts a FITS frame in the same numeric domain
 //! as a RAW one, which every stage after `load` assumes. A floating-point HDU declares no span, so
 //! its `DATAMAX` decides: a maximum well above unity means ADU and is divided by the 16-bit full
-//! scale, and anything else is taken as already normalized, which round-trips a Lumos-written
-//! master.
+//! scale, and anything else is taken as already normalized.
 //!
 //! Everything in the file's sample units follows the samples through that division: the
-//! `SATURATE` level and the ADC step read off the stored integers. The divisor is recorded in the
+//! `SATURATE` level and the ADC step read off the stored integers. A constant the file's writer
+//! added and stated as `PEDESTAL` is taken off first. What a unit is worth is recorded in the
 //! image's [`crate::SampleDomain`] so the physical value stays recoverable.
 //!
 //! The division does not make two frames mean the same thing: `BUNIT` says what they measure. It
@@ -18,17 +18,19 @@
 use imaginarium::PlanarImage;
 
 use crate::image::cfa::cfa_image::CfaImage;
-use crate::image::cfa::cfa_type::CfaType;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flat_gain::FlatGain;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::ColorProvenance;
+use crate::io::fits::decode::phase_levels::PhaseLevels;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
+use crate::io::fits::metadata::stated_cfa::{CfaOrigin, SensorCfa};
 
 mod extension_chunks;
 pub(crate) mod fits_file;
+mod phase_levels;
 mod pixels;
 mod plan;
 pub(crate) mod selected_fits;
@@ -57,7 +59,9 @@ impl DecodedFitsImage {
         Ok(image)
     }
 
-    pub(crate) fn into_cfa(self, cfa_type: CfaType) -> Result<CfaImage, FitsLoadError> {
+    /// The sensor frame of `cfa`'s pattern, refused where that is a guess the pixels contradict.
+    pub(crate) fn into_cfa(self, cfa: SensorCfa) -> Result<CfaImage, FitsLoadError> {
+        let SensorCfa { cfa_type, origin } = cfa;
         check_gain_channels(self.flat_gain.as_deref(), cfa_type.color_count())?;
         let Self {
             mut metadata,
@@ -71,8 +75,31 @@ impl DecodedFitsImage {
         let mut image = CfaImage::from_plane(pixels.into_mono(), cfa_type, metadata);
         image.set_flags(flags);
         image.set_flat_gain(flat_gain);
+        if origin == CfaOrigin::Inferred {
+            refuse_mosaic(&image)?;
+            image.metadata.derived.mark_pattern_inferred();
+        }
         Ok(image)
     }
+}
+
+/// Refuse `image`, taken as mono as its file names no pattern, where its pixels show a mosaic.
+fn refuse_mosaic(image: &CfaImage) -> Result<(), FitsLoadError> {
+    let Some(levels) =
+        PhaseLevels::measure(image.data(), image.flags()).filter(PhaseLevels::shows_mosaic)
+    else {
+        return Ok(());
+    };
+    let unit = image
+        .metadata
+        .derived
+        .domain()
+        .map_or(1.0, |domain| domain.scale);
+    Err(FitsRefusal::LooksMosaic {
+        medians: levels.medians.map(|median| f64::from(median) * unit),
+        sigma: f64::from(levels.sigma) * unit,
+    }
+    .into())
 }
 
 /// Refuse a stored flat gain whose grids are not one per color of the mosaic, or per channel of

@@ -47,7 +47,7 @@ const PLANNED_PEAK: Keyword = Keyword::new("LUMPLNB");
 
 /// The calibration group's counts, by their keywords: all present for a run that calibrated, none
 /// for one that did not.
-const CALIBRATION_COUNTS: [Field<CalibrationReport, u64>; 9] = [
+const CALIBRATION_COUNTS: [Field<CalibrationReport, u64>; 11] = [
     (Keyword::new("LUMUDEX"), |report| {
         &mut report.unverified_dark_exposures
     }),
@@ -72,6 +72,12 @@ const CALIBRATION_COUNTS: [Field<CalibrationReport, u64>; 9] = [
     }),
     (Keyword::new("LUMFILD"), |report| {
         &mut report.filter_differences
+    }),
+    (Keyword::new("LUMMONO"), |report| {
+        &mut report.inferred_mono_lights
+    }),
+    (Keyword::new("LUMPTNM"), |report| {
+        &mut report.patternless_masters
     }),
 ];
 

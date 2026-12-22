@@ -709,11 +709,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   which needs a refusal past 65 535 lights.
 - **A stack ends at `MJD-END`**, which the FITS standard defines beside `DATE-OBS` and which is a sum of numbers. Refused: `DATE-END`,
   which needs a calendar written by hand, as `fits-well` turns a date into a Julian day and not back.
-- **A file that names no pattern is mono unless its pixels show a mosaic** (chosen by the owner). Siril takes it as
-  mono (`siril/src/algos/demosaicing.c:387`); the check on the pixels and its limits are this review's own, to be measured
-  before they ship. Refused: mono with a warning alone, which gives a colour camera a grey master; a refusal by
-  default, which shuts out every mono camera. Not caught: a sky too dark to tell the colours apart, and X-Trans, whose
-  2 × 2 positions hold nearly equal shares of green.
 - **A dark's scale is fitted on its 16 384 brightest hot pixels.** Their error is 0.12 % and the
   threshold selects them least. Refused: an even stride, three times the scatter; all, fifteen times the work.
 - **Denoise takes one measured ratio for its coarser layers.** Refused: a σ a layer, which counts nebula
@@ -727,6 +722,9 @@ can keep it without importing `combine`; `combine` already comes after `registra
   beside each other wrong.
 - **A trim's dispersion is Tukey and McLaughlin's form**, `S²/((h − 1)·Σw)` (*Sankhyā* A 25, 1963). Over 24 000 to 120 000 simulated pixels it
   stated 0.99 to 1.02 of the variance at 5, 10 and 50 samples. Refused: `S²·n/((n − 1)·h²)`, which stated 0.85 at five.
+
+- **`PEDESTAL` beside normalized samples is read in 16-bit units**, as no standard defines it and no source was found that says. Refused:
+  in the samples' own unit, where a value of 100 would empty the frame.
 
 ### Decisions of `lumos/AGENTS.md` this changes
 
@@ -762,6 +760,15 @@ Each is rewritten there by the batch named.
   both sides count the same. The triangles of `precise_wide_field` take the default tolerance.
 - Batch 4, a test on fits of unrelated skies replaces a marginal one of `Auto`, whose 60 stars in 60 px paired by chance.
 
+- Batch 5, `PhaseLevels`: two opposite positions must read alike too, as the two greens of a Bayer pattern do. A mono sensor that reads its odd
+  columns through a circuit of their own sets both pairs apart; one of the two real mono cameras tried does, by 0.25 % on its flats.
+- Batch 5, an inferred master under a mosaic light: a bias, a dark or a flat-dark takes the light's pattern, a flat does not, as it was normalized
+  as one color. Each is counted in the report.
+- Batch 5, the clipped level of an integer image: it stands only where fewer than half the samples reach it, so a bias over an offset of 1024 is not taken for a
+  10-bit converter at its top. The flag plane is planned for every FITS image, as only its samples say whether one is needed.
+- Batch 5, a frame's level: a mosaic's color is read by a stride over its columns, as the histogram alone cost 17 % more time than the copy it
+  replaces; with it both cases are faster than before.
+
 ## Declined
 
 None yet.
@@ -771,27 +778,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 5: FITS and raster intake
-
-`io`, `image/metadata`, `lens/src/astro`. Changes the decode key, so caches rebuild.
-
-- [ ] `io/fits/metadata/mod.rs:369`: a mono camera's frames are refused. `UndeclaredCfa`, the pattern's origin on `DerivedFacts`, an inferred mono master taking its light's pattern with a warning. Tests: no
-  `BAYERPAT` → mono; `'TRUE'` with `Infer` or `Mono` → `UnstatedBayerPhase`; a declared mono master under an RGGB light: refused; an inferred mono light under an RGGB flat: refused. The mono pipeline tests write no `CFATYPE`.
-- [ ] `PhaseLevels` in the CFA decode of a file that names no pattern. Tests: a sky of 25, 50, 50, 25 over a pedestal of 1000, σ 7 → 25 apart against limits of 3.5 and 10.4: `LooksMosaic`, with `Mono` → mono; its bias and dark → mono; a mono
-  flat at 30 000 whose odd columns read 0.5 % higher → 150 against 300: mono. Before it ships, run it over frames of a real mono camera; the bundled data has none.
-- [ ] `Stack Lights` and `Build Masters` take a "Sensor" setting: `Auto`, `Mono` and the four Bayer patterns.
-- [ ] `io/fits/metadata/mod.rs:437`: `INVALID`, `NONE`, blank and 36-letter patterns are refused. `StatedCfa`, table-tested, with Siril's flips.
-- [ ] `decode/plan.rs:186`: a `[0, 1]` master is refused, and `FullScale` makes it subtract nothing. Split `SampleScale`; `Normalized { unit }`; refuse `FullScale` on samples already divided. Test: light 2148, 3048, 12048, 2048 over a
-  bias of 2048 → 100, 1000, 10000, 0.
-- [ ] `io/raster.rs:28`: a raster is refused by the memory free at that moment, against `lumos/AGENTS.md`. Decode without a cap.
-- [ ] `image_metadata.rs:19`: electrons a unit ignore `BUNIT` and miss a float ADU frame. Tests: `EGAIN` 2: `adu` 131070, `electron` 65535, float ADU 131070.
-- [ ] `derived_facts.rs:137`: 14-bit data in 16 bits never flags saturation. Take a level near `2^b − 1` that eight samples share. Tests: 20 pixels at 16383 flag; one does not; a frame peaking at 9000 does not.
-- [ ] `domain_keywords.rs:19`: `PEDESTAL` is ignored. Subtract its magnitude at decode, never from a lumos file. Test: 1100 with ±100 → 1000/65535.
-- [ ] `io/fits/metadata/mod.rs:85`: `FLENGTH` is metres. Test: 0.8 → 800.
-- [ ] `io/fits/error.rs:532`: the message names `FitsLoadOptions`; it is `FitsLoadConfig`.
-- [ ] `lens/src/astro/nodes/io.rs:16`: the nodes take camera RAW alone. `CFA_EXTENSIONS` beside `RAW_EXTENSIONS`, a file kind "Astro Frames" with a new id. Tests: it takes `a.fits`, `a.fit.fz`, `a.raf`, not `a.png`; a run over three mono FITS.
-- [ ] `frame/frame_stats/mod.rs:213`: each frame copies a plane for its median. `RadixMedian`, 96 MB less a frame in flight at 24 MP.
 
 ## Batch 6: detection and star measurement
 

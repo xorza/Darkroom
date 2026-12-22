@@ -334,6 +334,10 @@
                             port: 6,
                         ), Const(Bool(true))),
                         ((
+                            node_id: ("12981187-f976-4192-8f54-bc3c4523544e"),
+                            port: 7,
+                        ), Const(Enum("auto"))),
+                        ((
                             node_id: ("20380988-300d-4857-af58-7497acd6848a"),
                             port: 1,
                         ), Const(String("frameNo_"))),
@@ -389,6 +393,10 @@
                             node_id: ("25b00fb1-cdc1-4b3f-b927-1aa43b072784"),
                             port: 5,
                         ), Const(Enum("sigma_clipped"))),
+                        ((
+                            node_id: ("25b00fb1-cdc1-4b3f-b927-1aa43b072784"),
+                            port: 7,
+                        ), Const(Enum("auto"))),
                         ((
                             node_id: ("2b827f10-a3a1-4d54-bb25-a40133b3a18c"),
                             port: 1,
@@ -1132,7 +1140,7 @@
                         port: (
                             name: "Lights",
                             data_type: File(
-                                kind: ("48ace2a5-0d6c-423c-a67c-48108930fd37"),
+                                kind: ("b706b5f0-5364-4ecc-a873-916e0dee8035"),
                                 mode: OpenMany,
                             ),
                             default_value: None,
@@ -1176,6 +1184,14 @@
                             name: "Reference",
                             data_type: Int,
                             default_value: None,
+                        ),
+                    ),
+                    (
+                        id: 7,
+                        port: (
+                            name: "Sensor",
+                            data_type: Enum(("5795b61b-ff6b-4317-80f5-45714d78e9a2")),
+                            default_value: Some(Enum("auto")),
                         ),
                     ),
                 ],
@@ -1332,7 +1348,7 @@
                         port: (
                             name: "Darks",
                             data_type: File(
-                                kind: ("48ace2a5-0d6c-423c-a67c-48108930fd37"),
+                                kind: ("b706b5f0-5364-4ecc-a873-916e0dee8035"),
                                 mode: OpenMany,
                             ),
                             default_value: None,
@@ -1343,7 +1359,7 @@
                         port: (
                             name: "Flats",
                             data_type: File(
-                                kind: ("48ace2a5-0d6c-423c-a67c-48108930fd37"),
+                                kind: ("b706b5f0-5364-4ecc-a873-916e0dee8035"),
                                 mode: OpenMany,
                             ),
                             default_value: None,
@@ -1354,7 +1370,7 @@
                         port: (
                             name: "Bias",
                             data_type: File(
-                                kind: ("48ace2a5-0d6c-423c-a67c-48108930fd37"),
+                                kind: ("b706b5f0-5364-4ecc-a873-916e0dee8035"),
                                 mode: OpenMany,
                             ),
                             default_value: None,
@@ -1365,7 +1381,7 @@
                         port: (
                             name: "Flat Darks",
                             data_type: File(
-                                kind: ("48ace2a5-0d6c-423c-a67c-48108930fd37"),
+                                kind: ("b706b5f0-5364-4ecc-a873-916e0dee8035"),
                                 mode: OpenMany,
                             ),
                             default_value: None,
@@ -1387,6 +1403,14 @@
                             default_value: Some(Bool(true)),
                         ),
                     ),
+                    (
+                        id: 7,
+                        port: (
+                            name: "Sensor",
+                            data_type: Enum(("5795b61b-ff6b-4317-80f5-45714d78e9a2")),
+                            default_value: Some(Enum("auto")),
+                        ),
+                    ),
                 ],
                 outputs: [
                     (
@@ -1406,15 +1430,16 @@
             Custom(("843bff16-61ec-47db-9a86-64bb53c9c1cc")): "Combine",
             Custom(("a69f9a9c-3be7-4d8b-abb1-dbd5c9ee4da2")): "Image",
             Custom(("b08bb9a1-db12-43d4-aa57-fe3e3732e917")): "Stretch",
-            Custom(("cb80e688-a5ed-42fd-9087-6a9639a8b056")): "Scnr",
+            Custom(("cb80e688-a5ed-42fd-9087-6a9639a8b056")): "SCNR",
             Custom(("db1bc978-1d0b-4ffc-9a74-6220eff8908e")): "Masters",
             Enum(("3360655d-16af-47d8-a1bb-7ef0b3f0ddf9")): "Clamp",
-            Enum(("54d531cf-d353-4e30-8ea7-8823a9b5305f")): "BlendMode",
-            Enum(("6d9db73e-5c92-4332-af0d-b2eb7c95acd0")): "ConversionFormat",
-            Enum(("a2400ac8-e657-4a83-8382-ea9b36c15b0c")): "DisplayStretch",
+            Enum(("54d531cf-d353-4e30-8ea7-8823a9b5305f")): "Blend Mode",
+            Enum(("5795b61b-ff6b-4317-80f5-45714d78e9a2")): "Sensor",
+            Enum(("6d9db73e-5c92-4332-af0d-b2eb7c95acd0")): "Conversion Format",
+            Enum(("a2400ac8-e657-4a83-8382-ea9b36c15b0c")): "Display Stretch",
             FileKind(("404e04fb-f5c4-43dd-9ee0-684ab9b16200")): "Image",
-            FileKind(("48ace2a5-0d6c-423c-a67c-48108930fd37")): "Camera RAW",
-            FileKind(("5bea0866-9834-4ddd-be25-4c4c5fe6d3c5")): "ONNX model",
+            FileKind(("5bea0866-9834-4ddd-be25-4c4c5fe6d3c5")): "ONNX Model",
+            FileKind(("b706b5f0-5364-4ecc-a873-916e0dee8035")): "Astro Frames",
         },
     ),
 )

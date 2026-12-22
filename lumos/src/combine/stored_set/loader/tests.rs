@@ -446,17 +446,17 @@ fn cache_frame_dimension_mismatch() {
 }
 
 /// Three 100 × 100 RGGB mosaics stacked to the image alone, with no normalization. A frame resides
-/// as 40 000 B of samples and 10 000 B of flags, and its statistics hold its pairs, 98 a row over
-/// 100 rows at 4 bytes and a bin byte, 49 000 B: the decode keeps 50 000 B a frame and holds 49 000
-/// more in work, beside the 30 000 B file the peek read for its frame's decode; the normalization
-/// holds nothing; the combine holds the image and its flag byte, 5 B a pixel, 50 000 B, and a row
-/// copies three frames of 5 B a pixel over 100 pixels into each of its two chunk copies, 3000 B.
-/// The frames share a flat gain of the three colors, 26 × 26 nodes of 4 B each, 8112 B, which every
-/// stage holds beside it. A combine scratch for three frames on its one worker is 269 B: a value, a
-/// weight, three noise columns, a flag byte and a support mark a frame, 22 B, the sorted keys,
-/// values, positions and kept marks, 17 B, the weights and the clamped copy, 8 B, four GESD
-/// critical values of 8 B, and the normal scores, a row of three for each of the three counts and
-/// their counts, 72 + 24 B: 3 × 47 + 32 + 96.
+/// as 40 000 B of samples and 10 000 B of flags, and its statistics hold for each of its three
+/// colors a histogram of 65 536 counts of 4 bytes and a row of 100 samples, 787 632 B: the decode
+/// keeps 50 000 B a frame and holds 787 632 more in work, beside the 30 000 B file the peek read
+/// for its frame's decode; the normalization holds nothing; the combine holds the image and its
+/// flag byte, 5 B a pixel, 50 000 B, and a row copies three frames of 5 B a pixel over 100 pixels
+/// into each of its two chunk copies, 3000 B. The frames share a flat gain of the three colors, 26
+/// × 26 nodes of 4 B each, 8112 B, which every stage holds beside it. A combine scratch for three
+/// frames on its one worker is 269 B: a value, a weight, three noise columns, a flag byte and a
+/// support mark a frame, 22 B, the sorted keys, values, positions and kept marks, 17 B, the weights
+/// and the clamped copy, 8 B, four GESD critical values of 8 B, and the normal scores, a row of
+/// three for each of the three counts and their counts, 72 + 24 B: 3 × 47 + 32 + 96.
 #[test]
 fn stages_charge_the_decode_the_normalization_and_the_combine() {
     let peek = FilesPeek {
@@ -482,7 +482,7 @@ fn stages_charge_the_decode_the_normalization_and_the_combine() {
             Stage {
                 kept_bytes: kept,
                 held_bytes: 38_112,
-                in_flight_bytes: 49_000,
+                in_flight_bytes: 787_632,
                 units: Units::Frames,
             },
             Stage {

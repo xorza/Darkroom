@@ -3,6 +3,7 @@
 
 pub(crate) mod preset;
 pub(crate) mod processing;
+pub(crate) mod sensor;
 pub(crate) mod stacking;
 
 use std::fmt;

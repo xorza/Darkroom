@@ -16,7 +16,7 @@ pub(crate) mod subsample;
 /// stay two because this one consumes its input and that one preserves it: one function doing
 /// both would need input and output to alias.
 #[inline]
-fn abs_deviation_inplace<F: Float>(values: &mut [F], median: F) {
+pub(crate) fn abs_deviation_inplace<F: Float>(values: &mut [F], median: F) {
     for v in values.iter_mut() {
         *v = (*v - median).abs();
     }

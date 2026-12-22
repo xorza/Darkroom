@@ -112,10 +112,10 @@ pub use io::error::{ImageError, LoadError, RasterLoadError, ScientificRefusal, W
 pub use io::fits::error::{FitsAllocation, FitsLoadError, FitsRefusal};
 pub use io::fits::fits_load_config::{
     FitsChecksumPolicy, FitsCubeInterpretation, FitsDataMax, FitsFloatScale, FitsHduSelector,
-    FitsLoadConfig,
+    FitsLoadConfig, UndeclaredCfa,
 };
 pub use io::fits::lumos_extension::LumosExtension;
-pub use io::input_format::{PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS};
+pub use io::input_format::{CFA_EXTENSIONS, PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS};
 pub use io::load_ctx::LoadCtx;
 pub use io::null_policy::{NullPolicy, NullSamples};
 pub use io::raw::error::{BlackLevelError, RawError, RawScanError};

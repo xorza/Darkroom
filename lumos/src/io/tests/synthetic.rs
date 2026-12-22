@@ -233,7 +233,11 @@ fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
     let mut declaring = Header::new();
     declaring.set("DATAMAX", 65_535.0).unwrap();
     let declaring_fits = fits_bytes(image.view(), Some(&declaring));
-    let forced = load_linear(&declaring_fits, &with_scale(FitsFloatScale::Normalized)).unwrap();
+    let forced = load_linear(
+        &declaring_fits,
+        &with_scale(FitsFloatScale::Normalized { unit: None }),
+    )
+    .unwrap();
     assert_eq!(forced.channel(0).pixels(), &*pixels);
 
     // A scale that would invert or erase the samples is rejected.
@@ -298,7 +302,7 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
     let normalized_options = LoadCtx::new(
         DecodeConfig {
             fits: FitsLoadConfig {
-                float_scale: FitsFloatScale::Normalized,
+                float_scale: FitsFloatScale::Normalized { unit: None },
                 ..Default::default()
             },
             ..DecodeConfig::default()
@@ -440,7 +444,7 @@ fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
     let float_ctx = LoadCtx::new(
         DecodeConfig {
             fits: FitsLoadConfig {
-                float_scale: FitsFloatScale::Normalized,
+                float_scale: FitsFloatScale::Normalized { unit: None },
                 ..Default::default()
             },
             ..DecodeConfig::default()

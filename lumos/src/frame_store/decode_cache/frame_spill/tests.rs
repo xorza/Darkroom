@@ -143,6 +143,7 @@ fn metadata() -> ImageMetadata {
                 source: SourceProvenance::Fits(FitsTransferProvenance {
                     bscale: 1.0,
                     bzero: 32768.0,
+                    pedestal: 100.0,
                     hdu: FitsHduProvenance {
                         idx: 1,
                         extname: Some("SCI".to_owned()),

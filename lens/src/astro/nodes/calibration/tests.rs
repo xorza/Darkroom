@@ -7,6 +7,7 @@ use lumos::{
     MasterRole, MasterSlot, SigmaThreshold,
 };
 
+use crate::astro::config::sensor::SensorChoice;
 use crate::astro::nodes::calibration::{
     CacheError, Caching, MastersRequest, RoleCachePaths, SourceDirCache,
 };
@@ -140,6 +141,7 @@ fn a_missing_frame_fails_the_stack_with_the_cache_on_or_off() {
             },
             sigma: SigmaThreshold::new(3.0).unwrap(),
             caching,
+            sensor: SensorChoice::Auto,
         }
         .build(&CancelToken::never())
         .unwrap_err()

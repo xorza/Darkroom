@@ -29,6 +29,7 @@ use crate::calibration::subtraction::{self, Subtraction, Term};
 use crate::calibration::subtractor::Subtractor;
 use crate::frame::capture_conditions::{SensorSetting, SettingsCompared};
 use crate::image::cfa::cfa_image::CfaImage;
+use crate::image::cfa::cfa_type::CfaType;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::image_metadata::ImageMetadata;
@@ -176,6 +177,8 @@ impl CalibrationMasters {
         for outcome in outcomes {
             report.unverified_settings += u64::from(!outcome.settings_compared);
             report.filter_differences += u64::from(outcome.filter_differs);
+            report.inferred_mono_lights += u64::from(outcome.pattern_inferred);
+            report.patternless_masters += u64::from(outcome.patternless_master);
             if let Some(dark) = outcome.dark.comparison() {
                 report.unverified_dark_exposures += u64::from(!dark.exposure_compared);
                 report.unverified_dark_temperatures += u64::from(dark.temperature.is_none());
@@ -277,11 +280,9 @@ impl CalibrationMasters {
             return Err(CalibrationError::Cancelled);
         }
         // Checked first: the work below combines masters by pixel index and asserts on one pair.
-        let size = Sensor::shared(
-            images
-                .iter()
-                .filter_map(|(role, master)| Some((role.into(), Sensor::of(master.as_ref()?)))),
-        )?
+        let size = Sensor::shared(images.iter().filter_map(|(role, master)| {
+            Some((role.into(), Sensor::of_master(role, master.as_ref()?)))
+        }))?
         .map(Sensor::size);
         for (role, master) in images.iter() {
             if let Some(master) = master {
@@ -380,7 +381,7 @@ impl CalibrationMasters {
 
     fn sensors(&self) -> impl Iterator<Item = (CalibrationComponent, Sensor)> {
         self.masters()
-            .map(|(role, master)| (role.into(), Sensor::of(master)))
+            .map(|(role, master)| (role.into(), Sensor::of_master(role, master)))
             .chain(
                 self.defect_map
                     .as_ref()
@@ -432,6 +433,12 @@ impl CalibrationMasters {
         ];
         let subtraction = Subtraction::resolve(image, subtractors.into_iter().flatten())?;
         outcome.settings_compared = subtraction.settings == SettingsCompared::All;
+        outcome.pattern_inferred = image.metadata.derived.pattern_inferred();
+        outcome.patternless_master = image.cfa_type() != CfaType::Mono
+            && [self.additive.bias(), self.additive.dark()]
+                .into_iter()
+                .flatten()
+                .any(|master| master.metadata.derived.pattern_inferred());
         outcome.filter_differs = self.flat.as_ref().is_some_and(|flat| {
             let filter = |metadata: &ImageMetadata| {
                 metadata

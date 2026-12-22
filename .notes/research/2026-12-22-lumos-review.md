@@ -175,3 +175,18 @@ Warp, Lanczos3 with the clamp, 6 MP, ns a pixel times threads, today / phase tab
 
 In the whole run the prototype's memory grew without bound and no run finished; the cause was not
 found. The shipped warp in the same program took 23.6 to 24.5 s and is not affected.
+
+## Mono sensors read as mono
+
+Measured 2026-12-23. 56 raw frames of two mono cameras, from the sample data of astropy's CCD reduction guide
+([LFC chip 0](https://doi.org/10.5281/zenodo.3254683), [Aspen CG16M](https://doi.org/10.5281/zenodo.3245296)): 16 biases, 20 darks,
+16 flats and 4 sky frames, none naming a pattern. `PhaseLevels` takes none for a mosaic, and no sample is flagged clipped.
+
+- LFC reads odd and even columns apart: 1 to 3 ADU at σ 5 to 10 on biases and darks, 51 to 57 ADU of 21 300 to 22 200, 0.24 to 0.26 %, on flats,
+  against limits of half of σ and 1 %. Both opposite pairs differ alike, as the test on opposite positions expects.
+- CG16M's four medians agree to 1 ADU on biases, darks and skies, and to 0.02 % on flats.
+
+## A frame's level without a copy
+
+24 MP synthetic frames, `frame_stats` benches, on a laptop: a median read twice through a histogram, a color's columns by a stride,
+against a selection in a copy of the plane. Mono 24.7 ms against 31.0, RGGB 39.3 against 56.1, RGGB with a split noise 82.4 against 95.6.

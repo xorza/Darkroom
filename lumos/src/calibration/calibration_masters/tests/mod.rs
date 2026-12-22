@@ -159,6 +159,45 @@ fn a_bundle_spanning_two_patterns_is_refused() {
     ));
 }
 
+/// What a calibration states of patterns nobody named: a light taken as mono, and a mosaic light
+/// whose bias or dark is of such files, which takes the light's pattern. A mono light has no
+/// pattern to give, and masters that name theirs are neither.
+#[test]
+fn a_calibration_states_the_patterns_nobody_named() {
+    let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
+    let image = |value: f32, cfa_type: CfaType, inferred: bool| {
+        let mut image = constant_cfa(USize2::new(2, 2), value, cfa_type);
+        if inferred {
+            image.metadata.derived.mark_pattern_inferred();
+        }
+        image
+    };
+    for role in [MasterRole::Bias, MasterRole::Dark] {
+        for (light, master, stated) in [
+            ((rggb, false), (CfaType::Mono, true), [false, true]),
+            ((rggb, false), (rggb, false), [false, false]),
+            ((CfaType::Mono, true), (CfaType::Mono, true), [true, false]),
+            ((CfaType::Mono, true), (CfaType::Mono, false), [true, false]),
+            (
+                (CfaType::Mono, false),
+                (CfaType::Mono, true),
+                [false, false],
+            ),
+        ] {
+            let mut images = CalibrationSet::default();
+            *images.get_mut(role) = Some(image(0.125, master.0, master.1));
+            let mut light_image = image(0.5, light.0, light.1);
+            let outcome = bundle(images).calibrate(&mut light_image).unwrap();
+            assert_eq!(
+                [outcome.pattern_inferred, outcome.patternless_master],
+                stated,
+                "{role}: {light:?} under {master:?}"
+            );
+            assert_eq!(light_image.data().pixels(), &[0.375; 4]);
+        }
+    }
+}
+
 fn masters_with_component(role: MasterRole, cfa_type: CfaType) -> CalibrationMasters {
     masters_with_sized_component(role, cfa_type, USize2::new(2, 2))
 }

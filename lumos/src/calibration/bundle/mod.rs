@@ -232,7 +232,7 @@ impl<R: Read + Seek> BundleReader<'_, R> {
         let ctx = self.ctx;
         let mut master = || {
             let selected = SelectedFits::lumos_cfa(&mut self.reader, idx, ctx)?;
-            let cfa_type = selected.require_cfa()?;
+            let cfa = selected.require_cfa()?;
             selected
                 .read(
                     &mut self.reader,
@@ -240,7 +240,7 @@ impl<R: Read + Seek> BundleReader<'_, R> {
                     Checksum::Verified(checksum),
                     &SharedGains::default(),
                 )?
-                .into_cfa(cfa_type)
+                .into_cfa(cfa)
         };
         master().map_err(|source| match source {
             FitsLoadError::Cancelled => BundleError::Cancelled,

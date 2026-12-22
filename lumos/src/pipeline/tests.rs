@@ -29,7 +29,7 @@ use crate::ingest::error::AdmissionError;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::{XTRANS_PATTERN, constant_cfa, make_cfa};
-use crate::internals::fits::write_fits;
+use crate::internals::fits::{rewrite_fits, write_fits};
 use crate::internals::synthetic::fixtures::star_field;
 use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::io::fits::cfa;
@@ -623,7 +623,8 @@ fn public_input_errors() {
 /// Persist `image` as a single-channel (`CfaType::Mono`) Lumos CFA FITS light, the cheapest input
 /// `AlignStackConfig::calibrate_align_stack_paths` accepts: the mono demosaic is a passthrough.
 /// `date_obs` is distinct per frame so the master's metadata identifies which frame it came from;
-/// the 10 s exposure every frame shares is what the master states.
+/// the 10 s exposure every frame shares is what the master states. The file names no pattern, as a
+/// mono camera's does not.
 fn write_mono_cfa_light(dir: &Path, idx: usize, image: &LinearImage) -> PathBuf {
     let path = dir.join(format!("light_{idx}.fits"));
     let mut cfa = make_cfa(
@@ -634,6 +635,10 @@ fn write_mono_cfa_light(dir: &Path, idx: usize, image: &LinearImage) -> PathBuf 
     cfa.metadata.header.date_obs = Some(format!("2026-01-01T00:00:{idx:02}"));
     cfa.metadata.header.exposure_time = Some(10.0);
     cfa::save(&path, &cfa).expect("write synthetic CFA FITS light");
+    rewrite_fits(&path, |_, header, _| {
+        header.remove_all("CFATYPE").unwrap();
+        true
+    });
     path
 }
 
@@ -814,7 +819,7 @@ impl LinearLights {
         config.registration.ransac.seed = 0x5EED_0F5E;
         let mut ingest = IngestConfig::default();
         ingest.decode.fits.cube = FitsCubeInterpretation::Rgb;
-        ingest.decode.fits.float_scale = FitsFloatScale::Normalized;
+        ingest.decode.fits.float_scale = FitsFloatScale::Normalized { unit: None };
         let ctx = LoadCtx::new(ingest.decode.clone(), CancelToken::never());
         Self {
             base,
@@ -1243,6 +1248,7 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
             result.product.report.calibration,
             Some(CalibrationReport {
                 unverified_settings: paths.len() as u64,
+                inferred_mono_lights: paths.len() as u64,
                 ..CalibrationReport::default()
             }),
             "{label}"

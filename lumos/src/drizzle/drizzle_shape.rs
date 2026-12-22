@@ -153,9 +153,9 @@ mod tests {
     ///
     /// A drizzled frame is its channel, a drop weight and a Kish size, 3 planes of 16 pixels, 16
     /// flag bytes, and its flat gain warped onto the output, a node at pixels 0 and 4 of each axis,
-    /// 2 × 2 nodes of 4 B: 224 B. Its input is 4 pixels of 4 bytes and 4 flag bytes, 20 B, measured
-    /// by MRS over one tile that is the frame: 4 coefficients of 33 bytes, 28 bytes of transform a
-    /// pixel, a row of 8 B and 136 of bookkeeping, 388 B, the way's peak at 408 B, 184 past the
+    /// 2 × 2 nodes of 4 B: 224 B. Its input is 4 pixels of 4 bytes and 4 flag bytes, 20 B, whose
+    /// statistics hold a histogram of 65 536 counts of 4 bytes and a row of 8 B, 262 152 B, more
+    /// than MRS over its 4 pixels: the way peaks at 262 172 B, 261 948 past the drizzled
     /// frame it keeps. The depth of the one weight plane, 64 B, is held through every stage. The
     /// combine holds the image and its flag byte, 5 B a pixel, 80 B, beside the depth, and a row
     /// copies three frames of 13 B a pixel over 4 pixels into each of two chunk copies, 312 B; the
@@ -203,7 +203,7 @@ mod tests {
                     Stage {
                         kept_bytes: 224,
                         held_bytes: 64 + gains + held,
-                        in_flight_bytes: 184,
+                        in_flight_bytes: 261_948,
                         units: Units::Serial,
                     },
                     Stage {
@@ -228,16 +228,16 @@ mod tests {
         let held = shape(None).run_shape(combine, 1);
         assert_eq!(held.writes.kept_bytes, 0);
         assert_eq!(held.beside_bytes, 64);
-        // A decoder that holds 1000 B beside the frame it makes peaks the way at 20 + 1000 B,
-        // past the statistics' 408: 1020 − 224 = 796 past the drizzled frame.
+        // A decoder that holds 300 000 B beside the frame it makes peaks the way at 300 020 B, past
+        // the statistics' 262 172: 299 796 past the drizzled frame.
         let decoding = shape(Some(peek(
             DecoderBytes {
                 source: 0,
-                beside: 1000,
+                beside: 300_000,
             },
             0,
             0,
         )));
-        assert_eq!(decoding.stages(combine, 1)[0].in_flight_bytes, 796);
+        assert_eq!(decoding.stages(combine, 1)[0].in_flight_bytes, 299_796);
     }
 }

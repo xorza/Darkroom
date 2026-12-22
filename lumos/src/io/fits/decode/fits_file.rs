@@ -85,25 +85,25 @@ impl<R: Read + Seek> FitsFile<R> {
     }
 
     pub(crate) fn cfa(self, ctx: &LoadCtx, gains: &SharedGains) -> Result<CfaImage, FitsLoadError> {
-        let cfa_type = self.selected.require_cfa()?;
-        self.read(ctx, Checksum::Judged, gains)?.into_cfa(cfa_type)
+        let cfa = self.selected.require_cfa()?;
+        self.read(ctx, Checksum::Judged, gains)?.into_cfa(cfa)
     }
 
     /// The image for display: a mosaic demosaiced.
     pub(crate) fn preview(self, ctx: &LoadCtx) -> Result<LinearImage, FitsLoadError> {
-        let Some(cfa_type) = self.selected.cfa_type else {
+        let Some(mosaic) = self.selected.mosaic() else {
             return self
                 .read(ctx, Checksum::Judged, &SharedGains::default())?
                 .into_linear();
         };
         let cfa = self
             .read(ctx, Checksum::Judged, &SharedGains::default())?
-            .into_cfa(cfa_type)?;
+            .into_cfa(mosaic)?;
         Ok(ctx.demosaic_preview(cfa)?)
     }
 
     fn refuse_mosaic(&self) -> Result<(), FitsLoadError> {
-        if self.selected.is_mosaic() {
+        if self.selected.mosaic().is_some() {
             return Err(FitsLoadError::Scientific(ScientificRefusal::MosaicFits));
         }
         Ok(())

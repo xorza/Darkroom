@@ -25,7 +25,8 @@ fn compared(
 /// Five lights: one unverified in exposure, one in temperature and scaled by its exposure, one
 /// matched on its camera's temperature, one matched on its sensor's 3 °C off and scaled by a
 /// fit, and one whose dark was scaled by 1, which is no scaling. The report counts each fact
-/// once per light that met it, and carries the bundle's floored flat pixels and flat-dark
+/// once per light that met it, two lights taken as mono and one patternless master among them,
+/// and carries the bundle's floored flat pixels and flat-dark
 /// comparison, here none.
 #[test]
 fn the_report_counts_what_calibration_could_not_check() {
@@ -45,11 +46,15 @@ fn the_report_counts_what_calibration_could_not_check() {
             },
             settings_compared: true,
             filter_differs: false,
+            pattern_inferred: true,
+            patternless_master: false,
         },
         CalibrationOutcome {
             dark: DarkOutcome::AsIs(compared(true, Some(TemperatureSource::Camera), None)),
             settings_compared: true,
             filter_differs: true,
+            pattern_inferred: true,
+            patternless_master: true,
         },
         CalibrationOutcome {
             dark: DarkOutcome::Scaled {
@@ -72,6 +77,8 @@ fn the_report_counts_what_calibration_could_not_check() {
             },
             settings_compared: true,
             filter_differs: false,
+            pattern_inferred: false,
+            patternless_master: false,
         },
         CalibrationOutcome {
             dark: DarkOutcome::Scaled {
@@ -83,6 +90,8 @@ fn the_report_counts_what_calibration_could_not_check() {
             },
             settings_compared: true,
             filter_differs: false,
+            pattern_inferred: false,
+            patternless_master: false,
         },
     ];
     assert_eq!(
@@ -92,6 +101,8 @@ fn the_report_counts_what_calibration_could_not_check() {
             unverified_dark_temperatures: 1,
             unverified_settings: 1,
             filter_differences: 1,
+            inferred_mono_lights: 2,
+            patternless_masters: 1,
             camera_temperature_darks: 1,
             dark_temperature_differences: 1,
             scaled_darks: 1,

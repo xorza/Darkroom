@@ -111,6 +111,8 @@ fn rgb_product() -> StackProduct {
                 unverified_dark_temperatures: 2,
                 unverified_settings: 15,
                 filter_differences: 16,
+                inferred_mono_lights: 19,
+                patternless_masters: 20,
                 camera_temperature_darks: 3,
                 dark_temperature_differences: 4,
                 scaled_darks: 5,
@@ -394,13 +396,13 @@ fn a_product_edited_out_of_its_format_is_refused() {
             "another product version",
             Box::new(|idx, header, _| {
                 if idx == 0 {
-                    header.set("LUMPRODV", 5).unwrap();
+                    header.set("LUMPRODV", 6).unwrap();
                 }
                 true
             }),
             Refused::from(ProductRefusal::Version {
-                version: 5,
-                expected: 4,
+                version: 6,
+                expected: 5,
             }),
         ),
         (

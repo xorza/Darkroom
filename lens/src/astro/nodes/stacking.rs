@@ -6,7 +6,7 @@ use std::path::Path;
 use common::ErrorChain;
 use lumos::{
     AlignStackConfig, AlignStackResult, CalibratedLights, CalibrationMasters, CalibrationReport,
-    FrameRegistration, IngestConfig, LinearImage, ProgressMonitor, QualityPlanes, Reference,
+    FrameRegistration, LinearImage, ProgressMonitor, QualityPlanes, Reference,
 };
 use scenarium::async_lambda;
 use scenarium::{
@@ -15,9 +15,10 @@ use scenarium::{
 };
 
 use crate::astro::config::preset::Preset;
+use crate::astro::config::sensor::SensorChoice;
 use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
 use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
-use crate::astro::nodes::io::astro_raw_paths_type;
+use crate::astro::nodes::io::astro_frame_paths_type;
 use crate::astro::nodes::runtime;
 use crate::image::{IMAGE_DATA_TYPE, Image};
 
@@ -78,13 +79,16 @@ fn dropped_warning<P: AsRef<Path>>(result: &AlignStackResult, lights: &[P]) -> O
 }
 
 /// A warning for each thing the calibration of `count` lights could not check, or did in a weaker
-/// form than asked. A dark scaled by a fit on its hot pixels is neither.
+/// form than asked. A dark scaled by a fit on its hot pixels is neither, and neither is a light
+/// taken as mono, which [`inferred_mono`] states.
 fn calibration_warnings(report: &CalibrationReport, count: usize) -> Vec<String> {
     let CalibrationReport {
         unverified_dark_exposures,
         unverified_dark_temperatures,
         unverified_settings,
         filter_differences,
+        inferred_mono_lights: _,
+        patternless_masters,
         camera_temperature_darks,
         dark_temperature_differences,
         scaled_darks,
@@ -106,6 +110,10 @@ fn calibration_warnings(report: &CalibrationReport, count: usize) -> Vec<String>
             "a bias or dark whose gain, ISO, offset or binning could not be compared in full",
         ),
         (filter_differences, "a flat of another filter"),
+        (
+            patternless_masters,
+            "a bias or dark whose files name no color pattern, taken as of the same sensor",
+        ),
         (
             camera_temperature_darks,
             "a dark matched on the camera body's temperature, not the sensor's",
@@ -139,6 +147,15 @@ fn calibration_warnings(report: &CalibrationReport, count: usize) -> Vec<String>
     warnings
 }
 
+/// What the run took the lights of `count` as whose files name no color pattern; `None` when each
+/// names one.
+fn inferred_mono(report: &CalibrationReport, count: usize) -> Option<String> {
+    let inferred = report.inferred_mono_lights;
+    (inferred > 0).then(|| {
+        format!("{inferred} of {count} lights name no color pattern and were taken as mono.")
+    })
+}
+
 fn file_name(path: &impl AsRef<Path>) -> String {
     let path = path.as_ref();
     path.file_name()
@@ -155,7 +172,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 cancel = ctx.cancel_flag(),
                 quality = quality(demand),
             } => {
-                debug_assert_eq!(inputs.len(), 6);
+                debug_assert_eq!(inputs.len(), 7);
                 debug_assert_eq!(outputs.len(), 3);
 
                 let lights = mem::take(&mut inputs[0])
@@ -165,6 +182,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 let mut stack = CombineMethodChoice::resolve(&inputs[4]);
                 stack.quality = quality;
                 let reference = reference(&inputs[REFERENCE])?;
+                let ingest = SensorChoice::of(&inputs[6]).ingest();
                 let config = AlignStackConfig {
                     detection: DetectionPreset::resolve(&inputs[2]),
                     registration: RegistrationPreset::resolve(&inputs[3]),
@@ -184,7 +202,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                             masters,
                             cosmic_ray: None,
                         },
-                        &IngestConfig::default(),
+                        &ingest,
                         ProgressMonitor::from(cancel),
                     )
                     .map(|result| (result, lights))
@@ -196,6 +214,9 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                     ctx.warn(dropped);
                 }
                 if let Some(calibration) = &result.product.report.calibration {
+                    if let Some(inferred) = inferred_mono(calibration, lights.len()) {
+                        ctx.info(inferred);
+                    }
                     for warning in calibration_warnings(calibration, lights.len()) {
                         ctx.warn(warning);
                     }
@@ -225,8 +246,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         .pure()
         .input(
             1,
-            InputDecl::required("Lights", astro_raw_paths_type())
-                .description("Camera-RAW light frames to stack."),
+            InputDecl::required("Lights", astro_frame_paths_type())
+                .description("FITS or camera-RAW light frames to stack."),
         )
         .input(
             2,
@@ -245,6 +266,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 )
                 .int_span(IntSpan::at_least(0)),
         )
+        .input(7, SensorChoice::input())
         .output(
             1,
             OutputDecl::new("Image", IMAGE_DATA_TYPE).description("Stacked image."),
@@ -268,7 +290,7 @@ mod tests {
     use lumos::{CalibrationReport, DarkComparison, QualityPlanes, Reference, TemperatureSource};
     use scenarium::{DynamicValue, OutputDemand};
 
-    use crate::astro::nodes::stacking::{calibration_warnings, quality, reference};
+    use crate::astro::nodes::stacking::{calibration_warnings, inferred_mono, quality, reference};
 
     /// Each ancillary plane is computed exactly when its output has a reader.
     #[test]
@@ -290,14 +312,16 @@ mod tests {
     }
 
     /// Each fact of the calibration that some light met is one warning with its count, in the
-    /// report's order, and one no light met is none; a fitted dark scale is no warning at all. A
-    /// flat-dark warns when a condition was not compared, not when all were.
+    /// report's order, and one no light met is none; a fitted dark scale and a light taken as mono
+    /// are no warning at all. A flat-dark warns when a condition was not compared, not when all
+    /// were.
     #[test]
     fn a_calibration_warns_of_each_fact_its_lights_met() {
         assert_eq!(
             calibration_warnings(
                 &CalibrationReport {
                     fitted_dark_scales: 4,
+                    inferred_mono_lights: 4,
                     flat_dark: Some(DarkComparison {
                         exposure_compared: true,
                         temperature: Some(TemperatureSource::Sensor),
@@ -314,6 +338,8 @@ mod tests {
             unverified_dark_temperatures: 2,
             unverified_settings: 3,
             filter_differences: 4,
+            inferred_mono_lights: 10,
+            patternless_masters: 2,
             camera_temperature_darks: 5,
             dark_temperature_differences: 6,
             scaled_darks: 7,
@@ -333,6 +359,8 @@ mod tests {
                 "3 of 10 lights calibrated with a bias or dark whose gain, ISO, offset or binning \
                  could not be compared in full.",
                 "4 of 10 lights calibrated with a flat of another filter.",
+                "2 of 10 lights calibrated with a bias or dark whose files name no color pattern, \
+                 taken as of the same sensor.",
                 "5 of 10 lights calibrated with a dark matched on the camera body's temperature, \
                  not the sensor's.",
                 "6 of 10 lights calibrated with a dark of another temperature.",
@@ -342,6 +370,19 @@ mod tests {
                 "9 photosites corrected by less than their vignetting asks, as the flat is too \
                  dark there.",
             ]
+        );
+    }
+
+    #[test]
+    fn a_run_states_the_lights_it_took_as_mono() {
+        let report = |inferred_mono_lights| CalibrationReport {
+            inferred_mono_lights,
+            ..CalibrationReport::default()
+        };
+        assert_eq!(inferred_mono(&report(0), 5), None);
+        assert_eq!(
+            inferred_mono(&report(3), 5).as_deref(),
+            Some("3 of 5 lights name no color pattern and were taken as mono.")
         );
     }
 

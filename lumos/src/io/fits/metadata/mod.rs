@@ -1,5 +1,6 @@
 pub(crate) mod dark_comparison_keywords;
 pub(crate) mod domain_keywords;
+pub(crate) mod stated_cfa;
 
 use std::error::Error;
 
@@ -7,10 +8,8 @@ use common::ErrorChain;
 use fits_well::header::{Header, Keyword, RecordName, keywords};
 use fits_well::image::SampleType;
 
-use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
-use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::derived_facts::DerivedFacts;
 use crate::image::metadata::image_metadata::ImageMetadata;
@@ -18,6 +17,7 @@ use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::metadata::dark_comparison_keywords::DarkComparisonKeywords;
+use crate::io::fits::metadata::stated_cfa::top_down_phase;
 
 /// The keyword that names the Lumos format of an HDU, as `CFAIMAGE` or `PIXFLAGS`.
 pub(crate) const FORMAT_KEYWORD: Keyword = Keyword::new("LUMOSFMT");
@@ -82,7 +82,7 @@ impl MetadataField {
             Self::YBinning => &["YBINNING", "BINY"],
             Self::SetTemp => &["SET-TEMP"],
             Self::Offset => &["OFFSET", "BLKLEVEL"],
-            Self::FocalLength => &["FOCALLEN", "FOCAL", "FLENGTH"],
+            Self::FocalLength => &["FOCALLEN", "FOCAL"],
             Self::Airmass => &["AIRMASS"],
             Self::PixelSizeX => &["XPIXSZ", "XPIXELSZ", "PIXSIZE1", "PIXSIZEX", "XPIXSIZE"],
             Self::PixelSizeY => &["YPIXSZ", "YPIXELSZ", "PIXSIZE2", "PIXSIZEY", "YPIXSIZE"],
@@ -185,7 +185,7 @@ pub(super) fn read(header: &Header, sample_type: SampleType) -> ImageMetadata {
             ybinning: MetadataField::YBinning.integer(header),
             set_temp: MetadataField::SetTemp.real(header),
             offset: MetadataField::Offset.integer(header),
-            focal_length: MetadataField::FocalLength.real(header),
+            focal_length: read_focal_length_mm(header),
             airmass: MetadataField::Airmass.real(header),
             ra_deg: read_ra_deg(header),
             dec_deg: read_dec_deg(header),
@@ -195,9 +195,16 @@ pub(super) fn read(header: &Header, sample_type: SampleType) -> ImageMetadata {
         derived: DerivedFacts::builder()
             .calibration(read_calibration(header))
             .dark_comparison(DarkComparisonKeywords::IMAGE.read(header))
+            .pattern_inferred(
+                optional(PATTERN_INFERRED, header.get_logical(PATTERN_INFERRED)).unwrap_or(false),
+            )
             .build(),
     }
 }
+
+/// That the file the image came from named no pattern and was taken as mono: `CFATYPE = 'MONO'`
+/// beside it is lumos's inference, not the file's word.
+const PATTERN_INFERRED: &str = "LUMCFAIN";
 
 /// The logical keywords recording what calibration removed: bias, dark signal, flat.
 const CALIBRATION_KEYWORDS: [&str; 3] = ["LUMCALB", "LUMCALD", "LUMCALF"];
@@ -214,6 +221,18 @@ fn read_calibration(header: &Header) -> CalibrationState {
 /// Each logical keyword's value, `false` when absent: a record keyword is written only when set.
 fn read_flags<const N: usize>(header: &Header, keywords: [&str; N]) -> [bool; N] {
     keywords.map(|keyword| optional(keyword, header.get_logical(keyword)).unwrap_or(false))
+}
+
+/// The focal length in millimetres. `FLENGTH` is in metres, as Siril reads it (`fits_keywords.c`),
+/// so it is no alias of the keywords in millimetres.
+fn read_focal_length_mm(header: &Header) -> Option<f64> {
+    MetadataField::FocalLength.real(header).or_else(|| {
+        optional(
+            "FLENGTH",
+            read_real_where(header, "FLENGTH", |metres| metres > 0.0),
+        )
+        .map(|metres| metres * 1000.0)
+    })
 }
 
 /// The header's `DATAMAX` in the file's sample units, `None` with the reason logged when absent
@@ -326,7 +345,8 @@ pub(super) fn write_row_order(
 }
 
 /// Write the `cfa_type` mosaic and the camera's white balance. `BAYERPAT` goes out in the
-/// convention `ROWORDER` sets, the reverse of [`Bayerpat::read_cfa`], so a reload converts it once.
+/// convention `ROWORDER` sets, the reverse of [`SensorCfa::read`](stated_cfa::SensorCfa::read), so
+/// a reload converts it once.
 pub(super) fn write_cfa(
     header: &mut Header,
     metadata: &ImageMetadata,
@@ -336,6 +356,9 @@ pub(super) fn write_cfa(
     match cfa_type {
         CfaType::Mono => {
             header.set("CFATYPE", "MONO")?;
+            if metadata.derived.pattern_inferred() {
+                header.set(PATTERN_INFERRED, true)?;
+            }
         }
         CfaType::Mosaic(Mosaic::Bayer(pattern)) => {
             header.set("CFATYPE", "BAYER")?;
@@ -364,51 +387,12 @@ pub(super) fn write_cfa(
     Ok(())
 }
 
-/// The sensor pattern a header declares, or `None` for an image it declares none for.
-/// `unstated_bayer_pattern` stands in for a `BAYERPAT` of `'TRUE'`.
-pub(super) fn read_cfa(
-    header: &Header,
-    height: usize,
-    unstated_bayer_pattern: Option<BayerPattern>,
-) -> Result<Option<CfaType>, FitsLoadError> {
-    match header.get_text("CFATYPE")? {
-        Some(value) if value.eq_ignore_ascii_case("MONO") => return Ok(Some(CfaType::Mono)),
-        Some(value) if value.eq_ignore_ascii_case("BAYER") => {
-            return Bayerpat::Required.read_cfa(header, height, unstated_bayer_pattern);
-        }
-        Some(value) if value.eq_ignore_ascii_case("XTRANS") => {
-            return Ok(Some(CfaType::Mosaic(Mosaic::XTrans(read_xtrans_pattern(
-                header,
-            )?))));
-        }
-        Some(value) => {
-            return Err(FitsRefusal::CfaTypeKeyword {
-                value: value.to_owned(),
-            }
-            .into());
-        }
-        None => {}
-    }
-    Bayerpat::Optional.read_cfa(header, height, unstated_bayer_pattern)
-}
-
 /// Which way up the stored rows are, as `ROWORDER` declares it. The FITS standard has no
 /// `ROWORDER`; a file without it is read as first row first, as its writers mean it.
 pub(super) fn read_row_order(header: &Header) -> Result<RowOrder, FitsLoadError> {
     Ok(header
         .get_text("ROWORDER")?
         .map_or(RowOrder::TopDown, row_order_of))
-}
-
-/// `pattern`, the phase of the first stored row, as the phase of the first row top-down, the
-/// convention `BAYERPAT` is written in. File row `f` of a `BOTTOM-UP` frame is displayed row
-/// `H - 1 - f`, so the two differ only when `H` is even. The map is its own inverse.
-fn top_down_phase(pattern: BayerPattern, order: RowOrder, height: usize) -> BayerPattern {
-    if order == RowOrder::BottomUp && height.is_multiple_of(2) {
-        pattern.flip_vertical()
-    } else {
-        pattern
-    }
 }
 
 /// Anything a keyword does not spell as `BOTTOM-UP` is top-down, as a writer that says nothing
@@ -422,79 +406,6 @@ fn row_order_of(value: &str) -> RowOrder {
     } else {
         RowOrder::TopDown
     }
-}
-
-/// Whether a header has to state `BAYERPAT`: one whose `CFATYPE` names a Bayer mosaic does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Bayerpat {
-    Required,
-    Optional,
-}
-
-impl Bayerpat {
-    /// The Bayer type `header` declares, `BAYERPAT` held to this rule. `height` is the decoded
-    /// image's, not `NAXIS2`, which counts tile rows in a tile-compressed HDU.
-    fn read_cfa(
-        self,
-        header: &Header,
-        height: usize,
-        unstated_bayer_pattern: Option<BayerPattern>,
-    ) -> Result<Option<CfaType>, FitsLoadError> {
-        let Some(bayerpat) = header.get_text("BAYERPAT")? else {
-            return match self {
-                Self::Required => Err(FitsRefusal::MissingBayerPattern.into()),
-                Self::Optional => Ok(None),
-            };
-        };
-        let stated = BayerPattern::from_bayerpat(bayerpat);
-        let unstated = bayerpat.trim().eq_ignore_ascii_case("TRUE");
-        let mut pattern = match (stated, unstated, unstated_bayer_pattern) {
-            (Some(pattern), _, _) | (None, true, Some(pattern)) => pattern,
-            (None, true, None) => return Err(FitsRefusal::UnstatedBayerPhase.into()),
-            (None, false, _) => {
-                return Err(FitsRefusal::BayerPattern {
-                    value: bayerpat.to_owned(),
-                }
-                .into());
-            }
-        };
-
-        // `BAYERPAT` describes the top-down image. For odd `H` (LibRaw reports 4015 for the EOS
-        // 1500D) the pattern already matches the stored rows, and flipping would mis-debayer.
-        pattern = top_down_phase(pattern, read_row_order(header)?, height);
-
-        // The offsets are in stored coordinates, so they compose after the row-order correction.
-        let xoff = header.get_integer("XBAYROFF")?.unwrap_or(0);
-        let yoff = header.get_integer("YBAYROFF")?.unwrap_or(0);
-        if yoff & 1 != 0 {
-            pattern = pattern.flip_vertical();
-        }
-        if xoff & 1 != 0 {
-            pattern = pattern.flip_horizontal();
-        }
-
-        Ok(Some(CfaType::Mosaic(Mosaic::Bayer(pattern))))
-    }
-}
-
-fn read_xtrans_pattern(header: &Header) -> Result<XTransPattern, FitsLoadError> {
-    let mut pattern = [[0u8; 6]; 6];
-    for (row, values) in pattern.iter_mut().enumerate() {
-        let refused = || FitsLoadError::from(FitsRefusal::XTransRow { row });
-        let value = header
-            .get_text(XTRANS_ROW.indexed(row)?)?
-            .ok_or_else(refused)?;
-        if value.len() != 6 {
-            return Err(refused());
-        }
-        for (col, byte) in value.bytes().enumerate() {
-            values[col] = match byte {
-                b'0'..=b'2' => byte - b'0',
-                _ => return Err(refused()),
-            };
-        }
-    }
-    XTransPattern::new(pattern).map_err(|error| FitsRefusal::XTransPattern(error).into())
 }
 
 fn read_camera_white_balance(header: &Header) -> Result<Option<[f32; 4]>, FitsLoadError> {

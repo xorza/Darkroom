@@ -8,11 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
 use crate::image::metadata::bg_split::BgSplit;
 use crate::math::statistics;
 use crate::math::statistics::median_mad::MedianMad;
+use crate::math::statistics::radix_median::RadixMedian;
 use crate::noise::ccd_noise::CcdNoise;
 use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 use crate::noise::mrs_noise::{self, NoisePlane, PixelGains};
@@ -60,15 +62,16 @@ impl FrameStats {
 
     /// The most bytes [`Self::measure`] holds beside a frame of `desc` with `threads`
     /// workers: its noise first — a mosaic's by [`MosaicNoiseMeasure`], any other frame's by
-    /// [`NoisePlane`] one channel at a time — then the samples its levels sort, a plane's worth at
-    /// most: a mosaic's colors at once, which share its one plane, or a channel at a time.
+    /// [`NoisePlane`] one channel at a time — then its levels, a mosaic's colors at once or a
+    /// channel at a time.
     pub(crate) fn heap_bytes(desc: PlanarDesc, mosaic: Option<Mosaic>, threads: usize) -> usize {
         let size = desc.size();
         let noise = match mosaic {
             Some(mosaic) => MosaicNoiseMeasure::heap_bytes(size, mosaic),
             None => mrs_noise::heap_bytes(size, threads),
         };
-        noise.max(desc.pixel_count() * size_of::<f32>())
+        let slots_at_once = mosaic.as_ref().map_or(1, Mosaic::color_count);
+        noise.max(slots_at_once * SlotSamples::heap_bytes(desc.width()))
     }
 
     /// [`Self::measure`], and with [`Spreads::Measured`] each slot's [`spread`](Self::spread) from
@@ -123,21 +126,20 @@ impl FrameStats {
                 .collect(),
         };
         let nulls = flags.filter(|flags| flags.contains(QualityFlags::NO_DATA));
-        let measured =
-            |idx: usize| nulls.is_none_or(|nulls| !nulls.at(idx).intersects(QualityFlags::NO_DATA));
+        let level = |channel: usize, color: Option<(Mosaic, usize)>| {
+            SlotSamples {
+                plane: image.channel(channel),
+                color,
+                nulls,
+            }
+            .level(spreads)
+        };
         let levels: Vec<SlotLevel> = match mosaic {
             Some(mosaic) => par::into_iter(0..mosaic.color_count())
-                .map(|color| {
-                    SlotLevel::of(image.channel(0), spreads, |idx, pos| {
-                        measured(idx) && mosaic.slot_at(pos) == color
-                    })
-                })
+                .map(|color| level(0, Some((mosaic, color))))
                 .collect(),
-            // One channel at a time, so the sorted copy is a plane's worth at most.
             None => (0..desc.channel_count())
-                .map(|channel| {
-                    SlotLevel::of(image.channel(channel), spreads, |idx, _| measured(idx))
-                })
+                .map(|channel| level(channel, None))
                 .collect(),
         };
         let medians: ArrayVec<f32, 3> = levels.iter().map(|level| level.median).collect();
@@ -205,30 +207,34 @@ struct SlotLevel {
     spread: Option<SlotSpread>,
 }
 
-impl SlotLevel {
-    /// The median of the samples of `plane` whose index and position `keep` names, and with
-    /// [`Spreads::Measured`] their σ from the MAD. Both 0 when `keep` names none: such a frame
-    /// contributes at none of them so the figures are never read, but the median of nothing would
-    /// panic.
-    fn of(plane: &Buffer2<f32>, spreads: Spreads, keep: impl Fn(usize, USizeVec2) -> bool) -> Self {
-        let width = plane.width();
-        let kept = |y: usize, x: usize| keep(y * width + x, USizeVec2::new(x, y));
-        let mut count = 0;
-        for (y, row) in plane.chunks(width).enumerate() {
-            count += (0..row.len()).filter(|&x| kept(y, x)).count();
-        }
-        // Counted first, so the copy is the one its sort needs and no larger.
-        let mut samples = Vec::with_capacity(count);
-        for (y, row) in plane.chunks(width).enumerate() {
-            samples.extend(
-                row.iter()
-                    .enumerate()
-                    .filter(|&(x, _)| kept(y, x))
-                    .map(|(_, &sample)| sample),
-            );
-        }
-        if samples.is_empty() {
-            return Self {
+/// The samples of one slot: those of `plane`, or of one color of the mosaic it holds, less the
+/// pixels `nulls` flags to hold no measurement.
+#[derive(Debug, Clone, Copy)]
+struct SlotSamples<'a> {
+    plane: &'a Buffer2<f32>,
+    color: Option<(Mosaic, usize)>,
+    nulls: Option<&'a PixelFlags>,
+}
+
+impl SlotSamples<'_> {
+    /// The samples' median, and with [`Spreads::Measured`] their σ from the MAD, each read twice
+    /// from the plane rather than selected in a copy of it. Both 0 when the slot has no sample:
+    /// such a frame contributes at none of them so the figures are never read, but the median of
+    /// nothing would panic.
+    fn level(self, spreads: Spreads) -> SlotLevel {
+        let mut row = Vec::with_capacity(self.plane.width());
+        let mut each_row = |read: &mut dyn FnMut(&mut [f32])| {
+            for y in 0..self.plane.height() {
+                self.read_row(y, &mut row);
+                read(&mut row);
+            }
+        };
+        let mut histogram = RadixMedian::default();
+        let mut high = histogram.high_pass();
+        each_row(&mut |samples| high.add_all(samples));
+        let count = high.len();
+        if count == 0 {
+            return SlotLevel {
                 median: 0.0,
                 spread: (spreads == Spreads::Measured).then_some(SlotSpread {
                     sigma: 0.0,
@@ -236,21 +242,73 @@ impl SlotLevel {
                 }),
             };
         }
-        if spreads == Spreads::Measured {
-            let stats = MedianMad::of_mut(&mut samples);
-            Self {
-                median: stats.median,
-                spread: Some(SlotSpread {
-                    sigma: stats.sigma(),
-                    samples: stats.count,
-                }),
-            }
-        } else {
-            Self {
-                median: statistics::median_mut(&mut samples),
+        let mut low = high.finish();
+        each_row(&mut |samples| low.add_all(samples));
+        let median = low.median();
+        if spreads == Spreads::Skipped {
+            return SlotLevel {
+                median,
                 spread: None,
+            };
+        }
+        let mut high = histogram.high_pass();
+        each_row(&mut |samples| {
+            statistics::abs_deviation_inplace(samples, median);
+            high.add_all(samples);
+        });
+        let mut low = high.finish();
+        each_row(&mut |samples| {
+            statistics::abs_deviation_inplace(samples, median);
+            low.add_all(samples);
+        });
+        let stats = MedianMad {
+            median,
+            mad: low.median(),
+            count,
+        };
+        SlotLevel {
+            median,
+            spread: Some(SlotSpread {
+                sigma: stats.sigma(),
+                samples: count,
+            }),
+        }
+    }
+
+    /// Replace `row` with the slot's samples of row `y`, a color's by its columns in turn: a median
+    /// asks no order.
+    fn read_row(self, y: usize, row: &mut Vec<f32>) {
+        let width = self.plane.width();
+        let start = y * width;
+        let samples = &self.plane.pixels()[start..start + width];
+        let measured = |x: usize| {
+            self.nulls
+                .is_none_or(|nulls| !nulls.at(start + x).intersects(QualityFlags::NO_DATA))
+        };
+        row.clear();
+        let Some((mosaic, color)) = self.color else {
+            match self.nulls {
+                None => row.extend_from_slice(samples),
+                Some(_) => row.extend((0..width).filter(|&x| measured(x)).map(|x| samples[x])),
+            }
+            return;
+        };
+        let period = mosaic.period();
+        for first in 0..period.min(width) {
+            if mosaic.slot_at(USizeVec2::new(first, y)) != color {
+                continue;
+            }
+            let cols = (first..width).step_by(period);
+            match self.nulls {
+                None => row.extend(cols.map(|x| samples[x])),
+                Some(_) => row.extend(cols.filter(|&x| measured(x)).map(|x| samples[x])),
             }
         }
+    }
+
+    /// What [`Self::level`] holds over a plane `width` wide: its histogram and a row.
+    const fn heap_bytes(width: usize) -> usize {
+        RadixMedian::HISTOGRAM_BYTES + width * size_of::<f32>()
     }
 }
 

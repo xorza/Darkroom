@@ -6,8 +6,8 @@ use std::borrow::Cow;
 use common::{Buffer2, Libm, Rng, TempDir, USize2};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
-    CfaImage, CfaType, Denoise, ExtractBg, Hdr, ImageMetadata, LinearImage, LocalContrast,
-    PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS, SigmaThreshold, SourceProvenance,
+    CFA_EXTENSIONS, CfaImage, CfaType, Denoise, ExtractBg, Hdr, ImageMetadata, LinearImage,
+    LocalContrast, PREVIEW_IMAGE_EXTENSIONS, SigmaThreshold, SourceProvenance,
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
@@ -16,7 +16,7 @@ use scenarium::{
 };
 
 use crate::astro::masters::MASTERS_DATA_TYPE;
-use crate::astro::nodes::io::{astro_image_path_type, astro_raw_paths_type};
+use crate::astro::nodes::io::{astro_frame_paths_type, astro_image_path_type};
 use crate::astro::nodes::{MlModelPaths, astro_library};
 use crate::config_node::config_data_type;
 use crate::image::nodes::image_library;
@@ -30,8 +30,8 @@ fn library(model_paths: &MlModelPaths) -> Library {
 }
 
 /// The astro library registers the file kinds its ports name: an astro image is every file a
-/// preview opens, one at a time, and raw frames are camera RAW, several at a time. RAW lies
-/// within the astro image kind, so a RAW file port feeds a load.
+/// preview opens, one at a time, and astro frames are a camera's FITS and RAW, several at a time.
+/// Frames lie within the astro image kind, so a frames port feeds a load.
 #[test]
 fn the_astro_file_ports_name_their_registered_kinds() {
     let library = library(&MlModelPaths::default());
@@ -52,20 +52,28 @@ fn the_astro_file_ports_name_their_registered_kinds() {
         )
     );
     assert_eq!(
-        kind(astro_raw_paths_type()),
+        kind(astro_frame_paths_type()),
         (
-            "Camera RAW".to_owned(),
-            extensions(RAW_EXTENSIONS),
+            "Astro Frames".to_owned(),
+            extensions(CFA_EXTENSIONS),
             FileMode::OpenMany
         )
     );
-    assert_eq!(library.type_name(astro_raw_paths_type()), "Camera RAW");
+    assert_eq!(library.type_name(astro_frame_paths_type()), "Astro Frames");
     let file_kind = |data_type| match data_type {
         DataType::File { kind, .. } => library.file_kind(kind).unwrap(),
         _ => unreachable!("both are file types"),
     };
-    assert!(file_kind(astro_raw_paths_type()).within(file_kind(astro_image_path_type())));
-    assert!(!file_kind(astro_image_path_type()).within(file_kind(astro_raw_paths_type())));
+    assert!(file_kind(astro_frame_paths_type()).within(file_kind(astro_image_path_type())));
+    assert!(!file_kind(astro_image_path_type()).within(file_kind(astro_frame_paths_type())));
+    let frames = file_kind(astro_frame_paths_type()).extensions();
+    for (extension, taken) in [("fits", true), ("fz", true), ("raf", true), ("png", false)] {
+        assert_eq!(
+            frames.iter().any(|frame| frame == extension),
+            taken,
+            "{extension}"
+        );
+    }
 }
 
 /// The node keeps what the decoder stated, in planes for either file: a FITS's header and
@@ -268,7 +276,15 @@ fn astro_nodes_are_registered_with_their_ports() {
         ("Load Astro Image", &["Path"], &["Image"]),
         (
             "Build Masters",
-            &["Darks", "Flats", "Bias", "Flat Darks", "Sigma", "Cache"],
+            &[
+                "Darks",
+                "Flats",
+                "Bias",
+                "Flat Darks",
+                "Sigma",
+                "Cache",
+                "Sensor",
+            ],
             &["Masters"],
         ),
         (
@@ -280,6 +296,7 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Registration",
                 "Combine",
                 "Reference",
+                "Sensor",
             ],
             &["Image", "Coverage", "Weight"],
         ),
@@ -338,7 +355,7 @@ fn astro_nodes_are_registered_with_their_ports() {
     assert_eq!(masters.behavior(), FuncBehavior::Pure);
     for input in &masters.inputs()[..4] {
         assert!(!input.required, "calibration frame sets are optional");
-        assert_eq!(input.data_type, astro_raw_paths_type());
+        assert_eq!(input.data_type, astro_frame_paths_type());
     }
     assert_eq!(masters.inputs()[4].data_type, DataType::Float);
     assert_eq!(
@@ -355,7 +372,7 @@ fn astro_nodes_are_registered_with_their_ports() {
     // reference picks the sharpest frame with enough stars, with no sentinel standing in for it.
     let stack = lib.by_name("Stack Lights").unwrap();
     assert_eq!(stack.behavior(), FuncBehavior::Pure);
-    assert_eq!(stack.inputs()[0].data_type, astro_raw_paths_type());
+    assert_eq!(stack.inputs()[0].data_type, astro_frame_paths_type());
     assert!(stack.inputs()[0].required, "light frames are required");
     assert_eq!(stack.inputs()[1].data_type, MASTERS_DATA_TYPE);
     assert!(!stack.inputs()[1].required, "masters are optional");

@@ -175,25 +175,25 @@ mod tests {
 
     /// Three mono lights of 4 × 4 with no normalization and the image alone, on one worker.
     ///
-    /// A light decodes to 16 pixels of 4 bytes and 16 flag bytes, 80 B, and its statistics are
-    /// MRS over one tile that is the frame: 16 coefficients of 33 bytes, 28 bytes of transform a
-    /// pixel, a row of 16 B and 136 of bookkeeping, 1128 B. Its detector holds 3 planes, 192 B,
-    /// 4 bitmasks of 4 rows padded to 128 bits, 256 B, 2 surfaces of one tile, its value and second
-    /// derivative, 2 centres and a reader's 3 + 4 samples, 44 B each, its worker's band of the
-    /// widest filter, 57 rows of 4 samples, 912 B, and the deblend sets of its worker and of the
-    /// threads outside the pool, room for the frame's 16 pixels at 41 B each, 1312 B: 2760 B.
-    /// Warped it holds 3 planes, 192 B, its flags and a 2 × 2 gain grid, 16 B each: 224 B, and a
-    /// row copies 12 + 1 B a pixel of three over 4 pixels into each of two chunk copies, 312 B;
-    /// the gain is read where it lies. The combine holds the image and its flag byte, 80 B, and its
-    /// one worker a combine scratch for three frames, 269 B (see the drizzle shape's test). A warp's
-    /// flag planes are the grown flags and the warped flags', a byte a pixel each, 32 B, and its
-    /// worker's block ORs of the growth, two of a strip of the 4 columns down the 4 rows, 32 B:
-    /// 64 B.
+    /// A light decodes to 16 pixels of 4 bytes and 16 flag bytes, 80 B, and its statistics hold a
+    /// histogram of 65 536 counts of 4 bytes and a row of 16 B, 262 160 B, more than MRS over its
+    /// 16 pixels. Its detector holds 3 planes, 192 B, 4 bitmasks of 4 rows padded to 128 bits, 256
+    /// B, 2 surfaces of one tile, its value and second derivative, 2 centres and a reader's 3 + 4
+    /// samples, 44 B each, its worker's band of the widest filter, 57 rows of 4 samples, 912 B, and
+    /// the deblend sets of its worker and of the threads outside the pool, room for the frame's 16
+    /// pixels at 41 B each, 1312 B: 2760 B. Warped it holds 3 planes, 192 B, its flags and a 2 × 2
+    /// gain grid, 16 B each: 224 B, and a row copies 12 + 1 B a pixel of three over 4 pixels into
+    /// each of two chunk copies, 312 B; the gain is read where it lies. The combine holds the image
+    /// and its flag byte, 80 B, and its one worker a combine scratch for three frames, 269 B (see
+    /// the drizzle shape's test). A warp's flag planes are the grown flags and the warped flags', a
+    /// byte a pixel each, 32 B, and its worker's block ORs of the growth, two of a strip of the 4
+    /// columns down the 4 rows, 32 B: 64 B.
     ///
-    /// Found, a light in work holds its statistics and its detector, 3888 B, and a warp its 80 B
+    /// Found, a light in work holds its statistics and its detector, 264 920 B, and a warp its 80 B
     /// source and its planes, 144 B. The source gains the lights share stay beside every stage.
-    /// Named, a worker holds the light at its peak, 1208 B, the detector and the warp's planes,
-    /// 4032 B. Held by the caller, a light keeps nothing until it is warped, then 224 − 80 = 144 B.
+    /// Named, a worker holds the light at its peak, 262 240 B, the detector and the warp's planes,
+    /// 265 064 B. Held by the caller, a light keeps nothing until it is warped, then
+    /// 224 − 80 = 144 B.
     #[test]
     fn a_light_is_kept_as_each_stage_leaves_it() {
         let peek = FrameInfo {
@@ -223,7 +223,7 @@ mod tests {
         assert_eq!(
             decoded.found_reference(planned, 1),
             [
-                stage(80, 0, 3888, Units::Frames),
+                stage(80, 0, 264_920, Units::Frames),
                 stage(224, 0, 144, Units::Frames),
                 normalize,
                 combine,
@@ -231,7 +231,7 @@ mod tests {
         );
         assert_eq!(
             decoded.named_reference(planned, 1),
-            [stage(224, 0, 4032, Units::Frames), normalize, combine]
+            [stage(224, 0, 265_064, Units::Frames), normalize, combine]
         );
         // A file the plan's read left for a light's preparation stays beside the preparing,
         // until the light is taken: on each route's first stage.
@@ -241,11 +241,11 @@ mod tests {
         };
         assert_eq!(
             peeked.found_reference(planned, 1)[0],
-            stage(80, 30, 3888, Units::Frames)
+            stage(80, 30, 264_920, Units::Frames)
         );
         assert_eq!(
             peeked.named_reference(planned, 1)[0],
-            stage(224, 30, 4032, Units::Frames)
+            stage(224, 30, 265_064, Units::Frames)
         );
         // The source gains the lights share, 16 B, stay beside every stage of either route.
         let gained = LightShape {
@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(
             gained.found_reference(planned, 1),
             [
-                stage(80, 16, 3888, Units::Frames),
+                stage(80, 16, 264_920, Units::Frames),
                 stage(224, 16, 144, Units::Frames),
                 beside(normalize),
                 beside(combine),
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(
             gained.named_reference(planned, 1),
             [
-                stage(224, 16, 4032, Units::Frames),
+                stage(224, 16, 265_064, Units::Frames),
                 beside(normalize),
                 beside(combine),
             ]
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(
             LightShape::held(peek, 3, 1).found_reference(planned, 1),
             [
-                stage(0, 0, 3888, Units::Frames),
+                stage(0, 0, 264_920, Units::Frames),
                 stage(144, 0, 144, Units::Frames),
                 normalize,
                 combine,
