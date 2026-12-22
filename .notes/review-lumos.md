@@ -226,19 +226,17 @@ pub(super) struct Alignment {
 impl Alignment {
     const MAX_TRIALS: usize = 5;
     /// `ranked` holds one candidate at least, the named light alone under `Reference::Idx`.
-    pub(super) fn found(lights: &[DetectedLight], ranked: &[usize], registrar: &Registrar,
+    pub(super) fn found(stars: &[&[Star]], ranked: &[usize], registrar: &Registrar,
                         cancel: &CancelToken) -> Result<Self, AlignStackError>;
     /// Every light against the anchor's stars; the reference is the first of `ranked` that registers.
-    pub(super) fn to_anchor(lights: &[DetectedLight], ranked: &[usize], anchor: &Anchor, registrar: &Registrar,
+    pub(super) fn to_anchor(stars: &[&[Star]], ranked: &[usize], anchor: &Anchor, registrar: &Registrar,
                             cancel: &CancelToken) -> Result<Self, AlignStackError>;
 }
 // pipeline/reference.rs
 pub(super) struct ReferenceCandidate { usable: usize, median_fwhm: Option<f32>, median_eccentricity: Option<f32> }
 impl Reference {
-    /// The lights to try as reference, best first. `Auto`: by `fwhm·(1 + 2(max − n)/max)` over lights with
-    /// `2n ≥ max` and `n ≥ required`; with none, the light of most usable stars alone. `Idx`: that light.
-    /// `Anchor`: as `Auto`.
-    pub(super) fn ranked(&self, candidates: &[ReferenceCandidate], required: usize) -> Vec<usize>;
+    /// The lights to try as reference, best first. `Idx`: that light. `Anchor`: as `Auto`.
+    pub(super) fn ranked(&self, candidates: &[ReferenceCandidate]) -> Vec<usize>;
 }
 // pipeline/frame_registrar.rs
 pub(super) struct FrameRegistrar<'a> {
@@ -587,7 +585,7 @@ AlignStackConfig::calibrate_align_stack_paths(CalibratedLights, &IngestConfig, P
    │  └─ StarDetector::detect(&LinearImage) -> DetectionResult
    ├─ FrameFilter::dropped(&self, &[ReferenceCandidate]) -> Vec<Option<DropReason>>
    ├─ Reference::ranked(&self, &[ReferenceCandidate], usize) -> Vec<usize>
-   ├─ Alignment::found(&[DetectedLight], &[usize], &Registrar, &CancelToken) -> Result<Alignment, _>,
+   ├─ Alignment::found(&[&[Star]], &[usize], &Registrar, &CancelToken) -> Result<Alignment, _>,
    │     under an anchor Alignment::to_anchor(.., &Anchor, ..)
    │  └─ Aligned::of(&ReferenceCatalog, &[Star]) -> Aligned
    │     └─ ReferenceCatalog::register(&[Star]) -> Result<RegistrationResult, RegistrationError>
@@ -684,11 +682,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   5 % of the exposure at every pixel for a gain where an outlier lies.
 - **A saturated sample is a lower bound.** Refused: leaving it out, which picks the frames by their
   value; keeping it always, which spoils a set of mixed exposures.
-- **The reference proves itself.** Candidates are tried in order until one aligns half the lights, at
-  most five, as Siril (`siril/src/registration/global.c:1312`). Refused: the lowest FWHM alone.
-- **One `Aligned` serves both schedules.** The two-pass run gathers them in `Alignment`, a one-pass worker makes its own.
-  Refused: a `Reference` case inside it, which could stand at the wrong index; the catalog inside `FrameRegistrar`,
-  which registers a second time what the trials already registered.
 - **A registration beats chance**, as astrometry.net accepts a match by its odds
   (`astrometry.net/solver/engine.c:673`). Refused: a share of inliers, which a small overlap fails. The limit of 40 is this review's own.
 - **SIP orders are raised one at a time from the last fit**, as astrometry.net's `tweak2.c`. Refused: a
@@ -771,6 +764,11 @@ Each is rewritten there by the batch named.
 - Batch 2, `FilledWindow`: the bilinear fallback fills its flagged taps too, as each filled tap samples no noisier than a pixel. `CutWindow` joins it
   and `TapWindow`.
 
+- Batch 3, `Reference::ranked`: a light with under half the most usable stars ranks after the others and is not left out, as the most may be a
+  stray's on a denser field. A light that registered to an earlier trial is not tried, so the five trials reach five fields.
+- Batch 3, `Alignment::found`: it takes the lights' stars, `&[&[Star]]`, and no `DetectedLight`, so it is tested on star lists alone. `park_reference`
+  stands beside `park` until batch 8 holds the reference.
+
 ## Declined
 
 None yet.
@@ -780,19 +778,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 3: the run chooses well and says what it did
-
-`pipeline`, `lens/src/astro/nodes`. Needs nothing.
-
-- [ ] `pipeline/reference.rs:37`: two sharp strays of twelve lights become the whole stack, returned as a success. `Alignment::found`, `Aligned::of` in both schedules; `park` takes an `Aligned` and stores the reference at once, as today. Tests: one and two strays in ten: reference among
-  the ten, strays dropped; 5 and 5: the sharper group; `Idx` of a stray still anchors on it.
-- [ ] `pipeline/reference.rs:41`: the score ignores the star count. `Reference::ranked` replaces `select`. Tests: (100, 3.0), (60, 2.9) → first; (100, 3.0), (98, 2.8) → second; (100, 3.0), (49, 1.0) → first.
-- [ ] `align_stack_run.rs:185`: the reference is chosen by all stars and refused by its unsaturated ones. Count `usable` with `check_catalog`'s own rule.
-- [ ] `lens/src/astro/nodes/stacking.rs:85`: dropped lights and the whole `RunReport` are thrown away. One line of counts and reference, one warning naming each dropped light with its error
-  chain, one a non-zero calibration group. Test: three lights, one blank: one warning with its file name.
-- [ ] `AllFramesDropped` keeps the first reason as its source; a dropped light logs at `warn`.
-- [ ] Docs: `RegistrationConfig::wide_scale` says the default limits rotation; `Coverage`'s port says it counts frames.
 
 ## Batch 4: registration's gates
 

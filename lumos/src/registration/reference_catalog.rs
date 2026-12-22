@@ -70,14 +70,31 @@ impl<'a> ReferenceCatalog<'a> {
     }
 }
 
-/// `stars` checked as `catalog` under `config`: every star readable, as many stars and unsaturated
-/// stars as the gates ask. Returns its brightest `max_stars` as the tree triangle matching forms
-/// its triangles over and RANSAC samples matches from.
+/// `stars` checked as `catalog` under `config` by [`check_stars`]. Returns its brightest
+/// `max_stars` as the tree triangle matching forms its triangles over and RANSAC samples matches
+/// from.
 pub(super) fn check_catalog(
     config: &RegistrationConfig,
     stars: &[Star],
     catalog: RegistrationCatalog,
 ) -> Result<KdTree, RegistrationError> {
+    check_stars(config, stars, catalog)?;
+    Ok(KdTree::build(
+        brightest_idxs(stars, config.matching.max_stars)
+            .into_iter()
+            .map(|idx| stars[idx].pos)
+            .collect(),
+    )
+    .expect("the star gates leave at least three stars in each set"))
+}
+
+/// The gates of `catalog` under `config`: every star readable, and as many stars and unsaturated
+/// stars as a fit needs.
+pub(super) fn check_stars(
+    config: &RegistrationConfig,
+    stars: &[Star],
+    catalog: RegistrationCatalog,
+) -> Result<(), RegistrationError> {
     validate_catalog(stars, catalog)?;
     let required = config.model.required_stars();
     if stars.len() < required {
@@ -97,13 +114,7 @@ pub(super) fn check_catalog(
             required: config.matching.min_matches,
         });
     }
-    Ok(KdTree::build(
-        brightest_idxs(stars, config.matching.max_stars)
-            .into_iter()
-            .map(|idx| stars[idx].pos)
-            .collect(),
-    )
-    .expect("the star gates leave at least three stars in each set"))
+    Ok(())
 }
 
 /// Every star of `catalog` is readable by registration: a finite position and FWHM, and a finite,

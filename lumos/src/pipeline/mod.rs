@@ -17,6 +17,7 @@
 pub(crate) mod align_stack_config;
 pub(crate) mod align_stack_result;
 mod align_stack_run;
+mod alignment;
 pub(crate) mod calibrated_lights;
 mod detected_light;
 pub(crate) mod error;

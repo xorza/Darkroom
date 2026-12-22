@@ -178,6 +178,16 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **A `ReferenceCatalog` owns its stars**, checked and made once for every target; a reference no
   light can register to fails the run as its own error. A `Star` is `Copy`, and a borrow would tie
   the catalog to the frame they were moved out of.
+- **The reference proves itself.** Lights are tried in the order of their FWHM, weighed by the
+  stars a fit reads as Siril's weighted FWHM is, until one aligns half of the others, as Siril's
+  two-pass registration checks its choice. At most five are tried, and a light that aligned to an
+  earlier one is not, so the bound counts fields. A light with under half the most stars is tried
+  after all others. Refused: the lowest FWHM alone, which makes a sharp frame of another field the
+  whole stack; leaving out the lights of few stars, which hands the run to a stray on a denser
+  field.
+- **`Aligned` is made apart from the warp**: the two-pass run gathers every light's in an
+  `Alignment`, a one-pass worker makes its own. Refused: the catalog inside `FrameRegistrar`, which
+  registers again what the trials already did.
 - **The warp keeps surface brightness**, sampling the source at each output pixel with no
   Jacobian, as Siril, PixInsight's StarAlignment and DSS register; a pixel outside the source's
   footprint reads 0 with no coverage.

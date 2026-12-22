@@ -33,7 +33,12 @@ pub enum AlignStackError {
         source: RegistrationError,
     },
     #[error("all {count} non-reference frames failed to register")]
-    AllFramesDropped { count: usize },
+    AllFramesDropped {
+        count: usize,
+        /// Why the first of them was. Boxed for the reason [`Self::Load`] is.
+        #[source]
+        first: Box<RegistrationError>,
+    },
     #[error("cannot calibrate light frame '{path}'")]
     Calibration {
         path: PathBuf,

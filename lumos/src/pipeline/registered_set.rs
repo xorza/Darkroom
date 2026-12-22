@@ -87,7 +87,17 @@ impl RegisteredSet<'_> {
         // Only the reference survived: every other light dropped. A lone reference input is fine;
         // nothing aligned out of more than one input is an error.
         if frames.len() <= 1 && total > 1 {
-            return Err(AlignStackError::AllFramesDropped { count: total - 1 });
+            let first = lights
+                .into_iter()
+                .find_map(|light| match light.registration {
+                    FrameRegistration::Dropped(error) => Some(Box::new(error)),
+                    _ => None,
+                })
+                .expect("every light but the reference was dropped");
+            return Err(AlignStackError::AllFramesDropped {
+                count: total - 1,
+                first,
+            });
         }
 
         tracing::info!(frames = frames.len(), "Stacking aligned frames");

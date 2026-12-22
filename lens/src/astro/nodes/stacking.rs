@@ -1,11 +1,12 @@
 //! Light-frame calibration, registration, and stacking node.
 
 use std::mem;
+use std::path::Path;
 
-use lumos::ProgressMonitor;
+use common::ErrorChain;
 use lumos::{
-    AlignStackConfig, CalibratedLights, CalibrationMasters, IngestConfig, LinearImage,
-    QualityPlanes, Reference,
+    AlignStackConfig, AlignStackResult, CalibratedLights, CalibrationMasters, CalibrationReport,
+    FrameRegistration, IngestConfig, LinearImage, ProgressMonitor, QualityPlanes, Reference,
 };
 use scenarium::async_lambda;
 use scenarium::{
@@ -36,8 +37,8 @@ const fn quality(demand: &[OutputDemand]) -> QualityPlanes {
     }
 }
 
-/// The alignment reference: the frame an index names, or, unset, the frame with the lowest median
-/// FWHM among those with enough stars. A negative index names no frame.
+/// The alignment reference: the frame an index names, or, unset, the one [`Reference::Auto`]
+/// finds. A negative index names no frame.
 fn reference(idx: &DynamicValue) -> InvokeResult<Reference> {
     if matches!(idx, DynamicValue::Unbound) {
         return Ok(Reference::Auto);
@@ -46,6 +47,103 @@ fn reference(idx: &DynamicValue) -> InvokeResult<Reference> {
     usize::try_from(idx)
         .map(Reference::Idx)
         .map_err(|_negative| InvokeError::invalid_input(REFERENCE, "a frame index", idx))
+}
+
+/// What the run did to its lights, in one line: how many are in the stack, and which one the
+/// others are aligned to.
+fn summary<P: AsRef<Path>>(result: &AlignStackResult, lights: &[P]) -> String {
+    format!(
+        "Stacked {} of {} lights, aligned to {}.",
+        result.stacked_count(),
+        lights.len(),
+        file_name(&lights[result.reference()]),
+    )
+}
+
+/// One warning that names each light left out of the stack and why, a light a line; `None` when
+/// every light is in it.
+fn dropped_warning<P: AsRef<Path>>(result: &AlignStackResult, lights: &[P]) -> Option<String> {
+    let lines: Vec<String> = result
+        .lights()
+        .iter()
+        .zip(lights)
+        .filter_map(|(outcome, light)| match &outcome.registration {
+            FrameRegistration::Dropped(error) => {
+                Some(format!("{}: {}", file_name(light), ErrorChain::new(error)))
+            }
+            FrameRegistration::Reference | FrameRegistration::Registered { .. } => None,
+        })
+        .collect();
+    (!lines.is_empty()).then(|| format!("Left out, as they do not align:\n{}", lines.join("\n")))
+}
+
+/// A warning for each thing the calibration of `count` lights could not check, or did in a weaker
+/// form than asked. A dark scaled by a fit on its hot pixels is neither.
+fn calibration_warnings(report: &CalibrationReport, count: usize) -> Vec<String> {
+    let CalibrationReport {
+        unverified_dark_exposures,
+        unverified_dark_temperatures,
+        unverified_settings,
+        filter_differences,
+        camera_temperature_darks,
+        dark_temperature_differences,
+        scaled_darks,
+        fitted_dark_scales: _,
+        flat_dark,
+        floored_flat_pixels,
+    } = *report;
+    let lights = [
+        (
+            unverified_dark_exposures,
+            "a dark whose exposure, or their own, is not stated",
+        ),
+        (
+            unverified_dark_temperatures,
+            "a dark that shares no temperature reading with them",
+        ),
+        (
+            unverified_settings,
+            "a bias or dark whose gain, ISO, offset or binning could not be compared in full",
+        ),
+        (filter_differences, "a flat of another filter"),
+        (
+            camera_temperature_darks,
+            "a dark matched on the camera body's temperature, not the sensor's",
+        ),
+        (
+            dark_temperature_differences,
+            "a dark of another temperature",
+        ),
+        (
+            scaled_darks,
+            "a dark scaled by the exposure ratio, as too few hot pixels were there to fit",
+        ),
+    ];
+    let mut warnings: Vec<String> = lights
+        .into_iter()
+        .filter(|&(met, _)| met > 0)
+        .map(|(met, how)| format!("{met} of {count} lights calibrated with {how}."))
+        .collect();
+    if let Some(comparison) = flat_dark.filter(|comparison| {
+        let unverified = comparison.unverified();
+        unverified.exposure || unverified.temperature || comparison.temperature_difference.is_some()
+    }) {
+        warnings.push(format!("The flat-dark against its flat: {comparison}."));
+    }
+    if floored_flat_pixels > 0 {
+        warnings.push(format!(
+            "{floored_flat_pixels} photosites corrected by less than their vignetting asks, as the \
+             flat is too dark there."
+        ));
+    }
+    warnings
+}
+
+fn file_name(path: &impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    path.file_name()
+        .map_or_else(|| path.display(), |name| Path::new(name).display())
+        .to_string()
 }
 
 pub(crate) fn register(library: &mut LibraryBuilder) {
@@ -75,7 +173,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                     ..AlignStackConfig::default()
                 };
 
-                let result = runtime::run_cancellable(cancel, move |cancel| {
+                let (result, lights) = runtime::run_cancellable(cancel, move |cancel| {
                     let empty = CalibrationMasters::default();
                     let masters = masters_value
                         .as_custom::<Masters>()
@@ -89,8 +187,19 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                         &IngestConfig::default(),
                         ProgressMonitor::from(cancel),
                     )
+                    .map(|result| (result, lights))
                 })
                 .await?;
+
+                ctx.info(summary(&result, &lights));
+                if let Some(dropped) = dropped_warning(&result, &lights) {
+                    ctx.warn(dropped);
+                }
+                if let Some(calibration) = &result.product.report.calibration {
+                    for warning in calibration_warnings(calibration, lights.len()) {
+                        ctx.warn(warning);
+                    }
+                }
 
                 let product = result.product;
                 let size = product.image.desc().size();
@@ -131,8 +240,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             6,
             InputDecl::optional("Reference", DataType::Int)
                 .description(
-                    "Alignment reference frame index; unset picks the frame with the lowest \
-                     median FWHM among those with enough stars.",
+                    "Alignment reference frame index; unset picks the sharpest frame that most of \
+                     the others align to.",
                 )
                 .int_span(IntSpan::at_least(0)),
         )
@@ -142,7 +251,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         )
         .output(
             2,
-            OutputDecl::new("Coverage", IMAGE_DATA_TYPE).description("Per-pixel frame-count map."),
+            OutputDecl::new("Coverage", IMAGE_DATA_TYPE)
+                .description("The share of the frames that reached each pixel, from 0 to 1."),
         )
         .output(
             3,
@@ -155,10 +265,10 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
 
 #[cfg(test)]
 mod tests {
-    use lumos::{QualityPlanes, Reference};
+    use lumos::{CalibrationReport, DarkComparison, QualityPlanes, Reference, TemperatureSource};
     use scenarium::{DynamicValue, OutputDemand};
 
-    use crate::astro::nodes::stacking::{quality, reference};
+    use crate::astro::nodes::stacking::{calibration_warnings, quality, reference};
 
     /// Each ancillary plane is computed exactly when its output has a reader.
     #[test]
@@ -177,6 +287,62 @@ mod tests {
         assert_eq!(planes([Produce, Produce, Skip]), [true, false, false]);
         assert_eq!(planes([Skip, Skip, Produce]), [false, true, false]);
         assert_eq!(planes([Produce, Produce, Produce]), [true, true, false]);
+    }
+
+    /// Each fact of the calibration that some light met is one warning with its count, in the
+    /// report's order, and one no light met is none; a fitted dark scale is no warning at all. A
+    /// flat-dark warns when a condition was not compared, not when all were.
+    #[test]
+    fn a_calibration_warns_of_each_fact_its_lights_met() {
+        assert_eq!(
+            calibration_warnings(
+                &CalibrationReport {
+                    fitted_dark_scales: 4,
+                    flat_dark: Some(DarkComparison {
+                        exposure_compared: true,
+                        temperature: Some(TemperatureSource::Sensor),
+                        temperature_difference: None,
+                    }),
+                    ..CalibrationReport::default()
+                },
+                4
+            ),
+            Vec::<String>::new()
+        );
+        let report = CalibrationReport {
+            unverified_dark_exposures: 1,
+            unverified_dark_temperatures: 2,
+            unverified_settings: 3,
+            filter_differences: 4,
+            camera_temperature_darks: 5,
+            dark_temperature_differences: 6,
+            scaled_darks: 7,
+            fitted_dark_scales: 8,
+            flat_dark: Some(DarkComparison {
+                exposure_compared: false,
+                temperature: None,
+                temperature_difference: None,
+            }),
+            floored_flat_pixels: 9,
+        };
+        assert_eq!(
+            calibration_warnings(&report, 10),
+            [
+                "1 of 10 lights calibrated with a dark whose exposure, or their own, is not stated.",
+                "2 of 10 lights calibrated with a dark that shares no temperature reading with them.",
+                "3 of 10 lights calibrated with a bias or dark whose gain, ISO, offset or binning \
+                 could not be compared in full.",
+                "4 of 10 lights calibrated with a flat of another filter.",
+                "5 of 10 lights calibrated with a dark matched on the camera body's temperature, \
+                 not the sensor's.",
+                "6 of 10 lights calibrated with a dark of another temperature.",
+                "7 of 10 lights calibrated with a dark scaled by the exposure ratio, as too few \
+                 hot pixels were there to fit.",
+                "The flat-dark against its flat: no temperature compared, exposure not compared.",
+                "9 photosites corrected by less than their vignetting asks, as the flat is too \
+                 dark there.",
+            ]
+        );
     }
 
     #[test]

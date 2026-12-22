@@ -3,14 +3,17 @@
 
 use std::borrow::Cow;
 
-use common::TempDir;
+use common::{Buffer2, Libm, Rng, TempDir, USize2};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
-    Denoise, ExtractBg, Hdr, LinearImage, LocalContrast, PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS,
-    SigmaThreshold, SourceProvenance,
+    CfaImage, CfaType, Denoise, ExtractBg, Hdr, ImageMetadata, LinearImage, LocalContrast,
+    PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS, SigmaThreshold, SourceProvenance,
 };
 use scenarium::internals::func_invoker::FuncInvoker;
-use scenarium::{ConstValue, DataType, DynamicValue, FileMode, FuncBehavior, Library};
+use scenarium::{
+    ConstValue, DataType, DynamicValue, FileMode, FuncBehavior, Library, LogLevel, NodeId,
+    ProgramId,
+};
 
 use crate::astro::masters::MASTERS_DATA_TYPE;
 use crate::astro::nodes::io::{astro_image_path_type, astro_raw_paths_type};
@@ -387,4 +390,96 @@ fn astro_nodes_are_registered_with_their_ports() {
             "{name}"
         );
     }
+}
+
+/// Three mono lights: a field of 12 stars, the same field 3 px right and 2 px down, and a
+/// blank. The run says the two are stacked, and one warning names the blank and why registration
+/// refused it; no masters are wired, so nothing is said of a calibration.
+#[tokio::test]
+async fn a_run_names_each_light_it_leaves_out() {
+    let dir = TempDir::new("lens-stack-log");
+    let stars = [
+        (42.0, 48.0),
+        (100.0, 36.0),
+        (166.0, 54.0),
+        (212.0, 90.0),
+        (66.0, 104.0),
+        (128.0, 94.0),
+        (36.0, 158.0),
+        (94.0, 168.0),
+        (158.0, 140.0),
+        (208.0, 182.0),
+        (58.0, 216.0),
+        (142.0, 210.0),
+    ];
+    let write = |name: &str, stars: &[(f32, f32)], shift: (f32, f32)| {
+        let size = USize2::new(256, 256);
+        let mut rng = Rng::seeded(7);
+        let pixels = (0..size.pixel_count())
+            .map(|idx| {
+                let (x, y) = ((idx % 256) as f32, (idx / 256) as f32);
+                let noise = 0.002 * (rng.unit_f32() - 0.5);
+                let light: f32 = stars
+                    .iter()
+                    .map(|&(sx, sy)| {
+                        let (dx, dy) = (x - sx - shift.0, y - sy - shift.1);
+                        0.5 * (-(dx * dx + dy * dy) / 4.5).libm_exp()
+                    })
+                    .sum();
+                0.1 + noise + light
+            })
+            .collect();
+        let path = dir.join(name);
+        CfaImage::from_plane(
+            Buffer2::new(size, pixels),
+            CfaType::Mono,
+            ImageMetadata::default(),
+        )
+        .write_fits(&path)
+        .unwrap();
+        path.display().to_string()
+    };
+    let lights = vec![
+        write("first.fits", &stars, (0.0, 0.0)),
+        write("blank.fits", &[], (0.0, 0.0)),
+        write("second.fits", &stars, (3.0, 2.0)),
+    ];
+    let library = library(&MlModelPaths::default());
+    let stack = library.by_name("Stack Lights").unwrap();
+    // The ports left alone carry their defaults, as a run delivers them.
+    let mut inputs: Vec<DynamicValue> = stack
+        .inputs()
+        .iter()
+        .map(|input| {
+            input
+                .default_value
+                .as_ref()
+                .map_or(DynamicValue::Unbound, DynamicValue::from)
+        })
+        .collect();
+    inputs[0] = ConstValue::FsPaths(lights).into();
+    inputs[5] = ConstValue::Int(0).into();
+    let mut node = FuncInvoker::default();
+    node.ctx_mut()
+        .set_cur_program(ProgramId::from(NodeId::unique()));
+    node.call(stack, inputs).await.unwrap();
+    let logs: Vec<(LogLevel, &str)> = node
+        .logs()
+        .iter()
+        .map(|entry| (entry.level, entry.message.as_str()))
+        .collect();
+    assert_eq!(
+        logs,
+        [
+            (
+                LogLevel::Info,
+                "Stacked 2 of 3 lights, aligned to first.fits."
+            ),
+            (
+                LogLevel::Warn,
+                "Left out, as they do not align:\nblank.fits: target catalog has 0 stars, and \
+                 registration needs 8"
+            ),
+        ]
+    );
 }

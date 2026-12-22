@@ -96,8 +96,8 @@ impl AlignStackConfig {
     ///
     /// With [`Reference::Idx`] the reference is prepared first, and each other light then goes
     /// through its preparation, registration and warp in one pass, written once. With
-    /// [`Reference::Auto`] every light is prepared and detected first, since the reference is the
-    /// sharpest one, and parked until it registers.
+    /// [`Reference::Auto`] every light is prepared and detected first, since the reference is found
+    /// among them, and parked until it registers.
     ///
     /// The sensor geometry is peeked from the first frame's header without a decode, so the memory
     /// tier is chosen before any pixels are read. When the frame set plus its per-frame scratch

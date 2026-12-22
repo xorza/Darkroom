@@ -6,6 +6,7 @@ use crate::decl::func::error::InvokeResult;
 use crate::decl::func::func_lambda::{Invocation, OutputDemand};
 use crate::runtime::any_state::AnyState;
 use crate::runtime::ctx_manager::CtxManager;
+use crate::runtime::log_entry::LogEntry;
 use crate::runtime::shared_any_state::SharedAnyState;
 
 /// The collaborators a lambda is handed (context, node state, shared event state, per-output
@@ -53,6 +54,11 @@ impl FuncInvoker {
     /// driven while the body keeps being called.
     pub fn event_state(&self) -> SharedAnyState {
         self.event_state.clone()
+    }
+
+    /// The lines the calls so far logged, once the context names the program they run as.
+    pub fn logs(&self) -> &[LogEntry] {
+        &self.ctx.logs
     }
 
     /// The context the calls run under, for a test that installs what a body

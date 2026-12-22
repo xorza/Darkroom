@@ -2,7 +2,7 @@ use common::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use common::{CancelToken, TempDir, fs};
+use common::{CancelToken, ErrorChain, TempDir, fs};
 use fits_well::image::{Image as FitsImage, Scaling};
 use glam::DVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
@@ -45,7 +45,7 @@ use crate::progress::progress_callback::ProgressCallback;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::progress::stacking_progress::{StackingProgress, StackingStage};
 use crate::registration::error::{RegistrationCatalog, RegistrationError};
-use crate::registration::resample::warp_config::WarpConfig;
+use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::{Transform, TransformType};
 use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::registration::warp_transform::WarpTransform;
@@ -405,8 +405,13 @@ fn all_non_reference_frames_dropped_errors() {
         )
         .unwrap_err();
     assert!(
-        matches!(err, AlignStackError::AllFramesDropped { count: 2 }),
+        matches!(err, AlignStackError::AllFramesDropped { count: 2, .. }),
         "all non-reference frames dropped → AllFramesDropped {{ count: 2 }}, got {err:?}"
+    );
+    assert_eq!(
+        ErrorChain::new(&err).to_string(),
+        "all 2 non-reference frames failed to register: target catalog has 0 stars, and \
+         registration needs 8"
     );
 }
 
@@ -472,6 +477,37 @@ fn auto_reference_passes_over_a_frame_without_enough_stars() {
         vec![0],
         "the near-blank frame can't register"
     );
+}
+
+/// A sharp frame of another field does not become the stack. The field's three frames are each
+/// shifted half a pixel by a bilinear warp, which softens them, and the stray is not, so it is the
+/// sharpest: the three are stacked, and the stray is left out.
+#[test]
+fn a_sharper_stray_is_not_the_reference() {
+    let base = base_field();
+    let soft = |dx: f64, dy: f64| {
+        let bilinear = WarpConfig {
+            method: InterpolationMethod::Bilinear,
+            ..WarpConfig::default()
+        };
+        let shift = Transform::translation(DVec2::new(dx, dy));
+        bilinear.warp(&base, &WarpTransform::from(shift)).image
+    };
+    let stray = star_field(USize2::new(256, 256), 40, 4242).image;
+    let frames = vec![soft(4.5, -3.5), stray, soft(-2.5, 6.5), soft(5.5, 1.5)];
+    let result = AlignStackConfig::default()
+        .align_stack_images(
+            frames,
+            &IngestConfig::default(),
+            ProgressMonitor::unattended(),
+        )
+        .expect("stack");
+    let fwhm = |idx: usize| result.lights()[idx].detection.median_fwhm.unwrap();
+    for idx in [0, 2, 3] {
+        assert!(fwhm(1) < fwhm(idx), "{} against {}", fwhm(1), fwhm(idx));
+    }
+    assert_ne!(result.reference(), 1);
+    assert_eq!(result.dropped().collect::<Vec<_>>(), vec![1]);
 }
 
 /// A combine error names the input light, not its place among the survivors. Of four lights the

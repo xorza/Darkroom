@@ -16,9 +16,10 @@ use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
+use crate::pipeline::alignment::{Aligned, Alignment};
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
-use crate::pipeline::frame_registrar::{FrameRegistrar, LightSet};
+use crate::pipeline::frame_registrar::FrameRegistrar;
 use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::light_source::LightSource;
@@ -31,6 +32,7 @@ use crate::progress::stacking_progress::StackingStage;
 use crate::progress::stage_counter::StageCounter;
 use crate::registration::registrar::Registrar;
 use crate::registration::resample::WarpResult;
+use crate::star_detection::star::Star;
 
 /// One registered stack under way: what it was asked to do, and the memory reading, decode policy,
 /// cancel token and progress it took at its entry.
@@ -61,7 +63,7 @@ impl AlignStackRun<'_> {
 
     /// Stack `lights`. Lights from files with [`Reference::Idx`] go in one pass, each prepared,
     /// detected, registered, warped and stored by one worker; otherwise every light is prepared
-    /// and detected first — the reference is the sharpest, or the lights are already in memory —
+    /// and detected first — the reference is found among them, or the lights are already in memory —
     /// and parked until it registers.
     pub(super) fn stack(
         &self,
@@ -182,41 +184,29 @@ impl AlignStackRun<'_> {
                 .all(|light| light.image.desc() == lights[0].image.desc()),
             "every entry checks the dimensions before detection"
         );
-        let candidates: Vec<ReferenceCandidate> = lights
-            .iter()
-            .map(|light| ReferenceCandidate {
-                stars: light.stars.len(),
-                median_fwhm: light.detection.median_fwhm,
-            })
-            .collect();
-        let reference = self
-            .config
-            .reference
-            .select(&candidates, self.registrar.config().model.required_stars());
-        let desc = lights[reference].image.desc();
-        let registrar = FrameRegistrar::new(
-            self,
-            &tier,
-            LightSet {
-                count,
-                desc,
-                reference,
-                reference_stars: mem::take(&mut lights[reference].stars),
-            },
-        )?;
+        let candidates: Vec<ReferenceCandidate> =
+            lights.iter().map(|light| self.candidate(light)).collect();
+        let ranked = self.config.reference.ranked(&candidates);
+        let stars: Vec<&[Star]> = lights.iter().map(|light| light.stars.as_slice()).collect();
+        let Alignment { reference, others } =
+            Alignment::found(&stars, &ranked, &self.registrar, self.cancel())?;
+        let first = lights.remove(reference);
+        let registrar = FrameRegistrar::new(self, &tier, count, first.image.desc());
+        let first = registrar.park_reference(first)?;
         // Counted once a light is parked; the reference is not registered, so not among them.
         let registering =
             StageCounter::new(&self.ingest.progress, StackingStage::Registering, count - 1);
         // Taking each detected light by value frees its input as soon as the warped output exists,
         // so this stage never holds the complete input and warped sets at once.
         let mut warped: Vec<Option<WarpResult>> = (0..warp_width).map(|_| None).collect();
-        let lights = par::slots_owned(lights, &mut warped, |warped, idx, light| {
-            let parked = registrar.park(warped, idx, light)?;
-            if idx != reference {
-                registering.complete_one();
-            }
+        let others: Vec<(DetectedLight, Aligned)> = lights.into_iter().zip(others).collect();
+        let mut lights = par::slots_owned(others, &mut warped, |warped, pos, (light, aligned)| {
+            let idx = Alignment::light_idx(reference, pos);
+            let parked = registrar.park(warped, idx, light, aligned)?;
+            registering.complete_one();
             Ok::<_, AlignStackError>(parked)
         })?;
+        lights.insert(reference, first);
         // The workers' warp sets are a warped frame's worth each, and the registrar's scratch a
         // warp's flag planes: the combine sizes its chunks against the memory without them.
         drop(warped);
@@ -268,20 +258,17 @@ impl AlignStackRun<'_> {
         // The reference decodes alone, on every thread a decode may use.
         let light = files.prepare(reference, &ingest.ctx, &mut workers[0].cosmic_ray)?;
         let mut first = workers[0].detect(&intake, reference, light)?;
-        let desc = first.image.image.desc();
-        let registrar = FrameRegistrar::new(
-            self,
-            &tier,
-            LightSet {
-                count,
-                desc,
-                reference,
-                reference_stars: mem::take(&mut first.stars),
-            },
-        )?;
+        let catalog = self
+            .registrar
+            .reference(mem::take(&mut first.stars))
+            .map_err(|source| AlignStackError::Reference {
+                idx: reference,
+                source,
+            })?;
+        let registrar = FrameRegistrar::new(self, &tier, count, first.image.image.desc());
         let first = first
             .try_map(|light| Ok::<_, AlignStackError>(PipelineFrame::in_place(&tier, light)))?;
-        let reference_light = registrar.park(&mut workers[0].warped, reference, first)?;
+        let first = registrar.park_reference(first)?;
         intake.complete_one();
 
         let others = (0..count).filter(|&idx| idx != reference);
@@ -290,11 +277,12 @@ impl AlignStackRun<'_> {
             let light = worker
                 .detect(&intake, idx, light)?
                 .try_map(|light| Ok::<_, AlignStackError>(PipelineFrame::Resident(light.image)))?;
-            let parked = registrar.park(&mut worker.warped, idx, light)?;
+            let aligned = Aligned::of(&catalog, &light.stars);
+            let parked = registrar.park(&mut worker.warped, idx, light, aligned)?;
             intake.complete_one();
             Ok::<_, AlignStackError>(parked)
         })?;
-        lights.insert(reference, reference_light);
+        lights.insert(reference, first);
         // A worker's warp set is a warped frame's worth, its detector's pool the planes detection
         // holds, and the registrar's scratch a warp's flag planes: the combine sizes its chunks
         // against the memory without them.
@@ -309,6 +297,18 @@ impl AlignStackRun<'_> {
             masters: files.masters(),
         }
         .combine(self)
+    }
+
+    /// What `light` offers as the reference: a FWHM only when registration accepts its stars.
+    fn candidate(&self, light: &DetectedLight) -> ReferenceCandidate {
+        ReferenceCandidate {
+            usable: light.stars.iter().filter(|star| !star.saturated).count(),
+            median_fwhm: self
+                .registrar
+                .accepts(&light.stars)
+                .then_some(light.detection.median_fwhm)
+                .flatten(),
+        }
     }
 
     fn intake(&self, desc: PlanarDesc, count: usize, slots: usize) -> FrameIntake<'_> {

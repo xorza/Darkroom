@@ -183,14 +183,12 @@ impl RegistrationConfig {
         }
     }
 
-    /// For frames of another plate scale or orientation than the reference (a second camera, a
-    /// focal reducer, a meridian flip of a rotated camera): RANSAC takes any rotation and a scale
-    /// from half to twice the reference's, where the default holds both near it. Changes nothing
-    /// else.
+    /// For frames of another plate scale than the reference (a second camera, a focal reducer):
+    /// RANSAC takes a scale from half to twice the reference's, where the default holds it near.
+    /// Changes nothing else; any rotation, a meridian flip among them, is taken by the default too.
     pub fn wide_scale() -> Self {
         Self {
             ransac: RansacConfig {
-                max_rotation_rad: None,
                 scale_range: Some(ScaleRange::new(0.5, 2.0)),
                 ..Default::default()
             },

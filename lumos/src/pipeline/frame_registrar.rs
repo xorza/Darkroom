@@ -1,4 +1,4 @@
-//! [`FrameRegistrar`]: each light's registration to the reference, its warp, and where it parks.
+//! [`FrameRegistrar`]: each registered light's warp, and where it parks.
 
 use common::ErrorChain;
 use imaginarium::PlanarDesc;
@@ -7,37 +7,25 @@ use crate::calibration::calibration_outcome::CalibrationOutcome;
 use crate::frame_store::storage_tier::{StorageTier, Stored};
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::pipeline::align_stack_run::AlignStackRun;
+use crate::pipeline::alignment::Aligned;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
 use crate::registration::error::RegistrationError;
-use crate::registration::reference_catalog::ReferenceCatalog;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;
-use crate::star_detection::star::Star;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
-/// Registers each light to the reference's stars, warps it, and parks the warped frame in the
-/// tier. The reference parks unwarped.
+/// Warps each registered light and parks the warped frame in the tier. The reference parks
+/// unwarped.
 #[derive(Debug)]
 pub(super) struct FrameRegistrar<'a> {
-    reference: usize,
-    catalog: ReferenceCatalog<'a>,
     run: &'a AlignStackRun<'a>,
     tier: &'a StorageTier,
+    /// How many lights the run has, and the dimensions every one of them has.
     count: usize,
     desc: PlanarDesc,
     scratch: WarpScratch,
-}
-
-/// The lights a registrar parks: how many, the dimensions every one of them has, and the reference
-/// among them with the stars the others register to.
-#[derive(Debug)]
-pub(super) struct LightSet {
-    pub(super) count: usize,
-    pub(super) desc: PlanarDesc,
-    pub(super) reference: usize,
-    pub(super) reference_stars: Vec<Star>,
 }
 
 #[derive(Debug)]
@@ -63,49 +51,49 @@ pub(super) struct ParkedLight {
 }
 
 impl<'a> FrameRegistrar<'a> {
-    /// Park `lights` in `tier`, registered and warped as `run` asks.
-    ///
-    /// # Errors
-    ///
-    /// [`AlignStackError::Reference`] when no light could register to the reference's stars.
+    /// Park `count` lights of `desc` in `tier`, warped as `run` asks.
     pub(super) fn new(
         run: &'a AlignStackRun<'a>,
         tier: &'a StorageTier,
-        lights: LightSet,
-    ) -> Result<Self, AlignStackError> {
-        let LightSet {
-            count,
-            desc,
-            reference,
-            reference_stars,
-        } = lights;
-        tracing::info!(
-            reference,
-            ref_stars = reference_stars.len(),
-            lights = count,
-            "Registering lights to the reference"
-        );
-        let catalog = run.registrar.reference(reference_stars).map_err(|source| {
-            AlignStackError::Reference {
-                idx: reference,
-                source,
-            }
-        })?;
-        Ok(Self {
-            reference,
-            catalog,
+        count: usize,
+        desc: PlanarDesc,
+    ) -> Self {
+        Self {
             run,
             tier,
             count,
             desc,
             scratch: WarpScratch::default(),
+        }
+    }
+
+    /// Park the reference, which full support and unit interpolation confidence describe unwarped.
+    ///
+    /// # Errors
+    ///
+    /// The frame store's.
+    pub(super) fn park_reference(
+        &self,
+        light: DetectedLight,
+    ) -> Result<ParkedLight, AlignStackError> {
+        let DetectedLight {
+            image,
+            stars: _,
+            admitted,
+            detection,
+            calibration,
+        } = light;
+        Ok(ParkedLight {
+            parked: Parked::Reference(image.store_reference(self.tier, admitted)?),
+            detection,
+            calibration,
         })
     }
 
-    /// Register `light`, the one at `idx`, warp it into the set its worker carries in `warped`, or
-    /// a new one, and park it. The resident tier keeps the set as the stored frame; the spilled
-    /// tier writes it and hands it back to `warped`, so the next light warps into pages already
-    /// faulted in.
+    /// Warp `light`, the one at `idx`, as it `aligned`, into the set its worker carries in
+    /// `warped`, or a new one, and park it. The resident tier keeps the set as the stored frame;
+    /// the spilled tier writes it and hands it back to `warped`, so the next light warps into
+    /// pages already faulted in.
     ///
     /// # Errors
     ///
@@ -115,13 +103,14 @@ impl<'a> FrameRegistrar<'a> {
         warped: &mut Option<WarpResult>,
         idx: usize,
         light: DetectedLight,
+        aligned: Aligned,
     ) -> Result<ParkedLight, AlignStackError> {
         if self.run.cancel().is_cancelled() {
             return Err(AlignStackError::Cancelled);
         }
         let DetectedLight {
             image,
-            stars,
+            stars: _,
             admitted,
             detection,
             calibration,
@@ -131,21 +120,14 @@ impl<'a> FrameRegistrar<'a> {
             detection,
             calibration,
         };
-        if idx == self.reference {
-            // The unwarped reference has full support and unit interpolation confidence.
-            return Ok(done(Parked::Reference(
-                image.store_reference(self.tier, admitted)?,
-            )));
-        }
-
-        let registration = match self.catalog.register(&stars) {
-            Ok(registration) => registration,
-            Err(error) => {
-                tracing::info!(
+        let registration = match aligned {
+            Aligned::Registered(registration) => registration,
+            Aligned::Dropped(error) => {
+                tracing::warn!(
                     light = idx,
                     total = self.count,
                     error = %ErrorChain::new(&error),
-                    "registration failed"
+                    "registration failed: the light is left out"
                 );
                 return Ok(done(Parked::Dropped(error)));
             }
