@@ -15,6 +15,8 @@ pub mod calls;
 pub(crate) mod engine;
 pub mod func_invoker;
 #[cfg(test)]
+mod module_order;
+#[cfg(test)]
 pub(crate) mod program;
 pub mod test_graph;
 #[cfg(test)]

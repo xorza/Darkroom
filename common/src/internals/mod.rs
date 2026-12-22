@@ -7,6 +7,7 @@
 )]
 pub mod alloc_audit;
 pub mod alone;
+pub mod module_order;
 pub(crate) mod temp_file;
 pub(crate) mod unreadable;
 pub mod with_unknown_field;

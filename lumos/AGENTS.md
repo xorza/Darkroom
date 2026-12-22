@@ -22,6 +22,28 @@ source extraction, error bars.
 - **Precision outranks speed.** Never trade the stacked result's accuracy for
   throughput.
 
+## Layers
+
+```
+error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
+← bit_buffer2, config_field
+← image ← noise ← frame ← io
+← bg_mesh, frame_store, stack_product
+← image_ops, ingest, star_detection
+← registration ← combine
+← calibration, drizzle
+← pipeline
+```
+
+- **A module imports only the layers before it**, and none of its own, so each is read, tested and
+  changed apart, as scenarium's do. `internals::module_order` holds it, by `common`'s
+  `ModuleOrder`. Refused: the order in prose alone, which let an import from the frame store back
+  to `ingest` in; `cargo modules --acyclic`
+  ([cargo-modules](https://github.com/regexident/cargo-modules)), which takes no list of layers
+  and refuses the kept cycle too.
+- **Kept: `image` ↔ `io`.** The one top-level cycle, through `write_fits` and `write_raster`: a
+  type and its codec, placed by the I/O decisions below.
+
 ## Memory
 
 - **The memory budget is soft: it steers caching and spilling, and never refuses
@@ -75,8 +97,6 @@ source extraction, error bars.
 - **`ImageError` is a path and its `LoadError`**: one case per decoder, its own error kept whole,
   and the outcomes a caller tells apart whichever decoder met them — a cancel, a refusal as
   scientific input, nulls the policy refuses — one case each.
-- **Kept: `image` ↔ `io`.** The one top-level cycle, through `write_fits` and `write_raster`: a
-  type and its codec, placed by the I/O decisions above.
 - **Kept: the calibration bundle** (`read_bundle`, `write_bundle`), the masters' public file
   form beside the per-role cache, with no caller in the workspace.
 
