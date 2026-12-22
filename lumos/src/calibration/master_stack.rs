@@ -40,17 +40,15 @@ pub(crate) struct MasterStack<'a, P> {
 }
 
 impl<P: AsRef<Path>> MasterStack<'_, P> {
-    /// The master, or `None` when there are no `paths`.
+    /// The master of `paths`.
     ///
     /// # Errors
     ///
-    /// A [`MasterStackError`]: the subtractor does not fit the role, a frame does not fit the
-    /// subtractor, a dark's frames disagree on their exposure, or the stack itself fails. Frames
-    /// that disagree on their sensor temperature stack, warned of, into a master that states none.
-    pub(crate) fn run(
-        self,
-        monitor: ProgressMonitor,
-    ) -> Result<Option<CfaImage>, MasterStackError> {
+    /// A [`MasterStackError`]: there are no `paths`, the subtractor does not fit the role, a frame
+    /// does not fit the subtractor, a dark's frames disagree on their exposure, or the stack
+    /// itself fails. Frames that disagree on their sensor temperature stack, warned of, into a
+    /// master that states none.
+    pub(crate) fn run(self, monitor: ProgressMonitor) -> Result<CfaImage, MasterStackError> {
         let Self {
             paths,
             role,
@@ -58,11 +56,6 @@ impl<P: AsRef<Path>> MasterStack<'_, P> {
             ingest,
             subtract,
         } = self;
-        // `None` rather than `StackError::NoFrames`: an absent role is normal, and
-        // `StackConfig::begin` cannot decide that.
-        if paths.is_empty() {
-            return Ok(None);
-        }
         let subtraction = MasterSubtraction::new(role, subtract)?;
         let run = IngestRun::new(ingest, monitor);
         // A master is mosaic data for the calibration stage, not a science product: ancillary
@@ -96,6 +89,6 @@ impl<P: AsRef<Path>> MasterStack<'_, P> {
                 );
             }
         }
-        Ok(Some(combiner.combine(set)?.into_cfa_master()))
+        Ok(combiner.combine(set)?.into_cfa_master())
     }
 }

@@ -273,7 +273,6 @@ fn master_snapshot() {
         }
         .run(ProgressMonitor::unattended())
         .unwrap()
-        .unwrap()
     };
     let bias_master = stack(&bias, MasterRole::Bias, &[]);
     let dark_master = stack(&darks, MasterRole::Dark, &[]);

@@ -194,7 +194,7 @@ fn frames_input(name: &str, what: &str) -> InputDecl {
 
 /// Each master kept next to its frames, which must share one directory, beside a marker that
 /// holds the [`MasterKey`](lumos::MasterKey) lumos keyed it by: its frames, the masters subtracted
-/// from them, and lumos's recipe for it, so a flat cached before its bias changed, or by an older
+/// from them, and how lumos stacks it, so a flat cached before its bias changed, or by an older
 /// lumos, is stacked again. A frame set that spans directories is not cached, and the build says
 /// so and carries on.
 #[derive(Debug)]

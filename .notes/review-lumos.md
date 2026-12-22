@@ -559,20 +559,8 @@ normalization fit with its estimates, and the FITS codec.
 
 # Plan
 
-Each batch leaves the gate green. Batches 1 to 3 are done; the others need only what they name.
-No batch changes the public API or a file format; the snapshots must not move. Batch 4 moves the
-master cache's keys once.
-
-## Batch 4: the master build
-
-Files: `calibration/{calibration_masters,master_stack,master_cache,master_recipe}`.
-
-- [ ] `calibration_masters/mod.rs`, `build_from`: tuples of a master, its role and its key →
-      `MasterBuild`, `KeyedMaster`; `MastersConfig` moves with them.
-- [ ] `master_stack.rs`: `run` returns `None` for paths its caller already checked → `CfaImage`; the
-      empty roles stay tested through `CalibrationMasters::build`.
-- [ ] `master_recipe.rs`: a type that exists to be hashed into the key → `MasterKey::of`, with its
-      cases in the key's test. The test adds a decode option to what moves the key.
+Each batch leaves the gate green. Batches 1 to 4 are done; the others need only what they name.
+No batch changes the public API or a file format; the snapshots must not move.
 
 ## Batch 5: the decoders
 

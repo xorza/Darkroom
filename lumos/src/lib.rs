@@ -116,12 +116,13 @@ pub use io::raw::raw_files::raw_files;
 pub use stack_product::fits::error::{ProductError, ProductRefusal};
 
 pub use calibration::calibration_component::CalibrationComponent;
-pub use calibration::calibration_masters::{CalibrationMasters, MastersConfig};
+pub use calibration::calibration_masters::CalibrationMasters;
 pub use calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
 pub use calibration::calibration_set::CalibrationSet;
 pub use calibration::dark_scale::{DarkScale, DarkScaleSource};
 pub use calibration::defect_map::defect_summary::{ColorDefects, ColorShares, DefectSummary};
 pub use calibration::defect_map::sigma_threshold::SigmaThreshold;
+pub use calibration::master_build::MastersConfig;
 pub use calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
 pub use calibration::master_role::MasterRole;
 

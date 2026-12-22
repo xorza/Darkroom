@@ -4,6 +4,9 @@ use common::TempDir;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::calibration::calibration_masters::CalibrationMasters;
+use crate::calibration::error::MasterStackError;
+use crate::calibration::master_role::MasterRole;
+use crate::calibration::master_stack::MasterStack;
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::gesd_config::GesdConfig;
 use crate::combine::rejection::linear_fit_clip_config::LinearFitClipConfig;
@@ -496,7 +499,7 @@ fn every_entry_refuses_no_frames_and_an_invalid_setting_first() {
     let image =
         || LinearImage::from_interleaved(PlanarDesc::new((1, 1), ChannelLayout::Mono), vec![1.0]);
     let warp = || WarpTransform::from(Transform::identity());
-    let refusals = |stack: StackConfig, count: usize| -> [(&str, StackError); 8] {
+    let refusals = |stack: StackConfig, count: usize| -> [(&str, StackError); 9] {
         let paths = vec![missing; count];
         let images = || vec![image(); count];
         let drizzle = DrizzleConfig {
@@ -533,6 +536,21 @@ fn every_entry_refuses_no_frames_and_an_invalid_setting_first() {
             (
                 "stack_images",
                 stack.stack_images(frames, monitor()).unwrap_err(),
+            ),
+            (
+                "master_stack",
+                match (MasterStack {
+                    paths: &paths,
+                    role: MasterRole::Dark,
+                    config: stack,
+                    ingest: &ingest,
+                    subtract: &[],
+                })
+                .run(monitor())
+                {
+                    Err(MasterStackError::Stack(error)) => error,
+                    other => panic!("a stack refusal, not {other:?}"),
+                },
             ),
             (
                 "drizzle_paths",

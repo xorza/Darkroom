@@ -18,7 +18,6 @@ use crate::calibration::bundle::error::BundleError;
 use crate::calibration::bundle::error::DefectTableError;
 use crate::calibration::calibration_component::CalibrationComponent;
 use crate::calibration::calibration_masters::CalibrationMasters;
-use crate::calibration::calibration_masters::MastersConfig;
 use crate::calibration::calibration_masters::additive::Additive;
 use crate::calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
 use crate::calibration::calibration_set::CalibrationSet;
@@ -30,8 +29,8 @@ use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::defect_map::{DefectMap, HotPixels};
 use crate::calibration::error::MasterStackError;
 use crate::calibration::error::{CalibrationError, MasterBuildError, MasterMismatch};
+use crate::calibration::master_build::MastersConfig;
 use crate::calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
-use crate::calibration::master_recipe::MasterRecipe;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
 use crate::calibration::prepared_flat::PreparedFlat;
@@ -616,19 +615,14 @@ fn every_component_round_trips_through_its_extname() {
 /// bundle. Each role stacks under its own preset; a flat-dark shares the dark's.
 #[test]
 fn empty_roles_yield_no_masters() {
-    let empty: Vec<PathBuf> = Vec::new();
-    for role in MasterRole::ALL {
-        let master = MasterStack {
-            paths: &empty,
-            role,
-            config: role.stack_config(),
-            ingest: &IngestConfig::default(),
-            subtract: &[],
-        }
-        .run(ProgressMonitor::unattended())
-        .unwrap();
-        assert!(master.is_none(), "{role}");
-    }
+    let built = CalibrationMasters::build(
+        CalibrationSet::<&[PathBuf]>::default(),
+        &MastersConfig::default(),
+        &IngestConfig::default(),
+        ProgressMonitor::unattended(),
+    )
+    .unwrap();
+    assert_eq!(built.components().count(), 0);
     let masters = bundle(CalibrationSet::default());
     assert_eq!(masters.components().collect::<Vec<_>>(), Vec::new());
 
@@ -2136,7 +2130,6 @@ fn flats_are_calibrated_before_they_are_combined() {
             }],
         }
         .run(ProgressMonitor::unattended())
-        .unwrap()
         .unwrap();
         assert_eq!(
             calibrated.metadata.derived.calibration(),
@@ -2152,7 +2145,6 @@ fn flats_are_calibrated_before_they_are_combined() {
             subtract: &[],
         }
         .run(ProgressMonitor::unattended())
-        .unwrap()
         .unwrap();
         subtract_bias(&mut late, &bias);
         let ratio = corner_over_centre(&late);
@@ -2292,7 +2284,7 @@ fn the_builder_calibrates_the_flats_and_keeps_each_master() {
     let ingest = IngestConfig::with_cache_dir(dir.join("cache"));
     let key = |frames: &[PathBuf], role, subtracted: &[MasterKey]| {
         let frames: Vec<&Path> = frames.iter().map(PathBuf::as_path).collect();
-        MasterKey::of(&frames, MasterRecipe::of(role, &ingest), subtracted).unwrap()
+        MasterKey::of(role, &frames, &ingest, subtracted).unwrap()
     };
     let (bias_key, flat_dark_key) = (
         key(&bias, MasterRole::Bias, &[]),
@@ -2477,17 +2469,17 @@ fn dark_frames_share_one_exposure() {
     );
 
     let agreeing = write("agreeing", &[(300.0, Some(-10.0)), (301.0, Some(-10.5))]);
-    let master = stack(&agreeing, MasterRole::Dark, &[]).unwrap().unwrap();
+    let master = stack(&agreeing, MasterRole::Dark, &[]).unwrap();
     assert_eq!(master.metadata.header.exposure_time, Some(300.5));
     assert_eq!(master.metadata.header.ccd_temp, Some(-10.25));
 
     let drifting = write("drifting", &[(300.0, Some(-10.0)), (300.0, Some(-7.0))]);
-    let master = stack(&drifting, MasterRole::Dark, &[]).unwrap().unwrap();
+    let master = stack(&drifting, MasterRole::Dark, &[]).unwrap();
     assert_eq!(master.metadata.header.exposure_time, Some(300.0));
     assert_eq!(master.metadata.header.ccd_temp, None);
 
     let flats = write("flats", &[(1.0, Some(-10.0)), (2.0, Some(-10.0))]);
-    let master = stack(&flats, MasterRole::Flat, &[]).unwrap().unwrap();
+    let master = stack(&flats, MasterRole::Flat, &[]).unwrap();
     assert_eq!(master.metadata.header.exposure_time, None);
     assert_eq!(master.metadata.header.ccd_temp, Some(-10.0));
     assert_eq!(master.metadata.derived.dark_comparison(), None);
@@ -2508,7 +2500,6 @@ fn dark_frames_share_one_exposure() {
             master: &flat_dark,
         }],
     )
-    .unwrap()
     .unwrap();
     assert_eq!(
         master.metadata.derived.calibration(),
@@ -2548,7 +2539,7 @@ fn dark_frames_share_one_exposure() {
         &[(1.0, None), (1.0, None)],
         &[(Some(120.0), Some(30)), (Some(120.0), None)],
     );
-    let master = stack(&set_flats, MasterRole::Flat, &[]).unwrap().unwrap();
+    let master = stack(&set_flats, MasterRole::Flat, &[]).unwrap();
     assert_eq!(master.metadata.header.gain, Some(120.0));
     assert_eq!(master.metadata.header.offset, None);
 

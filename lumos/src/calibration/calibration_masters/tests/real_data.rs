@@ -225,8 +225,7 @@ fn hot_mask_spatial_distribution_and_repeatability() {
             subtract: &[],
         }
         .run(ProgressMonitor::unattended())
-        .expect("master-dark stack failed")
-        .expect("master dark");
+        .expect("master-dark stack failed");
         let size = dark.data().size();
         let map = DefectMap::new(dark.size())
             .detect_hot(&dark, SigmaThreshold::DEFAULT, &CancelToken::never())

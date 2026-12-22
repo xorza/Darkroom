@@ -21,10 +21,8 @@ use crate::calibration::defect_map::defect_summary::DefectSummary;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::error::{CalibrationError, MasterBuildError};
 use crate::calibration::imposed_flags;
-use crate::calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
-use crate::calibration::master_recipe::MasterRecipe;
+use crate::calibration::master_build::{MasterBuild, MastersConfig};
 use crate::calibration::master_role::MasterRole;
-use crate::calibration::master_stack::MasterStack;
 use crate::calibration::prepared_flat::PreparedFlat;
 use crate::calibration::sensor::Sensor;
 use crate::calibration::subtraction::{self, Subtraction, Term};
@@ -59,23 +57,6 @@ pub struct CalibrationMasters {
     imposed: Option<PixelFlags>,
 }
 
-/// How [`CalibrationMasters::build`] builds: the σ of defect detection and the optional master
-/// cache.
-#[derive(Debug, Clone, Copy)]
-pub struct MastersConfig<'a> {
-    pub hot_sigma: SigmaThreshold,
-    pub cache: Option<&'a dyn MasterCache>,
-}
-
-impl Default for MastersConfig<'_> {
-    fn default() -> Self {
-        Self {
-            hot_sigma: SigmaThreshold::DEFAULT,
-            cache: None,
-        }
-    }
-}
-
 impl CalibrationMasters {
     /// The masters a bundle at `path` holds, as [`Self::write_bundle`] wrote them, without
     /// rebuilding the prepared flat or the defect map. The file is streamed, never read whole.
@@ -103,7 +84,8 @@ impl CalibrationMasters {
     /// flat-dark first, then the flats, then the dark. Each flat loses its additive parts before
     /// normalization, as PixInsight and Siril calibrate flats: the bias, and the flat-dark's dark
     /// signal scaled to the flat's exposure. A role with no frames has no master. `config`'s cache
-    /// is read before a role is stacked and written after, under the [`MasterKey`] of its frames.
+    /// is read before a role is stacked and written after, under the
+    /// [`MasterKey`](crate::MasterKey) of its frames.
     ///
     /// # Errors
     ///
@@ -116,100 +98,13 @@ impl CalibrationMasters {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<Self, MasterBuildError> {
-        let frames = frames.map(|paths| paths.iter().map(AsRef::as_ref).collect::<Vec<&Path>>());
-        Self::build_from(&frames, config, ingest, monitor)
-    }
-
-    fn build_from(
-        frames: &CalibrationSet<Vec<&Path>>,
-        config: &MastersConfig<'_>,
-        ingest: &IngestConfig,
-        monitor: ProgressMonitor,
-    ) -> Result<Self, MasterBuildError> {
-        // Without flats a flat-dark would be stacked and dropped.
-        if frames.flat.is_empty() && !frames.flat_dark.is_empty() {
-            return Err(MasterBuildError::Calibration(
-                CalibrationError::FlatDarksWithoutFlats {
-                    count: frames.flat_dark.len(),
-                },
-            ));
+        MasterBuild {
+            frames: frames.map(|paths| paths.iter().map(AsRef::as_ref).collect()),
+            config,
+            ingest,
+            monitor,
         }
-        // Each role's master and its cache key.
-        let stack = |role: MasterRole,
-                     subtract: &[(Subtractor<'_>, Option<MasterKey>)]|
-         -> Result<Option<(CfaImage, Option<MasterKey>)>, MasterBuildError> {
-            let paths = frames.get(role).as_slice();
-            if paths.is_empty() {
-                return Ok(None);
-            }
-            if monitor.cancel.is_cancelled() {
-                return Err(MasterBuildError::Cancelled);
-            }
-            let key = subtract
-                .iter()
-                .map(|(_, key)| *key)
-                .collect::<Option<ArrayVec<MasterKey, 2>>>()
-                .and_then(|subtracted| {
-                    MasterKey::of(paths, MasterRecipe::of(role, ingest), &subtracted)
-                });
-            let slot = key.map(|key| MasterSlot {
-                role,
-                frames: paths,
-                key,
-            });
-            let cache = config.cache.zip(slot);
-            if let Some(master) = cache.and_then(|(cache, slot)| cache.load(&slot)) {
-                return Ok(Some((master, key)));
-            }
-            let subtractors: ArrayVec<Subtractor<'_>, 2> =
-                subtract.iter().map(|(subtractor, _)| *subtractor).collect();
-            let master = MasterStack {
-                paths,
-                role,
-                config: role.stack_config(),
-                ingest,
-                subtract: &subtractors,
-            }
-            .run(monitor.clone())?
-            .expect("a role with frames stacks a master");
-            if let Some((cache, slot)) = cache {
-                cache.store(&slot, &master);
-            }
-            Ok(Some((master, key)))
-        };
-        let bias = stack(MasterRole::Bias, &[])?;
-        let flat_dark = stack(MasterRole::FlatDark, &[])?
-            .map(|(flat_dark, key)| {
-                without_bias(flat_dark, bias.as_ref().map(|(bias, _)| bias))
-                    .map(|flat_dark| (flat_dark, key))
-            })
-            .transpose()?;
-        let flat = {
-            let subtract = [
-                (MasterRole::Bias, bias.as_ref()),
-                (MasterRole::FlatDark, flat_dark.as_ref()),
-            ]
-            .into_iter()
-            .filter_map(|(role, master)| {
-                master.map(|(master, key)| (Subtractor { role, master }, *key))
-            })
-            .collect::<ArrayVec<_, 2>>();
-            stack(MasterRole::Flat, &subtract)?
-        };
-        let dark = stack(MasterRole::Dark, &[])?;
-        let ProgressMonitor { cancel, .. } = monitor;
-        let master =
-            |master: Option<(CfaImage, Option<MasterKey>)>| master.map(|(master, _)| master);
-        Ok(Self::from_images(
-            CalibrationSet {
-                dark: master(dark),
-                flat: master(flat),
-                bias: master(bias),
-                flat_dark: master(flat_dark),
-            },
-            config.hot_sigma,
-            &cancel,
-        )?)
+        .run()
     }
 
     pub(crate) const fn defect_map(&self) -> Option<&DefectMap> {
@@ -705,7 +600,7 @@ const fn check_record(role: MasterRole, master: &CfaImage) -> Result<(), Calibra
 }
 
 /// `master` without `bias`, when there is one and the master still holds it.
-fn without_bias(
+pub(super) fn without_bias(
     mut master: CfaImage,
     bias: Option<&CfaImage>,
 ) -> Result<CfaImage, CalibrationError> {
@@ -729,9 +624,10 @@ fn without_bias(
 pub(crate) mod internals {
     use std::path::Path;
 
-    use crate::calibration::calibration_masters::{CalibrationMasters, MastersConfig};
+    use crate::calibration::calibration_masters::CalibrationMasters;
     use crate::calibration::calibration_set::CalibrationSet;
     use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
+    use crate::calibration::master_build::MastersConfig;
     use crate::ingest::ingest_config::IngestConfig;
     use crate::progress::progress_monitor::ProgressMonitor;
 

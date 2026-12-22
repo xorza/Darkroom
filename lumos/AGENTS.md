@@ -104,10 +104,11 @@ source extraction, error bars.
   where none did — as PixInsight accepts its scale on a noise criterion
   ([master frames](https://pixinsight.com/tutorials/master-frames/)). Refused: a pixel count as the
   gate.
-- **A master cache keys by what lumos composes**: `MasterKey`, a blake3 digest of each frame's
-  name and identity, the recipe and the subtracted masters' keys, read before the stack. The cache
-  is a `&dyn MasterCache` that never fails a build — a miss on load, a warning on store — as
-  Siril's and PixInsight's process containers keep masters by their inputs.
+- **A master cache keys by what lumos composes**: `MasterKey`, one blake3 digest of the
+  versions of the decode and of the master stack, the decode options, the role, each frame's name
+  and identity, and the subtracted masters' keys, read before the stack. The cache is a
+  `&dyn MasterCache` that never fails a build — a miss on load, a warning on store — as Siril's and
+  PixInsight's process containers keep masters by their inputs.
 - **The cosmic-ray pass is an option of the calibrated lights**, so linear lights cannot ask for
   it, and a worker keeps its `CosmicRayDetector`'s planes from one light to the next.
 
