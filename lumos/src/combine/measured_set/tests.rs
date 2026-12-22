@@ -1,0 +1,809 @@
+use common::{Buffer2, USize2, par};
+use glam::DVec2;
+use imaginarium::{ChannelLayout, PlanarDesc};
+
+use crate::combine::measured_set::frame_weights::FrameWeights;
+use crate::combine::measured_set::sample_noise::SampleNoise;
+use crate::combine::measured_set::{CombineRequest, MeasuredSet};
+use crate::combine::normalization::Normalization;
+use crate::combine::pixel_coverage::PixelCoverage;
+use crate::combine::reducer::combined_sample::CombinedSample;
+use crate::combine::reducer::pixel_samples::PixelSamples;
+use crate::combine::reducer::rejected_mean::mean_of_all;
+use crate::combine::reducer::sample_quality::SampleQuality;
+use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::combine::stack_config::combine::Combine;
+use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::weighting::Weighting;
+use crate::combine::stack_config::{DEFAULT_MIN_SURVIVORS, StackConfig};
+use crate::combine::stack_frame::StackFrame;
+use crate::combine::stack_frame::internals::{stack_frame, with_noise};
+use crate::frame::frame_quality::FrameQuality;
+use crate::image::cfa::cfa_type::CfaType;
+use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
+use crate::image::flags::quality_map::QualityMap;
+use crate::image::linear_image::LinearImage;
+use crate::image::metadata::bg_split::BgSplit;
+use crate::internals::assertions::assert_close;
+use crate::internals::cfa::make_cfa;
+use crate::math::statistics;
+use crate::memory::stage::{Stage, Units};
+use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
+use crate::registration::transform::Transform;
+use crate::registration::warp_transform::WarpTransform;
+use crate::stack_product::StackProduct;
+use crate::stack_product::coverage::Coverage;
+use crate::stack_product::quality_planes::QualityPlanes;
+use crate::stack_product::weight_plane::WeightKind;
+
+/// A request with the default survivor minimum, no weights and no noise.
+fn request(planes: QualityPlanes) -> CombineRequest<'static> {
+    CombineRequest {
+        weights: None,
+        planes,
+        min_survivors: DEFAULT_MIN_SURVIVORS,
+        noise: None,
+    }
+}
+
+/// `measured` with every frame measured to have unit noise in every slot, so a sample's variance is
+/// one over its confidence.
+fn with_unit_noise(mut measured: MeasuredSet) -> MeasuredSet {
+    for frame in measured.set.frames_mut() {
+        for bg in &mut frame.admitted.stats.bg {
+            *bg = BgSplit::of_sigma(1.0);
+        }
+    }
+    measured
+}
+
+#[test]
+fn unrequested_quality_planes_are_never_allocated() {
+    // A plane the request declines is never built by the reducer, which only the combine's own
+    // output shows, before `finish_product` shapes it.
+    let desc = PlanarDesc::new((4, 2), ChannelLayout::Mono);
+    let measured = MeasuredSet::from_images(
+        vec![
+            LinearImage::from_interleaved(desc, vec![1.0; 8]),
+            LinearImage::from_interleaved(desc, vec![3.0; 8]),
+        ],
+        Normalization::None,
+    );
+    let reduce = |samples: PixelSamples<'_>, _: &mut ScratchBuffers| {
+        let count = samples.values.len();
+        let mean = samples.values.iter().sum::<f32>() / count as f32;
+        CombinedSample::from_survivors(
+            mean,
+            &PixelSamples {
+                noise: None,
+                ..samples
+            },
+            0..count,
+        )
+    };
+
+    let weight_only = measured.process_chunked(
+        request(QualityPlanes {
+            inverse_variance: false,
+            dispersion: false,
+            ..QualityPlanes::ALL
+        }),
+        reduce,
+    );
+    assert!(weight_only.weight.is_some());
+    assert!(
+        weight_only.inverse_variance.is_none() && weight_only.dispersion.is_none(),
+        "a variance or dispersion plane was allocated for a combine that did not ask for one"
+    );
+
+    let bare = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), reduce);
+    assert!(bare.weight.is_none());
+    assert!(bare.inverse_variance.is_none() && bare.dispersion.is_none());
+
+    // Skipping the planes must not disturb the combined pixels. Two equal-weight samples, 1 and 3,
+    // about their mean 2: (1 + 1) / ((2 − 1)·2) = 1.
+    let all = measured.process_chunked(request(QualityPlanes::ALL), reduce);
+    assert!(
+        all.dispersion
+            .as_ref()
+            .unwrap()
+            .channel(0)
+            .pixels()
+            .iter()
+            .all(|&dispersion| dispersion == 1.0)
+    );
+    assert_eq!(
+        bare.pixels.channel(0).pixels(),
+        all.pixels.channel(0).pixels()
+    );
+}
+
+/// The plain weighted mean of `measured` with every plane, under manual `weights` or equal ones.
+fn mean_product(measured: &MeasuredSet, weights: Option<&[f32]>) -> StackProduct {
+    let weights = weights.map(|weights| FrameWeights::of_frames(weights, measured.slots));
+    let noise = SampleNoise::new(measured.normalized());
+    let request = CombineRequest {
+        weights: weights.as_ref(),
+        planes: QualityPlanes::ALL,
+        min_survivors: DEFAULT_MIN_SURVIVORS,
+        noise: Some(&noise),
+    };
+    let combined = measured.process_chunked(request, |samples, _| {
+        mean_of_all(&samples, SampleQuality::Measured)
+    });
+    measured.finish_product(combined, None)
+}
+
+#[test]
+fn the_combine_stage_counts_active_inputs_and_full_outputs() {
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Rgb);
+    let image = || LinearImage::from_interleaved(desc, vec![1.0; 6]);
+    let plane = || Buffer2::new((2, 1), vec![1.0; 2]);
+    let frames = |flagged: bool| {
+        let mut frames = vec![
+            StackFrame::from(image()),
+            StackFrame::from(image()),
+            StackFrame::from(image()),
+        ];
+        frames[1].quality = FrameQuality::from_coverage(plane());
+        frames[2].quality = FrameQuality::from_coverage(plane());
+        if flagged {
+            frames[0]
+                .image
+                .set_flags(PixelFlags::from_fn(USize2::new(2, 1), |idx| {
+                    if idx == 0 {
+                        QualityFlags::SATURATED
+                    } else {
+                        QualityFlags::default()
+                    }
+                }));
+        }
+        MeasuredSet::from_frames(frames, Normalization::None)
+    };
+    let measured = frames(false);
+    // A row of the 2 × 1 output copies `input` bytes a pixel of every frame, into each of the two
+    // chunk copies, and the output holds `output` bytes a pixel throughout, beside a combine
+    // scratch for the three frames on each worker of the pool, 266 B (see the drizzle shape's
+    // test).
+    let scratch = par::threads() * 266;
+    let stage = |input: usize, output: usize| Stage {
+        kept_bytes: 0,
+        held_bytes: output * 2 + scratch,
+        in_flight_bytes: 2 * input * 2,
+        units: Units::Rows(1),
+    };
+
+    // Inputs: 3 frames × 3 channels, a chunk of each read for every channel, plus the coverage +
+    // confidence pair frames 1 and 2 each carry. Residents: 3 channels × (pixels + weight +
+    // variance), the coverage plane the gather writes, the dispersion when asked for, and the flag
+    // byte a pixel no frame reached would be flagged in.
+    assert_eq!(
+        measured.combine_stage(QualityPlanes::STANDARD),
+        stage(13 * 4, 10 * 4 + 1)
+    );
+    assert_eq!(
+        measured.combine_stage(QualityPlanes::ALL),
+        stage(13 * 4, 13 * 4 + 1)
+    );
+
+    // Declining the quality planes drops their residency, so the same frames buy more rows.
+    assert_eq!(
+        measured.combine_stage(QualityPlanes::IMAGE_ONLY),
+        stage(13 * 4, 3 * 4 + 1)
+    );
+
+    // A frame with flags is read a byte a pixel, and the stack's flag plane is the same one byte.
+    let flagged = frames(true);
+    assert_eq!(
+        flagged.combine_stage(QualityPlanes::STANDARD),
+        stage(13 * 4 + 1, 10 * 4 + 1)
+    );
+
+    // A frame whose source declared a null is a mask of its flags: its three channels and the
+    // flag byte its mask reads, 3 × 4 + 1, with no quality plane. Three of them give the stack a
+    // coverage plane and a flag plane.
+    let masked = MeasuredSet::from_frames(
+        (0..3)
+            .map(|_| {
+                let mut image = image();
+                image.set_flags(PixelFlags::from_fn(USize2::new(2, 1), |idx| {
+                    if idx == 1 {
+                        QualityFlags::NO_DATA
+                    } else {
+                        QualityFlags::default()
+                    }
+                }));
+                StackFrame::from(image)
+            })
+            .collect(),
+        Normalization::None,
+    );
+    assert_eq!(
+        masked.combine_stage(QualityPlanes::STANDARD),
+        stage(3 * (3 * 4 + 1), 10 * 4 + 1)
+    );
+}
+
+#[test]
+fn finish_product_uniform_equal_weights() {
+    // 4 frames, no coverage maps → fast path. Equal weights and unit noise: every pixel sees all 4
+    // frames at weight 1, so weight = Σw = 4, inverse variance = (Σw)²/Σw² = 16/4 = 4,
+    // coverage = 1.
+    let desc = PlanarDesc::new((3, 2), ChannelLayout::Mono);
+    let images: Vec<LinearImage> = (0..4)
+        .map(|i| LinearImage::from_interleaved(desc, vec![i as f32; 6]))
+        .collect();
+    let product = mean_product(
+        &with_unit_noise(MeasuredSet::from_images(images, Normalization::None)),
+        None,
+    );
+    let inverse_variance = product.inverse_variance.as_ref().unwrap();
+    assert!(matches!(
+        product.weight.as_ref().unwrap().map,
+        QualityMap::Shared(_)
+    ));
+    assert!(matches!(inverse_variance, QualityMap::Shared(_)));
+    assert_eq!(product.image.channel(0).pixels(), &[1.5; 6]);
+    // No frame carried a coverage map, so coverage is full and no plane is built — at a
+    // full-frame master that is the difference between nothing and 240 MiB.
+    let coverage = product.coverage.as_ref().unwrap();
+    assert!(
+        matches!(coverage, Coverage::Full),
+        "fully-covered stack should not materialize a plane: {coverage:?}"
+    );
+    let weight = product.weight.as_ref().unwrap();
+    assert_eq!(weight.kind, WeightKind::Count);
+    let QualityMap::Shared(weight) = &weight.map else {
+        panic!("a mono stack has one weight plane");
+    };
+    let QualityMap::Shared(inverse_variance) = inverse_variance else {
+        panic!("a mono stack has one inverse variance plane");
+    };
+    assert_eq!(weight.pixels(), &[4.0; 6]);
+    assert_eq!(inverse_variance.pixels(), &[4.0; 6]);
+}
+
+#[test]
+fn finish_product_full_coverage_frame_weights() {
+    // Weights [1,2,3,4] and unit noise, full coverage: weight = 10, Σw² = 1+4+9+16 = 30, inverse
+    // variance = 100/30, rounded once.
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
+    let images: Vec<LinearImage> = (0..4)
+        .map(|_| LinearImage::from_interleaved(desc, vec![0.5; 2]))
+        .collect();
+    let product = mean_product(
+        &with_unit_noise(MeasuredSet::from_images(images, Normalization::None)),
+        Some(&[1.0, 2.0, 3.0, 4.0]),
+    );
+    let inverse_variance = product.inverse_variance.as_ref().unwrap();
+    for p in 0..2 {
+        assert_eq!(product.coverage.as_ref().unwrap()[p], 1.0);
+        assert_eq!(product.weight.as_ref().unwrap().map.channel(0)[p], 10.0);
+        assert_eq!(inverse_variance.channel(0)[p], 100.0 / 30.0);
+    }
+    assert_eq!(
+        product.weight.as_ref().unwrap().kind,
+        WeightKind::InverseVariance
+    );
+}
+
+#[test]
+fn finish_product_partial_coverage() {
+    // width-3 frames. px1 has support from f0, f1, and f3, while f2 is unsupported. px2 excludes
+    // f1 the other way: coverage exactly at the floor, which is border fill rather than data — the
+    // two exclusions have to produce the same counts, since one rule decides both.
+    // Coverage gates inclusion but does not scale statistical weight. Unit noise:
+    //   px0: count 4, Σw = 4, Σw² = 4 → coverage 1.0,  weight 4.0, inverse variance 4
+    //   px1: count 3, Σw = 3, Σw² = 3 → coverage 0.75, weight 3.0, inverse variance 3
+    //   px2: count 3, as px1
+    let desc = PlanarDesc::new((3, 1), ChannelLayout::Mono);
+    let cov = [
+        [1.0_f32, 1.0, 1.0],
+        [1.0, 0.5, PixelCoverage::MIN_CONTRIBUTING],
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, 1.0],
+    ];
+    let frames: Vec<StackFrame> = cov
+        .iter()
+        .map(|c| {
+            let mut frame = StackFrame::from(LinearImage::from_interleaved(desc, vec![0.5; 3]));
+            frame.quality = FrameQuality::from_coverage(Buffer2::new((3, 1), c.to_vec()));
+            frame
+        })
+        .collect();
+    let measured = with_unit_noise(MeasuredSet::from_frames(frames, Normalization::None));
+    let product = mean_product(&measured, None);
+    let inverse_variance = product.inverse_variance.as_ref().unwrap();
+
+    assert_eq!(product.coverage.as_ref().unwrap()[0], 1.0);
+    assert_eq!(product.weight.as_ref().unwrap().map.channel(0)[0], 4.0);
+    assert_eq!(inverse_variance.channel(0)[0], 4.0);
+
+    for pixel in [1, 2] {
+        assert_eq!(product.coverage.as_ref().unwrap()[pixel], 0.75, "px{pixel}");
+        assert_eq!(
+            product.weight.as_ref().unwrap().map.channel(0)[pixel],
+            3.0,
+            "px{pixel}"
+        );
+        assert_eq!(inverse_variance.channel(0)[pixel], 3.0, "px{pixel}");
+    }
+}
+
+/// Light and calibration frames combine through one engine: a resident set of linear frames and
+/// one of mono CFA frames give the same median of [1, 3, 2], 2, and the same weighted mean of
+/// [10, 20] under [1, 3], 70/4 = 17.5, at every pixel. Neither carries coverage, so the weights
+/// reach the reducer unscaled. An RGB set combines per channel: (1 + 5)/2, (2 + 6)/2, (3 + 7)/2.
+#[test]
+fn light_and_calibration_frames_combine_through_one_engine() {
+    let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
+    let sets = |values: &[f32]| {
+        let linear = MeasuredSet::from_images(
+            values
+                .iter()
+                .map(|&value| LinearImage::from_interleaved(desc, vec![value; 4]))
+                .collect(),
+            Normalization::None,
+        );
+        let mosaic = MeasuredSet::from_images(
+            values
+                .iter()
+                .map(|&value| make_cfa(desc.size(), vec![value; 4], CfaType::Mono))
+                .collect(),
+            Normalization::None,
+        );
+        [linear, mosaic]
+    };
+    for measured in sets(&[1.0, 3.0, 2.0]) {
+        assert_eq!(measured.set.tier().combine_budget(), None);
+        let median = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), |samples, _| {
+            CombinedSample::value_only(statistics::median_mut(samples.values))
+        });
+        assert_eq!(median.pixels.channel(0).pixels(), &[2.0; 4]);
+    }
+    for measured in sets(&[10.0, 20.0]) {
+        let weights = FrameWeights::of_frames(&[1.0, 3.0], measured.slots);
+        let weighted = measured.process_chunked(
+            CombineRequest {
+                weights: Some(&weights),
+                ..request(QualityPlanes::IMAGE_ONLY)
+            },
+            |samples, _| mean_of_all(&samples, SampleQuality::ValueOnly),
+        );
+        assert_eq!(weighted.pixels.channel(0).pixels(), &[17.5; 4]);
+    }
+
+    let rgb = |values: [f32; 3]| {
+        LinearImage::from_planar_channels(
+            PlanarDesc::new((2, 2), ChannelLayout::Rgb),
+            values.map(|value| vec![value; 4]),
+        )
+    };
+    let measured = MeasuredSet::from_images(
+        vec![rgb([1.0, 2.0, 3.0]), rgb([5.0, 6.0, 7.0])],
+        Normalization::None,
+    );
+    let mean = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), |samples, _| {
+        mean_of_all(&samples, SampleQuality::ValueOnly)
+    });
+    for (channel, level) in [3.0, 4.0, 5.0].into_iter().enumerate() {
+        assert_eq!(mean.pixels.channel(channel).pixels(), &[level; 4]);
+    }
+}
+
+#[test]
+fn a_frames_null_pixels_are_excluded_from_the_stack_at_those_pixels_alone() {
+    // Three 2x2 frames holding 1, 2 and 3 everywhere. Frame 0 declares pixel 1 null, so the mean
+    // there is (2 + 3) / 2 = 2.5, and every other pixel is (1 + 2 + 3) / 3 = 2. Normalization is
+    // off so the two figures are the plain means.
+    let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
+    let frame = |value: f32, null_at: Option<usize>| {
+        let mut image = LinearImage::from_interleaved(desc, vec![value; 4]);
+        if let Some(idx) = null_at {
+            let mut samples = vec![0.0f32; 4];
+            samples[idx] = f32::NAN;
+            image.set_flags(PixelFlags::of_non_finite(desc.size(), &[&samples]));
+        }
+        StackFrame::from(image)
+    };
+    let config = StackConfig {
+        combine: Combine::Mean,
+        normalization: Normalization::None,
+        weighting: Weighting::Equal,
+        ..StackConfig::light()
+    };
+
+    let stacked = combine(
+        vec![frame(1.0, Some(1)), frame(2.0, None), frame(3.0, None)],
+        &config,
+    )
+    .unwrap();
+
+    assert_eq!(stacked.image.channel(0).pixels(), &[2.0, 2.5, 2.0, 2.0]);
+    // The reported coverage counts the contributors the value was built from: two of three frames
+    // at the masked pixel, all three elsewhere. A frame declaring nulls carries support, which is
+    // what makes the plane exist.
+    let coverage = stacked
+        .coverage
+        .as_ref()
+        .unwrap()
+        .per_pixel()
+        .unwrap()
+        .channel(0);
+    assert_eq!(coverage.pixels(), &[1.0, 2.0 / 3.0, 1.0, 1.0]);
+    // Some frame reached every pixel, so the stack flags none.
+    assert!(stacked.image.flags().is_none());
+
+    // A pixel every frame declares null is reached by none: 0, with no coverage, and flagged.
+    let stacked = combine(
+        vec![
+            frame(1.0, Some(3)),
+            frame(2.0, Some(3)),
+            frame(3.0, Some(3)),
+        ],
+        &config,
+    )
+    .unwrap();
+    assert_eq!(stacked.image.channel(0).pixels(), &[2.0, 2.0, 2.0, 0.0]);
+    let coverage = stacked
+        .coverage
+        .as_ref()
+        .unwrap()
+        .per_pixel()
+        .unwrap()
+        .channel(0);
+    assert_eq!(coverage.pixels(), &[1.0, 1.0, 1.0, 0.0]);
+    let flags = stacked.image.flags().unwrap();
+    assert_eq!(
+        (0..4).map(|idx| flags.at(idx)).collect::<Vec<_>>(),
+        [
+            QualityFlags::default(),
+            QualityFlags::default(),
+            QualityFlags::default(),
+            QualityFlags::NO_DATA
+        ]
+    );
+
+    // A frame null everywhere contributes nowhere, so the stack is the other two throughout —
+    // (2 + 3) / 2 = 2.5 — rather than a division by a zero contributor count.
+    let mut all_null = LinearImage::from_interleaved(desc, vec![1.0; 4]);
+    all_null.set_flags(PixelFlags::of_non_finite(desc.size(), &[&[f32::NAN; 4]]));
+    let stacked = combine(
+        vec![
+            StackFrame::from(all_null),
+            frame(2.0, None),
+            frame(3.0, None),
+        ],
+        &config,
+    )
+    .unwrap();
+    assert_eq!(stacked.image.channel(0).pixels(), &[2.5; 4]);
+}
+
+/// Coverage decides which frames reach each pixel, and the product's planes count them. Frame A
+/// holds 10 and covers both pixels, frame B holds 40 and covers pixel 0 alone, and frame C holds
+/// 10 with no quality planes, which is full support. Unit weights and unit noise, mean combine:
+///   px0: A, B, C → 60/3 = 20, coverage 3/3, weight 3, inverse variance 3²/(3·1) = 3
+///   px1: A, C    → 20/2 = 10, coverage 2/3, weight 2, inverse variance 2²/(2·1) = 2
+/// B taken in at px1 would read 20 there. A pixel no frame covers is the warp border's 0.
+#[test]
+fn coverage_decides_which_frames_reach_each_pixel() {
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
+    let config = StackConfig {
+        combine: Combine::Mean,
+        normalization: Normalization::None,
+        weighting: Weighting::Equal,
+        ..StackConfig::light()
+    };
+    let covered = |value: f32, coverage: [f32; 2]| {
+        with_noise(
+            stack_frame(
+                LinearImage::from_interleaved(desc, vec![value; 2]),
+                FrameQuality::from_coverage(Buffer2::new((2, 1), coverage.to_vec())),
+            ),
+            1.0,
+        )
+    };
+    let product = combine(
+        vec![
+            covered(10.0, [1.0, 1.0]),
+            covered(40.0, [1.0, 0.0]),
+            with_noise(
+                StackFrame::from(LinearImage::from_interleaved(desc, vec![10.0; 2])),
+                1.0,
+            ),
+        ],
+        &config,
+    )
+    .unwrap();
+    assert_eq!(product.image.channel(0).pixels(), &[20.0, 10.0]);
+    assert_eq!(
+        product
+            .coverage
+            .as_ref()
+            .unwrap()
+            .to_plane(0, product.image.desc().size())
+            .pixels(),
+        &[1.0, 2.0 / 3.0]
+    );
+    assert_eq!(
+        product.weight.as_ref().unwrap().map.channel(0).pixels(),
+        &[3.0, 2.0]
+    );
+    assert_eq!(
+        product
+            .inverse_variance
+            .as_ref()
+            .unwrap()
+            .channel(0)
+            .pixels(),
+        &[3.0, 2.0]
+    );
+
+    let alone = combine(vec![covered(10.0, [1.0, 0.0])], &config).unwrap();
+    assert_eq!(alone.image.channel(0).pixels(), &[10.0, 0.0]);
+    assert_eq!(
+        alone
+            .coverage
+            .as_ref()
+            .unwrap()
+            .to_plane(0, alone.image.desc().size())
+            .pixels(),
+        &[1.0, 0.0]
+    );
+    // The uncovered pixel holds no information, not an exact value.
+    assert_eq!(
+        alone.inverse_variance.as_ref().unwrap().channel(0).pixels(),
+        &[1.0, 0.0]
+    );
+}
+
+/// A flagged sample is left out while `min_survivors` (3) unflagged samples remain at its pixel,
+/// and kept otherwise. Ten frames, no rejection, three pixels:
+/// - pixel 0: frames 0..3 saturated at 1.0, the rest 0.25 — the mean of the seven is 0.25;
+/// - pixel 1: every frame saturated at 1.0 — all are kept, and the stack's pixel is flagged;
+/// - pixel 2: frames 0..8 saturated at 0.5, two clean at 0.25 — two is below three, so all ten
+///   stay: (8 × 0.5 + 2 × 0.25) / 10 = 0.45, flagged.
+///
+/// The report counts the 3 left out, and the 10 + 8 kept.
+#[test]
+fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
+    let desc = PlanarDesc::new((3, 1), ChannelLayout::Mono);
+    let frames: Vec<StackFrame> = (0..10)
+        .map(|frame| {
+            let saturated = [frame < 3, true, frame < 8];
+            let values = [
+                if saturated[0] { 1.0 } else { 0.25 },
+                1.0,
+                if saturated[2] { 0.5 } else { 0.25 },
+            ];
+            let mut image = LinearImage::from_interleaved(desc, values.to_vec());
+            image.metadata.derived.set_saturation_flagged(true);
+            image.set_flags(PixelFlags::from_fn(desc.size(), |idx| {
+                if saturated[idx] {
+                    QualityFlags::SATURATED
+                } else {
+                    QualityFlags::default()
+                }
+            }));
+            image.into()
+        })
+        .collect();
+    let config = StackConfig {
+        combine: Combine::Mean,
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    };
+    let product = combine(frames, &config).unwrap();
+    let pixels = product.image.channel(0).pixels();
+    assert_eq!(pixels[0], 0.25);
+    assert_eq!(pixels[1], 1.0);
+    assert_close!(pixels[2], 0.45, f32::EPSILON);
+
+    assert!(product.image.metadata.derived.saturation_flagged());
+    let flags = product.image.flags().unwrap();
+    let saturated: Vec<bool> = (0..3)
+        .map(|idx| flags.at(idx).intersects(QualityFlags::SATURATED))
+        .collect();
+    assert_eq!(saturated, [false, true, true]);
+    assert_eq!(
+        product
+            .report
+            .combine
+            .excluded_samples
+            .count(QualityFlags::SATURATED),
+        3
+    );
+    assert_eq!(
+        product
+            .report
+            .combine
+            .kept_flagged_samples
+            .count(QualityFlags::SATURATED),
+        18
+    );
+    assert_eq!(
+        product
+            .report
+            .combine
+            .excluded_samples
+            .count(QualityFlags::COSMIC_RAY),
+        0
+    );
+}
+
+/// A star core that saturates in every frame of a registered stack keeps its clipped value: the
+/// warp carries the bound and its flag rather than leaving the pixel out, the reference keeps its
+/// own, and with no clean sample at the core the combine keeps all three. An 8×8 field of 0.25 with
+/// a 2×2 core of 1.0 at (3..5, 3..5): the reference as it is, a frame warped by the identity, and
+/// one whose source sits a column to the left of the field, warped back by a whole pixel. At whole
+/// shifts every tap but the centre weighs exactly zero, so each sample is its source pixel:
+/// the core reads (1 + 1 + 1)/3 = 1, flagged, and the pixel beside it 0.25, unflagged.
+#[test]
+fn a_core_saturated_in_every_frame_keeps_its_clipped_value() {
+    let desc = PlanarDesc::new((8, 8), ChannelLayout::Mono);
+    let core = |x: usize, y: usize| (3..5).contains(&x) && (3..5).contains(&y);
+    let field = |offset: usize| {
+        let at = |idx: usize| (idx % 8 + offset, idx / 8);
+        let mut image = LinearImage::from_interleaved(
+            desc,
+            (0..64)
+                .map(|idx| {
+                    let (x, y) = at(idx);
+                    if core(x, y) { 1.0 } else { 0.25 }
+                })
+                .collect(),
+        );
+        image.metadata.derived.set_saturation_flagged(true);
+        image.set_flags(PixelFlags::from_fn(desc.size(), |idx| {
+            let (x, y) = at(idx);
+            if core(x, y) {
+                QualityFlags::SATURATED
+            } else {
+                QualityFlags::default()
+            }
+        }));
+        image
+    };
+    let params = WarpConfig::with_method(InterpolationMethod::Lanczos3);
+    let reference = field(0);
+    let shifted = field(1);
+    let frames = vec![
+        stack_frame(
+            reference.clone(),
+            FrameQuality::for_reference(reference.flag_counts()),
+        ),
+        StackFrame::registered(
+            &reference,
+            params.warp(&reference, &WarpTransform::from(Transform::identity())),
+        ),
+        StackFrame::registered(
+            &shifted,
+            params.warp(
+                &shifted,
+                &WarpTransform::from(Transform::translation(DVec2::new(-1.0, 0.0))),
+            ),
+        ),
+    ];
+    let config = StackConfig {
+        combine: Combine::Mean,
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    };
+    let product = combine(frames, &config).unwrap();
+    let pixels = product.image.channel(0).pixels();
+    let flags = product.image.flags().unwrap();
+    assert_eq!(pixels[3 * 8 + 3], 1.0);
+    assert_eq!(flags.at(3 * 8 + 3), QualityFlags::SATURATED);
+    assert_eq!(pixels[3 * 8 + 5], 0.25);
+    assert_eq!(flags.at(3 * 8 + 5), QualityFlags::default());
+}
+
+/// A uniform −0.7 survives the warp and the weighted combine at every interpolation method. The
+/// warp sums up to 64 weighted taps in f32, each addition rounding by at most half an ulp of 0.7
+/// (3e-8): under 2e-6 in the warped frame, half that in its mean with the unwarped one.
+#[test]
+fn signed_uniform_warp_and_weighted_combine_preserve_dc() {
+    let desc = PlanarDesc::new((24, 20), ChannelLayout::Mono);
+    let expected = -0.7;
+    let source = LinearImage::from_interleaved(desc, vec![expected; desc.pixel_count()]);
+    let transform = WarpTransform::from(Transform::translation(DVec2::new(-2.37, 1.43)));
+    let config = StackConfig {
+        combine: Combine::Mean,
+        normalization: Normalization::None,
+        weighting: Weighting::Equal,
+        ..StackConfig::light()
+    };
+
+    for method in InterpolationMethod::ALL {
+        let warped = WarpConfig::with_method(method).warp(&source, &transform);
+        let frames = vec![
+            StackFrame::from(source.clone()),
+            StackFrame::registered(&source, warped),
+        ];
+        let product = combine(frames, &config.clone()).unwrap();
+        for (pixel, &actual) in product.image.channel(0).pixels().iter().enumerate() {
+            assert_close!(actual, expected, 1e-6, "{method:?} pixel {pixel}");
+        }
+    }
+}
+
+#[test]
+fn requested_planes_decide_what_the_combine_allocates() {
+    // Every ancillary plane is a full image-sized allocation the reducer writes per pixel, so
+    // "not requested" must mean "never built".
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
+    let frames = || {
+        (0..6)
+            .map(|i| {
+                StackFrame::from(LinearImage::from_interleaved(
+                    desc,
+                    vec![i as f32, i as f32],
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    let stack = |config: StackConfig| combine(frames(), &config).unwrap();
+
+    // A mean asked for everything gets everything.
+    let all = stack(StackConfig {
+        combine: Combine::Mean,
+        quality: QualityPlanes::ALL,
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    });
+    assert!(all.coverage.is_some());
+    assert!(all.weight.is_some());
+    assert!(all.inverse_variance.is_some());
+    assert!(all.dispersion.is_some());
+
+    // The default asks for the standard planes, which leave out the dispersion.
+    let standard = stack(StackConfig {
+        combine: Combine::Mean,
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    });
+    assert!(standard.inverse_variance.is_some() && standard.dispersion.is_none());
+
+    // A median is not a linear combination, so its variance plane is absent even when requested,
+    // and never allocated. It weighs no frame, so its weight is a count.
+    let median = stack(StackConfig {
+        combine: Combine::Median,
+        quality: QualityPlanes::ALL,
+        weighting: Weighting::Noise,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    });
+    assert!(median.coverage.is_some());
+    assert_eq!(
+        median.weight.as_ref().map(|weight| weight.kind),
+        Some(WeightKind::Count),
+        "a median still reports weight"
+    );
+    assert!(
+        median.inverse_variance.is_none() && median.dispersion.is_none(),
+        "a median has no linear-combine variance factor and no dispersion"
+    );
+
+    // Image only: no ancillary plane survives, whatever the method would support.
+    let bare = stack(StackConfig {
+        combine: Combine::Mean,
+        quality: QualityPlanes::IMAGE_ONLY,
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    });
+    assert!(bare.coverage.is_none());
+    assert!(bare.weight.is_none());
+    assert!(bare.inverse_variance.is_none() && bare.dispersion.is_none());
+    // The combined pixels are unaffected by which planes were asked for.
+    assert_eq!(
+        bare.image.channel(0).pixels(),
+        all.image.channel(0).pixels()
+    );
+}

@@ -1457,8 +1457,7 @@ fn ram_bytes_sums_present_frames_and_defects() {
 
 #[test]
 fn a_master_stack_rejects_an_invalid_config_before_reading_anything() {
-    // `MasterStack` builds its own CFA cache, so it can drift out of the shared `combine_cached`
-    // gate and reach the reducer unvalidated. A NaN sigma rejects every sample and yields a
+    // `MasterStack` loads its own CFA set, so its gate is checked on its own. A NaN sigma rejects every sample and yields a
     // silently black master; a negative one inverts the clip band. Both must be reported as
     // configuration errors. A path in a fresh empty directory names no file.
     let dir = TempDir::new("lumos-invalid-config");
@@ -2405,19 +2404,23 @@ fn flat_darks_without_flats_are_refused() {
 ///   it keeps, compared it;
 /// - biases at gain 120 and 100 are refused at frame 1, every master's frames sharing one setting;
 ///   flats at gain 120, one of them stating its offset, stack to a master stating gain 120 and no
-///   offset.
+///   offset;
+/// - flats at gain 120 and 100, whose zero medians give the multiplicative normalization no ratio,
+///   are refused for their gains, which are checked before the norms are measured; at one gain
+///   they are refused for the median.
 #[test]
 fn dark_frames_share_one_exposure() {
     let dir = TempDir::new("lumos-master-conditions");
-    let write_set = |name: &str,
-                     frames: &[(f64, Option<f64>)],
-                     setting: &[(Option<f64>, Option<i32>)]|
+    let write_level = |name: &str,
+                       level: f32,
+                       frames: &[(f64, Option<f64>)],
+                       setting: &[(Option<f64>, Option<i32>)]|
      -> Vec<PathBuf> {
         frames
             .iter()
             .enumerate()
             .map(|(idx, &(exposure, temperature))| {
-                let mut frame = constant_cfa(USize2::new(4, 4), 0.25, CfaType::Mono);
+                let mut frame = constant_cfa(USize2::new(4, 4), level, CfaType::Mono);
                 frame.metadata.header.exposure_time = Some(exposure);
                 frame.metadata.header.ccd_temp = temperature;
                 if let Some(&(gain, offset)) = setting.get(idx) {
@@ -2430,6 +2433,10 @@ fn dark_frames_share_one_exposure() {
             })
             .collect()
     };
+    let write_set =
+        |name: &str, frames: &[(f64, Option<f64>)], setting: &[(Option<f64>, Option<i32>)]| {
+            write_level(name, 0.25, frames, setting)
+        };
     let write = |name: &str, frames: &[(f64, Option<f64>)]| write_set(name, frames, &[]);
     let stack = |paths: &[PathBuf], role: MasterRole, subtract: &[Subtractor<'_>]| {
         MasterStack {
@@ -2543,6 +2550,39 @@ fn dark_frames_share_one_exposure() {
     let master = stack(&set_flats, MasterRole::Flat, &[]).unwrap().unwrap();
     assert_eq!(master.metadata.header.gain, Some(120.0));
     assert_eq!(master.metadata.header.offset, None);
+
+    let dark_flats = |name: &str, second_gain: f64| {
+        let paths = write_level(
+            name,
+            0.0,
+            &[(1.0, None), (1.0, None)],
+            &[(Some(120.0), None), (Some(second_gain), None)],
+        );
+        stack(&paths, MasterRole::Flat, &[]).unwrap_err()
+    };
+    let error = dark_flats("two_faults", 100.0);
+    assert!(
+        matches!(
+            error,
+            MasterStackError::Conditions {
+                role: MasterRole::Flat,
+                source: ConditionMismatch {
+                    condition: CaptureCondition::Gain,
+                    idx: 1,
+                    ..
+                },
+            }
+        ),
+        "{error:?}"
+    );
+    let error = dark_flats("one_fault", 120.0);
+    assert!(
+        matches!(
+            error,
+            MasterStackError::Stack(StackError::NonPositiveMedian { .. })
+        ),
+        "{error:?}"
+    );
 }
 
 /// Every flag a calibration sets is counted as it is set, and the counts equal a recount of the

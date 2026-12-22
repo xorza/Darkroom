@@ -50,3 +50,31 @@ impl From<LinearImage> for StackFrame {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod internals {
+    use common::Buffer2;
+
+    use crate::combine::stack_frame::StackFrame;
+    use crate::frame::frame_quality::FrameQuality;
+    use crate::image::linear_image::LinearImage;
+    use crate::image::metadata::bg_split::BgSplit;
+
+    /// `frame` measured to have white noise `sigma` in every slot, so each of its samples has
+    /// variance `sigma²` over its confidence.
+    pub(crate) fn with_noise(mut frame: StackFrame, sigma: f32) -> StackFrame {
+        for bg in &mut frame.admitted.stats.bg {
+            *bg = BgSplit::of_sigma(sigma);
+        }
+        frame
+    }
+
+    pub(crate) fn stack_frame(
+        image: LinearImage,
+        quality: FrameQuality<Buffer2<f32>>,
+    ) -> StackFrame {
+        let mut frame = StackFrame::from(image);
+        frame.quality = quality;
+        frame
+    }
+}

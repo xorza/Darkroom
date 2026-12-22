@@ -1,8 +1,8 @@
 //! [`SampleNoise`]: each frame's noise model as the combine sees it, and the per-sample columns the
 //! gather fills from it.
 
-use crate::combine::frame_cache::normalized_stats::NormalizedStats;
 use crate::combine::frame_read::slots::Slots;
+use crate::combine::measured_set::normalized_stats::NormalizedStats;
 use crate::frame::frame_stats::FrameStats;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::noise::ccd_noise::CcdNoise;

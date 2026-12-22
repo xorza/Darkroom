@@ -6,14 +6,13 @@ use crate::calibration::error::MasterStackError;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_subtraction::MasterSubtraction;
 use crate::calibration::subtractor::Subtractor;
-use crate::combine::frame_cache::FrameCache;
-use crate::combine::frame_cache::frame_step::SteppedPaths;
 use crate::combine::stack_config::StackConfig;
+use crate::combine::stored_set::StoredSet;
 use crate::frame::capture_conditions::CaptureConditions;
 use crate::image::cfa::cfa_image::CfaImage;
-use crate::ingest::frame_origin::FrameOrigin;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::ingest::ingest_run::IngestRun;
+use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::stack_product::quality_planes::QualityPlanes;
 
@@ -60,7 +59,7 @@ impl<P: AsRef<Path>> MasterStack<'_, P> {
             subtract,
         } = self;
         // `None` rather than `StackError::NoFrames`: an absent role is normal, and
-        // `combine_cached` cannot decide that.
+        // `StackConfig::begin` cannot decide that.
         if paths.is_empty() {
             return Ok(None);
         }
@@ -72,37 +71,31 @@ impl<P: AsRef<Path>> MasterStack<'_, P> {
             quality: QualityPlanes::IMAGE_ONLY,
             ..config
         };
-        let product = config.combine_cached(FrameOrigin::Files, paths.len(), || {
-            let cache = FrameCache::from_cfa_paths::<_, _, MasterStackError>(
-                SteppedPaths {
-                    paths,
-                    step: &subtraction,
-                },
-                config.planned(),
-                run,
-            )?;
-            let conditions = cache
-                .frames
-                .iter()
-                .map(|frame| frame.admitted.facts.conditions);
-            CaptureConditions::check_settings(conditions.clone())
+        let combiner = config.begin(paths.len())?;
+        let paths: Vec<&Path> = paths.iter().map(AsRef::as_ref).collect();
+        let set = StoredSet::load::<CfaDecoder, _, MasterStackError>(
+            &paths,
+            subtraction.as_ref(),
+            combiner.planned(),
+            run,
+        )?;
+        let conditions = set
+            .frames()
+            .iter()
+            .map(|frame| frame.admitted.facts.conditions);
+        CaptureConditions::check_settings(conditions.clone())
+            .map_err(|source| MasterStackError::Conditions { role, source })?;
+        if role.is_dark() {
+            CaptureConditions::check_exposures(conditions.clone())
                 .map_err(|source| MasterStackError::Conditions { role, source })?;
-            if role.is_dark() {
-                CaptureConditions::check_exposures(conditions.clone())
-                    .map_err(|source| MasterStackError::Conditions { role, source })?;
-                if let Some(disagreement) = CaptureConditions::temperature_disagreement(conditions)
-                {
-                    tracing::warn!(
-                        %role,
-                        %disagreement,
-                        "the frames of the master disagree on their sensor temperature; it states \
-                         none"
-                    );
-                }
+            if let Some(disagreement) = CaptureConditions::temperature_disagreement(conditions) {
+                tracing::warn!(
+                    %role,
+                    %disagreement,
+                    "the frames of the master disagree on their sensor temperature; it states none"
+                );
             }
-            Ok::<_, MasterStackError>(cache)
-        })?;
-
-        Ok(Some(product.into_cfa_master()))
+        }
+        Ok(Some(combiner.combine(set)?.into_cfa_master()))
     }
 }

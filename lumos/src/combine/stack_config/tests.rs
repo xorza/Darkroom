@@ -1,11 +1,27 @@
+use std::path::PathBuf;
+
+use common::TempDir;
+use imaginarium::{ChannelLayout, PlanarDesc};
+
+use crate::calibration::calibration_masters::CalibrationMasters;
+use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::gesd_config::GesdConfig;
 use crate::combine::rejection::linear_fit_clip_config::LinearFitClipConfig;
 use crate::combine::rejection::sigma_bounds::SigmaBounds;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::rejection::trim_config::{TrimBounds, TrimConfig};
 use crate::combine::rejection::winsorized_clip_config::WinsorizedClipConfig;
+use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::*;
-use crate::pipeline::align_stack_config::AlignStackConfig;
+use crate::drizzle::drizzle_config::DrizzleConfig;
+use crate::drizzle::drizzle_frame::DrizzleFrame;
+use crate::drizzle::error::DrizzleError;
+use crate::image::linear_image::LinearImage;
+use crate::pipeline::align_stack_config::{AlignStackConfig, CalibratedLights};
+use crate::pipeline::align_stack_result::AlignStackResult;
+use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
+use crate::registration::transform::Transform;
+use crate::registration::warp_transform::WarpTransform;
 
 /// A pixel of fewer samples than the floor falls back; at and above it, the rejection runs.
 #[test]
@@ -113,7 +129,7 @@ fn validate_valid_config() {
         normalization: Normalization::None,
         ..StackConfig::light()
     };
-    assert_eq!(config.validate(), Ok(()));
+    assert!(Combiner::checked(config).is_ok());
 }
 
 #[test]
@@ -336,7 +352,246 @@ fn validate_invalid_config_returns_exact_errors() {
         ),
     ];
     for (config, field, value) in range_checks {
-        let invalid = config.validate().unwrap_err();
+        let invalid = Combiner::checked(config).unwrap_err();
         assert_eq!((invalid.field, invalid.value), (field, value));
+    }
+}
+
+/// A median drops the inverse variance and the dispersion, any mean keeps every plane asked for,
+/// and the reducer measures a pixel's quality exactly when one of weight, inverse variance and
+/// dispersion is asked for: coverage is written by the gather, not the reducer.
+#[test]
+fn quality_plane_request_drops_variance_for_a_non_linear_combine() {
+    let median = Combine::Median;
+    assert_eq!(
+        median.planes(QualityPlanes::ALL),
+        median.planes(QualityPlanes::STANDARD),
+        "a reducer that is not a weighted mean reports no variance factor and no dispersion"
+    );
+    assert_eq!(
+        median.planes(QualityPlanes::ALL),
+        QualityPlanes {
+            inverse_variance: false,
+            dispersion: false,
+            ..QualityPlanes::ALL
+        },
+    );
+    for mean in [Combine::Mean, Combine::sigma_clip(2.5)] {
+        assert_eq!(mean.planes(QualityPlanes::ALL), QualityPlanes::ALL);
+        assert_eq!(
+            mean.planes(QualityPlanes::IMAGE_ONLY),
+            QualityPlanes::IMAGE_ONLY,
+            "a method never adds a plane the caller declined"
+        );
+    }
+
+    assert_eq!(
+        SampleQuality::of(QualityPlanes::IMAGE_ONLY),
+        SampleQuality::ValueOnly
+    );
+    assert_eq!(
+        SampleQuality::of(QualityPlanes {
+            coverage: true,
+            ..QualityPlanes::IMAGE_ONLY
+        }),
+        SampleQuality::ValueOnly
+    );
+    for planes in [
+        QualityPlanes {
+            weight: true,
+            ..QualityPlanes::IMAGE_ONLY
+        },
+        QualityPlanes {
+            inverse_variance: true,
+            ..QualityPlanes::IMAGE_ONLY
+        },
+        QualityPlanes {
+            dispersion: true,
+            ..QualityPlanes::IMAGE_ONLY
+        },
+    ] {
+        assert_eq!(
+            SampleQuality::of(planes),
+            SampleQuality::Measured,
+            "{planes:?}"
+        );
+    }
+}
+
+#[test]
+fn stack_nonexistent_file() {
+    let paths = vec![PathBuf::from("/nonexistent/image.fits")];
+    let result = (StackConfig {
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    })
+    .stack_paths(
+        &paths,
+        &IngestConfig::default(),
+        ProgressMonitor::unattended(),
+    );
+    assert!(matches!(result.unwrap_err(), StackError::ImageLoad(_)));
+}
+
+#[test]
+fn stack_images_in_memory_mean() {
+    let desc = PlanarDesc::new((4, 4), ChannelLayout::Mono);
+    let images = vec![
+        LinearImage::from_interleaved(desc, vec![10.0; 16]),
+        LinearImage::from_interleaved(desc, vec![20.0; 16]),
+        LinearImage::from_interleaved(desc, vec![30.0; 16]),
+    ];
+    let config = StackConfig {
+        combine: Combine::Mean,
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    };
+    let frames = images.into_iter().map(StackFrame::from).collect();
+    let result = combine(frames, &config).unwrap().image;
+    assert_eq!(result.channel_count(), 1);
+    assert_eq!(result.channel(0).pixels(), &[20.0; 16]);
+}
+
+#[test]
+fn disk_backed_stack_combines_via_mmap() {
+    // Force the disk tier (1-byte memory budget): mean(10, 20, 30) = 20 at every pixel.
+    let temp_dir = TempDir::new("lumos_disk_stack_combine_test");
+
+    let desc = PlanarDesc::new((4, 4), ChannelLayout::Mono);
+    let mut paths = Vec::new();
+    for (i, &v) in [10.0f32, 20.0, 30.0].iter().enumerate() {
+        let image = LinearImage::from_interleaved(desc, vec![v; 16]);
+        let path = temp_dir.join(format!("frame{i}.tiff"));
+        image.write_raster(&path).unwrap();
+        paths.push(path);
+    }
+
+    let config = StackConfig {
+        combine: Combine::Mean,
+        normalization: Normalization::None,
+        weighting: Weighting::Equal,
+        ..StackConfig::light()
+    };
+    let ingest = IngestConfig {
+        memory_override: Some(1), // forces disk-backed (mmap) storage
+        ..IngestConfig::with_cache_dir(temp_dir.join("cache"))
+    };
+    let result = config
+        .stack_paths(&paths, &ingest, ProgressMonitor::unattended())
+        .unwrap()
+        .image;
+    assert_eq!(result.channel(0).pixels(), &[20.0; 16]);
+}
+
+/// No frames, and a setting outside its range, are refused alike by every entry that combines: with
+/// the same error, and before a frame is read, as the path here names no file.
+#[test]
+fn every_entry_refuses_no_frames_and_an_invalid_setting_first() {
+    let missing = Path::new("/nonexistent/image.fits");
+    let ingest = IngestConfig::default();
+    let monitor = ProgressMonitor::unattended;
+    let image =
+        || LinearImage::from_interleaved(PlanarDesc::new((1, 1), ChannelLayout::Mono), vec![1.0]);
+    let warp = || WarpTransform::from(Transform::identity());
+    let refusals = |stack: StackConfig, count: usize| -> [(&str, StackError); 8] {
+        let paths = vec![missing; count];
+        let images = || vec![image(); count];
+        let drizzle = DrizzleConfig {
+            stack,
+            ..DrizzleConfig::default()
+        };
+        let align = AlignStackConfig {
+            stack,
+            ..AlignStackConfig::default()
+        };
+        let drizzled = |refused: Result<StackProduct, DrizzleError>| match refused {
+            Err(DrizzleError::Stack(error)) => error,
+            other => panic!("a stack refusal, not {other:?}"),
+        };
+        let aligned = |refused: Result<AlignStackResult, AlignStackError>| match refused {
+            Err(AlignStackError::NoFrames) => StackError::NoFrames,
+            Err(AlignStackError::Config(AlignStackConfigError::Stack(invalid))) => {
+                StackError::Config(invalid)
+            }
+            other => panic!("a stack refusal, not {other:?}"),
+        };
+        let path_frames = || {
+            paths
+                .iter()
+                .map(|&path| DrizzleFrame::new(path, warp()))
+                .collect()
+        };
+        let frames = images().into_iter().map(StackFrame::from).collect();
+        [
+            (
+                "stack_paths",
+                stack.stack_paths(&paths, &ingest, monitor()).unwrap_err(),
+            ),
+            (
+                "stack_images",
+                stack.stack_images(frames, monitor()).unwrap_err(),
+            ),
+            (
+                "drizzle_paths",
+                drizzled(drizzle.drizzle_paths(path_frames(), &ingest, monitor())),
+            ),
+            (
+                "drizzle_cfa_paths",
+                drizzled(drizzle.drizzle_cfa_paths(path_frames(), &ingest, monitor())),
+            ),
+            (
+                "drizzle_images",
+                drizzled(
+                    drizzle.drizzle_images(
+                        images()
+                            .into_iter()
+                            .map(|image| DrizzleFrame::new(image, warp()))
+                            .collect(),
+                        &ingest,
+                        monitor(),
+                    ),
+                ),
+            ),
+            (
+                "align_stack_paths",
+                aligned(align.align_stack_paths(&paths, &ingest, monitor())),
+            ),
+            (
+                "align_stack_images",
+                aligned(align.align_stack_images(images(), &ingest, monitor())),
+            ),
+            (
+                "calibrate_align_stack_paths",
+                aligned(align.calibrate_align_stack_paths(
+                    CalibratedLights {
+                        paths: &paths,
+                        masters: &CalibrationMasters::default(),
+                        cosmic_ray: None,
+                    },
+                    &ingest,
+                    monitor(),
+                )),
+            ),
+        ]
+    };
+    let invalid = StackConfig {
+        combine: Combine::sigma_clip(-1.0),
+        ..StackConfig::light()
+    };
+    for config in [StackConfig::light(), invalid] {
+        for (entry, error) in refusals(config, 0) {
+            assert!(matches!(error, StackError::NoFrames), "{entry}: {error:?}");
+        }
+    }
+    for (entry, error) in refusals(invalid, 2) {
+        assert!(
+            matches!(
+                &error,
+                StackError::Config(invalid) if invalid.field == "sigma.low" && invalid.value == -1.0
+            ),
+            "{entry}: {error:?}"
+        );
     }
 }

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
+use crate::combine::combiner::Combiner;
 use crate::combine::stack_config::StackConfig;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::ingest_config::IngestConfig;
@@ -223,11 +224,12 @@ impl AlignStackConfig {
     }
 
     /// A registered stack of `count` lights under this configuration, taking its memory reading and
-    /// decode policy from `ingest`, and its progress and cancel token from `monitor`.
+    /// decode policy from `ingest`, and its progress and cancel token from `monitor`. Every later
+    /// stage takes the configuration as checked here, so a failure past it is the data's.
     ///
     /// # Errors
     ///
-    /// [`AlignStackError::NoFrames`], or a configuration [`Self::validate`] refuses.
+    /// [`AlignStackError::NoFrames`], or a stage's configuration out of its range.
     fn begin<'a>(
         &'a self,
         count: usize,
@@ -237,34 +239,23 @@ impl AlignStackConfig {
         if count == 0 {
             return Err(AlignStackError::NoFrames);
         }
-        self.validate(count)?;
-        Ok(AlignStackRun {
-            config: self,
-            registrar: Registrar::checked(self.registration.clone())
-                .map_err(AlignStackConfigError::Registration)?,
-            ingest: IngestRun::new(ingest, monitor),
-        })
-    }
-
-    /// Validate every stage's configuration for a run over `frame_count` lights, where the run is
-    /// built: every later stage takes the configuration as checked, so a failure past here is the
-    /// data's. Manual weights are given one per light, so their count is checked too.
-    fn validate(&self, frame_count: usize) -> Result<(), AlignStackConfigError> {
         self.detection
             .validate()
             .map_err(AlignStackConfigError::Detection)?;
-        self.stack
-            .validate()
-            .map_err(AlignStackConfigError::Stack)?;
+        let combiner = Combiner::checked(self.stack).map_err(AlignStackConfigError::Stack)?;
         if let Reference::Idx(idx) = self.reference
-            && idx >= frame_count
+            && idx >= count
         {
-            return Err(AlignStackConfigError::ReferenceOutOfRange {
-                idx,
-                count: frame_count,
-            });
+            return Err(AlignStackConfigError::ReferenceOutOfRange { idx, count }.into());
         }
-        Ok(())
+        let registrar = Registrar::checked(self.registration.clone())
+            .map_err(AlignStackConfigError::Registration)?;
+        Ok(AlignStackRun {
+            config: self,
+            registrar,
+            combiner,
+            ingest: IngestRun::new(ingest, monitor),
+        })
     }
 }
 
@@ -321,6 +312,11 @@ mod tests {
                 AlignStackConfigError::ReferenceOutOfRange { idx: 1, count: 1 }
             ))
         ));
-        assert!(config.validate(2).is_ok());
+        let ingest = IngestConfig::default();
+        assert!(
+            config
+                .begin(2, &ingest, ProgressMonitor::unattended())
+                .is_ok()
+        );
     }
 }

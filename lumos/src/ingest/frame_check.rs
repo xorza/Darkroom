@@ -30,8 +30,8 @@ impl FrameCheck<'_> {
         )
     }
 
-    /// A stored frame, in the one order every cache constructor uses: its geometry against the
-    /// cache's, then its samples and quality planes. Its facts are the set's to check, before any
+    /// A stored frame, in the one order every set's constructor uses: its geometry against the
+    /// set's, then its samples and quality planes. Its facts are the set's to check, before any
     /// frame's pixels: see [`SetFacts::check_set`](crate::ingest::set_facts::SetFacts::check_set).
     pub(crate) fn stored(
         self,
@@ -130,7 +130,7 @@ impl FrameCheck<'_> {
         Ok(())
     }
 
-    /// A stored frame's shape against the geometry the cache was built for. A stored plane carries
+    /// A stored frame's shape against the geometry of its set. A stored plane carries
     /// no width or height, so this compares plane and sample counts, enough to keep every
     /// `chunk(..)` below in range.
     fn geometry(self, frame: &StoredFrame, desc: PlanarDesc) -> Result<(), AdmissionError> {

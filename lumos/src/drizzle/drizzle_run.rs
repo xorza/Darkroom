@@ -22,8 +22,9 @@ use arrayvec::ArrayVec;
 use common::{Buffer2, par};
 use rayon::prelude::*;
 
+use crate::combine::combiner::Combiner;
 use crate::combine::error::StackError;
-use crate::combine::frame_cache::core::CacheCore;
+use crate::combine::stored_set::StoredSet;
 use crate::drizzle::accumulator::kernel_plan::KernelPlan;
 use crate::drizzle::accumulator::{DrizzledPlanes, Drizzler, MAX_CHANNELS};
 use crate::drizzle::deposit::Deposit;
@@ -60,6 +61,7 @@ use crate::stack_product::run_report::DrizzleReport;
 #[derive(Debug)]
 pub(super) struct DrizzleRun<'a> {
     pub(super) config: &'a DrizzleConfig,
+    pub(super) combiner: Combiner,
     pub(super) ingest: IngestRun<'a>,
 }
 
@@ -101,7 +103,6 @@ impl DrizzleRun<'_> {
         &self,
         frames: Vec<DrizzleFrame<P>>,
     ) -> Result<StackProduct, DrizzleError> {
-        self.validate(frames.len())?;
         let run = &self.ingest;
         let ctx = run.ctx.clone();
         let sources: Vec<PathBuf> = frames
@@ -123,7 +124,6 @@ impl DrizzleRun<'_> {
         &self,
         frames: Vec<DrizzleFrame<Frame<S>>>,
     ) -> Result<StackProduct, DrizzleError> {
-        self.validate(frames.len())?;
         self.accumulate(
             frames.into_iter().map(|frame| {
                 Ok(Arrival {
@@ -136,18 +136,8 @@ impl DrizzleRun<'_> {
         )
     }
 
-    /// Refuse a run of `frame_count` frames the configuration dooms, before any frame is read.
-    fn validate(&self, frame_count: usize) -> Result<(), DrizzleError> {
-        if frame_count == 0 {
-            return Err(StackError::NoFrames.into());
-        }
-        self.config.validate()?;
-        self.config.stack.validate().map_err(StackError::from)?;
-        Ok(())
-    }
-
-    /// Drizzle every frame on its own, store it, combine the stored frames, and gate the product,
-    /// once [`Self::validate`] passed: the body every entry point shares.
+    /// Drizzle every frame on its own, store it, combine the stored frames, and gate the product:
+    /// the body every entry point shares.
     ///
     /// Frames arrive as a lazy fallible iterator so the path entries keep one input image
     /// resident. `files` is what the plan read off the files they are decoded from, `None` for
@@ -159,12 +149,15 @@ impl DrizzleRun<'_> {
         storage: RunStorage<'_>,
     ) -> Result<StackProduct, DrizzleError> {
         let frame_count = frames.len();
-        debug_assert!(frame_count > 0, "each entry refuses an empty set");
+        debug_assert!(
+            frame_count > 0,
+            "`DrizzleConfig::begin` refuses an empty set"
+        );
         let Self {
             config: drizzle,
+            combiner,
             ingest: run,
         } = self;
-        let stack = &drizzle.stack;
         let cancel = &run.ctx.cancel;
 
         let first = frames.next().expect("frame_count is non-zero")?;
@@ -191,7 +184,7 @@ impl DrizzleRun<'_> {
             frame_count,
             files,
         }
-        .run_shape(stack, run.budget.workers())
+        .run_shape(combiner.planned(), run.budget.workers())
         .tier(run.budget, storage)?;
         // Measured on each frame as it arrives, before its drops are spread: the drizzled pixels
         // average several, and would understate it. A mosaic's are measured per color, which its
@@ -217,7 +210,6 @@ impl DrizzleRun<'_> {
             .map(|_| Buffer2::new_default(output.size()))
             .collect();
         let mut unconverged_points = 0;
-        let mut metadata = None;
         for (idx, frame) in iter::once(Ok(first)).chain(frames).enumerate() {
             // Between frames, so a cancelled run stops before loading and drizzling the next one.
             if cancel.is_cancelled() {
@@ -252,7 +244,6 @@ impl DrizzleRun<'_> {
                     .zip(par::iter(drops.weight.pixels()))
                     .for_each(|(depth, &weight)| *depth += weight);
             }
-            metadata.get_or_insert_with(|| frame_metadata.clone());
             let mut image = LinearImage::from_planar_channels(
                 output,
                 pixels.into_iter().map(Buffer2::into_vec),
@@ -272,15 +263,7 @@ impl DrizzleRun<'_> {
             intake.complete_one();
         }
 
-        let mut product = stack.stack_stored_frames(
-            stored,
-            CacheCore {
-                tier,
-                desc: output,
-                metadata: metadata.expect("a frame was drizzled"),
-                monitor: run.monitor(),
-            },
-        )?;
+        let mut product = combiner.combine(StoredSet::of_stage(stored, 0, tier, run.monitor())?)?;
         // A pixel below the gate is held at the fill value. Floored at the smallest positive
         // float, so "reached at all" and "reached enough" are one comparison. Each weight plane is
         // gated against its own deepest: a mosaic's green photosites outnumber its red and blue

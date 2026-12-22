@@ -11,12 +11,12 @@ use criterion::{BenchmarkId, Criterion, Throughput};
 
 use crate::bench::scene::{Field, STACKED_LIGHTS};
 use crate::combine::reducer::pixel_samples::{NoiseCols, PixelSamples};
+use crate::combine::reducer::rejected_mean::RejectedMean;
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::linear_fit_clip_config::LinearFitClipConfig;
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
 use crate::combine::rejection::trim_config::TrimConfig;
-use crate::combine::stack::rejected_mean::RejectedMean;
 use crate::combine::stack_config::DEFAULT_MIN_SURVIVORS;
 use crate::internals::test_rng::TestRng;
 use common::USize2;

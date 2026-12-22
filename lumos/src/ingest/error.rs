@@ -28,7 +28,7 @@ pub enum AdmissionError {
     #[error(transparent)]
     DimensionMismatch(#[from] FrameDimensionMismatch),
 
-    /// A frame already in the frame store does not match the geometry the cache was built for.
+    /// A frame already in the frame store does not match the geometry of its set.
     /// Reported as counts, not a [`PlanarDesc`](imaginarium::PlanarDesc), as a stored plane has no
     /// width or height.
     #[error("stored frame {idx} has {actual} channel planes, expected {expected}")]

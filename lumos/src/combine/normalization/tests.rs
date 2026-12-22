@@ -1,11 +1,12 @@
 use std::slice;
 
-use common::{Buffer2, CancelToken, TempDir};
-use glam::{USizeVec2, Vec2};
+use common::{Buffer2, CancelToken, TempDir, USize2};
+use glam::{DVec2, USizeVec2, Vec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
-use crate::combine::frame_cache::FrameCache;
+use crate::combine::combiner::Combiner;
 use crate::combine::frame_read::slots::Slots;
+use crate::combine::measured_set::MeasuredSet;
 use crate::combine::normalization::common_domain::{ChannelCoverage, CommonDomain};
 use crate::combine::normalization::photometric_gain::{
     MAD_SIGMA_VARIANCE, PairSide, PairedGain, SamplePair,
@@ -14,8 +15,10 @@ use crate::combine::normalization::planned_normalization::{PlannedNormalization,
 use crate::combine::normalization::*;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
+use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
+use crate::combine::stack_frame::internals::stack_frame;
 use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::CaptureConditions;
 use crate::frame::frame_facts::FrameFacts;
@@ -28,15 +31,21 @@ use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
+use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
 use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField};
 use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
+use crate::math::statistics::median_mad::MedianMad;
 use crate::progress::progress_monitor::ProgressMonitor;
-use common::USize2;
+use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
+use crate::registration::transform::Transform;
+use crate::registration::warp_transform::WarpTransform;
 
 /// Statistics with one `(median, mad)` per channel and nothing else stated.
 fn channel_stats(channels: &[(f32, f32)]) -> Admitted {
@@ -314,7 +323,7 @@ fn a_fit_without_positive_covariance_keeps_the_seed() {
 /// reference, which frame 0 takes.
 #[test]
 fn a_multiplicative_norm_refuses_a_non_positive_median() {
-    let cache = FrameCache::from_images(
+    let measured = MeasuredSet::from_images(
         [1.0, 0.0]
             .map(|level| {
                 LinearImage::from_interleaved(
@@ -327,9 +336,9 @@ fn a_multiplicative_norm_refuses_a_non_positive_median() {
     );
     let result = FrameNorm::measure(
         SlotPlanes {
-            frames: &cache.frames,
-            desc: cache.core.desc,
-            slots: cache.slots,
+            frames: measured.set.frames(),
+            desc: measured.set.desc(),
+            slots: measured.slots,
             cancel: &CancelToken::never(),
         },
         Normalization::Multiplicative,
@@ -345,12 +354,12 @@ fn a_multiplicative_norm_refuses_a_non_positive_median() {
 }
 
 fn norms(images: Vec<LinearImage>, normalization: Normalization) -> Vec<(f32, f32)> {
-    let cache = FrameCache::from_images(images, Normalization::None);
+    let measured = MeasuredSet::from_images(images, Normalization::None);
     FrameNorm::measure(
         SlotPlanes {
-            frames: &cache.frames,
-            desc: cache.core.desc,
-            slots: cache.slots,
+            frames: measured.set.frames(),
+            desc: measured.set.desc(),
+            slots: measured.slots,
             cancel: &CancelToken::never(),
         },
         normalization,
@@ -1069,9 +1078,9 @@ fn twilight_flats_normalize_per_color() {
         })
         .collect();
     let reference = images[0].data().pixels().to_vec();
-    let cache = FrameCache::from_images(images, Normalization::Multiplicative);
+    let measured = MeasuredSet::from_images(images, Normalization::Multiplicative);
     let expected = [[1.0, 1.0, 1.0], [0.5, 1.0, 0.25], [2.0, 0.5, 0.5]];
-    let norms = cache.frame_norms.as_ref().expect("a fitted normalization");
+    let norms = measured.norms.as_ref().expect("a fitted normalization");
     for (frame, gains) in expected.iter().enumerate() {
         let slots: Vec<SlotNorm> = gains
             .iter()
@@ -1080,7 +1089,10 @@ fn twilight_flats_normalize_per_color() {
         assert_eq!(norms[frame].slots.as_slice(), slots, "frame {frame}");
     }
 
-    let product = StackConfig::flat().combine(&cache).unwrap();
+    let product = Combiner::checked(StackConfig::flat())
+        .unwrap()
+        .reduce(&measured)
+        .unwrap();
     assert_eq!(product.image.channel(0).pixels(), reference);
     let weight = product
         .weight
@@ -1602,5 +1614,206 @@ fn the_working_set_is_what_the_measurement_holds() {
     assert_eq!(
         bytes(rggb, Normalization::Global, SetCoverage::Common, 2),
         729_344
+    );
+}
+
+#[test]
+fn normalization_fits_a_masked_set_over_the_pixels_they_all_reached() {
+    // A masked frame is partially covering, which sends normalization down the path that
+    // re-measures over the pixels every frame *shares* instead of each frame's own. Those differ
+    // when two frames are masked in different places and a gradient spans them.
+    //
+    // 1x6, holes at opposite ends, and the second frame ten times the first:
+    //
+    //   frame 0 = [1, 2, 3, 4, ·, ·]   valid median 2.5, MAD 1
+    //   frame 1 = [·, ·, 30, 40, 50, 60]   valid median 45, MAD 10
+    //
+    // Frame 0 is the reference, being the quieter. Multiplicative scales frame 1 by
+    // `reference_median / frame_median`:
+    //
+    //   over the shared pixels 2 and 3, that is 3.5 / 35 = 0.1, which puts frame 1's 30..60 onto
+    //   frame 0's 3..6 and reconstructs the ramp;
+    //   over each frame's own valid pixels it is 2.5 / 45 ≈ 0.056, which would land pixel 2 at
+    //   about 2.3 instead of 3.
+    //
+    // So an exact `[1, 2, 3, 4, 5, 6]` is the fit over the shared pixels: 3.5/35 rounds to the
+    // f32 0.1, and 30 … 60 times that round back to 3 … 6.
+    let desc = PlanarDesc::new((6, 1), ChannelLayout::Mono);
+    let mut low = LinearImage::from_interleaved(desc, vec![1.0, 2.0, 3.0, 4.0, 900.0, 900.0]);
+    low.set_flags(PixelFlags::of_non_finite(
+        desc.size(),
+        &[&[0.0, 0.0, 0.0, 0.0, f32::NAN, f32::NAN]],
+    ));
+    let mut high = LinearImage::from_interleaved(desc, vec![900.0, 900.0, 30.0, 40.0, 50.0, 60.0]);
+    high.set_flags(PixelFlags::of_non_finite(
+        desc.size(),
+        &[&[f32::NAN, f32::NAN, 0.0, 0.0, 0.0, 0.0]],
+    ));
+    let config = StackConfig {
+        combine: Combine::Mean,
+        normalization: Normalization::Multiplicative,
+        weighting: Weighting::Equal,
+        ..StackConfig::light()
+    };
+
+    let stacked = combine(vec![StackFrame::from(low), StackFrame::from(high)], &config).unwrap();
+    assert_eq!(
+        stacked.image.channel(0).pixels(),
+        &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    );
+
+    // With no pixel every frame reached there is nothing to fit on, which is named, not divided
+    // by.
+    let mut all_null = LinearImage::from_interleaved(desc, vec![10.0; 6]);
+    all_null.set_flags(PixelFlags::of_non_finite(desc.size(), &[&[f32::NAN; 6]]));
+    assert!(matches!(
+        combine(
+            vec![
+                StackFrame::from(all_null),
+                StackFrame::from(LinearImage::from_interleaved(desc, vec![20.0; 6])),
+            ],
+            &config
+        )
+        .unwrap_err(),
+        StackError::NoCommonCoverage
+    ));
+}
+
+/// Two warped frames that share no pixel cannot be normalized, but combine without it: each
+/// pixel is the one frame that reached it, and the third, which neither reached, is 0 and flagged
+/// `NO_DATA` although neither frame carries a flag.
+#[test]
+fn only_normalization_requires_common_coverage() {
+    let desc = PlanarDesc::new((3, 1), ChannelLayout::Mono);
+    let frames = || {
+        vec![
+            stack_frame(
+                LinearImage::from_interleaved(desc, vec![1.0, 2.0, 5.0]),
+                FrameQuality::from_coverage(Buffer2::new((3, 1), vec![1.0, 0.0, 0.0])),
+            ),
+            stack_frame(
+                LinearImage::from_interleaved(desc, vec![3.0, 4.0, 6.0]),
+                FrameQuality::from_coverage(Buffer2::new((3, 1), vec![0.0, 1.0, 0.0])),
+            ),
+        ]
+    };
+    let error = combine(
+        frames(),
+        &StackConfig {
+            normalization: Normalization::Global,
+            weighting: Weighting::Equal,
+            ..StackConfig::light()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(error, StackError::NoCommonCoverage));
+
+    let product = combine(
+        frames(),
+        &StackConfig {
+            normalization: Normalization::None,
+            weighting: Weighting::Equal,
+            ..StackConfig::light()
+        },
+    )
+    .unwrap();
+    assert_eq!(product.image.channel(0).pixels(), &[1.0, 4.0, 0.0]);
+    let flags = product.image.flags().unwrap();
+    assert_eq!(
+        (0..3).map(|idx| flags.at(idx)).collect::<Vec<_>>(),
+        [
+            QualityFlags::default(),
+            QualityFlags::default(),
+            QualityFlags::NO_DATA
+        ]
+    );
+}
+
+/// Registered frames normalize on their paired pixels. One star field seen twice: frame A as it is
+/// with sky noise 0.002, frame B at 0.8 of the signal with three times the noise, rendered a pixel
+/// to the right and warped back onto A's grid by a whole-pixel translation — a copy, not an
+/// interpolation, whose coverage plane puts the fit on the pixels both frames reach. A is the
+/// quieter and so the reference, and the gain carrying B onto it is 1/0.8 = 1.25; the ratio of sky
+/// spreads would read 1/3. The Deming slope's standard error is
+/// `√((σ²_A + g²σ²_B)/S_xx)`, with `S_xx` B's spread over the frame — a column more than the paired
+/// pixels, which moves it by under 1% — and the fit lands within 5 of them.
+#[test]
+fn registered_global_normalization_uses_paired_signal_samples() {
+    let size = USize2::new(128, 128);
+    let desc = PlanarDesc::new((size.width, size.height), ChannelLayout::Mono);
+    let mut rng = TestRng::new(0x5ca1e);
+    let stars: Vec<(Vec2, f32)> = (0..60)
+        .map(|_| {
+            let center = Vec2::new(
+                8.0 + rng.next_f32() * (size.width - 16) as f32,
+                8.0 + rng.next_f32() * (size.height - 16) as f32,
+            );
+            (center, 0.05 + rng.next_f32() * 0.7)
+        })
+        .collect();
+    let sky = Sky {
+        level: 0.1,
+        noise: None,
+        clamp: false,
+    };
+    let field = |shift: f32, gain: f32, noise: f32, seed: u64| {
+        let shifted: Vec<(Vec2, f32)> = stars
+            .iter()
+            .map(|&(center, peak)| (center + Vec2::new(shift, 0.0), peak))
+            .collect();
+        let mut pixels: Vec<f32> = SkyField::render(
+            size,
+            sky,
+            GaussianStars {
+                sigma: 1.5,
+                peaks: &shifted,
+            },
+        )
+        .pixels
+        .pixels()
+        .iter()
+        .map(|&value| value * gain)
+        .collect();
+        patterns::add_gaussian_noise(&mut pixels, noise, seed);
+        LinearImage::from_interleaved(desc, pixels)
+    };
+    let a = field(0.0, 1.0, 0.002, 1);
+    let b = field(1.0, 0.8, 0.006, 2);
+    let mads = [&a, &b]
+        .map(|image| f64::from(MedianMad::of_mut(&mut image.channel(0).pixels().to_vec()).mad));
+    let params = WarpConfig::with_method(InterpolationMethod::Bilinear);
+    let warped_b = params.warp(
+        &b,
+        &WarpTransform::from(Transform::translation(DVec2::new(1.0, 0.0))),
+    );
+    let measured = MeasuredSet::from_frames(
+        vec![StackFrame::from(a), StackFrame::registered(&b, warped_b)],
+        Normalization::Global,
+    );
+    let norms = measured.norms.as_ref().unwrap();
+    let gain = f64::from(norms[1].slots[0].gain);
+
+    let truth = SkyField::render(
+        size,
+        sky,
+        GaussianStars {
+            sigma: 1.5,
+            peaks: &stars,
+        },
+    )
+    .pixels;
+    let mean = truth.pixels().iter().map(|&t| f64::from(t)).sum::<f64>() / truth.len() as f64;
+    let spread: f64 = truth
+        .pixels()
+        .iter()
+        .map(|&t| (0.8 * (f64::from(t) - mean)).libm_powi(2))
+        .sum();
+    let standard_error =
+        ((0.002f64.libm_powi(2) + 1.25f64.libm_powi(2) * 0.006f64.libm_powi(2)) / spread).sqrt();
+    assert_eq!(norms[0].slots[0].gain, 1.0, "frame A is the reference");
+    assert_close!(gain, 1.25, 5.0 * standard_error);
+    assert!(
+        (mads[0] / mads[1] - 1.25).abs() > 100.0 * standard_error,
+        "premise: the sky spreads alone must miss the gain"
     );
 }

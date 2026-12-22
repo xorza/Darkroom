@@ -1,38 +1,63 @@
-//! Walking the output in memory-bounded row chunks.
+//! [`StoredSet`]: the frames of one combine, stored in one tier, and the walk of their pixels in
+//! memory-bounded row chunks.
 //!
 //! An in-memory stack is a single chunk, borrowed from its planes; a spilled one is as many as the
 //! budget dictates, each copied out of the planes' maps by reader threads while the chunk before it
 //! is reduced.
 
+pub(crate) mod frame_step;
+mod loader;
+
 use std::mem;
 
-use common::thread;
+use common::{CancelToken, thread};
 use imaginarium::{PlanarDesc, PlanarImage};
 
+use crate::combine::error::StackError;
 use crate::combine::frame_read::frame_chunk::{ChunkCopy, FrameChunk};
+use crate::combine::stack_frame::StackFrame;
+use crate::error::Cancelled;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::frame_store::stored_frame::StoredFrame;
+use crate::image::error::FrameDimensionMismatch;
 use crate::image::metadata::image_metadata::ImageMetadata;
+use crate::ingest::frame_check::FrameCheck;
+use crate::ingest::set_facts::SetFacts;
 use crate::memory::stage::{Placement, Stage, Width};
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::progress::stacking_progress::StackingStage;
 use crate::recycled::Recycled;
 
-/// The cache context and chunked combine engine of a
-/// [`FrameCache`](crate::combine::frame_cache::FrameCache); all its frames share one tier.
-#[derive(Debug)]
-pub(crate) struct CacheCore {
-    pub(crate) tier: StorageTier,
-    /// The frames' descriptor, the same for all.
-    pub(crate) desc: PlanarDesc,
-    /// Metadata from the first frame.
-    pub(crate) metadata: ImageMetadata,
-    /// Where the combine reports, and the cancel token polled during validation and normalization
-    /// and by [`Self::process_chunks`] during the combine.
-    pub(crate) monitor: ProgressMonitor,
+/// Where a set's frames come from, as the run's log names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FrameOrigin {
+    /// Decoded from files into the run's tier, through the decode cache when the run keeps one.
+    Files,
+    /// Handed over decoded by the caller, resident from the start.
+    Held,
+    /// Stored by an earlier stage of the run, as a registered or drizzled set.
+    Stored,
 }
 
-/// Per-chunk context handed to the [`CacheCore::process_chunks`] closure: each frame's samples of
+/// The frames of one combine, one at least, checked to agree on their shape and their sources'
+/// facts, and the tier they live in. Calibration masters and registered light stacks share it; they
+/// differ only in whether their frames carry quality planes, which an unwarped frame does too when
+/// its source declared pixels with no measurement.
+///
+/// Dropping the set frees the disk space its spilled planes hold.
+#[derive(Debug)]
+pub(crate) struct StoredSet {
+    origin: FrameOrigin,
+    frames: Vec<StoredFrame>,
+    /// The frame whose metadata the product takes.
+    reference: usize,
+    tier: StorageTier,
+    /// Where the combine reports, and the cancel token polled during validation and normalization
+    /// and by [`Self::process_chunks`] during the combine.
+    monitor: ProgressMonitor,
+}
+
+/// Per-chunk context handed to the [`StoredSet::process_chunks`] closure: each frame's samples of
 /// the chunk in the channel being combined, its whole [`FrameChunk`], and the geometry to map a
 /// within-chunk pixel to a global frame index.
 #[derive(Debug)]
@@ -49,17 +74,140 @@ pub(super) struct ChunkCtx<'a> {
     pub(super) pixel_offset: usize,
 }
 
-impl CacheCore {
+impl StoredSet {
+    /// `frames`, which an earlier stage of the run stored in `tier`, `reference` the index among
+    /// them of the one whose metadata the product takes.
+    ///
+    /// The pipeline produced these frames: their geometry, samples and quality pair are its own
+    /// contracts, checked in debug builds only — on the spill tier a release check would fault
+    /// every plane in from disk once before the combine reads it again. What the frames' sources
+    /// stated (domain, row order, pattern) is the input's, and is checked always.
+    pub(crate) fn of_stage(
+        frames: Vec<StoredFrame>,
+        reference: usize,
+        tier: StorageTier,
+        monitor: ProgressMonitor,
+    ) -> Result<Self, StackError> {
+        Cancelled::check(&monitor.cancel)?;
+        let set = Self::checked(FrameOrigin::Stored, frames, reference, tier, monitor)?;
+        for (idx, frame) in set.frames.iter().enumerate() {
+            debug_assert!(
+                FrameCheck {
+                    idx,
+                    cancel: &CancelToken::never(),
+                }
+                .stored(frame, set.desc())
+                .is_ok(),
+                "stored frame {idx} breaks the pipeline's own frame contract"
+            );
+        }
+        Ok(set)
+    }
+
+    /// `frames`, which the caller holds, moved into the resident tier, the first the reference:
+    /// their geometry checked, then their facts, then every sample.
+    pub(super) fn of_images(
+        frames: Vec<StackFrame>,
+        monitor: ProgressMonitor,
+    ) -> Result<Self, StackError> {
+        Cancelled::check(&monitor.cancel)?;
+        let desc = frames[0].image.desc();
+        // Width and height before the shared check, which a stored plane can only compare by
+        // sample count: a 4×2 frame in a 2×4 set has the right count and the wrong shape.
+        for (idx, frame) in frames.iter().enumerate() {
+            FrameDimensionMismatch::check(idx, desc, frame.image.desc())?;
+            for (kind, plane) in frame.quality.present() {
+                let actual = plane.size();
+                if actual != desc.size() {
+                    return Err(StackError::PlaneDimensionMismatch {
+                        idx,
+                        plane: kind,
+                        expected: desc.size(),
+                        actual,
+                    });
+                }
+            }
+        }
+        let frames = frames
+            .into_iter()
+            .map(|frame| StoredFrame::from_memory(frame.image, frame.quality, frame.admitted))
+            .collect();
+        let set = Self::checked(
+            FrameOrigin::Held,
+            frames,
+            0,
+            StorageTier::UNPLANNED,
+            monitor,
+        )?;
+        for (idx, frame) in set.frames.iter().enumerate() {
+            FrameCheck {
+                idx,
+                cancel: &set.monitor.cancel,
+            }
+            .stored(frame, desc)?;
+        }
+        Ok(set)
+    }
+
+    /// The set every constructor ends in, once the frames' sources agree on their facts.
+    ///
+    /// # Panics
+    ///
+    /// When there is no frame, or no frame `reference`: each entry refuses an empty set.
+    fn checked(
+        origin: FrameOrigin,
+        frames: Vec<StoredFrame>,
+        reference: usize,
+        tier: StorageTier,
+        monitor: ProgressMonitor,
+    ) -> Result<Self, StackError> {
+        assert!(reference < frames.len(), "a set holds its reference");
+        SetFacts::check_set(frames.iter().map(|frame| &frame.admitted.facts))?;
+        Ok(Self {
+            origin,
+            frames,
+            reference,
+            tier,
+            monitor,
+        })
+    }
+
+    pub(super) const fn origin(&self) -> FrameOrigin {
+        self.origin
+    }
+
+    pub(crate) fn frames(&self) -> &[StoredFrame] {
+        &self.frames
+    }
+
+    /// The descriptor every frame has.
+    pub(super) fn desc(&self) -> PlanarDesc {
+        self.frames[0].image.desc
+    }
+
+    /// The reference frame's metadata.
+    pub(super) fn metadata(&self) -> &ImageMetadata {
+        &self.frames[self.reference].image.metadata
+    }
+
+    pub(super) const fn tier(&self) -> &StorageTier {
+        &self.tier
+    }
+
+    pub(super) const fn cancel(&self) -> &CancelToken {
+        &self.monitor.cancel
+    }
+
     /// The rows the combine `stage` reads at once, and the bytes the run holds past the budget: the
     /// whole image for a resident stack; on the disk tier the rows the budget leaves room for
     /// beside what `stage` and the combine hold, each row priced by its
-    /// [`CombineCost`](crate::combine::stack::combine_cost::CombineCost). The overcommit is the
+    /// [`CombineCost`](crate::combine::planned_combine::CombineCost). The overcommit is the
     /// larger of the combine's and the earlier stages'. A pass the floor puts past the budget says
     /// so in the log.
     pub(super) fn chunk_rows(&self, stage: Stage) -> Width {
         let Some(combine) = self.tier.combine_budget() else {
             return Width {
-                units: self.desc.height(),
+                units: self.desc().height(),
                 overcommit_bytes: 0,
             };
         };
@@ -90,14 +238,14 @@ impl CacheCore {
     /// buffers the budget counts.
     pub(super) fn process_chunks<Process>(
         &self,
-        frames: &[StoredFrame],
         chunk_rows: usize,
         mut process: Process,
     ) -> PlanarImage
     where
         Process: FnMut(&mut [f32], ChunkCtx<'_>),
     {
-        let desc = self.desc;
+        let frames = self.frames();
+        let desc = self.desc();
         let width = desc.width();
         let height = desc.height();
         let mut output = PlanarImage::new_zeroed(desc);
@@ -192,23 +340,41 @@ impl CacheCore {
 
 #[cfg(test)]
 pub(crate) mod internals {
-    use imaginarium::PlanarDesc;
-
-    use crate::combine::frame_cache::core::CacheCore;
+    use crate::combine::stored_set::StoredSet;
+    use crate::frame::admitted::Admitted;
+    use crate::frame::frame_quality::FrameQuality;
     use crate::frame_store::storage_tier::StorageTier;
-    use crate::image::metadata::image_metadata::ImageMetadata;
+    use crate::frame_store::stored_frame::StoredFrame;
+    use crate::image::frame::{Frame, Samples};
     use crate::progress::progress_monitor::ProgressMonitor;
 
-    impl CacheCore {
-        /// A core over frames of `desc` on `tier`, with default metadata, no progress
-        /// reported and no cancel.
-        pub(crate) fn plain(tier: StorageTier, desc: PlanarDesc) -> Self {
-            Self {
-                tier,
-                desc,
-                metadata: ImageMetadata::default(),
-                monitor: ProgressMonitor::unattended(),
-            }
+    impl StoredSet {
+        /// A resident set of decoded images, as [`Self::load`] stores them without the file
+        /// round-trip: nothing here was warped, so a frame carries quality only when its source
+        /// declared pixels with no measurement.
+        pub(crate) fn from_images<S: Samples>(images: Vec<Frame<S>>) -> Self {
+            let frames = images
+                .into_iter()
+                .map(|image| {
+                    let admitted = Admitted::measure(&image);
+                    let quality = FrameQuality::for_unwarped(image.flag_counts());
+                    StoredFrame::from_memory(image, quality, admitted)
+                })
+                .collect();
+            Self::of_stage(
+                frames,
+                0,
+                StorageTier::UNPLANNED,
+                ProgressMonitor::unattended(),
+            )
+            .expect("test images agree")
+        }
+
+        pub(crate) fn frames_mut(&mut self) -> &mut [StoredFrame] {
+            &mut self.frames
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

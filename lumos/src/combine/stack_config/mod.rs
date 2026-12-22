@@ -5,32 +5,21 @@ pub(crate) mod combine;
 pub(crate) mod small_n;
 pub(crate) mod weighting;
 
+use std::convert::Infallible;
 use std::path::Path;
 
+use crate::combine::combiner::Combiner;
 use crate::combine::error::StackError;
-use crate::combine::frame_cache::CombineRequest;
-use crate::combine::frame_cache::FrameCache;
-use crate::combine::frame_cache::core::CacheCore;
-use crate::combine::frame_cache::frame_weights::FrameWeights;
-use crate::combine::frame_cache::normalized_stats::NormalizedStats;
-use crate::combine::frame_cache::sample_noise::SampleNoise;
 use crate::combine::normalization::Normalization;
-use crate::combine::reducer::combined_sample::CombinedSample;
-use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
-use crate::combine::stack::planned_combine::PlannedCombine;
-use crate::combine::stack::quantization;
-use crate::combine::stack::rejected_mean::{RejectedMean, mean_of_all};
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
-use crate::config_field::ConfigField;
-use crate::error::InvalidConfigField;
-use crate::frame_store::stored_frame::StoredFrame;
-use crate::ingest::frame_origin::FrameOrigin;
+use crate::combine::stored_set::StoredSet;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::ingest::ingest_run::IngestRun;
+use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::stack_product::StackProduct;
 use crate::stack_product::quality_planes::QualityPlanes;
@@ -133,22 +122,6 @@ impl StackConfig {
         }
     }
 
-    /// Validate every parameter: the survivor floor, the rejection's, and its small-sample floor.
-    pub(crate) fn validate(&self) -> Result<(), InvalidConfigField> {
-        ConfigField::count("min_survivors", self.min_survivors)
-            .must_be("at least 1", self.min_survivors >= 1)?;
-        if let Combine::RejectedMean { rejection, small_n } = &self.combine {
-            rejection.validate()?;
-            if let Some(small_n) = small_n {
-                ConfigField::count("small_n.min_frames", small_n.min_frames).must_be(
-                    "between 2 and 33",
-                    (2..=SmallN::MAX_MIN_FRAMES).contains(&small_n.min_frames),
-                )?;
-            }
-        }
-        Ok(())
-    }
-
     /// Stack images from disk into a single result. To stack frames already in memory, use
     /// [`Self::stack_images`].
     ///
@@ -193,12 +166,14 @@ impl StackConfig {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, StackError> {
+        let combiner = self.begin(paths.len())?;
         let paths: Vec<&Path> = paths.iter().map(AsRef::as_ref).collect();
-        // Files on disk carry no coverage, so every pixel counts as fully covered. The cancel
-        // token rides on the cache from construction, so the load loop polls it too.
-        self.combine_cached(FrameOrigin::Files, paths.len(), || {
-            FrameCache::from_paths(&paths, self.planned(), IngestRun::new(ingest, monitor))
-        })
+        combiner.combine(StoredSet::load::<LinearDecoder, Infallible, StackError>(
+            &paths,
+            None,
+            combiner.planned(),
+            IngestRun::new(ingest, monitor),
+        )?)
     }
 
     /// Stack frames already held in memory into a single result, consuming them. Pass
@@ -219,172 +194,41 @@ impl StackConfig {
         frames: Vec<StackFrame>,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, StackError> {
-        self.combine_cached(FrameOrigin::Held, frames.len(), || {
-            FrameCache::from_stack_frames(frames, self.normalization, monitor)
-        })
+        self.begin(frames.len())?
+            .combine(StoredSet::of_images(frames, monitor)?)
     }
 
-    /// Combine `frames`, which the shared frame store produced, over `core`.
-    pub(crate) fn stack_stored_frames(
-        &self,
-        frames: Vec<StoredFrame>,
-        core: CacheCore,
-    ) -> Result<StackProduct, StackError> {
-        self.combine_cached(FrameOrigin::Stored, frames.len(), || {
-            FrameCache::from_stored_frames(frames, core, self.normalization)
-        })
-    }
-
-    /// What a run's memory plan reads of this configuration.
-    pub(crate) const fn planned(&self) -> PlannedCombine {
-        PlannedCombine {
-            normalization: self.normalization,
-            quality: self.quality,
-        }
-    }
-
-    /// The single gate every combine of `frame_count` frames from `origin` passes through.
-    ///
-    /// `build` is deferred so that validation runs before a potentially long load, and the cache,
-    /// whose spilled planes hold disk space, drops at the end of this scope on every path.
-    pub(crate) fn combine_cached<E: From<StackError>>(
-        &self,
-        origin: FrameOrigin,
-        frame_count: usize,
-        build: impl FnOnce() -> Result<FrameCache, E>,
-    ) -> Result<StackProduct, E> {
-        if frame_count == 0 {
-            return Err(StackError::NoFrames.into());
-        }
-        self.validate().map_err(StackError::from)?;
-
-        let cache = build()?;
-        // Logged after the load so the tier and quality facts come from the cache itself.
-        tracing::info!(
-            ?origin,
-            frame_count,
-            combine = ?self.combine,
-            weighting = ?self.weighting,
-            normalization = ?self.normalization,
-            disk_tier = cache.core.tier.spills(),
-            // Not "warped": a frame carries these when a warp produced them *or* when its source
-            // declared pixels with no measurement.
-            frame_quality = cache
-                .frames
-                .iter()
-                .any(|frame| !frame.quality.is_none()),
-            "Combining frames"
-        );
-
-        Ok(self.combine(&cache)?)
-    }
-
-    /// Combine the cached frames into one stacked product. Coverage gates a frame's contribution
-    /// at a pixel while confidence divides its noise model.
+    /// The gate of every combine: the checked configuration of one of `frame_count` frames, before
+    /// any frame is read.
     ///
     /// # Errors
     ///
-    /// [`StackError::Cancelled`] if the cache's token was set. The chunk walk abandons the output
-    /// between chunks, leaving zeros wherever it stopped; the error keeps that partial image from
-    /// being mistaken for a stack.
-    pub(crate) fn combine(&self, cache: &FrameCache) -> Result<StackProduct, StackError> {
-        let Self {
-            combine,
-            weighting,
-            quality: requested,
-            min_survivors,
-            ..
-        } = *self;
-        let stats = || cache.frames.iter().map(|frame| &frame.admitted.stats);
-        let frame_count = cache.frames.len();
-        if let Combine::RejectedMean {
-            small_n: Some(small_n),
-            ..
-        } = combine
-            && small_n.falls_back(frame_count)
-        {
-            tracing::warn!(
-                frame_count,
-                min_frames = small_n.min_frames,
-                "too few frames for the configured rejection; every pixel combines by the fallback",
-            );
+    /// [`StackError::NoFrames`], or a parameter [`Combiner::checked`] refuses.
+    pub(crate) fn begin(self, frame_count: usize) -> Result<Combiner, StackError> {
+        if frame_count == 0 {
+            return Err(StackError::NoFrames);
         }
-        let norms = cache.frame_norms.as_deref();
-        let slots = cache.slots;
-        let normalized = || NormalizedStats {
-            stats: stats(),
-            norms,
-            slots,
-        };
-        let weights = match combine {
-            Combine::Mean | Combine::RejectedMean { .. } => {
-                FrameWeights::resolve(weighting, normalized())?
-            }
-            Combine::Median => None,
-        };
+        Ok(Combiner::checked(self)?)
+    }
+}
 
-        // A median is not a linear combination, so it has no variance to report; resolving here
-        // keeps the reducer from allocating a plane it would drop.
-        let planes = combine.planes(requested);
-        let quality = SampleQuality::of(planes);
+#[cfg(feature = "internals")]
+pub(crate) mod bench;
 
-        // A master states the step of its inputs: the largest any frame contributes once its
-        // normalization scaled it, whatever each pixel's survivors were.
-        let quantization_sigma = quantization::largest_step(stats(), norms);
+#[cfg(test)]
+pub(crate) mod internals {
+    use crate::combine::error::StackError;
+    use crate::combine::stack_config::StackConfig;
+    use crate::combine::stack_frame::StackFrame;
+    use crate::progress::progress_monitor::ProgressMonitor;
+    use crate::stack_product::StackProduct;
 
-        let combined = match combine {
-            Combine::Median => {
-                let request = CombineRequest {
-                    weights: None,
-                    planes,
-                    min_survivors,
-                    noise: None,
-                };
-                cache.process_chunked(request, |samples, _| {
-                    CombinedSample::of_median(samples, quality)
-                })
-            }
-            Combine::Mean => {
-                let noise = planes
-                    .inverse_variance
-                    .then(|| SampleNoise::new(normalized()));
-                let request = CombineRequest {
-                    weights: weights.as_ref(),
-                    planes,
-                    min_survivors,
-                    noise: noise.as_ref(),
-                };
-                cache.process_chunked(request, |samples, _| mean_of_all(&samples, quality))
-            }
-            Combine::RejectedMean { rejection, small_n } => {
-                let noise = (rejection.measures_spread() || planes.inverse_variance)
-                    .then(|| SampleNoise::new(normalized()));
-                if rejection.uses_ccd_model()
-                    && let Some(idx) = noise.as_ref().and_then(SampleNoise::first_without_gain)
-                {
-                    return Err(StackError::UnknownGain { idx });
-                }
-                let request = CombineRequest {
-                    weights: weights.as_ref(),
-                    planes,
-                    min_survivors,
-                    noise: noise.as_ref(),
-                };
-                let mean = RejectedMean {
-                    rejection,
-                    small_n,
-                    min_survivors,
-                    quality,
-                };
-                cache.process_chunked(request, mean.reducer())
-            }
-        };
-
-        // Every reduction leaves here, so none can hand back a partial stack as a whole one.
-        if cache.core.monitor.cancel.is_cancelled() {
-            return Err(StackError::Cancelled);
-        }
-        Ok(cache.finish_product(combined, quantization_sigma))
+    /// `frames` stacked under `config`, unattended.
+    pub(crate) fn combine(
+        frames: Vec<StackFrame>,
+        config: &StackConfig,
+    ) -> Result<StackProduct, StackError> {
+        config.stack_images(frames, ProgressMonitor::unattended())
     }
 }
 

@@ -1,9 +1,6 @@
 //! [`RegisteredSet`]: every light's registration outcome, and the combine of the survivors.
 
-use imaginarium::PlanarDesc;
-
-use crate::combine::frame_cache::core::CacheCore;
-use crate::image::metadata::image_metadata::ImageMetadata;
+use crate::combine::stored_set::StoredSet;
 use crate::pipeline::align_stack_result::{AlignStackResult, LightOutcome};
 use crate::pipeline::align_stack_run::AlignStackRun;
 use crate::pipeline::error::AlignStackError;
@@ -16,10 +13,6 @@ use crate::pipeline::frame_registration::FrameRegistration;
 #[derive(Debug)]
 pub(super) struct RegisteredSet {
     pub(super) lights: Vec<ParkedLight>,
-    /// The reference's: the master follows the alignment anchor, not whichever frame reaches the
-    /// combine first.
-    pub(super) metadata: ImageMetadata,
-    pub(super) desc: PlanarDesc,
     pub(super) parking: FrameParking,
 }
 
@@ -38,10 +31,15 @@ impl RegisteredSet {
         let mut survivors = Vec::with_capacity(total);
         let mut lights = Vec::with_capacity(total);
         let mut dropped = Vec::new();
+        // The master follows the alignment anchor, not whichever frame reaches the combine first.
+        let mut reference = None;
         // Ascending without a sort: the lights are in input order.
         for (idx, ParkedLight { parked, detection }) in self.lights.into_iter().enumerate() {
             let (frame, registration) = match parked {
-                Parked::Reference(frame) => (Some(frame), FrameRegistration::Reference),
+                Parked::Reference(frame) => {
+                    reference = Some(frames.len());
+                    (Some(frame), FrameRegistration::Reference)
+                }
                 Parked::Registered {
                     frame,
                     warp,
@@ -83,20 +81,15 @@ impl RegisteredSet {
 
         tracing::info!(frames = frames.len(), "Stacking aligned frames");
         let parked_lights = self.parking.parked_lights();
-        let mut stacked = run
-            .config
-            .stack
-            .stack_stored_frames(
-                frames,
-                CacheCore {
-                    tier: self.parking.into_tier(),
-                    desc: self.desc,
-                    metadata: self.metadata,
-                    monitor: run.ingest.monitor(),
-                },
-            )
-            // The combine numbers the survivors by position; the caller numbers its lights.
-            .map_err(|error| error.renumbered(&survivors))?;
+        let mut stacked = StoredSet::of_stage(
+            frames,
+            reference.expect("the reference is parked, never dropped"),
+            self.parking.into_tier(),
+            run.ingest.monitor(),
+        )
+        .and_then(|set| run.combiner.combine(set))
+        // The combine numbers the survivors by position; the caller numbers its lights.
+        .map_err(|error| error.renumbered(&survivors))?;
         tracing::info!("Stack complete");
         stacked.report.memory.parked_lights = parked_lights;
 

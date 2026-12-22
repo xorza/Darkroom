@@ -1,8 +1,8 @@
 //! [`FrameWeights`]: each frame's weight in the mean, per slot.
 
 use crate::combine::error::StackError;
-use crate::combine::frame_cache::normalized_stats::NormalizedStats;
 use crate::combine::frame_read::slots::Slots;
+use crate::combine::measured_set::normalized_stats::NormalizedStats;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::frame::frame_stats::FrameStats;
 
@@ -67,8 +67,8 @@ impl FrameWeights {
 pub(crate) mod internals {
     use std::iter;
 
-    use crate::combine::frame_cache::frame_weights::FrameWeights;
     use crate::combine::frame_read::slots::Slots;
+    use crate::combine::measured_set::frame_weights::FrameWeights;
 
     impl FrameWeights {
         /// `weights`, one a frame and the same in each of `slots`: what a test of the gather sets

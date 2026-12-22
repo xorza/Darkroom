@@ -103,3 +103,6 @@ pub(crate) fn mean_of_all(samples: &PixelSamples<'_>, quality: SampleQuality) ->
         SampleQuality::ValueOnly => CombinedSample::value_only(value),
     }
 }
+
+#[cfg(test)]
+mod tests;

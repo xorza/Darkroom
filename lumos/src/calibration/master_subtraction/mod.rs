@@ -7,7 +7,7 @@ use crate::calibration::error::SubtractionError;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::subtraction::{self, Subtraction};
 use crate::calibration::subtractor::Subtractor;
-use crate::combine::frame_cache::frame_step::FrameStep;
+use crate::combine::stored_set::frame_step::FrameStep;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::metadata::calibration_state::CalibrationState;

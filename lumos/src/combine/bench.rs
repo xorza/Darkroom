@@ -1,5 +1,5 @@
 //! 30 aligned lights combined into the stacked product with its standard quality planes, as
-//! `stack_stored_frames` does: under the light preset resident and spilled (on the memory of an 8
+//! `Combiner::combine` does: under the light preset resident and spilled (on the memory of an 8
 //! GiB machine, which a 30-frame 24 MP set does not fit; from the page cache and, where the system
 //! can drop a file's pages, from disk), and under every rejection, resident.
 
@@ -9,14 +9,13 @@ use std::time::Duration;
 use common::bench::{Kind, Scale};
 use common::{MappedFile, TempDir, par};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
-use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::bench::scene::{FRAME, Field, STACKED_LIGHTS};
-use crate::combine::frame_cache::core::CacheCore;
-use crate::combine::frame_cache::sample;
+use crate::combine::measured_set::sample;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
-use crate::combine::{normalization, rejection, stack};
+use crate::combine::stored_set::StoredSet;
+use crate::combine::{normalization, rejection, stack_config};
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::run_scratch::RunScratch;
@@ -38,7 +37,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
 
 pub(crate) fn integration(c: &mut Criterion) {
     set(c);
-    stack::bench::integration(c);
+    stack_config::bench::integration(c);
 }
 
 fn set(c: &mut Criterion) {
@@ -57,7 +56,7 @@ fn set(c: &mut Criterion) {
         let lights = lights();
         b.iter_batched(
             || lights.resident(),
-            |frames| lights.combine(frames, StorageTier::UNPLANNED, &StackConfig::light()),
+            |frames| stack(frames, StorageTier::UNPLANNED, &StackConfig::light()),
             BatchSize::PerIteration,
         );
     });
@@ -81,7 +80,7 @@ fn set(c: &mut Criterion) {
                     }
                     spilled
                 },
-                |Spilled { frames, tier }| lights.combine(frames, tier, &StackConfig::light()),
+                |Spilled { frames, tier }| stack(frames, tier, &StackConfig::light()),
                 BatchSize::PerIteration,
             );
         });
@@ -104,7 +103,7 @@ fn set(c: &mut Criterion) {
             let lights = lights();
             b.iter_batched(
                 || lights.resident(),
-                |frames| lights.combine(frames, StorageTier::UNPLANNED, &config),
+                |frames| stack(frames, StorageTier::UNPLANNED, &config),
                 BatchSize::PerIteration,
             );
         });
@@ -163,25 +162,12 @@ impl Lights {
         };
         Spilled { frames, tier }
     }
+}
 
-    fn combine(
-        &self,
-        frames: Vec<StoredFrame>,
-        tier: StorageTier,
-        config: &StackConfig,
-    ) -> StackProduct {
-        config
-            .stack_stored_frames(
-                frames,
-                CacheCore {
-                    tier,
-                    desc: PlanarDesc::new(FRAME, ChannelLayout::Mono),
-                    metadata: self.images[0].metadata.clone(),
-                    monitor: ProgressMonitor::unattended(),
-                },
-            )
-            .unwrap()
-    }
+/// `frames` in `tier` combined under `config`.
+fn stack(frames: Vec<StoredFrame>, tier: StorageTier, config: &StackConfig) -> StackProduct {
+    let set = StoredSet::of_stage(frames, 0, tier, ProgressMonitor::unattended()).unwrap();
+    config.begin(STACKED_LIGHTS).unwrap().combine(set).unwrap()
 }
 
 /// Lights written to the scratch the spilled tier holds.

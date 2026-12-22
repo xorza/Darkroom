@@ -5,10 +5,10 @@ use common::Rng;
 
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::pixel_samples::PixelSamples;
+use crate::combine::reducer::rejected_mean::{RejectedMean, mean_of_all};
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::sorted_samples::SortedSamples;
 use crate::combine::rejection::*;
-use crate::combine::stack::rejected_mean::{RejectedMean, mean_of_all};
 use crate::combine::stack_config::DEFAULT_MIN_SURVIVORS;
 use crate::internals::invariance::Affine;
 use crate::internals::test_rng::TestRng;

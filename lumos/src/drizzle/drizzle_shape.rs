@@ -3,8 +3,7 @@
 use imaginarium::PlanarDesc;
 
 use crate::combine::frame_read::slots::Slots;
-use crate::combine::stack::planned_combine::PlannedFrames;
-use crate::combine::stack_config::StackConfig;
+use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
 use crate::drizzle::deposit::Deposit;
 use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::frame_store::run_shape::RunShape;
@@ -29,13 +28,13 @@ pub(crate) struct DrizzleShape {
 }
 
 impl DrizzleShape {
-    /// The run of this shape combined under `stack`, on `workers`: what it writes to disk (the
+    /// The run of this shape combined as `combine`, on `workers`: what it writes to disk (the
     /// decoded frames the decode cache does not hold yet, and the drizzled ones when they spill)
     /// and what it holds beside its combine.
-    pub(crate) fn run_shape(&self, stack: &StackConfig, workers: usize) -> RunShape<3> {
+    pub(crate) fn run_shape(&self, combine: PlannedCombine, workers: usize) -> RunShape<3> {
         RunShape {
             frame_count: self.frame_count,
-            stages: self.stages(stack, workers),
+            stages: self.stages(combine, workers),
             writes: RunWrites {
                 kept_bytes: self.files.map_or(0, |peek| peek.kept_write_bytes()),
                 spilled_bytes: (self.drizzled().heap_bytes(self.output) as u64)
@@ -72,13 +71,13 @@ impl DrizzleShape {
         self.depth_bytes().saturating_add(gains_bytes)
     }
 
-    /// The stages of a run of this shape combined under `stack` on `workers`: the drizzle, a frame
+    /// The stages of a run of this shape combined as `combine` on `workers`: the drizzle, a frame
     /// at a time, beside what the plan's read of a file holds until that frame's decode takes it;
     /// the normalization; the combine.
     ///
     /// A drizzled frame's accumulator holds the same sums as the frame and becomes it in place, so
     /// the frame in flight adds its input and the statistics measured on it before the drizzle.
-    fn stages(&self, stack: &StackConfig, workers: usize) -> [Stage; 3] {
+    fn stages(&self, combine: PlannedCombine, workers: usize) -> [Stage; 3] {
         let Self {
             input,
             output,
@@ -107,8 +106,7 @@ impl DrizzleShape {
         };
         let held = self.held_bytes();
         // A drizzled frame covers only the pixels its drops reached; a mosaic's, per color.
-        let [normalize, combine] = stack
-            .planned()
+        let [normalize, combine] = combine
             .stages(
                 PlannedFrames {
                     count: frame_count,
@@ -142,7 +140,7 @@ mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::combine::normalization::Normalization;
-    use crate::combine::stack_config::StackConfig;
+    use crate::combine::planned_combine::PlannedCombine;
     use crate::drizzle::deposit::Deposit;
     use crate::drizzle::drizzle_shape::DrizzleShape;
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
@@ -173,10 +171,9 @@ mod tests {
     /// gain, 72 B; frames handed over write nothing, and their gains are the caller's.
     #[test]
     fn the_depth_and_the_shared_gains_are_held_through_every_stage() {
-        let stack = StackConfig {
+        let combine = PlannedCombine {
             normalization: Normalization::None,
             quality: QualityPlanes::IMAGE_ONLY,
-            ..StackConfig::light()
         };
         let input = PlanarDesc::new((2, 2), ChannelLayout::Mono);
         let peek = |decoder, gains_bytes, held_bytes| FilesPeek {
@@ -199,7 +196,7 @@ mod tests {
             files,
         };
         for (gains, held) in [(0, 0), (16, 0), (16, 8)] {
-            let run = shape(Some(peek(DecoderBytes::default(), gains, held))).run_shape(&stack, 1);
+            let run = shape(Some(peek(DecoderBytes::default(), gains, held))).run_shape(combine, 1);
             assert_eq!(
                 run.stages,
                 [
@@ -228,7 +225,7 @@ mod tests {
             assert_eq!(run.writes.kept_bytes, 72);
             assert_eq!(run.writes.spilled_bytes, 3 * 224);
         }
-        let held = shape(None).run_shape(&stack, 1);
+        let held = shape(None).run_shape(combine, 1);
         assert_eq!(held.writes.kept_bytes, 0);
         assert_eq!(held.beside_bytes, 64);
         // A decoder that holds 1000 B beside the frame it makes peaks the way at 20 + 1000 B,
@@ -241,6 +238,6 @@ mod tests {
             0,
             0,
         )));
-        assert_eq!(decoding.stages(&stack, 1)[0].in_flight_bytes, 796);
+        assert_eq!(decoding.stages(combine, 1)[0].in_flight_bytes, 796);
     }
 }

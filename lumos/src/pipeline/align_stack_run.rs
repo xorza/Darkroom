@@ -6,6 +6,7 @@ use std::mem;
 use common::{CancelToken, par};
 use imaginarium::PlanarDesc;
 
+use crate::combine::combiner::Combiner;
 use crate::frame::frame_stats::Spreads;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
@@ -37,6 +38,7 @@ use crate::star_detection::star_detector::detection_result::DetectionResult;
 pub(super) struct AlignStackRun<'a> {
     pub(super) config: &'a AlignStackConfig,
     pub(super) registrar: Registrar,
+    pub(super) combiner: Combiner,
     pub(super) ingest: IngestRun<'a>,
 }
 
@@ -124,7 +126,9 @@ impl AlignStackRun<'_> {
     /// is in hand: a spilled frame would otherwise be read back for them. A demosaiced light's
     /// noise is the one its demosaic measured on the mosaic.
     fn detect(&self, lights: LightSource<'_>) -> Result<DetectedLights, AlignStackError> {
-        let Self { config, ingest, .. } = self;
+        let Self {
+            combiner, ingest, ..
+        } = self;
         let count = lights.len();
         debug_assert!(count > 0, "each entry refuses an empty set");
         let budget = ingest.budget;
@@ -134,7 +138,7 @@ impl AlignStackRun<'_> {
             LightSource::Files(files) => files.storage(),
         };
         let PlannedTier { tier, plan } = shape
-            .run_shape(shape.found_reference(config, budget.workers()))
+            .run_shape(shape.found_reference(combiner.planned(), budget.workers()))
             .tier(budget, storage)?;
         let stage = StagePlan {
             parking: FrameParking::new(tier),
@@ -229,7 +233,6 @@ impl AlignStackRun<'_> {
             .config
             .reference
             .select(&candidates, self.registrar.config().model.required_stars());
-        let metadata = frames[reference].image.metadata().clone();
         let desc = frames[reference].image.desc();
         let registrar = FrameRegistrar::new(
             self,
@@ -265,8 +268,6 @@ impl AlignStackRun<'_> {
                 .zip(detection)
                 .map(|(parked, detection)| ParkedLight { parked, detection })
                 .collect(),
-            metadata,
-            desc,
             parking,
         }
         .combine(self)
@@ -281,12 +282,14 @@ impl AlignStackRun<'_> {
         files: &LightFiles<'_>,
         reference: usize,
     ) -> Result<AlignStackResult, AlignStackError> {
-        let Self { config, ingest, .. } = self;
+        let Self {
+            combiner, ingest, ..
+        } = self;
         let count = files.len();
         let budget = ingest.budget;
         let shape = files.shape(ingest)?;
         let PlannedTier { tier, plan } = shape
-            .run_shape(shape.named_reference(config, budget.workers()))
+            .run_shape(shape.named_reference(combiner.planned(), budget.workers()))
             .tier(budget, files.storage())?;
         let parking = FrameParking::new(tier);
         let workers = plan.width(LightShape::PASS);
@@ -311,7 +314,6 @@ impl AlignStackRun<'_> {
             frame: mut first,
             diagnostics,
         } = intake.detect(&mut workers[0].detector, reference, light)?;
-        let metadata = first.image.image.metadata.clone();
         let desc = first.image.image.desc();
         let registrar = FrameRegistrar::new(
             self,
@@ -348,13 +350,7 @@ impl AlignStackRun<'_> {
         drop(workers);
         drop(registrar);
 
-        RegisteredSet {
-            lights,
-            metadata,
-            desc,
-            parking,
-        }
-        .combine(self)
+        RegisteredSet { lights, parking }.combine(self)
     }
 
     fn intake(&self, desc: PlanarDesc, count: usize, slots: usize) -> LightIntake<'_> {

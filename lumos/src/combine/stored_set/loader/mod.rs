@@ -1,13 +1,13 @@
-//! Frame loading: the [`StorageTier`] a set fits, and each frame decoded into it.
+//! [`StoredSet::load`]: the [`StorageTier`] a set of files fits, and each frame decoded into it.
 
 use std::path::Path;
 
 use crate::combine::error::StackError;
-use crate::combine::frame_cache::core::CacheCore;
-use crate::combine::frame_cache::frame_step::{FrameStep, SteppedPaths};
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::normalization::planned_normalization::SetCoverage;
-use crate::combine::stack::planned_combine::{PlannedCombine, PlannedFrames};
+use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
+use crate::combine::stored_set::frame_step::FrameStep;
+use crate::combine::stored_set::{FrameOrigin, StoredSet};
 use crate::error::Cancelled;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::Spreads;
@@ -31,21 +31,18 @@ use crate::io::decoder::Decoder;
 use crate::memory::stage::{Stage, Units};
 use crate::progress::stacking_progress::StackingStage;
 
-/// [`LoadedCache::load`] output: the loaded frames plus the assembled [`CacheCore`].
-#[derive(Debug)]
-pub(super) struct LoadedCache {
-    pub(super) frames: Vec<StoredFrame>,
-    pub(super) core: CacheCore,
-}
-
-impl LoadedCache {
-    /// Load every frame into the tier its set fits, each through its step.
+impl StoredSet {
+    /// The frames of `paths`, decoded by `D` into the tier the set fits, the first the reference,
+    /// each through `step` when the run has one. Nothing here was warped, so a frame has full
+    /// support and unit confidence everywhere unless its source declared pixels with no
+    /// measurement.
     ///
     /// A frame through a step is not what its source decodes to, so its decode is read through the
     /// decode cache and the stepped frame goes to the tier, spilled for this run alone when the
     /// tier spills: a later run with another step, or none, would otherwise reuse it.
-    pub(super) fn load<D, S, E>(
-        frames: SteppedPaths<'_, &Path, S>,
+    pub(crate) fn load<D, S, E>(
+        paths: &[&Path],
+        step: Option<&S>,
         combine: PlannedCombine,
         run: IngestRun<'_>,
     ) -> Result<Self, E>
@@ -54,14 +51,16 @@ impl LoadedCache {
         S: FrameStep<Frame<D::Samples>>,
         E: From<StackError> + From<AdmissionError> + From<S::Error> + From<Cancelled> + Send,
     {
-        let SteppedPaths { paths, step } = frames;
-        debug_assert!(!paths.is_empty(), "`combine_cached` refuses an empty set");
+        debug_assert!(
+            !paths.is_empty(),
+            "`StackConfig::begin` refuses an empty set"
+        );
 
         // A decode-level memo: looked up before any decode on every tier. An unstepped frame is its
         // kept planes, mapped from the files whatever the tier, since a mapped plane reads as a
         // resident one does.
         let files = FileSet::<_, D>::new(paths, &run).map_err(StackError::from)?;
-        let kept = files.storage().kept().filter(|_| !step.changes_frames());
+        let kept = files.storage().kept().filter(|_| step.is_none());
 
         // Dimensions drive the in-memory-vs-disk tier decision. A header answers without a decode
         // where the format allows it, so the in-memory path decodes every frame in parallel;
@@ -107,7 +106,7 @@ impl LoadedCache {
             },
             &run,
         );
-        let store = FrameStore {
+        let loader = FrameLoader {
             files: &files,
             kept,
             step,
@@ -116,7 +115,7 @@ impl LoadedCache {
         };
 
         let frames = intake.map_at_most(0..paths.len(), plan.width(DECODE), |idx| {
-            store.frame::<E>(idx)
+            loader.frame::<E>(idx)
         })?;
         tracing::info!(
             frames = frames.len(),
@@ -124,16 +123,15 @@ impl LoadedCache {
             "Loaded the frames into their tier"
         );
 
-        Ok(Self {
-            core: CacheCore {
-                tier,
-                desc,
-                // Frame 0 carries the stack metadata.
-                metadata: frames[0].image.metadata.clone(),
-                monitor: run.into_monitor(),
-            },
+        // The loader ran each frame's own checks as it decoded, and its facts against frame 0's;
+        // the facts a later frame states first are compared here, in order.
+        Ok(Self::checked(
+            FrameOrigin::Files,
             frames,
-        })
+            0,
+            tier,
+            run.into_monitor(),
+        )?)
     }
 }
 
@@ -188,18 +186,18 @@ fn stages(
 /// One frame set's load into its tier: where each frame is taken from, decoded through its step or
 /// from the decode cache, where it goes, and how it is taken in.
 #[derive(Debug)]
-struct FrameStore<'a, D: Decoder, S> {
+struct FrameLoader<'a, D: Decoder, S> {
     files: &'a FileSet<'a, &'a Path, D>,
-    /// The decode cache whose planes are the frames: when `keep_cache` asked for one and the step
-    /// changes nothing.
+    /// The decode cache whose planes are the frames: when `keep_cache` asked for one and the run
+    /// has no step.
     kept: Option<&'a DecodeCache>,
-    step: &'a S,
+    step: Option<&'a S>,
     tier: &'a StorageTier,
     /// The intake, whose decode context gives each concurrent decode its share of the workers.
     intake: &'a FrameIntake<'a>,
 }
 
-impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameStore<'_, D, S> {
+impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameLoader<'_, D, S> {
     /// Frame `idx` in its tier: with a decode cache, the planes committed for this source and
     /// decoder, or a decode written there and committed; without one, a decode through the step. A
     /// frame through the step is not what its source decodes to, so it goes to the tier whatever
@@ -209,7 +207,9 @@ impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameStore<'_, D, S> {
             return Ok(self.kept_frame(kept, idx)?);
         }
         let mut image = stack(self.files.decode(idx, self.intake.ctx()))?.image;
-        self.step.apply(idx, &mut image)?;
+        if let Some(step) = self.step {
+            step.apply(idx, &mut image)?;
+        }
         let admitted = stack(self.intake.admit(idx, &image))?;
         let quality = FrameQuality::for_unwarped(image.flag_counts());
         let frame = stack(self.tier.store(
@@ -228,7 +228,7 @@ impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameStore<'_, D, S> {
     /// than cached under the identity it had before.
     fn kept_frame(&self, kept: &DecodeCache, idx: usize) -> Result<StoredFrame, StackError> {
         debug_assert!(
-            !self.step.changes_frames(),
+            self.step.is_none(),
             "a stepped run neither reads nor writes the decode cache"
         );
         let (image, source) = match self.files.take(idx, self.intake.ctx())? {

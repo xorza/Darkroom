@@ -4,7 +4,6 @@ use imaginarium::PlanarDesc;
 
 use crate::frame_store::stored_image::StoredImage;
 use crate::image::linear_image::LinearImage;
-use crate::image::metadata::image_metadata::ImageMetadata;
 
 /// A calibrated frame waiting to be registered, held wherever the memory tier put it.
 ///
@@ -23,13 +22,6 @@ impl PipelineFrame {
         match self {
             Self::Resident(image) => image,
             Self::Spilled(stored) => stored.into_image(()),
-        }
-    }
-
-    pub(super) const fn metadata(&self) -> &ImageMetadata {
-        match self {
-            Self::Resident(image) => &image.metadata,
-            Self::Spilled(stored) => &stored.metadata,
         }
     }
 

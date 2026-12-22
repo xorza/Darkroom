@@ -1,6 +1,6 @@
 //! End-to-end stacking tests on forward-model frame sets.
 //!
-//! The unit tests in `stack/tests.rs` and `rejection/tests.rs` cover the math on hand-built pixel
+//! The unit tests in `measured_set`, `reducer` and `rejection` cover the math on hand-built pixel
 //! stacks. These verify the statistical behaviour on realistic frame sets with ground truth:
 //! stacking noise falls as `1/√N`, injected outliers are rejected, and inverse-noise weighting
 //! lowers the output variance on a mixed-quality set.

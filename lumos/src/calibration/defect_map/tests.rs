@@ -2,10 +2,10 @@ use common::Buffer2;
 
 use crate::calibration::defect_map::sampling::internals::color_samples;
 use crate::calibration::defect_map::*;
-use crate::combine::frame_cache::FrameCache;
 use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::weighting::Weighting;
+use crate::combine::stored_set::StoredSet;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::mosaic::Mosaic;
@@ -221,15 +221,16 @@ fn cfa_stack_propagates_raw_quantization_into_hot_detection() {
             image
         })
         .collect();
-    let cache = FrameCache::from_images(images, Normalization::None);
-
-    let product = StackConfig {
+    let config = StackConfig {
         weighting: Weighting::Equal,
         normalization: Normalization::None,
         ..StackConfig::light()
-    }
-    .combine(&cache)
-    .expect("this cache is never cancelled");
+    };
+    let product = config
+        .begin(frame_count)
+        .unwrap()
+        .combine(StoredSet::from_images(images))
+        .unwrap();
     assert_eq!(
         product.image.metadata.derived.quantization_sigma(),
         Some(master_sigma),

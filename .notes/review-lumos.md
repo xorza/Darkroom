@@ -558,42 +558,13 @@ normalization fit with its estimates, and the FITS codec.
 
 # Plan
 
-Each batch leaves the gate green. Batch 1 is done. Batch 2 comes before 3; the others need only what
-they name.
+Each batch leaves the gate green. Batches 1 and 2 are done; the others need only what they name.
 No batch changes the public API or a file format; the snapshots must not move. Batch 4 moves the
 master cache's keys once.
 
-## Batch 2: the combine's run and set
-
-After batch 1. Files: `combine/{stack_config,frame_cache,stack,reducer}`, `ingest/frame_origin.rs`,
-`calibration/{master_stack,master_subtraction}`, `drizzle/{drizzle_config,drizzle_run}.rs`,
-`pipeline/{registered_set,align_stack_config,align_stack_run}.rs`.
-
-- [ ] `stack_config/mod.rs`: a settings type runs the combine, behind a closure → `Combiner`,
-      `StackConfig::begin`.
-- [ ] `frame_cache/{mod,core}.rs`, `loader`: `FrameCache`, `LoadedCache`, `CacheCore` →
-      `StoredSet`, `MeasuredSet`; `RegisteredSet` and `DrizzleRun::accumulate` stop carrying the
-      metadata and shape. The test constructors `from_images` and `plain` move with their types; a
-      `#[cfg(test)]` `frames_mut` on `StoredSet` serves the tests that set a frame's noise.
-- [ ] `frame_cache/frame_step.rs`: `SteppedPaths`, `changes_frames` and the `Option` impl → a
-      `step: Option<&S>` argument.
-- [ ] `frame_cache/mod.rs`, `process_chunked`: about 300 lines that allocate planes, attach rows and
-      gather pixels → `OutputPlanes` and `RowGather`. It is the combine's hot loop: bench the
-      `combine` integration group before and after, and drop the split if it costs time.
-- [ ] `combine/stack/`: a folder with no concept of its own → `planned_combine.rs` with
-      `CombineCost`, `reducer/rejected_mean.rs`, `measured_set/quantization`; its 2600 lines of
-      tests move to the module each one tests.
-- [ ] `drizzle_config.rs`, `drizzle_run.rs`: `begin` does not validate → it does, and
-      `DrizzleRun::validate` goes. `AlignStackRun` and `DrizzleRun` hold a `Combiner`.
-- [ ] `master_stack.rs`: a dark's conditions are checked after the norms are measured → before, on
-      the `StoredSet`, so a mismatched set fails sooner. A set with both faults now names the
-      conditions.
-- [ ] Tests: no frames and an invalid setting give the same errors from every entry, in one table;
-      an invalid setting is refused before a missing file is opened.
-
 ## Batch 3: the pipeline's lights
 
-After batch 2. Files: `pipeline/*`, `calibration/calibration_masters`.
+Files: `pipeline/*`, `calibration/calibration_masters`.
 
 - [ ] `detected_frame.rs`: two types and three field-replacing methods → `DetectedLight` with
       `try_map`; `FrameRegistrar::park` takes it and returns `ParkedLight`, so
@@ -608,16 +579,14 @@ After batch 2. Files: `pipeline/*`, `calibration/calibration_masters`.
 - [ ] `light_files.rs`: `Preparation` repeats `LightFiles`' variants → `LightFiles::calibrated` and
       `LightFiles::linear`.
 - [ ] `align_stack_config.rs`: `Reference`, `ReferenceCandidate` → `reference.rs`;
-      `CalibratedLights` → `calibrated_lights.rs`; the doc of `validate` names manual weights, which
-      no longer exist.
-- [ ] `light_shape.rs`: takes the whole config for its planned combine → `PlannedCombine`.
+      `CalibratedLights` → `calibrated_lights.rs`.
 - [ ] Tests: the counts of `calibration_notes/tests.rs` against `CalibrationMasters::report`; a
       light that fails to register still counts in the report; `parked_count` over reference found
       or named, resident or spilled, cache kept or not.
 
 ## Batch 4: the master build
 
-After batch 2. Files: `calibration/{calibration_masters,master_stack,master_cache,master_recipe}`.
+Files: `calibration/{calibration_masters,master_stack,master_cache,master_recipe}`.
 
 - [ ] `calibration_masters/mod.rs`, `build_from`: tuples of a master, its role and its key →
       `MasterBuild`, `KeyedMaster`; `MastersConfig` moves with them.
@@ -638,7 +607,7 @@ Files: `io/{load_ctx,decoder}`, `calibration/calibration_masters/tests`, `io/tes
 
 ## Batch 6: files and names
 
-After batches 1 and 3, which move some of the same files.
+After batch 3, which moves some of the same files.
 
 - [ ] `registration/register.rs`, `registrar.rs`: `PreparedPair` in a file of another name,
       `ReferenceCatalog` beside `Registrar`, `check_catalog` shared across → `prepared_pair.rs` and

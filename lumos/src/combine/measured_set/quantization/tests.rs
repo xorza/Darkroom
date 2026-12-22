@@ -1,7 +1,7 @@
 use arrayvec::ArrayVec;
 
+use crate::combine::measured_set::quantization;
 use crate::combine::normalization::{FrameNorm, SlotNorm};
-use crate::combine::stack::quantization;
 use crate::frame::frame_stats::FrameStats;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::math::statistics;

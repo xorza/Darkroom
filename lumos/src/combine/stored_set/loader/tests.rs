@@ -9,10 +9,10 @@ use fits_well::header::Header;
 use fits_well::image::{Image as FitsImage, Scaling};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
-use crate::combine::frame_cache::loader::*;
 use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::weighting::Weighting;
+use crate::combine::stored_set::loader::*;
 use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::frame_store::decode_cache::cached_source::CachedSource;
 use crate::frame_store::decode_cache::frame_spill::FrameSpill;
@@ -66,10 +66,10 @@ impl SetFrame<'_> {
         };
         let paths = vec![source; idx + 1];
         let files = FileSet::<_, D>::new(&paths, &run).unwrap();
-        FrameStore {
+        FrameLoader {
             files: &files,
             kept: files.storage().kept(),
-            step: &None::<Infallible>,
+            step: None::<&Infallible>,
             tier: &tier,
             intake: &intake,
         }
@@ -350,12 +350,10 @@ fn a_kept_cache_is_reused_by_the_next_run() {
             ..IngestConfig::default()
         };
         let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-        let run = |step: &Option<AddOne>| {
-            LoadedCache::load::<LinearDecoder, _, StackError>(
-                SteppedPaths {
-                    paths: &path_refs,
-                    step,
-                },
+        let run = |step: Option<&AddOne>| {
+            StoredSet::load::<LinearDecoder, _, StackError>(
+                &path_refs,
+                step,
                 PlannedCombine {
                     normalization: config.normalization,
                     quality: config.quality,
@@ -365,15 +363,15 @@ fn a_kept_cache_is_reused_by_the_next_run() {
             .unwrap()
         };
 
-        let first = run(&Some(AddOne));
-        assert_eq!(first.core.tier.spills(), spills, "{label}");
+        let first = run(Some(&AddOne));
+        assert_eq!(first.tier().spills(), spills, "{label}");
         assert_eq!(
-            first.frames[0].image.channels[0].chunk(1..2),
+            first.frames()[0].image.channels[0].chunk(1..2),
             &[1.25],
             "{label}"
         );
         assert_eq!(
-            first.frames[1].image.channels[0].chunk(1..2),
+            first.frames()[1].image.channels[0].chunk(1..2),
             &[1.5],
             "{label}"
         );
@@ -391,31 +389,28 @@ fn a_kept_cache_is_reused_by_the_next_run() {
             spill.reseal();
         }
 
-        let second = run(&None);
+        let second = run(None);
         assert_eq!(
-            second.frames[0].image.channels[0].chunk(0..2),
+            second.frames()[0].image.channels[0].chunk(0..2),
             &[0.125, 0.25],
             "{label}"
         );
         assert_eq!(
-            second.frames[1].image.channels[0].chunk(0..2),
+            second.frames()[1].image.channels[0].chunk(0..2),
             &[0.125, 0.5],
             "{label}"
         );
-        assert!(
-            second.core.metadata.derived.provenance().is_some(),
-            "{label}"
-        );
+        assert!(second.metadata().derived.provenance().is_some(), "{label}");
         drop(second);
 
-        let stepped = run(&Some(AddOne));
+        let stepped = run(Some(&AddOne));
         assert_eq!(
-            stepped.frames[0].image.channels[0].chunk(0..2),
+            stepped.frames()[0].image.channels[0].chunk(0..2),
             &[1.125, 1.25],
             "{label}"
         );
         assert_eq!(
-            stepped.frames[1].image.channels[0].chunk(0..2),
+            stepped.frames()[1].image.channels[0].chunk(0..2),
             &[1.125, 1.5],
             "{label}"
         );
@@ -512,7 +507,6 @@ fn stages_charge_the_decode_the_normalization_and_the_combine() {
 #[test]
 fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
     use crate::combine::error::StackError;
-    use crate::combine::frame_cache::FrameCache;
     use crate::combine::normalization::Normalization;
     use crate::ingest::ingest_config::IngestConfig;
 
@@ -558,8 +552,9 @@ fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
         let memory = available_memory;
         let linear_set = |second: &Path| {
             single_thread.run(|| {
-                FrameCache::from_paths(
+                StoredSet::load::<LinearDecoder, Infallible, StackError>(
                     &[reference.as_path(), second, never_decoded.as_path()],
+                    None,
                     PlannedCombine {
                         normalization: config.normalization,
                         quality: config.quality,
@@ -598,11 +593,9 @@ fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
             "{tier}"
         );
         let cfa_set = single_thread.run(|| {
-            FrameCache::from_cfa_paths(
-                SteppedPaths {
-                    paths: &[rggb.as_path(), bggr.as_path(), never_decoded.as_path()],
-                    step: &None::<Infallible>,
-                },
+            StoredSet::load::<CfaDecoder, Infallible, StackError>(
+                &[rggb.as_path(), bggr.as_path(), never_decoded.as_path()],
+                None,
                 PlannedCombine {
                     normalization: config.normalization,
                     quality: config.quality,

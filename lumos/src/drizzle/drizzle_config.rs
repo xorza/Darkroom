@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::combine::combiner::Combiner;
+use crate::combine::error::StackError;
 use crate::combine::stack_config::StackConfig;
 use crate::config_field::ConfigField;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
@@ -68,7 +70,7 @@ impl DrizzleConfig {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, DrizzleError> {
-        self.begin(ingest, monitor)
+        self.begin(frames.len(), ingest, monitor)?
             .drizzle_files::<LinearDecoder, P>(frames)
     }
 
@@ -84,7 +86,8 @@ impl DrizzleConfig {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, DrizzleError> {
-        self.begin(ingest, monitor).drizzle_held(frames)
+        self.begin(frames.len(), ingest, monitor)?
+            .drizzle_held(frames)
     }
 
     /// Drizzle calibrated, un-demosaiced sensor frames from disk (mosaic FITS or camera RAW) and
@@ -99,7 +102,7 @@ impl DrizzleConfig {
     /// A normalized combine compares each frame with its reference over the pixels both reached in
     /// a color. At scale 1 a sub-pixel dither shares them all; above it, two frames a photosite
     /// apart can share none, and the combine then fails with
-    /// [`StackError::NoCommonCoverage`](crate::combine::error::StackError::NoCommonCoverage).
+    /// [`StackError::NoCommonCoverage`].
     /// `Normalization::None` takes any set.
     ///
     /// A RAW file is decoded as it stands: the drizzle calibrates nothing. Calibrate the frames
@@ -116,7 +119,7 @@ impl DrizzleConfig {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, DrizzleError> {
-        self.begin(ingest, monitor)
+        self.begin(frames.len(), ingest, monitor)?
             .drizzle_files::<CfaDecoder, P>(frames)
     }
 
@@ -132,15 +135,30 @@ impl DrizzleConfig {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, DrizzleError> {
-        self.begin(ingest, monitor).drizzle_held(frames)
+        self.begin(frames.len(), ingest, monitor)?
+            .drizzle_held(frames)
     }
 
-    /// A drizzle under this configuration, taking its memory reading and decode policy from
-    /// `ingest`, and its progress and cancel token from `monitor`.
-    fn begin<'a>(&'a self, ingest: &'a IngestConfig, monitor: ProgressMonitor) -> DrizzleRun<'a> {
-        DrizzleRun {
-            config: self,
-            ingest: IngestRun::new(ingest, monitor),
+    /// A drizzle of `frame_count` frames under this configuration, taking its memory reading and
+    /// decode policy from `ingest`, and its progress and cancel token from `monitor`.
+    ///
+    /// # Errors
+    ///
+    /// No frames, or a configuration that dooms the run, before any frame is read.
+    fn begin<'a>(
+        &'a self,
+        frame_count: usize,
+        ingest: &'a IngestConfig,
+        monitor: ProgressMonitor,
+    ) -> Result<DrizzleRun<'a>, DrizzleError> {
+        if frame_count == 0 {
+            return Err(StackError::NoFrames.into());
         }
+        self.validate()?;
+        Ok(DrizzleRun {
+            config: self,
+            combiner: Combiner::checked(self.stack).map_err(StackError::from)?,
+            ingest: IngestRun::new(ingest, monitor),
+        })
     }
 }

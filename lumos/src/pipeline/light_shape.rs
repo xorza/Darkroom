@@ -4,14 +4,13 @@ use imaginarium::PlanarDesc;
 
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::normalization::planned_normalization::SetCoverage;
-use crate::combine::stack::planned_combine::PlannedFrames;
+use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
 use crate::frame::frame_info::FrameInfo;
 use crate::frame_store::run_shape::RunShape;
 use crate::frame_store::run_storage::RunWrites;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::memory::footprint::Footprint;
 use crate::memory::stage::{Stage, Units};
-use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::registration::resample::WarpScratch;
 use crate::star_detection::resources::DetectionResources;
 
@@ -96,12 +95,12 @@ impl LightShape {
         WarpScratch::heap_bytes(self.desc.size(), workers)
     }
 
-    /// The stages of the lights with the reference found, under `config` on `workers`: each light
-    /// prepared and detected; then warped, the light it warps from and the warp's planes in hand;
-    /// the normalization; the combine.
-    pub(super) fn found_reference(&self, config: &AlignStackConfig, workers: usize) -> [Stage; 4] {
+    /// The stages of the lights with the reference found, combined as `combine` on `workers`: each
+    /// light prepared and detected; then warped, the light it warps from and the warp's planes in
+    /// hand; the normalization; the combine.
+    pub(super) fn found_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 4] {
         let warped = self.warped() - self.held_bytes;
-        let [normalize, combine] = self.combined(warped, config, workers);
+        let [normalize, combine] = self.combined(warped, combine, workers);
         [
             Stage {
                 kept_bytes: self.prepared.kept - self.held_bytes,
@@ -120,14 +119,14 @@ impl LightShape {
         ]
     }
 
-    /// The stages of the lights with the reference named, under `config` on `workers`: each light
-    /// taken through its preparation, its detection and its warp by one worker, which keeps only
-    /// the warped light, and holds its detector and its warp's planes from one light to the next;
-    /// the normalization; the combine.
-    pub(super) fn named_reference(&self, config: &AlignStackConfig, workers: usize) -> [Stage; 3] {
+    /// The stages of the lights with the reference named, combined as `combine` on `workers`: each
+    /// light taken through its preparation, its detection and its warp by one worker, which keeps
+    /// only the warped light, and holds its detector and its warp's planes from one light to the
+    /// next; the normalization; the combine.
+    pub(super) fn named_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 3] {
         debug_assert_eq!(self.held_bytes, 0, "a single pass decodes its own lights");
         let warped = self.warped();
-        let [normalize, combine] = self.combined(warped, config, workers);
+        let [normalize, combine] = self.combined(warped, combine, workers);
         [
             Stage {
                 kept_bytes: warped,
@@ -144,9 +143,9 @@ impl LightShape {
 
     /// The normalization and the combine of the warped lights, each kept at `kept`, beside the
     /// source gains: every warped light covers only the pixels its warp reached.
-    fn combined(&self, kept: usize, config: &AlignStackConfig, workers: usize) -> [Stage; 2] {
+    fn combined(&self, kept: usize, combine: PlannedCombine, workers: usize) -> [Stage; 2] {
         let desc = self.desc;
-        let stages = config.stack.planned().stages(
+        let stages = combine.stages(
             PlannedFrames {
                 count: self.count,
                 desc,
@@ -169,10 +168,9 @@ mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::combine::normalization::Normalization;
-    use crate::combine::stack_config::StackConfig;
+    use crate::combine::planned_combine::PlannedCombine;
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
     use crate::memory::stage::{Stage, Units};
-    use crate::pipeline::align_stack_config::AlignStackConfig;
     use crate::pipeline::light_shape::LightShape;
     use crate::stack_product::quality_planes::QualityPlanes;
 
@@ -205,13 +203,9 @@ mod tests {
             decoder: DecoderBytes::default(),
             gain_bytes: 0,
         };
-        let config = AlignStackConfig {
-            stack: StackConfig {
-                normalization: Normalization::None,
-                quality: QualityPlanes::IMAGE_ONLY,
-                ..StackConfig::light()
-            },
-            ..AlignStackConfig::default()
+        let planned = PlannedCombine {
+            normalization: Normalization::None,
+            quality: QualityPlanes::IMAGE_ONLY,
         };
         let stage = |kept, held, in_flight, units| Stage {
             kept_bytes: kept,
@@ -228,7 +222,7 @@ mod tests {
         let decoded = LightShape::decoded(peek, 3, 1);
         let [normalize, combine] = tail(224);
         assert_eq!(
-            decoded.found_reference(&config, 1),
+            decoded.found_reference(planned, 1),
             [
                 stage(80, 0, 3888, Units::Frames),
                 stage(224, 0, 144, Units::Frames),
@@ -237,7 +231,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            decoded.named_reference(&config, 1),
+            decoded.named_reference(planned, 1),
             [stage(224, 0, 4032, Units::Frames), normalize, combine]
         );
         // A file the plan's read left for a light's preparation stays beside the preparing,
@@ -247,11 +241,11 @@ mod tests {
             ..LightShape::decoded(peek, 3, 1)
         };
         assert_eq!(
-            peeked.found_reference(&config, 1)[0],
+            peeked.found_reference(planned, 1)[0],
             stage(80, 30, 3888, Units::Frames)
         );
         assert_eq!(
-            peeked.named_reference(&config, 1)[0],
+            peeked.named_reference(planned, 1)[0],
             stage(224, 30, 4032, Units::Frames)
         );
         // The source gains the lights share, 16 B, stay beside every stage of either route.
@@ -265,7 +259,7 @@ mod tests {
             ..stage
         };
         assert_eq!(
-            gained.found_reference(&config, 1),
+            gained.found_reference(planned, 1),
             [
                 stage(80, 16, 3888, Units::Frames),
                 stage(224, 16, 144, Units::Frames),
@@ -274,7 +268,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            gained.named_reference(&config, 1),
+            gained.named_reference(planned, 1),
             [
                 stage(224, 16, 4032, Units::Frames),
                 beside(normalize),
@@ -283,7 +277,7 @@ mod tests {
         );
         let [normalize, combine] = tail(144);
         assert_eq!(
-            LightShape::held(peek, 3, 1).found_reference(&config, 1),
+            LightShape::held(peek, 3, 1).found_reference(planned, 1),
             [
                 stage(0, 0, 3888, Units::Frames),
                 stage(144, 0, 144, Units::Frames),
