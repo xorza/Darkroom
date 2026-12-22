@@ -1,7 +1,5 @@
 //! [`WarpConfig`]: how a warp resamples a frame, and the kernel it resamples with.
 
-use crate::config_field::ConfigField;
-use crate::error::InvalidConfigField;
 use crate::image::linear_image::LinearImage;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
@@ -31,49 +29,25 @@ impl InterpolationMethod {
     ];
 }
 
-/// The share of what a kernel's positive lobes carry that its negative lobes may take before the
-/// ringing clamp acts, in `[0, 1]`: lower clamps harder. See [`WarpConfig::clamping_threshold`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ClampingThreshold(f32);
-
-impl ClampingThreshold {
-    /// PixInsight's default (PCL's `__PCL_LANCZOS_CLAMPING_THRESHOLD`).
-    pub const DEFAULT: Self = Self(0.3);
-
-    /// [`InvalidConfigField`] when `threshold` is not finite or lies outside `[0, 1]`: a NaN would
-    /// turn nearly every clamped sample into NaN, and a negative one clamp every pixel.
-    pub fn new(threshold: f32) -> Result<Self, InvalidConfigField> {
-        ConfigField::new("warp clamping_threshold", threshold)
-            .finite_and("between 0 and 1", |threshold| {
-                (0.0..=1.0).contains(&threshold)
-            })?;
-        Ok(Self(threshold))
-    }
-
-    pub const fn get(self) -> f32 {
-        self.0
-    }
+/// What a warp does where a kernel with negative lobes (Bicubic and the Lanczos family) reads a
+/// sample under every pixel around it, as beside a bright star.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Ringing {
+    /// Hold the sample to the least valid pixel of the 4 × 4 around it, a square a shrinking warp
+    /// widens by its scale. Every other sample is the plain kernel's.
+    #[default]
+    Floored,
+    /// Keep the plain kernel's undershoot, so the warp is linear in the source.
+    Kept,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct WarpConfig {
     /// Resampling kernel. A position outside the closed source pixel footprint reads 0 with
     /// coverage and confidence 0 and flags `NO_DATA`; one inside it with partial kernel support is
     /// reconstructed from real source pixels only.
     pub method: InterpolationMethod,
-    /// The ringing clamp of a kernel with negative lobes (Bicubic and the Lanczos family), as
-    /// PixInsight's: where the negative lobes take more than this share of what the positive lobes
-    /// carry, their weight is cut back smoothly. `None` turns the clamp off.
-    pub clamping_threshold: Option<ClampingThreshold>,
-}
-
-impl Default for WarpConfig {
-    fn default() -> Self {
-        Self {
-            method: InterpolationMethod::default(),
-            clamping_threshold: Some(ClampingThreshold::DEFAULT),
-        }
-    }
+    pub ringing: Ringing,
 }
 
 impl WarpConfig {
@@ -145,26 +119,12 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use crate::registration::resample::warp_config::{
-        ClampingThreshold, InterpolationMethod, WarpConfig,
-    };
+    use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 
     #[test]
     fn warp_params_defaults() {
         let default = WarpConfig::default();
         assert_eq!(default.method, InterpolationMethod::Lanczos3);
-        assert_eq!(default.clamping_threshold, Some(ClampingThreshold::DEFAULT));
-        assert_eq!(ClampingThreshold::DEFAULT.get(), 0.3);
-        // Both ends of the range are thresholds PixInsight accepts, and `None` is the clamp off;
-        // outside it, and NaN, no threshold is made.
-        for refused in [1.5, -0.1, f32::NAN] {
-            assert_eq!(
-                ClampingThreshold::new(refused).unwrap_err().field,
-                "warp clamping_threshold"
-            );
-        }
-        for threshold in [0.0, 1.0] {
-            assert_eq!(ClampingThreshold::new(threshold).unwrap().get(), threshold);
-        }
+        assert_eq!(default.ringing, Ringing::Floored);
     }
 }

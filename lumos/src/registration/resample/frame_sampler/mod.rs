@@ -13,23 +13,22 @@
 //! enter its statistics with no finite noise; see `PixelCoverage`, and `FrameCheck::quality_pair`,
 //! which holds caller-supplied planes to the same pairing.
 //!
-//! **Where the clamp acts, confidence describes the unclamped coefficients.** The clamp scales the
-//! negative lobes down per channel, which raises the true effective sample size, so the map
-//! understates it at those pixels: beside bright stars, by up to the ratio of the positive lobes'
-//! Kish size to the whole kernel's.
+//! **Where the ringing floor acts, confidence describes the kernel's coefficients.** The sample is
+//! then one source pixel, chosen per channel, whose effective size is 1.
 
 use arrayvec::ArrayVec;
 
 use crate::image::flags::pixel_flags::Reach;
 use crate::image::flags::quality_flags::QualityFlags;
-use crate::registration::resample::flagged_sources::{FlaggedSources, Validity};
+use crate::registration::resample::cut_window::{CutWindow, WindowScratch};
+use crate::registration::resample::flagged_sources::FlaggedSources;
 use crate::registration::resample::interior_window::InteriorWindow;
-use crate::registration::resample::ringing_clamp::RingingClamp;
+use crate::registration::resample::ringing_floor::RingingFloor;
 use crate::registration::resample::source_image::{SourceImage, SourcePlane};
 use crate::registration::resample::source_pos::{SourceAt, SourcePos};
-use crate::registration::resample::tap_window::{TapWindow, WindowWeights};
-use crate::registration::resample::warp_config::WarpConfig;
-use crate::registration::resample::warp_kernel::{Filter, TapAxis, WarpKernel};
+use crate::registration::resample::warp_config::{Ringing, WarpConfig};
+use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
+use crate::registration::resample::warp_kernel::{Filter, WarpKernel};
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 use simd::{Isa, Kernel};
@@ -42,12 +41,10 @@ pub(crate) enum SampleMethod {
     Filter(FilterSampling),
 }
 
-/// [`SampleMethod::Filter`]: the kernel, and the ringing clamp where it has negative lobes and the
-/// clamp is on.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FilterSampling {
     kernel: WarpKernel,
-    clamp: Option<RingingClamp>,
+    ringing: Ringing,
 }
 
 impl SampleMethod {
@@ -56,10 +53,7 @@ impl SampleMethod {
             None => Self::Nearest,
             Some(filter) => Self::Filter(FilterSampling {
                 kernel: WarpKernel::for_frame(filter, warp, size),
-                clamp: params
-                    .clamping_threshold
-                    .filter(|_| filter.has_negative_lobes())
-                    .map(RingingClamp::new),
+                ringing: params.ringing,
             }),
         }
     }
@@ -81,15 +75,10 @@ impl SampleMethod {
 #[derive(Debug)]
 pub(crate) struct FrameSampler<'a> {
     method: SampleMethod,
+    phases: Option<PhaseTable>,
     sources: ArrayVec<SourcePlane<'a>, 3>,
     flagged: Option<&'a FlaggedSources<'a>>,
     size: USize2,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct WindowAxes {
-    x: TapAxis,
-    y: TapAxis,
 }
 
 #[derive(Debug)]
@@ -109,12 +98,16 @@ struct PixelQuality {
 
 impl<'a> FrameSampler<'a> {
     pub(crate) fn new(
-        rule: SampleRule,
+        method: SampleMethod,
         image: &SourceImage<'a>,
         flagged: Option<&'a FlaggedSources<'a>>,
     ) -> Self {
         Self {
-            method: rule.method,
+            method,
+            phases: match method {
+                SampleMethod::Nearest => None,
+                SampleMethod::Filter(filter) => PhaseTable::of(&filter.kernel),
+            },
             sources: image.planes.clone(),
             flagged,
             size: image.size(),
@@ -126,7 +119,7 @@ impl<'a> FrameSampler<'a> {
     pub(crate) fn sample_row(
         &self,
         poss: &[Option<SourcePos>],
-        axes: &mut WindowAxes,
+        window: &mut WindowScratch,
         output: RowOutput<'_, '_>,
     ) {
         debug_assert_eq!(output.channels.len(), self.sources.len());
@@ -140,7 +133,7 @@ impl<'a> FrameSampler<'a> {
         SampleRow {
             sampler: self,
             poss,
-            axes,
+            window,
             output,
         }
         .dispatch();
@@ -176,34 +169,19 @@ impl<'a> FrameSampler<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SampleRule {
-    pub(crate) method: SampleMethod,
-}
-
 #[derive(Debug)]
 struct PixelOut<'c, 'r> {
     channels: &'c mut [&'r mut [f32]],
     x: usize,
 }
 
-/// A window's taps summed into a sample: the window, the validity its sums are masked by near an
-/// excluded pixel, the weights that normalize it, and the clamp that holds its ringing.
-#[derive(Debug, Clone, Copy)]
-struct WindowSum<'w> {
-    window: &'w TapWindow<'w>,
-    validity: Option<Validity<'w>>,
-    weights: WindowWeights,
-    clamp: Option<RingingClamp>,
-}
-
-/// A [`FrameSampler`] at work on one row: the Isa it samples on, and the tap axes of the pixel at
+/// A [`FrameSampler`] at work on one row: the Isa it samples on, and the window of the pixel at
 /// hand.
 #[derive(Debug)]
 struct RowSampler<'s, 'a, S> {
     sampler: &'s FrameSampler<'a>,
     isa: S,
-    axes: &'s mut WindowAxes,
+    window: &'s mut WindowScratch,
 }
 
 impl<S: Isa> RowSampler<'_, '_, S> {
@@ -215,40 +193,37 @@ impl<S: Isa> RowSampler<'_, '_, S> {
         }
     }
 
-    /// The filter's kernel over the window at `pos`: the whole kernel where it lands on data; its
-    /// taps with data, normalized, where the source edge or a flagged pixel cut it and what is
-    /// left is [well conditioned](WindowWeights::well_conditioned); otherwise Bilinear at the same
-    /// stretch over its own taps with data, whose weights are never negative and so always average.
+    /// The filter's kernel over the window at `pos`: the whole kernel where it lands on data, and
+    /// where the source edge or a flagged pixel cut it, what is left with the flagged taps filled
+    /// from around them, normalized, when that is [well conditioned]. Otherwise Bilinear at the
+    /// same stretch, likewise filled: its taps are positive and each filled one samples no noisier
+    /// than a pixel, so it always averages.
+    ///
+    /// [well conditioned]: crate::registration::resample::tap_window::WindowWeights::well_conditioned
     #[inline(always)]
     fn filtered(
         &mut self,
-        FilterSampling { kernel, clamp }: FilterSampling,
+        FilterSampling { kernel, ringing }: FilterSampling,
         pos: SourcePos,
         out: &mut PixelOut<'_, '_>,
     ) -> PixelQuality {
         let (sampler, isa) = (self.sampler, self.isa);
+        let at = SourceAt {
+            pos,
+            size: sampler.size,
+        };
         let near = sampler
             .flagged
             .map_or_else(QualityFlags::default, |flagged| flagged.near(pos));
         if near == QualityFlags::default()
-            && let Some(window) = InteriorWindow::new(
-                isa,
-                &kernel,
-                SourceAt {
-                    pos,
-                    size: sampler.size,
-                },
-            )
+            && let Some(window) = InteriorWindow::new(isa, &kernel, sampler.phases.as_ref(), at)
         {
             let weights = window.weights();
-            let total = weights.total();
-            for (row, source) in out.channels.iter_mut().zip(&sampler.sources) {
-                row[out.x] = match clamp {
-                    Some(clamp) => {
-                        clamp.sample(window.lobe_sums(isa, *source), total, || weights.lobes())
-                    }
-                    None => window.total(isa, *source) / total,
-                };
+            let floor = (ringing == Ringing::Floored && kernel.undershoots())
+                .then(|| RingingFloor::of(&kernel, at));
+            for (row, &source) in out.channels.iter_mut().zip(&sampler.sources) {
+                let value = window.total(isa, source) / weights.total;
+                row[out.x] = floor.map_or(value, |floor| floor.hold(isa, source, None, value));
             }
             return PixelQuality {
                 coverage: 1.0,
@@ -257,96 +232,38 @@ impl<S: Isa> RowSampler<'_, '_, S> {
             };
         }
 
-        kernel.axis(isa, pos.x(), &mut self.axes.x);
-        kernel.axis(isa, pos.y(), &mut self.axes.y);
-        let Some(window) = TapWindow::new(&self.axes.x, &self.axes.y, sampler.size) else {
-            return FrameSampler::no_data(out);
-        };
         let validity = sampler
             .flagged
             .filter(|_| near.intersects(QualityFlags::RESAMPLE_EXCLUDED))
             .and_then(FlaggedSources::validity);
-        let carried = |axes: &WindowAxes| match sampler.flagged {
-            Some(flagged) if near.intersects(QualityFlags::RESAMPLE_CARRIED) => {
-                flagged.carried_in(&axes.x, &axes.y)
+        let Some(mut window) = CutWindow::new(isa, &kernel, at, validity, self.window) else {
+            return FrameSampler::no_data(out);
+        };
+        let coverage = window.coverage();
+        if coverage <= 0.0 {
+            return FrameSampler::no_data(out);
+        }
+        if !window.weights().well_conditioned() {
+            let bilinear = CutWindow::new(isa, &kernel.bilinear(), at, validity, self.window);
+            match bilinear.filter(|window| window.weights().total > 0.0) {
+                Some(bilinear) => window = bilinear,
+                None => return FrameSampler::no_data(out),
             }
-            _ => QualityFlags::default(),
-        };
-        let weights = match validity {
-            Some(validity) => window.masked_weights(isa, validity),
-            None => window.weights(),
-        };
-        let sum = WindowSum {
-            window: &window,
-            validity,
-            weights,
-            clamp,
-        };
-        if validity.is_none() && !window.is_clipped() {
-            self.write(sum, out);
-            return PixelQuality {
-                coverage: 1.0,
-                confidence: weights.confidence(),
-                flags: carried(self.axes),
-            };
         }
-        let coverage = (weights.magnitude() / window.whole_magnitude()).min(1.0);
-        if weights.well_conditioned() {
-            self.write(sum, out);
-            return PixelQuality {
-                coverage,
-                confidence: weights.confidence(),
-                flags: carried(self.axes),
-            };
+        let weights = window.weights();
+        // Any window here can undershoot: a filled tap takes from its neighbours at both signs.
+        let floor = (ringing == Ringing::Floored).then(|| RingingFloor::of(&kernel, at));
+        for (row, &source) in out.channels.iter_mut().zip(&sampler.sources) {
+            let value = window.total(isa, source) / weights.total;
+            row[out.x] = floor.map_or(value, |floor| floor.hold(isa, source, validity, value));
         }
-
-        let fallback = kernel.bilinear();
-        fallback.axis(isa, pos.x(), &mut self.axes.x);
-        fallback.axis(isa, pos.y(), &mut self.axes.y);
-        let Some(window) = TapWindow::new(&self.axes.x, &self.axes.y, sampler.size) else {
-            return FrameSampler::no_data(out);
-        };
-        let weights = match validity {
-            Some(validity) => window.masked_weights(isa, validity),
-            None => window.weights(),
-        };
-        // Bilinear's taps with weight sit within the kernel's, where it is positive too, so data
-        // under them means coverage; the test keeps the pairing should rounding say otherwise.
-        if weights.total() <= 0.0 || coverage <= 0.0 {
-            return FrameSampler::no_data(out);
-        }
-        let sum = WindowSum {
-            window: &window,
-            validity,
-            weights,
-            clamp: None,
-        };
-        self.write(sum, out);
         PixelQuality {
             coverage,
             confidence: weights.confidence(),
-            flags: carried(self.axes),
-        }
-    }
-
-    #[inline(always)]
-    fn write(&self, sum: WindowSum<'_>, out: &mut PixelOut<'_, '_>) {
-        let WindowSum {
-            window,
-            validity,
-            weights,
-            clamp,
-        } = sum;
-        let isa = self.isa;
-        for (row, source) in out.channels.iter_mut().zip(&self.sampler.sources) {
-            row[out.x] = match clamp {
-                Some(clamp) => clamp.sample(
-                    window.lobe_sums(isa, *source, validity),
-                    weights.total(),
-                    || weights.lobes(),
-                ),
-                None => window.total(isa, *source, validity) / weights.total(),
-            };
+            flags: sampler
+                .flagged
+                .filter(|_| near != QualityFlags::default())
+                .map_or_else(QualityFlags::default, |flagged| window.carried(flagged)),
         }
     }
 }
@@ -355,7 +272,7 @@ impl<S: Isa> RowSampler<'_, '_, S> {
 struct SampleRow<'s, 'a, 'o, 'r> {
     sampler: &'s FrameSampler<'a>,
     poss: &'s [Option<SourcePos>],
-    axes: &'s mut WindowAxes,
+    window: &'s mut WindowScratch,
     output: RowOutput<'o, 'r>,
 }
 
@@ -373,7 +290,7 @@ impl Kernel for SampleRow<'_, '_, '_, '_> {
         let mut row = RowSampler {
             sampler: self.sampler,
             isa,
-            axes: self.axes,
+            window: self.window,
         };
         for (x, pos) in self.poss.iter().enumerate() {
             let out = &mut PixelOut {

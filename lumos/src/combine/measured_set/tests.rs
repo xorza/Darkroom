@@ -164,9 +164,9 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     let measured = frames(false);
     // A row of the 2 × 1 output copies `input` bytes a pixel of every frame, into each of the two
     // chunk copies, and the output holds `output` bytes a pixel throughout, beside a combine
-    // scratch for the three frames on each worker of the pool, 266 B (see the drizzle shape's
+    // scratch for the three frames on each worker of the pool, 269 B (see the drizzle shape's
     // test).
-    let scratch = par::threads() * 266;
+    let scratch = par::threads() * 269;
     let stage = |input: usize, output: usize| Stage {
         kept_bytes: 0,
         held_bytes: output * 2 + scratch,
@@ -649,6 +649,51 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
             .count(QualityFlags::COSMIC_RAY),
         0
     );
+}
+
+/// A sample mostly filled from around its pixel, at coverage 0.5, is left out while
+/// `min_survivors` (3) well supported ones remain: of five frames, four at 1 and it at 9, the mean
+/// is 1. Of three it stays, (1 + 1 + 9)/3 = 11/3. At [`PixelCoverage::WELL_SUPPORTED`] itself it
+/// stays among five, (4 + 9)/5 = 2.6. A saturated one above the others' mean leaves all the same,
+/// as a guess bounds nothing. The coverage plane counts every sample gathered.
+#[test]
+fn a_weakly_supported_sample_is_left_out_while_enough_others_remain() {
+    let desc = PlanarDesc::new((1, 1), ChannelLayout::Mono);
+    let clean = QualityFlags::default();
+    for (count, coverage, flags, expected) in [
+        (5, 0.5, clean, 1.0),
+        (3, 0.5, clean, 11.0 / 3.0),
+        (5, PixelCoverage::WELL_SUPPORTED, clean, 2.6),
+        (5, 0.5, QualityFlags::SATURATED, 1.0),
+    ] {
+        let frames: Vec<StackFrame> = (0..count)
+            .map(|frame| {
+                let (value, coverage, flags) = match frame {
+                    0 => (9.0, coverage, flags),
+                    _ => (1.0, 1.0, clean),
+                };
+                let mut image = LinearImage::from_interleaved(desc, vec![value]);
+                image.set_flags(PixelFlags::from_fn(desc.size(), |_| flags));
+                let mut frame = StackFrame::from(image);
+                frame.quality = FrameQuality::from_coverage(Buffer2::new((1, 1), vec![coverage]));
+                frame
+            })
+            .collect();
+        let config = StackConfig {
+            combine: Combine::Mean,
+            weighting: Weighting::Equal,
+            normalization: Normalization::None,
+            ..StackConfig::light()
+        };
+        let product = combine(frames, &config).unwrap();
+        let what = format!("{count} frames, one at {coverage}, {flags:?}");
+        let pixel = product.image.channel(0).pixels()[0];
+        assert!(
+            (pixel - expected).abs() <= 2.0 * f32::EPSILON,
+            "{what}: {pixel}"
+        );
+        assert_eq!(product.coverage.as_ref().unwrap()[0], 1.0, "{what}");
+    }
 }
 
 /// The report counts what the rejection took from either end: of ten samples of σ 1, eight within

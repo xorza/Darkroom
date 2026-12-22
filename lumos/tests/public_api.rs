@@ -15,9 +15,9 @@ use lumos::{
     MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Normalization, NullPolicy,
     ObservationHeader, Pedestal, ProgressMonitor, QualityFilterDiagnostics, QualityMap,
     QualityPlanes, RansacConfig, Registrar, RegistrationCatalog, RegistrationConfig,
-    RegistrationError, RegistrationMatchingConfig, Rejection, RunReport, SampleDomain, ScaleOrigin,
-    SigmaClipConfig, SipConfig, SipOrder, SmallN, SourceProvenance, StackConfig, StackError,
-    StackProduct, StarDetectionConfig, StarDetector, StarField, StarMatch, Transform,
+    RegistrationError, RegistrationMatchingConfig, Rejection, Ringing, RunReport, SampleDomain,
+    ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN, SourceProvenance, StackConfig,
+    StackError, StackProduct, StarDetectionConfig, StarDetector, StarField, StarMatch, Transform,
     TransformModel, TransformType, TriangleConfig, TrimConfig, WarpConfig, WarpTransform,
     WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
 };
@@ -147,7 +147,7 @@ fn stacking_configuration_types_are_available_from_the_crate_root() {
         registration,
         warp: WarpConfig {
             method: InterpolationMethod::Bilinear,
-            clamping_threshold: None,
+            ringing: Ringing::Kept,
         },
         ..Default::default()
     };

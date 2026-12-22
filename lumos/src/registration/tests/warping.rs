@@ -9,7 +9,7 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 use crate::image::linear_image::LinearImage;
 use crate::internals::synthetic::fixtures::star_field;
 use crate::internals::synthetic::metrics;
-use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
+use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 use crate::registration::transform::{Transform, TransformType};
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
@@ -194,7 +194,7 @@ fn warp_homography_roundtrip() {
 /// A wider kernel restores a sub-pixel roundtrip better: bilinear below Catmull-Rom, and each
 /// Lanczos order below the next. Catmull-Rom and Lanczos-2 share a 4-tap window and land within a
 /// fraction of a dB, so they are not ordered. The kernels are compared as linear filters, without
-/// the ringing clamp, which beside a star cuts the most from the widest kernel.
+/// the ringing floor, which beside a star lifts the most from the widest kernel.
 #[test]
 fn interpolation_quality_ordering() {
     let ref_buf = star_field(USize2::new(256, 256), 30, 77777)
@@ -205,7 +205,7 @@ fn interpolation_quality_ordering() {
     let inverse = forward.inverse();
     let psnr = |method| {
         let params = WarpConfig {
-            clamping_threshold: None,
+            ringing: Ringing::Kept,
             ..WarpConfig::with_method(method)
         };
         let restored = warp_with(&warp_with(&ref_buf, &forward, params), &inverse, params);

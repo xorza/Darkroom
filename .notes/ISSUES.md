@@ -10,3 +10,9 @@
 - **An image node refuses a picture by the memory free at that moment** (`lens/src/image/nodes/io.rs:37`):
   the decode is capped at `SystemMemory::available()`, so one file can load in one run and fail in
   the next.
+- **The hot masks of two halves of the real darks disagree**
+  (`lumos/src/calibration/calibration_masters/tests/real_data.rs:201`,
+  `hot_mask_spatial_distribution_and_repeatability`): over the bundled X-Trans darks the halves and
+  the whole set each flag 242 967 pixels, exactly the cap of 1 % of the photosites, and the halves
+  share 164 881 of them, a Jaccard of 0.51 where the test asks 0.8. It fails the same way before the
+  `lumos-precision` branch.

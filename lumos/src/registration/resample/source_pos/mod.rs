@@ -69,10 +69,10 @@ impl SourcePos {
         })
     }
 
-    /// This position held to the grid of pixel centres, `[0, w − 1] × [0, h − 1]`, where bilinear
-    /// and nearest sample the half-pixel rim of the footprint.
+    /// This position held to the grid of pixel centres, `[0, w − 1] × [0, h − 1]`, where
+    /// [`Self::nearest_idx`] reads the half-pixel rim of the footprint.
     #[inline]
-    pub(super) const fn clamped_to_centers(self, size: USize2) -> Self {
+    const fn clamped_to_centers(self, size: USize2) -> Self {
         let x = ClampedAxis::of(self.cell_x, self.fx, size.width);
         let y = ClampedAxis::of(self.cell_y, self.fy, size.height);
         Self {

@@ -70,6 +70,7 @@ impl RowGather<'_> {
             values,
             eff_weights,
             sample_flags,
+            well_supported,
             noise_bg,
             noise_sky,
             noise_per_unit,
@@ -78,6 +79,7 @@ impl RowGather<'_> {
         let values = values.as_mut_slice();
         let eff_weights = eff_weights.as_mut_slice();
         let sample_flags = sample_flags.as_mut_slice();
+        let well_supported = well_supported.as_mut_slice();
         let noise_bg = noise_bg.as_mut_slice();
         let noise_sky = noise_sky.as_mut_slice();
         let noise_per_unit = noise_per_unit.as_mut_slice();
@@ -91,6 +93,7 @@ impl RowGather<'_> {
             let slot = slots.slot(channel, USizeVec2::new(x, y));
             let gain_point = gain_grid.point(x as f32, y as f32);
             let mut covered = 0usize;
+            let mut all_supported = true;
             for (frame_idx, samples) in frames.iter().enumerate() {
                 if let Some(gathered) = gates[frame_idx].sample(pixel_idx) {
                     values[covered] = match norms {
@@ -106,6 +109,8 @@ impl RowGather<'_> {
                         .map_or(1.0, |weights| weights.weight(frame_idx, slot))
                         * gathered.weight;
                     sample_flags[covered] = flags[frame_idx].map_or(0, |plane| plane[pixel_idx]);
+                    well_supported[covered] = gathered.well_supported;
+                    all_supported &= gathered.well_supported;
                     if let Some(noise) = noise {
                         // Confidence is the warp's inverse variance factor, the flat's gain the
                         // factor it multiplied the sample by.
@@ -123,16 +128,17 @@ impl RowGather<'_> {
                     covered += 1;
                 }
             }
-            let kept = if any_flags {
+            let kept = if any_flags || !all_supported {
                 GatheredSamples {
                     values: &mut *values,
                     eff_weights: &mut *eff_weights,
                     sample_flags: &mut *sample_flags,
+                    well_supported: &*well_supported,
                     noise_bg: &mut *noise_bg,
                     noise_sky: &mut *noise_sky,
                     noise_per_unit: &mut *noise_per_unit,
                 }
-                .leave_out_flagged(covered, min_survivors, &mut tallies)
+                .leave_out_doubtful(covered, min_survivors, &mut tallies)
             } else {
                 covered
             };

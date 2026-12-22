@@ -181,6 +181,18 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **The warp keeps surface brightness**, sampling the source at each output pixel with no
   Jacobian, as Siril, PixInsight's StarAlignment and DSS register; a pixel outside the source's
   footprint reads 0 with no coverage.
+- **Ringing is floored, not judged by its lobes**: a sample is never below the least valid pixel of
+  the 4 × 4 around it, so a star keeps the same share of its flux at any brightness over any sky.
+  Refused: PixInsight's lobe ratio
+  ([interpolation](https://pixinsight.com/doc/docs/InterpolationAlgorithms/InterpolationAlgorithms.html)),
+  which takes a star's wing over a low sky for an undershoot and lifts it, by up to 6 % of the
+  star's flux; no floor, as [SWarp](https://github.com/astromatic/swarp) and LSST, which leaves dark
+  rings at clipped stars and stays as `Ringing::Kept`.
+- **A flagged tap is filled from its neighbours**, a cubic along each axis that has them: a signed
+  kernel needs a value at each tap, so LSST interpolates its bad pixels before a warp
+  ([`isrTask`](https://github.com/lsst/ip_isr/blob/main/python/lsst/ip/isr/isrTask.py)). Refused:
+  dropping the tap and normalizing, which beside a star is off by percents of its peak; the median
+  of the eight neighbours calibration stores, no better.
 
 ## Combine
 
@@ -211,6 +223,10 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   and flags the pixel; at or below it, it leaves. Refused: leaving it out always, which picks the
   frames by their value and reads a core up to 31 % low; keeping it always, which spoils a set of
   mixed exposures.
+- **A sample mostly filled from around its pixel leaves while `min_survivors` better ones remain**,
+  at a coverage under 0.9, where a warp's guess beside a star is off by over 1 % of the peak.
+  Refused: the border's floor alone, which gives the guess a measurement's weight; no weight for
+  any sample a bad pixel reaches, as SWarp, which discards nine in ten that are off by 0.1 %.
 - **3σ for lights**, as Siril (`src/core/settings.c`) and ccdproc's `combine`. Refused: 2.5σ, which
   costs 5 % of the exposure at every pixel for a gain where an outlier lies.
 - **Three samples take their median**, under every rejection but the CCD model's, which knows the

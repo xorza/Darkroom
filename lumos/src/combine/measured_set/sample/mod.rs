@@ -25,6 +25,7 @@ pub(crate) struct CombineScratch {
     pub(super) values: Vec<f32>,
     pub(super) eff_weights: Vec<f32>,
     pub(super) sample_flags: Vec<u8>,
+    pub(super) well_supported: Vec<bool>,
     /// The columns of [`NoiseCols`](crate::combine::reducer::pixel_samples::NoiseCols),
     /// filled only when the combine asked for noise.
     pub(super) noise_bg: Vec<f32>,
@@ -34,11 +35,11 @@ pub(crate) struct CombineScratch {
 }
 
 impl CombineScratch {
-    /// The bytes one scratch holds at most for `frame_count` frames: a value, weight and flag
-    /// byte and three noise columns a frame, and the rejection methods' buffers.
+    /// The bytes one scratch holds at most for `frame_count` frames: a value, weight, flag
+    /// byte and support and three noise columns a frame, and the rejection methods' buffers.
     pub(crate) const fn heap_bytes(frame_count: usize) -> usize {
         frame_count
-            .saturating_mul(5 * size_of::<f32>() + size_of::<u8>())
+            .saturating_mul(5 * size_of::<f32>() + size_of::<u8>() + size_of::<bool>())
             .saturating_add(ScratchBuffers::heap_bytes(frame_count))
     }
 }
@@ -57,6 +58,7 @@ impl Scratch for CombineScratch {
         fit_column(&mut self.values, frame_count);
         fit_column(&mut self.eff_weights, frame_count);
         fit_column(&mut self.sample_flags, frame_count);
+        fit_column(&mut self.well_supported, frame_count);
         fit_column(&mut self.noise_bg, frame_count);
         fit_column(&mut self.noise_sky, frame_count);
         fit_column(&mut self.noise_per_unit, frame_count);
@@ -68,10 +70,11 @@ impl Scratch for CombineScratch {
             self.values.len(),
             self.eff_weights.len(),
             self.sample_flags.len(),
+            self.well_supported.len(),
             self.noise_bg.len(),
             self.noise_sky.len(),
             self.noise_per_unit.len(),
-        ] == [frame_count; 6]
+        ] == [frame_count; 7]
     }
 }
 
@@ -111,22 +114,26 @@ pub(super) struct GatheredSamples<'a> {
     pub(super) values: &'a mut [f32],
     pub(super) eff_weights: &'a mut [f32],
     pub(super) sample_flags: &'a mut [u8],
+    /// [`GateSample::well_supported`](crate::combine::frame_read::frame_gate::GateSample) of each
+    /// sample as gathered; not moved with the ones that stay.
+    pub(super) well_supported: &'a [bool],
     pub(super) noise_bg: &'a mut [f32],
     pub(super) noise_sky: &'a mut [f32],
     pub(super) noise_per_unit: &'a mut [f32],
 }
 
 impl GatheredSamples<'_> {
-    /// Leave out the first `count` samples' flagged ones, those [`SOFT_EXCLUDED`] names, keeping
-    /// the rest in order with everything gathered beside them, when at least `min_survivors`
-    /// unflagged samples remain; otherwise keep every sample. Returns how many samples stay at the
-    /// front, and counts each flagged sample in `tallies` as left out or as kept.
+    /// Leave out the doubtful of the first `count` samples, those with a flag [`SOFT_EXCLUDED`]
+    /// names and those not well supported, keeping the rest in order with everything gathered
+    /// beside them, when at least `min_survivors` others remain; otherwise keep every sample.
+    /// Returns how many samples stay at the front, and counts each flagged sample in `tallies` as
+    /// left out or as kept.
     ///
-    /// A sample whose only such flag is saturation is a lower bound. Above the weighted mean of the
-    /// unflagged ones it stays: they are the samples that happened to read low, and the mean of them
-    /// alone is further from the signal than the bound is. At or below that mean it says nothing
-    /// and leaves.
-    pub(super) fn leave_out_flagged(
+    /// A well supported sample whose only such flag is saturation is a lower bound. Above the
+    /// weighted mean of the clean ones it stays: they are the samples that happened to read low,
+    /// and the mean of them alone is further from the signal than the bound is. At or below that
+    /// mean it says nothing and leaves.
+    pub(super) fn leave_out_doubtful(
         &mut self,
         count: usize,
         min_survivors: usize,
@@ -137,7 +144,7 @@ impl GatheredSamples<'_> {
         let mut weight = 0.0f64;
         let mut weighted = 0.0f64;
         for idx in 0..count {
-            if soft(self.sample_flags[idx]) == QualityFlags::default() {
+            if self.well_supported[idx] && soft(self.sample_flags[idx]) == QualityFlags::default() {
                 clean += 1;
                 let sample_weight = f64::from(self.eff_weights[idx]);
                 weight += sample_weight;
@@ -157,10 +164,11 @@ impl GatheredSamples<'_> {
         let mut write = 0;
         for read in 0..count {
             let flags = soft(self.sample_flags[read]);
-            let bound = flags == QualityFlags::SATURATED;
-            if flags == QualityFlags::default()
-                || (bound && f64::from(self.values[read]) > clean_mean)
-            {
+            let stays = self.well_supported[read]
+                && (flags == QualityFlags::default()
+                    || (flags == QualityFlags::SATURATED
+                        && f64::from(self.values[read]) > clean_mean));
+            if stays {
                 tallies.kept.tally(flags);
                 self.values[write] = self.values[read];
                 self.eff_weights[write] = self.eff_weights[read];

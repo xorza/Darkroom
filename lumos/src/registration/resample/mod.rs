@@ -12,10 +12,9 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::image_metadata::ImageMetadata;
+use crate::registration::resample::cut_window::WindowScratch;
 use crate::registration::resample::flagged_sources::FlagScratch;
-use crate::registration::resample::frame_sampler::{
-    FrameSampler, RowOutput, SampleMethod, SampleRule, WindowAxes,
-};
+use crate::registration::resample::frame_sampler::{FrameSampler, RowOutput, SampleMethod};
 use crate::registration::resample::row_poss::RowPoss;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::WarpConfig;
@@ -23,10 +22,12 @@ use crate::registration::warp_transform::WarpTransform;
 use crate::scratch_pool::{ScratchPool, Shapeless};
 use common::USize2;
 
+mod cut_window;
+mod filled_window;
 mod flagged_sources;
 mod frame_sampler;
 mod interior_window;
-mod ringing_clamp;
+mod ringing_floor;
 pub(super) mod row_poss;
 pub(crate) mod source_image;
 mod source_pos;
@@ -39,7 +40,8 @@ mod warp_kernel;
 ///
 /// `coverage[p] ∈ [0, 1]` is the share of the interpolation kernel's magnitude that lands on
 /// measured source pixels: off the source, and on a pixel flagged a null, a cosmic ray, a defect or
-/// its repair, no sample is taken. It is an inclusion mask, not a statistical weight. A bound at
+/// its repair, no sample is taken, and what the sample has there is interpolated from the pixels
+/// around. It is an inclusion mask, not a statistical weight. A bound at
 /// saturation or the flat's floor is sampled like any value, and the image's flags carry it to
 /// every output pixel whose sample gave it weight.
 ///
@@ -79,11 +81,11 @@ impl WarpScratch {
     }
 }
 
-/// What one row of a warp works in: the row's source positions and the tap axes of its pixel.
+/// What one row of a warp works in: the row's source positions and its pixel's window.
 #[derive(Debug, Default)]
 pub(crate) struct RowScratch {
     poss: RowPoss,
-    axes: WindowAxes,
+    window: WindowScratch,
 }
 
 impl Shapeless for RowScratch {}
@@ -155,8 +157,7 @@ impl WarpResult {
             let flagged = image
                 .flags
                 .map(|flags| flag_scratch.prepare(flags, method.window_reach()));
-            let rule = SampleRule { method };
-            let sampler = FrameSampler::new(rule, image, flagged.as_ref());
+            let sampler = FrameSampler::new(method, image, flagged.as_ref());
             let warp_row = |scratch: &mut RowScratch,
                             y: usize,
                             channel_rows: &mut [&mut [f32]],
@@ -169,7 +170,7 @@ impl WarpResult {
                 let poss = scratch.poss.poss();
                 sampler.sample_row(
                     poss,
-                    &mut scratch.axes,
+                    &mut scratch.window,
                     RowOutput {
                         channels: channel_rows,
                         coverage: coverage_row,

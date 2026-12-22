@@ -183,7 +183,7 @@ pub use registration::registration_config::{
 };
 pub use registration::registration_result::{RegistrationResult, StarMatch};
 pub use registration::resample::WarpResult;
-pub use registration::resample::warp_config::{ClampingThreshold, InterpolationMethod, WarpConfig};
+pub use registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 pub use registration::transform::linear_model::LinearModel;
 pub use registration::transform::local_geometry::LocalGeometry;
 pub use registration::transform::{Transform, TransformType};

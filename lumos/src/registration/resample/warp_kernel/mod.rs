@@ -15,6 +15,8 @@ use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
 
+pub(super) mod phase_table;
+
 /// The spacing, in output pixels, of the grid a non-affine warp's local scale is read on.
 ///
 /// A homography's or SIP correction's Jacobian is smooth, moving by parts in 10⁴ across the frame,
@@ -71,8 +73,8 @@ impl Filter {
         }
     }
 
-    /// Whether some tap can weigh less than zero, which the ringing clamp acts on.
-    pub(super) const fn has_negative_lobes(self) -> bool {
+    /// Whether some tap can weigh less than zero, so that a sample can undershoot its taps.
+    const fn has_negative_lobes(self) -> bool {
         !matches!(self, Self::Bilinear)
     }
 }
@@ -171,7 +173,8 @@ pub(crate) struct TapRange {
     pub(crate) count: usize,
 }
 
-const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+/// Each lane's own index.
+pub(super) const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
 
 impl WarpKernel {
     pub(crate) fn new(filter: Filter, stretch: f32) -> Self {
@@ -198,6 +201,23 @@ impl WarpKernel {
         Self::new(Filter::Bilinear, self.stretch)
     }
 
+    const fn reads_table(&self) -> bool {
+        matches!(self.shape, KernelShape::Lanczos(..))
+    }
+
+    /// Every tap a window holds at some fraction.
+    const fn widest_taps(&self) -> TapRange {
+        let Reach { before, after } = self.window_reach();
+        TapRange {
+            first: -(before as i32),
+            count: before + 1 + after,
+        }
+    }
+
+    pub(super) const fn undershoots(&self) -> bool {
+        self.shape.filter().has_negative_lobes()
+    }
+
     /// The taps any window of this kernel reads around its sample's cell.
     #[expect(
         clippy::cast_sign_loss,
@@ -211,21 +231,34 @@ impl WarpKernel {
         }
     }
 
-    /// The taps of the sample at `cell + frac` on one axis, `frac` in `[0, 1]`.
-    ///
-    /// Unstretched, the window is the kernel's `2·radius` taps from `cell − (radius − 1)`.
-    /// Stretched, it is every source coordinate whose distance, as [`Self::weight_lanes`] rounds
-    /// it, is within the reach. The bounds from `frac ± reach` may round a tap apart from those
-    /// distances, which the distances then settle.
+    /// The taps of the sample at `cell + frac` on one axis, `frac` in `[0, 1]`: unstretched, the
+    /// kernel's `2·radius` from `cell − (radius − 1)`, and stretched, every source coordinate
+    /// within the reach.
     #[inline(always)]
     pub(crate) fn taps(&self, frac: f32) -> TapRange {
+        self.around(frac, self.shape.filter().radius() as i32, self.reach)
+    }
+
+    /// The taps a [`RingingFloor`] reads for the same sample: four, or every one within twice the
+    /// stretch.
+    ///
+    /// [`RingingFloor`]: crate::registration::resample::ringing_floor::RingingFloor
+    #[inline(always)]
+    pub(super) fn near(&self, frac: f32) -> TapRange {
+        self.around(frac, 2, 2.0 * self.stretch)
+    }
+
+    /// `2·radius` taps unstretched; stretched, those whose distance, as [`Self::weight_lanes`]
+    /// rounds it, is within `reach`. The bounds from `frac ± reach` may round a tap apart from
+    /// those distances, which the distances then settle.
+    #[inline(always)]
+    fn around(&self, frac: f32, radius: i32, reach: f32) -> TapRange {
         let (first, last) = if self.stretch == 1.0 {
-            let radius = self.shape.filter().radius() as i32;
             (1 - radius, radius)
         } else {
-            let within = |t: i32| (t as f32 - frac).abs() < self.reach;
-            let first = (frac - self.reach).floor_i32() + 1;
-            let last = -(-(frac + self.reach)).floor_i32() - 1;
+            let within = |t: i32| (t as f32 - frac).abs() < reach;
+            let first = (frac - reach).floor_i32() + 1;
+            let last = -(-(frac + reach)).floor_i32() - 1;
             (
                 first + i32::from(!within(first)) - i32::from(within(first - 1)),
                 last + i32::from(within(last + 1)) - i32::from(!within(last)),

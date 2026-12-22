@@ -19,7 +19,7 @@ use common::USize2;
 /// there, and outside the source it reads 0.
 ///
 /// Nearest, bilinear and bicubic weigh the centre tap 1 and the rest exactly 0, so they copy it
-/// exactly, clamp or none. A Lanczos table entry at a nonzero integer is the f32 kernel's rounding
+/// exactly, floored or not. A Lanczos table entry at a nonzero integer is the f32 kernel's rounding
 /// residue, not 0: its window lets through `leak = Σ|L(k)|, k ≠ 0` per axis of every other tap's
 /// difference from the centre, `((1 + leak)² − 1)·range` in all, on top of the `SIZE² + 3`
 /// roundings of each sum against the window's absolute sum. At the edges the window keeps its

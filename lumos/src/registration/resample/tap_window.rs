@@ -4,42 +4,24 @@
 //! A window row is one vector per [`F32_LANES`] taps, zero-padded past the last. Every Isa folds
 //! the products in one order, so a sample is the same bits on every CPU.
 
-use crate::registration::resample::flagged_sources::Validity;
-use crate::registration::resample::ringing_clamp::{LobeSums, LobeWeights};
+use crate::image::flags::quality_flags::QualityFlags;
+use crate::registration::resample::flagged_sources::{FlaggedSources, Validity};
 use crate::registration::resample::source_image::SourcePlane;
-use crate::registration::resample::warp_kernel::TapAxis;
+use crate::registration::resample::warp_kernel::{LANE_IDX, TapAxis};
 use common::USize2;
 use glam::USizeVec2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
 
-/// Weight sums over the taps of a window that hold data; a tap weighs `L = wₓ·w_y`.
+/// Weight sums over the taps of a window; a tap weighs `L = wₓ·w_y`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WindowWeights {
-    /// `Σ L` over the taps with `L > 0`.
-    pub(crate) positive: f32,
-    /// `Σ L` over the taps with `L < 0`: zero or less.
-    pub(crate) negative: f32,
+    /// `Σ L`.
+    pub(crate) total: f32,
     /// `Σ L²`.
     pub(crate) square: f32,
 }
 
 impl WindowWeights {
-    pub(crate) fn total(self) -> f32 {
-        self.positive + self.negative
-    }
-
-    pub(crate) const fn lobes(self) -> LobeWeights {
-        LobeWeights {
-            positive: self.positive,
-            negative: self.negative,
-        }
-    }
-
-    /// `Σ |L|`.
-    pub(crate) fn magnitude(self) -> f32 {
-        self.positive - self.negative
-    }
-
     /// Whether these taps, normalized by their sum, sample no noisier than one source pixel:
     /// `(Σ L)² ≥ Σ L²` with `Σ L > 0`.
     ///
@@ -50,23 +32,20 @@ impl WindowWeights {
     /// it. A whole kernel passes at every fraction, so the test only decides the windows the
     /// source edge or a null has cut.
     pub(super) fn well_conditioned(self) -> bool {
-        let total = self.total();
-        total > 0.0 && total * total >= self.square
+        self.total > 0.0 && self.total * self.total >= self.square
     }
 
     /// Kish's effective sample size `(Σ L)² / Σ L²`, the inverse of the white-noise variance the
     /// normalized weights leave.
     pub(crate) fn confidence(self) -> f32 {
-        let total = self.total();
-        total * total / self.square
+        self.total * self.total / self.square
     }
 }
 
-/// One axis's weights summed by sign, and their squares.
+/// One axis's weights summed, and their squares.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct AxisSums {
-    positive: f32,
-    negative: f32,
+    total: f32,
     square: f32,
 }
 
@@ -74,119 +53,66 @@ impl AxisSums {
     fn of(weights: &[f32]) -> Self {
         let mut sums = Self::default();
         for &weight in weights {
-            if weight > 0.0 {
-                sums.positive += weight;
-            } else {
-                sums.negative += weight;
-            }
+            sums.total += weight;
             sums.square += weight * weight;
         }
         sums
     }
 
     #[inline(always)]
-    pub(super) fn of_lanes<S: Isa>(isa: S, weights: S::F32) -> Self {
-        let zero = isa.splat_f32(0.0);
+    pub(super) fn of_lanes<V: F32x8>(weights: V) -> Self {
         Self {
-            positive: weights.max(zero).reduce_sum(),
-            negative: weights.min(zero).reduce_sum(),
+            total: weights.reduce_sum(),
             square: (weights * weights).reduce_sum(),
         }
     }
 
-    /// The weight sums of the window whose taps weigh `L = wₓ·w_y`: products of the axes' own
-    /// sums, since `L` takes the sign of the two factors together.
+    /// The weight sums of the window whose taps weigh `L = wₓ·w_y`: products of the axes' own.
     pub(crate) fn window(self, y: Self) -> WindowWeights {
         WindowWeights {
-            positive: self.positive * y.positive + self.negative * y.negative,
-            negative: self.positive * y.negative + self.negative * y.positive,
+            total: self.total * y.total,
             square: self.square * y.square,
         }
     }
 }
 
-/// Products on one window row's taps, split by the sign of their x weight, or the window's sums.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Lobes<V> {
-    pub(crate) positive: V,
-    pub(crate) negative: V,
-}
-
-impl<V: F32x8> Lobes<V> {
-    #[inline(always)]
-    pub(crate) fn zero<S: Isa<F32 = V>>(isa: S) -> Self {
-        Self {
-            positive: isa.splat_f32(0.0),
-            negative: isa.splat_f32(0.0),
-        }
-    }
-
-    /// `row` carried into these sums by its weight `wy`; a negative `wy` swaps the lobes.
-    #[inline(always)]
-    pub(super) fn add_row<S: Isa<F32 = V>>(&mut self, isa: S, row: Self, wy: f32) {
-        let (to_positive, to_negative) = if wy > 0.0 {
-            (row.positive, row.negative)
-        } else {
-            (row.negative, row.positive)
-        };
-        let wy = isa.splat_f32(wy);
-        self.positive = to_positive.mul_add(wy, self.positive);
-        self.negative = to_negative.mul_add(wy, self.negative);
-    }
-}
-
-/// One output pixel's window clipped to the source: its first in-bounds tap and the in-bounds
-/// weights on each axis.
+/// One output pixel's window clipped to the source.
 #[derive(Debug)]
 pub(crate) struct TapWindow<'a> {
-    first: USizeVec2,
-    wx: &'a [f32],
-    wy: &'a [f32],
+    taps: SourceTaps<'a>,
     wx_padded: &'a [f32],
     whole_x: &'a [f32],
     whole_y: &'a [f32],
 }
 
-const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
-
-/// The weights of one chunk of a window row, split by sign as the lobe sums take them.
+/// The in-bounds taps of a window: the first, and the weights on each axis.
 #[derive(Debug, Clone, Copy)]
-struct SignedLanes<V> {
-    all: V,
-    positive: V,
-    negative: V,
+pub(super) struct SourceTaps<'a> {
+    pub(super) first: USizeVec2,
+    pub(super) wx: &'a [f32],
+    pub(super) wy: &'a [f32],
 }
 
-impl<V: F32x8> SignedLanes<V> {
-    #[inline(always)]
-    fn load<S: Isa<F32 = V>>(isa: S, weights: &[f32]) -> Self {
-        let all = isa.load_f32_partial(weights);
-        let zero = isa.splat_f32(0.0);
-        Self {
-            all,
-            positive: all.max(zero),
-            negative: all.min(zero),
-        }
-    }
-}
-
+/// A run of taps on one axis cut to the source: taps `from..to` of the run land in it, the first
+/// at source coordinate `first`.
 #[derive(Debug, Clone, Copy)]
-struct Clip {
-    first: usize,
-    from: usize,
-    to: usize,
+pub(super) struct Clip {
+    pub(super) first: usize,
+    pub(super) from: usize,
+    pub(super) to: usize,
 }
 
 impl Clip {
-    /// `None` when no tap of `axis` lands in `[0, length)`.
+    /// `None` when none of the `count` taps from `start` lands in `[0, length)`.
+    #[inline(always)]
     #[expect(
         clippy::cast_sign_loss,
         reason = "both ends are clamped to the image, so they are non-negative"
     )]
-    fn of(axis: &TapAxis, length: usize) -> Option<Self> {
-        let start = i64::from(axis.start);
+    pub(super) fn of(start: i32, count: usize, length: usize) -> Option<Self> {
+        let start = i64::from(start);
         let from = (-start).max(0);
-        let to = (length as i64 - start).min(axis.weights().len() as i64);
+        let to = (length as i64 - start).min(count as i64);
         (from < to).then(|| Self {
             first: (start + from) as usize,
             from: from as usize,
@@ -198,197 +124,93 @@ impl Clip {
 impl<'a> TapWindow<'a> {
     /// The window of `x` and `y` in a `size` source; `None` when it misses the source on an axis.
     pub(crate) fn new(x: &'a TapAxis, y: &'a TapAxis, size: USize2) -> Option<Self> {
-        let clip_x = Clip::of(x, size.width)?;
-        let clip_y = Clip::of(y, size.height)?;
+        let clip_x = Clip::of(x.start, x.weights().len(), size.width)?;
+        let clip_y = Clip::of(y.start, y.weights().len(), size.height)?;
         Some(Self {
-            first: USizeVec2::new(clip_x.first, clip_y.first),
-            wx: &x.weights()[clip_x.from..clip_x.to],
-            wy: &y.weights()[clip_y.from..clip_y.to],
+            taps: SourceTaps {
+                first: USizeVec2::new(clip_x.first, clip_y.first),
+                wx: &x.weights()[clip_x.from..clip_x.to],
+                wy: &y.weights()[clip_y.from..clip_y.to],
+            },
             wx_padded: x.padded_from(clip_x.from),
             whole_x: x.weights(),
             whole_y: y.weights(),
         })
     }
 
-    pub(super) const fn is_clipped(&self) -> bool {
-        self.wx.len() < self.whole_x.len() || self.wy.len() < self.whole_y.len()
+    pub(super) const fn taps(&self) -> SourceTaps<'a> {
+        self.taps
     }
 
+    /// `Σ |L|` over the whole kernel, the taps outside the source included.
     pub(super) fn whole_magnitude(&self) -> f32 {
-        let magnitude = |weights: &[f32]| weights.iter().map(|weight| weight.abs()).sum::<f32>();
         magnitude(self.whole_x) * magnitude(self.whole_y)
     }
 
-    /// The weight sums when every in-bounds tap holds data ([`AxisSums::window`]).
+    /// The share of the whole kernel's magnitude on the taps in the source: 1 when all are.
+    pub(super) fn coverage(&self) -> f32 {
+        let inside = magnitude(self.taps.wx) * magnitude(self.taps.wy);
+        (inside / self.whole_magnitude()).min(1.0)
+    }
+
+    /// The weight sums of the in-bounds taps ([`AxisSums::window`]).
     pub(crate) fn weights(&self) -> WindowWeights {
-        AxisSums::of(self.wx).window(AxisSums::of(self.wy))
-    }
-
-    /// The weight sums over the taps that `validity` holds; with nulls the window is no longer a
-    /// product of its axes.
-    #[inline(always)]
-    pub(super) fn masked_weights<S: Isa>(&self, isa: S, validity: Validity<'_>) -> WindowWeights {
-        let mut lobes = Lobes::zero(isa);
-        let mut square = isa.splat_f32(0.0);
-        let head = self.head(isa);
-        let first = head.weights;
-        let first_square = first.all * first.all;
-        for (j, &wy) in self.wy.iter().enumerate() {
-            let row = self.row(validity.width, j);
-            let valid = head.valid(isa, validity, row);
-            let mut on_row = Lobes {
-                positive: valid * first.positive,
-                negative: valid * first.negative,
-            };
-            let mut on_square = valid * first_square;
-            for start in (F32_LANES..self.wx.len()).step_by(F32_LANES) {
-                let end = (start + F32_LANES).min(self.wx.len());
-                let lanes = SignedLanes::load(isa, &self.wx[start..end]);
-                let valid = validity.lanes(isa, row + start, end - start);
-                on_row.positive = valid.mul_add(lanes.positive, on_row.positive);
-                on_row.negative = valid.mul_add(lanes.negative, on_row.negative);
-                on_square = (valid * lanes.all).mul_add(lanes.all, on_square);
-            }
-            lobes.add_row(isa, on_row, wy);
-            square = on_square.mul_add(isa.splat_f32(wy * wy), square);
-        }
-        WindowWeights {
-            positive: lobes.positive.reduce_sum(),
-            negative: lobes.negative.reduce_sum(),
-            square: square.reduce_sum(),
-        }
+        AxisSums::of(self.taps.wx).window(AxisSums::of(self.taps.wy))
     }
 
     #[inline(always)]
-    pub(crate) fn total<S: Isa>(
-        &self,
-        isa: S,
-        plane: SourcePlane<'_>,
-        validity: Option<Validity<'_>>,
-    ) -> f32 {
-        let head = self.head(isa);
-        let first = head.weights.all;
-        let mut sum = isa.splat_f32(0.0);
-        for (j, &wy) in self.wy.iter().enumerate() {
-            let row = self.row(plane.width, j);
-            let values = head.load(isa, plane.pixels, row);
-            let mut on_row =
-                valid_only(isa, values, validity.map(|v| head.valid(isa, v, row))) * first;
-            for start in (F32_LANES..self.wx.len()).step_by(F32_LANES) {
-                let end = (start + F32_LANES).min(self.wx.len());
-                let values = isa.load_f32_partial(&plane.pixels[row + start..row + end]);
-                let valid = validity.map(|v| v.lanes(isa, row + start, end - start));
-                on_row = valid_only(isa, values, valid)
-                    .mul_add(isa.load_f32_partial(&self.wx[start..end]), on_row);
-            }
-            sum = on_row.mul_add(isa.splat_f32(wy), sum);
-        }
-        sum.reduce_sum()
-    }
-
-    #[inline(always)]
-    pub(super) fn lobe_sums<S: Isa>(
-        &self,
-        isa: S,
-        plane: SourcePlane<'_>,
-        validity: Option<Validity<'_>>,
-    ) -> LobeSums {
-        let zero = isa.splat_f32(0.0);
-        let mut lobes = Lobes::zero(isa);
-        let mut below_zero = zero;
-        let head = self.head(isa);
-        let first = head.weights;
-        for (j, &wy) in self.wy.iter().enumerate() {
-            let row = self.row(plane.width, j);
-            let values = valid_only(
-                isa,
-                head.load(isa, plane.pixels, row),
-                validity.map(|v| head.valid(isa, v, row)),
-            );
-            let light = values.max(zero);
-            let mut on_row = Lobes {
-                positive: light * first.positive,
-                negative: light * first.negative,
-            };
-            let mut on_below = (values - light) * first.all;
-            for start in (F32_LANES..self.wx.len()).step_by(F32_LANES) {
-                let end = (start + F32_LANES).min(self.wx.len());
-                let lanes = SignedLanes::load(isa, &self.wx[start..end]);
-                let values = valid_only(
-                    isa,
-                    isa.load_f32_partial(&plane.pixels[row + start..row + end]),
-                    validity.map(|v| v.lanes(isa, row + start, end - start)),
-                );
-                let light = values.max(zero);
-                on_row.positive = light.mul_add(lanes.positive, on_row.positive);
-                on_row.negative = light.mul_add(lanes.negative, on_row.negative);
-                on_below = (values - light).mul_add(lanes.all, on_below);
-            }
-            lobes.add_row(isa, on_row, wy);
-            below_zero = on_below.mul_add(isa.splat_f32(wy), below_zero);
-        }
-        LobeSums {
-            positive: lobes.positive.reduce_sum(),
-            negative: lobes.negative.reduce_sum(),
-            below_zero: below_zero.reduce_sum(),
-        }
-    }
-
-    /// The first vector of every row: its weights, and the mask that keeps it to the window.
-    #[inline(always)]
-    fn head<S: Isa>(&self, isa: S) -> Head<S::F32> {
-        let lanes = RowLanes::first(isa, self.wx.len().min(F32_LANES));
-        let weights = lanes.keep().keep(
+    pub(crate) fn total<S: Isa>(&self, isa: S, plane: SourcePlane<'_>) -> f32 {
+        let SourceTaps { wx, wy, .. } = self.taps;
+        let lanes = RowLanes::first(isa, wx.len().min(F32_LANES));
+        let first = lanes.keep().keep(
             isa.load_f32(
                 self.wx_padded[..F32_LANES]
                     .try_into()
                     .expect("an axis keeps a vector of slots past its weights"),
             ),
         );
-        let zero = isa.splat_f32(0.0);
-        Head {
-            weights: SignedLanes {
-                all: weights,
-                positive: weights.max(zero),
-                negative: weights.min(zero),
-            },
-            lanes,
+        let mut sum = isa.splat_f32(0.0);
+        for (j, &wy) in wy.iter().enumerate() {
+            let row = self.row(plane.width, j);
+            let mut on_row = lanes.load(isa, plane.pixels, row) * first;
+            for start in (F32_LANES..wx.len()).step_by(F32_LANES) {
+                let end = (start + F32_LANES).min(wx.len());
+                on_row = isa
+                    .load_f32_partial(&plane.pixels[row + start..row + end])
+                    .mul_add(isa.load_f32_partial(&wx[start..end]), on_row);
+            }
+            sum = on_row.mul_add(isa.splat_f32(wy), sum);
         }
+        sum.reduce_sum()
+    }
+
+    /// The carried flags of every tap with nonzero weight.
+    pub(super) fn carried(&self, flagged: &FlaggedSources<'_>) -> QualityFlags {
+        let weighed = |weights: &'a [f32]| {
+            weights
+                .iter()
+                .enumerate()
+                .filter(|&(_, &weight)| weight != 0.0)
+                .map(|(tap, _)| tap)
+        };
+        let mut carried = QualityFlags::default();
+        for j in weighed(self.taps.wy) {
+            let row = self.row(flagged.width(), j);
+            for i in weighed(self.taps.wx) {
+                carried = carried.union(flagged.carried_at(row + i));
+            }
+        }
+        carried
     }
 
     #[inline(always)]
     const fn row(&self, width: usize, j: usize) -> usize {
-        (self.first.y + j) * width + self.first.x
+        (self.taps.first.y + j) * width + self.taps.first.x
     }
 }
 
-/// `values` where `valid` holds data, zero elsewhere. Selected, not multiplied, so a NaN under an
-/// excluded tap never reaches a sum; `values` whole for a source that excludes none.
-#[inline(always)]
-fn valid_only<S: Isa>(isa: S, values: S::F32, valid: Option<S::F32>) -> S::F32 {
-    match valid {
-        Some(valid) => valid.lanes_gt(isa.splat_f32(0.0)).keep(values),
-        None => values,
-    }
-}
-
-/// [`TapWindow::head`]: the weights of a row's first vector, split by sign, and their lanes.
-#[derive(Debug, Clone, Copy)]
-struct Head<V: F32x8> {
-    weights: SignedLanes<V>,
-    lanes: RowLanes<V>,
-}
-
-impl<V: F32x8> Head<V> {
-    #[inline(always)]
-    fn load<S: Isa<F32 = V>>(self, isa: S, pixels: &[f32], row: usize) -> V {
-        self.lanes.load(isa, pixels, row)
-    }
-
-    #[inline(always)]
-    fn valid<S: Isa<F32 = V>>(self, isa: S, validity: Validity<'_>, row: usize) -> V {
-        validity.lanes(isa, row, self.lanes.count)
-    }
+fn magnitude(weights: &[f32]) -> f32 {
+    weights.iter().map(|weight| weight.abs()).sum()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -418,6 +240,17 @@ impl<V: F32x8> RowLanes<V> {
                 .keep(isa.load_f32(whole.try_into().expect("a slice of a vector's length"))),
             None => isa.load_f32_partial(&pixels[row..row + self.count]),
         }
+    }
+
+    /// Which of the window's lanes hold a measurement in the row starting at `row`.
+    #[inline(always)]
+    pub(super) fn valid<S: Isa<F32 = V>>(
+        self,
+        isa: S,
+        validity: Validity<'_>,
+        row: usize,
+    ) -> V::Mask {
+        validity.lanes(isa, row, self.count)
     }
 
     pub(crate) const fn keep(self) -> V::Mask {

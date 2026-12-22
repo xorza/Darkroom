@@ -14,7 +14,7 @@ use crate::image::metadata::bg_split::BgSplit;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::internals::images::mono_image;
 use crate::registration::resample::source_image::SourceImage;
-use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
+use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
@@ -124,12 +124,12 @@ fn a_null_is_reconstructed_from_its_surviving_taps_rather_than_smeared() {
     let fixture = NullFixture::new(desc, 8 * 16 + 8);
     let transform = WarpTransform::from(Transform::translation(DVec2::new(0.5, 0.5)));
 
-    // Without the clamp, which would hide the control's fill under a negative lobe.
+    // Kept, as the floor would hide the control's fill under a negative lobe.
     let tolerance = TOL;
     for method in InterpolationMethod::ALL {
         let params = WarpConfig {
             method,
-            clamping_threshold: None,
+            ringing: Ringing::Kept,
         };
         let masked = params.warp(&fixture.declared, &transform);
         let plain = params.warp(&fixture.undeclared, &transform);
@@ -379,6 +379,7 @@ fn assert_bitwise(actual: &[f32], expected: &[f32], method: InterpolationMethod)
 }
 
 mod plane;
+mod star;
 
 /// A flag that says the value measures nothing leaves its pixel out of the interpolation as a null
 /// does: the warp of a frame whose one flagged pixel holds a fill is, bit for bit, the warp with

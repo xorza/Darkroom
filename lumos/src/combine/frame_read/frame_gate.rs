@@ -37,6 +37,8 @@ pub(crate) struct GateSample {
     /// The factor that multiplies the frame's weight in the mean: 1 but for a drizzled frame,
     /// whose drops weigh what they deposited there.
     pub(crate) weight: f32,
+    /// [`PixelCoverage::well_supported`]; a frame that is not interpolated always is.
+    pub(crate) well_supported: bool,
 }
 
 impl<'a> FrameGate<'a> {
@@ -79,21 +81,27 @@ impl<'a> FrameGate<'a> {
         let whole = |confidence| GateSample {
             confidence,
             weight: 1.0,
+            well_supported: true,
         };
         match self {
             Self::Everywhere => Some(whole(1.0)),
             Self::Planes {
                 coverage,
                 confidence,
-            } => PixelCoverage::new(coverage[idx])
-                .contributes()
-                .then(|| whole(confidence[idx])),
+            } => {
+                let coverage = PixelCoverage::new(coverage[idx]);
+                coverage.contributes().then(|| GateSample {
+                    well_supported: coverage.well_supported(),
+                    ..whole(confidence[idx])
+                })
+            }
             Self::Mask { flags, excluded } => {
                 (!QualityFlags::from_byte(flags[idx]).intersects(*excluded)).then(|| whole(1.0))
             }
             Self::Drizzled { weight, confidence } => (weight[idx] > 0.0).then(|| GateSample {
                 confidence: confidence[idx],
                 weight: weight[idx],
+                well_supported: true,
             }),
         }
     }

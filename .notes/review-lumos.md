@@ -145,33 +145,6 @@ pub enum Weighting { Equal, Noise, /** `1/((g·σ)²·FWHM)` */ PointSource }
 - The rebase composes each norm with the inverse of the least noisy frame's, so that frame passes unchanged, as today.
   The result of two quadratics is a quadratic: `gain/g₀`, `(background − background₀)/g₀`.
 
-### Warp
-
-```rust
-// registration/resample/warp_config.rs
-pub struct WarpConfig { pub method: InterpolationMethod, pub ringing: Ringing }
-#[derive(Default)]
-pub enum Ringing {
-    /// A sample is never below the least valid tap of the 4 × 4 around it, widened by the stretch.
-    #[default] Floored,
-    Kept,
-}
-// registration/resample/warp_kernel/phase_table.rs
-/// The kernel's weights at 4097 phases with their sums; for a reach of eight taps or fewer.
-pub(super) struct PhaseTable { first: i32, count: usize, rows: Vec<[f32; 8]>, sums: Vec<f32> }
-// registration/resample/filled_window.rs
-/// One pixel's two-dimensional weights with each excluded tap's moved onto its neighbours. Kept in
-/// `RowScratch` and refilled a pixel, as a stretched kernel has no fixed width.
-pub(super) struct FilledWindow { first: USizeVec2, size: USizeVec2, weights: Vec<f32> }
-impl FilledWindow { pub(super) fn confidence(&self) -> f32; } // (ΣW)²/ΣW²
-// combine/pixel_coverage.rs
-impl PixelCoverage { pub(super) const WELL_SUPPORTED: f32 = 0.9; pub(crate) fn well_supported(self) -> bool; }
-```
-
-Removed: `ClampingThreshold`, `RingingClamp`, `LobeSums`, `LobeWeights`. A flagged tap `b` with
-four valid neighbours on an axis takes `(4f(−1) + 4f(1) − f(−2) − f(2))/6`; with the nearest two, their
-mean; usable axes average; with none it is dropped as today. No flagged value enters a sum.
-
 ### Combine
 
 ```rust
@@ -228,7 +201,6 @@ pub struct CombineReport {
   `max(1, robust spread of those)`. With one σ for all samples it is today's band.
 - A saturated sample leaves only when it lies at or below the weighted mean of the unflagged ones.
   Above it, it stays as a lower bound and the pixel is flagged.
-- A sample that is not `well_supported` leaves while `min_survivors` better ones remain.
 - The combine hands its workers bands of at least 16 rows, not single rows, so the two halo medians of a band cost at most
   an eighth more sorts.
 - In `BatchClip`, lanes of equal count take the MAD as the windowed minimum `minᵢ max(c − vᵢ, vᵢ₊ᵣ − c)`, others by a second
@@ -659,7 +631,7 @@ combine/          + combined.rs, pixel_samples.rs (from reducer/)
   rejection/      + batch/{mod.rs, sort_network.rs, simd.rs}     − linear_fit_clip_config.rs
   stack_config/   + trail_growth.rs
 registration/     + chance.rs
-  resample/       + filled_window.rs, output_frame.rs, warp_kernel/phase_table.rs − ringing_clamp/
+  resample/       + output_frame.rs
 star_detection/centroid/  + clipped_centre.rs
 calibration/cosmic_ray/   + star_gate.rs
 calibration/subtraction/  + without_bias (from calibration_masters/)
@@ -701,14 +673,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   `WarpResult`, and other sets in `StoredFrame`s; `FrameChunk` already is that view for the combine. Refused: storing a light before its fit.
 - **Star photometry covers the whole catalog.** The final fit matches nearly every star anyway, and one index then
   serves both. Refused: measuring matched stars alone, which in one pass needs the reference measured before any match is known.
-- **Ringing is floored, not judged by its lobes.** Refused: PixInsight's lobe ratio
-  ([interpolation](https://pixinsight.com/doc/docs/InterpolationAlgorithms/InterpolationAlgorithms.html)), which
-  lifts star wings by up to 6 % and whose own page says "clamping is not free" and tabulates its flux error; no
-  floor, as SWarp (`swarp/src/interpolate.c`) and LSST, which leaves dark rings at clipped stars. The floor's
-  form is this review's own.
-- **A flagged tap is filled from its neighbours.** *Changes the rule in `flagged_sources.rs`.* A signed
-  kernel needs a value at each tap, so LSST interpolates its bad pixels before a warp
-  (`ip_isr/python/lsst/ip/isr/isrTask.py:1774`). Dropping stays right for drizzle, where a pixel is one drop.
 - **The rejection's band widens with the image's structure**, as DrizCR's tolerance has a derivative
   term (`drizzlepac/drizzlepac/drizCR.py`). Clipping single pixels "will tend to reject pixels in the cores of stars on the
   best-seeing exposures", even at 10σ (Bosch et al. 2018, quoted in [arXiv:2209.09253](https://arxiv.org/abs/2209.09253), §1). Refused: a noise share
@@ -791,7 +755,6 @@ Each is rewritten there by the batch named.
 - *A position σ the catalogs miss is an excess variance*: the same condition in closed form, `max(0, median(d²/(2 ln 2) − v))`, as `d²/(v + e) > 2 ln 2` exactly when `d²/(2 ln 2) − v > e` (4).
 - *`Auto` under SIP*: its orders start at 2, each from the last fit (9).
 - *A dark-scale fit replaces the exposure ratio*: the same rule, its error in the sandwich form (7).
-- The doc of `flagged_sources.rs`: an excluded tap is filled, not dropped (2).
 
 # Outcomes
 
@@ -802,6 +765,11 @@ Each is rewritten there by the batch named.
   5 % bound.
 - Batch 1, `lever_gain`: the median ratio replaces the Deming fit, but a drizzled set's pairwise route is a case of `PairFit` rather than kept as
   `PerChannelNorms`, whose choice between the routes is one function now. Batch 12 deletes both.
+- Batch 2, `PhaseTable`: it holds no sums and serves the Lanczos kernels alone. A line between two rows would add 1.2e-6 to a bicubic weight,
+  which is cheap from its formula, and the sums of the weights read cost less than their precision is worth. A run of 12 lights under a memory cap
+  took 13.9 and 14.8 s with it, 15.6 and 16.2 s without, at the same peak.
+- Batch 2, `FilledWindow`: the bilinear fallback fills its flagged taps too, as each filled tap samples no noisier than a pixel. `CutWindow` joins it
+  and `TapWindow`.
 
 ## Declined
 
@@ -812,18 +780,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 2: the warp
-
-`registration/resample`, `combine/{pixel_coverage, frame_read}`, `lens/src/astro/config`. Moves every registered snapshot.
-
-- [ ] `ringing_clamp/mod.rs:58`: the clamp adds up to 6 % flux to faint-sky stars. `WarpConfig::ringing` with the floor; delete the clamp and its types.
-  Tests: `warp(a·f + b) = a·warp(f) + b` within rounding for a in {0.01, 1, 100}, b in {0, 1}; FWHM 2.5 at sky 0 and a tenth of the peak: flux within 0.05 %; a clipped star never reads below the sky.
-- [ ] `flagged_sources.rs`, `tap_window.rs`: a dropped tap costs 3 to 15 % of a star's peak. `FilledWindow` in the masked path. Tests: a
-  quadratic field with one flagged pixel equals the unflagged result; a flagged NaN never enters.
-- [ ] `pixel_coverage.rs:24`: a guess enters at full weight. Add `WELL_SUPPORTED`, left out through `leave_out_flagged`. Tests: five frames, one at coverage 0.5: left out; three: kept.
-- [ ] `warp_kernel/mod.rs`: 32 table reads and six reductions a pixel depend on the phase alone. `PhaseTable`, once a warp, for speed alone: last in this batch, and kept only if a whole run gains. The prototype was 1.3 to 2.1 times faster on one thread, but on four threads it was twice as fast at 45°, within 14 % near 0°, 90° and 180°, and up to 10 % slower on a warp with scale 1.05. In a whole run it used memory without bound and never finished, cause not found, so its gain there is unknown. Build the table once an owner, assert its size, and measure under a memory limit. The bit-identity tests of each tier extend to it.
-- [ ] `frame_sampler/mod.rs:180` pass `SampleMethod`, not a struct of it; one `LANE_IDX`; `SourcePos::clamped_to_centers`' doc names its real caller.
 
 ## Batch 3: the run chooses well and says what it did
 
