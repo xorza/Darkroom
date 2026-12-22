@@ -17,6 +17,7 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::fnv1a;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_facts::FrameFacts;
 use crate::frame::frame_stats::FrameStats;
@@ -30,7 +31,6 @@ use crate::image::flat_gain::gain_key::GainKey;
 use crate::image::flat_gain::{FlatGain, GainGrid};
 use crate::image::frame_desc;
 use crate::image::metadata::image_metadata::ImageMetadata;
-use crate::io::decoder::fnv1a;
 use common::USize2;
 
 /// The commit layout pin: the digest of a fixed [`Commit`] as bitcode, checked by

@@ -47,7 +47,7 @@ source extraction, error bars.
   from `open`. Tests decode from bytes. Refused: paths
   through the codecs, which tie every test to a temporary file.
 - **A path-taking entry point stays a method of its config**, as
-  `StackConfig::stack_paths`: the frame cache reads files for it either way.
+  `StackConfig::stack_paths`: `ingest`'s `FileSet` reads its files either way.
   Refused: moving these entry points into `pipeline`, which needs free fns or a
   type of its own for them.
 
@@ -65,6 +65,13 @@ source extraction, error bars.
 - **`DecodeConfig` is the one statement of how a file decodes**: `LoadCtx`, `IngestConfig`, the
   decode cache's key and a master's key all read it, and each key digests it whole, so a new option
   keys both caches by construction.
+- **A checked configuration is a type**: a run starts from `Combiner::checked` or
+  `Registrar::checked`, so none starts on settings nobody validated and none are validated twice
+  ([C-VALIDATE](https://rust-lang.github.io/api-guidelines/dependability.html)). Refused: a run
+  that borrows the settings and counts its frames, as the pipeline and the drizzle need them
+  checked before they know how many frames survive.
+- **A format is matched in its decoder**, `CfaDecoder` or `LinearDecoder`, and `LoadCtx::cfa` and
+  `LoadCtx::linear` call them. Refused: the match in `LoadCtx`, a second route to each decode.
 - **`ImageError` is a path and its `LoadError`**: one case per decoder, its own error kept whole,
   and the outcomes a caller tells apart whichever decoder met them — a cancel, a refusal as
   scientific input, nulls the policy refuses — one case each.
@@ -104,11 +111,14 @@ source extraction, error bars.
   where none did — as PixInsight accepts its scale on a noise criterion
   ([master frames](https://pixinsight.com/tutorials/master-frames/)). Refused: a pixel count as the
   gate.
-- **A master cache keys by what lumos composes**: `MasterKey`, one blake3 digest of the
-  versions of the decode and of the master stack, the decode options, the role, each frame's name
-  and identity, and the subtracted masters' keys, read before the stack. The cache is a
-  `&dyn MasterCache` that never fails a build — a miss on load, a warning on store — as Siril's and
-  PixInsight's process containers keep masters by their inputs.
+- **A master cache keys by what lumos composes**: `MasterKey`, one blake3 digest of the versions
+  of the decode and of the master stack, the decode options, the role, each frame's name and
+  identity, and the subtracted masters' keys, read before the stack. Refused: an FNV-1a digest of
+  the settings within it, a second hash; FNV-1a stays where a `const` needs a digest. The cache is
+  a `&dyn MasterCache` that never fails a build — a miss on load, a warning on store — as Siril's
+  and PixInsight's process containers keep masters by their inputs.
+- **An empty role is decided once**, in `MasterBuild`, and `MasterStack` always returns a master
+  ([push ifs up](https://matklad.github.io/2023/11/15/push-ifs-up-and-fors-down.html)).
 - **The cosmic-ray pass is an option of the calibrated lights**, so linear lights cannot ask for
   it, and a worker keeps its `CosmicRayDetector`'s planes from one light to the next.
 
@@ -173,8 +183,23 @@ source extraction, error bars.
 - **`RunShape` lives in `frame_store`**: it joins a plan to the storage the run writes, and in
   `memory` it would make the two depend on each other.
 
-## Ownership kept
+## Ownership
 
+- **One stored frame, one struct**, `StoredFrame`, with its image's descriptor and metadata, and a
+  set reads its shape and metadata off its frames. Refused: dropping the metadata to save a small
+  header a frame, which forces a second type beside it; a context beside the frames that states
+  both again, which can disagree with them.
+- **`FileSet` is `ingest`'s**: the store knows planes, tiers and the decode cache, not how a run is
+  configured. Refused: `FileSet` in the store with its settings passed in, which leaves run logic
+  there.
+- **Workers return counts, they do not share them.** A light carries its own outcome out of the
+  parallel loop by value, as rayon's `map` and `collect` gather
+  ([`ParallelIterator`](https://docs.rs/rayon/latest/rayon/iter/trait.ParallelIterator.html)).
+  Refused: atomics the workers share, right but a side channel the report depends on.
+- **Kept apart, each looked at for a merge**: `ScratchPool`, which leases buffers to threads, and
+  `Recycled`, which keeps one `Vec`'s allocation; `Subtractor`, `Subtraction` and
+  `MasterSubtraction`, a master in its role, its fit to one frame and the check over a stack;
+  `FrameStep`, as the combine must not name calibration.
 - **The scratch pool's leases own a share of it** (`Arc` with a generation), so a stage keeps them
   in the structs it hands the next one; its owner alone reshapes it, and a stale or reshaped lease
   is dropped on return. Refused: a lease that borrows its pool, a lifetime on every detection

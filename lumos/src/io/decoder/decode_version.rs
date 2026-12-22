@@ -1,7 +1,7 @@
 //! [`DECODE_VERSION`]: the version of every decode a frame cache can hold, derived from the
 //! references the characterization tests compare those decodes with.
 
-use crate::io::decoder::fnv1a;
+use crate::fnv1a;
 
 /// The decode version every cache key carries: a hash of the reference of each decode a frame
 /// cache can hold and of its kept statistics (see `internals::characterization`). A decode that

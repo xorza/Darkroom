@@ -4,7 +4,7 @@
 use glam::DVec2;
 
 use crate::registration::error::{RegistrationCatalog, RegistrationError, StarField};
-use crate::registration::register::median_fwhm;
+use crate::registration::prepared_pair::median_fwhm;
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::star_detection::star::Star;

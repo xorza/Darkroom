@@ -42,6 +42,7 @@ mod combine;
 mod config_field;
 mod drizzle;
 mod error;
+mod fnv1a;
 mod frame;
 mod frame_store;
 mod image;
@@ -60,13 +61,12 @@ mod stack_product;
 mod star_detection;
 mod unsafe_send_ptr;
 
-pub use calibration::bundle::error::{BundleError, DefectTableError};
-pub use calibration::cosmic_ray::cosmic_ray_config::{CosmicRayConfig, NoiseEstimation};
-pub use calibration::cosmic_ray::error::CosmicRayError;
-pub use calibration::error::{
-    CalibrationError, MasterBuildError, MasterMismatch, MasterStackError, SubtractionError,
-};
 pub use error::InvalidConfigField;
+
+pub use progress::progress_callback::ProgressCallback;
+pub use progress::progress_monitor::ProgressMonitor;
+pub use progress::stacking_progress::{StackingProgress, StackingStage};
+
 pub use image::cfa::bayer_pattern::BayerPattern;
 pub use image::cfa::cfa_color::CfaColor;
 pub use image::cfa::cfa_image::CfaImage;
@@ -76,6 +76,7 @@ pub use image::cfa::mosaic::Mosaic;
 pub use image::cfa::mosaic_plane::MosaicPlane;
 pub use image::cfa::xtrans_pattern::XTransPattern;
 pub use image::error::{FrameDescError, FrameDimensionMismatch, XTransPatternError};
+pub use image::flags::flag_counts::FlagCounts;
 pub use image::flags::pixel_flags::PixelFlags;
 pub use image::flags::quality_flags::QualityFlags;
 pub use image::flat_gain::FlatGain;
@@ -100,6 +101,12 @@ pub use image::metadata::sample_domain::{DomainMap, Pedestal, SampleDomain, Scal
 pub use image::metadata::temperature_difference::TemperatureDifference;
 pub use image::metadata::temperature_source::TemperatureSource;
 pub use image::metadata::unverified_conditions::UnverifiedConditions;
+pub use image::quality_map::QualityMap;
+
+pub use frame::capture_condition::CaptureCondition;
+pub use frame::error::{ConditionMismatch, SettingMismatch};
+pub use frame::frame_plane::FramePlane;
+
 pub use io::decode_config::DecodeConfig;
 pub use io::error::{ImageError, LoadError, RasterLoadError, ScientificRefusal, WriteError};
 pub use io::fits::error::{FitsAllocation, FitsLoadError, FitsRefusal};
@@ -113,18 +120,20 @@ pub use io::load_ctx::LoadCtx;
 pub use io::null_policy::{NullPolicy, NullSamples};
 pub use io::raw::error::{BlackLevelError, RawError, RawScanError};
 pub use io::raw::raw_files::raw_files;
-pub use stack_product::fits::error::{ProductError, ProductRefusal};
 
-pub use calibration::calibration_component::CalibrationComponent;
-pub use calibration::calibration_masters::CalibrationMasters;
-pub use calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
-pub use calibration::calibration_set::CalibrationSet;
-pub use calibration::dark_scale::{DarkScale, DarkScaleSource};
-pub use calibration::defect_map::defect_summary::{ColorDefects, ColorShares, DefectSummary};
-pub use calibration::defect_map::sigma_threshold::SigmaThreshold;
-pub use calibration::master_build::MastersConfig;
-pub use calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
-pub use calibration::master_role::MasterRole;
+pub use frame_store::error::FrameStoreError;
+
+pub use stack_product::StackProduct;
+pub use stack_product::coverage::Coverage;
+pub use stack_product::fits::error::{ProductError, ProductRefusal};
+pub use stack_product::quality_planes::QualityPlanes;
+pub use stack_product::run_report::{
+    CalibrationReport, CombineReport, DrizzleReport, MemoryReport, RunReport,
+};
+pub use stack_product::weight_plane::{WeightKind, WeightPlane};
+
+pub use ingest::error::AdmissionError;
+pub use ingest::ingest_config::IngestConfig;
 
 pub use star_detection::roundness::Roundness;
 pub use star_detection::star::Star;
@@ -143,6 +152,23 @@ pub use star_detection::star_detector::detection_result::{
     DetectionDiagnostics, DetectionResult, FwhmSource, QualityFilterDiagnostics,
 };
 
+pub use image_ops::color_calibration::neutralize_bg::NeutralizeBg;
+pub use image_ops::color_calibration::scnr::{Scnr, ScnrProtection};
+pub use image_ops::denoise::{Denoise, Threshold};
+#[cfg(feature = "ml")]
+pub use image_ops::error::MlError;
+pub use image_ops::error::{AutoStretch, OpError};
+pub use image_ops::extract_bg::{BgMode, ExtractBg};
+pub use image_ops::hdr::Hdr;
+pub use image_ops::local_contrast::LocalContrast;
+#[cfg(feature = "ml")]
+pub use image_ops::ml::backend::OnnxModel;
+#[cfg(feature = "ml")]
+pub use image_ops::ml::ml_denoise::MlDenoise;
+#[cfg(feature = "ml")]
+pub use image_ops::ml::remove_stars::{RemoveStars, StarRemovalResult};
+pub use image_ops::stretch::{ColorMode, Stretch, StretchMethod};
+
 pub use registration::distortion::sip::sip_order::SipOrder;
 pub use registration::distortion::sip::{SipConfig, SipPolynomial};
 pub use registration::error::{
@@ -150,7 +176,8 @@ pub use registration::error::{
 };
 pub use registration::match_idxs::MatchIdxs;
 pub use registration::ransac::ransac_config::{RansacConfig, ScaleRange};
-pub use registration::registrar::{ReferenceCatalog, Registrar};
+pub use registration::reference_catalog::ReferenceCatalog;
+pub use registration::registrar::Registrar;
 pub use registration::registration_config::{
     MAX_STARS, RegistrationConfig, RegistrationMatchingConfig,
 };
@@ -180,24 +207,28 @@ pub use combine::stack_config::combine::Combine;
 pub use combine::stack_config::small_n::{Fallback, SmallN};
 pub use combine::stack_config::weighting::Weighting;
 pub use combine::stack_frame::StackFrame;
-pub use frame::capture_condition::CaptureCondition;
-pub use frame::error::{ConditionMismatch, SettingMismatch};
-pub use frame::frame_plane::FramePlane;
-pub use frame_store::error::FrameStoreError;
-pub use image::flags::flag_counts::FlagCounts;
-pub use image::flags::quality_map::QualityMap;
-pub use ingest::error::AdmissionError;
-pub use ingest::ingest_config::IngestConfig;
-pub use progress::progress_callback::ProgressCallback;
-pub use progress::progress_monitor::ProgressMonitor;
-pub use progress::stacking_progress::{StackingProgress, StackingStage};
-pub use stack_product::StackProduct;
-pub use stack_product::coverage::Coverage;
-pub use stack_product::quality_planes::QualityPlanes;
-pub use stack_product::run_report::{
-    CalibrationReport, CombineReport, DrizzleReport, MemoryReport, RunReport,
+
+pub use calibration::bundle::error::{BundleError, DefectTableError};
+pub use calibration::calibration_component::CalibrationComponent;
+pub use calibration::calibration_masters::CalibrationMasters;
+pub use calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
+pub use calibration::calibration_set::CalibrationSet;
+pub use calibration::cosmic_ray::cosmic_ray_config::{CosmicRayConfig, NoiseEstimation};
+pub use calibration::cosmic_ray::error::CosmicRayError;
+pub use calibration::dark_scale::{DarkScale, DarkScaleSource};
+pub use calibration::defect_map::defect_summary::{ColorDefects, ColorShares, DefectSummary};
+pub use calibration::defect_map::sigma_threshold::SigmaThreshold;
+pub use calibration::error::{
+    CalibrationError, MasterBuildError, MasterMismatch, MasterStackError, SubtractionError,
 };
-pub use stack_product::weight_plane::{WeightKind, WeightPlane};
+pub use calibration::master_build::MastersConfig;
+pub use calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
+pub use calibration::master_role::MasterRole;
+
+pub use drizzle::drizzle_config::DrizzleConfig;
+pub use drizzle::drizzle_frame::DrizzleFrame;
+pub use drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
+pub use drizzle::error::DrizzleError;
 
 pub use pipeline::align_stack_config::AlignStackConfig;
 pub use pipeline::align_stack_result::{AlignStackResult, LightOutcome};
@@ -205,35 +236,6 @@ pub use pipeline::calibrated_lights::CalibratedLights;
 pub use pipeline::error::{AlignStackConfigError, AlignStackError};
 pub use pipeline::frame_registration::FrameRegistration;
 pub use pipeline::reference::Reference;
-
-pub use drizzle::drizzle_config::DrizzleConfig;
-pub use drizzle::drizzle_frame::DrizzleFrame;
-pub use drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
-pub use drizzle::error::DrizzleError;
-
-pub use image_ops::stretch::{ColorMode, Stretch, StretchMethod};
-
-pub use image_ops::color_calibration::neutralize_bg::NeutralizeBg;
-pub use image_ops::color_calibration::scnr::{Scnr, ScnrProtection};
-
-pub use image_ops::extract_bg::{BgMode, ExtractBg};
-
-pub use image_ops::denoise::{Denoise, Threshold};
-
-pub use image_ops::local_contrast::LocalContrast;
-
-pub use image_ops::hdr::Hdr;
-
-pub use image_ops::error::{AutoStretch, OpError};
-
-#[cfg(feature = "ml")]
-pub use image_ops::error::MlError;
-#[cfg(feature = "ml")]
-pub use image_ops::ml::backend::OnnxModel;
-#[cfg(feature = "ml")]
-pub use image_ops::ml::ml_denoise::MlDenoise;
-#[cfg(feature = "ml")]
-pub use image_ops::ml::remove_stars::{RemoveStars, StarRemovalResult};
 
 #[cfg(feature = "internals")]
 pub mod bench;

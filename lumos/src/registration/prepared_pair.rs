@@ -4,14 +4,13 @@
 use std::time::Instant;
 
 use crate::math::statistics;
-use crate::registration::error::{RegistrationCatalog, RegistrationError, StarField};
+use crate::registration::error::{RegistrationCatalog, RegistrationError};
 use crate::registration::final_fit::fit_catalogs::FitCatalogs;
 use crate::registration::kd_tree::KdTree;
 use crate::registration::model_search::ModelSearch;
 use crate::registration::point_pairs::PointPairs;
 use crate::registration::ransac::RansacEstimator;
-use crate::registration::registrar::ReferenceCatalog;
-use crate::registration::registration_config::RegistrationConfig;
+use crate::registration::reference_catalog::{self, ReferenceCatalog};
 use crate::registration::registration_result::RegistrationResult;
 use crate::registration::triangle::voting::PointMatch;
 use crate::registration::tuning;
@@ -38,7 +37,11 @@ impl<'a> PreparedPair<'a> {
         reference: &'a ReferenceCatalog<'a>,
         target: &[Star],
     ) -> Result<Self, RegistrationError> {
-        let target_tree = check_catalog(reference.config(), target, RegistrationCatalog::Target)?;
+        let target_tree = reference_catalog::check_catalog(
+            reference.config(),
+            target,
+            RegistrationCatalog::Target,
+        )?;
         Ok(Self {
             reference,
             max_sigma: tuning::max_sigma_from_fwhm(median_fwhm(reference.stars(), target)),
@@ -111,88 +114,6 @@ impl<'a> PreparedPair<'a> {
     }
 }
 
-/// `stars` checked as `catalog` under `config`: every star readable, as many stars and unsaturated
-/// stars as the gates ask. Returns its brightest `max_stars` as the tree triangle matching forms
-/// its triangles over and RANSAC samples matches from.
-pub(super) fn check_catalog(
-    config: &RegistrationConfig,
-    stars: &[Star],
-    catalog: RegistrationCatalog,
-) -> Result<KdTree, RegistrationError> {
-    validate_catalog(stars, catalog)?;
-    let required = config.model.required_stars();
-    if stars.len() < required {
-        return Err(RegistrationError::TooFewStars {
-            catalog,
-            found: stars.len(),
-            required,
-        });
-    }
-    // The final fit reads no saturated star, so each catalog needs as many unsaturated ones as the
-    // fit needs pairs.
-    let usable = stars.iter().filter(|star| !star.saturated).count();
-    if usable < config.matching.min_matches {
-        return Err(RegistrationError::TooFewUnsaturatedStars {
-            catalog,
-            found: usable,
-            required: config.matching.min_matches,
-        });
-    }
-    Ok(KdTree::build(
-        brightest_idxs(stars, config.matching.max_stars)
-            .into_iter()
-            .map(|idx| stars[idx].pos)
-            .collect(),
-    )
-    .expect("the star gates leave at least three stars in each set"))
-}
-
-/// Every star of `catalog` is readable by registration: a finite position and FWHM, and a finite,
-/// positive position σ. The other measurements are not read.
-fn validate_catalog(stars: &[Star], catalog: RegistrationCatalog) -> Result<(), RegistrationError> {
-    for (idx, star) in stars.iter().enumerate() {
-        if !star.pos.x.is_finite() || !star.pos.y.is_finite() {
-            return Err(RegistrationError::InvalidStarPos {
-                catalog,
-                idx,
-                pos: star.pos,
-            });
-        }
-        let fields = [
-            (StarField::Fwhm, f64::from(star.fwhm), star.fwhm.is_finite()),
-            (
-                StarField::PosSigma,
-                star.pos_sigma,
-                star.pos_sigma.is_finite() && star.pos_sigma > 0.0,
-            ),
-        ];
-        if let Some(&(field, value, _)) = fields.iter().find(|(_, _, valid)| !valid) {
-            return Err(RegistrationError::InvalidStarField {
-                catalog,
-                idx,
-                field,
-                value,
-            });
-        }
-    }
-    Ok(())
-}
-
-/// The indices of the `count` brightest of `stars` by flux, ties to the earlier, in input order: a
-/// selection in `O(n)`, so a catalog in any order matches by its brightest stars, and one sorted
-/// brightest first keeps its order.
-fn brightest_idxs(stars: &[Star], count: usize) -> Vec<usize> {
-    let mut idxs: Vec<usize> = (0..stars.len()).collect();
-    if count < stars.len() {
-        idxs.select_nth_unstable_by(count, |&a, &b| {
-            stars[b].flux.total_cmp(&stars[a].flux).then(a.cmp(&b))
-        });
-        idxs.truncate(count);
-        idxs.sort_unstable();
-    }
-    idxs
-}
-
 /// The median FWHM over both catalogs' unsaturated stars, whose width is the seeing's; over every
 /// star where all are saturated.
 pub(super) fn median_fwhm(ref_stars: &[Star], target_stars: &[Star]) -> f64 {
@@ -206,33 +127,11 @@ pub(super) fn median_fwhm(ref_stars: &[Star], target_stars: &[Star]) -> f64 {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    use crate::registration::register::PreparedPair;
+    use crate::registration::prepared_pair::PreparedPair;
 
     impl PreparedPair<'_> {
         pub(crate) const fn max_sigma(&self) -> f64 {
             self.max_sigma
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use glam::DVec2;
-
-    use crate::registration::register::brightest_idxs;
-    use crate::star_detection::star::Star;
-
-    /// The brightest stars by flux, in input order whatever order the catalog came in: of fluxes
-    /// 1, 5, 3, 5, 2, the two brightest are the 5s at 1 and 3, the three brightest add the 3 at 2,
-    /// and a count past the catalog takes it whole.
-    #[test]
-    fn the_brightest_stars_are_selected_in_input_order() {
-        let stars: Vec<Star> = [1.0, 5.0, 3.0, 5.0, 2.0]
-            .into_iter()
-            .map(|flux| Star::at(DVec2::ZERO).with_flux(flux))
-            .collect();
-        assert_eq!(brightest_idxs(&stars, 2), [1, 3]);
-        assert_eq!(brightest_idxs(&stars, 3), [1, 2, 3]);
-        assert_eq!(brightest_idxs(&stars, 9), [0, 1, 2, 3, 4]);
     }
 }

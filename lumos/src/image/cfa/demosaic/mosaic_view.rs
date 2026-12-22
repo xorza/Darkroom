@@ -13,14 +13,10 @@ use common::{Buffer2, CancelToken, PerWorker, par};
 use rayon::prelude::*;
 
 use crate::error::Cancelled;
-use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::demosaic::tiled::{NativePixel, OutputPlanes, TileKernel, TilePlace};
+use crate::image::cfa::mosaic_pattern::MosaicPattern;
 use common::USize2;
 use glam::USizeVec2;
-
-pub(crate) trait MosaicPattern: Copy + Sync {
-    fn color_at(&self, pos: USizeVec2) -> CfaColor;
-}
 
 /// A frame's mosaic as a demosaic reads it: its samples row by row (calibration may put them
 /// outside `[0, 1]`), its size, its `pattern`, and the red, green and blue gains that balance its

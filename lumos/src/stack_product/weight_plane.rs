@@ -1,6 +1,6 @@
 //! [`WeightPlane`]: a stack product's weight plane and what its frame weights were.
 
-use crate::image::flags::quality_map::QualityMap;
+use crate::image::quality_map::QualityMap;
 use crate::io::fits::lumos_extension::WeightUnits;
 
 /// The WHT map, `Σwᵢ` over whatever formed each pixel, beside what the frame weights it sums were;

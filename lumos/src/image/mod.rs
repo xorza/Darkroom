@@ -11,6 +11,7 @@ pub(crate) mod intensity;
 pub(crate) mod linear_image;
 pub(crate) mod masked_plane;
 pub(crate) mod metadata;
+pub(crate) mod quality_map;
 pub(crate) mod rgb;
 
 /// Samples per parallel work item over a plane. Per-sample parallelism drowns a cheap per-pixel op

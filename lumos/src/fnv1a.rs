@@ -1,4 +1,5 @@
-//! FNV-1a 64, the hash every name and version the decode cache derives is made with.
+//! FNV-1a 64: the hash of the versions a `const` derives from pinned text, of the decode options,
+//! and of the names the decode cache gives its files.
 
 /// FNV-1a 64's starting state.
 pub(crate) const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;

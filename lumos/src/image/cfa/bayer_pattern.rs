@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::image::cfa::cfa_color::CfaColor;
-use crate::image::cfa::demosaic::mosaic_view::MosaicPattern;
+use crate::image::cfa::mosaic_pattern::MosaicPattern;
 use glam::USizeVec2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,7 +10,7 @@ use crate::pipeline::align_stack_run::AlignStackRun;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
 use crate::registration::error::RegistrationError;
-use crate::registration::registrar::ReferenceCatalog;
+use crate::registration::reference_catalog::ReferenceCatalog;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;

@@ -3,8 +3,8 @@
 use common::Buffer2;
 use imaginarium::PlanarImage;
 
-use crate::image::flags::quality_map::QualityMap;
 use crate::image::linear_image::LinearImage;
+use crate::image::quality_map::QualityMap;
 use common::USize2;
 
 /// The share of frames that reached each pixel, in `[0, 1]`: the frames the combine gathered at
@@ -48,7 +48,7 @@ pub(crate) mod internals {
 
     use common::Buffer2;
 
-    use crate::image::flags::quality_map::QualityMap;
+    use crate::image::quality_map::QualityMap;
     use crate::stack_product::coverage::Coverage;
 
     impl Coverage {

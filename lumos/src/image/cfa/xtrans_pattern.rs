@@ -3,7 +3,7 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::image::cfa::cfa_color::CfaColor;
-use crate::image::cfa::demosaic::mosaic_view::MosaicPattern;
+use crate::image::cfa::mosaic_pattern::MosaicPattern;
 use crate::image::error::XTransPatternError;
 use glam::USizeVec2;
 

@@ -23,8 +23,8 @@ use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape,
 use crate::drizzle::error::DrizzleError;
 use crate::image::error::FrameDimensionMismatch;
 use crate::image::flags::pixel_flags::PixelFlags;
-use crate::image::flags::quality_map::QualityMap;
 use crate::image::linear_image::LinearImage;
+use crate::image::quality_map::QualityMap;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::images::mono_image;
 use crate::internals::synthetic::fixtures::star_field;

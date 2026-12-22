@@ -7,7 +7,7 @@ use common::{UserCache, env};
 use crate::io::decode_config::DecodeConfig;
 
 /// How a run reads its frames and where it parks them: the decode policy, the memory it plans
-/// against, and the frame cache every combine reads its frames through.
+/// against, and the folder of its scratch and its decode cache.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IngestConfig {
     /// Root of what a run writes to disk: its unnamed scratch files, which vanish with the run,

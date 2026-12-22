@@ -362,8 +362,8 @@ pub(crate) mod bench;
 pub(crate) mod internals {
     use crate::drizzle::accumulator::*;
     use crate::drizzle::drizzle_config::DrizzleConfig;
-    use crate::image::flags::quality_map::QualityMap;
     use crate::image::linear_image::LinearImage;
+    use crate::image::quality_map::QualityMap;
     use crate::registration::transform::Transform;
     use crate::registration::warp_transform::WarpTransform;
     use crate::stack_product::StackProduct;

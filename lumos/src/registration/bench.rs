@@ -11,7 +11,7 @@ use crate::internals::synthetic::distortion::RadialField;
 use crate::internals::test_rng::TestRng;
 use crate::registration::distortion::sip::{SipConfig, SipModel};
 use crate::registration::final_fit::{FinalFit, FitModel};
-use crate::registration::register::PreparedPair;
+use crate::registration::prepared_pair::PreparedPair;
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::resample::{self, row_poss};
