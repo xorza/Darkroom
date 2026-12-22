@@ -1,7 +1,7 @@
-//! The ingest stage: how each entry point reads its frames and where it parks them.
+//! The ingest stage: how each entry point reads its frames, checks them and measures them.
 
 pub(crate) mod error;
-pub(crate) mod frame_admission;
+pub(crate) mod file_set;
 pub(crate) mod frame_check;
 pub(crate) mod frame_intake;
 pub(crate) mod frame_origin;

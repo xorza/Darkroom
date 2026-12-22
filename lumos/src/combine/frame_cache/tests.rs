@@ -727,10 +727,10 @@ fn stored_planes_read_their_rows_in_memory_and_on_disk() {
                 image: &image,
                 quality: FrameQuality::None,
                 set: SetKind::Unwarped,
+                admitted: Admitted::measure(&image),
             }
             .write(&scratch)
-            .unwrap()
-            .into_frame(Admitted::measure(&image)),
+            .unwrap(),
         ],
         CacheCore::plain(
             StorageTier::for_plan(&RunPlan::of(1, &[frame], budget), temp_dir.path()).unwrap(),
@@ -748,7 +748,7 @@ fn stored_planes_read_their_rows_in_memory_and_on_disk() {
         })
     );
     for cache in [&resident, &spilled] {
-        let plane = &cache.frames[0].channels[0];
+        let plane = &cache.frames[0].image.channels[0];
         assert_eq!(plane.chunk(4..8), &ramp[4..8]);
         assert_eq!(plane.chunk(0..12), ramp.as_slice());
     }

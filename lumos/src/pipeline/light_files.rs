@@ -7,9 +7,9 @@ use std::path::Path;
 use crate::calibration::cosmic_ray;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::frame::frame_stats::FrameStats;
-use crate::frame_store::file_set::{FileSet, FilesPeek, Loaded};
 use crate::frame_store::run_storage::RunStorage;
 use crate::image::linear_image::LinearImage;
+use crate::ingest::file_set::{FileSet, FilesPeek, Loaded};
 use crate::ingest::ingest_run::IngestRun;
 use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::io::decoder::linear_decoder::LinearDecoder;
@@ -145,7 +145,6 @@ impl<'a> LightFiles<'a> {
                     },
                 )?,
                 kept: None,
-                measured: None,
             }),
             Self::Linear(files) => Ok(files.decode(idx, ctx)?),
         }

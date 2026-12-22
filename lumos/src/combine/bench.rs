@@ -150,10 +150,10 @@ impl Lights {
                     image,
                     quality: FrameQuality::None,
                     set: SetKind::Unwarped,
+                    admitted: stats.clone(),
                 }
                 .write(&scratch)
                 .unwrap()
-                .into_frame(stats.clone())
             })
             .collect();
         let budget = Budget::of_memory(SPILLED_MACHINE_BYTES, par::threads());

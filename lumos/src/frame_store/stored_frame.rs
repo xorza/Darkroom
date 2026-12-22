@@ -8,26 +8,26 @@ use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::plane_sink::{PlaneRole, PlaneSink};
 use crate::frame_store::stored_gain::StoredGain;
-use crate::frame_store::stored_image::StoredImage;
+use crate::frame_store::stored_image::{StoredFlags, StoredImage};
 use crate::frame_store::stored_plane::StoredPlane;
 use crate::frame_store::stratified_samples::StratifiedSamples;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::frame::{Frame, FrameParts, Samples};
 
-/// One frame as the combine engine sees it: its channel planes, the per-pixel quality it carries
-/// if a warp produced one or its source declared pixels with no measurement, its flags when its
-/// quality [keeps](FrameQuality::keeps) them, the gain a flat applied to its pixels, and the
-/// statistics measured on the source before any interpolation.
+/// One frame as the combine engine sees it, wherever its planes lie and whoever wrote them: its
+/// image, the per-pixel quality it carries if a warp produced one or its source declared pixels
+/// with no measurement, and the statistics measured on the source before any interpolation.
 #[derive(Debug)]
 pub(crate) struct StoredFrame {
-    pub(crate) channels: ArrayVec<StoredPlane, 3>,
+    /// The frame's channels, metadata and flat gain, and its flags only when its quality
+    /// [keeps](FrameQuality::keeps) them.
+    pub(crate) image: StoredImage,
     /// Each slot's [`StratifiedSamples`], gathered as a frame of no quality in a set of
     /// [`SetKind::Unwarped`] went to disk, where reading them from its planes would read every
-    /// page; `None` for a frame in memory or one that normalization samples from shared pixels.
+    /// page; `None` for a frame in memory, one read back into it, or one that normalization samples
+    /// from shared pixels.
     pub(crate) samples: Option<ArrayVec<StoredPlane, 3>>,
     pub(crate) quality: FrameQuality<StoredPlane>,
-    pub(crate) flags: Option<StoredPlane<u8>>,
-    pub(crate) flat_gain: Option<StoredGain>,
     /// The source's statistics and facts, as its admission found them.
     pub(crate) admitted: Admitted,
 }
@@ -39,24 +39,39 @@ impl StoredFrame {
         quality: FrameQuality<Buffer2<f32>>,
         admitted: Admitted,
     ) -> Self {
+        let desc = image.desc();
         let FrameParts {
             samples,
+            metadata,
             flags,
             flat_gain,
-            ..
         } = FrameParts::from(image);
         let planes = samples.into_planes();
         let flags = flags
             .filter(|flags| quality.keeps(flags.counts()))
-            .map(|flags| StoredPlane::Memory(flags.into_buffer()));
+            .map(|flags| {
+                let counts = *flags.counts();
+                StoredFlags {
+                    plane: StoredPlane::Memory(flags.into_buffer()),
+                    counts,
+                }
+            });
         Self {
-            channels: planes.into_iter().map(StoredPlane::Memory).collect(),
+            image: StoredImage {
+                metadata,
+                desc,
+                channels: planes.into_iter().map(StoredPlane::Memory).collect(),
+                flags,
+                flat_gain: flat_gain.map(StoredGain::from),
+            },
             samples: None,
             quality: quality.map(StoredPlane::Memory),
-            flags,
-            flat_gain: flat_gain.map(StoredGain::from),
             admitted,
         }
+    }
+
+    pub(crate) fn flags(&self) -> Option<&StoredPlane<u8>> {
+        self.image.flags.as_ref().map(|flags| &flags.plane)
     }
 }
 
@@ -73,21 +88,14 @@ pub(crate) enum SetKind {
     Registered,
 }
 
-/// A frame on its way to a [`PlaneSink`]: its image and its quality planes, borrowed, and the kind
-/// of set it is of.
+/// A frame on its way to a [`PlaneSink`]: its image and its quality planes, borrowed, the kind
+/// of set it is of, and what its admission found.
 #[derive(Debug)]
 pub(crate) struct FrameWrite<'a, I> {
     pub(crate) image: &'a I,
     pub(crate) quality: FrameQuality<&'a Buffer2<f32>>,
     pub(crate) set: SetKind,
-}
-
-/// The planes a [`FrameWrite`] wrote: the frame they make once its admission joins them.
-#[derive(Debug)]
-pub(crate) struct WrittenFrame {
-    pub(crate) image: StoredImage,
-    pub(crate) samples: Option<ArrayVec<StoredPlane, 3>>,
-    pub(crate) quality: FrameQuality<StoredPlane>,
+    pub(crate) admitted: Admitted,
 }
 
 impl<S: Samples> FrameWrite<'_, Frame<S>> {
@@ -98,11 +106,12 @@ impl<S: Samples> FrameWrite<'_, Frame<S>> {
     ///
     /// Borrows everything it writes, so a producer can fill the same buffers for its next frame
     /// rather than a fresh set to fault in.
-    pub(crate) fn write(self, mut sink: impl PlaneSink) -> Result<WrittenFrame, FrameStoreError> {
+    pub(crate) fn write(self, mut sink: impl PlaneSink) -> Result<StoredFrame, FrameStoreError> {
         let Self {
             image,
             quality,
             set,
+            admitted,
         } = self;
         let flags = image.flags().filter(|flags| quality.keeps(flags.counts()));
         let stored = StoredImage::write(image, flags, &mut sink)?;
@@ -110,34 +119,12 @@ impl<S: Samples> FrameWrite<'_, Frame<S>> {
             .then(|| store_samples(image, &mut sink))
             .transpose()?;
         let quality = quality.try_map(|_, plane| sink.write(PlaneRole::Quality, plane.pixels()))?;
-        Ok(WrittenFrame {
+        Ok(StoredFrame {
             image: stored,
             samples,
             quality,
-        })
-    }
-}
-
-impl WrittenFrame {
-    /// The frame the planes make, as its admission found it.
-    pub(crate) fn into_frame(self, admitted: Admitted) -> StoredFrame {
-        let Self {
-            image,
-            samples,
-            quality,
-        } = self;
-        let flags = image
-            .flags
-            .filter(|flags| quality.keeps(&flags.counts))
-            .map(|flags| flags.plane);
-        StoredFrame {
-            channels: image.channels,
-            samples,
-            quality,
-            flags,
-            flat_gain: image.flat_gain,
             admitted,
-        }
+        })
     }
 }
 
@@ -187,17 +174,18 @@ pub(crate) mod internals {
                     .flat_map(|drop| [&drop.weight, &drop.confidence])
                     .collect(),
             };
-            self.channels
+            self.image
+                .channels
                 .iter()
                 .chain(self.samples.iter().flatten())
                 .chain(quality)
-                .chain(self.flat_gain.iter().flat_map(StoredGain::planes))
+                .chain(self.image.flat_gain.iter().flat_map(StoredGain::planes))
         }
 
         /// Drop every page of the frame from the page cache, its flags' too, so the combine's next
         /// read of it comes from the disk; whether each plane went, which a resident one does not.
         pub(crate) fn evict(&self) -> bool {
-            let flags = self.flags.as_ref().is_none_or(StoredPlane::evict);
+            let flags = self.flags().is_none_or(StoredPlane::evict);
             self.planes().fold(flags, |all, plane| plane.evict() & all)
         }
     }
@@ -205,15 +193,17 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use common::{Buffer2, MappedFile, TempDir};
+    use common::{Buffer2, MappedFile, TempDir, USize2};
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::frame::admitted::Admitted;
     use crate::frame::frame_quality::FrameQuality;
     use crate::frame_store::run_scratch::RunScratch;
-    use crate::frame_store::stored_frame::{FrameWrite, SetKind};
+    use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
+    use crate::frame_store::stored_image::StoredImage;
+    use crate::image::flags::pixel_flags::PixelFlags;
+    use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
-    use common::USize2;
 
     /// A spilled frame with quality planes leaves the page cache whole where the system evicts:
     /// its three channels and its coverage and confidence, 512² × 4 bytes = 1 MiB each, every page
@@ -237,15 +227,63 @@ mod tests {
             image: &image,
             quality: quality.as_ref(),
             set: SetKind::Unwarped,
+            admitted: Admitted::measure(&image),
         }
         .write(&scratch)
-        .unwrap()
-        .into_frame(Admitted::measure(&image));
+        .unwrap();
         assert_eq!(frame.planes().count(), 5);
         assert_eq!(frame.evict(), MappedFile::EVICTS);
-        for (channel, level) in frame.channels.iter().zip([0.25, 0.5, 0.75]) {
+        for (channel, level) in frame.image.channels.iter().zip([0.25, 0.5, 0.75]) {
             let read = channel.chunk(0..size.pixel_count());
             assert!(read.iter().all(|&value| value == level));
+        }
+    }
+
+    /// A warp's coverage already holds what its nulls left out, so a warped frame whose only flags
+    /// are `NO_DATA` stores none, moved in or written; with a saturated pixel beside the null it
+    /// stores both. The same image as a reference keeps its flags, which its mask reads.
+    #[test]
+    fn a_frame_stores_its_flags_when_its_quality_keeps_them() {
+        let dir = TempDir::new("stored_frame_flags");
+        let scratch = RunScratch::create(dir.path()).unwrap();
+        let desc = PlanarDesc::new((3, 1), ChannelLayout::Mono);
+        let (null, clipped) = (QualityFlags::NO_DATA, QualityFlags::SATURATED);
+        for (last, warped) in [
+            (QualityFlags::default(), None),
+            (clipped, Some([0, null.byte(), clipped.byte()])),
+        ] {
+            let mut image = LinearImage::from_interleaved(desc, vec![0.25, 0.0, 1.0]);
+            image.set_flags(PixelFlags::from_fn(desc.size(), |idx| {
+                [QualityFlags::default(), null, last][idx]
+            }));
+            let support = || Buffer2::new((3, 1), vec![1.0f32, 0.0, 1.0]);
+            let quality = FrameQuality::Planes {
+                coverage: support(),
+                confidence: support(),
+            };
+            let admitted = Admitted::measure(&image);
+            let written = FrameWrite {
+                image: &image,
+                quality: quality.as_ref(),
+                set: SetKind::Registered,
+                admitted: admitted.clone(),
+            }
+            .write(&scratch)
+            .unwrap();
+            let moved = StoredFrame::from_memory(image.clone(), quality, admitted.clone());
+            for frame in [&written, &moved] {
+                assert_eq!(
+                    frame.flags().map(|plane| plane.chunk(0..3)),
+                    warped.as_ref().map(<[u8; 3]>::as_slice)
+                );
+            }
+            let reference = StoredImage::write(&image, image.flags(), &scratch)
+                .unwrap()
+                .into_reference_frame(admitted);
+            assert_eq!(
+                reference.flags().unwrap().chunk(0..3),
+                [0, null.byte(), last.byte()]
+            );
         }
     }
 }

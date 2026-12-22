@@ -5,7 +5,6 @@ use std::path::Path;
 use crate::frame_store::decode_cache::DecodeCache;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::storage_tier::StorageTier;
-use crate::ingest::ingest_config::IngestConfig;
 use crate::memory::run_plan::RunPlan;
 
 /// Where one run reads its frames from and writes them to: the decode cache, when the run keeps
@@ -28,15 +27,9 @@ pub(crate) struct RunWrites {
 
 impl<'a> RunStorage<'a> {
     /// The storage under `cache_dir` of a run that reads its frames through `kept`, when it keeps
-    /// a decode cache.
+    /// a decode cache: one whose frames the caller holds decodes nothing, and keeps none.
     pub(crate) const fn new(cache_dir: &'a Path, kept: Option<&'a DecodeCache>) -> Self {
         Self { cache_dir, kept }
-    }
-
-    /// The storage of a run whose frames the caller holds: it decodes nothing, so it keeps no
-    /// decode cache.
-    pub(crate) fn holding(config: &'a IngestConfig) -> Self {
-        Self::new(&config.cache_dir, None)
     }
 
     pub(crate) const fn kept(self) -> Option<&'a DecodeCache> {
@@ -76,8 +69,6 @@ mod tests {
     use crate::frame_store::decode_cache::DecodeCache;
     use crate::frame_store::error::FrameStoreError;
     use crate::frame_store::run_storage::{RunStorage, RunWrites};
-    use crate::ingest::ingest_config::IngestConfig;
-    use crate::ingest::ingest_run::IngestRun;
     use crate::memory::budget::Budget;
     use crate::memory::run_plan::RunPlan;
     use crate::memory::stage::{Stage, Units};
@@ -90,13 +81,8 @@ mod tests {
     #[test]
     fn the_disk_holds_everything_the_run_writes_or_the_run_is_refused() {
         let dir = TempDir::new("run_storage_disk");
-        let ingest = IngestConfig {
-            keep_cache: true,
-            ..IngestConfig::with_cache_dir(dir.path().to_path_buf())
-        };
-        let run = IngestRun::planned(1 << 30, &ingest);
-        let cache = DecodeCache::open(&run.config.cache_dir).unwrap();
-        let storage = RunStorage::new(&run.config.cache_dir, Some(&cache));
+        let cache = DecodeCache::open(dir.path()).unwrap();
+        let storage = RunStorage::new(dir.path(), Some(&cache));
         let free = FileSystem::free_space(dir.path()).expect("the test's disk is read");
         let share = free / 10 * 6;
         let frame = [Stage {

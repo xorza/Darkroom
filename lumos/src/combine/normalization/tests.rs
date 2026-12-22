@@ -1128,7 +1128,7 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
             let mut expected = Vec::new();
             for (slot, stored) in samples.iter().enumerate() {
                 StratifiedSamples::new(desc.size(), mosaic, slot).gather(
-                    frame.channels[slots.channel(slot)].chunk(0..size.pixel_count()),
+                    frame.image.channels[slots.channel(slot)].chunk(0..size.pixel_count()),
                     &mut expected,
                 );
                 assert_eq!(stored.chunk(0..stored.samples()), expected, "slot {slot}");
@@ -1168,10 +1168,10 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
             image,
             quality: FrameQuality::None,
             set: SetKind::Unwarped,
+            admitted: Admitted::measure(image),
         }
         .write(&run_scratch)
         .unwrap()
-        .into_frame(Admitted::measure(image))
     };
     check(
         (0..4)
@@ -1199,10 +1199,10 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
                     image: &image,
                     quality: FrameQuality::None,
                     set: SetKind::Unwarped,
+                    admitted: Admitted::measure(&image),
                 }
                 .write(&run_scratch)
                 .unwrap()
-                .into_frame(Admitted::measure(&image))
             })
             .collect(),
         PlanarDesc::new(size, ChannelLayout::Mono),

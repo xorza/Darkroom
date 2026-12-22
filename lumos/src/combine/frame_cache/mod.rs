@@ -335,7 +335,7 @@ impl FrameCache {
             .coverage_layout(planes)
             .map(|layout| PlanarImage::new_zeroed(PlanarDesc::new(desc.size(), layout)));
         let inverse_frame_count = 1.0 / self.frames.len() as f32;
-        let any_flags = self.frames.iter().any(|frame| frame.flags.is_some());
+        let any_flags = self.frames.iter().any(|frame| frame.flags().is_some());
         let mut output_flags = self
             .flag_plane()
             .then(|| Buffer2::<u8>::new_default(desc.size()));
@@ -377,6 +377,7 @@ impl FrameCache {
                 let mut gains: Vec<Option<GainRows<'_>>> = kept_gains.take();
                 gains.extend(self.frames.iter().map(|frame| {
                     frame
+                        .image
                         .flat_gain
                         .as_ref()
                         .filter(|_| noise.is_some())
@@ -629,7 +630,7 @@ impl FrameCache {
     fn flag_plane(&self) -> bool {
         self.frames
             .iter()
-            .any(|frame| frame.flags.is_some() || !frame.quality.is_none())
+            .any(|frame| frame.flags().is_some() || !frame.quality.is_none())
     }
 
     /// The combine as a stage of rows: the [`CombineCost`] of the frames' layouts, the coverage

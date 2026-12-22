@@ -7,12 +7,12 @@ use crate::combine::stack::planned_combine::PlannedFrames;
 use crate::combine::stack_config::StackConfig;
 use crate::drizzle::deposit::Deposit;
 use crate::frame::frame_info::{DecoderBytes, FrameInfo};
-use crate::frame_store::file_set::FilesPeek;
 use crate::frame_store::run_shape::RunShape;
 use crate::frame_store::run_storage::RunWrites;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::frame_desc;
+use crate::ingest::file_set::FilesPeek;
 use crate::memory::footprint::Footprint;
 use crate::memory::stage::{Stage, Units};
 
@@ -146,7 +146,7 @@ mod tests {
     use crate::drizzle::deposit::Deposit;
     use crate::drizzle::drizzle_shape::DrizzleShape;
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
-    use crate::frame_store::file_set::FilesPeek;
+    use crate::ingest::file_set::FilesPeek;
     use crate::memory::stage::{Stage, Units};
     use crate::stack_product::quality_planes::QualityPlanes;
 

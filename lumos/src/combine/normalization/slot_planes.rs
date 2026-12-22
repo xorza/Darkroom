@@ -28,7 +28,8 @@ pub(crate) struct SlotPlanes<'a> {
 impl<'a> SlotPlanes<'a> {
     /// Every value of `slot`'s plane in frame `frame`.
     pub(super) fn values(&self, frame: usize, slot: usize) -> &'a [f32] {
-        self.frames[frame].channels[self.slots.channel(slot)].chunk(0..self.desc.pixel_count())
+        self.frames[frame].image.channels[self.slots.channel(slot)]
+            .chunk(0..self.desc.pixel_count())
     }
 
     /// Every frame's slot medians over the pixels the frames share, one pass per slot.

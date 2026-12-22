@@ -1,4 +1,4 @@
-//! [`StoredImage`]: an image whose planes are memory maps, between the stages that read it.
+//! [`StoredImage`]: an image whose planes are stored, between the stages that read it.
 
 use arrayvec::ArrayVec;
 use common::Buffer2;
@@ -8,7 +8,7 @@ use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::plane_sink::{PlaneRole, PlaneSink};
-use crate::frame_store::stored_frame::{StoredFrame, WrittenFrame};
+use crate::frame_store::stored_frame::StoredFrame;
 use crate::frame_store::stored_gain::StoredGain;
 use crate::frame_store::stored_plane::StoredPlane;
 use crate::image::flags::flag_counts::FlagCounts;
@@ -16,8 +16,8 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::frame::{Frame, FrameParts, Samples};
 use crate::image::metadata::image_metadata::ImageMetadata;
 
-/// An image whose channels, flags and flat gain are memory maps: a calibrated light parked between
-/// detection and registration, or a frame the decode cache keeps.
+/// An image whose channels, flags and flat gain are stored planes: a calibrated light parked between
+/// detection and registration, or the image of a [`StoredFrame`].
 #[derive(Debug)]
 pub(crate) struct StoredImage {
     pub(crate) metadata: ImageMetadata,
@@ -106,15 +106,20 @@ impl StoredImage {
 
     /// The image as the reference frame of a registered stack, every plane where it lies: its
     /// quality is the mask of its flags [`FrameQuality::for_reference`] reads, which holds no
-    /// plane, so nothing is written.
+    /// plane, so nothing is written, and which keeps every flag plane with a flag set.
     pub(crate) fn into_reference_frame(self, admitted: Admitted) -> StoredFrame {
         let quality = FrameQuality::for_reference(self.flag_counts());
-        WrittenFrame {
+        debug_assert!(
+            self.flag_counts()
+                .is_none_or(|counts| quality.keeps(counts)),
+            "a flag plane holds a flag"
+        );
+        StoredFrame {
             image: self,
             samples: None,
             quality,
+            admitted,
         }
-        .into_frame(admitted)
     }
 }
 

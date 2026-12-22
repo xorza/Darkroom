@@ -34,7 +34,7 @@ use crate::drizzle::error::DrizzleError;
 use crate::drizzle::output_grid::OutputGrid;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
-use crate::frame_store::file_set::{FileSet, FilesPeek};
+use crate::frame::frame_stats::Spreads;
 use crate::frame_store::frame_buffers::NewFrame;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
@@ -46,6 +46,7 @@ use crate::image::frame_desc;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::DemosaicProvenance;
+use crate::ingest::file_set::{FileSet, FilesPeek};
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
 use crate::io::decoder::Decoder;
@@ -89,7 +90,7 @@ fn load_drizzle_frame<D: Decoder, P: AsRef<Path>>(
             warp,
             pixel_weight_map,
         },
-        measured: loaded.measured,
+        measured: loaded.kept.map(|kept| kept.admitted),
     })
 }
 
@@ -131,7 +132,7 @@ impl DrizzleRun<'_> {
                 })
             }),
             None,
-            RunStorage::holding(self.ingest.config),
+            RunStorage::new(&self.ingest.config.cache_dir, None),
         )
     }
 
@@ -201,13 +202,13 @@ impl DrizzleRun<'_> {
                 frame_count,
                 decode_slots: 1,
                 stage: StackingStage::Drizzling,
+                spreads: match deposit {
+                    Deposit::Mosaic(_) => Spreads::Measured,
+                    Deposit::Channels(_) => Spreads::Skipped,
+                },
             },
             run,
         );
-        let intake = match deposit {
-            Deposit::Mosaic(_) => intake.measuring_spread(),
-            Deposit::Channels(_) => intake,
-        };
 
         let mut stored = Vec::with_capacity(frame_count);
         // Every frame's drop weight at each output pixel, before any frame weight: how much signal
@@ -224,7 +225,7 @@ impl DrizzleRun<'_> {
             }
             let Arrival { frame, measured } = frame?;
             let source_stats = intake
-                .admit_measured(idx, &frame.source, measured)?
+                .admit_measured(idx, &frame.source, measured.as_ref())?
                 .into_drizzled();
             let DrizzledPlanes {
                 pixels,

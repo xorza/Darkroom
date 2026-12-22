@@ -6,11 +6,11 @@ use std::mem;
 use common::{CancelToken, par};
 use imaginarium::PlanarDesc;
 
-use crate::frame::admitted::Admitted;
-use crate::frame_store::file_set::Loaded;
+use crate::frame::frame_stats::Spreads;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
 use crate::image::linear_image::LinearImage;
+use crate::ingest::file_set::Loaded;
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
 use crate::pipeline::align_stack_config::{AlignStackConfig, Reference, ReferenceCandidate};
@@ -53,22 +53,23 @@ struct LightIntake<'a> {
 }
 
 impl LightIntake<'_> {
-    /// Light `idx`, `image`, admitted to the set with what a decode cache `measured` of it, its
-    /// stars detected by `detector`.
+    /// Light `idx`, admitted to the set with what a decode cache measured of it, its stars detected
+    /// by `detector`.
     fn detect(
         &self,
         detector: &mut StarDetector,
         idx: usize,
-        image: LinearImage,
-        measured: Option<Admitted>,
-    ) -> Result<DetectedLight<LinearImage>, AlignStackError> {
-        let admitted = self.intake.admit_measured(idx, &image, measured)?;
-        let result = detector.detect(&image);
+        light: Loaded<LinearImage>,
+    ) -> Result<DetectedLight<Loaded<LinearImage>>, AlignStackError> {
+        let admitted = self
+            .intake
+            .admit_measured(idx, &light.image, light.measured())?;
+        let result = detector.detect(&light.image);
         self.log(idx, &result);
         let DetectionResult { stars, diagnostics } = result;
         Ok(DetectedLight {
             frame: DetectedFrame {
-                image,
+                image: light,
                 stars,
                 admitted,
             },
@@ -129,7 +130,7 @@ impl AlignStackRun<'_> {
         let budget = ingest.budget;
         let shape = lights.shape(ingest)?;
         let storage = match &lights {
-            LightSource::Held(_) => RunStorage::holding(ingest.config),
+            LightSource::Held(_) => RunStorage::new(&ingest.config.cache_dir, None),
             LightSource::Files(files) => files.storage(),
         };
         let PlannedTier { tier, plan } = shape
@@ -159,8 +160,11 @@ impl AlignStackRun<'_> {
                 intake
                     .intake
                     .map_owned(frames, &mut workers, |worker, idx, image| {
-                        let DetectedLight { frame, diagnostics } =
-                            intake.detect(&mut worker.detector, idx, image, None)?;
+                        let DetectedLight { frame, diagnostics } = intake.detect(
+                            &mut worker.detector,
+                            idx,
+                            Loaded { image, kept: None },
+                        )?;
                         intake.intake.complete_one();
                         Ok::<_, AlignStackError>(DetectedLight {
                             frame: frame.resident(),
@@ -170,14 +174,10 @@ impl AlignStackRun<'_> {
             }
             LightSource::Files(files) => {
                 intake.intake.map(0..count, &mut workers, |worker, idx| {
-                    let Loaded {
-                        image,
-                        kept,
-                        measured,
-                    } = files.prepare(idx, intake.intake.ctx(), &mut worker.cosmic_ray)?;
+                    let light = files.prepare(idx, intake.intake.ctx(), &mut worker.cosmic_ray)?;
                     let DetectedLight { frame, diagnostics } =
-                        intake.detect(&mut worker.detector, idx, image, measured)?;
-                    let frame = frame.parked(&stage.parking, kept)?;
+                        intake.detect(&mut worker.detector, idx, light)?;
+                    let frame = frame.parked(&stage.parking)?;
                     intake.intake.complete_one();
                     Ok::<_, AlignStackError>(DetectedLight { frame, diagnostics })
                 })?
@@ -306,17 +306,13 @@ impl AlignStackRun<'_> {
             return Err(AlignStackError::Cancelled);
         }
         // The reference decodes alone, on every thread a decode may use.
-        let Loaded {
-            image,
-            kept,
-            measured,
-        } = files.prepare(reference, &ingest.ctx, &mut workers[0].cosmic_ray)?;
+        let light = files.prepare(reference, &ingest.ctx, &mut workers[0].cosmic_ray)?;
         let DetectedLight {
             frame: mut first,
             diagnostics,
-        } = intake.detect(&mut workers[0].detector, reference, image, measured)?;
-        let metadata = first.image.metadata.clone();
-        let desc = first.image.desc();
+        } = intake.detect(&mut workers[0].detector, reference, light)?;
+        let metadata = first.image.image.metadata.clone();
+        let desc = first.image.image.desc();
         let registrar = FrameRegistrar::new(
             self,
             &parking,
@@ -328,22 +324,16 @@ impl AlignStackRun<'_> {
             },
         )?;
         let reference_light = ParkedLight {
-            parked: registrar.park(
-                &mut workers[0].warped,
-                reference,
-                first.in_place(&parking, kept),
-            )?,
+            parked: registrar.park(&mut workers[0].warped, reference, first.in_place(&parking))?,
             detection: diagnostics,
         };
         intake.intake.complete_one();
 
         let others = (0..count).filter(|&idx| idx != reference);
         let mut lights = intake.intake.map(others, &mut workers, |worker, idx| {
-            let Loaded {
-                image, measured, ..
-            } = files.prepare(idx, intake.intake.ctx(), &mut worker.cosmic_ray)?;
+            let light = files.prepare(idx, intake.intake.ctx(), &mut worker.cosmic_ray)?;
             let DetectedLight { frame, diagnostics } =
-                intake.detect(&mut worker.detector, idx, image, measured)?;
+                intake.detect(&mut worker.detector, idx, light)?;
             let parked = registrar.park(&mut worker.warped, idx, frame.resident())?;
             intake.intake.complete_one();
             Ok::<_, AlignStackError>(ParkedLight {
@@ -375,6 +365,7 @@ impl AlignStackRun<'_> {
                     frame_count: count,
                     decode_slots: slots,
                     stage: StackingStage::Preparing,
+                    spreads: Spreads::Skipped,
                 },
                 &self.ingest,
             ),

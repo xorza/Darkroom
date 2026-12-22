@@ -6,8 +6,8 @@ use crate::calibration::cosmic_ray::error::CosmicRayError;
 use crate::calibration::error::CalibrationError;
 use crate::combine::error::StackError;
 use crate::error::{Cancelled, InvalidConfigField};
-use crate::frame_store::error::{FrameLoadError, FrameStoreError};
-use crate::ingest::error::AdmissionError;
+use crate::frame_store::error::FrameStoreError;
+use crate::ingest::error::{AdmissionError, FrameLoadError};
 use crate::io::error::{ImageError, LoadError};
 use crate::registration::error::RegistrationError;
 

@@ -74,10 +74,10 @@ impl<S: Samples> FrameWrite<'_, Frame<S>> {
 // removed: WrittenFrame, KeptFrame, LoadedFrame
 ```
 
-Invariant: `image.flags` holds flags only when `quality` keeps them. The three places that pair an
-image with a quality enforce it: `from_memory`, `FrameWrite::write` and
-`StoredImage::into_reference_frame`. A kept frame needs no filter, as `for_unwarped` keeps every
-flag plane that has a flag set. The cost is one `ImageMetadata` a frame, no pixels.
+Invariant: `image.flags` holds flags only when `quality` keeps them. `from_memory` and
+`FrameWrite::write` filter by it. A kept frame and a reference need no filter, as `for_unwarped` and
+`for_reference` keep every flag plane that has a flag set. The cost is one `ImageMetadata` a frame,
+no pixels.
 
 ```rust
 // src/frame_store/decode_cache/mod.rs
@@ -558,30 +558,10 @@ normalization fit with its estimates, and the FITS codec.
 
 # Plan
 
-Each batch leaves the gate green. Batches 1 to 3 are in order; the others need only what they name.
+Each batch leaves the gate green. Batch 1 is done. Batch 2 comes before 3; the others need only what
+they name.
 No batch changes the public API or a file format; the snapshots must not move. Batch 4 moves the
 master cache's keys once.
-
-## Batch 1: one stored frame, and the store without ingest
-
-Files: `frame_store/*`, `ingest/*`, `combine/frame_cache/loader`, `combine/frame_read`,
-`drizzle/drizzle_run.rs`, `pipeline/{light_files,align_stack_run,frame_parking}.rs`, and the tests
-and benches that build a `StoredFrame`.
-
-- [ ] `frame_store/stored_frame.rs`, `stored_image.rs`: `WrittenFrame` and `StoredFrame` are one
-      frame twice → `StoredFrame { image, samples, quality, admitted }`; `FrameWrite::write` returns it.
-- [ ] `decode_cache/kept_frame.rs`: `KeptFrame` is a third form → `DecodeCache::{keep, reuse,
-      restore}`, `kept_image.rs`, `kept_sink.rs`; `FrameSpill` to `pub(super)`.
-- [ ] `combine/frame_cache/loader/mod.rs`: `LoadedFrame` carries metadata its frame dropped → read
-      `frames[0].image.metadata`.
-- [ ] `frame_store/file_set.rs`: `Loaded::{kept, measured}` always agree → one `kept`; move the file
-      and `FrameLoadError` to `ingest`.
-- [ ] `frame_store/run_storage.rs`: `holding(&IngestConfig)` → callers use `RunStorage::new`.
-- [ ] `ingest/frame_admission.rs`: built by `FrameIntake` alone, which forwards six methods to it →
-      merge, `IntakePlan::spreads` in place of `measuring_spread`; its tests move with it.
-- [ ] Tests: a warped frame whose only flags are `NO_DATA` stores none, and the same image parked
-      keeps them until `into_reference_frame`; a frame kept, then reused, equals the one written,
-      metadata included.
 
 ## Batch 2: the combine's run and set
 
@@ -675,7 +655,7 @@ After batches 1 and 3, which move some of the same files.
 
 ## Batch 7: the module order
 
-After batches 1 and 6, which make lumos's order true. Files: `common/src/internals/{mod,module_order}.rs`,
+After batch 6, which makes lumos's order true. Files: `common/src/internals/{mod,module_order}.rs`,
 `lumos/src/internals/{mod,module_order}.rs`, `scenarium/src/internals/{mod,module_order}.rs`, `AGENTS.md` of
 lumos and scenarium.
 

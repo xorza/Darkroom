@@ -9,6 +9,7 @@ use crate::frame_store::storage_tier::StorageTier;
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::frame_store::stored_image::StoredImage;
 use crate::image::linear_image::LinearImage;
+use crate::ingest::file_set::Loaded;
 use crate::pipeline::error::AlignStackError;
 use crate::pipeline::pipeline_frame::PipelineFrame;
 
@@ -46,30 +47,30 @@ impl FrameParking {
         &self.tier
     }
 
-    /// A calibrated light, `image`, where it lies: on the spilled tier, in the planes the decode
-    /// cache keeps of it, `kept`, when it keeps any; in RAM otherwise.
-    pub(super) fn in_place(&self, image: LinearImage, kept: Option<StoredImage>) -> PipelineFrame {
+    /// A calibrated light where it lies: on the spilled tier, in the planes the decode cache keeps
+    /// of it, when it keeps any; in RAM otherwise.
+    pub(super) fn in_place(&self, light: Loaded<LinearImage>) -> PipelineFrame {
+        let Loaded { image, kept } = light;
         match kept.filter(|_| self.spills()) {
-            Some(kept) => PipelineFrame::Spilled(kept),
+            Some(kept) => PipelineFrame::Spilled(kept.image),
             None => PipelineFrame::Resident(image),
         }
     }
 
-    /// Park a calibrated light, `image`, between detection and registration: on the spilled tier,
-    /// in the planes the decode cache keeps of it, `kept`, or written to the scratch when it keeps
-    /// none; in RAM on the resident tier.
+    /// Park a calibrated light between detection and registration: on the spilled tier, in the
+    /// planes the decode cache keeps of it, or written to the scratch when it keeps none; in RAM on
+    /// the resident tier.
     pub(super) fn hold(
         &self,
-        image: LinearImage,
-        kept: Option<StoredImage>,
+        light: Loaded<LinearImage>,
     ) -> Result<PipelineFrame, AlignStackError> {
-        match (&self.tier, kept) {
-            (StorageTier::Spilled { scratch, .. }, None) => {
-                let stored = StoredImage::write(&image, image.flags(), scratch)?;
+        match (&self.tier, &light) {
+            (StorageTier::Spilled { scratch, .. }, Loaded { image, kept: None }) => {
+                let stored = StoredImage::write(image, image.flags(), scratch)?;
                 self.parked.fetch_add(1, Ordering::Relaxed);
                 Ok(PipelineFrame::Spilled(stored))
             }
-            (_, kept) => Ok(self.in_place(image, kept)),
+            _ => Ok(self.in_place(light)),
         }
     }
 
@@ -118,12 +119,14 @@ mod tests {
 
     use crate::combine::frame_read::frame_gate::FrameGate;
     use crate::frame::admitted::Admitted;
+    use crate::frame::frame_quality::FrameQuality;
     use crate::frame_store::run_scratch::RunScratch;
     use crate::frame_store::storage_tier::StorageTier;
-    use crate::frame_store::stored_image::StoredImage;
+    use crate::frame_store::stored_frame::{FrameWrite, SetKind};
     use crate::image::flags::pixel_flags::PixelFlags;
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
+    use crate::ingest::file_set::Loaded;
     use crate::pipeline::frame_parking::FrameParking;
     use crate::pipeline::pipeline_frame::PipelineFrame;
 
@@ -161,7 +164,19 @@ mod tests {
                 1 => QualityFlags::COSMIC_RAY,
                 _ => QualityFlags::default(),
             }));
-            let kept = || StoredImage::write(&image, image.flags(), &kept_scratch).unwrap();
+            let light = |kept| Loaded {
+                image: image.clone(),
+                kept,
+            };
+            let kept = || {
+                let frame = FrameWrite {
+                    image: &image,
+                    quality: FrameQuality::for_unwarped(image.flag_counts()),
+                    set: SetKind::Unwarped,
+                    admitted: Admitted::measure(&image),
+                };
+                Box::new(frame.write(&kept_scratch).unwrap())
+            };
             for (label, tier, arrival, parked) in [
                 (
                     "ram",
@@ -175,8 +190,8 @@ mod tests {
             ] {
                 let frame = match arrival {
                     Arrival::InHand => PipelineFrame::Resident(image.clone()),
-                    Arrival::Written => tier.hold(image.clone(), None).unwrap(),
-                    Arrival::Kept => tier.hold(image.clone(), Some(kept())).unwrap(),
+                    Arrival::Written => tier.hold(light(None)).unwrap(),
+                    Arrival::Kept => tier.hold(light(Some(kept()))).unwrap(),
                 };
                 let stored = tier
                     .store_reference(frame, Admitted::measure(&image))
@@ -196,7 +211,7 @@ mod tests {
                     0
                 };
                 assert_eq!(
-                    stored.flags.as_ref().unwrap().chunk(0..4),
+                    stored.flags().unwrap().chunk(0..4),
                     [first, QualityFlags::COSMIC_RAY.byte(), 0, 0],
                     "{label} {saturated}"
                 );
@@ -211,7 +226,7 @@ mod tests {
             )
             .unwrap();
         assert!(stored.quality.is_none());
-        assert!(stored.flags.is_none());
+        assert!(stored.flags().is_none());
         assert!(stored.samples.is_none());
     }
 }

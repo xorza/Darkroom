@@ -15,8 +15,8 @@ use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::decode_cache::DecodeCache;
 use crate::frame_store::decode_cache::cache_key::CacheKey;
+use crate::frame_store::decode_cache::cached_source::CachedSource;
 use crate::frame_store::decode_cache::frame_spill::FrameSpill;
-use crate::frame_store::decode_cache::kept_frame::KeptFrame;
 use crate::frame_store::run_scratch::RunScratch;
 use crate::frame_store::stored_frame::StoredFrame;
 use crate::frame_store::stored_gain::StoredGain;
@@ -38,14 +38,15 @@ use crate::io::decoder::decoder_kind::DecoderKind;
 use crate::io::fits::fits_load_config::{FitsHduSelector, FitsLoadConfig};
 use crate::io::load_ctx::LoadCtx;
 
-/// The frame `spill` commits, mapped, as a reuse of a run of its own reads it.
-fn reuse(spill: &FrameSpill<'_>) -> Option<KeptFrame> {
-    KeptFrame::reuse(spill, spill.committed()?, &SharedGains::default())
+/// The frame `cache` keeps of `source`, mapped, as a run of its own reuses it.
+fn reuse(cache: &DecodeCache, source: &CachedSource) -> Option<StoredFrame> {
+    cache.reuse(source, cache.committed(source)?, &SharedGains::default())
 }
 
-/// The frame `spill` commits, as the image it was decoded to in a run of its own.
-fn reuse_image<S: Samples>(spill: &FrameSpill<'_>) -> Option<Frame<S>> {
-    KeptFrame::reuse_image(spill, spill.committed()?, &SharedGains::default())
+/// The frame `cache` keeps of `source`, as the image it was decoded to, in a run of its own.
+fn restore<S: Samples>(cache: &DecodeCache, source: &CachedSource) -> Option<Frame<S>> {
+    cache
+        .restore(source, cache.committed(source)?, &SharedGains::default())
         .map(|kept| kept.image)
 }
 
@@ -149,7 +150,7 @@ fn light_frame_keeps_quality_with_its_planes() {
         },
         admitted,
     );
-    assert_eq!(frame.channels[0].chunk(0..4), &[1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(frame.image.channels[0].chunk(0..4), &[1.0, 2.0, 3.0, 4.0]);
     assert_eq!(
         frame.quality.coverage().unwrap().chunk(0..4),
         &[1.0, 0.5, 0.25, 0.0]
@@ -194,51 +195,53 @@ fn an_unwarped_frames_nulls_become_the_pair_the_combine_gates_on() {
 /// stack as data), and a frame committed with a mask is rebuilt when its flags are gone or a plane
 /// is shorter than committed. A frame of no mask keeps its stratified samples and one a flat
 /// divided its gain's nodes, as planes a reuse maps. Read back whole it is the image it was
-/// decoded to. Another key (decode version, decoder, X-Trans pass count or FITS HDU) finds
-/// nothing.
+/// decoded to; kept and reused, it is the frame its keep returned, metadata included. Another key
+/// (decode version, decoder, X-Trans pass count or FITS HDU) finds nothing.
 #[test]
 fn a_cached_frame_is_reused_only_whole_and_under_its_key() {
     let dir = TempDir::new("frame_store_cached_quality");
     let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
-    let identity = FileIdentity {
-        len: 16,
-        mtime_ns: 1,
-        file_id: None,
-        changed_ns: None,
-    };
-    let key = CacheKey::new(identity, DecoderKind::Linear, &LoadCtx::default());
+    let cache = DecodeCache::open(dir.path()).unwrap();
     let mut image = LinearImage::from_interleaved(desc, vec![1.0, 2.0, 3.0, 4.0]);
+    image.metadata.header.exposure_time = Some(30.0);
     image.set_flags(PixelFlags::of_non_finite(
         desc.size(),
         &[&[1.0, 2.0, f32::NAN, 4.0]],
     ));
-    let cache = |name, image: &LinearImage| {
-        let spill = FrameSpill::named(dir.path(), name, key);
-        if let Some(gain) = image.flat_gain() {
-            spill.publish_gain(gain).unwrap();
-        }
-        let kept = KeptFrame::keep(&spill, image, Admitted::measure(image)).unwrap();
-        (spill, kept.into_frame())
+    let keep = |name: &str, image: &LinearImage| {
+        let path = dir.join(name);
+        fs::write(&path, name.as_bytes()).unwrap();
+        let source = CachedSource::of(&path, DecoderKind::Linear, &LoadCtx::default()).unwrap();
+        let written = cache
+            .keep(&source, image, Admitted::measure(image))
+            .unwrap();
+        (source, written)
     };
 
-    let (spill, written) = cache("masked", &image);
-    assert!(written.samples.is_none());
-    drop(written);
-    let reused = reuse(&spill).unwrap();
-    assert_eq!(reused.desc(), desc);
-    let frame = reused.into_frame();
-    assert_eq!(frame.channels[0].chunk(0..4), &[1.0, 2.0, 3.0, 4.0]);
-    assert_eq!(frame.quality.mask(), Some(QualityFlags::NO_DATA));
-    assert!(frame.samples.is_none());
-    assert_eq!(
-        frame.flags.as_ref().unwrap().chunk(0..4),
-        &[0, 0, QualityFlags::NO_DATA.byte(), 0]
-    );
-    drop(frame);
+    let (source, written) = keep("masked", &image);
+    let frame = reuse(&cache, &source).unwrap();
+    for frame in [&written, &frame] {
+        assert_eq!(frame.image.desc, desc);
+        assert_eq!(frame.image.channels[0].chunk(0..4), &[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(frame.quality.mask(), Some(QualityFlags::NO_DATA));
+        assert!(frame.samples.is_none());
+        assert_eq!(
+            frame.flags().unwrap().chunk(0..4),
+            &[0, 0, QualityFlags::NO_DATA.byte(), 0]
+        );
+        assert_eq!(frame.image.flag_counts(), image.flag_counts());
+        assert_eq!(frame.admitted.stats.medians[0], 2.0);
+        assert_eq!(frame.image.metadata.header.exposure_time, Some(30.0));
+        assert_eq!(
+            format!("{:?}", frame.image.metadata),
+            format!("{:?}", image.metadata)
+        );
+    }
+    drop((written, frame));
     // Read back whole, the frame is the image it was decoded to, flags and metadata with it; as a
     // mosaic, which the kept planes are not, it is none.
-    assert!(reuse_image::<MosaicPlane>(&spill).is_none());
-    let restored: LinearImage = reuse_image(&spill).unwrap();
+    assert!(restore::<MosaicPlane>(&cache, &source).is_none());
+    let restored: LinearImage = restore(&cache, &source).unwrap();
     assert_eq!(restored.channel(0).pixels(), image.channel(0).pixels());
     assert_eq!(
         restored.flags().unwrap().bytes(),
@@ -249,6 +252,7 @@ fn a_cached_frame_is_reused_only_whole_and_under_its_key() {
         format!("{:?}", image.metadata)
     );
 
+    let key = source.key;
     let other_version = CacheKey {
         decode_version: key.decode_version ^ 1,
         ..key
@@ -275,33 +279,37 @@ fn a_cached_frame_is_reused_only_whole_and_under_its_key() {
         CancelToken::never(),
     );
     let other_options =
-        [three_passes, second_hdu].map(|ctx| CacheKey::new(identity, DecoderKind::Linear, &ctx));
+        [three_passes, second_hdu].map(|ctx| CacheKey::new(key.source, DecoderKind::Linear, &ctx));
     for other in [other_version, other_decoder]
         .into_iter()
         .chain(other_options)
     {
-        let other = FrameSpill::named(dir.path(), "masked", other);
-        assert!(reuse(&other).is_none());
+        let other = CachedSource {
+            path: source.path.clone(),
+            canonical: source.canonical.clone(),
+            key: other,
+        };
+        assert!(reuse(&cache, &other).is_none());
     }
 
-    fs::remove_file(spill.flags_path()).unwrap();
-    assert!(reuse(&spill).is_none(), "a mask without its flags");
-    assert!(reuse_image::<PlanarImage>(&spill).is_none());
+    fs::remove_file(cache.spill(&source).flags_path()).unwrap();
+    assert!(reuse(&cache, &source).is_none(), "a mask without its flags");
+    assert!(restore::<PlanarImage>(&cache, &source).is_none());
 
     // A frame of no mask keeps one slot of samples, on the first run as on a reuse.
     let plain = LinearImage::from_interleaved(desc, vec![1.0, 2.0, 3.0, 4.0]);
-    let (spill, written) = cache("plain", &plain);
+    let (source, written) = keep("plain", &plain);
     assert_eq!(written.samples.as_ref().map(ArrayVec::len), Some(1));
     drop(written);
-    let frame = reuse(&spill).unwrap().into_frame();
+    let frame = reuse(&cache, &source).unwrap();
     assert!(frame.quality.is_none());
-    assert!(frame.flat_gain.is_none());
+    assert!(frame.image.flat_gain.is_none());
     assert_eq!(frame.samples.as_ref().map(ArrayVec::len), Some(1));
     drop(frame);
-    fs::remove_file(spill.samples_path(0)).unwrap();
-    assert!(reuse(&spill).is_none(), "samples gone");
+    fs::remove_file(cache.spill(&source).samples_path(0)).unwrap();
+    assert!(reuse(&cache, &source).is_none(), "samples gone");
     // An image carries no samples, so it is read back whole without them.
-    let restored: LinearImage = reuse_image(&spill).unwrap();
+    let restored: LinearImage = restore(&cache, &source).unwrap();
     assert_eq!(restored.channel(0).pixels(), plain.channel(0).pixels());
 
     // A frame a flat divided keeps its gain once, in a file named by the gain's key, which every
@@ -312,23 +320,22 @@ fn a_cached_frame_is_reused_only_whole_and_under_its_key() {
         &CfaType::Mono,
         |_| false,
     ));
-    let mut flattened = plain.clone();
+    let mut flattened = plain;
     flattened.set_flat_gain(Some(FrameGain::Shared(Arc::clone(&gain))));
-    let (spill, written) = cache("flattened", &flattened);
+    let (source, written) = keep("flattened", &flattened);
     drop(written);
-    let (twin, written) = cache("twin", &flattened);
+    let (twin, written) = keep("twin", &flattened);
     drop(written);
     let gains = SharedGains::default();
-    let committed = |spill: &FrameSpill<'_>| spill.committed().unwrap();
-    let frame = KeptFrame::reuse(&spill, committed(&spill), &gains)
-        .unwrap()
-        .into_frame();
-    let Some(StoredGain::Shared(first)) = &frame.flat_gain else {
+    let committed = |source: &CachedSource| cache.committed(source).unwrap();
+    let frame = cache.reuse(&source, committed(&source), &gains).unwrap();
+    let Some(StoredGain::Shared(first)) = &frame.image.flat_gain else {
         panic!("a kept frame's gain is shared");
     };
-    assert_eq!(frame.flat_gain.as_ref().unwrap().channels(), 1);
+    assert_eq!(frame.image.flat_gain.as_ref().unwrap().channels(), 1);
     assert!(first.planes().eq(gain.planes()));
-    let restored: LinearImage = KeptFrame::reuse_image(&twin, committed(&twin), &gains)
+    let restored: LinearImage = cache
+        .restore(&twin, committed(&twin), &gains)
         .unwrap()
         .image;
     let Some(FrameGain::Shared(second)) = restored.flat_gain() else {
@@ -336,34 +343,41 @@ fn a_cached_frame_is_reused_only_whole_and_under_its_key() {
     };
     assert!(Arc::ptr_eq(first, second), "one gain for the run");
     drop((frame, restored));
-    assert_eq!(spill.gain_path(gain.key()), twin.gain_path(gain.key()));
+    let spill = cache.spill(&source);
+    assert_eq!(
+        spill.gain_path(gain.key()),
+        cache.spill(&twin).gain_path(gain.key())
+    );
     let nodes = fs::read(spill.gain_path(gain.key())).unwrap();
     fs::write(spill.gain_path(gain.key()), &nodes[..4]).unwrap();
-    assert!(reuse(&spill).is_none(), "a gain file cut short");
-    assert!(reuse_image::<PlanarImage>(&spill).is_none());
+    assert!(reuse(&cache, &source).is_none(), "a gain file cut short");
+    assert!(restore::<PlanarImage>(&cache, &source).is_none());
     let mut other = nodes.clone();
     other[0] ^= 1;
     fs::write(spill.gain_path(gain.key()), &other).unwrap();
-    assert!(reuse(&spill).is_none(), "another gain under the key");
-    assert!(reuse_image::<PlanarImage>(&spill).is_none());
+    assert!(
+        reuse(&cache, &source).is_none(),
+        "another gain under the key"
+    );
+    assert!(restore::<PlanarImage>(&cache, &source).is_none());
     fs::write(spill.gain_path(gain.key()), &nodes).unwrap();
 
     let channel = fs::read(spill.channel_path(0)).unwrap();
     fs::write(spill.channel_path(0), &channel[..12]).unwrap();
     assert!(
-        reuse(&spill).is_none(),
+        reuse(&cache, &source).is_none(),
         "a plane shorter than the shape it was committed with"
     );
-    assert!(reuse_image::<PlanarImage>(&spill).is_none());
+    assert!(restore::<PlanarImage>(&cache, &source).is_none());
     let mut flipped = channel.clone();
     flipped[0] ^= 1;
     fs::write(spill.channel_path(0), &flipped).unwrap();
-    assert!(reuse(&spill).is_none(), "a plane changed");
-    assert!(reuse_image::<PlanarImage>(&spill).is_none());
+    assert!(reuse(&cache, &source).is_none(), "a plane changed");
+    assert!(restore::<PlanarImage>(&cache, &source).is_none());
     fs::write(spill.channel_path(0), &channel).unwrap();
-    assert!(reuse(&spill).is_some(), "the planes as committed");
+    assert!(reuse(&cache, &source).is_some(), "the planes as committed");
     fs::remove_file(spill.channel_path(0)).unwrap();
-    assert!(reuse(&spill).is_none());
+    assert!(reuse(&cache, &source).is_none());
 }
 
 /// A published plane maps back as written, from the handle that wrote it: a plane published under

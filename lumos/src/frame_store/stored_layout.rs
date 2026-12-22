@@ -26,10 +26,14 @@ impl StoredLayout {
     /// The layout `frame` has.
     pub(crate) fn of(frame: &StoredFrame) -> Self {
         Self {
-            channels: frame.channels.len(),
+            channels: frame.image.channels.len(),
             quality_planes: frame.quality.count(),
-            flags: frame.flags.is_some(),
-            gain_channels: frame.flat_gain.as_ref().map_or(0, StoredGain::own_channels),
+            flags: frame.image.flags.is_some(),
+            gain_channels: frame
+                .image
+                .flat_gain
+                .as_ref()
+                .map_or(0, StoredGain::own_channels),
         }
     }
 

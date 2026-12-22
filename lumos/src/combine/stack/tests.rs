@@ -247,10 +247,10 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                             image: &f.image,
                             quality: f.quality.as_ref(),
                             set: SetKind::Unwarped,
+                            admitted: f.admitted,
                         }
                         .write(&run_scratch)
                         .unwrap()
-                        .into_frame(f.admitted)
                     })
                     .collect();
                 config

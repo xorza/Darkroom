@@ -146,14 +146,15 @@ impl StorageTier {
                 })
             }
             Self::Spilled { scratch, .. } => {
-                let written = FrameWrite {
+                let frame = FrameWrite {
                     image: buffers.image(),
                     quality: buffers.quality(),
                     set,
+                    admitted,
                 }
                 .write(scratch)?;
                 Ok(Stored {
-                    frame: written.into_frame(admitted),
+                    frame,
                     returned: Some(buffers),
                 })
             }

@@ -6,9 +6,9 @@ use thiserror::Error;
 
 use crate::error::{Cancelled, InvalidConfigField};
 use crate::frame::frame_plane::FramePlane;
-use crate::frame_store::error::{FrameLoadError, FrameStoreError};
+use crate::frame_store::error::FrameStoreError;
 use crate::image::error::FrameDimensionMismatch;
-use crate::ingest::error::AdmissionError;
+use crate::ingest::error::{AdmissionError, FrameLoadError};
 use crate::io::error::{ImageError, LoadError};
 use common::USize2;
 

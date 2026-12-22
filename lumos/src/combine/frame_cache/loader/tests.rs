@@ -20,6 +20,7 @@ use crate::frame_store::run_scratch::RunScratch;
 use crate::frame_store::storage_tier::CombineBudget;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::cfa::make_cfa;
@@ -55,6 +56,7 @@ impl SetFrame<'_> {
                 frame_count: idx + 1,
                 decode_slots: 1,
                 stage: StackingStage::Loading,
+                spreads: Spreads::Skipped,
             },
             &run,
         );
@@ -72,7 +74,6 @@ impl SetFrame<'_> {
             intake: &intake,
         }
         .frame(idx)
-        .map(|loaded| loaded.frame)
     }
 }
 
@@ -129,7 +130,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     };
 
     let first = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
-    assert_eq!(first.channels[0].chunk(0..12), pixels);
+    assert_eq!(first.image.channels[0].chunk(0..12), pixels);
     assert_eq!(first.admitted.stats.medians[0], 5.5);
     drop(first);
 
@@ -144,21 +145,27 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
         spill.reseal();
         let committed = spill.committed().unwrap();
         assert_eq!(committed.decoded.flags, None);
-        let mut sentinel = committed.admitted;
-        sentinel.stats.medians[0] = 99.0;
-        spill
-            .commit(&committed.decoded, committed.digests, &sentinel)
+        let digests = committed.digests.clone();
+        let mut sentinel = DecodeCache::open(temp_dir.path())
+            .unwrap()
+            .reuse(&kept_source, committed, &SharedGains::default())
             .unwrap();
+        sentinel.admitted.stats.medians[0] = 99.0;
+        spill.commit(&sentinel, digests).unwrap();
     };
     edit(102.0);
     let reused = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
-    assert_eq!(reused.channels[0].chunk(0..3), &[0.0, 1.0, 102.0]);
+    assert_eq!(reused.image.channels[0].chunk(0..3), &[0.0, 1.0, 102.0]);
     assert_eq!(reused.admitted.stats.medians[0], 99.0);
     drop(reused);
 
     fs::write(&plane, [0u8; 48]).unwrap();
     let decoded = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
-    assert_eq!(decoded.channels[0].chunk(0..12), pixels, "a zeroed plane");
+    assert_eq!(
+        decoded.image.channels[0].chunk(0..12),
+        pixels,
+        "a zeroed plane"
+    );
     assert_eq!(decoded.admitted.stats.medians[0], 5.5);
     drop(decoded);
 
@@ -170,7 +177,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     fs::set_permissions(&source, permissions.clone()).unwrap();
     let decoded = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
     assert_eq!(
-        decoded.channels[0].chunk(0..12),
+        decoded.image.channels[0].chunk(0..12),
         pixels,
         "a read-only source"
     );
@@ -190,7 +197,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     set_mtime(&source, 1_700_000_000_000_000_100);
     let decoded = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
     assert_eq!(
-        decoded.channels[0].chunk(0..12),
+        decoded.image.channels[0].chunk(0..12),
         restored,
         "a rewrite with the mtime set back"
     );
@@ -208,7 +215,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     );
     set_mtime(&source, 1_700_000_000_000_000_200);
     let decoded = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
-    assert_eq!(decoded.channels[0].chunk(0..12), rewritten);
+    assert_eq!(decoded.image.channels[0].chunk(0..12), rewritten);
 }
 
 /// A reused frame is held to the same checks as a decoded one: a non-finite sample names its pixel.
@@ -360,8 +367,16 @@ fn a_kept_cache_is_reused_by_the_next_run() {
 
         let first = run(&Some(AddOne));
         assert_eq!(first.core.tier.spills(), spills, "{label}");
-        assert_eq!(first.frames[0].channels[0].chunk(1..2), &[1.25], "{label}");
-        assert_eq!(first.frames[1].channels[0].chunk(1..2), &[1.5], "{label}");
+        assert_eq!(
+            first.frames[0].image.channels[0].chunk(1..2),
+            &[1.25],
+            "{label}"
+        );
+        assert_eq!(
+            first.frames[1].image.channels[0].chunk(1..2),
+            &[1.5],
+            "{label}"
+        );
         drop(first);
         let kept = kept_dir(&ingest.cache_dir);
         for path in &paths {
@@ -378,12 +393,12 @@ fn a_kept_cache_is_reused_by_the_next_run() {
 
         let second = run(&None);
         assert_eq!(
-            second.frames[0].channels[0].chunk(0..2),
+            second.frames[0].image.channels[0].chunk(0..2),
             &[0.125, 0.25],
             "{label}"
         );
         assert_eq!(
-            second.frames[1].channels[0].chunk(0..2),
+            second.frames[1].image.channels[0].chunk(0..2),
             &[0.125, 0.5],
             "{label}"
         );
@@ -395,12 +410,12 @@ fn a_kept_cache_is_reused_by_the_next_run() {
 
         let stepped = run(&Some(AddOne));
         assert_eq!(
-            stepped.frames[0].channels[0].chunk(0..2),
+            stepped.frames[0].image.channels[0].chunk(0..2),
             &[1.125, 1.25],
             "{label}"
         );
         assert_eq!(
-            stepped.frames[1].channels[0].chunk(0..2),
+            stepped.frames[1].image.channels[0].chunk(0..2),
             &[1.125, 1.5],
             "{label}"
         );

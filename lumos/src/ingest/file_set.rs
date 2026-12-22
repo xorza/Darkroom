@@ -10,13 +10,14 @@ use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::frame_store::decode_cache::DecodeCache;
 use crate::frame_store::decode_cache::cached_source::CachedSource;
 use crate::frame_store::decode_cache::frame_spill::{Committed, KeptGain};
-use crate::frame_store::decode_cache::kept_frame::{KeptFrame, KeptImage};
-use crate::frame_store::error::{FrameLoadError, FrameStoreError};
+use crate::frame_store::decode_cache::kept_image::KeptImage;
+use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_storage::RunStorage;
-use crate::frame_store::stored_image::StoredImage;
+use crate::frame_store::stored_frame::StoredFrame;
 use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::frame::Frame;
 use crate::image::frame_desc;
+use crate::ingest::error::FrameLoadError;
 use crate::ingest::ingest_run::IngestRun;
 use crate::io::decoder::{Decoder, Peek};
 use crate::io::load_ctx::LoadCtx;
@@ -150,17 +151,22 @@ impl FilesPeek {
 #[derive(Debug)]
 pub(crate) struct Loaded<I> {
     pub(crate) image: I,
-    pub(crate) kept: Option<StoredImage>,
+    pub(crate) kept: Option<Box<StoredFrame>>,
+}
+
+impl<I> Loaded<I> {
     /// What the decode cache measured of this image, which an admission of it takes rather than
     /// measuring it again: `None` without a cache.
-    pub(crate) measured: Option<Admitted>,
+    pub(crate) fn measured(&self) -> Option<&Admitted> {
+        self.kept.as_ref().map(|kept| &kept.admitted)
+    }
 }
 
 /// A frame of a set taken through a decode cache: kept by a run before, or decoded, with its
 /// source as it was read before the decode, for the cache to keep.
 #[derive(Debug)]
 pub(crate) enum Taken<I> {
-    Kept(Box<KeptFrame>),
+    Kept(Box<StoredFrame>),
     Decoded { image: I, source: CachedSource },
 }
 
@@ -311,31 +317,23 @@ impl<'a, P: AsRef<Path>, D: Decoder> FileSet<'a, P, D> {
             return Ok(Loaded {
                 image: self.load(early, idx, ctx)?,
                 kept: None,
-                measured: None,
             });
         };
         let cache = &kept.cache;
         let Probe { source, committed } = self.resolve(kept, idx, early.as_ref(), ctx)?;
-        if let Some(KeptImage {
-            image,
-            stored,
-            admitted,
-        }) = committed.and_then(|committed| {
-            KeptFrame::reuse_image(&cache.spill(&source), committed, &self.gains)
-        }) {
+        if let Some(KeptImage { image, stored }) =
+            committed.and_then(|committed| cache.restore(&source, committed, &self.gains))
+        {
             return Ok(Loaded {
                 image,
-                kept: Some(stored),
-                measured: Some(admitted),
+                kept: Some(Box::new(stored)),
             });
         }
         let image = self.load(early, idx, ctx)?;
-        let measured = Admitted::measure(&image);
-        let kept = cache.keep(&source, &image, measured.clone())?;
+        let kept = cache.keep(&source, &image, Admitted::measure(&image))?;
         Ok(Loaded {
             image,
-            kept: Some(kept.image),
-            measured: Some(measured),
+            kept: Some(Box::new(kept)),
         })
     }
 
@@ -357,8 +355,8 @@ impl<'a, P: AsRef<Path>, D: Decoder> FileSet<'a, P, D> {
         let cache = &kept.cache;
         let early = self.take_early(idx);
         let Probe { source, committed } = self.resolve(kept, idx, early.as_ref(), ctx)?;
-        if let Some(kept) = committed
-            .and_then(|committed| KeptFrame::reuse(&cache.spill(&source), committed, &self.gains))
+        if let Some(kept) =
+            committed.and_then(|committed| cache.reuse(&source, committed, &self.gains))
         {
             return Ok(Taken::Kept(Box::new(kept)));
         }
@@ -460,13 +458,13 @@ mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
-    use crate::frame_store::file_set::{FileSet, FilesPeek, Loaded};
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::cfa_type::CfaType;
     use crate::image::cfa::mosaic::Mosaic;
     use crate::image::flat_gain::FlatGain;
     use crate::image::flat_gain::frame_gain::FrameGain;
     use crate::image::linear_image::LinearImage;
+    use crate::ingest::file_set::{FileSet, FilesPeek, Loaded};
     use crate::ingest::ingest_config::IngestConfig;
     use crate::ingest::ingest_run::IngestRun;
     use crate::io::decoder::linear_decoder::LinearDecoder;
@@ -498,7 +496,7 @@ mod tests {
     /// The level of channel 0's first sample in the planes the decode cache keeps, which hold
     /// what the image holds; `None` when it keeps none.
     fn kept_level(loaded: &Loaded<LinearImage>) -> Option<f32> {
-        let kept = loaded.kept.as_ref()?;
+        let kept = &loaded.kept.as_ref()?.image;
         assert!(
             kept.planes()
                 .enumerate()

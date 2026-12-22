@@ -24,6 +24,7 @@ impl<'a> FrameChunk<'a> {
     pub(crate) fn borrowed(frame: &'a StoredFrame, range: Range<usize>) -> Self {
         Self {
             channels: frame
+                .image
                 .channels
                 .iter()
                 .map(|plane| plane.chunk(range.clone()))
@@ -32,7 +33,7 @@ impl<'a> FrameChunk<'a> {
                 .quality
                 .try_map(|_, plane| Ok::<_, Infallible>(plane.chunk(range.clone())))
                 .unwrap_or_else(|never| match never {}),
-            flags: frame.flags.as_ref().map(|plane| plane.chunk(range.clone())),
+            flags: frame.flags().map(|plane| plane.chunk(range.clone())),
         }
     }
 }
@@ -78,8 +79,8 @@ impl ChunkCopy {
             .iter()
             .map(|frame| {
                 let start = sample_planes;
-                sample_planes += frame.channels.len() + frame.quality.present().count();
-                let flags = frame.flags.as_ref().map(|_| {
+                sample_planes += frame.image.channels.len() + frame.quality.present().count();
+                let flags = frame.flags().map(|_| {
                     flag_planes += 1;
                     flag_planes - 1
                 });
@@ -146,13 +147,13 @@ impl ChunkCopy {
         let mut flag_planes = flags.chunks_mut(stride);
         for frame in frames {
             let quality = frame.quality.present().map(|(_, plane)| plane);
-            for plane in frame.channels.iter().chain(quality) {
+            for plane in frame.image.channels.iter().chain(quality) {
                 let buffer = sample_planes
                     .next()
                     .expect("a plane for every sample plane");
                 buffer[..range.len()].copy_from_slice(plane.chunk(range.clone()));
             }
-            if let Some(plane) = &frame.flags {
+            if let Some(plane) = frame.flags() {
                 let buffer = flag_planes.next().expect("a plane for every flag plane");
                 buffer[..range.len()].copy_from_slice(plane.chunk(range.clone()));
             }
@@ -172,7 +173,7 @@ impl ChunkCopy {
         let plane = |idx: usize| &samples[idx * stride..][..*len];
         out.clear();
         out.extend(frames.iter().zip(&self.frames).map(|(frame, planes)| {
-            let channels = frame.channels.len();
+            let channels = frame.image.channels.len();
             let mut quality = planes.samples.start + channels..planes.samples.end;
             FrameChunk {
                 channels: (planes.samples.start..planes.samples.start + channels)
@@ -242,18 +243,18 @@ mod tests {
                 image: &image,
                 quality: warped.as_ref(),
                 set: SetKind::Registered,
+                admitted: stats.clone(),
             }
             .write(&scratch)
-            .unwrap()
-            .into_frame(stats.clone()),
+            .unwrap(),
             FrameWrite {
                 image: &image,
                 quality: drizzled.as_ref(),
                 set: SetKind::Registered,
+                admitted: stats.clone(),
             }
             .write(&scratch)
-            .unwrap()
-            .into_frame(stats.clone()),
+            .unwrap(),
             StoredFrame::from_memory(image.clone(), drizzled, stats),
         ];
         let mut copy = ChunkCopy::new(&frames, 3);

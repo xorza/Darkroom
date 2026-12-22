@@ -1,20 +1,24 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use common::{FileId, FileIdentity, SerdeFormat, TempDir, fs};
+use arrayvec::ArrayVec;
+use common::{Buffer2, FileId, FileIdentity, SerdeFormat, TempDir, fs};
 use fits_well::image::SampleType;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::{CaptureConditions, SensorSetting};
 use crate::frame::frame_facts::FrameFacts;
+use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::{FrameStats, SlotSpread};
 use crate::frame_store::decode_cache::cache_key::CacheKey;
 use crate::frame_store::decode_cache::frame_spill::{
-    Commit, Decoded, FrameSpill, KeptGain, PlaneDigests, SIDECAR_PIN,
+    Commit, FrameSpill, KeptGain, PlaneDigests, SIDECAR_PIN,
 };
 use crate::frame_store::error::FrameStoreError;
-use crate::frame_store::stored_plane::PlaneDigest;
+use crate::frame_store::stored_frame::StoredFrame;
+use crate::frame_store::stored_image::{StoredFlags, StoredImage};
+use crate::frame_store::stored_plane::{PlaneDigest, StoredPlane};
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
@@ -196,13 +200,22 @@ fn metadata() -> ImageMetadata {
     }
 }
 
-/// What a decode of 4 × 3 mono left, its flags of `flags`, with [`metadata`].
-fn decoded(flags: Option<FlagCounts>) -> Decoded {
-    Decoded {
-        desc: PlanarDesc::new((4, 3), ChannelLayout::Mono),
-        flags,
-        gain: None,
-        metadata: metadata(),
+/// A frame of 4 × 3 mono with no plane, its flags of `flags`, with [`metadata`], as `admitted`.
+fn frame(flags: Option<FlagCounts>, admitted: &Admitted) -> StoredFrame {
+    StoredFrame {
+        image: StoredImage {
+            metadata: metadata(),
+            desc: PlanarDesc::new((4, 3), ChannelLayout::Mono),
+            channels: ArrayVec::new(),
+            flags: flags.map(|counts| StoredFlags {
+                plane: StoredPlane::Memory(Buffer2::new_default((4, 3))),
+                counts,
+            }),
+            flat_gain: None,
+        },
+        samples: None,
+        quality: FrameQuality::None,
+        admitted: admitted.clone(),
     }
 }
 
@@ -285,7 +298,7 @@ fn committed_reads_back_only_a_valid_record_under_its_key() {
             Some(saturated),
         ),
     ] {
-        spill.commit(&decoded(flags), digests(), &stats).unwrap();
+        spill.commit(&frame(flags, &stats), digests()).unwrap();
         let committed = spill.committed().unwrap();
         assert_eq!(committed.decoded.flags, flags);
         assert_eq!(
@@ -322,15 +335,14 @@ fn committed_reads_back_only_a_valid_record_under_its_key() {
     for sigma in [f32::NAN, f32::INFINITY, 0.0, -1.0] {
         spill
             .commit(
-                &decoded(None),
+                &frame(None, &stats(&[(42.5, 3.25)], Some(sigma))),
                 digests(),
-                &stats(&[(42.5, 3.25)], Some(sigma)),
             )
             .unwrap();
         assert!(spill.committed().is_none(), "a sigma of {sigma}");
     }
 
-    spill.commit(&decoded(None), digests(), &valid).unwrap();
+    spill.commit(&frame(None, &valid), digests()).unwrap();
     let commit = fs::read(spill.commit_path()).unwrap();
     fs::write(spill.commit_path(), b"bad").unwrap();
     assert!(spill.committed().is_none(), "a corrupt record");
@@ -344,7 +356,7 @@ fn committed_reads_back_only_a_valid_record_under_its_key() {
 
     // A damaged commit that would still decode reads as absent: one byte of its payload
     // flipped, and the file cut short.
-    spill.commit(&decoded(None), digests(), &valid).unwrap();
+    spill.commit(&frame(None, &valid), digests()).unwrap();
     let commit = fs::read(spill.commit_path()).unwrap();
     let mut flipped = commit.clone();
     *flipped.last_mut().unwrap() ^= 0x10;
@@ -355,14 +367,14 @@ fn committed_reads_back_only_a_valid_record_under_its_key() {
     fs::write(spill.commit_path(), &commit).unwrap();
     assert!(spill.committed().is_some(), "the commit as written");
 
-    spill.commit(&decoded(None), digests(), &valid).unwrap();
+    spill.commit(&frame(None, &valid), digests()).unwrap();
     fs::remove_file(spill.commit_path()).unwrap();
     assert!(spill.committed().is_none(), "no commit record");
 
     let blocker = dir.join("not_a_directory");
     fs::write(&blocker, b"file").unwrap();
     let error = FrameSpill::named(&blocker, "frame", key(7))
-        .commit(&decoded(None), digests(), &valid)
+        .commit(&frame(None, &valid), digests())
         .unwrap_err();
     let expected = blocker.join("frame.commit");
     assert!(matches!(

@@ -1,13 +1,25 @@
-//! [`AdmissionError`]: why a frame was refused at the checks every frame of a set passes.
+//! Why a frame did not reach its set: [`FrameLoadError`], as it is read, and [`AdmissionError`], at
+//! the checks every frame of a set passes.
 
 use thiserror::Error;
 
 use crate::error::Cancelled;
 use crate::frame::frame_plane::FramePlane;
+use crate::frame_store::error::FrameStoreError;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::error::FrameDimensionMismatch;
 use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::sample_domain::SampleDomain;
+use crate::io::error::ImageError;
+
+/// Why a frame could not be read through a run's storage: its decode, or the decode cache.
+#[derive(Debug, Error)]
+pub(crate) enum FrameLoadError {
+    #[error(transparent)]
+    Decode(#[from] ImageError),
+    #[error(transparent)]
+    Store(#[from] FrameStoreError),
+}
 
 /// Why frame `idx` of a set failed the checks before it is combined: geometry, shared facts,
 /// samples or quality planes.

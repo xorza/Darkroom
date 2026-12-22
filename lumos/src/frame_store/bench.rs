@@ -101,9 +101,9 @@ impl Warped {
             image: &self.image,
             quality: self.quality.as_ref(),
             set: SetKind::Unwarped,
+            admitted: stats,
         }
         .write(&self.scratch)
         .unwrap()
-        .into_frame(stats)
     }
 }

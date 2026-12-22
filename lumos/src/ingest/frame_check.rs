@@ -40,7 +40,7 @@ impl FrameCheck<'_> {
     ) -> Result<(), AdmissionError> {
         Cancelled::check(self.cancel)?;
         self.geometry(frame, desc)?;
-        self.stored_samples(&frame.channels, desc.pixel_count())?;
+        self.stored_samples(&frame.image.channels, desc.pixel_count())?;
         self.stored_quality(frame, desc)
     }
 
@@ -135,11 +135,11 @@ impl FrameCheck<'_> {
     /// `chunk(..)` below in range.
     fn geometry(self, frame: &StoredFrame, desc: PlanarDesc) -> Result<(), AdmissionError> {
         let idx = self.idx;
-        if frame.channels.len() != desc.channel_count() {
+        if frame.image.channels.len() != desc.channel_count() {
             return Err(AdmissionError::StoredFrameChannels {
                 idx,
                 expected: desc.channel_count(),
-                actual: frame.channels.len(),
+                actual: frame.image.channels.len(),
             });
         }
         if let FrameQuality::Drizzled { drops } = &frame.quality {
@@ -152,6 +152,7 @@ impl FrameCheck<'_> {
         }
         let expected = desc.pixel_count();
         let planes = frame
+            .image
             .channels
             .iter()
             .map(|plane| (FramePlane::Channel, plane))

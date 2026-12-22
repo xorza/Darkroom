@@ -10,9 +10,8 @@ use crate::combine::normalization::planned_normalization::SetCoverage;
 use crate::combine::stack::planned_combine::{PlannedCombine, PlannedFrames};
 use crate::error::Cancelled;
 use crate::frame::frame_quality::FrameQuality;
+use crate::frame::frame_stats::Spreads;
 use crate::frame_store::decode_cache::DecodeCache;
-use crate::frame_store::decode_cache::kept_frame::KeptFrame;
-use crate::frame_store::file_set::{FileSet, FilesPeek, Taken};
 use crate::frame_store::frame_buffers::NewFrame;
 use crate::frame_store::run_shape::{PlannedTier, RunShape};
 use crate::frame_store::run_storage::RunWrites;
@@ -23,8 +22,8 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::error::FrameDimensionMismatch;
 use crate::image::frame::Frame;
 use crate::image::frame_desc;
-use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::ingest::error::AdmissionError;
+use crate::ingest::file_set::{FileSet, FilesPeek, Taken};
 use crate::ingest::frame_check::FrameCheck;
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
@@ -104,6 +103,7 @@ impl LoadedCache {
                 frame_count: paths.len(),
                 decode_slots: plan.width(DECODE),
                 stage: StackingStage::Loading,
+                spreads: Spreads::Skipped,
             },
             &run,
         );
@@ -115,16 +115,9 @@ impl LoadedCache {
             intake: &intake,
         };
 
-        // Frame 0 carries the stack metadata, which a kept frame keeps with it.
-        let loaded = intake.map_at_most(0..paths.len(), plan.width(DECODE), |idx| {
+        let frames = intake.map_at_most(0..paths.len(), plan.width(DECODE), |idx| {
             store.frame::<E>(idx)
         })?;
-        let mut metadata = None;
-        let mut frames = Vec::with_capacity(paths.len());
-        for loaded in loaded {
-            metadata = metadata.or(loaded.metadata);
-            frames.push(loaded.frame);
-        }
         tracing::info!(
             frames = frames.len(),
             spilled = tier.spills(),
@@ -132,13 +125,14 @@ impl LoadedCache {
         );
 
         Ok(Self {
-            frames,
             core: CacheCore {
                 tier,
                 desc,
-                metadata: metadata.expect("frame 0 provides metadata"),
+                // Frame 0 carries the stack metadata.
+                metadata: frames[0].image.metadata.clone(),
                 monitor: run.into_monitor(),
             },
+            frames,
         })
     }
 }
@@ -191,13 +185,6 @@ fn stages(
     })
 }
 
-/// A frame in its tier, with the stack metadata when it is frame 0.
-#[derive(Debug)]
-struct LoadedFrame {
-    frame: StoredFrame,
-    metadata: Option<ImageMetadata>,
-}
-
 /// One frame set's load into its tier: where each frame is taken from, decoded through its step or
 /// from the decode cache, where it goes, and how it is taken in.
 #[derive(Debug)]
@@ -217,14 +204,13 @@ impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameStore<'_, D, S> {
     /// decoder, or a decode written there and committed; without one, a decode through the step. A
     /// frame through the step is not what its source decodes to, so it goes to the tier whatever
     /// the cache.
-    fn frame<E: From<StackError> + From<S::Error>>(&self, idx: usize) -> Result<LoadedFrame, E> {
+    fn frame<E: From<StackError> + From<S::Error>>(&self, idx: usize) -> Result<StoredFrame, E> {
         if let Some(kept) = self.kept {
             return Ok(self.kept_frame(kept, idx)?);
         }
         let mut image = stack(self.files.decode(idx, self.intake.ctx()))?.image;
         self.step.apply(idx, &mut image)?;
         let admitted = stack(self.intake.admit(idx, &image))?;
-        let metadata = (idx == 0).then(|| image.metadata.clone());
         let quality = FrameQuality::for_unwarped(image.flag_counts());
         let frame = stack(self.tier.store(
             NewFrame { image, quality },
@@ -233,14 +219,14 @@ impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameStore<'_, D, S> {
         ))?
         .frame;
         self.intake.complete_one();
-        Ok(LoadedFrame { frame, metadata })
+        Ok(frame)
     }
 
     /// Frame `idx` through the decode cache: the planes committed there for its source as it is
     /// now, or a decode written there and committed. The source's identity is read before the
     /// decode and again after it, and a frame whose source changed in between is refused rather
     /// than cached under the identity it had before.
-    fn kept_frame(&self, kept: &DecodeCache, idx: usize) -> Result<LoadedFrame, StackError> {
+    fn kept_frame(&self, kept: &DecodeCache, idx: usize) -> Result<StoredFrame, StackError> {
         debug_assert!(
             !self.step.changes_frames(),
             "a stepped run neither reads nor writes the decode cache"
@@ -253,31 +239,26 @@ impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameStore<'_, D, S> {
             Taken::Decoded { image, source } => (image, source),
         };
         let admitted = self.intake.admit(idx, &image)?;
-        let written = kept.keep(&source, &image, admitted)?;
-        drop(image);
-        let metadata = (idx == 0).then(|| written.image.metadata.clone());
-        let frame = written.into_frame();
+        let frame = kept.keep(&source, &image, admitted)?;
         self.intake.complete_one();
-        Ok(LoadedFrame { frame, metadata })
+        Ok(frame)
     }
 
     /// Frame `idx` as a run before kept it, held to the set's shape and facts and to the planes'
     /// checks, as a decode is on admission.
-    fn reused(&self, idx: usize, reused: KeptFrame) -> Result<LoadedFrame, StackError> {
+    fn reused(&self, idx: usize, frame: StoredFrame) -> Result<StoredFrame, StackError> {
         let desc = self.intake.desc();
-        FrameDimensionMismatch::check(idx, desc, reused.desc())?;
-        self.intake.check_facts(idx, &reused.admitted.facts)?;
-        let metadata = (idx == 0).then(|| reused.image.metadata.clone());
-        let frame = reused.into_frame();
+        FrameDimensionMismatch::check(idx, desc, frame.image.desc)?;
+        self.intake.check_facts(idx, &frame.admitted.facts)?;
         let check = FrameCheck {
             idx,
             cancel: &self.intake.ctx().cancel,
         };
-        check.stored_samples(&frame.channels, desc.pixel_count())?;
+        check.stored_samples(&frame.image.channels, desc.pixel_count())?;
         // Mapped from disk, so held to the pairing the combine divides by like any other planes.
         check.stored_quality(&frame, desc)?;
         self.intake.complete_one();
-        Ok(LoadedFrame { frame, metadata })
+        Ok(frame)
     }
 }
 

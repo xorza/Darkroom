@@ -11,7 +11,6 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use arrayvec::ArrayVec;
 use bytemuck::Pod;
 use common::{SerdeFormat, fs};
 use imaginarium::{ChannelLayout, PlanarDesc};
@@ -23,7 +22,8 @@ use crate::frame::frame_facts::FrameFacts;
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::decode_cache::cache_key::CacheKey;
 use crate::frame_store::error::FrameStoreError;
-use crate::frame_store::stored_image::StoredImage;
+use crate::frame_store::stored_frame::StoredFrame;
+use crate::frame_store::stored_gain::StoredGain;
 use crate::frame_store::stored_plane::{PlaneDigest, StoredPlane};
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flat_gain::gain_key::GainKey;
@@ -117,27 +117,35 @@ impl<'a> FrameSpill<'a> {
         StoredPlane::map(path).ok()
     }
 
-    /// Record a kept frame whose planes are all written: decoded into `decoded`, with the digests
-    /// of the planes as written and what its admission found, in one record. It goes last, so a run
-    /// killed before it leaves a cache the next run rebuilds.
+    /// Record `frame`, whose planes are all written, with the digests of the planes as written, in
+    /// one record. It goes last, so a run killed before it leaves a cache the next run rebuilds.
     pub(crate) fn commit(
         &self,
-        decoded: &Decoded,
+        frame: &StoredFrame,
         digests: PlaneDigests,
-        admitted: &Admitted,
     ) -> Result<(), FrameStoreError> {
+        let StoredFrame {
+            image, admitted, ..
+        } = frame;
         write_sidecar(
             &self.commit_path(),
             &Commit {
                 key: self.key,
                 source: self.source.as_os_str().as_encoded_bytes().to_vec(),
-                width: decoded.desc.width(),
-                height: decoded.desc.height(),
-                channels: decoded.desc.channel_count(),
-                flags: decoded.flags,
-                gain: decoded.gain,
+                width: image.desc.width(),
+                height: image.desc.height(),
+                channels: image.desc.channel_count(),
+                flags: image.flag_counts().copied(),
+                gain: image.flat_gain.as_ref().map(|gain| match gain {
+                    StoredGain::Shared(gain) => KeptGain::of(gain),
+                    StoredGain::Own(_) | StoredGain::Mapped(_) => {
+                        unreachable!(
+                            "a kept frame's gain is a source gain, which its key keeps once"
+                        )
+                    }
+                }),
                 digests,
-                metadata: Cow::Borrowed(&decoded.metadata),
+                metadata: Cow::Borrowed(&image.metadata),
                 stats: Cow::Borrowed(&admitted.stats),
                 facts: Cow::Borrowed(&admitted.facts),
             },
@@ -249,8 +257,9 @@ pub(crate) struct PlaneDigests {
 }
 
 impl PlaneDigests {
-    /// The digests of `image`'s planes and of `samples`, as they hold now.
-    pub(crate) fn of(image: &StoredImage, samples: Option<&ArrayVec<StoredPlane, 3>>) -> Self {
+    /// The digests of `frame`'s planes, as they hold now.
+    pub(crate) fn of(frame: &StoredFrame) -> Self {
+        let StoredFrame { image, samples, .. } = frame;
         let plane = |plane: &StoredPlane| PlaneDigest::of(plane.bytes());
         Self {
             channels: image.channels.iter().map(plane).collect(),
@@ -258,7 +267,7 @@ impl PlaneDigests {
                 .flags
                 .as_ref()
                 .map(|flags| PlaneDigest::of(flags.plane.bytes())),
-            samples: samples.into_iter().flatten().map(plane).collect(),
+            samples: samples.iter().flatten().map(plane).collect(),
         }
     }
 }

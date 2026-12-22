@@ -4,9 +4,9 @@ use thiserror::Error;
 
 use crate::combine::error::StackError;
 use crate::error::InvalidConfigField;
-use crate::frame_store::error::{FrameLoadError, FrameStoreError};
+use crate::frame_store::error::FrameStoreError;
 use crate::image::error::FrameDescError;
-use crate::ingest::error::AdmissionError;
+use crate::ingest::error::{AdmissionError, FrameLoadError};
 use crate::io::error::ImageError;
 
 /// Errors that can occur during drizzle stacking: the drizzle's own configuration, or a failure of

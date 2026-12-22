@@ -3,8 +3,6 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::io::error::ImageError;
-
 /// Failure while creating or accessing disk-backed frame storage.
 #[derive(Debug, thiserror::Error)]
 pub enum FrameStoreError {
@@ -56,13 +54,4 @@ pub enum FrameStoreError {
         #[source]
         source: io::Error,
     },
-}
-
-/// Why a frame could not be read through a run's storage: its decode, or the decode cache.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum FrameLoadError {
-    #[error(transparent)]
-    Decode(#[from] ImageError),
-    #[error(transparent)]
-    Store(#[from] FrameStoreError),
 }

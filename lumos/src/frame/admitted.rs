@@ -5,8 +5,8 @@ use crate::frame::frame_stats::FrameStats;
 use crate::image::frame::{Frame, Samples};
 
 /// A frame as its admission found it: what its source stated of it, and the statistics measured on
-/// it before any interpolation. They travel together with the stored frame, as the metadata they
-/// come from is dropped for every frame but the first.
+/// it before any interpolation. They travel together with the stored frame, whose own metadata a
+/// drizzle rewrites.
 #[derive(Debug, Clone)]
 pub(crate) struct Admitted {
     pub(crate) stats: FrameStats,
