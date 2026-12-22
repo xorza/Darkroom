@@ -63,8 +63,8 @@ source extraction, error bars.
   `RgbImage` and `GrayImage`. Refused: two structs with the same three companions, whose checks
   had drifted apart.
 - **`DecodeConfig` is the one statement of how a file decodes**: `LoadCtx`, `IngestConfig`, the
-  decode cache's key and a master's recipe all read it, and the key digests it whole, so a new
-  option keys the cache by construction.
+  decode cache's key and a master's key all read it, and each key digests it whole, so a new option
+  keys both caches by construction.
 - **`ImageError` is a path and its `LoadError`**: one case per decoder, its own error kept whole,
   and the outcomes a caller tells apart whichever decoder met them — a cancel, a refusal as
   scientific input, nulls the policy refuses — one case each.

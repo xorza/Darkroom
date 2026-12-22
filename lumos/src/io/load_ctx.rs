@@ -13,9 +13,10 @@ use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
 use crate::io::decode_config::DecodeConfig;
-use crate::io::decoder::Peek;
-use crate::io::decoder::cfa_decoder::CfaRead;
-use crate::io::error::{ImageError, LoadError, RasterLoadError, ScientificRefusal};
+use crate::io::decoder::Decoder;
+use crate::io::decoder::cfa_decoder::CfaDecoder;
+use crate::io::decoder::linear_decoder::LinearDecoder;
+use crate::io::error::{ImageError, LoadError, RasterLoadError};
 use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::fits::error::FitsLoadError;
 use crate::io::fits::fits_load_config::FitsCubeInterpretation;
@@ -59,54 +60,12 @@ impl LoadCtx {
     /// Camera RAW, mosaic FITS, integer TIFF, alpha TIFF, PNG, and JPEG are refused: load those
     /// with [`Self::cfa`] or [`Self::preview`].
     pub fn linear(&self, path: impl AsRef<Path>) -> Result<LinearImage, ImageError> {
-        self.linear_sharing(path.as_ref(), &SharedGains::default())
-    }
-
-    /// [`Self::linear`], the flat gain a FITS file stores shared through `gains`.
-    pub(crate) fn linear_sharing(
-        &self,
-        path: &Path,
-        gains: &SharedGains,
-    ) -> Result<LinearImage, ImageError> {
-        self.check_cancelled(path)?;
-        match InputFormat::of(path)? {
-            InputFormat::Fits => self.fits(path, |file| file.linear(self, gains)),
-            InputFormat::CameraRaw => Err(ImageError::new(path, ScientificRefusal::CameraRaw)),
-            InputFormat::Raster(format) => {
-                self.raster(path, |source| raster::linear(source, format, self))
-            }
-        }
-    }
-
-    /// [`Self::linear_sharing`] of the FITS `file` a header read opened from `path`.
-    pub(crate) fn linear_read(
-        &self,
-        file: FitsFile,
-        path: &Path,
-        gains: &SharedGains,
-    ) -> Result<LinearImage, ImageError> {
-        self.check_cancelled(path)?;
-        file.linear(self, gains)
-            .map_err(|error| ImageError::new(path, error))
+        LinearDecoder::load(path.as_ref(), self, &SharedGains::default())
     }
 
     /// Load an undemosaiced sensor image from camera RAW or mosaic FITS.
     pub fn cfa(&self, path: impl AsRef<Path>) -> Result<CfaImage, ImageError> {
-        self.cfa_sharing(path.as_ref(), &SharedGains::default())
-    }
-
-    /// [`Self::cfa`], the flat gain a FITS file stores shared through `gains`.
-    pub(crate) fn cfa_sharing(
-        &self,
-        path: &Path,
-        gains: &SharedGains,
-    ) -> Result<CfaImage, ImageError> {
-        self.check_cancelled(path)?;
-        match InputFormat::of(path)? {
-            InputFormat::Fits => self.fits(path, |file| file.cfa(self, gains)),
-            InputFormat::CameraRaw => raw::load_cfa(path, self),
-            InputFormat::Raster(_) => Err(ImageError::new(path, ScientificRefusal::RasterCfa)),
-        }
+        CfaDecoder::load(path.as_ref(), self, &SharedGains::default())
     }
 
     /// Load a display or inspection image from FITS, camera RAW, TIFF, PNG, or JPEG, as planes: a
@@ -148,35 +107,6 @@ impl LoadCtx {
         Ok(image)
     }
 
-    /// What the CFA frame at `path` is, read from its header without decoding it, with what the
-    /// header read leaves for [`Self::cfa_read`].
-    pub(crate) fn cfa_peek(&self, path: &Path) -> Result<Peek<CfaRead>, ImageError> {
-        self.check_cancelled(path)?;
-        match InputFormat::of(path)? {
-            InputFormat::Fits => Ok(self
-                .fits(path, FitsFile::cfa_peek)?
-                .map(|file| CfaRead::Fits(Box::new(file)))),
-            InputFormat::CameraRaw => Ok(raw::cfa_peek(path, self)?.map(CfaRead::Raw)),
-            InputFormat::Raster(_) => Err(ImageError::new(path, ScientificRefusal::RasterCfa)),
-        }
-    }
-
-    /// [`Self::cfa_sharing`] of what [`Self::cfa_peek`] read of `path`.
-    pub(crate) fn cfa_read(
-        &self,
-        read: CfaRead,
-        path: &Path,
-        gains: &SharedGains,
-    ) -> Result<CfaImage, ImageError> {
-        self.check_cancelled(path)?;
-        match read {
-            CfaRead::Raw(file) => raw::load_cfa_read(file, path, self),
-            CfaRead::Fits(file) => file
-                .cfa(self, gains)
-                .map_err(|error| ImageError::new(path, error)),
-        }
-    }
-
     pub(crate) fn fits<T>(
         &self,
         path: &Path,
@@ -185,7 +115,7 @@ impl LoadCtx {
         load(FitsFile::open(path, self)?).map_err(|error| ImageError::new(path, error))
     }
 
-    fn raster<T>(
+    pub(crate) fn raster<T>(
         &self,
         path: &Path,
         load: impl FnOnce(BufReader<File>) -> Result<T, RasterLoadError>,

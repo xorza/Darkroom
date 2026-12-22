@@ -9,7 +9,7 @@ use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
 use crate::io::decoder::decoder_kind::DecoderKind;
 use crate::io::decoder::{Decoder, Peek};
-use crate::io::error::ImageError;
+use crate::io::error::{ImageError, ScientificRefusal};
 use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::input_format::InputFormat;
 use crate::io::load_ctx::LoadCtx;
@@ -24,7 +24,14 @@ impl Decoder for LinearDecoder {
     const KIND: DecoderKind = DecoderKind::Linear;
 
     fn load(path: &Path, ctx: &LoadCtx, gains: &SharedGains) -> Result<LinearImage, ImageError> {
-        ctx.linear_sharing(path, gains)
+        ctx.check_cancelled(path)?;
+        match InputFormat::of(path)? {
+            InputFormat::Fits => ctx.fits(path, |file| file.linear(ctx, gains)),
+            InputFormat::CameraRaw => Err(ImageError::new(path, ScientificRefusal::CameraRaw)),
+            InputFormat::Raster(format) => {
+                ctx.raster(path, |source| raster::linear(source, format, ctx))
+            }
+        }
     }
 
     fn read_len(read: &FitsFile) -> usize {
@@ -37,7 +44,9 @@ impl Decoder for LinearDecoder {
         ctx: &LoadCtx,
         gains: &SharedGains,
     ) -> Result<LinearImage, ImageError> {
-        ctx.linear_read(read, path, gains)
+        ctx.check_cancelled(path)?;
+        read.linear(ctx, gains)
+            .map_err(|error| ImageError::new(path, error))
     }
 
     /// A FITS header answers without a decode, and its open file goes to the load. A float TIFF

@@ -559,18 +559,8 @@ normalization fit with its estimates, and the FITS codec.
 
 # Plan
 
-Each batch leaves the gate green. Batches 1 to 4 are done; the others need only what they name.
+Each batch leaves the gate green. Batches 1 to 5 are done; the others need only what they name.
 No batch changes the public API or a file format; the snapshots must not move.
-
-## Batch 5: the decoders
-
-Files: `io/{load_ctx,decoder}`, `calibration/calibration_masters/tests`, `io/tests`.
-
-- [ ] `load_ctx.rs`: `cfa_sharing`, `linear_sharing`, `cfa_read`, `linear_read` and `cfa_peek` are
-      each called by one decoder method → their bodies move into `CfaDecoder` and `LinearDecoder`,
-      and `LoadCtx::{cfa, linear}` call `Decoder::load` with new gains. `LoadCtx::raster` becomes
-      `pub(crate)`, as `LinearDecoder` opens a raster through it.
-- [ ] The tests that call `LoadCtx::cfa_peek` call `CfaDecoder::peek`.
 
 ## Batch 6: files and names
 

@@ -5,6 +5,8 @@ use common::internals;
 
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::internals::real_data::raw_frames;
+use crate::io::decoder::Decoder;
+use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::io::load_ctx::LoadCtx;
 use crate::io::raster;
 
@@ -14,7 +16,7 @@ use crate::io::raster;
 fn the_first_raw_light_loads_at_its_declared_size_and_demosaics() {
     let path = &raw_frames("Lights")[0];
     let ctx = LoadCtx::default();
-    let declared = ctx.cfa_peek(path).unwrap().info.desc;
+    let declared = CfaDecoder::peek(path, &ctx).unwrap().info.desc;
     let cfa = ctx.cfa(path).unwrap();
     assert_eq!(cfa.data().size(), declared.size());
     let image = cfa.demosaic_measured(MarkesteijnPasses::One);

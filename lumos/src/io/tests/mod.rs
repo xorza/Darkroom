@@ -11,12 +11,12 @@ use imaginarium::{
 };
 
 use crate::image::flags::quality_flags::QualityFlags;
-use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::image_provenance::{ColorProvenance, ImageProvenance};
 use crate::internals::assertions::assert_close;
 use crate::io::decode_config::DecodeConfig;
 use crate::io::decoder::Decoder;
+use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::io::error::{ImageError, LoadError, RasterLoadError, ScientificRefusal, WriteError};
 use crate::io::load_ctx::LoadCtx;
@@ -175,6 +175,9 @@ fn product_constructors_separate_linear_science_from_preview_rasters() {
         vec![0, 64, 128, 255],
     )
     .unwrap();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let cancelled = LoadCtx::new(DecodeConfig::default(), cancel);
     for (path, refusal) in [
         (&integer_tiff, ScientificRefusal::IntegerRaster),
         (
@@ -191,16 +194,28 @@ fn product_constructors_separate_linear_science_from_preview_rasters() {
         ),
     ] {
         raster::write_image(path, &integer_image).unwrap();
-        for error in [
-            LoadCtx::default().linear(path).unwrap_err(),
-            LinearDecoder::load(path, &LoadCtx::default(), &SharedGains::default()).unwrap_err(),
+        let ctx = LoadCtx::default();
+        for (error, refusal) in [
+            (ctx.linear(path).unwrap_err(), refusal),
+            (ctx.cfa(path).unwrap_err(), ScientificRefusal::RasterCfa),
         ] {
             assert!(
                 matches!(&error, ImageError { kind: LoadError::Refused(reason), .. } if *reason == refusal),
                 "{path:?}: {error:?}"
             );
         }
-        LoadCtx::default().preview(path).unwrap();
+        assert!(CfaDecoder::peek(path, &ctx).is_none());
+        assert!(LinearDecoder::peek(path, &ctx).is_none());
+        for error in [
+            cancelled.linear(path).unwrap_err(),
+            cancelled.cfa(path).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error.kind, LoadError::Cancelled),
+                "{path:?}: {error:?}"
+            );
+        }
+        ctx.preview(path).unwrap();
     }
 
     let alpha_path = dir.join("alpha.tiff");
