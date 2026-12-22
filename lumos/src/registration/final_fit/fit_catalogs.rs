@@ -1,10 +1,13 @@
 //! [`FitCatalogs`]: the catalogs as the final fit reads them, and the passes that fit over them.
 
+use std::f64::consts::LN_2;
+
 use common::Libm;
 use glam::DVec2;
 
 use crate::math::statistics;
-use crate::math::statistics::CHI2_99_2DOF;
+use crate::math::statistics::CHI2_999_2DOF;
+use crate::registration::chance_test::ChanceTest;
 use crate::registration::final_fit::weighted_pairs::WeightedPairs;
 use crate::registration::final_fit::{FinalFit, FinalFitFailure, FitModel};
 use crate::registration::kd_tree::KdTree;
@@ -14,12 +17,14 @@ use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::star_detection::star::Star;
 
-/// The median of a Rayleigh distribution of unit σ, `√(2 ln 2)`: what the median of 2-D residual
-/// lengths reads, in units of per-axis σ, when the noise is what the position σ claims.
-const RAYLEIGH_MEDIAN: f64 = 1.177_410_022_515_474_7;
+/// The median of the squared length of a 2-D residual, in units of the per-axis variance, when the
+/// noise is what the position σ claims: the Rayleigh median squared, `2 ln 2`.
+const MEDIAN_SQUARED_RESIDUAL: f64 = 2.0 * LN_2;
 
-/// Holland and Welsch's (1977) tuning constant for the Cauchy loss, 95% efficient at the normal.
-pub(super) const CAUCHY_TUNING: f64 = 2.3849;
+/// The Cauchy loss's tuning constant: 98.5% efficient on the length of a 2-D normal residual.
+/// Holland and Welsch's 2.3849 is 95% efficient on a 1-D one and 94% here; the gate already ends
+/// what a stray pair can pull, so little of the robustness that efficiency buys is missed.
+pub(super) const CAUCHY_TUNING: f64 = 4.0;
 
 /// The passes the fit may take. Each refit moves the weights and gate less than the last; the cap
 /// only stops a fit that keeps trading one marginal pair.
@@ -27,11 +32,7 @@ const MAX_PASSES: usize = 50;
 
 /// Two passes whose predictions differ by less than this, in pixels, are the same fit: a centroid
 /// is good to a thousandth of a pixel at best.
-const CONVERGED_PX: f64 = 1e-9;
-
-/// The halvings of the excess variance's bisection: past 64 its bracket is narrower than the
-/// rounding of any variance it bounds.
-const EXCESS_BISECTIONS: usize = 64;
+const CONVERGED_PX: f64 = 1e-4;
 
 /// Each star's position and positional variance as the final fit reads them, and the usable target
 /// stars in a tree.
@@ -53,7 +54,7 @@ pub(crate) struct FitCatalogs {
 enum Gate {
     /// Within this many pixels of the prediction: the first pass, from the hypothesis.
     Radius(f64),
-    /// Within `√χ²₀.₉₉(2)` of the pair's σ, its variance raised by this excess: every later pass.
+    /// Within `√χ²₀.₉₉₉(2)` of the pair's σ, its variance raised by this excess: every later pass.
     Excess(f64),
 }
 
@@ -98,6 +99,35 @@ impl FitCatalogs {
             / (self.pair_variance(warp, pair) + excess).sqrt()
     }
 
+    /// What a random field in the target's place would give a fit of `warp` over `matches`.
+    pub(crate) fn chance_test(&self, warp: &WarpTransform, matches: &[StarMatch]) -> ChanceTest {
+        let radius = matches
+            .iter()
+            .map(|star_match| star_match.residual)
+            .fold(ChanceTest::MIN_RADIUS, f64::max);
+        // A pair's prediction lies within the radius of its target, so each one is in reach.
+        let targets = self.target_tree.points();
+        let (low, high) = targets.iter().fold(
+            (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+            |(low, high), &pos| (low.min(pos), high.max(pos)),
+        );
+        let (low, high) = (low - radius, high + radius);
+        let in_reach = self
+            .reference
+            .iter()
+            .zip(&self.reference_usable)
+            .filter(|&(&pos, &usable)| {
+                let predicted = warp.apply(pos);
+                usable && predicted.cmpge(low).all() && predicted.cmple(high).all()
+            })
+            .count();
+        ChanceTest {
+            in_reach,
+            radius,
+            density: targets.len() as f64 / (high - low).element_product(),
+        }
+    }
+
     /// The variance of `pair`'s residual under `warp`, in target pixels: the reference star's
     /// variance carried through the warp's local area scale, plus the target's own.
     fn pair_variance(&self, warp: &WarpTransform, pair: MatchIdxs) -> f64 {
@@ -131,7 +161,7 @@ impl FitCatalogs {
             );
             let admitted = match gate {
                 Gate::Radius(radius) => nearest.dist_sq <= radius * radius,
-                Gate::Excess(excess) => nearest.dist_sq <= CHI2_99_2DOF * (variance + excess),
+                Gate::Excess(excess) => nearest.dist_sq <= CHI2_999_2DOF * (variance + excess),
             };
             if admitted {
                 out.push(Candidate {
@@ -157,7 +187,7 @@ impl FitCatalogs {
     /// A pass matches, measures the excess variance `σₑ²` its residuals hold past their stars'
     /// position σ ([`excess_variance`]), weights each pair by `1/(1 + (z/c)²)` over its variance
     /// raised by it, `z` the residual over that σ, and refits. The next pass gates at
-    /// `√χ²₀.₉₉(2)` of it. The fit has converged when a pass keeps the same pairs and moves no
+    /// `√χ²₀.₉₉₉(2)` of it. The fit has converged when a pass keeps the same pairs and moves no
     /// prediction by [`CONVERGED_PX`].
     ///
     /// The excess adds to each pair's variance, where one scale would multiply it: a floor every
@@ -242,36 +272,13 @@ impl FitCatalogs {
 }
 
 /// The variance, in square pixels, the residuals of `candidates` hold past their pairs' own: the
-/// least `σₑ²` whose raised σ puts the median residual at the Rayleigh median; 0 where the pairs'
-/// own σ explains it. The median of `dᵢ/√(vᵢ + σₑ²)` falls as `σₑ²` grows, so a bisection over
-/// `[0, max dᵢ²]`, whose top puts every ratio below the Rayleigh median 1.18, finds it.
+/// least `σₑ²` whose raised σ puts the median residual at the Rayleigh median `√(2 ln 2)`; 0 where
+/// the pairs' own σ explains it. `dᵢ²/(vᵢ + σₑ²)` is above `2 ln 2` exactly where
+/// `dᵢ²/(2 ln 2) − vᵢ` is above `σₑ²`, so the median of the latter is it.
 fn excess_variance(candidates: &[Candidate], scratch: &mut Vec<f64>) -> f64 {
-    let mut median_at = |excess: f64| {
-        scratch.clear();
-        scratch.extend(
-            candidates
-                .iter()
-                .map(|candidate| candidate.distance / (candidate.variance + excess).sqrt()),
-        );
-        statistics::median_mut(scratch)
-    };
-    if median_at(0.0) <= RAYLEIGH_MEDIAN {
-        return 0.0;
-    }
-    let (mut low, mut high) = (
-        0.0,
-        candidates
-            .iter()
-            .map(|candidate| candidate.distance * candidate.distance)
-            .fold(0.0, f64::max),
-    );
-    for _ in 0..EXCESS_BISECTIONS {
-        let mid = f64::midpoint(low, high);
-        if median_at(mid) > RAYLEIGH_MEDIAN {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-    high
+    scratch.clear();
+    scratch.extend(candidates.iter().map(|candidate| {
+        candidate.distance * candidate.distance / MEDIAN_SQUARED_RESIDUAL - candidate.variance
+    }));
+    statistics::median_mut(scratch).max(0.0)
 }

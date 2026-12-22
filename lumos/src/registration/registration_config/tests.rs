@@ -24,7 +24,7 @@ fn config_default_values() {
         6
     );
     assert_eq!(config.matching.min_matches, 8);
-    assert_eq!(config.matching.triangle.ratio_tolerance, 0.01);
+    assert_eq!(config.matching.triangle.ratio_tolerance, 0.005);
     assert_eq!(config.matching.triangle.min_votes, 3);
     assert_eq!(config.ransac.max_iterations, 2000);
     assert_eq!(config.ransac.confidence, 0.995);
@@ -86,7 +86,7 @@ fn config_precise_wide_field_preset() {
     );
     assert_eq!(config.matching.max_stars, 500);
     assert_eq!(config.matching.min_matches, 20);
-    assert_eq!(config.matching.triangle.ratio_tolerance, 0.02);
+    assert_eq!(config.matching.triangle.ratio_tolerance, 0.005);
     assert_eq!(config.ransac.max_iterations, 5000);
     assert_eq!(config.ransac.confidence, 0.9999);
     assert!(config.model.sip().is_some());

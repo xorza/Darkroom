@@ -122,11 +122,11 @@ fn resolve_claims_each_star_once_by_votes() {
 #[test]
 fn similar_triangles_vote_for_their_vertices() {
     let mirrored = IRREGULAR.map(|p| DVec2::new(-p.x, p.y));
-    let reference = triangles_of(&IRREGULAR, 4);
+    let reference = triangles_of(&IRREGULAR);
     let diagonal: Vec<PairVotes> = (0..5).map(|i| tally(i, i, 6)).collect();
     for (target, expected) in [(IRREGULAR, diagonal), (mirrored, Vec::new())] {
         let config = TriangleConfig::default();
-        let votes = cast_votes(&triangles_of(&target, 4), reference.clone(), &config);
+        let votes = cast_votes(&triangles_of(&target), reference.clone(), &config);
         assert_eq!(votes.nonzero_entries(), expected);
     }
 }
@@ -142,8 +142,8 @@ fn similar_triangles_vote_for_their_vertices() {
 fn a_near_isosceles_triangle_votes_in_both_orders() {
     let base = [DVec2::new(0.0, 0.0), DVec2::new(10.0, 0.0)];
     let with_apex = |x: f64| [base[0], base[1], DVec2::new(x, 3.0)];
-    let reference = triangles_of(&with_apex(4.99), 3);
-    let target = triangles_of(&with_apex(5.01), 3);
+    let reference = triangles_of(&with_apex(4.99));
+    let target = triangles_of(&with_apex(5.01));
     let votes = cast_votes(&target, reference, &TriangleConfig::default());
     assert_eq!(
         votes.nonzero_entries(),
@@ -166,8 +166,8 @@ fn dissimilar_triangles_do_not_vote() {
         DVec2::new(50.0, 1.0),
     ];
     let votes = cast_votes(
-        &triangles_of(&thin, 3),
-        triangles_of(&equilateral, 3),
+        &triangles_of(&thin),
+        triangles_of(&equilateral),
         &TriangleConfig::default(),
     );
     assert!(votes.nonzero_entries().is_empty());

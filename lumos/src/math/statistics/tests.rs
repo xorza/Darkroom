@@ -784,12 +784,15 @@ fn median_mut_equals_the_sorted_median() {
 /// form rather than against a copy of itself: for k = 2 the CDF is `1 − exp(−x/2)`, which makes the
 /// p-quantile `−2·ln(1 − p)`.
 #[test]
-fn chi2_99_2dof_is_the_one_percent_tail_of_the_two_dof_distribution() {
-    assert!((CHI2_99_2DOF - (-2.0 * 0.01_f64.libm_ln())).abs() < 1e-12);
-
-    // Round trip through the CDF: exactly 1% of the distribution lies beyond it.
-    let tail = (-CHI2_99_2DOF / 2.0).libm_exp();
-    assert!((tail - 0.01).abs() < 1e-12, "tail mass {tail} is not 1%");
+fn the_chi2_quantiles_are_the_tails_of_the_two_dof_distribution() {
+    for (quantile, share) in [(CHI2_99_2DOF, 0.01_f64), (CHI2_999_2DOF, 0.001)] {
+        assert!((quantile - (-2.0 * share.libm_ln())).abs() < 1e-12);
+        let tail = (-quantile / 2.0).libm_exp();
+        assert!(
+            (tail - share).abs() < 1e-12,
+            "tail mass {tail} is not {share}"
+        );
+    }
 }
 
 /// `MAD_TO_SIGMA` is `1 / Φ⁻¹(3/4)`: the standard normal CDF at its reciprocal is 3/4. Φ is `½·(1 +

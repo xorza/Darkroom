@@ -3,15 +3,15 @@
 use crate::registration::kd_tree::{KdTree, Neighbor};
 use crate::registration::triangle::geometry::Triangle;
 
-/// The triangles over each point's `k_neighbors` nearest neighbours in `tree`, each at least
-/// `min_height` high over its longest side: O(n·k²).
-pub(super) fn form_triangles_kdtree(
-    tree: &KdTree,
-    k_neighbors: usize,
-    min_height: f64,
-) -> Vec<Triangle> {
+/// The triangles over each point's nearest neighbours in `tree`, each at least `min_height` high
+/// over its longest side: O(n·k²).
+///
+/// A third of the points are its neighbours, from 5 to 10: `C(10, 2) = 45` triangles a star is
+/// enough (Astroalign takes 5 neighbours), and the count grows as k², for diminishing returns
+/// (20 give 190). So two trees of one count look equally far.
+pub(super) fn form_triangles_kdtree(tree: &KdTree, min_height: f64) -> Vec<Triangle> {
     let poss = tree.points();
-    let triangle_idxs = form_triangles_from_neighbors(tree, k_neighbors);
+    let triangle_idxs = form_triangles_from_neighbors(tree, (tree.len() / 3).clamp(5, 10));
 
     triangle_idxs
         .into_iter()

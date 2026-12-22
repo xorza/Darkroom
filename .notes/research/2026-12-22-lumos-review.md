@@ -118,6 +118,8 @@ Synthetic catalogs, 6000 × 4000 px, about 1000 stars unless said.
 - Fields of two unrelated skies accepted, of 200: 7 at 1000 stars, 13 at 2000; `wide_field` 34 at 2000. Score of the proposed test: chance ≤ 30.3, true pairs ≥ 544.
 - Target limit 5 / 8 times brighter than the reference's: 65 / 14 % register; 100 / 91 % with equal star counts.
 - Pairs that share 8 stars: 79 % register, 98 % with the vote gate at 4.
+- Triangle ratio tolerance 0.003 / 0.005 / 0.01 / 0.02, right registrations of 200: 198 / 188 / 158 / 86 for 1500 stars over 6000 px sharing a
+  quarter, 200 / 200 / 193 / 143 for 600 over 4000 px sharing 0.3; 200 for nearly all of six denser or fuller fields, position errors to 0.3 px.
 - Weight constant 4 and gate χ²₀.₉₉₉: 1.033 → 1.004 of the ideal error at 500 stars, 1.126 → 1.066 at 15.
 - Passes a registration at 1e-9 / 1e-4 px: 72 / 30, 49 / 19, 49 / 20.
 - Two stray lights in twelve, sharper than the rest: the run returns a stack of the two strays.

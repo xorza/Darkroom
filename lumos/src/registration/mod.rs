@@ -40,8 +40,8 @@
 //! - [`RegistrationConfig::wide_field()`][wide_field] — A SIP correction under the model GRIC
 //!   chooses up to an affine map, for wide-field lenses
 //! - [`RegistrationConfig::precise_wide_field()`][precise_wide_field] — `wide_field` with
-//!   `precise`'s iteration budget and RMS gate, more stars and tighter matching
-//! - [`RegistrationConfig::wide_scale()`][wide_scale] — Allows any rotation and scales from half to twice
+//!   `precise`'s iteration budget and RMS gate, more stars and more pairs asked
+//! - [`RegistrationConfig::wide_scale()`][wide_scale] — Allows scales from half to twice
 //!
 //! [default]: registration_config::RegistrationConfig::default
 //! [fast]: registration_config::RegistrationConfig::fast
@@ -50,6 +50,7 @@
 //! [precise_wide_field]: registration_config::RegistrationConfig::precise_wide_field
 //! [wide_scale]: registration_config::RegistrationConfig::wide_scale
 
+mod chance_test;
 pub(crate) mod distortion;
 pub(crate) mod error;
 mod estimate;

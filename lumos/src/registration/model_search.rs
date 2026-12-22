@@ -39,7 +39,7 @@ pub(super) struct ModelSearch<'a> {
     pub(super) catalogs: &'a FitCatalogs,
     pub(super) ransac: RansacEstimator,
     pub(super) recovery_radius: f64,
-    /// The matcher's floor of pairs, which a fit is held to as well.
+    /// The fewest pairs a fit may rest on.
     pub(super) min_matches: usize,
     /// The caller's RMS gate, which `Auto` prefers a model inside of.
     pub(super) max_rms_error_px: f64,
@@ -228,14 +228,22 @@ impl ModelSearch<'_> {
                 },
             })?;
         let fit_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        // The floor the matcher was held to holds for the fit too: a transform supported by a
-        // minimal sample has a near-zero RMS by construction, so the accuracy gate alone would
-        // pass it.
+        // A transform supported by a minimal sample has a near-zero RMS by construction, so the
+        // accuracy gate alone would pass it.
         let min_matches = self.min_matches;
         if fit.result.matches().len() < min_matches {
             return Err(ModelFailure::TooFewInliers {
                 found: fit.result.matches().len(),
                 required: min_matches,
+            });
+        }
+        let chance = self
+            .catalogs
+            .chance_test(fit.result.warp(), fit.result.matches());
+        if !chance.passes(fit.result.matches().len()) {
+            return Err(ModelFailure::ByChance {
+                pairs: fit.result.matches().len(),
+                expected: chance.expected(),
             });
         }
         tracing::debug!(

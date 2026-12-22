@@ -45,6 +45,9 @@ const MAD_CONSISTENCY: [f64; 19] = [
 /// scorer uses it squared and match recovery uses its square root as a radius.
 pub(crate) const CHI2_99_2DOF: f64 = 9.210_340_371_976_182;
 
+/// χ²(0.999) for k = 2 degrees of freedom, `−2·ln(0.001)`: see [`CHI2_99_2DOF`].
+pub(crate) const CHI2_999_2DOF: f64 = 13.815_510_557_964_274;
+
 /// The σ of `count` normal samples from their MAD: `1.4826 · b_n · MAD`, multiplied in `f64` and
 /// rounded once, unbiased at every count.
 #[inline]

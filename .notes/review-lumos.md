@@ -337,14 +337,6 @@ impl FitCatalogs {
     /// Fits from `seed`; reopens the radius gate while it admits more pairs, at most `MAX_REOPENINGS` (12) times.
     pub(crate) fn fit(&self, seed: &WarpTransform, model: FitModel, radius: f64) -> Result<FinalFit, FinalFitFailure>;
 }
-// registration/chance.rs
-/// How far a fit's pairs exceed what a random sky would give: `n·KL(k/n ‖ p)`, `p = 1 − exp(−π·r²·ρ)`.
-pub(super) struct ChanceTest { pub(super) in_reach: usize, pub(super) radius: f64, pub(super) density: f64 }
-impl ChanceTest { const MIN_SCORE: f64 = 40.0; pub(super) fn passes(&self, pairs: usize) -> bool; }
-// registration/error.rs: ModelFailure gains
-ByChance { pairs: usize, expected: f64 }
-// registration/reference_catalog.rs: the catalog gains its own triangles, made once
-triangles: ReferenceTriangles
 ```
 
 ### Detection and star measurement
@@ -628,7 +620,6 @@ combine/          + combined.rs, pixel_samples.rs (from reducer/)
   measured_set/   + median_rows.rs
   rejection/      + batch/{mod.rs, sort_network.rs, simd.rs}     − linear_fit_clip_config.rs
   stack_config/   + trail_growth.rs
-registration/     + chance.rs
   resample/       + output_frame.rs
 star_detection/centroid/  + clipped_centre.rs
 calibration/cosmic_ray/   + star_gate.rs
@@ -682,8 +673,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   5 % of the exposure at every pixel for a gain where an outlier lies.
 - **A saturated sample is a lower bound.** Refused: leaving it out, which picks the frames by their
   value; keeping it always, which spoils a set of mixed exposures.
-- **A registration beats chance**, as astrometry.net accepts a match by its odds
-  (`astrometry.net/solver/engine.c:673`). Refused: a share of inliers, which a small overlap fails. The limit of 40 is this review's own.
 - **SIP orders are raised one at a time from the last fit**, as astrometry.net's `tweak2.c`. Refused: a
   straight fit of the configured order, which extrapolates from the frame's middle.
 - **A shape cut is relative to its frame, with a floor.** Siril accepts axis ratios to 0.5
@@ -745,7 +734,6 @@ Each is rewritten there by the batch named.
 
 - *The norms' reference is the frame least noisy once normalized*: still the final scale; each light is first fitted to the registration reference (8).
 - *`Combine` is three cases*: `RejectedMean` gains `trails` (10).
-- *A position σ the catalogs miss is an excess variance*: the same condition in closed form, `max(0, median(d²/(2 ln 2) − v))`, as `d²/(v + e) > 2 ln 2` exactly when `d²/(2 ln 2) − v > e` (4).
 - *`Auto` under SIP*: its orders start at 2, each from the last fit (9).
 - *A dark-scale fit replaces the exposure ratio*: the same rule, its error in the sandwich form (7).
 
@@ -769,6 +757,11 @@ Each is rewritten there by the batch named.
 - Batch 3, `Alignment::found`: it takes the lights' stars, `&[&[Star]]`, and no `DetectedLight`, so it is tested on star lists alone. `park_reference`
   stands beside `park` until batch 8 holds the reference.
 
+- Batch 4, `ChanceTest`: in `chance_test.rs`, with the density over the box of the target's usable stars, as registration is not told the frame's
+  size. The reference's triangles sit in a `ReferencePattern` beside the stars they join, and a target of fewer stars has one of its own made, so
+  both sides count the same. The triangles of `precise_wide_field` take the default tolerance.
+- Batch 4, a test on fits of unrelated skies replaces a marginal one of `Auto`, whose 60 stars in 60 px paired by chance.
+
 ## Declined
 
 None yet.
@@ -778,19 +771,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 4: registration's gates
-
-`registration`. Needs nothing; its first item before any gate is opened.
-
-- [ ] `model_search.rs:229`: unrelated skies register, 13 of 200 at 2000 stars. `ChanceTest` after the fit. Tests: two random skies of 2000 stars refused; 17 % overlap and 8 shared of 12 stars register.
-- [ ] `reference_catalog.rs:100`: a shallow light shares few triangles with a deep reference. Form both sides from the brightest `min(max_stars, n_ref, n_target)`. Test: 150 stars against their 20 brightest.
-- [ ] `prepared_pair.rs:93`: eight votes are asked before the fit recovers pairs. Gate votes at `min_points`, the fit at `min_matches`. Test: a fixed field of eight shared stars.
-- [ ] `fit_catalogs.rs:22,134`: constants of a one-dimensional residual. `CAUCHY_TUNING` 4.0, the gate at `CHI2_999_2DOF`.
-- [ ] `fit_catalogs.rs:248`: 65 medians a pass for a closed form. `max(0, median(d²/(2 ln 2) − v))`; delete the bisection.
-- [ ] `fit_catalogs.rs:30`: converge to 1e-4 px, not 1e-9: 60 % fewer passes, the warp moved by 2e-5 px. A registration of 1000 stars goes from 16 to 10 ms with the item above; ten lights spend 0.05 s here in a run of 27 s, so it counts for thousands of stars.
-- [ ] `triangle/triangle_config.rs:67`: tolerance 0.005, as candidates grow with its square; the reference's triangles are made once, in `ReferenceCatalog`. `precise_wide_field` says tighter and sets 0.02. Triangles and votes: 6.9 → 4.0 ms at 1000 stars; the kept triangles are not measured.
-- [ ] `registration_result/mod.rs:6`: one summary line, not two.
 
 ## Batch 5: FITS and raster intake
 

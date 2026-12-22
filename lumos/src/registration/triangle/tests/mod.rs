@@ -6,6 +6,7 @@ use crate::registration::triangle::geometry::{Orientation, Triangle};
 use crate::registration::triangle::matching::{
     form_triangles_from_neighbors, form_triangles_kdtree,
 };
+use crate::registration::triangle::reference_pattern::ReferencePattern;
 use crate::registration::triangle::reference_triangles::ReferenceTriangles;
 use crate::registration::triangle::triangle_config::TriangleConfig;
 use crate::registration::triangle::voting::{PairVotes, PointMatch, Votes};
@@ -45,21 +46,21 @@ fn tree(points: &[DVec2]) -> KdTree {
     KdTree::build(points.to_vec()).expect("a fixture has points")
 }
 
-/// [`TriangleConfig::match_trees`] over two point sets, building their trees; nothing for an empty
+/// [`ReferencePattern::matches`] over two point sets, building their trees; nothing for an empty
 /// set, which has no tree to build.
 fn match_points(reference: &[DVec2], target: &[DVec2], config: &TriangleConfig) -> Vec<PointMatch> {
     if reference.is_empty() || target.is_empty() {
         return Vec::new();
     }
-    config.match_trees(&tree(reference), &tree(target), NOISE_SCALE)
+    ReferencePattern::new(tree(reference), NOISE_SCALE).matches(&tree(target), NOISE_SCALE, config)
 }
 
 /// [`form_triangles_kdtree`] over a point set; no triangles for an empty one.
-fn triangles_of(points: &[DVec2], k_neighbors: usize) -> Vec<Triangle> {
+fn triangles_of(points: &[DVec2]) -> Vec<Triangle> {
     if points.is_empty() {
         return Vec::new();
     }
-    form_triangles_kdtree(&tree(points), k_neighbors, NOISE_SCALE)
+    form_triangles_kdtree(&tree(points), NOISE_SCALE)
 }
 
 /// The votes `target`'s triangles cast against `reference`'s, under `config`.

@@ -9,6 +9,8 @@ use crate::registration::prepared_pair::PreparedPair;
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::registration_result::RegistrationResult;
+use crate::registration::triangle::reference_pattern::ReferencePattern;
+use crate::registration::tuning;
 use crate::star_detection::star::Star;
 
 /// The reference's stars, checked and prepared under a [`Registrar`] for every target.
@@ -16,8 +18,8 @@ use crate::star_detection::star::Star;
 pub struct ReferenceCatalog<'a> {
     registrar: &'a Registrar,
     stars: Vec<Star>,
-    /// The brightest `max_stars`, which triangle matching forms its triangles over.
-    brightest: KdTree,
+    /// The brightest `max_stars` and their triangles.
+    pattern: ReferencePattern,
     /// The SIP origin when the configuration names none.
     origin: DVec2,
 }
@@ -32,12 +34,12 @@ impl<'a> ReferenceCatalog<'a> {
         registrar: &'a Registrar,
         stars: Vec<Star>,
     ) -> Result<Self, RegistrationError> {
-        let brightest = check_catalog(registrar.config(), &stars, RegistrationCatalog::Reference)?;
+        check_stars(registrar.config(), &stars, RegistrationCatalog::Reference)?;
         Ok(Self {
             registrar,
             origin: bounding_box_centre(&stars),
+            pattern: pattern(&stars, registrar.config().matching.max_stars),
             stars,
-            brightest,
         })
     }
 
@@ -61,8 +63,14 @@ impl<'a> ReferenceCatalog<'a> {
         self.registrar.config()
     }
 
-    pub(super) const fn brightest(&self) -> &KdTree {
-        &self.brightest
+    pub(super) const fn pattern(&self) -> &ReferencePattern {
+        &self.pattern
+    }
+
+    /// The pattern of the brightest `count` stars alone, for a target of fewer stars than
+    /// [`Self::pattern`] holds.
+    pub(super) fn shallow_pattern(&self, count: usize) -> ReferencePattern {
+        pattern(&self.stars, count)
     }
 
     pub(super) const fn origin(&self) -> DVec2 {
@@ -70,22 +78,24 @@ impl<'a> ReferenceCatalog<'a> {
     }
 }
 
-/// `stars` checked as `catalog` under `config` by [`check_stars`]. Returns its brightest
-/// `max_stars` as the tree triangle matching forms its triangles over and RANSAC samples matches
-/// from.
-pub(super) fn check_catalog(
-    config: &RegistrationConfig,
-    stars: &[Star],
-    catalog: RegistrationCatalog,
-) -> Result<KdTree, RegistrationError> {
-    check_stars(config, stars, catalog)?;
-    Ok(KdTree::build(
-        brightest_idxs(stars, config.matching.max_stars)
+/// The pattern of the brightest `count` of `stars`, its triangles held to the noise scale of the
+/// stars' own FWHM.
+fn pattern(stars: &[Star], count: usize) -> ReferencePattern {
+    ReferencePattern::new(
+        brightest(stars, count),
+        tuning::max_sigma_from_fwhm(tuning::median_fwhm(stars)),
+    )
+}
+
+/// The positions of the `count` brightest of `stars`, which the star gates accepted.
+pub(super) fn brightest(stars: &[Star], count: usize) -> KdTree {
+    KdTree::build(
+        brightest_idxs(stars, count)
             .into_iter()
             .map(|idx| stars[idx].pos)
             .collect(),
     )
-    .expect("the star gates leave at least three stars in each set"))
+    .expect("the star gates leave at least three stars in each set")
 }
 
 /// The gates of `catalog` under `config`: every star readable, and as many stars and unsaturated

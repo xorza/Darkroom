@@ -168,9 +168,23 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   transform type, and the GRIC (Torr 1998, made for nested models) charges the correction two
   parameters a term, so a frame too sparse for the correction registers by a plain model. Refused:
   SIP candidates alone, which drop a light of 8–20 pairs a plain model fits.
+- **A registration beats chance**: its pairs are held against what a random field of the target's
+  star density would give within the same residual, as astrometry.net accepts a match by its odds
+  (`solver/verify.c`). Two unrelated skies of 2000 stars always share some twenty pairs under the
+  best of many transforms. Refused: a least share of inliers, which a small overlap fails; a higher
+  `min_matches`, which sparse fields fail.
+- **Triangles are formed over equally many stars of both frames**, the brightest: a deep frame's
+  joined neighbours a shallow one does not see. They ask only the model's minimal sample of pairs,
+  and `min_matches` holds the fit, which finds the pairs they missed.
+- **The ratio tolerance is 0.005**: chance matches grow with its square, and over the hundreds of
+  pixels between the brightest stars a centroid's error is a tenth of it. In simulated pairs that
+  share a quarter of 1500 stars 0.01 lost 42 in 200, 0.005 lost 12, and no pair needed more.
+- **The final fit's constants are those of a 2-D residual**: a Cauchy constant of 4, 98.5 %
+  efficient, inside a gate at χ²₀.₉₉₉(2). Refused: Holland and Welsch's 2.3849, the 95 % of one
+  dimension, whose robustness the gate already gives.
 - **A position σ the catalogs miss is an excess variance the final fit estimates**: each pass
-  solves for the `σ_e²` that puts the median of `dᵢ/√(σᵢ² + σ_e²)` at the Rayleigh median
-  `√(2 ln 2)` and weighs each pair by `1/(σᵢ² + σ_e²)`, 0 where the formal σ explains the
+  takes the `σ_e²` that puts the median of `dᵢ/√(σᵢ² + σ_e²)` at the Rayleigh median
+  `√(2 ln 2)`, `median(dᵢ²/(2 ln 2) − σᵢ²)` in closed form, and weighs each pair by `1/(σᵢ² + σ_e²)`, 0 where the formal σ explains the
   residuals, as Astrometry.net and SCAMP add a systematic floor in quadrature to each centroid's
   error.
 - **A SIP fit's rotation is closed form**: with the terms partialled out, the weighted Procrustes

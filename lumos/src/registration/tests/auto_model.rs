@@ -8,7 +8,6 @@ use crate::internals::synthetic::transforms::{StarScatter, add_star_noise};
 use crate::registration::distortion::sip::SipConfig;
 use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::error::{FailedModel, ModelFailure, RegistrationError};
-use crate::registration::ransac::ransac_config::RansacConfig;
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::tests::helpers::{self, FWHM_TIGHT, FieldMotion, map_stars};
@@ -192,68 +191,9 @@ fn a_tight_accuracy_gate_is_a_requirement_gric_honours() {
 }
 
 /// A model that fit is a candidate even when another fails: reporting the failure would lose a
-/// usable alignment and drop the frame in the pipeline.
-#[test]
-fn a_model_that_fit_survives_another_failing() {
-    // A tight, noisy cluster leaves the affine map with SIP fewer pairs than SIP's `3 × terms`, 20
-    // of 21 (measured), so it fails outright while the rotation and the similarity fit.
-    let ref_stars = StarScatter {
-        count: 60,
-        side: 60.0,
-        seed: 999,
-    }
-    .stars(FWHM_TIGHT);
-    let target = add_star_noise(
-        &map_stars(&ref_stars, &Transform::translation(DVec2::new(5.0, -3.0))),
-        1.4,
-        32,
-    );
-    let config = RegistrationConfig {
-        model: TransformModel::WithSip(ModelChoice::Auto, SipConfig::default()),
-        matching: helpers::matching_config(6),
-        // Deliberately marginal (1.4 px of noise against a scorer scale of 0.67 px), so which
-        // models fit hangs on the draw; seed 2 leaves the affine map short of SIP's pairs.
-        ransac: RansacConfig {
-            seed: 2,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-
-    // The premise: asked for an affine map under the same SIP correction, this pair cannot
-    // register.
-    let fixed = Registrar::new(RegistrationConfig {
-        model: TransformModel::WithSip(
-            ModelChoice::Fixed(LinearModel::Affine),
-            SipConfig::default(),
-        ),
-        ..config.clone()
-    })
-    .register(&ref_stars, &target);
-    assert!(
-        matches!(fixed, Err(RegistrationError::TooFewSipPoints { .. })),
-        "fixture must fail on Affine to test anything, got {:?}",
-        fixed.map(|r| r.rms_error_px())
-    );
-
-    // `Auto` meets the same failure, and chooses among the models that fit.
-    let auto = Registrar::new(RegistrationConfig {
-        model: TransformModel::default(),
-        ..config
-    })
-    .register(&ref_stars, &target)
-    .expect("a failing model must not discard the models that fit");
-    assert_ne!(
-        auto.warp().linear().transform_type(),
-        TransformType::Affine,
-        "the model that failed cannot be the one returned"
-    );
-    let rms = auto.rms_error_px();
-    assert!(rms <= 2.0, "the default gate accepts it, got {rms}");
-}
-
-/// A frame too sparse for its SIP correction registers by a plain model: order 5 needs 3 × 18 =
-/// 54 pairs, which 40 stars cannot supply, so the plain models compete, every star matched.
+/// usable alignment and drop the frame in the pipeline. A SIP correction of order 5 needs 3 × 18 =
+/// 54 pairs, which 40 stars cannot supply: an affine map asked for under one fails, and under
+/// `Auto` the plain models compete, every star matched.
 #[test]
 fn a_frame_too_sparse_for_its_sip_registers_by_a_plain_model() {
     let ref_stars = StarScatter {
@@ -270,24 +210,31 @@ fn a_frame_too_sparse_for_its_sip_registers_by_a_plain_model() {
         1.2,
         12,
     );
-    let config = RegistrationConfig {
-        model: TransformModel::WithSip(
-            ModelChoice::Auto,
-            SipConfig {
-                order: SipOrder::Five,
-                ..Default::default()
-            },
-        ),
-        matching: helpers::matching_config(6),
-        ransac: RansacConfig {
-            seed: 2,
+    let register = |choice| {
+        Registrar::new(RegistrationConfig {
+            model: TransformModel::WithSip(
+                choice,
+                SipConfig {
+                    order: SipOrder::Five,
+                    ..Default::default()
+                },
+            ),
             ..Default::default()
-        },
-        ..Default::default()
-    };
-    let result = Registrar::new(config)
+        })
         .register(&ref_stars, &target)
-        .expect("the plain models fit");
+    };
+    let fixed = register(ModelChoice::Fixed(LinearModel::Affine));
+    assert!(
+        matches!(
+            fixed,
+            Err(RegistrationError::TooFewSipPoints {
+                found: 40,
+                required: 54
+            })
+        ),
+        "{fixed:?}"
+    );
+    let result = register(ModelChoice::Auto).expect("the plain models fit");
     assert_eq!(result.matches().len(), 40);
     let warp = result.into_warp();
     assert!(warp.sip().is_none(), "{warp:?}");

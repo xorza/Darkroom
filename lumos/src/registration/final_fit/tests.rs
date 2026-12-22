@@ -168,7 +168,7 @@ fn cauchy_variance_ratio() -> f64 {
 /// position σ between 0.02 and 0.2 px, both catalogs perturbed by Gaussian noise of that σ in 300
 /// fixed-seed draws: the scatter of the four fitted parameters matches the Cramér–Rao bound from
 /// the weighted Fisher information `Σ JᵢᵀJᵢ/(s²σᵣ² + σₜ²)`, times the Cauchy weights' variance
-/// ratio ([`cauchy_variance_ratio`], 1.062). A variance from 300 draws carries a standard error
+/// ratio ([`cauchy_variance_ratio`], 1.016). A variance from 300 draws carries a standard error
 /// of `√(2/299)` = 8.2% of itself; each must lie within 3 of those.
 #[test]
 fn the_fit_reaches_the_cramer_rao_bound() {
@@ -319,7 +319,7 @@ fn the_homography_minimizes_the_reprojection_error() {
 /// stars, the first `bright` of σ 0.01 px and the rest of σ 0.1 px, every target moved by a further
 /// 0.03 px an axis the position σ does not state. With 40 bright, a scale fitted to the faint stars
 /// multiplied every variance by about 1.2 and gated out 12 of them; the excess variance keeps all
-/// 40, the gate at χ²₀.₉₉(2) dropping 4 faint pairs, its 1% tail's 2 and their scatter. The faint
+/// 40, and the gate at χ²₀.₉₉₉(2) all 200, its tail 0.2 of a pair. The faint
 /// stars barely feel a floor a tenth of their σ, so the median that sets the excess is theirs and
 /// the excess is loose; with all 200 bright the floor dominates, and the excess reads 0.03² =
 /// 9e-4 px² to within the scatter of a median of 200 pairs, under 15%.
@@ -363,7 +363,7 @@ fn a_floor_the_position_sigma_misses_keeps_the_bright_stars() {
         .iter()
         .filter(|star_match| star_match.idxs.reference < 40)
         .count();
-    assert_eq!((kept_bright, mixed.result.matches().len()), (40, 196));
+    assert_eq!((kept_bright, mixed.result.matches().len()), (40, 200));
     assert!(mixed.excess_variance > 0.0);
     let bright = fit(200);
     assert!(

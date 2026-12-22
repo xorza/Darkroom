@@ -4,9 +4,9 @@
 use glam::DVec2;
 
 use crate::registration::error::{RegistrationCatalog, RegistrationError, StarField};
-use crate::registration::prepared_pair::median_fwhm;
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
+use crate::registration::tuning;
 use crate::star_detection::star::Star;
 
 // Registration reads only `pos` and `fwhm`, so these fixtures set the FWHM under test and leave
@@ -29,7 +29,7 @@ fn the_median_fwhm_is_of_both_catalogs() {
         (&[1.5, 2.5, 3.5], &[], 2.5),
     ] {
         assert_eq!(
-            median_fwhm(&stars(reference), &stars(target)),
+            tuning::median_fwhm(stars(reference).iter().chain(&stars(target))),
             median,
             "{reference:?} and {target:?}"
         );

@@ -159,7 +159,7 @@ impl RegistrationConfig {
     /// Precise wide-field configuration: high accuracy with lens distortion handling.
     ///
     /// Builds on [`Self::wide_field`] and takes its iteration budget and RMS gate from
-    /// [`Self::precise`], with extra stars, tighter matching and stricter confidence of its own.
+    /// [`Self::precise`], with extra stars, more pairs asked and stricter confidence of its own.
     /// Both bases are read, not copied, so the preset cannot drift from them.
     pub fn precise_wide_field() -> Self {
         let precise = Self::precise();
@@ -174,10 +174,7 @@ impl RegistrationConfig {
             matching: RegistrationMatchingConfig {
                 max_stars: 500,
                 min_matches: 20,
-                triangle: TriangleConfig {
-                    ratio_tolerance: 0.02,
-                    ..Default::default()
-                },
+                triangle: TriangleConfig::default(),
             },
             ..Self::wide_field()
         }

@@ -3,7 +3,6 @@
 use crate::registration::match_idxs::MatchIdxs;
 use crate::registration::warp_transform::WarpTransform;
 
-/// Corresponding stars in the reference and target inputs with their final fit residual.
 /// A reference star and a target star matched, with their final fit residual.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StarMatch {
