@@ -198,10 +198,12 @@ pub use stack_product::run_report::{
 };
 pub use stack_product::weight_plane::{WeightKind, WeightPlane};
 
-pub use pipeline::align_stack_config::{AlignStackConfig, CalibratedLights, Reference};
+pub use pipeline::align_stack_config::AlignStackConfig;
 pub use pipeline::align_stack_result::{AlignStackResult, LightOutcome};
+pub use pipeline::calibrated_lights::CalibratedLights;
 pub use pipeline::error::{AlignStackConfigError, AlignStackError};
 pub use pipeline::frame_registration::FrameRegistration;
+pub use pipeline::reference::Reference;
 
 pub use drizzle::drizzle_config::DrizzleConfig;
 pub use drizzle::drizzle_frame::DrizzleFrame;

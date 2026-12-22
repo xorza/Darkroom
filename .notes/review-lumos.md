@@ -270,11 +270,12 @@ pub(super) struct DetectedLight<I = PipelineFrame> {
 impl<I> DetectedLight<I> {
     pub(super) fn try_map<J, E>(self, place: impl FnOnce(I) -> Result<J, E>) -> Result<DetectedLight<J>, E>;
 }
-// src/pipeline/light_files.rs
+// src/pipeline/prepared_light.rs
 pub(super) struct PreparedLight {
     pub(super) loaded: Loaded<LinearImage>,
     pub(super) calibration: Option<CalibrationOutcome>,
 }
+// src/pipeline/light_files.rs
 impl<'a> LightFiles<'a> {
     pub(super) fn calibrated(paths: &'a [&'a Path], mosaic: MosaicPreparation<'a>, run: &IngestRun<'_>)
         -> Result<Self, AlignStackError>;
@@ -481,7 +482,7 @@ src/
 │  └─ reducer/rejected_mean.rs    the folder combine/stack goes
 ├─ calibration/                   + master_build.rs; master_recipe.rs leaves
 ├─ registration/{reference_catalog, prepared_pair, registrar}.rs     register.rs leaves
-└─ pipeline/{detected_light, reference, calibrated_lights}.rs
+└─ pipeline/{detected_light, prepared_light, reference, calibrated_lights}.rs
                                   detected_frame, frame_parking, calibration_notes leave
 ```
 
@@ -558,31 +559,9 @@ normalization fit with its estimates, and the FITS codec.
 
 # Plan
 
-Each batch leaves the gate green. Batches 1 and 2 are done; the others need only what they name.
+Each batch leaves the gate green. Batches 1 to 3 are done; the others need only what they name.
 No batch changes the public API or a file format; the snapshots must not move. Batch 4 moves the
 master cache's keys once.
-
-## Batch 3: the pipeline's lights
-
-Files: `pipeline/*`, `calibration/calibration_masters`.
-
-- [ ] `detected_frame.rs`: two types and three field-replacing methods → `DetectedLight` with
-      `try_map`; `FrameRegistrar::park` takes it and returns `ParkedLight`, so
-      `register_warp_and_stack` no longer unzips and zips the diagnostics.
-- [ ] `calibration_notes/`: shared atomics → `CalibrationOutcome` on each light and
-      `CalibrationMasters::report`; the entry no longer patches the report.
-- [ ] `frame_parking.rs`: a wrapper and a counter around the tier → `PipelineFrame::{in_place,
-      parked, store_reference}` and the derived `parked_count`; `StagePlan`'s width goes to
-      `DetectedLights`.
-- [ ] `align_stack_run.rs`: `LightIntake` and `intake.intake` → `LightWorker::detect` with
-      `FrameIntake::frame_count`.
-- [ ] `light_files.rs`: `Preparation` repeats `LightFiles`' variants → `LightFiles::calibrated` and
-      `LightFiles::linear`.
-- [ ] `align_stack_config.rs`: `Reference`, `ReferenceCandidate` → `reference.rs`;
-      `CalibratedLights` → `calibrated_lights.rs`.
-- [ ] Tests: the counts of `calibration_notes/tests.rs` against `CalibrationMasters::report`; a
-      light that fails to register still counts in the report; `parked_count` over reference found
-      or named, resident or spilled, cache kept or not.
 
 ## Batch 4: the master build
 
@@ -606,8 +585,6 @@ Files: `io/{load_ctx,decoder}`, `calibration/calibration_masters/tests`, `io/tes
 - [ ] The tests that call `LoadCtx::cfa_peek` call `CfaDecoder::peek`.
 
 ## Batch 6: files and names
-
-After batch 3, which moves some of the same files.
 
 - [ ] `registration/register.rs`, `registrar.rs`: `PreparedPair` in a file of another name,
       `ReferenceCatalog` beside `Registrar`, `check_catalog` shared across → `prepared_pair.rs` and

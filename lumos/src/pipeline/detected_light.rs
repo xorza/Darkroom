@@ -1,0 +1,43 @@
+//! [`DetectedLight`]: a light and all that was learned of it, moving through the run together.
+
+use crate::calibration::calibration_outcome::CalibrationOutcome;
+use crate::frame::admitted::Admitted;
+use crate::pipeline::pipeline_frame::PipelineFrame;
+use crate::star_detection::star::Star;
+use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
+
+/// One light and all that was learned of it: `I` holds its pixels, in hand as they are detected,
+/// beside the planes a decode cache keeps, and then wherever the tier parks them.
+#[derive(Debug)]
+pub(super) struct DetectedLight<I = PipelineFrame> {
+    pub(super) image: I,
+    pub(super) stars: Vec<Star>,
+    pub(super) admitted: Admitted,
+    /// The detection funnel, which goes to the caller.
+    pub(super) detection: DetectionDiagnostics,
+    /// What the light's calibration checked, for one the run calibrated.
+    pub(super) calibration: Option<CalibrationOutcome>,
+}
+
+impl<I> DetectedLight<I> {
+    /// The light with its pixels where `place` puts them.
+    pub(super) fn try_map<J, E>(
+        self,
+        place: impl FnOnce(I) -> Result<J, E>,
+    ) -> Result<DetectedLight<J>, E> {
+        let Self {
+            image,
+            stars,
+            admitted,
+            detection,
+            calibration,
+        } = self;
+        Ok(DetectedLight {
+            image: place(image)?,
+            stars,
+            admitted,
+            detection,
+            calibration,
+        })
+    }
+}

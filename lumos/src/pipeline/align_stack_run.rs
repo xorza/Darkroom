@@ -6,31 +6,31 @@ use std::mem;
 use common::{CancelToken, par};
 use imaginarium::PlanarDesc;
 
+use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::combine::combiner::Combiner;
 use crate::frame::frame_stats::Spreads;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
-use crate::image::linear_image::LinearImage;
-use crate::ingest::file_set::Loaded;
+use crate::frame_store::storage_tier::StorageTier;
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
-use crate::pipeline::align_stack_config::{AlignStackConfig, Reference, ReferenceCandidate};
+use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
-use crate::pipeline::detected_frame::{DetectedFrame, DetectedLight};
+use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
-use crate::pipeline::frame_parking::{FrameParking, StagePlan};
-use crate::pipeline::frame_registrar::{FrameRegistrar, LightSet, ParkedLight};
+use crate::pipeline::frame_registrar::{FrameRegistrar, LightSet};
 use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::light_source::LightSource;
 use crate::pipeline::light_worker::LightWorker;
+use crate::pipeline::pipeline_frame::PipelineFrame;
+use crate::pipeline::prepared_light::PreparedLight;
+use crate::pipeline::reference::{Reference, ReferenceCandidate};
 use crate::pipeline::registered_set::RegisteredSet;
 use crate::progress::stacking_progress::StackingStage;
 use crate::progress::stage_counter::StageCounter;
 use crate::registration::registrar::Registrar;
 use crate::registration::resample::WarpResult;
-use crate::star_detection::star_detector::StarDetector;
-use crate::star_detection::star_detector::detection_result::DetectionResult;
 
 /// One registered stack under way: what it was asked to do, and the memory reading, decode policy,
 /// cancel token and progress it took at its entry.
@@ -42,57 +42,16 @@ pub(super) struct AlignStackRun<'a> {
     pub(super) ingest: IngestRun<'a>,
 }
 
+/// Every light detected, and what the plan and the source say of the rest of the run.
 #[derive(Debug)]
-struct DetectedLights {
+struct DetectedLights<'a> {
     lights: Vec<DetectedLight>,
-    stage: StagePlan,
-}
-
-#[derive(Debug)]
-struct LightIntake<'a> {
-    intake: FrameIntake<'a>,
-    count: usize,
-}
-
-impl LightIntake<'_> {
-    /// Light `idx`, admitted to the set with what a decode cache measured of it, its stars detected
-    /// by `detector`.
-    fn detect(
-        &self,
-        detector: &mut StarDetector,
-        idx: usize,
-        light: Loaded<LinearImage>,
-    ) -> Result<DetectedLight<Loaded<LinearImage>>, AlignStackError> {
-        let admitted = self
-            .intake
-            .admit_measured(idx, &light.image, light.measured())?;
-        let result = detector.detect(&light.image);
-        self.log(idx, &result);
-        let DetectionResult { stars, diagnostics } = result;
-        Ok(DetectedLight {
-            frame: DetectedFrame {
-                image: light,
-                stars,
-                admitted,
-            },
-            diagnostics,
-        })
-    }
-
-    /// The detection funnel (candidates → deblended → centroided → kept) shows how confidently
-    /// light `idx` resolved into usable stars.
-    fn log(&self, idx: usize, result: &DetectionResult) {
-        let diagnostics = &result.diagnostics;
-        tracing::info!(
-            light = idx,
-            total = self.count,
-            candidates = diagnostics.candidates_after_filtering,
-            deblended = diagnostics.deblended_components,
-            measured = diagnostics.stars_after_centroid,
-            stars = result.stars.len(),
-            "detected stars"
-        );
-    }
+    tier: StorageTier,
+    /// How many lights are warped at once.
+    warp_width: usize,
+    /// How many of the lights were written to `tier`'s scratch to wait for their registration.
+    parked_count: u64,
+    masters: Option<&'a CalibrationMasters>,
 }
 
 impl AlignStackRun<'_> {
@@ -125,7 +84,7 @@ impl AlignStackRun<'_> {
     /// The statistics are measured before the warp correlates neighbouring pixels, while the frame
     /// is in hand: a spilled frame would otherwise be read back for them. A demosaiced light's
     /// noise is the one its demosaic measured on the mosaic.
-    fn detect(&self, lights: LightSource<'_>) -> Result<DetectedLights, AlignStackError> {
+    fn detect<'l>(&self, lights: LightSource<'l>) -> Result<DetectedLights<'l>, AlignStackError> {
         let Self {
             combiner, ingest, ..
         } = self;
@@ -140,16 +99,12 @@ impl AlignStackRun<'_> {
         let PlannedTier { tier, plan } = shape
             .run_shape(shape.found_reference(combiner.planned(), budget.workers()))
             .tier(budget, storage)?;
-        let stage = StagePlan {
-            parking: FrameParking::new(tier),
-            warp_width: plan.width(LightShape::WARP),
-        };
         let slots = plan.width(LightShape::PREPARE);
         tracing::info!(
             lights = count,
             budget_mb = budget.usable() / (1024 * 1024),
             concurrency = slots,
-            spilling = stage.parking.spills(),
+            spilling = tier.spills(),
             "Preparing lights and detecting stars"
         );
 
@@ -158,36 +113,47 @@ impl AlignStackRun<'_> {
         // drains.
         let intake = self.intake(shape.desc, count, slots);
         let mut workers = LightWorker::slots(&self.config.detection, slots);
+        // The lights of a run share a source, so parking wrote all of them or none.
+        let (parked_count, masters) = match &lights {
+            LightSource::Files(files) => (
+                if tier.spills() && !files.keeps_planes() {
+                    count as u64
+                } else {
+                    0
+                },
+                files.masters(),
+            ),
+            LightSource::Held(_) => (0, None),
+        };
         let lights = match lights {
             // A held light stays where the caller put it, whatever the tier.
             LightSource::Held(frames) => {
-                intake
-                    .intake
-                    .map_owned(frames, &mut workers, |worker, idx, image| {
-                        let DetectedLight { frame, diagnostics } = intake.detect(
-                            &mut worker.detector,
-                            idx,
-                            Loaded { image, kept: None },
-                        )?;
-                        intake.intake.complete_one();
-                        Ok::<_, AlignStackError>(DetectedLight {
-                            frame: frame.resident(),
-                            diagnostics,
-                        })
-                    })?
-            }
-            LightSource::Files(files) => {
-                intake.intake.map(0..count, &mut workers, |worker, idx| {
-                    let light = files.prepare(idx, intake.intake.ctx(), &mut worker.cosmic_ray)?;
-                    let DetectedLight { frame, diagnostics } =
-                        intake.detect(&mut worker.detector, idx, light)?;
-                    let frame = frame.parked(&stage.parking)?;
-                    intake.intake.complete_one();
-                    Ok::<_, AlignStackError>(DetectedLight { frame, diagnostics })
+                intake.map_owned(frames, &mut workers, |worker, idx, image| {
+                    let light = worker
+                        .detect(&intake, idx, PreparedLight::unkept(image, None))?
+                        .try_map(|light| {
+                            Ok::<_, AlignStackError>(PipelineFrame::Resident(light.image))
+                        })?;
+                    intake.complete_one();
+                    Ok::<_, AlignStackError>(light)
                 })?
             }
+            LightSource::Files(files) => intake.map(0..count, &mut workers, |worker, idx| {
+                let light = files.prepare(idx, intake.ctx(), &mut worker.cosmic_ray)?;
+                let light = worker
+                    .detect(&intake, idx, light)?
+                    .try_map(|light| PipelineFrame::parked(&tier, light))?;
+                intake.complete_one();
+                Ok::<_, AlignStackError>(light)
+            })?,
         };
-        Ok(DetectedLights { lights, stage })
+        Ok(DetectedLights {
+            lights,
+            tier,
+            warp_width: plan.width(LightShape::WARP),
+            parked_count,
+            masters,
+        })
     }
 
     /// Register every light to the chosen reference, warp it, and combine the survivors.
@@ -197,14 +163,14 @@ impl AlignStackRun<'_> {
     /// differently-sized planes.
     fn register_warp_and_stack(
         &self,
-        detected: DetectedLights,
+        detected: DetectedLights<'_>,
     ) -> Result<AlignStackResult, AlignStackError> {
         let DetectedLights {
-            lights,
-            stage: StagePlan {
-                parking,
-                warp_width,
-            },
+            mut lights,
+            tier,
+            warp_width,
+            parked_count,
+            masters,
         } = detected;
         let count = lights.len();
         if self.cancel().is_cancelled() {
@@ -213,35 +179,29 @@ impl AlignStackRun<'_> {
         debug_assert!(
             lights
                 .iter()
-                .all(|light| light.frame.image.desc() == lights[0].frame.image.desc()),
+                .all(|light| light.image.desc() == lights[0].image.desc()),
             "every entry checks the dimensions before detection"
         );
-        let (mut frames, detection): (Vec<_>, Vec<_>) = lights
-            .into_iter()
-            .map(|light| (light.frame, light.diagnostics))
-            .unzip();
-
-        let candidates: Vec<ReferenceCandidate> = frames
+        let candidates: Vec<ReferenceCandidate> = lights
             .iter()
-            .zip(&detection)
-            .map(|(frame, funnel)| ReferenceCandidate {
-                stars: frame.stars.len(),
-                median_fwhm: funnel.median_fwhm,
+            .map(|light| ReferenceCandidate {
+                stars: light.stars.len(),
+                median_fwhm: light.detection.median_fwhm,
             })
             .collect();
         let reference = self
             .config
             .reference
             .select(&candidates, self.registrar.config().model.required_stars());
-        let desc = frames[reference].image.desc();
+        let desc = lights[reference].image.desc();
         let registrar = FrameRegistrar::new(
             self,
-            &parking,
+            &tier,
             LightSet {
                 count,
                 desc,
                 reference,
-                reference_stars: mem::take(&mut frames[reference].stars),
+                reference_stars: mem::take(&mut lights[reference].stars),
             },
         )?;
         // Counted once a light is parked; the reference is not registered, so not among them.
@@ -250,8 +210,8 @@ impl AlignStackRun<'_> {
         // Taking each detected light by value frees its input as soon as the warped output exists,
         // so this stage never holds the complete input and warped sets at once.
         let mut warped: Vec<Option<WarpResult>> = (0..warp_width).map(|_| None).collect();
-        let parked = par::slots_owned(frames, &mut warped, |warped, idx, frame| {
-            let parked = registrar.park(warped, idx, frame)?;
+        let lights = par::slots_owned(lights, &mut warped, |warped, idx, light| {
+            let parked = registrar.park(warped, idx, light)?;
             if idx != reference {
                 registering.complete_one();
             }
@@ -263,12 +223,10 @@ impl AlignStackRun<'_> {
         drop(registrar);
 
         RegisteredSet {
-            lights: parked
-                .into_iter()
-                .zip(detection)
-                .map(|(parked, detection)| ParkedLight { parked, detection })
-                .collect(),
-            parking,
+            lights,
+            tier,
+            parked_count,
+            masters,
         }
         .combine(self)
     }
@@ -291,14 +249,13 @@ impl AlignStackRun<'_> {
         let PlannedTier { tier, plan } = shape
             .run_shape(shape.named_reference(combiner.planned(), budget.workers()))
             .tier(budget, files.storage())?;
-        let parking = FrameParking::new(tier);
         let workers = plan.width(LightShape::PASS);
         tracing::info!(
             lights = count,
             reference,
             budget_mb = budget.usable() / (1024 * 1024),
             concurrency = workers,
-            spilling = parking.spills(),
+            spilling = tier.spills(),
             "Preparing, detecting and registering lights in one pass"
         );
         let slots = workers.min(count);
@@ -310,14 +267,11 @@ impl AlignStackRun<'_> {
         }
         // The reference decodes alone, on every thread a decode may use.
         let light = files.prepare(reference, &ingest.ctx, &mut workers[0].cosmic_ray)?;
-        let DetectedLight {
-            frame: mut first,
-            diagnostics,
-        } = intake.detect(&mut workers[0].detector, reference, light)?;
+        let mut first = workers[0].detect(&intake, reference, light)?;
         let desc = first.image.image.desc();
         let registrar = FrameRegistrar::new(
             self,
-            &parking,
+            &tier,
             LightSet {
                 count,
                 desc,
@@ -325,23 +279,20 @@ impl AlignStackRun<'_> {
                 reference_stars: mem::take(&mut first.stars),
             },
         )?;
-        let reference_light = ParkedLight {
-            parked: registrar.park(&mut workers[0].warped, reference, first.in_place(&parking))?,
-            detection: diagnostics,
-        };
-        intake.intake.complete_one();
+        let first = first
+            .try_map(|light| Ok::<_, AlignStackError>(PipelineFrame::in_place(&tier, light)))?;
+        let reference_light = registrar.park(&mut workers[0].warped, reference, first)?;
+        intake.complete_one();
 
         let others = (0..count).filter(|&idx| idx != reference);
-        let mut lights = intake.intake.map(others, &mut workers, |worker, idx| {
-            let light = files.prepare(idx, intake.intake.ctx(), &mut worker.cosmic_ray)?;
-            let DetectedLight { frame, diagnostics } =
-                intake.detect(&mut worker.detector, idx, light)?;
-            let parked = registrar.park(&mut worker.warped, idx, frame.resident())?;
-            intake.intake.complete_one();
-            Ok::<_, AlignStackError>(ParkedLight {
-                parked,
-                detection: diagnostics,
-            })
+        let mut lights = intake.map(others, &mut workers, |worker, idx| {
+            let light = files.prepare(idx, intake.ctx(), &mut worker.cosmic_ray)?;
+            let light = worker
+                .detect(&intake, idx, light)?
+                .try_map(|light| Ok::<_, AlignStackError>(PipelineFrame::Resident(light.image)))?;
+            let parked = registrar.park(&mut worker.warped, idx, light)?;
+            intake.complete_one();
+            Ok::<_, AlignStackError>(parked)
         })?;
         lights.insert(reference, reference_light);
         // A worker's warp set is a warped frame's worth, its detector's pool the planes detection
@@ -350,22 +301,26 @@ impl AlignStackRun<'_> {
         drop(workers);
         drop(registrar);
 
-        RegisteredSet { lights, parking }.combine(self)
+        RegisteredSet {
+            lights,
+            tier,
+            // No light waits for its registration, so none is written before it.
+            parked_count: 0,
+            masters: files.masters(),
+        }
+        .combine(self)
     }
 
-    fn intake(&self, desc: PlanarDesc, count: usize, slots: usize) -> LightIntake<'_> {
-        LightIntake {
-            intake: FrameIntake::new(
-                IntakePlan {
-                    desc,
-                    frame_count: count,
-                    decode_slots: slots,
-                    stage: StackingStage::Preparing,
-                    spreads: Spreads::Skipped,
-                },
-                &self.ingest,
-            ),
-            count,
-        }
+    fn intake(&self, desc: PlanarDesc, count: usize, slots: usize) -> FrameIntake<'_> {
+        FrameIntake::new(
+            IntakePlan {
+                desc,
+                frame_count: count,
+                decode_slots: slots,
+                stage: StackingStage::Preparing,
+                spreads: Spreads::Skipped,
+            },
+            &self.ingest,
+        )
     }
 }

@@ -3,12 +3,12 @@
 use common::ErrorChain;
 use imaginarium::PlanarDesc;
 
-use crate::frame_store::storage_tier::Stored;
+use crate::calibration::calibration_outcome::CalibrationOutcome;
+use crate::frame_store::storage_tier::{StorageTier, Stored};
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::pipeline::align_stack_run::AlignStackRun;
-use crate::pipeline::detected_frame::DetectedFrame;
+use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
-use crate::pipeline::frame_parking::FrameParking;
 use crate::registration::error::RegistrationError;
 use crate::registration::registrar::ReferenceCatalog;
 use crate::registration::resample::source_image::SourceImage;
@@ -24,7 +24,7 @@ pub(super) struct FrameRegistrar<'a> {
     reference: usize,
     catalog: ReferenceCatalog<'a>,
     run: &'a AlignStackRun<'a>,
-    parking: &'a FrameParking,
+    tier: &'a StorageTier,
     count: usize,
     desc: PlanarDesc,
     scratch: WarpScratch,
@@ -54,21 +54,23 @@ pub(super) enum Parked {
     Dropped(RegistrationError),
 }
 
+/// A light the registrar is done with, and what was learned of it on the way.
 #[derive(Debug)]
 pub(super) struct ParkedLight {
     pub(super) parked: Parked,
     pub(super) detection: DetectionDiagnostics,
+    pub(super) calibration: Option<CalibrationOutcome>,
 }
 
 impl<'a> FrameRegistrar<'a> {
-    /// Park `lights` in `parking`, registered and warped as `run` asks.
+    /// Park `lights` in `tier`, registered and warped as `run` asks.
     ///
     /// # Errors
     ///
     /// [`AlignStackError::Reference`] when no light could register to the reference's stars.
     pub(super) fn new(
         run: &'a AlignStackRun<'a>,
-        parking: &'a FrameParking,
+        tier: &'a StorageTier,
         lights: LightSet,
     ) -> Result<Self, AlignStackError> {
         let LightSet {
@@ -93,17 +95,17 @@ impl<'a> FrameRegistrar<'a> {
             reference,
             catalog,
             run,
-            parking,
+            tier,
             count,
             desc,
             scratch: WarpScratch::default(),
         })
     }
 
-    /// Register light `idx`, `frame`, warp it into the set its worker carries in `warped`, or a new
-    /// one, and park it. The resident tier keeps the set as the stored frame; the spilled tier
-    /// writes it and hands it back to `warped`, so the next light warps into pages already faulted
-    /// in.
+    /// Register `light`, the one at `idx`, warp it into the set its worker carries in `warped`, or
+    /// a new one, and park it. The resident tier keeps the set as the stored frame; the spilled
+    /// tier writes it and hands it back to `warped`, so the next light warps into pages already
+    /// faulted in.
     ///
     /// # Errors
     ///
@@ -112,21 +114,28 @@ impl<'a> FrameRegistrar<'a> {
         &self,
         warped: &mut Option<WarpResult>,
         idx: usize,
-        frame: DetectedFrame,
-    ) -> Result<Parked, AlignStackError> {
+        light: DetectedLight,
+    ) -> Result<ParkedLight, AlignStackError> {
         if self.run.cancel().is_cancelled() {
             return Err(AlignStackError::Cancelled);
         }
-        let DetectedFrame {
+        let DetectedLight {
             image,
             stars,
             admitted,
-        } = frame;
+            detection,
+            calibration,
+        } = light;
+        let done = |parked: Parked| ParkedLight {
+            parked,
+            detection,
+            calibration,
+        };
         if idx == self.reference {
             // The unwarped reference has full support and unit interpolation confidence.
-            return Ok(Parked::Reference(
-                self.parking.store_reference(image, admitted)?,
-            ));
+            return Ok(done(Parked::Reference(
+                image.store_reference(self.tier, admitted)?,
+            )));
         }
 
         let registration = match self.catalog.register(&stars) {
@@ -138,7 +147,7 @@ impl<'a> FrameRegistrar<'a> {
                     error = %ErrorChain::new(&error),
                     "registration failed"
                 );
-                return Ok(Parked::Dropped(error));
+                return Ok(done(Parked::Dropped(error)));
             }
         };
         tracing::info!(
@@ -160,16 +169,13 @@ impl<'a> FrameRegistrar<'a> {
         };
         result.warp_into(&SourceImage::of(&image), job, &self.scratch);
         drop(image);
-        let Stored { frame, returned } =
-            self.parking
-                .tier()
-                .store(result, admitted, SetKind::Registered)?;
+        let Stored { frame, returned } = self.tier.store(result, admitted, SetKind::Registered)?;
         *warped = returned;
-        Ok(Parked::Registered {
+        Ok(done(Parked::Registered {
             frame,
             warp: Box::new(warp),
             inliers,
             rms_error,
-        })
+        }))
     }
 }

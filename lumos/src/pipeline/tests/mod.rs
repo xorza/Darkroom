@@ -28,17 +28,19 @@ use crate::image::linear_image::LinearImage;
 use crate::ingest::error::AdmissionError;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::assertions::bits;
-use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
+use crate::internals::cfa::{XTRANS_PATTERN, constant_cfa, make_cfa};
 use crate::internals::fits::write_fits;
 use crate::internals::synthetic::fixtures::star_field;
 use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::io::fits::cfa;
 use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsFloatScale};
 use crate::io::load_ctx::LoadCtx;
-use crate::pipeline::align_stack_config::{AlignStackConfig, CalibratedLights, Reference};
+use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
+use crate::pipeline::calibrated_lights::CalibratedLights;
 use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
 use crate::pipeline::frame_registration::FrameRegistration;
+use crate::pipeline::reference::Reference;
 use crate::progress::progress_callback::ProgressCallback;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::progress::stacking_progress::{StackingProgress, StackingStage};
@@ -47,6 +49,7 @@ use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::transform::{Transform, TransformType};
 use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::registration::warp_transform::WarpTransform;
+use crate::stack_product::run_report::CalibrationReport;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
 use crate::star_detection::star_detector::StarDetector;
@@ -882,10 +885,26 @@ fn assert_tiers_stack_as_held(
     let held: Vec<LinearImage> = paths.iter().map(|path| ctx.linear(path).unwrap()).collect();
     assert_eq!(held[0].channel_count(), 3, "the lights are read as RGB");
     let expected = config
-        .align_stack_images(held, ingest, ProgressMonitor::unattended())
+        .align_stack_images(held.clone(), ingest, ProgressMonitor::unattended())
         .unwrap();
     let registered = expected.stacked_count();
     assert_eq!(registered, paths.len(), "every light registers");
+    // A held light waits for its registration where the caller put it, though the tier spills.
+    let held_ingest = IngestConfig {
+        memory_override: Some(1),
+        cache_dir: scratch.join("held"),
+        ..ingest.clone()
+    };
+    let spilled_held = config
+        .align_stack_images(held, &held_ingest, ProgressMonitor::unattended())
+        .unwrap();
+    let memory = &spilled_held.product.report.memory;
+    assert_eq!(
+        (memory.parked_lights, memory.spilled_frames),
+        (0, registered as u64)
+    );
+    assert_eq!(spilled_held.product.report.calibration, None);
+    assert_same_stack(&expected, &spilled_held, "held");
 
     let reference = reference(expected.reference());
     let parked_when_spilled = match reference {
@@ -1087,7 +1106,19 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
         ..IngestConfig::with_cache_dir(scratch.join("streaming_cache"))
     };
 
-    let masters = CalibrationMasters::default();
+    // A bias of zero, which moves no sample: neither it nor a light states a sensor setting, so
+    // the report counts every light as unverified, the two that drop among them.
+    let masters = CalibrationMasters::from_images(
+        CalibrationSet {
+            dark: None,
+            flat: None,
+            bias: Some(constant_cfa(base.size(), 0.0, CfaType::Mono)),
+            flat_dark: None,
+        },
+        SigmaThreshold::DEFAULT,
+        &CancelToken::never(),
+    )
+    .unwrap();
     let run = |config: &AlignStackConfig, ingest: &IngestConfig| {
         config
             .calibrate_align_stack_paths(
@@ -1120,6 +1151,15 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
         (paths.len() as u64, ram.stacked_count() as u64),
         "streaming tier did not park every light and read back every registered frame"
     );
+    // A decode cache keeps the mosaics, not the lights made of them, so every light is still
+    // written to wait for its registration.
+    let kept_ingest = IngestConfig {
+        keep_cache: true,
+        cache_dir: scratch.join("kept_cache"),
+        ..streaming_ingest.clone()
+    };
+    let kept = run(&config, &kept_ingest);
+    assert_eq!(report(&kept), report(&streaming));
     for ingest in [&ram_ingest, &streaming_ingest] {
         let root = &ingest.cache_dir;
         assert!(
@@ -1157,9 +1197,25 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
     let ram_one_pass = run(&one_pass, &ram_ingest);
     let streaming_one_pass = run(&one_pass, &streaming_ingest);
     assert_eq!(report(&streaming_one_pass), (0, ram.stacked_count() as u64));
+    for (result, label) in [
+        (&ram, "RAM"),
+        (&streaming, "streaming"),
+        (&ram_one_pass, "RAM one-pass"),
+        (&streaming_one_pass, "streaming one-pass"),
+    ] {
+        assert_eq!(
+            result.product.report.calibration,
+            Some(CalibrationReport {
+                unverified_settings: paths.len() as u64,
+                ..CalibrationReport::default()
+            }),
+            "{label}"
+        );
+    }
 
     for (other, label) in [
         (&streaming, "streaming"),
+        (&kept, "streaming, kept"),
         (&ram_one_pass, "RAM one-pass"),
         (&streaming_one_pass, "streaming one-pass"),
     ] {

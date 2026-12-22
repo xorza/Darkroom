@@ -1,6 +1,7 @@
 mod dark_scale;
 #[cfg(feature = "real-data")]
 mod real_data;
+mod report;
 mod synthetic;
 
 use common::MutexExt;
@@ -1457,9 +1458,9 @@ fn ram_bytes_sums_present_frames_and_defects() {
 
 #[test]
 fn a_master_stack_rejects_an_invalid_config_before_reading_anything() {
-    // `MasterStack` loads its own CFA set, so its gate is checked on its own. A NaN sigma rejects every sample and yields a
-    // silently black master; a negative one inverts the clip band. Both must be reported as
-    // configuration errors. A path in a fresh empty directory names no file.
+    // `MasterStack` loads its own CFA set, so its gate is checked on its own. A NaN sigma rejects
+    // every sample and yields a silently black master; a negative one inverts the clip band. Both
+    // must be reported as configuration errors. A path in a fresh empty directory names no file.
     let dir = TempDir::new("lumos-invalid-config");
     let missing = [dir.join("missing.fits")];
 

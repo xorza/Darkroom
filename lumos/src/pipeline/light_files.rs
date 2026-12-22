@@ -4,12 +4,12 @@
 use imaginarium::PlanarDesc;
 use std::path::Path;
 
+use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::cosmic_ray;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_storage::RunStorage;
-use crate::image::linear_image::LinearImage;
-use crate::ingest::file_set::{FileSet, FilesPeek, Loaded};
+use crate::ingest::file_set::{FileSet, FilesPeek};
 use crate::ingest::ingest_run::IngestRun;
 use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::io::decoder::linear_decoder::LinearDecoder;
@@ -17,6 +17,7 @@ use crate::io::load_ctx::LoadCtx;
 use crate::pipeline::error::AlignStackError;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
+use crate::pipeline::prepared_light::PreparedLight;
 
 /// Lights read from files, each through what it goes through before its stars are detected, as
 /// the decoder that preparation reads them with takes them.
@@ -29,31 +30,50 @@ pub(super) enum LightFiles<'a> {
     Linear(FileSet<'a, &'a Path, LinearDecoder>),
 }
 
-/// What a light read from a file goes through before its stars are detected.
-#[derive(Debug)]
-pub(super) enum Preparation<'a> {
-    Calibrate(MosaicPreparation<'a>),
-    Linear,
-}
-
 impl<'a> LightFiles<'a> {
-    /// The lights of `paths`, each through `preparation`, read through the storage of `run`.
+    /// The mosaic lights of `paths`, each through `mosaic`, read through the storage of `run`.
     ///
     /// # Errors
     ///
     /// The decode cache cannot be opened.
-    pub(super) fn new(
+    pub(super) fn calibrated(
         paths: &'a [&'a Path],
-        preparation: Preparation<'a>,
+        mosaic: MosaicPreparation<'a>,
         run: &IngestRun<'_>,
     ) -> Result<Self, AlignStackError> {
-        Ok(match preparation {
-            Preparation::Calibrate(mosaic) => Self::Calibrate {
-                files: FileSet::new(paths, run)?,
-                mosaic,
-            },
-            Preparation::Linear => Self::Linear(FileSet::new(paths, run)?),
+        Ok(Self::Calibrate {
+            files: FileSet::new(paths, run)?,
+            mosaic,
         })
+    }
+
+    /// The linear lights of `paths`, each as it decodes, read through the storage of `run`.
+    ///
+    /// # Errors
+    ///
+    /// The decode cache cannot be opened.
+    pub(super) fn linear(
+        paths: &'a [&'a Path],
+        run: &IngestRun<'_>,
+    ) -> Result<Self, AlignStackError> {
+        Ok(Self::Linear(FileSet::new(paths, run)?))
+    }
+
+    /// The masters each light is calibrated by, for lights the run calibrates.
+    pub(super) const fn masters(&self) -> Option<&'a CalibrationMasters> {
+        match self {
+            Self::Calibrate { mosaic, .. } => Some(mosaic.masters),
+            Self::Linear(_) => None,
+        }
+    }
+
+    /// Whether the decode cache keeps every light's planes as they are prepared, so that parking
+    /// one writes nothing. It keeps a mosaic's own planes, never the light made of it.
+    pub(super) fn keeps_planes(&self) -> bool {
+        match self {
+            Self::Calibrate { .. } => false,
+            Self::Linear(files) => files.storage().kept().is_some(),
+        }
     }
 
     pub(super) const fn len(&self) -> usize {
@@ -133,20 +153,20 @@ impl<'a> LightFiles<'a> {
         idx: usize,
         ctx: &LoadCtx,
         cosmic_ray: &mut CosmicRayDetector,
-    ) -> Result<Loaded<LinearImage>, AlignStackError> {
+    ) -> Result<PreparedLight, AlignStackError> {
         match self {
-            Self::Calibrate { files, mosaic } => Ok(Loaded {
-                image: mosaic.prepare(
-                    files.decode(idx, ctx)?.image,
-                    MosaicLight {
-                        path: files.path(idx),
-                        ctx,
-                        cosmic_ray,
-                    },
-                )?,
-                kept: None,
+            Self::Calibrate { files, mosaic } => mosaic.prepare(
+                files.decode(idx, ctx)?.image,
+                MosaicLight {
+                    path: files.path(idx),
+                    ctx,
+                    cosmic_ray,
+                },
+            ),
+            Self::Linear(files) => Ok(PreparedLight {
+                loaded: files.decode(idx, ctx)?,
+                calibration: None,
             }),
-            Self::Linear(files) => Ok(files.decode(idx, ctx)?),
         }
     }
 }

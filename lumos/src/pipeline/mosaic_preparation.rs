@@ -7,18 +7,15 @@ use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::error::Cancelled;
 use crate::image::cfa::cfa_image::CfaImage;
-use crate::image::linear_image::LinearImage;
 use crate::io::load_ctx::LoadCtx;
 use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
-use crate::pipeline::calibration_notes::CalibrationNotes;
 use crate::pipeline::error::AlignStackError;
+use crate::pipeline::prepared_light::PreparedLight;
 
 #[derive(Debug)]
 pub(super) struct MosaicPreparation<'a> {
     pub(super) masters: &'a CalibrationMasters,
     pub(super) cosmic_ray: Option<&'a CosmicRayConfig>,
-    /// What calibrating the lights could not check, counted for the run's report.
-    pub(super) notes: &'a CalibrationNotes,
 }
 
 /// Where a mosaic light came from and what its preparation works with: the path it is named by,
@@ -37,7 +34,7 @@ impl MosaicPreparation<'_> {
         &self,
         mut cfa: CfaImage,
         light: MosaicLight<'_>,
-    ) -> Result<LinearImage, AlignStackError> {
+    ) -> Result<PreparedLight, AlignStackError> {
         let MosaicLight {
             path,
             ctx,
@@ -50,7 +47,6 @@ impl MosaicPreparation<'_> {
                     path: path.to_path_buf(),
                     source: Box::new(source),
                 })?;
-        self.notes.record(outcome);
         if let Some(cosmic_ray) = self.cosmic_ray {
             let removed = detector.reject(&mut cfa, cosmic_ray).map_err(|source| {
                 AlignStackError::CosmicRay {
@@ -61,7 +57,9 @@ impl MosaicPreparation<'_> {
             tracing::info!(removed, "rejected cosmic rays");
         }
         let noise = MosaicNoiseMeasure::of(&cfa).map(MosaicNoiseMeasure::measure);
-        cfa.demosaic(ctx.decode.xtrans_passes, noise, &ctx.cancel)
-            .map_err(|Cancelled| AlignStackError::Cancelled)
+        let image = cfa
+            .demosaic(ctx.decode.xtrans_passes, noise, &ctx.cancel)
+            .map_err(|Cancelled| AlignStackError::Cancelled)?;
+        Ok(PreparedLight::unkept(image, Some(outcome)))
     }
 }

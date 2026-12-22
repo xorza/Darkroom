@@ -35,10 +35,12 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::sample_domain::Pedestal;
+use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::io::decode_config::DecodeConfig;
 use crate::io::load_ctx::LoadCtx;
 use crate::progress::progress_monitor::ProgressMonitor;
+use crate::stack_product::run_report::CalibrationReport;
 
 /// The calibration a light receives: what to subtract, the flat to divide by, and the defects to
 /// repair. Only what [`Self::calibrate`] reads is kept; the flat-dark is spent on the flat.
@@ -263,6 +265,44 @@ impl CalibrationMasters {
     /// vignetting asks.
     pub fn floored_flat_pixels(&self) -> usize {
         self.flat.as_ref().map_or(0, PreparedFlat::floored)
+    }
+
+    /// What calibrating lights to `outcomes` by these masters could not check, or did in a weaker
+    /// form than asked: each fact counted once per light that met it.
+    pub(crate) fn report(
+        &self,
+        outcomes: impl IntoIterator<Item = CalibrationOutcome>,
+    ) -> CalibrationReport {
+        let mut report = CalibrationReport {
+            flat_dark: self.flat_dark(),
+            floored_flat_pixels: self.floored_flat_pixels() as u64,
+            ..CalibrationReport::default()
+        };
+        for outcome in outcomes {
+            report.unverified_settings += u64::from(!outcome.settings_compared);
+            report.filter_differences += u64::from(outcome.filter_differs);
+            if let Some(dark) = outcome.dark.comparison() {
+                report.unverified_dark_exposures += u64::from(!dark.exposure_compared);
+                report.unverified_dark_temperatures += u64::from(dark.temperature.is_none());
+                report.camera_temperature_darks +=
+                    u64::from(dark.temperature == Some(TemperatureSource::Camera));
+                report.dark_temperature_differences +=
+                    u64::from(dark.temperature_difference.is_some());
+            }
+            match outcome
+                .dark
+                .scale()
+                .map(|scale| (scale.source, scale.factor))
+            {
+                // A factor of 1 scaled nothing.
+                Some((DarkScaleSource::Exposure { .. }, factor)) => {
+                    report.scaled_darks += u64::from(factor != 1.0);
+                }
+                Some((DarkScaleSource::Fitted { .. }, _)) => report.fitted_dark_scales += 1,
+                None => {}
+            }
+        }
+        report
     }
 
     /// Resident RAM held by this bundle.

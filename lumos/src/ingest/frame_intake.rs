@@ -77,6 +77,10 @@ impl<'a> FrameIntake<'a> {
         self.desc
     }
 
+    pub(crate) const fn frame_count(&self) -> usize {
+        self.facts.len()
+    }
+
     pub(crate) fn admit(
         &self,
         idx: usize,

@@ -22,8 +22,8 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::io::load_ctx::LoadCtx;
-use crate::pipeline::align_stack_config::{AlignStackConfig, CalibratedLights};
-use crate::pipeline::calibration_notes::CalibrationNotes;
+use crate::pipeline::align_stack_config::AlignStackConfig;
+use crate::pipeline::calibrated_lights::CalibratedLights;
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::bench::Pair;
@@ -59,11 +59,9 @@ fn prepare(c: &mut Criterion) {
                 )
                 .unwrap()
             });
-            let notes = CalibrationNotes::default();
             let preparation = MosaicPreparation {
                 masters,
                 cosmic_ray: cosmic_ray.as_ref(),
-                notes: &notes,
             };
             let light = field.light(FRAME, cfa_type);
             let ctx = LoadCtx::default();

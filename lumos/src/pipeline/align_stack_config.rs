@@ -1,10 +1,7 @@
 //! [`AlignStackConfig`]: the configuration of a registered stack, and its entries.
 
-use std::cmp::Reverse;
 use std::path::Path;
 
-use crate::calibration::calibration_masters::CalibrationMasters;
-use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
 use crate::combine::combiner::Combiner;
 use crate::combine::stack_config::StackConfig;
 use crate::image::linear_image::LinearImage;
@@ -12,72 +9,17 @@ use crate::ingest::ingest_config::IngestConfig;
 use crate::ingest::ingest_run::IngestRun;
 use crate::pipeline::align_stack_result::AlignStackResult;
 use crate::pipeline::align_stack_run::AlignStackRun;
-use crate::pipeline::calibration_notes::CalibrationNotes;
+use crate::pipeline::calibrated_lights::CalibratedLights;
 use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
-use crate::pipeline::light_files::{LightFiles, Preparation};
+use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_source::LightSource;
 use crate::pipeline::mosaic_preparation::MosaicPreparation;
+use crate::pipeline::reference::Reference;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
-
-/// How the reference frame (the alignment anchor) is chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Reference {
-    /// The sharpest frame — the lowest median FWHM — among those with the stars registration
-    /// needs, ties to the lowest index.
-    #[default]
-    Auto,
-    /// A specific frame, by index into the input slice.
-    Idx(usize),
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ReferenceCandidate {
-    pub(super) stars: usize,
-    pub(super) median_fwhm: Option<f32>,
-}
-
-impl Reference {
-    /// The index of the reference (alignment anchor) among `candidates`, one per light. An
-    /// [`Self::Idx`] is in range: the run validated it against the lights.
-    ///
-    /// `Auto` takes the lowest median FWHM among those with the `required` stars registration
-    /// needs, as Siril chooses, ties to the lowest index. Every other frame is warped onto it, so
-    /// its seeing is what the stack is resampled to; the star count only has to clear the gate.
-    /// When no frame clears it, the one with the most stars, which the reference catalog then
-    /// refuses with the count.
-    pub(super) fn select(self, candidates: &[ReferenceCandidate], required: usize) -> usize {
-        match self {
-            Self::Idx(idx) => {
-                debug_assert!(idx < candidates.len());
-                idx
-            }
-            Self::Auto => candidates
-                .iter()
-                .enumerate()
-                .filter(|(_, candidate)| candidate.stars >= required)
-                .filter_map(|(i, candidate)| candidate.median_fwhm.map(|fwhm| (i, fwhm)))
-                .reduce(|best, candidate| {
-                    if candidate.1 < best.1 {
-                        candidate
-                    } else {
-                        best
-                    }
-                })
-                .map_or_else(
-                    || {
-                        (0..candidates.len())
-                            .max_by_key(|&i| (candidates[i].stars, Reverse(i)))
-                            .expect("a run has one candidate at least")
-                    },
-                    |(i, _)| i,
-                ),
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct AlignStackConfig {
@@ -100,29 +42,6 @@ impl Default for AlignStackConfig {
         }
     }
 }
-
-/// What [`AlignStackConfig::calibrate_align_stack_paths`] stacks: the camera-RAW or mosaic-FITS
-/// lights, and the masters each is calibrated by.
-#[derive(Debug)]
-pub struct CalibratedLights<'a, P> {
-    pub paths: &'a [P],
-    pub masters: &'a CalibrationMasters,
-    /// Optional single-frame cosmic-ray rejection after calibration and before demosaic, for mono
-    /// and Bayer lights; X-Trans lights are refused (see
-    /// [`CosmicRayError::XTransUnsupported`](crate::CosmicRayError::XTransUnsupported)). A light
-    /// already linear has no mosaic, so only this entry takes the pass.
-    pub cosmic_ray: Option<&'a CosmicRayConfig>,
-}
-
-/// Copied whatever its type parameters are, as it holds references alone: a derive would ask each
-/// to be `Copy`.
-impl<P> Clone for CalibratedLights<'_, P> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<P> Copy for CalibratedLights<'_, P> {}
 
 impl AlignStackConfig {
     /// Detect → register → warp → stack a set of light frames into one aligned, combined image.
@@ -165,11 +84,8 @@ impl AlignStackConfig {
     ) -> Result<AlignStackResult, AlignStackError> {
         let light_paths: Vec<&Path> = light_paths.iter().map(AsRef::as_ref).collect();
         let run = self.begin(light_paths.len(), ingest, monitor)?;
-        run.stack(LightSource::Files(Box::new(LightFiles::new(
-            &light_paths,
-            Preparation::Linear,
-            &run.ingest,
-        )?)))
+        let files = LightFiles::linear(&light_paths, &run.ingest)?;
+        run.stack(LightSource::Files(Box::new(files)))
     }
 
     /// Calibrate, align, and stack camera-RAW or mosaic-FITS light frames end to end.
@@ -208,19 +124,12 @@ impl AlignStackConfig {
         }
         let light_paths: Vec<&Path> = light_paths.iter().map(AsRef::as_ref).collect();
         let run = self.begin(light_paths.len(), ingest, monitor)?;
-        let notes = CalibrationNotes::default();
-        let preparation = Preparation::Calibrate(MosaicPreparation {
+        let mosaic = MosaicPreparation {
             masters,
             cosmic_ray,
-            notes: &notes,
-        });
-        let mut result = run.stack(LightSource::Files(Box::new(LightFiles::new(
-            &light_paths,
-            preparation,
-            &run.ingest,
-        )?)))?;
-        result.product.report.calibration = Some(notes.report(masters));
-        Ok(result)
+        };
+        let files = LightFiles::calibrated(&light_paths, mosaic, &run.ingest)?;
+        run.stack(LightSource::Files(Box::new(files)))
     }
 
     /// A registered stack of `count` lights under this configuration, taking its memory reading and
@@ -264,34 +173,10 @@ mod tests {
     use std::path::Path;
 
     use crate::ingest::ingest_config::IngestConfig;
-    use crate::pipeline::align_stack_config::{AlignStackConfig, Reference, ReferenceCandidate};
+    use crate::pipeline::align_stack_config::AlignStackConfig;
     use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
+    use crate::pipeline::reference::Reference;
     use crate::progress::progress_monitor::ProgressMonitor;
-
-    /// `Auto` takes the lowest median FWHM among the frames with the stars registration needs:
-    /// frame 2 at 2.5 of 2.5, 3.0 and 3.5; a tie goes to the lowest index; a frame below the gate
-    /// is passed over however sharp, frame 1 at 2.0 with 30 of 40 stars; and when none clears the
-    /// gate, the one with the most stars is reported.
-    #[test]
-    fn auto_takes_the_sharpest_frame_with_enough_stars() {
-        let candidates = |counts: &[usize], fwhms: &[f32]| -> Vec<ReferenceCandidate> {
-            counts
-                .iter()
-                .zip(fwhms)
-                .map(|(&stars, &fwhm)| ReferenceCandidate {
-                    stars,
-                    median_fwhm: Some(fwhm),
-                })
-                .collect()
-        };
-        let auto = |counts: &[usize], fwhms: &[f32]| {
-            Reference::Auto.select(&candidates(counts, fwhms), 40)
-        };
-        assert_eq!(auto(&[50, 80, 60], &[3.0, 3.5, 2.5]), 2);
-        assert_eq!(auto(&[50, 80, 60], &[2.5, 3.0, 2.5]), 0);
-        assert_eq!(auto(&[50, 30, 60], &[3.0, 2.0, 3.5]), 0);
-        assert_eq!(auto(&[10, 20, 15], &[3.0, 2.0, 3.5]), 1);
-    }
 
     /// A reference index must lie among the lights, and is checked before any light is decoded: the
     /// path here does not exist, so a decode would have reported a load error instead.
