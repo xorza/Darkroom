@@ -124,7 +124,7 @@ fn stacking_configuration_types_are_available_from_the_crate_root() {
         model: TransformModel::WithSip(
             ModelChoice::Fixed(LinearModel::Similarity),
             SipConfig {
-                order: SipOrder::Two,
+                max_order: SipOrder::Two,
                 ..Default::default()
             },
         ),

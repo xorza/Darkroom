@@ -13,7 +13,6 @@ use crate::registration::final_fit::{FinalFit, FinalFitFailure, FitModel};
 use crate::registration::kd_tree::KdTree;
 use crate::registration::match_idxs::MatchIdxs;
 use crate::registration::registration_result::{RegistrationResult, StarMatch};
-use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::star_detection::star::Star;
 
@@ -52,7 +51,8 @@ pub(crate) struct FitCatalogs {
 
 #[derive(Debug, Clone, Copy)]
 enum Gate {
-    /// Within this many pixels of the prediction: the first pass, from the hypothesis.
+    /// Within this many pixels of the prediction: the first pass, from a warp whose errors are not
+    /// known.
     Radius(f64),
     /// Within `√χ²₀.₉₉₉(2)` of the pair's σ, its variance raised by this excess: every later pass.
     Excess(f64),
@@ -182,7 +182,11 @@ impl FitCatalogs {
         out.sort_unstable_by_key(|candidate| (candidate.idxs.reference, candidate.idxs.target));
     }
 
-    /// The fit of `model` from `hypothesis`, the first pass gated at `radius` pixels.
+    /// The fit of `model` from `seed`, the first pass gated at `radius` pixels.
+    ///
+    /// Passes only ever narrow their gate, so a seed that misses a corner by more than `radius`
+    /// leaves its stars out for good, and a polynomial fitted to the middle runs wild there: a
+    /// model of many terms starts from the fit of one with fewer.
     ///
     /// A pass matches, measures the excess variance `σₑ²` its residuals hold past their stars'
     /// position σ ([`excess_variance`]), weights each pair by `1/(1 + (z/c)²)` over its variance
@@ -196,11 +200,11 @@ impl FitCatalogs {
     /// under a 0.03 px floor at σ 0.01 px.
     pub(crate) fn fit(
         &self,
-        hypothesis: Transform,
+        seed: &WarpTransform,
         model: FitModel,
         radius: f64,
     ) -> Result<FinalFit, FinalFitFailure> {
-        let mut warp = WarpTransform::from(hypothesis);
+        let mut warp = seed.clone();
         let mut gate = Gate::Radius(radius);
         let mut candidates = Vec::new();
         let mut prev: Vec<MatchIdxs> = Vec::new();

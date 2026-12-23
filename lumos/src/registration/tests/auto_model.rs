@@ -215,7 +215,7 @@ fn a_frame_too_sparse_for_its_sip_registers_by_a_plain_model() {
             model: TransformModel::WithSip(
                 choice,
                 SipConfig {
-                    order: SipOrder::Five,
+                    max_order: SipOrder::Five,
                     ..Default::default()
                 },
             ),

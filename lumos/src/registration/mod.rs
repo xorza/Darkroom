@@ -32,13 +32,16 @@
 //! | Homography | 8 | Full perspective transformation |
 //! | Auto | - | Every model from Euclidean to Homography fitted, the lowest GRIC (Torr 1998) wins |
 //!
+//! By default `Auto` also fits a lens's distortion, a SIP correction of every order up to four
+//! under the models up to Affine, and takes one where the GRIC does.
+//!
 //! # Configuration Presets
 //!
 //! - [`RegistrationConfig::default()`][default] — Balanced settings for most astrophotography
 //! - [`RegistrationConfig::fast()`][fast] — Fewer iterations and stars, no local optimization
-//! - [`RegistrationConfig::precise()`][precise] — More iterations, SIP distortion correction
-//! - [`RegistrationConfig::wide_field()`][wide_field] — A SIP correction under the model GRIC
-//!   chooses up to an affine map, for wide-field lenses
+//! - [`RegistrationConfig::precise()`][precise] — More iterations, a stricter RMS gate
+//! - [`RegistrationConfig::wide_field()`][wide_field] — A lens's distortion followed one
+//!   order higher, and any scale
 //! - [`RegistrationConfig::precise_wide_field()`][precise_wide_field] — `wide_field` with
 //!   `precise`'s iteration budget and RMS gate, more stars and more pairs asked
 //! - [`RegistrationConfig::wide_scale()`][wide_scale] — Allows scales from half to twice

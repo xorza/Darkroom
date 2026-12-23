@@ -61,7 +61,7 @@ fn a_seed_that_misses_stars_reaches_them_all() {
 
     let catalogs = FitCatalogs::new(&stars(&reference, 0.01), &stars(&target, 0.01));
     let fit = catalogs
-        .fit(seed, FitModel::Plain(TransformType::Euclidean), 3.0)
+        .fit(&seed.into(), FitModel::Plain(TransformType::Euclidean), 3.0)
         .unwrap();
     assert_eq!(idxs(&fit), (0..50).map(|i| (i, i)).collect::<Vec<_>>());
     for p in [DVec2::ZERO, DVec2::new(2000.0, 0.0), DVec2::splat(2000.0)] {
@@ -98,7 +98,7 @@ fn pairs_weigh_by_their_variance() {
     let catalogs = FitCatalogs::new(&reference, &target);
     let fit = catalogs
         .fit(
-            Transform::translation(DVec2::new(5.0, 0.0)),
+            &Transform::translation(DVec2::new(5.0, 0.0)).into(),
             FitModel::Plain(TransformType::Translation),
             3.0,
         )
@@ -132,7 +132,11 @@ fn saturated_stars_and_a_blend_take_no_part() {
     target[7].saturated = true;
     let catalogs = FitCatalogs::new(&reference, &target);
     let fit = catalogs
-        .fit(truth, FitModel::Plain(TransformType::Euclidean), 3.0)
+        .fit(
+            &truth.into(),
+            FitModel::Plain(TransformType::Euclidean),
+            3.0,
+        )
         .unwrap();
     let expected: Vec<(usize, usize)> = (0..51)
         .filter(|i| ![3, 7, 11].contains(i))
@@ -236,7 +240,11 @@ fn the_fit_reaches_the_cramer_rao_bound() {
                 .collect();
             let catalogs = FitCatalogs::new(&reference, &target);
             let fit = catalogs
-                .fit(truth, FitModel::Plain(TransformType::Similarity), 3.0)
+                .fit(
+                    &truth.into(),
+                    FitModel::Plain(TransformType::Similarity),
+                    3.0,
+                )
                 .unwrap();
             parameters(&fit.result.warp().linear())
         })
@@ -353,7 +361,11 @@ fn a_floor_the_position_sigma_misses_keeps_the_bright_stars() {
             });
         }
         FitCatalogs::new(&reference_stars, &target_stars)
-            .fit(truth, FitModel::Plain(TransformType::Euclidean), 3.0)
+            .fit(
+                &truth.into(),
+                FitModel::Plain(TransformType::Euclidean),
+                3.0,
+            )
             .unwrap()
     };
     let mixed = fit(40);

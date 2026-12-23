@@ -92,7 +92,7 @@ fn a_parked_image_reads_back_and_leaves_no_file() {
             .collect::<Vec<_>>(),
         [false, true, false, false, false, true]
     );
-    drop((stored, read));
+    drop((stored, masked, read));
     assert_eq!(dir.entry_count(), 0, "a parked plane outlived its frame");
 }
 

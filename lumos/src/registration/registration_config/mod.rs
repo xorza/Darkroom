@@ -3,6 +3,7 @@
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::registration::distortion::sip::SipConfig;
+use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::ransac::ransac_config::{RansacConfig, ScaleRange};
 use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::registration::triangle::triangle_config::TriangleConfig;
@@ -128,7 +129,7 @@ impl RegistrationConfig {
         }
     }
 
-    /// More iterations, SIP distortion correction.
+    /// More iterations, a stricter RMS gate.
     pub fn precise() -> Self {
         Self {
             ransac: RansacConfig {
@@ -136,17 +137,22 @@ impl RegistrationConfig {
                 confidence: 0.999,
                 ..Default::default()
             },
-            model: TransformModel::WithSip(ModelChoice::Auto, SipConfig::default()),
             max_rms_error_px: 1.0,
             ..Self::default()
         }
     }
 
-    /// Wide-field configuration: lens distortion handled by a SIP correction under the model GRIC
-    /// chooses, up to an affine map.
+    /// Wide-field configuration: a lens's distortion followed up to the fifth order, where the
+    /// default stops at the fourth, and any scale.
     pub fn wide_field() -> Self {
         Self {
-            model: TransformModel::WithSip(ModelChoice::Auto, SipConfig::default()),
+            model: TransformModel::WithSip(
+                ModelChoice::Auto,
+                SipConfig {
+                    max_order: SipOrder::Five,
+                    ..SipConfig::default()
+                },
+            ),
             ransac: RansacConfig {
                 max_rotation_rad: None,
                 scale_range: None,
@@ -156,7 +162,7 @@ impl RegistrationConfig {
         }
     }
 
-    /// Precise wide-field configuration: high accuracy with lens distortion handling.
+    /// Precise wide-field configuration: high accuracy with a strong lens's distortion.
     ///
     /// Builds on [`Self::wide_field`] and takes its iteration budget and RMS gate from
     /// [`Self::precise`], with extra stars, more pairs asked and stricter confidence of its own.

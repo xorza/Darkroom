@@ -49,8 +49,9 @@ const MAX_TERMS: usize = SipOrder::Five.term_count();
 /// Configuration for SIP polynomial fitting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SipConfig {
-    /// Polynomial order. Default: 3.
-    pub order: SipOrder,
+    /// The highest polynomial order. A fixed linear model is fitted under exactly this one, and
+    /// `Auto` chooses among every order up to it. Default: 4.
+    pub max_order: SipOrder,
 
     /// The polynomial's origin, typically the image centre: coordinates are taken relative to it.
     /// `None` takes the centre of the reference catalog's bounding box, which every frame
@@ -61,7 +62,7 @@ pub struct SipConfig {
 impl Default for SipConfig {
     fn default() -> Self {
         Self {
-            order: SipOrder::Three,
+            max_order: SipOrder::Four,
             reference_point: None,
         }
     }
@@ -148,6 +149,10 @@ impl SipPolynomial {
             LinearModel::Similarity => system.fit_similarity(),
             LinearModel::Affine => system.fit_affine(),
         }
+    }
+
+    pub const fn order(&self) -> SipOrder {
+        self.order
     }
 
     pub fn correct(&self, p: DVec2) -> DVec2 {

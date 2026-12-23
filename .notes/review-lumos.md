@@ -229,20 +229,6 @@ NoCommonArea,                               // Framing::Common over lights that 
   the alignment and puts their outcomes back at the end, in input order, as it does the reference's.
 - `LightGroup`s number their lights in the order given; `CalibrationReport` sums over them.
 
-### Registration
-
-```rust
-// registration/distortion/sip/mod.rs
-pub struct SipConfig { pub max_order: SipOrder /* Four */, pub reference_point: Option<DVec2> }
-// registration/transform_model.rs
-impl Default for TransformModel { /* WithSip(ModelChoice::Auto, SipConfig::default()) */ }
-// registration/final_fit/fit_catalogs.rs
-impl FitCatalogs {
-    /// Fits from `seed`; reopens the radius gate while it admits more pairs, at most `MAX_REOPENINGS` (12) times.
-    pub(crate) fn fit(&self, seed: &WarpTransform, model: FitModel, radius: f64) -> Result<FinalFit, FinalFitFailure>;
-}
-```
-
 ### Detection and star measurement
 
 ```rust
@@ -544,8 +530,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   5 % of the exposure at every pixel for a gain where an outlier lies.
 - **A saturated sample is a lower bound.** Refused: leaving it out, which picks the frames by their
   value; keeping it always, which spoils a set of mixed exposures.
-- **SIP orders are raised one at a time from the last fit**, as astrometry.net's `tweak2.c`. Refused: a
-  straight fit of the configured order, which extrapolates from the frame's middle.
 - **The FWHM estimate is the narrowest cluster of widths**, the shortest interval in ln FWHM that holds a quarter of the sources, as LSST's
   [objectSizeStarSelector](https://github.com/lsst/meas_algorithms/blob/main/python/lsst/meas/algorithms/objectSizeStarSelector.py) takes the stars
   for the narrow locus of sizes. Refused: the half-sample mode ([Bickel and Frühwirth](https://arxiv.org/abs/math/0505419)), which the plan
@@ -561,9 +545,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   drizzled output, as the node computes its coverage and weight planes on demand. Siril (`-drizzle`) and DSS leave it to the
   user. Refused: whenever the dither gives five samples of each colour, a master whose look changes with the
   number of frames; always, which leaves holes in small sets.
-- **Lens distortion is corrected by default, once the ladder lands** (chosen by the owner). The GRIC tries the plain models beside it and took
-  no correction in 180 synthetic pairs without a lens. Refused: off, as Siril and PixInsight, whose guide says to avoid it "unless it is really
-  necessary" ([distortion](https://www.pixinsight.com/tutorials/sa-distortion/index.html)): there it is no choice a score can turn down; off with a warning, which asks for a second run.
 - **An anchor is a case of `Reference`**, so a named light and an outside grid cannot both be asked for. `Reference` loses `Copy`,
   which one `match` relies on. As Siril's `-extref=` (`siril/src/core/command.c:11014`). Refused: an optional argument of every entry point; an `Arc`.
 - **An output frame starts on a whole pixel** of the reference's grid. Refused: a fractional origin, which would interpolate the one
@@ -608,7 +589,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 Each is rewritten there by the batch named.
 
 - *`Combine` is three cases*: `RejectedMean` gains `trails` (10).
-- *`Auto` under SIP*: its orders start at 2, each from the last fit (9).
 
 # Outcomes
 
@@ -669,6 +649,11 @@ Each is rewritten there by the batch named.
 - Batch 8, `HeldReference::park` takes the place of `into_reference`, and the registrar ends in it. `GainSource` holds no pairs and no error, which nothing read.
 - Batch 8, `Weighting::PointSource` has a weight kind of its own in the product, as its sum is no inverse variance, and a light's FWHM is taken in the
   reference's pixels. The product format is version 7, with the kind and the two counts.
+- Batch 9, the order ladder: without opening the radius gate again. With each order started from the last fit it changed no corner by more than the noise
+  over eleven scenes and took up to 40 % longer. A fixed linear model climbs too, from the plain homography, or its corners are lost the same way.
+- Batch 9, about 150 stars with a strong quintic lens: the union from the radius gate changed nothing in 60 pairs a scene. What did is the GRIC's
+  cap a pair, now the final fit's gate instead of 4: corners 0.84 px to 0.40 over 100 pairs, with no correction taken without a lens.
+- Batch 9, the presets: `wide_field` goes one order further, to 5, as the default now corrects the lens `wide_field` was for.
 
 ## Declined
 
@@ -679,15 +664,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 9: lens distortion
-
-`registration/{final_fit, model_search, distortion/sip, transform_model}`. Needs 4.
-
-- [ ] `fit_catalogs.rs:167`: a SIP fit loses the corners, 4 to 150 px off at an RMS of 0.25. Seed from a warp, reopen the gate, raise the order from the last fit. Tests: the two scenes of the research file: under 0.2 px and 98 % of the pairs.
-- [ ] `SipConfig::max_order`; `Auto` tries order 2 up. Tests: a 40 px lens with a 30 px dither takes order 2; no lens takes none.
-- [ ] About 150 stars with a strong quintic lens read 1.04 px on the ladder against 0.87 plain: try the GRIC's union from the radius gate, which nobody has measured.
-- [ ] Last, the default becomes `WithSip(Auto, ..)`, in `TransformModel` and in the node. Tests: a default run over a 40 px lens with a 30 px dither: corners under 0.1 px; without a lens the warps equal the plain ones, bit for bit.
 
 ## Batch 10: rejection that knows structure
 

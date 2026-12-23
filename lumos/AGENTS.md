@@ -212,10 +212,23 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 
 ## Registration
 
-- **`Auto` under SIP fits the plain models beside the corrected ones**, RANSAC run once a
-  transform type, and the GRIC (Torr 1998, made for nested models) charges the correction two
-  parameters a term, so a frame too sparse for the correction registers by a plain model. Refused:
-  SIP candidates alone, which drop a light of 8–20 pairs a plain model fits.
+- **Lens distortion is corrected by default**: `Auto` fits a SIP correction of every order from 2 up
+  to the configured one beside the plain models, and the GRIC (Torr 1998, made for nested models)
+  charges it two parameters a term, so a frame with no lens, or too sparse to show one, registers by
+  the plain model it would have had. Between two frames through one lens the field left is the lens's
+  difference over the dither, quadratic for a cubic lens, which no homography holds. Refused: off by
+  default, as Siril and PixInsight, whose guide says to avoid it "unless it is really necessary"
+  ([distortion](https://www.pixinsight.com/tutorials/sa-distortion/index.html)): there it is no
+  choice a score can turn down; SIP candidates alone, which drop a light of 8–20 pairs a plain model
+  fits.
+- **SIP orders are raised one at a time from the last fit**, the lowest from the plain homography, as
+  astrometry.net's `solver/tweak2.c`. Refused: a straight fit of the configured order, which keeps
+  the frame's middle and extrapolates, tens of pixels off at the corners at an RMS of 0.25; opening
+  the radius gate again once a fit settles, which measured the same with the ladder and took up to
+  40 % longer.
+- **The GRIC caps a pair at the final fit's own gate**, χ²₀.₉₉₉(2). Refused: Torr's 4, past which
+  13 % of true pairs lie, so the few corner stars that show a lens in a sparse field never repay the
+  terms that follow them.
 - **A registration beats chance**: its pairs are held against what a random field of the target's
   star density would give within the same residual, as astrometry.net accepts a match by its odds
   (`solver/verify.c`). Two unrelated skies of 2000 stars always share some twenty pairs under the
