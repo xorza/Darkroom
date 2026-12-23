@@ -16,3 +16,6 @@
   the whole set each flag 242 967 pixels, exactly the cap of 1 % of the photosites, and the halves
   share 164 881 of them, a Jaccard of 0.51 where the test asks 0.8. It fails the same way before the
   `lumos-precision` branch.
+- **A number's range fill takes its figures under 4.5:1 in the dark scheme**
+  (`darkroom/src/gui/theme/const_editor_theme.rs:38`): `RANGE_FILL_ALPHA` lays 0.3 of the accent under
+  the text, which on a hovered chip's `element_mid` reads 2.54:1. The light scheme reads 6.32:1.
