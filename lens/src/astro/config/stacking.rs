@@ -195,6 +195,8 @@ impl Preset for CombineMethodChoice {
 #[config(type_id = "a1f9be81-a6f8-44a6-b9c4-7a558e98d1df", name = "Weighting")]
 pub(crate) enum WeightingChoice {
     Noise,
+    /// Noise weights over each light's star width, for the sharpest stars.
+    PointSource,
     Equal,
 }
 
@@ -202,6 +204,7 @@ impl From<WeightingChoice> for Weighting {
     fn from(choice: WeightingChoice) -> Self {
         match choice {
             WeightingChoice::Noise => Self::Noise,
+            WeightingChoice::PointSource => Self::PointSource,
             WeightingChoice::Equal => Self::Equal,
         }
     }
@@ -354,6 +357,11 @@ mod tests {
             (unscaled.normalization, unscaled.weighting),
             (Normalization::None, Weighting::Equal)
         );
+        let sharpest = StackConfig::from(CombineKnobs {
+            weighting: WeightingChoice::PointSource,
+            ..CombineKnobs::default()
+        });
+        assert_eq!(sharpest.weighting, Weighting::PointSource);
         let flat_scaled = StackConfig::from(CombineKnobs {
             normalization: Normalization::Multiplicative,
             ..CombineKnobs::default()

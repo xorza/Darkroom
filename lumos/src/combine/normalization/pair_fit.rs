@@ -6,12 +6,15 @@ use imaginarium::PlanarDesc;
 
 use crate::combine::error::StackError;
 use crate::combine::frame_read::slots::Slots;
+use crate::combine::normalization::Normalization;
 use crate::combine::normalization::common_domain::CommonDomain;
 use crate::combine::normalization::fit_scratch::FitScratch;
 use crate::combine::normalization::fit_side::FitSide;
-use crate::combine::normalization::{FrameNorm, Normalization, SlotNorm};
+use crate::combine::normalization::star_gain::StarGain;
 use crate::error::Cancelled;
+use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
 use crate::frame_store::stratified_samples::StratifiedSamples;
+use crate::math::statistics::MEDIAN_ERROR;
 use crate::math::statistics::median_mad::MedianMad;
 
 /// Pairs further than this many σ above their median on both sides carry the lever arm the gain
@@ -23,19 +26,16 @@ const LEVER_SIGMAS: f32 = 5.0;
 /// noises.
 const MIN_LEVER_PAIRS: usize = 16;
 
-/// A median's standard error in σ of its samples per `1/√n`: `√(π/2)`, for a normal sample.
-pub(super) const MEDIAN_ERROR: f64 = 1.253_314_137_315_500_3;
-
-/// A normalization that fits each frame: an affine gain and offset, or a ratio of medians.
+/// A normalization that fits each frame: a gain and a background, or a ratio of medians.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Fitted {
+pub(crate) enum Fitted {
     Global,
     Multiplicative,
 }
 
 impl Fitted {
     /// `normalization` as one that fits; `None` for [`Normalization::None`], which fits nothing.
-    pub(super) const fn of(normalization: Normalization) -> Option<Self> {
+    pub(crate) const fn of(normalization: Normalization) -> Option<Self> {
         match normalization {
             Normalization::None => None,
             Normalization::Global => Some(Self::Global),
@@ -49,6 +49,7 @@ impl Fitted {
 pub(super) struct SlotEstimate {
     pub(super) norm: SlotNorm,
     pub(super) relative_error: f64,
+    pub(super) source: GainSource,
 }
 
 impl SlotEstimate {
@@ -56,14 +57,28 @@ impl SlotEstimate {
     pub(super) const EXACT_IDENTITY: Self = Self {
         norm: SlotNorm::IDENTITY,
         relative_error: 0.0,
+        source: GainSource::Stated,
     };
+
+    /// The norm of a frame of these slots, which states the weakest source any of them has.
+    pub(super) fn frame_norm(slots: &[Self]) -> FrameNorm {
+        FrameNorm {
+            slots: slots.iter().map(|estimate| estimate.norm).collect(),
+            source: slots
+                .iter()
+                .map(|estimate| estimate.source)
+                .max()
+                .expect("a frame has a slot"),
+        }
+    }
 }
 
-/// A gain, and its relative standard error.
+/// A gain, its relative standard error, and what it was measured on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct MeasuredGain {
     gain: f32,
     relative_error: f64,
+    source: GainSource,
 }
 
 /// One frame against the reference, both of `desc` read in `slots`.
@@ -72,24 +87,20 @@ struct MeasuredGain {
 /// frame a pixel; and against the reference directly, not through another frame, whose noise the
 /// chain would put into every scale.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct PairFit<'a> {
-    pub(super) frame: &'a FitSide<'a>,
-    pub(super) reference: &'a FitSide<'a>,
-    pub(super) desc: PlanarDesc,
-    pub(super) slots: Slots,
-    pub(super) kind: Fitted,
-    pub(super) cancel: &'a CancelToken,
+pub(crate) struct PairFit<'a> {
+    pub(crate) frame: &'a FitSide<'a>,
+    pub(crate) reference: &'a FitSide<'a>,
+    /// The gains the frame's stars gave, one a slot, which a global fit takes over its pixels'.
+    pub(crate) stars: Option<&'a [StarGain]>,
+    pub(crate) desc: PlanarDesc,
+    pub(crate) slots: Slots,
+    pub(crate) kind: Fitted,
+    pub(crate) cancel: &'a CancelToken,
 }
 
 impl PairFit<'_> {
-    pub(super) fn fit(&self, scratch: &mut FitScratch) -> Result<FrameNorm, StackError> {
-        Ok(FrameNorm {
-            slots: self
-                .estimates(scratch)?
-                .iter()
-                .map(|estimate| estimate.norm)
-                .collect(),
-        })
+    pub(crate) fn fit(&self, scratch: &mut FitScratch) -> Result<FrameNorm, StackError> {
+        Ok(SlotEstimate::frame_norm(&self.estimates(scratch)?))
     }
 
     /// Each slot's norm and its gain's error.
@@ -97,7 +108,9 @@ impl PairFit<'_> {
     /// Where both frames cover every pixel, a slot's median is the one its source was measured
     /// with, and its samples are spread over the whole slot; otherwise both are measured over the
     /// pixels the two share. A frame gathered in each channel by its own rule shares other pixels
-    /// in each.
+    /// in each. A global fit takes its gain from the stars where it has them, and puts the frame's
+    /// background on the reference's by a [`BackgroundFit`](super::background_fit::BackgroundFit), or by the two medians where the shared
+    /// pixels are too few for one.
     ///
     /// # Errors
     /// [`StackError::NoCommonCoverage`] when the two share no pixel of a slot, and
@@ -160,13 +173,13 @@ impl PairFit<'_> {
             frame,
             reference,
             work,
+            background,
         } = scratch;
         let channel = self.slots.channel(slot);
         let mut median_of = |side: &FitSide<'_>| match domain {
             Some(domain) => domain.median(side.planes.channels[channel], median, self.cancel),
             None => Ok(side.admitted.stats.medians[slot]),
         };
-        let (ours, theirs) = (median_of(self.frame)?, median_of(self.reference)?);
         match self.kind {
             Fitted::Global => {
                 if let Some(domain) = domain {
@@ -191,25 +204,78 @@ impl PairFit<'_> {
                     };
                 samples_of(self.frame, frame)?;
                 samples_of(self.reference, reference)?;
-                let measured = lever_gain(frame, reference, work, self.cancel)?;
+                let MeasuredGain {
+                    gain,
+                    relative_error,
+                    source,
+                } = match self.stars {
+                    Some(stars) => stars[slot].into(),
+                    None => lever_gain(frame, reference, work, self.cancel)?,
+                };
+                let differences = frame
+                    .iter()
+                    .zip(&*reference)
+                    .map(|(&ours, &theirs)| theirs - gain * ours);
+                let background = match background.quadratic(self.desc.size(), idxs, differences) {
+                    Some(terms) => BackgroundMatch::Quadratic(terms),
+                    None => BackgroundMatch::Constant(
+                        median_of(self.reference)? - median_of(self.frame)? * gain,
+                    ),
+                };
                 Ok(SlotEstimate {
-                    norm: SlotNorm {
-                        gain: measured.gain,
-                        offset: theirs - ours * measured.gain,
-                    },
-                    relative_error: measured.relative_error,
+                    norm: SlotNorm { gain, background },
+                    relative_error,
+                    source,
                 })
             }
             // Read at the same pixels, so the frames' structure cancels in the ratio.
             Fitted::Multiplicative => Ok(SlotEstimate {
-                norm: SlotNorm::median_ratio(
-                    (self.frame.idx, ours),
-                    (self.reference.idx, theirs),
+                norm: median_ratio(
+                    (self.frame.idx, median_of(self.frame)?),
+                    (self.reference.idx, median_of(self.reference)?),
                     slot,
                 )?,
                 relative_error: 0.0,
+                source: GainSource::Medians,
             }),
         }
+    }
+}
+
+impl From<StarGain> for MeasuredGain {
+    fn from(stars: StarGain) -> Self {
+        let StarGain {
+            gain,
+            relative_error,
+        } = stars;
+        Self {
+            gain,
+            relative_error,
+            source: GainSource::Stars,
+        }
+    }
+}
+
+/// `gain = median_ref / median` for slot `slot` of the frame of `(idx, median)` against the
+/// reference's `(idx, median)`.
+///
+/// # Errors
+/// [`StackError::NonPositiveMedian`] when a median is not positive: a ratio to it scales nothing,
+/// and unit gain in its place would combine the frame at a scale no one measured.
+pub(super) fn median_ratio(
+    (idx, median): (usize, f32),
+    (reference, reference_median): (usize, f32),
+    slot: usize,
+) -> Result<SlotNorm, StackError> {
+    if median > 0.0 && reference_median > 0.0 {
+        Ok(SlotNorm::constant(reference_median / median, 0.0))
+    } else {
+        let (idx, median) = if median > 0.0 {
+            (reference, reference_median)
+        } else {
+            (idx, median)
+        };
+        Err(StackError::NonPositiveMedian { idx, slot, median })
     }
 }
 
@@ -246,6 +312,7 @@ fn lever_gain(
         return Ok(MeasuredGain {
             gain: 1.0,
             relative_error: f64::INFINITY,
+            source: GainSource::Assumed,
         });
     }
     let ratios = MedianMad::of_mut(work);
@@ -254,5 +321,6 @@ fn lever_gain(
         relative_error: MEDIAN_ERROR * f64::from(ratios.sigma())
             / (ratios.count as f64).sqrt()
             / f64::from(ratios.median),
+        source: GainSource::Pixels,
     })
 }

@@ -61,6 +61,11 @@ pub enum StackError {
     #[error("frame {idx} has no measured noise to weight by; use Equal weighting")]
     NoNoiseToWeigh { idx: usize },
 
+    /// `Weighting::PointSource` weighs each frame by the width of its stars, and nothing measured
+    /// this one's: it was not registered, or has no star wider than a pixel.
+    #[error("frame {idx} has no measured star width, which PointSource weighting needs")]
+    UnknownFwhm { idx: usize },
+
     /// [`RejectionScale::CcdModel`](crate::RejectionScale::CcdModel) needs the frame's gain for its
     /// photon term, and the first frame of the set states none.
     #[error(
@@ -112,6 +117,7 @@ impl StackError {
             },
             Self::NoCommonCoverage { idx } => Self::NoCommonCoverage { idx: inputs[idx] },
             Self::NoNoiseToWeigh { idx } => Self::NoNoiseToWeigh { idx: inputs[idx] },
+            Self::UnknownFwhm { idx } => Self::UnknownFwhm { idx: inputs[idx] },
             Self::UnknownGain { idx } => Self::UnknownGain { idx: inputs[idx] },
             Self::PlaneDimensionMismatch {
                 idx,
@@ -220,6 +226,10 @@ mod tests {
         assert!(matches!(
             StackError::NoNoiseToWeigh { idx: 1 }.renumbered(&inputs),
             StackError::NoNoiseToWeigh { idx: 3 }
+        ));
+        assert!(matches!(
+            StackError::UnknownFwhm { idx: 2 }.renumbered(&inputs),
+            StackError::UnknownFwhm { idx } if idx == inputs[2]
         ));
         assert!(matches!(
             StackError::NoCommonCoverage { idx: 2 }.renumbered(&inputs),

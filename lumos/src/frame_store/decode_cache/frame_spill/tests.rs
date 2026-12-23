@@ -218,6 +218,8 @@ fn frame(flags: Option<FlagCounts>, admitted: &Admitted) -> StoredFrame {
         samples: None,
         quality: FrameQuality::None,
         admitted: admitted.clone(),
+        norm: None,
+        median_fwhm: None,
     }
 }
 
@@ -237,6 +239,7 @@ const fn key(decode_version: u64) -> CacheKey {
         decoder: DecoderKind::Cfa,
         decode_version,
         options: 11,
+        sample_limit: 13,
     }
 }
 

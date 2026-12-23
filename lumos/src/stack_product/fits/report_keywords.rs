@@ -13,12 +13,18 @@ use crate::stack_product::run_report::{
 
 type Field<R, T> = (Keyword, fn(&mut R) -> &mut T);
 
-const COMBINE_COUNTS: [Field<CombineReport, u64>; 3] = [
+const COMBINE_COUNTS: [Field<CombineReport, u64>; 5] = [
     (Keyword::new("LUMSMLN"), |report| {
         &mut report.small_n_fallback_pixels
     }),
     (Keyword::new("LUMREJL"), |report| &mut report.rejected_low),
     (Keyword::new("LUMREJH"), |report| &mut report.rejected_high),
+    (Keyword::new("LUMPXGN"), |report| {
+        &mut report.pixel_gain_frames
+    }),
+    (Keyword::new("LUMASGN"), |report| {
+        &mut report.assumed_gain_frames
+    }),
 ];
 
 const COMBINE_DECISIONS: [Field<CombineReport, bool>; 1] = [(Keyword::new("LUMVBKG"), |report| {

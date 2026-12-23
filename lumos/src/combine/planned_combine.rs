@@ -6,7 +6,7 @@ use imaginarium::PlanarDesc;
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::sample::CombineScratch;
 use crate::combine::normalization::Normalization;
-use crate::combine::normalization::planned_normalization::PlannedNormalization;
+use crate::combine::normalization::planned_pair::PlannedPair;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::memory::stage::{Stage, Units};
 use crate::stack_product::quality_planes::QualityPlanes;
@@ -33,44 +33,51 @@ pub(crate) struct PlannedFrames {
 }
 
 impl PlannedCombine {
-    /// The normalization and the combine of `frames`, each kept at `kept`. The combine is the
-    /// [`CombineCost`] of the coverage planes, the
-    /// flag plane and every frame in its layout: an upper bound for frames that carry no quality
-    /// planes or flags.
+    /// The normalization and the combine of `frames`, each kept at `kept`.
     pub(crate) fn stages(self, frames: PlannedFrames, kept: usize) -> [Stage; 2] {
-        let PlannedFrames {
-            count,
-            desc,
-            layout,
-            slots,
-            coverage_planes,
-            workers,
-        } = frames;
         [
             Stage {
                 kept_bytes: kept,
-                held_bytes: PlannedNormalization {
-                    frame_count: count,
-                    desc,
-                    slots,
-                    normalization: self.normalization,
-                    threads: workers,
-                }
-                .heap_bytes(),
+                held_bytes: frames.workers.min(frames.count) * self.pair_bytes(&frames),
                 in_flight_bytes: 0,
                 units: Units::Whole,
             },
-            CombineCost {
-                desc,
-                quality: self.quality,
-                coverage_planes: usize::from(self.quality.coverage) * coverage_planes,
-                flag_planes: 1,
-                frame_pixel_bytes: count * layout.pixel_bytes(),
-                frame_count: count,
-                workers,
-            }
-            .stage(kept),
+            self.combine_stage(&frames, kept),
         ]
+    }
+
+    /// The most bytes one frame of `frames` is fitted to the reference in.
+    pub(crate) fn pair_bytes(self, frames: &PlannedFrames) -> usize {
+        PlannedPair {
+            desc: frames.desc,
+            slots: frames.slots,
+            normalization: self.normalization,
+        }
+        .heap_bytes()
+    }
+
+    /// The combine of `frames`, each kept at `kept`: the [`CombineCost`] of the coverage planes,
+    /// the flag plane and every frame in its layout, an upper bound for frames that carry no
+    /// quality planes or flags.
+    pub(crate) fn combine_stage(self, frames: &PlannedFrames, kept: usize) -> Stage {
+        let &PlannedFrames {
+            count,
+            desc,
+            layout,
+            coverage_planes,
+            workers,
+            ..
+        } = frames;
+        CombineCost {
+            desc,
+            quality: self.quality,
+            coverage_planes: usize::from(self.quality.coverage) * coverage_planes,
+            flag_planes: 1,
+            frame_pixel_bytes: count * layout.pixel_bytes(),
+            frame_count: count,
+            workers,
+        }
+        .stage(kept)
     }
 }
 

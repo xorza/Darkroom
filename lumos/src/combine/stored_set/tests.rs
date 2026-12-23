@@ -933,13 +933,13 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
             // 12 frames and the six coverage-and-confidence pairs, 2 × 24 × 64 × (48c + 48) B, and
             // of the one frame's flags, 2 × 24 × 64 B; the four flat gain grids are read where
             // they are mapped, in no chunk: 190 656c + 168 528 B in all, and a combine scratch for
-            // the 12 frames on each worker of the pool, 63 × 12 + 8 × 12² + 8 = 1916 B. The stack
+            // the 12 frames on each worker of the pool, 111 × 12 + 8 × 12² + 8 = 2492 B. The stack
             // is the same.
             let starved = spilled(0);
             assert_eq!(ram.report.combine, starved.report.combine, "{label}");
             assert_eq!(
                 starved.report.memory.overcommit_bytes,
-                190_656 * channels as u64 + 168_528 + par::threads() as u64 * 1916,
+                190_656 * channels as u64 + 168_528 + par::threads() as u64 * 2492,
                 "{label}"
             );
             for channel in 0..channels {

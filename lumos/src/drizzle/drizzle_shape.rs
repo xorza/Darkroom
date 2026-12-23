@@ -160,11 +160,12 @@ mod tests {
     /// combine holds the image and its flag byte, 5 B a pixel, 80 B, beside the depth, and a row
     /// copies three frames of 13 B a pixel over 4 pixels into each of two chunk copies, 312 B; the
     /// gain is read where it lies. The source gain the frames share, 2 × 2 nodes of 4 B, 16 B, is
-    /// held beside the depth. A combine scratch for three frames on its one worker is 269 B: a
+    /// held beside the depth. A combine scratch for three frames on its one worker is 413 B: a
     /// value, a weight, three noise columns, a flag byte and a support mark a frame, 22 B, the
     /// sorted keys, values, positions and kept marks, 17 B, the weights and the clamped copy, 8 B,
     /// four GESD critical values of 8 B, and the normal scores, a row of three for each of the
-    /// three counts and their counts, 72 + 24 B: 3 × 47 + 32 + 96.
+    /// three counts and their counts, 72 + 24 B, and a row's norms of up to three slots, 16 B
+    /// each: 3 × (47 + 48) + 32 + 96.
     ///
     /// A peek that holds 8 B for its frame's decode charges them to the drizzle alone, which takes
     /// them. The decode cache is written its two uncached frames whole, 20 B each with their 16 B
@@ -214,7 +215,7 @@ mod tests {
                     },
                     Stage {
                         kept_bytes: 224,
-                        held_bytes: 144 + 269 + gains,
+                        held_bytes: 144 + 413 + gains,
                         in_flight_bytes: 312,
                         units: Units::Rows(4),
                     },

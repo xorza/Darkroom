@@ -7,7 +7,7 @@ use common::Libm;
 
 /// The flux aperture's radius, and the stamp's, as a multiple of FWHM. A circle of 1.75 FWHM =
 /// 4.12σ holds `1 − exp(−4.12²/2)` = 99.98% of a Gaussian's flux, and 91% of a β = 2.5 Moffat's.
-const APERTURE_FWHM: f32 = 1.75;
+pub(super) const APERTURE_FWHM: f32 = 1.75;
 
 pub(super) const MIN_STAMP_RADIUS: usize = 4;
 
@@ -82,7 +82,7 @@ impl AnnulusRadii {
         clippy::cast_sign_loss,
         reason = "the radius is a non-negative FWHM times a positive factor"
     )]
-    fn enclosing(fwhm: f64, stamp_radius: usize) -> Self {
+    pub(super) fn enclosing(fwhm: f64, stamp_radius: usize) -> Self {
         let beta = ANNULUS_MOFFAT_BETA;
         let core = (1.0 - ANNULUS_ENCLOSED_FLUX).libm_powf(1.0 / (1.0 - beta)) - 1.0;
         let width = fwhm::per_alpha(beta);

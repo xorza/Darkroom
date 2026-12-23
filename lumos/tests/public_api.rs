@@ -368,6 +368,8 @@ fn stacking_outputs_and_relationships_use_named_public_types() {
                 rejected_low: 0,
                 rejected_high: 0,
                 small_n_fallback_pixels: 0,
+                pixel_gain_frames: 0,
+                assumed_gain_frames: 0,
                 variance_bg_only: true,
             },
             memory: MemoryReport::default(),

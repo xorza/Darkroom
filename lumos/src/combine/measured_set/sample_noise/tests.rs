@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use arrayvec::ArrayVec;
 use common::Buffer2;
 use glam::{DVec2, USizeVec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
@@ -12,7 +11,7 @@ use crate::combine::measured_set::MeasuredSet;
 use crate::combine::measured_set::frame_weights::FrameWeights;
 use crate::combine::measured_set::normalized_stats::NormalizedStats;
 use crate::combine::measured_set::sample_noise::SampleNoise;
-use crate::combine::normalization::{FrameNorm, Normalization, SlotNorm};
+use crate::combine::normalization::Normalization;
 use crate::combine::reducer::pixel_samples::NoiseCols;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::pass::SampleBand;
@@ -25,6 +24,7 @@ use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::combine::stack_frame::internals::{stack_frame, with_noise};
+use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::FrameStats;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -58,8 +58,9 @@ fn norms(gains: &[f32], offset: f32) -> FrameNorm {
     FrameNorm {
         slots: gains
             .iter()
-            .map(|&gain| SlotNorm { gain, offset })
-            .collect::<ArrayVec<_, 3>>(),
+            .map(|&gain| SlotNorm::constant(gain, offset))
+            .collect(),
+        source: GainSource::Pixels,
     }
 }
 
@@ -376,9 +377,7 @@ fn registered_confidence_divides_the_noise_and_leaves_the_weight() {
         ),
     ];
     let measured = MeasuredSet::from_frames(frames, Normalization::None);
-    let weights = FrameWeights::resolve(Weighting::Noise, measured.normalized())
-        .unwrap()
-        .unwrap();
+    let weights = FrameWeights::inverse_variance(measured.normalized()).unwrap();
     let base_weights = [weights.weight(0, 0), weights.weight(1, 0)];
     assert_eq!(base_weights[0], base_weights[1]);
 

@@ -4,6 +4,7 @@ use arrayvec::ArrayVec;
 use common::Buffer2;
 
 use crate::frame::admitted::Admitted;
+use crate::frame::frame_norm::FrameNorm;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::plane_sink::{PlaneRole, PlaneSink};
@@ -30,6 +31,11 @@ pub(crate) struct StoredFrame {
     pub(crate) quality: FrameQuality<StoredPlane>,
     /// The source's statistics and facts, as its admission found them.
     pub(crate) admitted: Admitted,
+    /// How it maps onto the set's reference, for a frame fitted to it while both were in memory: a
+    /// registered run's, every frame of it or none.
+    pub(crate) norm: Option<FrameNorm>,
+    /// The median FWHM of its stars, in the set's pixels; `None` where no detection measured one.
+    pub(crate) median_fwhm: Option<f32>,
 }
 
 impl StoredFrame {
@@ -67,6 +73,8 @@ impl StoredFrame {
             samples: None,
             quality: quality.map(StoredPlane::Memory),
             admitted,
+            norm: None,
+            median_fwhm: None,
         }
     }
 
@@ -124,6 +132,8 @@ impl<S: Samples> FrameWrite<'_, Frame<S>> {
             samples,
             quality,
             admitted,
+            norm: None,
+            median_fwhm: None,
         })
     }
 }

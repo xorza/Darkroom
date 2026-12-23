@@ -83,7 +83,7 @@ fn a_parked_image_reads_back_and_leaves_no_file() {
         .flag_counts()
         .expect("the mask is spilled with the planes");
     assert_eq!(counts.count(QualityFlags::NO_DATA), 2);
-    let read: LinearImage = masked.into_image(());
+    let read: LinearImage = masked.to_image(());
     let nulls = read.flags().unwrap();
     assert_eq!(nulls.counts(), image.flags().unwrap().counts());
     assert_eq!(
@@ -457,6 +457,14 @@ fn spill_names_are_stable_per_source_and_key_and_share_one_stem() {
             path,
             CacheKey {
                 options: linear.options ^ 1,
+                ..linear
+            },
+        ),
+        FrameSpill::cached(
+            cache_dir,
+            path,
+            CacheKey {
+                sample_limit: linear.sample_limit + 1,
                 ..linear
             },
         ),

@@ -22,14 +22,16 @@ use crate::combine::measured_set::output_planes::{OutputPlanes, QualityRows};
 use crate::combine::measured_set::row_gather::RowGather;
 use crate::combine::measured_set::sample::{CombineScratch, RowTallies};
 use crate::combine::measured_set::sample_noise::SampleNoise;
+use crate::combine::normalization::Normalization;
 use crate::combine::normalization::norm_fit::NormFit;
-use crate::combine::normalization::{FrameNorm, Normalization};
 use crate::combine::planned_combine::CombineCost;
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::pixel_samples::PixelSamples;
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stored_set::StoredSet;
 use crate::frame::capture_conditions::CaptureConditions;
+use crate::frame::frame_norm::{FrameNorm, GainSource};
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::image::flags::pixel_flags::PixelFlags;
@@ -85,7 +87,7 @@ pub(super) struct MeasuredSet {
     pub(super) set: StoredSet,
     /// How the frames' per-slot figures index a pixel: by channel, or by color of a mosaic.
     pub(super) slots: Slots,
-    /// Each frame's affine onto the reference; `None` when every frame is combined as it stands.
+    /// Each frame's map onto the common scale; `None` when every frame is combined as it stands.
     pub(super) norms: Option<Vec<FrameNorm>>,
 }
 
@@ -110,6 +112,34 @@ impl MeasuredSet {
             norms: self.norms.as_deref(),
             slots: self.slots,
         }
+    }
+
+    /// The weights `weighting` asks for, or `None` for equal ones.
+    ///
+    /// # Errors
+    /// [`StackError::NoNoiseToWeigh`] for a frame with no measured noise, and
+    /// [`StackError::UnknownFwhm`] for one of no measured width where the width weighs.
+    pub(super) fn weights(&self, weighting: Weighting) -> Result<Option<FrameWeights>, StackError> {
+        let noise = || FrameWeights::inverse_variance(self.normalized());
+        Ok(match weighting {
+            Weighting::Equal => None,
+            Weighting::Noise => Some(noise()?),
+            Weighting::PointSource => Some(noise()?.over_widths(&self.widths()?)),
+        })
+    }
+
+    /// Each frame's FWHM over the reference's.
+    fn widths(&self) -> Result<Vec<f32>, StackError> {
+        let frames = self.set.frames();
+        let fwhm = |idx: usize| {
+            frames[idx]
+                .median_fwhm
+                .ok_or(StackError::UnknownFwhm { idx })
+        };
+        let reference = fwhm(self.set.reference())?;
+        (0..frames.len())
+            .map(|idx| Ok(fwhm(idx)? / reference))
+            .collect()
     }
 
     /// Assemble the combined image, geometric coverage, and per-channel survivor quality.
@@ -268,6 +298,7 @@ impl MeasuredSet {
                 gain_grid,
                 norms: self.norms.as_deref(),
                 slots,
+                size: desc.size(),
             };
             let chunk_tallies = par::drain(&mut rows, ..)
                 .enumerate()
@@ -301,12 +332,7 @@ impl MeasuredSet {
             }),
             weight: weight.map(|pixels| WeightPlane {
                 map: QualityMap::from(pixels),
-                // Weights are inverse variances where any are given; unit ones count frames.
-                kind: if weights.is_some() {
-                    WeightKind::InverseVariance
-                } else {
-                    WeightKind::Count
-                },
+                kind: weights.map_or(WeightKind::Count, FrameWeights::kind),
             }),
             inverse_variance,
             dispersion,
@@ -318,6 +344,8 @@ impl MeasuredSet {
                     rejected_low: tallies.rejected.low as u64,
                     rejected_high: tallies.rejected.high as u64,
                     small_n_fallback_pixels: tallies.small_n_fallback_pixels,
+                    pixel_gain_frames: self.frames_scaled_by(GainSource::Pixels),
+                    assumed_gain_frames: self.frames_scaled_by(GainSource::Assumed),
                     variance_bg_only: planes.inverse_variance
                         && noise.is_some_and(|noise| noise.first_without_gain().is_some()),
                 },
@@ -335,6 +363,11 @@ impl MeasuredSet {
                 drizzle: None,
             },
         }
+    }
+
+    fn frames_scaled_by(&self, source: GainSource) -> u64 {
+        let norms = self.norms.iter().flatten();
+        norms.filter(|norm| norm.source == source).count() as u64
     }
 
     /// The coverage planes the combine writes: none unless one was asked for and some frame carries

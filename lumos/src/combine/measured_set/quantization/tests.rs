@@ -1,7 +1,5 @@
-use arrayvec::ArrayVec;
-
 use crate::combine::measured_set::quantization;
-use crate::combine::normalization::{FrameNorm, SlotNorm};
+use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_stats::FrameStats;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::math::statistics;
@@ -23,10 +21,9 @@ fn stats(quantization_sigma: Option<f32>) -> FrameStats {
 fn norms(gains: &[f32]) -> Vec<FrameNorm> {
     gains
         .iter()
-        .map(|&gain| {
-            let mut slots = ArrayVec::new();
-            slots.push(SlotNorm { gain, offset: 0.0 });
-            FrameNorm { slots }
+        .map(|&gain| FrameNorm {
+            slots: [SlotNorm::constant(gain, 0.0)].into_iter().collect(),
+            source: GainSource::Pixels,
         })
         .collect()
 }
@@ -51,8 +48,9 @@ fn a_master_states_the_largest_scaled_step() {
         .map(|_| FrameNorm {
             slots: [1.0, 2.0]
                 .into_iter()
-                .map(|gain| SlotNorm { gain, offset: 0.0 })
+                .map(|gain| SlotNorm::constant(gain, 0.0))
                 .collect(),
+            source: GainSource::Pixels,
         })
         .collect();
     assert_eq!(largest(&quarter, Some(&two_channels)), Some(0.5));

@@ -22,6 +22,7 @@ mod stamp;
 mod stamp_bg;
 mod stamp_metrics;
 pub(super) mod star_noise;
+pub(crate) mod star_photometry;
 mod windowed_centroid;
 mod windowed_stamp;
 

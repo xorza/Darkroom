@@ -1,31 +1,47 @@
 //! [`FrameRegistrar`]: each registered light's warp, and where it parks.
 
 use common::ErrorChain;
+use glam::DVec2;
 use imaginarium::PlanarDesc;
 
 use crate::calibration::calibration_outcome::CalibrationOutcome;
+use crate::combine::error::StackError;
+use crate::combine::frame_read::slots::Slots;
+use crate::combine::normalization::fit_scratch::FitScratch;
+use crate::combine::normalization::fit_side::FitSide;
+use crate::combine::normalization::pair_fit::{Fitted, PairFit};
+use crate::combine::normalization::star_gain::StarGain;
+use crate::frame::admitted::Admitted;
+use crate::frame::frame_norm::FrameNorm;
 use crate::frame_store::storage_tier::{StorageTier, Stored};
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::pipeline::align_stack_run::AlignStackRun;
 use crate::pipeline::alignment::Aligned;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
+use crate::pipeline::held_reference::{HeldImage, HeldReference};
 use crate::registration::error::RegistrationError;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;
+use crate::scratch_pool::ScratchPool;
+use crate::star_detection::centroid::star_photometry::StarPhotometry;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
-/// Warps each registered light and parks the warped frame in the tier. The reference parks
-/// unwarped.
+/// Warps each registered light, fits it to the reference while both are in memory, and parks the
+/// warped frame in the tier. The reference parks unwarped, after the others.
 #[derive(Debug)]
 pub(super) struct FrameRegistrar<'a> {
     run: &'a AlignStackRun<'a>,
     tier: &'a StorageTier,
+    reference: HeldReference,
+    /// How the lights are fitted; `None` when the run takes each as it stands.
+    kind: Option<Fitted>,
     /// How many lights the run has, and the dimensions every one of them has.
     count: usize,
     desc: PlanarDesc,
     scratch: WarpScratch,
+    fits: ScratchPool<FitScratch>,
 }
 
 #[derive(Debug)]
@@ -51,43 +67,63 @@ pub(super) struct ParkedLight {
 }
 
 impl<'a> FrameRegistrar<'a> {
-    /// Park `count` lights of `desc` in `tier`, warped as `run` asks.
+    /// Park the `count` lights of `run` in `tier`, fitted to `reference`, the one at `idx`.
     pub(super) fn new(
         run: &'a AlignStackRun<'a>,
         tier: &'a StorageTier,
         count: usize,
-        desc: PlanarDesc,
+        idx: usize,
+        reference: DetectedLight<HeldImage>,
     ) -> Self {
+        let kind = Fitted::of(run.combiner.planned().normalization);
+        let reference = HeldReference::new(idx, reference, kind == Some(Fitted::Global));
         Self {
             run,
             tier,
+            kind,
             count,
-            desc,
+            desc: reference.desc(),
+            reference,
             scratch: WarpScratch::default(),
+            fits: ScratchPool::new(()),
         }
     }
 
-    /// Park the reference, which full support and unit interpolation confidence describe unwarped.
+    /// Park the reference, once every other light was fitted to it.
     ///
     /// # Errors
     ///
     /// The frame store's.
-    pub(super) fn park_reference(
+    pub(super) fn into_reference(self) -> Result<ParkedLight, AlignStackError> {
+        let norm = self
+            .kind
+            .map(|_| FrameNorm::identity(self.desc.channel_count()));
+        Ok(self.reference.park(self.tier, norm)?)
+    }
+
+    /// The norm of `warped`, the light at `idx` admitted as `admitted`, onto the reference, its
+    /// gain the one `stars` gave where they did.
+    fn norm(
         &self,
-        light: DetectedLight,
-    ) -> Result<ParkedLight, AlignStackError> {
-        let DetectedLight {
-            image,
-            stars: _,
-            admitted,
-            detection,
-            calibration,
-        } = light;
-        Ok(ParkedLight {
-            parked: Parked::Reference(image.store_reference(self.tier, admitted)?),
-            detection,
-            calibration,
-        })
+        idx: usize,
+        warped: &WarpResult,
+        admitted: &Admitted,
+        stars: Option<&[StarGain]>,
+    ) -> Result<Option<FrameNorm>, StackError> {
+        let Some(kind) = self.kind else {
+            return Ok(None);
+        };
+        PairFit {
+            frame: &FitSide::of_buffers(idx, warped, admitted),
+            reference: &self.reference.side(),
+            stars,
+            desc: self.desc,
+            slots: Slots::new(None, self.desc.channel_count()),
+            kind,
+            cancel: self.run.cancel(),
+        }
+        .fit(&mut self.fits.acquire())
+        .map(Some)
     }
 
     /// Warp `light`, the one at `idx`, as it `aligned`, into the set its worker carries in
@@ -97,7 +133,8 @@ impl<'a> FrameRegistrar<'a> {
     ///
     /// # Errors
     ///
-    /// [`AlignStackError::Cancelled`] when the run was cancelled, or the frame store.
+    /// [`AlignStackError::Cancelled`] when the run was cancelled, the frame store's, or the
+    /// normalization's.
     pub(super) fn park(
         &self,
         warped: &mut Option<WarpResult>,
@@ -110,11 +147,12 @@ impl<'a> FrameRegistrar<'a> {
         }
         let DetectedLight {
             image,
-            stars: _,
+            stars,
             admitted,
             detection,
             calibration,
         } = light;
+        let median_fwhm = detection.median_fwhm.filter(|&fwhm| fwhm > 0.0);
         let done = |parked: Parked| ParkedLight {
             parked,
             detection,
@@ -142,16 +180,33 @@ impl<'a> FrameRegistrar<'a> {
         );
         let inliers = registration.matches().len();
         let rms_error = registration.rms_error_px();
-        let warp = registration.into_warp();
-        let mut result = warped.take().unwrap_or_else(|| WarpResult::new(self.desc));
         let image = image.into_resident();
+        let gains = self
+            .reference
+            .photometry()
+            .zip(median_fwhm)
+            .and_then(|(reference, fwhm)| {
+                let light = StarPhotometry::measure(&image, &admitted.stats, &stars, fwhm);
+                StarGain::of(reference, &light, &registration)
+            });
+        let warp = registration.into_warp();
+        // A pixel of the reference is `|J|` of the light's.
+        let centre = DVec2::new(self.desc.width() as f64, self.desc.height() as f64) / 2.0;
+        let area = warp.jacobian(centre).determinant();
+        let mut result = warped.take().unwrap_or_else(|| WarpResult::new(self.desc));
         let job = Warp {
             transform: &warp,
             params: self.run.config.warp,
         };
         result.warp_into(&SourceImage::of(&image), job, &self.scratch);
         drop(image);
+        let norm = self.norm(idx, &result, &admitted, gains.as_deref())?;
         let Stored { frame, returned } = self.tier.store(result, admitted, SetKind::Registered)?;
+        let frame = StoredFrame {
+            norm,
+            median_fwhm: median_fwhm.map(|fwhm| fwhm / area.abs().sqrt() as f32),
+            ..frame
+        };
         *warped = returned;
         Ok(done(Parked::Registered {
             frame,

@@ -244,14 +244,10 @@ fn median_quality_uses_equal_weights_and_has_no_variance() {
                 .all(|&value| value.is_finite() && value > 0.0),
             "{name} measures a median fallback's variance"
         );
-        let weight = match config.weighting {
-            Weighting::Equal => Some(3.0),
-            Weighting::Noise => None,
-        };
-        if let Some(weight) = weight {
+        if config.weighting == Weighting::Equal {
             assert_eq!(
                 downgraded.weight.as_ref().unwrap().map.channel(0).pixels(),
-                &[weight; 8],
+                &[3.0; 8],
                 "{name} median fallback must count its contributors' weights"
             );
         }

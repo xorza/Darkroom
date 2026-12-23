@@ -21,7 +21,7 @@
 //! ```
 
 pub(crate) mod bg;
-mod centroid;
+pub(crate) mod centroid;
 mod convolution;
 mod deblend;
 pub(crate) mod detection_filter;

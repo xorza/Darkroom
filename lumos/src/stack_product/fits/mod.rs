@@ -47,7 +47,7 @@ use common::USize2;
 /// calibration's and the drizzle's present for a run that had them. 4: the calibration group counts
 /// the settings it could not compare and the flats of another filter. 5: and the lights and the
 /// masters whose files name no color pattern.
-const PRODUCT_VERSION: i64 = 6;
+const PRODUCT_VERSION: i64 = 7;
 /// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 
@@ -60,9 +60,10 @@ const FULL_COVERAGE: Keyword = Keyword::new("LUMCOVU");
 /// The primary header's keyword for what the frame weights the `WEIGHT` plane sums were, present
 /// with the plane alone.
 const WEIGHT_KIND: Keyword = Keyword::new("LUMWGTK");
-const WEIGHT_KINDS: [(WeightKind, &str); 2] = [
+const WEIGHT_KINDS: [(WeightKind, &str); 3] = [
     (WeightKind::Count, "COUNT"),
     (WeightKind::InverseVariance, "INVERSE_VARIANCE"),
+    (WeightKind::PointSource, "POINT_SOURCE"),
 ];
 
 /// The planes after the flags and gain, in file order: `CCDData`'s two first.

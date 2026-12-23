@@ -164,9 +164,9 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     let measured = frames(false);
     // A row of the 2 × 1 output copies `input` bytes a pixel of every frame, into each of the two
     // chunk copies, and the output holds `output` bytes a pixel throughout, beside a combine
-    // scratch for the three frames on each worker of the pool, 269 B (see the drizzle shape's
+    // scratch for the three frames on each worker of the pool, 413 B (see the drizzle shape's
     // test).
-    let scratch = par::threads() * 269;
+    let scratch = par::threads() * 413;
     let stage = |input: usize, output: usize| Stage {
         kept_bytes: 0,
         held_bytes: output * 2 + scratch,

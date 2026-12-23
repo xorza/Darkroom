@@ -5,10 +5,12 @@ use std::mem;
 use std::ops::Range;
 
 use arrayvec::ArrayVec;
-use common::thread;
+use common::{Buffer2, thread};
 
 use crate::frame::frame_quality::FrameQuality;
+use crate::frame_store::frame_buffers::FrameBuffers;
 use crate::frame_store::stored_frame::StoredFrame;
+use crate::image::flags::pixel_flags::PixelFlags;
 
 /// One frame over one chunk of pixels: every channel, its quality planes and its flags, each the
 /// chunk's part alone — borrowed from planes in RAM, or from a [`ChunkCopy`] of planes on disk.
@@ -34,6 +36,22 @@ impl<'a> FrameChunk<'a> {
                 .try_map(|_, plane| Ok::<_, Infallible>(plane.chunk(range.clone())))
                 .unwrap_or_else(|never| match never {}),
             flags: frame.flags().map(|plane| plane.chunk(range.clone())),
+        }
+    }
+
+    /// The whole frame `buffers` holds, with the flags a tier would store of it.
+    pub(crate) fn of_buffers(buffers: &'a impl FrameBuffers) -> Self {
+        let image = buffers.image();
+        let quality = buffers.quality();
+        Self {
+            channels: (0..image.desc().channel_count())
+                .map(|channel| image.channel(channel).pixels())
+                .collect(),
+            flags: image
+                .flags()
+                .filter(|flags| quality.keeps(flags.counts()))
+                .map(PixelFlags::bytes),
+            quality: quality.map(Buffer2::pixels),
         }
     }
 }

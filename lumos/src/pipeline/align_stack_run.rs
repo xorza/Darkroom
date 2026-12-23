@@ -1,8 +1,6 @@
 //! [`AlignStackRun`]: one registered stack under way, and its two schedules — every light detected
 //! before any registers, or each light through all of it in one pass.
 
-use std::mem;
-
 use common::{CancelToken, par};
 use imaginarium::PlanarDesc;
 
@@ -20,6 +18,7 @@ use crate::pipeline::alignment::{Aligned, Alignment};
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
 use crate::pipeline::frame_registrar::FrameRegistrar;
+use crate::pipeline::held_reference::HeldImage;
 use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::light_source::LightSource;
@@ -190,9 +189,10 @@ impl AlignStackRun<'_> {
         let stars: Vec<&[Star]> = lights.iter().map(|light| light.stars.as_slice()).collect();
         let Alignment { reference, others } =
             Alignment::found(&stars, &ranked, &self.registrar, self.cancel())?;
-        let first = lights.remove(reference);
-        let registrar = FrameRegistrar::new(self, &tier, count, first.image.desc());
-        let first = registrar.park_reference(first)?;
+        let first = lights
+            .remove(reference)
+            .try_map(|image| Ok::<_, AlignStackError>(HeldImage::from(image)))?;
+        let registrar = FrameRegistrar::new(self, &tier, count, reference, first);
         // Counted once a light is parked; the reference is not registered, so not among them.
         let registering =
             StageCounter::new(&self.ingest.progress, StackingStage::Registering, count - 1);
@@ -206,11 +206,11 @@ impl AlignStackRun<'_> {
             registering.complete_one();
             Ok::<_, AlignStackError>(parked)
         })?;
-        lights.insert(reference, first);
-        // The workers' warp sets are a warped frame's worth each, and the registrar's scratch a
-        // warp's flag planes: the combine sizes its chunks against the memory without them.
+        // The workers' warp sets are a warped frame's worth each, and the registrar holds the
+        // reference and a warp's flag planes: the combine sizes its chunks against the memory
+        // without them.
         drop(warped);
-        drop(registrar);
+        lights.insert(reference, registrar.into_reference()?);
 
         RegisteredSet {
             lights,
@@ -257,18 +257,17 @@ impl AlignStackRun<'_> {
         }
         // The reference decodes alone, on every thread a decode may use.
         let light = files.prepare(reference, &ingest.ctx, &mut workers[0].cosmic_ray)?;
-        let mut first = workers[0].detect(&intake, reference, light)?;
+        let first = workers[0].detect(&intake, reference, light)?;
         let catalog = self
             .registrar
-            .reference(mem::take(&mut first.stars))
+            .reference(first.stars.clone())
             .map_err(|source| AlignStackError::Reference {
                 idx: reference,
                 source,
             })?;
-        let registrar = FrameRegistrar::new(self, &tier, count, first.image.image.desc());
-        let first = first
-            .try_map(|light| Ok::<_, AlignStackError>(PipelineFrame::in_place(&tier, light)))?;
-        let first = registrar.park_reference(first)?;
+        let first =
+            first.try_map(|light| Ok::<_, AlignStackError>(HeldImage::of_loaded(&tier, light)))?;
+        let registrar = FrameRegistrar::new(self, &tier, count, reference, first);
         intake.complete_one();
 
         let others = (0..count).filter(|&idx| idx != reference);
@@ -282,12 +281,11 @@ impl AlignStackRun<'_> {
             intake.complete_one();
             Ok::<_, AlignStackError>(parked)
         })?;
-        lights.insert(reference, first);
         // A worker's warp set is a warped frame's worth, its detector's pool the planes detection
         // holds, and the registrar's scratch a warp's flag planes: the combine sizes its chunks
         // against the memory without them.
         drop(workers);
-        drop(registrar);
+        lights.insert(reference, registrar.into_reference()?);
 
         RegisteredSet {
             lights,

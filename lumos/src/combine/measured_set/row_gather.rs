@@ -1,5 +1,6 @@
 //! [`RowGather`]: one row of a combine, gathered from every frame and reduced a pixel at a time.
 
+use common::USize2;
 use glam::USizeVec2;
 
 use crate::combine::frame_read::frame_gate::FrameGate;
@@ -7,11 +8,11 @@ use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::CombineRequest;
 use crate::combine::measured_set::output_planes::QualityRows;
 use crate::combine::measured_set::sample::{CombineScratch, GatheredSamples, RowTallies};
-use crate::combine::normalization::FrameNorm;
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::pixel_samples::{NoiseCols, PixelSamples};
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
 use crate::combine::stored_set::ChunkCtx;
+use crate::frame::frame_norm::FrameNorm;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::{GainGrid, GainRows};
 
@@ -28,6 +29,8 @@ pub(super) struct RowGather<'a> {
     pub(super) gain_grid: GainGrid,
     pub(super) norms: Option<&'a [FrameNorm]>,
     pub(super) slots: Slots,
+    /// The frames' size.
+    pub(super) size: USize2,
 }
 
 impl RowGather<'_> {
@@ -65,6 +68,7 @@ impl RowGather<'_> {
             gain_grid,
             norms,
             slots,
+            size,
         } = self;
         let CombineScratch {
             values,
@@ -74,6 +78,7 @@ impl RowGather<'_> {
             noise_bg,
             noise_sky,
             noise_per_unit,
+            row_norms,
             buffers,
         } = scratch;
         let values = values.as_mut_slice();
@@ -88,6 +93,14 @@ impl RowGather<'_> {
         let mut tallies = RowTallies::default();
         let row_offset = row_idx * width;
         let y = pixel_offset / width + row_idx;
+        let slot_count = slots.count();
+        if let Some(norms) = norms {
+            for (norm, row_norms) in norms.iter().zip(row_norms.chunks_exact_mut(slot_count)) {
+                for (slot, row_norm) in norm.slots.iter().zip(row_norms) {
+                    *row_norm = slot.row(y, size);
+                }
+            }
+        }
         for x in 0..width {
             let pixel_idx = row_offset + x;
             let slot = slots.slot(channel, USizeVec2::new(x, y));
@@ -96,12 +109,10 @@ impl RowGather<'_> {
             let mut all_supported = true;
             for (frame_idx, samples) in frames.iter().enumerate() {
                 if let Some(gathered) = gates[frame_idx].sample(pixel_idx) {
-                    values[covered] = match norms {
-                        Some(norms) => {
-                            let norm = norms[frame_idx].slots[slot];
-                            samples[pixel_idx] * norm.gain + norm.offset
-                        }
-                        None => samples[pixel_idx],
+                    values[covered] = if norms.is_some() {
+                        row_norms[frame_idx * slot_count + slot].apply(samples[pixel_idx], x as f32)
+                    } else {
+                        samples[pixel_idx]
                     };
                     // The frame's weight, times a drizzle's drop weight: the warp's confidence
                     // enters the noise model below, never the mean (`WarpResult`).

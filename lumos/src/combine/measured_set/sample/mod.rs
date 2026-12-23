@@ -2,6 +2,7 @@
 
 use crate::combine::rejection::end_counts::EndCounts;
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::frame::frame_norm::RowNorm;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::scratch_pool::Scratch;
@@ -31,15 +32,25 @@ pub(crate) struct CombineScratch {
     pub(super) noise_bg: Vec<f32>,
     pub(super) noise_sky: Vec<f32>,
     pub(super) noise_per_unit: Vec<f32>,
+    /// Each frame's norms along the row being combined, [`MAX_SLOTS`] a frame.
+    pub(super) row_norms: Vec<RowNorm>,
     pub(super) buffers: ScratchBuffers,
 }
 
+/// The slots a frame has at most: a channel or a color of a mosaic each.
+const MAX_SLOTS: usize = 3;
+
 impl CombineScratch {
     /// The bytes one scratch holds at most for `frame_count` frames: a value, weight, flag
-    /// byte and support and three noise columns a frame, and the rejection methods' buffers.
+    /// byte and support, three noise columns and a row's norms a frame, and the rejection methods' buffers.
     pub(crate) const fn heap_bytes(frame_count: usize) -> usize {
         frame_count
-            .saturating_mul(5 * size_of::<f32>() + size_of::<u8>() + size_of::<bool>())
+            .saturating_mul(
+                5 * size_of::<f32>()
+                    + size_of::<u8>()
+                    + size_of::<bool>()
+                    + MAX_SLOTS * size_of::<RowNorm>(),
+            )
             .saturating_add(ScratchBuffers::heap_bytes(frame_count))
     }
 }
@@ -62,6 +73,7 @@ impl Scratch for CombineScratch {
         fit_column(&mut self.noise_bg, frame_count);
         fit_column(&mut self.noise_sky, frame_count);
         fit_column(&mut self.noise_per_unit, frame_count);
+        fit_column(&mut self.row_norms, MAX_SLOTS * frame_count);
         self.buffers.reserve(frame_count);
     }
 
@@ -75,6 +87,7 @@ impl Scratch for CombineScratch {
             self.noise_sky.len(),
             self.noise_per_unit.len(),
         ] == [frame_count; 7]
+            && self.row_norms.len() == MAX_SLOTS * frame_count
     }
 }
 

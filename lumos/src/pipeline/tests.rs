@@ -51,6 +51,7 @@ use crate::registration::transform::{Transform, TransformType};
 use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::registration::warp_transform::WarpTransform;
 use crate::stack_product::run_report::CalibrationReport;
+use crate::stack_product::weight_plane::WeightKind;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
 use crate::star_detection::star_detector::StarDetector;
@@ -145,6 +146,12 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
             "frame {frame}: centroids cannot exceed candidates plus deblends"
         );
     }
+    // The stars gave every light its gain.
+    let combined = &result.product.report.combine;
+    assert_eq!(
+        (combined.pixel_gain_frames, combined.assumed_gain_frames),
+        (0, 0)
+    );
 
     // The pipeline's own stages reach the callback. Counters come off shared atomics, so the
     // reports arrive in any order; sort before comparing.
@@ -213,6 +220,11 @@ fn drops_unregisterable_frame_and_stacks_the_rest() {
 
     let config = AlignStackConfig {
         reference: Reference::Idx(0),
+        // Weighs by star widths, which the lights that stack all have and a blank one does not.
+        stack: StackConfig {
+            weighting: Weighting::PointSource,
+            ..StackConfig::light()
+        },
         ..Default::default()
     };
     let result = config
@@ -229,6 +241,7 @@ fn drops_unregisterable_frame_and_stacks_the_rest() {
         "both blank frames should be dropped, in ascending index order"
     );
     assert_eq!(result.stacked_count(), 3, "reference + two aligned frames");
+    assert_eq!(result.product.weight.unwrap().kind, WeightKind::PointSource);
 }
 
 #[test]

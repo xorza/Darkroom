@@ -6,14 +6,16 @@ use rayon::prelude::*;
 
 use crate::combine::error::StackError;
 use crate::combine::frame_read::slots::Slots;
+use crate::combine::normalization::Normalization;
 use crate::combine::normalization::fit_scratch::FitScratch;
 use crate::combine::normalization::fit_side::FitSide;
-use crate::combine::normalization::pair_fit::{Fitted, MEDIAN_ERROR, PairFit, SlotEstimate};
-use crate::combine::normalization::{FrameNorm, Normalization, SlotNorm};
+use crate::combine::normalization::pair_fit::{self, Fitted, PairFit, SlotEstimate};
 use crate::error::Cancelled;
+use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_stats::SlotSpread;
 use crate::frame_store::stored_frame::StoredFrame;
 use crate::image::metadata::sample_domain::DomainMap;
+use crate::math::statistics::MEDIAN_ERROR;
 use crate::math::statistics::subsample::MAX_STATISTIC_SAMPLES;
 
 /// The relative variance of a `1.4826·MAD` estimate of σ per `1/n`: the standard deviation's
@@ -31,14 +33,14 @@ pub(crate) struct NormFit<'a> {
 }
 
 impl NormFit<'_> {
-    /// The per-frame affine every frame of the set is combined through, or `None` when every
-    /// frame is taken as it stands.
+    /// The norm every frame of the set is combined through, or `None` when every frame is taken as
+    /// it stands. Frames fitted to the reference as they were stored bring theirs.
     ///
     /// Expressed in the domain of the first frame that declares one — the domain the stacked
     /// product records. With no normalization each frame is only converted into it (gain `scale_i /
     /// scale_ref`, offset from the pedestals); a fitted normalization maps every frame onto the
-    /// scale of the frame least noisy once normalized, so its gains and offsets are then converted
-    /// from that frame's domain the same way.
+    /// scale of the frame least noisy once normalized, so its gains and backgrounds are then
+    /// converted from that frame's domain the same way.
     pub(crate) fn norms(
         self,
         normalization: Normalization,
@@ -51,23 +53,27 @@ impl NormFit<'_> {
                 .then(|| {
                     to_domain
                         .iter()
-                        .map(|map| FrameNorm {
+                        .map(|&map| FrameNorm {
                             slots: (0..self.slots.count())
-                                .map(|_| SlotNorm {
-                                    gain: map.gain as f32,
-                                    offset: map.offset as f32,
-                                })
+                                .map(|_| SlotNorm::IDENTITY.mapped(map))
                                 .collect(),
+                            source: GainSource::Stated,
                         })
                         .collect()
                 }));
         };
         Cancelled::check(self.cancel)?;
         let per_channel = self.frames.iter().any(|frame| frame.quality.per_channel());
-        let mut norms = if per_channel {
-            choose_per_channel(self.pairwise(kind)?, self.per_frame(kind))?
-        } else {
-            self.fitted(kind)?
+        let stored: Option<Vec<FrameNorm>> =
+            self.frames.iter().map(|frame| frame.norm.clone()).collect();
+        debug_assert!(
+            stored.is_some() || self.frames.iter().all(|frame| frame.norm.is_none()),
+            "a set is fitted whole as it is stored, or not at all"
+        );
+        let mut norms = match stored {
+            Some(stored) => stored,
+            None if per_channel => choose_per_channel(self.pairwise(kind)?, self.per_frame(kind))?,
+            None => self.fitted(kind)?,
         };
         let scale = rebase_on_least_noisy(&mut norms, self.frames);
         tracing::info!(
@@ -79,12 +85,11 @@ impl NormFit<'_> {
             "Computed normalization"
         );
         // A fitted norm lands each frame on the scale frame's raw values; that frame's own map
-        // then carries those into the shared domain: `map(gain·x + offset)`.
+        // then carries those into the shared domain.
         let map = to_domain[scale];
         if map != DomainMap::IDENTITY {
             for slot in norms.iter_mut().flat_map(|norm| norm.slots.iter_mut()) {
-                slot.gain = (map.gain * f64::from(slot.gain)) as f32;
-                slot.offset = (map.gain * f64::from(slot.offset) + map.offset) as f32;
+                *slot = slot.mapped(map);
             }
         }
         Ok(Some(norms))
@@ -129,6 +134,7 @@ impl NormFit<'_> {
         PairFit {
             frame,
             reference,
+            stars: None,
             desc: self.frames[0].image.desc,
             slots: self.slots,
             kind,
@@ -179,7 +185,7 @@ impl NormFit<'_> {
     ///
     /// # Errors
     /// [`StackError::NoSignalScale`] for a `Global` slot without a significant signal spread, and
-    /// as [`SlotNorm::median_ratio`] for `Multiplicative`.
+    /// as [`pair_fit::median_ratio`] for `Multiplicative`.
     fn per_frame(self, kind: Fitted) -> Result<Vec<ArrayVec<SlotEstimate, 3>>, StackError> {
         let frames = self.frames;
         let reference = self.reference;
@@ -236,18 +242,19 @@ impl NormFit<'_> {
                                 let (ours, theirs) = (scale(idx, slot)?, scale(reference, slot)?);
                                 let gain = (theirs.scale / ours.scale) as f32;
                                 Ok(SlotEstimate {
-                                    norm: SlotNorm {
+                                    norm: SlotNorm::constant(
                                         gain,
-                                        offset: medians[reference][slot]
-                                            - medians[idx][slot] * gain,
-                                    },
+                                        medians[reference][slot] - medians[idx][slot] * gain,
+                                    ),
+                                    source: GainSource::Pixels,
                                     relative_error: ours
                                         .relative_error
                                         .libm_hypot(theirs.relative_error),
                                 })
                             }
                             Fitted::Multiplicative => Ok(SlotEstimate {
-                                norm: SlotNorm::median_ratio(
+                                source: GainSource::Medians,
+                                norm: pair_fit::median_ratio(
                                     (idx, medians[idx][slot]),
                                     (reference, medians[reference][slot]),
                                     slot,
@@ -288,9 +295,7 @@ fn choose_per_channel(
     Ok(pairs
         .map_or(per_frame, Ok)?
         .into_iter()
-        .map(|slots| FrameNorm {
-            slots: slots.iter().map(|estimate| estimate.norm).collect(),
-        })
+        .map(|slots| SlotEstimate::frame_norm(&slots))
         .collect())
 }
 
@@ -321,9 +326,8 @@ fn domain_maps(frames: &[StoredFrame]) -> Vec<DomainMap> {
 ///
 /// A frame thin cloud dimmed has less sky noise, as its sky fell with its signal, and its norm
 /// multiplies both back: the stack takes its photometric scale from the frame whose scale holds its
-/// signal best. Frame `k`'s norm `y = g_k·x + o_k` is inverted on each: `g_i' = g_i/g_k` and
-/// `o_i' = (o_i − o_k)/g_k`, in f64 and rounded once, and frame `k` becomes the identity. Rejection
-/// and weights see every frame scaled alike, so only the level the stack states moves.
+/// signal best, and its mean level ([`SlotNorm::rebased`]). Rejection and weights see every frame
+/// scaled alike, so only the level the stack states moves.
 fn rebase_on_least_noisy(norms: &mut [FrameNorm], frames: &[StoredFrame]) -> usize {
     let normalized_variance = |norm: &FrameNorm, frame: &StoredFrame| {
         norm.slots
@@ -349,13 +353,7 @@ fn rebase_on_least_noisy(norms: &mut [FrameNorm], frames: &[StoredFrame]) -> usi
     );
     for norm in norms.iter_mut() {
         for (slot, base) in norm.slots.iter_mut().zip(&base) {
-            let base_gain = f64::from(base.gain);
-            let gain = f64::from(slot.gain) / base_gain;
-            let offset = (f64::from(slot.offset) - f64::from(base.offset)) / base_gain;
-            *slot = SlotNorm {
-                gain: gain as f32,
-                offset: offset as f32,
-            };
+            *slot = slot.rebased(*base);
         }
     }
     scale

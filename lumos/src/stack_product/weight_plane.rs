@@ -22,6 +22,9 @@ pub enum WeightKind {
     /// in the image's units to the power −2 (see
     /// [`StackProduct::weight`](crate::StackProduct::weight) for a median pixel).
     InverseVariance,
+    /// Each frame's inverse noise variance over its FWHM relative to the reference's, in the same
+    /// units: what each mean pixel was divided by, and not its inverse variance.
+    PointSource,
 }
 
 impl WeightKind {
@@ -29,7 +32,7 @@ impl WeightKind {
     pub(crate) const fn units(self) -> WeightUnits {
         match self {
             Self::Count => WeightUnits::Unitless,
-            Self::InverseVariance => WeightUnits::InverseSquare,
+            Self::InverseVariance | Self::PointSource => WeightUnits::InverseSquare,
         }
     }
 }

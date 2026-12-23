@@ -50,101 +50,6 @@ Repairs of one place alone are in the plan without a root cause here.
 A type not listed keeps its shape. Derives are `Debug, Clone` and, where every field allows it,
 `Copy, PartialEq`, unless shown. A `*Config` field is validated by its config's `validate`.
 
-### Normalization and weights
-
-```rust
-// frame/frame_norm.rs: plain values, so the stored frame can hold them
-/// How a frame's samples map onto the reference's: `gain·x + background(pos)`.
-pub(crate) struct SlotNorm { pub(crate) gain: f32, pub(crate) background: BackgroundMatch }
-pub(crate) enum BackgroundMatch {
-    Constant(f32),
-    /// Coefficients of 1, u, v, u², uv, v², with u and v in [-0.5, 0.5] over the frame.
-    Quadratic([f32; 6]),
-}
-impl BackgroundMatch { pub(crate) fn row(self, y: usize, size: USize2) -> RowPolynomial; }
-/// `c[0] + c[1]·x + c[2]·x²` for one row.
-pub(crate) struct RowPolynomial(pub(crate) [f32; 3]);
-impl SlotNorm { pub(crate) const IDENTITY: Self; }
-pub(crate) struct FrameNorm { pub(crate) slots: ArrayVec<SlotNorm, 3>, pub(crate) source: GainSource }
-pub(crate) enum GainSource {
-    Reference,
-    /// The fewest pairs and the largest error of its channels.
-    Stars { pairs: u32, relative_error: f32 },
-    /// The median ratio of bright pixels: too few star pairs.
-    Pixels,
-    /// 1: too few bright pixels either.
-    Assumed,
-    /// `Normalization::Multiplicative`: the ratio of the frames' medians.
-    Medians,
-    /// `Normalization::None` over frames of different sample domains: the domains' own map.
-    Stated,
-}
-
-// combine/normalization/star_photometry.rs
-/// Aperture fluxes of a frame's stars on its own unwarped pixels, one entry a star of its catalog;
-/// `None` for a saturated star, or one whose aperture leaves the frame or holds an excluded pixel.
-pub(crate) struct StarPhotometry { fluxes: Vec<Option<ArrayVec<StarFlux, 3>>> }
-pub(crate) struct StarFlux { pub(crate) flux: f64, pub(crate) sigma: f64 }
-impl StarPhotometry {
-    pub(crate) fn measure(image: &LinearImage, stars: &[Star], median_fwhm: f32) -> Self;
-}
-
-// combine/normalization/star_gain.rs
-pub(crate) struct StarGain { pub(crate) gain: f32, pub(crate) relative_error: f32, pub(crate) pairs: u32 }
-impl StarGain {
-    pub(crate) const MIN_PAIRS: usize = 10;
-    /// One a channel; `None` when a channel has too few pairs.
-    pub(crate) fn of(reference: &StarPhotometry, frame: &StarPhotometry, matches: &[StarMatch])
-        -> Option<ArrayVec<Self, 3>>;
-}
-
-// combine/normalization/fit_side.rs: replaces SlotPlanes, a view of a whole set
-/// One frame as a fit reads it: its whole planes, wherever they lie, and what its source measured.
-pub(crate) struct FitSide<'a> {
-    pub(crate) planes: FrameChunk<'a>, pub(crate) admitted: &'a Admitted,
-    pub(crate) samples: Option<&'a [StoredPlane]>,      // as StoredFrame::samples
-}
-// combine/frame_read/frame_chunk.rs: a second source of the view
-impl<'a> FrameChunk<'a> { pub(crate) fn of_buffers(frame: &'a impl FrameBuffers) -> Self; }
-
-// combine/normalization/pair_fit.rs: replaces NormFit, Estimator, PerChannelNorms
-/// Fits one frame to the reference over the pixels both measured.
-pub(crate) struct PairFit<'a> {
-    /// The frame's index, which an error names.
-    pub(crate) idx: usize,
-    pub(crate) frame: FitSide<'a>, pub(crate) reference: &'a FitSide<'a>,
-    pub(crate) desc: PlanarDesc, pub(crate) slots: Slots, pub(crate) kind: Fitted, pub(crate) cancel: &'a CancelToken,
-}
-impl PairFit<'_> {
-    /// What one fit holds beside the two frames, for the memory plan.
-    pub(crate) const fn heap_bytes(desc: PlanarDesc) -> usize;
-    pub(crate) fn fit(self, stars: Option<&ArrayVec<StarGain, 3>>) -> Result<FrameNorm, StackError>;
-}
-
-// frame_store/stored_frame.rs: two fields more
-pub(crate) struct StoredFrame { /* as today */ pub(crate) norm: Option<FrameNorm>, pub(crate) median_fwhm: Option<f32> }
-// combine/error.rs
-NoCommonCoverage { idx: usize },
-UnknownFwhm { idx: usize },         // PointSource over a frame no detection measured, as UnknownGain
-
-// combine/stack_config/weighting.rs
-pub enum Weighting { Equal, Noise, /** `1/((g·σ)²·FWHM)` */ PointSource }
-```
-
-- `StarFlux`: radius `1.75 ×` the frame's own median FWHM, sky the median of the existing annulus. `StarGain::of`
-  keeps pairs above 20σ and unsaturated on both sides. Gain `exp` of the median of `ln(F_ref/F_frame)` weighted by
-  `1/(s_ref² + s_frame²)`; error `1.2533·1.4826·MAD/√n`.
-- `PairFit`: the pixel route returns the median ratio of the pixels above 5σ on both sides, today's
-  seed, or 1 when fewer than `MIN_LEVER_PAIRS` exist. The offset is the exact median over the
-  overlap, as today. The quadratic is fitted to tile medians of `reference − gain·frame`, tiles
-  `max(64, width/24)` px, two passes of a 3σ clip, `Constant` below 24 tiles half measured.
-- `StarGain::of` gives one gain a channel or none at all, so a light's channels never mix routes. `fit` reads
-  the source's own medians where neither side has quality planes, as today.
-- `StoredFrame::norm` is `Some` for every frame of a set or for none, asserted. A registered run fits each light to
-  the registration reference as it parks. `MeasuredSet::new` fits any other set to its first frame, and rebases both kinds.
-- The rebase composes each norm with the inverse of the least noisy frame's, so that frame passes unchanged, as today.
-  The result of two quadratics is a quadratic: `gain/g₀`, `(background − background₀)/g₀`.
-
 ### Combine
 
 ```rust
@@ -206,7 +111,6 @@ pub struct CombineReport {
 - In `BatchClip`, lanes of equal count take the MAD as the windowed minimum `minᵢ max(c − vᵢ, vᵢ₊ᵣ − c)`, others by a second
   pass of the network over `|v − c|`. A lane that would fall below `min_survivors` goes to the scalar pass.
 - `TrailGrowth`'s second pass reads only the rows a grown mask touches; `CombineCost` charges its bit a sample.
-- `Weighting::PointSource` divides by the frame's FWHM over the reference's, so the weight plane keeps its scale.
 
 ### Run
 
@@ -629,28 +533,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 
 ## Decisions
 
-- **A light's gain comes from matched stars.** The ratio of aperture fluxes, each over 1.75 × its own
-  frame's FWHM, as Siril takes the median flux ratio of matched stars for its weights (`siril/src/registration/global.c:287`)
-  and SWarp a photometric scale (`swarp/src/field.c:1072`). Refused: the Deming fit, which assumes one
-  noise variance where the residual grows with the signal; the pixel median ratio as the main
-  route, which still moves with the seeing.
-- **The gain's route is chosen a light, and counted.** Refused: one route a set, which lets one sparse
-  light take the star gain from all others. The two routes agree within 5 % on the real lights.
-- **Each light is fitted to the registration reference alone, over their own overlap**, while both are
-  in memory. It is the one frame every light overlaps, as Siril solves overlaps pair by pair
-  (`siril/src/stacking/normalization.c`). Refused: the intersection of all frames, which one far light
-  empties; a read of the spilled set after registration. The final scale stays the least noisy frame's.
-- **The background match is a quadratic.** LSST matches each warp's background to a reference image by their
-  binned difference ([MatchBackgroundsTask](https://pipelines.lsst.io/api/lsst.pipe.tasks.matchBackgrounds.MatchBackgroundsTask.html));
-  six terms are this review's own. Refused: a mesh, which follows nebulae
-  when the gain is a little wrong; one offset, which leaves a turning gradient to the rejection.
-- **The reference stays in memory while lights are fitted to it.** One light more in RAM, counted by the plan. Refused:
-  fitting to its planes on disk, which reads them once a light; fitting after the last light is parked, which
-  reads the whole spilled set again.
-- **A fit reads one frame's view, `FitSide`, not a set's.** The reference lies in a `LinearImage`, the light in a
-  `WarpResult`, and other sets in `StoredFrame`s; `FrameChunk` already is that view for the combine. Refused: storing a light before its fit.
-- **Star photometry covers the whole catalog.** The final fit matches nearly every star anyway, and one index then
-  serves both. Refused: measuring matched stars alone, which in one pass needs the reference measured before any match is known.
 - **The rejection's band widens with the image's structure**, as DrizCR's tolerance has a derivative
   term (`drizzlepac/drizzlepac/drizCR.py`). Clipping single pixels "will tend to reject pixels in the cores of stars on the
   best-seeing exposures", even at 10σ (Bosch et al. 2018, quoted in [arXiv:2209.09253](https://arxiv.org/abs/2209.09253), §1). Refused: a noise share
@@ -725,7 +607,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 
 Each is rewritten there by the batch named.
 
-- *The norms' reference is the frame least noisy once normalized*: still the final scale; each light is first fitted to the registration reference (8).
 - *`Combine` is three cases*: `RejectedMean` gains `trails` (10).
 - *`Auto` under SIP*: its orders start at 2, each from the last fit (9).
 
@@ -778,6 +659,17 @@ Each is rewritten there by the batch named.
   and leaves the steps between 0.5 and 1.7 ADU.
 - Batch 7, `ColorShares` became `PerColor<T>`, which the masters' share uses too, and the product format is version 6 for its keywords.
 
+- Batch 8, `StarPhotometry`: beside the centroid's aperture and annulus, whose code it runs, not in `combine/normalization`. A repaired pixel stays
+  in an aperture, as with 1 % of defects most apertures hold one; one of no data or a clipped one does not.
+- Batch 8, `StarGain`: a flux ratio is taken times the warp's area at the star, as a warp keeps a pixel's value and not a star's flux. A pair weighs by
+  the inverse of its scatter, its noise and the pairs' excess together: the weight of least absolute deviations.
+- Batch 8, the quadratic: its tiles take the samples the pixel gain reads, four times as many as before, each at their mean position, and count from
+  32 samples; 24 tiles must also span 4 rows and 4 columns. The fit is faster than the one it replaces, which measured two medians over every pixel.
+- Batch 8, the rebase: by the least noisy frame's gain and mean level, not by its quadratic. That frame passes unchanged only where no gradient was fitted.
+- Batch 8, `HeldReference::park` takes the place of `into_reference`, and the registrar ends in it. `GainSource` holds no pairs and no error, which nothing read.
+- Batch 8, `Weighting::PointSource` has a weight kind of its own in the product, as its sum is no inverse variance, and a light's FWHM is taken in the
+  reference's pixels. The product format is version 7, with the kind and the two counts.
+
 ## Declined
 
 None yet.
@@ -787,17 +679,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 8: gains from stars, fitted in memory
-
-`frame/frame_norm.rs`, `combine/normalization`, `frame_store`, `pipeline/frame_registrar.rs`, `combine/measured_set/row_gather.rs`. Needs 1, 3 and 6.
-
-- [ ] `StarPhotometry`, `StarGain` in `FrameRegistrar::park`. Tests: FWHM 3.0 and 4.2 at transparency 0.7 → 1.4286 within 1 % (today 2.07); channels at 1, 0.8, 0.6 → 1, 1.25, 1.667.
-- [ ] `HeldReference`: `park` fits each light against it by `PairFit`, `into_reference` stores it, and `light_shape.rs` plans both. A spilled run then reads 96 GB less at 200 lights of 24 MP. Test: a spilled and a resident run give equal norms, bit for bit.
-- [ ] `BackgroundMatch::Quadratic` in the fit and in the gather's kernel. Tests: planes `0.1` and `0.1 + 0.01u − 0.02v` → (0, −0.01, 0.02, 0, 0, 0) within 1e-6; a gradient of 10 % turning through 20 frames: corner noise under 1.10.
-- [ ] The real-data gain test holds each light's gain within 5 % of the star ratio, as the pixel route could not.
-- [ ] `CombineReport` counts `pixel_gain_frames` and `assumed_gain_frames`.
-- [ ] `Weighting::PointSource`, off by default; `UnknownFwhm` for a frame no detection measured. Test: equal noise at FWHM 2 and 4 → 2 to 1.
 
 ## Batch 9: lens distortion
 

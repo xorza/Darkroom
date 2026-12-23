@@ -1,7 +1,6 @@
 //! [`Combiner`]: the one combine every stack goes through.
 
 use crate::combine::error::StackError;
-use crate::combine::measured_set::frame_weights::FrameWeights;
 use crate::combine::measured_set::sample_noise::SampleNoise;
 use crate::combine::measured_set::{CombineRequest, MeasuredSet, quantization};
 use crate::combine::planned_combine::PlannedCombine;
@@ -110,9 +109,7 @@ impl Combiner {
             );
         }
         let weights = match combine {
-            Combine::Mean | Combine::RejectedMean { .. } => {
-                FrameWeights::resolve(weighting, set.normalized())?
-            }
+            Combine::Mean | Combine::RejectedMean { .. } => set.weights(weighting)?,
             Combine::Median => None,
         };
 

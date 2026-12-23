@@ -46,7 +46,8 @@ pub struct StackProduct {
     /// weighting gives each frame its inverse noise variance, not normalized, so where no warp
     /// averaged and no flat amplified the samples the sum is the inverse variance of the mean. A
     /// warp's confidence enters the variance, not the weight (see
-    /// [`WarpResult`](crate::WarpResult)). A drizzled frame's weight is multiplied by its drops'
+    /// [`WarpResult`](crate::WarpResult)). `PointSource` divides those by each frame's star width
+    /// over the reference's, and is no inverse variance. A drizzled frame's weight is multiplied by its drops'
     /// summed weight at the pixel.
     ///
     /// At a mean pixel it is the denominator the image was divided by. A median pixel, of a median

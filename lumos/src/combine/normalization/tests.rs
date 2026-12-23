@@ -1,15 +1,17 @@
-use common::{Buffer2, CancelToken, TempDir, USize2};
+use common::{Buffer2, CancelToken, Libm, TempDir, USize2};
 use glam::{DVec2, USizeVec2, Vec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::combine::combiner::Combiner;
+use crate::combine::error::StackError;
 use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::MeasuredSet;
 use crate::combine::normalization::common_domain::CommonDomain;
 use crate::combine::normalization::norm_fit::NormFit;
-use crate::combine::normalization::planned_normalization::PlannedNormalization;
+use crate::combine::normalization::planned_pair::PlannedPair;
 use crate::combine::normalization::*;
+use crate::combine::planned_combine::PlannedFrames;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::internals::combine;
@@ -19,10 +21,12 @@ use crate::combine::stack_frame::internals::stack_frame;
 use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::CaptureConditions;
 use crate::frame::frame_facts::FrameFacts;
+use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_quality::{DropPlanes, FrameQuality};
 use crate::frame::frame_stats::{FrameStats, SlotSpread};
 use crate::frame_store::run_scratch::RunScratch;
 use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
+use crate::frame_store::stored_layout::StoredLayout;
 use crate::frame_store::stratified_samples::{SAMPLE_LIMIT, StratifiedSamples};
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_image::CfaImage;
@@ -156,8 +160,16 @@ fn norms(images: Vec<LinearImage>, normalization: Normalization) -> Vec<(f32, f3
     .unwrap()
     .unwrap()
     .iter()
-    .flat_map(|norm| norm.slots.iter().map(|slot| (slot.gain, slot.offset)))
+    .flat_map(|norm| norm.slots.iter().copied().map(gain_and_offset))
     .collect()
+}
+
+/// The gain and the offset of a norm that fitted no gradient.
+fn gain_and_offset(slot: SlotNorm) -> (f32, f32) {
+    let BackgroundMatch::Constant(offset) = slot.background else {
+        panic!("a gradient fitted: {slot:?}");
+    };
+    (slot.gain, offset)
 }
 
 /// Frames whose relation is exact normalize exactly, by hand.
@@ -460,7 +472,7 @@ fn the_norms_are_rebased_on_the_least_noisy_frame_once_normalized() {
             assert_eq!(
                 norms
                     .iter()
-                    .map(|norm| (norm.slots[0].gain, norm.slots[0].offset))
+                    .map(|norm| gain_and_offset(norm.slots[0]))
                     .collect::<Vec<_>>(),
                 [(1.0, 0.0), (2.0, 0.0)],
                 "{normalization:?} fitted to {reference}"
@@ -489,7 +501,7 @@ fn each_frame_is_fitted_over_its_own_overlap_with_the_reference() {
             norms
                 .unwrap()
                 .iter()
-                .map(|norm| (norm.slots[0].gain, norm.slots[0].offset))
+                .map(|norm| gain_and_offset(norm.slots[0]))
                 .collect::<Vec<_>>()
         })
     };
@@ -540,7 +552,7 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
         for (channel, &gain) in expected_gains[frame_idx].iter().enumerate() {
             assert_eq!(
                 frame.slots[channel],
-                SlotNorm { gain, offset: 0.0 },
+                SlotNorm::constant(gain, 0.0),
                 "frame {frame_idx} channel {channel}"
             );
         }
@@ -555,7 +567,7 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
         for (channel, &(gain, offset)) in expected_norms[frame_idx].iter().enumerate() {
             assert_eq!(
                 frame.slots[channel],
-                SlotNorm { gain, offset },
+                SlotNorm::constant(gain, offset),
                 "frame {frame_idx} channel {channel}"
             );
         }
@@ -730,19 +742,19 @@ fn equal_exposures_get_equal_gains() {
     }
 }
 
-/// Past `SAMPLE_LIMIT` measured pixels the samples are those of rank `⌊k·n/m⌋`. Over 200 000 pixels
-/// with no domain the k-th of 65 536 is `⌊k·3.0518⌋`: 0, 3, 6, 9, …, and 199 996 last. Over a
-/// domain of the 100 000 even pixels the rank is `⌊k·1.5259⌋` — 0, 1, 3, 4 — and the pixel twice
-/// that: 0, 2, 6, 8, …, 199 996 last. Ten pixels are under the limit: every one.
+/// Past `SAMPLE_LIMIT` measured pixels the samples are those of rank `⌊k·n/m⌋`. Over 800 000 pixels
+/// with no domain the k-th of 262 144 is `⌊k·3.0518⌋`: 0, 3, 6, 9, …, and 799 996 last. Over a
+/// domain of the 400 000 even pixels the rank is `⌊k·1.5259⌋` — 0, 1, 3, 4 — and the pixel twice
+/// that: 0, 2, 6, 8, …, 799 996 last. Ten pixels are under the limit: every one.
 ///
-/// A 4096×64 RGGB mosaic, sampled as one plane, would take every 4th pixel: even columns only, red
+/// A 4096×256 RGGB mosaic, sampled as one plane, would take every 4th pixel: even columns only, red
 /// and the green of the red rows. Each color is drawn by rank among its own photosites instead:
-/// red's and blue's 65 536 are all taken, and every second of green's 131 072, 1024 a row, half of
+/// red's and blue's 262 144 are all taken, and every second of green's 524 288, 1024 a row, half of
 /// them on each green phase.
 #[test]
 fn samples_spread_evenly_by_rank_past_the_limit() {
     let cancel = CancelToken::never();
-    let pixel_count = 200_000;
+    let pixel_count = 800_000;
     let check = |idxs: Vec<usize>, first: [usize; 4], last: usize| {
         assert_eq!(idxs.len(), SAMPLE_LIMIT);
         assert_eq!(idxs[..4], first);
@@ -754,7 +766,7 @@ fn samples_spread_evenly_by_rank_past_the_limit() {
             .idxs()
             .collect::<Vec<_>>()
     };
-    check(every(USize2::new(pixel_count, 1)), [0, 3, 6, 9], 199_996);
+    check(every(USize2::new(pixel_count, 1)), [0, 3, 6, 9], 799_996);
 
     let even = Buffer2::from_fn((pixel_count, 1), |at| if at.x % 2 == 0 { 1.0 } else { 0.0 });
     let frame = StoredFrame::from_memory(
@@ -769,18 +781,22 @@ fn samples_spread_evenly_by_rank_past_the_limit() {
     let domain = CommonDomain::build([&chunk, &chunk], 0, &cancel)
         .unwrap()
         .unwrap();
-    assert_eq!(domain.sample_count, 100_000);
+    assert_eq!(domain.sample_count, 400_000);
     let mut idxs = Vec::new();
     domain.stratified_idxs(&mut idxs, &cancel).unwrap();
-    check(idxs, [0, 2, 6, 8], 199_996);
+    check(idxs, [0, 2, 6, 8], 799_996);
 
     assert_eq!(every(USize2::new(10, 1)), (0..10).collect::<Vec<_>>());
 
-    let size = USize2::new(4096, 64);
+    let size = USize2::new(4096, 256);
     let rggb = Mosaic::Bayer(BayerPattern::Rggb);
-    for (slot, expected) in [[65_536, 0, 0, 0], [0, 32_768, 32_768, 0], [0, 0, 0, 65_536]]
-        .into_iter()
-        .enumerate()
+    for (slot, expected) in [
+        [262_144, 0, 0, 0],
+        [0, 131_072, 131_072, 0],
+        [0, 0, 0, 262_144],
+    ]
+    .into_iter()
+    .enumerate()
     {
         let mut phases = [0; 4];
         for idx in StratifiedSamples::new(size, Some(rggb), slot).idxs() {
@@ -830,7 +846,7 @@ fn twilight_flats_normalize_per_color() {
     for (frame, gains) in expected.iter().enumerate() {
         let slots: Vec<SlotNorm> = gains
             .iter()
-            .map(|&gain| SlotNorm { gain, offset: 0.0 })
+            .map(|&gain| SlotNorm::constant(gain, 0.0))
             .collect();
         assert_eq!(norms[frame].slots.as_slice(), slots, "frame {frame}");
     }
@@ -856,19 +872,20 @@ fn twilight_flats_normalize_per_color() {
 
 /// A frame of no quality written to disk gathers each slot's normalization samples as it goes, so
 /// a global normalization reads none of its planes again; the samples are its plane at the
-/// stratified indices, and the norms the resident frames give, bit for bit. Four frames of
-/// independent noise at different gains and offsets, every 97th pixel a star's, as RGB and as an RGGB mosaic, each 300×240,
-/// past the sample limit for every slot of the RGB frames, and under it for the mosaic's colors.
+/// stratified indices, and the norms, gradients among them, the resident frames give, bit for bit.
+/// Four frames of independent noise at different gains and offsets, every 97th pixel a star's, as
+/// RGB and as an RGGB mosaic, each 512×600, past the sample limit for every slot of the RGB frames,
+/// and under it for the mosaic's colors.
 #[test]
 fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
-    let size = USize2::new(300, 240);
+    let size = USize2::new(512, 600);
     let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let pixels = |frame: usize, channel: usize| -> Vec<f32> {
         let mut rng = TestRng::new(frame as u64 * 3 + channel as u64);
         let gain = 1.0 + 0.25 * frame as f32;
         (0..size.pixel_count())
             .map(|idx| {
-                let level = 0.2 + 0.1 * channel as f32 + (idx % 300) as f32 / 3000.0;
+                let level = 0.2 + 0.1 * channel as f32 + (idx % 512) as f32 / 5120.0;
                 let star = if idx % 97 == 0 { 0.4 } else { 0.0 };
                 (level + star) * gain + 0.01 * frame as f32 + 0.01 * (rng.next_f32() - 0.5)
             })
@@ -903,15 +920,16 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
             .norms(Normalization::Global)
             .unwrap()
             .unwrap()
-            .iter()
-            .flat_map(|norm| {
-                norm.slots
-                    .iter()
-                    .map(|slot| (slot.gain.to_bits(), slot.offset.to_bits()))
-            })
-            .collect::<Vec<_>>()
         };
-        assert_eq!(norms(&frames), norms(&spilled));
+        let resident = norms(&frames);
+        assert_eq!(resident, norms(&spilled));
+        assert!(
+            resident[1..]
+                .iter()
+                .flat_map(|norm| &norm.slots)
+                .all(|slot| matches!(slot.background, BackgroundMatch::Quadratic(_))),
+            "{resident:?}"
+        );
     };
 
     let rgb = |frame| {
@@ -1061,18 +1079,12 @@ fn per_channel_frames_are_normalized_pair_by_pair() {
             let middle = reference(c, shared.start.max(1) + 1);
             assert_eq!(
                 global[frame].slots[c],
-                SlotNorm {
-                    gain: 1.0,
-                    offset: middle - (a * middle + b),
-                },
+                SlotNorm::constant(1.0, middle - (a * middle + b)),
                 "frame {frame} channel {c}: global"
             );
             assert_eq!(
                 multiplicative[frame].slots[c],
-                SlotNorm {
-                    gain: middle / (a * middle + b),
-                    offset: 0.0,
-                },
+                SlotNorm::constant(middle / (a * middle + b), 0.0),
                 "frame {frame} channel {c}: multiplicative"
             );
         }
@@ -1150,7 +1162,7 @@ fn per_channel_frames_sharing_no_pixel_are_normalized_one_by_one() {
             assert!(
                 norm.slots
                     .iter()
-                    .all(|&slot| slot == SlotNorm { gain, offset }),
+                    .all(|&slot| slot == SlotNorm::constant(gain, offset)),
                 "frame {idx} under {normalization:?}: {:?}",
                 norm.slots
             );
@@ -1182,40 +1194,54 @@ fn per_channel_frames_sharing_no_pixel_are_normalized_one_by_one() {
     }
 }
 
-/// What measuring the norms holds, counted by hand for three frames of 100 × 100.
+/// What one frame's fit holds, counted by hand for frames of 100 × 100.
 ///
 /// A mono slot samples all 10 000 pixels; a pair's mask is a row of 10 000 bits padded to 79 × 128,
 /// 1264 B; a median's histogram is 2¹⁶ counts of 4 bytes, 262 144 B. A global fit holds the slot's
-/// indices, both frames' samples and one copy at 8 + 3·4 bytes a sample, 200 000 B: 463 408 a
-/// worker, 926 816 on two. A ratio of medians gathers no samples: 263 408 a worker. No more workers
-/// hold a pair than there are frames.
+/// indices, both frames' samples and one copy at 8 + 3·4 bytes a sample, 200 000 B; and for its
+/// background 4 bytes a sample, 24 + 72 + 72 bytes for each of its 2 × 2 tiles, in the sums, the
+/// tiles and the fit's rows, and 5 starts of 8 bytes, 40 712 B: 504 120 in all. A ratio of medians
+/// gathers no samples: 263 408.
 ///
-/// An RGGB mosaic's largest slot has 5000 photosites, 100 000 B, and a color narrows the pair's
-/// mask in one of its own: 2528 + 262 144 + 100 000 = 364 672 a worker, 729 344 on two.
+/// An RGGB mosaic's largest slot has 5000 photosites, 100 000 B and 20 712 B, and a color narrows
+/// the pair's mask in one of its own: 2528 + 262 144 + 120 712 = 385 384.
+///
+/// No more workers hold a pair than there are frames.
 #[test]
 fn the_working_set_is_what_the_measurement_holds() {
     let mono = Slots::new(None, 1);
     let rggb = Slots::new(Some(Mosaic::Bayer(BayerPattern::Rggb)), 1);
-    for (slots, normalization, threads, expected) in [
-        (mono, Normalization::Global, 2, 926_816),
-        (mono, Normalization::Global, 1, 463_408),
-        (mono, Normalization::Global, 8, 3 * 463_408),
-        (mono, Normalization::Multiplicative, 2, 526_816),
-        (mono, Normalization::None, 2, 0),
-        (rggb, Normalization::Global, 2, 729_344),
+    let desc = PlanarDesc::new((100, 100), ChannelLayout::Mono);
+    for (slots, normalization, expected) in [
+        (mono, Normalization::Global, 504_120),
+        (mono, Normalization::Multiplicative, 263_408),
+        (mono, Normalization::None, 0),
+        (rggb, Normalization::Global, 385_384),
     ] {
-        assert_eq!(
-            PlannedNormalization {
-                frame_count: 3,
-                desc: PlanarDesc::new((100, 100), ChannelLayout::Mono),
+        let pair = PlannedPair {
+            desc,
+            slots,
+            normalization,
+        };
+        assert_eq!(pair.heap_bytes(), expected, "{slots:?}, {normalization:?}");
+        let planned = Combiner::checked(StackConfig {
+            normalization,
+            ..StackConfig::light()
+        })
+        .unwrap()
+        .planned();
+        for (workers, held) in [(1, 1), (2, 2), (8, 3)] {
+            let frames = PlannedFrames {
+                count: 3,
+                desc,
+                layout: StoredLayout::decoded(desc),
                 slots,
-                normalization,
-                threads,
-            }
-            .heap_bytes(),
-            expected,
-            "{slots:?}, {normalization:?}, {threads} workers"
-        );
+                coverage_planes: 1,
+                workers,
+            };
+            let [normalize, _] = planned.stages(frames, 0);
+            assert_eq!(normalize.held_bytes, held * expected, "{workers} workers");
+        }
     }
 }
 
@@ -1402,20 +1428,181 @@ fn registered_global_normalization_uses_paired_signal_samples() {
     );
 }
 
+/// Two frames of one sky, a plane of 0.01 across and −0.02 down apart, over a level of 0.1: with
+/// no star to give a gain, the norm is gain 1 and that plane, to the f32 rounding of the samples.
+/// 512 × 384 pixels are 48 tiles of background.
+#[test]
+fn a_gradient_between_two_frames_is_fitted() {
+    let desc = PlanarDesc::new((512, 384), ChannelLayout::Mono);
+    let frame = |du: f64, dv: f64| {
+        let level = |idx: usize| {
+            let u = ((idx % 512) as f64 + 0.5) / 512.0 - 0.5;
+            let v = ((idx / 512) as f64 + 0.5) / 384.0 - 0.5;
+            (0.1 + du * u + dv * v) as f32
+        };
+        LinearImage::from_interleaved(desc, (0..desc.pixel_count()).map(level).collect())
+    };
+    let measured = MeasuredSet::from_images(
+        vec![frame(0.0, 0.0), frame(0.01, -0.02)],
+        Normalization::None,
+    );
+    let norms = NormFit {
+        frames: measured.set.frames(),
+        reference: 0,
+        slots: measured.slots,
+        cancel: &CancelToken::never(),
+    }
+    .norms(Normalization::Global)
+    .unwrap()
+    .unwrap();
+    // The two tie for the least noise, which the reference takes.
+    assert_eq!(norms[0].slots[0], SlotNorm::IDENTITY);
+    assert_eq!(norms[1].source, GainSource::Assumed);
+    let SlotNorm { gain, background } = norms[1].slots[0];
+    assert_eq!(gain, 1.0);
+    let BackgroundMatch::Quadratic(terms) = background else {
+        panic!("{background:?}");
+    };
+    for (term, expected) in terms.into_iter().zip([0.0, -0.01, 0.02, 0.0, 0.0, 0.0]) {
+        assert_close!(term, expected, 1e-6, "{terms:?}");
+    }
+}
+
+/// Twenty exposures under a gradient of 10% of the sky that turns once around: at the edge the
+/// frames lie up to 7 of their σ from each other. Fitted, the stack is as clean in its corner as in
+/// its middle, within a tenth: the RMS over 64 × 64 pixels, whose own error is 1.1%, about their
+/// mean once the reference's sky, which the stack keeps, is taken off.
+///
+/// And a trail there is told from the sky: 64 pixels of the first row of one frame 10σ above it are
+/// rejected, and their mean lies within four of its errors, `σ/√(19·64)`, of the corner's. Kept, as
+/// the spread of unfitted gradients keeps them, they would raise it by 10σ/20, 17 of those errors.
+#[test]
+fn a_turning_gradient_leaves_the_corners_as_clean_as_the_middle() {
+    let (width, height) = (512, 384);
+    let desc = PlanarDesc::new((width, height), ChannelLayout::Mono);
+    let sky = |frame: usize, idx: usize| {
+        let u = (idx % width) as f32 / width as f32 - 0.5;
+        let v = (idx / width) as f32 / height as f32 - 0.5;
+        let turn = frame as f32 * std::f32::consts::TAU / 20.0;
+        let (sin, cos) = turn.libm_sin_cos();
+        0.1 * (1.0 + 0.1 * (u * cos + v * sin))
+    };
+    let frames = (0..20)
+        .map(|frame| {
+            let mut pixels: Vec<f32> = (0..desc.pixel_count()).map(|idx| sky(frame, idx)).collect();
+            patterns::add_gaussian_noise(&mut pixels, 0.001, frame as u64);
+            if frame == 7 {
+                for pixel in &mut pixels[..64] {
+                    *pixel += 0.01;
+                }
+            }
+            StackFrame::from(LinearImage::from_interleaved(desc, pixels))
+        })
+        .collect();
+    let stack = combine(frames, &StackConfig::light()).unwrap();
+    let stacked = stack.image.channel(0);
+    let tile = |x0: usize, y0: usize| -> Vec<f64> {
+        (0..64 * 64)
+            .map(|at| {
+                let idx = (y0 + at / 64) * width + x0 + at % 64;
+                f64::from(stacked[idx] - sky(0, idx))
+            })
+            .collect()
+    };
+    let mean_of = |residuals: &[f64]| residuals.iter().sum::<f64>() / residuals.len() as f64;
+    let noise = |x0: usize, y0: usize| {
+        let residuals = tile(x0, y0);
+        let mean = mean_of(&residuals);
+        let square = residuals
+            .iter()
+            .map(|r| (r - mean) * (r - mean))
+            .sum::<f64>();
+        (square / residuals.len() as f64).sqrt()
+    };
+    let middle = noise(224, 160);
+    for (x, y) in [(0, 0), (448, 0), (0, 320), (448, 320)] {
+        let corner = noise(x, y);
+        assert!(corner < 1.1 * middle, "{x} {y}: {corner} against {middle}");
+    }
+    let corner = tile(0, 0);
+    let (trail, clean) = corner.split_at(64);
+    let error = 0.001 / (19.0_f64 * 64.0).sqrt();
+    assert_close!(mean_of(trail), mean_of(clean), 4.0 * error);
+}
+
+/// Frames fitted to the reference as they were stored are taken by those norms, whichever fit is
+/// asked for, re-expressed on the least noisy: noises of 1/64, 1/64 and 1/256 at gains 1, 2 and 2
+/// make frame 2 the least noisy, so the gains halve, and its offset of 4 leaves each frame's before
+/// it is halved: (0 − 4)/2, (6 − 4)/2 and 0. The report counts the frames by what gave their gain.
+#[test]
+fn frames_fitted_as_they_were_stored_keep_their_norms() {
+    let desc = PlanarDesc::new((16, 1), ChannelLayout::Mono);
+    let fitted = |gain, offset, source| FrameNorm {
+        slots: [SlotNorm::constant(gain, offset)].into_iter().collect(),
+        source,
+    };
+    let mut measured = MeasuredSet::from_images(
+        vec![LinearImage::from_interleaved(desc, vec![0.5; 16]); 3],
+        Normalization::None,
+    );
+    let norms = [
+        (FrameNorm::identity(1), 1.0 / 64.0),
+        (fitted(2.0, 6.0, GainSource::Pixels), 1.0 / 64.0),
+        (fitted(2.0, 4.0, GainSource::Assumed), 1.0 / 256.0),
+    ];
+    for (frame, (norm, sigma)) in measured.set.frames_mut().iter_mut().zip(norms) {
+        frame.norm = Some(norm);
+        frame.admitted.stats.bg[0] = BgSplit::of_sigma(sigma);
+    }
+    for kind in [Normalization::Global, Normalization::Multiplicative] {
+        let norms = NormFit {
+            frames: measured.set.frames(),
+            reference: 0,
+            slots: measured.slots,
+            cancel: &CancelToken::never(),
+        }
+        .norms(kind)
+        .unwrap();
+        assert_eq!(
+            norms.as_deref().unwrap(),
+            [
+                fitted(0.5, -2.0, GainSource::Stated),
+                fitted(1.0, 1.0, GainSource::Pixels),
+                fitted(1.0, 0.0, GainSource::Assumed),
+            ],
+            "{kind:?}"
+        );
+        measured.norms = norms;
+    }
+    let report = Combiner::checked(StackConfig {
+        combine: Combine::Mean,
+        ..StackConfig::light()
+    })
+    .unwrap()
+    .reduce(&measured)
+    .unwrap()
+    .report
+    .combine;
+    assert_eq!(
+        (report.pixel_gain_frames, report.assumed_gain_frames),
+        (1, 1)
+    );
+}
+
 /// The gain that carries the dataset's last light onto its first is the ratio its matched stars
-/// have, channel by channel, within four of their combined standard errors: the median over the
-/// unsaturated matches of the first frame's aperture flux over the last's, each in its own frame's
-/// pixels, 4.2 px about the star, 1.75 of its FWHM, less the median of the ring from 8 to 16 px.
-/// The stars' median states its error by their scatter, about 2%; the gain's is 3 to 4%, as the
-/// 65 536 pixels it samples of 26 million hold 150 to 180 bright ones.
+/// have, channel by channel: the median over the unsaturated matches of the first frame's aperture
+/// flux over the last's, each in its own frame's pixels, 4.2 px about the star, 1.75 of its FWHM,
+/// less the median of the ring from 8 to 16 px. The gain of the frames' stars, as a registered run
+/// takes it, holds within four of the two medians' combined errors and within 5%; that of their
+/// bright pixels, about 700 of the 262 144 it samples of 26 million, within 8%.
 #[cfg(feature = "real-data")]
 #[test]
 fn the_gain_of_real_lights_is_their_stars_flux_ratio() {
-    use common::Libm;
-
+    use crate::combine::normalization::star_gain::StarGain;
     use crate::internals::real_data::{LightPair, first_and_last_lights};
     use crate::registration::registrar::Registrar;
     use crate::registration::registration_config::RegistrationConfig;
+    use crate::star_detection::centroid::star_photometry::StarPhotometry;
     use crate::star_detection::star_detection_config::StarDetectionConfig;
     use crate::star_detection::star_detector::StarDetector;
 
@@ -1429,6 +1616,13 @@ fn the_gain_of_real_lights_is_their_stars_flux_ratio() {
     let norms = MeasuredSet::from_frames(vec![first.clone().into(), warped], Normalization::Global)
         .norms
         .unwrap();
+    let [reference, target] =
+        [(&first, &reference_stars), (&last, &target_stars)].map(|(light, stars)| {
+            let mut widths: Vec<f32> = stars.iter().map(|star| star.fwhm).collect();
+            let fwhm = statistics::median_mut(&mut widths);
+            StarPhotometry::measure(light, &Admitted::measure(light).stats, stars, fwhm)
+        });
+    let star_gains = StarGain::of(&reference, &target, &result).unwrap();
 
     let flux = |image: &LinearImage, channel: usize, at: DVec2| -> Option<f64> {
         let plane = image.channel(channel);
@@ -1469,9 +1663,16 @@ fn the_gain_of_real_lights_is_their_stars_flux_ratio() {
         assert!(ratios.len() > 50, "{} measurable stars", ratios.len());
         let stars = MedianMad::of_mut(&mut ratios);
         let stars_error = 1.2533 * stars.sigma() / (stars.count as f32).sqrt();
-        let gain = norms[1].slots[channel].gain / norms[0].slots[channel].gain;
-        let gain_error = 0.04 * stars.median;
-        let tolerance = 4.0 * stars_error.libm_hypot(gain_error);
-        assert_close!(gain, stars.median, tolerance, "channel {channel}");
+        let measured = star_gains[channel];
+        let error = stars_error.libm_hypot(measured.relative_error as f32 * stars.median);
+        let held = (4.0 * error).min(0.05 * stars.median);
+        assert_close!(measured.gain, stars.median, held, "channel {channel}");
+        let pixels = norms[1].slots[channel].gain / norms[0].slots[channel].gain;
+        assert_close!(
+            pixels,
+            stars.median,
+            0.08 * stars.median,
+            "channel {channel}"
+        );
     }
 }

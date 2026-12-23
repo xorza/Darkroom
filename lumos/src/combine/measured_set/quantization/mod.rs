@@ -5,7 +5,7 @@
 //! its normalization scaled it. That is the floor a consumer of the master puts under a noise it
 //! measures there, the defect map's residuals among them, and it needs no per-pixel accounting.
 
-use crate::combine::normalization::FrameNorm;
+use crate::frame::frame_norm::FrameNorm;
 use crate::frame::frame_stats::FrameStats;
 
 /// The step a master states: the largest σ any frame contributes in any slot once `frame_norms`

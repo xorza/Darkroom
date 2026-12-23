@@ -86,21 +86,21 @@ impl StoredImage {
 
     /// The image read back into RAM, of `pattern`: its channels, flags, flat gain and metadata,
     /// each plane copied out of its map front to back.
-    pub(crate) fn into_image<S: Samples>(self, pattern: S::Pattern) -> Frame<S> {
+    pub(crate) fn to_image<S: Samples>(&self, pattern: S::Pattern) -> Frame<S> {
         let size = self.desc.size();
         let planes = self
             .planes()
             .map(|plane| Buffer2::new(size, plane.to_vec()))
             .collect();
-        let flags = self.flags.and_then(|flags| {
+        let flags = self.flags.as_ref().and_then(|flags| {
             let bytes = flags.plane.chunk(0..size.pixel_count()).to_vec();
             PixelFlags::from_counted(Buffer2::new(size, bytes), flags.counts)
         });
         Frame::from(FrameParts {
             samples: S::from_planes(planes, pattern),
-            metadata: self.metadata,
+            metadata: self.metadata.clone(),
             flags,
-            flat_gain: self.flat_gain.map(StoredGain::into_frame_gain),
+            flat_gain: self.flat_gain.as_ref().map(StoredGain::to_frame_gain),
         })
     }
 
@@ -119,6 +119,8 @@ impl StoredImage {
             samples: None,
             quality,
             admitted,
+            norm: None,
+            median_fwhm: None,
         }
     }
 }
@@ -176,7 +178,7 @@ mod tests {
         image.set_flags(PixelFlags::from_bytes(Buffer2::new(size, bytes.clone())));
         let parked = StoredImage::write(&image, image.flags(), &scratch).unwrap();
         assert_eq!(parked.evict(), MappedFile::EVICTS);
-        let loaded: LinearImage = parked.into_image(());
+        let loaded: LinearImage = parked.to_image(());
         for channel in 0..3 {
             assert_eq!(
                 loaded.channel(channel).pixels(),
@@ -209,7 +211,7 @@ mod tests {
         };
         assert!(Arc::ptr_eq(held, &gain));
         assert_eq!(parked.flat_gain.as_ref().unwrap().own_channels(), 0);
-        let loaded: LinearImage = parked.into_image(());
+        let loaded: LinearImage = parked.to_image(());
         let Some(FrameGain::Shared(read)) = loaded.flat_gain() else {
             panic!("a parked source gain reads back shared");
         };
@@ -221,7 +223,7 @@ mod tests {
         let stored = parked.flat_gain.as_ref().unwrap();
         assert!(matches!(stored, StoredGain::Mapped(_)));
         assert_eq!(stored.own_channels(), 1);
-        let loaded: LinearImage = parked.into_image(());
+        let loaded: LinearImage = parked.to_image(());
         let Some(FrameGain::Own(read)) = loaded.flat_gain() else {
             panic!("a frame's own gain reads back its own");
         };

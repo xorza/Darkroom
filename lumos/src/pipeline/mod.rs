@@ -23,6 +23,7 @@ mod detected_light;
 pub(crate) mod error;
 mod frame_registrar;
 pub(crate) mod frame_registration;
+mod held_reference;
 mod light_files;
 mod light_shape;
 mod light_source;

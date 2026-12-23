@@ -94,12 +94,18 @@ impl LightShape {
         WarpScratch::heap_bytes(self.desc.size(), workers)
     }
 
+    /// What the reference holds in memory while the lights are fitted to it. The resident tier
+    /// keeps it so anyway, as one of the lights, and the plan counts it twice there.
+    const fn reference_bytes(&self) -> usize {
+        self.prepared.kept - self.held_bytes
+    }
+
     /// The stages of the lights with the reference found, combined as `combine` on `workers`: each
-    /// light prepared and detected; then warped, the light it warps from and the warp's planes in
-    /// hand; the normalization; the combine.
-    pub(super) fn found_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 4] {
+    /// light prepared and detected; then warped and fitted, the light it warps from, the warp's
+    /// planes and the fit's buffers in hand, beside the reference; the combine.
+    pub(super) fn found_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 3] {
         let warped = self.warped() - self.held_bytes;
-        let [normalize, combine] = self.combined(warped, combine, workers);
+        let frames = self.warped_frames(workers);
         [
             Stage {
                 kept_bytes: self.prepared.kept - self.held_bytes,
@@ -109,56 +115,59 @@ impl LightShape {
             },
             Stage {
                 kept_bytes: warped,
-                held_bytes: self.gains_bytes,
-                in_flight_bytes: self.prepared.kept + self.warp_bytes(workers),
+                held_bytes: self.gains_bytes + self.reference_bytes(),
+                in_flight_bytes: self.prepared.kept
+                    + self.warp_bytes(workers)
+                    + combine.pair_bytes(&frames),
                 units: Units::Frames,
             },
-            normalize,
-            combine,
+            self.combined(&frames, warped, combine),
         ]
     }
 
     /// The stages of the lights with the reference named, combined as `combine` on `workers`: each
-    /// light taken through its preparation, its detection and its warp by one worker, which keeps
-    /// only the warped light, and holds its detector and its warp's planes from one light to the
-    /// next; the normalization; the combine.
-    pub(super) fn named_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 3] {
+    /// light taken through its preparation, its detection, its warp and its fit by one worker,
+    /// which keeps only the warped light, and holds its detector, its warp's planes and its fit's
+    /// buffers from one light to the next, beside the reference; the combine.
+    pub(super) fn named_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 2] {
         debug_assert_eq!(self.held_bytes, 0, "a single pass decodes its own lights");
         let warped = self.warped();
-        let [normalize, combine] = self.combined(warped, combine, workers);
+        let frames = self.warped_frames(workers);
         [
             Stage {
                 kept_bytes: warped,
-                held_bytes: self.peeked_bytes + self.gains_bytes,
+                held_bytes: self.peeked_bytes + self.gains_bytes + self.reference_bytes(),
                 in_flight_bytes: self.prepared.peak
                     + self.detector_bytes(workers)
-                    + self.warp_bytes(workers),
+                    + self.warp_bytes(workers)
+                    + combine.pair_bytes(&frames),
                 units: Units::Frames,
             },
-            normalize,
-            combine,
+            self.combined(&frames, warped, combine),
         ]
     }
 
-    /// The normalization and the combine of the warped lights, each kept at `kept`, beside the
-    /// source gains: every warped light covers only the pixels its warp reached.
-    fn combined(&self, kept: usize, combine: PlannedCombine, workers: usize) -> [Stage; 2] {
+    /// The warped lights as the combine reads them on `workers`: each covers only the pixels its
+    /// warp reached.
+    fn warped_frames(&self, workers: usize) -> PlannedFrames {
         let desc = self.desc;
-        let stages = combine.stages(
-            PlannedFrames {
-                count: self.count,
-                desc,
-                layout: StoredLayout::warped(desc),
-                slots: Slots::new(None, desc.channel_count()),
-                coverage_planes: 1,
-                workers,
-            },
-            kept,
-        );
-        stages.map(|stage| Stage {
+        PlannedFrames {
+            count: self.count,
+            desc,
+            layout: StoredLayout::warped(desc),
+            slots: Slots::new(None, desc.channel_count()),
+            coverage_planes: 1,
+            workers,
+        }
+    }
+
+    /// The combine of the warped lights `frames`, each kept at `kept`, beside the source gains.
+    fn combined(&self, frames: &PlannedFrames, kept: usize, combine: PlannedCombine) -> Stage {
+        let stage = combine.combine_stage(frames, kept);
+        Stage {
             held_bytes: stage.held_bytes + self.gains_bytes,
             ..stage
-        })
+        }
     }
 }
 
@@ -166,7 +175,9 @@ impl LightShape {
 mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
 
+    use crate::combine::frame_read::slots::Slots;
     use crate::combine::normalization::Normalization;
+    use crate::combine::normalization::planned_pair::PlannedPair;
     use crate::combine::planned_combine::PlannedCombine;
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
     use crate::memory::stage::{Stage, Units};
@@ -184,13 +195,15 @@ mod tests {
     /// pixels at 41 B each, 1312 B: 2760 B. Warped it holds 3 planes, 192 B, its flags and a 2 × 2
     /// gain grid, 16 B each: 224 B, and a row copies 12 + 1 B a pixel of three over 4 pixels into
     /// each of two chunk copies, 312 B; the gain is read where it lies. The combine holds the image
-    /// and its flag byte, 80 B, and its one worker a combine scratch for three frames, 269 B (see
+    /// and its flag byte, 80 B, and its one worker a combine scratch for three frames, 413 B (see
     /// the drizzle shape's test). A warp's flag planes are the grown flags and the warped flags', a
     /// byte a pixel each, 32 B, and its worker's block ORs of the growth, two of a strip of the 4
     /// columns down the 4 rows, 32 B: 64 B.
     ///
     /// Found, a light in work holds its statistics and its detector, 264 920 B, and a warp its 80 B
-    /// source and its planes, 144 B. The source gains the lights share stay beside every stage.
+    /// source and its planes, 144 B, beside the reference as it decoded, 80 B, but for lights the
+    /// caller holds. With no normalization a fit holds nothing; with one it holds what the pair of
+    /// frames asks ([`PlannedPair`]). The source gains the lights share stay beside every stage.
     /// Named, a worker holds the light at its peak, 262 240 B, the detector and the warp's planes,
     /// 265 064 B. Held by the caller, a light keeps nothing until it is warped, then
     /// 224 − 80 = 144 B.
@@ -212,26 +225,38 @@ mod tests {
             in_flight_bytes: in_flight,
             units,
         };
-        let tail = |kept| {
-            [
-                stage(kept, 0, 0, Units::Whole),
-                stage(kept, 80 + 269, 312, Units::Rows(4)),
-            ]
-        };
+        let tail = |kept| stage(kept, 80 + 413, 312, Units::Rows(4));
         let decoded = LightShape::decoded(peek, 3, 1);
-        let [normalize, combine] = tail(224);
         assert_eq!(
             decoded.found_reference(planned, 1),
             [
                 stage(80, 0, 264_920, Units::Frames),
-                stage(224, 0, 144, Units::Frames),
-                normalize,
-                combine,
+                stage(224, 80, 144, Units::Frames),
+                tail(224),
             ]
         );
         assert_eq!(
             decoded.named_reference(planned, 1),
-            [stage(224, 0, 265_064, Units::Frames), normalize, combine]
+            [stage(224, 80, 265_064, Units::Frames), tail(224)]
+        );
+        // A fit's buffers are a warp's in the first schedule, a worker's in the other.
+        let fitted = PlannedCombine {
+            normalization: Normalization::Global,
+            ..planned
+        };
+        let pair = PlannedPair {
+            desc: peek.desc,
+            slots: Slots::new(None, 1),
+            normalization: Normalization::Global,
+        }
+        .heap_bytes();
+        assert_eq!(
+            decoded.found_reference(fitted, 1)[1],
+            stage(224, 80, 144 + pair, Units::Frames)
+        );
+        assert_eq!(
+            decoded.named_reference(fitted, 1)[0],
+            stage(224, 80, 265_064 + pair, Units::Frames)
         );
         // A file the plan's read left for a light's preparation stays beside the preparing,
         // until the light is taken: on each route's first stage.
@@ -245,14 +270,13 @@ mod tests {
         );
         assert_eq!(
             peeked.named_reference(planned, 1)[0],
-            stage(224, 30, 265_064, Units::Frames)
+            stage(224, 30 + 80, 265_064, Units::Frames)
         );
         // The source gains the lights share, 16 B, stay beside every stage of either route.
         let gained = LightShape {
             gains_bytes: 16,
             ..LightShape::decoded(peek, 3, 1)
         };
-        let [normalize, combine] = tail(224);
         let beside = |stage: Stage| Stage {
             held_bytes: stage.held_bytes + 16,
             ..stage
@@ -261,27 +285,23 @@ mod tests {
             gained.found_reference(planned, 1),
             [
                 stage(80, 16, 264_920, Units::Frames),
-                stage(224, 16, 144, Units::Frames),
-                beside(normalize),
-                beside(combine),
+                stage(224, 16 + 80, 144, Units::Frames),
+                beside(tail(224)),
             ]
         );
         assert_eq!(
             gained.named_reference(planned, 1),
             [
-                stage(224, 16, 265_064, Units::Frames),
-                beside(normalize),
-                beside(combine),
+                stage(224, 16 + 80, 265_064, Units::Frames),
+                beside(tail(224)),
             ]
         );
-        let [normalize, combine] = tail(144);
         assert_eq!(
             LightShape::held(peek, 3, 1).found_reference(planned, 1),
             [
                 stage(0, 0, 264_920, Units::Frames),
                 stage(144, 0, 144, Units::Frames),
-                normalize,
-                combine,
+                tail(144),
             ]
         );
     }

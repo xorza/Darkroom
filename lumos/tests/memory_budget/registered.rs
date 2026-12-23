@@ -114,8 +114,8 @@ fn a_spilled_run_that_finds_its_reference_stays_within_its_budget() {
     });
 }
 
-/// With the reference named, each light is prepared, registered and stored in one pass, and none
-/// is parked.
+/// With the reference named, each light is prepared, registered, fitted and stored in one pass, and
+/// none is parked. That pass is the smallest step of the run, so its budget is a larger one.
 #[test]
 fn a_spilled_run_with_a_named_reference_stays_within_its_budget() {
     alone(|| {
@@ -127,7 +127,7 @@ fn a_spilled_run_with_a_named_reference_stays_within_its_budget() {
             label: "named, spilled",
             side: SIDE,
             lights: LIGHTS,
-            budget: SPILLED,
+            budget: Budget::mib(6),
             config: &config,
             masters: &CalibrationMasters::default(),
             cosmic_ray: None,

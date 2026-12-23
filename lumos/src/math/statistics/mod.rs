@@ -36,6 +36,9 @@ const MAD_CONSISTENCY: [f64; 19] = [
     1.0638, 1.0563, 1.0548, 1.0491, 1.0478, 1.0435, 1.0425,
 ];
 
+/// A median's standard error in σ of its samples per `1/√n`: `√(π/2)`, for a normal sample.
+pub(crate) const MEDIAN_ERROR: f64 = 1.253_314_137_315_500_3;
+
 /// χ²(0.99) for k = 2 degrees of freedom: the squared Mahalanobis radius enclosing 99% of an
 /// isotropic 2-D Gaussian, so `r² > CHI2_99_2DOF · σ²` is the 1%-tail outlier test for a position
 /// residual. Exact in closed form: the k = 2 CDF is `1 − exp(−x/2)`, so the p-quantile is

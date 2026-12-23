@@ -99,6 +99,8 @@ fn rgb_product() -> StackProduct {
                 rejected_low: 17,
                 rejected_high: 18,
                 small_n_fallback_pixels: 10,
+                pixel_gain_frames: 21,
+                assumed_gain_frames: 22,
                 variance_bg_only: true,
             },
             memory: MemoryReport {
@@ -276,7 +278,7 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
     let dir = TempDir::new("product-mosaic");
     let path = dir.join("product.fits");
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Gbrg));
-    let written = StackProduct {
+    let mut written = StackProduct {
         image: image(PlanarImage::new_mono(plane(0.0)), None),
         coverage: Some(Coverage::Full),
         weight: Some(WeightPlane {
@@ -318,6 +320,11 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
         Scaling::IDENTITY
     );
     assert_eq!(read.weight.unwrap().kind, WeightKind::Count);
+
+    written.weight.as_mut().unwrap().kind = WeightKind::PointSource;
+    written.write_fits(&path).unwrap();
+    let read = StackProduct::read_fits(&path, &LoadCtx::default()).unwrap();
+    assert_eq!(read.weight.unwrap().kind, WeightKind::PointSource);
 
     // Without a weight plane no kind is written, and a full coverage is no longer stated once a
     // plane holds it.
@@ -410,7 +417,7 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(ProductRefusal::Version {
                 version: 5,
-                expected: 6,
+                expected: 7,
             }),
         ),
         (

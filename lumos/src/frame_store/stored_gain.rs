@@ -112,23 +112,23 @@ impl StoredGain {
 
     /// The gain as an image carries it: the handle the run holds, or the frame's own, copied out
     /// of its maps.
-    pub(super) fn into_frame_gain(self) -> FrameGain {
+    pub(super) fn to_frame_gain(&self) -> FrameGain {
         match self {
-            Self::Shared(gain) => FrameGain::Shared(gain),
-            Self::Own(gain) => FrameGain::Own(gain),
+            Self::Shared(gain) => FrameGain::Shared(Arc::clone(gain)),
+            Self::Own(gain) => FrameGain::Own(gain.clone()),
             Self::Mapped(mapped) => {
-                let MappedGain { size, planes, bins } = *mapped;
-                let grid = GainGrid::of(size);
+                let MappedGain { size, planes, bins } = &**mapped;
+                let grid = GainGrid::of(*size);
                 let count = grid.nodes();
                 FrameGain::Own(Box::new(FlatGain::with_bins(
-                    size,
+                    *size,
                     planes
                         .iter()
                         .map(|plane| {
                             Buffer2::new((grid.cols, grid.rows), plane.chunk(0..count).to_vec())
                         })
                         .collect(),
-                    bins,
+                    bins.clone(),
                 )))
             }
         }

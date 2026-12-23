@@ -180,6 +180,8 @@ impl DecodeCache {
             samples,
             quality,
             admitted,
+            norm: None,
+            median_fwhm: None,
         };
         (PlaneDigests::of(&frame) == digests).then_some(frame)
     }
@@ -256,6 +258,8 @@ impl DecodeCache {
                 samples: None,
                 quality,
                 admitted,
+                norm: None,
+                median_fwhm: None,
             },
         })
     }

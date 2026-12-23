@@ -284,13 +284,37 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **Each frame is fitted to the set's reference over their own overlap**, as Siril solves its
   overlaps pair by pair (`src/stacking/normalization.c`), and a frame that shares nothing with it
   is named. Refused: the intersection of all frames, which one far frame empties.
-- **A gain is the median ratio of the pixels bright in both frames**, and 1 where fewer than
-  sixteen are. Refused: a Deming fit over the pairs, which assumes one noise variance where the
-  residual grows with the signal and moved a sound ratio by up to a third; the ratio of two blank
-  skies' spreads, which is that of their noises.
+- **A light is fitted to the registration reference as it parks**, while both are in memory, and
+  stored with its norm. The reference is held until the last light is fitted, one light more that
+  the plan counts, and the set is stored whole with norms or without. Refused: fitting after the
+  last light is stored, which reads a spilled set once more; fitting to the reference's planes on
+  disk, which reads them once a light.
+- **A light's gain comes from its matched stars**, the median ratio of their fluxes over 1.75 × each
+  frame's own FWHM, as Siril takes it for its weights (`src/registration/global.c`) and SWarp a
+  photometric scale (`src/field.c`): a ratio of pixels moves with the seeing. A pair weighs by its
+  noise and what all pairs scatter beyond theirs, so no single bright star decides. With under ten
+  pairs in a channel the light takes the median ratio of the pixels bright in both frames, and 1
+  where fewer than sixteen are; the report counts both. Refused: one route a set, where one sparse
+  light takes the stars from all others; a route a channel, which moves the light's color; a Deming
+  fit over the pixels, which assumes one noise variance where the residual grows with the signal
+  and moved a sound ratio by up to a third; the ratio of two blank skies' spreads, which is that of
+  their noises.
+- **A frame's background is matched by a quadratic**, fitted to tile medians of what is left between
+  the two frames, as LSST matches a warp's background by binned differences
+  ([MatchBackgroundsTask](https://pipelines.lsst.io/api/lsst.pipe.tasks.matchBackgrounds.MatchBackgroundsTask.html));
+  the six terms are this crate's own. Where too little is shared for one, the two medians give an
+  offset. Refused: an offset alone, under which a turning gradient widens the spread at a frame's
+  edges until the rejection keeps a trail there; a mesh, which follows a nebula when the gain is a
+  little wrong.
 - **The stack's scale is that of the frame least noisy once normalized**, `min Σ(g·σ)²`, the frame
-  a weighting by `1/(g·σ)²` ranks first. Refused: the offset from paired sample medians, which
-  widens the offset's error from 0.0003σ to 0.005σ.
+  a weighting by `1/(g·σ)²` ranks first, and its level that frame's mean. The shape of the sky
+  stays the reference's, which was measured over the whole output. Refused: that frame's own shape,
+  which its fit holds only over what it shares with the reference.
+- **Point-source weights divide by the FWHM, not by its square**, and are asked for. In sky-limited
+  sets of Gaussian stars the first comes within a thousandth of the best single weight for a point
+  source; the square, Siril's `wFWHM` (`src/stacking/median_and_mean.c`), falls behind it on the
+  point source and costs an extended one 6 %. Refused: as the default, as noise weights alone are
+  exact for a nebula.
 - **A saturated sample is a lower bound.** Above the mean of a pixel's unflagged samples it stays
   and flags the pixel; at or below it, it leaves. Refused: leaving it out always, which picks the
   frames by their value and reads a core up to 31 % low; keeping it always, which spoils a set of

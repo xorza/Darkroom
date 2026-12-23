@@ -42,18 +42,23 @@ impl StarNoise {
         }
     }
 
-    /// The SNR of `flux` summed over `pixels`, an aperture's area, its sky measured from
-    /// `sky_samples` of them when it was: `F / √(F/G + n·σ_B²·(1 + n/n_B))`, the last factor the
-    /// error the sky's own estimate carries into every summed pixel alike (Merline & Howell). A sky
-    /// from the global map, measured from thousands of samples per tile, adds no term.
-    pub(super) fn snr(self, flux: f64, pixels: f64, sky_samples: Option<usize>) -> f64 {
+    /// The variance of `flux` summed over `pixels`, an aperture's area, its sky measured from
+    /// `sky_samples` of them when it was: `F/G + n·σ_B²·(1 + n/n_B)`, the last factor the error the
+    /// sky's own estimate carries into every summed pixel alike (Merline & Howell). A sky from the
+    /// global map, measured from thousands of samples per tile, adds no term.
+    pub(super) fn flux_variance(self, flux: f64, pixels: f64, sky_samples: Option<usize>) -> f64 {
         let n = pixels;
         let sky_error = sky_samples.map_or(0.0, |samples| n / samples as f64);
         let bg = n * self.bg_sigma * self.bg_sigma * (1.0 + sky_error);
         let source = self
             .electrons_per_unit
             .map_or(0.0, |electrons| flux.max(0.0) / electrons);
-        flux / (bg + source).sqrt()
+        bg + source
+    }
+
+    /// The SNR of `flux`: over the square root of its [`Self::flux_variance`].
+    pub(super) fn snr(self, flux: f64, pixels: f64, sky_samples: Option<usize>) -> f64 {
+        flux / self.flux_variance(flux, pixels, sky_samples).sqrt()
     }
 }
 
