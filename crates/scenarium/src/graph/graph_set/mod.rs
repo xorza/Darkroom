@@ -446,6 +446,10 @@ impl GraphSet {
     /// The saved declaration of each func a node of this set names, a built-in's included, as
     /// `library` gives it. A save writes it beside the set and the next load reads it to tell what
     /// changed. A ghost node holds its own.
+    ///
+    /// # Panics
+    ///
+    /// If `library` does not resolve a node of the set, as [`Scope::decl`].
     pub fn manifest(&self, library: &Library) -> Manifest {
         // Each func once, however many nodes run it.
         let named: BTreeMap<FuncId, &Func> = self
@@ -453,7 +457,7 @@ impl GraphSet {
             .flat_map(|(graph, held)| {
                 let scope = self.scope(library, graph);
                 held.iter().filter_map(move |node| {
-                    let func = scope.resolve(&node).ok()?.func()?;
+                    let func = scope.decl(&node).func()?;
                     Some((func.id(), func))
                 })
             })

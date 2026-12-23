@@ -43,7 +43,10 @@ fn document_round_trips_in_either_format() {
     let first = fixture.tie(Vec2::new(80.0, 310.0), [data, event]);
     let second = fixture.tie(Vec2::new(140.0, 310.0), [data]);
     let viewer = fixture.add(&preview_sink::func(Arc::default()));
-    let mut document = fixture.document;
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
     document.main_view.ties.get_mut(&second).unwrap().angle = TieAngle::Pinned(45.0);
     document.main_view.selected = BTreeSet::from([ItemId::Node(a), ItemId::Tie(first)]);
     let primary = document.layout.primary().id();
@@ -71,7 +74,7 @@ fn document_round_trips_in_either_format() {
     let plain = dir.join("plain.darkroom");
     let zipped = dir.join("zipped.darkroomz");
     for path in [&plain, &zipped] {
-        save(&document, &Library::default(), path, SavedPaths::Relative).expect("save document");
+        save(&document, &library, path, SavedPaths::Relative).expect("save document");
         assert_eq!(load(path).expect("load document").document, document);
     }
     let misnamed = dir.join("misnamed.darkroom");
@@ -81,9 +84,17 @@ fn document_round_trips_in_either_format() {
     let text = fs::read_to_string(&plain).unwrap();
     let written: FileOwned = ron::from_str(&text).unwrap();
     assert_eq!(written.document, document);
-    assert!(
-        written.manifest.is_empty(),
-        "the fixture's library holds no func of its nodes"
+    assert_eq!(written.manifest, document.graphs.manifest(&library));
+    let mut declared: Vec<&str> = written
+        .manifest
+        .iter()
+        .map(|(_, saved)| saved.name.as_str())
+        .collect();
+    declared.sort_unstable();
+    assert_eq!(
+        declared,
+        ["Preview", "Print", "get_a", "get_b", "mult", "plain", "sum"],
+        "each func once, `plain` of two nodes too"
     );
     assert!(
         text.lines().count() > 1,
@@ -248,7 +259,12 @@ fn document_size_limit_rejects_the_first_byte_over_the_boundary() {
 /// A document of path inputs: a Load Image node at `one`, a Stack Lights node at `many`, an
 /// unset Load Image node, a ghost node whose record binds `ghost node`, and a compound whose Load
 /// Image node is at `inner`. Its main graph's node ids, in that order.
-fn paths_document(one: &str, many: &[&str], ghost: &str, inner: &str) -> (Document, [NodeId; 4]) {
+fn paths_document(
+    one: &str,
+    many: &[&str],
+    ghost: &str,
+    inner: &str,
+) -> (DocumentFixture, [NodeId; 4]) {
     let library = RuntimeLibrary::new(&MlModelPaths::default());
     let func = |name: &str| library.cur().by_name(name).unwrap().clone();
     let mut fixture = DocumentFixture::default();
@@ -257,20 +273,20 @@ fn paths_document(one: &str, many: &[&str], ghost: &str, inner: &str) -> (Docume
     let unset = fixture.add(&func("Load Image"));
     let ghosted = fixture.ghost_node_at(Vec2::ZERO);
     fixture.bind_ghost_node(ghosted, ConstValue::FsPath(ghost.to_string()));
-    let mut document = fixture.document;
+    let document = &mut fixture.document;
     let bind = |document: &mut Document, node_id, value| {
         document.graphs.main_mut().set_input_binding(
             InputPort::new(node_id, PortId::new(1)),
             Binding::Const(value),
         );
     };
-    bind(&mut document, load, ConstValue::FsPath(one.to_string()));
+    bind(document, load, ConstValue::FsPath(one.to_string()));
     bind(
-        &mut document,
+        document,
         stack,
         ConstValue::FsPaths(many.iter().map(ToString::to_string).collect()),
     );
-    bind(&mut document, unset, ConstValue::FsPath(String::new()));
+    bind(document, unset, ConstValue::FsPath(String::new()));
     let mut compound = Compound::new("inner", Interface::default());
     let nested = NodeId::unique();
     compound
@@ -280,8 +296,8 @@ fn paths_document(one: &str, many: &[&str], ghost: &str, inner: &str) -> (Docume
         InputPort::new(nested, PortId::new(1)),
         Binding::Const(ConstValue::FsPath(inner.to_string())),
     );
-    insert_compound(&mut document, CompoundId::unique(), compound);
-    (document, [load, stack, unset, ghosted])
+    insert_compound(document, CompoundId::unique(), compound);
+    (fixture, [load, stack, unset, ghosted])
 }
 
 /// Every path `document` holds, the ghost node's and then the compound's last, in the order
@@ -353,7 +369,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
         .join("y.tiff")
         .display()
         .to_string();
-    let (document, nodes) = paths_document(
+    let (DocumentFixture { document, library }, nodes) = paths_document(
         &inside(&first, "a.tiff"),
         &[
             &inside(&first, "b.fit"),
@@ -367,7 +383,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 
     let saved = first.join("scene.darkroom");
-    save(&document, &Library::default(), &saved, SavedPaths::Relative).unwrap();
+    save(&document, &library, &saved, SavedPaths::Relative).unwrap();
     assert_eq!(
         stored(&saved, nodes),
         [
@@ -406,17 +422,11 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 
     let absolute = first.join("absolute.darkroom");
-    save(
-        &document,
-        &Library::default(),
-        &absolute,
-        SavedPaths::Absolute,
-    )
-    .unwrap();
+    save(&document, &library, &absolute, SavedPaths::Absolute).unwrap();
     assert_eq!(stored(&absolute, nodes), paths_of(&document, nodes));
 
     let below = first.join("below").join("scene.darkroom");
-    save(&document, &Library::default(), &below, SavedPaths::Relative).unwrap();
+    save(&document, &library, &below, SavedPaths::Relative).unwrap();
     assert_eq!(
         stored(&below, nodes),
         paths_of(&document, nodes),
@@ -430,7 +440,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
 #[test]
 fn paths_of_another_system_stay_as_they_are() {
     let dir = TempDir::new("darkroom-document-foreign");
-    let (document, nodes) = paths_document(
+    let (DocumentFixture { document, library }, nodes) = paths_document(
         "/data/a.fit",
         &[r"C:\data\b.fit", "C:/data/c.fit"],
         r"\\server\share\d.fit",
@@ -446,14 +456,14 @@ fn paths_of_another_system_stay_as_they_are() {
     ];
 
     let first = dir.join("first.darkroom");
-    save(&document, &Library::default(), &first, SavedPaths::Relative).unwrap();
+    save(&document, &library, &first, SavedPaths::Relative).unwrap();
     assert_eq!(stored(&first, nodes), want);
 
     let loaded = load(&first).unwrap().document;
     assert_eq!(paths_of(&loaded, nodes), want);
 
     let second = dir.join("second.darkroom");
-    save(&loaded, &Library::default(), &second, SavedPaths::Relative).unwrap();
+    save(&loaded, &library, &second, SavedPaths::Relative).unwrap();
     assert_eq!(stored(&second, nodes), want);
 }
 
@@ -464,14 +474,14 @@ fn paths_of_another_system_stay_as_they_are() {
 fn relative_paths_that_leave_the_folder_are_listed() {
     let dir = TempDir::new("darkroom-document-leaving");
     let absolute = dir.join("z.tiff").display().to_string();
-    let (document, _) = paths_document(
+    let (fixture, _) = paths_document(
         "../x.tiff",
         &["a/../b.tiff", "a/../../y.tiff", &absolute],
         "inputs/s.tiff",
         "../i.tiff",
     );
     let path = dir.join("scene.darkroom");
-    internals::write_unchecked(&document, &path);
+    internals::write_unchecked(&fixture.document, &path);
     assert_eq!(
         paths_leaving_folder(&path).unwrap(),
         ["../i.tiff", "../x.tiff", "a/../../y.tiff"]

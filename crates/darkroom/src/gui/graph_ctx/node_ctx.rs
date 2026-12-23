@@ -17,6 +17,7 @@ use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeRunState};
 use crate::gui::theme::Theme;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::theme::hover::Hover;
+use crate::gui::widgets::format;
 
 /// One placed item of the graph pane, a graph node or a ghost node: its authoring record, its
 /// position in the paint stack, and what it declares. The leaf of the context chain.
@@ -125,9 +126,12 @@ impl<'a> NodeCtx<'a> {
         self.graph_ctx.theme()
     }
 
-    /// The node's title ([`Scope::title`](scenarium::Scope::title)).
+    /// What the node is called ([`format::node_name`]).
     pub(crate) fn name(self) -> &'a str {
-        self.graph_ctx.scope().title(self.node)
+        format::node_name(match self.ghost_node {
+            Some(ghost) => ghost.title(),
+            None => self.graph_ctx.scope().title(self.node),
+        })
     }
 
     /// The declaration's name, or for a ghost node why the load took it out. Shown by the
@@ -457,7 +461,8 @@ impl<'a> NodeCtx<'a> {
         let graphs = &self.graph_ctx.document().graphs;
         let graph = graphs.graph_at(failed.path())?;
         let node = graphs.graph(graph).find(failed.node_id())?;
-        Some(graphs.scope(self.graph_ctx.library(), graph).title(node))
+        let scope = graphs.scope(self.graph_ctx.library(), graph);
+        Some(format::node_name(scope.title(node)))
     }
 
     /// RAM this node's cached output holds, system and GPU; zero for a node that retains none.

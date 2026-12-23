@@ -114,7 +114,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
-                    Text::new(format::node_name(node.name()))
+                    Text::new(node.name())
                         .id(title_wid().with("text"))
                         .style(&support::title_text(ui, theme))
                         .text_wrap(TextWrap::Ellipsis)

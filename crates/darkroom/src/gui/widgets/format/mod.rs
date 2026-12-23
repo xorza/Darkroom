@@ -36,11 +36,12 @@ fn printed_integer_part(value: f64, precision: usize) -> u64 {
 /// The most characters a name's inline editor takes, a node's title or a compound's tab.
 pub(crate) const NAME_MAX_CHARS: usize = 32;
 
-/// What a node is called on every surface that names it — a viewer's tab and title, the
-/// inspector's title, a held inspector's tab: its title ([`Scope::title`]), or "Unnamed" for a
-/// node whose title is blank, so no surface reads blank and none invents a word of its own.
+/// What a node is called on every surface that names it, given its title ([`Scope::title`], or
+/// [`GhostNode::title`] for a ghost node): that title, or "Unnamed" for a blank one, so no surface
+/// reads blank and none invents a word of its own.
 ///
 /// [`Scope::title`]: scenarium::Scope::title
+/// [`GhostNode::title`]: scenarium::GhostNode::title
 pub(crate) const fn node_name(name: &str) -> &str {
     if name.is_empty() { "Unnamed" } else { name }
 }

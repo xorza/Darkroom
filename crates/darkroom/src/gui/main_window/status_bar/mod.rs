@@ -28,6 +28,7 @@ use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, GestureHint};
 use crate::gui::state::run_state::run_outcome::RunOutcome;
 use crate::gui::theme::Theme;
+use crate::gui::widgets::format;
 use crate::gui::widgets::format::bytes::Bytes;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
@@ -246,7 +247,7 @@ fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome)
     let Some(node) = graphs.graph(graph).find(cause.node_id()) else {
         return;
     };
-    let name = graphs.scope(ctx.library(), graph).title(node);
+    let name = format::node_name(graphs.scope(ctx.library(), graph).title(node));
     let text = fmt!(ui, "Show {name}");
     if Link::new(cause_link_wid(), text).show(ui, theme) {
         if let GraphId::Compound(compound) = graph {

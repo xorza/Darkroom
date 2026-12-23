@@ -4,8 +4,8 @@ use std::path::Path;
 
 use common::{TempDir, fs};
 use scenarium::{
-    Binding, ConstValue, DataType, FileKindId, FileMode, FuncId, InputDecl, InputPort, Library,
-    PortId, internals,
+    Binding, ConstValue, DataType, FileKindId, FileMode, FuncId, InputDecl, InputPort, PortId,
+    internals,
 };
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
@@ -17,7 +17,7 @@ use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{load, save, save_bundling};
 
 /// A document whose one node holds `path` on an input that reads a file; that input.
-fn reading(path: &str) -> (Document, InputPort) {
+fn reading(path: &str) -> (DocumentFixture, InputPort) {
     let reader = internals::stub_func(FuncId::unique(), "reader")
         .input(
             1,
@@ -38,7 +38,7 @@ fn reading(path: &str) -> (Document, InputPort) {
         .graphs
         .main_mut()
         .set_input_binding(port, Binding::Const(ConstValue::FsPath(path.to_string())));
-    (fixture.document, port)
+    (fixture, port)
 }
 
 fn path_of(document: &Document, port: InputPort) -> String {
@@ -60,11 +60,11 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     let dir = TempDir::new("darkroom-resources");
     let source = dir.join("frame.fits");
     fs::write(&source, b"pixels").unwrap();
-    let (document, port) = reading(source.to_str().unwrap());
+    let (DocumentFixture { document, library }, port) = reading(source.to_str().unwrap());
     let bundle = BTreeSet::from([source.to_str().unwrap().to_string()]);
     let archive = dir.join("export").join("scene.darkroomz");
     fs::create_dir_all(archive.parent().unwrap()).unwrap();
-    save_bundling(&document, &Library::default(), &archive, &bundle).unwrap();
+    save_bundling(&document, &library, &archive, &bundle).unwrap();
 
     let loaded = load(&archive).unwrap();
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
@@ -78,13 +78,7 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     assert!(fs::metadata(&unpacked).unwrap().permissions().readonly());
 
     let again = dir.join("elsewhere.darkroomz");
-    save(
-        &loaded.document,
-        &Library::default(),
-        &again,
-        SavedPaths::Relative,
-    )
-    .unwrap();
+    save(&loaded.document, &library, &again, SavedPaths::Relative).unwrap();
     fs::remove_file(&source).unwrap();
     fs::remove_dir_all(folder(&archive)).unwrap();
     let reloaded = load(&again).unwrap();
@@ -97,7 +91,7 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     assert_eq!(fs::read(moved).unwrap(), b"pixels");
 
     let plain = dir.join("plain.darkroom");
-    assert!(save_bundling(&document, &Library::default(), &plain, &bundle).is_err());
+    assert!(save_bundling(&document, &library, &plain, &bundle).is_err());
 }
 
 /// An entry an archive holds is unpacked only when it is a whole, regular file under
@@ -134,7 +128,7 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
         ),
     ];
     for (name, unpacks) in cases {
-        let (mut document, port) = reading(&name);
+        let (DocumentFixture { mut document, .. }, port) = reading(&name);
         let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
         let refused = unpack(&mut opened, &archive, &mut document);
         assert_eq!(refused.len(), usize::from(!unpacks), "{name}: {refused:?}");
@@ -158,7 +152,7 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
     let blocked = dir.join("blocked.darkroomz");
     fs::copy(&archive, &blocked).unwrap();
     fs::write(folder(&blocked), b"in the way").unwrap();
-    let (mut document, port) = reading(&good);
+    let (DocumentFixture { mut document, .. }, port) = reading(&good);
     let mut opened = ZipArchive::new(fs::open(&blocked).unwrap()).unwrap();
     let refused = unpack(&mut opened, &blocked, &mut document);
     assert!(

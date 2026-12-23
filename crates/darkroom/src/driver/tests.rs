@@ -8,17 +8,16 @@ use palantir::Action as PalantirAction;
 use palantir::{
     Image, LocateError, PlayError, PointerButton, Rect, ShortcutMods, SystemScale, WheelDelta,
 };
-use scenarium::{
-    Binding, ConstValue, GraphId, InputPort, InstancePath, Library, NodeId, PortId, ProgramId,
-};
+use scenarium::{Binding, ConstValue, GraphId, InputPort, InstancePath, NodeId, PortId, ProgramId};
 use tracing::{callsite, subscriber};
 
-use lens::DisplayStretch;
+use lens::{DisplayStretch, MlModelPaths};
 
 use crate::core::document::pane_kind::PaneKind;
 use crate::core::io::document as io_document;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::runtime_library::RuntimeLibrary;
 use crate::driver::action::{Action, Play};
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
@@ -913,7 +912,7 @@ fn a_save_writes_the_format_its_extension_names() {
     let path = dir.join("scene.darkroomz");
     io_document::save(
         &io_document::load(&fixture).unwrap().document,
-        &Library::default(),
+        RuntimeLibrary::new(&MlModelPaths::default()).cur(),
         &path,
         SavedPaths::Relative,
     )

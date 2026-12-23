@@ -64,12 +64,13 @@ fn a_missing_func_reads_as_a_deletable_ghost_node() {
     let known_id = graph.add(known);
     let mut fixture = DocumentFixture::with_library(graph, library);
     let ghost_id = fixture.add_ghost_node(ghost);
+    let nameless_id = fixture.add_ghost_node(DocumentFixture::missing_node());
 
     let fixture = GraphCtxFixture::over(fixture);
     let graph_ctx = fixture.graph_ctx();
 
     // An unresolvable node is not dropped: it stays selectable and deletable.
-    assert_eq!(graph_ctx.nodes().count(), 2, "every placed node resolves");
+    assert_eq!(graph_ctx.nodes().count(), 3, "every placed node resolves");
     let known_node = graph_ctx.node(known_id).unwrap();
     let ghost_node = graph_ctx.node(ghost_id).unwrap();
 
@@ -78,6 +79,8 @@ fn a_missing_func_reads_as_a_deletable_ghost_node() {
     assert_eq!(ghost_node.kind_label(), "missing func");
 
     assert_eq!(ghost_node.name(), "astro_to_image");
+    let nameless = graph_ctx.node(nameless_id).unwrap();
+    assert_eq!(nameless.name(), "Unnamed", "nothing saved a name for it");
     assert_eq!(ghost_node.inputs().len(), 0);
     assert_eq!(ghost_node.outputs().len(), 0);
     assert_eq!(ghost_node.port_count(PortKind::Input), 0);
@@ -207,10 +210,7 @@ fn a_node_shows_the_ghost_ports_its_ghosts_name() {
     let graph_ctx = fixture.graph_ctx();
     let node = graph_ctx.node(ghost).unwrap();
 
-    assert_eq!(
-        node.saved().map(|saved| saved.name.as_str()),
-        Some("Denoise")
-    );
+    assert_eq!(node.name(), "Denoise", "the title its func had");
     assert_eq!(
         rows(node.ghost_inputs()),
         [(

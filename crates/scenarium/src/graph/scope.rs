@@ -57,11 +57,16 @@ impl<'a> Scope<'a> {
     }
 
     /// What `node`'s title reads: its own name, else its declaration's, as Blender's group node
-    /// does; empty for a node that resolves to nothing here.
+    /// does.
+    ///
+    /// # Panics
+    ///
+    /// If the node has no name of its own and this scope does not resolve it, as [`Self::decl`]. A
+    /// ghost node's title is [`GhostNode::title`](crate::GhostNode::title).
     pub fn title(self, node: &'a Node) -> &'a str {
         match &node.name {
             Some(name) => name,
-            None => self.resolve(node).map_or("", NodeDecl::name),
+            None => self.decl(node).name(),
         }
     }
 

@@ -719,7 +719,7 @@ fn wiring_the_library_refuses_is_removed_at_load() {
         wire(&mut graph);
         document::save(
             &Document::from(GraphSet::from(graph)),
-            &Library::default(),
+            &library,
             &path,
             SavedPaths::Relative,
         )
@@ -828,7 +828,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
         graph.set_input_binding(alpha, Binding::Const(ConstValue::Float(value)));
         document::save(
             &Document::from(GraphSet::from(graph)),
-            &Library::default(),
+            &library,
             &path,
             SavedPaths::Relative,
         )
@@ -903,7 +903,7 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
             Binding::Const(ConstValue::FsPath(value.to_string())),
         );
     }
-    document::save(&document, &Library::default(), &path, SavedPaths::Relative).unwrap();
+    document::save(&document, library.cur(), &path, SavedPaths::Relative).unwrap();
 
     let loaded = OpenDocument::load(path, library.cur()).unwrap();
 
@@ -1037,13 +1037,15 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
     assert!(!loaded.open.dirty, "a type kept as written is no change");
 
     let ghost = NodeId::from_u128(9);
+    let gone = internals::stub_func(FuncId::from_u128(99), "gone").build();
     let slot = document.slot_mut(GraphId::Compound(id));
-    slot.graph
-        .insert(ghost, internals::unresolved_node(FuncId::from_u128(99)));
+    slot.graph.insert(ghost, Node::from(&gone));
     slot.view
         .node_placements
         .insert(ghost, NodePlacement::default());
-    document::save(&document, &Library::default(), &path, SavedPaths::Relative).unwrap();
+    let mut holding = Library::default();
+    holding.add(gone);
+    document::save(&document, &holding, &path, SavedPaths::Relative).unwrap();
     let loaded = OpenDocument::load(path, &Library::default()).unwrap();
     assert_eq!(
         loaded.report.repairs,

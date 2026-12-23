@@ -8,6 +8,7 @@ use palantir::{
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::theme::Theme;
+use crate::gui::widgets::format;
 use crate::gui::widgets::support;
 
 /// The most the port list shows before it scrolls, in logical px.
@@ -41,7 +42,8 @@ impl ReplaceDialog {
         let plan = &self.plan;
         let title = ui.fmt(format_args!(
             "Replace \u{201c}{}\u{201d} with {}",
-            plan.from_name, plan.to_name
+            format::node_name(&plan.from_name),
+            plan.to_name
         ));
         let resp = Modal::new()
             .id(WidgetId::from_hash("darkroom.replace.modal"))
@@ -163,22 +165,41 @@ mod tests {
     use crate::gui::app::replace_dialog::{ReplaceChoice, ReplaceDialog, replace_wid};
     use crate::gui::theme::Theme;
 
-    /// The dialog stays up until a button: Replace reports the replace it confirms.
-    #[test]
-    fn the_replace_button_confirms_the_plan() {
-        let dialog = ReplaceDialog::new(ReplacePlan {
+    fn replacing(from_name: &str) -> ReplaceDialog {
+        ReplaceDialog::new(ReplacePlan {
             graph: GraphId::Main,
             node_id: NodeId::from_u128(1),
             with: Node::instance(CompoundId::from_u128(2)),
             remap: NodeRemap::default(),
-            from_name: "Denoise".to_owned(),
+            from_name: from_name.to_owned(),
             to_name: "Median".to_owned(),
             ports: vec![PlannedPort {
                 side: PortSide::Input,
                 name: "Image".to_owned(),
                 to: Some("Image".to_owned()),
             }],
-        });
+        })
+    }
+
+    /// The title names the node by its title, and a ghost node nothing saved a name for "Unnamed".
+    #[test]
+    fn the_title_names_the_node_it_replaces() {
+        let theme = Theme::new(ColorScheme::Dark);
+        for (from_name, shown) in [("Denoise", "Denoise"), ("", "Unnamed")] {
+            let dialog = replacing(from_name);
+            let mut h = Harness::new(UVec2::new(900, 700));
+            h.prime(2, |ui| {
+                dialog.record(ui, &theme);
+            });
+            let title = format!("Replace \u{201c}{shown}\u{201d} with Median");
+            assert!(!h.widgets(Some(&title)).is_empty(), "{title}");
+        }
+    }
+
+    /// The dialog stays up until a button: Replace reports the replace it confirms.
+    #[test]
+    fn the_replace_button_confirms_the_plan() {
+        let dialog = replacing("Denoise");
         let theme = Theme::new(ColorScheme::Dark);
         let mut h = Harness::new(UVec2::new(900, 700));
         let choice = h.frame_value(|ui| dialog.record(ui, &theme));

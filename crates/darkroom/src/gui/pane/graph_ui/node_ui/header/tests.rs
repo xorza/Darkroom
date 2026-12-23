@@ -1,10 +1,14 @@
 use glam::{UVec2, Vec2};
 use palantir::{EditableLabel, PointerButton};
-use scenarium::{CacheMode, Keep, NodeAddr, NodeId, PortId, TriggerPort};
+use scenarium::{
+    CacheMode, DetachReason, GhostNode, Keep, NodeAddr, NodeId, PortId, SavedDecl, TriggerPort,
+    Unresolved,
+};
 use scenarium::{GraphId, internals::test_graph::TestGraph};
 use std::mem;
 use std::sync::Arc;
 
+use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
@@ -49,6 +53,46 @@ fn the_header_is_one_row_of_run_title_cache_and_inspect() {
         body.max().x - 2.0,
         "the inspect button ends the row"
     );
+}
+
+/// A ghost node with no name of its own is titled by its func's saved name, and one nothing saved
+/// a name for reads "Unnamed".
+#[test]
+fn a_ghost_nodes_title_is_the_name_it_saved() {
+    let mut fixture = DocumentFixture::default();
+    let ghosts = [(Some("Denoise"), "Denoise"), (None, "Unnamed")].map(|(saved, title)| {
+        let node_id = NodeId::unique();
+        fixture.document.graphs.main_mut().insert_ghost_node(
+            node_id,
+            GhostNode {
+                node: DocumentFixture::missing_node(),
+                reason: DetachReason::Unresolved(Unresolved::MissingFunc),
+                saved: saved.map(|name| SavedDecl {
+                    name: name.to_owned(),
+                    ..SavedDecl::default()
+                }),
+            },
+        );
+        let placements = &mut fixture.document.main_view.node_placements;
+        let slot = placements.len();
+        let pos = Vec2::new(40.0 + slot as f32 * 220.0, 40.0);
+        placements.insert(
+            node_id,
+            NodePlacement {
+                pos,
+                z: slot as u32,
+            },
+        );
+        (node_id, title)
+    });
+    let mut h = CanvasHarness::shaping_text(fixture, SURFACE);
+    h.prime(2);
+    let widgets = h.ui.widgets(None);
+    for (node_id, title) in ghosts {
+        let id = wid::rename(GraphId::Main, node_id);
+        let shown = widgets.iter().find(|widget| widget.id == id);
+        assert_eq!(shown.expect("the title records").text, title);
+    }
 }
 
 /// A node's own trigger hangs on its left edge at the header's middle, as an input port's circle
