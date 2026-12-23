@@ -2,6 +2,7 @@
 
 use crate::calibration::calibration_outcome::CalibrationOutcome;
 use crate::frame::admitted::Admitted;
+use crate::image::cfa::mosaic_plane::MosaicPlane;
 use crate::ingest::parked_image::ParkedImage;
 use crate::star_detection::star::Star;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
@@ -17,6 +18,8 @@ pub(super) struct DetectedLight<I = ParkedImage> {
     pub(super) detection: DetectionDiagnostics,
     /// What the light's calibration checked, for one the run calibrated.
     pub(super) calibration: Option<CalibrationOutcome>,
+    /// The mosaic it was demosaiced from, where the run drizzles it.
+    pub(super) mosaic: Option<ParkedImage<MosaicPlane>>,
 }
 
 impl<I> DetectedLight<I> {
@@ -31,6 +34,7 @@ impl<I> DetectedLight<I> {
             admitted,
             detection,
             calibration,
+            mosaic,
         } = self;
         Ok(DetectedLight {
             image: place(image)?,
@@ -38,6 +42,7 @@ impl<I> DetectedLight<I> {
             admitted,
             detection,
             calibration,
+            mosaic,
         })
     }
 }

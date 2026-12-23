@@ -21,15 +21,16 @@ use crate::io::error::WriteError;
 use crate::io::load_ctx::LoadCtx;
 use crate::stack_product::coverage::Coverage;
 use crate::stack_product::fits::error::ProductError;
+use crate::stack_product::quality_planes::QualityPlanes;
 use crate::stack_product::run_report::RunReport;
 use crate::stack_product::weight_plane::WeightPlane;
 
 /// A stacked science product, of a statistical combine or of a drizzle.
 ///
 /// A drizzle's samples are its drops, each of one input pixel, weighted by the area it shares with
-/// the output pixel. Each plane is `Some` only when requested (see [`QualityPlanes`](crate::QualityPlanes)) and producible. The
-/// weight, inverse variance and dispersion are per channel for a color product, because rejection
-/// can keep different samples in each channel, and shared for a monochrome one.
+/// the output pixel. Each plane is `Some` only when requested (see [`QualityPlanes`]) and
+/// producible. The weight, inverse variance and dispersion are per channel for a color product,
+/// because rejection can keep different samples in each channel, and shared for a monochrome one.
 #[derive(Debug)]
 pub struct StackProduct {
     pub image: LinearImage,
@@ -142,6 +143,23 @@ impl StackProduct {
     /// and `DISPERSION`.
     pub fn write_fits(&self, path: impl AsRef<Path>) -> Result<(), WriteError> {
         fits::save(path.as_ref(), self)
+    }
+
+    /// Drop each plane `planes` does not ask for, and what the report says of it.
+    pub(crate) fn keep(&mut self, planes: QualityPlanes) {
+        if !planes.coverage {
+            self.coverage = None;
+        }
+        if !planes.weight {
+            self.weight = None;
+        }
+        if !planes.inverse_variance {
+            self.inverse_variance = None;
+            self.report.combine.variance_bg_only = false;
+        }
+        if !planes.dispersion {
+            self.dispersion = None;
+        }
     }
 
     /// Hold every pixel of each channel that `empty(channel, idx)` names at `fill_value`, and each

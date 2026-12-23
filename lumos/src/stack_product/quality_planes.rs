@@ -45,6 +45,16 @@ impl QualityPlanes {
         ..Self::IMAGE_ONLY
     };
 
+    /// Every plane either asks for.
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self {
+            coverage: self.coverage || other.coverage,
+            weight: self.weight || other.weight,
+            inverse_variance: self.inverse_variance || other.inverse_variance,
+            dispersion: self.dispersion || other.dispersion,
+        }
+    }
+
     /// Image-sized planes a combine keeps resident per output channel: the combined pixels plus
     /// the weight, inverse variance and dispersion asked for.
     const fn resident_planes_per_channel(self) -> usize {

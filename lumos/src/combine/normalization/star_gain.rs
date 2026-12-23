@@ -31,8 +31,10 @@ struct LogRatio {
 
 impl StarGain {
     /// One a channel, from the stars `registration` matched between `reference` and `frame`;
-    /// `None` when a channel has fewer than [`MIN_PAIRS`], so a frame's channels never mix this
-    /// gain with another's.
+    /// `None` when no channel has [`MIN_PAIRS`]. A channel with fewer takes the gain of the
+    /// channel that measured its own best: the exposure and the haze are the frame's, and the air
+    /// tells its colors apart by far less than a guess of 1 or a few bright pixels miss it by. So a
+    /// frame's channels never mix this gain with another's.
     ///
     /// A warp keeps a star's surface brightness, not its flux: a pixel of the reference is `|J|`
     /// of the frame's, `J` the warp's Jacobian, so the warped star holds `F_frame/|J|`.
@@ -51,7 +53,7 @@ impl StarGain {
         };
         let channels = pairs().next()?.0.len();
         let mut ratios = Vec::with_capacity(registration.matches().len());
-        (0..channels)
+        let measured: ArrayVec<Option<Self>, 3> = (0..channels)
             .map(|channel| {
                 ratios.clear();
                 ratios.extend(pairs().filter_map(|(theirs, ours, area)| {
@@ -59,7 +61,13 @@ impl StarGain {
                 }));
                 Self::of_ratios(&mut ratios)
             })
-            .collect()
+            .collect();
+        let best = measured
+            .iter()
+            .flatten()
+            .copied()
+            .min_by(|a, b| a.relative_error.total_cmp(&b.relative_error))?;
+        Some(measured.iter().map(|own| own.unwrap_or(best)).collect())
     }
 
     /// The gain of `ratios`: their median, each weighed by the inverse of its scatter, which is the
@@ -275,19 +283,36 @@ mod tests {
         }
     }
 
-    /// Ten pairs give a gain and nine none; and none does a frame whose noise leaves one channel's
-    /// stars under SNR 20: a flux of 4 to 8 at 0.1 over the 0.0047 of the others' is at most 170,
-    /// and at 0.01 at most 17.
+    /// Ten pairs give a gain and nine none.
     #[test]
     fn too_few_measured_pairs_give_no_gain() {
         assert!(gains(REFERENCE, 10).is_some());
         assert!(gains(REFERENCE, 9).is_none());
-        let dimmed = |blue: f32| Exposure {
-            transparencies: [1.0, 1.0, blue],
-            ..REFERENCE
+    }
+
+    /// A channel whose noise leaves its stars under SNR 20 takes the gain of the channel that
+    /// measured its own best: a flux of 4 to 8 at 0.1 over the 0.0047 of the others' is at most
+    /// 170, and measures its own, and at 0.01 at most 17. Green, at half red's flux over the same
+    /// noise, measures its own worse than red. With no channel measured there is no gain.
+    #[test]
+    fn a_channel_without_measured_stars_takes_the_best_measured_gain() {
+        let seen = |transparencies| {
+            gains(
+                Exposure {
+                    transparencies,
+                    ..REFERENCE
+                },
+                20,
+            )
         };
-        assert!(gains(dimmed(0.1), 20).is_some());
-        assert!(gains(dimmed(0.01), 20).is_none());
+        let own = seen([0.8, 0.4, 0.1]).unwrap();
+        assert_ne!(own[2], own[0]);
+        assert_ne!(own[2], own[1]);
+        let borrowed = seen([0.8, 0.4, 0.01]).unwrap();
+        assert!(borrowed[0].relative_error < borrowed[1].relative_error);
+        assert_eq!(borrowed[..2], own[..2]);
+        assert_eq!(borrowed[2], borrowed[0]);
+        assert!(seen([0.01; 3]).is_none());
     }
 
     /// Eleven logarithms from −0.05 to 0.05, the last a star so bright its own noise is a

@@ -6,8 +6,9 @@ use std::borrow::Cow;
 use common::{Buffer2, Libm, Rng, TempDir, USize2};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
-    CFA_EXTENSIONS, CfaImage, CfaType, Denoise, ExtractBg, Hdr, ImageMetadata, LinearImage,
-    LocalContrast, PREVIEW_IMAGE_EXTENSIONS, SigmaThreshold, SourceProvenance,
+    CFA_EXTENSIONS, CfaImage, CfaType, Denoise, DrizzleScale, ExtractBg, Hdr, ImageMetadata,
+    LinearImage, LocalContrast, PREVIEW_IMAGE_EXTENSIONS, Pixfrac, SigmaThreshold,
+    SourceProvenance,
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
@@ -297,8 +298,10 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Combine",
                 "Reference",
                 "Sensor",
+                "Drizzle Scale",
+                "Drop Size",
             ],
-            &["Image", "Coverage", "Weight"],
+            &["Image", "Coverage", "Weight", "Drizzled"],
         ),
         ("Extract Background", &["Image", "Mode"], &["Image"]),
         (
@@ -378,6 +381,14 @@ fn astro_nodes_are_registered_with_their_ports() {
     assert!(!stack.inputs()[1].required, "masters are optional");
     assert!(!stack.inputs()[5].required);
     assert_eq!(stack.inputs()[5].default_value, None);
+    assert_eq!(
+        stack.inputs()[7].default_value,
+        Some(ConstValue::Float(DrizzleScale::DEFAULT.get()))
+    );
+    assert_eq!(
+        stack.inputs()[8].default_value,
+        Some(ConstValue::Float(Pixfrac::DEFAULT.get()))
+    );
 
     // No model is set by default, so the model input declares no default; a set one is the
     // default of its node alone.
@@ -411,7 +422,8 @@ fn astro_nodes_are_registered_with_their_ports() {
 
 /// Three mono lights: a field of 12 stars, the same field 3 px right and 2 px down, and a
 /// blank. The run says the two are stacked, and one warning names the blank and why registration
-/// refused it; no masters are wired, so nothing is said of a calibration.
+/// refused it; no masters are wired, so nothing is said of a calibration. The stack is of the
+/// lights' size, and the drizzled image, at the default scale, twice it a side.
 #[tokio::test]
 async fn a_run_names_each_light_it_leaves_out() {
     let dir = TempDir::new("lens-stack-log");
@@ -479,7 +491,12 @@ async fn a_run_names_each_light_it_leaves_out() {
     let mut node = FuncInvoker::default();
     node.ctx_mut()
         .set_cur_program(ProgramId::from(NodeId::unique()));
-    node.call(stack, inputs).await.unwrap();
+    let outputs = node.call(stack, inputs).await.unwrap();
+    let side = |output: usize| {
+        let image = outputs[output].as_custom::<Image>().unwrap();
+        image.desc().width()
+    };
+    assert_eq!([side(0), side(3)], [256, 512]);
     let logs: Vec<(LogLevel, &str)> = node
         .logs()
         .iter()

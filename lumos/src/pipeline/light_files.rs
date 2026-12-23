@@ -9,6 +9,7 @@ use crate::calibration::cosmic_ray;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_storage::RunStorage;
+use crate::frame_store::storage_tier::StorageTier;
 use crate::ingest::file_set::{FileSet, FilesPeek};
 use crate::ingest::ingest_run::IngestRun;
 use crate::io::decoder::cfa_decoder::CfaDecoder;
@@ -101,6 +102,7 @@ impl<'a> LightFiles<'a> {
             Self::Linear(files) => {
                 let peek = files.peek(&run.ctx)?;
                 return Ok(LightShape {
+                    keeps_planes: self.keeps_planes(),
                     kept_write_bytes: peek.kept_write_bytes(),
                     peeked_bytes: peek.held_bytes,
                     gains_bytes: peek.gains_bytes,
@@ -142,17 +144,22 @@ impl<'a> LightFiles<'a> {
             peeked_bytes: peek.held_bytes,
             gains_bytes: peek.gains_bytes,
             kept_write_bytes: peek.kept_write_bytes(),
+            mosaic: cfa_type.mosaic(),
+            keeps_planes: false,
+            drizzle: None,
         })
     }
 
     /// Load light `idx` and make it ready: a mosaic calibrated by the masters, cleaned of cosmic
     /// rays when asked, and demosaiced, which the decode cache keeps no planes of; a linear image
-    /// as it decodes, with its planes where the cache keeps them.
+    /// as it decodes, with its planes where the cache keeps them. A mosaic waits in the tier of
+    /// `drizzled` too, where the run drizzles it.
     pub(super) fn prepare(
         &self,
         idx: usize,
         ctx: &LoadCtx,
         cosmic_ray: &mut CosmicRayDetector,
+        drizzled: Option<&StorageTier>,
     ) -> Result<PreparedLight, AlignStackError> {
         match self {
             Self::Calibrate { files, mosaic } => mosaic.prepare(
@@ -161,12 +168,10 @@ impl<'a> LightFiles<'a> {
                     path: files.path(idx),
                     ctx,
                     cosmic_ray,
+                    drizzled,
                 },
             ),
-            Self::Linear(files) => Ok(PreparedLight {
-                loaded: files.decode(idx, ctx)?,
-                calibration: None,
-            }),
+            Self::Linear(files) => Ok(PreparedLight::read(files.decode(idx, ctx)?)),
         }
     }
 }

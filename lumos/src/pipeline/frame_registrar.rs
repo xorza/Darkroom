@@ -11,6 +11,7 @@ use crate::combine::normalization::fit_scratch::FitScratch;
 use crate::combine::normalization::fit_side::FitSide;
 use crate::combine::normalization::pair_fit::{Fitted, PairFit};
 use crate::combine::normalization::star_gain::StarGain;
+use crate::drizzle::drop_source::DropSource;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_norm::FrameNorm;
 use crate::frame_store::storage_tier::{StorageTier, Stored};
@@ -46,10 +47,15 @@ pub(super) struct FrameRegistrar<'a> {
 
 #[derive(Debug)]
 pub(super) enum Parked {
-    Reference(StoredFrame),
+    Reference {
+        frame: StoredFrame,
+        /// What the light is drizzled from, in a run that drizzles.
+        source: Option<DropSource>,
+    },
     /// Registered and warped: its warped frame, and the fit it was warped by.
     Registered {
         frame: StoredFrame,
+        source: Option<DropSource>,
         warp: Box<WarpTransform>,
         inliers: usize,
         rms_error: f64,
@@ -98,7 +104,8 @@ impl<'a> FrameRegistrar<'a> {
         let norm = self
             .kind
             .map(|_| FrameNorm::identity(self.desc.channel_count()));
-        Ok(self.reference.park(self.tier, norm)?)
+        let drizzles = self.run.drizzle.is_some();
+        Ok(self.reference.park(self.tier, norm, drizzles)?)
     }
 
     /// The norm of `warped`, the light at `idx` admitted as `admitted`, onto the reference, its
@@ -139,7 +146,7 @@ impl<'a> FrameRegistrar<'a> {
         &self,
         warped: &mut Option<WarpResult>,
         idx: usize,
-        light: DetectedLight,
+        light: DetectedLight<impl Into<HeldImage>>,
         aligned: Aligned,
     ) -> Result<ParkedLight, AlignStackError> {
         if self.run.cancel().is_cancelled() {
@@ -151,6 +158,7 @@ impl<'a> FrameRegistrar<'a> {
             admitted,
             detection,
             calibration,
+            mosaic,
         } = light;
         let median_fwhm = detection.median_fwhm.filter(|&fwhm| fwhm > 0.0);
         let done = |parked: Parked| ParkedLight {
@@ -180,13 +188,14 @@ impl<'a> FrameRegistrar<'a> {
         );
         let inliers = registration.matches().len();
         let rms_error = registration.rms_error_px();
-        let image = image.into_resident();
+        let held: HeldImage = image.into();
+        let image = &held.image;
         let gains = self
             .reference
             .photometry()
             .zip(median_fwhm)
             .and_then(|(reference, fwhm)| {
-                let light = StarPhotometry::measure(&image, &admitted.stats, &stars, fwhm);
+                let light = StarPhotometry::measure(image, &admitted.stats, &stars, fwhm);
                 StarGain::of(reference, &light, &registration)
             });
         let warp = registration.into_warp();
@@ -198,8 +207,14 @@ impl<'a> FrameRegistrar<'a> {
             transform: &warp,
             params: self.run.config.warp,
         };
-        result.warp_into(&SourceImage::of(&image), job, &self.scratch);
-        drop(image);
+        result.warp_into(&SourceImage::of(image), job, &self.scratch);
+        // A light no drizzle reads again leaves the memory, and the disk, before its warp is stored.
+        let source = self.run.drizzle.map(|_| {
+            mosaic.map_or_else(
+                || DropSource::Linear(held.into_parked()),
+                DropSource::Mosaic,
+            )
+        });
         let norm = self.norm(idx, &result, &admitted, gains.as_deref())?;
         let Stored { frame, returned } = self.tier.store(result, admitted, SetKind::Registered)?;
         let frame = StoredFrame {
@@ -210,6 +225,7 @@ impl<'a> FrameRegistrar<'a> {
         *warped = returned;
         Ok(done(Parked::Registered {
             frame,
+            source,
             warp: Box::new(warp),
             inliers,
             rms_error,

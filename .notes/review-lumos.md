@@ -667,6 +667,11 @@ can keep it without importing `combine`; `combine` already comes after `registra
   cannot fail: the size of the output is checked by `DrizzleGeometry` before the first frame is read. `drizzle_run.rs` stays, as the body of the four
   entries.
 - Batch 12, the frames that reached a pixel are counted in `f32`, not `u32`: exact to 2²⁴ frames, and the plane then is the coverage's own.
+- Batch 12, `CheckedDrizzle` and `PlannedDrizzle`: the registered run and the four entries share one checked configuration and one priced plan,
+  and what a light drops from is a `DropSource`, linear or a mosaic, beside its stored frame. Lights whose mosaics start at different phases drizzle together.
+- Batch 12, `StarGain`: a channel with under ten matched stars takes the gain of the best measured channel of the light. Red-only stars, as
+  behind an Hα filter, sent the whole light to the ratio of bright pixels, which moved the drizzled flux by up to 9 %. The test of 30 dithers runs without
+  normalization, whose scale is that of one light and known no better than its gain; there the flux holds within 0.13 %.
 
 ## Declined
 
@@ -682,10 +687,8 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 
 `drizzle`, `combine`, `frame`, `frame_store`, `pipeline`. Needs 3, 8 and 11.
 
-- [ ] `AlignStackConfig::drizzle`: each calibrated light is parked and drizzled after the combine, a mosaic by colour. The registered product comes back beside it. `Stack Lights` gains a "Drizzled" output, whose reader turns the stage on, and an input for scale and drop size. Tests: RAW lights through the run against the same warps by hand; Hα-only stars over 30 dithers within 1 %.
 - [ ] `output_band.rs`: a drop at pixfrac < 1 maps four corners of its own. Where the map is not affine, shrink the shared lattice's: 1.9 times faster with SIP. An affine map keeps its own corners, as the lattice makes it 15 to 30 % slower. Test: corners within 1e-9 px of the direct ones for an affine map.
 - [ ] `drop_quad/mod.rs`: eight overlaps at once, kept only if the whole scatter gains. Not measured.
-- [ ] Drop the item from `.notes/TODO.md`.
 
 ## Batch 13: ops after the stack
 

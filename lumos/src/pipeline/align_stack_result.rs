@@ -9,6 +9,9 @@ use crate::star_detection::star_detector::detection_result::DetectionDiagnostics
 #[derive(Debug)]
 pub struct AlignStackResult {
     pub product: StackProduct,
+    /// The drizzle of the same lights, when [`AlignStackConfig::drizzle`](crate::AlignStackConfig)
+    /// asks for one.
+    pub drizzled: Option<StackProduct>,
     lights: Vec<LightOutcome>,
 }
 
@@ -20,13 +23,21 @@ pub struct LightOutcome {
 }
 
 impl AlignStackResult {
-    pub(crate) fn new(product: StackProduct, lights: Vec<LightOutcome>) -> Self {
+    pub(crate) fn new(
+        product: StackProduct,
+        drizzled: Option<StackProduct>,
+        lights: Vec<LightOutcome>,
+    ) -> Self {
         let references = lights
             .iter()
             .filter(|light| matches!(light.registration, FrameRegistration::Reference))
             .count();
         assert_eq!(references, 1, "a registered stack has one reference");
-        Self { product, lights }
+        Self {
+            product,
+            drizzled,
+            lights,
+        }
     }
 
     /// What became of each light, in input order — every light detected on, those registration

@@ -5,7 +5,8 @@ use arrayvec::ArrayVec;
 use crate::memory::budget::Budget;
 use crate::memory::stage::{Placement, Stage, Units, Width};
 
-const MAX_STAGES: usize = 4;
+/// The most stages a run has.
+pub(crate) const MAX_STAGES: usize = 4;
 
 /// The tier one run keeps its frames in, and how wide each of its stages runs under its budget:
 /// the one rule every entry decides with.

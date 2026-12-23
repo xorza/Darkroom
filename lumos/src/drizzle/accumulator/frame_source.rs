@@ -12,6 +12,7 @@ use crate::drizzle::accumulator::band_scan::BandScan;
 use crate::drizzle::accumulator::drop_quad::DropQuad;
 use crate::drizzle::accumulator::input_map::{InputMap, OutputRect};
 use crate::drizzle::accumulator::kernel_plan::DropReach;
+use crate::drizzle::deposit::Deposit;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::outlier_mask::OutlierMask;
@@ -121,15 +122,14 @@ impl<'a> FrameSource<'a> {
         geometry: DrizzleGeometry,
         variances: bool,
     ) -> Self {
-        let DrizzleGeometry { deposit, grid, .. } = geometry;
         let image = &frame.source;
         let desc = image.desc();
-        let extent = grid.extent(desc.size());
+        let extent = geometry.grid.extent(desc.size());
         Self {
             planes: (0..desc.channel_count())
                 .map(|channel| image.channel(channel).pixels())
                 .collect(),
-            mosaic: deposit.mosaic(),
+            mosaic: Deposit::of(image).mosaic(),
             slots: take
                 .terms
                 .slots
@@ -142,7 +142,7 @@ impl<'a> FrameSource<'a> {
                 .collect(),
             flat_gain: image.flat_gain(),
             size: desc.size(),
-            map: InputMap::new(&frame.warp, grid.reference_map()),
+            map: InputMap::new(&frame.warp, geometry.grid.reference_map()),
             pixel_weights: frame.pixel_weight_map.as_ref().map(Buffer2::pixels),
             flags: image.flags(),
             mask: take.mask,

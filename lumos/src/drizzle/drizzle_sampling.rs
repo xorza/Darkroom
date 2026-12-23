@@ -91,13 +91,15 @@ impl Default for DrizzleSampling {
     fn default() -> Self {
         Self::Drops {
             shape: DropShape::Square,
-            scale: DrizzleScale(2.0),
-            pixfrac: Pixfrac(0.8),
+            scale: DrizzleScale::DEFAULT,
+            pixfrac: Pixfrac::DEFAULT,
         }
     }
 }
 
 impl DrizzleScale {
+    pub const DEFAULT: Self = Self(2.0);
+
     /// The scale `scale`. Panics when [`Self::checked`] refuses it.
     pub fn new(scale: f64) -> Self {
         Self::checked(scale).unwrap_or_else(|invalid| panic!("{invalid}"))
@@ -116,6 +118,8 @@ impl DrizzleScale {
 }
 
 impl Pixfrac {
+    pub const DEFAULT: Self = Self(0.8);
+
     /// The pixel fraction `pixfrac`. Panics when [`Self::checked`] refuses it.
     pub fn new(pixfrac: f64) -> Self {
         Self::checked(pixfrac).unwrap_or_else(|invalid| panic!("{invalid}"))

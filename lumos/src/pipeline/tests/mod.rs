@@ -1,3 +1,5 @@
+mod drizzled;
+
 use common::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

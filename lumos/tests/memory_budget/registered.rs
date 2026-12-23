@@ -3,8 +3,8 @@
 //! `AlignStackConfig::align_stack_images`.
 
 use lumos::{
-    AlignStackConfig, CalibratedLights, CalibrationMasters, CosmicRayConfig, LinearImage,
-    ProgressMonitor, Reference, RunReport,
+    AlignStackConfig, CalibratedLights, CalibrationMasters, CosmicRayConfig, DrizzleConfig,
+    LinearImage, ProgressMonitor, Reference, RunReport,
 };
 
 use crate::alone::alone;
@@ -65,6 +65,7 @@ impl Mosaics<'_> {
             lights,
             "{label}: every light registers"
         );
+        assert_eq!(result.drizzled.is_some(), config.drizzle.is_some());
         budget.assert_held(label, run.peak_bytes, &result.product.report);
         result.product.report
     }
@@ -142,6 +143,42 @@ fn a_spilled_run_with_a_named_reference_stays_within_its_budget() {
             }
         );
     });
+}
+
+/// A run that drizzles its mosaics keeps each beside its light, on the disk where it spills, and
+/// holds the sums of an output twice a light's side beside the stack: the largest step of the run,
+/// and more than the budgets above.
+#[test]
+fn a_run_that_drizzles_stays_within_its_budget() {
+    let config = AlignStackConfig {
+        drizzle: Some(DrizzleConfig::default()),
+        ..AlignStackConfig::default()
+    };
+    for (label, budget, spilled) in [
+        ("drizzled, spilled", Budget::mib(9), LIGHTS as u64),
+        ("drizzled, resident", Budget::mib(48), 0),
+    ] {
+        alone(|| {
+            let report = Mosaics {
+                label,
+                side: SIDE,
+                lights: LIGHTS,
+                budget,
+                config: &config,
+                masters: &CalibrationMasters::default(),
+                cosmic_ray: None,
+            }
+            .report();
+            assert_eq!(
+                Tiering::of(&report),
+                Tiering {
+                    parked_lights: spilled,
+                    spilled_frames: spilled,
+                    overcommit_bytes: 0,
+                }
+            );
+        });
+    }
 }
 
 /// The cosmic-ray pass over each mosaic holds its masks and its scratch beside the mosaic: two

@@ -7,6 +7,7 @@ use crate::calibration::error::CalibrationError;
 use crate::combine::error::StackError;
 use crate::error::{Cancelled, InvalidConfigField};
 use crate::frame_store::error::FrameStoreError;
+use crate::image::error::FrameDescError;
 use crate::ingest::error::{AdmissionError, FrameLoadError};
 use crate::io::error::{ImageError, LoadError};
 use crate::registration::error::RegistrationError;
@@ -60,6 +61,8 @@ pub enum AlignStackError {
     Admission(AdmissionError),
     #[error(transparent)]
     Stack(StackError),
+    #[error("drizzle output grid")]
+    DrizzledSize(#[from] FrameDescError),
 }
 
 /// Why an [`AlignStackConfig`](crate::AlignStackConfig) cannot run over its lights: a stage's
@@ -74,6 +77,8 @@ pub enum AlignStackConfigError {
     CosmicRay(InvalidConfigField),
     #[error("combine: {0}")]
     Stack(InvalidConfigField),
+    #[error("drizzle: {0}")]
+    Drizzle(InvalidConfigField),
     #[error("reference index {idx} out of range ({count} frames)")]
     ReferenceOutOfRange { idx: usize, count: usize },
 }

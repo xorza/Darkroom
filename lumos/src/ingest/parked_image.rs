@@ -23,6 +23,20 @@ pub(crate) enum ParkedImage<S: Samples = PlanarImage> {
     },
 }
 
+impl<S: Samples + Clone> ParkedImage<S> {
+    /// A second `frame`, kept until a later stage beside what becomes of the first: in RAM on a
+    /// resident tier, else written to the scratch.
+    pub(crate) fn copied(tier: &StorageTier, frame: &Frame<S>) -> Result<Self, FrameStoreError> {
+        Ok(match tier.scratch() {
+            None => Self::Resident(frame.clone()),
+            Some(scratch) => Self::Spilled {
+                pattern: frame.pattern(),
+                stored: StoredImage::write(frame, frame.flags(), scratch)?,
+            },
+        })
+    }
+}
+
 impl<S: Samples> ParkedImage<S> {
     /// `frame` kept until a later stage: where it lies on a resident tier; on one that spills, in
     /// the planes the decode cache keeps of it, when it keeps any, else written to the scratch.

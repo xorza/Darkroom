@@ -6,11 +6,12 @@ use std::path::Path;
 use common::ErrorChain;
 use lumos::{
     AlignStackConfig, AlignStackResult, CalibratedLights, CalibrationMasters, CalibrationReport,
-    FrameRegistration, LinearImage, ProgressMonitor, QualityPlanes, Reference,
+    DrizzleConfig, DrizzleSampling, DrizzleScale, DropShape, FrameRegistration, LinearImage,
+    Pixfrac, ProgressMonitor, QualityPlanes, Reference,
 };
 use scenarium::async_lambda;
 use scenarium::{
-    DataType, DynamicValue, Func, FuncId, InputDecl, IntSpan, Invocation, InvokeError,
+    DataType, DynamicValue, FloatSpan, Func, FuncId, InputDecl, IntSpan, Invocation, InvokeError,
     InvokeResult, LibraryBuilder, OutputDecl, OutputDemand,
 };
 
@@ -26,6 +27,13 @@ const STACK_LIGHTS_FUNC_ID: FuncId = FuncId::literal("b02f5c42-7bda-48f6-81dd-81
 
 /// The input the reference frame index arrives on.
 const REFERENCE: usize = 5;
+
+/// The inputs the drizzle's scale and drop size arrive on.
+const DRIZZLE_SCALE: usize = 7;
+const DROP_SIZE: usize = 8;
+
+/// The output the drizzled image leaves by.
+const DRIZZLED: usize = 3;
 
 /// The ancillary planes a run computes: coverage and weight for a reader of their outputs; the
 /// node outputs neither inverse variance nor dispersion.
@@ -48,6 +56,32 @@ fn reference(idx: &DynamicValue) -> InvokeResult<Reference> {
     usize::try_from(idx)
         .map(Reference::Idx)
         .map_err(|_negative| InvokeError::invalid_input(REFERENCE, "a frame index", idx))
+}
+
+/// The drizzle after the stack, of square drops at the scale and size the node's inputs state;
+/// `None` when nothing reads its image.
+fn drizzle(
+    demand: &[OutputDemand],
+    scale: &DynamicValue,
+    drop_size: &DynamicValue,
+) -> InvokeResult<Option<DrizzleConfig>> {
+    if demand[DRIZZLED].is_skip() {
+        return Ok(None);
+    }
+    let (scale, drop_size) = (scale.required_f64(), drop_size.required_f64());
+    let sampling = DrizzleSampling::Drops {
+        shape: DropShape::Square,
+        scale: DrizzleScale::checked(scale).map_err(|_refused| {
+            InvokeError::invalid_input(DRIZZLE_SCALE, "a finite scale above 0", scale)
+        })?,
+        pixfrac: Pixfrac::checked(drop_size).map_err(|_refused| {
+            InvokeError::invalid_input(DROP_SIZE, "a share of a pixel in (0, 1]", drop_size)
+        })?,
+    };
+    Ok(Some(DrizzleConfig {
+        sampling,
+        ..DrizzleConfig::default()
+    }))
 }
 
 /// What the run did to its lights, in one line: how many are in the stack, and which one the
@@ -173,8 +207,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 cancel = ctx.cancel_flag(),
                 quality = quality(demand),
             } => {
-                debug_assert_eq!(inputs.len(), 7);
-                debug_assert_eq!(outputs.len(), 3);
+                debug_assert_eq!(inputs.len(), 9);
+                debug_assert_eq!(outputs.len(), 4);
 
                 let lights = mem::take(&mut inputs[0])
                     .into_fs_paths()
@@ -183,12 +217,14 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 let mut stack = CombineMethodChoice::resolve(&inputs[4]);
                 stack.quality = quality;
                 let reference = reference(&inputs[REFERENCE])?;
+                let drizzle = drizzle(demand, &inputs[DRIZZLE_SCALE], &inputs[DROP_SIZE])?;
                 let ingest = SensorChoice::of(&inputs[6]).ingest();
                 let config = AlignStackConfig {
                     detection: DetectionPreset::resolve(&inputs[2]),
                     registration: RegistrationPreset::resolve(&inputs[3]),
                     stack,
                     reference,
+                    drizzle,
                     ..AlignStackConfig::default()
                 };
 
@@ -239,6 +275,9 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                     outputs[2] =
                         DynamicValue::from_custom(Image::from(LinearImage::from(weight.map)));
                 }
+                if let Some(drizzled) = result.drizzled {
+                    outputs[DRIZZLED] = DynamicValue::from_custom(Image::from(drizzled.image));
+                }
                 Ok(())
             }),
         )
@@ -268,6 +307,26 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 .int_span(IntSpan::at_least(0)),
         )
         .input(7, SensorChoice::input())
+        .input(
+            8,
+            InputDecl::required("Drizzle Scale", DataType::Float)
+                .description(
+                    "How many pixels of the drizzled image a light's pixel spans on each side. \
+                     Read only when Drizzled is.",
+                )
+                .default(DrizzleScale::DEFAULT.get())
+                .float_span(FloatSpan::between(0.5, 4.0)),
+        )
+        .input(
+            9,
+            InputDecl::required("Drop Size", DataType::Float)
+                .description(
+                    "The side of the drop each pixel is shrunk to, as a share of the pixel. \
+                     Smaller is sharper and needs more dithered lights.",
+                )
+                .default(Pixfrac::DEFAULT.get())
+                .float_span(FloatSpan::between(0.1, 1.0)),
+        )
         .output(
             1,
             OutputDecl::new("Image", IMAGE_DATA_TYPE).description("Stacked image."),
@@ -282,22 +341,35 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             OutputDecl::new("Weight", IMAGE_DATA_TYPE)
                 .description("Per-pixel accumulated weight map."),
         )
+        .output(
+            4,
+            OutputDecl::new("Drizzled", IMAGE_DATA_TYPE).description(
+                "The lights dropped pixel by pixel onto a finer grid, outliers of the stack left \
+                 out: a color camera's own photosites, with nothing interpolated between them. For \
+                 dithered lights.",
+            ),
+        )
         .build(),
     );
 }
 
 #[cfg(test)]
 mod tests {
-    use lumos::{CalibrationReport, DarkComparison, QualityPlanes, Reference, TemperatureSource};
+    use lumos::{
+        CalibrationReport, DarkComparison, DrizzleConfig, DrizzleSampling, DrizzleScale, DropShape,
+        Pixfrac, QualityPlanes, Reference, TemperatureSource,
+    };
     use scenarium::{DynamicValue, OutputDemand};
 
-    use crate::astro::nodes::stacking::{calibration_warnings, inferred_mono, quality, reference};
+    use crate::astro::nodes::stacking::{
+        calibration_warnings, drizzle, inferred_mono, quality, reference,
+    };
 
     /// Each ancillary plane is computed exactly when its output has a reader.
     #[test]
     fn the_stack_computes_the_planes_its_readers_demand() {
         use OutputDemand::{Produce, Skip};
-        let planes = |demand: [OutputDemand; 3]| {
+        let planes = |demand: [OutputDemand; 4]| {
             let QualityPlanes {
                 coverage,
                 weight,
@@ -306,10 +378,45 @@ mod tests {
             } = quality(&demand);
             [coverage, weight, inverse_variance || dispersion]
         };
-        assert_eq!(planes([Produce, Skip, Skip]), [false, false, false]);
-        assert_eq!(planes([Produce, Produce, Skip]), [true, false, false]);
-        assert_eq!(planes([Skip, Skip, Produce]), [false, true, false]);
-        assert_eq!(planes([Produce, Produce, Produce]), [true, true, false]);
+        assert_eq!(planes([Produce, Skip, Skip, Produce]), [false; 3]);
+        assert_eq!(planes([Produce, Produce, Skip, Skip]), [true, false, false]);
+        assert_eq!(planes([Skip, Skip, Produce, Skip]), [false, true, false]);
+        assert_eq!(planes([Produce; 4]), [true, true, false]);
+    }
+
+    /// The lights are drizzled exactly when the output has a reader, by square drops of the scale
+    /// and the size the inputs state, each refused by its own input outside its range.
+    #[test]
+    fn the_stack_drizzles_for_a_reader_at_the_scale_and_size_asked() {
+        use OutputDemand::{Produce, Skip};
+        let asked = |demand, scale: f64, drop_size: f64| {
+            drizzle(
+                &[Produce, Produce, Produce, demand],
+                &DynamicValue::from(scale),
+                &DynamicValue::from(drop_size),
+            )
+            .map_err(|error| error.to_string())
+        };
+        assert_eq!(asked(Skip, 3.0, 0.5), Ok(None));
+        assert_eq!(
+            asked(Produce, 3.0, 0.5),
+            Ok(Some(DrizzleConfig {
+                sampling: DrizzleSampling::Drops {
+                    shape: DropShape::Square,
+                    scale: DrizzleScale::new(3.0),
+                    pixfrac: Pixfrac::new(0.5),
+                },
+                ..DrizzleConfig::default()
+            }))
+        );
+        assert_eq!(
+            asked(Produce, 0.0, 0.5),
+            Err("input 7 must be a finite scale above 0, got 0.0".to_owned())
+        );
+        assert_eq!(
+            asked(Produce, 3.0, 1.5),
+            Err("input 8 must be a share of a pixel in (0, 1], got 1.5".to_owned())
+        );
     }
 
     /// Each fact of the calibration that some light met is one warning with its count, in the

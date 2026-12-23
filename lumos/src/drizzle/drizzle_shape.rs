@@ -1,12 +1,9 @@
 //! [`DrizzleShape`]: what a drizzle run holds, and the tier its frames live in.
 
-use imaginarium::PlanarDesc;
-
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
-use crate::drizzle::accumulator::output_sums::OutputSums;
 use crate::drizzle::drizzle_geometry::DrizzleGeometry;
-use crate::drizzle::outlier_mask::MaskScratch;
+use crate::drizzle::planned_drizzle::PlannedDrizzle;
 use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_shape::RunShape;
@@ -14,20 +11,16 @@ use crate::frame_store::run_storage::RunWrites;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
-use crate::image::frame_desc;
 use crate::ingest::file_set::FilesPeek;
 use crate::memory::footprint::Footprint;
 use crate::memory::stage::{Stage, Units};
 use crate::registration::resample::WarpScratch;
-use crate::stack_product::quality_planes::QualityPlanes;
 
 /// What a drizzle run of `frame_count` frames holds, which decides the tier it keeps them in: each
 /// frame warped for the registered stack, and beside it as it came, for its drizzle.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DrizzleShape {
-    pub(crate) geometry: DrizzleGeometry,
-    /// The planes the drizzle makes.
-    pub(crate) planes: QualityPlanes,
+    pub(crate) drizzle: PlannedDrizzle,
     pub(crate) frame_count: usize,
     /// What the plan read off a set of files, each decoded when its turn comes; `None` for frames
     /// handed over decoded, the caller's until their own drizzle.
@@ -42,7 +35,7 @@ impl DrizzleShape {
     /// The run of this shape stacked as `combine`, on `workers`: what it writes to disk (the
     /// decoded frames the decode cache does not hold yet, and the warped ones and their sources
     /// when they spill) and what it holds beside its combine.
-    pub(crate) fn run_shape(&self, combine: PlannedCombine, workers: usize) -> RunShape<4> {
+    pub(crate) fn run_shape(&self, combine: PlannedCombine, workers: usize) -> RunShape {
         let parked = if self.keeps_sources {
             0
         } else {
@@ -50,7 +43,7 @@ impl DrizzleShape {
         };
         RunShape {
             frame_count: self.frame_count,
-            stages: self.stages(combine, workers),
+            stages: self.stages(combine, workers).into(),
             writes: RunWrites {
                 kept_bytes: self.files.map_or(0, |peek| peek.kept_write_bytes()),
                 spilled_bytes: ((self.warped_bytes() + parked) as u64)
@@ -60,21 +53,14 @@ impl DrizzleShape {
         }
     }
 
-    /// The frames as the stack takes them: the size they came in, a channel each the drizzle
-    /// reaches.
-    fn linear(&self) -> PlanarDesc {
-        let DrizzleGeometry { input, output, .. } = self.geometry;
-        PlanarDesc::new(input.size(), output.layout())
-    }
-
     fn warped_bytes(&self) -> usize {
-        StoredLayout::warped(self.linear()).heap_bytes(self.linear())
+        let linear = self.drizzle.linear();
+        StoredLayout::warped(linear).heap_bytes(linear)
     }
 
     /// What the run holds of a frame's source until its drizzle, beyond what the caller holds.
     fn source_bytes(&self) -> usize {
-        self.files
-            .map_or(0, |_| frame_desc::decoded_byte_len(self.geometry.input))
+        self.files.map_or(0, |_| self.drizzle.source_bytes())
     }
 
     /// The source gains frames decoded from files share, held through every stage; the caller
@@ -86,8 +72,8 @@ impl DrizzleShape {
     /// One frame's way to its warp on `workers`, its source staying beside it: decoded, made
     /// linear, measured, warped.
     fn way(&self, workers: usize) -> Footprint {
-        let DrizzleGeometry { input, deposit, .. } = self.geometry;
-        let linear = self.linear();
+        let DrizzleGeometry { input, deposit, .. } = self.drizzle.geometry;
+        let linear = self.drizzle.linear();
         let warped = self.warped_bytes();
         let source = self.source_bytes();
         let info = FrameInfo {
@@ -101,7 +87,7 @@ impl DrizzleShape {
         // A frame that is linear already is measured and warped from where its source lies.
         let made = match deposit.mosaic() {
             Some(_) => info.demosaiced(
-                Footprint::kept(frame_desc::decoded_byte_len(input)),
+                Footprint::kept(self.drizzle.source_bytes()),
                 self.passes,
                 workers,
             ),
@@ -123,29 +109,14 @@ impl DrizzleShape {
         })
     }
 
-    /// What the drizzle holds for its whole length: the registered stack `combine` leaves, with its
-    /// frames' scatter where that is measured, the sums, and what a mask is made in.
-    fn drizzle_bytes(&self, combine: PlannedCombine, workers: usize) -> usize {
-        let DrizzleGeometry {
-            deposit, output, ..
-        } = self.geometry;
-        let linear = self.linear();
-        let scatter = usize::from(combine.quality.dispersion) * size_of::<f32>();
-        frame_desc::decoded_byte_len(linear)
-            + scatter * linear.sample_count()
-            + OutputSums::pixel_bytes(deposit, self.planes).saturating_mul(output.pixel_count())
-            + MaskScratch::heap_bytes(linear.size(), linear.channel_count(), workers)
-    }
-
     /// The stages of a run of this shape stacked as `combine` on `workers`: each frame warped, one
     /// at a time, beside what the plan's read of a file holds until that frame's decode takes it;
     /// the normalization; the combine, which leaves the sources; the drizzle, a source at a time.
     fn stages(&self, combine: PlannedCombine, workers: usize) -> [Stage; 4] {
-        let linear = self.linear();
+        let linear = self.drizzle.linear();
         let source = self.source_bytes();
         let gains = self.gains_bytes();
         let way = self.way(workers);
-        let drizzle = self.drizzle_bytes(combine, workers);
         let [normalize, combine] = combine.stages(
             PlannedFrames {
                 count: self.frame_count,
@@ -168,12 +139,7 @@ impl DrizzleShape {
                 kept_bytes: source,
                 ..combine
             },
-            Stage {
-                kept_bytes: source,
-                held_bytes: drizzle,
-                in_flight_bytes: 0,
-                units: Units::Serial,
-            },
+            self.drizzle.stage(source, workers),
         ]
         .map(|stage| Stage {
             held_bytes: stage.held_bytes + gains,
@@ -192,6 +158,7 @@ mod tests {
     use crate::drizzle::drizzle_geometry::DrizzleGeometry;
     use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale};
     use crate::drizzle::drizzle_shape::DrizzleShape;
+    use crate::drizzle::planned_drizzle::PlannedDrizzle;
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
     use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
     use crate::ingest::file_set::FilesPeek;
@@ -249,8 +216,12 @@ mod tests {
         )
         .unwrap();
         let shape = |files, keeps_sources| DrizzleShape {
-            geometry,
-            planes: QualityPlanes::IMAGE_ONLY,
+            drizzle: PlannedDrizzle {
+                geometry,
+                planes: QualityPlanes::IMAGE_ONLY,
+                stacked: QualityPlanes::IMAGE_ONLY,
+                scatter: false,
+            },
             frame_count: 3,
             files,
             keeps_sources,
@@ -273,7 +244,7 @@ mod tests {
         for (gains, held) in [(0, 0), (16, 0), (16, 8)] {
             let files = Some(peek(DecoderBytes::default(), gains, held));
             let run = shape(files, false).run_shape(combine, 1);
-            assert_eq!(run.stages, stages(20, gains, held), "{gains} {held}");
+            assert_eq!(run.stages[..], stages(20, gains, held), "{gains} {held}");
             assert_eq!(run.beside_bytes, gains);
             assert_eq!(run.writes.kept_bytes, 72);
             assert_eq!(run.writes.spilled_bytes, 3 * 88);
@@ -282,16 +253,24 @@ mod tests {
         }
         // Frames handed over are the caller's until their own drizzle.
         let held = shape(None, false).run_shape(combine, 1);
-        assert_eq!(held.stages, stages(0, 0, 0));
+        assert_eq!(held.stages[..], stages(0, 0, 0));
         assert_eq!(held.beside_bytes, 0);
         assert_eq!(held.writes.kept_bytes, 0);
         assert_eq!(held.writes.spilled_bytes, 3 * 68);
-        // A stack that measures its frames' scatter leaves 4 B a pixel of it beside its image.
-        let scattering = PlannedCombine {
-            quality: QualityPlanes::SCATTER,
-            ..combine
-        };
-        assert_eq!(shape(None, false).stages(scattering, 1)[3].held_bytes, 2264);
+        // The frames' scatter is 4 B a pixel of the stack beside its image, and so is each plane
+        // the stack keeps, its coverage among them.
+        let drizzle = shape(None, false).drizzle;
+        for (stacked, scatter, bytes) in [
+            (QualityPlanes::IMAGE_ONLY, true, 2264),
+            (QualityPlanes::STANDARD, false, 2248 + 3 * 16),
+        ] {
+            let held = PlannedDrizzle {
+                stacked,
+                scatter,
+                ..drizzle
+            };
+            assert_eq!(held.stage(0, 1).held_bytes, bytes, "{stacked:?}");
+        }
         // A decoder that holds 300 000 B beside the frame it makes peaks the way at 300 020 B, past
         // the statistics' 262 172.
         let beside = DecoderBytes {

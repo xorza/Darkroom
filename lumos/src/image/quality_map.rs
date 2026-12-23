@@ -6,7 +6,7 @@ use imaginarium::PlanarImage;
 use crate::image::linear_image::LinearImage;
 
 /// A quality map that is either common to every image channel or channel-specific.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum QualityMap {
     Shared(Buffer2<f32>),
     PerChannel([Buffer2<f32>; 3]),

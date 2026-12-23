@@ -536,7 +536,7 @@ mod tests {
             ],
             0.125,
         );
-        let mut product = StackProduct {
+        let product = StackProduct {
             image: mono_image(SIZE, plane(10.0, &[])),
             coverage: None,
             weight: None,
@@ -545,9 +545,7 @@ mod tests {
             cfa_type: None,
             report: RunReport::default(),
         };
-        let rejection = StackRejection::against(REJECTION.unwrap(), &mut product);
-        assert!(product.dispersion.is_none());
-        assert!(product.inverse_variance.is_none());
+        let rejection = StackRejection::against(REJECTION.unwrap(), &product);
         let frame = DrizzleFrame::new(
             mono_image(
                 SIZE,

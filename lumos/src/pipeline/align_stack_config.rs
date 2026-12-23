@@ -4,6 +4,8 @@ use std::path::Path;
 
 use crate::combine::combiner::Combiner;
 use crate::combine::stack_config::StackConfig;
+use crate::drizzle::checked_drizzle::CheckedDrizzle;
+use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::ingest::ingest_run::IngestRun;
@@ -28,6 +30,11 @@ pub struct AlignStackConfig {
     pub warp: WarpConfig,
     /// How the registered lights combine: [`StackConfig::light`] by default.
     pub stack: StackConfig,
+    /// How the registered lights drizzle after their stack, a mosaic light each photosite into the
+    /// channel of its color alone; `None` for the stack alone, the default. It takes each light at
+    /// the scale and the weight the stack gave it, and is
+    /// [`AlignStackResult::drizzled`], with the planes `stack` asks for.
+    pub drizzle: Option<DrizzleConfig>,
     pub reference: Reference,
 }
 
@@ -38,6 +45,7 @@ impl Default for AlignStackConfig {
             registration: RegistrationConfig::default(),
             warp: WarpConfig::default(),
             stack: StackConfig::light(),
+            drizzle: None,
             reference: Reference::default(),
         }
     }
@@ -151,7 +159,19 @@ impl AlignStackConfig {
         self.detection
             .validate()
             .map_err(AlignStackConfigError::Detection)?;
-        let combiner = Combiner::checked(self.stack).map_err(AlignStackConfigError::Stack)?;
+        let drizzle = self
+            .drizzle
+            .as_ref()
+            .map(|drizzle| CheckedDrizzle::checked(drizzle, &self.stack, self.stack.quality))
+            .transpose()
+            .map_err(AlignStackConfigError::Drizzle)?;
+        let combiner = Combiner::checked(StackConfig {
+            quality: drizzle
+                .as_ref()
+                .map_or(self.stack.quality, CheckedDrizzle::combined_planes),
+            ..self.stack
+        })
+        .map_err(AlignStackConfigError::Stack)?;
         if let Reference::Idx(idx) = self.reference
             && idx >= count
         {
@@ -163,6 +183,7 @@ impl AlignStackConfig {
             config: self,
             registrar,
             combiner,
+            drizzle,
             ingest: IngestRun::new(ingest, monitor),
         })
     }

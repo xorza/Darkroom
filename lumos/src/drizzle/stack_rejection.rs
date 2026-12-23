@@ -19,10 +19,14 @@ pub(crate) struct StackRejection {
 }
 
 impl StackRejection {
-    /// `bands` against `stack`, whose dispersion and inverse variance it takes.
-    pub(crate) fn against(bands: BlotRejection, stack: &mut StackProduct) -> Self {
-        let planes = stack.dispersion.take().zip(stack.inverse_variance.take());
-        let scatter = planes.map(|(mut ratios, inverse_variance)| {
+    /// `bands` against `stack`.
+    pub(crate) fn against(bands: BlotRejection, stack: &StackProduct) -> Self {
+        let planes = stack
+            .dispersion
+            .as_ref()
+            .zip(stack.inverse_variance.as_ref());
+        let scatter = planes.map(|(dispersion, inverse_variance)| {
+            let mut ratios = dispersion.clone();
             for channel in 0..stack.image.channel_count() {
                 par::iter_mut(ratios.channel_mut(channel).pixels_mut())
                     .zip(par::iter(inverse_variance.channel(channel).pixels()))

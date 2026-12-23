@@ -398,6 +398,14 @@
                             port: 7,
                         ), Const(Enum("auto"))),
                         ((
+                            node_id: ("25b00fb1-cdc1-4b3f-b927-1aa43b072784"),
+                            port: 8,
+                        ), Const(Float(2.0))),
+                        ((
+                            node_id: ("25b00fb1-cdc1-4b3f-b927-1aa43b072784"),
+                            port: 9,
+                        ), Const(Float(0.8))),
+                        ((
                             node_id: ("2b827f10-a3a1-4d54-bb25-a40133b3a18c"),
                             port: 1,
                         ), Wire((
@@ -1194,6 +1202,22 @@
                             default_value: Some(Enum("auto")),
                         ),
                     ),
+                    (
+                        id: 8,
+                        port: (
+                            name: "Drizzle Scale",
+                            data_type: Float,
+                            default_value: Some(Float(2.0)),
+                        ),
+                    ),
+                    (
+                        id: 9,
+                        port: (
+                            name: "Drop Size",
+                            data_type: Float,
+                            default_value: Some(Float(0.8)),
+                        ),
+                    ),
                 ],
                 outputs: [
                     (
@@ -1214,6 +1238,13 @@
                         id: 3,
                         port: (
                             name: "Weight",
+                            data_type: Custom(("a69f9a9c-3be7-4d8b-abb1-dbd5c9ee4da2")),
+                        ),
+                    ),
+                    (
+                        id: 4,
+                        port: (
+                            name: "Drizzled",
                             data_type: Custom(("a69f9a9c-3be7-4d8b-abb1-dbd5c9ee4da2")),
                         ),
                     ),

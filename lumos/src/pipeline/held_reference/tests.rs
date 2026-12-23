@@ -36,11 +36,16 @@ fn stored(tier: &StorageTier, held: HeldImage, image: &LinearImage) -> StoredFra
         admitted: Admitted::measure(image),
         detection: DetectionDiagnostics::default(),
         calibration: None,
+        mosaic: None,
     };
     let reference = HeldReference::new(0, light, true);
     assert!(reference.photometry().is_none(), "no star measured a width");
-    let ParkedLight { parked, .. } = reference.park(tier, None).unwrap();
-    let Parked::Reference(frame) = parked else {
+    let ParkedLight { parked, .. } = reference.park(tier, None, false).unwrap();
+    let Parked::Reference {
+        frame,
+        source: None,
+    } = parked
+    else {
         panic!("a reference parks as one: {parked:?}");
     };
     frame

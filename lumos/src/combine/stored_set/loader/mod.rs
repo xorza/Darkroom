@@ -78,7 +78,9 @@ impl StoredSet {
         let PlannedTier { tier, plan } = stack(
             RunShape {
                 frame_count: paths.len(),
-                stages: stages(combine, peek, paths.len(), budget.workers()),
+                stages: stages(combine, peek, paths.len(), budget.workers())
+                    .into_iter()
+                    .collect(),
                 writes: RunWrites {
                     kept_bytes: peek.kept_write_bytes(),
                     spilled_bytes: spilled,

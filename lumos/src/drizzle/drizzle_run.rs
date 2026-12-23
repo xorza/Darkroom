@@ -1,5 +1,6 @@
-//! [`DrizzleRun`]: one drizzle under way, the body of the drizzle entries of [`DrizzleConfig`],
-//! from paths or from frames in memory, of demosaiced or mono frames or of calibrated mosaics.
+//! [`DrizzleRun`]: one drizzle under way, the body of the drizzle entries of
+//! [`DrizzleConfig`](crate::DrizzleConfig), from paths or from frames in memory, of demosaiced or
+//! mono frames or of calibrated mosaics.
 //!
 //! The run goes as DrizzlePac's does. Each frame is warped onto the reference grid, a mosaic
 //! demosaiced first, and the warped frames go through the combine every stack takes. That stack
@@ -25,15 +26,12 @@ use rayon::prelude::*;
 use crate::combine::combiner::Combiner;
 use crate::combine::error::StackError;
 use crate::combine::stored_set::StoredSet;
-use crate::drizzle::blot_rejection::BlotRejection;
+use crate::drizzle::checked_drizzle::CheckedDrizzle;
 use crate::drizzle::deposit::Deposit;
-use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
-use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::drizzle_shape::DrizzleShape;
-use crate::drizzle::drizzle_stage::{DrizzleStage, StageSpec};
+use crate::drizzle::drop_source::DropSource;
 use crate::drizzle::error::DrizzleError;
-use crate::drizzle::stack_rejection::StackRejection;
 use crate::error::Cancelled;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_plane::FramePlane;
@@ -53,25 +51,19 @@ use crate::ingest::parked_image::ParkedImage;
 use crate::io::decoder::Decoder;
 use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 use crate::progress::stacking_progress::StackingStage;
-use crate::progress::stage_counter::StageCounter;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::stack_product::StackProduct;
-use crate::stack_product::quality_planes::QualityPlanes;
 
 /// One drizzle under way: what it was asked to do, and the memory reading, decode policy, cancel
 /// token and progress it took at its entry.
 #[derive(Debug)]
 pub(super) struct DrizzleRun<'a> {
-    pub(super) config: &'a DrizzleConfig,
-    /// What the frames are held to their stack by.
-    pub(super) rejection: Option<BlotRejection>,
-    /// The combine of the registered stack, which makes its image and what `rejection` reads.
+    pub(super) drizzle: CheckedDrizzle<'a>,
+    /// The combine of the registered stack, which makes its image and what `drizzle` reads.
     pub(super) combiner: Combiner,
     pub(super) warp: WarpConfig,
-    /// The planes asked for, which the drizzle makes.
-    pub(super) planes: QualityPlanes,
     pub(super) ingest: IngestRun<'a>,
 }
 
@@ -92,6 +84,8 @@ pub(super) trait DrizzleSamples: Samples {
         measured: Option<&Admitted>,
         intake: &FrameIntake<'_>,
     ) -> Result<LinearFrame<'f>, DrizzleError>;
+
+    fn waiting(frame: ParkedImage<Self>) -> DropSource;
 }
 
 impl DrizzleSamples for PlanarImage {
@@ -105,6 +99,10 @@ impl DrizzleSamples for PlanarImage {
             admitted: intake.admit_measured(idx, frame, measured)?,
             image: Cow::Borrowed(frame),
         })
+    }
+
+    fn waiting(frame: ParkedImage) -> DropSource {
+        DropSource::Linear(frame)
     }
 }
 
@@ -127,11 +125,15 @@ impl DrizzleSamples for MosaicPlane {
             image: Cow::Owned(image),
         })
     }
+
+    fn waiting(frame: ParkedImage<Self>) -> DropSource {
+        DropSource::Mosaic(frame)
+    }
 }
 
 impl DrizzleRun<'_> {
-    /// The body of the path entries of [`DrizzleConfig`]: each frame decoded by `D` when its turn
-    /// comes.
+    /// The body of the path entries of [`DrizzleConfig`](crate::DrizzleConfig): each
+    /// frame decoded by `D` when its turn comes.
     pub(super) fn drizzle_files<D: Decoder<Samples: DrizzleSamples>, P: AsRef<Path>>(
         &self,
         frames: Vec<DrizzleFrame<P>>,
@@ -160,7 +162,7 @@ impl DrizzleRun<'_> {
         self.drizzle(loaded, Some(peek), files.storage())
     }
 
-    /// The body of the in-memory entries of [`DrizzleConfig`].
+    /// The body of the in-memory entries of [`DrizzleConfig`](crate::DrizzleConfig).
     pub(super) fn drizzle_held<S: DrizzleSamples>(
         &self,
         frames: Vec<DrizzleFrame<Frame<S>>>,
@@ -201,11 +203,9 @@ impl DrizzleRun<'_> {
             "`DrizzleConfig::begin` refuses an empty set"
         );
         let Self {
-            config,
-            rejection,
+            drizzle,
             combiner,
             warp,
-            planes,
             ingest: run,
         } = self;
         let cancel = &run.ctx.cancel;
@@ -220,13 +220,12 @@ impl DrizzleRun<'_> {
             input_height = input.height(),
             channels = input.channel_count(),
             mosaic = ?deposit.mosaic(),
-            sampling = ?config.sampling,
+            ?drizzle,
             "Starting drizzle stacking"
         );
-        let geometry = DrizzleGeometry::checked(input, deposit, config.sampling)?;
+        let planned = drizzle.planned(input, deposit)?;
         let PlannedTier { tier, .. } = DrizzleShape {
-            geometry,
-            planes: *planes,
+            drizzle: planned,
             frame_count,
             files,
             keeps_sources: storage.kept().is_some(),
@@ -284,10 +283,10 @@ impl DrizzleRun<'_> {
             } = frame;
             parked.push(DrizzleFrame {
                 // A frame the caller handed over stays where it put it, whatever the tier.
-                source: match files {
+                source: S::waiting(match files {
                     Some(_) => ParkedImage::parked(&tier, source)?,
                     None => ParkedImage::Resident(source.image),
-                },
+                }),
                 warp,
                 pixel_weight_map,
             });
@@ -297,32 +296,9 @@ impl DrizzleRun<'_> {
 
         let mut stacked =
             combiner.combine(StoredSet::of_stage(registered, 0, tier, run.monitor())?)?;
-        let rejection = rejection.map(|bands| StackRejection::against(bands, &mut stacked.product));
-        let mut stage = DrizzleStage::new(StageSpec {
-            config,
-            geometry,
-            stack: &stacked.product,
-            rejection,
-            planes: *planes,
-            weight_kind: stacked.weight_kind,
-        });
-        let drizzled = StageCounter::new(&run.progress, StackingStage::Drizzling, frame_count);
-        for (frame, terms) in parked.into_iter().zip(&stacked.terms) {
-            Cancelled::check(cancel).map_err(StackError::from)?;
-            let DrizzleFrame {
-                source,
-                warp,
-                pixel_weight_map,
-            } = frame;
-            let frame = DrizzleFrame {
-                source: source.into_resident(),
-                warp,
-                pixel_weight_map,
-            };
-            stage.add(&frame, terms);
-            drizzled.complete_one();
-        }
-        Ok(stage.finish())
+        Ok(drizzle
+            .after(&mut stacked, planned, parked, run)
+            .map_err(StackError::from)?)
     }
 }
 

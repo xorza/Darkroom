@@ -5,6 +5,7 @@ use imaginarium::PlanarDesc;
 
 use crate::calibration::calibration_outcome::CalibrationOutcome;
 use crate::combine::normalization::fit_side::FitSide;
+use crate::drizzle::drop_source::DropSource;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_norm::FrameNorm;
 use crate::frame::frame_quality::FrameQuality;
@@ -13,6 +14,7 @@ use crate::frame_store::frame_buffers::NewFrame;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::frame_store::stored_image::StoredImage;
+use crate::image::cfa::mosaic_plane::MosaicPlane;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::file_set::Loaded;
 use crate::ingest::parked_image::ParkedImage;
@@ -21,10 +23,11 @@ use crate::pipeline::frame_registrar::{Parked, ParkedLight};
 use crate::star_detection::centroid::star_photometry::StarPhotometry;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
-/// The reference's image in memory, and its planes on the disk where a run that spills has them.
+/// A light in memory for its warp, or as the reference, and its planes on the disk where a run
+/// that spills has them.
 #[derive(Debug)]
 pub(super) struct HeldImage {
-    image: LinearImage,
+    pub(super) image: LinearImage,
     parked: Option<StoredImage>,
 }
 
@@ -36,6 +39,31 @@ impl HeldImage {
         Self {
             image,
             parked: kept.filter(|_| tier.spills()).map(|kept| kept.image),
+        }
+    }
+
+    /// [`Self::of_loaded`], its planes written where `tier` spills and nothing keeps them, for a
+    /// stage after the light's own.
+    pub(super) fn parked(
+        tier: &StorageTier,
+        light: Loaded<LinearImage>,
+    ) -> Result<Self, FrameStoreError> {
+        let mut held = Self::of_loaded(tier, light);
+        if let (Some(scratch), None) = (tier.scratch(), &held.parked) {
+            let image = &held.image;
+            held.parked = Some(StoredImage::write(image, image.flags(), scratch)?);
+        }
+        Ok(held)
+    }
+
+    /// The light until a later stage reads it, out of memory where its planes are on the disk.
+    pub(super) fn into_parked(self) -> ParkedImage {
+        match self.parked {
+            Some(stored) => ParkedImage::Spilled {
+                stored,
+                pattern: (),
+            },
+            None => ParkedImage::Resident(self.image),
         }
     }
 }
@@ -73,6 +101,7 @@ pub(super) struct HeldReference {
     /// Its stars' light, in the order registration matched them, where the lights' gains are asked
     /// for and it has stars of a measured width.
     photometry: Option<StarPhotometry>,
+    mosaic: Option<ParkedImage<MosaicPlane>>,
 }
 
 impl HeldReference {
@@ -84,6 +113,7 @@ impl HeldReference {
             admitted,
             detection,
             calibration,
+            mosaic,
         } = light;
         let median_fwhm = detection.median_fwhm.filter(|&fwhm| fwhm > 0.0);
         let photometry = median_fwhm
@@ -101,6 +131,7 @@ impl HeldReference {
             detection,
             calibration,
             photometry,
+            mosaic,
         }
     }
 
@@ -116,11 +147,13 @@ impl HeldReference {
         FitSide::of_buffers(self.idx, &self.frame, &self.admitted)
     }
 
-    /// The reference stored in `tier`, combined through `norm`.
+    /// The reference stored in `tier`, combined through `norm`, and for a run that `drizzles` what
+    /// it is drizzled from: its mosaic, else a copy of its image, which the stored frame takes.
     pub(super) fn park(
         self,
         tier: &StorageTier,
         norm: Option<FrameNorm>,
+        drizzles: bool,
     ) -> Result<ParkedLight, FrameStoreError> {
         let Self {
             frame,
@@ -129,18 +162,27 @@ impl HeldReference {
             median_fwhm,
             detection,
             calibration,
+            mosaic,
             ..
         } = self;
+        let source = match mosaic {
+            _ if !drizzles => None,
+            Some(mosaic) => Some(DropSource::Mosaic(mosaic)),
+            None => Some(DropSource::Linear(ParkedImage::copied(tier, &frame.image)?)),
+        };
         let stored = match parked {
             Some(planes) => planes.into_reference_frame(admitted),
             None => tier.store(frame, admitted, SetKind::Registered)?.frame,
         };
         Ok(ParkedLight {
-            parked: Parked::Reference(StoredFrame {
-                norm,
-                median_fwhm,
-                ..stored
-            }),
+            parked: Parked::Reference {
+                frame: StoredFrame {
+                    norm,
+                    median_fwhm,
+                    ..stored
+                },
+                source,
+            },
             detection,
             calibration,
         })

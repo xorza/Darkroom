@@ -6,9 +6,14 @@ use imaginarium::PlanarDesc;
 
 use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::combine::combiner::Combiner;
+use crate::drizzle::checked_drizzle::CheckedDrizzle;
+use crate::drizzle::planned_drizzle::PlannedDrizzle;
+use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
 use crate::frame_store::storage_tier::StorageTier;
+use crate::image::linear_image::LinearImage;
+use crate::ingest::file_set::Loaded;
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
 use crate::ingest::parked_image::ParkedImage;
@@ -39,6 +44,7 @@ pub(super) struct AlignStackRun<'a> {
     pub(super) config: &'a AlignStackConfig,
     pub(super) registrar: Registrar,
     pub(super) combiner: Combiner,
+    pub(super) drizzle: Option<CheckedDrizzle<'a>>,
     pub(super) ingest: IngestRun<'a>,
 }
 
@@ -52,6 +58,8 @@ struct DetectedLights<'a> {
     /// How many of the lights were written to `tier`'s scratch to wait for their registration.
     parked_count: u64,
     masters: Option<&'a CalibrationMasters>,
+    /// The drizzle after the lights' combine, for a run asked for one.
+    planned: Option<PlannedDrizzle>,
 }
 
 impl AlignStackRun<'_> {
@@ -91,7 +99,7 @@ impl AlignStackRun<'_> {
         let count = lights.len();
         debug_assert!(count > 0, "each entry refuses an empty set");
         let budget = ingest.budget;
-        let shape = lights.shape(ingest)?;
+        let shape = lights.shape(ingest)?.drizzled(self.drizzle.as_ref())?;
         let storage = match &lights {
             LightSource::Held(_) => RunStorage::new(&ingest.config.cache_dir, None),
             LightSource::Files(files) => files.storage(),
@@ -129,17 +137,21 @@ impl AlignStackRun<'_> {
             // A held light stays where the caller put it, whatever the tier.
             LightSource::Held(frames) => {
                 intake.map_owned(frames, &mut workers, |worker, idx, image| {
-                    let light = worker
-                        .detect(&intake, idx, PreparedLight::unkept(image, None))?
-                        .try_map(|light| {
-                            Ok::<_, AlignStackError>(ParkedImage::Resident(light.image))
-                        })?;
+                    let light = PreparedLight::read(Loaded { image, kept: None });
+                    let light = worker.detect(&intake, idx, light)?.try_map(|light| {
+                        Ok::<_, AlignStackError>(ParkedImage::Resident(light.image))
+                    })?;
                     intake.complete_one();
                     Ok::<_, AlignStackError>(light)
                 })?
             }
             LightSource::Files(files) => intake.map(0..count, &mut workers, |worker, idx| {
-                let light = files.prepare(idx, intake.ctx(), &mut worker.cosmic_ray)?;
+                let light = files.prepare(
+                    idx,
+                    intake.ctx(),
+                    &mut worker.cosmic_ray,
+                    self.drizzled_in(&tier),
+                )?;
                 let light = worker
                     .detect(&intake, idx, light)?
                     .try_map(|light| ParkedImage::parked(&tier, light))?;
@@ -153,6 +165,7 @@ impl AlignStackRun<'_> {
             warp_width: plan.width(LightShape::WARP),
             parked_count,
             masters,
+            planned: shape.drizzle,
         })
     }
 
@@ -171,6 +184,7 @@ impl AlignStackRun<'_> {
             warp_width,
             parked_count,
             masters,
+            planned,
         } = detected;
         let count = lights.len();
         if self.cancel().is_cancelled() {
@@ -214,6 +228,7 @@ impl AlignStackRun<'_> {
         RegisteredSet {
             lights,
             tier,
+            planned,
             parked_count,
             masters,
         }
@@ -234,7 +249,7 @@ impl AlignStackRun<'_> {
         } = self;
         let count = files.len();
         let budget = ingest.budget;
-        let shape = files.shape(ingest)?;
+        let shape = files.shape(ingest)?.drizzled(self.drizzle.as_ref())?;
         let PlannedTier { tier, plan } = shape
             .run_shape(shape.named_reference(combiner.planned(), budget.workers()))
             .tier(budget, files.storage())?;
@@ -255,7 +270,12 @@ impl AlignStackRun<'_> {
             return Err(AlignStackError::Cancelled);
         }
         // The reference decodes alone, on every thread a decode may use.
-        let light = files.prepare(reference, &ingest.ctx, &mut workers[0].cosmic_ray)?;
+        let light = files.prepare(
+            reference,
+            &ingest.ctx,
+            &mut workers[0].cosmic_ray,
+            self.drizzled_in(&tier),
+        )?;
         let first = workers[0].detect(&intake, reference, light)?;
         let catalog = self
             .registrar
@@ -271,11 +291,15 @@ impl AlignStackRun<'_> {
 
         let others = (0..count).filter(|&idx| idx != reference);
         let mut lights = intake.map(others, &mut workers, |worker, idx| {
-            let light = files.prepare(idx, intake.ctx(), &mut worker.cosmic_ray)?;
-            let light = worker
-                .detect(&intake, idx, light)?
-                .try_map(|light| Ok::<_, AlignStackError>(ParkedImage::Resident(light.image)))?;
+            let light = files.prepare(
+                idx,
+                intake.ctx(),
+                &mut worker.cosmic_ray,
+                self.drizzled_in(&tier),
+            )?;
+            let light = worker.detect(&intake, idx, light)?;
             let aligned = Aligned::of(&catalog, &light.stars);
+            let light = self.held(&tier, light)?;
             let parked = registrar.park(&mut worker.warped, idx, light, aligned)?;
             intake.complete_one();
             Ok::<_, AlignStackError>(parked)
@@ -289,11 +313,33 @@ impl AlignStackRun<'_> {
         RegisteredSet {
             lights,
             tier,
+            planned: shape.drizzle,
             // No light waits for its registration, so none is written before it.
             parked_count: 0,
             masters: files.masters(),
         }
         .combine(self)
+    }
+
+    /// `tier`, where a mosaic waits for its drizzle, in a run that makes one.
+    fn drizzled_in<'t>(&self, tier: &'t StorageTier) -> Option<&'t StorageTier> {
+        self.drizzle.map(|_| tier)
+    }
+
+    /// `light` in memory for its warp, and in `tier` too where it is drizzled as it is.
+    fn held(
+        &self,
+        tier: &StorageTier,
+        light: DetectedLight<Loaded<LinearImage>>,
+    ) -> Result<DetectedLight<HeldImage>, FrameStoreError> {
+        let drizzled = self.drizzle.is_some() && light.mosaic.is_none();
+        light.try_map(|light| {
+            if drizzled {
+                HeldImage::parked(tier, light)
+            } else {
+                Ok(HeldImage::of_loaded(tier, light))
+            }
+        })
     }
 
     /// What `light` offers as the reference: a FWHM only when registration accepts its stars.

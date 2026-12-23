@@ -7,6 +7,7 @@ use crate::combine::error::StackError;
 use crate::combine::stack_config::StackConfig;
 use crate::config_field::ConfigField;
 use crate::drizzle::blot_rejection::BlotRejection;
+use crate::drizzle::checked_drizzle::CheckedDrizzle;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_run::DrizzleRun;
 use crate::drizzle::drizzle_sampling::DrizzleSampling;
@@ -163,23 +164,15 @@ impl DrizzleConfig {
         if frame_count == 0 {
             return Err(StackError::NoFrames.into());
         }
-        self.validate()?;
-        // A stack that leaves no outlier out holds a share of each hit, and holding a frame to it
-        // would reject the good pixels beside the bad ones.
-        let rejection = self.rejection.filter(|_| pass.stack.combine.clips());
+        let drizzle = CheckedDrizzle::checked(self, &pass.stack, QualityPlanes::IMAGE_ONLY)?;
         Ok(DrizzleRun {
-            config: self,
-            rejection,
+            drizzle,
             combiner: Combiner::checked(StackConfig {
-                quality: match rejection {
-                    Some(_) => QualityPlanes::SCATTER,
-                    None => QualityPlanes::IMAGE_ONLY,
-                },
+                quality: drizzle.combined_planes(),
                 ..pass.stack
             })
             .map_err(StackError::from)?,
             warp: pass.warp,
-            planes: pass.stack.quality,
             ingest: IngestRun::new(ingest, monitor),
         })
     }

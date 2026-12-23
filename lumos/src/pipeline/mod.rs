@@ -1,5 +1,5 @@
 //! End-to-end registered stacking: lights detected, registered to a reference, warped and
-//! combined.
+//! combined, and after that, where a run asks for it, drizzled from their own pixels.
 //!
 //! Three entries (lights in memory [`AlignStackConfig::align_stack_images`], calibrated lights on
 //! disk [`AlignStackConfig::align_stack_paths`], RAW lights calibrated on the way

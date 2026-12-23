@@ -4,8 +4,8 @@ use imaginarium::PlanarDesc;
 
 use crate::drizzle::deposit::Deposit;
 use crate::drizzle::drizzle_sampling::DrizzleSampling;
-use crate::drizzle::error::DrizzleError;
 use crate::drizzle::output_grid::OutputGrid;
+use crate::image::error::FrameDescError;
 use crate::image::frame_desc;
 
 #[derive(Debug, Clone, Copy)]
@@ -27,7 +27,7 @@ impl DrizzleGeometry {
         input: PlanarDesc,
         deposit: Deposit,
         sampling: DrizzleSampling,
-    ) -> Result<Self, DrizzleError> {
+    ) -> Result<Self, FrameDescError> {
         let grid = OutputGrid::new(sampling.scale(), input.size());
         Ok(Self {
             input,

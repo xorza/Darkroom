@@ -325,9 +325,12 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **A light's gain comes from its matched stars**, the median ratio of their fluxes over 1.75 × each
   frame's own FWHM, as Siril takes it for its weights (`src/registration/global.c`) and SWarp a
   photometric scale (`src/field.c`): a ratio of pixels moves with the seeing. A pair weighs by its
-  noise and what all pairs scatter beyond theirs, so no single bright star decides. With under ten
-  pairs in a channel the light takes the median ratio of the pixels bright in both frames, and 1
-  where fewer than sixteen are; the report counts both. Refused: one route a set, where one sparse
+  noise and what all pairs scatter beyond theirs, so no single bright star decides. A channel with
+  under ten pairs, as green and blue have behind a filter that passes red alone, takes the gain of
+  the channel that measured its own best: the exposure and the haze are the light's, and the air
+  tells its colors apart by far less than a few bright pixels miss a gain by. With no such channel
+  the light takes the median ratio of the pixels bright in both frames, and 1 where fewer than
+  sixteen are; the report counts both. Refused: one route a set, where one sparse
   light takes the stars from all others; a route a channel, which moves the light's color; a Deming
   fit over the pixels, which assumes one noise variance where the residual grows with the signal
   and moved a sound ratio by up to a third; the ratio of two blank skies' spreads, which is that of
@@ -415,6 +418,12 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   a mean cannot use a lower bound beside values.
 - **A mosaic is stacked demosaiced and dropped by color**: the demosaiced frames measure its scale and
   its outliers, and no color of the output is interpolated from another.
+- **A registered run drizzles only when asked**, a mosaic too, and hands back both masters, as
+  `Stack Lights` computes a plane for a reader of its output alone. Siril (`-drizzle`) leaves it to
+  the caller too: few or undithered lights leave holes in red and blue.
+- **A run that drizzles keeps what each light drops from beside its warped frame**, a mosaic light its
+  calibrated mosaic, in memory or in the run's scratch, and the plan prices it. Refused: the light
+  decoded and calibrated again after the stack, twice the I/O and the work.
 - **The sums hold a plane only for what was asked for**, and count the frames that reach a pixel in
   `f32`, exact to 2²⁴ of them and the coverage's own memory. Refused: `u16`, which needs a refusal
   past 65 535 lights.

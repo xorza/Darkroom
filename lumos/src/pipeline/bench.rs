@@ -76,6 +76,7 @@ fn prepare(c: &mut Criterion) {
                                 path: Path::new("light.fits"),
                                 ctx: &ctx,
                                 cosmic_ray: &mut detector,
+                                drizzled: None,
                             },
                         )
                         .unwrap()

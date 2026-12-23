@@ -128,10 +128,11 @@ impl Drizzler {
     fn assert_admitted(&self, frame: &DrizzleFrame<Frame<impl Samples>>) {
         let DrizzleGeometry { input, deposit, .. } = self.geometry;
         debug_assert_eq!(frame.source.desc(), input, "a frame of another shape");
+        // Two mosaics of other patterns reach the same channels, each photosite its color's.
         debug_assert_eq!(
-            Deposit::of(&frame.source),
-            deposit,
-            "a frame of another pattern"
+            Deposit::of(&frame.source).output_layout(),
+            deposit.output_layout(),
+            "a frame of other channels"
         );
         debug_assert!(
             (0..input.channel_count()).all(|channel| frame

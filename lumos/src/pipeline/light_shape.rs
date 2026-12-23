@@ -1,14 +1,21 @@
 //! [`LightShape`]: what a run of lights holds, and the stages it is planned over.
 
-use imaginarium::PlanarDesc;
+use arrayvec::ArrayVec;
+use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
+use crate::drizzle::checked_drizzle::CheckedDrizzle;
+use crate::drizzle::deposit::Deposit;
+use crate::drizzle::planned_drizzle::PlannedDrizzle;
 use crate::frame::frame_info::FrameInfo;
 use crate::frame_store::run_shape::RunShape;
 use crate::frame_store::run_storage::RunWrites;
 use crate::frame_store::stored_layout::StoredLayout;
+use crate::image::cfa::mosaic::Mosaic;
+use crate::image::error::FrameDescError;
 use crate::memory::footprint::Footprint;
+use crate::memory::run_plan::MAX_STAGES;
 use crate::memory::stage::{Stage, Units};
 use crate::registration::resample::WarpScratch;
 use crate::star_detection::resources::DetectionResources;
@@ -16,8 +23,10 @@ use crate::star_detection::resources::DetectionResources;
 /// What a run of lights holds: how many there are, each one's demosaiced dimensions, its way from
 /// its file or the caller to detected, and what the caller held of it before the run read the
 /// machine; what the plan's read of a light left for its preparation, held until taken; the
-/// source gains the lights share, held from their decode to the end of the run; and the bytes
-/// their decodes add to the decode cache.
+/// source gains the lights share, held from their decode to the end of the run; the bytes their
+/// decodes add to the decode cache, and whether it keeps the lights' planes as they are prepared;
+/// and the mosaic they are demosaiced from, with the drizzle after their combine, for a run that
+/// has them.
 #[derive(Debug)]
 pub(super) struct LightShape {
     pub(super) count: usize,
@@ -27,6 +36,9 @@ pub(super) struct LightShape {
     pub(super) peeked_bytes: usize,
     pub(super) gains_bytes: usize,
     pub(super) kept_write_bytes: u64,
+    pub(super) keeps_planes: bool,
+    pub(super) mosaic: Option<Mosaic>,
+    pub(super) drizzle: Option<PlannedDrizzle>,
 }
 
 impl LightShape {
@@ -55,7 +67,31 @@ impl LightShape {
             peeked_bytes: 0,
             gains_bytes: 0,
             kept_write_bytes: 0,
+            keeps_planes: false,
+            mosaic: None,
+            drizzle: None,
         }
+    }
+
+    /// The lights with `drizzle` after their combine, for a run asked for one.
+    ///
+    /// # Errors
+    ///
+    /// Its output is larger than any image.
+    pub(super) fn drizzled(
+        self,
+        drizzle: Option<&CheckedDrizzle<'_>>,
+    ) -> Result<Self, FrameDescError> {
+        let drizzle = drizzle
+            .map(|drizzle| match self.mosaic {
+                Some(mosaic) => drizzle.planned(
+                    PlanarDesc::new(self.desc.size(), ChannelLayout::Mono),
+                    Deposit::Mosaic(mosaic),
+                ),
+                None => drizzle.planned(self.desc, Deposit::Channels(self.desc.layout())),
+            })
+            .transpose()?;
+        Ok(Self { drizzle, ..self })
     }
 
     /// The bytes a warped light keeps: its channels, two quality planes, flags and gain grid.
@@ -63,14 +99,35 @@ impl LightShape {
         StoredLayout::warped(self.desc).heap_bytes(self.desc)
     }
 
-    /// The most the lights write to a spill: each as it is warped, no smaller than as parked.
-    const fn spill_bytes(&self) -> u64 {
-        (self.warped() as u64).saturating_mul(self.count as u64)
+    /// What each light keeps for its drizzle: the mosaic it was demosaiced from, or itself.
+    fn source_bytes(&self) -> usize {
+        self.drizzle
+            .as_ref()
+            .map_or(0, PlannedDrizzle::source_bytes)
+    }
+
+    /// [`Self::source_bytes`] of a light that is one itself, in hand as it is warped.
+    fn own_source_bytes(&self) -> usize {
+        match self.mosaic {
+            Some(_) => 0,
+            None => self.source_bytes(),
+        }
+    }
+
+    /// The most the lights write to a spill: each as it is warped, no smaller than as parked, and
+    /// beside it what it is drizzled from. Of lights that lie with the caller or in the decode
+    /// cache, that is the reference alone, whose planes the combine takes.
+    fn spill_bytes(&self) -> u64 {
+        let lie_elsewhere = self.mosaic.is_none() && (self.held_bytes > 0 || self.keeps_planes);
+        let sources = if lie_elsewhere { 1 } else { self.count };
+        (self.warped() as u64)
+            .saturating_mul(self.count as u64)
+            .saturating_add((self.source_bytes() as u64).saturating_mul(sources as u64))
     }
 
     /// The run of these lights through `stages`: what they write to the decode cache and the
     /// spill, and the source gains they hold beside the combine.
-    pub(super) const fn run_shape<const N: usize>(&self, stages: [Stage; N]) -> RunShape<N> {
+    pub(super) fn run_shape(&self, stages: ArrayVec<Stage, MAX_STAGES>) -> RunShape {
         RunShape {
             frame_count: self.count,
             stages,
@@ -102,13 +159,18 @@ impl LightShape {
 
     /// The stages of the lights with the reference found, combined as `combine` on `workers`: each
     /// light prepared and detected; then warped and fitted, the light it warps from, the warp's
-    /// planes and the fit's buffers in hand, beside the reference; the combine.
-    pub(super) fn found_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 3] {
-        let warped = self.warped() - self.held_bytes;
+    /// planes and the fit's buffers in hand, beside the reference; the combine; the drizzle.
+    pub(super) fn found_reference(
+        &self,
+        combine: PlannedCombine,
+        workers: usize,
+    ) -> ArrayVec<Stage, MAX_STAGES> {
+        let warped = self.warped() + self.source_bytes() - self.held_bytes;
+        let mosaic = self.source_bytes() - self.own_source_bytes();
         let frames = self.warped_frames(workers);
         [
             Stage {
-                kept_bytes: self.prepared.kept - self.held_bytes,
+                kept_bytes: self.prepared.kept + mosaic - self.held_bytes,
                 held_bytes: self.peeked_bytes + self.gains_bytes,
                 in_flight_bytes: self.prepared.transient() + self.detector_bytes(workers),
                 units: Units::Frames,
@@ -116,28 +178,35 @@ impl LightShape {
             Stage {
                 kept_bytes: warped,
                 held_bytes: self.gains_bytes + self.reference_bytes(),
-                in_flight_bytes: self.prepared.kept
+                in_flight_bytes: self.prepared.kept - self.own_source_bytes()
                     + self.warp_bytes(workers)
                     + combine.pair_bytes(&frames),
                 units: Units::Frames,
             },
             self.combined(&frames, warped, combine),
         ]
+        .into_iter()
+        .chain(self.drizzle_stage(workers))
+        .collect()
     }
 
     /// The stages of the lights with the reference named, combined as `combine` on `workers`: each
     /// light taken through its preparation, its detection, its warp and its fit by one worker,
     /// which keeps only the warped light, and holds its detector, its warp's planes and its fit's
-    /// buffers from one light to the next, beside the reference; the combine.
-    pub(super) fn named_reference(&self, combine: PlannedCombine, workers: usize) -> [Stage; 2] {
+    /// buffers from one light to the next, beside the reference; the combine; the drizzle.
+    pub(super) fn named_reference(
+        &self,
+        combine: PlannedCombine,
+        workers: usize,
+    ) -> ArrayVec<Stage, MAX_STAGES> {
         debug_assert_eq!(self.held_bytes, 0, "a single pass decodes its own lights");
-        let warped = self.warped();
+        let warped = self.warped() + self.source_bytes();
         let frames = self.warped_frames(workers);
         [
             Stage {
                 kept_bytes: warped,
                 held_bytes: self.peeked_bytes + self.gains_bytes + self.reference_bytes(),
-                in_flight_bytes: self.prepared.peak
+                in_flight_bytes: self.prepared.peak - self.own_source_bytes()
                     + self.detector_bytes(workers)
                     + self.warp_bytes(workers)
                     + combine.pair_bytes(&frames),
@@ -145,6 +214,19 @@ impl LightShape {
             },
             self.combined(&frames, warped, combine),
         ]
+        .into_iter()
+        .chain(self.drizzle_stage(workers))
+        .collect()
+    }
+
+    /// The drizzle of a run that has one, beside the source gains.
+    fn drizzle_stage(&self, workers: usize) -> Option<Stage> {
+        let drizzle = self.drizzle.as_ref()?;
+        let stage = drizzle.stage(self.source_bytes() - self.held_bytes, workers);
+        Some(Stage {
+            held_bytes: stage.held_bytes + self.gains_bytes,
+            ..stage
+        })
     }
 
     /// The warped lights as the combine reads them on `workers`: each covers only the pixels its
@@ -178,7 +260,12 @@ mod tests {
     use crate::combine::normalization::Normalization;
     use crate::combine::normalization::planned_pair::PlannedPair;
     use crate::combine::planned_combine::PlannedCombine;
+    use crate::combine::stack_config::StackConfig;
+    use crate::drizzle::checked_drizzle::CheckedDrizzle;
+    use crate::drizzle::drizzle_config::DrizzleConfig;
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
+    use crate::image::cfa::bayer_pattern::BayerPattern;
+    use crate::image::cfa::mosaic::Mosaic;
     use crate::memory::stage::{Stage, Units};
     use crate::pipeline::light_shape::LightShape;
     use crate::stack_product::quality_planes::QualityPlanes;
@@ -229,7 +316,7 @@ mod tests {
         let tail = |kept| stage(kept, 80 + 1301, 312, Units::Rows(4));
         let decoded = LightShape::decoded(peek, 3, 1);
         assert_eq!(
-            decoded.found_reference(planned, 1),
+            decoded.found_reference(planned, 1)[..],
             [
                 stage(80, 0, 264_920, Units::Frames),
                 stage(224, 80, 144, Units::Frames),
@@ -237,7 +324,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            decoded.named_reference(planned, 1),
+            decoded.named_reference(planned, 1)[..],
             [stage(224, 80, 265_064, Units::Frames), tail(224)]
         );
         // A fit's buffers are a warp's in the first schedule, a worker's in the other.
@@ -283,7 +370,7 @@ mod tests {
             ..stage
         };
         assert_eq!(
-            gained.found_reference(planned, 1),
+            gained.found_reference(planned, 1)[..],
             [
                 stage(80, 16, 264_920, Units::Frames),
                 stage(224, 16 + 80, 144, Units::Frames),
@@ -291,19 +378,114 @@ mod tests {
             ]
         );
         assert_eq!(
-            gained.named_reference(planned, 1),
+            gained.named_reference(planned, 1)[..],
             [
                 stage(224, 16 + 80, 265_064, Units::Frames),
                 beside(tail(224)),
             ]
         );
         assert_eq!(
-            LightShape::held(peek, 3, 1).found_reference(planned, 1),
+            LightShape::held(peek, 3, 1).found_reference(planned, 1)[..],
             [
                 stage(0, 0, 264_920, Units::Frames),
                 stage(144, 0, 144, Units::Frames),
                 tail(144),
             ]
         );
+    }
+
+    /// A drizzle keeps what it reads of each light of the test above from its preparation on: a
+    /// linear light its own 80 B, which its warp then no longer holds beside what it keeps, and a
+    /// mosaic light its mosaic's 80 B beside the light made of it. A light the caller holds is kept
+    /// where it lies, so the run adds the whole warped light, 224 B, and its drizzle none of it.
+    ///
+    /// Spilled, each light writes its warped form, 224 B, and its source, 80 B; the caller's
+    /// lights, and those a decode cache keeps, only the reference's, whose own planes the combine
+    /// takes.
+    #[test]
+    fn a_drizzle_keeps_each_light_until_its_turn() {
+        let peek = FrameInfo {
+            desc: PlanarDesc::new((4, 4), ChannelLayout::Mono),
+            cfa_type: None,
+            decoder: DecoderBytes::default(),
+            gain_bytes: 0,
+        };
+        let planned = PlannedCombine {
+            normalization: Normalization::None,
+            quality: QualityPlanes::IMAGE_ONLY,
+            structure: false,
+            trails: false,
+        };
+        let config = DrizzleConfig::default();
+        let stack = StackConfig::light();
+        let drizzle = CheckedDrizzle::checked(&config, &stack, stack.quality).unwrap();
+        let decoded = || LightShape::decoded(peek, 3, 1);
+        let mosaic = Some(Mosaic::Bayer(BayerPattern::Rggb));
+        for (label, shape, found, named, spilled) in [
+            (
+                "linear",
+                decoded(),
+                [(80, 264_920), (304, 64), (304, 312), (80, 0)],
+                Some([(304, 264_984), (304, 312), (80, 0)]),
+                3 * 304,
+            ),
+            (
+                "mosaic",
+                LightShape {
+                    mosaic,
+                    ..decoded()
+                },
+                [(160, 264_920), (304, 144), (304, 312), (80, 0)],
+                Some([(304, 265_064), (304, 312), (80, 0)]),
+                3 * 304,
+            ),
+            (
+                "kept",
+                LightShape {
+                    keeps_planes: true,
+                    ..decoded()
+                },
+                [(80, 264_920), (304, 64), (304, 312), (80, 0)],
+                Some([(304, 264_984), (304, 312), (80, 0)]),
+                3 * 224 + 80,
+            ),
+            (
+                "held",
+                LightShape::held(peek, 3, 1),
+                [(0, 264_920), (224, 64), (224, 312), (0, 0)],
+                None,
+                3 * 224 + 80,
+            ),
+        ] {
+            let shape = LightShape {
+                gains_bytes: 16,
+                ..shape
+            }
+            .drizzled(Some(&drizzle))
+            .unwrap();
+            let kept = |stages: &[Stage]| -> Vec<(usize, usize)> {
+                stages
+                    .iter()
+                    .map(|stage| (stage.kept_bytes, stage.in_flight_bytes))
+                    .collect()
+            };
+            let stages = shape.found_reference(planned, 1);
+            assert_eq!(kept(&stages), found, "{label}");
+            let last = stages.last().unwrap();
+            let own = shape.drizzle.unwrap().stage(0, 1);
+            assert_eq!(last.held_bytes, own.held_bytes + 16, "{label}");
+            assert_eq!(last.units, own.units, "{label}");
+            if let Some(named) = named {
+                assert_eq!(kept(&shape.named_reference(planned, 1)), named, "{label}");
+            }
+            assert_eq!(
+                shape.run_shape(stages).writes.spilled_bytes,
+                spilled,
+                "{label}"
+            );
+        }
+        let plain = decoded().drizzled(None).unwrap();
+        let stages = plain.found_reference(planned, 1);
+        assert_eq!(plain.run_shape(stages).writes.spilled_bytes, 3 * 224);
     }
 }
