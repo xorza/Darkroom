@@ -1,6 +1,5 @@
 //! [`MedianRows`]: how much the image itself changes around each pixel of a band of rows.
 
-use arrayvec::ArrayVec;
 use imaginarium::PlanarDesc;
 
 /// The rows of a band for each worker: enough that the workers end it together, and few enough that
@@ -16,11 +15,9 @@ pub(crate) struct MedianRows {
     /// The row above the band, the band's rows, and the row below, NaN where the image has no row
     /// or the pixel no sample.
     medians: Vec<f32>,
-    /// By the pixels of the band and of the row below, the σ its first pass held the least noisy
-    /// sample to; NaN where the pixel waits for nothing.
+    /// Of the same rows, the σ a pixel's first pass held the least noisy sample to; NaN where it
+    /// waits for nothing.
     units: Vec<f32>,
-    /// Each channel's last row of medians in the band before, the row above the next.
-    above: ArrayVec<Vec<f32>, 3>,
 }
 
 /// One row of [`MedianRows`] as its task writes it.
@@ -44,43 +41,45 @@ pub(super) struct Waiting {
 impl MedianRows {
     /// The bytes [`Self::new`] holds at most.
     pub(crate) const fn heap_bytes(desc: PlanarDesc, workers: usize) -> usize {
-        let band_rows = band_rows(desc.height(), workers);
-        (2 * band_rows + 3 + desc.channel_count())
+        (2 * (band_rows(desc.height(), workers) + 2))
             .saturating_mul(desc.width())
             .saturating_mul(size_of::<f32>())
     }
 
-    /// For the chunks of `chunk_rows` rows of an output of `desc`, each reduced on `workers`.
-    pub(super) fn new(chunk_rows: usize, desc: PlanarDesc, workers: usize) -> Self {
-        let (width, channels) = (desc.width(), desc.channel_count());
+    /// For chunks of up to `chunk_rows` rows of `width` pixels, each reduced on `workers`.
+    pub(super) fn new(chunk_rows: usize, width: usize, workers: usize) -> Self {
         let band_rows = band_rows(chunk_rows, workers);
+        let rows = vec![f32::NAN; (band_rows + 2) * width];
         Self {
             width,
             band_rows,
-            medians: vec![f32::NAN; (band_rows + 2) * width],
-            units: vec![f32::NAN; (band_rows + 1) * width],
-            above: (0..channels).map(|_| vec![f32::NAN; width]).collect(),
+            medians: rows.clone(),
+            units: rows,
         }
     }
 
-    /// Begin the next band of `channel`, `band_rows` rows, with the row above it as the band before
-    /// left it and no row below until one is written.
-    pub(super) fn begin(&mut self, channel: usize, band_rows: usize) {
-        self.medians[..self.width].copy_from_slice(&self.above[channel]);
+    /// Begin a chunk, whose first band has no row above it until one is written.
+    pub(super) fn begin_chunk(&mut self) {
+        self.medians[..self.width].fill(f32::NAN);
+    }
+
+    /// Begin the next band of the chunk, `band_rows` rows, with no row below it until one is
+    /// written.
+    pub(super) fn begin(&mut self, band_rows: usize) {
         self.medians[(band_rows + 1) * self.width..].fill(f32::NAN);
     }
 
-    /// The planes the band's rows and the row below are written into: the medians, and the
-    /// units, both from the band's first row on.
+    /// The planes the rows are written into, the medians and the units: the row above the band
+    /// first, the band's own, and the row below.
     pub(super) fn rows_mut(&mut self) -> [&mut [f32]; 2] {
-        [&mut self.medians[self.width..], &mut self.units]
+        [&mut self.medians, &mut self.units]
     }
 
     /// The pixels of row `row_idx` of the band that wait.
     pub(super) fn waiting(&self, row_idx: usize) -> impl Iterator<Item = Waiting> {
         let width = self.width;
         let rows = [0, 1, 2].map(|row| &self.medians[(row_idx + row) * width..][..width]);
-        self.units[row_idx * width..][..width]
+        self.units[(row_idx + 1) * width..][..width]
             .iter()
             .enumerate()
             .filter(|(_, unit)| !unit.is_nan())
@@ -101,9 +100,10 @@ impl MedianRows {
             })
     }
 
-    /// End a band of `channel`, `band_rows` rows: its last is the row above the next.
-    pub(super) fn end(&mut self, channel: usize, band_rows: usize) {
-        self.above[channel].copy_from_slice(&self.medians[band_rows * self.width..][..self.width]);
+    /// End a band of `band_rows` rows: its last is the row above the next.
+    pub(super) fn end(&mut self, band_rows: usize) {
+        let last = band_rows * self.width;
+        self.medians.copy_within(last..last + self.width, 0);
     }
 }
 
@@ -123,8 +123,6 @@ impl MedianRow<'_> {
 
 #[cfg(test)]
 mod tests {
-    use imaginarium::{ChannelLayout, PlanarDesc};
-
     use crate::combine::measured_set::median_rows::{MedianRow, MedianRows, Waiting};
 
     /// Two rows of four pixels a band, one worker, in an image of three rows whose medians are
@@ -141,17 +139,17 @@ mod tests {
         ];
         // Each unit names its pixel. The pixel at (3, 0) has its result already.
         let unit = |x: usize, y: usize| (10 * y + x) as f32;
-        let desc = PlanarDesc::new((4, 3), ChannelLayout::Mono);
-        let mut medians = MedianRows::new(2, desc, 1);
+        let mut medians = MedianRows::new(2, 4, 1);
         assert_eq!(medians.band_rows, 2);
         let mut found = Vec::new();
+        medians.begin_chunk();
         for band in [0..2usize, 2..3] {
-            medians.begin(0, band.len());
+            medians.begin(band.len());
             let below = usize::from(band.end < 3);
             let [median_rows, unit_rows] = medians.rows_mut();
             for ((y, medians), units) in (band.start..band.end + below)
-                .zip(median_rows.chunks_mut(4))
-                .zip(unit_rows.chunks_mut(4))
+                .zip(median_rows[4..].chunks_mut(4))
+                .zip(unit_rows[4..].chunks_mut(4))
             {
                 let mut row = MedianRow { medians, units };
                 for (x, &median) in rows[y].iter().enumerate() {
@@ -166,7 +164,7 @@ mod tests {
                         .map(|pixel| (band.start + row_idx, pixel)),
                 );
             }
-            medians.end(0, band.len());
+            medians.end(band.len());
         }
         let expected = [
             (0, 0, 0.0),

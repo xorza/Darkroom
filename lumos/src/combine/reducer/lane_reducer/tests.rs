@@ -13,6 +13,7 @@ use crate::combine::rejection::sigma_bounds::SigmaBounds;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::small_n::SmallN;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
 
@@ -134,17 +135,19 @@ fn bits(sample: &CombinedSample) -> ([u32; 4], bool, [usize; 2]) {
 }
 
 /// `reducer`'s reductions of `lanes`, the medians around each pixel ranging over `ranges`, those its
-/// first pass settles taken from it, as the combine takes them.
+/// first pass settles taken from it, as the combine takes them, and by frame the pixels whose sample
+/// of it was cut above the band.
 fn reduced(
     reducer: &LaneReducer,
     lanes: &SampleLanes,
     ranges: Lanes,
     scratch: &mut ReducerScratch,
-) -> [CombinedSample; LANES] {
+) -> ([CombinedSample; LANES], Vec<u8>) {
     let FirstPass {
         mut samples,
         screened,
     } = reducer.first(lanes, scratch);
+    let mut cut_high = scratch.cut_high.clone();
     if let Some(Screened {
         medians,
         units,
@@ -161,8 +164,28 @@ fn reduced(
         for lane in (0..LANES).filter(|&lane| cuts[lane]) {
             samples[lane] = settled[lane];
         }
+        for (cut_high, &settled) in cut_high.iter_mut().zip(&scratch.cut_high) {
+            *cut_high |= settled;
+        }
     }
-    samples
+    (samples, cut_high)
+}
+
+/// A pixel reduced on its own.
+#[derive(Debug)]
+struct Alone {
+    sample: CombinedSample,
+    /// The gather positions of the samples cut above the band.
+    cut_poss: Vec<u32>,
+}
+
+impl Alone {
+    const fn uncut(sample: CombinedSample) -> Self {
+        Self {
+            sample,
+            cut_poss: Vec::new(),
+        }
+    }
 }
 
 /// The tolerance `rejection` gives a pixel of `samples` around which the medians range over
@@ -180,7 +203,7 @@ fn tolerance_floor(rejection: Rejection, samples: &PixelSamples<'_>, range: f32)
 
 /// Eight pixels at once come out as each does alone, to the bit: every combine, over every mix of
 /// samples a pixel may lack, ties, zeros of either sign, and values at both ends of f32, with and
-/// without structure around it.
+/// without structure around it. The samples cut above the band are the same too.
 #[test]
 fn eight_pixels_reduce_as_each_does_alone() {
     let clip = |scale, sigma: SigmaBounds, max_iterations| {
@@ -224,17 +247,15 @@ fn eight_pixels_reduce_as_each_does_alone() {
                                  min_survivors,
                                  ranges: Lanes,
                                  scratch: &mut ReducerScratch,
-                                 alone: &mut dyn FnMut(
-                        usize,
-                        PixelSamples<'_>,
-                    ) -> CombinedSample| {
+                                 alone: &mut dyn FnMut(usize, PixelSamples<'_>) -> Alone| {
                         let reducer = LaneReducer::new(combine, quality, min_survivors, frames);
-                        let together = reduced(&reducer, &lanes, ranges, scratch);
+                        let (together, cut_high) = reduced(&reducer, &lanes, ranges, scratch);
                         let mut taken = 0;
                         for (lane, pixel) in pixels.iter().enumerate() {
                             let mut pixel = pixel.clone();
-                            let alone = if pixel.values.is_empty() {
-                                CombinedSample::uncovered()
+                            let Alone {
+ sample: alone, mut cut_poss } = if pixel.values.is_empty() {
+                                Alone::uncut(CombinedSample::uncovered())
                             } else {
                                 alone(lane, pixel.samples())
                             };
@@ -243,13 +264,21 @@ fn eight_pixels_reduce_as_each_does_alone() {
                                 bits(&alone),
                                 "{label} {combine:?} at {lane}: {pixel:?}"
                             );
+                            cut_poss.sort_unstable();
+                            let there = lanes.values.iter().zip(&cut_high);
+                            let cut: Vec<u32> = (0u32..)
+                                .zip(there.filter(|(values, _)| values[lane] < f32::INFINITY))
+                                .filter(|(_, (_, cut_high))| (*cut_high >> lane) & 1 == 1)
+                                .map(|(pos, _)| pos)
+                                .collect();
+                            assert_eq!(cut, cut_poss, "{label} {combine:?} at {lane}");
                             taken += alone.rejected.low + alone.rejected.high;
                         }
                         taken
                     };
                     let flat = [0.0; LANES];
                     check(Combine::Mean, 1, flat, &mut scratch, &mut |_, samples| {
-                        mean_of_all(&samples, quality)
+                        Alone::uncut(mean_of_all(&samples, quality))
                     });
                     check(Combine::Median, 1, flat, &mut scratch, &mut |_, samples| {
                         let weight = samples
@@ -258,11 +287,15 @@ fn eight_pixels_reduce_as_each_does_alone() {
                             .map(|&weight| f64::from(weight))
                             .sum();
                         let median = statistics::median_mut(samples.values);
-                        CombinedSample::of_median(median, weight, quality)
+                        Alone::uncut(CombinedSample::of_median(median, weight, quality))
                     });
                     for (rejection, min_survivors) in rejections {
                         for small_n in [None, Some(SmallN::median_below(4))] {
-                            let combine = Combine::RejectedMean { rejection, small_n };
+                            let combine = Combine::RejectedMean {
+                                rejection,
+                                small_n,
+                                trails: Some(TrailGrowth::DEFAULT),
+                            };
                             let reducer = RejectedMean {
                                 rejection,
                                 small_n,
@@ -281,7 +314,16 @@ fn eight_pixels_reduce_as_each_does_alone() {
                                     &mut |lane, samples| {
                                         let tolerance =
                                             tolerance_floor(rejection, &samples, ranges[lane]);
-                                        reducer.reduce(samples, tolerance, &mut buffers)
+                                        let count = samples.values.len();
+                                        let sample =
+                                            reducer.reduce(samples, tolerance, &mut buffers);
+                                        let high = sample.rejected.high;
+                                        let cut_poss = if high > 0 {
+                                            buffers.sorted.poss()[count - high..].to_vec()
+                                        } else {
+                                            Vec::new()
+                                        };
+                                        Alone { sample, cut_poss }
                                     },
                                 );
                             }

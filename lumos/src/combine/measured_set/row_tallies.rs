@@ -5,13 +5,14 @@ use crate::combine::rejection::end_counts::EndCounts;
 use crate::image::flags::flag_counts::FlagCounts;
 
 /// What a combine counts for its [`RunReport`](crate::RunReport): the flagged samples it left out,
-/// those it kept, those the rejection took from either end, and the pixels the small-sample fallback
-/// took. Each row task counts its own and the rows fold together.
+/// those it kept, those the rejection took from either end, those left out for a trail, and the pixels
+/// the small-sample fallback took. Each row task counts its own and the rows fold together.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct RowTallies {
     pub(super) excluded: FlagCounts,
     pub(super) kept: FlagCounts,
     pub(super) rejected: EndCounts,
+    pub(super) trail_samples: u64,
     pub(super) small_n_fallback_pixels: u64,
 }
 
@@ -28,6 +29,7 @@ impl RowTallies {
             excluded: self.excluded.merged(other.excluded),
             kept: self.kept.merged(other.kept),
             rejected: self.rejected.merged(other.rejected),
+            trail_samples: self.trail_samples + other.trail_samples,
             small_n_fallback_pixels: self.small_n_fallback_pixels + other.small_n_fallback_pixels,
         }
     }

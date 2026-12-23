@@ -107,6 +107,18 @@ impl SampleLanes {
         column.samples()
     }
 
+    /// The frame of the sample at `pos` of what [`Self::pixel`] packs for pixel `lane`.
+    pub(crate) fn frame_at(&self, lane: usize, pos: usize) -> usize {
+        if self.counts[lane] == self.frame_count() {
+            return pos;
+        }
+        let there = |&frame: &usize| self.values[frame][lane] < f32::INFINITY;
+        (0..self.frame_count())
+            .filter(there)
+            .nth(pos)
+            .expect("the pixel holds the sample")
+    }
+
     const fn columns(&self) -> [&Vec<Lanes>; 5] {
         let Self {
             values,

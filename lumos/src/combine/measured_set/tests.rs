@@ -13,6 +13,7 @@ use crate::combine::rejection::Rejection;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_config::{DEFAULT_MIN_SURVIVORS, StackConfig};
 use crate::combine::stack_frame::StackFrame;
@@ -146,9 +147,9 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     let measured = frames(false);
     // A row of the 2 × 1 output copies `input` bytes a pixel of every frame, into each of the two
     // chunk copies, and the output holds `output` bytes a pixel throughout, beside a combine
-    // scratch for the three frames on each worker of the pool, 1298 B (see the drizzle shape's
+    // scratch for the three frames on each worker of the pool, 1301 B (see the drizzle shape's
     // test).
-    let scratch = par::threads() * 1298;
+    let scratch = par::threads() * 1301;
     let stage = |input: usize, output: usize| Stage {
         kept_bytes: 0,
         held_bytes: output * 2 + scratch,
@@ -161,37 +162,50 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     // variance), the coverage plane the gather writes, the dispersion when asked for, and the flag
     // byte a pixel no frame reached would be flagged in.
     assert_eq!(
-        measured.combine_stage(QualityPlanes::STANDARD, false),
+        measured.combine_stage(Combine::Mean, QualityPlanes::STANDARD),
         stage(13 * 4, 10 * 4 + 1)
     );
     assert_eq!(
-        measured.combine_stage(QualityPlanes::ALL, false),
+        measured.combine_stage(Combine::Mean, QualityPlanes::ALL),
         stage(13 * 4, 13 * 4 + 1)
     );
 
     // Declining the quality planes drops their residency, so the same frames buy more rows.
     assert_eq!(
-        measured.combine_stage(QualityPlanes::IMAGE_ONLY, false),
+        measured.combine_stage(Combine::Mean, QualityPlanes::IMAGE_ONLY),
         stage(13 * 4, 3 * 4 + 1)
     );
 
-    // A clip that knows the image's structure reads one row more into each copy, and holds the
-    // medians of the one-row band and of the rows either side, the allowances of two rows, and a
-    // row above for each of the three channels: (3 + 2 + 3) rows of 2 × 4 B.
-    let around = measured.combine_stage(QualityPlanes::IMAGE_ONLY, true);
+    // A clip that knows the image's structure reads a row more either side into each copy, and holds
+    // the medians and the units of the one-row band and of those rows: 2 × 3 rows of 2 × 4 B.
+    let around = measured.combine_stage(Combine::sigma_clip(3.0), QualityPlanes::IMAGE_ONLY);
     let flat = stage(13 * 4, 3 * 4 + 1);
     assert_eq!(
         around,
         Stage {
-            held_bytes: flat.held_bytes + 2 * 13 * 4 * 2 + 8 * 8,
+            held_bytes: flat.held_bytes + 2 * (2 * 13 * 4 * 2) + 6 * 8,
             ..flat
+        }
+    );
+    // Growing trails take a word a row of each of the three frames, and four masks of one row, whose
+    // words come in pairs.
+    let growing = Combine::RejectedMean {
+        rejection: Rejection::sigma_clip(3.0),
+        small_n: None,
+        trails: Some(TrailGrowth::DEFAULT),
+    };
+    assert_eq!(
+        measured.combine_stage(growing, QualityPlanes::IMAGE_ONLY),
+        Stage {
+            held_bytes: around.held_bytes + 3 * 8 + 4 * 16,
+            ..around
         }
     );
 
     // A frame with flags is read a byte a pixel, and the stack's flag plane is the same one byte.
     let flagged = frames(true);
     assert_eq!(
-        flagged.combine_stage(QualityPlanes::STANDARD, false),
+        flagged.combine_stage(Combine::Mean, QualityPlanes::STANDARD),
         stage(13 * 4 + 1, 10 * 4 + 1)
     );
 
@@ -215,7 +229,7 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
         Normalization::None,
     );
     assert_eq!(
-        masked.combine_stage(QualityPlanes::STANDARD, false),
+        masked.combine_stage(Combine::Mean, QualityPlanes::STANDARD),
         stage(3 * (3 * 4 + 1), 10 * 4 + 1)
     );
 }
@@ -760,6 +774,96 @@ fn a_clip_that_knows_structure_keeps_a_stars_own_light() {
     let (flux, rejected) = stacked(0.0);
     assert!(rejected > 50, "{rejected} {flux}");
     assert!((flux / 40_000.0 - 1.0).abs() > 1e-4, "{flux}");
+}
+
+/// A trail takes its faint edges with it, and a star none. Twenty frames of noise of σ 1, one of them
+/// crossed by a trail of 20σ and 4 px FWHM: 3 to 5 px from its axis, where it falls from 4.2σ to
+/// 0.3σ of the frame, the clip leaves more than 0.1σ of the stack and growth under 0.03. A round
+/// blob of 60σ is cut and grows nothing.
+#[test]
+fn a_trail_takes_its_faint_edges_with_it() {
+    const WIDTH: usize = 256;
+    const HEIGHT: usize = 160;
+    let desc = PlanarDesc::new((WIDTH, HEIGHT), ChannelLayout::Mono);
+    // Past the axis of a line a third as high as wide, through the middle.
+    let from_axis = |x: usize, y: usize| {
+        let (dx, dy) = (x as f64 - 127.5, y as f64 - 79.5);
+        (3.0 * dy - dx).abs() / 10.0f64.sqrt()
+    };
+    let profile = |distance: f64, fwhm: f64| {
+        let sigma = fwhm / 2.354_82;
+        (-distance * distance / (2.0 * sigma * sigma)).libm_exp()
+    };
+    let trail = |x: usize, y: usize| 20.0 * profile(from_axis(x, y), 4.0);
+    let blob = |x: usize, y: usize| {
+        let distance = (x as f64 - 60.0).libm_hypot(y as f64 - 40.0);
+        60.0 * profile(distance, 8.0)
+    };
+    let stacked = |light: &dyn Fn(usize, usize) -> f64, trails: Option<TrailGrowth>| {
+        let mut rng = TestRng::new(0x7A11);
+        let frames = (0..20)
+            .map(|frame| {
+                let pixels = (0..WIDTH * HEIGHT)
+                    .map(|idx| {
+                        let noise = 100.0 + rng.next_gaussian_f32();
+                        if frame == 7 {
+                            noise + light(idx % WIDTH, idx / WIDTH) as f32
+                        } else {
+                            noise
+                        }
+                    })
+                    .collect();
+                with_noise(LinearImage::from_interleaved(desc, pixels).into(), 1.0)
+            })
+            .collect();
+        let config = StackConfig {
+            combine: Combine::RejectedMean {
+                rejection: Rejection::sigma_clip(3.0),
+                small_n: None,
+                trails,
+            },
+            weighting: Weighting::Equal,
+            normalization: Normalization::None,
+            ..StackConfig::light()
+        };
+        combine(frames, &config).unwrap()
+    };
+    let growth = Some(TrailGrowth::DEFAULT);
+    let clean = stacked(&|_, _| 0.0, None);
+    // The mean of what the trail leaves in the stack beside it, in the stack's own σ of 1/√20.
+    let left = |product: &StackProduct| {
+        let (mut sum, mut count) = (0.0, 0.0);
+        for (idx, (&with, &without)) in product
+            .image
+            .channel(0)
+            .pixels()
+            .iter()
+            .zip(clean.image.channel(0).pixels())
+            .enumerate()
+        {
+            if (3.0..=5.0).contains(&from_axis(idx % WIDTH, idx / WIDTH)) {
+                sum += f64::from(with) - f64::from(without);
+                count += 1.0;
+            }
+        }
+        sum / count * 20.0f64.sqrt()
+    };
+    let cut = stacked(&trail, None);
+    assert!(left(&cut) > 0.1, "{}", left(&cut));
+    assert_eq!(cut.report.combine.trail_samples, 0);
+    let grown = stacked(&trail, growth);
+    assert!(left(&grown).abs() < 0.03, "{}", left(&grown));
+    // The trail is 270 px long and 13 wide, less the corners.
+    let trail_samples = grown.report.combine.trail_samples;
+    assert!((3000..3700).contains(&trail_samples), "{trail_samples}");
+
+    let (cut, grown) = (stacked(&blob, None), stacked(&blob, growth));
+    assert!(cut.report.combine.rejected_high > 100);
+    assert_eq!(cut.report.combine, grown.report.combine);
+    assert_eq!(
+        cut.image.channel(0).pixels(),
+        grown.image.channel(0).pixels()
+    );
 }
 
 /// A star core that saturates in every frame of a registered stack keeps its clipped value: the

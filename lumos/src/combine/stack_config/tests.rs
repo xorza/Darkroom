@@ -17,6 +17,7 @@ use crate::combine::rejection::trim_config::{TrimBounds, TrimConfig};
 use crate::combine::rejection::winsorized_clip_config::WinsorizedClipConfig;
 use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::small_n::SmallN;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::combine::stack_config::*;
 use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
@@ -73,7 +74,11 @@ fn method_presets_set_the_method_alone() {
     ] {
         assert_eq!(
             combine,
-            Combine::RejectedMean { rejection, small_n },
+            Combine::RejectedMean {
+                rejection,
+                small_n,
+                trails: None,
+            },
             "{name}"
         );
         assert_eq!(rejection.small_n(), small_n, "{name}");
@@ -159,6 +164,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         ..SigmaClipConfig::DEFAULT
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -176,6 +182,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         ..SigmaClipConfig::DEFAULT
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -191,6 +198,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         sigma: SigmaBounds::symmetric(0.0),
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -216,6 +224,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         percent: TrimBounds::asymmetric(10.0, 60.0),
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -231,6 +240,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         percent: TrimBounds::symmetric(50.0),
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -247,6 +257,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         outliers_percent: 30.0,
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -263,6 +274,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         outliers_percent: 30.0,
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -279,6 +291,7 @@ fn validate_invalid_config_returns_exact_errors() {
                         ..GesdConfig::DEFAULT
                     }),
                     small_n: Some(SmallN::median_below(5)),
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -309,6 +322,67 @@ fn validate_invalid_config_returns_exact_errors() {
             "structure",
             f64::INFINITY,
         ),
+        (
+            StackConfig {
+                combine: Combine::RejectedMean {
+                    rejection: Rejection::sigma_clip(3.0),
+                    small_n: None,
+                    trails: Some(TrailGrowth {
+                        min_length_px: 0,
+                        grow_px: 3,
+                    }),
+                },
+                ..StackConfig::light()
+            },
+            "trails.min_length_px",
+            0.0,
+        ),
+        (
+            StackConfig {
+                combine: Combine::RejectedMean {
+                    rejection: Rejection::sigma_clip(3.0),
+                    small_n: None,
+                    trails: Some(TrailGrowth {
+                        min_length_px: 40,
+                        grow_px: 0,
+                    }),
+                },
+                ..StackConfig::light()
+            },
+            "trails.grow_px",
+            0.0,
+        ),
+        (
+            StackConfig {
+                combine: Combine::RejectedMean {
+                    rejection: Rejection::sigma_clip(3.0),
+                    small_n: None,
+                    trails: Some(TrailGrowth {
+                        min_length_px: 40,
+                        grow_px: 64,
+                    }),
+                },
+                ..StackConfig::light()
+            },
+            "trails.grow_px",
+            64.0,
+        ),
+        // A trim cuts the highest samples of every pixel.
+        (
+            StackConfig {
+                combine: Combine::RejectedMean {
+                    rejection: Rejection::trim(10.0),
+                    small_n: None,
+                    trails: Some(TrailGrowth {
+                        min_length_px: 40,
+                        grow_px: 3,
+                    }),
+                },
+                ..StackConfig::light()
+            },
+            "trails.min_length_px",
+            40.0,
+        ),
         // A floor of 1 falls back at no pixel, a second spelling of none; one past 33 is past
         // the median's tabled variance.
         (
@@ -316,6 +390,7 @@ fn validate_invalid_config_returns_exact_errors() {
                 combine: Combine::RejectedMean {
                     rejection: Rejection::sigma_clip(2.5),
                     small_n: Some(SmallN::median_below(1)),
+                    trails: None,
                 },
                 ..StackConfig::light()
             },
@@ -327,6 +402,7 @@ fn validate_invalid_config_returns_exact_errors() {
                 combine: Combine::RejectedMean {
                     rejection: Rejection::sigma_clip(2.5),
                     small_n: Some(SmallN::median_below(34)),
+                    trails: None,
                 },
                 ..StackConfig::light()
             },

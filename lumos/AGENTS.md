@@ -281,7 +281,7 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 
 ## Combine
 
-- **`Combine` is three cases**: `Median`, `Mean`, `RejectedMean { rejection, small_n }`, the
+- **`Combine` is three cases**: `Median`, `Mean`, `RejectedMean { rejection, small_n, trails }`, the
   reducer chosen once, not per pixel. Refused: `Mean(Rejection::None)`, a "no rejection" spelled
   inside the rejection.
 - **No manual weights.** When a caller needs one, the weight rides on the frame, as IRAF
@@ -354,7 +354,14 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   the scalar pass.
 - **A pixel a first pass cuts nothing of is done there**: a wider band cuts no more, so only the
   others, a quarter at thirty frames, wait for the medians around them. A chunk is walked in bands
-  of rows for that, one row read past its end.
+  of rows for that, one row read past either end, so a chunk can be combined again alone.
+- **A cut trail takes its faint edges with it when asked** (`TrailGrowth`). A trail falls to a few σ of
+  its frame at its edges, where no test of single pixels sees it, and leaves two ridges as long as
+  itself. The samples a frame lost above the band are read as a picture, as LSST finds artifacts in
+  each exposure's difference rather than by a clip ([DMTN-080](https://dmtn-080.lsst.io/)): its long
+  thin components grow, and the chunks they touch are combined again without them. Long and thin by
+  the second moments, so the ring a star of another seeing leaves is round and grows nothing. Off by
+  default, as it reads a set twice. Not cured: two trails crossed in one frame, which are not thin.
 - **3σ for lights**, as Siril (`src/core/settings.c`) and ccdproc's `combine`. Refused: 2.5σ, which
   costs 5 % of the exposure at every pixel for a gain where an outlier lies.
 - **Three samples take their median**, under every rejection but the CCD model's, which knows the

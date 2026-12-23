@@ -3,6 +3,8 @@
 use common::Buffer2;
 use imaginarium::{ChannelLayout, PlanarDesc, PlanarImage};
 
+use crate::combine::frame_read::pixel_group::PixelGroup;
+use crate::combine::measured_set::trail_masks::TrailRow;
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::stack_product::quality_planes::QualityPlanes;
 
@@ -27,6 +29,8 @@ pub(super) struct QualityRows<'a> {
     pub(super) inverse_variance: Option<&'a mut [f32]>,
     pub(super) dispersion: Option<&'a mut [f32]>,
     pub(super) flags: Option<&'a mut [u8]>,
+    /// Where the samples the rejection cut above its band are marked, when their trails grow.
+    pub(super) trails: Option<TrailRow<'a>>,
 }
 
 impl OutputPlanes {
@@ -86,8 +90,7 @@ impl OutputPlanes {
                 &mut row.dispersion
             });
         }
-        // One plane for every channel, each pass ORing into it: a pixel is flagged when any of its
-        // channels is.
+        // One plane for every channel: a pixel is flagged when any of its channels is.
         if let Some(flags) = &mut self.flags {
             attach_rows(rows, flags, first_row, |row| &mut row.flags);
         }
@@ -108,6 +111,19 @@ impl QualityRows<'_> {
             dispersion[x] = sample.dispersion;
         }
     }
+
+    /// Mark the samples of `group` that `cut_high` names, by frame a bit a lane, where the cuts are
+    /// kept.
+    pub(super) fn mark_cuts(&mut self, group: &PixelGroup, cut_high: &[u8]) {
+        let Some(trails) = &mut self.trails else {
+            return;
+        };
+        for (frame, &cut) in cut_high.iter().enumerate().filter(|&(_, &cut)| cut != 0) {
+            for (_, x) in group.pixels().filter(|&(lane, _)| (cut >> lane) & 1 == 1) {
+                trails.mark(frame, x);
+            }
+        }
+    }
 }
 
 impl<'a> QualityRows<'a> {
@@ -120,6 +136,7 @@ impl<'a> QualityRows<'a> {
             inverse_variance: None,
             dispersion: None,
             flags: None,
+            trails: None,
         }
     }
 }

@@ -195,7 +195,7 @@ mod tests {
     /// pixels at 41 B each, 1312 B: 2760 B. Warped it holds 3 planes, 192 B, its flags and a 2 × 2
     /// gain grid, 16 B each: 224 B, and a row copies 12 + 1 B a pixel of three over 4 pixels into
     /// each of two chunk copies, 312 B; the gain is read where it lies. The combine holds the image
-    /// and its flag byte, 80 B, and its one worker a combine scratch for three frames, 1298 B (see
+    /// and its flag byte, 80 B, and its one worker a combine scratch for three frames, 1301 B (see
     /// the loader's test). A warp's flag planes are the grown flags and the warped flags', a
     /// byte a pixel each, 32 B, and its worker's block ORs of the growth, two of a strip of the 4
     /// columns down the 4 rows, 32 B: 64 B.
@@ -219,6 +219,7 @@ mod tests {
             normalization: Normalization::None,
             quality: QualityPlanes::IMAGE_ONLY,
             structure: false,
+            trails: false,
         };
         let stage = |kept, held, in_flight, units| Stage {
             kept_bytes: kept,
@@ -226,7 +227,7 @@ mod tests {
             in_flight_bytes: in_flight,
             units,
         };
-        let tail = |kept| stage(kept, 80 + 1298, 312, Units::Rows(4));
+        let tail = |kept| stage(kept, 80 + 1301, 312, Units::Rows(4));
         let decoded = LightShape::decoded(peek, 3, 1);
         assert_eq!(
             decoded.found_reference(planned, 1),

@@ -28,8 +28,16 @@ impl Combiner {
     pub(crate) fn checked(config: StackConfig) -> Result<Self, InvalidConfigField> {
         ConfigField::count("min_survivors", config.min_survivors)
             .must_be("at least 1", config.min_survivors >= 1)?;
-        if let Combine::RejectedMean { rejection, small_n } = &config.combine {
+        if let Combine::RejectedMean {
+            rejection,
+            small_n,
+            trails,
+        } = &config.combine
+        {
             rejection.validate()?;
+            if let Some(trails) = trails {
+                trails.validate(*rejection)?;
+            }
             if let Some(small_n) = small_n {
                 ConfigField::count("small_n.min_frames", small_n.min_frames).must_be(
                     "between 2 and 33",
@@ -46,6 +54,7 @@ impl Combiner {
             normalization: self.config.normalization,
             quality: self.config.quality,
             structure: self.config.combine.reads_structure(),
+            trails: self.config.combine.trails().is_some(),
         }
     }
 

@@ -5,7 +5,7 @@ use std::array;
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::lane_means;
 use crate::combine::reducer::rejected_mean::{RejectedMean, RejectedMeanReducer};
-use crate::combine::reducer::sample_lanes::{LANES, PixelColumn, SampleLanes};
+use crate::combine::reducer::sample_lanes::{LANES, Lanes, PixelColumn, SampleLanes};
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::batch::sort_network::MedianNetwork;
@@ -14,12 +14,15 @@ use crate::combine::rejection::batch::{
 };
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
 use crate::combine::stack_config::combine::Combine;
+use crate::scratch_pool;
 
 /// A [`Combine`] over a set of frames, its constants and networks made once.
 #[derive(Debug, Clone)]
 pub(crate) struct LaneReducer {
     reduction: Reduction,
     quality: SampleQuality,
+    /// Whether [`ReducerScratch::cut_high`] is wanted.
+    marks_cuts: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +44,9 @@ pub(crate) struct ReducerScratch {
     column: PixelColumn,
     clip: ClipScratch,
     pub(crate) buffers: ScratchBuffers,
+    /// By frame, the pixels whose sample of it the last call cut above the band, a bit a lane, when
+    /// the combine's trails grow.
+    pub(crate) cut_high: Vec<u8>,
 }
 
 /// Eight pixels as one look at their own samples leaves them.
@@ -69,6 +75,7 @@ impl ReducerScratch {
         PixelColumn::heap_bytes(frame_count)
             .saturating_add(ClipScratch::heap_bytes(frame_count))
             .saturating_add(ScratchBuffers::heap_bytes(frame_count))
+            .saturating_add(frame_count)
     }
 
     pub(crate) fn fit(&mut self, frame_count: usize) {
@@ -76,10 +83,12 @@ impl ReducerScratch {
             column,
             clip,
             buffers,
+            cut_high,
         } = self;
         column.reserve(frame_count);
         clip.fit(frame_count);
         buffers.reserve(frame_count);
+        scratch_pool::fit_column(cut_high, frame_count);
     }
 }
 
@@ -94,7 +103,9 @@ impl LaneReducer {
         let reduction = match combine {
             Combine::Median => Reduction::Median(MedianNetwork::of_count(frame_count)),
             Combine::Mean => Reduction::Mean,
-            Combine::RejectedMean { rejection, small_n } => {
+            Combine::RejectedMean {
+                rejection, small_n, ..
+            } => {
                 let mean = RejectedMean {
                     rejection,
                     small_n,
@@ -113,12 +124,17 @@ impl LaneReducer {
                 }
             }
         };
-        Self { reduction, quality }
+        Self {
+            reduction,
+            quality,
+            marks_cuts: combine.trails().is_some(),
+        }
     }
 
     /// Reduce each pixel of `samples` that its own samples settle: all of them, but under a sigma
     /// clip those its first pass cuts of, which [`Self::settle`] takes.
     pub(crate) fn first(&self, samples: &SampleLanes, scratch: &mut ReducerScratch) -> FirstPass {
+        scratch.cut_high.fill(0);
         let done = |samples| FirstPass {
             samples,
             screened: None,
@@ -146,7 +162,7 @@ impl LaneReducer {
                 let mut reduced = [CombinedSample::uncovered(); LANES];
                 for (lane, reduced) in reduced.iter_mut().enumerate() {
                     if samples.counts[lane] > 0 {
-                        *reduced = Self::reduce_lane(mean, samples, lane, 0.0, scratch);
+                        *reduced = self.reduce_lane(mean, samples, lane, 0.0, scratch);
                     }
                 }
                 done(reduced)
@@ -163,7 +179,7 @@ impl LaneReducer {
                     lane_means::of_kept(samples, &samples.values, samples.counts, self.quality);
                 for (lane, reduced) in reduced.iter_mut().enumerate() {
                     if routes.falls_back[lane] {
-                        *reduced = Self::reduce_lane(mean, samples, lane, 0.0, scratch);
+                        *reduced = self.reduce_lane(mean, samples, lane, 0.0, scratch);
                     } else if routes.tested[lane] {
                         *reduced = mean.corrected(*reduced);
                     }
@@ -186,6 +202,7 @@ impl LaneReducer {
         let Reduction::Clipped { mean, clip } = &self.reduction else {
             unreachable!("only a sigma clip leaves a pixel unsettled");
         };
+        scratch.cut_high.fill(0);
         let routes = Routes::of(&mean.mean, samples.counts);
         debug_assert!((0..LANES).all(|lane| routes.tested[lane] || !start.waits[lane]));
         let Settled {
@@ -198,6 +215,12 @@ impl LaneReducer {
             &mut scratch.clip,
             &mut scratch.buffers.methods.scores,
         );
+        if self.marks_cuts {
+            let kept = array::from_fn(|lane| {
+                start.waits[lane] && matches!(clipped[lane], Clipped::Kept(_))
+            });
+            Self::mark_cuts(samples, &scratch.clip.kept, kept, &mut scratch.cut_high);
+        }
         let mut counts = samples.counts;
         for (count, clipped) in counts.iter_mut().zip(clipped) {
             if let Clipped::Kept(cut) = clipped {
@@ -212,7 +235,7 @@ impl LaneReducer {
                     ..mean.corrected(reduced[lane])
                 },
                 Clipped::TooFew => {
-                    Self::reduce_lane(mean, samples, lane, tolerance_floors[lane], scratch)
+                    self.reduce_lane(mean, samples, lane, tolerance_floors[lane], scratch)
                 }
             };
         }
@@ -220,6 +243,7 @@ impl LaneReducer {
     }
 
     fn reduce_lane(
+        &self,
         mean: &RejectedMeanReducer,
         samples: &SampleLanes,
         lane: usize,
@@ -227,9 +251,30 @@ impl LaneReducer {
         scratch: &mut ReducerScratch,
     ) -> CombinedSample {
         let ReducerScratch {
-            column, buffers, ..
+            column,
+            buffers,
+            cut_high,
+            ..
         } = scratch;
-        mean.reduce(samples.pixel(lane, column), tolerance_floor, buffers)
+        let reduced = mean.reduce(samples.pixel(lane, column), tolerance_floor, buffers);
+        if self.marks_cuts && reduced.rejected.high > 0 {
+            let kept = samples.counts[lane] - reduced.rejected.high;
+            for &pos in &buffers.sorted.poss()[kept..] {
+                cut_high[samples.frame_at(lane, pos as usize)] |= 1 << lane;
+            }
+        }
+        reduced
+    }
+
+    /// Set in `cut_high` the samples of the pixels `lanes` names that `kept` no longer holds, cut
+    /// above the band.
+    fn mark_cuts(samples: &SampleLanes, kept: &[Lanes], lanes: [bool; LANES], cut_high: &mut [u8]) {
+        for ((cut_high, values), kept) in cut_high.iter_mut().zip(&samples.values).zip(kept) {
+            for lane in (0..LANES).filter(|&lane| lanes[lane]) {
+                let cut = kept[lane] == f32::INFINITY && values[lane] < f32::INFINITY;
+                *cut_high |= u8::from(cut) << lane;
+            }
+        }
     }
 }
 

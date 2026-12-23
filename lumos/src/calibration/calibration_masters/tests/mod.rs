@@ -1502,6 +1502,7 @@ fn a_master_stack_rejects_an_invalid_config_before_reading_anything() {
             combine: Combine::RejectedMean {
                 rejection,
                 small_n: Some(SmallN::median_below(5)),
+                trails: None,
             },
             ..StackConfig::bias_or_dark()
         };
@@ -2156,6 +2157,7 @@ fn flats_are_calibrated_before_they_are_combined() {
             combine: Combine::RejectedMean {
                 rejection: Rejection::sigma_clip(2.5),
                 small_n: None,
+                trails: None,
             },
             ..StackConfig::flat()
         };

@@ -205,6 +205,7 @@ pub use combine::rejection::winsorized_clip_config::WinsorizedClipConfig;
 pub use combine::stack_config::StackConfig;
 pub use combine::stack_config::combine::Combine;
 pub use combine::stack_config::small_n::{Fallback, SmallN};
+pub use combine::stack_config::trail_growth::TrailGrowth;
 pub use combine::stack_config::weighting::Weighting;
 pub use combine::stack_frame::StackFrame;
 

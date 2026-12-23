@@ -30,8 +30,9 @@ impl ChunkReducer<'_> {
     /// Gather each pixel of `rows`, the chunk's, from the frames that cover it, reduce it by its own
     /// samples and write it.
     pub(super) fn reduce(&self, rows: &mut [QualityRows<'_>]) -> RowTallies {
+        let start = self.gather.chunk.rows.start;
         Self::merged(par::iter_mut(rows).enumerate().map(|(row_idx, row)| {
-            self.unless_cancelled(|scratch| self.reduce_row(row_idx, row, scratch))
+            self.unless_cancelled(|scratch| self.reduce_row(start + row_idx, row, scratch))
         }))
     }
 
@@ -45,24 +46,34 @@ impl ChunkReducer<'_> {
         rows: &mut [QualityRows<'_>],
         medians: &mut MedianRows,
     ) -> RowTallies {
-        let ChunkCtx { width, channel, .. } = self.gather.chunk;
+        let ChunkCtx {
+            width,
+            rows: reduced,
+            read_rows,
+            ..
+        } = &self.gather.chunk;
         let mut tallies = RowTallies::default();
-        let mut start = 0;
+        let mut start = reduced.start;
+        medians.begin_chunk();
         for band in rows.chunks_mut(medians.band_rows) {
             let count = band.len();
-            medians.begin(channel, count);
-            let below = usize::from(start + count < self.gather.chunk.read_rows());
+            medians.begin(count);
+            // The row above a later band is the last of the band before.
+            let above = usize::from(start == reduced.start && read_rows.start < start);
+            let below = usize::from(start + count < read_rows.end);
             let [median_rows, unit_rows] = medians.rows_mut();
-            let screened = par::iter_mut(band)
-                .map(Some)
+            let first = (1 - above) * width;
+            let screened = iter::repeat_n((), above)
+                .map(|()| None)
+                .chain(par::iter_mut(band).map(Some))
                 .chain(iter::repeat_n((), below).map(|()| None))
-                .zip(par::chunks_mut(median_rows, width))
-                .zip(par::chunks_mut(unit_rows, width))
+                .zip(par::chunks_mut(&mut median_rows[first..], *width))
+                .zip(par::chunks_mut(&mut unit_rows[first..], *width))
                 .enumerate()
                 .map(|(row_idx, ((row, medians), units))| {
                     let medians = MedianRow { medians, units };
                     self.unless_cancelled(|scratch| {
-                        self.screen_row(start + row_idx, row, medians, scratch)
+                        self.screen_row(start - above + row_idx, row, medians, scratch)
                     })
                 });
             tallies = tallies.merged(Self::merged(screened));
@@ -73,7 +84,7 @@ impl ChunkReducer<'_> {
                 })
             });
             tallies = tallies.merged(Self::merged(settled));
-            medians.end(channel, count);
+            medians.end(count);
             start += count;
         }
         tallies
@@ -98,11 +109,11 @@ impl ChunkReducer<'_> {
 
     fn reduce_row(
         &self,
-        row_idx: usize,
+        y: usize,
         row: &mut QualityRows<'_>,
         scratch: &mut CombineScratch,
     ) -> RowTallies {
-        self.each_group(row_idx, scratch, |group, gathered, scratch, tallies| {
+        self.each_group(y, scratch, |group, gathered, scratch, tallies| {
             let samples = &scratch.gather.samples;
             let FirstPass {
                 samples: mut reduced,
@@ -131,6 +142,7 @@ impl ChunkReducer<'_> {
                 row.write(x, reduced[lane]);
                 tallies.count(&reduced[lane]);
             }
+            row.mark_cuts(group, &scratch.reducer.cut_high);
         })
     }
 
@@ -138,12 +150,12 @@ impl ChunkReducer<'_> {
     /// neighbours, for [`Self::settle_row`] to reduce. With no `row` to write, the medians alone.
     fn screen_row(
         &self,
-        row_idx: usize,
+        y: usize,
         mut row: Option<&mut QualityRows<'_>>,
         mut medians: MedianRow<'_>,
         scratch: &mut CombineScratch,
     ) -> RowTallies {
-        let tallies = self.each_group(row_idx, scratch, |group, gathered, scratch, tallies| {
+        let tallies = self.each_group(y, scratch, |group, gathered, scratch, tallies| {
             let FirstPass { samples, screened } = self
                 .reducer
                 .first(&scratch.gather.samples, &mut scratch.reducer);
@@ -161,7 +173,7 @@ impl ChunkReducer<'_> {
                 tallies.count(&samples[lane]);
             }
         });
-        // The row below is another band's to count.
+        // A row beside the band is another's to count.
         if row.is_some() {
             tallies
         } else {
@@ -169,10 +181,10 @@ impl ChunkReducer<'_> {
         }
     }
 
-    /// Reduce the pixels of row `row_idx` of the chunk that `waiting` names into `row`.
+    /// Reduce the pixels of row `y` that `waiting` names into `row`.
     fn settle_row(
         &self,
-        row_idx: usize,
+        y: usize,
         row: &mut QualityRows<'_>,
         waiting: impl Iterator<Item = Waiting>,
         scratch: &mut CombineScratch,
@@ -182,7 +194,7 @@ impl ChunkReducer<'_> {
         if waiting.peek().is_none() {
             return tallies;
         }
-        self.gather.begin_row(row_idx, &mut scratch.gather);
+        self.gather.begin_row(y, &mut scratch.gather);
         while waiting.peek().is_some() {
             let mut xs = [0; LANES];
             let mut start = ClipStart {
@@ -200,11 +212,11 @@ impl ChunkReducer<'_> {
                 start.ranges[count] = pixel.range;
                 count += 1;
             }
-            let group = PixelGroup::new(row_idx * self.gather.chunk.width, &xs[..count]);
+            let group = PixelGroup::new(self.gather.chunk.row_start(y), &xs[..count]);
             // The screen counted these pixels' flags.
             let mut counted = RowTallies::default();
             self.gather
-                .gather(row_idx, &group, &mut scratch.gather, &mut counted);
+                .gather(y, &group, &mut scratch.gather, &mut counted);
             let settled =
                 self.reducer
                     .settle(&scratch.gather.samples, &start, &mut scratch.reducer);
@@ -212,24 +224,25 @@ impl ChunkReducer<'_> {
                 row.write(x, settled[lane]);
                 tallies.count(&settled[lane]);
             }
+            row.mark_cuts(&group, &scratch.reducer.cut_high);
         }
         tallies
     }
 
-    /// Gather row `row_idx` a group at a time, and hand each to `reduce`.
+    /// Gather row `y` a group at a time, and hand each to `reduce`.
     fn each_group(
         &self,
-        row_idx: usize,
+        y: usize,
         scratch: &mut CombineScratch,
         mut reduce: impl FnMut(&PixelGroup, &Gathered, &mut CombineScratch, &mut RowTallies),
     ) -> RowTallies {
         let mut tallies = RowTallies::default();
         let width = self.gather.chunk.width;
-        self.gather.begin_row(row_idx, &mut scratch.gather);
-        for group in PixelGroup::along(row_idx * width, width) {
+        self.gather.begin_row(y, &mut scratch.gather);
+        for group in PixelGroup::along(self.gather.chunk.row_start(y), width) {
             let gathered = self
                 .gather
-                .gather(row_idx, &group, &mut scratch.gather, &mut tallies);
+                .gather(y, &group, &mut scratch.gather, &mut tallies);
             reduce(&group, &gathered, scratch, &mut tallies);
         }
         tallies
@@ -252,7 +265,13 @@ impl ChunkReducer<'_> {
                 } else {
                     QualityFlags::default()
                 };
-                flags[x] |= pixel_flags.byte();
+                // A pixel is flagged when any of its channels is.
+                let earlier = if self.gather.chunk.channel == 0 {
+                    0
+                } else {
+                    flags[x]
+                };
+                flags[x] = earlier | pixel_flags.byte();
             }
         }
     }

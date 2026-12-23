@@ -30,7 +30,8 @@ pub enum StackingStage {
     /// Counted in frames.
     Loading,
     /// Walking the output in row chunks and reducing the frames into it. Counted in
-    /// chunk-channel pairs, not frames.
+    /// chunk-channel pairs, not frames. Where trails grow, the chunks that hold one are walked again,
+    /// counted anew.
     Combining,
     /// Accumulating frames into the drizzle grid. Counted in frames.
     Drizzling,

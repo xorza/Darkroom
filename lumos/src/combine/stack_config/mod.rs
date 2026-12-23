@@ -3,6 +3,7 @@
 
 pub(crate) mod combine;
 pub(crate) mod small_n;
+pub(crate) mod trail_growth;
 pub(crate) mod weighting;
 
 use std::convert::Infallible;

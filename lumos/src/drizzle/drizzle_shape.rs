@@ -160,7 +160,7 @@ mod tests {
     /// combine holds the image and its flag byte, 5 B a pixel, 80 B, beside the depth, and a row
     /// copies three frames of 13 B a pixel over 4 pixels into each of two chunk copies, 312 B; the
     /// gain is read where it lies. The source gain the frames share, 2 × 2 nodes of 4 B, 16 B, is
-    /// held beside the depth. A combine scratch for three frames on its one worker is 1298 B
+    /// held beside the depth. A combine scratch for three frames on its one worker is 1301 B
     /// (see the loader's test).
     ///
     /// A peek that holds 8 B for its frame's decode charges them to the drizzle alone, which takes
@@ -172,6 +172,7 @@ mod tests {
             normalization: Normalization::None,
             quality: QualityPlanes::IMAGE_ONLY,
             structure: false,
+            trails: false,
         };
         let input = PlanarDesc::new((2, 2), ChannelLayout::Mono);
         let peek = |decoder, gains_bytes, held_bytes| FilesPeek {
@@ -212,7 +213,7 @@ mod tests {
                     },
                     Stage {
                         kept_bytes: 224,
-                        held_bytes: 144 + 1298 + gains,
+                        held_bytes: 144 + 1301 + gains,
                         in_flight_bytes: 312,
                         units: Units::Rows(4),
                     },

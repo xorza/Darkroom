@@ -110,7 +110,6 @@ pub struct CombineReport {
   an eighth more sorts.
 - In `BatchClip`, lanes of equal count take the MAD as the windowed minimum `minᵢ max(c − vᵢ, vᵢ₊ᵣ − c)`, others by a second
   pass of the network over `|v − c|`. A lane that would fall below `min_survivors` goes to the scalar pass.
-- `TrailGrowth`'s second pass reads only the rows a grown mask touches; `CombineCost` charges its bit a sample.
 
 ### Run
 
@@ -577,16 +576,12 @@ can keep it without importing `combine`; `combine` already comes after `registra
   master's own spread, an upper bound that on a sensor with fixed pattern can pass the light's whole noise; `1/n` of a frame's noise, which a cached or
   imported master does not state. The rule is this review's own.
 
-### Decisions of `lumos/AGENTS.md` this changes
-
-Each is rewritten there by the batch named.
-
-- *`Combine` is three cases*: `RejectedMean` gains `trails` (10).
-
 # Outcomes
 
 ## Changed
 
+- Batch 10, `TrailGrowth`: the combine runs in chunks of 256 rows and a chunk with a trail is combined whole again, where the plan reads
+  single rows, so the second walk is the first one with a mask. A trim with trails is refused, as its cuts draw none.
 - Batch 10, the structure term: a chunk is walked twice in bands of 16 rows a worker, first every pixel by its own samples, then those a
   first pass cuts of, with the medians around them known; the plan's bands of 16 rows a task sorted two halo rows each, and a spilled
   chunk of 64 rows has too few of them. The noise allowed for is 4.39σ of a median, the 95th percentile of nine values' range, and not
@@ -666,12 +661,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 10: rejection that knows structure
-
-`combine/{rejection, measured_set}`. Needs 1 and 8.
-
-- [ ] `TrailGrowth`, off by default. Tests: a 20σ trail in one of 20 frames leaves under 0.03 σ_master at 3–5 px; a star-shaped blob grows nothing.
 
 ## Batch 11: mosaics
 

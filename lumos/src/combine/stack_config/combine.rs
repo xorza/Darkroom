@@ -3,6 +3,7 @@
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::stack_config::small_n::SmallN;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::stack_product::quality_planes::QualityPlanes;
 
 /// How the samples at one pixel become one value.
@@ -19,10 +20,11 @@ pub enum Combine {
     /// The weighted mean of every sample.
     Mean,
     /// The weighted mean of the samples `rejection` keeps, or `small_n`'s fallback at a pixel
-    /// fewer frames reached.
+    /// fewer frames reached. With `trails`, a frame is left out around the trails cut from it too.
     RejectedMean {
         rejection: Rejection,
         small_n: Option<SmallN>,
+        trails: Option<TrailGrowth>,
     },
 }
 
@@ -32,6 +34,7 @@ impl Combine {
         Self::RejectedMean {
             rejection,
             small_n: rejection.small_n(),
+            trails: None,
         }
     }
 
@@ -68,6 +71,14 @@ impl Combine {
                 ..
             } if structure > 0.0
         )
+    }
+
+    /// How a trail cut from a frame grows, when it does.
+    pub(crate) const fn trails(self) -> Option<TrailGrowth> {
+        match self {
+            Self::RejectedMean { trails, .. } => trails,
+            Self::Median | Self::Mean => None,
+        }
     }
 
     /// The planes of `requested` this combine can produce: inverse variance and dispersion belong

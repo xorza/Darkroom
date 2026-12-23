@@ -32,6 +32,9 @@ pub struct CombineReport {
     pub rejected_low: u64,
     /// Channel samples the rejection took from above its centre.
     pub rejected_high: u64,
+    /// Channel samples left out for a trail the rejection cut from their frame, those it cut and
+    /// those around them.
+    pub trail_samples: u64,
     /// Channel pixels combined by the small-sample fallback: too few frames reached them for the
     /// rejection asked for.
     pub small_n_fallback_pixels: u64,

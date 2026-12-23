@@ -89,6 +89,7 @@ fn set(c: &mut Criterion) {
             Combine::RejectedMean {
                 rejection,
                 small_n: None,
+                trails: None,
             },
         )
     });

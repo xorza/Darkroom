@@ -9,6 +9,7 @@ use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::combine::stack_frame::internals::stack_frame;
@@ -831,8 +832,16 @@ fn cancelled_stack_returns_cancelled_error() {
 fn disk_tier_output_is_bit_identical_to_memory_tier() {
     let (w, h, n) = (24usize, 150usize, 12usize);
     for channels in [1, 3] {
-        for normalization in [Normalization::None, Normalization::Global] {
-            let label = format!("{channels} channels, {normalization:?}");
+        let growth = TrailGrowth {
+            min_length_px: 20,
+            grow_px: 2,
+        };
+        for (normalization, trails) in [
+            (Normalization::None, None),
+            (Normalization::Global, None),
+            (Normalization::None, Some(growth)),
+        ] {
+            let label = format!("{channels} channels, {normalization:?}, {trails:?}");
             let desc = PlanarDesc::new((w, h), ChannelLayout::try_from(channels).unwrap());
             let make_frame = |f: usize| -> StackFrame {
                 let mut rng = TestRng::new(f as u64);
@@ -853,6 +862,12 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                     }
                     if f == 3 {
                         px[63 * w + 10] += 0.25;
+                    }
+                    // A trail across the second chunk alone.
+                    if f == 5 {
+                        for trail in &mut px[70 * w..71 * w] {
+                            *trail += 0.3;
+                        }
                     }
                     px
                 });
@@ -892,9 +907,21 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                 };
                 stack_frame(image, quality)
             };
+            let light = StackConfig::light();
+            let Combine::RejectedMean {
+                rejection, small_n, ..
+            } = light.combine
+            else {
+                unreachable!("lights are clipped");
+            };
             let config = StackConfig {
+                combine: Combine::RejectedMean {
+                    rejection,
+                    small_n,
+                    trails,
+                },
                 normalization,
-                ..StackConfig::light()
+                ..light
             };
 
             // `make_frame` is deterministic, so each tier's frames built from it are identical.
@@ -935,6 +962,12 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                 "{label}: the flagged pixel is left out in each channel"
             );
             assert_eq!(ram.report.combine, disk.report.combine, "{label}");
+            // Five rows of the trail and what grows from it, in each channel.
+            assert_eq!(
+                ram.report.combine.trail_samples,
+                trails.map_or(0, |_| (5 * w * channels) as u64),
+                "{label}"
+            );
             // With no memory at all the floor of 64 rows holds past the budget: the resident image,
             // weight and inverse variance planes, the coverage plane the gather writes and the
             // flag byte a pixel no frame reached is flagged in, 24 × 150 × (12c + 5) B, beside two
@@ -942,18 +975,22 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
             // 12 frames and the six coverage-and-confidence pairs, 2 × 24 × 64 × (48c + 48) B, and
             // of the one frame's flags, 2 × 24 × 64 B; the four flat gain grids are read where
             // they are mapped, in no chunk: 190 656c + 168 528 B in all, and a combine scratch for
-            // the 12 frames on each worker of the pool, 406 × 12 + 8 × 12² + 8 = 6032 B. The clip
-            // reads the image around each pixel: a row more in both chunks, 2 × 24 × (48c + 49) B,
-            // and 4 B a pixel of the medians of a band of 16 rows a worker with the row either
-            // side, of the allowances of one row more than the band, and of a row a channel. The
-            // stack is the same.
+            // the 12 frames on each worker of the pool, 407 × 12 + 8 × 12² + 8 = 6044 B. The clip
+            // reads the image around each pixel: a row more either side in both chunks,
+            // 4 × 24 × (48c + 49) B, and 2 × 4 B a pixel of a band of 16 rows a worker with the row
+            // either side. Growing trails hold a word a row of each frame and four masks of two
+            // words a row. The stack is the same.
             let band = (16 * par::threads()).min(h);
-            let around = 2 * w * (48 * channels + 49) + 4 * w * (2 * band + 3 + channels);
+            let around = 4 * w * (48 * channels + 49) + 8 * w * (band + 2);
+            let masks = trails.map_or(0, |_| 8 * h * (n + 4 * 2));
             let starved = spilled(0);
             assert_eq!(ram.report.combine, starved.report.combine, "{label}");
             assert_eq!(
                 starved.report.memory.overcommit_bytes,
-                190_656 * channels as u64 + 168_528 + par::threads() as u64 * 6032 + around as u64,
+                190_656 * channels as u64
+                    + 168_528
+                    + par::threads() as u64 * 6044
+                    + (around + masks) as u64,
                 "{label}"
             );
             for channel in 0..channels {

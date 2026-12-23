@@ -9,6 +9,7 @@ pub(crate) mod frame_step;
 mod loader;
 
 use std::mem;
+use std::ops::Range;
 
 use common::{CancelToken, thread};
 use imaginarium::{PlanarDesc, PlanarImage};
@@ -70,14 +71,16 @@ pub(super) struct ChunkCtx<'a> {
     /// Row width in pixels.
     pub(super) width: usize,
     pub(super) channel: usize,
-    /// The output row the chunk's first is.
-    pub(super) first_row: usize,
+    /// The output rows the chunk reduces.
+    pub(super) rows: Range<usize>,
+    /// The rows its planes hold: those, and the ones read beside them.
+    pub(super) read_rows: Range<usize>,
 }
 
 impl ChunkCtx<'_> {
-    /// The rows the chunk's planes hold: those it reduces, and the ones read below them.
-    pub(super) const fn read_rows(&self) -> usize {
-        self.frames[0].len() / self.width
+    /// Where row `y` of the output begins in the chunk's planes.
+    pub(super) const fn row_start(&self, y: usize) -> usize {
+        (y - self.read_rows.start) * self.width
     }
 }
 
@@ -240,9 +243,9 @@ impl StoredSet {
         }
     }
 
-    /// Walks the output in chunks of `chunk_rows` rows (see [`Self::chunk_rows`]), and every
-    /// channel within a chunk, handing `(output_slice, ChunkCtx)` to `process`, the frames read
-    /// `rows_below` rows further than the output where the image has them.
+    /// Walks `output` over `chunks`, runs of its rows (see [`Self::chunk_rows`]), and every channel
+    /// within a chunk, handing `(output_slice, ChunkCtx)` to `process`, the frames read
+    /// `rows_beside` rows further than the output either way where the image has them.
     ///
     /// Chunk-outer, so a frame's quality planes and flags, which every channel reads, are taken
     /// once per chunk. On the disk tier a chunk is copied out of the maps ([`ChunkCopy`]) on reader
@@ -250,27 +253,22 @@ impl StoredSet {
     /// buffers the budget counts.
     pub(super) fn process_chunks<Process>(
         &self,
-        chunk_rows: usize,
-        rows_below: usize,
+        output: &mut PlanarImage,
+        chunks: &[Range<usize>],
+        rows_beside: usize,
         mut process: Process,
-    ) -> PlanarImage
-    where
+    ) where
         Process: FnMut(&mut [f32], ChunkCtx<'_>),
     {
         let frames = self.frames();
         let desc = self.desc();
         let width = desc.width();
-        let height = desc.height();
-        let mut output = PlanarImage::new_zeroed(desc);
-        let chunk_count = height.div_ceil(chunk_rows);
-        let range = |chunk: usize| {
-            let start_row = chunk * chunk_rows;
-            let end_row = (start_row + chunk_rows).min(height);
-            start_row * width..end_row * width
+        let read_rows = |chunk: &Range<usize>| {
+            chunk.start.saturating_sub(rows_beside)..(chunk.end + rows_beside).min(desc.height())
         };
         let read = |chunk: usize| {
-            let pixels = range(chunk);
-            pixels.start..(pixels.end + rows_below * width).min(height * width)
+            let rows = read_rows(&chunks[chunk]);
+            rows.start * width..rows.end * width
         };
         let channel_count = output.channel_count();
         // What a chunk borrows its planes through, kept empty between chunks so the combine
@@ -281,25 +279,27 @@ impl StoredSet {
         // `false` once the run is cancelled, the in-flight channel completed and the partial output
         // left for the caller to discard.
         let mut reduce = |views: &[FrameChunk<'_>], chunk: usize| {
-            let pixels = range(chunk);
+            let rows = &chunks[chunk];
             let mut samples: Vec<&[f32]> = kept_samples.take();
             let mut completed = true;
             for channel in 0..channel_count {
                 samples.clear();
                 samples.extend(views.iter().map(|view| view.channels[channel]));
                 process(
-                    &mut output.channel_mut(channel).pixels_mut()[pixels.clone()],
+                    &mut output.channel_mut(channel).pixels_mut()
+                        [rows.start * width..rows.end * width],
                     ChunkCtx {
                         frames: &samples,
                         chunks: views,
                         width,
                         channel,
-                        first_row: chunk * chunk_rows,
+                        rows: rows.clone(),
+                        read_rows: read_rows(rows),
                     },
                 );
                 self.monitor.progress.report(
                     chunk * channel_count + channel + 1,
-                    chunk_count * channel_count,
+                    chunks.len() * channel_count,
                     StackingStage::Combining,
                 );
                 if self.monitor.cancel.is_cancelled() {
@@ -311,7 +311,7 @@ impl StoredSet {
             completed
         };
         if !self.tier.spills() {
-            for chunk in 0..chunk_count {
+            for chunk in 0..chunks.len() {
                 let mut views: Vec<FrameChunk<'_>> = kept_views.take();
                 views.extend(
                     frames
@@ -324,15 +324,17 @@ impl StoredSet {
                     break;
                 }
             }
-            return output;
+            return;
         }
-        let chunk_pixels = read(0).len();
+        let Some(chunk_pixels) = (0..chunks.len()).map(|chunk| read(chunk).len()).max() else {
+            return;
+        };
         let mut cur = ChunkCopy::new(frames, chunk_pixels);
         let mut next = ChunkCopy::new(frames, chunk_pixels);
         cur.fill(frames, read(0));
-        for chunk in 0..chunk_count {
+        for chunk in 0..chunks.len() {
             let completed = thread::scope(|scope| {
-                let reading = (chunk + 1 < chunk_count).then(|| {
+                let reading = (chunk + 1 < chunks.len()).then(|| {
                     scope.spawn("lumos-prefetch", || {
                         next.fill(frames, read(chunk + 1));
                     })
@@ -351,7 +353,6 @@ impl StoredSet {
             }
             mem::swap(&mut cur, &mut next);
         }
-        output
     }
 }
 

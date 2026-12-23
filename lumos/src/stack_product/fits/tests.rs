@@ -98,6 +98,7 @@ fn rgb_product() -> StackProduct {
                 kept_flagged_samples: FlagCounts::from_per_bit(kept_flagged_samples),
                 rejected_low: 17,
                 rejected_high: 18,
+                trail_samples: 23,
                 small_n_fallback_pixels: 10,
                 pixel_gain_frames: 21,
                 assumed_gain_frames: 22,

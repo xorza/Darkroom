@@ -17,9 +17,9 @@ use lumos::{
     QualityPlanes, RansacConfig, Registrar, RegistrationCatalog, RegistrationConfig,
     RegistrationError, RegistrationMatchingConfig, Rejection, Ringing, RunReport, SampleDomain,
     ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN, SourceProvenance, StackConfig,
-    StackError, StackProduct, StarDetectionConfig, StarDetector, StarField, StarMatch, Transform,
-    TransformModel, TransformType, TriangleConfig, TrimConfig, UndeclaredCfa, WarpConfig,
-    WarpTransform, WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
+    StackError, StackProduct, StarDetectionConfig, StarDetector, StarField, StarMatch, TrailGrowth,
+    Transform, TransformModel, TransformType, TriangleConfig, TrimConfig, UndeclaredCfa,
+    WarpConfig, WarpTransform, WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
 };
 
 #[test]
@@ -100,6 +100,10 @@ fn stacking_configuration_types_are_available_from_the_crate_root() {
             small_n: Some(SmallN {
                 min_frames: 3,
                 fallback: Fallback::Median,
+            }),
+            trails: Some(TrailGrowth {
+                min_length_px: 40,
+                grow_px: 3,
             }),
         },
         weighting: Weighting::Equal,
@@ -367,6 +371,7 @@ fn stacking_outputs_and_relationships_use_named_public_types() {
                 kept_flagged_samples: FlagCounts::default(),
                 rejected_low: 0,
                 rejected_high: 0,
+                trail_samples: 0,
                 small_n_fallback_pixels: 0,
                 pixel_gain_frames: 0,
                 assumed_gain_frames: 0,

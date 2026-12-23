@@ -51,6 +51,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
             let combine = Combine::RejectedMean {
                 rejection,
                 small_n: None,
+                trails: None,
             };
             (name, combine)
         });

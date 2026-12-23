@@ -274,6 +274,7 @@ fn the_inverse_variance_plane_carries_the_source_term_above_the_sky() {
                 ..SigmaClipConfig::DEFAULT
             }),
             small_n: None,
+            trails: None,
         },
         ..config
     };

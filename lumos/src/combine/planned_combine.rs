@@ -6,19 +6,21 @@ use imaginarium::PlanarDesc;
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::combine_scratch::CombineScratch;
 use crate::combine::measured_set::median_rows::MedianRows;
+use crate::combine::measured_set::trail_masks::TrailMasks;
 use crate::combine::normalization::Normalization;
 use crate::combine::normalization::planned_pair::PlannedPair;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::memory::stage::{Stage, Units};
 use crate::stack_product::quality_planes::QualityPlanes;
 
-/// The settings a combine is priced by: its normalization, its output planes, and whether its
-/// rejection reads the image around a pixel.
+/// The settings a combine is priced by: its normalization, its output planes, whether its rejection
+/// reads the image around a pixel, and whether the trails it cuts grow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlannedCombine {
     pub(crate) normalization: Normalization,
     pub(crate) quality: QualityPlanes,
     pub(crate) structure: bool,
+    pub(crate) trails: bool,
 }
 
 /// The frames a planned combine reads: `count` frames of `desc` stored in `layout`, read in
@@ -79,6 +81,7 @@ impl PlannedCombine {
             frame_pixel_bytes: count * layout.pixel_bytes(),
             frame_count: count,
             structure: self.structure,
+            trails: self.trails,
             workers,
         }
         .stage(kept)
@@ -92,7 +95,8 @@ const CHUNK_COPIES: usize = 2;
 /// and `flag_planes`, and a [`CombineScratch`] for `frame_count` frames on each of its `workers`;
 /// on the spill tier also [`CHUNK_COPIES`] copies of every frame's row per output row,
 /// `frame_pixel_bytes` a pixel over all frames. A clip that knows the image's `structure` holds
-/// [`MedianRows`], and one row more in each copy. A resident combine reads its frames where they
+/// [`MedianRows`], and a row more above and below each copy; one whose `trails` grow holds
+/// [`TrailMasks`]. A resident combine reads its frames where they
 /// lie, which [`Units::Rows`] charges nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CombineCost {
@@ -103,6 +107,7 @@ pub(crate) struct CombineCost {
     pub(crate) frame_pixel_bytes: usize,
     pub(crate) frame_count: usize,
     pub(crate) structure: bool,
+    pub(crate) trails: bool,
     pub(crate) workers: usize,
 }
 
@@ -116,11 +121,17 @@ impl CombineCost {
             frame_pixel_bytes,
             frame_count,
             structure,
+            trails,
             workers,
         } = self;
         let row_bytes = CHUNK_COPIES * frame_pixel_bytes * desc.width();
         let around_bytes = if structure {
-            MedianRows::heap_bytes(desc, workers) + row_bytes
+            MedianRows::heap_bytes(desc, workers) + 2 * row_bytes
+        } else {
+            0
+        };
+        let trail_bytes = if trails {
+            TrailMasks::heap_bytes(desc.size(), frame_count)
         } else {
             0
         };
@@ -129,7 +140,8 @@ impl CombineCost {
             held_bytes: quality.pixel_bytes(desc.channel_count(), coverage_planes, flag_planes)
                 * desc.pixel_count()
                 + workers.saturating_mul(CombineScratch::heap_bytes(frame_count))
-                + around_bytes,
+                + around_bytes
+                + trail_bytes,
             in_flight_bytes: row_bytes,
             units: Units::Rows(desc.height()),
         }

@@ -50,6 +50,7 @@ fn a_clipped_pixels_dispersion_reads_the_full_scatter() {
     let clip = Combine::RejectedMean {
         rejection: Rejection::sigma_clip(3.0),
         small_n: None,
+        trails: None,
     };
     let clipped = dispersion(6, clip);
     let expected = full * 1.055_537_341_125_841;
@@ -95,6 +96,7 @@ fn a_clipped_stacks_planes_state_the_clipped_means_variance() {
                 combine: Combine::RejectedMean {
                     rejection: Rejection::sigma_clip(sigma),
                     small_n: None,
+                    trails: None,
                 },
                 weighting: Weighting::Equal,
                 normalization: Normalization::None,
@@ -159,6 +161,7 @@ fn coverage_keeps_real_values_from_sigma_rejection_at_sparse_edges() {
         combine: Combine::RejectedMean {
             rejection: Rejection::sigma_clip(2.5),
             small_n: Some(SmallN::median_below(5)),
+            trails: None,
         },
         normalization: Normalization::None,
         weighting: Weighting::Equal,
@@ -265,6 +268,7 @@ fn rejection_emits_channel_shaped_survivor_weight_and_inverse_variance() {
                 percent: TrimBounds::asymmetric(0.0, 34.0),
             }),
             small_n: None,
+            trails: None,
         },
         weighting: Weighting::Noise,
         normalization: Normalization::None,

@@ -11,6 +11,7 @@ use crate::combine::frame_read::pixel_group::PixelGroup;
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::CombineRequest;
 use crate::combine::measured_set::row_tallies::RowTallies;
+use crate::combine::measured_set::trail_masks::TrailMasks;
 use crate::combine::reducer::sample_lanes::{LANES, Lanes, NoiseLanes, SampleLanes};
 use crate::combine::stored_set::ChunkCtx;
 use crate::frame::frame_norm::{FrameNorm, RowNorm};
@@ -33,6 +34,13 @@ const POORLY_SUPPORTED: u8 = {
     bit
 };
 
+/// Beside the [`DOUBTFUL`] flags of a sample, that it lies on a trail. A bit no flag has.
+const ON_TRAIL: u8 = {
+    let bit = 1 << 6;
+    assert!(QualityFlags::KNOWN.byte() & bit == 0);
+    bit
+};
+
 /// One chunk of one channel as its row tasks read it: every slice holds one entry a frame.
 #[derive(Debug)]
 pub(super) struct ChunkGather<'a> {
@@ -45,6 +53,8 @@ pub(super) struct ChunkGather<'a> {
     pub(super) gains: &'a [Option<GainRows<'a>>],
     pub(super) gain_grid: GainGrid,
     pub(super) norms: Option<&'a [FrameNorm]>,
+    /// The samples to leave out for a trail.
+    pub(super) trails: Option<&'a TrailMasks>,
     pub(super) slots: Slots,
     /// The frames' size.
     pub(super) size: USize2,
@@ -54,7 +64,7 @@ pub(super) struct ChunkGather<'a> {
 #[derive(Debug, Default)]
 pub(super) struct GatherScratch {
     pub(super) samples: SampleLanes,
-    /// Each sample's [`DOUBTFUL`] flags, and [`POORLY_SUPPORTED`].
+    /// Each sample's [`DOUBTFUL`] flags, [`POORLY_SUPPORTED`] and [`ON_TRAIL`].
     pub(super) doubts: Vec<[u8; LANES]>,
     /// Each frame's norms along the row, one a slot.
     pub(super) row_norms: Vec<RowNorm>,
@@ -70,12 +80,11 @@ pub(super) struct Gathered {
 }
 
 impl ChunkGather<'_> {
-    /// Each frame's norms along row `row_idx` of the chunk, into `scratch`.
-    pub(super) fn begin_row(&self, row_idx: usize, scratch: &mut GatherScratch) {
+    /// Each frame's norms along row `y` of the output, into `scratch`.
+    pub(super) fn begin_row(&self, y: usize, scratch: &mut GatherScratch) {
         let Some(norms) = self.norms else {
             return;
         };
-        let y = self.y(row_idx);
         let rows = scratch.row_norms.chunks_exact_mut(self.slots.count());
         for (norm, row_norms) in norms.iter().zip(rows) {
             for (slot, row_norm) in norm.slots.iter().zip(row_norms) {
@@ -84,17 +93,12 @@ impl ChunkGather<'_> {
         }
     }
 
-    /// The row of the output that row `row_idx` of the chunk is.
-    const fn y(&self, row_idx: usize) -> usize {
-        self.chunk.first_row + row_idx
-    }
-
-    /// The samples of `group`, pixels of row `row_idx` of the chunk, which [`Self::begin_row`]
-    /// prepared, into `scratch`: those [`FrameGate`] admits, less the doubtful, which `tallies`
+    /// The samples of `group`, pixels of row `y` of the output, which [`Self::begin_row`] prepared,
+    /// into `scratch`: those [`FrameGate`] admits, less the doubtful, which `tallies`
     /// counts.
     pub(super) fn gather(
         &self,
-        row_idx: usize,
+        y: usize,
         group: &PixelGroup,
         scratch: &mut GatherScratch,
         tallies: &mut RowTallies,
@@ -108,7 +112,6 @@ impl ChunkGather<'_> {
             doubts,
             row_norms,
         } = scratch;
-        let y = self.y(row_idx);
         let slot_count = self.slots.count();
         // One slot for the row, or each pixel's own.
         let slot = self.slots.mosaic().is_none().then_some(channel);
@@ -144,6 +147,9 @@ impl ChunkGather<'_> {
                 well_supported,
             } = self.gates[idx].lanes(group);
             let flags = self.flags[idx].map_or([0; LANES], |plane| group.read(plane));
+            let on_trail = self
+                .trails
+                .map_or([false; LANES], |trails| trails.marked(idx, y, group.xs()));
             for lane in 0..LANES {
                 let there = there[lane] && lane < group.count();
                 let doubt = flags[lane] & DOUBTFUL.byte()
@@ -151,7 +157,8 @@ impl ChunkGather<'_> {
                         0
                     } else {
                         POORLY_SUPPORTED
-                    };
+                    }
+                    | if on_trail[lane] { ON_TRAIL } else { 0 };
                 debug_assert!(
                     !there || values[lane].is_finite(),
                     "non-finite pixel value entered the combine",
@@ -198,8 +205,8 @@ impl ChunkGather<'_> {
     }
 }
 
-/// Leave out the doubtful samples of pixel `lane`, those with a flag [`DOUBTFUL`] names and those
-/// not well supported, when at least `min_survivors` others remain; otherwise keep every sample.
+/// Leave out the doubtful samples of pixel `lane`, those with a flag [`DOUBTFUL`] names, those
+/// not well supported and those on a trail, when at least `min_survivors` others remain; otherwise keep every sample.
 /// Counts each flagged sample in `tallies` as left out or as kept, and returns whether a saturated
 /// one is kept.
 ///
@@ -229,7 +236,7 @@ fn leave_out_doubtful(
     }
     debug_assert!(clean < count, "a doubted pixel has a doubtful sample");
     let saturation = QualityFlags::SATURATED.byte();
-    let flags = |doubt: u8| QualityFlags::from_byte(doubt & !POORLY_SUPPORTED);
+    let flags = |doubt: u8| QualityFlags::from_byte(doubt & QualityFlags::KNOWN.byte());
     let mut saturated = false;
     let clean_mean = weighted / weight;
     for ((values, weights), doubt) in samples
@@ -249,6 +256,7 @@ fn leave_out_doubtful(
             saturated |= doubt & saturation != 0;
         } else {
             tallies.excluded.tally(flags(doubt));
+            tallies.trail_samples += u64::from(doubt & ON_TRAIL != 0);
             values[lane] = f32::INFINITY;
             weights[lane] = 0.0;
             samples.counts[lane] -= 1;

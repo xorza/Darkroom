@@ -250,6 +250,7 @@ fn noise_weights_survive_rejection() {
         combine: Combine::RejectedMean {
             rejection: Rejection::sigma_clip(2.0),
             small_n: None,
+            trails: None,
         },
         weighting: Weighting::Noise,
         min_survivors: 2,

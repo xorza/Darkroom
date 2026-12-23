@@ -62,6 +62,7 @@ fn a_master_states_the_largest_step_of_its_inputs() {
     let mean = |rejection| Combine::RejectedMean {
         rejection,
         small_n: None,
+        trails: None,
     };
     let normalized = stated(
         vec![vec![0.4; 2], vec![0.2; 2]],
@@ -264,6 +265,7 @@ fn median_quality_uses_equal_weights_and_has_no_variance() {
                 min_frames: 4,
                 fallback: Fallback::Mean,
             }),
+            trails: None,
         },
         weighting: Weighting::Equal,
         normalization: Normalization::None,
