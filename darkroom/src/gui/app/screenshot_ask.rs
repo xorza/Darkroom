@@ -1,7 +1,7 @@
 //! [`ScreenshotAsk`]: how far one ask for a screenshot got, from the frame that asks to the one
 //! its image lands in.
 
-use palantir::{Rect, Screenshot, ScreenshotId, ScreenshotRefusal, Ui};
+use palantir::{Rect, Screenshot, ScreenshotError, ScreenshotId, Ui};
 
 /// One ask for an image of the window, made once, by the record pass of a frame.
 #[derive(Clone, Copy, Debug, Default)]
@@ -11,14 +11,14 @@ pub(crate) enum ScreenshotAsk {
     /// The id the image lands under.
     Asked(ScreenshotId),
     /// The window took no ask, so no image comes.
-    Refused(ScreenshotRefusal),
+    Refused(ScreenshotError),
 }
 
 /// What a frame hands an ask.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Landed<'ui> {
     Shot(&'ui Screenshot),
-    Refused(ScreenshotRefusal),
+    Refused(ScreenshotError),
 }
 
 impl ScreenshotAsk {
@@ -47,7 +47,7 @@ impl ScreenshotAsk {
 mod tests {
     use glam::UVec2;
     use palantir::Harness;
-    use palantir::{Rect, ScreenshotRefusal};
+    use palantir::{Rect, ScreenshotError};
 
     use crate::gui::app::screenshot_ask::{Landed, ScreenshotAsk};
 
@@ -68,7 +68,7 @@ mod tests {
             outside.ask(ui, Some(Rect::new(500.0, 500.0, 10.0, 10.0)));
             assert!(matches!(
                 outside.landed(ui),
-                Some(Landed::Refused(ScreenshotRefusal::EmptyRegion))
+                Some(Landed::Refused(ScreenshotError::EmptyRegion))
             ));
         });
         assert!(ScreenshotAsk::default().landed(h.ui()).is_none(), "unasked");

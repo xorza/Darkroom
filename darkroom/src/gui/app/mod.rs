@@ -320,7 +320,7 @@ impl App {
         self.preferences.window = Some(WindowState {
             size: geom.inner_size,
             maximized: geom.placement.maximized,
-            physical_pos: geom.placement.physical_pos,
+            desktop_pos: geom.placement.desktop_pos,
         });
     }
 

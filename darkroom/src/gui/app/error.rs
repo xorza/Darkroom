@@ -4,7 +4,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use palantir::ScreenshotRefusal;
+use palantir::ScreenshotError;
 
 /// A picked path that is not valid Unicode: a node's path input holds a `String`, and a lossy
 /// conversion would name a file that does not exist.
@@ -16,7 +16,7 @@ pub(super) struct NonUnicodePath(pub(super) PathBuf);
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ViewCaptureError {
     #[error("the window took no image to copy or save")]
-    Refused(#[source] ScreenshotRefusal),
+    Refused(#[source] ScreenshotError),
     #[error("saving the view to {} failed", .path.display())]
     Save {
         path: PathBuf,

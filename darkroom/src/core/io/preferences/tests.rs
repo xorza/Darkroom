@@ -61,7 +61,7 @@ fn preferences_roundtrip() {
         window: Some(WindowState {
             size: Size::new(1440.0, 900.0),
             maximized: true,
-            physical_pos: Some(IVec2::new(120, -40)),
+            desktop_pos: Some(IVec2::new(120, -40)),
         }),
         viewer: ViewerPreferences {
             bg: ViewerBg::Checker,
@@ -93,7 +93,8 @@ fn preferences_roundtrip() {
 
 /// `#[serde(default)]` fills every absent key, so a hand-trimmed file loads, and a size no rung
 /// offers loads as the nearest one. A `window` entry with only a size defaults `maximized` to
-/// `false`, and with no `physical_pos` key the position stays `None`, as on Wayland.
+/// `false`, and with no `desktop_pos` key the position stays `None`, as on Wayland. A key no field
+/// holds is skipped, and the rest of the file loads.
 #[test]
 fn partial_preferences_fill_defaults() {
     for (text, expected) in [
@@ -125,7 +126,20 @@ fn partial_preferences_fill_defaults() {
                 window: Some(WindowState {
                     size: Size::new(800.0, 600.5),
                     maximized: false,
-                    physical_pos: None,
+                    desktop_pos: None,
+                }),
+                ..Preferences::default()
+            },
+        ),
+        (
+            b"(interface_size: 117, retired: 4, \
+              window: Some((size: (800, 600.5), retired: Some((120, -40)))))",
+            Preferences {
+                interface_size: InterfaceSize::OFFERED[3],
+                window: Some(WindowState {
+                    size: Size::new(800.0, 600.5),
+                    maximized: false,
+                    desktop_pos: None,
                 }),
                 ..Preferences::default()
             },
@@ -182,7 +196,7 @@ fn every_field_but_the_window_is_a_choice() {
     resized.window = Some(WindowState {
         size: Size::new(640.0, 480.0),
         maximized: false,
-        physical_pos: None,
+        desktop_pos: None,
     });
     assert!(resized.same_choices(&base), "the window is no choice");
 }

@@ -94,7 +94,7 @@ impl Default for ViewerPreferences {
 }
 
 /// Persisted main-window geometry. `size` is logical pixels, so it restores to the same apparent
-/// size on a differently-scaled monitor; `physical_pos` is in the unit the desktop places windows
+/// size on a differently-scaled monitor; `desktop_pos` is in the unit the desktop places windows
 /// in, absent when the platform doesn't report it (Wayland). Of a maximized window both are what it
 /// returns to.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -110,7 +110,7 @@ pub(crate) struct WindowState {
     pub(crate) maximized: bool,
     /// Outer position `(x, y)`, as `WindowPlacement` holds it; `None` on Wayland.
     #[serde(default)]
-    pub(crate) physical_pos: Option<IVec2>,
+    pub(crate) desktop_pos: Option<IVec2>,
 }
 
 #[expect(

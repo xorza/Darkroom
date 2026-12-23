@@ -62,8 +62,8 @@ fn run_with(
         .with_icon(load_icon());
     if let Some(w) = &preferences.preferences.window {
         window = window.with_inner_size(w.size).with_maximized(w.maximized);
-        if let Some(pos) = w.physical_pos {
-            window = window.with_physical_pos(pos);
+        if let Some(pos) = w.desktop_pos {
+            window = window.with_desktop_pos(pos);
         }
     }
     let host = WinitHost::builder(MAIN_WINDOW)
