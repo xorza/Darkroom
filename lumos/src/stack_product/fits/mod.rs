@@ -47,7 +47,7 @@ use common::USize2;
 /// calibration's and the drizzle's present for a run that had them. 4: the calibration group counts
 /// the settings it could not compare and the flats of another filter. 5: and the lights and the
 /// masters whose files name no color pattern.
-const PRODUCT_VERSION: i64 = 7;
+const PRODUCT_VERSION: i64 = 8;
 /// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 

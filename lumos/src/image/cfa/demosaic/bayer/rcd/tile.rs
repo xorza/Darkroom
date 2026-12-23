@@ -169,6 +169,7 @@ impl Tile {
         let TilePlace { top, left, size } = place;
         let USize2 { width, height } = size;
         let pattern = bayer.pattern();
+        let balance = bayer.balance();
         debug_assert!(
             top % 2 == 0 && left % 2 == 0,
             "a tile keeps the frame's phase"
@@ -178,17 +179,18 @@ impl Tile {
             let at = (row / 2) * STRIDE;
             let parity = 2 * (row % 2);
             // A tile starts on the frame's phase, so the crop's colors are the frame's.
-            let [even_gain, odd_gain] = [0, 1].map(|col| bayer.gain_at(USizeVec2::new(col, row)));
+            let [even_color, odd_color] =
+                [0, 1].map(|col| pattern.color_at(USizeVec2::new(col, row)).idx());
             let [even, odd] = self.cfa.get_disjoint_mut([parity, parity + 1]).unwrap();
             let (even, odd) = (&mut even[at..at + STRIDE], &mut odd[at..at + STRIDE]);
             let input = bayer.samples(top + row, left..left + width);
             let (pairs, rest) = input.as_chunks::<2>();
             if let [last] = rest {
-                even[width / 2] = last * even_gain;
+                even[width / 2] = balance.applied(even_color, *last);
             }
             for ((pair, even), odd) in pairs.iter().zip(even).zip(odd) {
-                *even = pair[0] * even_gain;
-                *odd = pair[1] * odd_gain;
+                *even = balance.applied(even_color, pair[0]);
+                *odd = balance.applied(odd_color, pair[1]);
             }
         }
         // The column phase of the red and blue sites of each row parity.

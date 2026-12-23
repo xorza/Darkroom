@@ -17,7 +17,7 @@ pub struct RunReport {
 }
 
 /// What the combine decided at its pixels.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CombineReport {
     /// Channel samples left out because their pixel carried a flag, with enough unflagged samples
     /// left to keep the minimum survivor count. Only saturated, defect, cosmic ray, repaired and
@@ -47,6 +47,12 @@ pub struct CombineReport {
     /// The inverse variance plane holds the background noise only: some frame did not state its
     /// gain, so the photon noise above the sky is missing.
     pub variance_bg_only: bool,
+    /// How many times the variance of a sum over many pixels of each channel is that of as many
+    /// independent samples of the photosites' noise, which is the noise the inverse variance plane
+    /// is made of: 4, 2 and 4 for a Bayer mosaic. A demosaic makes a channel's every pixel from the
+    /// photosites of its color, and a sum averages those alone, so it is one over their share.
+    /// `None` for frames not demosaiced, whose pixels are each a sample.
+    pub aperture_variance_ratio: Option<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

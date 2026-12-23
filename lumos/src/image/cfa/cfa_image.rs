@@ -16,6 +16,7 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::demosaic::Demosaic;
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::cfa::mosaic_plane::MosaicPlane;
+use crate::image::cfa::star_balance::StarBalance;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::frame_gain::FrameGain;
@@ -202,6 +203,7 @@ impl Frame<MosaicPlane> {
         // a frame no calibration touched or one read back from a file, which hold the decoder's
         // fill under each null.
         self.repair_nulls();
+        let stars = StarBalance::measure(&self);
         let cfa_type = self.samples.cfa_type;
         let demosaic = Demosaic::of(cfa_type, passes);
         // Interpolation correlates neighbouring samples, which hides part of their noise from any
@@ -215,15 +217,23 @@ impl Frame<MosaicPlane> {
         if cfa_type.mosaic().is_some() {
             metadata.derived.after_interpolation(mosaic_noise);
         }
-        // The direction decisions compare neighbours of different colors, so the kernels balance
-        // the colors by these gains as they read and take them out as they write (see `tiled`).
-        // Relative to green, so the samples keep the sensor's balance.
-        let gains = (cfa_type != CfaType::Mono)
-            .then_some(metadata.header.camera_white_balance)
-            .flatten()
-            .map_or([1.0; 3], |[red, green, blue, _]| {
-                [red / green, 1.0, blue / green]
-            });
+        // The kernels compare neighbours of different colors, and balance them by these gains as
+        // they read and take them out as they write (see `mosaic_view`), so the samples keep the
+        // sensor's balance. The stars' own first: a camera's setting is of the scene it was set
+        // for, and an astronomy camera's file states none.
+        let gains = stars
+            .map(|stars| stars.gains())
+            .or_else(|| {
+                let [red, green, blue, _] = metadata.header.camera_white_balance?;
+                cfa_type.mosaic()?;
+                Some([red / green, 1.0, blue / green])
+            })
+            .unwrap_or([1.0; 3]);
+        tracing::debug!(
+            ?gains,
+            star_cells = stars.map(|stars| stars.cells()),
+            "demosaic balance"
+        );
         // A photosite whose value measured nothing (a null, a defect, a hit) holds its same-color
         // neighbours' value by now, from `repair_nulls`, the defect correction and the cosmic-ray
         // in-painting, so the demosaic reads an estimate there as it does for every color a
@@ -231,9 +241,9 @@ impl Frame<MosaicPlane> {
         // CosmeticCorrection and dcraw's `.badpixels` repair before the demosaic and take the
         // result as data; grown by the demosaic's reach, a few percent of warm pixels would flag
         // every pixel. A bound, saturated or at the flat's floor, is not repaired and spreads as
-        // far as the demosaic reads. So does a photosite no repair could fill, every neighbour of
-        // its color masked around it: it measures nothing, and every pixel the demosaic reads it
-        // into is `NO_DATA`.
+        // far as it moves what the demosaic makes. A photosite no repair could fill, every
+        // neighbour of its color masked around it, spreads as far as the demosaic reads: it
+        // measures nothing, and every pixel it is read into is `NO_DATA`.
         let mut flags = self.flags;
         if let Some(flags) = &mut flags {
             let unrepaired = |byte: u8| {
@@ -253,14 +263,14 @@ impl Frame<MosaicPlane> {
                 spread.dilate(demosaic.support(), QualityFlags::default());
                 spread
             });
-            flags.dilate(demosaic.support(), QualityFlags::RESAMPLE_EXCLUDED);
+            flags.dilate(demosaic.bound_reach(), QualityFlags::RESAMPLE_EXCLUDED);
             if let Some(spread) = spread {
                 flags.or_where(QualityFlags::NO_DATA, |idx| spread.is_flagged(idx));
             }
         }
 
         let mut image = LinearImage::new(
-            demosaic.run(self.samples.data, gains, cancel)?,
+            demosaic.run(self.samples.data, gains, mosaic_noise.as_ref(), cancel)?,
             flags,
             metadata,
         );

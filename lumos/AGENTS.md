@@ -136,6 +136,27 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   clamps a mosaic's preview to `[0, 1]` from either container, recorded as `clipped`, through one
   `LoadCtx::demosaic_preview`; `linear` and `cfa` keep refusing an undeclared cube.
 
+## Demosaic
+
+- **The kernels see the colors balanced by the frame's own stars**: the gains that give red, green
+  and blue the same contrast in the light above the sky, off the pattern's cells that show it in two
+  colors. A demosaic interpolates what differs between colors, so a star whose colors differ in
+  contrast loses or gains flux, 23 % of red at half green's response. The camera's setting serves
+  where too few cells show. Refused: that setting first, which is of the scene it was set for and
+  which no astronomy camera's file states; the sky's ratio, which is of the light pollution.
+- **RCD sees its samples raised to 3σ above zero**, and by nothing where the sky is there already.
+  Its ratio divides by low-passed samples, which on a dark-subtracted sky are noise. Siril maps a
+  float frame's lowest sample to zero before librtprocess
+  ([source](https://gitlab.com/free-astro/siril/-/blob/master/src/algos/demosaicing_rtp.cpp)).
+  Refused: a fixed level, which costs a bright star part of its contrast.
+- **A clipped photosite is flagged as far as it moves a pixel by a tenth of its noise**, a null as
+  far as any value is read. Refused: the full reach for both, which takes a frame's sound pixels
+  around each star that clips in it out of the stack.
+- **The inverse variance plane is of the photosites' noise**, and the report gives the factor a sum
+  over an aperture takes, one over the photosites' share, as DrizzlePac gives a drizzle's
+  noise correlation ratio
+  ([handbook](https://hst-docs.stsci.edu/drizzpac/chapter-3-description-of-the-drizzle-algorithm/3-3-weight-maps-and-correlated-noise)).
+
 ## Calibration
 
 - **A sensor setting both sides state must agree** for a bias or a dark — gain, ISO, offset,

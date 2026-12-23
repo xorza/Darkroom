@@ -69,6 +69,7 @@ fn channel_stats(channels: &[(f32, f32)]) -> Admitted {
         saturation_flagged: false,
         conditions: CaptureConditions::default(),
         dark_comparison: None,
+        photosite_shares: None,
     };
     Admitted { stats, facts }
 }

@@ -97,7 +97,7 @@ pub struct CombineReport {
     /// Lights whose gain nothing measured, taken as 1.
     pub assumed_gain_frames: u64,
     /// By which a sum of the variance plane over an aperture is multiplied, per channel.
-    pub aperture_variance_ratio: [f64; 3],
+    pub aperture_variance_ratio: Option<[f32; 3]>,
 }
 ```
 
@@ -651,6 +651,10 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - Batch 9, about 150 stars with a strong quintic lens: the union from the radius gate changed nothing in 60 pairs a scene. What did is the GRIC's
   cap a pair, now the final fit's gate instead of 4: corners 0.84 px to 0.40 over 100 pairs, with no correction taken without a lens.
 - Batch 9, the presets: `wide_field` goes one order further, to 5, as the default now corrects the lens `wide_field` was for.
+- Batch 11, `StarBalance`: a cell counts when its two weaker colours stand 7σ above the sky together, so a hot photosite, which shows in one, never picks
+  one. The gains read 1.4 % low on Bayer and 3.6 % on X-Trans, which moves a star's red by under 1 %.
+- Batch 11, `aperture_variance_ratio` is an `Option`, `None` where nothing was demosaiced. A drizzled mosaic is such a case, not one over the share:
+  its weights count each colour's own photosites already. The product format is version 8, with it and `LUMTRAL`.
 
 ## Declined
 
@@ -661,16 +665,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 11: mosaics
-
-`image/cfa`, `stack_product`, `io/raw/quality_report.rs`. Moves demosaic snapshots.
-
-- [ ] `cfa_image.rs:220`: gains of 1 make red and blue star flux 10 to 60 % wrong. `StarBalance`, medians over 128 px tiles. Tests: response 0.5, 1, 0.5 at FWHM 2: red within 2 % (today +23 and +26 %); a starless frame takes the header's.
-- [ ] `cfa_image.rs:256`: saturation spreads to 21 × 21 px. `Demosaic::bound_reach` for carried flags, `support` for no data. Test: past the reach a clipped frame differs by less than 0.1σ rms.
-- [ ] `rcd/tile.rs`: the ratio step adds noise on a sky below one σ. A pedestal `max(0, 3s − b)` in the view. Tests: sky 0: green under 0.87σ; sky 5σ: the same bits as today.
-- [ ] `aperture_variance_ratio` in the report and the header. Tests: RGGB 4, 2, 4; X-Trans 4.5, 1.8, 4.5.
-- [ ] `quality_report.rs:87` looks in a folder that does not exist.
 
 ## Batch 12: drizzle after the stack
 

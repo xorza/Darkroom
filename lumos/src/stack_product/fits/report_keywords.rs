@@ -1,6 +1,8 @@
 //! A stack product's [`RunReport`] as keywords of its primary header, so the product read back
 //! states what the run decided, as the one written did.
 
+use std::ops::RangeInclusive;
+
 use fits_well::header::{Header, Keyword};
 
 use crate::image::cfa::per_color::PerColor;
@@ -41,6 +43,10 @@ const COMBINE_FLAG_COUNTS: [Field<CombineReport, FlagCounts>; 2] = [
         &mut report.kept_flagged_samples
     }),
 ];
+
+/// The prefix of the aperture variance ratio's keywords, the channel after it: all three for a stack
+/// of demosaiced frames, none for any other.
+const APERTURE_RATIO: Keyword = Keyword::new("LUMAPVR");
 
 const MEMORY_COUNTS: [Field<MemoryReport, u64>; 3] = [
     (Keyword::new("LUMSPIL"), |report| &mut report.spilled_frames),
@@ -114,6 +120,14 @@ pub(super) fn write(header: &mut Header, report: &RunReport) -> fits_well::Resul
             header.set(prefix.indexed(bit)?, integer(count))?;
         }
     }
+    for (channel, ratio) in combine
+        .aperture_variance_ratio
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        header.set(APERTURE_RATIO.indexed(channel)?, f64::from(ratio))?;
+    }
     write_counts(header, &mut memory, &MEMORY_COUNTS)?;
     if let Some(peak) = memory.planned_peak_bytes {
         header.set(PLANNED_PEAK, integer(peak))?;
@@ -153,6 +167,7 @@ pub(super) fn read(header: &Header) -> Result<RunReport, FitsLoadError> {
         }
         *field(&mut combine) = FlagCounts::from_per_bit(per_bit);
     }
+    combine.aperture_variance_ratio = aperture_variance_ratio(header)?;
     let mut memory: MemoryReport =
         read_counts(header, &MEMORY_COUNTS)?.ok_or_else(|| missing(MEMORY_COUNTS[0].0))?;
     memory.planned_peak_bytes = header
@@ -179,24 +194,47 @@ pub(super) fn read(header: &Header) -> Result<RunReport, FitsLoadError> {
 /// The masters' share `header` states, refused when it is no share or when one color of three has
 /// none.
 fn masters_share(header: &Header) -> Result<Option<PerColor<f32>>, FitsLoadError> {
-    let mut shares = [None; 3];
-    for (slot, share) in shares.iter_mut().enumerate() {
-        let keyword = MASTERS_SHARE.indexed(slot)?;
-        *share = header.get_real(keyword)?.map(|value| value as f32);
-        if share.is_some_and(|share| !(0.0..=1.0).contains(&share)) {
+    match slot_values(header, MASTERS_SHARE, 0.0..=1.0)? {
+        [None, None, None] => Ok(None),
+        [Some(share), None, None] => Ok(Some(PerColor::Mono(share))),
+        shares => all_slots(MASTERS_SHARE, shares).map(|shares| Some(PerColor::Mosaic(shares))),
+    }
+}
+
+/// The aperture variance ratio `header` states, refused when a channel's is below one, or when one
+/// of three has none.
+fn aperture_variance_ratio(header: &Header) -> Result<Option<[f32; 3]>, FitsLoadError> {
+    match slot_values(header, APERTURE_RATIO, 1.0..=f32::MAX)? {
+        [None, None, None] => Ok(None),
+        ratio => all_slots(APERTURE_RATIO, ratio).map(Some),
+    }
+}
+
+/// What `header` states under `prefix` for each of three slots, refused outside `range`.
+fn slot_values(
+    header: &Header,
+    prefix: Keyword,
+    range: RangeInclusive<f32>,
+) -> Result<[Option<f32>; 3], FitsLoadError> {
+    let mut values = [None; 3];
+    for (slot, value) in values.iter_mut().enumerate() {
+        let keyword = prefix.indexed(slot)?;
+        *value = header.get_real(keyword)?.map(|value| value as f32);
+        if value.is_some_and(|value| !range.contains(&value)) {
             return Err(out_of_range(keyword));
         }
     }
-    match shares {
-        [None, None, None] => Ok(None),
-        [Some(share), None, None] => Ok(Some(PerColor::Mono(share))),
-        [Some(red), Some(green), Some(blue)] => Ok(Some(PerColor::Mosaic([red, green, blue]))),
-        shares => {
-            let absent = shares.iter().position(Option::is_none);
-            let slot = absent.expect("the three stated are matched above");
-            Err(missing(MASTERS_SHARE.indexed(slot)?))
-        }
+    Ok(values)
+}
+
+/// The three of `values`, the first missing one of `prefix` named when some are.
+fn all_slots(prefix: Keyword, values: [Option<f32>; 3]) -> Result<[f32; 3], FitsLoadError> {
+    if let [Some(red), Some(green), Some(blue)] = values {
+        return Ok([red, green, blue]);
     }
+    let absent = values.iter().position(Option::is_none);
+    let slot = absent.expect("the three stated are matched above");
+    Err(missing(prefix.indexed(slot)?))
 }
 
 fn write_counts<R>(

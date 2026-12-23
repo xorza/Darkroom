@@ -96,6 +96,7 @@ fn stats(channels: &[(f32, f32)], quantization_sigma: Option<f32>) -> Admitted {
                 dark: 23.0,
             }),
         }),
+        photosite_shares: Some([0.25, 0.5, 0.125]),
     };
     Admitted { stats, facts }
 }

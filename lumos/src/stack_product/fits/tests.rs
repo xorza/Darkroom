@@ -103,6 +103,7 @@ fn rgb_product() -> StackProduct {
                 pixel_gain_frames: 21,
                 assumed_gain_frames: 22,
                 variance_bg_only: true,
+                aperture_variance_ratio: Some([4.5, 1.8, 4.5]),
             },
             memory: MemoryReport {
                 spilled_frames: 9,
@@ -418,7 +419,7 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(ProductRefusal::Version {
                 version: 5,
-                expected: 7,
+                expected: 8,
             }),
         ),
         (
@@ -513,6 +514,30 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(FitsRefusal::KeywordOutOfRange {
                 keyword: "LUMMSHR2".to_owned(),
+            }),
+        ),
+        (
+            "the aperture variance ratio of two channels in three",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.remove("LUMAPVR0").unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::MissingKeyword {
+                keyword: "LUMAPVR0".to_owned(),
+            }),
+        ),
+        (
+            "an aperture variance ratio below one",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.set("LUMAPVR1", 0.5).unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::KeywordOutOfRange {
+                keyword: "LUMAPVR1".to_owned(),
             }),
         ),
         (

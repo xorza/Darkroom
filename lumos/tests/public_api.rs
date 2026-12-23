@@ -376,6 +376,7 @@ fn stacking_outputs_and_relationships_use_named_public_types() {
                 pixel_gain_frames: 0,
                 assumed_gain_frames: 0,
                 variance_bg_only: true,
+                aperture_variance_ratio: Some([4.0, 2.0, 4.0]),
             },
             memory: MemoryReport::default(),
             calibration: Some(CalibrationReport::default()),

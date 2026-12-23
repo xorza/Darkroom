@@ -149,7 +149,7 @@ fn point_source_weights_follow_the_seeing() {
 /// pixel has no noise to measure, and weighting refuses the frames without it. Frame A reads 1
 /// with σ 1 in every channel; frame B reads 3 with σ 1, 2 and 1/2. The weights are 1/σ²: red
 /// (1 + 3)/2 = 2, green (1 + 3/4)/(1 + 1/4) = 1.4, blue (1 + 12)/(1 + 4) = 2.6. The master was
-/// made by the combine and carries no mosaic noise.
+/// made by the combine and carries no mosaic noise; its report keeps one over the shares.
 #[test]
 fn noise_weights_read_a_demosaiced_frames_mosaic_noise() {
     let desc = PlanarDesc::new((1, 1), ChannelLayout::Rgb);
@@ -189,6 +189,10 @@ fn noise_weights_read_a_demosaiced_frames_mosaic_noise() {
         );
     }
     assert_eq!(product.image.metadata.derived.mosaic_noise(), None);
+    assert_eq!(
+        product.report.combine.aperture_variance_ratio,
+        Some([4.0, 2.0, 4.0])
+    );
     assert!(matches!(
         combine(vec![frame(1.0, None), frame(3.0, None)], &config),
         Err(StackError::NoNoiseToWeigh { idx: 0 })

@@ -68,6 +68,12 @@ pub struct StackProduct {
     /// neighbouring output pixels (Fruchter & Hook 2002); this plane is each pixel's own variance,
     /// not their covariance.
     ///
+    /// A demosaic correlates it too, and a warp: `vᵢ` is a photosite's noise, of which a demosaiced
+    /// pixel holds less and a sum of them more, as many photosites as pixels being counted. For a
+    /// sum over an aperture, multiply the summed variance by
+    /// [`CombineReport::aperture_variance_ratio`](crate::CombineReport::aperture_variance_ratio).
+    /// That leaves out the warp, whose averaging lowers this plane and no sum.
+    ///
     /// The samples count as independent, and the noise of the masters every light lost alike is not:
     /// it averages down only where a dither of over a pixel moves it between them, so a stack of
     /// undithered lights is noisier than this plane states, by the factor

@@ -14,6 +14,8 @@ mod row_tallies;
 pub(super) mod sample_noise;
 pub(super) mod trail_masks;
 
+use std::array;
+
 use common::{Buffer2, par};
 use imaginarium::{ChannelLayout, PlanarImage};
 
@@ -212,6 +214,17 @@ impl MeasuredSet {
         }
     }
 
+    /// [`CombineReport::aperture_variance_ratio`] of these frames: the largest any has, where they
+    /// came from different mosaics.
+    fn aperture_variance_ratio(&self) -> Option<[f32; 3]> {
+        self.set
+            .frames()
+            .iter()
+            .filter_map(|frame| frame.admitted.facts.photosite_shares)
+            .map(|shares| shares.map(f32::recip))
+            .reduce(|largest, ratio| array::from_fn(|channel| largest[channel].max(ratio[channel])))
+    }
+
     /// The combine: for each output pixel, gather the frames that cover it, reduce them as the
     /// request's [`Combine`] says, and write the value plus whichever [`QualityPlanes`] were
     /// requested.
@@ -277,6 +290,7 @@ impl MeasuredSet {
                     assumed_gain_frames: self.frames_scaled_by(GainSource::Assumed),
                     variance_bg_only: planes.inverse_variance
                         && noise.is_some_and(|noise| noise.first_without_gain().is_some()),
+                    aperture_variance_ratio: self.aperture_variance_ratio(),
                 },
                 memory: MemoryReport {
                     spilled_frames: if set.tier().spills() {

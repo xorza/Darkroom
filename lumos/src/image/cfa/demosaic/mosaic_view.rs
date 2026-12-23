@@ -1,11 +1,10 @@
 //! [`MosaicView`]: a frame's mosaic as a demosaic reads it, balanced, and the driver that runs a
 //! kernel over its tiles.
 //!
-//! A kernel reads its input balanced by the camera's white balance, since its direction decisions
-//! compare neighbours of different colors and would read a cast as structure; dcraw, RawTherapee,
-//! darktable and ART all balance before they demosaic. [`OutputPlanes`] takes the balance out as
-//! the kernel writes: each native sample goes out as it came in, exact, and each interpolated one
-//! is divided by its color's gain.
+//! A kernel reads its input balanced, since its direction decisions compare neighbours of different
+//! colors and would read a cast as structure; dcraw, RawTherapee, darktable and ART all balance
+//! before they demosaic. [`OutputPlanes`] takes the balance out as the kernel writes: each native
+//! sample goes out as it came in, exact, and each interpolated one by [`Balance::removed`].
 
 use std::ops::Range;
 
@@ -13,20 +12,20 @@ use common::{Buffer2, CancelToken, PerWorker, par};
 use rayon::prelude::*;
 
 use crate::error::Cancelled;
+use crate::image::cfa::demosaic::balance::Balance;
 use crate::image::cfa::demosaic::tiled::{NativePixel, OutputPlanes, TileKernel, TilePlace};
 use crate::image::cfa::mosaic_pattern::MosaicPattern;
 use common::USize2;
 use glam::USizeVec2;
 
 /// A frame's mosaic as a demosaic reads it: its samples row by row (calibration may put them
-/// outside `[0, 1]`), its size, its `pattern`, and the red, green and blue gains that balance its
-/// colors for the direction decisions; one each for samples already balanced.
+/// outside `[0, 1]`), its size, its `pattern`, and the balance its kernel sees the colors in.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MosaicView<'a, P> {
     data: &'a [f32],
     size: USize2,
     pattern: P,
-    gains: [f32; 3],
+    balance: Balance,
 }
 
 impl<'a, P: MosaicPattern> MosaicView<'a, P> {
@@ -49,12 +48,12 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
             data,
             size,
             pattern,
-            gains: [1.0; 3],
+            balance: Balance::NONE,
         }
     }
 
-    pub(super) const fn with_gains(self, gains: [f32; 3]) -> Self {
-        Self { gains, ..self }
+    pub(super) const fn with_balance(self, balance: Balance) -> Self {
+        Self { balance, ..self }
     }
 
     pub(super) const fn frame_width(&self) -> usize {
@@ -67,12 +66,13 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
 
     #[inline(always)]
     pub(crate) fn balanced(&self, at: USizeVec2) -> f32 {
-        self.data[at.y * self.size.width + at.x] * self.gain_at(at)
+        let sample = self.data[at.y * self.size.width + at.x];
+        self.balance
+            .applied(self.pattern.color_at(at).idx(), sample)
     }
 
-    #[inline(always)]
-    pub(super) fn gain_at(&self, at: USizeVec2) -> f32 {
-        self.gains[self.pattern.color_at(at).idx()]
+    pub(super) const fn balance(&self) -> Balance {
+        self.balance
     }
 
     #[inline(always)]
@@ -119,7 +119,7 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
             vec![0.0f32; pixels],
         ];
         let places = tiling.places(self.size);
-        let out = OutputPlanes::new(&mut planes, self.gains);
+        let out = OutputPlanes::new(&mut planes, self.balance);
         // A tile is made where it is first used: a loop that splits runs on the workers alone and
         // one that does not on its caller alone, so at most the workers' count are made, which the
         // demosaic's footprint charges.
@@ -172,7 +172,7 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
     /// where none is of the color, the mean of its samples in the smallest square window around
     /// the pixel that holds any.
     ///
-    /// A mean of one color's samples is the same whatever gain balances that color, so the border
+    /// A mean of one color's samples is the same whatever balances that color, so the border
     /// reads the input as it is.
     fn border_pixel(&self, at: USizeVec2) -> [f32; 3] {
         let USize2 { width, height } = self.size;
@@ -241,6 +241,7 @@ mod tests {
     use common::Buffer2;
 
     use crate::image::cfa::bayer_pattern::BayerPattern;
+    use crate::image::cfa::demosaic::balance::Balance;
     use crate::image::cfa::demosaic::mosaic_view::MosaicView;
     use crate::internals::cfa::XTRANS_PATTERN;
     use common::USize2;
@@ -252,7 +253,8 @@ mod tests {
     #[test]
     fn a_view_reads_its_samples_and_balances_them_by_color() {
         let data = Buffer2::new_filled((6, 4), 0.5);
-        let bayer = MosaicView::new(&data, BayerPattern::Rggb).with_gains([2.0, 1.0, 4.0]);
+        let bayer = MosaicView::new(&data, BayerPattern::Rggb)
+            .with_balance(Balance::of_gains([2.0, 1.0, 4.0]));
         assert_eq!(bayer.size, USize2::new(6, 4));
         let blue = bayer.native(USizeVec2::new(1, 1));
         assert_eq!((blue.idx, blue.native, blue.sample), (7, 2, 0.5));

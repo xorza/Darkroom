@@ -3,7 +3,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 use std::sync::Arc;
 
 use arrayvec::ArrayVec;
-use common::Buffer2;
+use common::{Buffer2, CancelToken};
 
 use crate::frame::frame_stats::FrameStats;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -22,6 +22,7 @@ use crate::image::metadata::image_provenance::{ColorProvenance, DemosaicProvenan
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
 use crate::internals::test_rng::TestRng;
 use crate::io::raw;
+use crate::math::pixel_gaussian::PixelGaussian;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use common::USize2;
 use glam::USizeVec2;
@@ -323,12 +324,12 @@ fn the_demosaic_support_bounds_every_impulse_response() {
     }
 }
 
-/// A bound on one photosite covers every output pixel the demosaic reads it into, and a repaired
-/// photosite stays where it was: a saturated photosite at (20, 20) flags the 21 × 21 square
+/// A bound on one photosite covers every output pixel it moves by a share of the noise, and a
+/// repaired photosite stays where it was: a saturated photosite at (20, 20) flags the 11 × 11 square
 /// around it, while the null at (40, 40), the defect at (40, 5) and the hit at (5, 40) flag their
 /// own pixel alone, each `REPAIRED`.
 #[test]
-fn demosaic_spreads_flags_by_its_support() {
+fn demosaic_spreads_flags_by_their_reach() {
     let size = USize2::new(48usize, 48usize);
     let mut cfa = make_cfa(
         size,
@@ -347,7 +348,7 @@ fn demosaic_spreads_flags_by_its_support() {
         .flags()
         .cloned()
         .unwrap();
-    assert_eq!(flags.count(QualityFlags::SATURATED), 21 * 21);
+    assert_eq!(flags.count(QualityFlags::SATURATED), 11 * 11);
     assert_eq!(flags.count(QualityFlags::NO_DATA), 1);
     assert_eq!(flags.count(QualityFlags::DEFECT), 1);
     assert_eq!(flags.count(QualityFlags::COSMIC_RAY), 1);
@@ -358,14 +359,155 @@ fn demosaic_spreads_flags_by_its_support() {
     );
     assert!(
         flags
-            .at_pos(USizeVec2::new(10, 30))
+            .at_pos(USizeVec2::new(15, 25))
             .intersects(QualityFlags::SATURATED)
     );
     assert!(
         !flags
-            .at_pos(USizeVec2::new(31, 20))
+            .at_pos(USizeVec2::new(26, 20))
             .intersects(QualityFlags::SATURATED)
     );
+}
+
+/// A star that clips moves nothing past [`Demosaic::bound_reach`] of a clipped photosite: against
+/// the same noisy field unclipped, the pixels at each of the next 8 distances differ by under 0.1σ
+/// of their own noise, rms, where those 2 px off differ by over 0.5σ. Stars of FWHM 2.5 px and of up
+/// to 4 times the full well, 50 000 electrons, over a read noise of 3.
+#[test]
+fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
+    const PITCH: usize = 48;
+    const PER_SIDE: usize = 8;
+    const FULL_WELL: f64 = 50_000.0;
+    let size = USize2::new(PITCH * PER_SIDE, PITCH * PER_SIDE);
+    let gaussian = PixelGaussian {
+        sigma: 2.5 / 2.354_82,
+    };
+    for (cfa_type, passes) in [
+        (
+            CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
+            MarkesteijnPasses::One,
+        ),
+        (
+            CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
+            MarkesteijnPasses::One,
+        ),
+        (
+            CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
+            MarkesteijnPasses::Three,
+        ),
+    ] {
+        let mut rng = TestRng::new(21);
+        let mut light = vec![0.01f64; size.pixel_count()];
+        for star in 0..PER_SIDE * PER_SIDE {
+            let corner = USizeVec2::new(star % PER_SIDE, star / PER_SIDE) * PITCH;
+            let mut place = || 21.0 + 6.0 * f64::from(rng.next_f32());
+            let centre = [place(), place()];
+            let peak = 1.3 + 2.7 * f64::from(rng.next_f32());
+            for y in 0..PITCH {
+                for x in 0..PITCH {
+                    light[(corner.y + y) * size.width + corner.x + x] += peak
+                        * gaussian.mean_at(x as f64 - centre[0])
+                        * gaussian.mean_at(y as f64 - centre[1]);
+                }
+            }
+        }
+        let sigma = |idx: usize| ((light[idx] * FULL_WELL + 9.0).sqrt() / FULL_WELL) as f32;
+        let whole: Vec<f32> = (0..light.len())
+            .map(|idx| light[idx] as f32 + sigma(idx) * rng.next_gaussian_f32())
+            .collect();
+        let clipped: Vec<f32> = whole.iter().map(|sample| sample.min(1.0)).collect();
+        // Flagged alike, so both take their balance and noise from the same photosites.
+        let [whole, clipped] = [&whole, &clipped].map(|samples| {
+            let mut cfa = make_cfa(size, samples.clone(), cfa_type);
+            cfa.set_flags(PixelFlags::from_fn(size, |idx| {
+                if whole[idx] > 1.0 {
+                    QualityFlags::SATURATED
+                } else {
+                    QualityFlags::default()
+                }
+            }));
+            cfa.demosaic_measured(passes)
+        });
+        let reach = Demosaic::of(cfa_type, passes).bound_reach();
+        let mut at = PixelFlags::from_fn(size, |idx| {
+            if light[idx] > 1.0 {
+                QualityFlags::SATURATED
+            } else {
+                QualityFlags::default()
+            }
+        })
+        .unwrap();
+        for distance in 1..=reach + 8 {
+            let inner = at.clone();
+            at.dilate(1, QualityFlags::default());
+            let (mut sum, mut count) = (0.0f64, 0usize);
+            for idx in 0..light.len() {
+                if !inner.is_flagged(idx) && at.is_flagged(idx) {
+                    for channel in 0..3 {
+                        let moved = (clipped.channel(channel)[idx] - whole.channel(channel)[idx])
+                            / sigma(idx);
+                        sum += f64::from(moved * moved);
+                        count += 1;
+                    }
+                }
+            }
+            let rms = (sum / count as f64).sqrt();
+            let context = format!("{cfa_type:?} {passes:?}, {distance} px off: {rms}σ");
+            if distance == 2 {
+                assert!(rms > 0.5, "{context}");
+            }
+            if distance > reach {
+                assert!(rms < 0.1, "{context}");
+            }
+        }
+    }
+}
+
+/// On a sky at zero RCD's green carries 0.87σ of the photosites' noise at the most, with no pixel
+/// past 6.5σ, as its ratios divide by levels clear of zero; 1.03σ and 13.8σ without the pedestal.
+/// Red and blue respond by half, so the camera's gains of 2 make their noise the largest. On a sky
+/// of 5σ in balanced units nothing is raised, and the output is the kernel's own at those gains.
+#[test]
+fn rcd_adds_no_noise_to_a_sky_at_zero() {
+    const SIGMA: f32 = 1e-3;
+    let size = USize2::new(1024, 1024);
+    let pattern = BayerPattern::Rggb;
+    let cfa_type = CfaType::Mosaic(Mosaic::Bayer(pattern));
+    let gains = [2.0f32, 1.0, 2.0];
+    let mut rng = TestRng::new(22);
+    let noise: Vec<f32> = (0..size.pixel_count())
+        .map(|_| SIGMA * rng.next_gaussian_f32())
+        .collect();
+    let sky_at = |balanced: f32| {
+        let samples = noise
+            .iter()
+            .enumerate()
+            .map(|(idx, noise)| balanced / gains[cfa_type.slot_at(size.point_of(idx))] + noise)
+            .collect();
+        let mut cfa = make_cfa(size, samples, cfa_type);
+        cfa.metadata.header.camera_white_balance = Some([2.0, 1.0, 2.0, 1.0]);
+        cfa
+    };
+
+    let image = sky_at(0.0).demosaic_measured(MarkesteijnPasses::One);
+    let green = image.channel(1).pixels();
+    let variance = green
+        .iter()
+        .map(|&v| f64::from(v) * f64::from(v))
+        .sum::<f64>()
+        / green.len() as f64;
+    let most = green.iter().fold(0.0f32, |most, v| most.max(v.abs()));
+    assert!(variance.sqrt() < 0.87 * f64::from(SIGMA));
+    assert!(most < 6.5 * SIGMA, "{most}");
+
+    let bright = sky_at(10.0 * SIGMA);
+    let kernel = Demosaic::Rcd(pattern)
+        .run(bright.data().clone(), gains, None, &CancelToken::never())
+        .unwrap();
+    let image = bright.demosaic_measured(MarkesteijnPasses::One);
+    for channel in 0..3 {
+        assert_eq!(image.channel(channel), kernel.channel(channel), "{channel}");
+    }
 }
 
 /// Neutral detail through a sensor whose channels respond with gains 1/2, 1 and 1/1.5 keeps less
