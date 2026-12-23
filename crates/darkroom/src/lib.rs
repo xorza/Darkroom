@@ -54,9 +54,10 @@ fn run_with(
     // Before the window exists, so a saved size and position seed it at creation; `App::new` runs
     // after the window is up, too late to size it.
     let preferences = store.open();
-    // Reverse-DNS, and exactly the basename of `packaging/linux/com.cssodessa.darkroom.desktop`:
-    // that equality ties the window to its launcher entry, so the shell groups the two and takes
-    // the taskbar icon from the entry. A Wayland window has no identity without it.
+    // Reverse-DNS, and exactly the basename of the launcher entry in
+    // `crates/darkroom-app/packaging/linux`: that equality ties the window to the entry, so the
+    // shell groups the two and takes the taskbar icon from the entry. A Wayland window has no
+    // identity without it.
     let mut window = WindowConfig::new("Darkroom")
         .with_app_id("com.cssodessa.darkroom")
         .with_icon(load_icon());
@@ -95,7 +96,7 @@ fn run_with(
 }
 
 /// The baked-in window icon. macOS ignores per-window icons: its Dock icon comes from the `.app`
-/// bundle (`[package.metadata.bundle]` in `Cargo.toml`).
+/// bundle that `crates/darkroom-app/packaging/macos` makes.
 fn load_icon() -> Image {
     static ICON_PNG: &[u8] = include_bytes!("../assets/icons/darkroom-256.png");
     Image::from_png(ICON_PNG).expect("the embedded icon decodes, as a test holds")

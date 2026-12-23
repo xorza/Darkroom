@@ -1,6 +1,6 @@
 //! Documents opened from Finder, on macOS. Launch Services delivers them as `application:openURLs:`
 //! on the `NSApplicationDelegate`, never in argv, so without this the association
-//! `packaging/macos/Info.plist` declares launches the editor empty.
+//! `crates/darkroom-app/packaging/macos/Info.plist` declares launches the editor empty.
 //! **Why the selector is bolted onto winit's delegate rather than our own.** winit registers a
 //! `WinitApplicationDelegate` in `EventLoop::new` and reads it back with an `is_kind_of` check
 //! that panics on anything else (rust-windowing/winit#4458), so the slot cannot be taken over

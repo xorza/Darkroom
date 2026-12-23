@@ -3,7 +3,7 @@
 # and `.darkroomz` associations. Run after `cargo build --release`; the bundle's executable is a
 # symlink onto the build output, so no binary is installed. Re-runnable.
 #
-# All users:  sudo APP_DIR=/Applications crates/darkroom/packaging/macos/install.sh
+# All users:  sudo APP_DIR=/Applications crates/darkroom-app/packaging/macos/install.sh
 # Undo:       lsregister -u <bundle> && rm -rf <bundle>
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -43,7 +43,7 @@ fi
 echo "installing $APP -> $BIN"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
-cp ../../assets/icons/darkroom.icns "$APP/Contents/Resources/darkroom.icns"
+cp ../../../darkroom/assets/icons/darkroom.icns "$APP/Contents/Resources/darkroom.icns"
 printf 'APPL????' >"$APP/Contents/PkgInfo" # type code + unset creator code
 ln -sfn "$BIN" "$APP/Contents/MacOS/darkroom"
 

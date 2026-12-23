@@ -7,8 +7,8 @@ use common::env;
 
 use palantir::HostHandle;
 
-/// Nothing to arrange: `packaging/linux/com.cssodessa.darkroom.desktop` passes the path as `%f`,
-/// so it arrives in argv.
+/// Nothing to arrange: the launcher entry in `crates/darkroom-app/packaging/linux` passes the path
+/// as `%f`, so it arrives in argv.
 pub(super) fn route_opened_documents<A>(_handle: HostHandle<A>, _open: fn(&mut A, PathBuf)) {}
 
 /// `$XDG_CONFIG_HOME/darkroom`, or `~/.config/darkroom` when unset.

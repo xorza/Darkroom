@@ -3,7 +3,7 @@
 # carries the binary, its icons and the `.darkroom` association, so it installs on any distro.
 # Unlike install.sh, which points the desktop entry at the last local build. Re-runnable.
 #
-#   crates/darkroom/packaging/linux/flatpak.sh
+#   crates/darkroom-app/packaging/linux/flatpak.sh
 #   flatpak install --user darkroom.flatpak
 #
 # Environment:
@@ -21,7 +21,7 @@
 # Objects land in target/<profile>. The two toolchains differ in sysroot and libc, so alternating
 # a host build with this one rebuilds the graph, and the last to run owns target/<profile>/darkroom.
 #
-# The fat-LTO, one-codegen-unit release link is long and memory-hungry.
+# The thin-LTO, one-codegen-unit release link is long and memory-hungry.
 #
 # The bundle carries the binary without its debug info, which goes to darkroom.debug beside it,
 # linked by debuglink: keep it to symbolicate a crash from this build.
@@ -33,8 +33,9 @@ ROOT=$(cd ../../../.. && pwd)
 command -v flatpak >/dev/null || { echo "error: flatpak is not installed" >&2; exit 1; }
 command -v objcopy >/dev/null || { echo "error: objcopy (binutils) is not installed" >&2; exit 1; }
 
-# Must match the desktop entry's basename and the window's Wayland app_id (in `main.rs`): flatpak
-# exports only files named for the app id, and the shell pairs window and launcher by it.
+# Must match the desktop entry's basename and the window's Wayland app_id (in
+# `crates/darkroom/src/lib.rs`): flatpak exports only files named for the app id, and the shell
+# pairs window and launcher by it.
 APP_ID=com.cssodessa.darkroom
 PROFILE="${PROFILE:-release}"
 BRANCH="${BRANCH:-master}"
@@ -111,7 +112,7 @@ objcopy --only-keep-debug "$BIN" "$DEBUG"
 objcopy --strip-debug --add-gnu-debuglink="$DEBUG" "$BIN" "$FILES/bin/darkroom"
 chmod 755 "$FILES/bin/darkroom"
 for n in 16 24 32 48 64 128 256 512; do
-  install -Dm644 "../../assets/icons/darkroom-$n.png" "$FILES/share/icons/hicolor/${n}x${n}/apps/$APP_ID.png"
+  install -Dm644 "../../../darkroom/assets/icons/darkroom-$n.png" "$FILES/share/icons/hicolor/${n}x${n}/apps/$APP_ID.png"
 done
 # Exec stays bare: flatpak rewrites it at export into a `flatpak run` line.
 install -Dm644 "$APP_ID.desktop" "$FILES/share/applications/$APP_ID.desktop"

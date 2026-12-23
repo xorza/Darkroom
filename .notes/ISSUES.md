@@ -28,14 +28,8 @@
   `Scope::decl` asserts the rest resolve.
 - **The README asks for libclang to build** (`README.md:24-26`): no build reads it, as the bindings are
   committed in `crates/libraw/src/sys/bindings.rs`; `crates/libraw/bindgen` alone does.
-- **The packaging comments describe an older build**
-  (`crates/darkroom/packaging/linux/flatpak.sh:24`,
-  `crates/darkroom/packaging/macos/bundle.sh:14,37`): they call the release link fat LTO, where the
-  profile sets `lto = "thin"`. `flatpak.sh:36`, `install.sh:11` and
-  `com.cssodessa.darkroom.desktop:14` in `crates/darkroom/packaging/linux` say `main.rs` sets the
-  window's app id, where `crates/darkroom/src/lib.rs:61` does.
 - **The default log filter names a crate the build does not hold**
-  (`crates/darkroom/src/lib.rs:109`): `rmcp=warn`, and the function's doc explains it, where
+  (`crates/darkroom/src/lib.rs:110`): `rmcp=warn`, and the function's doc explains it, where
   `Cargo.lock` has no `rmcp`.
 - **The performance journal cites a missing file and branch** (`.notes/PERF.md:92`):
   `.notes/perf-redesigns-simd.md` and `spike-neon-pixel-mix`.

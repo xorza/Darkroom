@@ -3,12 +3,12 @@
 # `.darkroom` and `.darkroomz` file associations. Run after `cargo build --release`; installs no
 # binary of its own. Re-runnable.
 #
-# System-wide:  PREFIX=/usr/local sudo crates/darkroom/packaging/linux/install.sh
+# System-wide:  PREFIX=/usr/local sudo crates/darkroom-app/packaging/linux/install.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
 # The entry's basename, the icon name, and the window's Wayland app_id / X11 WM_CLASS (in
-# `main.rs`) are all this one string: the shell pairs window and launcher by it.
+# `crates/darkroom/src/lib.rs`) are all this one string: the shell pairs window and launcher by it.
 APP_ID=com.cssodessa.darkroom
 MIMES=(application/x-darkroom application/x-darkroom-compressed)
 DATA="${PREFIX:+$PREFIX/share}"
@@ -36,9 +36,9 @@ fi
 
 echo "installing into $DATA (Exec=$BIN)"
 for n in 16 24 32 48 64 128 256 512; do
-  install -Dm644 "../../assets/icons/darkroom-$n.png" "$DATA/icons/hicolor/${n}x${n}/apps/$APP_ID.png"
+  install -Dm644 "../../../darkroom/assets/icons/darkroom-$n.png" "$DATA/icons/hicolor/${n}x${n}/apps/$APP_ID.png"
   for mime in "${MIMES[@]}"; do
-    install -Dm644 "../../assets/icons/darkroom-$n.png" \
+    install -Dm644 "../../../darkroom/assets/icons/darkroom-$n.png" \
       "$DATA/icons/hicolor/${n}x${n}/mimetypes/${mime/\//-}.png"
   done
 done

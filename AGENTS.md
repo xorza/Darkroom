@@ -31,7 +31,7 @@ uses:
   document file and wire ties among them.
 - **`darkroom-app`** — the `darkroom` binary: the window, and with
   `--mcp --headless` the editor as an MCP server over stdio, for an agent to
-  open projects in, click through and look at.
+  open projects in, click through and look at. `packaging/` makes its bundles.
 
 **`crates/` is flat, and a folder is named as its crate**, a derive crate too:
 adding or splitting a crate asks for no place in a tree, and `crates/*` lists

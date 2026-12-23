@@ -3,7 +3,7 @@
 # install.sh, which symlinks a dev build, this copies the binary in, so the bundle is movable.
 # Re-runnable.
 #
-#   crates/darkroom/packaging/macos/bundle.sh
+#   crates/darkroom-app/packaging/macos/bundle.sh
 #
 # Environment:
 #   BUNDLE_DIR   where Darkroom.app is written (default target/<profile>/bundle/macos)
@@ -11,7 +11,7 @@
 #   CODESIGN_ID  signing identity; `-` is ad-hoc (default), empty skips signing
 #   SKIP_BUILD   non-empty reuses the existing binary instead of invoking cargo
 #
-# The fat-LTO, one-codegen-unit release link is long and memory-hungry.
+# The thin-LTO, one-codegen-unit release link is long and memory-hungry.
 #
 # The debug info goes to darkroom.dSYM beside the binary and stays out of the bundle: keep it to
 # symbolicate a crash report from this build.
@@ -34,7 +34,7 @@ APP="${BUNDLE_DIR:-$TARGET_DIR/bundle/macos}/Darkroom.app"
 if [ -z "${SKIP_BUILD:-}" ]; then
   echo "building darkroom (--profile $PROFILE)"
   # `packed` runs dsymutil, moving the debug info to darkroom.dSYM; the profile's own `off` would
-  # leave it in object files, which fat LTO does not keep.
+  # leave it in object files, which LTO does not keep.
   (cd "$ROOT" && CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed \
     cargo build --profile "$PROFILE" -p darkroom-app)
 fi
@@ -51,7 +51,7 @@ fi
 echo "assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
-cp ../../assets/icons/darkroom.icns "$APP/Contents/Resources/darkroom.icns"
+cp ../../../darkroom/assets/icons/darkroom.icns "$APP/Contents/Resources/darkroom.icns"
 printf 'APPL????' >"$APP/Contents/PkgInfo" # type code + unset creator code
 cp "$BIN" "$APP/Contents/MacOS/darkroom"
 # The debug map's symbols are the last debug data in the binary.
