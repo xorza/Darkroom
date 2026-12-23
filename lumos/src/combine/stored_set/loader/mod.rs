@@ -4,13 +4,11 @@ use std::path::Path;
 
 use crate::combine::error::StackError;
 use crate::combine::frame_read::slots::Slots;
-use crate::combine::normalization::planned_normalization::SetCoverage;
 use crate::combine::planned_combine::{PlannedCombine, PlannedFrames};
 use crate::combine::stored_set::frame_step::FrameStep;
 use crate::combine::stored_set::{FrameOrigin, StoredSet};
 use crate::error::Cancelled;
 use crate::frame::frame_quality::FrameQuality;
-use crate::frame::frame_stats::Spreads;
 use crate::frame_store::decode_cache::DecodeCache;
 use crate::frame_store::frame_buffers::NewFrame;
 use crate::frame_store::run_shape::{PlannedTier, RunShape};
@@ -80,7 +78,9 @@ impl StoredSet {
         let PlannedTier { tier, plan } = stack(
             RunShape {
                 frame_count: paths.len(),
-                stages: stages(combine, peek, paths.len(), budget.workers()),
+                stages: stages(combine, peek, paths.len(), budget.workers())
+                    .into_iter()
+                    .collect(),
                 writes: RunWrites {
                     kept_bytes: peek.kept_write_bytes(),
                     spilled_bytes: spilled,
@@ -102,7 +102,6 @@ impl StoredSet {
                 frame_count: paths.len(),
                 decode_slots: plan.width(DECODE),
                 stage: StackingStage::Loading,
-                spreads: Spreads::Skipped,
             },
             &run,
         );
@@ -114,9 +113,8 @@ impl StoredSet {
             intake: &intake,
         };
 
-        let frames = intake.map_at_most(0..paths.len(), plan.width(DECODE), |idx| {
-            loader.frame::<E>(idx)
-        })?;
+        let mut slots = vec![(); plan.width(DECODE)];
+        let frames = intake.map(0..paths.len(), &mut slots, |(), idx| loader.frame::<E>(idx))?;
         tracing::info!(
             frames = frames.len(),
             spilled = tier.spills(),
@@ -162,7 +160,6 @@ fn stages(
                 frame.cfa_type.and_then(CfaType::mosaic),
                 desc.channel_count(),
             ),
-            coverage: SetCoverage::Common,
             workers,
         },
         decoded.kept,

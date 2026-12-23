@@ -1,4 +1,4 @@
-//! [`InverseWarp`]: a registration warp run backwards, from target pixels to reference pixels.
+//! [`InverseWarp`]: a registration warp run backwards, from source pixels to output pixels.
 
 use glam::DVec2;
 
@@ -19,28 +19,25 @@ const NEWTON_TOLERANCE_PX: f64 = 1e-6;
 /// point past a fold, where `r + c(r) = u` has no solution.
 const NEWTON_MAX_ITERATIONS: usize = 32;
 
-/// A [`WarpTransform`](crate::WarpTransform) run backwards: target pixels to reference pixels.
+/// A [`WarpTransform`](crate::WarpTransform) run backwards: source pixels to output pixels.
 ///
-/// The forward warp is `t = T(r + c(r))`; the inverse is `T⁻¹` and then the solution of
-/// `r + c(r) = T⁻¹(t)`, found by Newton iteration from `T⁻¹(t)`. Without a SIP correction it is
-/// `T⁻¹` alone.
+/// The forward warp is `t = T(r + c(r))` at the reference's pixel `r`; the inverse is `T⁻¹` and
+/// then the solution of `r + c(r) = T⁻¹(t)`, found by Newton iteration from `T⁻¹(t)`, less the
+/// output's origin. Without a SIP correction the solution is `T⁻¹(t)` itself.
 #[derive(Debug, Clone)]
 pub struct InverseWarp {
-    to_reference: Transform,
-    sip: Option<SipPolynomial>,
+    pub(super) to_reference: Transform,
+    pub(super) sip: Option<SipPolynomial>,
+    pub(super) origin: DVec2,
 }
 
 impl InverseWarp {
-    pub(crate) const fn new(to_reference: Transform, sip: Option<SipPolynomial>) -> Self {
-        Self { to_reference, sip }
-    }
-
-    /// The reference point `t` came from; `None` when the correction cannot be inverted at `t`: a
+    /// The output point `t` came from; `None` when the correction cannot be inverted at `t`: a
     /// singular Jacobian, a non-finite iterate, or no convergence within the iteration cap.
     pub fn pos(&self, t: DVec2) -> Option<DVec2> {
         let u = self.to_reference.apply(t);
         let Some(sip) = &self.sip else {
-            return Some(u);
+            return Some(u - self.origin);
         };
         if !u.is_finite() {
             return None;
@@ -58,7 +55,7 @@ impl InverseWarp {
                 return None;
             }
             if step.length() < NEWTON_TOLERANCE_PX {
-                return Some(r);
+                return Some(r - self.origin);
             }
         }
         None

@@ -21,13 +21,13 @@
 //! ```
 
 pub(crate) mod bg;
-mod centroid;
+pub(crate) mod centroid;
 mod convolution;
 mod deblend;
 pub(crate) mod detection_filter;
 pub(crate) mod detection_plane;
 mod duplicates;
-mod labeling;
+pub(crate) mod labeling;
 mod median_filter;
 pub(crate) mod refined_bg;
 pub(crate) mod resources;

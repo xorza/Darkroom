@@ -6,6 +6,7 @@
 
 mod geometry;
 mod matching;
+pub(crate) mod reference_pattern;
 mod reference_triangles;
 pub(crate) mod triangle_config;
 pub(crate) mod voting;

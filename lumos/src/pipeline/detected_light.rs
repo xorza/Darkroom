@@ -2,14 +2,15 @@
 
 use crate::calibration::calibration_outcome::CalibrationOutcome;
 use crate::frame::admitted::Admitted;
-use crate::pipeline::pipeline_frame::PipelineFrame;
+use crate::image::cfa::mosaic_plane::MosaicPlane;
+use crate::ingest::parked_image::ParkedImage;
 use crate::star_detection::star::Star;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
 /// One light and all that was learned of it: `I` holds its pixels, in hand as they are detected,
 /// beside the planes a decode cache keeps, and then wherever the tier parks them.
 #[derive(Debug)]
-pub(super) struct DetectedLight<I = PipelineFrame> {
+pub(super) struct DetectedLight<I = ParkedImage> {
     pub(super) image: I,
     pub(super) stars: Vec<Star>,
     pub(super) admitted: Admitted,
@@ -17,6 +18,8 @@ pub(super) struct DetectedLight<I = PipelineFrame> {
     pub(super) detection: DetectionDiagnostics,
     /// What the light's calibration checked, for one the run calibrated.
     pub(super) calibration: Option<CalibrationOutcome>,
+    /// The mosaic it was demosaiced from, where the run drizzles it.
+    pub(super) mosaic: Option<ParkedImage<MosaicPlane>>,
 }
 
 impl<I> DetectedLight<I> {
@@ -31,6 +34,7 @@ impl<I> DetectedLight<I> {
             admitted,
             detection,
             calibration,
+            mosaic,
         } = self;
         Ok(DetectedLight {
             image: place(image)?,
@@ -38,6 +42,7 @@ impl<I> DetectedLight<I> {
             admitted,
             detection,
             calibration,
+            mosaic,
         })
     }
 }

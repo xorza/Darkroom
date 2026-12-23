@@ -3,6 +3,7 @@
 
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::normalized_stats::NormalizedStats;
+use crate::frame::frame_norm::SlotNorm;
 use crate::frame::frame_stats::FrameStats;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::noise::ccd_noise::CcdNoise;
@@ -40,7 +41,7 @@ impl SampleNoise {
                 match frame_norms {
                     Some(norms) => {
                         let norm = norms[frame].slots[slot];
-                        Self::normalized(model, norm.gain, norm.offset)
+                        Self::normalized(model, norm)
                     }
                     None => model,
                 }
@@ -53,9 +54,11 @@ impl SampleNoise {
         }
     }
 
-    /// The model of `gain·x + offset`: the background and step variances scale by `gain²`, the sky
-    /// maps as a sample does, and a unit of the result holds `electrons/gain` electrons.
-    fn normalized(model: CcdNoise, gain: f32, offset: f32) -> CcdNoise {
+    /// The model of a sample `norm` maps: the background and step variances scale by `gain²`, the
+    /// sky maps as a sample does under the background's mean, and a unit of the result holds
+    /// `electrons/gain` electrons.
+    fn normalized(model: CcdNoise, norm: SlotNorm) -> CcdNoise {
+        let gain = norm.gain;
         debug_assert!(gain > 0.0, "a normalization gain is positive, not {gain}");
         CcdNoise {
             bg: BgSplit {
@@ -63,7 +66,7 @@ impl SampleNoise {
                 ..model.bg
             },
             quantization_variance: model.quantization_variance * gain * gain,
-            sky: model.sky * gain + offset,
+            sky: model.sky * gain + norm.background.mean() as f32,
             electrons_per_unit: model.electrons_per_unit.map(|electrons| electrons / gain),
         }
     }

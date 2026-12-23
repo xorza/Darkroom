@@ -71,14 +71,9 @@ fn star_centroid(image: &Buffer2<f32>) -> DVec2 {
 }
 
 fn drizzle(frames: &DitheredFrames, config: &DrizzleConfig) -> StackProduct {
-    DrizzleConfig {
-        stack: plain_stack(),
-        ..config.clone()
-    }
-    .drizzle_images(
+    drizzle_plain(
         drizzle_frames(frames.images.clone(), &frames.transforms),
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
+        config,
     )
     .unwrap()
 }

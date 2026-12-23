@@ -123,7 +123,6 @@ impl Pair {
                 .search(&prepared.matches())
                 .hypothesis(transform)
                 .expect("the pair registers")
-                .transform
         })
     }
 
@@ -135,7 +134,7 @@ impl Pair {
             Correction::Sip => FitModel::WithSip(
                 LinearModel::try_from(transform).expect("a SIP correction sits under up to affine"),
                 SipModel {
-                    order: SipConfig::default().order,
+                    order: SipConfig::default().max_order,
                     origin: Registrar::new(RegistrationConfig::default())
                         .reference(self.reference.clone())
                         .expect("the reference is valid")

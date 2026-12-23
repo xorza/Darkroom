@@ -96,8 +96,7 @@ mod tests {
             [1, 1, 2, 1, 1, 0],
             [1, 1, 0, 1, 1, 2],
             [0, 2, 1, 2, 0, 1],
-        ])
-        .unwrap();
+        ]);
         for cfa in [
             CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
             CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Gbrg)),

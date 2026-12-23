@@ -3,7 +3,7 @@
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-use crate::image::cfa::cfa_color::CfaColor;
+use crate::image::cfa::per_color::PerColor;
 
 /// Read-only defect statistics of a calibration bundle: the hot and cold pixels in all, and per
 /// color of the sensor's filter.
@@ -14,32 +14,7 @@ pub struct DefectSummary {
     /// Pixels in either class, a pixel in both once.
     pub defective_pixels: usize,
     pub pixels: usize,
-    pub colors: ColorShares,
-}
-
-/// The defects of each color of a sensor's filter: a mono sensor's one, or a mosaic's three.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorShares {
-    Mono(ColorDefects),
-    Mosaic([ColorDefects; 3]),
-}
-
-impl ColorShares {
-    pub const fn of(&self, color: CfaColor) -> Option<&ColorDefects> {
-        match self {
-            Self::Mono(_) => None,
-            Self::Mosaic(colors) => Some(&colors[color.idx()]),
-        }
-    }
-
-    /// The defects of the color in `slot`, as [`CfaType::slot_at`](crate::CfaType::slot_at) numbers
-    /// them.
-    pub(super) const fn slot_mut(&mut self, slot: usize) -> &mut ColorDefects {
-        match self {
-            Self::Mono(defects) => defects,
-            Self::Mosaic(colors) => &mut colors[slot],
-        }
-    }
+    pub colors: PerColor<ColorDefects>,
 }
 
 impl DefectSummary {
@@ -85,7 +60,7 @@ impl Display for DefectSummary {
             self.defective_pixels,
             self.percentage()
         )?;
-        if let ColorShares::Mosaic([red, green, blue]) = &self.colors {
+        if let PerColor::Mosaic([red, green, blue]) = &self.colors {
             write!(
                 formatter,
                 " (R {:.3}%, G {:.3}%, B {:.3}%)",

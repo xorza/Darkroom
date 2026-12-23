@@ -2,9 +2,10 @@
 
 use std::num::NonZeroU32;
 
+use crate::combine::rejection::end_counts::EndCounts;
 use crate::combine::rejection::normal_scores::NormalScores;
 use crate::combine::rejection::sorted_samples::SortedSamples;
-use crate::math::students_t;
+use crate::math::{normal, students_t};
 
 /// Working state for the GESD test: the critical values by the count of samples a removal is made
 /// from.
@@ -64,13 +65,63 @@ impl GesdScratch {
     }
 }
 
+/// What a trim's variance is of its survivors' taken as fixed, kept for the last cut: every pixel
+/// that all frames cover asks for the same one.
+#[derive(Debug, Default)]
+pub(crate) struct TrimScratch {
+    cut: EndCounts,
+    count: usize,
+    ratio: f64,
+}
+
+impl TrimScratch {
+    /// The variance of the mean of `count` Gaussian samples less `cut`, over the variance `σ²/h` of
+    /// the `h` left taken as fixed. The trimmed mean's is `v/((1 − a − b)²·n)`, `v` the variance of a
+    /// unit normal winsorized at its `a` and `1 − b` quantiles, `a` and `b` the shares cut (Huber,
+    /// *Robust Statistics*, §3.3), so the ratio is `v/(1 − a − b)`: a trim that takes the farthest
+    /// samples leaves a better mean than as many taken blindly.
+    pub(crate) fn variance_ratio(&mut self, cut: EndCounts, count: usize) -> f64 {
+        debug_assert!(cut.low + cut.high < count);
+        if (self.cut, self.count) != (cut, count) {
+            // The mean and the second moment of the tail held at its quantile, with the density
+            // there, which the normal's truncated moments read.
+            let tail = |dropped: usize| {
+                if dropped == 0 {
+                    return [0.0; 3];
+                }
+                let share = dropped as f64 / count as f64;
+                let reach = -normal::quantile(share);
+                let density = normal::pdf(reach);
+                [
+                    share * reach - density,
+                    share * reach * reach - reach * density,
+                    share,
+                ]
+            };
+            let [low_mean, low_square, low_share] = tail(cut.low);
+            let [high_mean, high_square, high_share] = tail(cut.high);
+            let kept = 1.0 - low_share - high_share;
+            let mean = high_mean - low_mean;
+            let variance = kept + low_square + high_square - mean * mean;
+            *self = Self {
+                cut,
+                count,
+                ratio: variance / kept,
+            };
+        }
+        self.ratio
+    }
+}
+
 /// The buffers a rejection method works in while the driver holds the sorted samples.
 #[derive(Debug, Default)]
 pub(crate) struct MethodScratch {
-    /// The winsorized estimate's clamped copy of the window.
-    pub(crate) clamped: Vec<f32>,
+    /// A method's own copy of the window: the winsorized estimate's clamped one, a sigma clip's
+    /// residuals.
+    pub(crate) column: Vec<f32>,
     pub(crate) scores: NormalScores,
     pub(crate) gesd: GesdScratch,
+    pub(crate) trim: TrimScratch,
 }
 
 /// Per-thread scratch buffers for the combine.
@@ -80,8 +131,8 @@ pub(crate) struct MethodScratch {
 #[derive(Debug, Default)]
 pub(crate) struct ScratchBuffers {
     pub(crate) sorted: SortedSamples,
-    /// The survivors' weights, in sorted order, for the weighted mean.
-    pub(crate) weights: Vec<f32>,
+    /// Whether each sample survives, by gather position.
+    pub(crate) survives: Vec<bool>,
     pub(crate) methods: MethodScratch,
 }
 
@@ -91,14 +142,14 @@ impl ScratchBuffers {
     pub(crate) fn reserve(&mut self, frame_count: usize) {
         let Self {
             sorted,
-            weights,
+            survives,
             methods,
         } = self;
         sorted.reserve(frame_count);
-        weights.clear();
-        weights.reserve_exact(frame_count);
-        methods.clamped.clear();
-        methods.clamped.reserve_exact(frame_count);
+        survives.clear();
+        survives.reserve_exact(frame_count);
+        methods.column.clear();
+        methods.column.reserve_exact(frame_count);
         methods.scores.reserve(frame_count);
         methods.gesd.reserve(frame_count);
     }
@@ -106,7 +157,7 @@ impl ScratchBuffers {
     /// The bytes the buffers hold at most for `frame_count` samples.
     pub(crate) const fn heap_bytes(frame_count: usize) -> usize {
         SortedSamples::heap_bytes(frame_count)
-            .saturating_add(frame_count.saturating_mul(2 * size_of::<f32>()))
+            .saturating_add(frame_count.saturating_mul(size_of::<bool>() + size_of::<f32>()))
             .saturating_add(NormalScores::heap_bytes(frame_count))
             .saturating_add(GesdScratch::heap_bytes(frame_count))
     }
@@ -123,13 +174,13 @@ mod tests {
     fn a_refit_scratch_keeps_its_size() {
         let mut scratch = ScratchBuffers::default();
         scratch.reserve(8);
-        scratch.weights.extend([1.0; 8]);
-        scratch.methods.clamped.extend([1.0; 8]);
+        scratch.survives.extend([true; 8]);
+        scratch.methods.column.extend([1.0; 8]);
         scratch.methods.gesd.prepare(0.05);
         let found = scratch.methods.gesd.critical_value(4);
         scratch.reserve(8);
-        assert_eq!(scratch.weights.capacity(), 8);
-        assert_eq!(scratch.methods.clamped.capacity(), 8);
+        assert_eq!(scratch.survives.capacity(), 8);
+        assert_eq!(scratch.methods.column.capacity(), 8);
         assert_eq!(scratch.methods.gesd.critical_values.capacity(), 9);
         assert_eq!(scratch.methods.gesd.critical_value(4), found);
     }

@@ -1,9 +1,8 @@
-//! Frames drizzled onto a finer grid and combined: `DrizzleConfig::drizzle_paths` of linear files.
+//! Frames stacked and drizzled onto a finer grid: `DrizzleConfig::drizzle_paths` of linear files.
 
 use glam::DVec2;
 use lumos::{
-    DrizzleConfig, DrizzleFrame, Normalization, ProgressMonitor, StackConfig, Transform,
-    WarpTransform,
+    DrizzleConfig, DrizzleFrame, ProgressMonitor, RegisteredPass, Transform, WarpTransform,
 };
 
 use crate::alone::alone;
@@ -13,7 +12,7 @@ use crate::session::Session;
 use crate::star_field::{Layout, StarField};
 
 const SIDE: usize = 96;
-const FRAMES: usize = 5;
+const FRAMES: usize = 12;
 
 /// [`FRAMES`] dithered frames drizzled at twice their scale, spilled at a budget they do not fit
 /// in, stay within it.
@@ -37,12 +36,17 @@ fn a_spilled_drizzle_stays_within_its_budget() {
                 }
             })
             .collect();
-        let budget = Budget::mib(3);
+        let budget = Budget::mib(2);
         let drizzle = DrizzleConfig::default();
         let ingest = session.ingest(budget);
         let run = session.measure(|| {
             drizzle
-                .drizzle_paths(frames, &ingest, ProgressMonitor::unattended())
+                .drizzle_paths(
+                    frames,
+                    &RegisteredPass::default(),
+                    &ingest,
+                    ProgressMonitor::unattended(),
+                )
                 .unwrap()
         });
         let report = &run.value.report;
@@ -52,7 +56,8 @@ fn a_spilled_drizzle_stays_within_its_budget() {
 }
 
 /// [`FRAMES`] mosaics a flat divided, each carrying its gain, drizzled at twice their scale: each
-/// drizzled frame keeps the gain warped onto the output grid. Resident, the run holds no more than
+/// warped frame keeps its gain, and the mosaics are the caller's until their own drizzle.
+/// Resident, the run holds no more than
 /// its plan expected; spilled, no more than its budget.
 #[test]
 fn a_flat_divided_drizzle_stays_within_its_budget() {
@@ -63,7 +68,7 @@ fn a_flat_divided_drizzle_stays_within_its_budget() {
         let field = StarField::new(SIDE, 20, 0xD1A2);
         for (label, budget, spilled) in [
             ("flat drizzle, resident", Budget::mib(64), 0),
-            ("flat drizzle, spilled", Budget::mib(4), FRAMES as u64),
+            ("flat drizzle, spilled", Budget::mib(3), FRAMES as u64),
         ] {
             let frames: Vec<DrizzleFrame<_>> = (0..FRAMES)
                 .map(|idx| {
@@ -80,18 +85,16 @@ fn a_flat_divided_drizzle_stays_within_its_budget() {
                     }
                 })
                 .collect();
-            // A few stars over little sky give a color too faint a spread to normalize by.
-            let drizzle = DrizzleConfig {
-                stack: StackConfig {
-                    normalization: Normalization::None,
-                    ..StackConfig::light()
-                },
-                ..DrizzleConfig::default()
-            };
+            let drizzle = DrizzleConfig::default();
             let ingest = session.ingest(budget);
             let run = session.measure(|| {
                 drizzle
-                    .drizzle_cfa_images(frames, &ingest, ProgressMonitor::unattended())
+                    .drizzle_cfa_images(
+                        frames,
+                        &RegisteredPass::default(),
+                        &ingest,
+                        ProgressMonitor::unattended(),
+                    )
                     .unwrap()
             });
             let report = &run.value.report;

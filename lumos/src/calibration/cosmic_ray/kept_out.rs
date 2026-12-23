@@ -3,7 +3,6 @@
 use common::Buffer2;
 
 use crate::bit_buffer2::BitBuffer2;
-use crate::image::cfa::bayer_phase::BayerPhase;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::math::statistics;
@@ -54,20 +53,6 @@ impl KeptOut {
             never_flagged,
             unread,
         })
-    }
-
-    pub(crate) const fn empty() -> Self {
-        Self {
-            never_flagged: BitBuffer2::empty(),
-            unread: BitBuffer2::empty(),
-        }
-    }
-
-    /// Into `plane`, the same over the photosites of `phase`. Reuses `plane`'s allocations, which
-    /// grow only for a larger plane.
-    pub(super) fn sample_into(&self, plane: &mut Self, phase: BayerPhase) {
-        phase.deinterleave_mask(&self.never_flagged, &mut plane.never_flagged);
-        phase.deinterleave_mask(&self.unread, &mut plane.unread);
     }
 }
 

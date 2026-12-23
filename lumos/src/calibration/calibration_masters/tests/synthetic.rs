@@ -52,7 +52,7 @@ fn calibrate_removes_vignette_dark_and_bias() {
             bias: Some(constant_cfa(size, bias, CfaType::Mono)),
             flat_dark: None,
         },
-        SigmaThreshold::new(5.0).unwrap(),
+        SigmaThreshold::new(5.0),
         &CancelToken::never(),
     )
     .unwrap();
@@ -106,7 +106,7 @@ fn calibrate_recovers_star_field_through_a_noisy_light() {
             bias: Some(constant_cfa(size, bias, CfaType::Mono)),
             flat_dark: None,
         },
-        SigmaThreshold::new(5.0).unwrap(),
+        SigmaThreshold::new(5.0),
         &CancelToken::never(),
     )
     .unwrap();
@@ -161,11 +161,7 @@ fn defect_map_detects_the_cameras_hot_and_dead_pixels() {
 
     let dark = expose(0.0, 1);
     let map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
     assert_eq!(map.hot().idxs, hot);
 
@@ -202,8 +198,8 @@ fn hot_detection_sigma_threshold_picks_its_tier() {
             .idxs
             .clone()
     };
-    assert_eq!(hot_at(SigmaThreshold::new(8.0).unwrap()), extreme);
-    let lenient = hot_at(SigmaThreshold::new(3.0).unwrap());
+    assert_eq!(hot_at(SigmaThreshold::new(8.0)), extreme);
+    let lenient = hot_at(SigmaThreshold::new(3.0));
     for i in moderate.iter().chain(&extreme) {
         assert!(lenient.contains(i), "σ 3 keeps {i}: {lenient:?}");
     }
@@ -212,7 +208,7 @@ fn hot_detection_sigma_threshold_picks_its_tier() {
             dark: Some(dark),
             ..Default::default()
         },
-        SigmaThreshold::new(8.0).unwrap(),
+        SigmaThreshold::new(8.0),
         &CancelToken::never(),
     )
     .unwrap();
@@ -244,7 +240,7 @@ fn a_pixel_only_the_bias_sets_apart_is_no_hot_pixel() {
             bias: Some(make_cfa(size, bias, CfaType::Mono)),
             flat_dark: None,
         },
-        SigmaThreshold::new(8.0).unwrap(),
+        SigmaThreshold::new(8.0),
         &CancelToken::never(),
     )
     .unwrap();
@@ -265,7 +261,7 @@ fn defect_correction_replaces_hot_pixels_with_neighbours() {
     let map = DefectMap::new(size)
         .detect_hot(
             &make_cfa(size, dark, CfaType::Mono),
-            SigmaThreshold::new(5.0).unwrap(),
+            SigmaThreshold::new(5.0),
             &CancelToken::never(),
         )
         .unwrap();

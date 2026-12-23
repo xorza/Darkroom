@@ -109,7 +109,7 @@ fn a_constant_reads_back_wherever_weight_landed() {
                     ..usual_config(kernel)
                 };
                 let product = drizzle_one(
-                    config.clone(),
+                    config,
                     &DrizzleFrame::new(constant_image(size, value), warp_of(*transform)),
                 );
                 assert_eq!(
@@ -129,14 +129,11 @@ fn a_constant_reads_back_wherever_weight_landed() {
 fn two_frames_combine_to_their_weighted_mean() {
     let size = USize2::new(12, 12);
     for kernel in Kernel::ALL {
-        let product = DrizzleConfig {
-            stack: StackConfig {
+        let product = drizzle_after(
+            StackConfig {
                 weighting: Weighting::Noise,
                 ..plain_stack()
             },
-            ..usual_config(kernel)
-        }
-        .drizzle_images(
             drizzle_frames(
                 vec![
                     quantized_image(size, 2.0, 1.0),
@@ -144,8 +141,7 @@ fn two_frames_combine_to_their_weighted_mean() {
                 ],
                 &[Transform::identity(); 2],
             ),
-            &IngestConfig::default(),
-            ProgressMonitor::unattended(),
+            &usual_config(kernel),
         )
         .unwrap();
         // Two frames' deposits, at the larger value.
@@ -473,7 +469,7 @@ fn a_zero_pixel_weight_keeps_the_pixel_out() {
             ..usual_config(kernel)
         };
         let product = drizzle_one(
-            config.clone(),
+            config,
             &DrizzleFrame {
                 pixel_weight_map: Some(excluded.clone()),
                 ..DrizzleFrame::new(
@@ -621,7 +617,7 @@ fn a_narrow_gaussian_drop_off_a_pixel_centre_deposits_its_weight() {
     let config = kernel_config(Kernel::Gaussian, 1.0, 0.1);
     let weights = |shift: f64| {
         let product = drizzle_one(
-            config.clone(),
+            config,
             &DrizzleFrame::new(
                 constant_image(size, 1.0),
                 warp_of(Transform::translation(DVec2::new(shift, 0.0))),
@@ -675,7 +671,7 @@ fn a_zero_lanczos_tap_marks_no_coverage() {
     let pixel = USizeVec2::new(6, 6);
     let config = kernel_config(Kernel::Lanczos, 1.0, 1.0);
     let shift = Transform::translation(DVec2::new(0.5, 0.0));
-    let mut alone = accumulator(PlanarDesc::new(size, ChannelLayout::Mono), config.clone());
+    let mut alone = accumulator(PlanarDesc::new(size, ChannelLayout::Mono), config);
     alone.add_image(constant_image(size, 1.0), &shift, Some(&only(size, pixel)));
     let zero_cells: Vec<(usize, usize)> = (4..=10)
         .flat_map(|x| [(x, 3), (x, 9)])

@@ -11,8 +11,9 @@ use crate::image::linear_image::LinearImage;
 use crate::noise::mrs_noise::NoisePlane;
 use crate::scratch_pool::Pooled;
 use crate::star_detection::bg::sky_noise::SkyNoise;
-use crate::star_detection::centroid::MeasurePlanes;
 use crate::star_detection::centroid::measure_grid::MeasureGrid;
+use crate::star_detection::centroid::star_noise::NoiseScale;
+use crate::star_detection::centroid::{MeasureParams, MeasurePlanes, MeasureScratch};
 use crate::star_detection::deblend::region::Region;
 use crate::star_detection::detection_filter::FilterSource;
 use crate::star_detection::detection_filter::Prefilter;
@@ -39,6 +40,8 @@ pub(crate) struct PreparedFrame {
     pub(crate) measure: Pooled<Buffer2<f32>>,
     /// The sky's σ on `measure`.
     pub(crate) sky: SkyNoise,
+    /// What turns it into the noise of a star's pixels.
+    noise_scale: NoiseScale,
     pub(crate) saturation: Pooled<BitBuffer2>,
     /// The pixels with no measurement, left out of the sky, every noise and every threshold.
     pub(crate) no_data: Option<Pooled<BitBuffer2>>,
@@ -46,6 +49,8 @@ pub(crate) struct PreparedFrame {
     sources: Option<Pooled<BitBuffer2>>,
     /// The 3×3 median for a demosaiced frame, applied first to its detection plane.
     prefilter: Prefilter,
+    /// The σ of `measure`'s quantization, 0 where the frame states none.
+    quantization_sigma: f32,
 }
 
 impl PreparedFrame {
@@ -56,7 +61,7 @@ impl PreparedFrame {
         resources: &mut DetectionResources,
     ) -> Self {
         let mut plane = resources.acquire_f32();
-        combine_channels(image, &mut plane);
+        let mix = combine_channels(image, &mut plane);
         let prefilter = if image.metadata.derived.is_demosaiced() {
             Prefilter::Median3x3
         } else {
@@ -71,6 +76,11 @@ impl PreparedFrame {
                 mask
             });
 
+        // A mix of channels averages their steps, which leaves a finer one that nothing states.
+        let quantization_sigma = match mix {
+            None => image.metadata.derived.quantization_sigma().unwrap_or(0.0),
+            Some(_) => 0.0,
+        };
         let refined = RefinedBg::measure(
             &plane,
             PlaneSpec {
@@ -81,6 +91,7 @@ impl PreparedFrame {
                     .map(|mode| config.fwhm.filter_at(mode.seed())),
                 mask: no_data.as_deref(),
                 bg: &config.bg,
+                quantization_sigma,
             },
             resources,
         );
@@ -89,13 +100,27 @@ impl PreparedFrame {
         let mut saturation = resources.acquire_bit();
         mark_saturated(image, &mut saturation);
         let sky = refined.estimate.subtract_from(&mut plane);
+        let electrons_per_unit = config
+            .measurement
+            .electrons_per_unit
+            .or_else(|| image.metadata.electrons_per_unit())
+            .map(f64::from);
+        let noise_scale = mix.map_or(
+            NoiseScale {
+                electrons_per_unit,
+                correlation: 1.0,
+            },
+            |mix| mix.noise_scale(electrons_per_unit, sky.median),
+        );
         Self {
             measure: plane,
             sky,
+            noise_scale,
             saturation,
             no_data,
             sources: refined.sources,
             prefilter,
+            quantization_sigma,
         }
     }
 
@@ -133,6 +158,7 @@ impl PreparedFrame {
                 matched: fwhm.map(|fwhm| config.fwhm.filter_at(fwhm)),
                 mask: self.sources.as_deref().or(self.no_data.as_deref()),
                 bg: &config.bg,
+                quantization_sigma: self.quantization_sigma,
             },
             resources,
         )
@@ -153,6 +179,7 @@ impl PreparedFrame {
                 matched: fwhm.map(|fwhm| config.fwhm.filter_at(fwhm)),
                 mask: sources.as_deref().or(self.no_data.as_deref()),
                 bg: &config.bg,
+                quantization_sigma: self.quantization_sigma,
             },
             resources,
         )
@@ -174,6 +201,7 @@ impl PreparedFrame {
         let MeasureRequest {
             regions,
             config,
+            min_snr,
             expected_fwhm,
         } = request;
         // One grid for the whole detection, so every candidate is measured over the same stamp,
@@ -182,16 +210,22 @@ impl PreparedFrame {
         let planes = MeasurePlanes {
             residual: &self.measure,
             sky: &self.sky,
+            scale: self.noise_scale,
             saturation: &self.saturation,
             no_data: self.no_data.as_deref(),
         };
-        // A reader is made on first use, so only workers that measure take one.
-        let readers = PerWorker::new(|| None);
+        let params = MeasureParams {
+            config,
+            grid: &grid,
+            min_snr,
+        };
+        // A scratch is made on first use, so only workers that measure take one.
+        let scratches = PerWorker::new(|| None);
         par::iter(regions)
             .map(|region| {
-                let mut slot = readers.get();
-                let noise = slot.get_or_insert_with(|| self.sky.noise.reader());
-                planes.measure_star(region, config, &grid, noise)
+                let mut slot = scratches.get();
+                let scratch = slot.get_or_insert_with(|| MeasureScratch::new(&self.sky));
+                planes.measure_star(region, params, scratch)
             })
             .collect_into_vec(measured);
         out.clear();
@@ -199,25 +233,83 @@ impl PreparedFrame {
     }
 }
 
-/// What a measurement reads: the regions, the measurement settings, and the FWHM every stamp is
-/// sized at ([`UNKNOWN_FWHM`] for `None`).
+/// What a measurement reads: the regions, the measurement settings, the SNR under which the filter
+/// drops a star, and the FWHM every stamp is sized at ([`UNKNOWN_FWHM`] for `None`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MeasureRequest<'a> {
     pub(crate) regions: &'a [Region],
     pub(crate) config: &'a MeasurementConfig,
+    pub(crate) min_snr: f32,
     pub(crate) expected_fwhm: Option<f32>,
 }
 
+/// How three channels were combined into the measured plane.
+#[derive(Debug, Clone, Copy)]
+struct ChannelMix {
+    weights: [f32; 3],
+    /// Each channel's white noise, `None` for one of a single value ([`channel_noise`]).
+    sigmas: [Option<f32>; 3],
+    /// The share of the photosites each channel was interpolated from, 1 for a channel measured at
+    /// every pixel.
+    shares: [f32; 3],
+}
+
+impl ChannelMix {
+    fn of(image: &LinearImage) -> Self {
+        let sigmas = channel_noise(image);
+        Self {
+            weights: inverse_variance_weights(sigmas),
+            sigmas,
+            shares: image
+                .metadata
+                .derived
+                .mosaic_noise()
+                .map_or([1.0; 3], |noise| noise.photosite_shares),
+        }
+    }
+
+    /// The noise scale of the mixed plane, whose sky reads a median σ of `plane_sigma`, from
+    /// samples of `electrons_per_unit`.
+    ///
+    /// A linear demosaic keeps each color's own noise below its pattern's frequency, so over a star
+    /// the plane's σ is `√(Σ w²σ²/f)`, `f` the color's share of the photosites, where its pixels
+    /// read less. A star of signal `S` in each channel has the variance `Σ w²·S/(f·G)` in the same
+    /// way. A channel measured at every pixel has `f` = 1 and no correlation. Where a flat amplified
+    /// the frame its median σ holds that too, which the mosaic's leaves out, so the correlation errs
+    /// low by as much.
+    fn noise_scale(self, electrons_per_unit: Option<f64>, plane_sigma: f32) -> NoiseScale {
+        let summed = |of: &dyn Fn(usize) -> f64| -> f64 {
+            (0..3)
+                .map(|channel| {
+                    let weight = f64::from(self.weights[channel]);
+                    weight * weight * of(channel) / f64::from(self.shares[channel])
+                })
+                .sum()
+        };
+        let sky = summed(&|channel| f64::from(self.sigmas[channel].unwrap_or(0.0)).libm_powi(2));
+        let demosaiced = self.shares != [1.0; 3];
+        NoiseScale {
+            electrons_per_unit: electrons_per_unit.map(|electrons| electrons / summed(&|_| 1.0)),
+            correlation: if demosaiced && plane_sigma > 0.0 {
+                (sky.sqrt() / f64::from(plane_sigma)).max(1.0)
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
 /// Reduce `image` to one plane in `output`: its only channel, or the inverse-variance
-/// combination of its three ([`inverse_variance_weights`]).
-fn combine_channels(image: &LinearImage, output: &mut Buffer2<f32>) {
+/// combination of its three ([`inverse_variance_weights`]), whose mix it returns.
+fn combine_channels(image: &LinearImage, output: &mut Buffer2<f32>) -> Option<ChannelMix> {
     if image.is_mono() {
         output
             .pixels_mut()
             .copy_from_slice(image.channel(0).pixels());
-        return;
+        return None;
     }
-    let weights = inverse_variance_weights(channel_noise(image));
+    let mix = ChannelMix::of(image);
+    let weights = mix.weights;
     let r = image.channel(0).pixels();
     let g = image.channel(1).pixels();
     let b = image.channel(2).pixels();
@@ -226,6 +318,7 @@ fn combine_channels(image: &LinearImage, output: &mut Buffer2<f32>) {
         .for_each(|(i, o)| {
             *o = weights[0] * r[i] + weights[1] * g[i] + weights[2] * b[i];
         });
+    Some(mix)
 }
 
 /// Each channel's white noise, as stacking weighs by it (not the MAD, which a red nebula inflates

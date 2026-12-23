@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use arrayvec::ArrayVec;
 use common::Buffer2;
 use glam::{DVec2, USizeVec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
@@ -12,8 +11,8 @@ use crate::combine::measured_set::MeasuredSet;
 use crate::combine::measured_set::frame_weights::FrameWeights;
 use crate::combine::measured_set::normalized_stats::NormalizedStats;
 use crate::combine::measured_set::sample_noise::SampleNoise;
-use crate::combine::normalization::{FrameNorm, Normalization, SlotNorm};
-use crate::combine::reducer::pixel_samples::NoiseCols;
+use crate::combine::normalization::Normalization;
+use crate::combine::pixel_samples::NoiseCols;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::pass::SampleBand;
 use crate::combine::rejection::rejection_scale::RejectionScale;
@@ -25,6 +24,7 @@ use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::combine::stack_frame::internals::{stack_frame, with_noise};
+use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::FrameStats;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -48,7 +48,6 @@ fn stats(noise: &[f32], quantization_sigma: Option<f32>, electrons: Option<f32>)
         medians: [0.5].into_iter().collect(),
         bg: noise.iter().copied().map(BgSplit::of_sigma).collect(),
         sky: noise.iter().map(|_| 0.5).collect(),
-        spread: None,
         quantization_sigma,
         electrons_per_unit: electrons,
     }
@@ -58,8 +57,9 @@ fn norms(gains: &[f32], offset: f32) -> FrameNorm {
     FrameNorm {
         slots: gains
             .iter()
-            .map(|&gain| SlotNorm { gain, offset })
-            .collect::<ArrayVec<_, 3>>(),
+            .map(|&gain| SlotNorm::constant(gain, offset))
+            .collect(),
+        source: GainSource::Pixels,
     }
 }
 
@@ -124,8 +124,9 @@ fn models_follow_the_normalization_and_the_quantization_floor() {
 /// A column's variance at `x`: background 0.25, sky 1, 1/4 per unit above it.
 ///
 /// Each sample's band is in its own σ: at a centre of 1, at the sky, sample 0's σ is
-/// √0.25 = 0.5 and sample 1's √0.75 ≈ 0.866, so a band of 2σ reaches 2 and ≈ 2.732. A value of
-/// 2.5 is outside sample 0's band and inside sample 1's.
+/// √0.25 = 0.5 and sample 1's √0.75 ≈ 0.866, so a band of 2σ, a reach of 1 for the less noisy,
+/// reaches 2 and ≈ 2.732. A value of 2.5 is outside sample 0's band and inside sample 1's, and
+/// half a unit of tolerance brings it into the first.
 #[test]
 fn columns_evaluate_the_model_per_sample() {
     let cols = NoiseCols {
@@ -138,13 +139,23 @@ fn columns_evaluate_the_model_per_sample() {
     assert_eq!(cols.variance_at(1, 3.0), 0.75);
     let band = SampleBand {
         centre: 1.0,
-        bounds: SigmaBounds::symmetric(2.0),
+        reach: SigmaBounds::symmetric(1.0),
+        least_sigma: 0.5,
+        tolerance_floor: 0.0,
     };
-    assert!(band.keeps(&cols, 0, 2.0));
-    assert!(!band.keeps(&cols, 0, 2.5));
-    assert!(band.keeps(&cols, 1, 2.5));
-    assert!(band.keeps(&cols, 1, -0.5));
-    assert!(!band.keeps(&cols, 1, -0.75));
+    let keeps =
+        |band: SampleBand, idx: usize, value| band.keeps(cols.variance_at(idx, 1.0).sqrt(), value);
+    assert!(keeps(band, 0, 2.0));
+    assert!(!keeps(band, 0, 2.5));
+    assert!(keeps(band, 1, 2.5));
+    assert!(keeps(band, 1, -0.5));
+    assert!(!keeps(band, 1, -0.75));
+    let tolerant = SampleBand {
+        tolerance_floor: 0.5,
+        ..band
+    };
+    assert!(keeps(tolerant, 0, 2.5));
+    assert!(!keeps(tolerant, 0, 2.5f32.next_up()));
 }
 
 /// Each sample's noise is its frame's model at the gain its flat multiplied it by. Two frames of 10
@@ -262,6 +273,7 @@ fn the_inverse_variance_plane_carries_the_source_term_above_the_sky() {
                 ..SigmaClipConfig::DEFAULT
             }),
             small_n: None,
+            trails: None,
         },
         ..config
     };
@@ -376,21 +388,19 @@ fn registered_confidence_divides_the_noise_and_leaves_the_weight() {
         ),
     ];
     let measured = MeasuredSet::from_frames(frames, Normalization::None);
-    let weights = FrameWeights::resolve(Weighting::Noise, measured.normalized())
-        .unwrap()
-        .unwrap();
+    let weights = FrameWeights::inverse_variance(measured.normalized()).unwrap();
     let base_weights = [weights.weight(0, 0), weights.weight(1, 0)];
     assert_eq!(base_weights[0], base_weights[1]);
 
     let pixel = 12 * desc.width() + 12;
     let identity_confidence = measured.set.frames()[0]
         .quality
-        .confidence(0)
+        .confidence()
         .unwrap()
         .chunk(pixel..pixel + 1)[0];
     let half_pixel_confidence = measured.set.frames()[1]
         .quality
-        .confidence(0)
+        .confidence()
         .unwrap()
         .chunk(pixel..pixel + 1)[0];
     assert_eq!(identity_confidence, 1.0);
@@ -413,7 +423,8 @@ fn registered_confidence_divides_the_noise_and_leaves_the_weight() {
     let product = Combiner::checked(config)
         .unwrap()
         .reduce(&measured)
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     assert_eq!(
         product.weight.as_ref().unwrap().map.channel(0)[pixel],
         2.0 * base_weights[0]

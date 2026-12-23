@@ -9,11 +9,10 @@
 //! but `θ` is degenerate. The principal widths and the eccentricity follow from `(a, b, c)`.
 //!
 //! All arithmetic is f64 for numerical stability. Each fit reports its position's standard error,
-//! from `(JᵀWJ)⁻¹·χ²/(n − p)`, rather than a fixed accuracy.
+//! from the pixels' own noise, rather than a fixed accuracy.
 
 mod simd;
 
-use common::Libm;
 use std::ops::RangeInclusive;
 
 use glam::DVec2;
@@ -24,7 +23,7 @@ use crate::star_detection::centroid::covariance::Cov2;
 use crate::star_detection::centroid::gaussian_fit::simd::GaussianBatch;
 use crate::star_detection::centroid::profile_bounds::ProfileBounds;
 use crate::star_detection::centroid::profile_problem::{FitData, LmModel, PIXEL_MEAN_TOLERANCE};
-use crate::star_detection::centroid::simd::{Chi2Kernel, NormalEquationsKernel};
+use crate::star_detection::centroid::simd::{Chi2Kernel, EvaluateKernel, NormalEquationsKernel};
 use crate::star_detection::centroid::stamp::{FitInputs, StampFit};
 use crate::star_detection::centroid::{profile_problem, stamp};
 use ::simd::Kernel;
@@ -34,7 +33,7 @@ use ::simd::Kernel;
 pub(super) struct GaussianFit {
     pub(super) pos: DVec2,
     pub(super) covariance: Cov2,
-    /// `√((σ_x² + σ_y²)/2)` of `pos`, from the fit's `(JᵀWJ)⁻¹·χ²/(n − p)`.
+    /// `√((σ_x² + σ_y²)/2)` of `pos` ([`StampFit::pos_sigma`]).
     pub(super) pos_sigma: f64,
     /// Diagnostics only tests read, gated so a release build neither stores them nor runs the
     /// arithmetic that fills them.
@@ -80,15 +79,6 @@ impl Gaussian2D {
 }
 
 impl LmModel<7> for Gaussian2D {
-    #[inline]
-    fn point(&self, x: f64, y: f64, params: &[f64; 7]) -> f64 {
-        let [x0, y0, amp, a, b, c, bg] = *params;
-        let dx = x - x0;
-        let dy = y - y0;
-        let q = dx * (a * dx + b * dy) + dy * (b * dx + c * dy);
-        amp * (-0.5 * q).libm_exp() + bg
-    }
-
     fn quadrature(&self) -> &PixelQuadrature {
         &self.quadrature
     }
@@ -141,12 +131,21 @@ impl LmModel<7> for Gaussian2D {
         }
         .dispatch()
     }
+
+    fn batch_evaluate(&self, data: FitData<'_>, params: &[f64; 7], out: &mut [f64]) {
+        EvaluateKernel {
+            model: GaussianBatch::new(*params),
+            data,
+            quadrature: &self.quadrature,
+            out,
+        }
+        .dispatch();
+    }
 }
 
 impl GaussianFit {
-    /// Fit the elliptical Gaussian to a star stamp via Levenberg-Marquardt, in f64. When
-    /// `inputs.noise` is set, each pixel is weighted by `1/σ²` from the CCD noise model so the
-    /// shot-noisy bright core doesn't bias the fit; `None` is a plain unweighted fit.
+    /// Fit the elliptical Gaussian to a star stamp via Levenberg-Marquardt, in f64, weighted as
+    /// [`FitInputs`] states.
     ///
     /// `None` also when the stamp falls outside the frame, holds too few pixels for seven
     /// parameters, or the fit lands where the data did not support it: a centre that wandered off
@@ -190,7 +189,7 @@ impl GaussianFit {
         let det = a * c - b * b;
         Some(Self {
             pos: result_pos,
-            pos_sigma: profile_problem::pos_sigma(&result, fit.stamp.z.len())?,
+            pos_sigma: fit.pos_sigma(&model, grid, &result)?,
             covariance: Cov2 {
                 xx: c / det,
                 yy: a / det,
@@ -199,6 +198,7 @@ impl GaussianFit {
             #[cfg(test)]
             debug: internals::GaussianFitDebug::of(
                 &result,
+                model.batch_compute_chi2(fit.data(grid), &result.params),
                 fit.stamp.z.len(),
                 model.quadrature.nodes().len(),
             ),
@@ -216,6 +216,14 @@ mod internals {
     use crate::star_detection::centroid::profile_problem::internals::{ModelJacobian, ModelSample};
 
     impl ModelJacobian<7> for Gaussian2D {
+        fn point(&self, x: f64, y: f64, params: &[f64; 7]) -> f64 {
+            let [x0, y0, amp, a, b, c, bg] = *params;
+            let dx = x - x0;
+            let dy = y - y0;
+            let q = dx * (a * dx + b * dy) + dy * (b * dx + c * dy);
+            amp * (-0.5 * q).libm_exp() + bg
+        }
+
         /// `∂f/∂x0 = A·E·(a·dx + b·dy)`, `∂f/∂y0 = A·E·(b·dx + c·dy)`, `∂f/∂A = E`,
         /// `∂f/∂a = −½A·E·dx²`, `∂f/∂b = −A·E·dx·dy`, `∂f/∂c = −½A·E·dy²`, `∂f/∂B = 1`,
         /// with `E = exp(−½(a·dx² + 2b·dx·dy + c·dy²))`.
@@ -263,14 +271,14 @@ mod internals {
     }
 
     impl GaussianFitDebug {
-        /// Derive the diagnostics from the optimizer's report, `n` the sample count the χ² was
+        /// Derive the diagnostics from the optimizer's report, `n` the sample count `chi2` was
         /// summed over.
-        pub(super) fn of(result: &LmFit<7>, n: usize, order: usize) -> Self {
+        pub(super) fn of(result: &LmFit<7>, chi2: f64, n: usize, order: usize) -> Self {
             let [_, _, amplitude, _, _, _, bg] = result.params;
             Self {
                 amplitude: amplitude as f32,
                 bg: bg as f32,
-                rms_residual: (result.chi2 / n as f64).sqrt() as f32,
+                rms_residual: (chi2 / n as f64).sqrt() as f32,
                 iterations: result.iterations,
                 order,
             }

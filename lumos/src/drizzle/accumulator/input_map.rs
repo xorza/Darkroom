@@ -49,7 +49,8 @@ impl InputMap {
                 grid,
             }));
         }
-        let to_output = grid.compose(&warp.linear().inverse());
+        let from_reference = grid.compose(&Transform::translation(-warp.origin().as_dvec2()));
+        let to_output = from_reference.compose(&warp.linear().inverse());
         Self::Transform {
             to_output,
             to_input: to_output.inverse(),
@@ -133,6 +134,52 @@ impl InputMap {
                         |[first, last], vertex| [first.min(vertex.y), last.max(vertex.y)],
                     );
                 Some(Outline::Rows([first - reach, last + reach]))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{DVec2, IVec2};
+
+    use crate::drizzle::accumulator::input_map::InputMap;
+    use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};
+    use crate::registration::distortion::sip::SipModel;
+    use crate::registration::distortion::sip::sip_order::SipOrder;
+    use crate::registration::transform::Transform;
+    use crate::registration::warp_transform::WarpTransform;
+
+    /// At scale 2 an output that starts at (−3, 2) of the reference holds each drop 2·(3, −2) =
+    /// (6, −4) of its pixels on from where the reference's own grid does, with a SIP correction and
+    /// without: the two positions differ by f64 rounding alone, a few 1e-14 of some hundred pixels.
+    #[test]
+    fn an_origin_moves_every_drop_by_whole_reference_pixels() {
+        let transform = Transform::similarity(DVec2::new(3.0, -2.0), 0.02, 1.01);
+        let field = RadialField {
+            transform,
+            ..RadialField::new(DVec2::new(50.0, 50.0), 1e-6)
+        };
+        let RadialPairs { reference, target } = field.pairs(Grid {
+            start: 5,
+            step: 10,
+            extent: 95,
+        });
+        let sip = SipModel {
+            order: SipOrder::Three,
+            origin: field.centre,
+        }
+        .fitted_under(&transform, &reference, &target);
+        let grid = Transform::affine([2.0, 0.0, 0.5, 0.0, 2.0, 0.5]);
+        for warp in [
+            WarpTransform::from(transform),
+            WarpTransform::with_sip(transform, sip),
+        ] {
+            let own = InputMap::new(&warp, grid);
+            let moved = InputMap::new(&warp.onto(IVec2::new(-3, 2)), grid);
+            for p in [DVec2::ZERO, DVec2::new(40.0, 71.0), DVec2::new(99.0, 12.0)] {
+                let step = moved.pos(p).unwrap() - own.pos(p).unwrap();
+                assert!((step - DVec2::new(6.0, -4.0)).length() < 1e-11, "{step:?}");
             }
         }
     }

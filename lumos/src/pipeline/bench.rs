@@ -2,6 +2,7 @@
 //! on the spill tier; and the pipeline itself, from a session's light files to the stack.
 
 use std::cell::OnceCell;
+use std::iter;
 use std::path::Path;
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use crate::image::cfa::mosaic::Mosaic;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::io::load_ctx::LoadCtx;
 use crate::pipeline::align_stack_config::AlignStackConfig;
-use crate::pipeline::calibrated_lights::CalibratedLights;
+use crate::pipeline::calibrated_lights::{CalibratedLights, LightGroup};
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::bench::Pair;
@@ -60,7 +61,7 @@ fn prepare(c: &mut Criterion) {
                 .unwrap()
             });
             let preparation = MosaicPreparation {
-                masters,
+                masters: iter::once((1, masters)).collect(),
                 cosmic_ray: cosmic_ray.as_ref(),
             };
             let light = field.light(FRAME, cfa_type);
@@ -73,9 +74,11 @@ fn prepare(c: &mut Criterion) {
                         .prepare(
                             light,
                             MosaicLight {
+                                idx: 0,
                                 path: Path::new("light.fits"),
                                 ctx: &ctx,
                                 cosmic_ray: &mut detector,
+                                drizzled: None,
                             },
                         )
                         .unwrap()
@@ -184,8 +187,10 @@ fn end_to_end(c: &mut Criterion) {
                 AlignStackConfig::default()
                     .calibrate_align_stack_paths(
                         CalibratedLights {
-                            paths: &files.paths,
-                            masters,
+                            groups: &[LightGroup {
+                                paths: &files.paths,
+                                masters,
+                            }],
                             cosmic_ray: None,
                         },
                         &ingest,

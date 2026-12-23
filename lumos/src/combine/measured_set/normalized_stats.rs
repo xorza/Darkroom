@@ -2,7 +2,7 @@
 //! units.
 
 use crate::combine::frame_read::slots::Slots;
-use crate::combine::normalization::FrameNorm;
+use crate::frame::frame_norm::FrameNorm;
 
 /// Each frame's source statistics in frame order, `stats`, the norms that put the frames on one
 /// scale — `None` when every frame is combined as it stands — and the slots both index.

@@ -23,14 +23,15 @@ pub enum ModelChoice<M> {
 pub enum TransformModel {
     /// No distortion correction: `Auto` chooses from Euclidean to Homography.
     Plain(ModelChoice<TransformType>),
-    /// A SIP correction under the linear model: `Auto` chooses from Euclidean to Affine, with and
-    /// without the correction, so a frame too sparse for it registers by a plain model.
+    /// A SIP correction under the linear model: `Auto` chooses among the plain models and Euclidean
+    /// to Affine under a correction of every order up to the configured one, so a frame with no lens
+    /// distortion, or too sparse to show it, registers by a plain model.
     WithSip(ModelChoice<LinearModel>, SipConfig),
 }
 
 impl Default for TransformModel {
     fn default() -> Self {
-        Self::Plain(ModelChoice::Auto)
+        Self::WithSip(ModelChoice::Auto, SipConfig::default())
     }
 }
 
@@ -40,7 +41,9 @@ impl TransformModel {
     pub const fn most_general(self) -> TransformType {
         match self {
             Self::Plain(ModelChoice::Fixed(transform_type)) => transform_type,
-            Self::Plain(ModelChoice::Auto) => TransformType::Homography,
+            Self::Plain(ModelChoice::Auto) | Self::WithSip(ModelChoice::Auto, _) => {
+                TransformType::Homography
+            }
             Self::WithSip(ModelChoice::Fixed(LinearModel::Translation), _) => {
                 TransformType::Translation
             }
@@ -50,9 +53,7 @@ impl TransformModel {
             Self::WithSip(ModelChoice::Fixed(LinearModel::Similarity), _) => {
                 TransformType::Similarity
             }
-            Self::WithSip(ModelChoice::Fixed(LinearModel::Affine) | ModelChoice::Auto, _) => {
-                TransformType::Affine
-            }
+            Self::WithSip(ModelChoice::Fixed(LinearModel::Affine), _) => TransformType::Affine,
         }
     }
 
@@ -73,6 +74,7 @@ impl TransformModel {
 
 #[cfg(test)]
 mod tests {
+    use crate::registration::distortion::sip::SipConfig;
     use crate::registration::transform::TransformType;
     use crate::registration::transform_model::{ModelChoice, TransformModel};
 
@@ -80,11 +82,13 @@ mod tests {
     fn auto_sizes_its_gates_against_the_most_general_model_it_fits() {
         // `Auto` fits up to Homography, so every count is Homography's; anything smaller would let
         // through a pair the most general model cannot fit.
-        assert_eq!(
-            TransformModel::default().most_general(),
-            TransformType::Homography
-        );
-        assert_eq!(TransformModel::default().most_general().min_points(), 4);
+        for auto in [
+            TransformModel::Plain(ModelChoice::Auto),
+            TransformModel::WithSip(ModelChoice::Auto, SipConfig::default()),
+        ] {
+            assert_eq!(auto.most_general(), TransformType::Homography);
+            assert_eq!(auto.most_general().min_points(), 4);
+        }
         // A fixed choice is its own ceiling.
         for transform_type in [
             TransformType::Translation,

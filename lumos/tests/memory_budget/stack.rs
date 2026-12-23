@@ -16,11 +16,10 @@ const FRAMES: usize = 6;
 /// [`FRAMES`] linear frames stacked at a budget, spilled when they do not fit and resident when
 /// they do, each within its budget and what it reports past it.
 ///
-/// The spilled budget, 1 572 864 B, is less than one frame takes to measure: its 102 400 B of
-/// samples and 25 600 of flags, and the MRS estimate of its noise over one tile that is the frame,
-/// 25 600 coefficients of 33 bytes, 28 bytes of transform a pixel, a row of 160 pixels for the one
-/// worker that takes the tile and 136 of bookkeeping, 1 562 376 B. The run reports the 117 512 B
-/// those 1 690 376 B are past it.
+/// The spilled budget, 1 572 864 B, is less than its two workers take to fit two frames to the
+/// reference: each holds an index of 8 bytes and four samples of 4 for each of the 25 600 pixels, a
+/// mask of them, 3200 B, a histogram of 262 144, and for 3 × 3 tiles of background 1592 B, 881 336
+/// in all. The run reports the 189 808 B those 1 762 672 B are past it.
 ///
 /// The resident stack's product is then saved streamed: each HDU through one chunk of samples and
 /// fits-well's encoding of it, a 102 400-byte plane each at this size, never a whole copy of every
@@ -32,7 +31,7 @@ fn a_stack_stays_within_its_budget() {
         let paths =
             StarField::new(SIDE, 30, 0x57AC).expose(session.scratch(), FRAMES, Layout::Mono);
         for (label, budget, spilled, overcommit) in [
-            ("spilled", Budget::mib(2), FRAMES as u64, 117_512),
+            ("spilled", Budget::mib(2), FRAMES as u64, 189_808),
             ("resident", Budget::mib(16), 0, 0),
         ] {
             let ingest = session.ingest(budget);

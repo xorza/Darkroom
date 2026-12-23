@@ -1,181 +1,225 @@
-//! [`FrameRegistrar`]: each light's registration to the reference, its warp, and where it parks.
+//! [`FrameRegistrar`]: each registered light's warp, and where it parks.
 
 use common::ErrorChain;
-use imaginarium::PlanarDesc;
 
 use crate::calibration::calibration_outcome::CalibrationOutcome;
+use crate::combine::error::StackError;
+use crate::combine::frame_read::slots::Slots;
+use crate::combine::normalization::fit_scratch::FitScratch;
+use crate::combine::normalization::fit_side::FitSide;
+use crate::combine::normalization::pair_fit::{Fitted, PairFit};
+use crate::combine::normalization::star_gain::StarGain;
+use crate::drizzle::drop_source::DropSource;
+use crate::error::Cancelled;
+use crate::frame::admitted::Admitted;
+use crate::frame::frame_norm::FrameNorm;
+use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::storage_tier::{StorageTier, Stored};
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::pipeline::align_stack_run::AlignStackRun;
+use crate::pipeline::alignment::Aligned;
 use crate::pipeline::detected_light::DetectedLight;
+use crate::pipeline::drop_reason::DropReason;
 use crate::pipeline::error::AlignStackError;
-use crate::registration::error::RegistrationError;
-use crate::registration::reference_catalog::ReferenceCatalog;
-use crate::registration::resample::source_image::SourceImage;
-use crate::registration::resample::{Warp, WarpResult, WarpScratch};
-use crate::registration::warp_transform::WarpTransform;
-use crate::star_detection::star::Star;
+use crate::pipeline::frame_registration::FrameRegistration;
+use crate::pipeline::held_reference::{HeldImage, HeldReference, OwnPixels, ReferenceLight};
+use crate::pipeline::master_grid::MasterGrid;
+use crate::registration::resample::WarpResult;
+use crate::scratch_pool::ScratchPool;
+use crate::star_detection::centroid::star_photometry::StarPhotometry;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
-/// Registers each light to the reference's stars, warps it, and parks the warped frame in the
-/// tier. The reference parks unwarped.
+/// Warps each registered light, fits it to the reference while both are in memory, and parks the
+/// warped frame in the tier. The reference parks after the others.
 #[derive(Debug)]
 pub(super) struct FrameRegistrar<'a> {
-    reference: usize,
-    catalog: ReferenceCatalog<'a>,
     run: &'a AlignStackRun<'a>,
     tier: &'a StorageTier,
-    count: usize,
-    desc: PlanarDesc,
-    scratch: WarpScratch,
-}
-
-/// The lights a registrar parks: how many, the dimensions every one of them has, and the reference
-/// among them with the stars the others register to.
-#[derive(Debug)]
-pub(super) struct LightSet {
-    pub(super) count: usize,
-    pub(super) desc: PlanarDesc,
-    pub(super) reference: usize,
-    pub(super) reference_stars: Vec<Star>,
+    grid: MasterGrid,
+    own: OwnPixels<'a>,
+    reference: HeldReference,
+    /// How the lights are fitted; `None` when the run takes each as it stands.
+    kind: Option<Fitted>,
+    fits: ScratchPool<FitScratch>,
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "nearly every light of a run is stacked"
+)]
 pub(super) enum Parked {
-    Reference(StoredFrame),
-    /// Registered and warped: its warped frame, and the fit it was warped by.
-    Registered {
+    Stacked {
         frame: StoredFrame,
-        warp: Box<WarpTransform>,
-        inliers: usize,
-        rms_error: f64,
+        /// What the light is drizzled from, in a run that drizzles.
+        source: Option<DropSource>,
+        registration: FrameRegistration,
     },
-    /// Left out of the stack: why registration refused it.
-    Dropped(RegistrationError),
+    /// Left out of the stack.
+    Dropped(DropReason),
 }
 
-/// A light the registrar is done with, and what was learned of it on the way.
+/// A light the run is done with, and what was learned of it on the way.
 #[derive(Debug)]
 pub(super) struct ParkedLight {
+    /// The light's place among the run's.
+    pub(super) idx: usize,
     pub(super) parked: Parked,
     pub(super) detection: DetectionDiagnostics,
     pub(super) calibration: Option<CalibrationOutcome>,
 }
 
+impl ParkedLight {
+    /// `light`, the one at `idx`, left out for `reason`, its pixels freed.
+    pub(super) fn dropped<I>(idx: usize, light: DetectedLight<I>, reason: DropReason) -> Self {
+        tracing::warn!(
+            light = idx,
+            reason = %ErrorChain::new(&reason),
+            "the light is left out"
+        );
+        Self {
+            idx,
+            parked: Parked::Dropped(reason),
+            detection: light.detection,
+            calibration: light.calibration,
+        }
+    }
+}
+
 impl<'a> FrameRegistrar<'a> {
-    /// Park `lights` in `tier`, registered and warped as `run` asks.
+    /// Park the lights of `run` in `tier`, warped onto `grid` and fitted to `reference`, their own
+    /// pixels kept as `own` says.
     ///
     /// # Errors
     ///
-    /// [`AlignStackError::Reference`] when no light could register to the reference's stars.
+    /// The frame store's.
     pub(super) fn new(
         run: &'a AlignStackRun<'a>,
         tier: &'a StorageTier,
-        lights: LightSet,
-    ) -> Result<Self, AlignStackError> {
-        let LightSet {
-            count,
-            desc,
-            reference,
-            reference_stars,
-        } = lights;
-        tracing::info!(
-            reference,
-            ref_stars = reference_stars.len(),
-            lights = count,
-            "Registering lights to the reference"
-        );
-        let catalog = run.registrar.reference(reference_stars).map_err(|source| {
-            AlignStackError::Reference {
-                idx: reference,
-                source,
-            }
-        })?;
+        grid: MasterGrid,
+        own: OwnPixels<'a>,
+        reference: ReferenceLight<'_>,
+    ) -> Result<Self, FrameStoreError> {
+        let kind = Fitted::of(run.combiner.planned().normalization);
         Ok(Self {
-            reference,
-            catalog,
             run,
             tier,
-            count,
-            desc,
-            scratch: WarpScratch::default(),
+            own,
+            kind,
+            reference: HeldReference::new(reference, &grid, own, kind == Some(Fitted::Global))?,
+            grid,
+            fits: ScratchPool::new(()),
         })
     }
 
-    /// Register `light`, the one at `idx`, warp it into the set its worker carries in `warped`, or
-    /// a new one, and park it. The resident tier keeps the set as the stored frame; the spilled
-    /// tier writes it and hands it back to `warped`, so the next light warps into pages already
-    /// faulted in.
+    /// Park the reference, once every other light was fitted to it.
     ///
     /// # Errors
     ///
-    /// [`AlignStackError::Cancelled`] when the run was cancelled, or the frame store.
+    /// The frame store's.
+    pub(super) fn into_reference(self) -> Result<ParkedLight, FrameStoreError> {
+        let channels = self.grid.desc().channel_count();
+        let norm = self.kind.map(|_| FrameNorm::identity(channels));
+        self.reference.park(self.tier, norm, self.own)
+    }
+
+    /// The norm of `warped`, the light at `idx` admitted as `admitted`, onto the reference, its
+    /// gain the one `stars` gave where they did.
+    fn norm(
+        &self,
+        idx: usize,
+        warped: &WarpResult,
+        admitted: &Admitted,
+        stars: Option<&[StarGain]>,
+    ) -> Result<Option<FrameNorm>, StackError> {
+        let Some(kind) = self.kind else {
+            return Ok(None);
+        };
+        PairFit {
+            frame: &FitSide::of_buffers(idx, warped, admitted),
+            reference: &self.reference.side(),
+            stars,
+            desc: self.grid.desc(),
+            slots: Slots::new(None, self.grid.desc().channel_count()),
+            kind,
+            cancel: self.run.cancel(),
+        }
+        .fit(&mut self.fits.acquire())
+        .map(Some)
+    }
+
+    /// Warp `light`, the one at `idx`, as it `aligned`, into the set its worker carries in
+    /// `warped`, or a new one, and park it. The resident tier keeps the set as the stored frame;
+    /// the spilled tier writes it and hands it back to `warped`, so the next light warps into
+    /// pages already faulted in.
+    ///
+    /// # Errors
+    ///
+    /// [`AlignStackError::Cancelled`] when the run was cancelled, the frame store's, or the
+    /// normalization's.
     pub(super) fn park(
         &self,
         warped: &mut Option<WarpResult>,
         idx: usize,
-        light: DetectedLight,
+        light: DetectedLight<impl Into<HeldImage>>,
+        aligned: Aligned,
     ) -> Result<ParkedLight, AlignStackError> {
-        if self.run.cancel().is_cancelled() {
-            return Err(AlignStackError::Cancelled);
-        }
+        Cancelled::check(self.run.cancel())?;
+        let registration = match aligned {
+            Aligned::Registered(registration) => registration,
+            Aligned::Dropped(error) => return Ok(ParkedLight::dropped(idx, light, error.into())),
+        };
         let DetectedLight {
             image,
             stars,
             admitted,
             detection,
             calibration,
+            mosaic,
         } = light;
-        let done = |parked: Parked| ParkedLight {
-            parked,
-            detection,
-            calibration,
-        };
-        if idx == self.reference {
-            // The unwarped reference has full support and unit interpolation confidence.
-            return Ok(done(Parked::Reference(
-                image.store_reference(self.tier, admitted)?,
-            )));
-        }
-
-        let registration = match self.catalog.register(&stars) {
-            Ok(registration) => registration,
-            Err(error) => {
-                tracing::info!(
-                    light = idx,
-                    total = self.count,
-                    error = %ErrorChain::new(&error),
-                    "registration failed"
-                );
-                return Ok(done(Parked::Dropped(error)));
-            }
-        };
         tracing::info!(
             light = idx,
-            total = self.count,
             inliers = registration.matches().len(),
             rms = format!("{:.3}", registration.rms_error_px()),
             transform = %registration.warp().linear(),
             "registered"
         );
-        let inliers = registration.matches().len();
-        let rms_error = registration.rms_error_px();
-        let warp = registration.into_warp();
-        let mut result = warped.take().unwrap_or_else(|| WarpResult::new(self.desc));
-        let image = image.into_resident();
-        let job = Warp {
-            transform: &warp,
-            params: self.run.config.warp,
-        };
-        result.warp_into(&SourceImage::of(&image), job, &self.scratch);
-        drop(image);
+        let median_fwhm = detection.median_fwhm.filter(|&fwhm| fwhm > 0.0);
+        let held: HeldImage = image.into();
+        let image = &held.image;
+        let gains = self
+            .reference
+            .photometry()
+            .zip(median_fwhm)
+            .and_then(|(reference, fwhm)| {
+                let light = StarPhotometry::measure(image, &admitted.stats, &stars, fwhm);
+                StarGain::of(reference, &light, &registration)
+            });
+        let median_fwhm = median_fwhm.map(|fwhm| self.grid.fwhm(registration.warp(), fwhm));
+        let registration = FrameRegistration::registered(*registration, self.grid.origin());
+        let warp = registration.warp().expect("the light registered");
+        let mut result = warped
+            .take()
+            .unwrap_or_else(|| WarpResult::new(self.grid.desc()));
+        self.grid.warp_into(&mut result, image, &warp);
+        // A light no drizzle reads again leaves the memory, and the disk, before its warp is stored.
+        let source = self.own.source(held, mosaic)?;
+        let norm = self.norm(idx, &result, &admitted, gains.as_deref())?;
         let Stored { frame, returned } = self.tier.store(result, admitted, SetKind::Registered)?;
         *warped = returned;
-        Ok(done(Parked::Registered {
-            frame,
-            warp: Box::new(warp),
-            inliers,
-            rms_error,
-        }))
+        Ok(ParkedLight {
+            idx,
+            parked: Parked::Stacked {
+                frame: StoredFrame {
+                    norm,
+                    median_fwhm,
+                    ..frame
+                },
+                source,
+                registration,
+            },
+            detection,
+            calibration,
+        })
     }
 }

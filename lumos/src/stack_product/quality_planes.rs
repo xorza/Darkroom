@@ -12,7 +12,7 @@ pub struct QualityPlanes {
     /// so requesting it is an upper bound.
     pub inverse_variance: bool,
     /// Per-channel scatter of the surviving samples, the variance of their weighted mean as the
-    /// frames show it. Produced by a mean combine, a drizzle's included, not a median.
+    /// frames show it. A mean combine and a drizzle make it, not a median.
     pub dispersion: bool,
 }
 
@@ -37,6 +37,23 @@ impl QualityPlanes {
         inverse_variance: false,
         dispersion: false,
     };
+
+    /// What tells how far the frames of a stack scatter beyond their noise.
+    pub(crate) const SCATTER: Self = Self {
+        inverse_variance: true,
+        dispersion: true,
+        ..Self::IMAGE_ONLY
+    };
+
+    /// Every plane either asks for.
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self {
+            coverage: self.coverage || other.coverage,
+            weight: self.weight || other.weight,
+            inverse_variance: self.inverse_variance || other.inverse_variance,
+            dispersion: self.dispersion || other.dispersion,
+        }
+    }
 
     /// Image-sized planes a combine keeps resident per output channel: the combined pixels plus
     /// the weight, inverse variance and dispersion asked for.

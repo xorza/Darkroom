@@ -1,7 +1,10 @@
 //! Every tier against the scalar curve.
 
+use crate::image_ops::stretch::internals::ToneCurve;
 use crate::image_ops::stretch::simd::{ToneColorPreserve, TonePlane, VectorTone};
-use crate::image_ops::stretch::{AsinhCurve, BlackPoint, GhsCurve, GhsShape, ToneCurve};
+use crate::image_ops::stretch::{
+    AsinhCurve, BlackPoint, GhsCurve, GhsShape, IdentityCurve, MtfCurve,
+};
 use crate::internals::simd_check::{SWEEP_WIDTHS, ScalarSimd, assert_simd_matches_scalar};
 use simd::IsaTier;
 
@@ -123,11 +126,25 @@ fn a_nan_sample_is_black<T: VectorTone + ToneCurve>(curve: T) {
 }
 
 #[test]
-fn asinh_kernels_match_scalar() {
+fn asinh_and_identity_kernels_match_scalar() {
     let curve = AsinhCurve::new(0.05);
     plane_matches_scalar(curve);
     color_preserve_matches_scalar(curve);
     a_nan_sample_is_black(curve);
+    plane_matches_scalar(IdentityCurve);
+    color_preserve_matches_scalar(IdentityCurve);
+    a_nan_sample_is_black(IdentityCurve);
+}
+
+/// Midtones that brighten, down to what a sky of σ 3e-9 takes, the identity, and ones that darken.
+#[test]
+fn mtf_kernels_match_scalar() {
+    for midtones in [2.5e-8, 0.01, 0.3, 0.5, 0.9] {
+        let curve = MtfCurve { midtones };
+        plane_matches_scalar(curve);
+        color_preserve_matches_scalar(curve);
+        a_nan_sample_is_black(curve);
+    }
 }
 
 #[test]

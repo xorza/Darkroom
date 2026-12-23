@@ -1,11 +1,8 @@
 //! The noise model one cosmic-ray pass thresholds against, resolved for its frame.
 
-use common::USize2;
-
 use crate::bg_mesh::color_mesh::{ColorMesh, LocalBg};
 use crate::calibration::cosmic_ray::cosmic_ray_config::NoiseEstimation;
 use crate::calibration::cosmic_ray::error::CosmicRayError;
-use crate::image::cfa::bayer_phase::BayerPhase;
 use crate::image::flat_gain::FlatGain;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::sample_domain::Pedestal;
@@ -37,19 +34,17 @@ impl NoiseModel {
                 },
             }),
             NoiseEstimation::Gain { electrons_per_adu } => {
-                let adu_per_unit = match metadata.derived.adu_per_unit() {
-                    Some(adu_per_unit) => adu_per_unit as f32,
-                    None => {
-                        QUANTIZATION_SIGMA_PER_STEP
-                            / metadata
-                                .derived
-                                .quantization_sigma()
-                                .ok_or(CosmicRayError::UnknownAdcStep)?
-                    }
+                let stated = metadata.electrons_per_unit_at(Some(f64::from(electrons_per_adu)));
+                let electrons_per_unit = if let Some(electrons_per_unit) = stated {
+                    electrons_per_unit
+                } else {
+                    let step_sigma = metadata
+                        .derived
+                        .quantization_sigma()
+                        .ok_or(CosmicRayError::UnknownAdcStep)?;
+                    electrons_per_adu * (QUANTIZATION_SIGMA_PER_STEP / step_sigma)
                 };
-                Ok(Self::Gain {
-                    electrons_per_unit: electrons_per_adu * adu_per_unit,
-                })
+                Ok(Self::Gain { electrons_per_unit })
             }
         }
     }
@@ -57,6 +52,7 @@ impl NoiseModel {
     /// The level of zero signal in `metadata`'s frame, in its sample units: a kept pedestal over
     /// the domain's scale; 0 for a removed one, a bias-calibrated frame or one of no declared
     /// domain.
+    ///
     /// # Errors
     ///
     /// [`CosmicRayError::UnknownPedestal`] for an undeclared pedestal no bias removed.
@@ -122,40 +118,6 @@ impl PixelBgs<'_> {
             flat_gain: self
                 .flat_gain
                 .map_or(1.0, |gain| gain.at(color, pos.x as f32, pos.y as f32)),
-        }
-    }
-}
-
-/// Where a detection reads each pixel's background, by flat index into the plane it scans: a whole
-/// plane of the mesh's color 0, or one Bayer phase of a mosaic.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum PixelBgSource<'a> {
-    Plane {
-        bgs: PixelBgs<'a>,
-        size: USize2,
-    },
-    Phase {
-        bgs: PixelBgs<'a>,
-        color: usize,
-        phase: BayerPhase,
-        size: USize2,
-    },
-    #[cfg(test)]
-    Flat(PixelBg),
-}
-
-impl PixelBgSource<'_> {
-    pub(crate) fn at(self, idx: usize) -> PixelBg {
-        match self {
-            Self::Plane { bgs, size } => bgs.at(0, size.point_of(idx)),
-            Self::Phase {
-                bgs,
-                color,
-                phase,
-                size,
-            } => bgs.at(color, phase.to_mosaic(size.point_of(idx))),
-            #[cfg(test)]
-            Self::Flat(bg) => bg,
         }
     }
 }

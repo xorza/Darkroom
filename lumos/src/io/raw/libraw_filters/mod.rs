@@ -34,9 +34,9 @@ pub(crate) fn cfa_type(idata: &ImageData) -> Result<Option<CfaType>, XTransPatte
     Ok(match filters {
         0 => None,
         // LibRaw's marker for the 6×6 X-Trans layout, whose pattern it keeps apart.
-        libraw::XTRANS_FILTERS => {
-            Some(CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(xtrans)?)))
-        }
+        libraw::XTRANS_FILTERS => Some(CfaType::Mosaic(Mosaic::XTrans(XTransPattern::checked(
+            xtrans,
+        )?))),
         _ => bayer(filters).map(|pattern| CfaType::Mosaic(Mosaic::Bayer(pattern))),
     })
 }

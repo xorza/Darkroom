@@ -46,6 +46,15 @@ pub(crate) enum SettingsCompared {
     Partly,
 }
 
+/// The value every one of `values` states, `None` where one states none or another.
+pub(crate) fn agreed<T: PartialEq + Copy>(
+    values: impl IntoIterator<Item = Option<T>>,
+) -> Option<T> {
+    let mut values = values.into_iter();
+    let first = values.next()??;
+    values.all(|value| value == Some(first)).then_some(first)
+}
+
 impl SensorSetting {
     pub(crate) const fn of(metadata: &ImageMetadata) -> Self {
         let header = &metadata.header;
@@ -60,11 +69,6 @@ impl SensorSetting {
 
     /// What every frame of `set` shares: each setting where every frame states it and all agree.
     fn shared(set: impl IntoIterator<Item = CaptureConditions>) -> Self {
-        fn agreed<T: PartialEq + Copy>(values: impl IntoIterator<Item = Option<T>>) -> Option<T> {
-            let mut values = values.into_iter();
-            let first = values.next()??;
-            values.all(|value| value == Some(first)).then_some(first)
-        }
         let settings: Vec<Self> = set
             .into_iter()
             .map(|conditions| conditions.setting)

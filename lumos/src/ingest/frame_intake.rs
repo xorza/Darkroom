@@ -1,7 +1,6 @@
 //! [`FrameIntake`]: how every entry point takes its frames in, checked and measured, a bounded
 //! number at a time.
 
-use std::ops::Range;
 use std::sync::OnceLock;
 
 use common::par;
@@ -10,7 +9,7 @@ use imaginarium::PlanarDesc;
 use crate::error::Cancelled;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_facts::FrameFacts;
-use crate::frame::frame_stats::{FrameStats, Spreads};
+use crate::frame::frame_stats::FrameStats;
 use crate::image::error::FrameDimensionMismatch;
 use crate::image::frame::{Frame, Samples};
 use crate::ingest::error::AdmissionError;
@@ -41,21 +40,18 @@ pub(crate) struct FrameIntake<'a> {
     /// Each frame's facts once they passed, by frame index, one writer each. Frame 0's are the
     /// set's.
     facts: Box<[OnceLock<FrameFacts>]>,
-    spreads: Spreads,
     ctx: LoadCtx,
     done: StageCounter<'a>,
 }
 
-/// What an intake needs besides the run: the frames' shape, count, decode concurrency, the
-/// progress stage, and whether each frame's spread is measured, for a normalization that scales
-/// frames one by one.
+/// What an intake needs besides the run: the frames' shape, count, decode concurrency, and the
+/// progress stage.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct IntakePlan {
     pub(crate) desc: PlanarDesc,
     pub(crate) frame_count: usize,
     pub(crate) decode_slots: usize,
     pub(crate) stage: StackingStage,
-    pub(crate) spreads: Spreads,
 }
 
 impl<'a> FrameIntake<'a> {
@@ -63,7 +59,6 @@ impl<'a> FrameIntake<'a> {
         Self {
             desc: plan.desc,
             facts: (0..plan.frame_count).map(|_| OnceLock::new()).collect(),
-            spreads: plan.spreads,
             ctx: run.ctx.for_decode_slots(plan.decode_slots.max(1)),
             done: StageCounter::new(&run.progress, plan.stage, plan.frame_count),
         }
@@ -89,14 +84,30 @@ impl<'a> FrameIntake<'a> {
         self.admit_measured(idx, image, None)
     }
 
-    /// Check frame `idx` and take `measured`, what a decode cache measured of this image; only a
-    /// spread `measured` lacks is measured again.
+    /// Check frame `idx` and take `measured`, what a decode cache measured of this image.
     pub(crate) fn admit_measured(
         &self,
         idx: usize,
         image: &Frame<impl Samples>,
         measured: Option<&Admitted>,
     ) -> Result<Admitted, AdmissionError> {
+        let facts = self.check(idx, image)?;
+        let stats = measured.map_or_else(
+            || FrameStats::measure(image),
+            |measured| {
+                debug_assert_eq!(measured.facts, facts, "measured of another image");
+                measured.stats.clone()
+            },
+        );
+        Ok(Admitted { stats, facts })
+    }
+
+    /// Check frame `idx` alone, for one whose statistics are measured on what is made of it.
+    pub(crate) fn check(
+        &self,
+        idx: usize,
+        image: &Frame<impl Samples>,
+    ) -> Result<FrameFacts, AdmissionError> {
         FrameDimensionMismatch::check(idx, self.desc, image.desc())?;
         let facts = FrameFacts::of(image);
         self.check_facts(idx, &facts)?;
@@ -105,16 +116,7 @@ impl<'a> FrameIntake<'a> {
             cancel: &self.ctx.cancel,
         }
         .samples(image)?;
-        let stats = match measured {
-            Some(measured)
-                if self.spreads == Spreads::Skipped || measured.stats.spread.is_some() =>
-            {
-                debug_assert_eq!(measured.facts, facts, "measured of another image");
-                measured.stats.clone()
-            }
-            _ => FrameStats::measure_as(image, self.spreads),
-        };
-        Ok(Admitted { stats, facts })
+        Ok(facts)
     }
 
     /// Check the facts of frame `idx` against frame 0's, once known, and publish them. Used for a
@@ -159,27 +161,6 @@ impl<'a> FrameIntake<'a> {
             let idx = frames[at];
             Failed::at(idx, Cancelled::check(&self.ctx.cancel).map_err(E::from))?;
             Failed::at(idx, job(slot, idx))
-        })
-        .map_err(|failed| self.settle(failed))
-    }
-
-    /// [`Self::map`] for jobs whose workers carry nothing from one frame to the next: at most
-    /// `width` frames in flight.
-    pub(crate) fn map_at_most<R, E>(
-        &self,
-        idxs: Range<usize>,
-        width: usize,
-        job: impl Fn(usize) -> Result<R, E> + Sync,
-    ) -> Result<Vec<R>, E>
-    where
-        R: Send,
-        E: Send + From<Cancelled> + From<AdmissionError>,
-    {
-        let start = idxs.start;
-        par::slots(idxs.len(), &mut vec![(); width], |(), offset| {
-            let idx = start + offset;
-            Failed::at(idx, Cancelled::check(&self.ctx.cancel).map_err(E::from))?;
-            Failed::at(idx, job(idx))
         })
         .map_err(|failed| self.settle(failed))
     }
@@ -241,7 +222,6 @@ mod tests {
 
     use crate::frame::admitted::Admitted;
     use crate::frame::frame_facts::FrameFacts;
-    use crate::frame::frame_stats::Spreads;
     use crate::image::linear_image::LinearImage;
     use crate::image::metadata::image_provenance::{
         ColorProvenance, DemosaicProvenance, ImageProvenance, RasterTransfer, RowOrder,
@@ -255,13 +235,12 @@ mod tests {
     use crate::progress::stacking_progress::StackingStage;
 
     /// The plan of an intake of `frame_count` frames of `desc`, one decode at a time.
-    fn plan(desc: PlanarDesc, frame_count: usize, spreads: Spreads) -> IntakePlan {
+    fn plan(desc: PlanarDesc, frame_count: usize) -> IntakePlan {
         IntakePlan {
             desc,
             frame_count,
             decode_slots: 1,
             stage: StackingStage::Loading,
-            spreads,
         }
     }
 
@@ -300,7 +279,7 @@ mod tests {
         let config = IngestConfig::default();
         let run = IngestRun::planned(1 << 30, &config);
         let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
-        let intake = FrameIntake::new(plan(desc, 4, Spreads::Skipped), &run);
+        let intake = FrameIntake::new(plan(desc, 4), &run);
         intake.admit(1, &frame(RowOrder::BottomUp)).unwrap();
         assert!(intake.first_mismatch(4).is_none(), "frame 0 has not passed");
         intake.admit(0, &frame(RowOrder::TopDown)).unwrap();
@@ -318,7 +297,7 @@ mod tests {
         let config = IngestConfig::default();
         let run = IngestRun::planned(1 << 30, &config);
         let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
-        let intake = FrameIntake::new(plan(desc, 3, Spreads::Skipped), &run);
+        let intake = FrameIntake::new(plan(desc, 3), &run);
         intake
             .check_facts(0, &FrameFacts::of(&frame(RowOrder::TopDown)))
             .unwrap();
@@ -327,22 +306,19 @@ mod tests {
     }
 
     /// An admission takes what a decode cache measured: a median recorded as 7 stays 7 on a frame
-    /// of 0.5. One that measures spreads, which the record lacks, measures again and reads 0.5.
+    /// of 0.5, which one with no record measures.
     #[test]
-    fn a_measured_frame_is_taken_unless_it_lacks_a_spread() {
+    fn a_measured_frame_is_taken_as_recorded() {
         let image = mono_image(USize2::new(8, 8), vec![0.5; 64]);
         let config = IngestConfig::default();
         let run = IngestRun::planned(1 << 30, &config);
-        let mut measured = Admitted::measure(&image);
-        measured.stats.medians[0] = 7.0;
-        let median = |spreads| {
-            FrameIntake::new(plan(image.desc(), 1, spreads), &run)
-                .admit_measured(0, &image, Some(&measured))
-                .unwrap()
-                .stats
-                .medians[0]
-        };
-        assert_eq!(median(Spreads::Skipped), 7.0);
-        assert_eq!(median(Spreads::Measured), 0.5);
+        let mut recorded = Admitted::measure(&image);
+        recorded.stats.medians[0] = 7.0;
+        for (measured, median) in [(Some(&recorded), 7.0), (None, 0.5)] {
+            let admitted = FrameIntake::new(plan(image.desc(), 1), &run)
+                .admit_measured(0, &image, measured)
+                .unwrap();
+            assert_eq!(admitted.stats.medians[0], median);
+        }
     }
 }

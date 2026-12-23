@@ -9,6 +9,7 @@ pub(crate) mod frame_step;
 mod loader;
 
 use std::mem;
+use std::ops::Range;
 
 use common::{CancelToken, thread};
 use imaginarium::{PlanarDesc, PlanarImage};
@@ -35,7 +36,7 @@ pub(super) enum FrameOrigin {
     Files,
     /// Handed over decoded by the caller, resident from the start.
     Held,
-    /// Stored by an earlier stage of the run, as a registered or drizzled set.
+    /// Stored by an earlier stage of the run, as a registered set.
     Stored,
 }
 
@@ -49,7 +50,8 @@ pub(super) enum FrameOrigin {
 pub(crate) struct StoredSet {
     origin: FrameOrigin,
     frames: Vec<StoredFrame>,
-    /// The frame whose metadata the product takes.
+    /// The frame whose metadata the product takes and every other is normalized against: a
+    /// registered set's reference, which each frame overlaps, or the first of another set.
     reference: usize,
     tier: StorageTier,
     /// Where the combine reports, and the cancel token polled during validation and normalization
@@ -69,9 +71,17 @@ pub(super) struct ChunkCtx<'a> {
     /// Row width in pixels.
     pub(super) width: usize,
     pub(super) channel: usize,
-    /// Global pixel index of this chunk's first pixel — for indexing full-frame,
-    /// channel-independent maps such as coverage.
-    pub(super) pixel_offset: usize,
+    /// The output rows the chunk reduces.
+    pub(super) rows: Range<usize>,
+    /// The rows its planes hold: those, and the ones read beside them.
+    pub(super) read_rows: Range<usize>,
+}
+
+impl ChunkCtx<'_> {
+    /// Where row `y` of the output begins in the chunk's planes.
+    pub(super) const fn row_start(&self, y: usize) -> usize {
+        (y - self.read_rows.start) * self.width
+    }
 }
 
 impl StoredSet {
@@ -185,6 +195,10 @@ impl StoredSet {
         self.frames[0].image.desc
     }
 
+    pub(super) const fn reference(&self) -> usize {
+        self.reference
+    }
+
     /// The reference frame's metadata.
     pub(super) fn metadata(&self) -> &ImageMetadata {
         &self.frames[self.reference].image.metadata
@@ -202,7 +216,7 @@ impl StoredSet {
     /// whole image for a resident stack; on the disk tier the rows the budget leaves room for
     /// beside what `stage` and the combine hold, each row priced by its
     /// [`CombineCost`](crate::combine::planned_combine::CombineCost). The overcommit is the
-    /// larger of the combine's and the earlier stages'. A pass the floor puts past the budget says
+    /// larger of the combine's and the other stages'. A pass the floor puts past the budget says
     /// so in the log.
     pub(super) fn chunk_rows(&self, stage: Stage) -> Width {
         let Some(combine) = self.tier.combine_budget() else {
@@ -224,13 +238,14 @@ impl StoredSet {
             );
         }
         Width {
-            overcommit_bytes: width.overcommit_bytes.max(combine.prior_overcommit),
+            overcommit_bytes: width.overcommit_bytes.max(combine.other_overcommit),
             ..width
         }
     }
 
-    /// Walks the output in chunks of `chunk_rows` rows (see [`Self::chunk_rows`]), and every
-    /// channel within a chunk, handing `(output_slice, ChunkCtx)` to `process`.
+    /// Walks `output` over `chunks`, runs of its rows (see [`Self::chunk_rows`]), and every channel
+    /// within a chunk, handing `(output_slice, ChunkCtx)` to `process`, the frames read
+    /// `rows_beside` rows further than the output either way where the image has them.
     ///
     /// Chunk-outer, so a frame's quality planes and flags, which every channel reads, are taken
     /// once per chunk. On the disk tier a chunk is copied out of the maps ([`ChunkCopy`]) on reader
@@ -238,22 +253,22 @@ impl StoredSet {
     /// buffers the budget counts.
     pub(super) fn process_chunks<Process>(
         &self,
-        chunk_rows: usize,
+        output: &mut PlanarImage,
+        chunks: &[Range<usize>],
+        rows_beside: usize,
         mut process: Process,
-    ) -> PlanarImage
-    where
+    ) where
         Process: FnMut(&mut [f32], ChunkCtx<'_>),
     {
         let frames = self.frames();
         let desc = self.desc();
         let width = desc.width();
-        let height = desc.height();
-        let mut output = PlanarImage::new_zeroed(desc);
-        let chunk_count = height.div_ceil(chunk_rows);
-        let range = |chunk: usize| {
-            let start_row = chunk * chunk_rows;
-            let end_row = (start_row + chunk_rows).min(height);
-            start_row * width..end_row * width
+        let read_rows = |chunk: &Range<usize>| {
+            chunk.start.saturating_sub(rows_beside)..(chunk.end + rows_beside).min(desc.height())
+        };
+        let read = |chunk: usize| {
+            let rows = read_rows(&chunks[chunk]);
+            rows.start * width..rows.end * width
         };
         let channel_count = output.channel_count();
         // What a chunk borrows its planes through, kept empty between chunks so the combine
@@ -264,25 +279,27 @@ impl StoredSet {
         // `false` once the run is cancelled, the in-flight channel completed and the partial output
         // left for the caller to discard.
         let mut reduce = |views: &[FrameChunk<'_>], chunk: usize| {
-            let pixels = range(chunk);
+            let rows = &chunks[chunk];
             let mut samples: Vec<&[f32]> = kept_samples.take();
             let mut completed = true;
             for channel in 0..channel_count {
                 samples.clear();
                 samples.extend(views.iter().map(|view| view.channels[channel]));
                 process(
-                    &mut output.channel_mut(channel).pixels_mut()[pixels.clone()],
+                    &mut output.channel_mut(channel).pixels_mut()
+                        [rows.start * width..rows.end * width],
                     ChunkCtx {
                         frames: &samples,
                         chunks: views,
                         width,
                         channel,
-                        pixel_offset: pixels.start,
+                        rows: rows.clone(),
+                        read_rows: read_rows(rows),
                     },
                 );
                 self.monitor.progress.report(
                     chunk * channel_count + channel + 1,
-                    chunk_count * channel_count,
+                    chunks.len() * channel_count,
                     StackingStage::Combining,
                 );
                 if self.monitor.cancel.is_cancelled() {
@@ -294,12 +311,12 @@ impl StoredSet {
             completed
         };
         if !self.tier.spills() {
-            for chunk in 0..chunk_count {
+            for chunk in 0..chunks.len() {
                 let mut views: Vec<FrameChunk<'_>> = kept_views.take();
                 views.extend(
                     frames
                         .iter()
-                        .map(|frame| FrameChunk::borrowed(frame, range(chunk))),
+                        .map(|frame| FrameChunk::borrowed(frame, read(chunk))),
                 );
                 let completed = reduce(&views, chunk);
                 kept_views.put(views);
@@ -307,17 +324,19 @@ impl StoredSet {
                     break;
                 }
             }
-            return output;
+            return;
         }
-        let chunk_pixels = range(0).len();
+        let Some(chunk_pixels) = (0..chunks.len()).map(|chunk| read(chunk).len()).max() else {
+            return;
+        };
         let mut cur = ChunkCopy::new(frames, chunk_pixels);
         let mut next = ChunkCopy::new(frames, chunk_pixels);
-        cur.fill(frames, range(0));
-        for chunk in 0..chunk_count {
+        cur.fill(frames, read(0));
+        for chunk in 0..chunks.len() {
             let completed = thread::scope(|scope| {
-                let reading = (chunk + 1 < chunk_count).then(|| {
+                let reading = (chunk + 1 < chunks.len()).then(|| {
                     scope.spawn("lumos-prefetch", || {
-                        next.fill(frames, range(chunk + 1));
+                        next.fill(frames, read(chunk + 1));
                     })
                 });
                 let mut views: Vec<FrameChunk<'_>> = kept_views.take();
@@ -334,7 +353,6 @@ impl StoredSet {
             }
             mem::swap(&mut cur, &mut next);
         }
-        output
     }
 }
 

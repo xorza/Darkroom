@@ -14,6 +14,7 @@ mod homography_refinement;
 mod weighted_pairs;
 
 use crate::registration::distortion::sip::SipModel;
+use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::registration_result::RegistrationResult;
 use crate::registration::transform::TransformType;
 use crate::registration::transform::linear_model::LinearModel;
@@ -41,6 +42,13 @@ impl FitModel {
                 Self::Plain(_) => 0,
                 Self::WithSip(_, sip) => 2 * sip.order.term_count(),
             }
+    }
+
+    pub(crate) const fn sip_order(self) -> Option<SipOrder> {
+        match self {
+            Self::Plain(_) => None,
+            Self::WithSip(_, sip) => Some(sip.order),
+        }
     }
 
     /// The transform's minimal sample, or the SIP fit's floor.

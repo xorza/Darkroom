@@ -24,24 +24,26 @@ pub struct Roundness {
     pub sround: f32,
 }
 
-/// A source's stamp, row-major and square, about its centre pixel.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct RoundnessStamp<'a> {
-    pub(crate) values: &'a [f64],
-    pub(crate) radius: usize,
-    /// σ of the expected PSF, the Gaussian GROUND fits; it sets the cutout.
-    pub(crate) psf_sigma: f64,
-}
-
 /// DAOFIND's cutout reaches 1.5σ of the expected PSF, and two pixels at the least.
 const CUTOUT_SIGMAS: f64 = 1.5;
 const MIN_CUTOUT_RADIUS: usize = 2;
 
 impl Roundness {
-    /// Both metrics of `stamp`'s DAOFIND cutout; `None` when a marginal holds no positive height
-    /// above its sky, as DAOFIND rejects such a source.
-    pub(crate) fn measure(stamp: RoundnessStamp<'_>) -> Option<Self> {
-        let cutout = Cutout::of(stamp);
+    /// The metrics of a round source.
+    pub(crate) const ROUND: Self = Self {
+        ground: 0.0,
+        sround: 0.0,
+    };
+
+    /// Both metrics of a source's DAOFIND cutout for a PSF of `psf_sigma`, the Gaussian GROUND fits,
+    /// each pixel read by `sample` at its `(dx, dy)` from the source's centre pixel; `None` when a
+    /// marginal holds no positive height above its sky, as DAOFIND rejects such a source.
+    pub(crate) fn measure(psf_sigma: f64, sample: impl Fn(isize, isize) -> f64) -> Option<Self> {
+        let cutout = Cutout {
+            sample,
+            radius: cutout_radius(psf_sigma),
+            psf_sigma,
+        };
         let hx = cutout.marginal_height(Axis::X)?;
         let hy = cutout.marginal_height(Axis::Y)?;
         Some(Self {
@@ -51,6 +53,15 @@ impl Roundness {
     }
 }
 
+/// How far the cutout reaches from its centre pixel for a PSF of `psf_sigma`.
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "a PSF σ is positive, and photutils truncates its radius the same way"
+)]
+pub(crate) fn cutout_radius(psf_sigma: f64) -> usize {
+    ((CUTOUT_SIGMAS * psf_sigma) as usize).max(MIN_CUTOUT_RADIUS)
+}
+
 /// The axis a marginal runs along.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Axis {
@@ -58,40 +69,16 @@ enum Axis {
     Y,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Cutout<'a> {
-    values: &'a [f64],
-    stride: usize,
-    origin: usize,
+struct Cutout<F> {
+    sample: F,
     radius: usize,
     psf_sigma: f64,
 }
 
-impl<'a> Cutout<'a> {
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "a PSF σ is positive, and photutils truncates its radius the same way"
-    )]
-    fn of(stamp: RoundnessStamp<'a>) -> Self {
-        let stride = 2 * stamp.radius + 1;
-        debug_assert_eq!(stamp.values.len(), stride * stride);
-        let radius = ((CUTOUT_SIGMAS * stamp.psf_sigma) as usize).max(MIN_CUTOUT_RADIUS);
-        debug_assert!(
-            radius <= stamp.radius,
-            "a stamp of radius {} holds no cutout of {radius}",
-            stamp.radius
-        );
-        Self {
-            values: stamp.values,
-            stride,
-            origin: stamp.radius - radius,
-            radius,
-            psf_sigma: stamp.psf_sigma,
-        }
-    }
-
-    const fn at(&self, row: usize, col: usize) -> f64 {
-        self.values[(self.origin + row) * self.stride + self.origin + col]
+impl<F: Fn(isize, isize) -> f64> Cutout<F> {
+    fn at(&self, row: usize, col: usize) -> f64 {
+        let from_centre = |at: usize| at.cast_signed() - self.radius.cast_signed();
+        (self.sample)(from_centre(col), from_centre(row))
     }
 
     /// `2·(−Q₁ + Q₂ − Q₃ + Q₄)/Σ|v|`, with the centre pixel left out. Rows and columns from the

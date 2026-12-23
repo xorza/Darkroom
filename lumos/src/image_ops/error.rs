@@ -1,12 +1,11 @@
 //! Errors the image ops report from their `apply` boundary.
 
-use std::fmt;
-
 #[cfg(feature = "ml")]
 use crate::error::Cancelled;
 use crate::error::InvalidConfigField;
 #[cfg(feature = "ml")]
 use crate::image_ops::ml::backend::WINDOW;
+use crate::image_ops::stretch::AutoStretch;
 #[cfg(feature = "ml")]
 use common::USize2;
 
@@ -29,9 +28,13 @@ pub enum OpError {
     /// A background division met a model whose mean is not positive.
     #[error("background division needs a positive model mean, got {mean}")]
     NonPositiveBg { mean: f64 },
-    /// Every pixel of the image holds a fill (`NO_DATA`), so there is nothing to measure.
-    #[error("the image holds no data: every pixel is a fill")]
+    /// The image holds fills (`NO_DATA`) where an op measures it: at every pixel, or at over half of
+    /// each tile for an op that measures by tiles.
+    #[error("the image holds no data to measure: its pixels are fills")]
     NoData,
+    /// A color image was to take its camera's white balance, and its header states none.
+    #[error("the image states no camera white balance")]
+    NoCameraBalance,
     /// An auto stretch cannot map the measured background onto its target: the median sits at or
     /// below zero, or the curve's range does not reach the target from it.
     #[error("{method} cannot map a background median of {median} to the target {target}")]
@@ -40,23 +43,6 @@ pub enum OpError {
         median: f32,
         target: f32,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AutoStretch {
-    /// [`StretchMethod::AutoStf`](crate::StretchMethod::AutoStf).
-    Stf,
-    /// [`StretchMethod::AutoAsinh`](crate::StretchMethod::AutoAsinh).
-    Asinh,
-}
-
-impl fmt::Display for AutoStretch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Stf => "auto STF",
-            Self::Asinh => "auto asinh",
-        })
-    }
 }
 
 #[cfg(feature = "ml")]

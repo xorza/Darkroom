@@ -154,7 +154,7 @@ fn vertex_ordering_is_the_same_for_every_input_order() {
 #[test]
 fn the_invariant_tree_indexes_triangles_by_their_ratios() {
     assert!(ReferenceTriangles::new(Vec::new()).is_none());
-    let triangles = triangles_of(&IRREGULAR, 4);
+    let triangles = triangles_of(&IRREGULAR);
     let reference = ReferenceTriangles::new(triangles.clone()).unwrap();
     let tree = reference.invariants();
     assert_eq!(tree.len(), triangles.len());
@@ -168,7 +168,7 @@ fn the_invariant_tree_indexes_triangles_by_their_ratios() {
 /// sides within 0.02 of each other.
 #[test]
 fn irregular_triangles_are_pairwise_dissimilar() {
-    let triangles = triangles_of(&IRREGULAR, 4);
+    let triangles = triangles_of(&IRREGULAR);
     assert_eq!(triangles.len(), 10);
     for (i, a) in triangles.iter().enumerate() {
         let DVec2 { x: r0, y: r1 } = a.ratios;

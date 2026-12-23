@@ -1,11 +1,14 @@
 //! Per-frame builder ports come from [`Introspect`] fields in lumos. The derived `TYPE_ID` persists
 //! in documents, while `DISPLAY_NAME` only labels the wire.
 //!
-//! [`IntrospectEnum`] cannot express variants with data. For those configs the editor exposes a
-//! flat subset of controls and converts it back to the full config.
+//! [`IntrospectEnum`] cannot express variants with data. For those configs
+//! the editor exposes a flat subset of controls and converts it back to the full config.
 
 use common::{Introspect, IntrospectEnum};
-use lumos::{BgMode, ColorMode, ExtractBg, Scnr, ScnrProtection, Stretch, StretchMethod};
+use lumos::{
+    AutoStretch, BgMode, ColorBalance, ColorMode, ExtractBg, Scnr, ScnrProtection, Stretch,
+    StretchMethod,
+};
 
 use crate::astro::config::preset::Preset;
 
@@ -35,20 +38,59 @@ impl Preset for ScnrProtection {
     }
 }
 
-/// Which stretch curve [`StretchKnobs`] builds: the two automatic methods. The explicit curves
-/// (`Asinh`, `Ghs`) are not offered, as each carries its own parameter set.
+/// Where a color balance's gains come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
 #[config(
-    type_id = "722f7047-a6fc-4538-abd7-8af5fd1ee0ff",
-    name = "Stretch Method"
+    type_id = "70d57363-9894-43bd-8f8c-3471f68af721",
+    name = "Balance Source"
 )]
-pub(crate) enum StretchMethodChoice {
-    AutoAsinh,
-    #[config(label = "Auto STF")]
-    AutoStf,
+pub(crate) enum BalanceSource {
+    /// The balance the image's file states.
+    Camera,
+    /// The gains beside the pick.
+    Gains,
 }
 
-impl Preset for StretchMethodChoice {
+/// The knobs behind a [`ColorBalance`].
+#[derive(Debug, Clone, Introspect)]
+#[config(
+    type_id = "b2a9b055-200d-4f43-af72-19af33635589",
+    name = "Color Balance"
+)]
+pub(crate) struct ColorBalanceKnobs {
+    source: BalanceSource,
+    red: f32,
+    green: f32,
+    blue: f32,
+}
+
+impl Default for ColorBalanceKnobs {
+    fn default() -> Self {
+        Self {
+            source: BalanceSource::Camera,
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+        }
+    }
+}
+
+impl From<&ColorBalanceKnobs> for ColorBalance {
+    fn from(knobs: &ColorBalanceKnobs) -> Self {
+        match knobs.source {
+            BalanceSource::Camera => Self::Camera,
+            BalanceSource::Gains => Self::Gains {
+                red: knobs.red,
+                green: knobs.green,
+                blue: knobs.blue,
+            },
+        }
+    }
+}
+
+/// The pick is the automatic curve; the explicit ones, `Asinh` and `Ghs`, are not offered, as each
+/// carries its own parameter set.
+impl Preset for AutoStretch {
     type Knobs = StretchKnobs;
     type Config = Stretch;
 
@@ -66,7 +108,7 @@ impl Preset for StretchMethodChoice {
 #[derive(Debug, Clone, Introspect)]
 #[config(type_id = "b08bb9a1-db12-43d4-aa57-fe3e3732e917", name = "Stretch")]
 pub(crate) struct StretchKnobs {
-    method: StretchMethodChoice,
+    method: AutoStretch,
     target_bg: f32,
     shadow_sigmas: f32,
     color: ColorMode,
@@ -77,7 +119,7 @@ impl Default for StretchKnobs {
     /// black point and target both automatic methods share.
     fn default() -> Self {
         Self {
-            method: StretchMethodChoice::AutoAsinh,
+            method: AutoStretch::Asinh,
             target_bg: StretchMethod::AUTO_TARGET_BG,
             shadow_sigmas: StretchMethod::AUTO_SHADOW_SIGMAS,
             color: Stretch::default().color,
@@ -87,18 +129,12 @@ impl Default for StretchKnobs {
 
 impl From<StretchKnobs> for Stretch {
     fn from(knobs: StretchKnobs) -> Self {
-        let method = match knobs.method {
-            StretchMethodChoice::AutoAsinh => StretchMethod::AutoAsinh {
-                shadow_sigmas: knobs.shadow_sigmas,
-                target_bg: knobs.target_bg,
-            },
-            StretchMethodChoice::AutoStf => StretchMethod::AutoStf {
-                shadow_sigmas: knobs.shadow_sigmas,
-                target_bg: knobs.target_bg,
-            },
-        };
         Self {
-            method,
+            method: StretchMethod::Auto {
+                curve: knobs.method,
+                shadow_sigmas: knobs.shadow_sigmas,
+                target_bg: knobs.target_bg,
+            },
             color: knobs.color,
         }
     }
@@ -108,11 +144,11 @@ impl From<StretchKnobs> for Stretch {
 mod tests {
     use common::{Introspect, IntrospectEnum};
     use lumos::{
-        BgMode, ColorMode, Denoise, ExtractBg, Hdr, LocalContrast, Stretch, StretchMethod,
-        Threshold,
+        AutoStretch, BgMode, ColorBalance, ColorMode, Denoise, ExtractBg, Hdr, LocalContrast,
+        Stretch, StretchMethod, Threshold,
     };
 
-    use crate::astro::config::processing::{StretchKnobs, StretchMethodChoice};
+    use crate::astro::config::processing::{BalanceSource, ColorBalanceKnobs, StretchKnobs};
 
     fn field_names<T: Introspect>() -> Vec<&'static str> {
         T::fields().into_iter().map(|field| field.name).collect()
@@ -128,7 +164,8 @@ mod tests {
                 "tile_size",
                 "degree",
                 "mode",
-                "rejection_sigma",
+                "reject_above",
+                "reject_below",
                 "iterations",
                 "divide_floor"
             ]
@@ -153,49 +190,68 @@ mod tests {
     #[test]
     fn enum_ports_keep_their_stored_variant_names() {
         assert_eq!(BgMode::VARIANTS, ["subtract", "divide"]);
-        assert_eq!(Threshold::VARIANTS, ["hard", "soft"]);
+        assert_eq!(Threshold::VARIANTS, ["hard", "soft", "bivariate"]);
         assert_eq!(ColorMode::VARIANTS, ["color_preserving", "per_channel"]);
-        assert_eq!(StretchMethodChoice::VARIANTS, ["auto_asinh", "auto_stf"]);
+        assert_eq!(AutoStretch::VARIANTS, ["asinh", "stf"]);
+    }
+
+    /// The gains count only where they are picked.
+    #[test]
+    fn a_color_balance_takes_the_source_it_names() {
+        let mut knobs = ColorBalanceKnobs {
+            red: 2.0,
+            blue: 1.5,
+            ..Default::default()
+        };
+        assert_eq!(ColorBalance::from(&knobs), ColorBalance::Camera);
+        knobs.source = BalanceSource::Gains;
+        assert_eq!(
+            ColorBalance::from(&knobs),
+            ColorBalance::Gains {
+                red: 2.0,
+                green: 1.0,
+                blue: 1.5,
+            }
+        );
     }
 
     #[test]
     fn stretch_default_and_supported_methods_convert_exactly() {
         let default = StretchKnobs::default();
-        assert_eq!(default.method, StretchMethodChoice::AutoAsinh);
+        assert_eq!(default.method, AutoStretch::Asinh);
         assert_eq!(default.color, ColorMode::ColorPreserving);
 
         let stretch: Stretch = StretchKnobs {
-            method: StretchMethodChoice::AutoStf,
+            method: AutoStretch::Stf,
             target_bg: 0.25,
             shadow_sigmas: 2.0,
             color: ColorMode::PerChannel,
         }
         .into();
-        let StretchMethod::AutoStf {
-            shadow_sigmas,
-            target_bg,
-        } = stretch.method
-        else {
-            panic!("expected auto-STF");
-        };
-        assert_eq!(shadow_sigmas, 2.0);
-        assert_eq!(target_bg, 0.25);
+        assert_eq!(
+            stretch.method,
+            StretchMethod::Auto {
+                curve: AutoStretch::Stf,
+                shadow_sigmas: 2.0,
+                target_bg: 0.25,
+            }
+        );
         assert_eq!(stretch.color, ColorMode::PerChannel);
 
         let stretch: Stretch = StretchKnobs {
-            method: StretchMethodChoice::AutoAsinh,
+            method: AutoStretch::Asinh,
             target_bg: 0.3,
             shadow_sigmas: 1.5,
             color: ColorMode::ColorPreserving,
         }
         .into();
-        let StretchMethod::AutoAsinh {
-            shadow_sigmas,
-            target_bg,
-        } = stretch.method
-        else {
-            panic!("expected auto-asinh");
-        };
-        assert_eq!((shadow_sigmas, target_bg), (1.5, 0.3));
+        assert_eq!(
+            stretch.method,
+            StretchMethod::Auto {
+                curve: AutoStretch::Asinh,
+                shadow_sigmas: 1.5,
+                target_bg: 0.3,
+            }
+        );
     }
 }

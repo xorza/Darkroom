@@ -226,7 +226,7 @@ fn held_frames_are_charged_only_what_the_run_adds() {
 /// fits; at 164½P all eight do. A byte below 66½P the run spills, and three 19¼P workers fit; at
 /// 10P not even one does, and it holds 9¼P past the budget. A normalization of 20P beside the
 /// warped set, 72½P, keeps the run off the resident tier at 66½P; one of 30P on the spill tier
-/// holds 20P past a 10P budget.
+/// holds 20P past a 10P budget. So does a stage of 40P after the combine hold 30P past it.
 #[test]
 fn a_single_pass_holds_the_warped_set_beside_its_workers() {
     let plane_bytes = plane(10);
@@ -252,12 +252,22 @@ fn a_single_pass_holds_the_warped_set_beside_its_workers() {
     assert_eq!(width(at(&pass(0), 266)), (true, 1));
     assert_eq!(width(at(&pass(0), 658)), (true, 8));
     assert_eq!(width(at(&pass(0), 265)), (false, 3));
-    assert_eq!(at(&pass(0), 266).prior_overcommit(), 0);
-    assert_eq!(at(&pass(0), 40).prior_overcommit(), 37 * quarter);
+    assert_eq!(at(&pass(0), 266).other_overcommit, 0);
+    assert_eq!(at(&pass(0), 40).other_overcommit, 37 * quarter);
 
     assert!(!at(&pass(20), 266).resident);
     assert!(at(&pass(20), 290).resident);
-    assert_eq!(at(&pass(30), 40).prior_overcommit(), 80 * quarter);
+    assert_eq!(at(&pass(30), 40).other_overcommit, 80 * quarter);
+
+    let [prepare, normalize, combine] = pass(0);
+    let drizzle = Stage {
+        kept_bytes: 0,
+        held_bytes: 40 * plane_bytes,
+        in_flight_bytes: 0,
+        units: Units::Serial,
+    };
+    let drizzled = [prepare, normalize, combine, drizzle];
+    assert_eq!(at(&drizzled, 40).other_overcommit, 120 * quarter);
 }
 
 /// The combine's rows by hand, spilled: the budget left after the planes it holds, over the bytes a
@@ -554,7 +564,7 @@ fn budget_flips_the_tier_and_scales_the_widths() {
             (
                 plan.resident,
                 (plan.width(PREPARE), plan.width(WARP)),
-                plan.prior_overcommit()
+                plan.other_overcommit
             ),
             (resident, widths, overcommit),
             "{usable} B"

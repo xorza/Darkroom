@@ -1,8 +1,9 @@
 //! Registration of star catalogs whose correspondence is known: every model, noise, missing and
 //! spurious stars, partial overlap, large rotations and scales, and the smallest catalogs.
 
-use common::Libm;
+use common::{Libm, par};
 use glam::DVec2;
+use rayon::prelude::*;
 
 use crate::internals::synthetic::transforms::{StarScatter, add_star_noise};
 use crate::internals::test_rng::TestRng;
@@ -12,6 +13,7 @@ use crate::registration::final_fit::fit_catalogs::FitCatalogs;
 use crate::registration::match_idxs::MatchIdxs;
 use crate::registration::model_search::ModelSearch;
 use crate::registration::point_pairs::PointPairs;
+use crate::registration::prepared_pair::PreparedPair;
 use crate::registration::ransac::RansacEstimator;
 use crate::registration::ransac::ransac_config::RansacConfig;
 use crate::registration::registrar::Registrar;
@@ -589,6 +591,16 @@ fn partial_overlap_matches_only_the_shared_stars() {
             Transform::translation(DVec2::new(1000.0, 0.0)),
             22,
         ),
+        // As many stars of its own as the reference has outside the overlap.
+        Scenario {
+            spurious: 125,
+            ..overlapping(
+                "17%",
+                Translation,
+                Transform::translation(DVec2::new(1650.0, 0.0)),
+                25,
+            )
+        },
         overlapping(
             "diagonal",
             Translation,
@@ -607,6 +619,121 @@ fn partial_overlap_matches_only_the_shared_stars() {
             24,
         ),
     ]);
+}
+
+/// A shallow frame registers to a deep one: 150 stars against their own 20 brightest, moved. The
+/// deep frame's triangles over all its stars join neighbours the shallow one does not see, so both
+/// sides form theirs over 20.
+#[test]
+fn a_shallow_frame_registers_to_a_deep_one() {
+    let truth = FieldMotion {
+        offset: DVec2::new(35.0, -20.0),
+        angle_deg: 2.0,
+        scale: 1.0,
+    }
+    .about(1000.0);
+    for seed in 0..20 {
+        let deep: Vec<Star> = StarScatter {
+            count: 150,
+            side: 2000.0,
+            seed,
+        }
+        .stars(FWHM_NORMAL)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, star)| star.with_flux(1000.0 - idx as f32))
+        .collect();
+        let shallow = map_stars(&deep[..20], &truth);
+        let registrar = Registrar::new(RegistrationConfig::default());
+        for (reference, target) in [(&deep, &shallow), (&shallow, &deep)] {
+            let result = registrar
+                .register(reference, target)
+                .unwrap_or_else(|error| panic!("seed {seed}: {error}"));
+            assert!(
+                result
+                    .matches()
+                    .iter()
+                    .map(|star_match| star_match.idxs)
+                    .eq((0..20).map(|idx| MatchIdxs {
+                        reference: idx,
+                        target: idx
+                    })),
+                "seed {seed}"
+            );
+        }
+    }
+}
+
+/// Twelve stars a frame of which eight are shared: triangles match fewer than the eight pairs a
+/// fit needs, and the fit finds them all.
+#[test]
+fn eight_shared_stars_of_twelve_register() {
+    let truth = Transform::translation(DVec2::new(30.0, -18.0));
+    let field = |seed| {
+        StarScatter {
+            count: 12,
+            side: 2000.0,
+            seed,
+        }
+        .stars(FWHM_NORMAL)
+    };
+    let reference = field(3);
+    let mut target = map_stars(&reference, &truth);
+    target[8..].copy_from_slice(&field(4)[8..]);
+    let registrar = Registrar::new(RegistrationConfig::default());
+    let catalog = registrar.reference(reference).unwrap();
+    let voted = PreparedPair::new(&catalog, &target)
+        .unwrap()
+        .matches()
+        .len();
+    assert!((4..8).contains(&voted), "{voted} by triangles");
+    let result = catalog.register(&target).unwrap();
+    let matched: Vec<usize> = result
+        .matches()
+        .iter()
+        .map(|star_match| star_match.idxs.reference)
+        .collect();
+    assert_eq!(matched, (0..8).collect::<Vec<_>>());
+}
+
+/// Two unrelated skies do not register, by any preset. Of 2000 stars each over 6000 × 6000 px, a
+/// few dozen always pair up within the recovery radius under some transform, and before the pairs
+/// were held against chance 13 such skies of 200 did register.
+#[test]
+fn unrelated_skies_do_not_register() {
+    let sky = |seed| {
+        StarScatter {
+            count: 2000,
+            side: 6000.0,
+            seed,
+        }
+        .stars(FWHM_NORMAL)
+    };
+    let registrars = [
+        RegistrationConfig::default(),
+        RegistrationConfig::wide_field(),
+    ]
+    .map(Registrar::new);
+    let refused_by_chance: usize = par::into_iter(0..40_u64)
+        .map(|seed| {
+            registrars
+                .iter()
+                .filter(|registrar| {
+                    let error = registrar
+                        .register(&sky(seed), &sky(1000 + seed))
+                        .expect_err("two skies");
+                    match error {
+                        RegistrationError::ByChance { .. } => true,
+                        RegistrationError::EveryModelFailed { failures } => failures
+                            .iter()
+                            .any(|failed| matches!(failed.failure, ModelFailure::ByChance { .. })),
+                        _ => false,
+                    }
+                })
+                .count()
+        })
+        .sum();
+    assert!(refused_by_chance > 0, "no pair of skies reached the test");
 }
 
 /// Position noise moves the fit by no more than its least-squares error.

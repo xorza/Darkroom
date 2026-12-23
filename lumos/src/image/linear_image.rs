@@ -6,9 +6,11 @@ use common::{Buffer2, par};
 use imaginarium::{InterleavedImage, PlanarDesc, PlanarImage};
 use rayon::prelude::*;
 
+use crate::bit_buffer2::BitBuffer2;
 use crate::image::SAMPLES_PER_BLOCK;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, sealed};
 use crate::image::intensity::Intensity;
 use crate::image::metadata::image_metadata::ImageMetadata;
@@ -207,6 +209,13 @@ impl Frame<PlanarImage> {
             Intensity::mono(size, self.channel(0).pixels())
         };
         intensity.with_flags(self.flags())
+    }
+
+    /// The pixels holding a fill, for an image that has any.
+    pub(crate) fn fills(&self) -> Option<BitBuffer2> {
+        self.flags()
+            .filter(|flags| flags.contains(QualityFlags::NO_DATA))
+            .map(|flags| flags.mask_of(QualityFlags::NO_DATA))
     }
 
     /// The values of `channel`'s pixels an image statistic is taken from; see

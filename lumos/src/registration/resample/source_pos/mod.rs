@@ -49,6 +49,13 @@ impl SourcePos {
         }
     }
 
+    pub(super) fn point(self) -> DVec2 {
+        DVec2::new(
+            f64::from(self.cell_x) + f64::from(self.fx),
+            f64::from(self.cell_y) + f64::from(self.fy),
+        )
+    }
+
     /// `p` split, when it lies in the footprint of a `size` source — `[-½, w − ½] × [-½, h − ½]`,
     /// the area its pixels cover; `None` outside it or for a non-finite `p`.
     #[inline]
@@ -69,10 +76,10 @@ impl SourcePos {
         })
     }
 
-    /// This position held to the grid of pixel centres, `[0, w − 1] × [0, h − 1]`, where bilinear
-    /// and nearest sample the half-pixel rim of the footprint.
+    /// This position held to the grid of pixel centres, `[0, w − 1] × [0, h − 1]`, where
+    /// [`Self::nearest_idx`] reads the half-pixel rim of the footprint.
     #[inline]
-    pub(super) const fn clamped_to_centers(self, size: USize2) -> Self {
+    const fn clamped_to_centers(self, size: USize2) -> Self {
         let x = ClampedAxis::of(self.cell_x, self.fx, size.width);
         let y = ClampedAxis::of(self.cell_y, self.fy, size.height);
         Self {

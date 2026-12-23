@@ -3,7 +3,6 @@
 
 use std::time::Instant;
 
-use crate::math::statistics;
 use crate::registration::error::{RegistrationCatalog, RegistrationError};
 use crate::registration::final_fit::fit_catalogs::FitCatalogs;
 use crate::registration::kd_tree::KdTree;
@@ -12,19 +11,24 @@ use crate::registration::point_pairs::PointPairs;
 use crate::registration::ransac::RansacEstimator;
 use crate::registration::reference_catalog::{self, ReferenceCatalog};
 use crate::registration::registration_result::RegistrationResult;
+use crate::registration::triangle::reference_pattern::ReferencePattern;
 use crate::registration::triangle::voting::PointMatch;
 use crate::registration::tuning;
 use crate::star_detection::star::Star;
 
 /// A target checked against the reference's configuration and prepared beside the reference: the
-/// noise scale RANSAC scores at, the catalogs the final fit reads, and the target's brightest
-/// stars as a tree for triangle matching.
+/// noise scale RANSAC scores at, the catalogs the final fit reads, and the brightest stars of both
+/// that triangle matching reads, equally many of each: a shallow frame's few stars are among the
+/// brightest of a deep one, whose triangles over more stars would be others.
 #[derive(Debug)]
 pub(super) struct PreparedPair<'a> {
     reference: &'a ReferenceCatalog<'a>,
     max_sigma: f64,
     catalogs: FitCatalogs,
     target: KdTree,
+    /// The reference's pattern over as many stars as the target has, when it has fewer than the
+    /// catalog's own pattern.
+    shallow: Option<ReferencePattern>,
 }
 
 impl<'a> PreparedPair<'a> {
@@ -37,24 +41,32 @@ impl<'a> PreparedPair<'a> {
         reference: &'a ReferenceCatalog<'a>,
         target: &[Star],
     ) -> Result<Self, RegistrationError> {
-        let target_tree = reference_catalog::check_catalog(
-            reference.config(),
-            target,
-            RegistrationCatalog::Target,
-        )?;
+        reference_catalog::check_stars(reference.config(), target, RegistrationCatalog::Target)?;
+        let deep = reference.pattern().stars().len();
+        let count = deep.min(target.len());
         Ok(Self {
             reference,
-            max_sigma: tuning::max_sigma_from_fwhm(median_fwhm(reference.stars(), target)),
+            max_sigma: tuning::max_sigma_from_fwhm(tuning::median_fwhm(
+                reference.stars().iter().chain(target),
+            )),
             catalogs: FitCatalogs::new(reference.stars(), target),
-            target: target_tree,
+            target: reference_catalog::brightest(target, count),
+            shallow: (count < deep).then(|| reference.shallow_pattern(count)),
         })
     }
 
+    /// The reference's pattern of as many stars as [`Self::target`] holds.
+    fn pattern(&self) -> &ReferencePattern {
+        self.shallow
+            .as_ref()
+            .unwrap_or_else(|| self.reference.pattern())
+    }
+
     pub(super) fn matches(&self) -> Vec<PointMatch> {
-        self.reference.config().matching.triangle.match_trees(
-            self.reference.brightest(),
+        self.pattern().matches(
             &self.target,
             self.max_sigma,
+            &self.reference.config().matching.triangle,
         )
     }
 
@@ -64,7 +76,7 @@ impl<'a> PreparedPair<'a> {
         ModelSearch {
             pairs: PointPairs::from_matches(
                 matches,
-                self.reference.brightest().points(),
+                self.pattern().stars().points(),
                 self.target.points(),
             ),
             confidences: matches.iter().map(|m| m.confidence).collect(),
@@ -90,10 +102,13 @@ impl<'a> PreparedPair<'a> {
             match_count = matches.len(),
             "Triangle matching complete"
         );
-        if matches.len() < config.matching.min_matches {
+        // RANSAC's minimal sample alone: the final fit finds the pairs triangles missed over the
+        // full catalogs, and is held to `min_matches` there.
+        let required = config.model.most_general().min_points();
+        if matches.len() < required {
             return Err(RegistrationError::NoMatchingPatterns {
                 found: matches.len(),
-                required: config.matching.min_matches,
+                required,
             });
         }
         let fit = self
@@ -112,17 +127,6 @@ impl<'a> PreparedPair<'a> {
         }
         Ok(fit.result)
     }
-}
-
-/// The median FWHM over both catalogs' unsaturated stars, whose width is the seeing's; over every
-/// star where all are saturated.
-pub(super) fn median_fwhm(ref_stars: &[Star], target_stars: &[Star]) -> f64 {
-    let stars = || ref_stars.iter().chain(target_stars);
-    let mut fwhms: Vec<f32> = stars().filter(|s| !s.saturated).map(|s| s.fwhm).collect();
-    if fwhms.is_empty() {
-        fwhms.extend(stars().map(|s| s.fwhm));
-    }
-    f64::from(statistics::median_mut(&mut fwhms))
 }
 
 #[cfg(feature = "internals")]

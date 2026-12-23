@@ -66,11 +66,12 @@ fn the_way_to_a_demosaic_holds_the_decode_the_noise_then_the_planes() {
 
 /// A 100 × 100 one-channel frame resides as 40 000 B of samples and 10 000 B of flags.
 ///
-/// As a mosaic of RGGB its statistics hold its pairs, 98 a row over 100 rows at 4 bytes and a bin
-/// byte, 49 000, more than its 40 000 B of level samples: its way peaks at 99 000 B, and a decoder
-/// holding 50 000 B beside the frame raises that to 100 000 B. A source of 120 000 B freed before
-/// the frame is made sets the peak alone; one of 30 000 B beside the 50 000 is gone by then, and
-/// leaves it at 100 000 B. As a plain frame its noise is measured by MRS over one tile that is the
+/// As a mosaic of RGGB its statistics hold a histogram of 65 536 counts of 4 bytes and a row of 100
+/// samples for each of its three colors, 3 × 262 544 = 787 632 B, more than its pairs, 98 a row over
+/// 100 rows at 4 bytes and a bin byte: its way peaks at 837 632 B, and a decoder holding 800 000 B
+/// beside the frame raises that to 850 000 B. A source of 900 000 B freed before the frame is made
+/// sets the peak alone; one of 30 000 B beside the 800 000 is gone by then, and leaves it at
+/// 850 000 B. As a plain frame its noise is measured by MRS over one tile that is the
 /// frame, 10 000 coefficients of 33 bytes and a region of 28 bytes a pixel, 610 000, the tile's 136
 /// bytes of bookkeeping, and a row of 100 pixels, 400 B, for the one worker that takes the tile: a
 /// peak of 660 536 B however many workers there are.
@@ -85,10 +86,10 @@ fn the_statistics_and_the_decoders_bytes_set_the_way_s_peak() {
     };
     let bytes = |source, beside| DecoderBytes { source, beside };
     for (cfa_type, decoder, peak) in [
-        (rggb, bytes(0, 0), 99_000),
-        (rggb, bytes(0, 50_000), 100_000),
-        (rggb, bytes(120_000, 0), 120_000),
-        (rggb, bytes(30_000, 50_000), 100_000),
+        (rggb, bytes(0, 0), 837_632),
+        (rggb, bytes(0, 800_000), 850_000),
+        (rggb, bytes(900_000, 0), 900_000),
+        (rggb, bytes(30_000, 800_000), 850_000),
         (CfaType::Mono, bytes(0, 0), 660_536),
     ] {
         for workers in [1, 8] {

@@ -7,8 +7,8 @@ use rayon::prelude::*;
 
 use crate::calibration::calibration_pass::Subtracted;
 use crate::calibration::dark_match::DarkMatch;
-use crate::calibration::defect_map::HotPixels;
-use crate::calibration::defect_map::ring_reference::{RingFrame, RingReference};
+use crate::calibration::defect_map::DefectMap;
+use crate::calibration::defect_map::ring_reference::{DarkLight, RingFrame, RingReference};
 use crate::frame::capture_condition::{DARK_CURRENT_PER_DEGREE, TEMPERATURE_TOLERANCE};
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flags::pixel_flags::PixelFlags;
@@ -75,14 +75,14 @@ impl ExposureRatio {
 }
 
 /// What a fit reads of one light: its raw samples, its bias, how its pixels are flagged before
-/// calibration (the masters' unmeasured pixels among them) and the gain that carries the dark's
-/// samples into its domain.
+/// calibration (the masters' unmeasured pixels among them), and the bias-removed dark carried into
+/// its domain, unscaled.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FitLight<'a> {
     pub(crate) light: &'a CfaImage,
     pub(crate) bias: Option<Subtracted<'a>>,
     pub(crate) imposed: Option<&'a PixelFlags>,
-    pub(crate) dark_gain: f64,
+    pub(crate) dark: Subtracted<'a>,
 }
 
 /// One hot pixel's pair: the dark's excess in the light's units, the variance of the dark's noise
@@ -95,26 +95,30 @@ struct Pair {
 }
 
 impl DarkScale {
-    /// The scale of a bias-removed dark for `light`, fitted on the `hot` pixels where the fit is
-    /// more precise than `ratio`: a positive slope, whose relative standard error is below the
-    /// ratio's relative error, from at least 20 pairs; else `ratio`'s factor.
+    /// The scale of a bias-removed dark for `light`, fitted on the brightest hot pixels of
+    /// `defects` where the fit is more precise than `ratio`: a positive slope, whose relative
+    /// standard error is below the ratio's relative error, from at least 20 pairs; else `ratio`'s
+    /// factor.
     ///
     /// A hot pixel takes part unless the light has no measurement there or saturated it, or a
     /// master did (a dark that saturated a hot pixel cut its excess short), and is chosen on the
-    /// dark's excess alone, as selecting on the light would bias the slope. The light's excess is
-    /// its sample less the bias, less the same reference the dark's excess was taken against (a
-    /// robust plane through the ring of its color's photosites), so the sky, a gradient and the
-    /// dark's uniform current cancel. The flat does not shade dark current, so the fit reads the
-    /// light before it.
+    /// dark's excess alone, as selecting on the light would bias the slope. Its excess in either
+    /// frame is its sample, the light's less the bias, over a robust plane through the ring of its
+    /// color's photosites, so the sky, a gradient and the dark's uniform current cancel. Both
+    /// planes are fitted on the same photosites, no defect or unmeasured pixel among them
+    /// ([`RingReference::paired`]): warm pixels left in the light's alone would hold the slope low.
+    /// The flat does not shade dark current, so the fit reads the light before it.
     ///
     /// The dark's excess carries the dark's noise, which least squares on it attenuates by
     /// `Σσ²/Σd²` (about 4% for excesses near the detection's 5σ), so the fit is the moment
     /// estimator that removes it, for a regressor of known error variance (Fuller, *Measurement
     /// Error Models*, 1987, ch. 1): `k = Σd·l / (Σd² − Σσ²)` through the origin, refitted on the
-    /// pairs within 3σ of the residuals' median until they settle; its standard error is that σ
-    /// over `√(Σd² − Σσ²)`.
-    pub(crate) fn fit(hot: &HotPixels, light: FitLight<'_>, ratio: ExposureRatio) -> Self {
-        Self::chosen(fit_through_origin(&light.pairs(hot)), ratio)
+    /// pairs within 3σ of the residuals' median until they settle. Its standard error is
+    /// `√(Σd²r²) / (Σd² − Σσ²)` over the residuals `r` of the pairs kept (White, *Econometrica* 48,
+    /// 1980): a hot pixel's own shot noise grows with its excess, and the brightest, which one σ
+    /// for all would call as quiet as the faintest, set the slope.
+    pub(crate) fn fit(defects: &DefectMap, light: FitLight<'_>, ratio: ExposureRatio) -> Self {
+        Self::chosen(fit_through_origin(&light.pairs(defects)), ratio)
     }
 
     fn chosen(fit: Option<Fit>, ratio: ExposureRatio) -> Self {
@@ -147,7 +151,7 @@ impl DarkScale {
 }
 
 impl FitLight<'_> {
-    fn pairs(&self, hot: &HotPixels) -> Vec<Pair> {
+    fn pairs(&self, defects: &DefectMap) -> Vec<Pair> {
         let image = self.light;
         let size = image.size();
         let samples = image.data().pixels();
@@ -162,27 +166,33 @@ impl FitLight<'_> {
                     .is_some_and(|flags| flags.at(idx).intersects(excluded))
                 || saturation.is_some_and(|level| samples[idx] >= level)
         };
-        let less_bias =
-            |idx: usize| f64::from(samples[idx]) - self.bias.map_or(0.0, |bias| bias.at(idx));
+        let at = |idx: usize| DarkLight {
+            dark: self.dark.at(idx),
+            light: f64::from(samples[idx]) - self.bias.map_or(0.0, |bias| bias.at(idx)),
+        };
+        let hot = defects.hot();
         let rings = PerWorker::new(RingReference::default);
-        par::iter(&hot.idxs)
-            .zip(&hot.excess)
-            .zip(&hot.noise)
-            .map(|((&idx, &excess), &noise)| {
+        par::iter(defects.brightest_hot())
+            .map(|&position| {
+                let idx = hot.idxs[position];
                 if unmeasured(idx) {
                     return None;
                 }
                 let frame = RingFrame {
                     size,
-                    value: less_bias,
+                    value: |idx: usize| {
+                        (!defects.contains(idx) && !unmeasured(idx)).then(|| at(idx))
+                    },
                 };
                 let level = rings
                     .get()
-                    .at(frame, &image.cfa_type(), size.point_of(idx))?;
+                    .paired(frame, &image.cfa_type(), size.point_of(idx))?;
+                let DarkLight { dark, light } = at(idx);
                 Some(Pair {
-                    dark: f64::from(excess) * self.dark_gain,
-                    dark_variance: (f64::from(noise) * self.dark_gain).libm_powi(2),
-                    light: less_bias(idx) - f64::from(level),
+                    dark: dark - level.dark,
+                    dark_variance: (f64::from(hot.noise[position]) * self.dark.map.gain)
+                        .libm_powi(2),
+                    light: light - level.light,
                 })
             })
             .flatten()
@@ -220,18 +230,17 @@ fn fit_through_origin(pairs: &[Pair]) -> Option<Fit> {
         }
         let slope = moment / energy;
         residuals.clear();
-        residuals.extend(
-            pairs
-                .iter()
-                .zip(&kept)
-                .filter(|(_, kept)| **kept)
-                .map(|(pair, _)| pair.light - slope * pair.dark),
-        );
+        let mut scatter = 0.0;
+        for (pair, _) in pairs.iter().zip(&kept).filter(|(_, kept)| **kept) {
+            let residual = pair.light - slope * pair.dark;
+            scatter += (pair.dark * residual).libm_powi(2);
+            residuals.push(residual);
+        }
         let residual = MedianMad::of_mut(&mut residuals);
         let sigma = residual.sigma();
         fit = Some(Fit {
             slope,
-            standard_error: sigma / energy.sqrt(),
+            standard_error: scatter.sqrt() / energy,
             pixels,
         });
         if sigma <= 0.0 {
@@ -260,7 +269,6 @@ mod tests {
     use crate::image::metadata::dark_comparison::DarkComparison;
     use crate::image::metadata::temperature_difference::TemperatureDifference;
     use crate::image::metadata::temperature_source::TemperatureSource;
-    use crate::math::statistics;
 
     /// The ratio's error is the dark current's change over the temperature difference, at least
     /// the 1 °C tolerance: 12% within it, 36% for 3 °C apart; a third with no temperature compared.
@@ -345,17 +353,15 @@ mod tests {
     /// The noise in the dark's excess is taken out of the fit. Two hot pixels of true excess 10
     /// read 11 and 9 in a dark of noise σ = 1, and 20 in a light of twice the current: least
     /// squares gives `(220 + 180) / (121 + 81) = 400/202`, the corrected fit `400 / (202 − 2) = 2`,
-    /// exact. The residuals −2 and 2 have median 0 and MAD 2, so the standard error is that MAD's σ
-    /// over `√200`. A pair whose excess does not stand above its noise, `d² ≤ σ²`, leaves no fit.
+    /// exact. The residuals are 20 − 22 = −2 and 20 − 18 = 2, so the standard error is
+    /// `√(11²·4 + 9²·4) / 200 = √808/200` = 0.14213. A pair whose excess does not stand above its
+    /// noise, `d² ≤ σ²`, leaves no fit.
     #[test]
     fn the_fit_removes_the_dark_s_noise() {
         let fit = fit_through_origin(&[pair(11.0, 1.0, 20.0), pair(9.0, 1.0, 20.0)]).unwrap();
         assert_eq!(fit.slope, 2.0);
         assert_eq!(fit.pixels, 2);
-        assert_eq!(
-            fit.standard_error,
-            statistics::sigma_of_mad(2.0, 2) / 200f64.sqrt()
-        );
+        assert_eq!(fit.standard_error, 808f64.sqrt() / 200.0);
         assert!(fit_through_origin(&[pair(1.0, 1.0, 5.0)]).is_none());
         assert!(fit_through_origin(&[]).is_none());
     }

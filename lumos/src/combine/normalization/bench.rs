@@ -7,12 +7,11 @@
 use common::bench::{Kind, Scale};
 use common::{Buffer2, CancelToken};
 use criterion::{BenchmarkId, Criterion, Throughput};
-use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::bench::scene::{FRAME, Field};
 use crate::combine::frame_read::slots::Slots;
-use crate::combine::normalization::slot_planes::SlotPlanes;
-use crate::combine::normalization::{FrameNorm, Normalization};
+use crate::combine::normalization::Normalization;
+use crate::combine::normalization::norm_fit::NormFit;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::stored_frame::StoredFrame;
@@ -40,17 +39,14 @@ pub(crate) fn atomic(c: &mut Criterion) {
                 StoredFrame::from_memory(image, quality, stats)
             })
             .collect();
-        let desc = PlanarDesc::new(FRAME, ChannelLayout::Mono);
         b.iter(|| {
-            FrameNorm::measure(
-                SlotPlanes {
-                    frames: &frames,
-                    desc,
-                    slots: Slots::new(None, 1),
-                    cancel: &CancelToken::never(),
-                },
-                Normalization::Global,
-            )
+            NormFit {
+                frames: &frames,
+                reference: 0,
+                slots: Slots::new(None, 1),
+                cancel: &CancelToken::never(),
+            }
+            .norms(Normalization::Global)
             .unwrap()
         });
     });

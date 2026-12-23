@@ -3,23 +3,28 @@
     reason = "test fixtures are small images, with non-negative coordinates and offsets of a few dozen pixels"
 )]
 
+mod reference;
 mod scratch;
 
-use common::{Buffer2, PerWorker};
+use std::array;
+
+use common::{Buffer2, Libm};
 use glam::{USizeVec2, Vec2};
 
-use crate::bg_mesh::color_mesh::LocalBg;
+use crate::bg_mesh::color_mesh::ColorMesh;
 use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
 use crate::calibration::cosmic_ray::cosmic_ray_config::NoiseEstimation;
-use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
-use crate::calibration::cosmic_ray::masks::{CrMasks, DetectionPlanes};
-use crate::calibration::cosmic_ray::mono::internals::median_window;
-use crate::calibration::cosmic_ray::mono::{PixelRepair, WindowScratch};
-use crate::calibration::cosmic_ray::noise_model::{PixelBg, PixelBgSource};
+use crate::calibration::cosmic_ray::mosaic_view::MosaicView;
+use crate::calibration::cosmic_ray::noise_model::{NoiseModel, PixelBgs};
+use crate::calibration::cosmic_ray::pixel_repair::{PixelRepair, Replacement};
+use crate::calibration::cosmic_ray::window_median::{LANES, WindowMedian};
 use crate::calibration::cosmic_ray::*;
+use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_image::CfaImage;
+use crate::image::cfa::mosaic::Mosaic;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
+use crate::image::masked_plane::MaskedPlane;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::{XTRANS_PATTERN, cfa_from_plane};
 use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SkyNoise};
@@ -257,158 +262,250 @@ fn bayer_removes_cosmic_rays_preserves_star() {
     }
 }
 
-#[test]
-fn bayer_tight_star_eaten_is_a_known_limitation() {
-    // A documented limitation, pinned so a fix flips it loudly. A *tight* star (FWHM≈2.35 px in
-    // the mosaic, ~1.2 px in each half-res Bayer phase plane) is undersampled there: median₃
-    // erases its core like a cosmic ray, so F→0 and the detector cannot tell the core from a CR at
-    // any `contrast_limit`. Contrast `bayer_removes_cosmic_rays_...`, whose well-sampled FWHM≈5.9
-    // px star survives.
-    let size = USize2::new(48, 48);
-    let sky = Sky {
-        level: 0.05,
-        noise: Some(SkyNoise {
-            sigma: 0.003,
-            seed: 13,
-        }),
-        clamp: false,
-    };
-    let SkyField {
-        pixels: mut data, ..
-    } = SkyField::render(
-        size,
-        sky,
-        GaussianStars {
-            sigma: 1.0,
-            peaks: &[(Vec2::new(24.0, 24.0), 0.6)],
-        },
-    );
-    let core = USizeVec2::new(24, 24);
-    let crs = [USizeVec2::new(8, 8), USizeVec2::new(37, 37)];
-    for &p in &crs {
-        data[size.idx_of(p)] = 0.95;
+/// A field of 1681 stars, or of as many hits, 24 px apart on a sky of 0.05 with noise of 0.003, for
+/// the shares a pass takes: `light` gives each object's place, of a random phase, and its peak, 20σ
+/// to 280σ, to add it to the plane.
+fn object_field(seed: u64, mut light: impl FnMut(&mut Buffer2<f32>, Vec2, f32)) -> Buffer2<f32> {
+    let mut rng = TestRng::new(seed);
+    let mut plane = Buffer2::new_filled((1024, 1024), 0.0f32);
+    for grid_y in 1..42u8 {
+        for grid_x in 1..42u8 {
+            let place = Vec2::new(
+                f32::from(grid_x).mul_add(24.0, 2.0 * rng.next_f32()),
+                f32::from(grid_y).mul_add(24.0, 2.0 * rng.next_f32()),
+            );
+            let peak = 0.06 * (0.85f32 / 0.06).libm_powf(rng.next_f32());
+            light(&mut plane, place, peak);
+        }
     }
-    let mut img = cfa_from_plane(data, CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)));
-    reject(&mut img, &CosmicRayConfig::default()).unwrap();
-    let out = img.data().pixels();
-    for &p in &crs {
-        assert!(
-            out[size.idx_of(p)] < 0.2,
-            "Bayer CR ({},{}) not removed: {}",
-            p.x,
-            p.y,
-            out[size.idx_of(p)]
-        );
+    for value in &mut plane {
+        // The photons of the light above the sky, the sky's own being the noise's.
+        let sigma = 0.003 * (1.0 + *value / 0.05).sqrt();
+        *value += sigma.mul_add(rng.next_gaussian_f32(), 0.05);
     }
-    // Known limitation: the tight star core is also gutted (flagged as a CR).
-    assert!(
-        out[size.idx_of(core)] < 0.2,
-        "tight star core unexpectedly survived ({}) — if per-phase Bayer CR detection was \
-         fixed, update this characterization test",
-        out[size.idx_of(core)]
-    );
+    plane
 }
 
-/// An independently written reference for [`PixelRepair::apply`], asserting the property that makes
-/// the pass order-independent: it writes only masked pixels and reads only unmasked ones, so no
-/// replacement can observe another. A pixel with no unmasked neighbour within the 5×5 window
-/// widens it a ring at a time to 15×15, then takes `sky`.
-fn repair_via_snapshot(pixels: &Buffer2<f32>, mask: &BitBuffer2, sky: f32) -> Buffer2<f32> {
-    let size = pixels.size();
-    let src = pixels;
-    let mut out = pixels.clone();
-    let (wi, hi) = (size.width as isize, size.height as isize);
-    for y in 0..size.height {
-        for x in 0..size.width {
-            let target = size.idx_of(USizeVec2::new(x, y));
-            if !mask.get(target) {
-                continue;
+/// A star as sharp as a hit in its own color keeps its core: of stars of FWHM 2.5 px on a Bayer
+/// mosaic under one in 200 lose a pixel of their middle 3 × 3, where the Laplacian and its contrast
+/// alone take every one, `median₃` erasing a core of one photosite a color. It is told by the light
+/// beside it, in the other colors. Red stars, with a half and a quarter of their light in green and
+/// blue, lose under one in ten.
+#[test]
+fn a_sharp_star_on_a_mosaic_keeps_its_core() {
+    let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
+    let sigma = 2.5 / 2.3548f32;
+    for (response, most) in [([1.0f32; 3], 8), ([1.0, 0.5, 0.25], 168)] {
+        let mut cores = Vec::new();
+        let plane = object_field(253, |plane, place, peak| {
+            let middle = USizeVec2::new(place.x.round() as usize, place.y.round() as usize);
+            cores.push(middle);
+            for y in middle.y - 8..=middle.y + 8 {
+                for x in middle.x - 8..=middle.x + 8 {
+                    let color = cfa_type.slot_at(USizeVec2::new(x, y));
+                    let distance = Vec2::new(x as f32, y as f32).distance_squared(place);
+                    plane[(x, y)] +=
+                        response[color] * peak * (-distance / (2.0 * sigma * sigma)).libm_exp();
+                }
             }
-            let mut buf = Vec::new();
-            for reach in 2..=7isize {
-                for dy in -reach..=reach {
-                    let yy = (y as isize + dy).clamp(0, hi - 1) as usize;
-                    for dx in -reach..=reach {
-                        if reach > 2 && dx.abs().max(dy.abs()) != reach {
-                            continue;
-                        }
-                        let xx = (x as isize + dx).clamp(0, wi - 1) as usize;
-                        let j = size.idx_of(USizeVec2::new(xx, yy));
-                        if !mask.get(j) {
-                            buf.push(src[j]);
-                        }
+        });
+        let mut image = cfa_from_plane(plane, cfa_type);
+        reject(&mut image, &CosmicRayConfig::default()).unwrap();
+        let flags = image.flags().unwrap();
+        let lost = cores
+            .iter()
+            .filter(|core| {
+                (core.y - 1..=core.y + 1).any(|y| {
+                    (core.x - 1..=core.x + 1).any(|x| {
+                        flags
+                            .at_pos(USizeVec2::new(x, y))
+                            .intersects(QualityFlags::COSMIC_RAY)
+                    })
+                })
+            })
+            .count();
+        assert_eq!(cores.len(), 1681);
+        assert!(lost <= most, "{response:?}: {lost}");
+    }
+}
+
+/// A hit of 3 × 3 or 4 × 4 equal pixels has light on every side of its middle, as a star has. Its
+/// border shows as a hit first, and once that is repaired the middle does: under one pixel in a
+/// thousand is missed, the faintest hits of 20σ, on a mono plane and on a mosaic.
+#[test]
+fn a_square_hit_is_found_whole() {
+    for cfa_type in [
+        CfaType::Mono,
+        CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
+    ] {
+        for side in [3, 4] {
+            let mut struck = Vec::new();
+            let plane = object_field(77, |plane, place, peak| {
+                for y in place.y as usize..place.y as usize + side {
+                    for x in place.x as usize..place.x as usize + side {
+                        plane[(x, y)] += peak;
+                        struck.push(USizeVec2::new(x, y));
                     }
                 }
-                if !buf.is_empty() {
-                    break;
-                }
-            }
-            out[target] = if buf.is_empty() {
-                sky
-            } else {
-                statistics::median_mut(&mut buf)
-            };
+            });
+            let mut image = cfa_from_plane(plane, cfa_type);
+            reject(&mut image, &CosmicRayConfig::default()).unwrap();
+            let flags = image.flags().unwrap();
+            let missed = struck
+                .iter()
+                .filter(|&&at| !flags.at_pos(at).intersects(QualityFlags::COSMIC_RAY))
+                .count();
+            assert!(
+                1000 * missed <= struck.len(),
+                "{cfa_type:?}, {side} a side: {missed} of {}",
+                struck.len()
+            );
         }
     }
-    out
 }
 
+/// A repair takes the median of the unflagged pixels of the 5 × 5 around it and none another repair
+/// writes, so their order tells nothing: a lone pixel, one in the corner, a 2 × 2 block whose pixels
+/// lie in each other's windows, and a block of 5 × 5 whose middle has no pixel of its own window
+/// left. For that one, (9, 2), the window widens to the first ring with an unmasked pixel, reach 3:
+/// rows y −1 to 5 (−1 clamped to 0) and columns x 6 to 12 (12 clamped to 11). Its unmasked pixels are
+/// x = 6 of the top row (6) and of rows 0 to 4 (6, 18, 30, 42, 54), and the bottom row y = 5 (66 to
+/// 71, then 71 again for x = 12): 13 values, 6, 6, 18, 30, 42, 54, 66, 67, 68, 69, 70, 71, 71, whose
+/// median, the 7th, is 66. With every pixel flagged each takes the sky.
 #[test]
-fn a_repair_matches_a_snapshot_reference() {
+fn a_repair_reads_only_measured_neighbours() {
     let size = USize2::new(12, 12);
-    // Distinct values so a median that picked up a replaced neighbour would shift visibly.
-    let pixels = Buffer2::from_fn((12, 12), |at| (at.y * 12 + at.x) as f32);
-
+    let pixels = Buffer2::from_fn(size, |at| (at.y * 12 + at.x) as f32);
+    let sky = Buffer2::new_filled(size, 0.5f32);
+    let mesh = ColorMesh::measure(MaskedPlane::from(&sky), &CfaType::Mono, BG_TILE_SIZE, 0.0);
     let mut mask = BitBuffer2::new_default(size);
-    let at = |x, y| size.idx_of(USizeVec2::new(x, y));
-    mask.set(at(6, 6), true);
-    // Adjacent 2x2 block: each of the four sits inside the others' 5x5 windows, which would
-    // expose an order-dependent read.
-    for (x, y) in [(2, 9), (3, 9), (2, 10), (3, 10)] {
-        mask.set(at(x, y), true);
+    for (x, y) in [(6, 6), (0, 0), (2, 9), (3, 9), (2, 10), (3, 10)] {
+        mask.set_at(USizeVec2::new(x, y), true);
     }
-    mask.set(at(0, 0), true);
-    // A hit whose entire 5x5 is masked: the window widens to the first ring with an unmasked
-    // pixel. For (9, 2) that is reach 3, rows y −1 to 5 (−1 clamped to 0) and columns x 6 to 12
-    // (12 clamped to 11). Its unmasked pixels are x = 6 of the top row (6) and of rows 0 to 4
-    // (6, 18, 30, 42, 54), and the bottom row y = 5 (66 to 71, then 71 again for x = 12): 13
-    // values, 6, 6, 18, 30, 42, 54, 66, 67, 68, 69, 70, 71, 71, whose median, the 7th, is 66.
     for y in 0..5 {
         for x in 7..12 {
-            mask.set(at(x, y), true);
+            mask.set_at(USizeVec2::new(x, y), true);
         }
     }
-
-    let sky = 0.5;
-    let want = repair_via_snapshot(&pixels, &mask, sky);
-    let local = PixelBgSource::Flat(PixelBg {
-        local: LocalBg { sky, noise: 1.0 },
-        flat_gain: 1.0,
-    });
-    let repair = |pixels: &Buffer2<f32>, mask: &BitBuffer2| {
-        let mut got = pixels.clone();
-        PixelRepair {
-            flagged: mask,
+    let repair = |flagged: &BitBuffer2| {
+        let mut repaired = pixels.clone();
+        let replacements = PixelRepair {
+            view: MosaicView {
+                data: &pixels,
+                cfa_type: CfaType::Mono,
+                lattice: Lattice { size, step: 1 },
+                noise: NoiseModel::Sky { pedestal: 0.0 },
+                bgs: PixelBgs {
+                    mesh: &mesh,
+                    flat_gain: None,
+                },
+            },
+            flagged,
             unread: None,
-            local,
         }
-        .apply(
-            &mut got,
-            &mut Buffer2::default(),
-            &PerWorker::new(WindowScratch::default),
-        );
-        got
+        .replacements();
+        for Replacement { pos, value } in replacements {
+            assert_ne!(value, pixels[size.idx_of(pos)], "{pos:?} is unchanged");
+            repaired[size.idx_of(pos)] = value;
+        }
+        repaired
     };
-
-    let got = repair(&pixels, &mask);
-    assert_eq!(got, want);
-    assert_eq!(got[at(9, 2)], 66.0);
-    assert_ne!(got[at(6, 6)], pixels[at(6, 6)]);
+    let got = repair(&mask);
+    let expected = reference::repaired(&pixels, 1, |_| false, |at| mask.get_at(at), |_| 0.5);
+    assert_eq!(got, expected);
+    assert_eq!(got[(9, 2)], 66.0);
 
     let mut everything = BitBuffer2::new_default(size);
     everything.fill(true);
-    let got = repair(&pixels, &everything);
-    assert!(got.pixels().iter().all(|&value| value == sky), "{got:?}");
+    assert_eq!(repair(&everything), sky);
+}
+
+/// The detector finds and leaves what [`reference::clean`] does, bit for bit, which takes every
+/// figure at every pixel of every pass: on a mono plane and on a mosaic, over more rows than a band
+/// and a width no block divides, with a sharp star, a wide one, one saturated and a pixel of no
+/// measurement, and hits of one pixel to sixteen, on the corner, along an edge, across two bands and
+/// beside a star. The second pass finds more, the middles of the larger hits, and none is left for
+/// the last.
+#[test]
+fn the_detector_finds_what_the_whole_planes_do() {
+    let size = USize2::new(101, 90);
+    let stars = [
+        (Vec2::new(20.0, 70.3), 1.0, 0.8),
+        (Vec2::new(60.4, 31.0), 1.9, 0.5),
+        (Vec2::new(80.0, 66.0), 1.6, 9.0),
+    ];
+    let hits: [((usize, usize), usize); 9] = [
+        ((0, 0), 1),
+        ((10, 10), 1),
+        ((40, 50), 3),
+        ((75, 16), 4),
+        ((30, 30), 4),
+        ((99, 40), 2),
+        ((85, 12), 2),
+        ((63, 33), 1),
+        ((50, 89), 1),
+    ];
+    for cfa_type in [
+        CfaType::Mono,
+        CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
+    ] {
+        let mut rng = TestRng::new(23);
+        let mut plane = Buffer2::from_fn(size, |at| {
+            let light: f32 = stars
+                .iter()
+                .map(|&(centre, sigma, peak): &(Vec2, f32, f32)| {
+                    let distance = Vec2::new(at.x as f32, at.y as f32).distance_squared(centre);
+                    peak * (-distance / (2.0 * sigma * sigma)).libm_exp()
+                })
+                .sum();
+            let sky = 0.1 + 0.05 * cfa_type.slot_at(at) as f32;
+            (sky + light + 0.01 * rng.next_gaussian_f32()).min(1.0)
+        });
+        for ((x, y), side) in hits {
+            for at_y in y..y + side {
+                for at_x in x..x + side {
+                    plane[(at_x, at_y)] = 0.9;
+                }
+            }
+        }
+        plane[(50, 60)] = 0.0;
+        let flags = PixelFlags::from_fn(size, |idx| match plane[idx] {
+            0.0 => QualityFlags::NO_DATA,
+            1.0 => QualityFlags::SATURATED,
+            _ => QualityFlags::default(),
+        });
+        let mut image = cfa_from_plane(plane, cfa_type);
+        image.set_flags(flags);
+
+        let mut before = 0;
+        for max_iterations in [1, 2, 4] {
+            let config = CosmicRayConfig {
+                max_iterations,
+                ..Default::default()
+            };
+            let expected = reference::clean(&image, &config);
+            let mut cleaned = image.clone();
+            let count = reject(&mut cleaned, &config).unwrap();
+            let cosmic = |idx: usize| {
+                let flags = cleaned.flags().unwrap();
+                flags.at(idx).intersects(QualityFlags::COSMIC_RAY)
+            };
+            let differ: Vec<USizeVec2> = (0..size.pixel_count())
+                .filter(|&idx| cosmic(idx) != expected.found[idx])
+                .map(|idx| size.point_of(idx))
+                .collect();
+            assert!(
+                differ.is_empty(),
+                "{cfa_type:?}, {max_iterations}: {differ:?}"
+            );
+            assert_eq!(bits(cleaned.data().pixels()), bits(expected.data.pixels()));
+            assert!(
+                count > before || max_iterations == 4,
+                "{cfa_type:?}, {max_iterations}"
+            );
+            before = count;
+        }
+    }
 }
 
 /// Each field at the edge of what the detector can run with: the default passes, and every row
@@ -530,68 +627,6 @@ fn a_faint_hit_on_a_gradient_is_caught() {
     );
 }
 
-/// The growth is astroscrappy's: the box about every hit, kept where `S' > detection_sigma`, then
-/// the box about that, kept where `S' > detection_sigma·growth_fraction`, with no contrast test on
-/// either. On an 8×3 frame with `detection_sigma` 5, `growth_fraction` 0.3 (so 1.5) and
-/// `contrast_limit` 5, row 1 holds the hit P at x = 2 (S' 10, no fine structure), A at x = 3 (S' 6,
-/// but fine structure 10 σ, so it fails the contrast), B at x = 4 and C at x = 5 (S' 2 each), and E
-/// at x = 0 (S' 6, fine structure 10 σ, so no hit of its own); D below P has S' 2. P is the hit. A
-/// is in its box and clears `detection_sigma`: the first ring takes it, contrast or not. B is in
-/// A's box and clears 1.5, and so is D in P's: the second ring takes both. C is in no first-ring
-/// pixel's box, and E in none at all. Four pixels: P, A, B and D; a contrast test on the first
-/// ring would take two.
-#[test]
-fn the_mask_grows_in_astroscrappys_two_rings() {
-    let size = USize2::new(8, 3);
-    let at = |x: usize, y: usize| y * size.width + x;
-    let mut significance = vec![0.0f32; size.pixel_count()];
-    let mut fine = vec![0.0f32; size.pixel_count()];
-    let noise = vec![1.0f32; size.pixel_count()];
-    significance[at(2, 1)] = 10.0;
-    significance[at(3, 1)] = 6.0;
-    fine[at(3, 1)] = 10.0;
-    significance[at(4, 1)] = 2.0;
-    significance[at(5, 1)] = 2.0;
-    significance[at(0, 1)] = 6.0;
-    fine[at(0, 1)] = 10.0;
-    significance[at(2, 2)] = 2.0;
-    let cfg = CosmicRayConfig {
-        detection_sigma: 5.0,
-        growth_fraction: 0.3,
-        contrast_limit: 5.0,
-        ..CosmicRayConfig::default()
-    };
-    // Sized from a larger plane's detection, as a Bayer mosaic's later phases are: clearing to the
-    // plane at hand must leave none of the earlier plane's bits behind.
-    let mut masks = CrMasks::empty();
-    let larger = USize2::new(16, 4);
-    masks.clear_to(larger);
-    let crowded = vec![10.0f32; larger.pixel_count()];
-    let flat = vec![0.0f32; larger.pixel_count()];
-    let unit = vec![1.0f32; larger.pixel_count()];
-    let crowded = DetectionPlanes {
-        significance: &crowded,
-        fine: &flat,
-        noise: &unit,
-    };
-    assert_eq!(
-        masks.detect_and_grow(crowded, &cfg, None),
-        larger.pixel_count()
-    );
-    masks.clear_to(size);
-    let planes = DetectionPlanes {
-        significance: &significance,
-        fine: &fine,
-        noise: &noise,
-    };
-    assert_eq!(masks.detect_and_grow(planes, &cfg, None), 4);
-    let flagged: Vec<usize> = (0..size.pixel_count())
-        .filter(|&idx| masks.accumulated.get(idx))
-        .collect();
-    assert_eq!(flagged, [at(2, 1), at(3, 1), at(4, 1), at(2, 2)]);
-    assert_eq!(masks.detect_and_grow(planes, &cfg, None), 0);
-}
-
 /// Every window median is the value `median_mut` picks from the pixel's replicated window, to the
 /// bit: at each radius the detector uses, on frames narrower than one group of eight and wider,
 /// with the values `total_cmp` orders apart from the rest (NaN of both signs, both infinities,
@@ -624,7 +659,23 @@ fn window_medians_match_the_sorted_window_to_the_bit() {
             })
             .collect();
         for r in [1, 2, 3] {
-            let medians = median_window(&Buffer2::new((width, height), data.clone()), r);
+            let plane = Buffer2::new((width, height), data.clone());
+            let median = WindowMedian {
+                data: &plane,
+                lattice: Lattice { size, step: 1 },
+                radius: r as isize,
+            };
+            let mut lanes = Vec::new();
+            let medians: Vec<f32> = (0..size.pixel_count())
+                .map(|idx| {
+                    // The pixel in a lane of its own, the others elsewhere in its row.
+                    let at = size.point_of(idx);
+                    let lane = idx % LANES;
+                    let cols =
+                        array::from_fn(|other| (at.x + other + LANES * width - lane) % width);
+                    median.at(at.y, &cols, &mut lanes)[lane]
+                })
+                .collect();
             for y in 0..height {
                 for x in 0..width {
                     let mut window = Vec::new();
@@ -647,14 +698,15 @@ fn window_medians_match_the_sorted_window_to_the_bit() {
     }
 }
 
-/// A saturated star's core, a flat top with steep edges, is L.A.Cosmic's classic false positive:
-/// astroscrappy masks a saturated pixel whose 5×5 median passes a tenth of the saturation level,
-/// grown 4 pixels, and so does this pass. A star of σ 1.6 and peak 40 clipped at 0.9 has a core of
-/// 69 pixels to a radius of about 4.4, of which the same frame without its saturation flags marks
-/// 24 cosmic rays at this seed; with them none is, while a hit that saturates a single pixel 14
-/// pixels off, its 5×5 median the sky, is still found and repaired from the sky around it.
+/// A saturated star that bleeds down its column has light on two sides of the bleed alone, and
+/// steep edges, L.A.Cosmic's classic false positive: astroscrappy masks a saturated pixel whose 5×5
+/// median passes a tenth of the saturation level, grown 4 pixels, and so does this pass. A star of
+/// σ 1.6 and peak 40 clipped at 0.9 has a core of 69 pixels to a radius of about 4.4, and its bleed 7
+/// pixels either way adds 6. The same frame without its saturation flags has 6 of them marked cosmic
+/// rays; with them none is, while a hit that saturates a single pixel 14 pixels off, its 5×5 median
+/// the sky, is still found and repaired from the sky around it.
 #[test]
-fn a_clipped_star_core_is_kept_and_a_saturated_hit_is_not() {
+fn a_clipped_star_and_its_bleed_are_kept_and_a_saturated_hit_is_not() {
     let sky = Sky {
         level: 0.05,
         noise: Some(SkyNoise {
@@ -675,6 +727,9 @@ fn a_clipped_star_core_is_kept_and_a_saturated_hit_is_not() {
     .pixels;
     let hit = USizeVec2::new(44, 30);
     data[size.idx_of(hit)] = 2.0;
+    for y in 23..=37 {
+        data[size.idx_of(USizeVec2::new(30, y))] = 2.0;
+    }
     for value in data.pixels_mut() {
         *value = value.min(0.9);
     }
@@ -686,7 +741,7 @@ fn a_clipped_star_core_is_kept_and_a_saturated_hit_is_not() {
         .copied()
         .filter(|&idx| idx != size.idx_of(hit))
         .collect();
-    assert_eq!(core.len(), 69);
+    assert_eq!(core.len(), 75);
     let rejected = |data: Buffer2<f32>, flag: bool| {
         let mut image = cfa_from_plane(data, CfaType::Mono);
         if flag {
@@ -710,8 +765,8 @@ fn a_clipped_star_core_is_kept_and_a_saturated_hit_is_not() {
     let unflagged = rejected(data.clone(), false);
     assert_eq!(
         core.iter().filter(|&&idx| cosmic(&unflagged, idx)).count(),
-        24,
-        "without its flags the core is taken for a hit, or the test tells nothing"
+        6,
+        "without its flags the bleed is taken for a hit, or the test tells nothing"
     );
 
     let kept = rejected(data, true);
@@ -765,71 +820,9 @@ fn an_xtrans_mosaic_is_refused_untouched() {
         assert_eq!(image.flags().unwrap().bytes(), flags);
     }
     assert_eq!(
-        heap_bytes(&cfa, size),
+        heap_bytes(&cfa, size, 1),
         Err(CosmicRayError::XTransUnsupported)
     );
-}
-
-/// Recomputing only the rows a repair can move gives what recomputing every row gives, bit for
-/// bit: a 96² field of noise about a sky of 0.1 with stars and hits of one to nine pixels, cleaned
-/// both ways to the same samples and the same pixels found.
-#[test]
-fn the_local_recompute_is_the_full_one() {
-    use crate::calibration::cosmic_ray::mono::Recompute;
-    use crate::calibration::cosmic_ray::mono::internals::reject_recomputing;
-
-    let size = USize2::new(96, 96);
-    let sky = Sky {
-        level: 0.1,
-        noise: Some(SkyNoise {
-            sigma: 0.01,
-            seed: 23,
-        }),
-        clamp: false,
-    };
-    let stars = [(Vec2::new(20.0, 70.0), 0.8), (Vec2::new(60.0, 30.0), 0.5)];
-    let mut data = SkyField::render(
-        size,
-        sky,
-        GaussianStars {
-            sigma: 1.5,
-            peaks: &stars,
-        },
-    )
-    .pixels;
-    let mut hits = Vec::new();
-    for (centre, half) in [
-        ((10, 10), 0),
-        ((40, 50), 1),
-        ((75, 75), 1),
-        ((30, 88), 0),
-        ((85, 12), 1),
-    ] {
-        for dy in 0..=2 * half {
-            for dx in 0..=2 * half {
-                hits.push(USizeVec2::new(centre.0 + dx - half, centre.1 + dy - half));
-            }
-        }
-    }
-    for &hit in &hits {
-        data[size.idx_of(hit)] = 0.9;
-    }
-    let config = CosmicRayConfig::default();
-    let mut local = data.clone();
-    let mut full = data;
-    let found_local = reject_recomputing(&mut local, &config, Recompute::ChangedRows);
-    let found_full = reject_recomputing(&mut full, &config, Recompute::EveryRow);
-    assert!(
-        hits.iter().all(|&hit| found_full.get_at(hit)),
-        "every hit is found"
-    );
-    assert_eq!(
-        found_full.count_ones(),
-        30,
-        "the 29 hit pixels and one the growth takes"
-    );
-    assert_eq!(found_local, found_full);
-    assert_eq!(bits(&local), bits(&full));
 }
 
 /// A detector kept from frame to frame cleans each as a fresh one does, bit for bit, whatever came
@@ -873,4 +866,24 @@ fn a_kept_detector_cleans_each_frame_as_a_fresh_one_does() {
             "frame {idx}"
         );
     }
+}
+
+/// Integers under a noise of a quarter of a step, a pixel in 22 a step off: the MAD of a tile is 0,
+/// and against a noise of nothing every pixel a step up is a hit. The frame's stated quantization floors it, and none is.
+#[test]
+fn a_noise_the_steps_hide_makes_no_hits() {
+    let mut rng = TestRng::new(29);
+    let steps = Buffer2::from_fn((64, 64), |_| {
+        (100.0 + 0.25 * rng.next_gaussian_f32()).round()
+    });
+    let found = |quantization_sigma: Option<f32>| {
+        let mut image = cfa_from_plane(steps.clone(), CfaType::Mono);
+        image
+            .metadata
+            .derived
+            .set_quantization_sigma(quantization_sigma);
+        reject(&mut image, &CosmicRayConfig::default()).unwrap()
+    };
+    assert!(found(None) > 0);
+    assert_eq!(found(Some(QUANTIZATION_SIGMA_PER_STEP)), 0);
 }

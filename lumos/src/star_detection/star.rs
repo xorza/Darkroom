@@ -9,12 +9,12 @@ use crate::star_detection::roundness::Roundness;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Star {
     pub pos: DVec2,
-    /// The position's standard error, `√((σ_x² + σ_y²)/2)` in pixels: from the profile fit's
-    /// covariance `(JᵀWJ)⁻¹·χ²/(n − p)`, or from the windowed centroid's propagated pixel noise when
-    /// no fit ran or it failed.
+    /// The position's standard error, `√((σ_x² + σ_y²)/2)` in pixels, propagated from the pixels'
+    /// noise through the profile fit, or through the windowed centroid when no fit ran or it
+    /// failed; 0.05 for a clipped core, whose centre is its plateau's.
     pub pos_sigma: f64,
     /// The background-subtracted flux within a circle of 1.75 FWHM (the FWHM the detection
-    /// expected, held to the stamp's 4 to 15 px) about the star's centre, each pixel weighed by its
+    /// expected, held to the stamp's 4 to 35 px) about the star's centre, each pixel weighed by its
     /// area inside: 99.98% of a Gaussian star's, 91% of a β 2.5 Moffat's.
     pub flux: f32,
     /// The PSF's full width at half maximum in pixels, before the pixel integrated it: what the
@@ -24,19 +24,20 @@ pub struct Star {
     /// Eccentricity (0 = circular, 1 = elongated) of the same PSF; 0 for a source the moments find
     /// narrower than a pixel on both axes, 1 for one narrower on one axis alone.
     pub eccentricity: f32,
-    /// The signal-to-noise ratio of [`Self::flux`] by the CCD equation, its background noise
-    /// summed over the aperture's area.
+    /// The signal-to-noise ratio of [`Self::flux`] by the CCD equation: the sky's noise summed over
+    /// the aperture's area, as far as a demosaic correlates it, and the star's own photons where
+    /// the gain is known.
     pub snr: f32,
     /// Peak pixel value above the sky.
     pub peak: f32,
-    /// Whether the peak pixel reached the saturation level, which makes its centroid and flux
-    /// unreliable.
+    /// Whether a pixel of the star's core reached the saturation level: its flux and shape are
+    /// the clip's, and its position the centre of the plateau.
     pub saturated: bool,
     /// Sharpness: the star's own peak, at its centre pixel, over the 3 × 3 core's flux about it.
     /// A cosmic ray, a single pixel, reads near 1; a star spreads its light, 0.14 for a centred
     /// Gaussian of FWHM 4.
     pub sharpness: f32,
-    /// The DAOFIND roundness metrics.
+    /// The DAOFIND roundness metrics; 0 for a clipped core that fills their cutout, which has none.
     pub roundness: Roundness,
 }
 

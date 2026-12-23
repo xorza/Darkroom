@@ -11,6 +11,7 @@ const PARAMS: MeshParams = MeshParams {
     tile_size: 32,
     sigma_clip_max_iterations: 2,
     median_filter: MedianFilter::Apply,
+    noise_floor: 0.0,
 };
 
 /// The σ plane is held to the tiles' range and the sky is not: four tile rows of σ 1, 1, 1, 4

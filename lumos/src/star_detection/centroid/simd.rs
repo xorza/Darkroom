@@ -7,7 +7,8 @@
 //! Jacobian row are the weighted sums over the nodes, `wᵢ·wⱼ` fused into each, in the order
 //! [`PixelQuadrature::integrate`] sums them. Both kernels take the residual from that one
 //! evaluation, so the χ² the step test reads and the one the normal equations carry agree; the χ²
-//! kernel leaves the Jacobian unused and the compiler drops it.
+//! kernel leaves the Jacobian unused and the compiler drops it, and so does the one that writes the
+//! model out.
 //!
 //! An unweighted fit is a fit at unit weight without the multiplies: `fma(1·j, j, h)` and
 //! `fma(j, j, h)` are one value. The last, partial vector pads samples and weights with zeros, so
@@ -146,6 +147,42 @@ impl<M: BatchModel<N>, const N: usize> Kernel for Chi2Kernel<'_, M, N> {
     }
 }
 
+/// The model at each of `data`'s positions, into `out`.
+#[derive(Debug)]
+pub(super) struct EvaluateKernel<'a, M, const N: usize> {
+    pub(super) model: M,
+    pub(super) data: FitData<'a>,
+    pub(super) quadrature: &'a PixelQuadrature,
+    pub(super) out: &'a mut [f64],
+}
+
+impl<M: BatchModel<N>, const N: usize> Kernel for EvaluateKernel<'_, M, N> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<S: Isa>(self, isa: S) {
+        let Self {
+            model,
+            data,
+            quadrature,
+            out,
+        } = self;
+        assert_eq!(out.len(), data.x.len());
+        let profile = model.profile(isa);
+        let nodes = PixelNodes::splat(isa, quadrature);
+        let xs = data.x.chunks(F64_LANES);
+        let ys = data.y.chunks(F64_LANES);
+        for ((x, y), out) in xs.zip(ys).zip(out.chunks_mut(F64_LANES)) {
+            let at = [isa.load_f64_partial(x), isa.load_f64_partial(y)];
+            let values = nodes
+                .integrate::<S, _, N>(isa, profile, at)
+                .value
+                .to_array();
+            out.copy_from_slice(&values[..out.len()]);
+        }
+    }
+}
+
 trait LaneSink<S: Isa> {
     fn sample(&mut self, isa: S, lanes: Lanes<S::F64>, weight: Option<S::F64>);
 
@@ -278,7 +315,9 @@ pub(crate) mod internals {
     use crate::math::lm_controller::NormalEquations;
     use crate::math::pixel_quadrature::PixelQuadrature;
     use crate::star_detection::centroid::profile_problem::FitData;
-    use crate::star_detection::centroid::simd::{BatchModel, Chi2Kernel, NormalEquationsKernel};
+    use crate::star_detection::centroid::simd::{
+        BatchModel, Chi2Kernel, EvaluateKernel, NormalEquationsKernel,
+    };
     use simd::IsaTier;
 
     fn bits<const N: usize>(equations: &NormalEquations<N>) -> Vec<u64> {
@@ -305,6 +344,23 @@ pub(crate) mod internals {
         let ones = [1.0; 16];
         let weights: Vec<f64> = (0..16).map(|i| 0.5 + f64::from(i % 5) * 0.37).collect();
         for n in 9..=16 {
+            let evaluated = |tier: IsaTier| {
+                let mut out = vec![0.0; n];
+                tier.run(EvaluateKernel {
+                    model,
+                    data: prefix(stamp, n, None),
+                    quadrature,
+                    out: &mut out,
+                });
+                out.into_iter().map(f64::to_bits).collect::<Vec<_>>()
+            };
+            for tier in IsaTier::supported() {
+                assert_eq!(
+                    evaluated(tier),
+                    evaluated(IsaTier::portable()),
+                    "{tier} n={n}"
+                );
+            }
             let portable = |data| {
                 IsaTier::portable().run(NormalEquationsKernel {
                     model,

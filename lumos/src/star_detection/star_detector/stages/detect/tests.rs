@@ -191,7 +191,7 @@ fn rectangles(size: USize2, rects: &[Rect]) -> Rectangles {
 
 /// Which regions survive the area and edge filters, each at its bound. Both area bounds apply
 /// after deblending, so a component too large is kept as the pieces that fit. The edge margin
-/// admits a box that starts at it or ends at `size − margin` (boxes are half-open).
+/// admits a peak on it, from `margin` to `size − margin − 1`, however far its box reaches.
 #[test]
 fn region_filter_bounds() {
     let size = USize2::new(64, 64);
@@ -231,29 +231,29 @@ fn region_filter_bounds() {
                 max: (15, 27),
                 peaks: &[(13, 22)],
             },
-            // Starts at x = 10, the margin: kept.
+            // Peaks at x = 10, the margin, in a box from 8: kept.
             Rect {
-                min: (10, 30),
-                max: (13, 32),
-                peaks: &[(11, 30)],
+                min: (8, 30),
+                max: (12, 32),
+                peaks: &[(10, 30)],
             },
-            // Starts at x = 9: dropped.
+            // Peaks at x = 9: dropped.
             Rect {
-                min: (9, 35),
+                min: (8, 35),
                 max: (12, 37),
-                peaks: &[(10, 35)],
+                peaks: &[(9, 35)],
             },
-            // Ends at x = 54 = 64 − 10: kept.
+            // Peaks at x = 53 = 64 − 10 − 1: kept.
             Rect {
-                min: (51, 40),
-                max: (54, 42),
-                peaks: &[(52, 40)],
+                min: (52, 40),
+                max: (56, 42),
+                peaks: &[(53, 40)],
             },
-            // Ends at x = 55: dropped.
+            // Peaks at x = 54: dropped.
             Rect {
                 min: (52, 45),
-                max: (55, 47),
-                peaks: &[(53, 45)],
+                max: (56, 47),
+                peaks: &[(54, 45)],
             },
             // Area 30 > max, two peaks that split it into 15s: both kept.
             Rect {
@@ -285,7 +285,7 @@ fn region_filter_bounds() {
     kept.sort_unstable();
     assert_eq!(
         kept,
-        [(11, 30), (21, 49), (28, 49), (32, 12), (41, 13), (52, 40)]
+        [(10, 30), (21, 49), (28, 49), (32, 12), (41, 13), (53, 40)]
     );
     // Both two-peak components split, though neither piece of the area-8 one survived.
     assert_eq!(result.deblended_components, 2);

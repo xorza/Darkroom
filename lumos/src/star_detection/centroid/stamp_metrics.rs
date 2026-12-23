@@ -2,9 +2,10 @@
 
 use crate::star_detection::centroid::circular_aperture::CircularAperture;
 use crate::star_detection::centroid::covariance::Cov2;
-use crate::star_detection::centroid::stamp::{MAX_STAMP_PIXELS, StampAt};
+use crate::star_detection::centroid::stamp::StampAt;
 use crate::star_detection::centroid::star_noise::StarNoise;
-use crate::star_detection::roundness::{Roundness, RoundnessStamp};
+use crate::star_detection::roundness;
+use crate::star_detection::roundness::Roundness;
 
 /// What a star's metrics are measured against: the local sky the residual still carries, the noise
 /// of the star's pixels, and how many samples measured the sky, when an annulus did.
@@ -24,7 +25,9 @@ pub(super) struct StampMetrics<'a> {
     pub(super) peak: f32,
     pub(super) snr: f32,
     pub(super) sharpness: f32,
-    pub(super) roundness: Roundness,
+    /// `None` where a marginal has no height, as DAOFIND rejects a source, and as a clipped core
+    /// that fills the cutout reads.
+    pub(super) roundness: Option<Roundness>,
     stamp: StampAt<'a>,
     offset: f32,
     plain: Cov2,
@@ -34,8 +37,8 @@ impl<'a> StampMetrics<'a> {
     /// The metrics over `stamp` against `bg`, the roundness against a PSF of `psf_sigma`, the flux
     /// and SNR over a circle of `aperture` pixels about the star's centre, each pixel weighed by its
     /// exact area inside ([`CircularAperture`]), and the pixels the SNR counts their sum. `None`
-    /// when the stamp leaves the frame or holds no star: no net or positive light, a non-finite
-    /// flux or SNR, or a marginal with no height.
+    /// when the stamp leaves the frame or holds no star: no net or positive light, or a non-finite
+    /// flux or SNR.
     pub(super) fn measure(
         stamp: StampAt<'a>,
         psf_sigma: f64,
@@ -66,15 +69,12 @@ impl<'a> StampMetrics<'a> {
         let mut sum_x2 = 0.0f64;
         let mut sum_y2 = 0.0f64;
         let mut sum_xy = 0.0f64;
-        let stamp_size = 2 * stamp_radius + 1;
-        let mut values = [0.0f64; MAX_STAMP_PIXELS];
 
         for (my, y) in (centre.y - stamp_radius..=centre.y + stamp_radius).enumerate() {
             let px_row = residual.row(y);
             let ady = my.abs_diff(stamp_radius);
             for (mx, x) in (centre.x - stamp_radius..=centre.x + stamp_radius).enumerate() {
                 let signal = f64::from(px_row[x] - offset);
-                values[my * stamp_size + mx] = signal;
                 let value = signal.max(0.0);
                 let overlap = circle.overlap(x as f64, y as f64);
                 flux += overlap * signal;
@@ -97,24 +97,26 @@ impl<'a> StampMetrics<'a> {
             return None;
         }
 
-        let npix = stamp_size * stamp_size;
         let snr = bg.noise.snr(flux, area, bg.sky_samples);
         if !flux.is_finite() || !snr.is_finite() {
             return None;
         }
         // The star's own peak, at its centre pixel: the brightest pixel may be a companion's,
         // and its sharpness then reads 1.
-        let peak = values[stamp_radius * stamp_size + stamp_radius];
+        let peak = f64::from(residual.row(centre.y)[centre.x] - offset);
         let sharpness = if core_flux > 0.0 {
             (peak / core_flux).clamp(0.0, 1.0) as f32
         } else {
             1.0
         };
-        let roundness = Roundness::measure(RoundnessStamp {
-            values: &values[..npix],
-            radius: stamp_radius,
-            psf_sigma,
-        })?;
+        debug_assert!(
+            roundness::cutout_radius(psf_sigma) <= stamp_radius,
+            "a stamp of radius {stamp_radius} holds no cutout for σ {psf_sigma}"
+        );
+        let roundness = Roundness::measure(psf_sigma, |dx, dy| {
+            let row = residual.row(centre.y.strict_add_signed(dy));
+            f64::from(row[centre.x.strict_add_signed(dx)] - offset)
+        });
 
         Some(Self {
             flux: flux as f32,

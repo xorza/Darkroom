@@ -10,7 +10,7 @@ use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::{CaptureConditions, SensorSetting};
 use crate::frame::frame_facts::FrameFacts;
 use crate::frame::frame_quality::FrameQuality;
-use crate::frame::frame_stats::{FrameStats, SlotSpread};
+use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::decode_cache::cache_key::CacheKey;
 use crate::frame_store::decode_cache::frame_spill::{
     Commit, FrameSpill, KeptGain, PlaneDigests, SIDECAR_PIN,
@@ -39,6 +39,7 @@ use crate::image::metadata::image_provenance::{
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
+use crate::image::metadata::stack_record::StackRecord;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::io::decoder::decoder_kind::DecoderKind;
@@ -53,15 +54,6 @@ fn stats(channels: &[(f32, f32)], quantization_sigma: Option<f32>) -> Admitted {
             .map(BgSplit::of_sigma)
             .collect(),
         sky: channels.iter().map(|&(median, _)| median).collect(),
-        spread: Some(
-            channels
-                .iter()
-                .map(|&(_, mad)| SlotSpread {
-                    sigma: 2.0 * mad,
-                    samples: 4096,
-                })
-                .collect(),
-        ),
         quantization_sigma,
         electrons_per_unit: Some(2.5),
     };
@@ -96,6 +88,7 @@ fn stats(channels: &[(f32, f32)], quantization_sigma: Option<f32>) -> Admitted {
                 dark: 23.0,
             }),
         }),
+        photosite_shares: Some([0.25, 0.5, 0.125]),
     };
     Admitted { stats, facts }
 }
@@ -137,12 +130,18 @@ fn metadata() -> ImageMetadata {
             dec_deg: Some(-5.39),
             pixel_size_x: Some(3.76),
             pixel_size_y: Some(3.76),
+            stack: Some(StackRecord {
+                frame_count: 12,
+                total_exposure_s: Some(3600.0),
+                end_mjd: Some(61_042.25),
+            }),
         },
         derived: DerivedFacts::builder()
             .provenance(ImageProvenance {
                 source: SourceProvenance::Fits(FitsTransferProvenance {
                     bscale: 1.0,
                     bzero: 32768.0,
+                    pedestal: 100.0,
                     hdu: FitsHduProvenance {
                         idx: 1,
                         extname: Some("SCI".to_owned()),
@@ -184,6 +183,7 @@ fn metadata() -> ImageMetadata {
                 ],
                 sky: [0.1, 0.2, 0.3],
                 quantization_sigma: Some(4.4e-6),
+                photosite_shares: [0.25, 0.5, 0.25],
             }))
             .saturation_flagged(true)
             .calibration(CalibrationState {
@@ -207,15 +207,19 @@ fn frame(flags: Option<FlagCounts>, admitted: &Admitted) -> StoredFrame {
             metadata: metadata(),
             desc: PlanarDesc::new((4, 3), ChannelLayout::Mono),
             channels: ArrayVec::new(),
-            flags: flags.map(|counts| StoredFlags {
-                plane: StoredPlane::Memory(Buffer2::new_default((4, 3))),
-                counts,
+            flags: flags.map(|counts| {
+                Box::new(StoredFlags {
+                    plane: StoredPlane::Memory(Buffer2::new_default((4, 3))),
+                    counts,
+                })
             }),
             flat_gain: None,
         },
         samples: None,
         quality: FrameQuality::None,
         admitted: admitted.clone(),
+        norm: None,
+        median_fwhm: None,
     }
 }
 
@@ -235,6 +239,7 @@ const fn key(decode_version: u64) -> CacheKey {
         decoder: DecoderKind::Cfa,
         decode_version,
         options: 11,
+        sample_limit: 13,
     }
 }
 

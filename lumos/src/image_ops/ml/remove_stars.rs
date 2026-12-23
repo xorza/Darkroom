@@ -25,24 +25,18 @@ pub struct StarRemovalResult {
 #[derive(Debug)]
 pub struct RemoveStars {
     pub model: OnnxModel,
-    /// Tile stride in px (overlap = 512 − stride), in `1..=384`: a wider stride would leave bands
-    /// that only the feathered edges of tiles cover.
-    pub stride: usize,
 }
 
 impl RemoveStars {
     pub const fn new(model: OnnxModel) -> Self {
-        Self {
-            model,
-            stride: OnnxModel::DEFAULT_STRIDE,
-        }
+        Self { model }
     }
 
     /// Replace `image` with the starless layer, discarding the stars. Skips the whole-image
     /// unscreen pass [`split`](Self::split) needs. A run cancelled through `cancel` returns
     /// [`MlError::Cancelled`] and leaves `image` partly starless.
     pub fn apply(&mut self, image: &mut LinearImage, cancel: &CancelToken) -> Result<(), MlError> {
-        self.model.run(image, self.stride, cancel)
+        self.model.run(image, cancel)
     }
 
     /// Both layers: the starless image and the stars unscreened out of it.
@@ -66,8 +60,7 @@ impl RemoveStars {
             image.metadata.clone(),
         );
         starless.set_flat_gain(image.flat_gain().cloned());
-        self.model
-            .run_into(&image, &mut starless, self.stride, cancel)?;
+        self.model.run_into(&image, &mut starless, cancel)?;
         build_stars(&mut image, &starless);
         Ok(StarRemovalResult {
             starless,

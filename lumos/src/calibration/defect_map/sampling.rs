@@ -51,8 +51,8 @@ pub(super) fn color_sample_idxs(
     target_color: usize,
 ) -> Vec<usize> {
     debug_assert!(
-        size.width > 0 && size.height > 0,
-        "color sampling needs non-zero dimensions"
+        size.pixel_count() > 0,
+        "color sampling needs pixels, not {size}"
     );
 
     let period = cfa_type.period();

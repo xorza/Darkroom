@@ -7,7 +7,7 @@ use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::image_provenance::{DemosaicProvenance, ImageProvenance, RowOrder};
 use crate::image::metadata::mosaic_noise::MosaicNoise;
-use crate::image::metadata::sample_domain::{SampleDomain, ScaleOrigin};
+use crate::image::metadata::sample_domain::SampleDomain;
 
 /// What the pipeline knows of an image's samples beyond the source's header. A decoder states
 /// them; a step that changes the samples moves them by one of the named transitions.
@@ -36,6 +36,8 @@ pub struct DerivedFacts {
     /// level, and calibration (before it moves the samples) flag them; otherwise a consumer tests
     /// against [`Self::unflagged_saturation`].
     saturation_flagged: bool,
+    /// Whether the source names no color pattern and was taken as mono for that alone.
+    pattern_inferred: bool,
     /// The parts of the signal calibration removed, guarding against removing a part twice.
     /// Travels with the frame through demosaic.
     calibration: CalibrationState,
@@ -73,6 +75,11 @@ impl DerivedFactsBuilder {
 
     pub(crate) const fn saturation_flagged(mut self, flagged: bool) -> Self {
         self.facts.saturation_flagged = flagged;
+        self
+    }
+
+    pub(crate) const fn pattern_inferred(mut self, inferred: bool) -> Self {
+        self.facts.pattern_inferred = inferred;
         self
     }
 
@@ -147,6 +154,15 @@ impl DerivedFacts {
         self.saturation_flagged = true;
     }
 
+    pub const fn pattern_inferred(&self) -> bool {
+        self.pattern_inferred
+    }
+
+    /// The source of the samples named no pattern, and the frame was taken as mono.
+    pub(crate) const fn mark_pattern_inferred(&mut self) {
+        self.pattern_inferred = true;
+    }
+
     pub const fn calibration(&self) -> CalibrationState {
         self.calibration
     }
@@ -197,15 +213,6 @@ impl DerivedFacts {
         self.provenance
             .as_ref()
             .map(|provenance| provenance.row_order)
-    }
-
-    /// The ADU one unit of these samples is worth. Only a declared scale says it; an assumed one
-    /// is a guess.
-    pub(crate) fn adu_per_unit(&self) -> Option<f64> {
-        self.domain
-            .as_ref()
-            .filter(|domain| domain.origin == ScaleOrigin::Declared)
-            .map(|domain| domain.scale)
     }
 
     /// Whether these samples came out of a demosaic and so carry its interpolation artifacts. A
@@ -278,6 +285,7 @@ mod tests {
             }; 3],
             sky: [0.1; 3],
             quantization_sigma: Some(1e-5),
+            photosite_shares: [0.25, 0.5, 0.25],
         };
         let decoded = DerivedFacts {
             quantization_sigma: Some(2e-5),

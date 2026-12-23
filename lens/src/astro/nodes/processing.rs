@@ -5,15 +5,15 @@ use std::{fmt, mem};
 
 use common::Introspect;
 use lumos::{
-    BgMode, Denoise, ExtractBg, Hdr, LinearImage, LocalContrast, NeutralizeBg, OpError, Scnr,
-    ScnrProtection, Stretch,
+    AutoStretch, BgMode, ColorBalance, Denoise, ExtractBg, Hdr, LinearImage, LocalContrast,
+    NeutralizeBg, OpError, Scnr, ScnrProtection, Stretch,
 };
 use scenarium::{
     Func, FuncBuilder, FuncId, FuncLambda, Invocation, LibraryBuilder, OutputDecl, async_lambda,
 };
 
 use crate::astro::config::preset::Preset;
-use crate::astro::config::processing::StretchMethodChoice;
+use crate::astro::config::processing::ColorBalanceKnobs;
 use crate::astro::nodes::runtime;
 use crate::config_node::{FieldInputs, declare_fields};
 use crate::image::{IMAGE_DATA_TYPE, Image};
@@ -23,12 +23,13 @@ const AUTO_STRETCH_FUNC_ID: FuncId = FuncId::literal("c15248e0-006a-4a4a-9aae-b1
 const EXTRACT_BG_FUNC_ID: FuncId = FuncId::literal("e27c2a02-ec2a-4c6d-afea-60d1276ff8e1");
 const DENOISE_FUNC_ID: FuncId = FuncId::literal("61c17dfa-8369-446b-b6e7-d91d62d344ee");
 const SCNR_FUNC_ID: FuncId = FuncId::literal("ef0c2661-8553-4302-9251-95b2d383af19");
+const COLOR_BALANCE_FUNC_ID: FuncId = FuncId::literal("f6b2434f-d654-478b-91c9-f2a71e94fdcb");
 const NEUTRALIZE_BG_FUNC_ID: FuncId = FuncId::literal("5a8c9043-61ca-4a5a-8e55-ce27c804e84b");
 const HDR_COMPRESSION_FUNC_ID: FuncId = FuncId::literal("300a2ec5-0ccd-47ec-b282-030eea41441c");
 const LOCAL_CONTRAST_FUNC_ID: FuncId = FuncId::literal("6a28b732-2704-454b-8afd-0a91d385458a");
 
 pub(crate) fn register(library: &mut LibraryBuilder) {
-    library.add(preset_func::<StretchMethodChoice>(
+    library.add(preset_func::<AutoStretch>(
         NodeSpec {
             id: AUTO_STRETCH_FUNC_ID,
             name: "Auto Stretch",
@@ -85,6 +86,16 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         LocalContrast::apply,
     );
     library.add(local_contrast);
+    let color_balance = fields_func::<ColorBalanceKnobs>(
+        library,
+        NodeSpec {
+            id: COLOR_BALANCE_FUNC_ID,
+            name: "Color Balance",
+            description: "Scales each channel to the camera's white balance, or by gains of your own. Runs on a linear image, before Neutralize Background.",
+        },
+        |knobs, image| ColorBalance::from(knobs).apply(image),
+    );
+    library.add(color_balance);
     library.add(
         processing_builder(
             NodeSpec {

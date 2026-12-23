@@ -115,7 +115,6 @@ fn single_star_is_one_whole_region() {
 
     let regions = deblended(&component, default_separation(), default_relative_height());
     assert_eq!(regions.len(), 1);
-    assert_eq!(regions[0].bbox, fixture.data.bbox);
     assert_eq!(regions[0].area, fixture.data.area);
     assert_eq!(regions[0].peak, USizeVec2::new(50, 50));
 }
@@ -155,7 +154,6 @@ fn two_separated_stars() {
             (USizeVec2::new(70, 50), blob_area(false)),
         ]
     );
-    assert!(regions.iter().all(|r| r.bbox.contains(r.peak)));
     assert_eq!(
         regions.iter().map(|r| r.area).sum::<usize>(),
         fixture.data.area
@@ -434,19 +432,10 @@ fn voronoi_assignment_and_its_tie() {
         regions
     };
     let regions = split(&[peak(20), peak(80)]);
-    let summary: Vec<(usize, USizeRect2)> = regions.iter().map(|r| (r.area, r.bbox)).collect();
+    let summary: Vec<(usize, USizeVec2)> = regions.iter().map(|r| (r.area, r.peak)).collect();
     assert_eq!(
         summary,
-        [
-            (
-                31,
-                USizeRect2::new(USizeVec2::new(20, 50), USizeVec2::new(51, 51))
-            ),
-            (
-                30,
-                USizeRect2::new(USizeVec2::new(51, 50), USizeVec2::new(81, 51))
-            ),
-        ]
+        [(31, USizeVec2::new(20, 50)), (30, USizeVec2::new(80, 50))]
     );
 
     for peaks in [&[][..], &[peak(80)]] {
@@ -521,7 +510,6 @@ fn fast_paths_match_the_definitions() {
         let mut regions = Vec::new();
         component.split_at(&peaks, &mut Assignment::default(), &mut regions);
         let mut areas = vec![0usize; peaks.len()];
-        let mut boxes = vec![USizeRect2::empty(); peaks.len()];
         for pixel in component.pixels() {
             let nearest = (0..peaks.len())
                 .min_by_key(|&i| {
@@ -533,17 +521,16 @@ fn fast_paths_match_the_definitions() {
                 })
                 .expect("peaks");
             areas[nearest] += 1;
-            boxes[nearest].include(pixel.pos());
         }
-        let expected_regions: Vec<(USizeVec2, usize, USizeRect2)> = peaks
+        let expected_regions: Vec<(USizeVec2, usize)> = peaks
             .iter()
-            .zip(areas.iter().zip(&boxes))
-            .filter(|(_, (area, _))| **area > 0)
-            .map(|(peak, (&area, &bbox))| (peak.pos(), area, bbox))
+            .zip(&areas)
+            .filter(|(_, area)| **area > 0)
+            .map(|(peak, &area)| (peak.pos(), area))
             .collect();
-        let got: Vec<(USizeVec2, usize, USizeRect2)> = regions
+        let got: Vec<(USizeVec2, usize)> = regions
             .iter()
-            .map(|region| (region.peak, region.area, region.bbox))
+            .map(|region| (region.peak, region.area))
             .collect();
         if peaks.len() > 1 {
             assert_eq!(got, expected_regions, "seed {seed}: {} peaks", peaks.len());

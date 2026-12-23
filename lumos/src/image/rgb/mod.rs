@@ -1,5 +1,7 @@
 //! A simple RGB color as three `f32` channel values.
 
+use imaginarium::LUMA_WEIGHTS;
+
 /// An RGB color: three `f32` channel values. A small value type for per-pixel color work.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Rgb {
@@ -21,6 +23,13 @@ impl Rgb {
         (self.r + self.g + self.b) * (1.0 / 3.0)
     }
 
+    /// The Rec. 709 luma of a display-domain value.
+    #[inline]
+    pub(crate) const fn luma(self) -> f32 {
+        let [r, g, b] = LUMA_WEIGHTS;
+        r * self.r + g * self.g + b * self.b
+    }
+
     #[inline]
     pub(crate) const fn scale(self, f: f32) -> Self {
         Self {
@@ -30,23 +39,25 @@ impl Rgb {
         }
     }
 
-    /// This pixel moved to the intensity `target` with its hue kept, in display range: every
-    /// channel scaled by `target / intensity`; if one would pass white, all three divided by the
-    /// largest, as clipping it would shift the hue; a channel below black clamped to 0. A pixel
-    /// with no positive intensity, or a NaN one, has no hue to keep and goes black.
+    /// This pixel moved to the intensity `target` with its hue kept, as
+    /// [`Self::scale_in_display`] does. A pixel with no positive intensity, or a NaN one, has no hue
+    /// to keep and goes black.
     #[inline]
     pub(crate) fn with_intensity(self, target: f32) -> Self {
         let intensity = self.intensity();
         if intensity.is_nan() || intensity <= 0.0 {
             return Self::ZERO;
         }
-        let scaled = self.scale(target / intensity);
+        self.scale_in_display(target / intensity)
+    }
+
+    /// Every channel times `f`, in display range: if one would pass white, all three are divided by
+    /// the largest, as clipping it would shift the hue, and a channel below black is clamped to 0.
+    #[inline]
+    pub(crate) fn scale_in_display(self, f: f32) -> Self {
+        let scaled = self.scale(f);
         let max = scaled.r.max(scaled.g).max(scaled.b);
-        let capped = if max > 1.0 {
-            scaled.scale(1.0 / max)
-        } else {
-            scaled
-        };
+        let capped = scaled.scale(if max > 1.0 { 1.0 / max } else { 1.0 });
         Self {
             r: capped.r.max(0.0),
             g: capped.g.max(0.0),

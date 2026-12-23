@@ -23,7 +23,7 @@ bytemuck = { workspace = true, features = ["derive"] }
 common = { workspace = true, features = ["introspect-derive"] }
 criterion = { workspace = true, optional = true, features = ["cargo_bench_support"] }
 fits-well = { workspace = true }
-glam = { workspace = true, features = ["f64", "i32", "serde", "std", "u32", "usize"] }
+glam = { workspace = true, features = ["f64", "i32", "i64", "serde", "std", "u32", "usize"] }
 imaginarium = { workspace = true }
 libraw = { workspace = true }
 # `std` adds `matrixmultiply`, `rawpointer` and `wide`, and gives the same bits.

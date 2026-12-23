@@ -3,6 +3,7 @@
 
 pub(crate) mod combine;
 pub(crate) mod small_n;
+pub(crate) mod trail_growth;
 pub(crate) mod weighting;
 
 use std::convert::Infallible;
@@ -11,9 +12,7 @@ use std::path::Path;
 use crate::combine::combiner::Combiner;
 use crate::combine::error::StackError;
 use crate::combine::normalization::Normalization;
-use crate::combine::rejection::Rejection;
 use crate::combine::stack_config::combine::Combine;
-use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::combine::stored_set::StoredSet;
@@ -77,7 +76,7 @@ pub(super) const DEFAULT_MIN_SURVIVORS: usize = 3;
 
 impl StackConfig {
     /// The σ the light preset clips at.
-    pub const LIGHT_SIGMA: f32 = 2.5;
+    pub const LIGHT_SIGMA: f32 = 3.0;
 
     /// Preset for light frames: σ-clip at [`Self::LIGHT_SIGMA`], global normalization, noise
     /// weighting. Frames of one field differ in sky level and transparency, so lights are put on
@@ -104,17 +103,12 @@ impl StackConfig {
         }
     }
 
-    /// Preset for flat frames: σ-clip σ=3.0, multiplicative normalization, equal weights.
+    /// Preset for flat frames: Winsorized σ=3.0, multiplicative normalization, equal weights. The
+    /// method is the bias-or-dark preset's, which clips few frames too, where a median has up to
+    /// π/2 of the mean's variance.
     pub const fn flat() -> Self {
-        // σ=3.0 matches the bias-or-dark preset and ccdproc's `combine` default (3σ low/high);
-        // flats are smooth, so a permissive cut only trims clear outliers.
         Self {
-            combine: Combine::RejectedMean {
-                rejection: Rejection::sigma_clip(3.0),
-                // Stricter than the default floor: σ-clip statistics on fewer than 8 smooth flats
-                // aren't worth the noise.
-                small_n: Some(SmallN::median_below(8)),
-            },
+            combine: Combine::winsorized(3.0),
             weighting: Weighting::Equal,
             normalization: Normalization::Multiplicative,
             quality: QualityPlanes::STANDARD,
@@ -168,12 +162,13 @@ impl StackConfig {
     ) -> Result<StackProduct, StackError> {
         let combiner = self.begin(paths.len())?;
         let paths: Vec<&Path> = paths.iter().map(AsRef::as_ref).collect();
-        combiner.combine(StoredSet::load::<LinearDecoder, Infallible, StackError>(
+        let set = StoredSet::load::<LinearDecoder, Infallible, StackError>(
             &paths,
             None,
             combiner.planned(),
             IngestRun::new(ingest, monitor),
-        )?)
+        )?;
+        Ok(combiner.combine(set)?.product)
     }
 
     /// Stack frames already held in memory into a single result, consuming them. Pass
@@ -194,8 +189,9 @@ impl StackConfig {
         frames: Vec<StackFrame>,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, StackError> {
-        self.begin(frames.len())?
-            .combine(StoredSet::of_images(frames, monitor)?)
+        let combiner = self.begin(frames.len())?;
+        let set = StoredSet::of_images(frames, monitor)?;
+        Ok(combiner.combine(set)?.product)
     }
 
     /// The gate of every combine: the checked configuration of one of `frame_count` frames, before

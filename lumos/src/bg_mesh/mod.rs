@@ -41,18 +41,23 @@ impl BgMesh {
         self.measured[ty * self.stats.width() + tx]
     }
 
+    /// The statistics of the tiles that measured their own, row by row.
+    pub(crate) fn measured_stats(&self) -> impl Iterator<Item = &TileStats> {
+        self.stats
+            .pixels()
+            .iter()
+            .zip(&self.measured)
+            .filter_map(|(stats, &measured)| measured.then_some(stats))
+    }
+
     /// A `BgMesh` with preallocated, unfilled buffers.
     ///
     /// `tile_size` is clamped to the image, so a small image yields a coarse, possibly single-tile
     /// grid, which the spline degenerates to a constant fill. Populated only by
     /// [`MeshWorkspace`](mesh_workspace::MeshWorkspace).
     fn new_uninit(size: USize2, tile_size: usize) -> Self {
-        debug_assert!(
-            size.width > 0 && size.height > 0 && tile_size > 0,
-            "BackgroundMesh needs non-zero dimensions and tile size, got {}x{} tile {tile_size}",
-            size.width,
-            size.height
-        );
+        debug_assert!(size.pixel_count() > 0, "a mesh needs pixels, not {size}");
+        debug_assert!(tile_size > 0, "a mesh needs a tile size");
         let tile_size = clamped_tile_size(size, tile_size);
         let cols = MeshAxis::new(size.width, tile_size);
         let rows = MeshAxis::new(size.height, tile_size);

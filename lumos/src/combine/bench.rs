@@ -11,7 +11,6 @@ use common::{MappedFile, TempDir, par};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
 
 use crate::bench::scene::{FRAME, Field, STACKED_LIGHTS};
-use crate::combine::measured_set::sample;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stored_set::StoredSet;
@@ -31,7 +30,6 @@ const SPILLED_MACHINE_BYTES: u64 = 8 << 30;
 
 pub(crate) fn atomic(c: &mut Criterion) {
     rejection::bench::atomic(c);
-    sample::bench::atomic(c);
     normalization::bench::atomic(c);
 }
 
@@ -91,6 +89,7 @@ fn set(c: &mut Criterion) {
             Combine::RejectedMean {
                 rejection,
                 small_n: None,
+                trails: None,
             },
         )
     });
@@ -167,7 +166,12 @@ impl Lights {
 /// `frames` in `tier` combined under `config`.
 fn stack(frames: Vec<StoredFrame>, tier: StorageTier, config: &StackConfig) -> StackProduct {
     let set = StoredSet::of_stage(frames, 0, tier, ProgressMonitor::unattended()).unwrap();
-    config.begin(STACKED_LIGHTS).unwrap().combine(set).unwrap()
+    config
+        .begin(STACKED_LIGHTS)
+        .unwrap()
+        .combine(set)
+        .unwrap()
+        .product
 }
 
 /// Lights written to the scratch the spilled tier holds.

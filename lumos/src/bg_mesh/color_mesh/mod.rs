@@ -44,7 +44,14 @@ struct Span {
 }
 
 impl ColorMesh {
-    pub(crate) fn measure(plane: MaskedPlane<'_>, cfa: &CfaType, tile_size: usize) -> Self {
+    /// The meshes of `plane` in tiles of `tile_size`, no tile's noise under `noise_floor`
+    /// ([`MeshParams::noise_floor`]).
+    pub(crate) fn measure(
+        plane: MaskedPlane<'_>,
+        cfa: &CfaType,
+        tile_size: usize,
+        noise_floor: f32,
+    ) -> Self {
         let MaskedPlane {
             pixels,
             mask: excluded,
@@ -54,6 +61,7 @@ impl ColorMesh {
             tile_size,
             sigma_clip_max_iterations: DEFAULT_SIGMA_CLIP_MAX_ITERATIONS,
             median_filter: MedianFilter::Apply,
+            noise_floor,
         };
         let mut colors = ArrayVec::new();
         let mut x = Vec::new();
@@ -68,6 +76,27 @@ impl ColorMesh {
             }
         }
         Self { colors, x, y }
+    }
+
+    /// No more than the noise [`Self::at`] gives any pixel of `color` in row `y`: linear between
+    /// the tile centres and past the outer ones, it is least at a centre or at an end of the row.
+    pub(crate) fn noise_floor(&self, color: usize, y: usize) -> f32 {
+        let tiles = &self.colors[color];
+        let row = self.y[y];
+        let noise = |tx: usize| {
+            let (upper, lower) = (tiles[(tx, row.lower)].noise, tiles[(tx, row.upper)].noise);
+            upper + row.fraction * (lower - upper)
+        };
+        let ends = [self.x.first(), self.x.last()].into_iter().flatten();
+        let at_ends = ends.map(|x| noise(x.lower) + x.fraction * (noise(x.upper) - noise(x.lower)));
+        let (least, greatest) = (0..tiles.width())
+            .map(noise)
+            .chain(at_ends)
+            .fold((f32::INFINITY, 0.0f32), |(least, greatest), noise| {
+                (least.min(noise), greatest.max(noise))
+            });
+        // What the roundings of two interpolations in another order can differ by.
+        (least - 8.0 * f32::EPSILON * greatest).max(0.0)
     }
 
     /// The sky and noise of `color` at `pos`, bilinear between the four nearest tile centres and

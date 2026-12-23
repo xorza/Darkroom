@@ -13,13 +13,14 @@ use crate::image::metadata::derived_facts::DerivedFacts;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::observation_header::ObservationHeader;
+use crate::image::metadata::stack_record::StackRecord;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::internals::fits::{fits_bytes, fits_refusal, load_cfa};
 use crate::io::fits::cfa;
 use crate::io::fits::error::FitsRefusal;
 use crate::io::fits::metadata::{
-    self, Bayerpat, domain_keywords, parse_sexagesimal, read_camera_white_balance, read_row_order,
+    self, domain_keywords, parse_sexagesimal, read_camera_white_balance, read_row_order,
 };
 use crate::io::load_ctx::LoadCtx;
 
@@ -31,70 +32,6 @@ fn bayer_header(bayerpat: &str, roworder: Option<&str>) -> Header {
         header.set("ROWORDER", roworder).unwrap();
     }
     header
-}
-
-fn pattern_of(header: &Header, height: usize) -> BayerPattern {
-    match Bayerpat::Required.read_cfa(header, height, None).unwrap() {
-        Some(CfaType::Mosaic(Mosaic::Bayer(pattern))) => pattern,
-        other => panic!("expected a Bayer pattern, got {other:?}"),
-    }
-}
-
-#[test]
-fn a_bottom_up_frame_flips_its_bayer_phase_only_when_its_height_is_even() {
-    // `BAYERPAT` describes the top-down image, so file row `f` holds the phase of displayed row
-    // `H - 1 - f`. H = 4: file row 0 is displayed row 3, phase 1 (the G/B row of an RGGB frame),
-    // so the file reads GB then RG, which is GBRG.
-    assert_eq!(
-        pattern_of(&bayer_header("RGGB", Some("BOTTOM-UP")), 4),
-        BayerPattern::Gbrg
-    );
-
-    // Odd H: file row 0 is displayed row H - 1, phase 0 again, so the declared pattern already
-    // describes the file. LibRaw reports 4015 for the EOS 1500D.
-    assert_eq!(
-        pattern_of(&bayer_header("RGGB", Some("BOTTOM-UP")), 4015),
-        BayerPattern::Rggb
-    );
-
-    // Top-down, or no order at all, leaves the pattern alone whatever the parity.
-    for height in [4, 5] {
-        assert_eq!(
-            pattern_of(&bayer_header("RGGB", Some("TOP-DOWN")), height),
-            BayerPattern::Rggb,
-            "top-down, height {height}"
-        );
-        assert_eq!(
-            pattern_of(&bayer_header("RGGB", None), height),
-            BayerPattern::Rggb,
-            "no ROWORDER, height {height}"
-        );
-    }
-}
-
-#[test]
-fn an_odd_bayer_row_offset_composes_with_the_row_order_flip() {
-    // `YBAYROFF` shifts the pattern's origin by a row, the same phase inversion the row-order
-    // flip applies: on an even-height bottom-up frame the two cancel, on an odd-height one only
-    // the offset acts.
-    assert_eq!(
-        pattern_of(
-            bayer_header("RGGB", Some("BOTTOM-UP"))
-                .set("YBAYROFF", 1)
-                .unwrap(),
-            4
-        ),
-        BayerPattern::Rggb
-    );
-    assert_eq!(
-        pattern_of(
-            bayer_header("RGGB", Some("BOTTOM-UP"))
-                .set("YBAYROFF", 1)
-                .unwrap(),
-            5
-        ),
-        BayerPattern::Gbrg
-    );
 }
 
 #[test]
@@ -185,17 +122,6 @@ fn a_bottom_up_mosaic_round_trips_with_its_row_order_and_phase() {
     }
 }
 
-/// The parity comes from the decoded height, never from `NAXIS2`. A tile-compressed HDU is a binary
-/// table whose `NAXIS2` counts tile rows: an fpacked frame of 4175 rows in 100-row tiles declares
-/// 42, an even count, where the image's odd height leaves the pattern as declared.
-#[test]
-fn the_bayer_parity_follows_the_decoded_height_not_naxis2() {
-    let mut header = bayer_header("RGGB", Some("BOTTOM-UP"));
-    header.set("NAXIS2", 42).unwrap();
-    assert_eq!(pattern_of(&header, 4175), BayerPattern::Rggb);
-    assert_eq!(pattern_of(&header, 4176), BayerPattern::Gbrg);
-}
-
 #[test]
 fn sexagesimal_hms_converts_to_ra_degrees() {
     let expected = (5.0 + 35.0 / 60.0 + 17.3 / 3600.0) * 15.0;
@@ -225,38 +151,17 @@ fn invalid_sexagesimal_values_are_rejected() {
     assert!(parse_sexagesimal("abc def ghi").is_none());
 }
 
-/// `BAYERPAT = 'TRUE'` says the frame is mosaiced and not in which phase: it is refused unless
-/// the load config gives the phase, which then goes through the same row-order correction a
-/// stated one does.
+/// NASA's `FLENGTH` is in metres where every camera program's keywords are in millimetres, which
+/// win where both are given.
 #[test]
-fn an_unstated_bayer_phase_comes_from_the_options_or_refuses_the_frame() {
-    let header = bayer_header("TRUE", None);
-    assert_eq!(
-        fits_refusal(Bayerpat::Required.read_cfa(&header, 4, None).unwrap_err()),
-        FitsRefusal::UnstatedBayerPhase
-    );
-    assert_eq!(
-        Bayerpat::Required
-            .read_cfa(&header, 4, Some(BayerPattern::Grbg))
-            .unwrap(),
-        Some(CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Grbg)))
-    );
-    // Bottom-up with an even height swaps GRBG's two rows: GR then BG becomes BG then GR, BGGR.
-    let bottom_up = bayer_header("TRUE", Some("BOTTOM-UP"));
-    assert_eq!(
-        Bayerpat::Required
-            .read_cfa(&bottom_up, 4, Some(BayerPattern::Grbg))
-            .unwrap(),
-        Some(CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Bggr)))
-    );
-    // A stated phase wins over the config, which only stands in for 'TRUE'.
-    let stated = bayer_header("BGGR", None);
-    assert_eq!(
-        Bayerpat::Required
-            .read_cfa(&stated, 4, Some(BayerPattern::Grbg))
-            .unwrap(),
-        Some(CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Bggr)))
-    );
+fn a_focal_length_in_metres_reads_in_millimetres() {
+    let mut header = Header::new();
+    header.set("FLENGTH", 0.8).unwrap();
+    let focal_length =
+        |header: &Header| metadata::read(header, SampleType::U16).header.focal_length;
+    assert_eq!(focal_length(&header), Some(800.0));
+    header.set("FOCALLEN", 530.0).unwrap();
+    assert_eq!(focal_length(&header), Some(530.0));
 }
 
 /// An optional keyword of the wrong type, or of a value its field cannot have, is `None`, not a
@@ -328,6 +233,8 @@ fn numeric_keywords_hold_their_ranges() {
             Field::PixelSizeY => metadata.header.pixel_size_y,
             Field::DataMax => read_data_max(header),
             Field::Saturate => read_saturate(header),
+            Field::LiveTime => metadata.header.stack.unwrap().total_exposure_s,
+            Field::StackCount => metadata.header.stack.map(|stack| stack.frame_count as f64),
             Field::Iso => metadata.header.iso.map(f64::from),
             Field::XBinning => metadata.header.xbinning.map(f64::from),
             Field::YBinning => metadata.header.ybinning.map(f64::from),
@@ -349,9 +256,11 @@ fn numeric_keywords_hold_their_ranges() {
         // A level of 0, a "not computed" placeholder, would flag every sample.
         (Field::DataMax, 0.5, 0.0),
         (Field::Saturate, 0.5, 0.0),
+        (Field::LiveTime, 0.0, -0.001),
     ];
     for (field, kept, refused) in reals {
         let mut header = Header::new();
+        header.set("STACKCNT", 2).unwrap();
         header.set(field.keywords()[0], kept).unwrap();
         assert_eq!(read(&header, field), Some(kept), "{field:?} at {kept}");
         header.set(field.keywords()[0], refused).unwrap();
@@ -362,6 +271,7 @@ fn numeric_keywords_hold_their_ranges() {
         (Field::XBinning, 1, Some(0)),
         (Field::YBinning, 1, Some(-2)),
         (Field::Offset, -5, None),
+        (Field::StackCount, 1, Some(0)),
     ];
     for (field, kept, refused) in integers {
         let mut header = Header::new();
@@ -438,6 +348,11 @@ fn every_alias_reads_into_its_field() {
             MetadataField::XBinning => integer(metadata.header.xbinning.map(i64::from)),
             MetadataField::YBinning => integer(metadata.header.ybinning.map(i64::from)),
             MetadataField::Offset => integer(metadata.header.offset.map(i64::from)),
+            MetadataField::StackCount => {
+                integer(metadata.header.stack.map(|stack| stack.frame_count as i64))
+            }
+            MetadataField::LiveTime => real(metadata.header.stack.unwrap().total_exposure_s),
+            MetadataField::EndMjd => real(metadata.header.stack.unwrap().end_mjd),
         }
     };
     let set = |header: &mut Header, field: MetadataField, keyword: &str, value: i32| {
@@ -458,9 +373,13 @@ fn every_alias_reads_into_its_field() {
                 | MetadataField::XBinning
                 | MetadataField::YBinning
                 | MetadataField::Offset
+                | MetadataField::StackCount
         ) {
             header.set(keyword, i64::from(value)).unwrap();
         } else {
+            if matches!(field, MetadataField::LiveTime | MetadataField::EndMjd) {
+                header.set("STACKCNT", 2).unwrap();
+            }
             header.set(keyword, f64::from(value)).unwrap();
         }
     };
@@ -495,6 +414,31 @@ fn every_alias_reads_into_its_field() {
     assert_eq!(written.get_real("EXPTIME").unwrap(), Some(30.0));
     assert_eq!(written.get_real("CCD-TEMP").unwrap(), Some(-10.0));
     assert_eq!(written.get_real("EXPOSURE").unwrap(), None);
+}
+
+/// A stack's record is written as `STACKCNT`, `LIVETIME` and `MJD-END` and reads back, an unknown part
+/// absent. A file that counts no frames is a single exposure, whatever its `LIVETIME`.
+#[test]
+fn a_stack_record_round_trips() {
+    for (total_exposure_s, end_mjd) in [(Some(181.0), Some(61_041.5)), (None, None)] {
+        let stack = StackRecord {
+            frame_count: 3,
+            total_exposure_s,
+            end_mjd,
+        };
+        let mut metadata = ImageMetadata::default();
+        metadata.header.stack = Some(stack);
+        let mut header = Header::new();
+        metadata::write_image(&mut header, &metadata, None).unwrap();
+        assert_eq!(header.get_integer("STACKCNT").unwrap(), Some(3));
+        assert_eq!(header.get_real("LIVETIME").unwrap(), total_exposure_s);
+        assert_eq!(header.get_real("MJD-END").unwrap(), end_mjd);
+        let read = metadata::read(&header, SampleType::F32);
+        assert_eq!(read.header.stack, Some(stack));
+    }
+    let mut single = Header::new();
+    single.set("LIVETIME", 60.0).unwrap();
+    assert_eq!(metadata::read(&single, SampleType::F32).header.stack, None);
 }
 
 /// Each part calibration removed is written as its own logical keyword, and the dark comparison
@@ -574,10 +518,8 @@ fn the_calibration_record_round_trips() {
     }
 }
 
-/// Each rule lumos holds a header to is refused as its own case: a pattern no reader knows, a
-/// Bayer type without its phase, an X-Trans row missing, short, of a digit past 2, or six rows of
-/// no layout, a white balance stated in part or of a multiplier at zero, and a domain keyword of a
-/// value its meaning does not have.
+/// Each rule lumos holds a header to is refused as its own case: a white balance stated in part or
+/// of a multiplier at zero, and a domain keyword of a value its meaning does not have.
 #[test]
 fn each_header_rule_is_refused_as_its_own_case() {
     let header = |entries: &[(&str, &str)]| {
@@ -587,67 +529,6 @@ fn each_header_rule_is_refused_as_its_own_case() {
         }
         header
     };
-    let xtrans = |rows: [&str; 6]| {
-        let mut entries = vec![("CFATYPE", "XTRANS")];
-        let names = [
-            "XTRNROW0", "XTRNROW1", "XTRNROW2", "XTRNROW3", "XTRNROW4", "XTRNROW5",
-        ];
-        entries.extend(names.into_iter().zip(rows));
-        header(&entries)
-    };
-    let valid = ["110112", "112110", "201021", "112110", "110112", "021201"];
-    assert!(metadata::read_cfa(&xtrans(valid), 6, None).is_ok());
-    let mut short = valid;
-    short[3] = "11211";
-    let mut digit = valid;
-    digit[5] = "021203";
-    for (name, read, expected) in [
-        (
-            "an unknown CFATYPE",
-            header(&[("CFATYPE", "QUAD")]),
-            FitsRefusal::CfaTypeKeyword {
-                value: "QUAD".to_owned(),
-            },
-        ),
-        (
-            "BAYER with no BAYERPAT",
-            header(&[("CFATYPE", "BAYER")]),
-            FitsRefusal::MissingBayerPattern,
-        ),
-        (
-            "a BAYERPAT of no phase",
-            header(&[("BAYERPAT", "RGBG")]),
-            FitsRefusal::BayerPattern {
-                value: "RGBG".to_owned(),
-            },
-        ),
-        (
-            "a missing X-Trans row",
-            header(&[("CFATYPE", "XTRANS")]),
-            FitsRefusal::XTransRow { row: 0 },
-        ),
-        (
-            "a short X-Trans row",
-            xtrans(short),
-            FitsRefusal::XTransRow { row: 3 },
-        ),
-        (
-            "a digit past 2",
-            xtrans(digit),
-            FitsRefusal::XTransRow { row: 5 },
-        ),
-    ] {
-        assert_eq!(
-            fits_refusal(metadata::read_cfa(&read, 6, None).unwrap_err()),
-            expected,
-            "{name}"
-        );
-    }
-    assert!(matches!(
-        fits_refusal(metadata::read_cfa(&xtrans(["111111"; 6]), 6, None).unwrap_err()),
-        FitsRefusal::XTransPattern(_)
-    ));
-
     let mut partial = Header::new();
     partial.set("LUMWBR", 2.0).unwrap();
     assert_eq!(

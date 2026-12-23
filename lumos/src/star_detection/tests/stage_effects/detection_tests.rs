@@ -108,10 +108,7 @@ fn detection_is_invariant_to_the_frames_sample_scale() {
     assert_eq!(scaled_floor, native_floor * scale);
     assert_eq!(scaled.len(), native.len());
     for (scaled, native) in scaled.iter().zip(&native) {
-        assert_eq!(
-            (scaled.peak, scaled.bbox, scaled.area),
-            (native.peak, native.bbox, native.area)
-        );
+        assert_eq!((scaled.peak, scaled.area), (native.peak, native.area));
     }
 }
 

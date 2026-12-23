@@ -87,20 +87,20 @@ fn form_triangles_full_k_equals_brute_force() {
 #[test]
 fn form_triangles_kdtree_empty() {
     let poss: Vec<DVec2> = vec![];
-    let triangles = triangles_of(&poss, 5);
+    let triangles = triangles_of(&poss);
     assert!(triangles.is_empty());
 }
 
 #[test]
 fn form_triangles_kdtree_too_few() {
     let poss = vec![DVec2::new(0.0, 0.0), DVec2::new(1.0, 1.0)];
-    let triangles = triangles_of(&poss, 5);
+    let triangles = triangles_of(&poss);
     assert!(triangles.is_empty());
 }
 
 #[test]
 fn form_triangles_kdtree_single_triangle() {
-    let triangles = triangles_of(&THREE_FOUR_FIVE, 3);
+    let triangles = triangles_of(&THREE_FOUR_FIVE);
     assert_eq!(triangles.len(), 1);
     assert_eq!(triangles[0].ratios, DVec2::new(0.6, 0.8));
 }
@@ -113,13 +113,13 @@ fn form_triangles_kdtree_all_collinear() {
         DVec2::new(2.0, 0.0),
         DVec2::new(3.0, 0.0),
     ];
-    let triangles = triangles_of(&poss, 4);
+    let triangles = triangles_of(&poss);
     assert!(triangles.is_empty());
 }
 
 #[test]
 fn form_triangles_kdtree_ratios_in_valid_range() {
-    let triangles = triangles_of(&SQUARE_AND_CENTRE, 4);
+    let triangles = triangles_of(&SQUARE_AND_CENTRE);
 
     assert!(triangles.len() >= 4);
 

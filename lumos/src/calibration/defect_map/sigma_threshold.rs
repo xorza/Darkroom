@@ -13,12 +13,13 @@ impl SigmaThreshold {
     /// 5σ. PixInsight uses 3; 5 is more conservative, with fewer false positives.
     pub const DEFAULT: Self = Self(5.0);
 
-    /// `sigma` as a threshold.
-    ///
-    /// # Errors
-    ///
-    /// [`InvalidConfigField`] when `sigma` is not finite or is below 1.
-    pub fn new(sigma: f32) -> Result<Self, InvalidConfigField> {
+    /// The threshold `sigma`. Panics when [`Self::checked`] refuses it.
+    pub fn new(sigma: f32) -> Self {
+        Self::checked(sigma).unwrap_or_else(|invalid| panic!("{invalid}"))
+    }
+
+    /// [`Self::new`], or why `sigma` is none: not finite, or below 1.
+    pub fn checked(sigma: f32) -> Result<Self, InvalidConfigField> {
         ConfigField::new("sigma_threshold", sigma)
             .finite_and("finite and at least 1", |sigma| sigma >= 1.0)?;
         Ok(Self(sigma))
@@ -43,12 +44,18 @@ mod tests {
     /// rather than clamped to 1σ, which would flag about 16 % of the sensor.
     #[test]
     fn a_threshold_is_finite_and_at_least_one_sigma() {
-        assert_eq!(SigmaThreshold::new(1.0).unwrap().get(), 1.0);
-        assert_eq!(SigmaThreshold::new(8.0).unwrap().get(), 8.0);
+        assert_eq!(SigmaThreshold::checked(1.0).unwrap().get(), 1.0);
+        assert_eq!(SigmaThreshold::new(8.0).get(), 8.0);
         for sigma in [0.999, 0.0, -5.0, f32::NAN, f32::INFINITY] {
-            let refused = SigmaThreshold::new(sigma).unwrap_err();
+            let refused = SigmaThreshold::checked(sigma).unwrap_err();
             assert_eq!(refused.field, "sigma_threshold", "{sigma}");
         }
         assert_eq!(SigmaThreshold::default().get(), 5.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "sigma_threshold")]
+    fn new_panics_on_a_refused_sigma() {
+        SigmaThreshold::new(0.999);
     }
 }

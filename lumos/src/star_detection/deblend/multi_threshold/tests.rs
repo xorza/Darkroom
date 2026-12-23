@@ -729,7 +729,7 @@ fn buffer_reuse_consistency() {
         .deblend(&component, buffers, &mut regions);
         regions
             .iter()
-            .map(|region| (region.peak, region.bbox, region.area))
+            .map(|region| (region.peak, region.area))
             .collect::<Vec<_>>()
     };
 
@@ -742,34 +742,6 @@ fn buffer_reuse_consistency() {
     assert_eq!(run(&pair, &mut shared), fresh_pair);
     assert_eq!(run(&close, &mut shared), fresh_close);
     assert_eq!(run(&pair, &mut shared), fresh_pair);
-}
-
-#[test]
-fn bbox_contains_all_peaks() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = make_test_component(
-        USize2::new(150, 100),
-        &[
-            SyntheticStar::new(Vec2::new(30.0, 30.0), 1.0, StarProfile::gaussian(2.5)),
-            SyntheticStar::new(Vec2::new(75.0, 50.0), 0.9, StarProfile::gaussian(2.5)),
-            SyntheticStar::new(Vec2::new(120.0, 70.0), 0.8, StarProfile::gaussian(2.5)),
-        ],
-    );
-
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    for candidate in &result {
-        assert!(
-            candidate.bbox.contains(candidate.peak),
-            "Candidate bbox {:?} should contain peak {:?}",
-            candidate.bbox,
-            candidate.peak
-        );
-    }
 }
 
 #[test]

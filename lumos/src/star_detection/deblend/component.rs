@@ -60,7 +60,6 @@ impl<'a> Component<'a> {
     /// The component undivided: one region with its brightest pixel as the peak.
     pub(crate) const fn whole(&self) -> Region {
         Region {
-            bbox: self.data.bbox,
             peak: self.peak.pos(),
             area: self.data.area,
         }
@@ -83,20 +82,13 @@ impl<'a> Component<'a> {
         scratch.reset(peaks, self.data.bbox);
         for pixel in self.pixels() {
             let nearest = scratch.nearest(pixel.pos(), peaks);
-            scratch.bboxes[nearest].include(pixel.pos());
             scratch.areas[nearest] += 1;
         }
-        let Assignment { bboxes, areas, .. } = scratch;
 
         let before = out.len();
-        for ((peak, &bbox), &area) in peaks.iter().zip(bboxes.iter()).zip(areas.iter()) {
+        for (peak, &area) in peaks.iter().zip(&scratch.areas) {
             if area > 0 {
-                debug_assert!(
-                    bbox.contains(peak.pos()),
-                    "assigned region must contain its peak"
-                );
                 out.push(Region {
-                    bbox,
                     peak: peak.pos(),
                     area,
                 });

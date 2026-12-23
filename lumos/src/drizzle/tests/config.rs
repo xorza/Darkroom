@@ -43,7 +43,7 @@ fn drizzle_config_invalid_parameters_return_exact_errors() {
         let invalid = config.validate().unwrap_err();
         assert_eq!((invalid.field, invalid.value), (field, value));
         assert!(matches!(
-            DrizzleAccumulator::new(&constant_image(USize2::new(2, 2), 0.0), config, 0),
+            DrizzleAccumulator::new(&constant_image(USize2::new(2, 2), 0.0), config),
             Err(DrizzleError::Config(refused)) if refused.field == field
         ));
     }

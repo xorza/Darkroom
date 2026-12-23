@@ -1,4 +1,3 @@
-use arrayvec::ArrayVec;
 use common::Buffer2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
@@ -8,7 +7,7 @@ use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::MeasuredSet;
 use crate::combine::measured_set::frame_weights::FrameWeights;
 use crate::combine::measured_set::normalized_stats::NormalizedStats;
-use crate::combine::normalization::{FrameNorm, Normalization, SlotNorm};
+use crate::combine::normalization::Normalization;
 use crate::combine::rejection::Rejection;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
@@ -16,6 +15,7 @@ use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::combine::stack_frame::internals::stack_frame;
+use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::FrameStats;
 use crate::image::linear_image::LinearImage;
@@ -30,7 +30,6 @@ fn stats(noise: &[f32]) -> FrameStats {
         medians: noise.iter().map(|_| 0.5).collect(),
         bg: noise.iter().copied().map(BgSplit::of_sigma).collect(),
         sky: noise.iter().map(|_| 0.5).collect(),
-        spread: None,
         quantization_sigma: None,
         electrons_per_unit: None,
     }
@@ -38,9 +37,8 @@ fn stats(noise: &[f32]) -> FrameStats {
 
 fn norm(gain: f32) -> FrameNorm {
     FrameNorm {
-        slots: [SlotNorm { gain, offset: 0.0 }]
-            .into_iter()
-            .collect::<ArrayVec<_, 3>>(),
+        slots: [SlotNorm::constant(gain, 0.0)].into_iter().collect(),
+        source: GainSource::Pixels,
     }
 }
 
@@ -51,15 +49,11 @@ fn norm(gain: f32) -> FrameNorm {
 #[test]
 fn noise_weights_are_inverse_variances_per_slot() {
     let mono = Slots::new(None, 1);
-    let weights = FrameWeights::resolve(
-        Weighting::Noise,
-        NormalizedStats {
-            stats: &[stats(&[1.0 / 64.0]), stats(&[1.0 / 64.0])],
-            norms: Some(&[norm(1.0), norm(2.0)]),
-            slots: mono,
-        },
-    )
-    .unwrap()
+    let weights = FrameWeights::inverse_variance(NormalizedStats {
+        stats: &[stats(&[1.0 / 64.0]), stats(&[1.0 / 64.0])],
+        norms: Some(&[norm(1.0), norm(2.0)]),
+        slots: mono,
+    })
     .unwrap();
     assert_eq!(
         (weights.weight(0, 0), weights.weight(1, 0)),
@@ -67,15 +61,11 @@ fn noise_weights_are_inverse_variances_per_slot() {
     );
 
     let rgb = Slots::new(None, 3);
-    let weights = FrameWeights::resolve(
-        Weighting::Noise,
-        NormalizedStats {
-            stats: &[stats(&[1.0 / 64.0, 1.0 / 64.0, 1.0 / 16.0])],
-            norms: None,
-            slots: rgb,
-        },
-    )
-    .unwrap()
+    let weights = FrameWeights::inverse_variance(NormalizedStats {
+        stats: &[stats(&[1.0 / 64.0, 1.0 / 64.0, 1.0 / 16.0])],
+        norms: None,
+        slots: rgb,
+    })
     .unwrap();
     assert_eq!(
         [0, 1, 2].map(|slot| weights.weight(0, slot)),
@@ -83,41 +73,83 @@ fn noise_weights_are_inverse_variances_per_slot() {
     );
 }
 
-/// Equal weighting needs no table, and a frame with no measured noise cannot be noise-weighted.
+/// A frame with no measured noise cannot be noise-weighted.
 #[test]
-fn equal_weights_and_a_noiseless_frame() {
-    let rgb = Slots::new(None, 3);
-    assert!(
-        FrameWeights::resolve(
-            Weighting::Equal,
-            NormalizedStats {
-                stats: &[],
-                norms: None,
-                slots: rgb
-            },
-        )
-        .unwrap()
-        .is_none()
-    );
-    let noiseless = FrameWeights::resolve(
-        Weighting::Noise,
-        NormalizedStats {
-            stats: &[stats(&[0.25]), stats(&[0.0])],
-            norms: None,
-            slots: Slots::new(None, 1),
-        },
-    );
+fn a_noiseless_frame_has_no_inverse_variance() {
+    let noiseless = FrameWeights::inverse_variance(NormalizedStats {
+        stats: &[stats(&[0.25]), stats(&[0.0])],
+        norms: None,
+        slots: Slots::new(None, 1),
+    });
     assert!(matches!(
         noiseless,
         Err(StackError::NoNoiseToWeigh { idx: 1 })
     ));
 }
 
+/// Point-source weights divide the noise weight by the frame's FWHM over the reference's, frame 0
+/// here: at σ 1/64 on each and FWHM 2, 4 and 1 the weights are 4096, 2048 and 8192, where noise
+/// weights are 4096 each and equal ones none. The stack of frames reading 1, 2 and 4 is their mean
+/// under 2 : 1 : 4, 20/7, over a weight plane of 14 336 that says what it is. Without the FWHM of a
+/// frame, the reference or another, the weighting names it.
+#[test]
+fn point_source_weights_follow_the_seeing() {
+    let desc = PlanarDesc::new((1, 1), ChannelLayout::Mono);
+    let mut measured = MeasuredSet::from_images(
+        [1.0, 2.0, 4.0]
+            .map(|level| LinearImage::from_interleaved(desc, vec![level]))
+            .to_vec(),
+        Normalization::None,
+    );
+    for (frame, fwhm) in measured.set.frames_mut().iter_mut().zip([2.0, 4.0, 1.0]) {
+        frame.admitted.stats.bg[0] = BgSplit::of_sigma(1.0 / 64.0);
+        frame.median_fwhm = Some(fwhm);
+    }
+    let of = |measured: &MeasuredSet, weighting| {
+        measured
+            .weights(weighting)
+            .map(|weights| weights.map(|weights| [0, 1, 2].map(|frame| weights.weight(frame, 0))))
+    };
+    assert_eq!(of(&measured, Weighting::Equal).unwrap(), None);
+    assert_eq!(of(&measured, Weighting::Noise).unwrap(), Some([4096.0; 3]));
+    assert_eq!(
+        of(&measured, Weighting::PointSource).unwrap(),
+        Some([4096.0, 2048.0, 8192.0])
+    );
+    let product = Combiner::checked(StackConfig {
+        combine: Combine::Mean,
+        weighting: Weighting::PointSource,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    })
+    .unwrap()
+    .reduce(&measured)
+    .unwrap()
+    .product;
+    assert_close!(
+        product.image.channel(0)[0],
+        20.0 / 7.0,
+        f64::from(f32::EPSILON) * 2.0
+    );
+    let weight = product.weight.expect("a light stack keeps its weight");
+    assert_eq!(weight.kind, WeightKind::PointSource);
+    assert_eq!(weight.map.channel(0)[0], 14_336.0);
+
+    for idx in [1, 0] {
+        measured.set.frames_mut()[idx].median_fwhm = None;
+        let error = of(&measured, Weighting::PointSource).unwrap_err();
+        assert!(
+            matches!(error, StackError::UnknownFwhm { idx: named } if named == idx),
+            "{error:?}"
+        );
+    }
+}
+
 /// Noise weights read a demosaiced frame's mosaic noise, which its own pixels cannot show: one
 /// pixel has no noise to measure, and weighting refuses the frames without it. Frame A reads 1
 /// with σ 1 in every channel; frame B reads 3 with σ 1, 2 and 1/2. The weights are 1/σ²: red
 /// (1 + 3)/2 = 2, green (1 + 3/4)/(1 + 1/4) = 1.4, blue (1 + 12)/(1 + 4) = 2.6. The master was
-/// made by the combine and carries no mosaic noise.
+/// made by the combine and carries no mosaic noise; its report keeps one over the shares.
 #[test]
 fn noise_weights_read_a_demosaiced_frames_mosaic_noise() {
     let desc = PlanarDesc::new((1, 1), ChannelLayout::Rgb);
@@ -130,6 +162,7 @@ fn noise_weights_read_a_demosaiced_frames_mosaic_noise() {
                 bg: sigma.map(BgSplit::of_sigma),
                 sky: [value; 3],
                 quantization_sigma: None,
+                photosite_shares: [0.25, 0.5, 0.25],
             }));
         StackFrame::from(image)
     };
@@ -156,6 +189,10 @@ fn noise_weights_read_a_demosaiced_frames_mosaic_noise() {
         );
     }
     assert_eq!(product.image.metadata.derived.mosaic_noise(), None);
+    assert_eq!(
+        product.report.combine.aperture_variance_ratio,
+        Some([4.0, 2.0, 4.0])
+    );
     assert!(matches!(
         combine(vec![frame(1.0, None), frame(3.0, None)], &config),
         Err(StackError::NoNoiseToWeigh { idx: 0 })
@@ -217,6 +254,7 @@ fn noise_weights_survive_rejection() {
         combine: Combine::RejectedMean {
             rejection: Rejection::sigma_clip(2.0),
             small_n: None,
+            trails: None,
         },
         weighting: Weighting::Noise,
         min_survivors: 2,
@@ -226,7 +264,8 @@ fn noise_weights_survive_rejection() {
     let result = Combiner::checked(config)
         .unwrap()
         .reduce(&measured)
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     assert_close!(
         result.image.channel(0)[0],
         (4096.0 * 100.0 + 90.0) / 4097.0,
@@ -235,7 +274,7 @@ fn noise_weights_survive_rejection() {
 }
 
 /// Three frames covering pixels 2 and 3 alone. Their stated medians 12, 24, 31 and MADs 2, 4, 1
-/// make frame 2 the reference and the multiplicative gains 31/12, 31/24 and 1. As combined, each
+/// make frame 2 the least noisy and the multiplicative gains 31/12, 31/24 and 1. As combined, each
 /// frame's σ is its gain times its noise, 1.4826 × MAD here — 31/6, 31/6 and 1 in units of 1.4826 —
 /// so the inverse-variance weights stand 36 : 36 : 961, out of 1033. Pixel 2 is
 /// (36·(10·31/12 + 20·31/24) + 961·30)/1033 = 30 690/1033, pixel 3 likewise 33 356/1033, and the
@@ -264,7 +303,6 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
                     .map(BgSplit::of_sigma)
                     .collect(),
                 sky: [median].into_iter().collect(),
-                spread: None,
                 quantization_sigma: None,
                 electrons_per_unit: None,
             };
@@ -280,15 +318,25 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
     ];
     for measured in &sets {
         let norms = measured.norms.as_ref().unwrap();
-        assert_eq!(norms[0].slots[0].gain, 31.0 / 12.0);
-        assert_eq!(norms[1].slots[0].gain, 31.0 / 24.0);
+        // Fitted to frame 0 and re-expressed on frame 2: a gain, its inverse and their product round
+        // once each.
+        for (norm, median) in norms.iter().zip([12.0, 24.0]) {
+            let gain = 31.0 / median;
+            assert_close!(
+                norm.slots[0].gain,
+                gain,
+                1.5 * f64::from(f32::EPSILON) * gain
+            );
+        }
         assert_eq!(norms[2].slots[0].gain, 1.0);
-        assert!(norms.iter().all(|norm| norm.slots[0].offset == 0.0));
+        assert!(
+            norms
+                .iter()
+                .all(|norm| norm.slots[0].background.mean() == 0.0)
+        );
 
         // σ, its gain, square, inverse, the sum and the quotient: 7 f32 roundings, 4ε relative.
-        let weights = FrameWeights::resolve(Weighting::Noise, measured.normalized())
-            .unwrap()
-            .unwrap();
+        let weights = FrameWeights::inverse_variance(measured.normalized()).unwrap();
         let total: f32 = (0..3).map(|frame| weights.weight(frame, 0)).sum();
         for (frame, expected) in [36.0, 36.0, 961.0].into_iter().enumerate() {
             let expected = expected / 1033.0;
@@ -309,11 +357,13 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
     let first = Combiner::checked(config)
         .unwrap()
         .reduce(&sets[0])
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     let second = Combiner::checked(config)
         .unwrap()
         .reduce(&sets[1])
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     assert_eq!(
         first.image.channel(0).pixels(),
         second.image.channel(0).pixels()

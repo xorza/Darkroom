@@ -3,11 +3,8 @@
 //! Two planes that always travel together: how much of an output pixel had real source support,
 //! and how confident the interpolation was there. A warp is the usual producer. A frame nothing
 //! interpolated has whole support and unit confidence wherever it has a measurement, so a mask of
-//! its own flags says the same and needs no planes. A frame drizzled on its own carries its
-//! drops' weight and Kish size instead. All are absent when none applies, so one combine engine
-//! serves every case.
-
-use arrayvec::ArrayVec;
+//! its own flags says the same and needs no planes. Both are absent when none applies, so one
+//! combine engine serves every case.
 
 use crate::frame::frame_plane::FramePlane;
 use crate::image::flags::flag_counts::FlagCounts;
@@ -16,9 +13,8 @@ use crate::image::flags::quality_flags::QualityFlags;
 /// The per-pixel quality a frame carries: how much of each pixel had support, and how confident the
 /// interpolation that produced it was.
 ///
-/// Both planes, a mask, a drizzle's drops, or nothing: a warp produces the pair; a frame nothing
-/// interpolated whose flags name pixels with no measurement, a mask (see [`Self::for_unwarped`]);
-/// a drizzle, a pair of drop planes, shared or per channel. Every consumer's rule for "does this
+/// Both planes, a mask, or nothing: a warp produces the pair; a frame nothing interpolated whose
+/// flags name pixels with no measurement, a mask (see [`Self::for_unwarped`]). Every consumer's rule for "does this
 /// frame contribute at this pixel?" is about a pair, so a lone plane is not a shape any producer
 /// means and this type cannot hold one.
 ///
@@ -26,7 +22,7 @@ use crate::image::flags::quality_flags::QualityFlags;
 /// `registration::resample::frame_sampler` establishes that and
 /// `ingest::frame_check::FrameCheck::quality_pair` holds caller-supplied planes to it, because the
 /// combine leans on it: a sample that clears the coverage floor is guaranteed a positive
-/// confidence to divide its noise by, and `SlotPlanes::noise_variance` a non-zero one too.
+/// confidence to divide its noise by.
 #[derive(Debug, Clone)]
 pub(crate) enum FrameQuality<P> {
     /// No quality planes: a frame never warped whose source declared every pixel measured, which
@@ -38,38 +34,6 @@ pub(crate) enum FrameQuality<P> {
     /// elsewhere: the pair of a frame nothing interpolated, read from the flags it stores beside
     /// its channels instead of two planes of the same bit.
     Mask { excluded: QualityFlags },
-    /// A frame drizzled on its own: one [`DropPlanes`] every channel shares, or one per channel
-    /// for a mosaic whose photosites each reached the channel of their color alone.
-    Drizzled { drops: ArrayVec<DropPlanes<P>, 3> },
-}
-
-/// Where a drizzled frame's drops landed in a channel: `weight` is their summed weight `Σw`, which
-/// the combine multiplies the frame's weight by, and `confidence` their Kish size `(Σw)²/Σw²`, the
-/// factor the frame's noise is divided by. Zero for both where none landed, which is where the
-/// frame is not gathered: the pair agrees as a warp's coverage and confidence do.
-#[derive(Debug, Clone)]
-pub(crate) struct DropPlanes<P> {
-    pub(crate) weight: P,
-    pub(crate) confidence: P,
-}
-
-impl<P> DropPlanes<P> {
-    fn map<Q>(self, mut convert: impl FnMut(P) -> Q) -> DropPlanes<Q> {
-        DropPlanes {
-            weight: convert(self.weight),
-            confidence: convert(self.confidence),
-        }
-    }
-
-    fn try_map<'s, Q, E>(
-        &'s self,
-        mut convert: impl FnMut(FramePlane, &'s P) -> Result<Q, E>,
-    ) -> Result<DropPlanes<Q>, E> {
-        Ok(DropPlanes {
-            weight: convert(FramePlane::DropWeight, &self.weight)?,
-            confidence: convert(FramePlane::Confidence, &self.confidence)?,
-        })
-    }
 }
 
 impl<P> FrameQuality<P> {
@@ -100,43 +64,12 @@ impl<P> FrameQuality<P> {
             Some(_) | None => Self::None,
         }
     }
-}
-
-impl<P> FrameQuality<P> {
-    /// The factor the frame's noise is divided by at each pixel of `channel` — a warp's
-    /// interpolation confidence, a drizzle's Kish size — or `None` for a frame that carries no such
-    /// plane.
-    pub(crate) fn confidence(&self, channel: usize) -> Option<&P> {
-        match self {
-            Self::None | Self::Mask { .. } => None,
-            Self::Planes { confidence, .. } => Some(confidence),
-            Self::Drizzled { .. } => self.drops(channel).map(|drops| &drops.confidence),
-        }
-    }
-
-    /// A drizzled frame's drops in `channel`; `None` for another form.
-    ///
-    /// # Panics
-    /// When the frame's drops are per channel and `channel` is not one of them.
-    pub(crate) fn drops(&self, channel: usize) -> Option<&DropPlanes<P>> {
-        match self {
-            Self::Drizzled { drops } if drops.len() == 1 => Some(&drops[0]),
-            Self::Drizzled { drops } => Some(&drops[channel]),
-            Self::None | Self::Mask { .. } | Self::Planes { .. } => None,
-        }
-    }
-
-    /// Whether the frame is gathered by a different rule in each channel: a mosaic drizzled
-    /// into the channels of its colors.
-    pub(crate) const fn per_channel(&self) -> bool {
-        matches!(self, Self::Drizzled { drops } if drops.len() > 1)
-    }
 
     /// The flags a [`Mask`](Self::Mask) leaves the frame out where; `None` for another form.
     pub(crate) const fn mask(&self) -> Option<QualityFlags> {
         match self {
             Self::Mask { excluded } => Some(*excluded),
-            Self::None | Self::Planes { .. } | Self::Drizzled { .. } => None,
+            Self::None | Self::Planes { .. } => None,
         }
     }
 
@@ -147,20 +80,11 @@ impl<P> FrameQuality<P> {
         self.mask().is_some() || counts.any_other_than(QualityFlags::NO_DATA)
     }
 
-    pub(crate) fn as_ref(&self) -> FrameQuality<&P> {
+    pub(crate) const fn as_ref(&self) -> FrameQuality<&P> {
         match self {
             Self::None => FrameQuality::None,
             Self::Mask { excluded } => FrameQuality::Mask {
                 excluded: *excluded,
-            },
-            Self::Drizzled { drops } => FrameQuality::Drizzled {
-                drops: drops
-                    .iter()
-                    .map(|drops| DropPlanes {
-                        weight: &drops.weight,
-                        confidence: &drops.confidence,
-                    })
-                    .collect(),
             },
             Self::Planes {
                 coverage,
@@ -176,12 +100,6 @@ impl<P> FrameQuality<P> {
         match self {
             Self::None => FrameQuality::None,
             Self::Mask { excluded } => FrameQuality::Mask { excluded },
-            Self::Drizzled { drops } => FrameQuality::Drizzled {
-                drops: drops
-                    .into_iter()
-                    .map(|drops| drops.map(&mut convert))
-                    .collect(),
-            },
             Self::Planes {
                 coverage,
                 confidence,
@@ -198,7 +116,7 @@ impl<P> FrameQuality<P> {
     /// Reads the variant rather than going through [`FramePlane`], which also names the image
     /// channels.
     pub(crate) fn present(&self) -> impl Iterator<Item = (FramePlane, &P)> {
-        let warp = match self {
+        match self {
             Self::Planes {
                 coverage,
                 confidence,
@@ -206,23 +124,13 @@ impl<P> FrameQuality<P> {
                 (FramePlane::Coverage, coverage),
                 (FramePlane::Confidence, confidence),
             ]),
-            Self::None | Self::Mask { .. } | Self::Drizzled { .. } => None,
-        };
-        let drops: &[DropPlanes<P>] = match self {
-            Self::Drizzled { drops } => drops,
-            Self::None | Self::Mask { .. } | Self::Planes { .. } => &[],
-        };
-        warp.into_iter()
-            .flatten()
-            .chain(drops.iter().flat_map(|drops| {
-                [
-                    (FramePlane::DropWeight, &drops.weight),
-                    (FramePlane::Confidence, &drops.confidence),
-                ]
-            }))
+            Self::None | Self::Mask { .. } => None,
+        }
+        .into_iter()
+        .flatten()
     }
 
-    /// How many planes are present: none, a pair, or a pair per channel.
+    /// How many planes are present: none, or a pair.
     pub(crate) fn count(&self) -> usize {
         self.present().count()
     }
@@ -242,12 +150,6 @@ impl<P> FrameQuality<P> {
             Self::None => Ok(FrameQuality::None),
             Self::Mask { excluded } => Ok(FrameQuality::Mask {
                 excluded: *excluded,
-            }),
-            Self::Drizzled { drops } => Ok(FrameQuality::Drizzled {
-                drops: drops
-                    .iter()
-                    .map(|drops| drops.try_map(&mut convert))
-                    .collect::<Result<_, _>>()?,
             }),
             Self::Planes {
                 coverage,
@@ -270,8 +172,17 @@ pub(crate) mod internals {
         /// The frame's per-pixel warp support, or `None` for a frame that carries no such plane.
         pub(crate) const fn coverage(&self) -> Option<&P> {
             match self {
-                Self::None | Self::Mask { .. } | Self::Drizzled { .. } => None,
+                Self::None | Self::Mask { .. } => None,
                 Self::Planes { coverage, .. } => Some(coverage),
+            }
+        }
+
+        /// The factor the frame's noise is divided by at each pixel, or `None` for a frame that
+        /// carries no such plane.
+        pub(crate) const fn confidence(&self) -> Option<&P> {
+            match self {
+                Self::None | Self::Mask { .. } => None,
+                Self::Planes { confidence, .. } => Some(confidence),
             }
         }
     }

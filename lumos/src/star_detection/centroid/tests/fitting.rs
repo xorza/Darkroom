@@ -8,9 +8,9 @@ use super::*;
 ///
 /// The profile fits are handed samples of their own model, so they must land on the truth to the
 /// f32 rounding of the samples (≤ 1e-6 px; see `gaussian_fit`'s `RecoveryCase`) and converge.
-/// `measure_star`'s moments start at the seed and a plain fixed-point step contracts by 1/1.64 at
-/// the matched window (see `convergence`), so the converged centre is within the start's error
-/// times 1.64⁻¹⁰ = 7.1e-3, with 1% for the sampling.
+/// `measure_star`'s moments start at the seed and a plain fixed-point step contracts by ½ at the
+/// matched window (see `convergence`), so the converged centre is within the start's error times
+/// 2⁻¹⁰ = 9.8e-4, with 1% for the sampling.
 #[test]
 fn every_method_on_a_sub_pixel_grid() {
     let size = USize2::new(32, 32);
@@ -34,7 +34,7 @@ fn every_method_on_a_sub_pixel_grid() {
             pos: seed,
             grid: &StampGrid::new(8),
             bg: 0.1,
-            noise: None,
+            noise: StarNoise::white(0.01),
         })
         .expect("the Gaussian fit lands");
         assert!(
@@ -59,7 +59,7 @@ fn every_method_on_a_sub_pixel_grid() {
                 pos: seed,
                 grid: &StampGrid::new(8),
                 bg: 0.1,
-                noise: None,
+                noise: StarNoise::white(0.01),
             },
             beta,
         )
@@ -74,13 +74,51 @@ fn every_method_on_a_sub_pixel_grid() {
         let star = measured
             .measure(&measured.region_at(seed), &moments, fwhm)
             .expect("the moments measure");
-        let bound = 1.01 * (seed - truth).length() * (1.0 / 1.64f64).libm_powi(10);
+        let bound = 1.01 * (seed - truth).length() * 0.5f64.libm_powi(10);
         assert!(
             (star.pos - truth).length() <= bound,
             "moments at {truth}: {} against {bound}",
             star.pos
         );
     });
+}
+
+/// A star of FWHM 20, the widest a filter is made for, measured at that FWHM: its stamp of 35 px
+/// spans 4.1σ, so its cut wings pull the centre by under 0.001 px at any phase, and the widths read
+/// the star's own to 1e-3. A stamp of 15 px, 1.8σ, would lose a fifth of the flux
+/// [`StampMetrics`] sums: `1 − exp(−(35/8.493)²/2)` = 0.99979 of it is in the circle.
+#[test]
+fn the_widest_star_is_measured_whole() {
+    const FWHM: f32 = 20.0;
+    let sigma = fwhm::to_sigma(FWHM);
+    let amplitude = 0.5f32;
+    for phase in [(0.0, 0.0), (0.3, -0.4), (0.5, 0.2)] {
+        let truth = (DVec2::splat(80.0) + DVec2::from(phase)).as_vec2();
+        let pixels = SyntheticStar::new(truth, amplitude, StarProfile::gaussian(sigma))
+            .stamp(USize2::new(160, 160), 0.1);
+        let measured = Measured::flat(&pixels, 0.1, 0.01);
+        let truth = truth.as_dvec2();
+        let star = measured
+            .measure(
+                &measured.region_at(truth.round()),
+                &MeasurementConfig::default(),
+                FWHM,
+            )
+            .expect("the star measures");
+        assert!(
+            (star.pos - truth).length() <= 1e-3,
+            "at {truth}: {}",
+            star.pos
+        );
+        assert!(
+            (star.fwhm - FWHM).abs() <= 1e-3 * FWHM,
+            "FWHM {}",
+            star.fwhm
+        );
+        let total = std::f64::consts::TAU * f64::from(amplitude) * f64::from(sigma).libm_powi(2);
+        let held = f64::from(star.flux) / total;
+        assert!((held - 0.999_79).abs() <= 1e-4, "{held} of the flux");
+    }
 }
 
 /// The moment metrics of noiseless Gaussian stars at the stamp `measure_star` would give them.

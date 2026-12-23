@@ -45,7 +45,7 @@ pub struct FwhmConfig {
 impl Default for FwhmConfig {
     fn default() -> Self {
         Self {
-            mode: Some(FwhmMode::Fixed(4.0)),
+            mode: Some(FwhmMode::Auto { fallback: 4.0 }),
             min_stars: 10,
             estimation_sigma_factor: 2.0,
             psf_axis_ratio: 1.0,

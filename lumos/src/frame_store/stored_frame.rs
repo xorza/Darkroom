@@ -4,6 +4,7 @@ use arrayvec::ArrayVec;
 use common::Buffer2;
 
 use crate::frame::admitted::Admitted;
+use crate::frame::frame_norm::FrameNorm;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::plane_sink::{PlaneRole, PlaneSink};
@@ -30,6 +31,11 @@ pub(crate) struct StoredFrame {
     pub(crate) quality: FrameQuality<StoredPlane>,
     /// The source's statistics and facts, as its admission found them.
     pub(crate) admitted: Admitted,
+    /// How it maps onto the set's reference, for a frame fitted to it while both were in memory: a
+    /// registered run's, every frame of it or none.
+    pub(crate) norm: Option<FrameNorm>,
+    /// The median FWHM of its stars, in the set's pixels; `None` where no detection measured one.
+    pub(crate) median_fwhm: Option<f32>,
 }
 
 impl StoredFrame {
@@ -61,12 +67,14 @@ impl StoredFrame {
                 metadata,
                 desc,
                 channels: planes.into_iter().map(StoredPlane::Memory).collect(),
-                flags,
+                flags: flags.map(Box::new),
                 flat_gain: flat_gain.map(StoredGain::from),
             },
             samples: None,
             quality: quality.map(StoredPlane::Memory),
             admitted,
+            norm: None,
+            median_fwhm: None,
         }
     }
 
@@ -82,7 +90,7 @@ pub(crate) enum SetKind {
     /// Frames nothing warped, each of which may cover every pixel: normalization then samples
     /// each slot at the same stratified pixels of every frame.
     Unwarped,
-    /// Frames registered onto one grid, by a warp or a drizzle, each covering a part of it:
+    /// Frames warped onto one grid, each covering a part of it:
     /// normalization samples the pixels they share, and reads no frame's own samples, the
     /// reference's among them.
     Registered,
@@ -124,6 +132,8 @@ impl<S: Samples> FrameWrite<'_, Frame<S>> {
             samples,
             quality,
             admitted,
+            norm: None,
+            median_fwhm: None,
         })
     }
 }
@@ -152,9 +162,6 @@ fn store_samples(
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    use arrayvec::ArrayVec;
-
-    use crate::frame::frame_quality::FrameQuality;
     use crate::frame_store::stored_frame::StoredFrame;
     use crate::frame_store::stored_gain::StoredGain;
     use crate::frame_store::stored_plane::StoredPlane;
@@ -163,22 +170,11 @@ pub(crate) mod internals {
         /// Every `f32` plane the frame holds: its channels, its samples, its quality planes and
         /// its flat gain's.
         pub(crate) fn planes(&self) -> impl Iterator<Item = &StoredPlane> {
-            let quality: ArrayVec<&StoredPlane, 6> = match &self.quality {
-                FrameQuality::None | FrameQuality::Mask { .. } => ArrayVec::new(),
-                FrameQuality::Planes {
-                    coverage,
-                    confidence,
-                } => [coverage, confidence].into_iter().collect(),
-                FrameQuality::Drizzled { drops } => drops
-                    .iter()
-                    .flat_map(|drop| [&drop.weight, &drop.confidence])
-                    .collect(),
-            };
             self.image
                 .channels
                 .iter()
                 .chain(self.samples.iter().flatten())
-                .chain(quality)
+                .chain(self.quality.present().map(|(_, plane)| plane))
                 .chain(self.image.flat_gain.iter().flat_map(StoredGain::planes))
         }
 

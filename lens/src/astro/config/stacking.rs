@@ -63,10 +63,11 @@ impl Preset for RegistrationPreset {
 #[config(type_id = "4512544e-537c-4c1c-96ad-e596cc88d60d", name = "Detection")]
 pub(crate) struct DetectionKnobs {
     sigma_threshold: f32,
+    measure_fwhm: bool,
     expected_fwhm: f32,
     min_area: usize,
     min_snr: f32,
-    max_eccentricity: f32,
+    eccentricity_floor: f32,
 }
 
 impl Default for DetectionKnobs {
@@ -78,16 +79,17 @@ impl Default for DetectionKnobs {
 impl DetectionKnobs {
     /// The knobs of `config`, a config that runs a matched filter; the rest are left behind.
     const fn of(config: &StarDetectionConfig) -> Self {
+        let mode = config
+            .fwhm
+            .mode
+            .expect("a config the editor offers runs a matched filter");
         Self {
             sigma_threshold: config.extraction.sigma_threshold,
-            expected_fwhm: config
-                .fwhm
-                .mode
-                .expect("a config the editor offers runs a matched filter")
-                .seed(),
+            measure_fwhm: matches!(mode, FwhmMode::Auto { .. }),
+            expected_fwhm: mode.seed(),
             min_area: config.extraction.min_area,
             min_snr: config.filter.min_snr,
-            max_eccentricity: config.filter.max_eccentricity,
+            eccentricity_floor: config.filter.eccentricity_floor,
         }
     }
 }
@@ -96,10 +98,16 @@ impl From<DetectionKnobs> for StarDetectionConfig {
     fn from(knobs: DetectionKnobs) -> Self {
         let mut config = Self::default();
         config.extraction.sigma_threshold = knobs.sigma_threshold;
-        config.fwhm.mode = Some(FwhmMode::Fixed(knobs.expected_fwhm));
+        config.fwhm.mode = Some(if knobs.measure_fwhm {
+            FwhmMode::Auto {
+                fallback: knobs.expected_fwhm,
+            }
+        } else {
+            FwhmMode::Fixed(knobs.expected_fwhm)
+        });
         config.extraction.min_area = knobs.min_area;
         config.filter.min_snr = knobs.min_snr;
-        config.filter.max_eccentricity = knobs.max_eccentricity;
+        config.filter.eccentricity_floor = knobs.eccentricity_floor;
         config
     }
 }
@@ -187,6 +195,8 @@ impl Preset for CombineMethodChoice {
 #[config(type_id = "a1f9be81-a6f8-44a6-b9c4-7a558e98d1df", name = "Weighting")]
 pub(crate) enum WeightingChoice {
     Noise,
+    /// Noise weights over each light's star width, for the sharpest stars.
+    PointSource,
     Equal,
 }
 
@@ -194,6 +204,7 @@ impl From<WeightingChoice> for Weighting {
     fn from(choice: WeightingChoice) -> Self {
         match choice {
             WeightingChoice::Noise => Self::Noise,
+            WeightingChoice::PointSource => Self::PointSource,
             WeightingChoice::Equal => Self::Equal,
         }
     }
@@ -258,16 +269,18 @@ mod tests {
         let mut config = StarDetectionConfig::default();
         config.extraction.sigma_threshold = 4.5;
         config.extraction.min_area = 7;
-        config.fwhm.mode = Some(FwhmMode::Fixed(3.25));
         config.filter.min_snr = 12.5;
-        config.filter.max_eccentricity = 0.75;
+        config.filter.eccentricity_floor = 0.75;
+        for mode in [FwhmMode::Fixed(3.25), FwhmMode::Auto { fallback: 3.25 }] {
+            config.fwhm.mode = Some(mode);
 
-        let restored: StarDetectionConfig = DetectionKnobs::of(&config).into();
-        assert_eq!(restored.extraction.sigma_threshold, 4.5);
-        assert_eq!(restored.extraction.min_area, 7);
-        assert_eq!(restored.fwhm.mode, Some(FwhmMode::Fixed(3.25)));
-        assert_eq!(restored.filter.min_snr, 12.5);
-        assert_eq!(restored.filter.max_eccentricity, 0.75);
+            let restored: StarDetectionConfig = DetectionKnobs::of(&config).into();
+            assert_eq!(restored.extraction.sigma_threshold, 4.5);
+            assert_eq!(restored.extraction.min_area, 7);
+            assert_eq!(restored.fwhm.mode, Some(mode));
+            assert_eq!(restored.filter.min_snr, 12.5);
+            assert_eq!(restored.filter.eccentricity_floor, 0.75);
+        }
     }
 
     #[test]
@@ -344,6 +357,11 @@ mod tests {
             (unscaled.normalization, unscaled.weighting),
             (Normalization::None, Weighting::Equal)
         );
+        let sharpest = StackConfig::from(CombineKnobs {
+            weighting: WeightingChoice::PointSource,
+            ..CombineKnobs::default()
+        });
+        assert_eq!(sharpest.weighting, Weighting::PointSource);
         let flat_scaled = StackConfig::from(CombineKnobs {
             normalization: Normalization::Multiplicative,
             ..CombineKnobs::default()

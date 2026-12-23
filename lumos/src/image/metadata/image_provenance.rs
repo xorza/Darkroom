@@ -82,8 +82,8 @@ pub enum DemosaicProvenance {
 ///
 /// FITS declares this with `ROWORDER`, and the rows are decoded in file order whatever it says,
 /// following Siril's rule that "`ROWORDER` shall not be used to unflip the image data for
-/// stacking". Only the Bayer phase is corrected for it, in `read_cfa` of the FITS metadata reader,
-/// and a written frame states its source's order.
+/// stacking". Only the color pattern's phase is corrected for it, in the FITS metadata reader's
+/// `Placement`, and a written frame states its source's order.
 ///
 /// Two frames of one target declaring different orders load as vertically mirrored images, which
 /// registration cannot reconcile (triangle matching rejects a mirrored field by default, and a

@@ -78,12 +78,14 @@ fn gaussian_kernel_1d_small_sigma() {
     assert!(kernel[2] > 0.5, "Center should dominate for small sigma");
 }
 
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "Sigma must be positive")]
 fn gaussian_kernel_1d_zero_sigma_panics() {
     gaussian_kernel_1d(0.0);
 }
 
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "Sigma must be positive")]
 fn gaussian_kernel_1d_negative_sigma_panics() {

@@ -205,6 +205,7 @@ fn tps_fit_two_points() {
 }
 
 /// Source and target pair by index, so mismatched counts are a caller's error.
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "control points pair by index")]
 fn tps_fit_mismatched_counts() {

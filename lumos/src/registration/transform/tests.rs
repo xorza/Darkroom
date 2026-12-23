@@ -342,6 +342,7 @@ fn from_matrix_refuses_what_it_cannot_normalize() {
     assert!(Transform::from_homography_matrix(not_finite).is_none());
 }
 
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "a Affine transform has no perspective row")]
 fn from_matrix_rejects_a_projective_bottom_row() {

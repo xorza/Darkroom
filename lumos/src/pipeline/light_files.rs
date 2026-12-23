@@ -4,17 +4,18 @@
 use imaginarium::PlanarDesc;
 use std::path::Path;
 
-use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::cosmic_ray;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_storage::RunStorage;
+use crate::frame_store::storage_tier::StorageTier;
 use crate::ingest::file_set::{FileSet, FilesPeek};
 use crate::ingest::ingest_run::IngestRun;
 use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::io::load_ctx::LoadCtx;
 use crate::pipeline::error::AlignStackError;
+use crate::pipeline::group_masters::GroupMasters;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 use crate::pipeline::prepared_light::PreparedLight;
@@ -60,9 +61,9 @@ impl<'a> LightFiles<'a> {
     }
 
     /// The masters each light is calibrated by, for lights the run calibrates.
-    pub(super) const fn masters(&self) -> Option<&'a CalibrationMasters> {
+    pub(super) const fn masters(&self) -> Option<&GroupMasters<'a>> {
         match self {
-            Self::Calibrate { mosaic, .. } => Some(mosaic.masters),
+            Self::Calibrate { mosaic, .. } => Some(&mosaic.masters),
             Self::Linear(_) => None,
         }
     }
@@ -101,6 +102,7 @@ impl<'a> LightFiles<'a> {
             Self::Linear(files) => {
                 let peek = files.peek(&run.ctx)?;
                 return Ok(LightShape {
+                    stored_sources: self.keeps_planes(),
                     kept_write_bytes: peek.kept_write_bytes(),
                     peeked_bytes: peek.held_bytes,
                     gains_bytes: peek.gains_bytes,
@@ -116,7 +118,7 @@ impl<'a> LightFiles<'a> {
             .expect("a mosaic light's header states its pattern");
         // Refused here, before any light is prepared, when the pass cannot run on this sensor.
         let cosmic_ray = match mosaic.cosmic_ray {
-            Some(_) => cosmic_ray::heap_bytes(&cfa_type, size).map_err(|source| {
+            Some(_) => cosmic_ray::heap_bytes(&cfa_type, size, workers).map_err(|source| {
                 AlignStackError::CosmicRay {
                     path: files.path(idx).to_path_buf(),
                     source,
@@ -137,36 +139,42 @@ impl<'a> LightFiles<'a> {
         Ok(LightShape {
             count: files.len(),
             desc,
+            master: size,
+            warps_reference: false,
             prepared,
             held_bytes: 0,
             peeked_bytes: peek.held_bytes,
             gains_bytes: peek.gains_bytes,
             kept_write_bytes: peek.kept_write_bytes(),
+            mosaic: cfa_type.mosaic(),
+            stored_sources: false,
+            drizzle: None,
         })
     }
 
     /// Load light `idx` and make it ready: a mosaic calibrated by the masters, cleaned of cosmic
     /// rays when asked, and demosaiced, which the decode cache keeps no planes of; a linear image
-    /// as it decodes, with its planes where the cache keeps them.
+    /// as it decodes, with its planes where the cache keeps them. A mosaic waits in the tier of
+    /// `drizzled` too, where the run drizzles it.
     pub(super) fn prepare(
         &self,
         idx: usize,
         ctx: &LoadCtx,
         cosmic_ray: &mut CosmicRayDetector,
+        drizzled: Option<&StorageTier>,
     ) -> Result<PreparedLight, AlignStackError> {
         match self {
             Self::Calibrate { files, mosaic } => mosaic.prepare(
                 files.decode(idx, ctx)?.image,
                 MosaicLight {
+                    idx,
                     path: files.path(idx),
                     ctx,
                     cosmic_ray,
+                    drizzled,
                 },
             ),
-            Self::Linear(files) => Ok(PreparedLight {
-                loaded: files.decode(idx, ctx)?,
-                calibration: None,
-            }),
+            Self::Linear(files) => Ok(PreparedLight::read(files.decode(idx, ctx)?)),
         }
     }
 }

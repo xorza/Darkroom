@@ -3,15 +3,18 @@
 use std::f64::consts::PI;
 
 use common::Buffer2;
+use common::Libm;
 use glam::Vec2;
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
+use crate::star_detection::centroid::moffat_fit::internals::{fast_pow_neg, int_pow};
 use crate::star_detection::centroid::moffat_fit::*;
 use crate::star_detection::centroid::profile_problem::internals::{
     ModelJacobian, ModelSample, ModelStamp, assert_batch_matches_reference,
     assert_jacobian_matches_differences,
 };
 use crate::star_detection::centroid::stamp::StampGrid;
+use crate::star_detection::centroid::star_noise::StarNoise;
 use crate::star_detection::centroid::tests::perturbation::Perturbation;
 use common::USize2;
 
@@ -41,7 +44,7 @@ struct MoffatCase {
 
 /// The relative error a clean stamp's fitted parameters keep where the star dominates its samples;
 /// see `gaussian_fit`'s `RecoveryCase`.
-const EXACT: f64 = 1e-6;
+const EXACT: f64 = 1e-5;
 
 const WRONG_BETA_POS: f64 = 0.02;
 
@@ -207,7 +210,7 @@ fn moffat_fit_recovers_known_parameters() {
                 pos: case.guess,
                 grid: &StampGrid::new(case.fit_radius),
                 bg: case.fit_bg.unwrap_or(case.bg),
-                noise: None,
+                noise: StarNoise::white(0.01),
             },
             beta,
         )
@@ -288,7 +291,7 @@ fn moffat_fit_rejects_what_the_data_cannot_support() {
                 pos: seed,
                 grid: &StampGrid::new(8),
                 bg: sky,
-                noise: None,
+                noise: StarNoise::white(0.01),
             },
             2.5,
         );

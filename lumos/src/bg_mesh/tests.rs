@@ -10,6 +10,7 @@ const fn params(tile_size: usize) -> MeshParams {
         tile_size,
         sigma_clip_max_iterations: TEST_SIGMA_CLIP_ITERATIONS,
         median_filter: MedianFilter::Apply,
+        noise_floor: 0.0,
     }
 }
 
@@ -21,8 +22,9 @@ fn make_grid_with_mask(pixels: &Buffer2<f32>, tile_size: usize, mask: &BitBuffer
     BgMesh::computed(pixels, Some(mask), params(tile_size))
 }
 
+#[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "non-zero")]
+#[should_panic(expected = "a mesh needs pixels")]
 fn new_uninit_zero_dimension_panics() {
     // A zero-size image is a logic error upstream (PlanarDesc asserts > 0).
     BgMesh::new_uninit(USize2::new(0, 100), 64);

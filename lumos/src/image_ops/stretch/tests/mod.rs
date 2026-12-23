@@ -3,12 +3,15 @@ mod real_data;
 
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
+use crate::image_ops::stretch::internals::ToneCurve;
 use crate::image_ops::stretch::*;
 use crate::internals::assertions::assert_close;
 use crate::internals::images::{mono_image, rgb_image};
+use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
 use crate::math::statistics::subsample::{MAX_STATISTIC_SAMPLES, Subsample};
 use common::USize2;
+use std::array;
 use std::f32::consts::LN_10;
 use std::iter;
 
@@ -167,40 +170,39 @@ fn auto_stretches_report_an_unreachable_background() {
             "asinh: median {median}"
         );
     }
-    // Both auto curves fail at each check of their black point: at white (1.5 − 1.5σ is past 1),
-    // and the median at or below it, or at white. STF also fails on a midtones balance past its
-    // limits (1e-5 over a black of 0 needs `MTF(0.2, 1e-5) ≈ 4e-5 < MIDTONES_MIN`, and 0.99999 one
-    // near 1), where auto asinh fails on a median at or past its target, 0.99999, and reaches 1e-5
-    // with a small `β`.
-    for (median, sigma, asinh_fails) in [
-        (1.5f32, 0.001f32, true),
-        (0.0, 0.001, true),
-        (-0.001, 0.001, true),
-        (1.0, 0.001, true),
-        (1e-5, 1.0, false),
-        (0.999_99, 1.0, true),
+    // Both curves fail at each check of their black point: at white (1.5 − 1.5σ is past 1), and the
+    // median at or below it, or at white. Past those the STF reaches every median, and auto asinh,
+    // which only brightens, those below its target.
+    let both: &[AutoStretch] = &[AutoStretch::Stf, AutoStretch::Asinh];
+    for (median, sigma, failing) in [
+        (1.5f32, 0.001f32, both),
+        (0.0, 0.001, both),
+        (-0.001, 0.001, both),
+        (1.0, 0.001, both),
+        (1e-5, 1.0, &[]),
+        (0.999_99, 1.0, &[AutoStretch::Asinh]),
     ] {
-        let asinh = Bg { median, sigma }.auto_asinh_curve(1.5, 0.2);
-        assert_eq!(
-            asinh.is_err(),
-            asinh_fails,
-            "asinh: median {median}, sigma {sigma}"
-        );
-        for (name, curve) in [
-            (AutoStretch::Stf, Bg { median, sigma }.stf_curve(1.5, 0.2)),
-            (AutoStretch::Asinh, asinh),
-        ]
-        .into_iter()
-        .filter(|(name, _)| *name == AutoStretch::Stf || asinh_fails)
-        {
-            assert!(
-                matches!(
-                    curve,
-                    Err(OpError::UnreachableBg { method, median: reported, .. })
-                        if reported == median && method == name
-                ),
-                "{name}: median {median}, sigma {sigma}"
-            );
+        for &method in both {
+            let context = format!("{method}: median {median}, sigma {sigma}");
+            match (Bg { median, sigma }).auto_curve(method, 1.5, 0.2) {
+                // A median 1e-5 from white leaves the MTF's denominator 1.25e-5, and each of the
+                // four roundings beside 1, 6e-8, is 0.5 % of it.
+                Ok(curve) => {
+                    assert!(!failing.contains(&method), "{context}");
+                    assert_close!(curve.eval(median), 0.2, 0.02 * 0.2, "{context}");
+                }
+                Err(error) => {
+                    assert!(failing.contains(&method), "{context}");
+                    assert!(
+                        matches!(
+                            error,
+                            OpError::UnreachableBg { method: named, median: reported, .. }
+                                if reported == median && named == method
+                        ),
+                        "{context}"
+                    );
+                }
+            }
         }
     }
 
@@ -225,7 +227,7 @@ fn stf_params_hand_computed() {
         median: 0.1,
         sigma: 0.02,
     }
-    .stf_curve(1.0, 0.25)
+    .auto_curve(AutoStretch::Stf, 1.0, 0.25)
     .unwrap();
     let near = |got: f32, expected: f32| (got - expected).abs() <= 16.0 * f32::EPSILON * expected;
     assert_eq!(c.black.black, 0.1 - 0.02, "black");
@@ -241,6 +243,23 @@ fn stf_params_hand_computed() {
     );
 }
 
+/// A sky as deep as a long stack's lands on its target: a median of 0.01 and a σ of 3e-6 put the
+/// black point 8.4e-6 below it, 8.485e-6 of the range left, and the midtones balance at
+/// `MTF(0.25, 8.485e-6) = 0.75 · 8.485e-6 / 0.25 = 2.5e-5`.
+#[test]
+fn a_deep_sky_lands_on_its_target() {
+    for sigma in [1e-5f32, 3e-6, 1e-7] {
+        let bg = Bg {
+            median: 0.01,
+            sigma,
+        };
+        for curve in [AutoStretch::Stf, AutoStretch::Asinh] {
+            let fitted = bg.auto_curve(curve, 2.8, 0.25).unwrap();
+            assert_close!(fitted.eval(0.01), 0.25, 1e-5, "{curve}, σ {sigma}");
+        }
+    }
+}
+
 /// The automatic presets are PixInsight AutoSTF's: the black point 2.8 normalized MADs below the
 /// median, and the median on 0.25. A median of 0.1 and a σ of 0.02 put it at 0.1 − 0.056 = 0.044.
 /// More shadow sigmas lower the black point, the same way for both auto methods.
@@ -252,13 +271,13 @@ fn the_auto_black_point_is_autostfs() {
         median: 0.1,
         sigma: 0.02,
     };
-    let preset = |curve: fn(Bg, f32, f32) -> Result<Curve, OpError>, shadow_sigmas: f32| {
-        curve(bg, shadow_sigmas, StretchMethod::AUTO_TARGET_BG)
+    let preset = |curve: AutoStretch, shadow_sigmas: f32| {
+        bg.auto_curve(curve, shadow_sigmas, StretchMethod::AUTO_TARGET_BG)
             .unwrap()
             .black
             .black
     };
-    for curve in [Bg::stf_curve, Bg::auto_asinh_curve] {
+    for curve in [AutoStretch::Stf, AutoStretch::Asinh] {
         assert_eq!(
             preset(curve, StretchMethod::AUTO_SHADOW_SIGMAS),
             0.1 - 2.8 * 0.02
@@ -438,13 +457,16 @@ fn ghs_identity_when_d_zero() {
         hp: 0.9,
     };
     assert!(GhsCurve::new(shape).is_none());
-    let curve = explicit_curve(StretchMethod::Ghs {
+    let method = StretchMethod::Ghs {
         black_point: 0.0,
         d: 0.0,
         b: 1.0,
         sp: 0.3,
         lp: 0.1,
         hp: 0.9,
+    };
+    let curve = Curve::of(method, || {
+        unreachable!("an explicit curve measures nothing")
     })
     .unwrap();
     assert!(matches!(curve.tone, Tone::Identity));
@@ -641,7 +663,8 @@ fn per_channel_neutralizes_color_preserving_keeps_it() {
 
     Stretch::auto_stf().apply(&mut linked).unwrap();
     Stretch {
-        method: StretchMethod::AutoStf {
+        method: StretchMethod::Auto {
+            curve: AutoStretch::Stf,
             shadow_sigmas: 1.0,
             target_bg: 0.25,
         },
@@ -682,11 +705,8 @@ fn end_to_end_mono_auto_stf_brightens_background_to_target() {
     let input_median = median_of(&px);
 
     let mut img = mono_image(USize2::new(10, 10), px);
-    let stretch = Stretch::auto_stf();
-    let StretchMethod::AutoStf { target_bg, .. } = stretch.method else {
-        unreachable!("auto_stf is an auto STF")
-    };
-    stretch.apply(&mut img).unwrap();
+    let target_bg = StretchMethod::AUTO_TARGET_BG;
+    Stretch::auto_stf().apply(&mut img).unwrap();
     let out = img.channel(0).to_vec();
 
     // The curve is built to map the median onto the target, to a few f32 roundings (16ε).
@@ -743,7 +763,7 @@ fn an_auto_stretch_of_no_data_is_refused() {
 fn default_config_is_color_preserving_auto_asinh() {
     let cfg = Stretch::default();
     assert_eq!(cfg.color, ColorMode::ColorPreserving);
-    assert!(matches!(cfg.method, StretchMethod::AutoAsinh { .. }));
+    assert_eq!(cfg.method, StretchMethod::auto(AutoStretch::Asinh));
 }
 
 /// Faint Hα, (0.055, 0.05, 0.05) on a sky of 0.05, keeps its hue: the ratio is formed after the
@@ -774,9 +794,8 @@ fn faint_h_alpha_keeps_its_hue() {
 
 /// The automatic black point sits below the sky, so a faint red pixel keeps its excess over it:
 /// the output channels stand as `c − black`. The sky runs 0.049, 0.05, 0.051 under a pixel of
-/// (0.055, 0.05, 0.05), giving a median of 0.05 and a MAD of 0.001; the black point is the
-/// production statistics' median less 2.8 normalized MADs of the intensities, and the output ratio
-/// meets `(0.055 − black) / (0.05 − black)` to the roundings of the rescale (2ε per channel) and
+/// (0.055, 0.05, 0.05), giving each channel a median of 0.05 and a MAD of 0.001; the black point is
+/// their mean median less 2.8 of their mean normalized MADs, and the output ratio meets `(0.055 − black) / (0.05 − black)` to the roundings of the rescale (2ε per channel) and
 /// the one gain (ε each): 6ε.
 #[test]
 fn the_auto_black_point_keeps_a_faint_color() {
@@ -787,12 +806,11 @@ fn the_auto_black_point_keeps_a_faint_color() {
     let (mut r, g, b) = (sky.clone(), sky.clone(), sky);
     r[1] = 0.055;
     let (g0, b0) = (g[1], b[1]);
-    let mut intensities: Vec<f32> = (0..size.pixel_count())
-        .map(|idx| (r[idx] + g[idx] + b[idx]) * (1.0 / 3.0))
-        .collect();
-    let bg = MedianMad::of_mut(&mut intensities);
-    let black = bg.median - StretchMethod::AUTO_SHADOW_SIGMAS * bg.sigma();
     let mut image = rgb_image(size, [r, g, b]);
+    let bg = Bg::of_image(&image).unwrap();
+    assert_close!(bg.median, 0.05, f32::EPSILON * 0.05);
+    assert_close!(bg.sigma, statistics::sigma_of_mad(0.001, 256), 1e-8);
+    let black = bg.median - StretchMethod::AUTO_SHADOW_SIGMAS * bg.sigma;
     Stretch::auto_asinh().apply(&mut image).unwrap();
     let (out_r, out_g, out_b) = (
         image.channel(0).pixels()[1],
@@ -808,6 +826,37 @@ fn the_auto_black_point_keeps_a_faint_color() {
         out_r / out_g
     );
     assert!(expected > 1.5, "the excess is a real color: {expected}");
+}
+
+/// A color sky of independent noise a channel keeps it: the black point sits 2.8 of a channel's own
+/// σ below its median, so a channel shows black at `Φ(−2.8) = 0.256 %` of the pixels, 671 ± 26 of
+/// them. Placed by the σ of the combined intensity, √3 less, it would at `Φ(−1.617) = 5.3 %`.
+#[test]
+fn an_auto_stretch_keeps_a_color_skys_noise() {
+    let size = USize2::new(512, 512);
+    let mut rng = TestRng::new(1);
+    for stretch in [Stretch::auto_asinh(), Stretch::auto_stf()] {
+        let sky = array::from_fn(|_| {
+            (0..size.pixel_count())
+                .map(|_| 0.05 + 0.001 * rng.next_gaussian_f32())
+                .collect::<Vec<f32>>()
+        });
+        let mut image = rgb_image(size, sky);
+        stretch.apply(&mut image).unwrap();
+        for channel in 0..3 {
+            let black = image
+                .channel(channel)
+                .pixels()
+                .iter()
+                .filter(|&&value| value == 0.0)
+                .count();
+            assert!(
+                black.abs_diff(671) <= 130,
+                "{:?}, channel {channel}: {black}",
+                stretch.method
+            );
+        }
+    }
 }
 
 #[test]

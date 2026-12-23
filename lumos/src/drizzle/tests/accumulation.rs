@@ -39,12 +39,9 @@ fn a_flat_frame_at_scale_2_covers_every_cell() {
 /// path does not exist, so a decode would report `ImageLoad`).
 #[test]
 fn drizzle_paths_refuses_before_decoding() {
-    let result = DrizzleConfig {
-        stack: plain_stack(),
-        ..DrizzleConfig::default()
-    }
-    .drizzle_paths(
+    let result = DrizzleConfig::default().drizzle_paths(
         Vec::<DrizzleFrame<PathBuf>>::new(),
+        &pass(plain_stack()),
         &IngestConfig::default(),
         ProgressMonitor::unattended(),
     );
@@ -57,15 +54,12 @@ fn drizzle_paths_refuses_before_decoding() {
         fill_value: f32::NAN,
         ..DrizzleConfig::default()
     };
-    let result = DrizzleConfig {
-        stack: plain_stack(),
-        ..invalid
-    }
-    .drizzle_paths(
+    let result = invalid.drizzle_paths(
         vec![DrizzleFrame::new(
             PathBuf::from("does-not-exist.tiff"),
             warp_of(Transform::identity()),
         )],
+        &pass(plain_stack()),
         &IngestConfig::default(),
         ProgressMonitor::unattended(),
     );
@@ -98,6 +92,7 @@ fn drizzle_paths_loads_its_frames_under_the_run_token() {
         })
         .collect();
     let config = usual_config(Kernel::Turbo);
+    let plain = pass(plain_stack());
     let frames = |paths: &[PathBuf]| -> Vec<DrizzleFrame<PathBuf>> {
         paths
             .iter()
@@ -110,18 +105,13 @@ fn drizzle_paths_loads_its_frames_under_the_run_token() {
         .iter()
         .map(|path| LoadCtx::default().linear(path).unwrap())
         .collect();
-    let in_memory = config
-        .drizzle_images(
-            drizzle_frames(loaded, &transforms),
-            &IngestConfig::default(),
-            ProgressMonitor::unattended(),
-        )
-        .unwrap();
+    let in_memory = drizzle_plain(drizzle_frames(loaded, &transforms), &config).unwrap();
     let cancelled = CancelToken::new();
     cancelled.cancel();
     let from_paths = config
         .drizzle_paths(
             frames(&paths),
+            &plain,
             &IngestConfig::default(),
             ProgressMonitor::unattended(),
         )
@@ -139,7 +129,7 @@ fn drizzle_paths_loads_its_frames_under_the_run_token() {
     };
     let run_kept = || {
         config
-            .drizzle_paths(frames(&paths), &kept, ProgressMonitor::unattended())
+            .drizzle_paths(frames(&paths), &plain, &kept, ProgressMonitor::unattended())
             .unwrap()
     };
     assert_eq!(
@@ -163,6 +153,7 @@ fn drizzle_paths_loads_its_frames_under_the_run_token() {
     assert!(matches!(
         config.drizzle_paths(
             frames(&missing),
+            &plain,
             &IngestConfig::default(),
             ProgressMonitor::unattended()
         ),
@@ -171,6 +162,7 @@ fn drizzle_paths_loads_its_frames_under_the_run_token() {
     assert!(matches!(
         config.drizzle_paths(
             frames(&paths),
+            &plain,
             &IngestConfig::default(),
             ProgressMonitor::new(ProgressCallback::default(), cancelled)
         ),
@@ -180,15 +172,7 @@ fn drizzle_paths_loads_its_frames_under_the_run_token() {
 
 #[test]
 fn drizzle_images_empty() {
-    let result = DrizzleConfig {
-        stack: plain_stack(),
-        ..DrizzleConfig::default()
-    }
-    .drizzle_images(
-        Vec::new(),
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
-    );
+    let result = drizzle_plain(Vec::new(), &DrizzleConfig::default());
     assert!(matches!(
         result.unwrap_err(),
         DrizzleError::Stack(StackError::NoFrames)
@@ -211,16 +195,7 @@ fn drizzle_admits_each_frame_before_it_deposits() {
             WarpTransform::from(Transform::identity()),
         ),
     ];
-    let error = DrizzleConfig {
-        stack: plain_stack(),
-        ..DrizzleConfig::default()
-    }
-    .drizzle_images(
-        frames,
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
-    )
-    .unwrap_err();
+    let error = drizzle_plain(frames, &DrizzleConfig::default()).unwrap_err();
     assert!(
         matches!(
             error,
@@ -237,8 +212,6 @@ fn drizzle_admits_each_frame_before_it_deposits() {
 
 #[test]
 fn drizzle_stops_between_frames_when_cancelled() {
-    // Cancellation is checked between frames: a cancelled run distributes the frame the
-    // accumulator was sized from, then stops.
     let cancel = CancelToken::new();
     cancel.cancel();
     let frames: Vec<_> = (0..3)
@@ -250,12 +223,9 @@ fn drizzle_stops_between_frames_when_cancelled() {
         })
         .collect();
 
-    let result = DrizzleConfig {
-        stack: plain_stack(),
-        ..DrizzleConfig::default()
-    }
-    .drizzle_images(
+    let result = DrizzleConfig::default().drizzle_images(
         frames,
+        &pass(plain_stack()),
         &IngestConfig::default(),
         ProgressMonitor::new(ProgressCallback::default(), cancel),
     );
@@ -273,18 +243,7 @@ fn drizzle_stops_between_frames_when_cancelled() {
             )
         })
         .collect();
-    assert!(
-        DrizzleConfig {
-            stack: plain_stack(),
-            ..DrizzleConfig::default()
-        }
-        .drizzle_images(
-            frames,
-            &IngestConfig::default(),
-            ProgressMonitor::unattended()
-        )
-        .is_ok()
-    );
+    assert!(drizzle_plain(frames, &DrizzleConfig::default()).is_ok());
 }
 
 /// A SIP fit of `field` about the centre of a `size` frame, on `transform`.
@@ -309,8 +268,7 @@ fn sip_warp(size: USize2, transform: Transform, field: impl Fn(DVec2) -> DVec2) 
 }
 
 /// A frame registered with SIP drizzles through the warp's inverse: `drizzle_images` and the
-/// accumulator agree bit for bit (the combine of one frame is its own weighted mean, `W·x̄/W`
-/// exact in f64), every pixel converges, and a lone bright pixel at input `t` lands on the output
+/// accumulator agree bit for bit, every pixel converges, and a lone bright pixel at input `t` lands on the output
 /// cell nearest `s·r + (s − 1)/2`, `r` being the warp's inverse of `t` (cell `round(r)` at
 /// scale 1 with the point kernel).
 #[test]
@@ -329,16 +287,13 @@ fn a_sip_warp_drizzles_through_its_inverse() {
             .collect(),
     );
 
-    let from_images = config
-        .drizzle_images(
-            vec![DrizzleFrame::new(image.clone(), warp.clone())],
-            &IngestConfig::default(),
-            ProgressMonitor::unattended(),
-        )
-        .unwrap();
+    let from_images = drizzle_plain(
+        vec![DrizzleFrame::new(image.clone(), warp.clone())],
+        &config,
+    )
+    .unwrap();
     let mut acc = accumulator(PlanarDesc::new(size, ChannelLayout::Mono), config);
-    acc.add_frame(&DrizzleFrame::new(image, warp.clone()))
-        .unwrap();
+    acc.add_frame(&DrizzleFrame::new(image, warp.clone()));
     assert_eq!(acc.unconverged_points(), 0);
     let from_accumulator = acc.finalize();
     assert_eq!(from_images.report.drizzle.unwrap().unconverged_points, 0);
@@ -357,8 +312,7 @@ fn a_sip_warp_drizzles_through_its_inverse() {
     pixels[size.idx_of(t)] = 1.0;
     let point = kernel_config(Kernel::Point, 1.0, 1.0);
     let mut acc = accumulator(PlanarDesc::new(size, ChannelLayout::Mono), point);
-    acc.add_frame(&DrizzleFrame::new(mono_image(size, pixels), warp.clone()))
-        .unwrap();
+    acc.add_frame(&DrizzleFrame::new(mono_image(size, pixels), warp.clone()));
     let out = acc.finalize();
     let r = warp
         .inverse()
@@ -410,14 +364,9 @@ fn pixels_past_a_fold_are_counted_once_and_deposit_nothing() {
 fn drizzle_images_dimension_mismatch() {
     let a = constant_image(USize2::new(20, 20), 0.5);
     let b = constant_image(USize2::new(10, 10), 0.5);
-    let result = DrizzleConfig {
-        stack: plain_stack(),
-        ..DrizzleConfig::default()
-    }
-    .drizzle_images(
+    let result = drizzle_plain(
         drizzle_frames(vec![a, b], &[Transform::identity(), Transform::identity()]),
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
+        &DrizzleConfig::default(),
     );
     assert!(matches!(
         result.unwrap_err(),
@@ -465,7 +414,7 @@ fn drizzle_rgb_gives_each_channel_its_variance() {
 }
 
 /// The weight and inverse variance planes at scale 1 and pixfrac 1, where every input pixel is its
-/// own output pixel, of drop weight 1 and Kish size 1. Constant frames measure their quantization
+/// own output pixel, of weight 1. Constant frames measure their quantization
 /// σ, so noise weighting weighs each by `1/σ²`. Three frames of σ 1 give `Σw` = 3 and inverse
 /// variance `(Σw)²/Σw²σ²` = 9/3 = 3, the noise reduction their zero RMS cannot show. Frames of
 /// σ 1 and 1/2 weigh 1 and 4, each weight its frame's inverse variance, so both planes read
@@ -483,17 +432,13 @@ fn weight_and_inverse_variance_maps() {
             .map(|&sigma| quantized_image(size, 5.0, sigma))
             .collect();
         let transforms = vec![Transform::identity(); images.len()];
-        let product = DrizzleConfig {
-            stack: StackConfig {
+        let product = drizzle_after(
+            StackConfig {
                 weighting: Weighting::Noise,
                 ..plain_stack()
             },
-            ..kernel_config(Kernel::Turbo, 1.0, 1.0)
-        }
-        .drizzle_images(
             drizzle_frames(images, &transforms),
-            &IngestConfig::default(),
-            ProgressMonitor::unattended(),
+            &kernel_config(Kernel::Turbo, 1.0, 1.0),
         )
         .unwrap();
         assert_eq!(weight_plane(&product)[at], weight, "{sigmas:?}");
@@ -517,21 +462,16 @@ fn declined_quality_planes_are_absent_and_do_not_disturb_the_image() {
     let image = constant_image(size, 0.5);
     let transform = Transform::translation(DVec2::new(1.7, -2.3));
     let product = |quality| {
-        let config = DrizzleConfig {
-            min_weight_fraction: 0.5,
-            ..DrizzleConfig::default()
-        };
-        DrizzleConfig {
-            stack: StackConfig {
+        drizzle_after(
+            StackConfig {
                 quality,
                 ..plain_stack()
             },
-            ..config
-        }
-        .drizzle_images(
             drizzle_frames(vec![image.clone()], &[transform]),
-            &IngestConfig::default(),
-            ProgressMonitor::unattended(),
+            &DrizzleConfig {
+                min_weight_fraction: 0.5,
+                ..DrizzleConfig::default()
+            },
         )
         .unwrap()
     };
@@ -602,14 +542,11 @@ fn coverage_counts_frames_rather_than_accumulated_weight() {
         min_weight_fraction: 0.0,
         ..Default::default()
     };
-    let product = DrizzleConfig {
-        stack: StackConfig {
+    let product = drizzle_after(
+        StackConfig {
             weighting: Weighting::Noise,
             ..plain_stack()
         },
-        ..config
-    }
-    .drizzle_images(
         drizzle_frames(
             vec![
                 quantized_image(USize2::new(side, side), 1.0, 1.0),
@@ -620,8 +557,7 @@ fn coverage_counts_frames_rather_than_accumulated_weight() {
                 Transform::translation(DVec2::new(overlap_from as f64, 0.0)),
             ],
         ),
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
+        &config,
     )
     .unwrap();
     let coverage = product
@@ -818,20 +754,20 @@ fn a_band_scan_covers_every_reaching_drop() {
 }
 
 #[test]
-fn drizzle_accumulator_rejects_invalid_frame_inputs() {
-    let config = DrizzleConfig::default();
-    let mut acc = accumulator(PlanarDesc::new((4, 4), ChannelLayout::Mono), config);
-
-    let mut frame = DrizzleFrame::new(
-        constant_image(USize2::new(4, 4), 1.0),
-        WarpTransform::from(Transform::identity()),
-    );
-    frame.pixel_weight_map = Some(Buffer2::new_filled((3, 3), 1.0));
-    let error = acc.add_frame(&frame).unwrap_err();
+fn a_drizzle_refuses_invalid_pixel_weights() {
+    let refused = |weights: Buffer2<f32>| {
+        let mut frames = drizzle_frames(
+            vec![constant_image(USize2::new(4, 4), 1.0); 2],
+            &[Transform::identity(); 2],
+        );
+        frames[1].pixel_weight_map = Some(weights);
+        drizzle_plain(frames, &DrizzleConfig::default()).unwrap_err()
+    };
+    let error = refused(Buffer2::new_filled((3, 3), 1.0));
     assert!(matches!(
         error,
         DrizzleError::Stack(StackError::PlaneDimensionMismatch {
-            idx: 0,
+            idx: 1,
             plane: FramePlane::PixelWeight,
             expected: USize2 {
                 width: 4,
@@ -844,22 +780,14 @@ fn drizzle_accumulator_rejects_invalid_frame_inputs() {
         })
     ));
 
-    // Every refusal left the accumulator as it was.
-    assert!(acc.accumulated_weights().pixels().iter().all(|&w| w == 0.0));
-
     let mut pixel_weights = vec![1.0; 16];
     pixel_weights[5] = -0.25;
-    let mut frame = DrizzleFrame::new(
-        constant_image(USize2::new(4, 4), 1.0),
-        WarpTransform::from(Transform::identity()),
-    );
-    frame.pixel_weight_map = Some(Buffer2::new((4, 4), pixel_weights));
-    let error = acc.add_frame(&frame).unwrap_err();
+    let error = refused(Buffer2::new((4, 4), pixel_weights));
     assert!(matches!(
         error,
         DrizzleError::Stack(StackError::Admission(
             AdmissionError::InvalidQualityPlaneValue {
-                idx: 0,
+                idx: 1,
                 plane: FramePlane::PixelWeight,
                 pixel: 5,
                 value: -0.25,

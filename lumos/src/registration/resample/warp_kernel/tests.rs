@@ -5,13 +5,15 @@ use crate::image::flags::pixel_flags::Reach;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosOrder};
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
 use crate::registration::resample::warp_kernel::internals::bicubic_kernel;
+use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
 use crate::registration::resample::warp_kernel::{Filter, TapAxis, TapRange, WarpKernel};
+use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::transform::local_geometry::LocalGeometry;
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 use simd::IsaTier;
-use simd::{Isa, Kernel};
+use simd::{F32_LANES, F32x8, Isa, Kernel};
 
 const FILTERS: [Filter; 5] = [
     Filter::Bilinear,
@@ -182,7 +184,11 @@ fn the_stretch_is_the_largest_local_scale() {
     let size = USize2::new(200, 120);
     let stretch = |transform: Transform| {
         let warp = WarpTransform::from(transform);
-        let kernel = WarpKernel::for_frame(Filter::Bilinear, &warp, size);
+        let extent = WarpExtent::whole(WarpSizes {
+            source: size,
+            output: size,
+        });
+        let kernel = WarpKernel::for_frame(Filter::Bilinear, &warp, &extent);
         kernel.stretch
     };
     assert_eq!(
@@ -258,6 +264,88 @@ fn nearest_rounds_a_half_up() {
             input.pixels()[pos.nearest_idx(size)],
             expected,
             "({x}, {y})"
+        );
+    }
+}
+
+#[derive(Debug)]
+struct PhaseWeights<'a> {
+    table: &'a PhaseTable,
+    frac: f32,
+}
+
+impl Kernel for PhaseWeights<'_> {
+    type Output = [f32; F32_LANES];
+
+    #[inline(always)]
+    fn run<S: Isa>(self, isa: S) -> Self::Output {
+        self.table.weight_lanes(isa, self.frac).to_array()
+    }
+}
+
+/// The phase table gives each tap the kernel's own weight, at its rows and between them, on every
+/// tier to the same bits, zero past the kernel's taps. Its line between two rows is off the kernel
+/// by at most `h²/8·max|L″| = (1/4096)²/8·3.6 = 2.7e-8` beside the Lanczos table's 4.5e-8, and
+/// either side rounds a distance of up to 5 by `2⁻²²` under a slope of at most 1.3: 7e-7 in all.
+/// It is 4097 rows of eight weights, 131 104 B, and stands only for a table-read kernel of at most
+/// eight taps: Lanczos3 stretched by 1.3 reaches 3.9 and holds 8, by 1.4 reaches 4.2 and holds 10.
+#[test]
+fn the_phase_table_holds_the_kernels_weights() {
+    let [two, three, four] =
+        [LanczosOrder::Two, LanczosOrder::Three, LanczosOrder::Four].map(Filter::Lanczos);
+    for (filter, stretch, first, count) in [
+        (two, 1.0, -1, 4),
+        (three, 1.0, -2, 6),
+        (three, 1.000_05, -2, 6),
+        (three, 1.3, -3, 8),
+        (four, 1.0, -3, 8),
+    ] {
+        let kernel = WarpKernel::new(filter, stretch);
+        let table = PhaseTable::of(&kernel).unwrap();
+        assert_eq!((table.taps().first, table.taps().count), (first, count));
+        assert_eq!(table.heap_bytes(), 131_104);
+        for frac in (0..=1024)
+            .map(|k| k as f32 / 1024.0)
+            .chain((0..1000).map(|k| (k as f32 * 0.618_034).fract()))
+            .chain([1.0 - f32::EPSILON / 2.0])
+        {
+            let weights = IsaTier::portable().run(PhaseWeights {
+                table: &table,
+                frac,
+            });
+            for (t, weight) in (first..).zip(weights) {
+                let expected = if (t - first) < count as i32 {
+                    scalar_weight(kernel, t, frac)
+                } else {
+                    0.0
+                };
+                assert!(
+                    (weight - expected).abs() <= 7e-7,
+                    "{filter:?} ×{stretch} at {frac}, tap {t}: {weight} against {expected}"
+                );
+            }
+            for tier in IsaTier::supported() {
+                let sampled = tier.run(PhaseWeights {
+                    table: &table,
+                    frac,
+                });
+                assert_eq!(
+                    sampled.map(f32::to_bits),
+                    weights.map(f32::to_bits),
+                    "{tier} {filter:?} ×{stretch} at {frac}"
+                );
+            }
+        }
+    }
+    for (filter, stretch) in [
+        (Filter::Bilinear, 1.0),
+        (Filter::Bicubic, 1.0),
+        (three, 1.4),
+        (four, 1.000_1),
+    ] {
+        assert!(
+            PhaseTable::of(&WarpKernel::new(filter, stretch)).is_none(),
+            "{filter:?} ×{stretch}"
         );
     }
 }

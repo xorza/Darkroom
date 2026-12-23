@@ -3,8 +3,8 @@ use std::f64::consts::TAU;
 
 use common::Rng;
 
+use crate::combine::pixel_samples::PixelSamples;
 use crate::combine::reducer::combined_sample::CombinedSample;
-use crate::combine::reducer::pixel_samples::PixelSamples;
 use crate::combine::reducer::rejected_mean::{RejectedMean, mean_of_all};
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::sorted_samples::SortedSamples;
@@ -35,7 +35,7 @@ fn kept_with(rejection: Rejection, samples: NoisySamples<'_>, min_survivors: usi
         sky: &zeros,
         per_unit: &zeros,
     };
-    let window = rejection.surviving_window(&mut scratch, Some(noise), min_survivors);
+    let window = rejection.surviving_window(&mut scratch, Some(noise), min_survivors, 0.0);
     let mut kept: Vec<usize> = scratch.sorted.poss()[window]
         .iter()
         .map(|&pos| pos as usize)
@@ -79,13 +79,14 @@ fn mean(
     rejection: Rejection,
     quality: SampleQuality,
 ) -> impl Fn(PixelSamples<'_>, &mut ScratchBuffers) -> CombinedSample {
-    RejectedMean {
+    let reducer = RejectedMean {
         rejection,
         small_n: None,
         min_survivors: DEFAULT_MIN_SURVIVORS,
         quality,
     }
-    .reducer()
+    .reducer();
+    move |samples, scratch| reducer.reduce(samples, 0.0, scratch)
 }
 
 fn standard_normal(rng: &mut Rng) -> f32 {
@@ -100,22 +101,16 @@ fn rejection_configs_default_and_construct_as_documented() {
     assert_eq!(
         SigmaClipConfig::default(),
         SigmaClipConfig {
-            sigma: symmetric(2.5),
+            sigma: symmetric(3.0),
             max_iterations: 3,
             scale: RejectionScale::Robust,
+            structure: 1.0,
         }
     );
     assert_eq!(
         WinsorizedClipConfig::default(),
         WinsorizedClipConfig {
             sigma: symmetric(2.5)
-        }
-    );
-    assert_eq!(
-        LinearFitClipConfig::default(),
-        LinearFitClipConfig {
-            sigma: symmetric(3.0),
-            max_iterations: 4
         }
     );
     assert_eq!(
@@ -147,13 +142,6 @@ fn rejection_configs_default_and_construct_as_documented() {
             Rejection::winsorized(3.0),
             Rejection::Winsorized(WinsorizedClipConfig {
                 sigma: SigmaBounds::symmetric(3.0),
-            }),
-        ),
-        (
-            Rejection::linear_fit(2.5),
-            Rejection::LinearFit(LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(2.5),
-                max_iterations: 4,
             }),
         ),
         (
@@ -407,7 +395,6 @@ fn every_method_decides_the_same_at_every_scale() {
     for rejection in [
         Rejection::sigma_clip(2.5),
         Rejection::winsorized(2.5),
-        Rejection::linear_fit(3.0),
         Rejection::gesd(),
         Rejection::trim(10.0),
     ] {
@@ -431,193 +418,19 @@ fn every_method_decides_the_same_at_every_scale() {
     }
 }
 
-/// Which samples linear-fit clipping keeps. Its first pass is the sigma clip; the passes after it
-/// fit the kept samples against their normal scores among all of the pixel's samples.
-///
-/// - `off_line`, [1, 2, 3, 4, 100, 6] at 2σ: median 3.5, MAD 1.5, σ = 1.5 · 1.4826 · 1.1895 =
-///   2.65, so the first pass drops the 100; the five left lie close to their normal scores.
-/// - `top`, [1 … 7, 100], and `middle`, the same with the 100 a 50 at position 3: median 4.5, MAD
-///   2, σ 3.34; the first pass drops the outlier.
-/// - `one_pass`, [10, 10.5, 11, 10.2, 10.8, 10.3, 10.7, 50] with one fitted pass at 3σ: median
-///   10.6, MAD 0.35, σ 0.585: the first pass drops the 50.
-/// - `constant` has no spread; `trend` [1, 3, …, 15], evenly spaced, and `ramp` 10 … 90 with a 5
-///   sit within 2σ of their fitted lines at both ends; three samples are no more than the
-///   minimum: nothing goes.
-/// - `long`, 100 samples on `y = x` with sample 50 at 1000: the first pass drops it, and the rest,
-///   evenly spaced, stay within 3σ of their fit.
-/// - `fit_only`, [−1, −0.5, −0.5, −0.5, 0, 0.5, 0.5, 0.5, 1, 1.5, 5.25] at 3σ: the median clip
-///   (median 0.5, MAD 1, σ 1.601, band up to 5.30) keeps the 5.25, and so does sigma clipping to
-///   its end. The first fit over all eleven has the scores summing to 0, so the centre is the mean
-///   0.6136, and the slope 1.542 puts the band's top at 5.240: the 5.25 goes. The fit over the ten
-///   left, centre 0.296 and slope 0.918, keeps [−2.46, 3.05].
+/// The fit is exact on samples that lie on their normal scores: `y = 2 + 0.5·z` gives σ 0.5, up to
+/// rounding, over all nine and over a window that lost two at one end and one at the other. The
+/// samples are f32, off by up to half an ulp near 2.6, 1.2e-7; the fit carries that into the slope
+/// at most `Σ|z − z̄|/Σ(z − z̄)²` times, 0.94 over the nine and 2.1 over the six. Rounding the
+/// result to f32 adds half an ulp at 0.5 (3e-8).
 #[test]
-fn linear_fit_keeps_exactly_the_samples_near_its_line() {
-    let fit_only = [-1.0, -0.5, -0.5, -0.5, 0.0, 0.5, 0.5, 0.5, 1.0, 1.5, 5.25];
-    assert_eq!(
-        kept(Rejection::sigma_clip(3.0), &fit_only),
-        all_but(11, &[])
-    );
-    let mut long: Vec<f32> = (0..100).map(|i| i as f32).collect();
-    long[50] = 1000.0;
-    for (name, values, config, kept_poss) in [
-        (
-            "off line",
-            &[1.0, 2.0, 3.0, 4.0, 100.0, 6.0][..],
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(2.0),
-                max_iterations: 4,
-            },
-            all_but(6, &[4]),
-        ),
-        (
-            "top",
-            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 100.0],
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(2.0),
-                max_iterations: 4,
-            },
-            all_but(8, &[7]),
-        ),
-        (
-            "middle",
-            &[1.0, 2.0, 3.0, 50.0, 5.0, 6.0, 7.0, 4.0],
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(2.0),
-                max_iterations: 4,
-            },
-            all_but(8, &[3]),
-        ),
-        (
-            "one pass",
-            &[10.0, 10.5, 11.0, 10.2, 10.8, 10.3, 10.7, 50.0],
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(3.0),
-                max_iterations: 2,
-            },
-            all_but(8, &[7]),
-        ),
-        (
-            "constant",
-            &[5.0; 5],
-            LinearFitClipConfig::default(),
-            all_but(5, &[]),
-        ),
-        (
-            "trend",
-            &[1.0, 3.0, 5.0, 7.0, 9.0, 11.0, 13.0, 15.0],
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(2.0),
-                max_iterations: 4,
-            },
-            all_but(8, &[]),
-        ),
-        (
-            "ramp",
-            &[10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 5.0],
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(2.0),
-                max_iterations: 4,
-            },
-            all_but(10, &[]),
-        ),
-        (
-            "three samples",
-            &[1.0, 2.0, 100.0],
-            LinearFitClipConfig::default(),
-            all_but(3, &[]),
-        ),
-        (
-            "long",
-            &long,
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(3.0),
-                max_iterations: 4,
-            },
-            all_but(100, &[50]),
-        ),
-        (
-            "fit only",
-            &fit_only,
-            LinearFitClipConfig {
-                sigma: SigmaBounds::symmetric(3.0),
-                max_iterations: 4,
-            },
-            all_but(11, &[10]),
-        ),
-    ] {
-        assert_eq!(
-            kept(Rejection::LinearFit(config), values),
-            kept_poss,
-            "{name}"
-        );
-    }
-}
-
-/// The fit is exact on samples that lie on their normal scores: `y = 2 + 0.5·z` gives centre 2
-/// and σ 0.5, up to rounding. The samples are f32, off by up to half an ulp near 2.6, 1.2e-7; the
-/// fit carries that into the centre at most once, and into the slope at most `Σ|z − z̄|/Σ(z − z̄)²`
-/// = 0.94 times. Rounding the results to f32 adds half an ulp at 2 (1.2e-7) and at 0.5 (3e-8).
-#[test]
-fn the_fit_reads_the_centre_and_sigma_off_the_normal_scores() {
+fn the_fit_reads_sigma_off_the_normal_scores() {
     let mut scores = normal_scores::NormalScores::default();
-    let z = scores.of_count(9).to_vec();
+    let z = scores.of_count(9);
     let values: Vec<f32> = z.iter().map(|&z| (2.0 + 0.5 * z) as f32).collect();
-    let poss: Vec<u32> = (0..9).collect();
-    let pass = Pass {
-        sorted: &values,
-        poss: &poss,
-        noise: None,
-        window: 0..9,
-        idx: 1,
-        min_survivors: DEFAULT_MIN_SURVIVORS,
-    };
-    let fit = pass.rank_fit(&mut scores);
-    assert!((fit.centre - 2.0).abs() <= 2.4e-7, "{fit:?}");
-    assert!((fit.sigma - 0.5).abs() <= 1.5e-7, "{fit:?}");
-}
-
-/// On clean Gaussian samples at 3σ the rejected share falls with the count, toward the Gaussian
-/// tail share of 0.27%; Siril's rank-based fit grows with it instead (4.4%, 6.3% and 7.8% at 20,
-/// 50 and 200 samples).
-///
-/// The expected shares come from the SciPy reference `internals/reference/linear_fit_rate.py` over
-/// 10⁶, 4·10⁵ and 10⁵ trials: 1.1638%, 0.6147% and 0.3769%, with per-trial standard
-/// deviations of the rejected count of 0.615, 0.681 and 0.967. The tolerance is four standard
-/// errors of the difference between that reference and this run.
-#[test]
-fn linear_fit_rejects_clean_data_at_a_rate_that_falls_with_the_count() {
-    let mut rng = Rng::seeded(0x51ed_270b_9a4c_33e1);
-    let mut scratch = ScratchBuffers::default();
-    let mut prev = f64::INFINITY;
-    for (count, trials, reference, per_trial_sd, reference_trials) in [
-        (20usize, 5000usize, 0.011_638, 0.615, 1_000_000.0),
-        (50, 2000, 0.006_147, 0.681, 400_000.0),
-        (200, 500, 0.003_769, 0.967, 100_000.0),
-    ] {
-        let mut rejected = 0usize;
-        let mut values = vec![0.0f32; count];
-        for _ in 0..trials {
-            for value in &mut values {
-                *value = standard_normal(&mut rng);
-            }
-            scratch.sorted.fill(&values);
-            let window = Rejection::linear_fit(3.0).surviving_window(
-                &mut scratch,
-                None,
-                DEFAULT_MIN_SURVIVORS,
-            );
-            rejected += count - window.len();
-        }
-        let share = rejected as f64 / (count * trials) as f64;
-        let count_f = count as f64;
-        let standard_error =
-            (per_trial_sd / count_f) * (1.0 / trials as f64 + 1.0 / reference_trials).sqrt();
-        assert!(
-            (share - reference).abs() <= 4.0 * standard_error,
-            "{count} samples: rejected {share}, reference {reference} ± {standard_error}"
-        );
-        assert!(share < prev, "{count} samples: {share} after {prev}");
-        prev = share;
+    for (window, tolerance) in [(0..9, 1.5e-7), (2..8, 2.9e-7)] {
+        let sigma = pass::rank_sigma(&values[window.clone()], &z[window.clone()]);
+        assert!((sigma - 0.5).abs() <= tolerance, "{window:?}: {sigma}");
     }
 }
 
@@ -773,7 +586,8 @@ fn sigma_clip_and_winsorized_reject_clean_data_at_their_reference_rates() {
                 *value = standard_normal(&mut rng);
             }
             scratch.sorted.fill(&values);
-            let window = rejection.surviving_window(&mut scratch, noise, DEFAULT_MIN_SURVIVORS);
+            let window =
+                rejection.surviving_window(&mut scratch, noise, DEFAULT_MIN_SURVIVORS, 0.0);
             rejected += count - window.len();
         }
         let share = rejected as f64 / (count * trials) as f64;
@@ -908,7 +722,8 @@ fn the_winsorized_correction_is_the_clamped_gaussian_variance() {
 /// A trim drops `⌊p·n/100⌋` from each end, exactly. [5, 1, 3, 2, 4] at 20% drops one each side,
 /// keeping positions 2, 3 and 4. 42% of 150 is 63, where `(0.42)·150` in f32 is 62.99999 and
 /// floors to 62. 49% of 5 drops two each side and leaves one sample, which the driver raises to
-/// the three nearest the median.
+/// the three nearest the median. A share that floors to none drops one from three samples up, 10%
+/// of three or of nine, and a share of 0 none.
 #[test]
 fn trim_drops_exact_counts_from_each_end() {
     assert_eq!(
@@ -920,10 +735,20 @@ fn trim_drops_exact_counts_from_each_end() {
             percent: TrimBounds::asymmetric(42.0, 10.0)
         }
         .counts(150),
-        trim_config::TrimCounts { low: 63, high: 15 }
+        end_counts::EndCounts { low: 63, high: 15 }
     );
     assert_eq!((0.42f32 * 150.0).floor(), 62.0);
-    for (percent, count, expected) in [(20.0, 10, 2), (49.0, 5, 2), (10.0, 1, 0), (12.5, 8, 1)] {
+    for (percent, count, expected) in [
+        (20.0, 10, 2),
+        (49.0, 5, 2),
+        (49.0, 3, 1),
+        (12.5, 8, 1),
+        (10.0, 9, 1),
+        (10.0, 3, 1),
+        (10.0, 2, 0),
+        (10.0, 1, 0),
+        (0.0, 9, 0),
+    ] {
         assert_eq!(
             TrimConfig {
                 percent: TrimBounds::symmetric(percent)
@@ -938,6 +763,147 @@ fn trim_drops_exact_counts_from_each_end() {
         kept(Rejection::trim(49.0), &[1.0, 2.0, 3.0, 4.0, 10.0]),
         [1, 2, 3]
     );
+}
+
+/// Few samples with one hit give the level of the rest, by each method that works on few. Three
+/// take their median, counted as the fallback, where the survivor floor of 3 would average the hit;
+/// under the CCD model, whose σ is 1, three keep two, and four of samples trimmed 10% keep the
+/// three nearest their median. Five trimmed 10% drop one at each end.
+#[test]
+fn a_hit_among_few_samples_stays_out_of_the_mean() {
+    let ccd = Rejection::SigmaClip(SigmaClipConfig {
+        scale: RejectionScale::CcdModel,
+        ..SigmaClipConfig::DEFAULT
+    });
+    for (rejection, values, fallback, rejected) in [
+        (
+            Rejection::winsorized(3.0),
+            &[1.0, 1.0, 100.0][..],
+            true,
+            (0, 0),
+        ),
+        (Rejection::trim(10.0), &[1.0, 1.0, 100.0], true, (0, 0)),
+        (
+            Rejection::winsorized(3.0),
+            &[1.0, 100.0, 1.0, 1.0],
+            false,
+            (0, 1),
+        ),
+        (
+            Rejection::trim(10.0),
+            &[1.0, 100.0, 1.0, 1.0],
+            false,
+            (0, 1),
+        ),
+        (
+            Rejection::trim(10.0),
+            &[1.0, 1.0, 1.0, 1.0, 100.0],
+            false,
+            (1, 1),
+        ),
+        (ccd, &[1.0, 1.0, 100.0], false, (0, 1)),
+        (ccd, &[1.0, -100.0, 1.0], false, (1, 0)),
+    ] {
+        let mut samples = values.to_vec();
+        let count = values.len();
+        let sample = RejectedMean {
+            rejection,
+            small_n: rejection.small_n(),
+            min_survivors: DEFAULT_MIN_SURVIVORS,
+            quality: SampleQuality::ValueOnly,
+        }
+        .reducer()
+        .reduce(
+            PixelSamples {
+                values: &mut samples,
+                weights: &vec![1.0; count],
+                noise: Some(NoiseCols {
+                    bg: &vec![1.0; count],
+                    sky: &vec![0.0; count],
+                    per_unit: &vec![0.0; count],
+                }),
+            },
+            0.0,
+            &mut ScratchBuffers::default(),
+        );
+        assert_eq!(sample.value, 1.0, "{rejection:?} of {values:?}");
+        assert_eq!(sample.small_n_fallback, fallback, "{rejection:?}");
+        assert_eq!(
+            (sample.rejected.low, sample.rejected.high),
+            rejected,
+            "{rejection:?}"
+        );
+    }
+}
+
+/// A trim's dispersion is Tukey and McLaughlin's. [1, 2, 3, 4, 10] at 20% keeps 2, 3 and 4, and
+/// with each trimmed sample moved to the nearest kept, [2, 2, 3, 4, 4], the squares about 3 are 4:
+/// 4/((3 − 1)·3) = 2/3. With the 1 weighing 2, the mean is 17/6 and the squares
+/// (3·25 + 1 + 2·49)/36 = 29/6: 29/36. The noise model's variance is that of a Gaussian mean so
+/// trimmed: the ratios by the formula, from Python's `statistics.NormalDist`.
+#[test]
+fn a_trims_planes_state_the_trimmed_means_variance() {
+    for (first, expected) in [(1.0, 2.0 / 3.0), (2.0, 29.0 / 36.0)] {
+        let sample = combine(
+            Some(Rejection::trim(20.0)),
+            &[1.0, 2.0, 3.0, 4.0, 10.0],
+            &[first, 1.0, 1.0, 1.0, 1.0],
+        );
+        assert_eq!(sample.dispersion, expected as f32);
+    }
+    let mut scratch = scratch_buffers::TrimScratch::default();
+    for (low, high, count, expected) in [
+        (0, 1, 3, 0.785_228_633_418_371_9),
+        (1, 1, 5, 0.686_811_211_176_990_4),
+        (5, 5, 50, 0.848_318_198_691_093_2),
+        (2, 5, 20, 0.735_936_727_079_702_1),
+        (0, 0, 7, 1.0),
+    ] {
+        let ratio = scratch.variance_ratio(end_counts::EndCounts { low, high }, count);
+        assert!(
+            (ratio - expected).abs() < 1e-12,
+            "{low} and {high} of {count}: {ratio}"
+        );
+    }
+}
+
+/// Over 80 000 pixels of 50 unit Gaussian samples trimmed 10%, both planes state the variance the
+/// means have about 0, within 2%: four of its standard errors, `√(2/80 000)` = 0.5%. The survivors
+/// taken as fixed would state 16% more, and their own scatter 37% less.
+#[test]
+fn a_trimmed_stacks_planes_state_its_realized_variance() {
+    const COUNT: usize = 50;
+    const PIXELS: usize = 80_000;
+    let mut rng = TestRng::new(31);
+    let mut scratch = ScratchBuffers::default();
+    let reduce = mean(Rejection::trim(10.0), SampleQuality::Measured);
+    let [mut realized, mut stated, mut dispersion] = [0.0f64; 3];
+    let mut values = [0.0f32; COUNT];
+    for _ in 0..PIXELS {
+        values.fill_with(|| rng.next_gaussian_f32());
+        let sample = reduce(
+            PixelSamples {
+                values: &mut values,
+                weights: &[1.0; COUNT],
+                noise: Some(NoiseCols {
+                    bg: &[1.0; COUNT],
+                    sky: &[0.0; COUNT],
+                    per_unit: &[0.0; COUNT],
+                }),
+            },
+            &mut scratch,
+        );
+        realized += f64::from(sample.value) * f64::from(sample.value);
+        stated += 1.0 / f64::from(sample.inverse_variance);
+        dispersion += f64::from(sample.dispersion);
+    }
+    for (plane, sum) in [("inverse variance", stated), ("dispersion", dispersion)] {
+        let ratio = sum / realized;
+        assert!(
+            (ratio - 1.0).abs() < 0.02,
+            "{plane} states {ratio} of the realized variance"
+        );
+    }
 }
 
 /// GESD drops a single bright outlier and keeps sets without one: a constant set, a tight one,
@@ -1024,9 +990,10 @@ fn gesd_matches_nist_reference_example() {
         idx: 0,
         min_survivors: DEFAULT_MIN_SURVIVORS,
         noise: None,
+        tolerance_floor: 0.0,
     });
     let window =
-        Rejection::Gesd(config).surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS);
+        Rejection::Gesd(config).surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS, 0.0);
     assert_eq!(window, 0..51);
     let gesd = &mut scratch.methods.gesd;
     assert_eq!(statistics.len(), 10);
@@ -1104,7 +1071,7 @@ fn gesd_gaussian_false_positive_rate_matches_alpha() {
                 *value = standard_normal(&mut rng);
             }
             scratch.sorted.fill(&values);
-            let window = rejection.surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS);
+            let window = rejection.surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS, 0.0);
             if window.len() < count {
                 false_positives += 1;
             }
@@ -1167,7 +1134,6 @@ fn the_driver_keeps_the_minimum_nearest_the_centre() {
         for rejection in [
             Rejection::sigma_clip(0.5),
             Rejection::winsorized(0.5),
-            Rejection::linear_fit(0.5),
             Rejection::Gesd(GesdConfig {
                 alpha: 0.5,
                 outliers_percent: 50.0,
@@ -1206,8 +1172,6 @@ fn the_driver_keeps_the_minimum_nearest_the_centre() {
 /// - Sigma clipping at 2σ on [2, 100, 3, 2.5, 2.25, 1.75, 2.75, 2.5]: median 2.5, MAD 0.375, σ
 ///   0.627 drops the 100; then median 2.5, MAD 0.25, σ 0.426, band [1.65, 3.35] keeps the rest.
 ///   Frame 0 weighs 8 and the rest 1/8: (16 + 14.75/8)/(8 + 6/8).
-/// - Linear fit at 3σ drops the 100 of [1, 1.125, 1.25, 1.375, 100, 1.5] in its first pass:
-///   (8 + 5.25/8)/(8 + 4/8).
 /// - GESD drops the 100 of [1, 1.125, 0.875, 1, 1.25, 0.75, 1, 100]: (8 + 6/8)/(8 + 6/8) = 1.
 #[test]
 fn a_mean_weighs_each_survivor_by_its_own_weight() {
@@ -1288,13 +1252,6 @@ fn a_mean_weighs_each_survivor_by_its_own_weight() {
             &[2.0, 100.0, 3.0, 2.5, 2.25, 1.75, 2.75, 2.5],
             heavy_first(8, 8.0, 0.125),
             (16.0 + 14.75 / 8.0) / (8.0 + 6.0 / 8.0),
-        ),
-        (
-            "linear fit, weighted",
-            Some(Rejection::linear_fit(3.0)),
-            &[1.0, 1.125, 1.25, 1.375, 100.0, 1.5],
-            heavy_first(6, 8.0, 0.125),
-            (8.0 + 5.25 / 8.0) / (8.0 + 4.0 / 8.0),
         ),
         (
             "gesd, weighted",
@@ -1389,9 +1346,9 @@ fn the_survivors_make_the_sample() {
     assert_eq!(rounded_once.dispersion, 0.0);
 }
 
-/// The background columns become the floor as their root mean square: four samples of variance
-/// 0.25 and four of 0.75 give a background of √0.5 = 0.7071. On [0, 0, 0, 0, 0, 0, 0, 1.5], whose
-/// MAD is 0, the band at 2σ is ±1.414, so the 1.5 goes; with no noise gathered the band about the
+/// Each sample's own noise is the floor of its band. On [0, 0, 0, 0, 0, 0, 0, 1.5], whose MAD is 0,
+/// the band at 2σ is 2σ of the last frame's: ±1.732 at a variance of 0.75, which keeps the 1.5, and
+/// ±1 at 0.25, which cuts it, whatever the other frames'. With no noise gathered the band about the
 /// tied zeros is one subnormal step wide and the 1.5 goes all the same, and with variances of 1
 /// the band is ±2 and keeps it.
 #[test]
@@ -1415,7 +1372,9 @@ fn the_gathered_noise_floors_the_spread() {
         );
         sample.weight
     };
-    let mixed = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
+    let mut mixed = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
+    assert_eq!(survivors(Some(&mixed)), 8.0);
+    mixed.reverse();
     assert_eq!(survivors(Some(&mixed)), 7.0);
     assert_eq!(survivors(None), 7.0);
     assert_eq!(survivors(Some(&[1.0; 8])), 8.0);
@@ -1447,21 +1406,23 @@ fn the_ccd_model_reads_photon_noise_the_mad_cannot_see() {
             ..SigmaClipConfig::DEFAULT
         });
         rejection
-            .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS)
+            .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS, 0.0)
             .len()
     };
     assert_eq!(kept_under(RejectionScale::Robust), 6);
     assert_eq!(kept_under(RejectionScale::CcdModel), 6);
 }
 
-/// The CCD model's band is each sample's own. Five precise frames (variance 0.01, σ 0.1) and four
+/// Either scale's band is each sample's own. Five precise frames (variance 0.01, σ 0.1) and four
 /// noisy ones (variance 4, σ 2) at a pixel whose median is 100: the precise 100.4 is 4σ of its own
 /// noise out and goes at 2.5σ, while the noisy 103 is 1.5σ of its own and stays. The 100.4 sits
 /// between kept samples, so the survivors are not a run of the sorted values; the pass moves it
 /// out, and the eight survivors are a run again, ascending. One band for all, the root mean square
-/// √((5 · 0.01 + 4 · 4)/9) = 1.335, keeps every sample.
+/// √((5 · 0.01 + 4 · 4)/9) = 1.335, would keep every sample. The samples scatter no more than their
+/// models say, so the robust scale's unit is the model's: at σ 0.1, their deviations are 0, 0, 0.05
+/// four times, 0.075, 0.15 and 0.4, whose MAD of 0.05 is a σ below it.
 #[test]
-fn the_ccd_model_rejects_each_sample_by_its_own_noise() {
+fn a_clip_rejects_each_sample_by_its_own_noise() {
     let values = [100.0, 98.5, 100.0, 99.0, 100.05, 101.0, 99.95, 103.0, 100.4];
     let bg = [0.01, 4.0, 0.01, 4.0, 0.01, 4.0, 0.01, 4.0, 0.01];
     let zeros = [0.0; 9];
@@ -1478,7 +1439,7 @@ fn the_ccd_model_rejects_each_sample_by_its_own_noise() {
             scale,
             ..SigmaClipConfig::DEFAULT
         })
-        .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS);
+        .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS, 0.0);
         let kept = scratch.sorted.values()[window.clone()].to_vec();
         assert!(kept.is_sorted(), "{scale:?}: {kept:?}");
         for (&value, &pos) in kept.iter().zip(&scratch.sorted.poss()[window]) {
@@ -1486,9 +1447,10 @@ fn the_ccd_model_rejects_each_sample_by_its_own_noise() {
         }
         kept
     };
-    assert_eq!(
-        survivors(RejectionScale::CcdModel),
-        [98.5, 99.0, 99.95, 100.0, 100.0, 100.05, 101.0, 103.0]
-    );
-    assert_eq!(survivors(RejectionScale::Robust).len(), 9);
+    for scale in [RejectionScale::CcdModel, RejectionScale::Robust] {
+        assert_eq!(
+            survivors(scale),
+            [98.5, 99.0, 99.95, 100.0, 100.0, 100.05, 101.0, 103.0]
+        );
+    }
 }

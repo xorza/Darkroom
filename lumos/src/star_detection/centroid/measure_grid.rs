@@ -2,15 +2,18 @@
 
 use crate::math::fwhm;
 use crate::star_detection::centroid::stamp::StampGrid;
+use crate::star_detection::convolution::MAX_FWHM;
 use common::Libm;
 
 /// The flux aperture's radius, and the stamp's, as a multiple of FWHM. A circle of 1.75 FWHM =
 /// 4.12σ holds `1 − exp(−4.12²/2)` = 99.98% of a Gaussian's flux, and 91% of a β = 2.5 Moffat's.
-const APERTURE_FWHM: f32 = 1.75;
+pub(super) const APERTURE_FWHM: f32 = 1.75;
 
 pub(super) const MIN_STAMP_RADIUS: usize = 4;
 
-pub(super) const MAX_STAMP_RADIUS: usize = 15;
+/// The stamp of the widest star a filter is made for.
+#[expect(clippy::cast_sign_loss, reason = "a product of two positive constants")]
+pub(super) const MAX_STAMP_RADIUS: usize = (APERTURE_FWHM * MAX_FWHM).ceil() as usize;
 
 /// The share of a Moffat profile's flux the sky annulus keeps inside its inner radius.
 const ANNULUS_ENCLOSED_FLUX: f64 = 0.99;
@@ -69,6 +72,7 @@ impl MeasureGrid {
 }
 
 impl AnnulusRadii {
+    /// The annulus about a star of `fwhm`, out by `stamp_radius`.
     ///
     /// A Moffat profile of core width α holds `1 − (1 + r²/α²)^(1 − β)` of its flux within `r`,
     /// and its FWHM is `2α·√(2^(1/β) − 1)`; the radius holding a share `f` is then
@@ -78,7 +82,7 @@ impl AnnulusRadii {
         clippy::cast_sign_loss,
         reason = "the radius is a non-negative FWHM times a positive factor"
     )]
-    fn enclosing(fwhm: f64, stamp_radius: usize) -> Self {
+    pub(super) fn enclosing(fwhm: f64, stamp_radius: usize) -> Self {
         let beta = ANNULUS_MOFFAT_BETA;
         let core = (1.0 - ANNULUS_ENCLOSED_FLUX).libm_powf(1.0 / (1.0 - beta)) - 1.0;
         let width = fwhm::per_alpha(beta);
@@ -97,7 +101,8 @@ mod tests {
 
     /// FWHM 4: a stamp of ⌈7⌉ = 7, a window of σ 4/2.3548 = 1.699, an annulus from ⌈16.04⌉ = 17
     /// out by 7 to 24. FWHM 1: the smallest stamp, 4, a window held to 1, and an annulus from
-    /// past the stamp, 5, to 9. FWHM 20: the largest stamp, 15, a window held to 7.5.
+    /// past the stamp, 5, to 9. FWHM 20, the widest: a stamp of 35, a window of σ 20/2.3548 = 8.493,
+    /// an aperture of 35.
     #[test]
     fn the_grid_follows_the_expected_fwhm() {
         let grid = MeasureGrid::new(4.0);
@@ -119,7 +124,8 @@ mod tests {
         assert_eq!(narrow.window_sigma, 1.0);
         assert_eq!(narrow.annulus, AnnulusRadii { inner: 5, outer: 9 });
         let wide = MeasureGrid::new(20.0);
-        assert_eq!(wide.stamp.radius, 15);
-        assert_eq!(wide.window_sigma, 7.5);
+        assert_eq!(wide.stamp.radius, 35);
+        assert!((wide.window_sigma - 8.493_218).abs() < 1e-5);
+        assert_eq!(wide.aperture, 35.0);
     }
 }

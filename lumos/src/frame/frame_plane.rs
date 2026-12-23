@@ -15,8 +15,6 @@ pub enum FramePlane {
     Coverage,
     /// Per-pixel interpolation confidence, non-negative.
     Confidence,
-    /// A drizzled frame's per-pixel drop weight `Σw`, non-negative.
-    DropWeight,
     /// The per-pixel weight a caller gives a drizzle frame's input pixels, non-negative.
     PixelWeight,
 }
@@ -30,7 +28,7 @@ impl FramePlane {
                 // channel below zero legitimately.
                 Self::Channel => true,
                 Self::Coverage => (0.0..=1.0).contains(&value),
-                Self::Confidence | Self::DropWeight | Self::PixelWeight => value >= 0.0,
+                Self::Confidence | Self::PixelWeight => value >= 0.0,
             }
     }
 }
@@ -41,7 +39,6 @@ impl Display for FramePlane {
             Self::Channel => "a channel",
             Self::Coverage => "coverage",
             Self::Confidence => "confidence",
-            Self::DropWeight => "drop weight",
             Self::PixelWeight => "pixel weight map",
         })
     }

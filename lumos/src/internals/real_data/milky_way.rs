@@ -9,6 +9,7 @@ use crate::image_ops::color_calibration::scnr::Scnr;
 use crate::image_ops::denoise::Denoise;
 use crate::image_ops::hdr::Hdr;
 use crate::image_ops::local_contrast::LocalContrast;
+use crate::image_ops::stretch::AutoStretch;
 use crate::image_ops::stretch::ColorMode;
 use crate::image_ops::stretch::Stretch;
 use crate::image_ops::stretch::StretchMethod;
@@ -44,7 +45,8 @@ fn milky_way_best_pipeline() {
     Denoise::default().apply(&mut img).unwrap(); // gentle wavelet denoise (MW-tuned default)
 
     Stretch {
-        method: StretchMethod::AutoStf {
+        method: StretchMethod::Auto {
+            curve: AutoStretch::Stf,
             shadow_sigmas: 1.5,
             target_bg: 0.2,
         },

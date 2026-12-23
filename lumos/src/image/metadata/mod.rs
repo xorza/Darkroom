@@ -13,6 +13,7 @@ pub(crate) mod mosaic_noise;
 pub(crate) mod observation_header;
 pub(crate) mod sample_domain;
 pub(crate) mod sample_type_record;
+pub(crate) mod stack_record;
 pub(crate) mod temperature_difference;
 pub(crate) mod temperature_source;
 pub(crate) mod unverified_conditions;

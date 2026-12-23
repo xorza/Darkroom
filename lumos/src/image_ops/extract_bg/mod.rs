@@ -4,7 +4,7 @@
 //!
 //! A robust tiled sky estimate feeds a **low-order 2D polynomial** surface, fit by least squares
 //! with iterative outlier rejection and removed per channel. A degree ≤ 4 surface cannot represent
-//! small-scale structure, which is why it can't eat large nebulosity.
+//! small-scale structure, and the rejection takes the tiles a nebula lifts out of the fit.
 //!
 //! Unlike `color_calibration::neutralize_bg`, which only equalizes per-channel offsets, this
 //! removes a **spatial surface** per channel (light pollution is colored), on the linear master
@@ -22,7 +22,6 @@ use crate::bg_mesh::mesh_workspace::{
 use crate::bit_buffer2::BitBuffer2;
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
-use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::image_ops::error::OpError;
 use crate::math::lstsq::Lstsq;
@@ -60,10 +59,14 @@ pub struct ExtractBg {
     /// Polynomial degree (1–4). Capped at 4 (Siril: beyond 4 the fit is unstable).
     pub degree: usize,
     pub mode: BgMode,
-    /// Sample tiles whose residual from the fitted surface exceeds this many robust σ are rejected
-    /// (nebulosity or unrejected stars), then the surface is refit.
-    pub rejection_sigma: f32,
-    /// Refit passes. 0 = a single unrefined fit.
+    /// A sample tile further above the fitted surface than this many robust σ of the tiles kept is
+    /// left out of the next fit: nebulosity, or stars. Tighter than [`Self::reject_below`], as what
+    /// is no sky is nearly always brighter than it.
+    pub reject_above: f32,
+    /// The same below the surface.
+    pub reject_below: f32,
+    /// Refit passes at most; they end once a pass keeps the tiles the one before kept. 0 = a single
+    /// unrefined fit.
     pub iterations: usize,
     /// Minimum normalized divisor in [`BgMode::Divide`], capping noise amplification at `1/floor`×
     /// where the model is dark.
@@ -76,8 +79,9 @@ impl Default for ExtractBg {
             tile_size: 128,
             degree: 2,
             mode: BgMode::Subtract,
-            rejection_sigma: 2.5,
-            iterations: 3,
+            reject_above: 2.0,
+            reject_below: 4.0,
+            iterations: 20,
             divide_floor: 0.1,
         }
     }
@@ -96,10 +100,7 @@ impl ExtractBg {
     pub fn apply(&self, image: &mut LinearImage) -> Result<(), OpError> {
         self.validate()?;
         let mut workspace = MeshWorkspace::default();
-        let fills = image
-            .flags()
-            .filter(|flags| flags.contains(QualityFlags::NO_DATA))
-            .map(|flags| flags.mask_of(QualityFlags::NO_DATA));
+        let fills = image.fills();
         let surfaces = (0..image.channel_count())
             .map(|channel| self.fit_plane(image.channel(channel), fills.as_ref(), &mut workspace))
             .collect::<Result<ArrayVec<Surface, 3>, OpError>>()?;
@@ -132,38 +133,42 @@ impl ExtractBg {
         Ok(surface)
     }
 
-    /// Reject residuals above `rejection_sigma·σ`; σ is the MAD-scaled residual spread.
+    /// The surface of the tiles its own residuals keep. Every pass judges every tile again, one an
+    /// earlier pass left out too, against the median and MAD of the kept ones, as Siril's background
+    /// extraction does (2σ above, 4σ below, 20 passes). Refused: a set that only shrinks. The first
+    /// surface runs through a nebula, so it leaves out the true sky beside one, and that sky has to
+    /// come back.
+    ///
+    /// The passes stop short of fitting fewer than two tiles a term, which a surface follows
+    /// whatever they hold.
     fn fit_surface<'a>(
         &self,
         samples: &[Sample],
         terms: &'a [Monomial],
     ) -> Result<Polynomial<'a>, OpError> {
-        let mut active: Vec<Sample> = samples.to_vec();
-        let mut polynomial = Polynomial::fit(terms, &active)?;
-        let mut scratch: Vec<f64> = Vec::new();
+        let mut kept = samples.to_vec();
+        let mut polynomial = Polynomial::fit(terms, &kept)?;
+        let mut residuals = Vec::with_capacity(samples.len());
         for _ in 0..self.iterations {
-            let residuals: Vec<f64> = active
-                .iter()
-                .map(|s| s.z - polynomial.at(s.x, s.y))
-                .collect();
-            scratch.clear();
-            scratch.extend_from_slice(&residuals);
-            let sigma = MedianMad::of_mut(&mut scratch).sigma();
+            residuals.clear();
+            residuals.extend(kept.iter().map(|sample| polynomial.residual(sample)));
+            let spread = MedianMad::of_mut(&mut residuals);
+            let sigma = spread.sigma();
             if sigma <= 0.0 {
                 break;
             }
-            let thresh = f64::from(self.rejection_sigma) * sigma;
-            let kept: Vec<Sample> = active
+            let lowest = spread.median - f64::from(self.reject_below) * sigma;
+            let highest = spread.median + f64::from(self.reject_above) * sigma;
+            let judged: Vec<Sample> = samples
                 .iter()
-                .zip(&residuals)
-                .filter(|(_, r)| r.abs() <= thresh)
-                .map(|(&s, _)| s)
+                .filter(|sample| (lowest..=highest).contains(&polynomial.residual(sample)))
+                .copied()
                 .collect();
-            if kept.len() == active.len() || kept.len() < terms.len() {
-                break; // converged, or refusing to drop below a determined fit
+            if judged == kept || judged.len() < 2 * terms.len() {
+                break;
             }
-            active = kept;
-            polynomial = Polynomial::fit(terms, &active)?;
+            kept = judged;
+            polynomial = Polynomial::fit(terms, &kept)?;
         }
         Ok(polynomial)
     }
@@ -189,17 +194,19 @@ impl ExtractBg {
             .must_be("between 1 and 4", (1..=4).contains(&self.degree))?;
         ConfigField::count("background extraction tile_size", self.tile_size)
             .must_be("at least 8", self.tile_size >= 8)?;
-        ConfigField::new(
-            "background extraction rejection_sigma",
-            self.rejection_sigma,
-        )
-        .finite_and("finite and positive", |value| value > 0.0)?;
+        for (name, sigmas) in [
+            ("background extraction reject_above", self.reject_above),
+            ("background extraction reject_below", self.reject_below),
+        ] {
+            ConfigField::new(name, sigmas)
+                .finite_and("finite and positive", |value| value > 0.0)?;
+        }
         ConfigField::new("background extraction divide_floor", self.divide_floor)
             .finite_and("finite and in (0, 1]", |value| value > 0.0 && value <= 1.0)
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Sample {
     x: f64,
     y: f64,
@@ -227,6 +234,7 @@ fn collect_samples(
             tile_size: tile,
             sigma_clip_max_iterations: DEFAULT_SIGMA_CLIP_MAX_ITERATIONS,
             median_filter: MedianFilter::Skip,
+            noise_floor: 0.0,
         },
     );
 
@@ -296,6 +304,11 @@ impl<'a> Polynomial<'a> {
             .zip(self.coeffs.iter())
             .map(|(term, &c)| c * x.libm_powi(i32::from(term.x)) * y.libm_powi(i32::from(term.y)))
             .sum()
+    }
+
+    /// How far `sample` lies above the surface.
+    fn residual(&self, sample: &Sample) -> f64 {
+        sample.z - self.at(sample.x, sample.y)
     }
 }
 

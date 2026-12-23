@@ -1,6 +1,7 @@
 //! Star detection under difficult conditions: each test renders a hard forward-model field and
 //! runs the whole detector, held to what its truth decides exactly (see [`PipelineCase::check`]).
 
+use common::USize2;
 use glam::Vec2;
 
 use crate::internals::init_tracing;
@@ -46,26 +47,33 @@ fn very_dense() {
     .check();
 }
 
+/// A trailed light keeps its stars however long the trail.
 #[test]
 fn uniform_tracking_error() {
     init_tracing();
-    let frame = Scenario {
-        star_count: 30,
-        psf: Some(PsfModel::Gaussian {
-            fwhm: 4.0,
-            eccentricity: 0.5,
-            angle: 0.5,
-        }),
-        ..Default::default()
+    for (eccentricity, label) in [
+        (0.5, "challenging_uniform_tracking_50"),
+        (0.7, "challenging_uniform_tracking_70"),
+        (0.8, "challenging_uniform_tracking_80"),
+    ] {
+        let frame = Scenario {
+            star_count: 30,
+            psf: Some(PsfModel::Gaussian {
+                fwhm: 4.0,
+                eccentricity,
+                angle: 0.5,
+            }),
+            ..Default::default()
+        }
+        .frame();
+        PipelineCase {
+            label,
+            frame: &frame,
+            config: &StarDetectionConfig::default(),
+            min_decided: 11,
+        }
+        .check();
     }
-    .frame();
-    PipelineCase {
-        label: "challenging_uniform_tracking",
-        frame: &frame,
-        config: &StarDetectionConfig::default(),
-        min_decided: 11,
-    }
-    .check();
 }
 
 #[test]
@@ -162,7 +170,7 @@ fn vignette_bg() {
         label: "challenging_vignette_background",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 0,
+        min_decided: 2,
     }
     .check();
 }
@@ -171,11 +179,12 @@ fn vignette_bg() {
 fn nebula_bg() {
     init_tracing();
     let frame = Scenario {
-        star_count: 30,
+        size: USize2::new(512, 512),
+        star_count: 60,
         bg: BgField::Nebula(NebulaConfig {
             center: Vec2::splat(0.5),
             radius: 0.35,
-            amplitude: 0.35,
+            amplitude: 0.15,
             softness: 2.0,
             aspect_ratio: 1.3,
             angle: 0.5,
@@ -187,7 +196,7 @@ fn nebula_bg() {
         label: "challenging_nebula_background",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 0,
+        min_decided: 16,
     }
     .check();
 }

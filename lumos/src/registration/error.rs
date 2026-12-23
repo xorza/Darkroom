@@ -91,6 +91,9 @@ pub enum ModelFailure {
     /// The final fit's matched pairs do not determine the model.
     #[error("the matched pairs do not determine a {model:?} transform")]
     DegenerateFit { model: TransformType },
+    /// Two unrelated fields could give as many pairs as close.
+    #[error("the {pairs} matched pairs may be chance, which gives {expected:.1} on average")]
+    ByChance { pairs: usize, expected: f64 },
 }
 
 impl From<ModelFailure> for RegistrationError {
@@ -104,6 +107,7 @@ impl From<ModelFailure> for RegistrationError {
                 Self::TooFewSipPoints { found, required }
             }
             ModelFailure::DegenerateFit { model } => Self::DegenerateFit { model },
+            ModelFailure::ByChance { pairs, expected } => Self::ByChance { pairs, expected },
         }
     }
 }
@@ -148,8 +152,7 @@ pub enum RegistrationError {
         field: StarField,
         value: f64,
     },
-    /// Triangle matching paired fewer stars than [`min_matches`](crate::RegistrationConfig) asks
-    /// for.
+    /// Triangle matching paired fewer stars than the model's minimal sample.
     #[error("too few matching star patterns between images: found {found}, need {required}")]
     NoMatchingPatterns { found: usize, required: usize },
     /// The fit, after match recovery, rests on fewer star pairs than
@@ -167,6 +170,9 @@ pub enum RegistrationError {
     /// The final fit's matched pairs do not determine the model.
     #[error("the matched pairs do not determine a {model:?} transform")]
     DegenerateFit { model: TransformType },
+    /// Two unrelated fields could give as many pairs as close.
+    #[error("the {pairs} matched pairs may be chance, which gives {expected:.1} on average")]
+    ByChance { pairs: usize, expected: f64 },
     /// Every model `Auto` tries failed, each with its own reason. Distinct from a single model's
     /// error because the models fail independently: a homography that cannot be estimated says
     /// nothing about whether Euclidean could. Only reachable when *no* model produced a fit.

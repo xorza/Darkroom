@@ -11,7 +11,7 @@ use crate::image::flat_gain::FlatGain;
 pub enum FrameGain {
     /// A source gain, the masters' flat's or one a file stored, held once for every equal frame.
     Shared(Arc<FlatGain>),
-    /// A grid this frame alone holds: its source gain read through its warp or drizzle, or read
+    /// A grid this frame alone holds: its source gain read through its warp, or read
     /// back with the frame from its own cache.
     Own(Box<FlatGain>),
 }

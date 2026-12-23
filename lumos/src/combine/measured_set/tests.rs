@@ -1,4 +1,6 @@
-use common::{Buffer2, USize2, par};
+use std::f64::consts::TAU;
+
+use common::{Buffer2, Libm, USize2, par};
 use glam::DVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
@@ -7,13 +9,11 @@ use crate::combine::measured_set::sample_noise::SampleNoise;
 use crate::combine::measured_set::{CombineRequest, MeasuredSet};
 use crate::combine::normalization::Normalization;
 use crate::combine::pixel_coverage::PixelCoverage;
-use crate::combine::reducer::combined_sample::CombinedSample;
-use crate::combine::reducer::pixel_samples::PixelSamples;
-use crate::combine::reducer::rejected_mean::mean_of_all;
-use crate::combine::reducer::sample_quality::SampleQuality;
-use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::combine::rejection::Rejection;
+use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_config::{DEFAULT_MIN_SURVIVORS, StackConfig};
 use crate::combine::stack_frame::StackFrame;
@@ -27,7 +27,7 @@ use crate::image::metadata::bg_split::BgSplit;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
-use crate::math::statistics;
+use crate::internals::test_rng::TestRng;
 use crate::memory::stage::{Stage, Units};
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
@@ -38,8 +38,9 @@ use crate::stack_product::quality_planes::QualityPlanes;
 use crate::stack_product::weight_plane::WeightKind;
 
 /// A request with the default survivor minimum, no weights and no noise.
-fn request(planes: QualityPlanes) -> CombineRequest<'static> {
+fn request(combine: Combine, planes: QualityPlanes) -> CombineRequest<'static> {
     CombineRequest {
+        combine,
         weights: None,
         planes,
         min_survivors: DEFAULT_MIN_SURVIVORS,
@@ -70,40 +71,26 @@ fn unrequested_quality_planes_are_never_allocated() {
         ],
         Normalization::None,
     );
-    let reduce = |samples: PixelSamples<'_>, _: &mut ScratchBuffers| {
-        let count = samples.values.len();
-        let mean = samples.values.iter().sum::<f32>() / count as f32;
-        CombinedSample::from_survivors(
-            mean,
-            &PixelSamples {
-                noise: None,
-                ..samples
-            },
-            0..count,
-        )
-    };
+    let combined = |planes| measured.process_chunked(request(Combine::Mean, planes));
 
-    let weight_only = measured.process_chunked(
-        request(QualityPlanes {
-            inverse_variance: false,
-            dispersion: false,
-            ..QualityPlanes::ALL
-        }),
-        reduce,
-    );
+    let weight_only = combined(QualityPlanes {
+        inverse_variance: false,
+        dispersion: false,
+        ..QualityPlanes::ALL
+    });
     assert!(weight_only.weight.is_some());
     assert!(
         weight_only.inverse_variance.is_none() && weight_only.dispersion.is_none(),
         "a variance or dispersion plane was allocated for a combine that did not ask for one"
     );
 
-    let bare = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), reduce);
+    let bare = combined(QualityPlanes::IMAGE_ONLY);
     assert!(bare.weight.is_none());
     assert!(bare.inverse_variance.is_none() && bare.dispersion.is_none());
 
     // Skipping the planes must not disturb the combined pixels. Two equal-weight samples, 1 and 3,
     // about their mean 2: (1 + 1) / ((2 − 1)·2) = 1.
-    let all = measured.process_chunked(request(QualityPlanes::ALL), reduce);
+    let all = combined(QualityPlanes::ALL);
     assert!(
         all.dispersion
             .as_ref()
@@ -123,16 +110,12 @@ fn unrequested_quality_planes_are_never_allocated() {
 fn mean_product(measured: &MeasuredSet, weights: Option<&[f32]>) -> StackProduct {
     let weights = weights.map(|weights| FrameWeights::of_frames(weights, measured.slots));
     let noise = SampleNoise::new(measured.normalized());
-    let request = CombineRequest {
+    let combined = measured.process_chunked(CombineRequest {
         weights: weights.as_ref(),
-        planes: QualityPlanes::ALL,
-        min_survivors: DEFAULT_MIN_SURVIVORS,
         noise: Some(&noise),
-    };
-    let combined = measured.process_chunked(request, |samples, _| {
-        mean_of_all(&samples, SampleQuality::Measured)
+        ..request(Combine::Mean, QualityPlanes::ALL)
     });
-    measured.finish_product(combined, None)
+    measured.finish_product(combined, None, None)
 }
 
 #[test]
@@ -164,9 +147,9 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     let measured = frames(false);
     // A row of the 2 × 1 output copies `input` bytes a pixel of every frame, into each of the two
     // chunk copies, and the output holds `output` bytes a pixel throughout, beside a combine
-    // scratch for the three frames on each worker of the pool, 266 B (see the drizzle shape's
+    // scratch for the three frames on each worker of the pool, 1301 B (see the drizzle shape's
     // test).
-    let scratch = par::threads() * 266;
+    let scratch = par::threads() * 1301;
     let stage = |input: usize, output: usize| Stage {
         kept_bytes: 0,
         held_bytes: output * 2 + scratch,
@@ -179,24 +162,50 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     // variance), the coverage plane the gather writes, the dispersion when asked for, and the flag
     // byte a pixel no frame reached would be flagged in.
     assert_eq!(
-        measured.combine_stage(QualityPlanes::STANDARD),
+        measured.combine_stage(Combine::Mean, QualityPlanes::STANDARD),
         stage(13 * 4, 10 * 4 + 1)
     );
     assert_eq!(
-        measured.combine_stage(QualityPlanes::ALL),
+        measured.combine_stage(Combine::Mean, QualityPlanes::ALL),
         stage(13 * 4, 13 * 4 + 1)
     );
 
     // Declining the quality planes drops their residency, so the same frames buy more rows.
     assert_eq!(
-        measured.combine_stage(QualityPlanes::IMAGE_ONLY),
+        measured.combine_stage(Combine::Mean, QualityPlanes::IMAGE_ONLY),
         stage(13 * 4, 3 * 4 + 1)
+    );
+
+    // A clip that knows the image's structure reads a row more either side into each copy, and holds
+    // the medians and the units of the one-row band and of those rows: 2 × 3 rows of 2 × 4 B.
+    let around = measured.combine_stage(Combine::sigma_clip(3.0), QualityPlanes::IMAGE_ONLY);
+    let flat = stage(13 * 4, 3 * 4 + 1);
+    assert_eq!(
+        around,
+        Stage {
+            held_bytes: flat.held_bytes + 2 * (2 * 13 * 4 * 2) + 6 * 8,
+            ..flat
+        }
+    );
+    // Growing trails take a word a row of each of the three frames, and four masks of one row, whose
+    // words come in pairs.
+    let growing = Combine::RejectedMean {
+        rejection: Rejection::sigma_clip(3.0),
+        small_n: None,
+        trails: Some(TrailGrowth::DEFAULT),
+    };
+    assert_eq!(
+        measured.combine_stage(growing, QualityPlanes::IMAGE_ONLY),
+        Stage {
+            held_bytes: around.held_bytes + 3 * 8 + 4 * 16,
+            ..around
+        }
     );
 
     // A frame with flags is read a byte a pixel, and the stack's flag plane is the same one byte.
     let flagged = frames(true);
     assert_eq!(
-        flagged.combine_stage(QualityPlanes::STANDARD),
+        flagged.combine_stage(Combine::Mean, QualityPlanes::STANDARD),
         stage(13 * 4 + 1, 10 * 4 + 1)
     );
 
@@ -220,7 +229,7 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
         Normalization::None,
     );
     assert_eq!(
-        masked.combine_stage(QualityPlanes::STANDARD),
+        masked.combine_stage(Combine::Mean, QualityPlanes::STANDARD),
         stage(3 * (3 * 4 + 1), 10 * 4 + 1)
     );
 }
@@ -357,20 +366,15 @@ fn light_and_calibration_frames_combine_through_one_engine() {
     };
     for measured in sets(&[1.0, 3.0, 2.0]) {
         assert_eq!(measured.set.tier().combine_budget(), None);
-        let median = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), |samples, _| {
-            CombinedSample::value_only(statistics::median_mut(samples.values))
-        });
+        let median = measured.process_chunked(request(Combine::Median, QualityPlanes::IMAGE_ONLY));
         assert_eq!(median.pixels.channel(0).pixels(), &[2.0; 4]);
     }
     for measured in sets(&[10.0, 20.0]) {
         let weights = FrameWeights::of_frames(&[1.0, 3.0], measured.slots);
-        let weighted = measured.process_chunked(
-            CombineRequest {
-                weights: Some(&weights),
-                ..request(QualityPlanes::IMAGE_ONLY)
-            },
-            |samples, _| mean_of_all(&samples, SampleQuality::ValueOnly),
-        );
+        let weighted = measured.process_chunked(CombineRequest {
+            weights: Some(&weights),
+            ..request(Combine::Mean, QualityPlanes::IMAGE_ONLY)
+        });
         assert_eq!(weighted.pixels.channel(0).pixels(), &[17.5; 4]);
     }
 
@@ -384,9 +388,7 @@ fn light_and_calibration_frames_combine_through_one_engine() {
         vec![rgb([1.0, 2.0, 3.0]), rgb([5.0, 6.0, 7.0])],
         Normalization::None,
     );
-    let mean = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), |samples, _| {
-        mean_of_all(&samples, SampleQuality::ValueOnly)
-    });
+    let mean = measured.process_chunked(request(Combine::Mean, QualityPlanes::IMAGE_ONLY));
     for (channel, level) in [3.0, 4.0, 5.0].into_iter().enumerate() {
         assert_eq!(mean.pixels.channel(channel).pixels(), &[level; 4]);
     }
@@ -560,29 +562,46 @@ fn coverage_decides_which_frames_reach_each_pixel() {
 }
 
 /// A flagged sample is left out while `min_survivors` (3) unflagged samples remain at its pixel,
-/// and kept otherwise. Ten frames, no rejection, three pixels:
-/// - pixel 0: frames 0..3 saturated at 1.0, the rest 0.25 — the mean of the seven is 0.25;
-/// - pixel 1: every frame saturated at 1.0 — all are kept, and the stack's pixel is flagged;
-/// - pixel 2: frames 0..8 saturated at 0.5, two clean at 0.25 — two is below three, so all ten
-///   stay: (8 × 0.5 + 2 × 0.25) / 10 = 0.45, flagged.
+/// and kept otherwise; a saturated one, a lower bound, also stays above the mean of the unflagged.
+/// Ten frames, no rejection, the first of them flagged at each pixel:
+/// - pixel 0: three saturated at 1, seven clean at 0.25: the bounds stay, (3 + 7 × 0.25)/10 =
+///   0.475, and the stack's pixel is flagged;
+/// - pixel 1: every frame saturated at 1: all are kept, flagged;
+/// - pixel 2: eight saturated at 0.5, two clean at 0.25: two is below three, so all ten stay,
+///   (8 × 0.5 + 2 × 0.25)/10 = 0.45, flagged;
+/// - pixel 3: four saturated at 1, six clean at 0.9: (4 + 6 × 0.9)/10 = 0.94, flagged;
+/// - pixel 4: five saturated at 1, five clean at 2: a bound below what the others measured says
+///   nothing, so 2, unflagged; and pixel 5 the same at the clean mean itself, 1;
+/// - pixel 6: four saturated defects at 1, six clean at 0.25: a defect bounds nothing, so 0.25,
+///   unflagged.
 ///
-/// The report counts the 3 left out, and the 10 + 8 kept.
+/// The report counts the 5 + 5 + 4 left out, and the 3 + 10 + 8 + 4 kept.
 #[test]
 fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
-    let desc = PlanarDesc::new((3, 1), ChannelLayout::Mono);
+    let saturated = QualityFlags::SATURATED;
+    let sites = [
+        (3, saturated, 1.0, 0.25),
+        (10, saturated, 1.0, 0.0),
+        (8, saturated, 0.5, 0.25),
+        (4, saturated, 1.0, 0.9),
+        (5, saturated, 1.0, 2.0),
+        (5, saturated, 1.0, 1.0),
+        (4, saturated.union(QualityFlags::DEFECT), 1.0, 0.25),
+    ];
+    let desc = PlanarDesc::new((sites.len(), 1), ChannelLayout::Mono);
     let frames: Vec<StackFrame> = (0..10)
         .map(|frame| {
-            let saturated = [frame < 3, true, frame < 8];
-            let values = [
-                if saturated[0] { 1.0 } else { 0.25 },
-                1.0,
-                if saturated[2] { 0.5 } else { 0.25 },
-            ];
+            let values = sites.map(
+                |(count, _, flagged, clean)| {
+                    if frame < count { flagged } else { clean }
+                },
+            );
             let mut image = LinearImage::from_interleaved(desc, values.to_vec());
             image.metadata.derived.set_saturation_flagged(true);
             image.set_flags(PixelFlags::from_fn(desc.size(), |idx| {
-                if saturated[idx] {
-                    QualityFlags::SATURATED
+                let (count, flags, ..) = sites[idx];
+                if frame < count {
+                    flags
                 } else {
                     QualityFlags::default()
                 }
@@ -598,23 +617,23 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
     };
     let product = combine(frames, &config).unwrap();
     let pixels = product.image.channel(0).pixels();
-    assert_eq!(pixels[0], 0.25);
-    assert_eq!(pixels[1], 1.0);
-    assert_close!(pixels[2], 0.45, f32::EPSILON);
+    for (&pixel, expected) in pixels.iter().zip([0.475, 1.0, 0.45, 0.94, 2.0, 1.0, 0.25]) {
+        assert_close!(pixel, expected, f32::EPSILON);
+    }
 
     assert!(product.image.metadata.derived.saturation_flagged());
     let flags = product.image.flags().unwrap();
-    let saturated: Vec<bool> = (0..3)
+    let saturated: Vec<bool> = (0..sites.len())
         .map(|idx| flags.at(idx).intersects(QualityFlags::SATURATED))
         .collect();
-    assert_eq!(saturated, [false, true, true]);
+    assert_eq!(saturated, [true, true, true, true, false, false, false]);
     assert_eq!(
         product
             .report
             .combine
             .excluded_samples
             .count(QualityFlags::SATURATED),
-        3
+        14
     );
     assert_eq!(
         product
@@ -622,7 +641,7 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
             .combine
             .kept_flagged_samples
             .count(QualityFlags::SATURATED),
-        18
+        25
     );
     assert_eq!(
         product
@@ -631,6 +650,219 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
             .excluded_samples
             .count(QualityFlags::COSMIC_RAY),
         0
+    );
+}
+
+/// A sample mostly filled from around its pixel, at coverage 0.5, is left out while
+/// `min_survivors` (3) well supported ones remain: of five frames, four at 1 and it at 9, the mean
+/// is 1. Of three it stays, (1 + 1 + 9)/3 = 11/3. At [`PixelCoverage::WELL_SUPPORTED`] itself it
+/// stays among five, (4 + 9)/5 = 2.6. A saturated one above the others' mean leaves all the same,
+/// as a guess bounds nothing. The coverage plane counts every sample gathered.
+#[test]
+fn a_weakly_supported_sample_is_left_out_while_enough_others_remain() {
+    let desc = PlanarDesc::new((1, 1), ChannelLayout::Mono);
+    let clean = QualityFlags::default();
+    for (count, coverage, flags, expected) in [
+        (5, 0.5, clean, 1.0),
+        (3, 0.5, clean, 11.0 / 3.0),
+        (5, PixelCoverage::WELL_SUPPORTED, clean, 2.6),
+        (5, 0.5, QualityFlags::SATURATED, 1.0),
+    ] {
+        let frames: Vec<StackFrame> = (0..count)
+            .map(|frame| {
+                let (value, coverage, flags) = match frame {
+                    0 => (9.0, coverage, flags),
+                    _ => (1.0, 1.0, clean),
+                };
+                let mut image = LinearImage::from_interleaved(desc, vec![value]);
+                image.set_flags(PixelFlags::from_fn(desc.size(), |_| flags));
+                let mut frame = StackFrame::from(image);
+                frame.quality = FrameQuality::from_coverage(Buffer2::new((1, 1), vec![coverage]));
+                frame
+            })
+            .collect();
+        let config = StackConfig {
+            combine: Combine::Mean,
+            weighting: Weighting::Equal,
+            normalization: Normalization::None,
+            ..StackConfig::light()
+        };
+        let product = combine(frames, &config).unwrap();
+        let what = format!("{count} frames, one at {coverage}, {flags:?}");
+        let pixel = product.image.channel(0).pixels()[0];
+        assert!(
+            (pixel - expected).abs() <= 2.0 * f32::EPSILON,
+            "{what}: {pixel}"
+        );
+        assert_eq!(product.coverage.as_ref().unwrap()[0], 1.0, "{what}");
+    }
+}
+
+/// The report counts what the rejection took from either end: of ten samples of σ 1, eight within
+/// ±1 of 100, the one at −50σ and the one at +50σ; and at a pixel of two high ones, both.
+#[test]
+fn the_report_counts_the_rejected_samples_of_either_end() {
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
+    let frames: Vec<StackFrame> = (0..10)
+        .map(|frame| {
+            let clean = 99.0 + (frame % 5) as f32 * 0.5;
+            let values = match frame {
+                0 => vec![50.0, 150.0],
+                1 => vec![150.0, 150.0],
+                _ => vec![clean; 2],
+            };
+            with_noise(LinearImage::from_interleaved(desc, values).into(), 1.0)
+        })
+        .collect();
+    let config = StackConfig {
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    };
+    let report = combine(frames, &config).unwrap().report.combine;
+    assert_eq!((report.rejected_low, report.rejected_high), (1, 3));
+}
+
+/// A clip that knows the image's structure keeps a star's own light. Thirty frames without noise,
+/// stated at σ 1, hold one star of 40 000 at a FWHM of 3 px with a σ of 10%, as seeing gives it:
+/// on its core and flanks they differ by hundreds of σ. With the structure's share of 1 every sample
+/// stays, and the star keeps its flux, 40 000 within a part in a million; with 0 the clip takes
+/// samples of it. A hit of 50 on the flat sky, in one frame, is cut either way, alone.
+#[test]
+fn a_clip_that_knows_structure_keeps_a_stars_own_light() {
+    const SIDE: usize = 32;
+    let desc = PlanarDesc::new((SIDE, SIDE), ChannelLayout::Mono);
+    let stacked = |structure: f32| {
+        let mut rng = TestRng::new(0x5EE1);
+        let frames = (0..30)
+            .map(|frame| {
+                let fwhm = 3.0 + 0.3 * f64::from(rng.next_gaussian_f32());
+                let variance = (fwhm / 2.354_82) * (fwhm / 2.354_82);
+                let mut pixels: Vec<f32> = (0..SIDE * SIDE)
+                    .map(|idx| {
+                        let (dx, dy) = ((idx % SIDE) as f64 - 15.5, (idx / SIDE) as f64 - 15.5);
+                        let light = (-(dx * dx + dy * dy) / (2.0 * variance)).libm_exp();
+                        (40_000.0 * light / (TAU * variance)) as f32
+                    })
+                    .collect();
+                if frame == 7 {
+                    pixels[2 * SIDE + 3] += 50.0;
+                }
+                with_noise(LinearImage::from_interleaved(desc, pixels).into(), 1.0)
+            })
+            .collect();
+        let config = StackConfig {
+            combine: Combine::rejected(Rejection::SigmaClip(SigmaClipConfig {
+                structure,
+                ..SigmaClipConfig::DEFAULT
+            })),
+            weighting: Weighting::Equal,
+            normalization: Normalization::None,
+            ..StackConfig::light()
+        };
+        let product = combine(frames, &config).unwrap();
+        let pixels = product.image.channel(0).pixels();
+        // The star itself is far fainter that far out.
+        assert!(pixels[2 * SIDE + 3] < 1e-15, "{structure}: the hit is cut");
+        let flux: f64 = pixels.iter().map(|&value| f64::from(value)).sum();
+        let report = product.report.combine;
+        (flux, report.rejected_low + report.rejected_high)
+    };
+    let (flux, rejected) = stacked(1.0);
+    assert_eq!(rejected, 1);
+    assert!((flux / 40_000.0 - 1.0).abs() < 1e-6, "{flux}");
+    let (flux, rejected) = stacked(0.0);
+    assert!(rejected > 50, "{rejected} {flux}");
+    assert!((flux / 40_000.0 - 1.0).abs() > 1e-4, "{flux}");
+}
+
+/// A trail takes its faint edges with it, and a star none. Twenty frames of noise of σ 1, one of them
+/// crossed by a trail of 20σ and 4 px FWHM: 3 to 5 px from its axis, where it falls from 4.2σ to
+/// 0.3σ of the frame, the clip leaves more than 0.1σ of the stack and growth under 0.03. A round
+/// blob of 60σ is cut and grows nothing.
+#[test]
+fn a_trail_takes_its_faint_edges_with_it() {
+    const WIDTH: usize = 256;
+    const HEIGHT: usize = 160;
+    let desc = PlanarDesc::new((WIDTH, HEIGHT), ChannelLayout::Mono);
+    // Past the axis of a line a third as high as wide, through the middle.
+    let from_axis = |x: usize, y: usize| {
+        let (dx, dy) = (x as f64 - 127.5, y as f64 - 79.5);
+        (3.0 * dy - dx).abs() / 10.0f64.sqrt()
+    };
+    let profile = |distance: f64, fwhm: f64| {
+        let sigma = fwhm / 2.354_82;
+        (-distance * distance / (2.0 * sigma * sigma)).libm_exp()
+    };
+    let trail = |x: usize, y: usize| 20.0 * profile(from_axis(x, y), 4.0);
+    let blob = |x: usize, y: usize| {
+        let distance = (x as f64 - 60.0).libm_hypot(y as f64 - 40.0);
+        60.0 * profile(distance, 8.0)
+    };
+    let stacked = |light: &dyn Fn(usize, usize) -> f64, trails: Option<TrailGrowth>| {
+        let mut rng = TestRng::new(0x7A11);
+        let frames = (0..20)
+            .map(|frame| {
+                let pixels = (0..WIDTH * HEIGHT)
+                    .map(|idx| {
+                        let noise = 100.0 + rng.next_gaussian_f32();
+                        if frame == 7 {
+                            noise + light(idx % WIDTH, idx / WIDTH) as f32
+                        } else {
+                            noise
+                        }
+                    })
+                    .collect();
+                with_noise(LinearImage::from_interleaved(desc, pixels).into(), 1.0)
+            })
+            .collect();
+        let config = StackConfig {
+            combine: Combine::RejectedMean {
+                rejection: Rejection::sigma_clip(3.0),
+                small_n: None,
+                trails,
+            },
+            weighting: Weighting::Equal,
+            normalization: Normalization::None,
+            ..StackConfig::light()
+        };
+        combine(frames, &config).unwrap()
+    };
+    let growth = Some(TrailGrowth::DEFAULT);
+    let clean = stacked(&|_, _| 0.0, None);
+    // The mean of what the trail leaves in the stack beside it, in the stack's own σ of 1/√20.
+    let left = |product: &StackProduct| {
+        let (mut sum, mut count) = (0.0, 0.0);
+        for (idx, (&with, &without)) in product
+            .image
+            .channel(0)
+            .pixels()
+            .iter()
+            .zip(clean.image.channel(0).pixels())
+            .enumerate()
+        {
+            if (3.0..=5.0).contains(&from_axis(idx % WIDTH, idx / WIDTH)) {
+                sum += f64::from(with) - f64::from(without);
+                count += 1.0;
+            }
+        }
+        sum / count * 20.0f64.sqrt()
+    };
+    let cut = stacked(&trail, None);
+    assert!(left(&cut) > 0.1, "{}", left(&cut));
+    assert_eq!(cut.report.combine.trail_samples, 0);
+    let grown = stacked(&trail, growth);
+    assert!(left(&grown).abs() < 0.03, "{}", left(&grown));
+    // The trail is 270 px long and 13 wide, less the corners.
+    let trail_samples = grown.report.combine.trail_samples;
+    assert!((3000..3700).contains(&trail_samples), "{trail_samples}");
+
+    let (cut, grown) = (stacked(&blob, None), stacked(&blob, growth));
+    assert!(cut.report.combine.rejected_high > 100);
+    assert_eq!(cut.report.combine, grown.report.combine);
+    assert_eq!(
+        cut.image.channel(0).pixels(),
+        grown.image.channel(0).pixels()
     );
 }
 

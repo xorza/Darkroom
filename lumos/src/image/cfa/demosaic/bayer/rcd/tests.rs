@@ -1,6 +1,7 @@
 use common::{Buffer2, CancelToken};
 
 use crate::image::cfa::bayer_pattern::BayerPattern;
+use crate::image::cfa::demosaic::balance::Balance;
 use crate::image::cfa::demosaic::bayer::rcd::tile::Tile;
 use crate::image::cfa::demosaic::bayer::rcd::{
     INTERPOLATED_BORDER, MIN_SIGNED_DENOMINATOR_RATIO, Neighbour, TILE, demosaic, estimate_green,
@@ -252,7 +253,7 @@ fn a_tile_writes_nothing_that_reads_another_tiles_leftovers() {
         ] {
             let run = |poison: f32| {
                 let mut planes = [(); 3].map(|()| vec![f32::NAN; size.pixel_count()]);
-                let out = OutputPlanes::new(&mut planes, [1.0; 3]);
+                let out = OutputPlanes::new(&mut planes, Balance::NONE);
                 let mut tile = Tile::new(pattern);
                 tile.poison(poison);
                 // SAFETY: `out` covers the frame, and this one tile is the only writer.
@@ -291,7 +292,11 @@ fn a_balanced_demosaic_divides_the_balanced_one_by_the_gains() {
                 .collect(),
         );
         let never = CancelToken::never();
-        let planes = demosaic(&MosaicView::new(&data, pattern).with_gains(gains), &never).unwrap();
+        let planes = demosaic(
+            &MosaicView::new(&data, pattern).with_balance(Balance::of_gains(gains)),
+            &never,
+        )
+        .unwrap();
         let reference = demosaic(&MosaicView::new(&balanced, pattern), &never).unwrap();
         let border = INTERPOLATED_BORDER;
         for row in border..size.height - border {

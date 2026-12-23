@@ -28,6 +28,9 @@ pub(crate) struct FrameFacts {
     /// What taking a dark from the frame compared — see
     /// [`DerivedFacts::dark_comparison`](crate::DerivedFacts::dark_comparison).
     pub(crate) dark_comparison: Option<DarkComparison>,
+    /// The share of the photosites behind each channel, of a frame a mosaic was demosaiced into —
+    /// see [`MosaicNoise::photosite_shares`](crate::MosaicNoise::photosite_shares).
+    pub(crate) photosite_shares: Option<[f32; 3]>,
 }
 
 impl FrameFacts {
@@ -39,6 +42,11 @@ impl FrameFacts {
             saturation_flagged: image.metadata.derived.saturation_flagged(),
             conditions: CaptureConditions::of(&image.metadata),
             dark_comparison: image.metadata.derived.dark_comparison(),
+            photosite_shares: image
+                .metadata
+                .derived
+                .mosaic_noise()
+                .map(|noise| noise.photosite_shares),
         }
     }
 }

@@ -25,11 +25,12 @@ pub struct SampleDomain {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScaleOrigin {
     /// The source states what one decoded unit is worth: a RAW file's `maximum − black`, an
-    /// integer FITS `BITPIX` range, a caller-supplied full scale, or a lumos-written FITS record.
+    /// integer FITS `BITPIX` range, a caller-supplied full scale, the 16-bit span a floating-point
+    /// FITS in ADU is divided by, or a lumos-written FITS record.
     Declared,
-    /// The decoder chose it for lack of a statement: a floating-point FITS read under
-    /// `FitsFloatScale::Auto` or as already normalized, or a floating-point raster. Two such
-    /// scales agree only when equal.
+    /// The decoder chose it for lack of a statement: a floating-point FITS taken as already
+    /// normalized with no unit given, or a floating-point raster. Two such scales agree only when
+    /// equal.
     Assumed,
 }
 

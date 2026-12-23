@@ -6,17 +6,19 @@ use std::path::{Path, PathBuf};
 use common::fs::{self, PublicationMode};
 use common::{CancelToken, ErrorChain};
 use lumos::{
-    CalibrationMasters, CalibrationSet, CfaImage, DecodeConfig, IngestConfig, LoadCtx,
-    MasterBuildError, MasterCache, MasterRole, MasterSlot, MastersConfig, ProgressMonitor,
-    SigmaThreshold, WriteError,
+    CalibrationMasters, CalibrationSet, CfaImage, DecodeConfig, LoadCtx, MasterBuildError,
+    MasterCache, MasterRole, MasterSlot, MastersConfig, ProgressMonitor, SigmaThreshold,
+    WriteError,
 };
 use scenarium::{
     DataType, DynamicValue, FloatSpan, Func, FuncId, InputDecl, Invocation, InvokeError,
     LibraryBuilder, OutputDecl, async_lambda,
 };
 
+use crate::astro::config::choice::Choice;
+use crate::astro::config::sensor::SensorChoice;
 use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
-use crate::astro::nodes::io::astro_raw_paths_type;
+use crate::astro::nodes::io::astro_frame_paths_type;
 use crate::astro::nodes::runtime;
 
 const BUILD_MASTERS_FUNC_ID: FuncId = FuncId::literal("f2f6f1ff-5b10-409c-900f-d6b48750a529");
@@ -48,12 +50,13 @@ enum Caching {
 }
 
 /// What Build Masters stacks: the frames of each role, none for a role left unwired, the defect
-/// threshold, and where the masters are kept.
+/// threshold, where the masters are kept, and the sensor of files that name none.
 #[derive(Debug)]
 struct MastersRequest {
     frames: CalibrationSet<Vec<PathBuf>>,
     sigma: SigmaThreshold,
     caching: Caching,
+    sensor: SensorChoice,
 }
 
 impl MastersRequest {
@@ -73,7 +76,7 @@ impl MastersRequest {
                     Caching::BesideFrames => Some(&cache),
                 },
             },
-            &IngestConfig::default(),
+            &self.sensor.ingest(),
             ProgressMonitor::from(cancel.clone()),
         )
     }
@@ -115,7 +118,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             async_lambda!(move |Invocation { ctx, inputs, outputs, .. }| {
                 cancel = ctx.cancel_flag(),
             } => {
-                debug_assert_eq!(inputs.len(), 6);
+                debug_assert_eq!(inputs.len(), 7);
                 debug_assert_eq!(outputs.len(), 1);
 
                 let frames = |idx: usize| {
@@ -132,7 +135,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                     },
                     sigma: {
                         let sigma = inputs[4].required_f64();
-                        SigmaThreshold::new(sigma as f32).map_err(|_refused| {
+                        SigmaThreshold::checked(sigma as f32).map_err(|_refused| {
                             InvokeError::invalid_input(4, "a finite σ of at least 1", sigma)
                         })?
                     },
@@ -141,6 +144,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                     } else {
                         Caching::Off
                     },
+                    sensor: SensorChoice::of(&inputs[6]),
                 };
 
                 let masters = runtime::run_cancellable(cancel, move |cancel| {
@@ -152,8 +156,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             }),
         )
         .description(
-            "Stacks selected raw calibration frames (darks/flats/bias/flat-darks) into \
-                 calibration masters. With `cache` on, each master is written next to its \
+            "Stacks selected FITS or camera-RAW calibration frames (darks/flats/bias/flat-darks) \
+                 into calibration masters. With `cache` on, each master is written next to its \
                  same-directory source frames and reused while that selection is unchanged.",
         )
         .category("Astro")
@@ -178,6 +182,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 .description("Write each master next to its frames and reuse it next run.")
                 .default(true),
         )
+        .input(7, SensorChoice::input(SensorChoice::DESCRIPTION))
         .output(
             1,
             OutputDecl::new("Masters", MASTERS_DATA_TYPE)
@@ -188,8 +193,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
 }
 
 fn frames_input(name: &str, what: &str) -> InputDecl {
-    InputDecl::optional(name, astro_raw_paths_type())
-        .description(format!("Camera-RAW {what} to stack."))
+    InputDecl::optional(name, astro_frame_paths_type())
+        .description(format!("FITS or camera-RAW {what} to stack."))
 }
 
 /// Each master kept next to its frames, which must share one directory, beside a marker that

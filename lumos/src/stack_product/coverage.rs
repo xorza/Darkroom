@@ -7,8 +7,8 @@ use crate::image::linear_image::LinearImage;
 use crate::image::quality_map::QualityMap;
 use common::USize2;
 
-/// The share of frames that reached each pixel, in `[0, 1]`: the frames the combine gathered at
-/// the pixel, whether a warp's coverage cleared its floor there or a drizzled frame's drops landed.
+/// The share of frames that reached each pixel, in `[0, 1]`: those whose warp's coverage cleared its
+/// floor there, or whose drops landed.
 ///
 /// A sum type because the usual answer is a single number: when no frame carries a coverage map
 /// every pixel saw every frame, and a plane of `1.0` would cost a full image-sized allocation, 240

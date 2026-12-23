@@ -4,6 +4,7 @@ use common::Buffer2;
 use imaginarium::PlanarImage;
 
 use crate::image_ops::ml::backend::*;
+use crate::internals::assertions::assert_close;
 use common::USize2;
 
 /// A plane whose every sample names its pixel and channel: `c/4 + (x + y·w)/(4·w·h)`, inside
@@ -80,26 +81,24 @@ fn tile_starts_step_by_the_stride_and_end_flush() {
     }
 }
 
-/// The feather weight is the distance from the nearer tile edge over the 64-px ramp, floored at
-/// [`FEATHER_MIN`]: the first two pixels take the floor (1/64 is under 0.02), 2 px in takes 2/64,
-/// 32 px ½, and from 64 px in the full weight. Every ratio is dyadic, so exact.
+/// The window is `sin²(π(i + ½)/512) = (1 − cos(2π(i + ½)/512))/2`: 9.412e-6 at the edge, 0.14862 at
+/// 64 and 0.99999 at 255. It is the same from either edge, and two tiles half a window apart weigh
+/// `sin² + cos² = 1` together, a blend that needs no division but at the frame's border.
 #[test]
-fn feather_ramps_from_either_edge() {
-    for (i, weight) in [
-        (0usize, FEATHER_MIN),
-        (1, FEATHER_MIN),
-        (2, 2.0 / 64.0),
-        (32, 0.5),
-        (64, 1.0),
-        (255, 1.0),
+fn the_window_rises_to_the_middle_and_halves_sum_to_one() {
+    let window = hann_window();
+    assert_eq!(window.len(), WINDOW);
+    for (i, weight, tolerance) in [
+        (0usize, 9.412e-6, 1e-9),
+        (64, 0.148_623, 1e-6),
+        (255, 0.999_990_6, 1e-7),
     ] {
-        assert_eq!(feather(i), weight, "{i}");
-        assert_eq!(
-            feather(WINDOW - 1 - i),
-            weight,
-            "{} mirrors {i}",
-            WINDOW - 1 - i
-        );
+        assert_close!(window[i], weight, tolerance, "{i}");
+    }
+    for i in 0..WINDOW / 2 {
+        assert_close!(window[i], f64::from(window[WINDOW - 1 - i]), 1e-7, "{i}");
+        assert_close!(window[i] + window[i + WINDOW / 2], 1.0, 1e-6, "{i}");
+        assert!(window[i] < window[i + 1] || i == WINDOW / 2 - 1, "{i}");
     }
 }
 
@@ -146,17 +145,11 @@ fn an_identity_model_reproduces_the_input() {
     }
 }
 
-/// The stride covers the frame at full weight or is refused before any tile runs: 0 never
-/// advances, and past 512 − 2·64 = 384 a band between tiles lies only on their feather ramps. At
-/// 384 the full-weight cores, positions 64 to 447 of each window, meet: the next starts at 448.
+/// The stride keeps every pixel 64 px inside some tile or is refused before any tile runs: 0 never
+/// advances, and past 512 − 2·64 = 384 a band between tiles lies nearer to the edges of both.
 #[test]
 fn the_stride_must_cover_the_frame() {
     assert_eq!(MAX_STRIDE, 384);
-    let core: Vec<usize> = (0..WINDOW).filter(|&i| feather(i) == 1.0).collect();
-    assert_eq!(
-        (core[0], core[core.len() - 1], core.len()),
-        (64, 447, MAX_STRIDE)
-    );
     for stride in [1, 256, MAX_STRIDE] {
         assert_eq!(validate_stride(stride), Ok(()), "{stride}");
     }
@@ -179,7 +172,7 @@ fn the_stride_must_cover_the_frame() {
     }
 }
 
-/// The whole-frame blend the band replaced: every tile's feathered sums, normalized once all are
+/// The whole-frame blend the band replaced: every tile's weighted sums, normalized once all are
 /// in.
 fn whole_frame_blend(
     image: &LinearImage,
@@ -193,6 +186,7 @@ fn whole_frame_blend(
         vec![0.0; width * height],
     ];
     let mut weight = vec![0.0f32; width * height];
+    let window = hann_window();
     let mut input = vec![0.0f32; WINDOW * WINDOW * 3];
     let mut output = vec![0.0f32; WINDOW * WINDOW * 3];
     for &ty in &tile_starts(height, stride) {
@@ -201,7 +195,7 @@ fn whole_frame_blend(
             infer(&input, &mut output);
             for hh in 0..WINDOW {
                 for ww in 0..WINDOW {
-                    let fw = feather(ww) * feather(hh);
+                    let fw = window[ww] * window[hh];
                     let idx = (ty + hh) * width + tx + ww;
                     let s = (hh * WINDOW + ww) * 3;
                     for c in 0..3 {

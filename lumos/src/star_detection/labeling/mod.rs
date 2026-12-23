@@ -47,7 +47,7 @@ impl LabelMap {
     }
 
     #[inline]
-    pub(super) fn runs_of(&self, label: u32) -> &[LabelRun] {
+    pub(crate) fn runs_of(&self, label: u32) -> &[LabelRun] {
         let idx = label as usize - 1;
         &self.runs[self.run_starts[idx] as usize..self.run_starts[idx + 1] as usize]
     }

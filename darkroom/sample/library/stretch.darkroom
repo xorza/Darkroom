@@ -92,7 +92,7 @@
                                 ((
                                     node_id: ("5d1f119a-d8a7-4fba-b3f9-1a873dd238bc"),
                                     port: 2,
-                                ), Const(Enum("auto_asinh"))),
+                                ), Const(Enum("asinh"))),
                             ],
                             subscriptions: [],
                         ),
@@ -182,7 +182,7 @@
                         port: (
                             name: "Method",
                             data_type: Custom(("b08bb9a1-db12-43d4-aa57-fe3e3732e917")),
-                            default_value: Some(Enum("auto_asinh")),
+                            default_value: Some(Enum("asinh")),
                         ),
                     ),
                 ],

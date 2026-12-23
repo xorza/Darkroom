@@ -9,13 +9,14 @@ use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::combine::stack_frame::internals::stack_frame;
 use crate::combine::stored_set::StoredSet;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_plane::FramePlane;
-use crate::frame::frame_quality::{DropPlanes, FrameQuality};
+use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::run_scratch::RunScratch;
 use crate::frame_store::storage_tier::{CombineBudget, StorageTier};
 use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
@@ -221,89 +222,52 @@ fn stored_frames_must_share_one_cfa_pattern() {
 }
 
 /// Stored frames are held to the same pairing as caller-supplied ones
-/// (`stack_images_rejects_warp_quality_planes_that_disagree_about_support`): support and confidence
-/// must agree on which pixels a frame reaches, for a warp's coverage and a drizzle's drop weight
-/// alike, and a drop weight is never negative.
+/// (`stack_images_rejects_warp_quality_planes_that_disagree_about_support`): coverage and
+/// confidence must agree on which pixels a frame reaches, and neither is ever negative.
 #[test]
 fn stored_frames_with_planes_that_disagree_about_support_are_rejected() {
     let desc = PlanarDesc::new((4, 1), ChannelLayout::Mono);
-    let warped: fn(Vec<f32>, Vec<f32>) -> FrameQuality<Buffer2<f32>> =
-        |support, confidence| FrameQuality::Planes {
-            coverage: Buffer2::new((4, 1), support),
-            confidence: Buffer2::new((4, 1), confidence),
-        };
-    let drizzled: fn(Vec<f32>, Vec<f32>) -> FrameQuality<Buffer2<f32>> =
-        |support, confidence| FrameQuality::Drizzled {
-            drops: [DropPlanes {
-                weight: Buffer2::new((4, 1), support),
-                confidence: Buffer2::new((4, 1), confidence),
-            }]
-            .into_iter()
-            .collect(),
-        };
-    let frame = |quality: FrameQuality<Buffer2<f32>>| {
+    let frame = |coverage: [f32; 4], confidence: [f32; 4]| {
         let image = LinearImage::from_interleaved(desc, vec![1.0; 4]);
         let stats = Admitted::measure(&image);
+        let quality = FrameQuality::Planes {
+            coverage: Buffer2::new((4, 1), coverage.to_vec()),
+            confidence: Buffer2::new((4, 1), confidence.to_vec()),
+        };
         StoredFrame::from_memory(image, quality, stats)
     };
+    let refused = |frame| validate_frames(&[frame], desc).unwrap_err();
 
-    for (kind, quality) in [
-        (FramePlane::Coverage, warped),
-        (FramePlane::DropWeight, drizzled),
-    ] {
-        let error = validate_frames(
-            &[frame(quality(
-                vec![1.0, 1.0, 1.0, 1.0],
-                vec![1.0, 1.0, 0.0, 1.0],
-            ))],
-            desc,
-        )
-        .unwrap_err();
-        assert!(
-            matches!(
-                error,
-                StackError::Admission(AdmissionError::FrameQualityPairMismatch {
-                    idx: 0,
-                    pixel: 2,
-                    plane,
-                    support: 1.0,
-                    confidence: 0.0,
-                }) if plane == kind
-            ),
-            "{kind}: expected a pair mismatch at pixel 2, got {error:?}"
-        );
-
-        // The pair the warp or the drizzle would have produced there builds.
-        assert!(
-            of_stage(vec![frame(quality(
-                vec![1.0, 1.0, 0.0, 1.0],
-                vec![1.0, 1.0, 0.0, 1.0]
-            ))])
-            .is_ok(),
-            "{kind}"
-        );
-    }
-
-    let error = validate_frames(
-        &[frame(drizzled(
-            vec![1.0, -0.5, 1.0, 1.0],
-            vec![1.0, 1.0, 1.0, 1.0],
-        ))],
-        desc,
-    )
-    .unwrap_err();
+    let error = refused(frame([1.0; 4], [1.0, 1.0, 0.0, 1.0]));
+    assert!(
+        matches!(
+            error,
+            StackError::Admission(AdmissionError::FrameQualityPairMismatch {
+                idx: 0,
+                pixel: 2,
+                coverage: 1.0,
+                confidence: 0.0,
+            })
+        ),
+        "expected a pair mismatch at pixel 2, got {error:?}"
+    );
+    let error = refused(frame([1.0, -0.5, 1.0, 1.0], [1.0; 4]));
     assert!(
         matches!(
             error,
             StackError::Admission(AdmissionError::InvalidQualityPlaneValue {
                 idx: 0,
-                plane: FramePlane::DropWeight,
+                plane: FramePlane::Coverage,
                 pixel: 1,
                 value: -0.5,
             })
         ),
-        "expected a negative drop weight at pixel 1, got {error:?}"
+        "expected a negative coverage at pixel 1, got {error:?}"
     );
+
+    // The pair the warp would have produced there builds.
+    let pair = [1.0, 1.0, 0.0, 1.0];
+    assert!(of_stage(vec![frame(pair, pair)]).is_ok());
 }
 
 /// A frame's plane reads the rows asked for, resident or memory-mapped alike: row 1 of a 4 × 3
@@ -341,10 +305,11 @@ fn stored_planes_read_their_rows_in_memory_and_on_disk() {
         ProgressMonitor::unattended(),
     )
     .unwrap();
-    // The plan expects the one 48-byte frame in work, spilled, at its peak.
+    // The plan expects the one 48-byte frame in work, spilled, at its peak, 38 past the budget.
     assert_eq!(
         spilled.tier().combine_budget(),
         Some(CombineBudget {
+            other_overcommit: 38,
             planned_peak_bytes: Some(48),
             ..CombineBudget::new(budget)
         })
@@ -729,10 +694,9 @@ fn stack_images_rejects_warp_quality_planes_that_disagree_about_support() {
                 StackError::Admission(AdmissionError::FrameQualityPairMismatch {
                     idx: 0,
                     pixel: 1,
-                    plane: FramePlane::Coverage,
-                    support,
+                    coverage,
                     confidence,
-                }) if support == expected_coverage && confidence == expected_confidence
+                }) if coverage == expected_coverage && confidence == expected_confidence
             ),
             "expected a pair mismatch at pixel 1, got {error:?}"
         );
@@ -831,8 +795,16 @@ fn cancelled_stack_returns_cancelled_error() {
 fn disk_tier_output_is_bit_identical_to_memory_tier() {
     let (w, h, n) = (24usize, 150usize, 12usize);
     for channels in [1, 3] {
-        for normalization in [Normalization::None, Normalization::Global] {
-            let label = format!("{channels} channels, {normalization:?}");
+        let growth = TrailGrowth {
+            min_length_px: 20,
+            grow_px: 2,
+        };
+        for (normalization, trails) in [
+            (Normalization::None, None),
+            (Normalization::Global, None),
+            (Normalization::None, Some(growth)),
+        ] {
+            let label = format!("{channels} channels, {normalization:?}, {trails:?}");
             let desc = PlanarDesc::new((w, h), ChannelLayout::try_from(channels).unwrap());
             let make_frame = |f: usize| -> StackFrame {
                 let mut rng = TestRng::new(f as u64);
@@ -845,6 +817,21 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                         })
                         .collect();
                     px[(f * 7 + channel) % (w * h)] = 0.95; // an outlier so rejection fires
+                    // The first row of the starved walk's second chunk is brighter in every frame,
+                    // and one frame above it is off by less than that step: only the medians of
+                    // the row below, in the next chunk, keep it.
+                    for bright in &mut px[64 * w..65 * w] {
+                        *bright += 0.4;
+                    }
+                    if f == 3 {
+                        px[63 * w + 10] += 0.25;
+                    }
+                    // A trail across the second chunk alone.
+                    if f == 5 {
+                        for trail in &mut px[70 * w..71 * w] {
+                            *trail += 0.3;
+                        }
+                    }
                     px
                 });
                 let mut image = LinearImage::from_planar_channels(desc, planes.collect::<Vec<_>>());
@@ -863,11 +850,11 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                         |_| false,
                     )))));
                 }
-                // One frame flags a saturated pixel, which the combine leaves out and tallies.
+                // One frame flags a defect, which the combine leaves out and tallies.
                 if f == 1 {
                     image.set_flags(PixelFlags::from_fn(desc.size(), |idx| {
                         if idx == 5 {
-                            QualityFlags::SATURATED
+                            QualityFlags::DEFECT
                         } else {
                             QualityFlags::default()
                         }
@@ -883,9 +870,21 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                 };
                 stack_frame(image, quality)
             };
+            let light = StackConfig::light();
+            let Combine::RejectedMean {
+                rejection, small_n, ..
+            } = light.combine
+            else {
+                unreachable!("lights are clipped");
+            };
             let config = StackConfig {
+                combine: Combine::RejectedMean {
+                    rejection,
+                    small_n,
+                    trails,
+                },
                 normalization,
-                ..StackConfig::light()
+                ..light
             };
 
             // `make_frame` is deterministic, so each tier's frames built from it are identical.
@@ -913,7 +912,7 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                 };
                 let set =
                     StoredSet::of_stage(stored, 0, tier, ProgressMonitor::unattended()).unwrap();
-                config.begin(n).unwrap().combine(set).unwrap()
+                config.begin(n).unwrap().combine(set).unwrap().product
             };
             let disk = spilled(1 << 30);
             assert_eq!(disk.report.memory.overcommit_bytes, 0, "{label}");
@@ -921,11 +920,17 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                 ram.report
                     .combine
                     .excluded_samples
-                    .count(QualityFlags::SATURATED),
+                    .count(QualityFlags::DEFECT),
                 channels as u64,
                 "{label}: the flagged pixel is left out in each channel"
             );
             assert_eq!(ram.report.combine, disk.report.combine, "{label}");
+            // Five rows of the trail and what grows from it, in each channel.
+            assert_eq!(
+                ram.report.combine.trail_samples,
+                trails.map_or(0, |_| (5 * w * channels) as u64),
+                "{label}"
+            );
             // With no memory at all the floor of 64 rows holds past the budget: the resident image,
             // weight and inverse variance planes, the coverage plane the gather writes and the
             // flag byte a pixel no frame reached is flagged in, 24 × 150 × (12c + 5) B, beside two
@@ -933,13 +938,22 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
             // 12 frames and the six coverage-and-confidence pairs, 2 × 24 × 64 × (48c + 48) B, and
             // of the one frame's flags, 2 × 24 × 64 B; the four flat gain grids are read where
             // they are mapped, in no chunk: 190 656c + 168 528 B in all, and a combine scratch for
-            // the 12 frames on each worker of the pool, 62 × 12 + 8 × 12² + 8 = 1904 B. The stack
-            // is the same.
+            // the 12 frames on each worker of the pool, 407 × 12 + 8 × 12² + 8 = 6044 B. The clip
+            // reads the image around each pixel: a row more either side in both chunks,
+            // 4 × 24 × (48c + 49) B, and 2 × 4 B a pixel of a band of 16 rows a worker with the row
+            // either side. Growing trails hold a word a row of each frame and four masks of two
+            // words a row. The stack is the same.
+            let band = (16 * par::threads()).min(h);
+            let around = 4 * w * (48 * channels + 49) + 8 * w * (band + 2);
+            let masks = trails.map_or(0, |_| 8 * h * (n + 4 * 2));
             let starved = spilled(0);
             assert_eq!(ram.report.combine, starved.report.combine, "{label}");
             assert_eq!(
                 starved.report.memory.overcommit_bytes,
-                190_656 * channels as u64 + 168_528 + par::threads() as u64 * 1904,
+                190_656 * channels as u64
+                    + 168_528
+                    + par::threads() as u64 * 6044
+                    + (around + masks) as u64,
                 "{label}"
             );
             for channel in 0..channels {

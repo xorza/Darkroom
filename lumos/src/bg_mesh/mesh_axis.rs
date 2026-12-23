@@ -14,10 +14,8 @@ pub(crate) struct MeshAxis {
 impl MeshAxis {
     /// `extent` pixels in tiles of `tile_size`, both non-zero.
     pub(crate) const fn new(extent: usize, tile_size: usize) -> Self {
-        debug_assert!(
-            extent > 0 && tile_size > 0,
-            "a mesh axis needs pixels and a tile size"
-        );
+        debug_assert!(extent > 0, "a mesh axis needs pixels");
+        debug_assert!(tile_size > 0, "a mesh axis needs a tile size");
         Self { extent, tile_size }
     }
 

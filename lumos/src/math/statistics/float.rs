@@ -76,17 +76,29 @@ const fn total_order_32(bits: i32) -> i32 {
     bits ^ ((bits >> 31).cast_unsigned() >> 1).cast_signed()
 }
 
+/// The bits of `value` as an `i32` in [`f32::total_cmp`]'s order.
+#[inline]
+pub(crate) const fn signed_key(value: f32) -> i32 {
+    total_order_32(value.to_bits().cast_signed())
+}
+
+/// The value whose [`signed_key`] is `key`.
+#[inline]
+pub(crate) const fn from_signed_key(key: i32) -> f32 {
+    f32::from_bits(total_order_32(key).cast_unsigned())
+}
+
 /// The bits of `value` as a `u32` in [`f32::total_cmp`]'s order: [`total_order_32`] with the sign
 /// bit flipped, which puts the negatives below the positives.
 #[inline]
 pub(crate) const fn unsigned_key(value: f32) -> u32 {
-    total_order_32(value.to_bits().cast_signed()).cast_unsigned() ^ (1 << 31)
+    signed_key(value).cast_unsigned() ^ (1 << 31)
 }
 
 /// The value whose [`unsigned_key`] is `key`.
 #[inline]
 pub(super) const fn from_unsigned_key(key: u32) -> f32 {
-    f32::from_bits(total_order_32((key ^ (1 << 31)).cast_signed()).cast_unsigned())
+    from_signed_key((key ^ (1 << 31)).cast_signed())
 }
 
 /// [`total_order_32`] for an `f64`.

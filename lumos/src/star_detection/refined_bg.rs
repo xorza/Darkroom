@@ -36,7 +36,7 @@ impl RefinedBg {
         let estimate = |mask: Option<&BitBuffer2>, resources: &mut DetectionResources| {
             BgEstimate::estimate(
                 MaskedPlane { pixels, mask },
-                spec.bg,
+                spec.unfiltered_mesh(),
                 &resources.surfaces,
                 &mut resources.bg,
             )

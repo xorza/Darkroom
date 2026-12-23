@@ -26,13 +26,13 @@ pub(crate) enum StorageTier {
 }
 
 /// What a spilled combine plans its rows against: the run's budget, the bytes the run holds beside
-/// the combine for its whole pass, and the most the stages before it held past the budget, which
+/// the combine for its whole pass, and the most the run's other stages hold past the budget, which
 /// the run reports with the combine's own, as it reports the peak its plan expects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CombineBudget {
     pub(crate) budget: Budget,
     pub(crate) beside_bytes: usize,
-    pub(crate) prior_overcommit: u64,
+    pub(crate) other_overcommit: u64,
     pub(crate) planned_peak_bytes: Option<u64>,
 }
 
@@ -45,12 +45,12 @@ pub(crate) struct Stored<B> {
 }
 
 impl CombineBudget {
-    /// `budget` alone, nothing beside the combine, nothing past the budget before it, and no plan.
+    /// `budget` alone, nothing beside the combine, nothing past the budget beside it, and no plan.
     pub(crate) const fn new(budget: Budget) -> Self {
         Self {
             budget,
             beside_bytes: 0,
-            prior_overcommit: 0,
+            other_overcommit: 0,
             planned_peak_bytes: None,
         }
     }
@@ -76,17 +76,17 @@ impl StorageTier {
                 planned_peak_bytes: Some(plan.peak_bytes),
             });
         }
-        let prior_overcommit = plan.prior_overcommit();
-        if prior_overcommit > 0 {
+        let other_overcommit = plan.other_overcommit;
+        if other_overcommit > 0 {
             tracing::warn!(
-                overcommit_bytes = prior_overcommit,
+                overcommit_bytes = other_overcommit,
                 "the smallest step of a stage does not fit the memory budget"
             );
         }
         Ok(Self::Spilled {
             scratch: RunScratch::create(cache_dir)?,
             combine: CombineBudget {
-                prior_overcommit,
+                other_overcommit,
                 planned_peak_bytes: Some(plan.peak_bytes),
                 ..CombineBudget::new(plan.budget)
             },

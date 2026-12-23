@@ -26,7 +26,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
             let pair: &Pair = pair.get_or_init(Pair::typical);
             let model = pair.model(TransformType::Similarity, correction);
             let catalogs = FitCatalogs::new(&pair.reference, &pair.target);
-            let hypothesis = pair.hypothesis(TransformType::Similarity);
+            let hypothesis = pair.hypothesis(TransformType::Similarity).into();
             let radius = tuning::recovery_radius(
                 pair.with_prepared(RegistrationConfig::default(), |prepared| {
                     prepared.max_sigma()
@@ -34,7 +34,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
             );
             b.iter(|| {
                 catalogs
-                    .fit(hypothesis, model, radius)
+                    .fit(&hypothesis, model, radius)
                     .expect("the pair registers")
             });
         });

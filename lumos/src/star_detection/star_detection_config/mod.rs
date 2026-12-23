@@ -60,8 +60,8 @@ impl StarDetectionConfig {
     }
 
     /// Settings for wide stars, FWHM 5–8 px: oversampled seeing, or a fast optic whose coma and
-    /// field curvature widen and elongate stars toward the field's edge. Uses relaxed eccentricity
-    /// filtering, auto FWHM estimation from a 6 px start, and larger area and edge limits.
+    /// field curvature widen stars toward the field's edge. Estimates the FWHM from a 6 px start and
+    /// asks for a larger area.
     pub fn wide_field() -> Self {
         Self {
             fwhm: FwhmConfig {
@@ -71,11 +71,6 @@ impl StarDetectionConfig {
             },
             extraction: ExtractionConfig {
                 min_area: 7,
-                edge_margin: 20,
-                ..Default::default()
-            },
-            filter: FilterConfig {
-                max_eccentricity: 0.7,
                 ..Default::default()
             },
             ..Self::default()
@@ -83,8 +78,7 @@ impl StarDetectionConfig {
     }
 
     /// Settings for compact stars, FWHM 2–4 px: critically sampled, Nyquist PSFs of symmetric
-    /// profile. Uses Gaussian centroid fitting for maximum precision, stricter eccentricity and
-    /// roundness filtering, and a higher SNR threshold to build a clean catalog.
+    /// profile. Fits a Gaussian to each star, and asks for a higher SNR to build a clean catalog.
     pub fn high_resolution() -> Self {
         Self {
             fwhm: FwhmConfig {
@@ -102,8 +96,6 @@ impl StarDetectionConfig {
             },
             filter: FilterConfig {
                 min_snr: 15.0,
-                max_eccentricity: 0.5,
-                max_roundness: 0.3,
                 ..Default::default()
             },
             ..Self::default()
@@ -143,9 +135,9 @@ impl StarDetectionConfig {
         }
     }
 
-    /// Maximum centroid precision for ground-based astrophotography: Moffat PSF fitting (beta=2.5)
-    /// models atmospheric seeing wings better than Gaussian, and local annulus background
-    /// subtraction handles nebulosity near stars.
+    /// Settings for ground-based frames of a known gain, whose stars stand apart: a Moffat fit
+    /// (beta=2.5) models the wings of atmospheric seeing better than a Gaussian, and a local annulus
+    /// handles nebulosity near stars.
     pub fn precise_ground() -> Self {
         Self {
             bg: BgConfig {
@@ -160,7 +152,6 @@ impl StarDetectionConfig {
             extraction: ExtractionConfig {
                 sigma_threshold: 3.0,
                 min_area: 7,
-                edge_margin: 15,
                 deblend: Deblend::MultiThreshold {
                     threshold_count: 32,
                     min_contrast: 0.003,

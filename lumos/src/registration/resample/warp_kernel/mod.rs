@@ -9,11 +9,13 @@ use crate::math::grid;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosLut, LanczosOrder};
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
 use crate::registration::resample::warp_config::InterpolationMethod;
+use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::TransformType;
 use crate::registration::transform::local_geometry::LocalGeometry;
 use crate::registration::warp_transform::WarpTransform;
-use common::USize2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
+
+pub(super) mod phase_table;
 
 /// The spacing, in output pixels, of the grid a non-affine warp's local scale is read on.
 ///
@@ -71,8 +73,8 @@ impl Filter {
         }
     }
 
-    /// Whether some tap can weigh less than zero, which the ringing clamp acts on.
-    pub(super) const fn has_negative_lobes(self) -> bool {
+    /// Whether some tap can weigh less than zero, so that a sample can undershoot its taps.
+    const fn has_negative_lobes(self) -> bool {
         !matches!(self, Self::Bilinear)
     }
 }
@@ -171,12 +173,17 @@ pub(crate) struct TapRange {
     pub(crate) count: usize,
 }
 
-const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+/// Each lane's own index.
+pub(super) const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
 
 impl WarpKernel {
     pub(crate) fn new(filter: Filter, stretch: f32) -> Self {
         debug_assert!(
-            stretch >= 1.0 && stretch.is_finite(),
+            stretch >= 1.0,
+            "a kernel stretch is at least 1, got {stretch}"
+        );
+        debug_assert!(
+            stretch.is_finite(),
             "a kernel stretch is at least 1, got {stretch}"
         );
         Self {
@@ -188,14 +195,31 @@ impl WarpKernel {
         }
     }
 
-    pub(super) fn for_frame(filter: Filter, warp: &WarpTransform, size: USize2) -> Self {
-        Self::new(filter, frame_stretch(warp, size))
+    pub(super) fn for_frame(filter: Filter, warp: &WarpTransform, extent: &WarpExtent) -> Self {
+        Self::new(filter, frame_stretch(warp, extent))
     }
 
     /// Bilinear at this kernel's stretch, the fallback where the surviving taps cannot be trusted
     /// to normalize.
     pub(crate) fn bilinear(self) -> Self {
         Self::new(Filter::Bilinear, self.stretch)
+    }
+
+    const fn reads_table(&self) -> bool {
+        matches!(self.shape, KernelShape::Lanczos(..))
+    }
+
+    /// Every tap a window holds at some fraction.
+    const fn widest_taps(&self) -> TapRange {
+        let Reach { before, after } = self.window_reach();
+        TapRange {
+            first: -(before as i32),
+            count: before + 1 + after,
+        }
+    }
+
+    pub(super) const fn undershoots(&self) -> bool {
+        self.shape.filter().has_negative_lobes()
     }
 
     /// The taps any window of this kernel reads around its sample's cell.
@@ -211,21 +235,34 @@ impl WarpKernel {
         }
     }
 
-    /// The taps of the sample at `cell + frac` on one axis, `frac` in `[0, 1]`.
-    ///
-    /// Unstretched, the window is the kernel's `2·radius` taps from `cell − (radius − 1)`.
-    /// Stretched, it is every source coordinate whose distance, as [`Self::weight_lanes`] rounds
-    /// it, is within the reach. The bounds from `frac ± reach` may round a tap apart from those
-    /// distances, which the distances then settle.
+    /// The taps of the sample at `cell + frac` on one axis, `frac` in `[0, 1]`: unstretched, the
+    /// kernel's `2·radius` from `cell − (radius − 1)`, and stretched, every source coordinate
+    /// within the reach.
     #[inline(always)]
     pub(crate) fn taps(&self, frac: f32) -> TapRange {
+        self.around(frac, self.shape.filter().radius() as i32, self.reach)
+    }
+
+    /// The taps a [`RingingFloor`] reads for the same sample: four, or every one within twice the
+    /// stretch.
+    ///
+    /// [`RingingFloor`]: crate::registration::resample::ringing_floor::RingingFloor
+    #[inline(always)]
+    pub(super) fn near(&self, frac: f32) -> TapRange {
+        self.around(frac, 2, 2.0 * self.stretch)
+    }
+
+    /// `2·radius` taps unstretched; stretched, those whose distance, as [`Self::weight_lanes`]
+    /// rounds it, is within `reach`. The bounds from `frac ± reach` may round a tap apart from
+    /// those distances, which the distances then settle.
+    #[inline(always)]
+    fn around(&self, frac: f32, radius: i32, reach: f32) -> TapRange {
         let (first, last) = if self.stretch == 1.0 {
-            let radius = self.shape.filter().radius() as i32;
             (1 - radius, radius)
         } else {
-            let within = |t: i32| (t as f32 - frac).abs() < self.reach;
-            let first = (frac - self.reach).floor_i32() + 1;
-            let last = -(-(frac + self.reach)).floor_i32() - 1;
+            let within = |t: i32| (t as f32 - frac).abs() < reach;
+            let first = (frac - reach).floor_i32() + 1;
+            let last = -(-(frac + reach)).floor_i32() - 1;
             (
                 first + i32::from(!within(first)) - i32::from(within(first - 1)),
                 last + i32::from(within(last + 1)) - i32::from(!within(last)),
@@ -299,22 +336,29 @@ fn bicubic_lanes<S: Isa>(isa: S, x: S::F32) -> S::F32 {
 
 /// The largest local scale of `warp` over the output pixels that land in the source, held to
 /// at least one. An affine map has one Jacobian; any other is read on [`STRETCH_GRID`] and the
-/// frame's last row and column. A node outside the source is left out: near a homography's
+/// output's last row and column. A node outside the source is left out: near a homography's
 /// horizon the scale grows without bound.
-fn frame_stretch(warp: &WarpTransform, size: USize2) -> f32 {
-    let largest = if warp.sip().is_none()
-        && warp.linear().transform_type() != TransformType::Homography
-    {
-        LocalGeometry::of(warp.jacobian(DVec2::ZERO)).stretch[0]
-    } else {
-        grid::nodes(size.height, STRETCH_GRID)
-            .flat_map(|y| {
-                grid::nodes(size.width, STRETCH_GRID).map(move |x| DVec2::new(x as f64, y as f64))
-            })
-            .filter(|&p| SourcePos::within(warp.apply(p), size).is_some())
-            .map(|p| LocalGeometry::of(warp.jacobian(p)).stretch[0])
-            .fold(1.0, f64::max)
-    };
+fn frame_stretch(warp: &WarpTransform, extent: &WarpExtent) -> f32 {
+    let WarpExtent {
+        sizes: WarpSizes { source, output },
+        columns,
+        rows,
+    } = extent;
+    let largest =
+        if warp.sip().is_none() && warp.linear().transform_type() != TransformType::Homography {
+            LocalGeometry::of(warp.jacobian(DVec2::ZERO)).stretch[0]
+        } else {
+            grid::nodes(output.height, STRETCH_GRID)
+                .filter(|y| rows.contains(y))
+                .flat_map(|y| {
+                    grid::nodes(output.width, STRETCH_GRID)
+                        .filter(|x| columns.contains(x))
+                        .map(move |x| DVec2::new(x as f64, y as f64))
+                })
+                .filter(|&p| SourcePos::within(warp.apply(p), *source).is_some())
+                .map(|p| LocalGeometry::of(warp.jacobian(p)).stretch[0])
+                .fold(1.0, f64::max)
+        };
     largest.max(1.0) as f32
 }
 

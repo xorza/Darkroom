@@ -8,23 +8,19 @@ use crate::registration::transform::linear_model::LinearModel;
 #[test]
 fn config_default_values() {
     let config = RegistrationConfig::default();
-    assert!(matches!(
+    assert_eq!(
         config.model,
-        TransformModel::Plain(ModelChoice::Auto)
-    ));
+        TransformModel::WithSip(ModelChoice::Auto, SipConfig::default())
+    );
     assert_eq!(config.matching.max_stars, 200);
-    // Auto gates like Homography: 2 × 4 minimal points = 8; under SIP like Affine, 2 × 3 = 6; a
-    // similarity 2 × 2 = 4; a translation's 2 × 1 = 2 is floored at triangle matching's 3.
+    // Auto gates like Homography: 2 × 4 minimal points = 8; a similarity 2 × 2 = 4; a translation's
+    // 2 × 1 = 2 is floored at triangle matching's 3.
     assert_eq!(config.model.required_stars(), 8);
     let fixed = |transform_type| TransformModel::Plain(ModelChoice::Fixed(transform_type));
     assert_eq!(fixed(TransformType::Similarity).required_stars(), 4);
     assert_eq!(fixed(TransformType::Translation).required_stars(), 3);
-    assert_eq!(
-        TransformModel::WithSip(ModelChoice::Auto, SipConfig::default()).required_stars(),
-        6
-    );
     assert_eq!(config.matching.min_matches, 8);
-    assert_eq!(config.matching.triangle.ratio_tolerance, 0.01);
+    assert_eq!(config.matching.triangle.ratio_tolerance, 0.005);
     assert_eq!(config.matching.triangle.min_votes, 3);
     assert_eq!(config.ransac.max_iterations, 2000);
     assert_eq!(config.ransac.confidence, 0.995);
@@ -33,7 +29,6 @@ fn config_default_values() {
     assert!(config.ransac.max_rotation_rad.is_none());
     assert_eq!(config.ransac.local_optimization, NonZeroUsize::new(10));
     assert_eq!(config.max_rms_error_px, 2.0);
-    assert!(config.model.sip().is_none());
     config.validate().unwrap();
 }
 
@@ -56,7 +51,7 @@ fn config_precise_preset() {
     config.validate().unwrap();
 }
 
-/// The wide-field preset corrects distortion by SIP under the model GRIC chooses. A fixed
+/// The wide-field preset corrects distortion up to the fifth order, one past the default. A fixed
 /// homography under SIP has no `TransformModel` to say it: the correction sits under a
 /// `LinearModel`, up to affine, as a homography's perspective terms are its quadratic ones.
 #[test]
@@ -64,7 +59,13 @@ fn config_wide_field_preset() {
     let config = RegistrationConfig::wide_field();
     assert_eq!(
         config.model,
-        TransformModel::WithSip(ModelChoice::Auto, SipConfig::default())
+        TransformModel::WithSip(
+            ModelChoice::Auto,
+            SipConfig {
+                max_order: SipOrder::Five,
+                reference_point: None,
+            }
+        )
     );
     assert!(config.ransac.max_rotation_rad.is_none());
     assert!(config.ransac.scale_range.is_none());
@@ -73,8 +74,6 @@ fn config_wide_field_preset() {
         LinearModel::try_from(TransformType::Homography),
         Err(TransformType::Homography)
     );
-    // Auto under SIP climbs to affine, not homography, and sizes its gates there.
-    assert_eq!(config.model.most_general(), TransformType::Affine);
 }
 
 #[test]
@@ -82,11 +81,17 @@ fn config_precise_wide_field_preset() {
     let config = RegistrationConfig::precise_wide_field();
     assert_eq!(
         config.model,
-        TransformModel::WithSip(ModelChoice::Auto, SipConfig::default())
+        TransformModel::WithSip(
+            ModelChoice::Auto,
+            SipConfig {
+                max_order: SipOrder::Five,
+                reference_point: None,
+            }
+        )
     );
     assert_eq!(config.matching.max_stars, 500);
     assert_eq!(config.matching.min_matches, 20);
-    assert_eq!(config.matching.triangle.ratio_tolerance, 0.02);
+    assert_eq!(config.matching.triangle.ratio_tolerance, 0.005);
     assert_eq!(config.ransac.max_iterations, 5000);
     assert_eq!(config.ransac.confidence, 0.9999);
     assert!(config.model.sip().is_some());

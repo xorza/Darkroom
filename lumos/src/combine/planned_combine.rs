@@ -4,77 +4,83 @@
 use imaginarium::PlanarDesc;
 
 use crate::combine::frame_read::slots::Slots;
-use crate::combine::measured_set::sample::CombineScratch;
+use crate::combine::measured_set::combine_scratch::CombineScratch;
+use crate::combine::measured_set::median_rows::MedianRows;
+use crate::combine::measured_set::trail_masks::TrailMasks;
 use crate::combine::normalization::Normalization;
-use crate::combine::normalization::planned_normalization::{PlannedNormalization, SetCoverage};
+use crate::combine::normalization::planned_pair::PlannedPair;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::memory::stage::{Stage, Units};
 use crate::stack_product::quality_planes::QualityPlanes;
 
-/// The settings a combine is priced by: its normalization and its output planes.
+/// The settings a combine is priced by: its normalization, its output planes, whether its rejection
+/// reads the image around a pixel, and whether the trails it cuts grow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlannedCombine {
     pub(crate) normalization: Normalization,
     pub(crate) quality: QualityPlanes,
+    pub(crate) structure: bool,
+    pub(crate) trails: bool,
 }
 
 /// The frames a planned combine reads: `count` frames of `desc` stored in `layout`, read in
-/// `slots`, covering the pixels as `coverage` says, on `workers`.
+/// `slots`, on `workers`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlannedFrames {
     pub(crate) count: usize,
     pub(crate) desc: PlanarDesc,
     pub(crate) layout: StoredLayout,
     pub(crate) slots: Slots,
-    pub(crate) coverage: SetCoverage,
     pub(crate) workers: usize,
 }
 
 impl PlannedCombine {
-    /// The normalization and the combine of `frames`, each kept at `kept`. The combine is the
-    /// [`CombineCost`] of a coverage plane (one per channel when channels have their own rule), the
-    /// flag plane and every frame in its layout: an upper bound for frames that carry no quality
-    /// planes or flags.
+    /// The normalization and the combine of `frames`, each kept at `kept`.
     pub(crate) fn stages(self, frames: PlannedFrames, kept: usize) -> [Stage; 2] {
-        let PlannedFrames {
-            count,
-            desc,
-            layout,
-            slots,
-            coverage,
-            workers,
-        } = frames;
-        let coverage_planes = usize::from(self.quality.coverage)
-            * match coverage {
-                SetCoverage::Common => 1,
-                SetCoverage::PerChannel => desc.channel_count(),
-            };
         [
             Stage {
                 kept_bytes: kept,
-                held_bytes: PlannedNormalization {
-                    frame_count: count,
-                    desc,
-                    slots,
-                    normalization: self.normalization,
-                    coverage,
-                    threads: workers,
-                }
-                .heap_bytes(),
+                held_bytes: frames.workers.min(frames.count) * self.pair_bytes(&frames),
                 in_flight_bytes: 0,
                 units: Units::Whole,
             },
-            CombineCost {
-                desc,
-                quality: self.quality,
-                coverage_planes,
-                flag_planes: 1,
-                frame_pixel_bytes: count * layout.pixel_bytes(),
-                frame_count: count,
-                workers,
-            }
-            .stage(kept),
+            self.combine_stage(&frames, kept),
         ]
+    }
+
+    /// The most bytes one frame of `frames` is fitted to the reference in.
+    pub(crate) fn pair_bytes(self, frames: &PlannedFrames) -> usize {
+        PlannedPair {
+            desc: frames.desc,
+            slots: frames.slots,
+            normalization: self.normalization,
+        }
+        .heap_bytes()
+    }
+
+    /// The combine of `frames`, each kept at `kept`: the [`CombineCost`] of the coverage planes,
+    /// the flag plane and every frame in its layout, an upper bound for frames that carry no
+    /// quality planes or flags.
+    pub(crate) fn combine_stage(self, frames: &PlannedFrames, kept: usize) -> Stage {
+        let &PlannedFrames {
+            count,
+            desc,
+            layout,
+            workers,
+            ..
+        } = frames;
+        CombineCost {
+            desc,
+            quality: self.quality,
+            coverage_planes: usize::from(self.quality.coverage),
+            flag_planes: 1,
+            frame_pixel_bytes: count * layout.pixel_bytes(),
+            frame_count: count,
+            structure: self.structure,
+            trails: self.trails,
+            workers,
+        }
+        .stage(kept)
     }
 }
 
@@ -84,7 +90,9 @@ const CHUNK_COPIES: usize = 2;
 /// What a combine of `desc` holds: the output planes `quality` asks for, its `coverage_planes`
 /// and `flag_planes`, and a [`CombineScratch`] for `frame_count` frames on each of its `workers`;
 /// on the spill tier also [`CHUNK_COPIES`] copies of every frame's row per output row,
-/// `frame_pixel_bytes` a pixel over all frames. A resident combine reads its frames where they
+/// `frame_pixel_bytes` a pixel over all frames. A clip that knows the image's `structure` holds
+/// [`MedianRows`], and a row more above and below each copy; one whose `trails` grow holds
+/// [`TrailMasks`]. A resident combine reads its frames where they
 /// lie, which [`Units::Rows`] charges nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CombineCost {
@@ -94,6 +102,8 @@ pub(crate) struct CombineCost {
     pub(crate) flag_planes: usize,
     pub(crate) frame_pixel_bytes: usize,
     pub(crate) frame_count: usize,
+    pub(crate) structure: bool,
+    pub(crate) trails: bool,
     pub(crate) workers: usize,
 }
 
@@ -106,14 +116,29 @@ impl CombineCost {
             flag_planes,
             frame_pixel_bytes,
             frame_count,
+            structure,
+            trails,
             workers,
         } = self;
+        let row_bytes = CHUNK_COPIES * frame_pixel_bytes * desc.width();
+        let around_bytes = if structure {
+            MedianRows::heap_bytes(desc, workers) + 2 * row_bytes
+        } else {
+            0
+        };
+        let trail_bytes = if trails {
+            TrailMasks::heap_bytes(desc.size(), frame_count)
+        } else {
+            0
+        };
         Stage {
             kept_bytes: kept,
             held_bytes: quality.pixel_bytes(desc.channel_count(), coverage_planes, flag_planes)
                 * desc.pixel_count()
-                + workers.saturating_mul(CombineScratch::heap_bytes(frame_count)),
-            in_flight_bytes: CHUNK_COPIES * frame_pixel_bytes * desc.width(),
+                + workers.saturating_mul(CombineScratch::heap_bytes(frame_count))
+                + around_bytes
+                + trail_bytes,
+            in_flight_bytes: row_bytes,
             units: Units::Rows(desc.height()),
         }
     }

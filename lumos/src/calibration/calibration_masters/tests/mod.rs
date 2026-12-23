@@ -1,7 +1,6 @@
 mod dark_scale;
 #[cfg(feature = "real-data")]
 mod real_data;
-mod report;
 mod synthetic;
 
 use common::MutexExt;
@@ -23,7 +22,6 @@ use crate::calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::dark_scale::{DarkScale, DarkScaleSource};
 use crate::calibration::defect_map::defect_summary::ColorDefects;
-use crate::calibration::defect_map::defect_summary::ColorShares;
 use crate::calibration::defect_map::defect_summary::DefectSummary;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::defect_map::{DefectMap, HotPixels};
@@ -34,7 +32,7 @@ use crate::calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
 use crate::calibration::prepared_flat::PreparedFlat;
-use crate::calibration::subtraction::internals::subtract_bias;
+use crate::calibration::subtraction;
 use crate::calibration::subtractor::Subtractor;
 use crate::combine::error::StackError;
 use crate::combine::rejection::Rejection;
@@ -48,6 +46,7 @@ use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
@@ -65,7 +64,7 @@ use crate::internals::cfa::{XTRANS_PATTERN, cfa_from_plane, constant_cfa, make_c
 use crate::internals::fits::rewrite_fits;
 use crate::io::error::{ImageError, LoadError};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
+use crate::io::fits::lumos_format::{FORMAT_KEYWORD, VERSION_KEYWORD};
 use crate::io::load_ctx::LoadCtx;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use crate::progress::progress_callback::ProgressCallback;
@@ -83,12 +82,9 @@ fn calibrating_a_calibrated_light_is_refused() {
     // from the file (`LUMCALB`, `LUMCALD`, `LUMCALF`), so it is refused as input.
     let mut images = CalibrationSet::default();
     *images.get_mut(MasterRole::Dark) = Some(constant_cfa(USize2::new(4, 4), 0.125, CfaType::Mono));
-    let masters = CalibrationMasters::from_images(
-        images,
-        SigmaThreshold::new(5.0).unwrap(),
-        &CancelToken::never(),
-    )
-    .unwrap();
+    let masters =
+        CalibrationMasters::from_images(images, SigmaThreshold::new(5.0), &CancelToken::never())
+            .unwrap();
     let mut light = constant_cfa(USize2::new(4, 4), 0.5, CfaType::Mono);
     masters.calibrate(&mut light).unwrap();
     // The dark still holds the bias, so the light lost both additive parts.
@@ -124,7 +120,7 @@ fn a_flat_with_no_positive_mean_is_refused() {
             subtractor.map(|level| constant_cfa(USize2::new(4, 4), level, cfa_type));
         assert!(
             matches!(
-                CalibrationMasters::from_images(images, SigmaThreshold::new(5.0).unwrap(), &CancelToken::never()),
+                CalibrationMasters::from_images(images, SigmaThreshold::new(5.0), &CancelToken::never()),
                 Err(CalibrationError::NonPositiveFlat { color: c }) if c == color
             ),
             "{cfa_type:?} flat {flat} minus {subtractor:?}"
@@ -159,6 +155,45 @@ fn a_bundle_spanning_two_patterns_is_refused() {
     ));
 }
 
+/// What a calibration states of patterns nobody named: a light taken as mono, and a mosaic light
+/// whose bias or dark is of such files, which takes the light's pattern. A mono light has no
+/// pattern to give, and masters that name theirs are neither.
+#[test]
+fn a_calibration_states_the_patterns_nobody_named() {
+    let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
+    let image = |value: f32, cfa_type: CfaType, inferred: bool| {
+        let mut image = constant_cfa(USize2::new(2, 2), value, cfa_type);
+        if inferred {
+            image.metadata.derived.mark_pattern_inferred();
+        }
+        image
+    };
+    for role in [MasterRole::Bias, MasterRole::Dark] {
+        for (light, master, stated) in [
+            ((rggb, false), (CfaType::Mono, true), [false, true]),
+            ((rggb, false), (rggb, false), [false, false]),
+            ((CfaType::Mono, true), (CfaType::Mono, true), [true, false]),
+            ((CfaType::Mono, true), (CfaType::Mono, false), [true, false]),
+            (
+                (CfaType::Mono, false),
+                (CfaType::Mono, true),
+                [false, false],
+            ),
+        ] {
+            let mut images = CalibrationSet::default();
+            *images.get_mut(role) = Some(image(0.125, master.0, master.1));
+            let mut light_image = image(0.5, light.0, light.1);
+            let outcome = bundle(images).calibrate(&mut light_image).unwrap();
+            assert_eq!(
+                [outcome.pattern_inferred, outcome.patternless_master],
+                stated,
+                "{role}: {light:?} under {master:?}"
+            );
+            assert_eq!(light_image.data().pixels(), &[0.375; 4]);
+        }
+    }
+}
+
 fn masters_with_component(role: MasterRole, cfa_type: CfaType) -> CalibrationMasters {
     masters_with_sized_component(role, cfa_type, USize2::new(2, 2))
 }
@@ -188,7 +223,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
     let xtrans_a = CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN));
     let mut shifted = XTRANS_PATTERN.rows();
     shifted.rotate_left(1);
-    let xtrans_b = CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(shifted).unwrap()));
+    let xtrans_b = CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(shifted)));
     let cases = [
         Case {
             role: MasterRole::Dark,
@@ -982,11 +1017,7 @@ fn defect_detection_zero_median_no_false_positives() {
     );
 
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
 
     assert_eq!(defect_map.hot().idxs, [50]);
@@ -1397,8 +1428,8 @@ fn ram_bytes_sums_present_frames_and_defects() {
     assert_eq!(dark.ram_bytes(), 10 * 8 * 4);
 
     // The mask's rows pad to 128 bits, so a 10-wide row is two words: 8 rows × 2 × 8 B = 128 B, all
-    // of an empty map. Three indices add 3 × 8 B, and the two hot pixels' excess and noise
-    // 2 × 2 × 4 B.
+    // of an empty map. Three indices add 3 × 8 B, the two hot pixels' excess and noise 2 × 2 × 4 B,
+    // and their two places among the brightest 2 × 8 B.
     let mask_bytes = 8 * 2 * size_of::<u64>();
     assert_eq!(DefectMap::new(USize2::new(10, 8)).ram_bytes(), mask_bytes);
     let defects = DefectMap::from_lists(
@@ -1411,7 +1442,7 @@ fn ram_bytes_sums_present_frames_and_defects() {
         vec![7],
     )
     .unwrap();
-    let list_bytes = 3 * size_of::<usize>() + 2 * 2 * size_of::<f32>();
+    let list_bytes = (3 + 2) * size_of::<usize>() + 2 * 2 * size_of::<f32>();
     assert_eq!(defects.ram_bytes(), list_bytes + mask_bytes);
 
     let masters = CalibrationMasters {
@@ -1438,7 +1469,7 @@ fn ram_bytes_sums_present_frames_and_defects() {
             cold_pixels: 1,
             defective_pixels: 3,
             pixels: 80,
-            colors: ColorShares::Mono(ColorDefects {
+            colors: PerColor::Mono(ColorDefects {
                 hot: 2,
                 cold: 1,
                 defective: 3,
@@ -1463,6 +1494,7 @@ fn a_master_stack_rejects_an_invalid_config_before_reading_anything() {
             combine: Combine::RejectedMean {
                 rejection,
                 small_n: Some(SmallN::median_below(5)),
+                trails: None,
             },
             ..StackConfig::bias_or_dark()
         };
@@ -1604,6 +1636,7 @@ fn an_offset_is_never_divided_by_the_flat() {
         masters.calibrate(&mut removed),
         Ok(CalibrationOutcome {
             settings_compared: true,
+            masters_share: Some(PerColor::Mono(0.0)),
             ..CalibrationOutcome::default()
         })
     );
@@ -1805,6 +1838,7 @@ fn a_dark_is_matched_to_the_light() {
                 comparison: sensor_compared(None),
                 scale: ratio(2.5)
             },
+            masters_share: Some(PerColor::Mono(0.0)),
             ..CalibrationOutcome::default()
         })
     );
@@ -1819,6 +1853,7 @@ fn a_dark_is_matched_to_the_light() {
                     comparison: sensor_compared(None),
                     scale: ratio(1.0)
                 },
+                masters_share: Some(PerColor::Mono(0.0)),
                 ..CalibrationOutcome::default()
             })
         );
@@ -1836,6 +1871,7 @@ fn a_dark_is_matched_to_the_light() {
                 })),
                 scale: ratio(1.0)
             },
+            masters_share: Some(PerColor::Mono(0.0)),
             ..CalibrationOutcome::default()
         })
     );
@@ -1876,6 +1912,7 @@ fn a_dark_is_matched_to_the_light() {
                     comparison: compared,
                     scale: ratio(1.0)
                 },
+                masters_share: Some(PerColor::Mono(0.0)),
                 ..CalibrationOutcome::default()
             })
         );
@@ -1905,6 +1942,7 @@ fn a_dark_is_matched_to_the_light() {
                     comparison: sensor_compared(None),
                     scale: ratio(2.5)
                 },
+                masters_share: Some(PerColor::Mono(0.0)),
                 ..CalibrationOutcome::default()
             })
         );
@@ -2111,6 +2149,7 @@ fn flats_are_calibrated_before_they_are_combined() {
             combine: Combine::RejectedMean {
                 rejection: Rejection::sigma_clip(2.5),
                 small_n: None,
+                trails: None,
             },
             ..StackConfig::flat()
         };
@@ -2137,7 +2176,7 @@ fn flats_are_calibrated_before_they_are_combined() {
         );
         assert_eq!(corner_over_centre(&calibrated), 0.5, "{memory_override:?}");
 
-        let mut late = MasterStack {
+        let late = MasterStack {
             paths: &paths,
             role: MasterRole::Flat,
             config,
@@ -2146,7 +2185,7 @@ fn flats_are_calibrated_before_they_are_combined() {
         }
         .run(ProgressMonitor::unattended())
         .unwrap();
-        subtract_bias(&mut late, &bias);
+        let late = subtraction::without_bias(late, Some(&bias)).unwrap();
         let ratio = corner_over_centre(&late);
         assert!(
             (ratio - 0.4853).abs() < 1e-4,

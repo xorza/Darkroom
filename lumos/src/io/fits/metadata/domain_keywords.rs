@@ -70,7 +70,11 @@ pub(super) fn write(header: &mut Header, metadata: &ImageMetadata) -> fits_well:
     }
     if let Some(sigma) = metadata.derived.quantization_sigma() {
         debug_assert!(
-            sigma.is_finite() && sigma >= 0.0,
+            sigma.is_finite(),
+            "a quantization sigma is a finite step: {sigma}"
+        );
+        debug_assert!(
+            sigma >= 0.0,
             "a quantization sigma is a finite step: {sigma}"
         );
         header.set(QUANTIZATION_SIGMA, f64::from(sigma))?;

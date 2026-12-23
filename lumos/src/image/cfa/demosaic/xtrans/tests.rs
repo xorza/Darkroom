@@ -33,6 +33,12 @@ fn xtrans_pattern_color_at() {
 }
 
 #[test]
+#[should_panic(expected = "not an X-Trans layout")]
+fn a_new_pattern_panics_on_a_refused_layout() {
+    XTransPattern::new([[1; 6]; 6]);
+}
+
+#[test]
 fn xtrans_pattern_invalid_metadata() {
     let invalid_value_pattern = [
         [1, 0, 1, 1, 2, 1],
@@ -42,7 +48,7 @@ fn xtrans_pattern_invalid_metadata() {
         [0, 1, 0, 2, 1, 2],
         [1, 0, 1, 1, 2, 1],
     ];
-    let invalid_value = XTransPattern::new(invalid_value_pattern).unwrap_err();
+    let invalid_value = XTransPattern::checked(invalid_value_pattern).unwrap_err();
     assert_eq!(
         invalid_value,
         XTransPatternError::Value {
@@ -55,11 +61,11 @@ fn xtrans_pattern_invalid_metadata() {
     let mut pattern = XTRANS_PATTERN.rows();
     pattern[0][2] = 1;
     assert_eq!(
-        XTransPattern::new(pattern).unwrap_err(),
+        XTransPattern::checked(pattern).unwrap_err(),
         XTransPatternError::ColorCounts { actual: [7, 21, 8] }
     );
 
-    let invalid_geometry = XTransPattern::new([
+    let invalid_geometry = XTransPattern::checked([
         [1, 0, 1, 1, 2, 1],
         [2, 1, 2, 0, 1, 0],
         [1, 2, 1, 1, 0, 1],
@@ -80,7 +86,7 @@ fn xtrans_pattern_invalid_metadata() {
     // Greens that do not repeat every three, so the hexagons leave entries unset: row 0 has a
     // green at column 4, where column 1 holds blue.
     assert_eq!(
-        XTransPattern::new([
+        XTransPattern::checked([
             [0, 2, 1, 0, 1, 0],
             [1, 2, 1, 0, 2, 1],
             [1, 0, 1, 1, 1, 1],
@@ -95,7 +101,7 @@ fn xtrans_pattern_invalid_metadata() {
     // Greens every three rows and columns, every other check met, but every green has a green
     // neighbour: no solitary green.
     assert_eq!(
-        XTransPattern::new([
+        XTransPattern::checked([
             [1, 1, 1, 1, 1, 1],
             [1, 0, 0, 1, 2, 2],
             [1, 0, 0, 1, 2, 2],

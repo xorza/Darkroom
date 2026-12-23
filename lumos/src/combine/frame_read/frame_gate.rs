@@ -1,16 +1,15 @@
 //! [`FrameGate`]: where the combine gathers one frame's samples over a chunk, and at what
 //! confidence.
 
-use std::ops::Range;
-
 use crate::combine::frame_read::frame_chunk::FrameChunk;
+use crate::combine::frame_read::pixel_group::PixelGroup;
 use crate::combine::pixel_coverage::PixelCoverage;
+use crate::combine::sample_lanes::{LANES, Lanes};
 use crate::frame::frame_quality::FrameQuality;
-use crate::frame_store::stored_frame::StoredFrame;
 use crate::image::flags::quality_flags::QualityFlags;
 
-/// One frame's quality over a chunk of pixels: whether its sample at each is gathered, the
-/// confidence that divides the sample's noise there, and the weight that multiplies its frame's.
+/// One frame's quality over a chunk of pixels: whether its sample at each is gathered, and
+/// the confidence that divides the sample's noise there.
 /// The one reading of a frame's quality, which the combine, its coverage plane and normalization's
 /// common domain all gather by, so the three describe one set of frames at every pixel.
 #[derive(Debug, Clone, Copy)]
@@ -27,29 +26,21 @@ pub(crate) enum FrameGate<'a> {
         flags: &'a [u8],
         excluded: QualityFlags,
     },
-    /// Where drops landed, a positive `weight`, at the drops' Kish size, weighted by their sum.
-    Drizzled {
-        weight: &'a [f32],
-        confidence: &'a [f32],
-    },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct GateSample {
-    pub(crate) confidence: f32,
-    /// The factor that multiplies the frame's weight in the mean: 1 but for a drizzled frame,
-    /// whose drops weigh what they deposited there.
-    pub(crate) weight: f32,
+/// One frame at the pixels of a [`PixelGroup`]. Where it is not gathered, the figures beside
+/// `there` say nothing.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GateLanes {
+    pub(crate) there: [bool; LANES],
+    pub(crate) confidences: Lanes,
+    /// [`PixelCoverage::well_supported`]; a frame that is not interpolated always is.
+    pub(crate) well_supported: [bool; LANES],
 }
 
 impl<'a> FrameGate<'a> {
-    /// `frame`'s gate over the pixels `range` of `channel`, read in place from its planes.
-    pub(crate) fn of(frame: &'a StoredFrame, channel: usize, range: Range<usize>) -> Self {
-        Self::of_chunk(&FrameChunk::borrowed(frame, range), channel)
-    }
-
-    /// A frame's gate over `chunk`, in `channel`.
-    pub(crate) fn of_chunk(chunk: &FrameChunk<'a>, channel: usize) -> Self {
+    /// A frame's gate over `chunk`.
+    pub(crate) const fn of_chunk(chunk: &FrameChunk<'a>) -> Self {
         match &chunk.quality {
             FrameQuality::None => Self::Everywhere,
             &FrameQuality::Planes {
@@ -65,48 +56,71 @@ impl<'a> FrameGate<'a> {
                     .expect("a masked frame stores the flags its mask reads"),
                 excluded: *excluded,
             },
-            FrameQuality::Drizzled { .. } => {
-                let drops = chunk
-                    .quality
-                    .drops(channel)
-                    .expect("a drizzled frame holds its drops");
-                Self::Drizzled {
-                    weight: drops.weight,
-                    confidence: drops.confidence,
-                }
+        }
+    }
+
+    /// Whether the sample at `idx` of the chunk is gathered.
+    #[inline]
+    pub(crate) fn contributes(&self, idx: usize) -> bool {
+        match self {
+            Self::Everywhere => true,
+            Self::Planes { coverage, .. } => PixelCoverage::new(coverage[idx]).contributes(),
+            Self::Mask { flags, excluded } => {
+                !QualityFlags::from_byte(flags[idx]).intersects(*excluded)
             }
         }
     }
 
-    /// The sample at `idx` of the chunk when it is gathered; `None` when it is not.
+    /// The samples at `group`, each gathered where [`Self::contributes`] says.
     ///
     /// A pair that agrees on where the frame has data — the invariant
     /// [`FrameQuality`] documents — gives every gathered sample a positive confidence.
     #[inline]
-    pub(crate) fn sample(&self, idx: usize) -> Option<GateSample> {
-        let whole = |confidence| GateSample {
-            confidence,
-            weight: 1.0,
+    pub(crate) fn lanes(&self, group: &PixelGroup) -> GateLanes {
+        const WHOLE: GateLanes = GateLanes {
+            there: [true; LANES],
+            confidences: [1.0; LANES],
+            well_supported: [true; LANES],
         };
         match self {
-            Self::Everywhere => Some(whole(1.0)),
+            Self::Everywhere => WHOLE,
             Self::Planes {
                 coverage,
                 confidence,
-            } => PixelCoverage::new(coverage[idx])
-                .contributes()
-                .then(|| whole(confidence[idx])),
-            Self::Mask { flags, excluded } => {
-                (!QualityFlags::from_byte(flags[idx]).intersects(*excluded)).then(|| whole(1.0))
+            } => {
+                let coverage = group.read(coverage).map(PixelCoverage::new);
+                GateLanes {
+                    there: coverage.map(PixelCoverage::contributes),
+                    confidences: group.read(confidence),
+                    well_supported: coverage.map(PixelCoverage::well_supported),
+                }
             }
-            Self::Drizzled { weight, confidence } => (weight[idx] > 0.0).then(|| GateSample {
-                confidence: confidence[idx],
-                weight: weight[idx],
-            }),
+            Self::Mask { flags, excluded } => GateLanes {
+                there: group
+                    .read(flags)
+                    .map(|byte| !QualityFlags::from_byte(byte).intersects(*excluded)),
+                ..WHOLE
+            },
         }
     }
 
     pub(crate) const fn everywhere(&self) -> bool {
         matches!(self, Self::Everywhere)
+    }
+}
+
+#[cfg(test)]
+mod internals {
+    use crate::combine::frame_read::frame_gate::FrameGate;
+    use crate::combine::frame_read::pixel_group::PixelGroup;
+
+    impl FrameGate<'_> {
+        /// The confidence of the sample at `idx` of the chunk, `None` where it is not gathered,
+        /// which both readings of the gate agree on.
+        pub(crate) fn confidence(&self, idx: usize) -> Option<f32> {
+            let lanes = self.lanes(&PixelGroup::new(idx, &[0]));
+            assert_eq!(lanes.there[0], self.contributes(idx));
+            lanes.there[0].then_some(lanes.confidences[0])
+        }
     }
 }

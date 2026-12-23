@@ -67,7 +67,17 @@ impl MosaicPattern for XTransPattern {
 }
 
 impl XTransPattern {
-    pub const fn new(rows: [[u8; 6]; 6]) -> Result<Self, XTransPatternError> {
+    /// The layout of `rows`, the color index at each row and column. Panics when [`Self::checked`]
+    /// refuses it.
+    pub const fn new(rows: [[u8; 6]; 6]) -> Self {
+        match Self::checked(rows) {
+            Ok(pattern) => pattern,
+            Err(_) => panic!("not an X-Trans layout `XTransPattern::checked` takes"),
+        }
+    }
+
+    /// [`Self::new`], or the first of the type's conditions that `rows` breaks.
+    pub const fn checked(rows: [[u8; 6]; 6]) -> Result<Self, XTransPatternError> {
         let mut counts = [0usize; 3];
         let mut row = 0;
         while row < 6 {
@@ -141,7 +151,7 @@ impl XTransPattern {
         Ok(Self { colors })
     }
 
-    /// Markesteijn's hexagons over the layout, built by the function [`Self::new`] checks with.
+    /// Markesteijn's hexagons over the layout, built by the function [`Self::checked`] checks with.
     pub(crate) const fn hexagons(&self) -> Hexagons {
         hexagons(&self.rows()).expect("a pattern's hexagons were checked when it was made")
     }
@@ -238,6 +248,6 @@ impl Serialize for XTransPattern {
 impl<'de> Deserialize<'de> for XTransPattern {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let rows = <[[u8; 6]; 6]>::deserialize(deserializer)?;
-        Self::new(rows).map_err(de::Error::custom)
+        Self::checked(rows).map_err(de::Error::custom)
     }
 }

@@ -10,7 +10,7 @@
 
 mod dilation;
 
-use std::ops::Index;
+use std::ops::{Index, Range};
 
 use common::par;
 use rayon::prelude::*;
@@ -324,8 +324,13 @@ impl BitBuffer2 {
     }
 
     /// Call `visit` with the position of every set bit, row by row, skipping clear words whole.
-    pub(crate) fn for_each_set(&self, mut visit: impl FnMut(USizeVec2)) {
-        for y in 0..self.size.height {
+    pub(crate) fn for_each_set(&self, visit: impl FnMut(USizeVec2)) {
+        self.for_each_set_in(0..self.size.height, visit);
+    }
+
+    /// [`Self::for_each_set`] over `rows` alone.
+    pub(crate) fn for_each_set_in(&self, rows: Range<usize>, mut visit: impl FnMut(USizeVec2)) {
+        for y in rows {
             for (word_in_row, &word) in self.row_words(y).iter().enumerate() {
                 let base = word_in_row * BITS_PER_WORD;
                 let mut bits = word;

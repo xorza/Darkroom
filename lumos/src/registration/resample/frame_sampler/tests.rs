@@ -1,24 +1,25 @@
+use std::collections::BTreeMap;
+
 use common::Buffer2;
 use common::Libm;
-use glam::DVec2;
+use glam::{DVec2, USizeVec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosOrder};
+use crate::registration::resample::cut_window::WindowScratch;
 use crate::registration::resample::flagged_sources::{FlagScratch, FlaggedSources, Validity};
 use crate::registration::resample::frame_sampler::{
-    FilterSampling, FrameSampler, RowOutput, SampleMethod, SampleRow, SampleRule, WindowAxes,
+    FilterSampling, FrameSampler, RowOutput, SampleMethod, SampleRow,
 };
-use crate::registration::resample::ringing_clamp::RingingClamp;
 use crate::registration::resample::source_image::{SourceImage, SourcePlane};
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
-use crate::registration::resample::warp_config::{
-    ClampingThreshold, InterpolationMethod, WarpConfig,
-};
+use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 use crate::registration::resample::warp_kernel::internals::bicubic_kernel;
 use crate::registration::resample::warp_kernel::{Filter, WarpKernel};
+use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
@@ -42,16 +43,28 @@ struct Oracle<'a> {
     size: USize2,
 }
 
+/// A window's weight on each source pixel, its excluded taps' moved onto their neighbours.
 #[derive(Debug, Default)]
-struct OracleSums {
-    total: f64,
-    square: f64,
-    magnitude: f64,
+struct OracleWindow {
+    weights: BTreeMap<(i64, i64), f64>,
+    /// `Σ|L|` of the taps that hold data, and of all.
+    measured: f64,
     whole: f64,
-    positive: f64,
-    negative: f64,
     taps: usize,
-    all_in: bool,
+}
+
+impl OracleWindow {
+    fn total(&self) -> f64 {
+        self.weights.values().sum()
+    }
+
+    fn square(&self) -> f64 {
+        self.weights.values().map(|weight| weight * weight).sum()
+    }
+
+    fn magnitude(&self) -> f64 {
+        self.weights.values().map(|weight| weight.abs()).sum()
+    }
 }
 
 impl Oracle<'_> {
@@ -118,54 +131,77 @@ impl Oracle<'_> {
             .collect()
     }
 
-    fn sums(&self, xs: &[(i64, f32)], ys: &[(i64, f32)]) -> OracleSums {
-        let mut sums = OracleSums {
-            all_in: true,
+    /// The taps `xs × ys`. An excluded one takes `(4f(−1) + 4f(1) − f(−2) − f(2))/6` along an axis
+    /// whose four neighbours hold data, the mean of the nearest two where only they do, and the
+    /// average of the axes that give one; with neither it is dropped.
+    fn window(&self, xs: &[(i64, f32)], ys: &[(i64, f32)]) -> OracleWindow {
+        let mut window = OracleWindow {
             taps: xs.len().max(ys.len()),
-            ..OracleSums::default()
+            ..OracleWindow::default()
         };
         for &(y, wy) in ys {
             for &(x, wx) in xs {
                 let weight = f64::from(wx) * f64::from(wy);
-                sums.whole += weight.abs();
-                if !self.valid(x, y) {
-                    sums.all_in = false;
+                window.whole += weight.abs();
+                let inside = (0..self.size.width as i64).contains(&x)
+                    && (0..self.size.height as i64).contains(&y);
+                if !inside {
                     continue;
                 }
-                sums.total += weight;
-                sums.square += weight * weight;
-                sums.magnitude += weight.abs();
-                if weight > 0.0 {
-                    sums.positive += weight;
-                } else {
-                    sums.negative += weight;
+                if self.valid(x, y) {
+                    window.measured += weight.abs();
+                    *window.weights.entry((x, y)).or_default() += weight;
+                    continue;
+                }
+                let axes: Vec<Vec<((i64, i64), f64)>> = [(1, 0), (0, 1)]
+                    .into_iter()
+                    .filter_map(|(dx, dy)| {
+                        let at = |k: i64| (x + k * dx, y + k * dy);
+                        let holds = |k: i64| self.valid(at(k).0, at(k).1);
+                        if !(holds(-1) && holds(1)) {
+                            None
+                        } else if holds(-2) && holds(2) {
+                            let share = [(-2, -1.0), (-1, 4.0), (1, 4.0), (2, -1.0)];
+                            Some(share.map(|(k, share)| (at(k), share / 6.0)).to_vec())
+                        } else {
+                            Some(vec![(at(-1), 0.5), (at(1), 0.5)])
+                        }
+                    })
+                    .collect();
+                for &(at, share) in axes.iter().flatten() {
+                    *window.weights.entry(at).or_default() += weight * share / axes.len() as f64;
                 }
             }
         }
-        sums
+        window
     }
 
-    /// `Σ L·f` over the valid taps of `plane`, split as the clamp reads it: the light under each
-    /// lobe and the part below zero.
-    fn data(&self, plane: SourcePlane<'_>, xs: &[(i64, f32)], ys: &[(i64, f32)]) -> [f64; 4] {
-        let [mut total, mut positive, mut negative, mut below] = [0.0; 4];
-        for &(y, wy) in ys {
-            for &(x, wx) in xs {
-                if !self.valid(x, y) {
-                    continue;
+    /// The least valid pixel of `plane` in the 4 × 4 around `pos`, or within `2·stretch` of it.
+    fn floor(&self, plane: SourcePlane<'_>, pos: SourcePos, stretch: f32) -> f64 {
+        let near = |cell: i32, frac: f32| {
+            (-20..=20)
+                .filter(move |&t: &i32| {
+                    if stretch == 1.0 {
+                        (-1..=2).contains(&t)
+                    } else {
+                        (t as f32 - frac).abs() < 2.0 * stretch
+                    }
+                })
+                .map(move |t| i64::from(cell + t))
+        };
+        let mut least = f64::INFINITY;
+        for y in near(pos.cell_y, pos.fy) {
+            for x in near(pos.cell_x, pos.fx) {
+                if self.valid(x, y) {
+                    least = least.min(f64::from(Self::at(plane, Self::idx(x, y))));
                 }
-                let weight = f64::from(wx) * f64::from(wy);
-                let value = f64::from(Self::at(plane, Self::idx(x, y)));
-                total += weight * value;
-                if weight > 0.0 {
-                    positive += weight * value.max(0.0);
-                } else {
-                    negative += weight * value.max(0.0);
-                }
-                below += weight * value.min(0.0);
             }
         }
-        [total, positive, negative, below]
+        if least.is_finite() {
+            least
+        } else {
+            f64::NEG_INFINITY
+        }
     }
 
     fn largest(&self) -> f64 {
@@ -196,27 +232,22 @@ impl Oracle<'_> {
         }
     }
 
-    fn carried_in(&self, xs: &[(i64, f32)], ys: &[(i64, f32)]) -> QualityFlags {
-        let size = self.size();
-        let mut carried = QualityFlags::default();
-        for &(y, wy) in ys {
-            for &(x, wx) in xs {
-                let inside =
-                    (0..size.width as i64).contains(&x) && (0..size.height as i64).contains(&y);
-                if inside && wx != 0.0 && wy != 0.0 {
-                    let (x, y) = Self::idx(x, y);
-                    carried = carried.union(self.carried(y * size.width + x));
-                }
-            }
-        }
-        carried
+    fn carried_in(&self, window: &OracleWindow) -> QualityFlags {
+        window
+            .weights
+            .iter()
+            .filter(|&(_, &weight)| weight != 0.0)
+            .fold(QualityFlags::default(), |carried, (&(x, y), _)| {
+                let (x, y) = Self::idx(x, y);
+                carried.union(self.carried(y * self.size.width + x))
+            })
     }
 
     fn sample(
         &self,
         pos: Option<SourcePos>,
         filter: Option<Stretched>,
-        clamp: Option<f32>,
+        ringing: Ringing,
     ) -> Expected {
         let Some(pos) = pos else {
             return self.no_data();
@@ -241,60 +272,46 @@ impl Oracle<'_> {
         };
         let xs = Self::axis(filter, stretch, pos.x());
         let ys = Self::axis(filter, stretch, pos.y());
-        let sums = self.sums(&xs, &ys);
-        let coverage = if sums.all_in {
-            1.0
-        } else {
-            (sums.magnitude / sums.whole).min(1.0)
-        };
-        let accepted = sums.all_in || (sums.total > 0.0 && sums.total * sums.total >= sums.square);
-        let (xs, ys, sums, clamp) = if accepted {
-            (xs, ys, sums, clamp.filter(|_| filter != Filter::Bilinear))
-        } else {
+        let mut window = self.window(&xs, &ys);
+        let coverage = (window.measured / window.whole).min(1.0);
+        if coverage <= 0.0 {
+            return self.no_data();
+        }
+        let total = window.total();
+        if total <= 0.0 || total * total < window.square() * (1.0 - 1e-6) {
             let xs = Self::axis(Filter::Bilinear, stretch, pos.x());
             let ys = Self::axis(Filter::Bilinear, stretch, pos.y());
-            let fallback = self.sums(&xs, &ys);
-            if fallback.total <= 0.0 || coverage <= 0.0 {
+            window = self.window(&xs, &ys);
+            if window.total() <= 0.0 {
                 return self.no_data();
             }
-            (xs, ys, fallback, None)
-        };
-        let n = (sums.taps * sums.taps) as f64;
+        }
+        let total = window.total();
+        let n = (window.taps * window.taps) as f64;
         let tolerance =
-            4.0 * n * f64::from(f32::EPSILON) * self.largest() * sums.magnitude / sums.total;
+            4.0 * n * f64::from(f32::EPSILON) * self.largest() * window.magnitude() / total;
         let values = self
             .planes
             .iter()
             .map(|&plane| {
-                let [total, positive, negative, below] = self.data(plane, &xs, &ys);
-                let Some(threshold) = clamp else {
-                    return total / sums.total;
-                };
-                let threshold = f64::from(threshold);
-                let light = if positive == 0.0 {
-                    0.0
-                } else {
-                    let ratio = -negative / positive;
-                    if ratio >= 1.0 {
-                        positive / sums.positive
-                    } else {
-                        let keep = if ratio > threshold {
-                            1.0 - ((ratio - threshold) / (1.0 - threshold)).libm_powi(2)
-                        } else {
-                            1.0
-                        };
-                        (positive + keep * negative) / (sums.positive + keep * sums.negative)
-                    }
-                };
-                below / sums.total + light
+                let value = window
+                    .weights
+                    .iter()
+                    .map(|(&(x, y), weight)| weight * f64::from(Self::at(plane, Self::idx(x, y))))
+                    .sum::<f64>()
+                    / total;
+                match ringing {
+                    Ringing::Floored => value.max(self.floor(plane, pos, stretch)),
+                    Ringing::Kept => value,
+                }
             })
             .collect();
         Expected {
             values,
             coverage,
-            confidence: sums.total * sums.total / sums.square,
+            confidence: total * total / window.square(),
             tolerance,
-            flags: self.carried_in(&xs, &ys),
+            flags: self.carried_in(&window),
         }
     }
 }
@@ -341,11 +358,11 @@ fn sample(tier: IsaTier, sampler: &FrameSampler<'_>, poss: &[Option<SourcePos>])
     let mut confidence = vec![f32::NAN; poss.len()];
     let mut flags = vec![u8::MAX; poss.len()];
     let mut rows: Vec<&mut [f32]> = channels.iter_mut().map(Vec::as_mut_slice).collect();
-    let mut axes = WindowAxes::default();
+    let mut window = WindowScratch::default();
     tier.run(SampleRow {
         sampler,
         poss,
-        axes: &mut axes,
+        window: &mut window,
         output: RowOutput {
             channels: &mut rows,
             coverage: &mut coverage,
@@ -371,16 +388,17 @@ struct Stretched {
 struct Case {
     method: SampleMethod,
     filter: Option<Stretched>,
-    clamp: Option<f32>,
+    ringing: Ringing,
 }
 
-/// The methods the sampler offers: Nearest, and every filter with the clamp on and off at three
-/// stretches: none, one within the edge tolerance of 1, and 1.3.
+/// The methods the sampler offers: Nearest, and every filter with its undershoot floored and kept
+/// at four stretches: none, one within the edge tolerance of 1, 1.3, and 2.6, whose floor reads
+/// more than a vector of pixels a row.
 fn methods() -> Vec<Case> {
     let mut methods = vec![Case {
         method: SampleMethod::Nearest,
         filter: None,
-        clamp: None,
+        ringing: Ringing::Kept,
     }];
     let filters = [
         Filter::Bilinear,
@@ -390,20 +408,15 @@ fn methods() -> Vec<Case> {
         Filter::Lanczos(LanczosOrder::Four),
     ];
     for filter in filters {
-        for stretch in [1.0, 1.000_05, 1.3] {
-            for clamp in [None, Some(0.3)] {
-                let kernel = WarpKernel::new(filter, stretch);
+        for stretch in [1.0, 1.000_05, 1.3, 2.6] {
+            for ringing in [Ringing::Floored, Ringing::Kept] {
                 methods.push(Case {
                     method: SampleMethod::Filter(FilterSampling {
-                        kernel,
-                        clamp: clamp
-                            .filter(|_| filter.has_negative_lobes())
-                            .map(|threshold| {
-                                RingingClamp::new(ClampingThreshold::new(threshold).unwrap())
-                            }),
+                        kernel: WarpKernel::new(filter, stretch),
+                        ringing,
                     }),
                     filter: Some(Stretched { filter, stretch }),
-                    clamp,
+                    ringing,
                 });
             }
         }
@@ -412,12 +425,13 @@ fn methods() -> Vec<Case> {
 }
 
 /// Every pixel matches the rules computed in f64 from the same tap weights: the whole kernel in
-/// the interior, its in-bounds and valid taps normalized where well conditioned, Bilinear over its
-/// own valid taps otherwise, the clamp where on, the quality of the coefficients used, and the
-/// carried flags of the taps it gave weight. Covers every method at three stretches, with and
-/// without the clamp and flags, across the interior, edge band, rim and outside. The flags hold
-/// nulls, a cosmic ray, saturated pixels, a flat-floor one and a saturated pixel a cosmic ray also
-/// hit, which is excluded and carries nothing.
+/// the interior, its in-bounds taps with the excluded ones filled, normalized where well
+/// conditioned, Bilinear likewise otherwise, the ringing floor where on, the quality of the
+/// coefficients used, and the carried flags of the pixels it gave weight. Covers every method at
+/// four stretches, floored and kept, with and without flags, across the interior, edge band, rim
+/// and outside. The flags hold nulls, a cosmic ray, a block of defects no axis fills, saturated
+/// pixels, one of them beside a defect that is filled from it, a flat-floor one and a saturated
+/// pixel a cosmic ray also hit, which is excluded and carries nothing.
 ///
 /// The engine sums in f32: each sum rounds by up to `n²·ε` of its absolute sum, so a normalized
 /// value by `4·n²·ε·max|f|·Σ|L|/Σ L`, the bound each pixel is held to. Coverage and confidence are
@@ -431,6 +445,10 @@ fn every_pixel_follows_the_rules() {
             QualityFlags::NO_DATA
         }
         idx if idx == 14 * 24 + 4 => QualityFlags::COSMIC_RAY,
+        idx if idx == 3 * 24 + 5 => QualityFlags::DEFECT,
+        idx if (6..9).contains(&(idx / 24)) && (17..20).contains(&(idx % 24)) => {
+            QualityFlags::DEFECT
+        }
         idx if [3 * 24 + 3, 3 * 24 + 4, 10 * 24 + 23, 16 * 24 + 11].contains(&idx) => {
             QualityFlags::SATURATED
         }
@@ -445,7 +463,7 @@ fn every_pixel_follows_the_rules() {
     for Case {
         method,
         filter,
-        clamp,
+        ringing,
     } in methods()
     {
         for flagged in [false, true] {
@@ -460,7 +478,7 @@ fn every_pixel_follows_the_rules() {
             let source = SourceImage::of(&rgb);
             let mut scratch = FlagScratch::default();
             let sources = flagged.then(|| scratch.prepare(&flags, method.window_reach()));
-            let sampler = FrameSampler::new(SampleRule { method }, &source, sources.as_ref());
+            let sampler = FrameSampler::new(method, &source, sources.as_ref());
             let oracle = Oracle {
                 planes: sampler.sources.iter().copied().collect(),
                 validity: sources.as_ref().and_then(FlaggedSources::validity),
@@ -474,8 +492,8 @@ fn every_pixel_follows_the_rules() {
                 flags: sampled_flags,
             } = sample(IsaTier::portable(), &sampler, &poss);
             for (idx, &pos) in poss.iter().enumerate() {
-                let expected = oracle.sample(pos, filter, clamp);
-                let what = format!("{filter:?} clamp {clamp:?} flagged {flagged} at {pos:?}");
+                let expected = oracle.sample(pos, filter, ringing);
+                let what = format!("{filter:?} {ringing:?} flagged {flagged} at {pos:?}");
                 for (channel, &value) in expected.values.iter().enumerate() {
                     let actual = f64::from(channels[channel][idx]);
                     assert!(
@@ -537,7 +555,7 @@ fn every_tier_samples_to_portables_bits() {
             let source = SourceImage::of(&rgb);
             let mut scratch = FlagScratch::default();
             let sources = flagged.then(|| scratch.prepare(&flags, method.window_reach()));
-            let sampler = FrameSampler::new(SampleRule { method }, &source, sources.as_ref());
+            let sampler = FrameSampler::new(method, &source, sources.as_ref());
             let reference = sample(IsaTier::portable(), &sampler, &poss);
             for tier in IsaTier::supported() {
                 let sampled = sample(tier, &sampler, &poss);
@@ -565,137 +583,201 @@ fn every_tier_samples_to_portables_bits() {
     }
 }
 
-/// A Lanczos3 window on a `16 × 9` source at `bg` but for a `bright` pixel at (7, 4), sampled at
-/// (8.5, 4), whose taps 6..=11 put the bright one 1.5 px away, with the clamp at `threshold`.
-fn clamped_sample(bright: f32, bg: f32, threshold: Option<f32>) -> f32 {
-    let size = USize2::new(16, 9);
-    let mut pixels = vec![bg; size.pixel_count()];
-    pixels[4 * size.width + 7] = bright;
-    let pos = DVec2::new(8.5, 4.0);
-    let image = LinearImage::from_interleaved(
-        PlanarDesc::new((size.width, 9), ChannelLayout::Mono),
-        pixels,
-    );
+/// One Lanczos3 sample of a mono `image` at `pos`, with its undershoot floored or kept.
+fn lanczos3_sample(image: &LinearImage, pos: DVec2, ringing: Ringing) -> Sampled {
     let method = SampleMethod::Filter(FilterSampling {
         kernel: WarpKernel::new(Filter::Lanczos(LanczosOrder::Three), 1.0),
-        clamp: threshold
-            .map(|threshold| RingingClamp::new(ClampingThreshold::new(threshold).unwrap())),
+        ringing,
     });
-    let source = SourceImage::of(&image);
-    let sampler = FrameSampler::new(SampleRule { method }, &source, None);
-    let poss = [SourcePos::within(pos, size)];
-    sample(IsaTier::portable(), &sampler, &poss).channels[0][0]
+    let source = SourceImage::of(image);
+    let mut scratch = FlagScratch::default();
+    let sources = image
+        .flags()
+        .map(|flags| scratch.prepare(flags, method.window_reach()));
+    let sampler = FrameSampler::new(method, &source, sources.as_ref());
+    let poss = [SourcePos::within(pos, image.desc().size())];
+    sample(IsaTier::portable(), &sampler, &poss)
+}
+
+/// Lanczos3's weights of the six taps at a half-pixel phase, from the table's own entries.
+fn half_phase_row() -> [f64; 6] {
+    let lut = LanczosOrder::Three.lut();
+    [2.5f32, 1.5, 0.5, 0.5, 1.5, 2.5]
+        .map(|distance| f64::from(lut.at(distance * LANCZOS_LUT_RESOLUTION as f32)))
 }
 
 /// A bright pixel under Lanczos3's first negative lobe, by hand.
 ///
 /// At a half-pixel phase in x on a row (phase 0 in y, so only the row itself carries weight), the
-/// six taps weigh `L(2.5) = 0.0243`, `L(1.5) = −0.1351`, `L(0.5) = 0.6079` either side,
-/// `wₚ = 1.2645`, `wₙ = −0.2702`. With a bright `V` at the tap 1.5 px away and `B` elsewhere:
-/// - unclamped, `B + (V − B)·L(1.5)/(wₚ + wₙ)`: at `V = 1000`, `B = 10` that is `10 − 134.5`,
-///   an undershoot of 13% of the peak below zero;
-/// - clamped, `r = (0.2702·B + 0.1351·(V − B))/(1.2645·B)` = 10.8 ≥ 1, so the sample is the
-///   positive lobes' mean, `B`: no undershoot at all;
-/// - at `V = 36.8` the ratio is `(2.7019 + 26.8·0.13509)/12.6449 = 6.3224/12.6449 = 0.5`, past
-///   0.3, so the negative lobes keep `c = 1 − (0.2/0.7)² = 45/49` of their weight:
-///   `(12.6449 − c·6.3224)/(1.26449 − c·0.27019)` = `6.8386/1.01635` = 6.7285, against the
-///   unclamped `(12.6449 − 6.3224)/0.99430` = 6.3588.
-///
-/// The expectations are computed from the table's own entries, so the f32 sums are the only
-/// difference: under `40·ε` of the window's absolute sum.
+/// six taps weigh `L(2.5) = 0.0243`, `L(1.5) = −0.1351`, `L(0.5) = 0.6079` either side, 0.9943 in
+/// all. A bright 1000 at the tap 1.5 px away over a sky of 10 reads
+/// `10 + 990·L(1.5)/0.9943 = 10 − 134.5`: 13% of the peak below zero when kept, and the sky itself
+/// when floored. With the bright tap half a pixel away the sample is `10 + 990·0.6114 = 615.3`,
+/// far over the sky, and the floor leaves its bits. The f32 sums differ from the table's by under
+/// `40·ε` of the window's absolute sum.
 #[test]
-fn a_bright_pixel_keeps_its_undershoot_within_the_clamp() {
-    let lut = LanczosOrder::Three.lut();
-    let entry = |distance: f32| f64::from(lut.at(distance * LANCZOS_LUT_RESOLUTION as f32));
-    let row = [
-        entry(2.5),
-        entry(1.5),
-        entry(0.5),
-        entry(0.5),
-        entry(1.5),
-        entry(2.5),
-    ];
-    let (positive, negative) = (
-        row.iter().filter(|&&w| w > 0.0).sum::<f64>(),
-        row.iter().filter(|&&w| w < 0.0).sum::<f64>(),
+fn the_floor_holds_an_undershoot_and_nothing_else() {
+    let size = USize2::new(16, 9);
+    let (bright, bg) = (1000.0f32, 10.0f32);
+    let mut pixels = vec![bg; size.pixel_count()];
+    pixels[4 * size.width + 7] = bright;
+    let image = LinearImage::from_interleaved(PlanarDesc::new(size, ChannelLayout::Mono), pixels);
+    let at = |x: f64, ringing| lanczos3_sample(&image, DVec2::new(x, 4.0), ringing).channels[0][0];
+    let row = half_phase_row();
+    let total: f64 = row.iter().sum();
+    let tolerance = 40.0 * f64::from(f32::EPSILON) * 1000.0;
+    for (x, tap) in [(8.5, 1), (7.5, 2)] {
+        let kept = f64::from(at(x, Ringing::Kept));
+        let expected = f64::from(bg) + f64::from(bright - bg) * row[tap] / total;
+        assert!(
+            (kept - expected).abs() < tolerance,
+            "{kept} against {expected}"
+        );
+    }
+    assert!(at(8.5, Ringing::Kept) < -120.0);
+    assert_eq!(at(8.5, Ringing::Floored), bg);
+    assert_eq!(
+        at(7.5, Ringing::Floored).to_bits(),
+        at(7.5, Ringing::Kept).to_bits()
     );
-    let total = positive + negative;
-    let tolerance = |scale: f64| 40.0 * f64::from(f32::EPSILON) * scale;
-
-    let (bright, bg) = (1000.0, 10.0);
-    let unclamped = clamped_sample(bright, bg, None);
-    let expected = f64::from(bg) + f64::from(bright - bg) * row[1] / total;
-    assert!(
-        (f64::from(unclamped) - expected).abs() < tolerance(1000.0) + 1e-4,
-        "{unclamped} against {expected}"
-    );
-    assert!(unclamped < -120.0, "{unclamped}");
-    let clamped = clamped_sample(bright, bg, Some(0.3));
-    assert!((clamped - bg).abs() < 1e-3, "{clamped}");
-
-    let soft_bright = 36.8;
-    let light_positive = f64::from(bg) * positive;
-    let light_negative = f64::from(bg) * negative + f64::from(soft_bright - bg) * row[1];
-    let ratio = -light_negative / light_positive;
-    assert!((ratio - 0.5).abs() < 1e-3, "{ratio}");
-    let keep = 1.0 - ((ratio - 0.3) / 0.7).libm_powi(2);
-    let expected = (light_positive + keep * light_negative) / (positive + keep * negative);
-    let soft = clamped_sample(soft_bright, bg, Some(0.3));
-    assert!(
-        (f64::from(soft) - expected).abs() < tolerance(40.0) + 1e-5,
-        "{soft} against {expected}"
-    );
-    assert!((soft - 6.7285).abs() < 1e-3, "{soft}");
 }
 
-/// The masked fixture of the review, two adjacent nulls under a half-pixel sample, by hand.
+/// Nulls under a half-pixel sample of the ramp `f = x + 10y`, by hand. Coverage is the valid share
+/// of Lanczos3's magnitude, `(Σ|w|)² = 1.5346²` with `Σ|w| = 2·(0.6079 + 0.1351 + 0.0243)`.
 ///
-/// Lanczos3 at (8.5, 8.5) loses its two heaviest taps, `L(½)² = 0.3696` each: what is left sums to
-/// `0.9886 − 0.7391 = 0.249` while its squares sum to 0.330, so normalizing would amplify the
-/// noise by `0.330/0.249² = 5.3` pixels' worth. Bilinear takes over: its two valid taps of four,
-/// 0.25 each, average `f(8, 9) = 98` and `f(9, 9) = 99` on `f = x + 10y` to 98.5, with confidence
-/// `0.5²/(2·0.25²) = 2`. Coverage stays Lanczos3's: the valid share of its magnitude,
-/// `1 − 2·L(½)²/(Σ|L|)²` with `Σ|L| = 2·(0.6079 + 0.1351 + 0.0243) = 1.5346`, which is 0.686.
+/// - Two side by side, at (8, 8) and (9, 8): each has no neighbour on one side in x and four in y,
+///   so each reads the ramp's own value and the sample is the whole kernel's, `8.5 + 85 = 93.5`.
+///   Coverage `1 − 2·L(½)²/(Σ|w|)² = 0.686`.
+/// - Four, (8, 7) and (9, 7) with them: no axis of any holds both nearest neighbours, so all four
+///   are dropped. What is left sums to `0.9886 − 2·0.3696 − 2·L(½)·L(1.5) = 0.414` while its
+///   squares sum to 0.317, so normalizing would amplify the noise by `0.317/0.414² = 1.85` pixels'
+///   worth. Bilinear takes over: its two valid taps of four, 0.25 each, average `f(8, 9) = 98` and
+///   `f(9, 9) = 99` to 98.5, with confidence `0.5²/(2·0.25²) = 2`. Coverage stays Lanczos3's.
 #[test]
-fn two_adjacent_nulls_fall_back_to_bilinear() {
+fn nulls_are_filled_or_fall_back_to_bilinear() {
     let size = USize2::new(18, 18);
-    let ramp: Vec<f32> = (0..size.pixel_count())
-        .map(|i| (i % 18) as f32 + 10.0 * (i / 18) as f32)
-        .collect();
-    let mut nulls = vec![0.0f32; size.pixel_count()];
-    nulls[8 * 18 + 8] = f32::NAN;
-    nulls[8 * 18 + 9] = f32::NAN;
-    let mut image =
-        LinearImage::from_interleaved(PlanarDesc::new((18, 18), ChannelLayout::Mono), ramp);
-    image.set_flags(PixelFlags::of_non_finite(size, &[&nulls]));
-    let method = SampleMethod::Filter(FilterSampling {
-        kernel: WarpKernel::new(Filter::Lanczos(LanczosOrder::Three), 1.0),
-        clamp: Some(RingingClamp::new(ClampingThreshold::new(0.3).unwrap())),
-    });
-    let source = SourceImage::of(&image);
-    let mut scratch = FlagScratch::default();
-    let sources = scratch.prepare(image.flags().unwrap(), method.window_reach());
-    let sampler = FrameSampler::new(SampleRule { method }, &source, Some(&sources));
-    let poss = [SourcePos::within(DVec2::new(8.5, 8.5), size)];
-    let Sampled {
-        channels,
-        coverage,
-        confidence,
-        ..
-    } = sample(IsaTier::portable(), &sampler, &poss);
-    assert_eq!(channels[0][0], 98.5);
-    assert_eq!(confidence[0], 2.0);
+    let sampled = |nulls: &[usize]| {
+        let ramp = (0..size.pixel_count())
+            .map(|idx| match idx {
+                idx if nulls.contains(&idx) => f32::NAN,
+                idx => (idx % 18) as f32 + 10.0 * (idx / 18) as f32,
+            })
+            .collect();
+        let mut image =
+            LinearImage::from_interleaved(PlanarDesc::new(size, ChannelLayout::Mono), ramp);
+        image.set_flags(PixelFlags::from_fn(size, |idx| {
+            if nulls.contains(&idx) {
+                QualityFlags::NO_DATA
+            } else {
+                QualityFlags::default()
+            }
+        }));
+        lanczos3_sample(&image, DVec2::new(8.5, 8.5), Ringing::Floored)
+    };
+    let row = half_phase_row();
+    let magnitude = row
+        .iter()
+        .map(|weight| weight.abs())
+        .sum::<f64>()
+        .libm_powi(2);
+    let share = |lost: f64| 1.0 - lost / magnitude;
 
-    let lut = LanczosOrder::Three.lut();
-    let entry = |distance: f32| f64::from(lut.at(distance * LANCZOS_LUT_RESOLUTION as f32));
-    let magnitude = 2.0 * (entry(0.5) + entry(1.5).abs() + entry(2.5));
-    let expected = 1.0 - 2.0 * entry(0.5).libm_powi(2) / (magnitude * magnitude);
-    assert!(
-        (f64::from(coverage[0]) - expected).abs() < 1e-6,
-        "{} against {expected}",
-        coverage[0]
-    );
-    assert!((coverage[0] - 0.686).abs() < 1e-3, "{}", coverage[0]);
+    let filled = sampled(&[8 * 18 + 8, 8 * 18 + 9]);
+    // 36 taps and the 8 filled ones round by an ulp of the ramp's largest under them each.
+    let tolerance = 44.0 * f32::EPSILON * 130.0 * 2.4;
+    let value = filled.channels[0][0];
+    assert!((value - 93.5).abs() <= tolerance, "{value}");
+    let coverage = f64::from(filled.coverage[0]);
+    let expected = share(2.0 * row[2] * row[2]);
+    assert!((coverage - expected).abs() < 1e-6, "{coverage}");
+    assert!((expected - 0.686).abs() < 1e-3, "{expected}");
+
+    let fallback = sampled(&[8 * 18 + 8, 8 * 18 + 9, 7 * 18 + 8, 7 * 18 + 9]);
+    assert_eq!(fallback.channels[0][0], 98.5);
+    assert_eq!(fallback.confidence[0], 2.0);
+    let coverage = f64::from(fallback.coverage[0]);
+    let expected = share(2.0 * row[2] * row[2] + 2.0 * (row[2] * row[1]).abs());
+    assert!((coverage - expected).abs() < 1e-6, "{coverage}");
+}
+
+/// One flagged pixel, a NaN, leaves a warp of a polynomial its filling reproduces unchanged to
+/// rounding, wherever the pixel lies under the window:
+/// - a quadratic, for a pixel with two neighbours on every side;
+/// - a plane, for any pixel but a corner: beside the edge the nearest two average it, and on the
+///   edge the other axis fills it.
+///
+/// Dropping the tap instead moves the quadratic's sample by over 1, which the second half shows on
+/// a pixel no axis can fill. The bound is the window's 36 taps and 8 filled shares, each an ulp of
+/// the field's largest, over the weight sum of 0.98 with `Σ|L| ≤ 2.36`, on each side.
+#[test]
+fn a_flagged_pixel_reads_what_its_neighbours_interpolate() {
+    let size = USize2::new(12, 12);
+    let quadratic = |x: f64, y: f64| 0.3 * x * x - 0.2 * x * y + 0.4 * y * y - x + 2.0;
+    let plane = |x: f64, y: f64| 2.0 * x - 3.0 * y + 40.0;
+    let image = |field: &dyn Fn(f64, f64) -> f64, flagged: &[USizeVec2]| {
+        let hit = |idx: usize| flagged.contains(&USizeVec2::new(idx % 12, idx / 12));
+        let pixels = (0..size.pixel_count())
+            .map(|idx| {
+                if hit(idx) {
+                    f32::NAN
+                } else {
+                    field((idx % 12) as f64, (idx / 12) as f64) as f32
+                }
+            })
+            .collect();
+        let mut image =
+            LinearImage::from_interleaved(PlanarDesc::new(size, ChannelLayout::Mono), pixels);
+        image.set_flags(PixelFlags::from_fn(size, |idx| {
+            if hit(idx) {
+                QualityFlags::DEFECT
+            } else {
+                QualityFlags::default()
+            }
+        }));
+        image
+    };
+    let poss = [
+        DVec2::new(5.3, 5.8),
+        DVec2::new(2.1, 2.6),
+        DVec2::new(8.9, 8.4),
+    ];
+    let largest = 80.0f32;
+    let tolerance = 2.0 * 44.0 * f32::EPSILON * largest * 2.4;
+    let mut touched = 0;
+    let mut check = |field: &dyn Fn(f64, f64) -> f64, margin: usize| {
+        let whole = image(field, &[]);
+        for y in margin..size.height - margin {
+            for x in margin..size.width - margin {
+                let on_edge = |at: usize| at == 0 || at == 11;
+                if on_edge(x) && on_edge(y) {
+                    continue;
+                }
+                let flagged = image(field, &[USizeVec2::new(x, y)]);
+                for pos in poss {
+                    let expected = lanczos3_sample(&whole, pos, Ringing::Kept);
+                    let actual = lanczos3_sample(&flagged, pos, Ringing::Kept);
+                    if actual.coverage[0] <= 0.0 {
+                        continue;
+                    }
+                    touched += usize::from(actual.coverage[0] < expected.coverage[0]);
+                    let (actual, expected) = (actual.channels[0][0], expected.channels[0][0]);
+                    assert!(
+                        (actual - expected).abs() <= tolerance,
+                        "margin {margin}, ({x}, {y}) flagged, at {pos}: {actual} against {expected}"
+                    );
+                }
+            }
+        }
+    };
+    check(&quadratic, 2);
+    check(&plane, 0);
+    assert!(touched > 100, "{touched}");
+
+    let cross = [(5, 6), (4, 6), (5, 5)].map(|(x, y)| USizeVec2::new(x, y));
+    let dropped = lanczos3_sample(&image(&quadratic, &cross), poss[0], Ringing::Kept);
+    let whole = lanczos3_sample(&image(&quadratic, &[]), poss[0], Ringing::Kept);
+    let moved = (dropped.channels[0][0] - whole.channels[0][0]).abs();
+    assert!(moved > 100.0 * tolerance, "{moved}");
 }
 
 /// The two quality values reach zero together, and coverage never leaves `[0, 1]`, for every
@@ -712,16 +794,13 @@ fn coverage_and_confidence_vanish_together() {
         let sample_method = SampleMethod::for_frame(
             WarpConfig::with_method(method),
             &WarpTransform::from(Transform::identity()),
-            size,
+            &WarpExtent::whole(WarpSizes {
+                source: size,
+                output: size,
+            }),
         );
         let source = SourceImage::of(&rgb);
-        let sampler = FrameSampler::new(
-            SampleRule {
-                method: sample_method,
-            },
-            &source,
-            None,
-        );
+        let sampler = FrameSampler::new(sample_method, &source, None);
         let sampled = sample(IsaTier::portable(), &sampler, &poss);
         for (&coverage, &confidence) in sampled.coverage.iter().zip(&sampled.confidence) {
             assert_eq!(
@@ -778,24 +857,18 @@ fn a_halved_nyquist_grating_does_not_alias() {
 
     let unstretched = SampleMethod::Filter(FilterSampling {
         kernel: WarpKernel::new(Filter::Lanczos(LanczosOrder::Three), 1.0),
-        clamp: Some(RingingClamp::new(ClampingThreshold::new(0.3).unwrap())),
+        ringing: Ringing::default(),
     });
     let source = SourceImage::of(&image);
-    let sampler = FrameSampler::new(
-        SampleRule {
-            method: unstretched,
-        },
-        &source,
-        None,
-    );
+    let sampler = FrameSampler::new(unstretched, &source, None);
     let poss = [SourcePos::within(DVec2::new(20.0, 20.0), size)];
     let aliased = sample(IsaTier::portable(), &sampler, &poss).channels[0][0];
     assert!((aliased - 2.0).abs() < 1e-5, "{aliased}");
 }
 
 /// Bilinear reproduces a plane and Catmull-Rom a quadratic (any `xⁱyʲ` with `i, j ≤ 2`, since its
-/// 1-D weights reproduce `1, x, x²`) at interior fractions, to rounding; and every method, the
-/// clamp on, reads a constant below zero back anywhere it has data.
+/// 1-D weights reproduce `1, x, x²`) at interior fractions, to rounding; and every method, its
+/// undershoot floored, reads a constant below zero back anywhere it has data.
 ///
 /// The rounding: each f32 sum of up to 16 terms rounds by `16·ε` of its absolute sum, at most
 /// `Σ|w|·max|v|`, with Catmull-Rom's `Σ|w|` largest at `f = ½`, `(2·0.5625 + 2·0.0625)² = 1.5625`;
@@ -817,15 +890,15 @@ fn filters_reproduce_their_polynomials() {
                 .collect(),
         )
     };
-    let unclamped = |filter| {
+    let kept = |filter| {
         SampleMethod::Filter(FilterSampling {
             kernel: WarpKernel::new(filter, 1.0),
-            clamp: None,
+            ringing: Ringing::Kept,
         })
     };
     let at = |method, image: &LinearImage, p: DVec2| {
         let source = SourceImage::of(image);
-        let sampler = FrameSampler::new(SampleRule { method }, &source, None);
+        let sampler = FrameSampler::new(method, &source, None);
         sample(IsaTier::portable(), &sampler, &[SourcePos::within(p, size)]).channels[0][0]
     };
     let (plane_image, quadratic_image) = (image(&plane), image(&quadratic));
@@ -849,13 +922,13 @@ fn filters_reproduce_their_polynomials() {
                     f64::from(split.cell_x) + f64::from(split.fx),
                     f64::from(split.cell_y) + f64::from(split.fy),
                 );
-                let linear = f64::from(at(unclamped(Filter::Bilinear), &plane_image, p));
+                let linear = f64::from(at(kept(Filter::Bilinear), &plane_image, p));
                 assert!(
                     (linear - plane(x, y)).abs() <= plane_bound,
                     "Bilinear at {p:?}: {linear} against {}",
                     plane(x, y)
                 );
-                let cubic = f64::from(at(unclamped(Filter::Bicubic), &quadratic_image, p));
+                let cubic = f64::from(at(kept(Filter::Bicubic), &quadratic_image, p));
                 assert!(
                     (cubic - quadratic(x, y)).abs() <= quadratic_bound,
                     "Bicubic at {p:?}: {cubic} against {}",
@@ -866,7 +939,7 @@ fn filters_reproduce_their_polynomials() {
     }
     let centre = DVec2::new(5.5, 4.5);
     let overshoot =
-        f64::from(at(unclamped(Filter::Bilinear), &quadratic_image, centre)) - quadratic(5.5, 4.5);
+        f64::from(at(kept(Filter::Bilinear), &quadratic_image, centre)) - quadratic(5.5, 4.5);
     assert!(
         (overshoot - 0.0175).abs() <= quadratic_bound,
         "Bilinear on the quadratic is off by {overshoot}"
@@ -878,16 +951,13 @@ fn filters_reproduce_their_polynomials() {
         let sample_method = SampleMethod::for_frame(
             WarpConfig::with_method(method),
             &WarpTransform::from(Transform::identity()),
-            size,
+            &WarpExtent::whole(WarpSizes {
+                source: size,
+                output: size,
+            }),
         );
         let source = SourceImage::of(&constant);
-        let sampler = FrameSampler::new(
-            SampleRule {
-                method: sample_method,
-            },
-            &source,
-            None,
-        );
+        let sampler = FrameSampler::new(sample_method, &source, None);
         let sampled = sample(IsaTier::portable(), &sampler, &poss(size));
         for (&value, &coverage) in sampled.channels[0].iter().zip(&sampled.coverage) {
             if coverage > 0.0 {

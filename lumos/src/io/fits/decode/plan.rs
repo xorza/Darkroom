@@ -115,12 +115,8 @@ impl<'a> FitsHduDescription<'a> {
         )?
         .next_multiple_of(size_of::<u64>() as u64);
         // A byte per pixel, which the decode builds beside the planes once it meets a null or a
-        // saturation level to flag against.
-        let flag_plane_bytes = if may_carry_nulls(sample_type, &scaling) || saturation.is_some() {
-            checked_bytes(desc.pixel_count(), 1, FitsAllocation::FlagPlane)?
-        } else {
-            0
-        };
+        // saturation level to flag against. Only the samples say whether it does.
+        let flag_plane_bytes = checked_bytes(desc.pixel_count(), 1, FitsAllocation::FlagPlane)?;
         let regions: Vec<_> = chunk_regions(self.image.shape, rows_per_chunk).collect();
         let peak_bytes = reader(&regions)?
             .checked_add(decoded_bytes)
@@ -166,6 +162,21 @@ impl<'a> FitsHduDescription<'a> {
         Ok(maximum.filter(|&maximum| maximum > 0.0))
     }
 
+    /// The magnitude of the header's `PEDESTAL`: the constant a program added to keep a calibrated
+    /// sky above zero, which it asks a reader to take off. PixInsight writes it positive and MaxIm
+    /// DL negative, and both mean the same
+    /// ([PixInsight forum](https://pixinsight.com/forum/index.php?threads/fits-pedestal-values-in-files-calibrated-using-maxim-dl.6820/)).
+    /// It decides the samples, so one that is no finite number fails the load.
+    fn stated_pedestal(&self) -> Result<f64, FitsLoadError> {
+        let level = self.header.get_real("PEDESTAL")?.unwrap_or(0.0).abs();
+        if !level.is_finite() {
+            return Err(FitsLoadError::from(FitsRefusal::KeywordOutOfRange {
+                keyword: "PEDESTAL".to_owned(),
+            }));
+        }
+        Ok(level)
+    }
+
     /// What one full-scale span of the stored integer type measures, in physical units.
     ///
     /// An integer FITS is divided by `|BSCALE| × (2^bits − 1)` from its own `BITPIX` and `BSCALE`,
@@ -182,13 +193,18 @@ impl<'a> FitsHduDescription<'a> {
     /// The divisor comes from the *header*, never the pixels, which departs from Siril: with
     /// `DATAMAX` absent it scans the data, and a divisor read off each frame's own extrema differs
     /// frame to frame, which `combine` rejects. The scan still refuses a frame taken as normalized
-    /// whose samples reach past Siril's threshold ([`SampleScale::verify_normalized`]).
+    /// whose samples reach past Siril's threshold ([`SampleScale::check_maximum`]).
     fn sample_scale(&self, float_scale: FitsFloatScale) -> Result<SampleScale, FitsLoadError> {
         let (header, stored, scaling) = (self.header, self.image.bitpix, &self.image.scaling);
-        let divided_by = |divisor: f64, origin| SampleScale {
-            divisor,
-            origin,
-            verify_normalized: false,
+        // Samples in the source's units, a `PEDESTAL` among them.
+        let in_source_units = |full_scale: f64| -> Result<SampleScale, FitsLoadError> {
+            Ok(SampleScale {
+                divisor: full_scale,
+                scale: full_scale,
+                origin: ScaleOrigin::Declared,
+                pedestal: self.stated_pedestal()?,
+                maximum: MaximumRule::Any,
+            })
         };
         let steps = match stored {
             FitsBitpix::U8 => f64::from(u8::MAX),
@@ -206,31 +222,46 @@ impl<'a> FitsHduDescription<'a> {
                             bzero: scaling.bzero,
                         }));
                     }
-                    return Ok(divided_by(recorded, origin));
+                    return Ok(SampleScale {
+                        divisor: recorded,
+                        scale: recorded,
+                        origin,
+                        pedestal: 0.0,
+                        maximum: MaximumRule::Any,
+                    });
                 }
-                return match float_scale {
-                    // "Already normalized" says where the samples sit, not what a unit of them is
-                    // worth in the source's own terms, so the scale stays a guess.
-                    FitsFloatScale::Normalized => Ok(divided_by(1.0, ScaleOrigin::Assumed)),
-                    FitsFloatScale::FullScale(scale) => {
-                        // The caller's own figure, so it is checked here rather than trusted: a
-                        // non-positive one would invert or erase the samples.
-                        if !scale.is_finite() || scale <= 0.0 {
-                            return Err(FitsLoadError::from(FitsRefusal::DeclaredFullScale {
-                                scale,
-                            }));
-                        }
-                        Ok(divided_by(scale, ScaleOrigin::Declared))
-                    }
-                    FitsFloatScale::Auto => Ok(match self.scale_data_max()? {
-                        Some(max) if max > FLOAT_ADU_DATAMAX_MIN => {
-                            divided_by(FLOAT_ADU_DIVISOR, ScaleOrigin::Assumed)
-                        }
-                        _ => SampleScale {
-                            verify_normalized: true,
-                            ..divided_by(1.0, ScaleOrigin::Assumed)
+                // "Already normalized" says where the samples sit, not what a unit of them is worth
+                // in the source's own terms, so without a unit the scale stays a guess. A
+                // `PEDESTAL` is in 16-bit units even beside normalized samples.
+                let normalized = |unit: Option<f64>| -> Result<SampleScale, FitsLoadError> {
+                    Ok(SampleScale {
+                        divisor: 1.0,
+                        scale: unit.unwrap_or(1.0),
+                        origin: match unit {
+                            Some(_) => ScaleOrigin::Declared,
+                            None => ScaleOrigin::Assumed,
                         },
+                        pedestal: self.stated_pedestal()? / unit.unwrap_or(FLOAT_ADU_DIVISOR),
+                        maximum: MaximumRule::Any,
+                    })
+                };
+                return match float_scale {
+                    FitsFloatScale::Normalized { unit } => {
+                        normalized(unit.map(declared_full_scale).transpose()?)
+                    }
+                    FitsFloatScale::FullScale(scale) => Ok(SampleScale {
+                        maximum: MaximumRule::SourceUnits,
+                        ..in_source_units(declared_full_scale(scale)?)?
                     }),
+                    FitsFloatScale::Auto => match self.scale_data_max()? {
+                        Some(max) if max > FLOAT_ADU_DATAMAX_MIN => {
+                            in_source_units(FLOAT_ADU_DIVISOR)
+                        }
+                        _ => Ok(SampleScale {
+                            maximum: MaximumRule::Normalized,
+                            ..normalized(None)?
+                        }),
+                    },
                 };
             }
         };
@@ -247,7 +278,7 @@ impl<'a> FitsHduDescription<'a> {
                 bitpix: stored,
             }));
         }
-        Ok(divided_by(divisor, ScaleOrigin::Declared))
+        in_source_units(divisor)
     }
 }
 
@@ -260,7 +291,7 @@ pub(super) struct FitsDecodePlan {
     /// How the stored samples reach the pipeline's `[0, 1]` domain. See
     /// [`FitsHduDescription::sample_scale`].
     pub(super) sample_scale: SampleScale,
-    /// The level the decode flags a sample saturated at, in the file's sample units — see
+    /// The level the header states a sample saturated at, in the file's sample units — see
     /// [`FitsHduDescription::saturation`].
     pub(super) saturation: Option<f64>,
     pub(super) source_bytes: u64,
@@ -315,33 +346,75 @@ pub(super) fn chunk_regions(
     })
 }
 
-/// Whether a decode of samples stored as `sample_type` under `scaling` could produce nulls, settled
-/// from the header alone. An integer `BITPIX` produces one only where a sample equals `BLANK`, so a
-/// header without it proves there are none. A floating-point one carries nulls in-band as NaN with
-/// nothing in the header, so it answers `true` always, wrong only by over-reserving.
-const fn may_carry_nulls(sample_type: SampleType, scaling: &Scaling) -> bool {
-    !sample_type.is_integer() || scaling.blank.is_some()
-}
-
 /// How one HDU's stored samples reach the pipeline's `[0, 1]` domain, and what a decoded unit is
 /// worth.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SampleScale {
-    /// The decoder divides every physical sample by this, and a decoded sample times this is the
-    /// file's physical value again.
+    /// The decoder divides every physical sample by this.
     pub(super) divisor: f64,
+    /// What one decoded unit is worth in the source's own units: the divisor, but for a file whose
+    /// samples were divided before.
+    pub(super) scale: f64,
     pub(super) origin: ScaleOrigin,
-    /// The samples were taken as already normalized because nothing declared otherwise, so the
-    /// decode checks that they are: a maximum past [`FLOAT_ADU_DATAMAX_MIN`] is ADU, and loading it
-    /// as normalized would put the saturation level at 0.95 ADU.
-    pub(super) verify_normalized: bool,
+    /// What the decoder takes off every physical sample before it divides: the constant the file's
+    /// writer added. 0 for a lumos-written file.
+    pub(super) pedestal: f64,
+    pub(super) maximum: MaximumRule,
+}
+
+/// What a frame's largest sample has to be for its [`SampleScale`] to hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MaximumRule {
+    /// The scale rests on a statement that needs no check.
+    Any,
+    /// The samples were taken as already normalized because nothing declared otherwise: a maximum
+    /// past [`FLOAT_ADU_DATAMAX_MIN`] is ADU, and loading it as normalized would put the saturation
+    /// level at 0.95 ADU.
+    Normalized,
+    /// The samples were said to be in the source's units: a maximum within
+    /// [`FLOAT_ADU_DATAMAX_MIN`] of them is a normalized image's, and dividing it would leave a
+    /// master that subtracts nothing.
+    SourceUnits,
 }
 
 impl SampleScale {
-    /// Whether a frame whose samples reach `maximum` after the division is what this scale says it
-    /// is. Only an unchecked "already normalized" can be wrong this way.
-    pub(super) fn accepts_maximum(&self, maximum: f32) -> bool {
-        !self.verify_normalized || f64::from(maximum) <= FLOAT_ADU_DATAMAX_MIN
+    /// Refuse a frame whose samples reach `maximum` after the division and so are not what this
+    /// scale says they are. A frame of no positive sample is no evidence.
+    pub(super) fn check_maximum(&self, maximum: f32) -> Result<(), FitsRefusal> {
+        let source = f64::from(maximum) * self.divisor;
+        match self.maximum {
+            MaximumRule::Normalized if source > FLOAT_ADU_DATAMAX_MIN => {
+                Err(FitsRefusal::UndeclaredFloatScale { maximum })
+            }
+            MaximumRule::SourceUnits
+                if self.divisor > FLOAT_ADU_DATAMAX_MIN
+                    && source > 0.0
+                    && source <= FLOAT_ADU_DATAMAX_MIN =>
+            {
+                Err(FitsRefusal::DividedTwice {
+                    maximum: source,
+                    scale: self.divisor,
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// `level`, in the file's sample units, as a decoded sample.
+    pub(super) fn decoded(&self, level: f64) -> f32 {
+        ((level - self.pedestal) / self.divisor) as f32
+    }
+}
+
+/// The caller's own figure for a full scale, checked rather than trusted: a non-positive one would
+/// invert or erase the samples.
+fn declared_full_scale(scale: f64) -> Result<f64, FitsLoadError> {
+    if scale.is_finite() && scale > 0.0 {
+        Ok(scale)
+    } else {
+        Err(FitsLoadError::from(FitsRefusal::DeclaredFullScale {
+            scale,
+        }))
     }
 }
 

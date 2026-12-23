@@ -28,11 +28,10 @@ use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::extension_claims::{ExtensionClaims, IMAGE_KEYWORD, PRIMARY};
 use crate::io::fits::flags_extension;
 use crate::io::fits::gain_extension;
-use crate::io::fits::linear;
+use crate::io::fits::linear::{self, LINEAR_FITS_FORMAT};
 use crate::io::fits::lumos_extension::{
-    DescribedImage, LumosExtension, QUALITY_FORMAT, QUALITY_VERSION, WeightUnits,
+    DescribedImage, LumosExtension, QUALITY_FORMAT, WeightUnits,
 };
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
 use crate::io::fits::plane_hdu::{FloatPlanes, NoDataMask, PlaneHdu, PlaneSource};
 use crate::io::load_ctx::LoadCtx;
 use crate::stack_product::StackProduct;
@@ -41,12 +40,8 @@ use crate::stack_product::fits::error::{ProductError, ProductRefusal};
 use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
 use common::USize2;
 
-/// 1: the report in the primary header, the quality planes in `CCDData`'s layout. 2: what the
-/// frame weights of the weight plane were, which a plane of inverse variances is scaled by. 3: the
-/// weights' kind only beside their plane, a full coverage a logical, and the report in groups, the
-/// calibration's and the drizzle's present for a run that had them. 4: the calibration group counts
-/// the settings it could not compare and the flats of another filter.
-const PRODUCT_VERSION: i64 = 4;
+/// Raised with each change of the layout, or of what a keyword states.
+const PRODUCT_VERSION: i64 = 10;
 /// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 
@@ -59,9 +54,10 @@ const FULL_COVERAGE: Keyword = Keyword::new("LUMCOVU");
 /// The primary header's keyword for what the frame weights the `WEIGHT` plane sums were, present
 /// with the plane alone.
 const WEIGHT_KIND: Keyword = Keyword::new("LUMWGTK");
-const WEIGHT_KINDS: [(WeightKind, &str); 2] = [
+const WEIGHT_KINDS: [(WeightKind, &str); 3] = [
     (WeightKind::Count, "COUNT"),
     (WeightKind::InverseVariance, "INVERSE_VARIANCE"),
+    (WeightKind::PointSource, "POINT_SOURCE"),
 ];
 
 /// The planes after the flags and gain, in file order: `CCDData`'s two first.
@@ -186,7 +182,7 @@ pub(crate) fn read(source: impl Read + Seek, ctx: &LoadCtx) -> Result<StackProdu
     let mut reader = FitsReader::open(source)?;
     Cancelled::check(&ctx.cancel)?;
     let primary = reader.hdus()[0].header.clone();
-    if !linear::validate_image_header(&primary)? {
+    if !LINEAR_FITS_FORMAT.check_image(&primary)? {
         return Err(ReadFailure::Refused(ProductRefusal::NotAProduct));
     }
     let Some(version) = primary.get_integer(PRODUCT_KEYWORD)? else {
@@ -211,7 +207,7 @@ pub(crate) fn read(source: impl Read + Seek, ctx: &LoadCtx) -> Result<StackProdu
     };
 
     let selected = SelectedFits::primary(&mut reader, ctx)?;
-    let cfa_type = selected.cfa_type();
+    let cfa_type = selected.stated_cfa_type();
     let image = selected
         .read(&mut reader, ctx, Checksum::Judged, &SharedGains::default())?
         .into_linear()?;
@@ -364,9 +360,8 @@ fn plane_hdu<S: PlaneSource>(
     let mut header = Header::new();
     header
         .set("EXTNAME", extension.extname())?
-        .set(IMAGE_KEYWORD, PRIMARY)?
-        .set(FORMAT_KEYWORD, QUALITY_FORMAT)?
-        .set(VERSION_KEYWORD, QUALITY_VERSION)?;
+        .set(IMAGE_KEYWORD, PRIMARY)?;
+    QUALITY_FORMAT.stamp(&mut header)?;
     if extension == LumosExtension::Uncertainty {
         header.set(UNCERTAINTY_TYPE, INVERSE_VARIANCE)?;
     }

@@ -33,6 +33,7 @@ pub(super) struct TileInput<'a> {
     pub(super) mask: Option<&'a BitBuffer2>,
     pub(super) color: Option<ColorSites>,
     pub(super) sigma_clip_max_iterations: usize,
+    pub(super) noise_floor: f32,
 }
 
 /// One color of a mosaic: the photosites of `mosaic` of color `color`.
@@ -209,8 +210,8 @@ impl TileStats {
 
         Some(Self {
             sky: sextractor_sky(&stats),
-            sigma: raw.sigma,
-            noise: stats.sigma,
+            sigma: raw.sigma.max(input.noise_floor),
+            noise: stats.sigma.max(input.noise_floor),
         })
     }
 }

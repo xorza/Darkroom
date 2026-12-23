@@ -5,6 +5,7 @@ use arrayvec::ArrayVec;
 use crate::calibration::calibration_pass::Saturation;
 use crate::calibration::error::SubtractionError;
 use crate::calibration::master_role::MasterRole;
+use crate::calibration::sensor::Sensor;
 use crate::calibration::subtraction::{self, Subtraction};
 use crate::calibration::subtractor::Subtractor;
 use crate::combine::stored_set::frame_step::FrameStep;
@@ -72,11 +73,13 @@ impl FrameStep<CfaImage> for MasterSubtraction<'_> {
     fn apply(&self, idx: usize, frame: &mut CfaImage) -> Result<(), SubtractionError> {
         for subtractor in &self.subtractors {
             let master = subtractor.master;
-            if master.cfa_type() != frame.cfa_type() {
+            if let Some(pattern) = Sensor::of_master(subtractor.role, master).cfa_type()
+                && pattern != frame.cfa_type()
+            {
                 return Err(SubtractionError::SubtractorPattern {
                     idx,
                     frame: frame.cfa_type(),
-                    subtractor: master.cfa_type(),
+                    subtractor: pattern,
                 });
             }
             if master.size() != frame.size() {

@@ -1,8 +1,10 @@
 //! Which configs get a builder node, and the projections for the ones the
 //! editor cannot edit in their own shape. See [`processing`] for the split.
 
+pub(crate) mod choice;
 pub(crate) mod preset;
 pub(crate) mod processing;
+pub(crate) mod sensor;
 pub(crate) mod stacking;
 
 use std::fmt;

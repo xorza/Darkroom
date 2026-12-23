@@ -7,14 +7,16 @@ use fits_well::io::{Hdu, HduKind};
 
 use crate::image::flat_gain::GainGrid;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
-use crate::io::fits::flags_extension::{FLAGS_EXTNAME, FLAGS_FORMAT, FLAGS_VERSION};
-use crate::io::fits::gain_extension::{GAIN_EXTNAME, GAIN_FORMAT, GAIN_VERSION};
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
+use crate::io::fits::flags_extension::{FLAGS_EXTNAME, FLAGS_FORMAT};
+use crate::io::fits::gain_extension::{GAIN_EXTNAME, GAIN_FORMAT};
+use crate::io::fits::lumos_format::{FORMAT_KEYWORD, LumosFormat, VERSION_KEYWORD};
 use common::USize2;
 
-/// The `LUMOSFMT` and `LUMOSVER` of a stack product's quality planes.
-pub(crate) const QUALITY_FORMAT: &str = "QUALPLAN";
-pub(crate) const QUALITY_VERSION: i64 = 1;
+/// The format of a stack product's quality planes.
+pub(crate) const QUALITY_FORMAT: LumosFormat = LumosFormat {
+    name: "QUALPLAN",
+    version: 1,
+};
 
 /// An image extension that describes another image of its file rather than being one; it shows
 /// as its `EXTNAME`.
@@ -62,22 +64,12 @@ impl LumosExtension {
         }
     }
 
-    pub(crate) const fn format(self) -> &'static str {
+    pub(crate) const fn format(self) -> LumosFormat {
         match self {
             Self::Flags => FLAGS_FORMAT,
             Self::Gain => GAIN_FORMAT,
             Self::Mask | Self::Uncertainty | Self::Coverage | Self::Weight | Self::Dispersion => {
                 QUALITY_FORMAT
-            }
-        }
-    }
-
-    pub(crate) const fn version(self) -> i64 {
-        match self {
-            Self::Flags => FLAGS_VERSION,
-            Self::Gain => GAIN_VERSION,
-            Self::Mask | Self::Uncertainty | Self::Coverage | Self::Weight | Self::Dispersion => {
-                QUALITY_VERSION
             }
         }
     }
@@ -147,13 +139,11 @@ impl LumosExtension {
     /// not fit the image.
     pub(crate) fn check(self, hdu: &Hdu, image: &DescribedImage) -> Result<(), FitsLoadError> {
         let header = &hdu.header;
-        let format = header.get_text(FORMAT_KEYWORD)?;
-        let version = header.get_integer(VERSION_KEYWORD)?;
-        if format != Some(self.format()) || version != Some(self.version()) {
+        if !self.format().matches(header)? {
             return Err(FitsRefusal::ExtensionFormat {
                 extension: self,
-                format: format.map(str::to_owned),
-                version,
+                format: header.get_text(FORMAT_KEYWORD)?.map(str::to_owned),
+                version: header.get_integer(VERSION_KEYWORD)?,
             }
             .into());
         }
@@ -191,7 +181,7 @@ impl LumosExtension {
     /// writers use, its `LUMOSFMT`.
     pub(crate) fn names(self, hdu: &Hdu) -> Result<bool, FitsLoadError> {
         Ok(hdu.matches(self.extname())?
-            && (self.named_alone() || hdu.header.get_text(FORMAT_KEYWORD)? == Some(self.format())))
+            && (self.named_alone() || self.format().names(&hdu.header)?))
     }
 }
 

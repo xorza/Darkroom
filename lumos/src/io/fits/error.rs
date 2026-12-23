@@ -14,8 +14,7 @@ use crate::image::error::XTransPatternError;
 use crate::image::flat_gain::{self, GainGrid};
 use crate::image::frame_desc::MAX_SIDE;
 use crate::io::error::ScientificRefusal;
-use crate::io::fits::cfa::{CFA_FITS_FORMAT, CFA_FITS_VERSION};
-use crate::io::fits::linear::LINEAR_FITS_VERSION;
+use crate::io::fits::cfa::CFA_FITS_FORMAT;
 use crate::io::fits::lumos_extension::LumosExtension;
 use crate::io::fits::metadata::domain_keywords::{PEDESTAL, PEDESTAL_LEVEL, SCALE_ORIGIN};
 use crate::io::null_policy::NullSamples;
@@ -135,6 +134,13 @@ pub enum FitsRefusal {
     UndeclaredFloatScale {
         maximum: f32,
     },
+    /// Floating-point samples that reach only `maximum`, a normalized image's, declared to be in
+    /// units of which `scale` make a full scale
+    /// ([`FitsFloatScale::FullScale`](crate::FitsFloatScale::FullScale)).
+    DividedTwice {
+        maximum: f64,
+        scale: f64,
+    },
     /// A section of `rows` of every plane read as `samples`, not the `expected` count.
     SectionLen {
         rows: Range<usize>,
@@ -145,7 +151,13 @@ pub enum FitsRefusal {
     CfaPlanes {
         planes: usize,
     },
-    MissingCfaPattern,
+    /// A sensor frame of a file that names no pattern, whose pixels show a mosaic: the four
+    /// positions of a 2 × 2 grid read `medians`, in the file's units, over a noise of `sigma`.
+    /// [`FitsLoadConfig::undeclared_cfa`](crate::FitsLoadConfig::undeclared_cfa) says what it is.
+    LooksMosaic {
+        medians: [f64; 4],
+        sigma: f64,
+    },
     /// A Lumos CFA file whose HDU `hdu` is not a Lumos CFA image.
     NotLumosCfa {
         hdu: usize,
@@ -154,12 +166,11 @@ pub enum FitsRefusal {
     NotStandaloneImage {
         format: String,
     },
-    CfaVersion {
+    /// An image of a Lumos format, its `LUMOSFMT`, at another version than this reader's.
+    FormatVersion {
+        format: &'static str,
         version: Option<i64>,
-    },
-    /// A Lumos linear image of another version than this reader's.
-    LinearVersion {
-        version: Option<i64>,
+        expected: i64,
     },
     /// A keyword a Lumos format requires, absent.
     MissingKeyword {
@@ -243,11 +254,10 @@ pub enum FitsRefusal {
     },
     /// `CFATYPE = 'BAYER'` with no `BAYERPAT` to give the phase.
     MissingBayerPattern,
-    /// `BAYERPAT = 'TRUE'`, a Bayer mosaic of no stated phase, and no
-    /// [`FitsLoadConfig::unstated_bayer_pattern`](crate::FitsLoadConfig::unstated_bayer_pattern)
-    /// to give it.
+    /// `BAYERPAT = 'TRUE'`, a mosaic of no stated phase, and no
+    /// [`UndeclaredCfa::Pattern`](crate::UndeclaredCfa::Pattern) to give it.
     UnstatedBayerPhase,
-    /// A `BAYERPAT` that names no Bayer phase.
+    /// A `BAYERPAT` that names neither a Bayer phase nor an X-Trans pattern.
     BayerPattern {
         value: String,
     },
@@ -360,6 +370,11 @@ impl Display for FitsRefusal {
                 "floating-point samples reach {maximum}, but nothing declares their scale; give \
                  FitsFloatScale::FullScale, or a DATAMAX"
             ),
+            Self::DividedTwice { maximum, scale } => write!(
+                f,
+                "floating-point samples reach {maximum}, so they are normalized already and not in \
+                 units of a full scale of {scale}; give FitsFloatScale::Normalized with that unit"
+            ),
             Self::SectionLen {
                 rows,
                 samples,
@@ -372,24 +387,27 @@ impl Display for FitsRefusal {
             Self::CfaPlanes { .. } => {
                 write!(f, "scientific CFA input must have exactly one image plane")
             }
-            Self::MissingCfaPattern => write!(
+            Self::LooksMosaic { medians, sigma } => write!(
                 f,
-                "scientific CFA FITS input is missing validated CFA pattern metadata"
+                "the file names no color pattern, but the four positions of its 2 × 2 grid read \
+                 {:.1}, {:.1}, {:.1} and {:.1}, further apart than its noise of {sigma:.1} allows \
+                 a mono sensor; set the sensor to its Bayer pattern, or to mono if it is one \
+                 (FitsLoadConfig::undeclared_cfa)",
+                medians[0], medians[1], medians[2], medians[3]
             ),
             Self::NotLumosCfa { hdu } => {
-                write!(f, "HDU {hdu} is not a Lumos {CFA_FITS_FORMAT} image")
+                write!(f, "HDU {hdu} is not a Lumos {} image", CFA_FITS_FORMAT.name)
             }
             Self::NotStandaloneImage { format } => {
                 write!(f, "Lumos {format} FITS is not a standalone image")
             }
-            Self::CfaVersion { version } => write!(
+            Self::FormatVersion {
+                format,
+                version,
+                expected,
+            } => write!(
                 f,
-                "unsupported Lumos CFA FITS version {}; expected {CFA_FITS_VERSION}",
-                Stated(version.as_ref())
-            ),
-            Self::LinearVersion { version } => write!(
-                f,
-                "unsupported Lumos linear FITS version {}; expected {LINEAR_FITS_VERSION}",
+                "unsupported Lumos {format} FITS version {}; expected {expected}",
                 Stated(version.as_ref())
             ),
             Self::MissingKeyword { keyword } => write!(f, "the keyword {keyword} is missing"),
@@ -402,8 +420,8 @@ impl Display for FitsRefusal {
                 "{extension}: format {} version {}; expected {} version {}",
                 Stated(format.as_ref()),
                 Stated(version.as_ref()),
-                extension.format(),
-                extension.version()
+                extension.format().name,
+                extension.format().version
             ),
             Self::ExtensionNotImage { extension } => {
                 write!(f, "{extension}: not an uncompressed image extension")
@@ -529,11 +547,15 @@ impl Display for FitsRefusal {
             Self::MissingBayerPattern => write!(f, "CFATYPE = 'BAYER' states no BAYERPAT"),
             Self::UnstatedBayerPhase => write!(
                 f,
-                "BAYERPAT = 'TRUE' states no Bayer phase; FitsLoadOptions::unstated_bayer_pattern \
-                 must give it"
+                "BAYERPAT = 'TRUE' states no Bayer phase; set the sensor to its Bayer pattern \
+                 (FitsLoadConfig::undeclared_cfa)"
             ),
             Self::BayerPattern { value } => {
-                write!(f, "BAYERPAT {value:?} is none of RGGB, BGGR, GRBG or GBRG")
+                write!(
+                    f,
+                    "BAYERPAT {value:?} is none of RGGB, BGGR, GRBG or GBRG, nor the 36 letters of \
+                     an X-Trans pattern"
+                )
             }
             Self::XTransRow { row } => {
                 write!(
@@ -541,7 +563,7 @@ impl Display for FitsRefusal {
                     "XTRNROW{row} does not hold six X-Trans color digits 0, 1 or 2"
                 )
             }
-            Self::XTransPattern(error) => write!(f, "XTRNROW0..XTRNROW5: {error}"),
+            Self::XTransPattern(error) => write!(f, "the X-Trans pattern: {error}"),
             Self::PartialWhiteBalance => {
                 write!(
                     f,

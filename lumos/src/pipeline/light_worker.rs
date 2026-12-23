@@ -47,6 +47,7 @@ impl LightWorker {
         let PreparedLight {
             loaded,
             calibration,
+            mosaic,
         } = light;
         let admitted = intake.admit_measured(idx, &loaded.image, loaded.measured())?;
         let DetectionResult { stars, diagnostics } = self.detector.detect(&loaded.image);
@@ -67,6 +68,7 @@ impl LightWorker {
             admitted,
             detection: diagnostics,
             calibration,
+            mosaic,
         })
     }
 }

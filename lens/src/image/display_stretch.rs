@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use lumos::{ColorMode, FrameDescError, OpError, Stretch, StretchMethod};
+use lumos::{AutoStretch, ColorMode, FrameDescError, OpError, Stretch, StretchMethod};
 use scenarium::{DataType, EnumId};
 
 /// The id of [`DisplayStretch`]'s enum type, which saved documents name.
@@ -35,10 +35,7 @@ impl DisplayStretch {
     /// [`ColorMode::PerChannel`] gives a quick screen preview, which also neutralizes a cast
     /// background as PixInsight's unlinked AutoSTF does.
     pub const AUTO: Stretch = Stretch {
-        method: StretchMethod::AutoStf {
-            shadow_sigmas: StretchMethod::AUTO_SHADOW_SIGMAS,
-            target_bg: StretchMethod::AUTO_TARGET_BG,
-        },
+        method: StretchMethod::auto(AutoStretch::Stf),
         color: ColorMode::PerChannel,
     };
 

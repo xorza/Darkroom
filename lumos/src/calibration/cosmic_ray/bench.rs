@@ -12,7 +12,6 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 
 pub(crate) fn atomic(c: &mut Criterion) {
-    let field = Field::Typical;
     let mut group = Kind::Atomic.group(c, "calibration/cosmic_ray/frame", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
     for (operation, cfa_type) in [
@@ -22,15 +21,17 @@ pub(crate) fn atomic(c: &mut Criterion) {
             CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
         ),
     ] {
-        group.bench_function(BenchmarkId::new(operation, field.name()), |b| {
-            let mosaic = field.mosaic(FRAME, cfa_type);
-            let config = CosmicRayConfig::default();
-            let mut detector = CosmicRayDetector::new();
-            b.iter_batched_ref(
-                || mosaic.clone(),
-                |mosaic| detector.reject(mosaic, &config).unwrap(),
-                bench::fresh_copies(size_of_val(mosaic.data().pixels())),
-            );
-        });
+        for field in [Field::Typical, Field::Dense] {
+            group.bench_function(BenchmarkId::new(operation, field.name()), |b| {
+                let mosaic = field.mosaic(FRAME, cfa_type);
+                let config = CosmicRayConfig::default();
+                let mut detector = CosmicRayDetector::new();
+                b.iter_batched_ref(
+                    || mosaic.clone(),
+                    |mosaic| detector.reject(mosaic, &config).unwrap(),
+                    bench::fresh_copies(size_of_val(mosaic.data().pixels())),
+                );
+            });
+        }
     }
 }

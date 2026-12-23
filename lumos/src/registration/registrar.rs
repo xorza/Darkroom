@@ -1,8 +1,8 @@
 //! [`Registrar`]: a registration configuration checked.
 
 use crate::error::InvalidConfigField;
-use crate::registration::error::RegistrationError;
-use crate::registration::reference_catalog::ReferenceCatalog;
+use crate::registration::error::{RegistrationCatalog, RegistrationError};
+use crate::registration::reference_catalog::{self, ReferenceCatalog};
 use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::registration_result::RegistrationResult;
 use crate::star_detection::star::Star;
@@ -35,6 +35,11 @@ impl Registrar {
 
     pub const fn config(&self) -> &RegistrationConfig {
         &self.config
+    }
+
+    /// Whether `stars` pass the gates a catalog does, the reference's and a target's alike.
+    pub(crate) fn accepts(&self, stars: &[Star]) -> bool {
+        reference_catalog::check_stars(&self.config, stars, RegistrationCatalog::Reference).is_ok()
     }
 
     /// `stars` as the reference every target registers to: checked against the star gates, its

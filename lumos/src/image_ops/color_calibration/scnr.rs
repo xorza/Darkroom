@@ -15,6 +15,10 @@ use crate::image_ops::error::OpError;
 /// original: `G′ = (1 − strength)·G + strength·G_full`, exactly `G` at 0 and `G_full` at 1. For the
 /// mask methods that is PixInsight's own `G·(1 − s)·(1 − m) + m·G`, with `G_full = m·G`.
 ///
+/// A cut green darkens its pixel, green holding 72 % of the lightness, so the three channels are then
+/// scaled back to the lightness the pixel had, as PixInsight and Siril do unless told not to. A
+/// pixel whose green stays is left as it was.
+///
 /// `type_id` is this config's identity to an introspecting consumer, which stores it, so it is
 /// fixed for the life of the type.
 #[derive(Debug, Clone, Copy, Introspect)]
@@ -23,6 +27,8 @@ pub struct Scnr {
     pub protection: ScnrProtection,
     /// The blend toward the protection's full-strength green, in `[0, 1]`.
     pub strength: f32,
+    /// Scale a corrected pixel to the Rec. 709 luma it had, holding its hue at white.
+    pub preserve_lightness: bool,
 }
 
 /// Which green-removal protection [`Scnr`] applies; each one's full-strength green is on its
@@ -59,6 +65,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::AverageNeutral,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -68,6 +75,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::MaximumNeutral,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -78,6 +86,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::AdditiveMask,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -87,6 +96,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::MaximumMask,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -101,33 +111,48 @@ impl Scnr {
     )]
     pub fn apply(&self, image: &mut LinearImage) -> Result<(), OpError> {
         self.validate()?;
-        let Self {
-            protection,
-            strength,
-        } = *self;
-        image.map_rgb(move |px| Rgb {
-            g: (1.0 - strength) * px.g + strength * protection.full_strength(px),
-            ..px
-        });
+        // A mask is a share of green to keep, so it lies in [0, 1] whatever the channels hold.
+        let mask = |m: f32, px: Rgb| m.clamp(0.0, 1.0) * px.g;
+        match self.protection {
+            ScnrProtection::AverageNeutral => {
+                self.correct(image, |px| px.g.min(f32::midpoint(px.r, px.b)));
+            }
+            ScnrProtection::MaximumNeutral => self.correct(image, |px| px.g.min(px.r.max(px.b))),
+            ScnrProtection::AdditiveMask => self.correct(image, |px| mask(px.r + px.b, px)),
+            ScnrProtection::MaximumMask => self.correct(image, |px| mask(px.r.max(px.b), px)),
+        }
         Ok(())
+    }
+
+    /// Take every pixel of `image` toward the green `full_strength` gives it.
+    fn correct(self, image: &mut LinearImage, full_strength: impl Fn(Rgb) -> f32 + Sync) {
+        let strength = self.strength;
+        let cut = |px: Rgb| Rgb {
+            g: (1.0 - strength) * px.g + strength * full_strength(px),
+            ..px
+        };
+        if !self.preserve_lightness {
+            image.map_rgb(cut);
+            return;
+        }
+        image.map_rgb(|px| {
+            let cut = cut(px);
+            let luma = cut.luma();
+            let lit = cut.scale_in_display(px.luma() / luma);
+            // A pixel cut to black or below has no hue to carry the lightness. Each channel selects
+            // rather than the pixel branching, as noise sets which way a pixel goes, and a branch on
+            // it is mispredicted.
+            let keep = cut.g == px.g || luma <= 0.0;
+            Rgb {
+                r: if keep { cut.r } else { lit.r },
+                g: if keep { cut.g } else { lit.g },
+                b: if keep { cut.b } else { lit.b },
+            }
+        });
     }
 
     fn validate(self) -> Result<(), InvalidConfigField> {
         ConfigField::new("SCNR strength", self.strength)
             .finite_and("finite and in [0, 1]", |value| (0.0..=1.0).contains(&value))
-    }
-}
-
-impl ScnrProtection {
-    /// The green of `px` at full strength.
-    fn full_strength(self, px: Rgb) -> f32 {
-        // A mask is a share of green to keep, so it lies in [0, 1] whatever the channels hold.
-        let mask = |m: f32| m.clamp(0.0, 1.0) * px.g;
-        match self {
-            Self::AverageNeutral => px.g.min(f32::midpoint(px.r, px.b)),
-            Self::MaximumNeutral => px.g.min(px.r.max(px.b)),
-            Self::AdditiveMask => mask(px.r + px.b),
-            Self::MaximumMask => mask(px.r.max(px.b)),
-        }
     }
 }

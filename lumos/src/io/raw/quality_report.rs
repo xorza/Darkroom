@@ -6,16 +6,13 @@
 
 use common::Libm;
 use std::array;
-use std::path::Path;
-
-use common::fs;
 
 use common::Buffer2;
 use imaginarium::PlanarDesc;
 
 use crate::image::linear_image::LinearImage;
 use crate::internals::init_tracing;
-use crate::internals::real_data::raw_frames;
+use crate::internals::real_data::{dataset_path, raw_frames};
 use crate::io::load_ctx::LoadCtx;
 use crate::io::raw;
 use crate::io::raw::internals::load_raw_libraw_demosaic;
@@ -84,18 +81,13 @@ fn markesteijn_quality_vs_libraw() {
     );
 }
 
-/// Our RCD against libraw's AHD, PPG and DHT on a Bayer sample from `test_data/raw_samples`.
+/// Our RCD against libraw's AHD, PPG and DHT on the dataset's Bayer sample.
 #[test]
 #[ignore = "a hand-run quality report; run it with --ignored --nocapture"]
 fn bayer_rcd_quality_vs_libraw() {
     init_tracing();
 
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/raw_samples");
-    let path = ["sample_canon.cr2", "raw-12bit-GBRG.dng", "sample.dng"]
-        .iter()
-        .map(|f| base.join(f))
-        .find(|p| fs::exists(p))
-        .expect("No Bayer test file found in test_data/raw_samples/");
+    let path = dataset_path("raw_samples").join("sample_canon.cr2");
     println!("Bayer quality comparison on: {}\n", path.display());
 
     let ours = raw::load_preview(&path, &LoadCtx::default()).unwrap();

@@ -5,7 +5,7 @@ use std::io::{BufRead, BufWriter, Seek, Write};
 use std::path::Path;
 
 use arrayvec::ArrayVec;
-use common::{SystemMemory, USize2, fs};
+use common::{USize2, fs};
 use imaginarium::{ChannelCount, InterleavedImage, PlanarDesc, PlanarImage, RasterFormat};
 
 use crate::error::Cancelled;
@@ -24,13 +24,12 @@ use crate::io::error::{RasterLoadError, ScientificRefusal, WriteError};
 use crate::io::load_ctx::LoadCtx;
 use crate::io::null_policy::CountedPlane;
 
-/// Decode the `format` image `source` holds, refused when its header states more samples than the
-/// process can allocate now.
+/// Decode the `format` image `source` holds, whatever its size.
 pub(crate) fn read(
     source: impl BufRead + Seek,
     format: RasterFormat,
 ) -> Result<InterleavedImage, RasterLoadError> {
-    Ok(format.decode(source, SystemMemory::available())?)
+    Ok(format.decode(source, u64::MAX)?)
 }
 
 /// What a raster decode of a frame of `desc` holds beside the planes it makes: the interleaved

@@ -11,8 +11,8 @@ use rayon::prelude::*;
 use crate::image::flat_gain::gain_bins::GainBins;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::math::wavelet;
-use crate::noise::bg_from_gain;
-use crate::noise::binned_samples::{BinnedSamples, Samples};
+use crate::noise::binned_samples::{BinnedSamples, SampleColumns};
+use crate::noise::{K_SIGMA_RESPONSE, bg_from_gain};
 use common::{USize2, USizeRect2};
 use glam::USizeVec2;
 
@@ -38,10 +38,6 @@ const START: Convergence = Convergence {
 /// The least share of the analysed pixels an MRS estimate stands on, one in this many, as
 /// PixInsight requires 1%; below it, or with no convergence, the k-σ estimate stands.
 const MIN_NOISE_SHARE: usize = 100;
-/// What an iterated 3σ clip reads for a Gaussian of unit σ: the fixed point of
-/// `s = √(1 − 2cφ(c)/(2Φ(c) − 1))` at `c = 3s`, the variance of a normal truncated at `±c`,
-/// solved by fixed-point iteration.
-const K_SIGMA_RESPONSE: f64 = 0.984_846_186_449_778_8;
 /// How far the first layer's kernel reaches from its pixel: the B3 taps at ±2.
 const FIRST_LAYER_REACH: usize = 2;
 
@@ -171,7 +167,7 @@ impl Coefficients {
     }
 }
 
-impl Samples for Coefficients {
+impl SampleColumns for Coefficients {
     type Run<'a> = CoefficientRun<'a>;
 
     const BYTES: usize = size_of::<usize>() + 3 * size_of::<f64>();

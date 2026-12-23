@@ -19,7 +19,7 @@ fn fwhm_config(min_stars: usize) -> FwhmConfig {
 
 fn filter_config() -> FilterConfig {
     FilterConfig {
-        max_eccentricity: 0.8,
+        eccentricity_floor: 0.8,
         ..Default::default()
     }
 }
@@ -39,10 +39,9 @@ fn nine_and(spoiled: Star) -> Vec<Star> {
 /// Every outcome of `Estimator::estimate`, as the whole `FwhmSource` it returns.
 ///
 /// The quality cases spoil a star with the same 3.0 FWHM as the rest, so only the quality filter
-/// can remove it: `Estimated { 3.0, 9 }` with the filter, `{ 3.0, 10 }` without. Medians of ten
-/// take the mean of the middle two; the MAD floor is `0.1 · median`, so a 3.0 cluster with MAD 0
-/// keeps `|f − 3| ≤ 3σ`, σ the floor's 0.3 carried to σ for ten: at least
-/// `3 · 1.4826 · 0.3 = 1.33`.
+/// can remove it: `Estimated { 3.0, 9 }` with the filter, `{ 3.0, 10 }` without. A cluster of equal
+/// widths takes the least σ of 0.02 in ln FWHM, so it keeps a factor of `e^0.06` = 1.062 either
+/// way.
 #[test]
 fn estimate_over_every_case() {
     let base = Star::at(DVec2::ZERO);
@@ -54,10 +53,10 @@ fn estimate_over_every_case() {
             5,
             FwhmSource::Configured(FALLBACK),
         ),
-        // Median 3.0 over ten; MAD 0 → a threshold near 1.4 drops the four 18.0s, leaving 6 < 7:
-        // the pre-rejection median, credited to the ten that made it.
+        // Every interval of seven spans to the 18.0s; the first is centred on 3.0, whose six stars
+        // are the cluster.
         (
-            "pre-rejection median",
+            "a cluster of fewer than the least count",
             {
                 let mut stars = clean(6, 3.0);
                 stars.extend(clean(4, 18.0));
@@ -66,18 +65,26 @@ fn estimate_over_every_case() {
             7,
             FwhmSource::Estimated {
                 fwhm: 3.0,
-                stars_used: 10,
+                stars_used: 6,
             },
         ),
-        // A star 1.2 off the 3.0 cluster sits inside 3σ though past three floor MADs (0.9): the
-        // clip is stated in σ, so it is kept and counted.
+        // 3.0·e^0.06 = 3.1855.
         (
             "inside three sigma",
-            nine_and(base.with_fwhm(4.2)),
+            nine_and(base.with_fwhm(3.18)),
             5,
             FwhmSource::Estimated {
                 fwhm: 3.0,
                 stars_used: 10,
+            },
+        ),
+        (
+            "past three sigma",
+            nine_and(base.with_fwhm(3.19)),
+            5,
+            FwhmSource::Estimated {
+                fwhm: 3.0,
+                stars_used: 9,
             },
         ),
         (
@@ -119,7 +126,7 @@ fn estimate_over_every_case() {
         (
             "not round",
             nine_and(base.with_roundness(Roundness {
-                ground: 0.6,
+                ground: 1.1,
                 sround: 0.0,
             })),
             5,
@@ -136,8 +143,8 @@ fn estimate_over_every_case() {
                     .with_eccentricity(0.8)
                     .with_sharpness(0.7)
                     .with_roundness(Roundness {
-                        ground: 0.5,
-                        sround: -0.5,
+                        ground: 1.0,
+                        sround: -1.0,
                     }),
             ),
             5,
@@ -147,8 +154,7 @@ fn estimate_over_every_case() {
             },
         ),
         // 0.2 and 25.0 lie outside [0.5, 20): with the range check 8 < 9 stars remain and the
-        // fallback stands. Without it, ten would pass and MAD would leave the pre-rejection
-        // `{ 3.0, 10 }`.
+        // fallback stands.
         (
             "implausible widths",
             {
@@ -160,7 +166,6 @@ fn estimate_over_every_case() {
             9,
             FwhmSource::Configured(FALLBACK),
         ),
-        // Twelve stars, median 3.0, MAD 0: the 12.0 and 15.0 go and ten remain.
         (
             "outliers",
             {
@@ -184,9 +189,9 @@ fn estimate_over_every_case() {
                 stars_used: 10,
             },
         ),
-        // Sorted 2.8 2.9 2.9 3.0 3.0 | 3.0 3.1 3.1 3.2 3.3: median 3.0. Deviations sort to
-        // 0 0 0 0.1 0.1 | 0.1 0.1 0.2 0.2 0.3, MAD 0.1 against the 0.3 floor: threshold 0.9
-        // keeps all ten.
+        // The shortest interval of five is 3.0 3.0 3.0 3.1 3.1, centred on 3.0. The six widths up
+        // to it lie 0.0690, 0.0339, 0.0339, 0, 0 and 0 below in ln, a MAD of 0.01695, and σ is
+        // 1.4826·1.1895 of that, 0.02990: 3σ = 0.0897 reaches 2.8 and not 3.3, 0.0953 above.
         (
             "spread",
             [2.8, 3.0, 3.1, 3.2, 2.9, 3.3, 3.0, 3.1, 2.9, 3.0]
@@ -196,7 +201,25 @@ fn estimate_over_every_case() {
             5,
             FwhmSource::Estimated {
                 fwhm: 3.0,
-                stars_used: 10,
+                stars_used: 9,
+            },
+        ),
+        // Stars at 3.43, 3.465, 3.5, 3.535 and 3.57, twenty of each, under 150 knots evenly from 9
+        // to 14: the median of all lies among the knots, and so does any interval of half of them.
+        // A quarter, 63, fits the stars alone. The 60 widths up to the centre of 3.5 lie 0.0202,
+        // 0.0101 and 0 below, a MAD of 0.0101, whose σ of 0.0151 is raised to 0.02: 3σ keeps all
+        // hundred and no knot.
+        (
+            "knots outnumber the stars",
+            (0..100u8)
+                .map(|i| 3.5 + 0.035 * (f32::from(i % 5) - 2.0))
+                .chain((0..150u8).map(|i| 9.0 + 5.0 * f32::from(i) / 149.0))
+                .map(|fwhm| base.with_fwhm(fwhm))
+                .collect(),
+            5,
+            FwhmSource::Estimated {
+                fwhm: 3.5,
+                stars_used: 100,
             },
         ),
         (
@@ -209,14 +232,20 @@ fn estimate_over_every_case() {
 
     // One pair of scratch buffers for every case, as a detector keeps them.
     let (mut fwhms, mut deviations) = (Vec::new(), Vec::new());
-    for (name, stars, min_stars, expected) in cases {
+    for (name, mut stars, min_stars, expected) in cases {
         assert_eq!(
             Estimator {
                 fwhm: &fwhm_config(min_stars),
                 filter: &filter_config(),
                 fallback: FALLBACK,
             }
-            .estimate(&stars, &mut fwhms, &mut deviations),
+            .estimate(
+                &mut stars,
+                &mut ShapeScratch {
+                    values: &mut fwhms,
+                    deviations: &mut deviations,
+                }
+            ),
             expected,
             "{name}"
         );

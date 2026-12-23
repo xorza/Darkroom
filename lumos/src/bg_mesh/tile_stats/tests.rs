@@ -243,6 +243,7 @@ fn a_tile_reads_its_sky_about_its_own_plane() {
                 mask,
                 color: None,
                 sigma_clip_max_iterations: 3,
+                noise_floor: 0.0,
             };
             TileStats::compute(&input, tile, &mut scratch).unwrap()
         };

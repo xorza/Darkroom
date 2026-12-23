@@ -3,7 +3,9 @@ use std::path::Path;
 use imaginarium::RasterFormat;
 
 use crate::io::error::{ImageError, LoadError};
-use crate::io::input_format::{InputFormat, PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS};
+use crate::io::input_format::{
+    CFA_EXTENSIONS, InputFormat, PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS,
+};
 
 #[test]
 fn the_extension_names_the_decoder_in_any_case() {
@@ -35,7 +37,7 @@ fn the_extension_names_the_decoder_in_any_case() {
 }
 
 /// FITS first, then every camera-RAW extension, then imaginarium's rasters; no extension names two
-/// containers.
+/// containers. A camera's frames come in the first two.
 #[test]
 fn preview_extensions_are_fits_then_raw_then_imaginarium() {
     let raw = RAW_EXTENSIONS;
@@ -45,6 +47,7 @@ fn preview_extensions_are_fits_then_raw_then_imaginarium() {
         &PREVIEW_IMAGE_EXTENSIONS[4 + raw.len()..],
         ["png", "jpg", "jpeg", "tiff", "tif"]
     );
+    assert_eq!(CFA_EXTENSIONS, &PREVIEW_IMAGE_EXTENSIONS[..4 + raw.len()]);
     for extension in [
         "orf", "rw2", "pef", "nrw", "srw", "iiq", "3fr", "erf", "mrw", "rwl",
     ] {

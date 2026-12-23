@@ -59,6 +59,7 @@ fn constant_skies_come_back_exactly() {
             noise.pixels().iter().all(|&v| v == 0.0),
             "{case}: noise off 0"
         );
+        assert_eq!(estimate.sky.median, 0.0, "{case}");
     }
 }
 
@@ -259,6 +260,7 @@ fn refine_masks_the_stars_and_their_halos_out() {
                 matched: None,
                 mask: None,
                 bg: &config,
+                quantization_sigma: 0.0,
             },
             &mut resources,
         )
@@ -283,6 +285,7 @@ fn refine_masks_the_stars_and_their_halos_out() {
             matched: None,
             mask: None,
             bg: &config,
+            quantization_sigma: 0.0,
         },
         &mut resources,
     );
@@ -333,7 +336,7 @@ fn repeated_estimation_and_dimension_reset_preserve_exact_results() {
 
     let first = BgEstimate::estimate(
         MaskedPlane::from(&pixels),
-        &config,
+        config.mesh_params(0.0),
         &resources.surfaces,
         &mut resources.bg,
     );
@@ -343,7 +346,7 @@ fn repeated_estimation_and_dimension_reset_preserve_exact_results() {
 
     let second = BgEstimate::estimate(
         MaskedPlane::from(&pixels),
-        &config,
+        config.mesh_params(0.0),
         &resources.surfaces,
         &mut resources.bg,
     );
@@ -355,7 +358,7 @@ fn repeated_estimation_and_dimension_reset_preserve_exact_results() {
     let resized_pixels = Buffer2::new_filled((48, 32), 0.25);
     let resized = BgEstimate::estimate(
         MaskedPlane::from(&resized_pixels),
-        &config,
+        config.mesh_params(0.0),
         &resources.surfaces,
         &mut resources.bg,
     );

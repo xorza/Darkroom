@@ -127,6 +127,21 @@ fn each_frame_loses_what_the_subtractor_holds() {
             subtractor: CfaType::Mono,
         }) if frame == rggb
     ));
+    // The same bias of files that name no pattern is taken from the mosaic.
+    let mut patternless = constant_cfa(USize2::new(2, 2), 0.125, CfaType::Mono);
+    patternless.metadata.derived.mark_pattern_inferred();
+    MasterSubtraction::new(
+        MasterRole::Flat,
+        &[Subtractor {
+            role: MasterRole::Bias,
+            master: &patternless,
+        }],
+    )
+    .unwrap()
+    .unwrap()
+    .apply(4, &mut mosaic)
+    .unwrap();
+    assert_eq!(mosaic.data().pixels(), &[0.375; 4]);
     let mut wide = constant_cfa(USize2::new(4, 2), 0.5, CfaType::Mono);
     assert!(matches!(
         subtraction.apply(5, &mut wide),

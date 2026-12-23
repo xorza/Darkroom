@@ -1,25 +1,27 @@
 use std::io::{Error, ErrorKind};
 
 use common::{Buffer2, CancelToken, ErrorChain};
+use glam::IVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 use lumos::{
     AlignStackConfig, AlignStackConfigError, AlignStackError, BayerPattern, BgConfig,
     CalibrationComponent, CalibrationError, CalibrationMasters, CalibrationReport, CalibrationSet,
     Combine, CombineReport, Coverage, DecodeConfig, DefectSummary, DerivedFacts,
     DetectionDiagnostics, DomainMap, DrizzleConfig, DrizzleError, DrizzleFrame, DrizzleReport,
-    ExtractionConfig, Fallback, FilterConfig, FitsChecksumPolicy, FitsChecksumProvenance,
-    FitsChecksumState, FitsCubeInterpretation, FitsDataMax, FitsFloatScale, FitsHduProvenance,
-    FitsHduSelector, FitsLoadConfig, FitsTransferProvenance, FlagCounts, FrameRegistration,
-    FrameStoreError, FwhmConfig, GesdConfig, ImageMetadata, IngestConfig, InterpolationMethod,
-    InvalidConfigField, LightOutcome, LinearFitClipConfig, LinearImage, LinearModel, LoadCtx,
-    MarkesteijnPasses, MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice,
+    DropReason, ExtractionConfig, Fallback, FilterConfig, FilterMeasure, FitsChecksumPolicy,
+    FitsChecksumProvenance, FitsChecksumState, FitsCubeInterpretation, FitsDataMax, FitsFloatScale,
+    FitsHduProvenance, FitsHduSelector, FitsLoadConfig, FitsTransferProvenance, FlagCounts,
+    FrameRegistration, FrameStoreError, FwhmConfig, GesdConfig, ImageMetadata, IngestConfig,
+    InterpolationMethod, InvalidConfigField, LightOutcome, LinearImage, LinearModel, LoadCtx,
+    MarkesteijnPasses, MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Mosaic,
     Normalization, NullPolicy, ObservationHeader, Pedestal, ProgressMonitor,
-    QualityFilterDiagnostics, QualityMap, QualityPlanes, RansacConfig, Registrar,
+    QualityFilterDiagnostics, QualityMap, QualityPlanes, RansacConfig, RegisteredPass, Registrar,
     RegistrationCatalog, RegistrationConfig, RegistrationError, RegistrationMatchingConfig,
-    Rejection, RunReport, SampleDomain, ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN,
-    SourceProvenance, StackConfig, StackError, StackProduct, StarDetectionConfig, StarDetector,
-    StarField, StarMatch, Transform, TransformModel, TransformType, TriangleConfig, TrimConfig,
-    WarpConfig, WarpTransform, WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
+    Rejection, Ringing, RunReport, SampleDomain, ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder,
+    SmallN, SourceProvenance, StackConfig, StackError, StackProduct, StarDetectionConfig,
+    StarDetector, StarField, StarMatch, TrailGrowth, Transform, TransformModel, TransformType,
+    TriangleConfig, TrimConfig, UndeclaredCfa, WarpConfig, WarpTransform, WeightKind, WeightPlane,
+    Weighting, WinsorizedClipConfig,
 };
 
 #[test]
@@ -35,7 +37,7 @@ fn file_loading_policy_is_available_from_the_crate_root() {
                 checksum: FitsChecksumPolicy::RequireValid,
                 float_scale: FitsFloatScale::FullScale(65_535.0),
                 data_max: FitsDataMax::SaturationLevel,
-                unstated_bayer_pattern: Some(BayerPattern::Grbg),
+                undeclared_cfa: UndeclaredCfa::Pattern(Mosaic::Bayer(BayerPattern::Grbg)),
                 pedestal: Pedestal::Unknown,
             },
             nulls: NullPolicy::Reject,
@@ -50,6 +52,7 @@ fn file_loading_policy_is_available_from_the_crate_root() {
     let _ = SourceProvenance::Fits(FitsTransferProvenance {
         bscale: 1.0,
         bzero: 0.0,
+        pedestal: 0.0,
         hdu: FitsHduProvenance {
             idx: 3,
             extname: Some("SCI".to_owned()),
@@ -86,10 +89,9 @@ fn file_loading_policy_is_available_from_the_crate_root() {
 
 #[test]
 fn stacking_configuration_types_are_available_from_the_crate_root() {
-    let _: [Rejection; 5] = [
+    let _: [Rejection; 4] = [
         Rejection::SigmaClip(SigmaClipConfig::default()),
         Rejection::Winsorized(WinsorizedClipConfig::default()),
-        Rejection::LinearFit(LinearFitClipConfig::default()),
         Rejection::Trim(TrimConfig::default()),
         Rejection::Gesd(GesdConfig::default()),
     ];
@@ -100,6 +102,10 @@ fn stacking_configuration_types_are_available_from_the_crate_root() {
             small_n: Some(SmallN {
                 min_frames: 3,
                 fallback: Fallback::Median,
+            }),
+            trails: Some(TrailGrowth {
+                min_length_px: 40,
+                grow_px: 3,
             }),
         },
         weighting: Weighting::Equal,
@@ -124,7 +130,7 @@ fn stacking_configuration_types_are_available_from_the_crate_root() {
         model: TransformModel::WithSip(
             ModelChoice::Fixed(LinearModel::Similarity),
             SipConfig {
-                order: SipOrder::Two,
+                max_order: SipOrder::Two,
                 ..Default::default()
             },
         ),
@@ -148,7 +154,7 @@ fn stacking_configuration_types_are_available_from_the_crate_root() {
         registration,
         warp: WarpConfig {
             method: InterpolationMethod::Bilinear,
-            clamping_threshold: None,
+            ringing: Ringing::Kept,
         },
         ..Default::default()
     };
@@ -239,6 +245,7 @@ fn stacking_configuration_errors_are_available_from_the_crate_root() {
             "light.fits",
             WarpTransform::from(Transform::identity()),
         )],
+        &RegisteredPass::default(),
         &IngestConfig::default(),
         ProgressMonitor::unattended(),
     )
@@ -365,8 +372,14 @@ fn stacking_outputs_and_relationships_use_named_public_types() {
             combine: CombineReport {
                 excluded_samples: FlagCounts::default(),
                 kept_flagged_samples: FlagCounts::default(),
+                rejected_low: 0,
+                rejected_high: 0,
+                trail_samples: 0,
                 small_n_fallback_pixels: 0,
+                pixel_gain_frames: 0,
+                assumed_gain_frames: 0,
                 variance_bg_only: true,
+                aperture_variance_ratio: Some([4.0, 2.0, 4.0]),
             },
             memory: MemoryReport::default(),
             calibration: Some(CalibrationReport::default()),
@@ -375,19 +388,24 @@ fn stacking_outputs_and_relationships_use_named_public_types() {
     };
     let _ = product;
     let _: Vec<LightOutcome> = [
-        FrameRegistration::Dropped(RegistrationError::NoMatchingPatterns {
-            found: 3,
-            required: 8,
-        }),
-        FrameRegistration::Reference,
+        FrameRegistration::Dropped(DropReason::Unregistered(
+            RegistrationError::NoMatchingPatterns {
+                found: 3,
+                required: 8,
+            },
+        )),
+        FrameRegistration::Reference {
+            origin: IVec2::ZERO,
+        },
         FrameRegistration::Registered {
             warp: Box::new(WarpTransform::from(Transform::identity())),
             inliers: 40,
             rms_error: 0.1,
         },
-        FrameRegistration::Dropped(RegistrationError::NoMatchingPatterns {
-            found: 3,
-            required: 8,
+        FrameRegistration::Dropped(DropReason::Filtered {
+            measure: FilterMeasure::Score,
+            value: 6.0,
+            limit: 3.5,
         }),
     ]
     .into_iter()

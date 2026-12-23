@@ -132,8 +132,14 @@ impl FilterKernels {
     /// interpolates between pixels, and the kernel is then no longer the PSF's pixel mean.
     pub(crate) fn matched(&mut self, filter: MatchedFilter) -> MatchedKernel<'_> {
         debug_assert!(
-            filter.axis_ratio > 0.0 && filter.axis_ratio <= 1.0,
-            "Axis ratio must be in (0, 1]"
+            filter.axis_ratio > 0.0,
+            "Axis ratio must be in (0, 1], not {}",
+            filter.axis_ratio
+        );
+        debug_assert!(
+            filter.axis_ratio <= 1.0,
+            "Axis ratio must be in (0, 1], not {}",
+            filter.axis_ratio
         );
         let squares = |kernel: &[f32]| kernel.iter().map(|&weight| weight * weight).sum::<f32>();
         // sqrt(sum(K²)) of the kernel: for a separable one, of the equivalent 2D kernel,
@@ -261,8 +267,12 @@ impl EllipticalGaussian {
         } = self;
         debug_assert!(sigma > 0.0, "Sigma must be positive");
         debug_assert!(
-            axis_ratio > 0.0 && axis_ratio <= 1.0,
-            "Axis ratio must be in (0, 1]"
+            axis_ratio > 0.0,
+            "Axis ratio must be in (0, 1], not {axis_ratio}"
+        );
+        debug_assert!(
+            axis_ratio <= 1.0,
+            "Axis ratio must be in (0, 1], not {axis_ratio}"
         );
 
         let radius = convolution::kernel_radius(sigma);

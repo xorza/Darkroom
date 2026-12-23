@@ -40,7 +40,7 @@ fn the_windowed_centroid_converges_and_the_fits_ignore_the_seed() {
                 pos: seed,
                 grid: &grid,
                 bg: 0.0,
-                noise: None,
+                noise: StarNoise::white(0.01),
             })
             .expect("the Gaussian fit lands")
             .pos
@@ -52,7 +52,7 @@ fn the_windowed_centroid_converges_and_the_fits_ignore_the_seed() {
                     pos: seed,
                     grid: &grid,
                     bg: 0.0,
-                    noise: None,
+                    noise: StarNoise::white(0.01),
                 },
                 2.5,
             )
@@ -111,14 +111,14 @@ fn stamp_radius_scales_and_clamps() {
         (5.0, 9),
         (6.0, 11),
         (8.0, 14),
-        (10.0, 15),
-        (20.0, 15),
+        (10.0, 18),
+        (20.0, 35),
     ];
     for (fwhm, expected) in cases {
         assert_eq!(
             measure_grid::stamp_radius(fwhm),
             expected,
-            "FWHM {fwhm} uses ceil(1.75 × FWHM), clamped to [4, 15]"
+            "FWHM {fwhm} uses ceil(1.75 × FWHM), clamped to [4, 35]"
         );
     }
 }

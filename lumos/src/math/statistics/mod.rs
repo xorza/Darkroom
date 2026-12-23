@@ -16,7 +16,7 @@ pub(crate) mod subsample;
 /// stay two because this one consumes its input and that one preserves it: one function doing
 /// both would need input and output to alias.
 #[inline]
-fn abs_deviation_inplace<F: Float>(values: &mut [F], median: F) {
+pub(crate) fn abs_deviation_inplace<F: Float>(values: &mut [F], median: F) {
     for v in values.iter_mut() {
         *v = (*v - median).abs();
     }
@@ -36,6 +36,9 @@ const MAD_CONSISTENCY: [f64; 19] = [
     1.0638, 1.0563, 1.0548, 1.0491, 1.0478, 1.0435, 1.0425,
 ];
 
+/// A median's standard error in σ of its samples per `1/√n`: `√(π/2)`, for a normal sample.
+pub(crate) const MEDIAN_ERROR: f64 = 1.253_314_137_315_500_3;
+
 /// χ²(0.99) for k = 2 degrees of freedom: the squared Mahalanobis radius enclosing 99% of an
 /// isotropic 2-D Gaussian, so `r² > CHI2_99_2DOF · σ²` is the 1%-tail outlier test for a position
 /// residual. Exact in closed form: the k = 2 CDF is `1 − exp(−x/2)`, so the p-quantile is
@@ -44,6 +47,9 @@ const MAD_CONSISTENCY: [f64; 19] = [
 /// Lives here because registration gates 2-D residuals twice at the same confidence: the RANSAC
 /// scorer uses it squared and match recovery uses its square root as a radius.
 pub(crate) const CHI2_99_2DOF: f64 = 9.210_340_371_976_182;
+
+/// χ²(0.999) for k = 2 degrees of freedom, `−2·ln(0.001)`: see [`CHI2_99_2DOF`].
+pub(crate) const CHI2_999_2DOF: f64 = 13.815_510_557_964_274;
 
 /// The σ of `count` normal samples from their MAD: `1.4826 · b_n · MAD`, multiplied in `f64` and
 /// rounded once, unbiased at every count.
@@ -81,7 +87,7 @@ pub(crate) fn median_mut<F: Float>(data: &mut [F]) -> F {
 /// The median of `magnitudes`, in place: values with no sign bit set, as `|x − c|` makes them,
 /// whose bits already order as `total_cmp` does, so they select with nothing mapped.
 #[inline]
-pub(super) fn median_of_magnitudes<F: Float>(magnitudes: &mut [F]) -> F {
+pub(crate) fn median_of_magnitudes<F: Float>(magnitudes: &mut [F]) -> F {
     debug_assert!(!magnitudes.is_empty());
     let keys = F::as_keys(magnitudes);
     debug_assert!(

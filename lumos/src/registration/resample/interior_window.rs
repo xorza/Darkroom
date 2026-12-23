@@ -4,11 +4,11 @@
 //! The sums are [`TapWindow`](crate::registration::resample::tap_window::TapWindow)'s for such a
 //! window; only the order of their additions differs.
 
-use crate::registration::resample::ringing_clamp::LobeSums;
 use crate::registration::resample::source_image::SourcePlane;
 use crate::registration::resample::source_pos::SourceAt;
-use crate::registration::resample::tap_window::{AxisSums, Lobes, RowLanes, WindowWeights};
+use crate::registration::resample::tap_window::{AxisSums, RowLanes, WindowWeights};
 use crate::registration::resample::warp_kernel::WarpKernel;
+use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
 use glam::USizeVec2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
 
@@ -25,13 +25,21 @@ pub(crate) struct InteriorWindow<V: F32x8> {
 }
 
 impl<V: F32x8> InteriorWindow<V> {
-    /// The window of `kernel` at a position in its source; `None` when its taps there span more
-    /// than a vector on either axis, or some tap lies outside the source.
+    /// The window of `kernel`, read from its `phases` where it has them, at a position in its source;
+    /// `None` when its taps there span more than a vector on either axis, or some tap lies outside
+    /// the source.
     #[inline(always)]
-    pub(crate) fn new<S: Isa<F32 = V>>(isa: S, kernel: &WarpKernel, at: SourceAt) -> Option<Self> {
+    pub(crate) fn new<S: Isa<F32 = V>>(
+        isa: S,
+        kernel: &WarpKernel,
+        phases: Option<&PhaseTable>,
+        at: SourceAt,
+    ) -> Option<Self> {
         let SourceAt { pos, size } = at;
-        let x = kernel.taps(pos.fx);
-        let y = kernel.taps(pos.fy);
+        let (x, y) = match phases {
+            Some(phases) => (phases.taps(), phases.taps()),
+            None => (kernel.taps(pos.fx), kernel.taps(pos.fy)),
+        };
         if x.count > F32_LANES || y.count > F32_LANES {
             return None;
         }
@@ -41,17 +49,27 @@ impl<V: F32x8> InteriorWindow<V> {
             return None;
         }
         let lanes = RowLanes::first(isa, x.count);
-        let wx = lanes.keep().keep(kernel.weight_lanes(isa, x.first, pos.fx));
-        let wy_lanes = RowLanes::first(isa, y.count)
-            .keep()
-            .keep(kernel.weight_lanes(isa, y.first, pos.fy));
+        let (wx, wy_lanes) = if let Some(phases) = phases {
+            (
+                phases.weight_lanes(isa, pos.fx),
+                phases.weight_lanes(isa, pos.fy),
+            )
+        } else {
+            let weights = |lanes: RowLanes<V>, first, frac| {
+                lanes.keep().keep(kernel.weight_lanes(isa, first, frac))
+            };
+            (
+                weights(lanes, x.first, pos.fx),
+                weights(RowLanes::first(isa, y.count), y.first, pos.fy),
+            )
+        };
         Some(Self {
             first: USizeVec2::new(first_x, first_y),
             rows: y.count,
             wx,
             lanes,
             wy: wy_lanes.to_array(),
-            weights: AxisSums::of_lanes(isa, wx).window(AxisSums::of_lanes(isa, wy_lanes)),
+            weights: AxisSums::of_lanes(wx).window(AxisSums::of_lanes(wy_lanes)),
         })
     }
 
@@ -70,29 +88,6 @@ impl<V: F32x8> InteriorWindow<V> {
             sum = on_row.mul_add(isa.splat_f32(wy), sum);
         }
         sum.reduce_sum()
-    }
-
-    #[inline(always)]
-    pub(super) fn lobe_sums<S: Isa<F32 = V>>(&self, isa: S, plane: SourcePlane<'_>) -> LobeSums {
-        let zero = isa.splat_f32(0.0);
-        let (x_positive, x_negative) = (self.wx.max(zero), self.wx.min(zero));
-        let mut lobes = Lobes::zero(isa);
-        let mut below_zero = zero;
-        for (j, &wy) in self.wy[..self.rows].iter().enumerate() {
-            let values = self.lanes.load(isa, plane.pixels, self.row(plane, j));
-            let light = values.max(zero);
-            let on_row = Lobes {
-                positive: light * x_positive,
-                negative: light * x_negative,
-            };
-            lobes.add_row(isa, on_row, wy);
-            below_zero = ((values - light) * self.wx).mul_add(isa.splat_f32(wy), below_zero);
-        }
-        LobeSums {
-            positive: lobes.positive.reduce_sum(),
-            negative: lobes.negative.reduce_sum(),
-            below_zero: below_zero.reduce_sum(),
-        }
     }
 
     #[inline(always)]

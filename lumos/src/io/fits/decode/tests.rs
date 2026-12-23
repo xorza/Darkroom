@@ -10,6 +10,10 @@ use fits_well::io::{BLOCK_SIZE, ChecksumReport, ChecksumStatus};
 use fits_well::{FitsReader, FitsWriter};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
+use crate::calibration::calibration_masters::CalibrationMasters;
+use crate::calibration::calibration_set::CalibrationSet;
+use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
+use crate::calibration::error::CalibrationError;
 use crate::frame::frame_info::DecoderBytes;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
@@ -19,9 +23,12 @@ use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::frame_desc::MAX_SIDE;
 use crate::image::metadata::fits_checksum_provenance::FitsChecksumState;
 use crate::image::metadata::fits_transfer_provenance::FitsTransferProvenance;
-use crate::image::metadata::sample_domain::Pedestal;
+use crate::image::metadata::sample_domain::{Pedestal, ScaleOrigin};
 use crate::internals::cfa::make_cfa;
-use crate::internals::fits::{fits_bytes, fits_refusal, fits_transfer, load_linear, open_fits};
+use crate::internals::fits::{
+    fits_bytes, fits_refusal, fits_transfer, load_cfa, load_linear, open_fits, rewritten_fits,
+};
+use crate::internals::test_rng::TestRng;
 use crate::io::decode_config::DecodeConfig;
 use crate::io::decoder::Peek;
 use crate::io::error::ScientificRefusal;
@@ -34,7 +41,7 @@ use crate::io::fits::decode::selected_fits::SelectedFits;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::fits_load_config::{
     FitsChecksumPolicy, FitsCubeInterpretation, FitsDataMax, FitsFloatScale, FitsHduSelector,
-    FitsLoadConfig,
+    FitsLoadConfig, UndeclaredCfa,
 };
 use crate::io::load_ctx::LoadCtx;
 use common::USize2;
@@ -46,17 +53,17 @@ fn load_ctx() -> LoadCtx {
 /// A cube read as RGB. Its float samples run to 400 with no `DATAMAX`, so they are said to be
 /// normalized: these tests are about plane layout, not scale.
 fn rgb_load_ctx() -> LoadCtx {
-    LoadCtx::new(
-        DecodeConfig {
-            fits: FitsLoadConfig {
-                cube: FitsCubeInterpretation::Rgb,
-                float_scale: FitsFloatScale::Normalized,
-                ..Default::default()
-            },
-            ..DecodeConfig::default()
-        },
-        CancelToken::never(),
-    )
+    fits_ctx(|fits| {
+        fits.cube = FitsCubeInterpretation::Rgb;
+        fits.float_scale = FitsFloatScale::Normalized { unit: None };
+    })
+}
+
+/// The default load but for `edit` of its FITS options.
+fn fits_ctx(edit: impl FnOnce(&mut FitsLoadConfig)) -> LoadCtx {
+    let mut decode = DecodeConfig::default();
+    edit(&mut decode.fits);
+    LoadCtx::new(decode, CancelToken::never())
 }
 
 /// The default load's rule for an HDU read as `cube`.
@@ -197,8 +204,7 @@ fn preflight_sizes_the_source_the_output_and_the_peak() {
     assert_eq!(plan.decoded_bytes, 120_000);
     assert_eq!(plan.rows_per_chunk, 100);
     // The 1 700 B the reader holds, the 120 000 decoded bytes, the chunk's words — 30 000 samples
-    // of 8 bytes, 240 000 — and the flag plane a float image may need for its NaNs, a byte for
-    // each of the 10 000 pixels.
+    // of 8 bytes, 240 000 — and the flag plane, a byte for each of the 10 000 pixels.
     assert_eq!(plan.peak_bytes, 1_700 + 120_000 + 240_000 + 10_000);
     // Beside the frame: the words and the reader, 241 700 B, and the largest extension read
     // after the image.
@@ -215,37 +221,28 @@ fn preflight_sizes_the_source_the_output_and_the_peak() {
         );
     }
 
-    // An integer image with no BLANK holds no null, so it has no flag plane until a SATURATE gives
-    // the decode a level to flag against: 40 000 decoded bytes of f32 and a chunk of the 100 rows
-    // at 2 bytes a sample, 20 000, then 10 000 more. A DATAMAX is the array's maximum and gives
-    // none.
+    // An integer image that states neither a null nor a saturation level may still show its converter
+    // clipped, so it plans its flag plane too: 40 000 decoded bytes of f32, a chunk of the 100 rows
+    // at 2 bytes a sample, 20 000, and 10 000 flags.
     let mono_shape = [100, 100];
-    let mut mono = image_header(16, &mono_shape);
-    let plan_of = |header: &Header| {
-        HduSpec {
-            header,
-            shape: &mono_shape,
-            bitpix: Bitpix::I16,
-            source_bytes: 20_160,
-        }
-        .description()
-        .plan(rule(FitsCubeInterpretation::Reject), None, |_| Ok(0))
-        .unwrap()
-    };
-    let without = plan_of(&mono);
-    assert_eq!(without.peak_bytes, 60_000);
-    mono.set("DATAMAX", 30_000.0).unwrap();
-    assert_eq!(plan_of(&mono).peak_bytes, 60_000);
-    mono.set("SATURATE", 30_000.0).unwrap();
-    assert_eq!(plan_of(&mono).peak_bytes, 70_000);
+    let mono = HduSpec {
+        header: &image_header(16, &mono_shape),
+        shape: &mono_shape,
+        bitpix: Bitpix::I16,
+        source_bytes: 20_160,
+    }
+    .description()
+    .plan(rule(FitsCubeInterpretation::Reject), None, |_| Ok(0))
+    .unwrap();
+    assert_eq!(mono.peak_bytes, 70_000);
 }
 
 /// A compressed image's chunks are whole rows of its tiles: chunks of 256 rows of 4096 samples of
 /// `f32` fill `CHUNK_BYTES`, so tiles a row high read 256 rows a chunk, tiles 100 rows high two of
 /// their rows, 200, and one tile of every row the whole 300, which decodes once. Beside the
-/// 4 915 200 decoded bytes, the peak holds a chunk's words, 2 bytes a sample, and what fits-well
-/// says its reader holds viewing those chunks in turn and finishing the checksum; an integer image
-/// with no `BLANK` has no flag plane.
+/// 4 915 200 decoded bytes and the 1 228 800 of its flag plane, the peak holds a chunk's words, 2
+/// bytes a sample, and what fits-well says its reader holds viewing those chunks in turn and
+/// finishing the checksum.
 #[test]
 fn a_compressed_image_reads_whole_tile_rows_and_plans_what_its_reader_holds() {
     let (width, height) = (4096, 300);
@@ -284,7 +281,7 @@ fn a_compressed_image_reads_whole_tile_rows_and_plans_what_its_reader_holds() {
         let words = (width * rows_per_chunk * 2) as u64;
         assert_eq!(
             plan.peak_bytes,
-            4_915_200 + words + held.kept + held.handle + image.finish_bytes(),
+            4_915_200 + 1_228_800 + words + held.kept + held.handle + image.finish_bytes(),
             "{tile_rows}"
         );
     }
@@ -504,9 +501,9 @@ fn hdu_selection_and_cube_interpretation_are_explicit_and_recorded() {
                 cube: FitsCubeInterpretation::Rgb,
                 checksum: FitsChecksumPolicy::VerifyIfPresent,
                 // Samples of 10 to 40 with no DATAMAX: said to be normalized, or `Auto` refuses them.
-                float_scale: FitsFloatScale::Normalized,
+                float_scale: FitsFloatScale::Normalized { unit: None },
                 data_max: FitsDataMax::DataMaximum,
-                unstated_bayer_pattern: None,
+                undeclared_cfa: UndeclaredCfa::Infer,
                 pedestal: Pedestal::Unknown,
             },
             ..DecodeConfig::default()
@@ -744,4 +741,279 @@ fn a_header_only_image_extension_is_no_second_image() {
     let loaded = load_linear(&writer.into_inner(), &load_ctx()).unwrap();
     assert_eq!(loaded.channel(0).pixels(), &[0.25, 0.75]);
     assert_eq!(fits_transfer(&loaded).hdu.idx, 0);
+}
+
+/// 128 × 128 16-bit samples at `level(x, y)` with a noise of `sigma`, and no pattern named.
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "every level lies many sigma above zero"
+)]
+fn noisy_u16(level: impl Fn(usize, usize) -> f32, sigma: f32) -> Vec<u8> {
+    let mut rng = TestRng::new(5);
+    let samples: Vec<u16> = (0..128 * 128)
+        .map(|idx| (level(idx % 128, idx / 128) + sigma * rng.next_gaussian_f32()).round() as u16)
+        .collect();
+    let image = Image::from_u16(vec![128, 128], &samples).unwrap();
+    fits_bytes(image.view(), None)
+}
+
+/// A sensor frame that names no pattern is mono, and says that nobody stated it, unless its pixels
+/// show a mosaic. A sky of 25, 50, 50 and 25 over 1000 at a noise of 7 is refused with its levels,
+/// in the file's own units, unless the config says mono or gives the pattern. Its bias and dark,
+/// alike at every position, load, and so does a mono flat at 30 000 whose odd columns read 0.5 %
+/// more. A linear load takes a file that names no pattern as it is.
+#[test]
+fn a_file_that_names_no_pattern_is_mono_unless_its_pixels_show_one() {
+    let infer = load_ctx();
+    let sky = noisy_u16(|x, y| if x % 2 == y % 2 { 1025.0 } else { 1050.0 }, 7.0);
+    let FitsRefusal::LooksMosaic { medians, sigma } =
+        fits_refusal(load_cfa(&sky, &infer).unwrap_err())
+    else {
+        panic!("a mosaic with no pattern named is refused")
+    };
+    for (median, level) in medians.into_iter().zip([1025.0, 1050.0, 1050.0, 1025.0]) {
+        assert!((median - level).abs() <= 1.0, "{medians:?}");
+    }
+    assert!((sigma - 7.0).abs() < 0.7, "{sigma}");
+    assert!(load_linear(&sky, &infer).is_ok());
+
+    let grbg = Mosaic::Bayer(BayerPattern::Grbg);
+    for (undeclared, cfa_type) in [
+        (UndeclaredCfa::Mono, CfaType::Mono),
+        (UndeclaredCfa::Pattern(grbg), CfaType::Mosaic(grbg)),
+    ] {
+        let told = load_cfa(&sky, &fits_ctx(|fits| fits.undeclared_cfa = undeclared)).unwrap();
+        assert_eq!(told.cfa_type(), cfa_type);
+        assert!(!told.metadata.derived.pattern_inferred());
+    }
+    for (name, frame) in [
+        ("bias", noisy_u16(|_, _| 1000.0, 7.0)),
+        ("dark", noisy_u16(|_, _| 1010.0, 8.0)),
+        (
+            "flat",
+            noisy_u16(|x, _| if x % 2 == 0 { 30_000.0 } else { 30_150.0 }, 90.0),
+        ),
+    ] {
+        let mono = load_cfa(&frame, &infer).unwrap();
+        assert_eq!(mono.cfa_type(), CfaType::Mono, "{name}");
+        assert!(mono.metadata.derived.pattern_inferred(), "{name}");
+
+        // What nobody stated stays so through a file of its own.
+        let mut file = Cursor::new(Vec::new());
+        cfa::write(&mono, &mut file).unwrap();
+        let read = load_cfa(file.get_ref(), &infer).unwrap();
+        assert_eq!(read.cfa_type(), CfaType::Mono, "{name}");
+        assert!(read.metadata.derived.pattern_inferred(), "{name}");
+    }
+}
+
+/// The samples of `image` over `header`, and whether each is flagged saturated.
+fn saturated_u16(samples: &[u16], header: &Header) -> Vec<bool> {
+    let image = Image::from_u16(vec![samples.len(), 1], samples).unwrap();
+    let loaded = load_linear(&fits_bytes(image.view(), Some(header)), &load_ctx()).unwrap();
+    let saturated: Vec<bool> = (0..samples.len())
+        .map(|idx| {
+            loaded
+                .flags()
+                .is_some_and(|flags| flags.at(idx).intersects(QualityFlags::SATURATED))
+        })
+        .collect();
+    assert_eq!(
+        loaded.metadata.derived.saturation_flagged(),
+        saturated.contains(&true),
+        "a level is found where it flags"
+    );
+    saturated
+}
+
+/// 14 bits stored unscaled in 16 clip at 16383, a quarter of the container's span, where no level
+/// is stated. Eight samples there set the level at 0.95 of it, 15563.85, so 15564 is flagged and
+/// 15563 not; seven do not, nor do twenty at 9000, which is the top of no converter. 12 bits at
+/// 4095 are found alike, and at 4095 × 1.01 = 4135.95 but not at 4137. Data shifted left by 2 is
+/// read in its own steps. A bias over an offset of 1024, near the top of 10 bits, is a frame whose
+/// samples all reach the level, so it holds none. A stated level is not second-guessed.
+#[test]
+fn a_converter_that_clips_below_its_container_flags_its_level() {
+    let frame = |top: u16, count: usize, others: &[u16]| {
+        let mut samples: Vec<u16> = (0..64).map(|idx| 1001 + idx).collect();
+        samples.extend(std::iter::repeat_n(top, count));
+        samples.extend(others);
+        samples
+    };
+    let none = Header::new();
+    let flagged = |samples: &[u16], header: &Header| -> Vec<u16> {
+        let mut levels: Vec<u16> = saturated_u16(samples, header)
+            .into_iter()
+            .zip(samples)
+            .filter_map(|(saturated, &sample)| saturated.then_some(sample))
+            .collect();
+        levels.dedup();
+        levels
+    };
+    let near = [15_563, 15_564];
+    assert_eq!(flagged(&frame(16_383, 20, &near), &none), [16_383, 15_564]);
+    assert_eq!(flagged(&frame(16_383, 8, &near), &none), [16_383, 15_564]);
+    assert_eq!(flagged(&frame(16_383, 7, &near), &none), [0; 0]);
+    assert_eq!(flagged(&frame(16_383, 1, &near), &none), [0; 0]);
+    assert_eq!(flagged(&frame(9000, 20, &[]), &none), [0; 0]);
+    assert_eq!(flagged(&frame(4095, 20, &[]), &none), [4095]);
+    assert_eq!(flagged(&frame(4135, 20, &[]), &none), [4135]);
+    assert_eq!(flagged(&frame(4137, 20, &[]), &none), [0; 0]);
+    let shifted: Vec<u16> = frame(4095, 20, &[])
+        .iter()
+        .map(|&sample| sample * 4)
+        .collect();
+    assert_eq!(flagged(&shifted, &none), [16_380]);
+    let bias: Vec<u16> = (0..400).map(|idx| 1016 + idx % 17).collect();
+    assert_eq!(flagged(&bias, &none), [0; 0]);
+    let mut stated = Header::new();
+    stated.set("SATURATE", 16_000.0).unwrap();
+    assert_eq!(flagged(&frame(16_383, 20, &near), &stated), [16_383]);
+}
+
+/// A `PEDESTAL` of either sign is a constant the writer added, and the decode takes it off: 1100
+/// reads as 1000 of 65535, a `SATURATE` with it, and the record keeps it. Beside normalized
+/// samples it is in 16-bit units, or in the unit the caller states: 0.02 less 100/65535, or
+/// 100/16383. A lumos file's samples need nothing taken off.
+#[test]
+fn a_stated_pedestal_is_taken_off() {
+    let stated = |pedestal: f64| {
+        let mut header = Header::new();
+        header.set("PEDESTAL", pedestal).unwrap();
+        header.set("SATURATE", 1100.0).unwrap();
+        header
+    };
+    let counts = Image::from_u16(vec![2, 1], &[1099, 1100]).unwrap();
+    for (pedestal, expected) in [
+        (100.0, [999.0, 1000.0]),
+        (-100.0, [999.0, 1000.0]),
+        (0.0, [1099.0, 1100.0]),
+    ] {
+        let bytes = fits_bytes(counts.view(), Some(&stated(pedestal)));
+        let loaded = load_linear(&bytes, &load_ctx()).unwrap();
+        assert_eq!(
+            loaded.channel(0).pixels(),
+            expected.map(|count: f64| (count / 65_535.0) as f32),
+            "{pedestal}"
+        );
+        assert_eq!(fits_transfer(&loaded).pedestal, pedestal.abs());
+        let saturated = [0, 1].map(|idx| {
+            loaded
+                .flags()
+                .unwrap()
+                .at(idx)
+                .intersects(QualityFlags::SATURATED)
+        });
+        assert_eq!(saturated, [false, true], "{pedestal}");
+    }
+
+    let normalized = Image::new([1, 1], vec![0.02f64], Scaling::IDENTITY).unwrap();
+    let bytes = fits_bytes(normalized.view(), Some(&stated(100.0)));
+    for (unit, step) in [(None, 65_535.0), (Some(16_383.0), 16_383.0)] {
+        let ctx = fits_ctx(|fits| fits.float_scale = FitsFloatScale::Normalized { unit });
+        let loaded = load_linear(&bytes, &ctx).unwrap();
+        assert_eq!(
+            loaded.channel(0).pixels(),
+            [(0.02 - 100.0 / step) as f32],
+            "{unit:?}"
+        );
+    }
+
+    let bytes = fits_bytes(counts.view(), None);
+    let light = load_cfa(&bytes, &load_ctx()).unwrap();
+    let mut file = Cursor::new(Vec::new());
+    cfa::write(&light, &mut file).unwrap();
+    let own = rewritten_fits(file.get_ref(), |idx, header, _| {
+        if idx == 0 {
+            header.set("PEDESTAL", 100.0).unwrap();
+        }
+        true
+    });
+    let own = load_cfa(&own, &load_ctx()).unwrap();
+    assert_eq!(own.data(), light.data());
+}
+
+/// A bias master another program divided to `[0, 1]`, 2048 of 65535, beside a 16-bit light. Read
+/// as normalized with its unit it relates to the light exactly, and 2148, 3048, 12 048 and 2048
+/// lose 2048 each. Without the unit nothing relates the two. Said to be in units of a full scale
+/// it would be divided twice and subtract nothing, so it is refused; a master in ADU is not.
+#[test]
+fn a_normalized_master_relates_to_a_light_by_its_stated_unit() {
+    let float = |value: f64| {
+        let image = Image::new([2, 2], vec![value; 4], Scaling::IDENTITY).unwrap();
+        fits_bytes(image.view(), None)
+    };
+    let light = Image::from_u16(vec![2, 2], &[2148, 3048, 12_048, 2048]).unwrap();
+    let light = fits_bytes(light.view(), None);
+    let calibrated = |master: &[u8], scale: FitsFloatScale| {
+        let bias = load_cfa(master, &fits_ctx(|fits| fits.float_scale = scale)).unwrap();
+        let masters = CalibrationMasters::from_images(
+            CalibrationSet {
+                bias: Some(bias),
+                ..CalibrationSet::default()
+            },
+            SigmaThreshold::DEFAULT,
+            &CancelToken::never(),
+        )
+        .unwrap();
+        let mut light = load_cfa(&light, &load_ctx()).unwrap();
+        masters.calibrate(&mut light).map(|_| {
+            light
+                .data()
+                .pixels()
+                .iter()
+                .map(|&sample| (f64::from(sample) * 65_535.0 * 1000.0).round() / 1000.0)
+                .collect::<Vec<f64>>()
+        })
+    };
+    let master = float(2048.0 / 65_535.0);
+    let expected = [100.0, 1000.0, 10_000.0, 0.0];
+    let normalized = |unit| FitsFloatScale::Normalized { unit };
+    assert_eq!(
+        calibrated(&master, normalized(Some(65_535.0))).unwrap(),
+        expected
+    );
+    assert!(matches!(
+        calibrated(&master, normalized(None)),
+        Err(CalibrationError::SampleDomainMismatch { .. })
+    ));
+    assert_eq!(
+        calibrated(&float(2048.0), FitsFloatScale::FullScale(65_535.0)).unwrap(),
+        expected
+    );
+    let twice = fits_ctx(|fits| fits.float_scale = FitsFloatScale::FullScale(65_535.0));
+    assert_eq!(
+        fits_refusal(load_cfa(&master, &twice).unwrap_err()),
+        FitsRefusal::DividedTwice {
+            maximum: f64::from(2048.0f32 / 65_535.0 / 65_535.0) * 65_535.0,
+            scale: 65_535.0,
+        }
+    );
+    // Nothing positive says nothing of the scale.
+    assert!(load_cfa(&float(0.0), &twice).is_ok());
+    for unit in [0.0, -1.0, f64::INFINITY] {
+        let ctx = fits_ctx(|fits| fits.float_scale = normalized(Some(unit)));
+        assert_eq!(
+            fits_refusal(load_cfa(&master, &ctx).unwrap_err()),
+            FitsRefusal::DeclaredFullScale { scale: unit }
+        );
+    }
+}
+
+/// A float frame whose `DATAMAX` says ADU was divided by a declared scale, so its gain of 2 e⁻/ADU
+/// is 131 070 electrons a unit; one with no `DATAMAX` is of an assumed scale, and has none.
+#[test]
+fn a_float_frame_in_adu_states_its_electrons() {
+    let image = Image::new([2, 1], vec![1000.0f32, 0.5], Scaling::IDENTITY).unwrap();
+    let mut header = Header::new();
+    header.set("EGAIN", 2.0).unwrap();
+    header.set("DATAMAX", 65_535.0).unwrap();
+    let adu = load_linear(&fits_bytes(image.view(), Some(&header)), &load_ctx()).unwrap();
+    let origin = adu.metadata.derived.domain().unwrap().origin;
+    assert_eq!(origin, ScaleOrigin::Declared);
+    assert_eq!(adu.metadata.electrons_per_unit(), Some(131_070.0));
+    header.set("DATAMAX", 1.0).unwrap();
+    let assumed = Image::new([1, 1], vec![0.5f32], Scaling::IDENTITY).unwrap();
+    let assumed = load_linear(&fits_bytes(assumed.view(), Some(&header)), &load_ctx()).unwrap();
+    assert_eq!(assumed.metadata.electrons_per_unit(), None);
 }

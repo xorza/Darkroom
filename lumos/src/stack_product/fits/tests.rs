@@ -7,6 +7,7 @@ use imaginarium::PlanarImage;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
@@ -95,8 +96,14 @@ fn rgb_product() -> StackProduct {
             combine: CombineReport {
                 excluded_samples: FlagCounts::from_per_bit(excluded_samples),
                 kept_flagged_samples: FlagCounts::from_per_bit(kept_flagged_samples),
+                rejected_low: 17,
+                rejected_high: 18,
+                trail_samples: 23,
                 small_n_fallback_pixels: 10,
+                pixel_gain_frames: 21,
+                assumed_gain_frames: 22,
                 variance_bg_only: true,
+                aperture_variance_ratio: Some([4.5, 1.8, 4.5]),
             },
             memory: MemoryReport {
                 spilled_frames: 9,
@@ -109,6 +116,8 @@ fn rgb_product() -> StackProduct {
                 unverified_dark_temperatures: 2,
                 unverified_settings: 15,
                 filter_differences: 16,
+                inferred_mono_lights: 19,
+                patternless_masters: 20,
                 camera_temperature_darks: 3,
                 dark_temperature_differences: 4,
                 scaled_darks: 5,
@@ -123,9 +132,12 @@ fn rgb_product() -> StackProduct {
                     }),
                 }),
                 floored_flat_pixels: 8,
+                masters_share: Some(PerColor::Mosaic([0.125, 0.1, 0.0])),
             }),
             drizzle: Some(DrizzleReport {
                 unconverged_points: 13,
+                masked_pixels: 24,
+                noise_correlation: Some(1.5),
             }),
         },
     }
@@ -270,7 +282,7 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
     let dir = TempDir::new("product-mosaic");
     let path = dir.join("product.fits");
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Gbrg));
-    let written = StackProduct {
+    let mut written = StackProduct {
         image: image(PlanarImage::new_mono(plane(0.0)), None),
         coverage: Some(Coverage::Full),
         weight: Some(WeightPlane {
@@ -280,11 +292,18 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
         inverse_variance: None,
         dispersion: None,
         cfa_type: Some(cfa_type),
-        report: RunReport::default(),
+        report: RunReport {
+            calibration: Some(CalibrationReport {
+                masters_share: Some(PerColor::Mono(0.1)),
+                ..CalibrationReport::default()
+            }),
+            ..RunReport::default()
+        },
     };
     written.write_fits(&path).unwrap();
     let read = StackProduct::read_fits(&path, &LoadCtx::default()).unwrap();
     assert_eq!(read.cfa_type, Some(cfa_type));
+    assert_eq!(read.report, written.report);
     assert!(matches!(read.coverage, Some(Coverage::Full)));
     assert_map_eq(
         read.weight.as_ref().map(|weight| &weight.map),
@@ -293,7 +312,6 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
     );
     assert!(read.inverse_variance.is_none() && read.dispersion.is_none());
     assert_eq!(bits(read.image.channel(0)), bits(written.image.channel(0)));
-    assert_eq!(read.report, RunReport::default());
     let bytes = fs::read(&path).unwrap();
     let file = FitsReader::from_bytes(&bytes).unwrap();
     assert_eq!(file.hdus().len(), 2, "the primary and WEIGHT");
@@ -306,6 +324,11 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
         Scaling::IDENTITY
     );
     assert_eq!(read.weight.unwrap().kind, WeightKind::Count);
+
+    written.weight.as_mut().unwrap().kind = WeightKind::PointSource;
+    written.write_fits(&path).unwrap();
+    let read = StackProduct::read_fits(&path, &LoadCtx::default()).unwrap();
+    assert_eq!(read.weight.unwrap().kind, WeightKind::PointSource);
 
     // Without a weight plane no kind is written, and a full coverage is no longer stated once a
     // plane holds it.
@@ -398,7 +421,7 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(ProductRefusal::Version {
                 version: 5,
-                expected: 4,
+                expected: 10,
             }),
         ),
         (
@@ -469,6 +492,54 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(FitsRefusal::MissingKeyword {
                 keyword: "LUMSCDK".to_owned(),
+            }),
+        ),
+        (
+            "the masters' share of two colors in three",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.remove("LUMMSHR1").unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::MissingKeyword {
+                keyword: "LUMMSHR1".to_owned(),
+            }),
+        ),
+        (
+            "a masters' share past the whole",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.set("LUMMSHR2", 1.5).unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::KeywordOutOfRange {
+                keyword: "LUMMSHR2".to_owned(),
+            }),
+        ),
+        (
+            "the aperture variance ratio of two channels in three",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.remove("LUMAPVR0").unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::MissingKeyword {
+                keyword: "LUMAPVR0".to_owned(),
+            }),
+        ),
+        (
+            "an aperture variance ratio below one",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.set("LUMAPVR1", 0.5).unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::KeywordOutOfRange {
+                keyword: "LUMAPVR1".to_owned(),
             }),
         ),
         (

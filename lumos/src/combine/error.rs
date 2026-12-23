@@ -27,8 +27,9 @@ pub enum StackError {
     #[error("cancelled")]
     Cancelled,
 
-    #[error("registered frames have no pixels with common valid warp support")]
-    NoCommonCoverage,
+    /// A normalization fits each frame to the set's reference over the pixels both measured.
+    #[error("frame {idx} shares no measured pixel with the reference frame")]
+    NoCommonCoverage { idx: usize },
 
     /// Multiplicative normalization divides by each frame's median, and this one is not positive.
     #[error(
@@ -41,24 +42,15 @@ pub enum StackError {
         median: f32,
     },
 
-    /// A normalization that scales each frame by its own spread found this one's spread no larger
-    /// than its white noise: the slot holds no signal structure to scale by.
-    #[error(
-        "frame {idx} has spread {spread} in slot {slot}, no larger than its white noise {noise}; \
-         it holds no signal to scale a normalization by"
-    )]
-    NoSignalScale {
-        idx: usize,
-        /// A channel, or a color of a mosaic.
-        slot: usize,
-        spread: f32,
-        noise: f32,
-    },
-
     /// `Weighting::Noise` weighs each frame by its inverse noise variance, and this frame measured
     /// none: only synthetic data has no noise at all.
     #[error("frame {idx} has no measured noise to weight by; use Equal weighting")]
     NoNoiseToWeigh { idx: usize },
+
+    /// `Weighting::PointSource` weighs each frame by the width of its stars, and nothing measured
+    /// this one's: it was not registered, or has no star wider than a pixel.
+    #[error("frame {idx} has no measured star width, which PointSource weighting needs")]
+    UnknownFwhm { idx: usize },
 
     /// [`RejectionScale::CcdModel`](crate::RejectionScale::CcdModel) needs the frame's gain for its
     /// photon term, and the first frame of the set states none.
@@ -98,18 +90,9 @@ impl StackError {
                 slot,
                 median,
             },
-            Self::NoSignalScale {
-                idx,
-                slot,
-                spread,
-                noise,
-            } => Self::NoSignalScale {
-                idx: inputs[idx],
-                slot,
-                spread,
-                noise,
-            },
+            Self::NoCommonCoverage { idx } => Self::NoCommonCoverage { idx: inputs[idx] },
             Self::NoNoiseToWeigh { idx } => Self::NoNoiseToWeigh { idx: inputs[idx] },
+            Self::UnknownFwhm { idx } => Self::UnknownFwhm { idx: inputs[idx] },
             Self::UnknownGain { idx } => Self::UnknownGain { idx: inputs[idx] },
             Self::PlaneDimensionMismatch {
                 idx,
@@ -127,7 +110,6 @@ impl StackError {
             | Self::FrameStore(_)
             | Self::NoFrames
             | Self::Cancelled
-            | Self::NoCommonCoverage
             | Self::ImageLoad(_)) => error,
         }
     }
@@ -221,8 +203,16 @@ mod tests {
             StackError::NoNoiseToWeigh { idx: 3 }
         ));
         assert!(matches!(
-            StackError::NoCommonCoverage.renumbered(&inputs),
-            StackError::NoCommonCoverage
+            StackError::UnknownFwhm { idx: 2 }.renumbered(&inputs),
+            StackError::UnknownFwhm { idx } if idx == inputs[2]
+        ));
+        assert!(matches!(
+            StackError::NoCommonCoverage { idx: 2 }.renumbered(&inputs),
+            StackError::NoCommonCoverage { idx: 5 }
+        ));
+        assert!(matches!(
+            StackError::NoFrames.renumbered(&inputs),
+            StackError::NoFrames
         ));
     }
 
@@ -265,8 +255,8 @@ mod tests {
         let err = StackError::NoFrames;
         assert_eq!(err.to_string(), "no frames provided");
         assert_eq!(
-            StackError::NoCommonCoverage.to_string(),
-            "registered frames have no pixels with common valid warp support"
+            StackError::NoCommonCoverage { idx: 3 }.to_string(),
+            "frame 3 shares no measured pixel with the reference frame"
         );
     }
 

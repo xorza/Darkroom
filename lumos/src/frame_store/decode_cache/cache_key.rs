@@ -4,6 +4,7 @@
 use common::FileIdentity;
 use serde::{Deserialize, Serialize};
 
+use crate::frame_store::stratified_samples::SAMPLE_LIMIT;
 use crate::io::decoder::decode_version::DECODE_VERSION;
 use crate::io::decoder::decoder_kind::DecoderKind;
 use crate::io::load_ctx::LoadCtx;
@@ -20,6 +21,8 @@ pub(crate) struct CacheKey {
     pub(crate) decode_version: u64,
     /// FNV-1a of the decode options of the [`LoadCtx`], as bitcode.
     pub(crate) options: u64,
+    /// How many samples of a slot the frame keeps beside its planes, [`SAMPLE_LIMIT`].
+    pub(crate) sample_limit: usize,
 }
 
 impl CacheKey {
@@ -29,6 +32,7 @@ impl CacheKey {
             decoder,
             decode_version: DECODE_VERSION,
             options: ctx.decode.digest(),
+            sample_limit: SAMPLE_LIMIT,
         }
     }
 }

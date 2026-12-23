@@ -6,7 +6,7 @@ use imaginarium::PlanarImage;
 use crate::image::linear_image::LinearImage;
 
 /// A quality map that is either common to every image channel or channel-specific.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum QualityMap {
     Shared(Buffer2<f32>),
     PerChannel([Buffer2<f32>; 3]),
@@ -17,6 +17,13 @@ impl QualityMap {
         match self {
             Self::Shared(plane) => plane,
             Self::PerChannel(planes) => &planes[channel],
+        }
+    }
+
+    pub(crate) const fn channel_mut(&mut self, channel: usize) -> &mut Buffer2<f32> {
+        match self {
+            Self::Shared(plane) => plane,
+            Self::PerChannel(planes) => &mut planes[channel],
         }
     }
 }

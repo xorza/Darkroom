@@ -9,17 +9,14 @@ use crate::image::metadata::image_metadata::ImageMetadata;
 use common::USize2;
 
 /// A Fujifilm X-Trans color layout, the one X-Trans fixture of the tests and benches.
-pub(crate) const XTRANS_PATTERN: XTransPattern = match XTransPattern::new([
+pub(crate) const XTRANS_PATTERN: XTransPattern = XTransPattern::new([
     [1, 1, 0, 1, 1, 2],
     [1, 1, 2, 1, 1, 0],
     [2, 0, 1, 0, 2, 1],
     [1, 1, 2, 1, 1, 0],
     [1, 1, 0, 1, 1, 2],
     [0, 2, 1, 2, 0, 1],
-]) {
-    Ok(pattern) => pattern,
-    Err(_) => panic!("the X-Trans fixture is a valid layout"),
-};
+]);
 
 pub(crate) fn make_cfa(size: USize2, pixels: Vec<f32>, cfa_type: CfaType) -> CfaImage {
     cfa_from_plane(Buffer2::new(size, pixels), cfa_type)

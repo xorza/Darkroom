@@ -174,12 +174,14 @@ impl DecodeCache {
                 metadata,
                 desc,
                 channels,
-                flags,
+                flags: flags.map(Box::new),
                 flat_gain,
             },
             samples,
             quality,
             admitted,
+            norm: None,
+            median_fwhm: None,
         };
         (PlaneDigests::of(&frame) == digests).then_some(frame)
     }
@@ -250,12 +252,14 @@ impl DecodeCache {
                     metadata,
                     desc,
                     channels,
-                    flags,
+                    flags: flags.map(Box::new),
                     flat_gain: flat_gain.map(StoredGain::Shared),
                 },
                 samples: None,
                 quality,
                 admitted,
+                norm: None,
+                median_fwhm: None,
             },
         })
     }

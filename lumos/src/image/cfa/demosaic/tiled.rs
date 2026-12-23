@@ -1,6 +1,7 @@
 //! The tiling both demosaics run on: where the tiles lie, the output planes each tile writes its
 //! part of, and the memory a run holds.
 
+use crate::image::cfa::demosaic::balance::Balance;
 use crate::memory::footprint::Footprint;
 use crate::unsafe_send_ptr::UnsafeSendPtr;
 use common::USize2;
@@ -42,12 +43,12 @@ pub(crate) struct NativePixel {
     pub(crate) sample: f32,
 }
 
-/// The frame's output planes, which every tile writes at the pixels it alone owns, and the gains
-/// the kernels balanced the colors by.
+/// The frame's output planes, which every tile writes at the pixels it alone owns, and the balance
+/// the kernels saw the colors in.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OutputPlanes {
     planes: [UnsafeSendPtr<f32>; 3],
-    gains: [f32; 3],
+    balance: Balance,
 }
 
 impl Tiling {
@@ -87,12 +88,12 @@ impl Tiling {
 }
 
 impl OutputPlanes {
-    pub(crate) fn new(planes: &mut [Vec<f32>; 3], gains: [f32; 3]) -> Self {
+    pub(crate) fn new(planes: &mut [Vec<f32>; 3], balance: Balance) -> Self {
         Self {
             planes: planes
                 .each_mut()
                 .map(|plane| UnsafeSendPtr::new(plane.as_mut_ptr())),
-            gains,
+            balance,
         }
     }
 
@@ -118,10 +119,10 @@ impl OutputPlanes {
     /// `value` of `channel`, as computed in balanced units, in the frame's own balance.
     #[inline(always)]
     pub(crate) fn unbalanced(self, channel: usize, value: f32) -> f32 {
-        value / self.gains[channel]
+        self.balance.removed(channel, value)
     }
 
-    /// The three channels of `pixel`: each of `values` brought back by its channel's gain, but at
+    /// The three channels of `pixel`: each of `values` brought back by its channel's balance, but at
     /// the pixel's native color its own sample, so it leaves exact.
     ///
     /// # Safety

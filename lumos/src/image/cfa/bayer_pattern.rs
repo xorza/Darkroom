@@ -41,7 +41,7 @@ impl BayerPattern {
     ///
     /// `"TRUE"` is not a phase: some writers put a boolean there and say nothing about which phase
     /// it carries, so it is `None` and the FITS loader takes the phase from
-    /// `FitsLoadConfig::unstated_bayer_pattern` or refuses the frame rather than guess.
+    /// `FitsLoadConfig::undeclared_cfa` or refuses the frame rather than guess.
     pub fn from_bayerpat(s: &str) -> Option<Self> {
         let s = s.trim();
         Self::ALL
@@ -53,8 +53,8 @@ impl BayerPattern {
     ///
     /// What a `BOTTOM-UP` FITS needs when its height is **even**: `BAYERPAT` describes the top-down
     /// image, and reversing an even number of rows lands every row on the opposite phase. An odd
-    /// height leaves the phases where they were, so the caller must not flip there (see `read_cfa`
-    /// in the FITS metadata reader).
+    /// height leaves the phases where they were, so the caller must not flip there (see
+    /// `top_down_phase` in the FITS metadata reader).
     #[must_use]
     pub const fn flip_vertical(self) -> Self {
         match self {

@@ -125,7 +125,7 @@ fn masters(dark: CfaImage) -> CalibrationMasters {
             bias: Some(constant_cfa(SIZE, BIAS, CfaType::Mono)),
             ..CalibrationSet::default()
         },
-        SigmaThreshold::new(5.0).unwrap(),
+        SigmaThreshold::new(5.0),
         &CancelToken::never(),
     )
     .unwrap()
@@ -218,4 +218,54 @@ fn too_few_hot_pixels_fall_back_to_the_exposures() {
             })
         );
     }
+}
+
+/// A sensor with a dense warm population keeps the dark's scale. A fifth of its photosites carry an
+/// exponential excess of mean 10 e⁻, under a dark of 15 frames of 3 e⁻ read noise and a light of the
+/// same dark current on a sky of 100 e⁻. The dark's rings drop warm pixels the light's noise hides,
+/// so levels clipped apart read 0.961 for this light's scale of 1. On the same photosites they
+/// leave 0.994 with a scatter of 0.003 over seeds.
+#[test]
+fn a_dense_warm_population_keeps_the_scale() {
+    const UNITS_PER_ELECTRON: f32 = 1.0 / 65_536.0;
+    let size = USize2::new(1024, 1024);
+    let mut rng = TestRng::new(6);
+    let warm: Vec<f32> = (0..size.pixel_count())
+        .map(|_| {
+            if rng.next_f32() < 0.2 {
+                -10.0 * (1.0 - rng.next_f32()).libm_ln()
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let mut frame = |sky: f32, frames: f32| -> Vec<f32> {
+        warm.iter()
+            .map(|&excess| {
+                let level = sky + excess;
+                let noise = ((level + 9.0) / frames).sqrt();
+                (level + noise * rng.next_gaussian_f32()) * UNITS_PER_ELECTRON
+            })
+            .collect()
+    };
+    let mut dark = make_cfa(size, frame(0.0, 15.0), CfaType::Mono);
+    dark.metadata
+        .derived
+        .set_calibration(CalibrationState::BIAS);
+    let mut light = make_cfa(size, frame(100.0, 1.0), CfaType::Mono);
+    let masters = CalibrationMasters::from_images(
+        CalibrationSet {
+            dark: Some(dark),
+            ..CalibrationSet::default()
+        },
+        SigmaThreshold::DEFAULT,
+        &CancelToken::never(),
+    )
+    .unwrap();
+    let scale = masters.calibrate(&mut light).unwrap().dark.scale().unwrap();
+    assert!(
+        matches!(scale.source, DarkScaleSource::Fitted { .. }),
+        "{scale:?}"
+    );
+    assert!((scale.factor - 1.0).abs() < 0.01, "{scale:?}");
 }

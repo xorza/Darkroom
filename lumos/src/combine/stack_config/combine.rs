@@ -1,7 +1,9 @@
 //! [`Combine`]: how the samples at one pixel become one value, and its presets.
 
 use crate::combine::rejection::Rejection;
+use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::stack_config::small_n::SmallN;
+use crate::combine::stack_config::trail_growth::TrailGrowth;
 use crate::stack_product::quality_planes::QualityPlanes;
 
 /// How the samples at one pixel become one value.
@@ -18,10 +20,11 @@ pub enum Combine {
     /// The weighted mean of every sample.
     Mean,
     /// The weighted mean of the samples `rejection` keeps, or `small_n`'s fallback at a pixel
-    /// fewer frames reached.
+    /// fewer frames reached. With `trails`, a frame is left out around the trails cut from it too.
     RejectedMean {
         rejection: Rejection,
         small_n: Option<SmallN>,
+        trails: Option<TrailGrowth>,
     },
 }
 
@@ -31,6 +34,7 @@ impl Combine {
         Self::RejectedMean {
             rejection,
             small_n: rejection.small_n(),
+            trails: None,
         }
     }
 
@@ -39,21 +43,15 @@ impl Combine {
         Self::rejected(Rejection::sigma_clip(sigma))
     }
 
-    /// Winsorized sigma clipping, with no median fallback: it clips once, about a Huber estimate of
-    /// every sample. On ten clean samples at k = 3 it rejects 0.12% under the frames' noise floor
+    /// Winsorized sigma clipping, with the median below four samples: it clips once, about a Huber
+    /// estimate of every sample. On ten clean samples at k = 3 it rejects 0.12% under the frames' noise floor
     /// and 1.5% with none, against the Gaussian tail share of 0.27%.
     pub const fn winsorized(sigma: f32) -> Self {
         Self::rejected(Rejection::winsorized(sigma))
     }
 
-    /// Linear fit clipping (good for sky gradients), with the median below the frames its fit
-    /// needs.
-    pub const fn linear_fit(sigma: f32) -> Self {
-        Self::rejected(Rejection::linear_fit(sigma))
-    }
-
-    /// A trimmed mean, dropping `percent` of the samples from each end. A trim measures no spread,
-    /// so a small stack needs no median fallback.
+    /// A trimmed mean, dropping `percent` of the samples from each end, with the median below four
+    /// samples.
     pub const fn trim(percent: f32) -> Self {
         Self::rejected(Rejection::trim(percent))
     }
@@ -62,6 +60,30 @@ impl Combine {
     /// size.
     pub const fn gesd() -> Self {
         Self::rejected(Rejection::gesd())
+    }
+
+    /// Whether an outlier among a pixel's samples stays out of its value.
+    pub(crate) const fn clips(self) -> bool {
+        !matches!(self, Self::Mean)
+    }
+
+    /// Whether a sigma clip's band widens by what a pixel's neighbours show differently.
+    pub(crate) fn reads_structure(self) -> bool {
+        matches!(
+            self,
+            Self::RejectedMean {
+                rejection: Rejection::SigmaClip(SigmaClipConfig { structure, .. }),
+                ..
+            } if structure > 0.0
+        )
+    }
+
+    /// How a trail cut from a frame grows, when it does.
+    pub(crate) const fn trails(self) -> Option<TrailGrowth> {
+        match self {
+            Self::RejectedMean { trails, .. } => trails,
+            Self::Median | Self::Mean => None,
+        }
     }
 
     /// The planes of `requested` this combine can produce: inverse variance and dispersion belong

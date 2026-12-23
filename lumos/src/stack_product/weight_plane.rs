@@ -15,13 +15,16 @@ pub struct WeightPlane {
 /// What the frame weights a [`WeightPlane`] sums were: what the plane means, and its units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeightKind {
-    /// Unit weights: the plane counts the frames that formed a pixel (a drizzled frame by the
-    /// share of its drops) and carries no units.
+    /// Unit weights: the plane counts the frames that formed a pixel (a drizzle, the area of the
+    /// drops) and carries no units.
     Count,
     /// Each frame's inverse noise variance: the plane is the inverse variance of each mean pixel,
     /// in the image's units to the power −2 (see
     /// [`StackProduct::weight`](crate::StackProduct::weight) for a median pixel).
     InverseVariance,
+    /// Each frame's inverse noise variance over its FWHM relative to the reference's, in the same
+    /// units: what each mean pixel was divided by, and not its inverse variance.
+    PointSource,
 }
 
 impl WeightKind {
@@ -29,7 +32,7 @@ impl WeightKind {
     pub(crate) const fn units(self) -> WeightUnits {
         match self {
             Self::Count => WeightUnits::Unitless,
-            Self::InverseVariance => WeightUnits::InverseSquare,
+            Self::InverseVariance | Self::PointSource => WeightUnits::InverseSquare,
         }
     }
 }

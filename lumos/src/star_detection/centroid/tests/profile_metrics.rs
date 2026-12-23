@@ -11,15 +11,15 @@ use crate::star_detection::centroid::stamp::StampFit;
 /// the FWHM (the equal-area √(w₁w₂) for the Gaussian, 2α√(2^(1/β) − 1) for the Moffat) by no more
 /// than that, plus ½ε of the f32 it is reported in. Eccentricity √(1 − λ₂/λ₁) is ill-conditioned
 /// at 0: two variances each 2·[`EXACT_FIT`] off read as √(4·[`EXACT_FIT`]), 2.1e-3, and the
-/// elongated star's √0.75 moves by λ₂/λ₁ · 4·[`EXACT_FIT`] / (2e) = 6.5e-7.
+/// elongated star's √0.75 moves by λ₂/λ₁ · 4·[`EXACT_FIT`] / (2e) = 3.2e-6.
 ///
 /// The radius-7 stamp cuts the wide stars, which biases their moments (the Moffat by 16%) and not
 /// the fit, so where the moments disagree with the truth the reported FWHM is the fit's.
 #[test]
 fn fits_report_their_own_widths() {
-    /// [`EXACT_FIT_PX2`]'s relative counterpart on a width, scaled by `(A + B) / A` = 1.125 for the
+    /// `gaussian_fit`'s `EXACT` on a width, scaled by `(A + B) / A` = 1.125 for the
     /// sky under these stars.
-    const EXACT_FIT: f64 = 1e-6 * 1.125;
+    const EXACT_FIT: f64 = 5e-6 * 1.125;
     #[derive(Debug)]
     struct Case {
         name: &'static str,
@@ -280,7 +280,7 @@ fn inverse_variance_weights_downweight_bright_pixels() {
         pos: DVec2::splat(16.0),
         grid: &StampGrid::new(3),
         bg: bg as f32,
-        noise: Some(noise),
+        noise,
     })
     .expect("stamp at centre");
     let weights = fit.weights.expect("a noise model means a weighted fit");

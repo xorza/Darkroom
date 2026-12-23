@@ -6,8 +6,9 @@ use crate::image::cfa::color_raster::ColorRaster;
 use crate::image::cfa::mosaic::Mosaic;
 use common::USize2;
 
-/// Samples a slot's gain fit runs on, at most: a stratified 65 536 of its measured pixels.
-pub(crate) const SAMPLE_LIMIT: usize = 65_536;
+/// Samples a slot's fit runs on, at most: a stratified 262 144 of its measured pixels, which place
+/// a background to about a hundredth of the pixels' noise.
+pub(crate) const SAMPLE_LIMIT: usize = 1 << 18;
 
 /// One slot's stratified sample over every pixel of its frames: up to [`SAMPLE_LIMIT`] pixel
 /// indices, ascending and evenly spread by rank over the slot's pixels — a channel's every pixel,

@@ -5,9 +5,11 @@ use glam::DVec2;
 use crate::math::lm_controller::{LmController, LmFit, LmProblem, NormalEquations};
 use crate::math::pixel_quadrature::PixelQuadrature;
 
-/// How closely a profile fit integrates its model over each pixel, relative to the amplitude: half
-/// an ulp of the f32 samples it is fit to.
-pub(super) const PIXEL_MEAN_TOLERANCE: f64 = 1.0 / (1u64 << 25) as f64;
+/// How closely a profile fit integrates its model over each pixel, relative to the amplitude: a
+/// fortieth of the photon noise at the peak of a star that fills a 50 000 e⁻ well, `1/√50000` =
+/// 0.45 %, so no star's noise resolves it. It moves a centre by under 2e-4 px, against the 2e-3 px
+/// such a star's noise does.
+pub(super) const PIXEL_MEAN_TOLERANCE: f64 = 1e-4;
 
 /// Whether a profile fit's centre landed somewhere its caller can use: finite, and within
 /// `stamp_radius` of where the fit started. The shape is each model's own to judge, against the
@@ -20,17 +22,6 @@ pub(super) const PIXEL_MEAN_TOLERANCE: f64 = 1.0 / (1u64 << 25) as f64;
 /// A rejected fit is not an error: the star keeps its windowed centroid.
 pub(super) fn fit_is_plausible(result_pos: DVec2, input_pos: DVec2, stamp_radius: usize) -> bool {
     result_pos.is_finite() && (result_pos - input_pos).abs().max_element() <= stamp_radius as f64
-}
-
-/// The position σ of a profile fit whose first two parameters are the centre: `(JᵀWJ)⁻¹·χ²/(n − p)`
-/// per axis, which holds when the weights are right up to a common scale, and `√((σ_x² + σ_y²)/2)`
-/// of them. `None` when the Hessian at the solution is singular or the stamp holds no more
-/// samples than parameters.
-pub(super) fn pos_sigma<const N: usize>(fit: &LmFit<N>, samples: usize) -> Option<f64> {
-    let inverse = fit.inverse_hessian_diagonal?;
-    let freedom = samples.checked_sub(N).filter(|&freedom| freedom > 0)?;
-    let scale = fit.chi2 / freedom as f64;
-    Some(((inverse[0] + inverse[1]) * scale / 2.0).sqrt())
 }
 
 /// The samples a model is fit against, with optional per-pixel inverse-variance weights (`None` ≡
@@ -46,10 +37,8 @@ pub(super) struct FitData<'a> {
 impl<'a> FitData<'a> {
     pub(super) const fn new(xyz: [&'a [f64]; 3], weights: Option<&'a [f64]>) -> Self {
         let [x, y, z] = xyz;
-        debug_assert!(
-            x.len() == y.len() && y.len() == z.len(),
-            "x, y and z are indexed in lockstep"
-        );
+        debug_assert!(x.len() == y.len(), "x and y are indexed in lockstep");
+        debug_assert!(y.len() == z.len(), "y and z are indexed in lockstep");
         if let Some(weights) = weights {
             debug_assert!(weights.len() == x.len(), "one weight per sample");
         }
@@ -60,8 +49,6 @@ impl<'a> FitData<'a> {
 /// A profile model that can be fit with L-M optimization, as the profile integrated over each
 /// pixel by its [`PixelQuadrature`].
 pub(super) trait LmModel<const N: usize>: std::fmt::Debug {
-    fn point(&self, x: f64, y: f64, params: &[f64; N]) -> f64;
-
     fn quadrature(&self) -> &PixelQuadrature;
 
     fn integrate_at(&mut self, order: usize);
@@ -69,11 +56,6 @@ pub(super) trait LmModel<const N: usize>: std::fmt::Debug {
     /// The smallest order that integrates the profile at `params` over a pixel within
     /// [`PIXEL_MEAN_TOLERANCE`] of its amplitude.
     fn sufficient_order(&self, params: &[f64; N]) -> usize;
-
-    fn evaluate(&self, x: f64, y: f64, params: &[f64; N]) -> f64 {
-        self.quadrature()
-            .integrate(x, y, |x, y| self.point(x, y, params))
-    }
 
     fn constrain(&self, params: &mut [f64; N]);
 
@@ -89,6 +71,9 @@ pub(super) trait LmModel<const N: usize>: std::fmt::Debug {
     /// χ² over `data`, the (weighted) sum of squared residuals, from the same residuals as
     /// [`Self::batch_build_normal_equations`].
     fn batch_compute_chi2(&self, data: FitData<'_>, params: &[f64; N]) -> f64;
+
+    /// The model at each sample of `data`, whose values and weights are not read, into `out`.
+    fn batch_evaluate(&self, data: FitData<'_>, params: &[f64; N], out: &mut [f64]);
 
     /// Fit this model to `data` from `initial_params`; `None` when the fit does not converge.
     fn fit(&self, data: FitData<'_>, initial_params: [f64; N]) -> Option<LmFit<N>>
@@ -150,6 +135,13 @@ pub(crate) mod internals {
     /// A model's scalar value and Jacobian row: the definition each model's vector lanes mirror,
     /// and the reference the batch kernels are tested against.
     pub(crate) trait ModelJacobian<const N: usize>: LmModel<N> {
+        fn point(&self, x: f64, y: f64, params: &[f64; N]) -> f64;
+
+        fn evaluate(&self, x: f64, y: f64, params: &[f64; N]) -> f64 {
+            self.quadrature()
+                .integrate(x, y, |x, y| self.point(x, y, params))
+        }
+
         fn point_and_jacobian(&self, x: f64, y: f64, params: &[f64; N]) -> ModelSample<N>;
 
         fn evaluate_and_jacobian(&self, x: f64, y: f64, params: &[f64; N]) -> ModelSample<N> {
@@ -211,7 +203,7 @@ pub(crate) mod internals {
     }
 
     impl ModelStamp {
-        pub(crate) fn of<M: LmModel<N>, const N: usize>(
+        pub(crate) fn of<M: ModelJacobian<N>, const N: usize>(
             model: &M,
             size: usize,
             params: &[f64; N],
@@ -313,6 +305,16 @@ pub(crate) mod internals {
             reference.chi2,
             magnitude.chi2,
         );
+        let mut values = vec![f64::NAN; stamp.x.len()];
+        model.batch_evaluate(stamp.data(), params, &mut values);
+        for ((&x, &y), &value) in stamp.x.iter().zip(&stamp.y).zip(&values) {
+            // The two integrate the same nodes in another order: a few ulps.
+            let expected = model.evaluate(x, y, params);
+            assert!(
+                (value - expected).abs() <= 16.0 * f64::EPSILON * expected.abs(),
+                "the model at ({x}, {y}): {value} vs {expected}"
+            );
+        }
         for w in [1.0, 2.0] {
             let weights = vec![w; stamp.x.len()];
             let weighted = FitData::new([&stamp.x, &stamp.y, &stamp.z], Some(&weights));

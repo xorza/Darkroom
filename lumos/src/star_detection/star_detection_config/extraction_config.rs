@@ -58,7 +58,9 @@ pub struct ExtractionConfig {
     /// Moffat β 2.5 star of FWHM 6 passes 500 pixels near a peak SNR of 455 — so a bound drops the
     /// brightest stars whole, where deblending already splits a crowded group.
     pub max_area: Option<usize>,
-    /// Rejected border width in pixels.
+    /// The width of the frame's border no star's peak may lie in, in pixels. At the default of 0 the
+    /// measurement alone decides: a star needs its whole stamp, 1.75 FWHM about its centre, in the
+    /// frame.
     pub edge_margin: usize,
 }
 
@@ -73,7 +75,7 @@ impl Default for ExtractionConfig {
             deblend_min_separation: 3,
             min_area: 5,
             max_area: None,
-            edge_margin: 10,
+            edge_margin: 0,
         }
     }
 }

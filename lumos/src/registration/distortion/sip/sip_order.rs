@@ -2,10 +2,9 @@
 
 /// The highest total power of a SIP polynomial's terms. Order 2 handles barrel and pincushion
 /// distortion, order 3 a mustache.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SipOrder {
     Two = 2,
-    #[default]
     Three,
     Four,
     Five,
@@ -33,6 +32,13 @@ const TERMS: [(usize, usize); SipOrder::Five.term_count()] = {
 };
 
 impl SipOrder {
+    const ALL: [Self; 4] = [Self::Two, Self::Three, Self::Four, Self::Five];
+
+    /// Every order from the lowest to this one.
+    pub(crate) fn up_to(self) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(move |&order| order <= self)
+    }
+
     pub const fn get(self) -> usize {
         self as usize
     }
@@ -62,12 +68,9 @@ mod tests {
     /// Each order holds every term up to it and no other: 3, 7, 12 and 18 of them.
     #[test]
     fn each_order_holds_its_terms_by_total_power() {
-        let orders = [
-            SipOrder::Two,
-            SipOrder::Three,
-            SipOrder::Four,
-            SipOrder::Five,
-        ];
+        let orders = SipOrder::ALL;
+        assert_eq!(SipOrder::Two.up_to().collect::<Vec<_>>(), orders[..1]);
+        assert_eq!(SipOrder::Five.up_to().collect::<Vec<_>>(), orders);
         assert_eq!(orders.map(SipOrder::term_count), [3, 7, 12, 18]);
         for order in orders {
             let terms = order.terms();

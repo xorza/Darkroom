@@ -26,7 +26,11 @@ impl PointNormalization {
 
     pub(crate) fn new(center: DVec2, scale: f64) -> Self {
         debug_assert!(
-            scale.is_finite() && scale > 0.0,
+            scale.is_finite(),
+            "a normalization scale is finite and positive, got {scale}"
+        );
+        debug_assert!(
+            scale > 0.0,
             "a normalization scale is finite and positive, got {scale}"
         );
         Self { center, scale }

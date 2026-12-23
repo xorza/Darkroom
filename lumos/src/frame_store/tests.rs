@@ -10,6 +10,7 @@ use imaginarium::PlanarImage;
 
 use crate::image::cfa::mosaic_plane::MosaicPlane;
 
+use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::frame_read::frame_gate::FrameGate;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
@@ -82,7 +83,7 @@ fn a_parked_image_reads_back_and_leaves_no_file() {
         .flag_counts()
         .expect("the mask is spilled with the planes");
     assert_eq!(counts.count(QualityFlags::NO_DATA), 2);
-    let read: LinearImage = masked.into_image(());
+    let read: LinearImage = masked.to_image(());
     let nulls = read.flags().unwrap();
     assert_eq!(nulls.counts(), image.flags().unwrap().counts());
     assert_eq!(
@@ -91,7 +92,7 @@ fn a_parked_image_reads_back_and_leaves_no_file() {
             .collect::<Vec<_>>(),
         [false, true, false, false, false, true]
     );
-    drop((stored, read));
+    drop((stored, masked, read));
     assert_eq!(dir.entry_count(), 0, "a parked plane outlived its frame");
 }
 
@@ -156,7 +157,7 @@ fn light_frame_keeps_quality_with_its_planes() {
         &[1.0, 0.5, 0.25, 0.0]
     );
     assert_eq!(
-        frame.quality.confidence(0).unwrap().chunk(0..4),
+        frame.quality.confidence().unwrap().chunk(0..4),
         &[4.0, 3.0, 2.0, 0.0]
     );
     assert_eq!(frame.admitted.stats.medians[0], 2.5);
@@ -181,11 +182,9 @@ fn an_unwarped_frames_nulls_become_the_pair_the_combine_gates_on() {
     let quality = FrameQuality::<Buffer2<f32>>::for_unwarped(image.flag_counts());
     assert_eq!(quality.mask(), Some(QualityFlags::NO_DATA));
     let frame = StoredFrame::from_memory(image.clone(), quality, Admitted::measure(&image));
-    let gate = FrameGate::of(&frame, 0, 0..4);
+    let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&frame, 0..4));
     assert_eq!(
-        (0..4)
-            .map(|idx| gate.sample(idx).map(|sample| sample.confidence))
-            .collect::<Vec<_>>(),
+        (0..4).map(|idx| gate.confidence(idx)).collect::<Vec<_>>(),
         [Some(1.0), Some(1.0), None, Some(1.0)]
     );
 }
@@ -456,6 +455,14 @@ fn spill_names_are_stable_per_source_and_key_and_share_one_stem() {
             path,
             CacheKey {
                 options: linear.options ^ 1,
+                ..linear
+            },
+        ),
+        FrameSpill::cached(
+            cache_dir,
+            path,
+            CacheKey {
+                sample_limit: linear.sample_limit + 1,
                 ..linear
             },
         ),

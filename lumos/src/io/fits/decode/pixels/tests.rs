@@ -202,9 +202,30 @@ fn the_integer_step_is_the_shared_trailing_zeros() {
     let shifted = SampleScan {
         raw_bits: 0b1_0000 | 0b11_0000 | 0b1111_1111_0000,
         maximum: 1.0,
+        at_maximum: 1,
     };
     assert_eq!(shifted.integer_step(0.5), 8.0);
     assert_eq!(SampleScan::EMPTY.integer_step(2.0), 2.0);
+}
+
+/// Two chunks' maxima merge to the larger with its own count, and to both counts where they are
+/// one value.
+#[test]
+fn merged_scans_count_the_samples_at_the_joint_maximum() {
+    let scan = |maximum, at_maximum| SampleScan {
+        raw_bits: 0,
+        maximum,
+        at_maximum,
+    };
+    assert_eq!(scan(0.5, 3).merge(scan(0.5, 4)), scan(0.5, 7));
+    assert_eq!(scan(0.5, 3).merge(scan(0.75, 4)), scan(0.75, 4));
+    assert_eq!(scan(0.5, 3).merge(scan(0.25, 4)), scan(0.5, 3));
+    assert_eq!(SampleScan::EMPTY.merge(scan(-0.5, 2)), scan(-0.5, 2));
+    let Converted { scan, .. } = convert(FitsView::I16(&[4, 9, 2, 9, 9]), IDENTITY, 1.0);
+    assert_eq!((scan.scan.maximum, scan.scan.at_maximum), (9.0, 3));
+    let floats = [1.0, f32::INFINITY, 2.0, f32::NAN, 2.0];
+    let Converted { scan, .. } = convert(FitsView::F32(&floats), IDENTITY, 1.0);
+    assert_eq!((scan.scan.maximum, scan.scan.at_maximum), (2.0, 2));
 }
 
 #[test]

@@ -274,9 +274,10 @@ impl Strip {
         reason = "a strip's rows live in the plane its pointer reaches; the caller keeps them apart"
     )]
     unsafe fn row(&self, y: usize) -> &mut [u8] {
-        debug_assert!(y < self.size.height && self.columns.end <= self.size.width);
+        debug_assert!(y < self.size.height);
+        debug_assert!(self.columns.end <= self.size.width);
         // SAFETY: the caller upholds this function's contract; `y` and the columns lie inside the
-        // plane, as the assert above checks in a debug build.
+        // plane, as the asserts above check in a debug build.
         unsafe {
             slice::from_raw_parts_mut(
                 self.plane
@@ -440,7 +441,9 @@ impl WindowParts {
     /// A window inside one block is a prefix if it starts at the block's start, a suffix if it
     /// ends at its clipped end.
     fn of(Span { first, last }: Span, block: usize, len: usize) -> Self {
-        debug_assert!(last >= first && last - first < block && last < len);
+        debug_assert!(last >= first);
+        debug_assert!(last - first < block);
+        debug_assert!(last < len);
         if first / block != last / block {
             return Self::Both {
                 suffix: first,

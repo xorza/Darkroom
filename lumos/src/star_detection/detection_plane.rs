@@ -2,6 +2,7 @@
 
 use common::Buffer2;
 
+use crate::bg_mesh::mesh_workspace::MeshParams;
 use crate::bit_buffer2::BitBuffer2;
 use crate::image::masked_plane::MaskedPlane;
 use crate::scratch_pool::Pooled;
@@ -37,6 +38,25 @@ pub(crate) struct PlaneSpec<'a> {
     pub(crate) mask: Option<&'a BitBuffer2>,
     /// The mesh the noise is measured by.
     pub(crate) bg: &'a BgConfig,
+    /// The σ of the quantization of the plane before its filters, 0 where nothing states one: the
+    /// floor of its noise.
+    pub(crate) quantization_sigma: f32,
+}
+
+impl PlaneSpec<'_> {
+    /// The mesh the plane is measured by before its filters.
+    pub(super) const fn unfiltered_mesh(&self) -> MeshParams {
+        self.bg.mesh_params(self.quantization_sigma)
+    }
+
+    /// The mesh the filtered plane is measured by. A matched filter averages the steps away with
+    /// the noise, so their σ floors the plane it leaves unfiltered alone.
+    const fn filtered_mesh(&self) -> MeshParams {
+        match self.matched {
+            None => self.unfiltered_mesh(),
+            Some(_) => self.bg.mesh_params(0.0),
+        }
+    }
 }
 
 impl DetectionPlane {
@@ -58,7 +78,7 @@ impl DetectionPlane {
                 pixels: &values,
                 mask: spec.mask,
             },
-            spec.bg,
+            spec.filtered_mesh(),
             &resources.surfaces,
             &mut resources.bg,
         );

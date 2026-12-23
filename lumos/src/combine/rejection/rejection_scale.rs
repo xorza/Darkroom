@@ -3,8 +3,10 @@
 /// The unit a sigma clip measures a sample's distance from the median in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RejectionScale {
-    /// The spread of the samples — the MAD on the first pass, then a fit to their ranks among every
-    /// sample — raised to the frames' noise model at the median.
+    /// Each sample's own noise model at the median, times what the samples scatter beyond their
+    /// models where that is more than 1: the MAD on the first pass, then a fit to their ranks among
+    /// every sample. A precise frame is held to its own noise and not to the set's, and a model
+    /// that states too little noise does not cut good samples.
     #[default]
     Robust,
     /// Each sample's own CCD noise model at the median, as IRAF `imcombine reject=ccdclip` does: a

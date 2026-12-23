@@ -298,9 +298,14 @@ fn config_invalid_parameters_return_exact_errors() {
             0.0,
         ),
         (
-            configured(|config| config.filter.max_eccentricity = 1.5),
-            "max_eccentricity",
+            configured(|config| config.filter.eccentricity_floor = 1.5),
+            "eccentricity_floor",
             1.5,
+        ),
+        (
+            configured(|config| config.filter.max_eccentricity_deviation = Some(0.0)),
+            "max_eccentricity_deviation",
+            0.0,
         ),
         (
             configured(|config| config.filter.max_sharpness = 0.0),
@@ -371,7 +376,7 @@ fn a_bound_that_is_another_config_value_is_reported_with_it() {
 #[test]
 fn config_rejects_non_finite_float_parameters() {
     type Field = (&'static str, fn(&mut StarDetectionConfig, f32));
-    let fields: [Field; 16] = [
+    let fields: [Field; 17] = [
         ("sigma_threshold", |c, v| c.extraction.sigma_threshold = v),
         ("psf_axis_ratio", |c, v| c.fwhm.psf_axis_ratio = v),
         ("psf_angle", |c, v| c.fwhm.psf_angle = v),
@@ -394,7 +399,10 @@ fn config_rejects_non_finite_float_parameters() {
             };
         }),
         ("min_snr", |c, v| c.filter.min_snr = v),
-        ("max_eccentricity", |c, v| c.filter.max_eccentricity = v),
+        ("eccentricity_floor", |c, v| c.filter.eccentricity_floor = v),
+        ("max_eccentricity_deviation", |c, v| {
+            c.filter.max_eccentricity_deviation = Some(v);
+        }),
         ("max_sharpness", |c, v| c.filter.max_sharpness = v),
         ("max_roundness", |c, v| c.filter.max_roundness = v),
         ("max_fwhm_deviation", |c, v| {

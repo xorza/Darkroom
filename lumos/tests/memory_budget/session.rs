@@ -103,7 +103,7 @@ impl Session {
     pub(crate) fn ingest(&self, budget: Budget) -> IngestConfig {
         let mut ingest = IngestConfig::with_cache_dir(self.scratch.join("cache"));
         ingest.memory_override = Some(budget.memory_override());
-        ingest.decode.fits.float_scale = FitsFloatScale::Normalized;
+        ingest.decode.fits.float_scale = FitsFloatScale::Normalized { unit: None };
         ingest
     }
 

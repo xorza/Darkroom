@@ -3,6 +3,7 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
+use crate::image_ops::color_calibration::color_balance::ColorBalance;
 use crate::image_ops::color_calibration::neutralize_bg::NeutralizeBg;
 use crate::image_ops::color_calibration::scnr::Scnr;
 use crate::image_ops::denoise::Denoise;
@@ -44,10 +45,11 @@ fn every_op_drops_the_noise_of_the_samples_it_changed() {
             bg: [BgSplit::of_sigma(0.01); 3],
             sky: [0.1, 0.15, 0.2],
             quantization_sigma: Some(1.0 / 65_536.0),
+            photosite_shares: [0.25, 0.5, 0.25],
         }));
         image
     };
-    let ops: [(&str, Op); 7] = [
+    let ops: [(&str, Op); 8] = [
         ("stretch", |image| Stretch::default().apply(image)),
         ("denoise", |image| Denoise::default().apply(image)),
         ("background extraction", |image| {
@@ -61,6 +63,14 @@ fn every_op_drops_the_noise_of_the_samples_it_changed() {
             LocalContrast::default().apply(image)
         }),
         ("hdr", |image| Hdr::default().apply(image)),
+        ("color balance", |image| {
+            ColorBalance::Gains {
+                red: 2.0,
+                green: 1.0,
+                blue: 1.5,
+            }
+            .apply(image)
+        }),
         ("neutralize background", |image| NeutralizeBg.apply(image)),
         ("scnr", |image| Scnr::default().apply(image)),
     ];
@@ -104,6 +114,16 @@ fn every_op_apply_rejects_an_invalid_config() {
                 ..Default::default()
             }
             .apply(image)
+        });
+    }
+    for (field, gains) in [
+        ("color balance red", [0.0, 1.0, 1.0]),
+        ("color balance green", [1.0, -1.0, 1.0]),
+        ("color balance blue", [1.0, 1.0, f32::NAN]),
+    ] {
+        rejects(field, |image| {
+            let [red, green, blue] = gains;
+            ColorBalance::Gains { red, green, blue }.apply(image)
         });
     }
     rejects("SCNR strength", |image| {

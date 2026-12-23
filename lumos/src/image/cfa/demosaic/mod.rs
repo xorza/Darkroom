@@ -2,6 +2,7 @@
 //!
 //! RCD on a Bayer mosaic (RGGB, BGGR, GRBG, GBRG), Markesteijn on a Fujifilm X-Trans one.
 
+pub(crate) mod balance;
 pub(crate) mod bayer;
 pub(crate) mod mosaic_view;
 pub(crate) mod tiled;
@@ -13,6 +14,7 @@ use imaginarium::{ChannelLayout, PlanarDesc, PlanarImage};
 use crate::error::Cancelled;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
+use crate::image::cfa::demosaic::balance::Balance;
 use crate::image::cfa::demosaic::bayer::rcd;
 use crate::image::cfa::demosaic::mosaic_view::MosaicView;
 use crate::image::cfa::demosaic::xtrans::markesteijn;
@@ -20,6 +22,7 @@ use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::image::metadata::image_provenance::DemosaicProvenance;
+use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::memory::footprint::Footprint;
 
 /// The demosaic of a sensor's frame: none on mono, RCD on a Bayer mosaic, and Markesteijn with its
@@ -44,21 +47,32 @@ impl Demosaic {
     }
 
     /// `data`, the mosaic, as the planes of its demosaic, its colors balanced by `gains` relative
-    /// to green as the kernels read them and the balance taken back out as they write.
+    /// to green as the kernels read them and the balance taken back out as they write. RCD, which
+    /// divides by low-passed samples, reads them raised clear of zero too, by `noise`, the
+    /// mosaic's: at a sky of zero green came out 20 % noisier than from one of 2σ, with single pixels
+    /// 14σ off.
     pub(crate) fn run(
         self,
         data: Buffer2<f32>,
         gains: [f32; 3],
+        noise: Option<&MosaicNoise>,
         cancel: &CancelToken,
     ) -> Result<PlanarImage, Cancelled> {
         let desc = PlanarDesc::new(data.size(), ChannelLayout::Rgb);
         let planes = match self {
             Self::None => return Ok(PlanarImage::new_mono(data)),
             Self::Rcd(pattern) => {
-                rcd::demosaic(&MosaicView::new(&data, pattern).with_gains(gains), cancel)?
+                let balance = noise.map_or_else(
+                    || Balance::of_gains(gains),
+                    |noise| Balance::raised(gains, noise),
+                );
+                rcd::demosaic(
+                    &MosaicView::new(&data, pattern).with_balance(balance),
+                    cancel,
+                )?
             }
             Self::Markesteijn { pattern, passes } => markesteijn::demosaic(
-                &MosaicView::new(&data, pattern).with_gains(gains),
+                &MosaicView::new(&data, pattern).with_balance(Balance::of_gains(gains)),
                 passes,
                 cancel,
             )?,
@@ -84,6 +98,26 @@ impl Demosaic {
                 passes: MarkesteijnPasses::Three,
                 ..
             } => 16,
+        }
+    }
+
+    /// How far the demosaic carries a photosite's bound, one that reads near the light and not
+    /// nothing of it: past this a clipped photosite moves a pixel by under a tenth of its own noise,
+    /// where [`Self::support`] bounds the reach of any value. Flagged further out, a frame whose
+    /// star clips would leave the stack where it is sound
+    /// (`a_clipped_star_moves_nothing_past_the_bounds_reach`).
+    pub(crate) const fn bound_reach(self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Rcd(_) => 5,
+            Self::Markesteijn {
+                passes: MarkesteijnPasses::One,
+                ..
+            } => 6,
+            Self::Markesteijn {
+                passes: MarkesteijnPasses::Three,
+                ..
+            } => 8,
         }
     }
 

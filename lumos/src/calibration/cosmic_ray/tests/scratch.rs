@@ -1,93 +1,36 @@
-//! The cosmic-ray scratch the pipeline's decode budget charges, against what the detectors
-//! allocate; that a run holds no more than its budget is the `memory_budget` integration test's.
+//! The cosmic-ray scratch the pipeline's decode budget charges, against what the detector
+//! allocates; that a run holds no more than its budget is the `memory_budget` integration test's.
 
-use common::Buffer2;
+use common::USize2;
 
-use crate::bit_buffer2::BitBuffer2;
 use crate::calibration::cosmic_ray;
-use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
-use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
-use crate::calibration::cosmic_ray::masks::internals::new_cr_mask;
-use crate::calibration::cosmic_ray::mono::MONO_SCRATCH_PLANES;
-use crate::calibration::cosmic_ray::mono::internals::mono_scratch_floats;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
-use crate::internals::cfa::cfa_from_plane;
-use common::USize2;
-use glam::USizeVec2;
 
-/// Cosmic-ray detection holds three full-frame masks at its peak, one bit per pixel each. As
-/// `Vec<bool>` that is 108 MiB on a 6144² mono frame against 13.5 MiB packed: enough to decide
-/// whether a stack fits its budget, and invisible to correctness tests on small frames.
+/// What the decode budget charges for a cosmic-ray pass: masks of the frame, one bit a pixel, and
+/// each worker's figures over a band of 32 rows and the rows its hits reach. A mask row pads to 128
+/// bits, two words, so a 64 × 64 mask is 1024 B; the detector holds two, and two say what is kept
+/// out: 4096 B. A mono band reaches 4 rows either way, 40 in all: three planes of 40 × 64 `f32`,
+/// 30 720 B, two `bool`s for each of its 8 blocks a row, 640 B, and a row of 256 B: 31 616 B. A
+/// mosaic's reaches 8, 48 rows: 36 864 + 768 + 256 = 37 888 B. Two workers and the thread outside the
+/// pool hold three. A frame shorter than a band holds its own rows: 8 of 8 pixels are 768 + 16 + 32 =
+/// 816 B, over masks of 8 rows of 16 B. No plane is of the frame's size: a 6144² frame's masks and
+/// eleven bands are 56 MiB, where one `f32` plane is 144.
 #[test]
-fn cosmic_ray_masks_stay_one_bit_per_pixel() {
-    for side in [1024usize, 6144] {
-        let size = USize2::new(side, side);
-        let pixels = size.pixel_count();
-        let packed = BitBuffer2::heap_bytes(new_cr_mask(size).size());
-
-        assert_eq!(
-            packed,
-            pixels / 8,
-            "{side}²: {packed} B is not one bit per pixel"
-        );
-        assert_eq!(
-            pixels * size_of::<bool>() / packed,
-            8,
-            "{side}²: packing should be 8x"
-        );
-    }
-}
-
-/// The mono detector's `f32` scratch is five frame-sized planes whatever `max_iterations` is: it
-/// is allocated on the first iteration and reused by the rest. This dwarfs the masks above: 720
-/// MiB on a 6144² frame against their 13.5 MiB, and a plane added back costs 144 MiB a piece.
-#[test]
-fn cosmic_ray_float_scratch_is_five_frame_planes() {
-    let size = USize2::new(64, 64);
-    let mut data = Buffer2::new_filled(size, 0.05f32);
-    data[size.idx_of(USizeVec2::new(32, 32))] = 0.95;
-
-    // The spike has to be flagged, or the measurement below would come from a detect-only first
-    // pass that never reaches `PixelRepair::apply`'s snapshot buffer.
-    let repaired = CosmicRayDetector::new()
-        .reject(
-            &mut cfa_from_plane(data.clone(), CfaType::Mono),
-            &CosmicRayConfig::default(),
-        )
-        .unwrap();
-    assert_eq!(repaired, 1, "the fixture must in-paint something");
-
-    let floats = mono_scratch_floats(&mut data, &CosmicRayConfig::default());
-    assert_eq!(
-        floats,
-        MONO_SCRATCH_PLANES * size.pixel_count(),
-        "one plane each, exactly — no stage grew a buffer past the frame"
-    );
-}
-
-/// What the decode budget charges for a cosmic-ray pass, from the planes above and the masks. A
-/// mask row pads to 128 bits, two words, so a 64×64 mask is 1024 B. Mono: 5 planes of 4096 px =
-/// 81 920 B, the detector's three masks, 3072 B, and the pass's two of kept-out pixels, 2048 B.
-/// Bayer runs on its 32×32 phases: the phase plane, 4096 B, and the mono scratch over it, 20 480 B
-/// plus three 512 B masks; two more 512 B masks for the phase's kept-out pixels; the 1024 B mask
-/// of the mosaic's repairs; and the pass's two frame masks. A frame too small to scan holds the
-/// three masks building the kept-out pixels takes, more than the detector's empty mask of repairs
-/// and the pass's two: 2 rows of 16 B each at 2×2, 4 at 4×4.
-#[test]
-fn cosmic_ray_heap_bytes_count_planes_and_masks() {
+fn cosmic_ray_heap_bytes_count_masks_and_bands() {
     let bayer = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
-    for (cfa, side, expected) in [
-        (CfaType::Mono, 64, 81_920 + 3_072 + 2_048),
-        (bayer, 64, 4_096 + 20_480 + 1_536 + 1_024 + 1_024 + 2_048),
-        (CfaType::Mono, 2, 3 * 2 * 16),
-        (bayer, 4, 3 * 4 * 16),
+    for (cfa, side, workers, expected) in [
+        (CfaType::Mono, 64, 2, 4_096 + 3 * 31_616),
+        (bayer, 64, 2, 4_096 + 3 * 37_888),
+        (CfaType::Mono, 8, 1, 4 * 8 * 16 + 2 * 816),
     ] {
         assert_eq!(
-            cosmic_ray::heap_bytes(&cfa, USize2::new(side, side)),
+            cosmic_ray::heap_bytes(&cfa, USize2::new(side, side), workers),
             Ok(expected),
             "{cfa:?} {side}²"
         );
     }
+    let frame = cosmic_ray::heap_bytes(&bayer, USize2::new(6144, 6144), 10).unwrap();
+    assert_eq!(frame >> 20, 56);
 }

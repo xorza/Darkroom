@@ -1,4 +1,4 @@
-use common::Buffer2;
+use common::{Buffer2, USize2};
 
 use crate::calibration::cosmic_ray::noise_model::*;
 use crate::image::cfa::cfa_type::CfaType;
@@ -47,6 +47,7 @@ fn a_pixel_reads_its_mesh_and_its_flat_gain() {
         },
         &CfaType::Mono,
         8,
+        0.0,
     );
     let gain = FlatGain::of_divisor(
         &Buffer2::new((16, 16), vec![0.5; 256]),
