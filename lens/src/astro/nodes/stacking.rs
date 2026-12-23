@@ -6,8 +6,8 @@ use std::path::Path;
 use common::ErrorChain;
 use lumos::{
     AlignStackConfig, AlignStackResult, CalibratedLights, CalibrationMasters, CalibrationReport,
-    DrizzleConfig, DrizzleSampling, DrizzleScale, DropShape, FrameRegistration, LinearImage,
-    Pixfrac, ProgressMonitor, QualityPlanes, Reference,
+    CosmicRayConfig, DrizzleConfig, DrizzleSampling, DrizzleScale, DropShape, FrameRegistration,
+    LinearImage, Pixfrac, ProgressMonitor, QualityPlanes, Reference,
 };
 use scenarium::async_lambda;
 use scenarium::{
@@ -31,6 +31,9 @@ const REFERENCE: usize = 5;
 /// The inputs the drizzle's scale and drop size arrive on.
 const DRIZZLE_SCALE: usize = 7;
 const DROP_SIZE: usize = 8;
+
+/// The input that asks for the cosmic-ray pass.
+const COSMIC_RAYS: usize = 9;
 
 /// The output the drizzled image leaves by.
 const DRIZZLED: usize = 3;
@@ -207,7 +210,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 cancel = ctx.cancel_flag(),
                 quality = quality(demand),
             } => {
-                debug_assert_eq!(inputs.len(), 9);
+                debug_assert_eq!(inputs.len(), 10);
                 debug_assert_eq!(outputs.len(), 4);
 
                 let lights = mem::take(&mut inputs[0])
@@ -219,6 +222,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 let reference = reference(&inputs[REFERENCE])?;
                 let drizzle = drizzle(demand, &inputs[DRIZZLE_SCALE], &inputs[DROP_SIZE])?;
                 let ingest = SensorChoice::of(&inputs[6]).ingest();
+                let cosmic_ray = inputs[COSMIC_RAYS].required_bool().then(CosmicRayConfig::default);
                 let config = AlignStackConfig {
                     detection: DetectionPreset::resolve(&inputs[2]),
                     registration: RegistrationPreset::resolve(&inputs[3]),
@@ -237,7 +241,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                         CalibratedLights {
                             paths: &lights,
                             masters,
-                            cosmic_ray: None,
+                            cosmic_ray: cosmic_ray.as_ref(),
                         },
                         &ingest,
                         ProgressMonitor::from(cancel),
@@ -326,6 +330,15 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 )
                 .default(Pixfrac::DEFAULT.get())
                 .float_span(FloatSpan::between(0.1, 1.0)),
+        )
+        .input(
+            10,
+            InputDecl::required("Remove Cosmic Rays", DataType::Bool)
+                .description(
+                    "Repair cosmic rays in each light before it is stacked: for a few lights, \
+                     where the stack has too little to tell a hit by. Not for an X-Trans sensor.",
+                )
+                .default(false),
         )
         .output(
             1,

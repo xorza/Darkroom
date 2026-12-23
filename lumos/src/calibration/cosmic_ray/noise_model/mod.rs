@@ -1,11 +1,8 @@
 //! The noise model one cosmic-ray pass thresholds against, resolved for its frame.
 
-use common::USize2;
-
 use crate::bg_mesh::color_mesh::{ColorMesh, LocalBg};
 use crate::calibration::cosmic_ray::cosmic_ray_config::NoiseEstimation;
 use crate::calibration::cosmic_ray::error::CosmicRayError;
-use crate::image::cfa::bayer_phase::BayerPhase;
 use crate::image::flat_gain::FlatGain;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::sample_domain::Pedestal;
@@ -55,6 +52,7 @@ impl NoiseModel {
     /// The level of zero signal in `metadata`'s frame, in its sample units: a kept pedestal over
     /// the domain's scale; 0 for a removed one, a bias-calibrated frame or one of no declared
     /// domain.
+    ///
     /// # Errors
     ///
     /// [`CosmicRayError::UnknownPedestal`] for an undeclared pedestal no bias removed.
@@ -120,40 +118,6 @@ impl PixelBgs<'_> {
             flat_gain: self
                 .flat_gain
                 .map_or(1.0, |gain| gain.at(color, pos.x as f32, pos.y as f32)),
-        }
-    }
-}
-
-/// Where a detection reads each pixel's background, by flat index into the plane it scans: a whole
-/// plane of the mesh's color 0, or one Bayer phase of a mosaic.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum PixelBgSource<'a> {
-    Plane {
-        bgs: PixelBgs<'a>,
-        size: USize2,
-    },
-    Phase {
-        bgs: PixelBgs<'a>,
-        color: usize,
-        phase: BayerPhase,
-        size: USize2,
-    },
-    #[cfg(test)]
-    Flat(PixelBg),
-}
-
-impl PixelBgSource<'_> {
-    pub(crate) fn at(self, idx: usize) -> PixelBg {
-        match self {
-            Self::Plane { bgs, size } => bgs.at(0, size.point_of(idx)),
-            Self::Phase {
-                bgs,
-                color,
-                phase,
-                size,
-            } => bgs.at(color, phase.to_mosaic(size.point_of(idx))),
-            #[cfg(test)]
-            Self::Flat(bg) => bg,
         }
     }
 }

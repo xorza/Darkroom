@@ -306,6 +306,7 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Sensor",
                 "Drizzle Scale",
                 "Drop Size",
+                "Remove Cosmic Rays",
             ],
             &["Image", "Coverage", "Weight", "Drizzled"],
         ),

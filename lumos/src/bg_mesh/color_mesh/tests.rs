@@ -107,3 +107,26 @@ fn a_noise_the_steps_hide_reads_the_floor() {
     assert_eq!(measured(0.5, floor).sky, 100.0);
     assert_eq!(measured(4.0, floor), measured(4.0, 0.0));
 }
+
+/// The floor of a row is under every pixel's noise in it and, where the noise is least at a tile's
+/// centre or at an end, within a rounding of it: noise that grows down and to the right of a frame
+/// of 5 × 3 tiles, whose left end is read past the first centre, and the same mirrored.
+#[test]
+fn a_rows_noise_floor_is_its_least_noise() {
+    for mirrored in [false, true] {
+        let mut rng = TestRng::new(3);
+        let pixels = Buffer2::from_fn((160, 96), |at| {
+            let x = if mirrored { 159 - at.x } else { at.x };
+            (1.0 + (x + at.y) as f32 / 32.0) * rng.next_gaussian_f32()
+        });
+        let mesh = ColorMesh::measure(MaskedPlane::from(&pixels), &CfaType::Mono, 32, 0.0);
+        for y in 0..96 {
+            let least = (0..160)
+                .map(|x| mesh.at(0, USizeVec2::new(x, y)).noise)
+                .fold(f32::INFINITY, f32::min);
+            let floor = mesh.noise_floor(0, y);
+            assert!(floor <= least, "row {y}: {floor} over {least}");
+            assert!(least - floor <= 1e-4, "row {y}: {floor} under {least}");
+        }
+    }
+}

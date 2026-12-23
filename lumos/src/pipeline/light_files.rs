@@ -118,7 +118,7 @@ impl<'a> LightFiles<'a> {
             .expect("a mosaic light's header states its pattern");
         // Refused here, before any light is prepared, when the pass cannot run on this sensor.
         let cosmic_ray = match mosaic.cosmic_ray {
-            Some(_) => cosmic_ray::heap_bytes(&cfa_type, size).map_err(|source| {
+            Some(_) => cosmic_ray::heap_bytes(&cfa_type, size, workers).map_err(|source| {
                 AlignStackError::CosmicRay {
                     path: files.path(idx).to_path_buf(),
                     source,

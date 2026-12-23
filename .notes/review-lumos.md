@@ -259,10 +259,6 @@ fn score_covariance(&self, data: FitData<'_>, params: &[f64; N], noise: StarNois
 ### Calibration, mosaics and noise
 
 ```rust
-// calibration/cosmic_ray/star_gate.rs
-/// Keeps a seed that has light on every side: a star, not a hit.
-pub(super) struct StarGate<'a> { mosaic: &'a Buffer2<f32>, cfa: CfaType, bgs: PixelBgs<'a> }
-impl StarGate<'_> { pub(super) fn is_star(&self, pos: USizeVec2, noise: f32) -> bool; }
 // image/cfa/star_balance.rs
 /// The gains that give a mosaic's stars equal contrast in its colours, from the light itself.
 pub(crate) struct StarBalance { gains: [f32; 3], cells: usize }
@@ -367,7 +363,7 @@ AlignStackConfig::calibrate_align_stack_paths(CalibratedLights, &IngestConfig, P
    ├─ detect(LightSource) -> Result<DetectedLights, _>              [I/O: decode, park when spilling]
    │  ├─ CalibrationMasters::calibrate(&mut CfaImage) -> Result<CalibrationOutcome, CalibrationError>
    │  │  └─ DarkScale::fit → RingReference::paired(..) -> Option<PairedLevels>
-   │  ├─ CosmicRayDetector::reject(&mut CfaImage, &CosmicRayConfig) → StarGate::is_star
+   │  ├─ CosmicRayDetector::reject(&mut CfaImage, &CosmicRayConfig) → MosaicView::is_star
    │  ├─ CfaImage::demosaic(..) → StarBalance::measure(&CfaImage) -> Option<StarBalance>
    │  └─ StarDetector::detect(&LinearImage) -> DetectionResult
    ├─ FrameFilter::dropped(&self, &[ReferenceCandidate]) -> Vec<Option<DropReason>>
@@ -417,7 +413,7 @@ combine/          + combined.rs, pixel_samples.rs (from reducer/)
   stack_config/   + trail_growth.rs
   resample/       + output_frame.rs
 star_detection/centroid/  + clipped_centre.rs
-calibration/cosmic_ray/   + star_gate.rs
+calibration/cosmic_ray/   + lattice.rs, mosaic_view.rs, significance.rs, window_median.rs, hit_growth.rs, pixel_repair.rs; − bayer.rs, mono.rs, masks.rs
 calibration/subtraction/  + without_bias (from calibration_masters/)
 image/cfa/        + star_balance.rs
 io/fits/          + metadata/stated_cfa.rs, decode/phase_levels.rs
@@ -596,6 +592,11 @@ can keep it without importing `combine`; `combine` already comes after `registra
   gains are in the image it runs on, so a constructor over the header made its caller read the image twice. A balanced image then states a balance of
   1, so the camera's gains are never applied twice.
 - Batch 13, the Hann window has no floor: its least weight is 9.4e-6 an axis, a normal number squared too, and a pixel is a ratio of its sums.
+- Batch 14, the detector is written anew, not the pass loop moved. It runs on the mosaic itself, a color's grid being its pixels two apart, so the
+  Bayer detector, its phase planes and `BayerPhase` are gone, and with them the order the phases ran in. Each figure is taken for the pixels that ask,
+  over bands of rows, so no plane of a frame's size is left. 24 MP: 1.85 s to 0.04 on mono, 1.80 to 0.11 on Bayer; dense fields 0.10 and 0.22.
+- Batch 14, `StarGate` is `MosaicView::is_star`: it reads what the view of a mosaic holds already. Mono takes it too.
+- Batch 14, the reference of the tests is L.A.Cosmic written plane by plane from its definition, not the old pass.
 
 ## Declined
 
@@ -607,14 +608,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 14: cosmic rays
-
-`calibration/cosmic_ray`, `lens/src/astro/nodes/stacking.rs`. Needs 7.
-
-- [ ] `bayer.rs`, `masks.rs:57`: the pass erases star cores at FWHM 2.5. `StarGate` on seeds, never on growth; each pass does all four phases before the next. Tests: `bayer_tight_star_eaten_is_a_known_limitation` turns over; FWHM 2.5 white at most 0.5 %; hits of 3 × 3 and 4 × 4 whole.
-- [ ] `mono.rs:180`: medians of the whole frame for under 6 % of its pixels. Compute the fine structure at candidates, the rest where `L⁺` allows one. Typical light: 10 times faster on mono, 6 on Bayer; dense field: 6 and 3.9. Test: today's full pass as the reference.
-- [ ] Then the node offers the pass.
 
 ## Batch 15: what a master states
 
@@ -639,7 +632,6 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 - [ ] `SigmaThreshold`, `XTransPattern`: `checked` returns the error, `new` panics on it.
 - [ ] `From<Cancelled>` for `CalibrationError` and `MasterBuildError`, then `Cancelled::check(..)?` at the 14 hand-written tests.
 - [ ] `io/raw/unpacked_raw.rs:46`: eight loose fields are an `ObservationHeader`.
-- [ ] `math::statistics::float::{signed_key, from_signed_key}` in place of the copy in `cosmic_ray/mono.rs:406`.
 - [ ] Move `pixel_samples` to `combine/` and `without_bias` to `calibration/subtraction`.
 - [ ] Seven tests of debug contracts fail where debug assertions are off; mark them `#[cfg(debug_assertions)]` as five others are: `bg_mesh/tests.rs`, `bit_buffer2/dilation/tests.rs:126`, `defect_map/tests.rs:755`, `tps/tests.rs:210`, `transform/tests.rs:347`, `convolution/tests/mod.rs:83,89`.
 - [ ] Split about 25 compound asserts whose halves can fail apart, first those without a message: `null_policy.rs:188`, `pixel_flags.rs:277,443`, `clipped_stats.rs:130,171`.

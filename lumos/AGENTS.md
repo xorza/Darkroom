@@ -190,7 +190,18 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **An empty role is decided once**, in `MasterBuild`, and `MasterStack` always returns a master
   ([push ifs up](https://matklad.github.io/2023/11/15/push-ifs-up-and-fors-down.html)).
 - **The cosmic-ray pass is an option of the calibrated lights**, so linear lights cannot ask for
-  it, and a worker keeps its `CosmicRayDetector`'s planes from one light to the next.
+  it, and a worker keeps its `CosmicRayDetector`'s scratch from one light to the next. The node
+  leaves it off: it is for sets too small for the stack to outvote a hit.
+- **A cosmic ray is told from a star by the light beside it in the whole mosaic**, LSST's third
+  condition ([`CR.cc`](https://github.com/lsst/meas_algorithms/blob/main/src/CR.cc)), after
+  L.A.Cosmic's own tests: in a plane of one color a star of FWHM 2.5 px is as sharp as a hit, and
+  those tests took the core of every one. It bars a seed, never the growth, and a pass judges every
+  color before it repairs any, as a hit's other colors must be gone before its middle shows as one.
+  Refused: a mask of stars made before the first pass, which kept over half of each 3 × 3 hit.
+- **The pass takes each figure where it is asked for**, from the Laplacian on: a median of 25 or 49
+  values a pixel is most of L.A.Cosmic's work, and few pixels have a Laplacian that can pass.
+  Refused: a plane of the frame's size for each figure, as astroscrappy keeps them, many times
+  slower.
 
 ## Detection
 

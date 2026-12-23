@@ -78,6 +78,27 @@ impl ColorMesh {
         Self { colors, x, y }
     }
 
+    /// No more than the noise [`Self::at`] gives any pixel of `color` in row `y`: linear between
+    /// the tile centres and past the outer ones, it is least at a centre or at an end of the row.
+    pub(crate) fn noise_floor(&self, color: usize, y: usize) -> f32 {
+        let tiles = &self.colors[color];
+        let row = self.y[y];
+        let noise = |tx: usize| {
+            let (upper, lower) = (tiles[(tx, row.lower)].noise, tiles[(tx, row.upper)].noise);
+            upper + row.fraction * (lower - upper)
+        };
+        let ends = [self.x.first(), self.x.last()].into_iter().flatten();
+        let at_ends = ends.map(|x| noise(x.lower) + x.fraction * (noise(x.upper) - noise(x.lower)));
+        let (least, greatest) = (0..tiles.width())
+            .map(noise)
+            .chain(at_ends)
+            .fold((f32::INFINITY, 0.0f32), |(least, greatest), noise| {
+                (least.min(noise), greatest.max(noise))
+            });
+        // What the roundings of two interpolations in another order can differ by.
+        (least - 8.0 * f32::EPSILON * greatest).max(0.0)
+    }
+
     /// The sky and noise of `color` at `pos`, bilinear between the four nearest tile centres and
     /// continued linearly past the outer ones.
     pub(crate) fn at(&self, color: usize, pos: USizeVec2) -> LocalBg {

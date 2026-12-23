@@ -406,6 +406,10 @@
                             port: 9,
                         ), Const(Float(0.8))),
                         ((
+                            node_id: ("25b00fb1-cdc1-4b3f-b927-1aa43b072784"),
+                            port: 10,
+                        ), Const(Bool(false))),
+                        ((
                             node_id: ("2b827f10-a3a1-4d54-bb25-a40133b3a18c"),
                             port: 1,
                         ), Wire((
@@ -1216,6 +1220,14 @@
                             name: "Drop Size",
                             data_type: Float,
                             default_value: Some(Float(0.8)),
+                        ),
+                    ),
+                    (
+                        id: 10,
+                        port: (
+                            name: "Remove Cosmic Rays",
+                            data_type: Bool,
+                            default_value: Some(Bool(false)),
                         ),
                     ),
                 ],

@@ -2,7 +2,6 @@
 //! they leave before demosaicing, which calibration works on, and the demosaic itself.
 
 pub(crate) mod bayer_pattern;
-pub(crate) mod bayer_phase;
 pub(crate) mod cfa_color;
 pub(crate) mod cfa_image;
 pub(crate) mod cfa_lattice;
