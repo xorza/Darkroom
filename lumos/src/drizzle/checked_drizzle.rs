@@ -1,5 +1,6 @@
 //! [`CheckedDrizzle`]: the one drizzle every run makes after its stack.
 
+use common::USize2;
 use imaginarium::PlanarDesc;
 
 use crate::combine::combined::Combined;
@@ -64,8 +65,8 @@ impl<'a> CheckedDrizzle<'a> {
         }
     }
 
-    /// Frames of `input`, each reaching the output as `deposit` says, as a memory plan prices their
-    /// drizzle.
+    /// Frames of `input` registered onto a stack of `registered`, each reaching the output as
+    /// `deposit` says, as a memory plan prices their drizzle.
     ///
     /// # Errors
     ///
@@ -73,10 +74,11 @@ impl<'a> CheckedDrizzle<'a> {
     pub(crate) fn planned(
         &self,
         input: PlanarDesc,
+        registered: USize2,
         deposit: Deposit,
     ) -> Result<PlannedDrizzle, FrameDescError> {
         Ok(PlannedDrizzle {
-            geometry: DrizzleGeometry::checked(input, deposit, self.config.sampling)?,
+            geometry: DrizzleGeometry::checked(input, registered, deposit, self.config.sampling)?,
             planes: self.planes,
             stacked: self.stacked,
             scatter: self.rejection.is_some(),

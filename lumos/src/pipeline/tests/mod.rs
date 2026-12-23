@@ -1,4 +1,5 @@
 mod drizzled;
+mod wider;
 
 use common::MutexExt;
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use common::{CancelToken, ErrorChain, TempDir, fs};
 use fits_well::image::{Image as FitsImage, Scaling};
-use glam::DVec2;
+use glam::{DVec2, IVec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::calibration::calibration_masters::CalibrationMasters;
@@ -40,7 +41,7 @@ use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsFloatScale};
 use crate::io::load_ctx::LoadCtx;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
-use crate::pipeline::calibrated_lights::CalibratedLights;
+use crate::pipeline::calibrated_lights::{CalibratedLights, LightGroup};
 use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
 use crate::pipeline::frame_registration::FrameRegistration;
 use crate::pipeline::reference::Reference;
@@ -113,7 +114,9 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
     // by `−shift`. A fit of ~30 stars centred to a few thousandths of a pixel lands within 0.05 px.
     assert!(matches!(
         result.lights()[0].registration,
-        FrameRegistration::Reference
+        FrameRegistration::Reference {
+            origin: IVec2::ZERO
+        }
     ));
     for (frame, shift) in [(1, DVec2::new(8.0, -5.0)), (2, DVec2::new(-6.0, 7.0))] {
         let FrameRegistration::Registered {
@@ -427,7 +430,7 @@ fn all_non_reference_frames_dropped_errors() {
     );
     assert_eq!(
         ErrorChain::new(&err).to_string(),
-        "all 2 non-reference frames failed to register: target catalog has 0 stars, and \
+        "all 2 lights beside the reference were left out: target catalog has 0 stars, and \
          registration needs 8"
     );
 }
@@ -684,8 +687,10 @@ fn the_raw_front_end_checks_each_light_at_decode() {
         AlignStackConfig::default()
             .calibrate_align_stack_paths(
                 CalibratedLights {
-                    paths,
-                    masters: &CalibrationMasters::default(),
+                    groups: &[LightGroup {
+                        paths,
+                        masters: &CalibrationMasters::default(),
+                    }],
                     cosmic_ray,
                 },
                 &IngestConfig::default(),
@@ -747,8 +752,10 @@ fn the_raw_front_end_checks_each_light_at_decode() {
     let error = AlignStackConfig::default()
         .calibrate_align_stack_paths(
             CalibratedLights {
-                paths: &[paths[0].clone(), longer_path.clone()],
-                masters: &masters,
+                groups: &[LightGroup {
+                    paths: &[paths[0].clone(), longer_path.clone()],
+                    masters: &masters,
+                }],
                 cosmic_ray: None,
             },
             &IngestConfig::default(),
@@ -968,6 +975,7 @@ fn assert_tiers_stack_as_held(
     let parked_when_spilled = match reference {
         Reference::Auto => paths.len() as u64,
         Reference::Idx(_) => 0,
+        Reference::Anchor(_) => unreachable!("no caller has one"),
     };
     for (memory, cache, keep_cache, parked, spilled) in [
         (u64::MAX, "ram", false, 0, 0),
@@ -975,7 +983,7 @@ fn assert_tiers_stack_as_held(
         (1, "kept", true, 0, registered as u64),
     ] {
         let config = AlignStackConfig {
-            reference,
+            reference: reference.clone(),
             ..config.clone()
         };
         let ingest = IngestConfig {
@@ -1047,8 +1055,10 @@ fn both_front_ends_report_the_same_stages() {
     config
         .calibrate_align_stack_paths(
             CalibratedLights {
-                paths: &paths,
-                masters: &CalibrationMasters::default(),
+                groups: &[LightGroup {
+                    paths: &paths,
+                    masters: &CalibrationMasters::default(),
+                }],
                 cosmic_ray: None,
             },
             &IngestConfig::default(),
@@ -1084,8 +1094,10 @@ fn both_front_ends_report_the_same_stages() {
     }
     .calibrate_align_stack_paths(
         CalibratedLights {
-            paths: &paths,
-            masters: &CalibrationMasters::default(),
+            groups: &[LightGroup {
+                paths: &paths,
+                masters: &CalibrationMasters::default(),
+            }],
             cosmic_ray: None,
         },
         &IngestConfig::default(),
@@ -1181,8 +1193,10 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
         config
             .calibrate_align_stack_paths(
                 CalibratedLights {
-                    paths: &paths,
-                    masters: &masters,
+                    groups: &[LightGroup {
+                        paths: &paths,
+                        masters: &masters,
+                    }],
                     cosmic_ray: None,
                 },
                 ingest,
@@ -1381,8 +1395,10 @@ fn calibrate_align_stack_runs_end_to_end_on_real_lights() {
     let result = AlignStackConfig::default()
         .calibrate_align_stack_paths(
             CalibratedLights {
-                paths: lights,
-                masters: &masters,
+                groups: &[LightGroup {
+                    paths: lights,
+                    masters: &masters,
+                }],
                 cosmic_ray: None,
             },
             &IngestConfig::default(),

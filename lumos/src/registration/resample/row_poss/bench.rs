@@ -10,6 +10,7 @@ use criterion::{BenchmarkId, Criterion, Throughput};
 use crate::bench::scene::FRAME;
 use crate::registration::bench::{Correction, Pair};
 use crate::registration::resample::row_poss::RowPoss;
+use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::TransformType;
 
 pub(crate) fn atomic(c: &mut Criterion) {
@@ -28,7 +29,12 @@ pub(crate) fn atomic(c: &mut Criterion) {
                 .result
                 .into_warp();
             let mut poss = RowPoss::default();
-            b.iter(|| poss.fill(FRAME.height / 2, &warp, FRAME));
+            let sizes = WarpSizes {
+                source: FRAME,
+                output: FRAME,
+            };
+            let extent = WarpExtent::of(&warp, sizes);
+            b.iter(|| poss.fill(FRAME.height / 2, &warp, &extent));
         });
     }
 }

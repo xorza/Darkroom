@@ -20,20 +20,20 @@ pub(crate) struct OutputGrid {
 }
 
 impl OutputGrid {
-    /// The grid an `input` frame drizzles onto at `scale`: through the last output pixel the
+    /// The grid a `reference` frame drizzles onto at `scale`: through the last output pixel the
     /// reference footprint's far edge, `w − ½`, maps into by [`Self::reference_map`], in the same
     /// `f64` arithmetic, since a product `s·w` rounded on its own can land a column either side.
     #[expect(
         clippy::cast_sign_loss,
         reason = "a drizzle scale is positive, so each side is non-negative"
     )]
-    pub(crate) fn new(scale: f64, input: USize2) -> Self {
+    pub(crate) fn new(scale: f64, reference: USize2) -> Self {
         debug_assert!(scale > 0.0, "a drizzle scale is positive, not {scale}");
         let offset = (scale - 1.0) / 2.0;
         let side = |len: usize| (scale * (len as f64 - 0.5) + offset + 0.5).ceil() as usize;
         Self {
             scale,
-            size: USize2::new(side(input.width), side(input.height)),
+            size: USize2::new(side(reference.width), side(reference.height)),
         }
     }
 
@@ -41,10 +41,10 @@ impl OutputGrid {
         self.size
     }
 
-    /// The reference frame, of `input`, in output pixels: `s·w` by `s·h`, which the grid's whole
-    /// pixels round up.
-    pub(crate) fn extent(self, input: USize2) -> DVec2 {
-        DVec2::new(input.width as f64, input.height as f64) * self.scale
+    /// The `reference` frame in output pixels: `s·w` by `s·h`, which the grid's whole pixels round
+    /// up.
+    pub(crate) fn extent(self, reference: USize2) -> DVec2 {
+        DVec2::new(reference.width as f64, reference.height as f64) * self.scale
     }
 
     /// The map from reference pixels onto the grid: `o = s·p + (s − 1)/2`.

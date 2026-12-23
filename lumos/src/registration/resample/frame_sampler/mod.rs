@@ -20,6 +20,7 @@ use arrayvec::ArrayVec;
 
 use crate::image::flags::pixel_flags::Reach;
 use crate::image::flags::quality_flags::QualityFlags;
+use crate::registration::resample::WarpExtent;
 use crate::registration::resample::cut_window::{CutWindow, WindowScratch};
 use crate::registration::resample::flagged_sources::FlaggedSources;
 use crate::registration::resample::interior_window::InteriorWindow;
@@ -48,11 +49,11 @@ pub(crate) struct FilterSampling {
 }
 
 impl SampleMethod {
-    pub(super) fn for_frame(params: WarpConfig, warp: &WarpTransform, size: USize2) -> Self {
+    pub(super) fn for_frame(params: WarpConfig, warp: &WarpTransform, extent: &WarpExtent) -> Self {
         match Filter::of(params.method) {
             None => Self::Nearest,
             Some(filter) => Self::Filter(FilterSampling {
-                kernel: WarpKernel::for_frame(filter, warp, size),
+                kernel: WarpKernel::for_frame(filter, warp, extent),
                 ringing: params.ringing,
             }),
         }

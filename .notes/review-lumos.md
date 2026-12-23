@@ -111,123 +111,6 @@ pub struct CombineReport {
 - In `BatchClip`, lanes of equal count take the MAD as the windowed minimum `minᵢ max(c − vᵢ, vᵢ₊ᵣ − c)`, others by a second
   pass of the network over `|v − c|`. A lane that would fall below `min_survivors` goes to the scalar pass.
 
-### Run
-
-```rust
-// pipeline/alignment.rs
-/// One light against the reference.
-pub(super) enum Aligned { Registered(Box<RegistrationResult>), Dropped(RegistrationError) }
-impl Aligned { pub(super) fn of(catalog: &ReferenceCatalog<'_>, stars: &[Star]) -> Self; }
-/// Every light registered to one reference, before any is warped.
-pub(super) struct Alignment {
-    pub(super) reference: usize,
-    /// The other lights in input order, the reference left out.
-    pub(super) others: Vec<Aligned>,
-    /// How the reference itself lies on an anchor's grid; `None` when the grid is its own.
-    pub(super) on_anchor: Option<Box<RegistrationResult>>,
-}
-impl Alignment {
-    const MAX_TRIALS: usize = 5;
-    /// `ranked` holds one candidate at least, the named light alone under `Reference::Idx`.
-    pub(super) fn found(stars: &[&[Star]], ranked: &[usize], registrar: &Registrar,
-                        cancel: &CancelToken) -> Result<Self, AlignStackError>;
-    /// Every light against the anchor's stars; the reference is the first of `ranked` that registers.
-    pub(super) fn to_anchor(stars: &[&[Star]], ranked: &[usize], anchor: &Anchor, registrar: &Registrar,
-                            cancel: &CancelToken) -> Result<Self, AlignStackError>;
-}
-// pipeline/reference.rs
-pub(super) struct ReferenceCandidate { usable: usize, median_fwhm: Option<f32>, median_eccentricity: Option<f32> }
-impl Reference {
-    /// The lights to try as reference, best first. `Idx`: that light. `Anchor`: as `Auto`.
-    pub(super) fn ranked(&self, candidates: &[ReferenceCandidate]) -> Vec<usize>;
-}
-// pipeline/frame_registrar.rs
-pub(super) struct FrameRegistrar<'a> {
-    run: &'a AlignStackRun<'a>, tier: &'a StorageTier,
-    reference: HeldReference, desc: PlanarDesc, scratch: WarpScratch,
-}
-/// The reference light, resident while the others are fitted to it.
-pub(super) struct HeldReference {
-    /// With `FrameQuality::for_reference`.
-    frame: NewFrame<LinearImage>, admitted: Admitted, photometry: StarPhotometry, median_fwhm: Option<f32>,
-    /// Its planes on disk, when it was parked there; they become the stored frame.
-    parked: Option<StoredImage>,
-    detection: DetectionDiagnostics, calibration: Option<CalibrationOutcome>,
-    /// `Alignment::on_anchor`, moved here for the light's outcome.
-    on_anchor: Option<Box<RegistrationResult>>,
-}
-impl HeldReference {
-    pub(super) fn new(light: DetectedLight) -> Self;
-    /// Under an anchor the reference is a warped light too, its photometry indexed by the anchor's stars.
-    pub(super) fn warped(light: DetectedLight, on_anchor: Box<RegistrationResult>, config: WarpConfig,
-                         output: OutputFrame, scratch: &WarpScratch) -> Self;
-}
-impl<'a> FrameRegistrar<'a> {
-    pub(super) fn new(run: &'a AlignStackRun<'a>, tier: &'a StorageTier, reference: HeldReference) -> Self;
-    /// `idx` is the light's place in the input, for its log lines and errors.
-    pub(super) fn park(&self, warped: &mut Option<WarpResult>, idx: usize, light: DetectedLight, aligned: Aligned)
-        -> Result<ParkedLight, AlignStackError>;
-    /// Stores the reference once no light is fitted to it any more.
-    pub(super) fn into_reference(self) -> Result<ParkedLight, AlignStackError>;
-}
-// pipeline/align_stack_config.rs
-pub struct AlignStackConfig {
-    pub detection: StarDetectionConfig, pub registration: RegistrationConfig, pub warp: WarpConfig,
-    pub stack: StackConfig, pub reference: Reference,
-    pub framing: Framing, pub filter: Option<FrameFilter>, pub drizzle: Option<DrizzleConfig>,
-}
-// pipeline/reference.rs: no longer `Copy`
-pub enum Reference { #[default] Auto, Idx(usize), Anchor(Anchor) }
-// pipeline/anchor.rs
-/// The stars and size of an image outside the run, whose grid the master takes.
-pub struct Anchor { stars: Vec<Star>, size: USize2 }
-impl Anchor {
-    pub const fn new(stars: Vec<Star>, size: USize2) -> Self;
-    pub fn of(image: &LinearImage, detection: &StarDetectionConfig) -> Result<Self, InvalidConfigField>;
-}
-// pipeline/framing.rs
-/// Which part of the sky the master shows: the reference's own frame, what every light covers, or what any does.
-pub enum Framing { #[default] Reference, Common, Union }
-impl Framing { pub(super) fn output(self, reference: USize2, warps: &[&WarpTransform], light: USize2) -> Option<OutputFrame>; }
-// registration/resample/output_frame.rs: a field of `Warp`, and what `OutputGrid::new` takes
-/// The output's place on the reference's pixel grid, in whole pixels, so an unwarped reference is copied.
-pub(crate) struct OutputFrame { pub(crate) origin: IVec2, pub(crate) size: USize2 }
-// pipeline/frame_filter.rs
-/// Leaves out a light worse than the set's median by more than this many robust σ, on either measure.
-pub struct FrameFilter { pub max_score_deviation: Option<f32>, pub max_eccentricity_deviation: Option<f32> }  // Some(3.0) each
-impl FrameFilter { pub(super) fn dropped(&self, candidates: &[ReferenceCandidate]) -> Vec<Option<DropReason>>; }
-// pipeline/drop_reason.rs: what `FrameRegistration::Dropped`, `Parked::Dropped` and `AllFramesDropped` hold from batch 16 on
-pub enum DropReason { Unregistered(RegistrationError), Filtered { measure: FilterMeasure, value: f32, limit: f32 } }
-pub enum FilterMeasure { Score, Eccentricity }
-// pipeline/calibrated_lights.rs
-pub struct LightGroup<'a, P> { pub paths: &'a [P], pub masters: &'a CalibrationMasters }
-pub struct CalibratedLights<'a, P> { pub groups: &'a [LightGroup<'a, P>], pub cosmic_ray: Option<&'a CosmicRayConfig> }
-// pipeline/error.rs
-AllFramesDropped { count: usize, #[source] first: Box<RegistrationError> }      // DropReason from batch 16
-Anchor(#[source] RegistrationError),        // no light can register to the anchor's stars
-NoCommonArea,                               // Framing::Common over lights that share no pixel
-```
-
-- `Alignment::found` returns the first candidate that aligns at least half of the other ranked lights, else the
-  one that aligned most, the earlier on a tie. A candidate whose catalog is refused is passed over; when all are, the
-  first one's refusal is `AlignStackError::Reference`. Lights register in parallel within a candidate; the token is read between candidates.
-- `Reference::Idx` over files keeps its one-pass schedule. The run prepares the reference, makes the
-  `ReferenceCatalog` of its stars and the `HeldReference`; each worker then calls `Aligned::of` and `park` on its own light.
-- The plan charges the warp and the one-pass stage one resident light more, and `PairFit::heap_bytes` a worker. Their
-  normalization stage goes: `found_reference` gives three stages, `named_reference` two.
-- The one pass holds for `Reference::Idx` with `Framing::Reference` and no filter; any other choice needs every light measured first.
-- Under `Reference::Anchor` each light registers to the anchor, with no trials, and the first ranked light that registers is
-  the one the norms are fitted to. `StarGain` pairs two lights through the anchor's stars. `AlignStackResult` keeps the
-  reference's index as a field, as no light is then `FrameRegistration::Reference`.
-- `Framing` maps each light's border, sampled every 64 px, through its inverse warp. `Common` is the largest rectangle inside
-  every light, from the run of columns they share in each row, rounded inward. `Union` is the box around all, rounded outward and cut at one
-  reference frame beyond each side, which only a much larger light or a wrong fit passes. The tier of the
-  warped lights is then planned from the real size, before any is warped.
-- `FrameFilter` runs before `Reference::ranked`, on the same score, from five lights up. Its σ is `1.4826·MAD`, at least 2 % of
-  the median score and 0.02 in eccentricity. It never drops a light the caller named. The run takes the filtered lights out before
-  the alignment and puts their outcomes back at the end, in input order, as it does the reference's.
-- `LightGroup`s number their lights in the order given; `CalibrationReport` sums over them.
-
 ### Detection and star measurement
 
 ```rust
@@ -483,6 +366,11 @@ can keep it without importing `combine`; `combine` already comes after `registra
   flux of clean stars of FWHM 4: its telescope has no seeing. With σ² times the dispersion over the modelled variance, 1 at the least, the loss is
   0.000 %, and a steady set does not move. Refused: the range of the 3 × 3 pixels as the step, which still cut 2.7 %. The rule is this review's own.
 
+- **The editor names the nights by a value, not by a count of ports.** A `Light Set` node joins lights, their masters and a further set, and `Stack Lights`
+  takes one, as a node's ports are fixed. Refused: ports for a second and a third night, a bound nobody chose; a node that calibrates and hands images on,
+  which holds every light in memory and loses the run's budget.
+- **`Align To` takes an image and detects its stars by the run's own detection.** Refused: a value of stars, a second thing to wire that a person cannot look at.
+
 # Outcomes
 
 ## Changed
@@ -590,6 +478,15 @@ can keep it without importing `combine`; `combine` already comes after `registra
   It holds no start, which is the header's `DATE-OBS`. The filter and the airmass of a master are stated only where its frames agree, as its
   temperatures are.
 - Batch 15, the effective gain is the least of the channels', as a header states one, and a drizzle's is divided by its scale squared.
+- Batch 16, the origin is a field of `WarpTransform`, not of `Warp`: the drizzle, the blot and `FrameRegistration` read the same warp, and each would
+  have added it by hand. `OutputFrame` is what `Framing::output` returns and nothing more.
+- Batch 16, `WarpExtent` is new: on an output larger than its source a SIP polynomial turns back and samples the source a second time, so a SIP warp
+  samples only the box around its source's footprint.
+- Batch 16, σ of the filter's measures is corrected for their count, as every MAD of a few values here is: 0.180 and a limit of 3.54 on the plan's
+  five lights, where `1.4826·MAD` alone gives 0.148 and 3.44. The same light goes.
+- Batch 16, `Union` and `Common` hold the pixels whose centres lie in the lights, not a box rounded outward, whose edge would hold no light.
+- Batch 16, the masters of a run's groups are a `GroupMasters`, which makes the `CalibrationReport` that `CalibrationMasters` made.
+- Batch 16, the node takes one limit, "Quality Limit", for both of the filter's measures. The crate keeps the two apart.
 
 ## Declined
 
@@ -601,17 +498,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 16: wider runs
-
-`pipeline`, `registration/resample`, `lens/src/astro`. Needs 8 and 12. The items stand alone but for the second, which needs the first.
-
-- [ ] `OutputFrame` in `Warp`, `WarpResult::new` and `OutputGrid`: the output's size no longer has to be the source's. Test: an origin of (−3, 2) equals the plain warp moved by whole pixels, bit for bit.
-- [ ] `Reference::Anchor`, so masters of several filters share a grid; `Stack Lights` gains an "Align To" image input, refused beside a reference index. Tests: two filter sets on one anchor put their brightest star within 0.05 px; an anchor
-  of another size gives a master of that size; a gain through the anchor's stars equals the direct one. A node that merges mono masters into colour goes to `.notes/TODO.md`.
-- [ ] `Framing`. Tests: shifts (0, 0), (10, 0), (0, −6) on 100 × 80: `Union` 110 × 86, `Common` 90 × 74, `Reference` 100 × 80; a fit scaled by 5 stays inside three frames a side; two lights that share nothing: `NoCommonArea`. Drop "stacking frames" from `.notes/TODO.md`.
-- [ ] `LightGroup`: nights with their own masters in one run. A `Light Set` node joins lights, masters and an optional further set; `Stack Lights` takes one as "Other Nights". Test: flats of 1.0 and 0.5 equal the lights calibrated beforehand, bit for bit.
-- [ ] `FrameFilter` and `DropReason`, off by default, a setting of the node. Tests: FWHM 3.0, 3.1, 2.9, 3.0, 6.0 at 3 → median 3.0, σ 0.148, limit 3.44: the last goes, with its value and limit; five equal lights: none; the named light: never.
 
 ## Batch 17: structure
 

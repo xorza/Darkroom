@@ -7,6 +7,7 @@ use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::outlier_mask::MaskScratch;
 use crate::image::frame_desc;
 use crate::memory::stage::{Stage, Units};
+use crate::registration::resample::WarpSizes;
 use crate::stack_product::quality_planes::QualityPlanes;
 
 #[derive(Debug, Clone, Copy)]
@@ -21,11 +22,12 @@ pub(crate) struct PlannedDrizzle {
 }
 
 impl PlannedDrizzle {
-    /// The frames as the stack takes them: the size they came in, a channel each the drizzle
-    /// reaches.
+    /// The frames as the stack takes them: of its size, a channel each the drizzle reaches.
     pub(crate) fn linear(&self) -> PlanarDesc {
-        let DrizzleGeometry { input, output, .. } = self.geometry;
-        PlanarDesc::new(input.size(), output.layout())
+        let DrizzleGeometry {
+            registered, output, ..
+        } = self.geometry;
+        PlanarDesc::new(registered, output.layout())
     }
 
     /// The bytes of a frame as its drizzle reads it.
@@ -38,10 +40,17 @@ impl PlannedDrizzle {
     /// in.
     pub(crate) fn stage(&self, source: usize, workers: usize) -> Stage {
         let DrizzleGeometry {
-            deposit, output, ..
+            input,
+            deposit,
+            output,
+            ..
         } = self.geometry;
         let linear = self.linear();
         let channels = linear.channel_count();
+        let blot = WarpSizes {
+            source: linear.size(),
+            output: input.size(),
+        };
         let stack = self
             .stacked
             .pixel_bytes(channels, usize::from(self.stacked.coverage), 1)
@@ -51,7 +60,7 @@ impl PlannedDrizzle {
             held_bytes: stack * linear.pixel_count()
                 + OutputSums::pixel_bytes(deposit, self.planes)
                     .saturating_mul(output.pixel_count())
-                + MaskScratch::heap_bytes(linear.size(), channels, workers),
+                + MaskScratch::heap_bytes(blot, channels, workers),
             in_flight_bytes: 0,
             units: Units::Serial,
         }

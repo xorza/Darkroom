@@ -1,6 +1,5 @@
 //! [`RegisteredSet`]: every light's registration outcome, and the combine of the survivors.
 
-use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::combine::stored_set::StoredSet;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drop_source::DropSource;
@@ -11,21 +10,22 @@ use crate::pipeline::align_stack_run::AlignStackRun;
 use crate::pipeline::error::AlignStackError;
 use crate::pipeline::frame_registrar::{Parked, ParkedLight};
 use crate::pipeline::frame_registration::FrameRegistration;
-use crate::registration::transform::Transform;
-use crate::registration::warp_transform::WarpTransform;
+use crate::pipeline::group_masters::GroupMasters;
 
-/// Every light parked, in input order, with the tier the frames are parked in and what the run's
+/// Every light parked, with the tier the frames are parked in and what the run's
 /// report states of them.
 #[derive(Debug)]
 pub(super) struct RegisteredSet<'a> {
     pub(super) lights: Vec<ParkedLight>,
+    /// The place of the reference among the run's lights.
+    pub(super) reference: usize,
     pub(super) tier: StorageTier,
     /// The drizzle after the lights' combine, for a run asked for one.
     pub(super) planned: Option<PlannedDrizzle>,
     /// How many calibrated lights were written to disk before their registration.
     pub(super) parked_count: u64,
     /// The masters the lights were calibrated by, when the run calibrated them.
-    pub(super) masters: Option<&'a CalibrationMasters>,
+    pub(super) masters: Option<&'a GroupMasters<'a>>,
 }
 
 impl RegisteredSet<'_> {
@@ -38,63 +38,48 @@ impl RegisteredSet<'_> {
         if cancel.is_cancelled() {
             return Err(AlignStackError::Cancelled);
         }
-        let calibration = self.masters.map(|masters| {
-            masters.report(self.lights.iter().filter_map(|light| light.calibration))
-        });
-        let total = self.lights.len();
+        let mut parked = self.lights;
+        parked.sort_unstable_by_key(|light| light.idx);
+        let calibration = self
+            .masters
+            .map(|masters| masters.report(parked.iter().filter_map(|light| light.calibration)));
+        let total = parked.len();
         let mut frames = Vec::with_capacity(total);
         let mut sources: Vec<DrizzleFrame<DropSource>> = Vec::with_capacity(total);
         let mut survivors = Vec::with_capacity(total);
         let mut lights = Vec::with_capacity(total);
-        let mut dropped = Vec::new();
-        // The master follows the alignment anchor, not whichever frame reaches the combine first.
+        // The master follows the reference, not whichever frame reaches the combine first.
         let mut reference = None;
-        // Ascending without a sort: the lights are in input order.
-        for (idx, light) in self.lights.into_iter().enumerate() {
-            let ParkedLight {
-                parked, detection, ..
-            } = light;
-            let (frame, registration) = match parked {
-                Parked::Reference { frame, source } => {
-                    reference = Some(frames.len());
-                    let identity = || WarpTransform::from(Transform::identity());
-                    sources.extend(source.map(|source| DrizzleFrame::new(source, identity())));
-                    (Some(frame), FrameRegistration::Reference)
-                }
-                Parked::Registered {
+        for (idx, light) in parked.into_iter().enumerate() {
+            debug_assert_eq!(light.idx, idx, "a run parks each of its lights once");
+            let registration = match light.parked {
+                Parked::Stacked {
                     frame,
                     source,
-                    warp,
-                    inliers,
-                    rms_error,
+                    registration,
                 } => {
-                    sources.extend(source.map(|source| DrizzleFrame::new(source, (*warp).clone())));
-                    (
-                        Some(frame),
-                        FrameRegistration::Registered {
-                            warp,
-                            inliers,
-                            rms_error,
-                        },
-                    )
-                }
-                Parked::Dropped(error) => (None, FrameRegistration::Dropped(error)),
-            };
-            match frame {
-                Some(frame) => {
+                    if idx == self.reference {
+                        reference = Some(frames.len());
+                    }
                     frames.push(frame);
                     survivors.push(idx);
+                    sources.extend(
+                        source
+                            .zip(registration.warp())
+                            .map(|(source, warp)| DrizzleFrame::new(source, warp)),
+                    );
+                    registration
                 }
-                None => dropped.push(idx),
-            }
+                Parked::Dropped(reason) => FrameRegistration::Dropped(reason),
+            };
             lights.push(LightOutcome {
-                detection,
+                detection: light.detection,
                 registration,
             });
         }
         tracing::info!(
             aligned = frames.len(),
-            dropped = dropped.len(),
+            dropped = total - frames.len(),
             "Registration complete"
         );
 
@@ -104,7 +89,7 @@ impl RegisteredSet<'_> {
             let first = lights
                 .into_iter()
                 .find_map(|light| match light.registration {
-                    FrameRegistration::Dropped(error) => Some(Box::new(error)),
+                    FrameRegistration::Dropped(reason) => Some(Box::new(reason)),
                     _ => None,
                 })
                 .expect("every light but the reference was dropped");
@@ -133,6 +118,11 @@ impl RegisteredSet<'_> {
             .map(|(drizzle, planned)| drizzle.after(&mut stacked, planned, sources, &run.ingest))
             .transpose()?;
 
-        Ok(AlignStackResult::new(stacked.product, drizzled, lights))
+        Ok(AlignStackResult::new(
+            stacked.product,
+            drizzled,
+            lights,
+            self.reference,
+        ))
     }
 }

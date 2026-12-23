@@ -4,7 +4,6 @@
 use imaginarium::PlanarDesc;
 use std::path::Path;
 
-use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::cosmic_ray;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::frame::frame_stats::FrameStats;
@@ -16,6 +15,7 @@ use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::io::load_ctx::LoadCtx;
 use crate::pipeline::error::AlignStackError;
+use crate::pipeline::group_masters::GroupMasters;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 use crate::pipeline::prepared_light::PreparedLight;
@@ -61,9 +61,9 @@ impl<'a> LightFiles<'a> {
     }
 
     /// The masters each light is calibrated by, for lights the run calibrates.
-    pub(super) const fn masters(&self) -> Option<&'a CalibrationMasters> {
+    pub(super) const fn masters(&self) -> Option<&GroupMasters<'a>> {
         match self {
-            Self::Calibrate { mosaic, .. } => Some(mosaic.masters),
+            Self::Calibrate { mosaic, .. } => Some(&mosaic.masters),
             Self::Linear(_) => None,
         }
     }
@@ -102,7 +102,7 @@ impl<'a> LightFiles<'a> {
             Self::Linear(files) => {
                 let peek = files.peek(&run.ctx)?;
                 return Ok(LightShape {
-                    keeps_planes: self.keeps_planes(),
+                    stored_sources: self.keeps_planes(),
                     kept_write_bytes: peek.kept_write_bytes(),
                     peeked_bytes: peek.held_bytes,
                     gains_bytes: peek.gains_bytes,
@@ -139,13 +139,15 @@ impl<'a> LightFiles<'a> {
         Ok(LightShape {
             count: files.len(),
             desc,
+            master: size,
+            warps_reference: false,
             prepared,
             held_bytes: 0,
             peeked_bytes: peek.held_bytes,
             gains_bytes: peek.gains_bytes,
             kept_write_bytes: peek.kept_write_bytes(),
             mosaic: cfa_type.mosaic(),
-            keeps_planes: false,
+            stored_sources: false,
             drizzle: None,
         })
     }
@@ -165,6 +167,7 @@ impl<'a> LightFiles<'a> {
             Self::Calibrate { files, mosaic } => mosaic.prepare(
                 files.decode(idx, ctx)?.image,
                 MosaicLight {
+                    idx,
                     path: files.path(idx),
                     ctx,
                     cosmic_ray,

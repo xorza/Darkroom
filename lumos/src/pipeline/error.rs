@@ -10,6 +10,7 @@ use crate::frame_store::error::FrameStoreError;
 use crate::image::error::FrameDescError;
 use crate::ingest::error::{AdmissionError, FrameLoadError};
 use crate::io::error::{ImageError, LoadError};
+use crate::pipeline::drop_reason::DropReason;
 use crate::registration::error::RegistrationError;
 
 #[derive(Debug, thiserror::Error)]
@@ -33,13 +34,21 @@ pub enum AlignStackError {
         #[source]
         source: RegistrationError,
     },
-    #[error("all {count} non-reference frames failed to register")]
+    /// The anchor's stars, which no light registers to.
+    #[error("no light registers to the anchor")]
+    Anchor(#[source] RegistrationError),
+    #[error("all {count} lights beside the reference were left out")]
     AllFramesDropped {
         count: usize,
         /// Why the first of them was. Boxed for the reason [`Self::Load`] is.
         #[source]
-        first: Box<RegistrationError>,
+        first: Box<DropReason>,
     },
+    /// [`Framing::Common`](crate::Framing::Common) over lights no one pixel is in all of.
+    #[error("the lights have no area in common")]
+    NoCommonArea,
+    #[error("the frame around every light")]
+    FramedSize(#[source] FrameDescError),
     #[error("cannot calibrate light frame '{path}'")]
     Calibration {
         path: PathBuf,
@@ -79,6 +88,10 @@ pub enum AlignStackConfigError {
     Stack(InvalidConfigField),
     #[error("drizzle: {0}")]
     Drizzle(InvalidConfigField),
+    #[error("frame filter: {0}")]
+    Filter(InvalidConfigField),
+    #[error("the anchor's size")]
+    AnchorSize(#[source] FrameDescError),
     #[error("reference index {idx} out of range ({count} frames)")]
     ReferenceOutOfRange { idx: usize, count: usize },
 }

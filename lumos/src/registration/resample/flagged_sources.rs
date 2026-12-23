@@ -21,6 +21,7 @@ use common::Buffer2;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::pixel_flags::{DilationScratch, DilationSpec, PixelFlags, Reach};
 use crate::image::flags::quality_flags::QualityFlags;
+use crate::registration::resample::WarpSizes;
 use crate::registration::resample::source_pos::SourcePos;
 use crate::scratch_pool::Shapeless;
 use common::USize2;
@@ -48,10 +49,13 @@ pub(crate) struct FlagScratch {
 }
 
 impl FlagScratch {
-    /// The bytes the scratch holds beside a `size` frame's warp on at most `workers`: its flags
-    /// grown by the kernel's window, that growth's block ORs, and the plane for the warped flags.
-    pub(crate) const fn heap_bytes(size: USize2, workers: usize) -> usize {
-        2 * size.pixel_count() * size_of::<u8>() + DilationScratch::heap_bytes(size, workers)
+    /// The bytes the scratch holds beside a warp of `sizes` on at most `workers`: its source's
+    /// flags grown by the kernel's window, that growth's block ORs, and the plane for the warped
+    /// flags.
+    pub(crate) const fn heap_bytes(sizes: WarpSizes, workers: usize) -> usize {
+        let WarpSizes { source, output } = sizes;
+        (source.pixel_count() + output.pixel_count()) * size_of::<u8>()
+            + DilationScratch::heap_bytes(source, workers)
     }
 
     /// `flags`' sources prepared in this scratch, for windows that read `reach` around their

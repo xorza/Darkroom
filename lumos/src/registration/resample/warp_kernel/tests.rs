@@ -7,6 +7,7 @@ use crate::registration::resample::source_pos::{AxisPos, SourcePos};
 use crate::registration::resample::warp_kernel::internals::bicubic_kernel;
 use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
 use crate::registration::resample::warp_kernel::{Filter, TapAxis, TapRange, WarpKernel};
+use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::transform::local_geometry::LocalGeometry;
 use crate::registration::warp_transform::WarpTransform;
@@ -183,7 +184,11 @@ fn the_stretch_is_the_largest_local_scale() {
     let size = USize2::new(200, 120);
     let stretch = |transform: Transform| {
         let warp = WarpTransform::from(transform);
-        let kernel = WarpKernel::for_frame(Filter::Bilinear, &warp, size);
+        let extent = WarpExtent::whole(WarpSizes {
+            source: size,
+            output: size,
+        });
+        let kernel = WarpKernel::for_frame(Filter::Bilinear, &warp, &extent);
         kernel.stretch
     };
     assert_eq!(

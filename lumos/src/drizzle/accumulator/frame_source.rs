@@ -124,7 +124,7 @@ impl<'a> FrameSource<'a> {
     ) -> Self {
         let image = &frame.source;
         let desc = image.desc();
-        let extent = geometry.grid.extent(desc.size());
+        let extent = geometry.grid.extent(geometry.registered);
         Self {
             planes: (0..desc.channel_count())
                 .map(|channel| image.channel(channel).pixels())
@@ -338,7 +338,8 @@ pub(crate) mod internals {
             scale: DrizzleScale::new(1.0),
         };
         let geometry =
-            DrizzleGeometry::checked(desc, Deposit::of(&frame.source), sampling).unwrap();
+            DrizzleGeometry::checked(desc, desc.size(), Deposit::of(&frame.source), sampling)
+                .unwrap();
         let take = FrameTake {
             terms: &FrameTerms::alike(desc.channel_count()),
             mask: None,

@@ -12,10 +12,11 @@ use lumos::{
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
-    ConstValue, DataType, DynamicValue, FileMode, FuncBehavior, Library, LogLevel, NodeId,
+    ConstValue, DataType, DynamicValue, FileMode, Func, FuncBehavior, Library, LogLevel, NodeId,
     ProgramId,
 };
 
+use crate::astro::light_set::{LIGHT_SET_DATA_TYPE, LightSet};
 use crate::astro::masters::MASTERS_DATA_TYPE;
 use crate::astro::nodes::io::{astro_frame_paths_type, astro_image_path_type};
 use crate::astro::nodes::{MlModelPaths, astro_library};
@@ -275,11 +276,12 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
 }
 
 /// Each astro node is registered in the Astro category with its inputs and outputs, every output
-/// an image but Build Masters', and states its picker types, optional sets, defaults and purity.
+/// an image but Build Masters' and Light Set's, and states its picker types, optional sets,
+/// defaults and purity.
 #[test]
 fn astro_nodes_are_registered_with_their_ports() {
     let lib = library(&MlModelPaths::default());
-    let rows: [(&str, &[&str], &[&str]); 12] = [
+    let rows: [(&str, &[&str], &[&str]); 13] = [
         ("Load Astro Image", &["Path"], &["Image"]),
         (
             "Build Masters",
@@ -295,6 +297,11 @@ fn astro_nodes_are_registered_with_their_ports() {
             &["Masters"],
         ),
         (
+            "Light Set",
+            &["Lights", "Masters", "Other Nights"],
+            &["Light Set"],
+        ),
+        (
             "Stack Lights",
             &[
                 "Lights",
@@ -307,6 +314,10 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Drizzle Scale",
                 "Drop Size",
                 "Remove Cosmic Rays",
+                "Align To",
+                "Framing",
+                "Quality Limit",
+                "Other Nights",
             ],
             &["Image", "Coverage", "Weight", "Drizzled"],
         ),
@@ -351,10 +362,10 @@ fn astro_nodes_are_registered_with_their_ports() {
             assert_eq!(f.inputs()[0].data_type, IMAGE_DATA_TYPE, "{name}");
             assert!(f.inputs()[0].required, "{name} image required");
         }
-        let output_type = if name == "Build Masters" {
-            MASTERS_DATA_TYPE
-        } else {
-            IMAGE_DATA_TYPE
+        let output_type = match name {
+            "Build Masters" => MASTERS_DATA_TYPE,
+            "Light Set" => LIGHT_SET_DATA_TYPE,
+            _ => IMAGE_DATA_TYPE,
         };
         assert!(
             f.outputs().iter().all(|o| o.data_type == output_type),
@@ -401,6 +412,20 @@ fn astro_nodes_are_registered_with_their_ports() {
         stack.inputs()[8].default_value,
         Some(ConstValue::Float(Pixfrac::DEFAULT.get()))
     );
+    // Aligned to one of its lights, on that light's frame, every light kept, one night alone.
+    for (idx, data_type) in [
+        (10, IMAGE_DATA_TYPE),
+        (12, DataType::Float),
+        (13, LIGHT_SET_DATA_TYPE),
+    ] {
+        assert!(!stack.inputs()[idx].required, "input {idx}");
+        assert_eq!(stack.inputs()[idx].data_type, data_type, "input {idx}");
+        assert_eq!(stack.inputs()[idx].default_value, None, "input {idx}");
+    }
+    assert_eq!(
+        stack.inputs()[11].default_value,
+        Some(ConstValue::Enum("reference".to_owned()))
+    );
 
     // No model is set by default, so the model input declares no default; a set one is the
     // default of its node alone.
@@ -432,64 +457,54 @@ fn astro_nodes_are_registered_with_their_ports() {
     }
 }
 
-/// Three mono lights: a field of 12 stars, the same field 3 px right and 2 px down, and a
-/// blank. The run says the two are stacked, and one warning names the blank and why registration
-/// refused it; no masters are wired, so nothing is said of a calibration. The stack is of the
-/// lights' size, and the drizzled image, at the default scale, twice it a side.
-#[tokio::test]
-async fn a_run_names_each_light_it_leaves_out() {
-    let dir = TempDir::new("lens-stack-log");
-    let stars = [
-        (42.0, 48.0),
-        (100.0, 36.0),
-        (166.0, 54.0),
-        (212.0, 90.0),
-        (66.0, 104.0),
-        (128.0, 94.0),
-        (36.0, 158.0),
-        (94.0, 168.0),
-        (158.0, 140.0),
-        (208.0, 182.0),
-        (58.0, 216.0),
-        (142.0, 210.0),
-    ];
-    let write = |name: &str, stars: &[(f32, f32)], shift: (f32, f32)| {
-        let size = USize2::new(256, 256);
-        let mut rng = Rng::seeded(7);
-        let pixels = (0..size.pixel_count())
-            .map(|idx| {
-                let (x, y) = ((idx % 256) as f32, (idx / 256) as f32);
-                let noise = 0.002 * (rng.unit_f32() - 0.5);
-                let light: f32 = stars
-                    .iter()
-                    .map(|&(sx, sy)| {
-                        let (dx, dy) = (x - sx - shift.0, y - sy - shift.1);
-                        0.5 * (-(dx * dx + dy * dy) / 4.5).libm_exp()
-                    })
-                    .sum();
-                0.1 + noise + light
-            })
-            .collect();
-        let path = dir.join(name);
-        CfaImage::from_plane(
-            Buffer2::new(size, pixels),
-            CfaType::Mono,
-            ImageMetadata::default(),
-        )
-        .write_fits(&path)
-        .unwrap();
-        path.display().to_string()
-    };
-    let lights = vec![
-        write("first.fits", &stars, (0.0, 0.0)),
-        write("blank.fits", &[], (0.0, 0.0)),
-        write("second.fits", &stars, (3.0, 2.0)),
-    ];
-    let library = library(&MlModelPaths::default());
-    let stack = library.by_name("Stack Lights").unwrap();
-    // The ports left alone carry their defaults, as a run delivers them.
-    let mut inputs: Vec<DynamicValue> = stack
-        .inputs()
+/// The centres of a field of 12 stars.
+const STARS: [(f32, f32); 12] = [
+    (42.0, 48.0),
+    (100.0, 36.0),
+    (166.0, 54.0),
+    (212.0, 90.0),
+    (66.0, 104.0),
+    (128.0, 94.0),
+    (36.0, 158.0),
+    (94.0, 168.0),
+    (158.0, 140.0),
+    (208.0, 182.0),
+    (58.0, 216.0),
+    (142.0, 210.0),
+];
+
+/// A mono light of 256 × 256 under `dir`, `stars` moved by `shift` over a noisy sky.
+fn write_light(dir: &TempDir, name: &str, stars: &[(f32, f32)], shift: (f32, f32)) -> String {
+    let size = USize2::new(256, 256);
+    let mut rng = Rng::seeded(7);
+    let pixels = (0..size.pixel_count())
+        .map(|idx| {
+            let (x, y) = ((idx % 256) as f32, (idx / 256) as f32);
+            let noise = 0.002 * (rng.unit_f32() - 0.5);
+            let light: f32 = stars
+                .iter()
+                .map(|&(sx, sy)| {
+                    let (dx, dy) = (x - sx - shift.0, y - sy - shift.1);
+                    0.5 * (-(dx * dx + dy * dy) / 4.5).libm_exp()
+                })
+                .sum();
+            0.1 + noise + light
+        })
+        .collect();
+    let path = dir.join(name);
+    CfaImage::from_plane(
+        Buffer2::new(size, pixels),
+        CfaType::Mono,
+        ImageMetadata::default(),
+    )
+    .write_fits(&path)
+    .unwrap();
+    path.display().to_string()
+}
+
+/// The inputs of `func` left alone, each its default, as a run delivers them.
+fn default_inputs(func: &Func) -> Vec<DynamicValue> {
+    func.inputs()
         .iter()
         .map(|input| {
             input
@@ -497,25 +512,49 @@ async fn a_run_names_each_light_it_leaves_out() {
                 .as_ref()
                 .map_or(DynamicValue::Unbound, DynamicValue::from)
         })
-        .collect();
-    inputs[0] = ConstValue::FsPaths(lights).into();
-    inputs[5] = ConstValue::Int(0).into();
+        .collect()
+}
+
+fn invoker() -> FuncInvoker {
     let mut node = FuncInvoker::default();
     node.ctx_mut()
         .set_cur_program(ProgramId::from(NodeId::unique()));
+    node
+}
+
+fn logs(node: &FuncInvoker) -> Vec<(LogLevel, &str)> {
+    node.logs()
+        .iter()
+        .map(|entry| (entry.level, entry.message.as_str()))
+        .collect()
+}
+
+/// Three mono lights: a field of 12 stars, the same field 3 px right and 2 px down, and a
+/// blank. The run says the two are stacked, and one warning names the blank and why registration
+/// refused it; no masters are wired, so nothing is said of a calibration. The stack is of the
+/// lights' size, and the drizzled image, at the default scale, twice it a side.
+#[tokio::test]
+async fn a_run_names_each_light_it_leaves_out() {
+    let dir = TempDir::new("lens-stack-log");
+    let lights = vec![
+        write_light(&dir, "first.fits", &STARS, (0.0, 0.0)),
+        write_light(&dir, "blank.fits", &[], (0.0, 0.0)),
+        write_light(&dir, "second.fits", &STARS, (3.0, 2.0)),
+    ];
+    let library = library(&MlModelPaths::default());
+    let stack = library.by_name("Stack Lights").unwrap();
+    let mut inputs = default_inputs(stack);
+    inputs[0] = ConstValue::FsPaths(lights).into();
+    inputs[5] = ConstValue::Int(0).into();
+    let mut node = invoker();
     let outputs = node.call(stack, inputs).await.unwrap();
     let side = |output: usize| {
         let image = outputs[output].as_custom::<Image>().unwrap();
         image.desc().width()
     };
     assert_eq!([side(0), side(3)], [256, 512]);
-    let logs: Vec<(LogLevel, &str)> = node
-        .logs()
-        .iter()
-        .map(|entry| (entry.level, entry.message.as_str()))
-        .collect();
     assert_eq!(
-        logs,
+        logs(&node),
         [
             (
                 LogLevel::Info,
@@ -523,9 +562,69 @@ async fn a_run_names_each_light_it_leaves_out() {
             ),
             (
                 LogLevel::Warn,
-                "Left out, as they do not align:\nblank.fits: target catalog has 0 stars, and \
+                "Left out of the stack:\nblank.fits: target catalog has 0 stars, and \
                  registration needs 8"
             ),
         ]
+    );
+}
+
+/// One light on the node and one on each of two chained light sets, over the box around all: the
+/// lights lie at (0, 0), (4, 0) and (0, 6), so the box is 260 × 262. Aligned to an image of
+/// 256 × 256, the stack is of its size and the run says so.
+#[tokio::test]
+async fn a_run_stacks_the_nights_of_its_light_sets() {
+    let dir = TempDir::new("lens-stack-nights");
+    let night = |name: &str, shift| {
+        ConstValue::FsPaths(vec![write_light(&dir, name, &STARS, shift)]).into()
+    };
+    let library = library(&MlModelPaths::default());
+    let set = library.by_name("Light Set").unwrap();
+    let mut others = DynamicValue::Unbound;
+    for (name, shift) in [("second.fits", (4.0, 0.0)), ("third.fits", (0.0, 6.0))] {
+        let inputs = vec![night(name, shift), DynamicValue::Unbound, others];
+        let mut outputs = invoker().call(set, inputs).await.unwrap();
+        others = outputs.remove(0);
+    }
+    assert_eq!(
+        others.as_custom::<LightSet>().unwrap().to_string(),
+        "lights: 2, nights: 2"
+    );
+
+    let stack = library.by_name("Stack Lights").unwrap();
+    let mut inputs = default_inputs(stack);
+    inputs[0] = night("first.fits", (0.0, 0.0));
+    inputs[5] = ConstValue::Int(0).into();
+    inputs[11] = ConstValue::Enum("union".to_owned()).into();
+    inputs[13] = others;
+    let mut node = invoker();
+    let outputs = node.call(stack, inputs.clone()).await.unwrap();
+    let size = |outputs: &[DynamicValue]| {
+        let desc = outputs[0].as_custom::<Image>().unwrap().desc();
+        (desc.width(), desc.height())
+    };
+    assert_eq!(size(&outputs), (260, 262));
+    assert_eq!(
+        logs(&node),
+        [(
+            LogLevel::Info,
+            "Stacked 3 of 3 lights, aligned to first.fits."
+        )]
+    );
+
+    let load = library.by_name("Load Astro Image").unwrap();
+    let path = ConstValue::FsPath(dir.join("first.fits").display().to_string()).into();
+    inputs[10] = invoker().call(load, vec![path]).await.unwrap().remove(0);
+    inputs[5] = DynamicValue::Unbound;
+    inputs[11] = ConstValue::Enum("reference".to_owned()).into();
+    let mut node = invoker();
+    let outputs = node.call(stack, inputs).await.unwrap();
+    assert_eq!(size(&outputs), (256, 256));
+    assert_eq!(
+        logs(&node),
+        [(
+            LogLevel::Info,
+            "Stacked 3 of 3 lights, aligned to the image given."
+        )]
     );
 }

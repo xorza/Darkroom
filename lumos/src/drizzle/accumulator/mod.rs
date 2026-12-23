@@ -205,7 +205,8 @@ pub(crate) mod internals {
         ) -> Result<Self, DrizzleError> {
             config.validate()?;
             let deposit = Deposit::of(image);
-            let geometry = DrizzleGeometry::checked(image.desc(), deposit, config.sampling)?;
+            let geometry =
+                DrizzleGeometry::checked(image.desc(), image.size(), deposit, config.sampling)?;
             let planes = QualityPlanes {
                 inverse_variance: false,
                 ..QualityPlanes::STANDARD

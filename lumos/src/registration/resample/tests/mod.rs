@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use common::Buffer2;
-use glam::{DVec2, USizeVec2};
+use glam::{DVec2, IVec2, USizeVec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::image::cfa::cfa_type::CfaType;
@@ -13,6 +13,8 @@ use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::internals::images::mono_image;
+use crate::registration::distortion::sip::SipModel;
+use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
@@ -328,6 +330,76 @@ fn warp_into_overwrites_dirty_buffers_completely() {
                 }
             }
         }
+    }
+}
+
+/// An output that starts at (−3, 2) of the reference and is 26 × 11 is the plain warp moved by
+/// whole pixels: its pixel (x, y) is, bit for bit, the plain one's (x − 3, y + 2), its flags with
+/// it, for each kind of map and for a source whose flagged pixels measured nothing or clipped. The
+/// maps enlarge the frame, so both warps take the kernel as it is.
+#[test]
+fn an_origin_moves_the_output_by_whole_pixels() {
+    let size = USize2::new(20, 14);
+    let output = USize2::new(26, 11);
+    let origin = IVec2::new(-3, 2);
+    let mut image = mono_image(size, signed_pixels(size, 1));
+    image.set_flags(PixelFlags::from_fn(size, |idx| match idx {
+        107 => QualityFlags::NO_DATA,
+        190 => QualityFlags::SATURATED,
+        _ => QualityFlags::default(),
+    }));
+    let similarity = Transform::similarity(DVec2::new(0.5, -1.25), 0.05, 0.95);
+    let bent: Vec<DVec2> = (0..size.pixel_count())
+        .map(|idx| size.point_of(idx).as_dvec2())
+        .collect();
+    let sip = SipModel {
+        order: SipOrder::Two,
+        origin: DVec2::new(10.0, 7.0),
+    }
+    .fitted_under(
+        &similarity,
+        &bent,
+        &bent
+            .iter()
+            .map(|&p| similarity.apply(p + DVec2::new(1e-3 * p.x * p.y, 0.0)))
+            .collect::<Vec<_>>(),
+    );
+    let transforms = [
+        WarpTransform::from(similarity),
+        WarpTransform::from(Transform::homography([
+            0.95, 0.02, -0.5, -0.01, 0.94, 1.0, 1e-4, -2e-4,
+        ])),
+        WarpTransform::with_sip(similarity, sip),
+    ];
+    for transform in transforms {
+        let params = WarpConfig::default();
+        let plain = params.warp(&image, &transform);
+        let mut moved = WarpResult::new(PlanarDesc::new(output, ChannelLayout::Mono));
+        moved.warp_into(
+            &SourceImage::of(&image),
+            Warp {
+                transform: &transform.onto(origin),
+                params,
+            },
+            &WarpScratch::default(),
+        );
+        let bits = |warped: &WarpResult, idx: usize| {
+            (
+                warped.image.channel(0)[idx].to_bits(),
+                warped.coverage[idx].to_bits(),
+                warped.confidence[idx].to_bits(),
+                warped.image.flags().unwrap().at(idx),
+            )
+        };
+        let mut compared = 0;
+        for y in 0..output.height {
+            for x in 3..23 {
+                let (at, on_plain) = (y * output.width + x, (y + 2) * size.width + x - 3);
+                assert_eq!(bits(&moved, at), bits(&plain, on_plain), "({x}, {y})");
+                compared += usize::from(moved.coverage[at] > 0.0);
+            }
+        }
+        assert!(compared > 180, "{compared} of 220 covered");
     }
 }
 

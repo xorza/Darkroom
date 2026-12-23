@@ -47,12 +47,10 @@ fn registered<T: Clone>(result: &AlignStackResult, lights: &[T]) -> Vec<DrizzleF
         .iter()
         .zip(result.lights())
         .filter_map(|(light, outcome)| {
-            let warp = match &outcome.registration {
-                FrameRegistration::Reference => WarpTransform::from(Transform::identity()),
-                FrameRegistration::Registered { warp, .. } => (**warp).clone(),
-                FrameRegistration::Dropped(_) => return None,
-            };
-            Some(DrizzleFrame::new(light.clone(), warp))
+            Some(DrizzleFrame::new(
+                light.clone(),
+                outcome.registration.warp()?,
+            ))
         })
         .collect()
 }
@@ -179,8 +177,10 @@ fn mosaic_lights_drizzle_by_color_after_their_stack() {
         config(reference, drizzle)
             .calibrate_align_stack_paths(
                 CalibratedLights {
-                    paths: &paths,
-                    masters: &masters,
+                    groups: &[LightGroup {
+                        paths: &paths,
+                        masters: &masters,
+                    }],
                     cosmic_ray: None,
                 },
                 ingest,
@@ -190,7 +190,7 @@ fn mosaic_lights_drizzle_by_color_after_their_stack() {
     };
     let drizzle = DrizzleConfig::default();
     for reference in [Reference::Auto, Reference::Idx(3)] {
-        let plain = run(reference, None, &IngestConfig::default());
+        let plain = run(reference.clone(), None, &IngestConfig::default());
         assert!(plain.drizzled.is_none());
         assert_eq!(plain.dropped().collect::<Vec<_>>(), [1]);
         let expected = drizzle
@@ -204,7 +204,7 @@ fn mosaic_lights_drizzle_by_color_after_their_stack() {
         assert_eq!(expected.image.channel_count(), 3);
         for (tier, ingest) in tiers(&scratch, &IngestConfig::default()) {
             let label = format!("{reference:?} {tier}");
-            let result = run(reference, Some(drizzle), &ingest);
+            let result = run(reference.clone(), Some(drizzle), &ingest);
             assert_same_stack(&plain, &result, &label);
             assert!(result.product.dispersion.is_none(), "{label}");
             assert_same_drizzle(&expected, result.drizzled.as_ref().unwrap(), &label);
@@ -223,7 +223,7 @@ fn linear_lights_drizzle_after_their_stack() {
     let held: Vec<LinearImage> = paths.iter().map(|path| ctx.linear(path).unwrap()).collect();
     let drizzle = DrizzleConfig::default();
     for reference in [Reference::Auto, Reference::Idx(1)] {
-        let config = config(reference, Some(drizzle));
+        let config = config(reference.clone(), Some(drizzle));
         let mut expected = None;
         for (tier, ingest) in tiers(&scratch, &ingest) {
             let monitor = ProgressMonitor::unattended;
@@ -328,8 +328,10 @@ fn stars_of_one_color_keep_their_flux() {
     }
     .calibrate_align_stack_paths(
         CalibratedLights {
-            paths: &paths,
-            masters: &CalibrationMasters::default(),
+            groups: &[LightGroup {
+                paths: &paths,
+                masters: &CalibrationMasters::default(),
+            }],
             cosmic_ray: None,
         },
         &IngestConfig::default(),

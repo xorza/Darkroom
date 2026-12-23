@@ -541,7 +541,8 @@ mod tests {
                 scale: DrizzleScale::new(2.0),
             };
             let geometry =
-                DrizzleGeometry::checked(image.desc(), Deposit::of(&image), sampling).unwrap();
+                DrizzleGeometry::checked(image.desc(), image.size(), Deposit::of(&image), sampling)
+                    .unwrap();
             let terms = FrameTerms::alike(1);
             let take = FrameTake {
                 terms: &terms,
@@ -615,7 +616,8 @@ mod tests {
                 scale: DrizzleScale::new(2.0),
             };
             let geometry =
-                DrizzleGeometry::checked(image.desc(), Deposit::of(&image), sampling).unwrap();
+                DrizzleGeometry::checked(image.desc(), image.size(), Deposit::of(&image), sampling)
+                    .unwrap();
             let terms = FrameTerms::alike(1);
             let take = FrameTake {
                 terms: &terms,

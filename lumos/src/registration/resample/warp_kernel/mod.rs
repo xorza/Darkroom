@@ -9,10 +9,10 @@ use crate::math::grid;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosLut, LanczosOrder};
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
 use crate::registration::resample::warp_config::InterpolationMethod;
+use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::TransformType;
 use crate::registration::transform::local_geometry::LocalGeometry;
 use crate::registration::warp_transform::WarpTransform;
-use common::USize2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
 
 pub(super) mod phase_table;
@@ -191,8 +191,8 @@ impl WarpKernel {
         }
     }
 
-    pub(super) fn for_frame(filter: Filter, warp: &WarpTransform, size: USize2) -> Self {
-        Self::new(filter, frame_stretch(warp, size))
+    pub(super) fn for_frame(filter: Filter, warp: &WarpTransform, extent: &WarpExtent) -> Self {
+        Self::new(filter, frame_stretch(warp, extent))
     }
 
     /// Bilinear at this kernel's stretch, the fallback where the surviving taps cannot be trusted
@@ -332,22 +332,29 @@ fn bicubic_lanes<S: Isa>(isa: S, x: S::F32) -> S::F32 {
 
 /// The largest local scale of `warp` over the output pixels that land in the source, held to
 /// at least one. An affine map has one Jacobian; any other is read on [`STRETCH_GRID`] and the
-/// frame's last row and column. A node outside the source is left out: near a homography's
+/// output's last row and column. A node outside the source is left out: near a homography's
 /// horizon the scale grows without bound.
-fn frame_stretch(warp: &WarpTransform, size: USize2) -> f32 {
-    let largest = if warp.sip().is_none()
-        && warp.linear().transform_type() != TransformType::Homography
-    {
-        LocalGeometry::of(warp.jacobian(DVec2::ZERO)).stretch[0]
-    } else {
-        grid::nodes(size.height, STRETCH_GRID)
-            .flat_map(|y| {
-                grid::nodes(size.width, STRETCH_GRID).map(move |x| DVec2::new(x as f64, y as f64))
-            })
-            .filter(|&p| SourcePos::within(warp.apply(p), size).is_some())
-            .map(|p| LocalGeometry::of(warp.jacobian(p)).stretch[0])
-            .fold(1.0, f64::max)
-    };
+fn frame_stretch(warp: &WarpTransform, extent: &WarpExtent) -> f32 {
+    let WarpExtent {
+        sizes: WarpSizes { source, output },
+        columns,
+        rows,
+    } = extent;
+    let largest =
+        if warp.sip().is_none() && warp.linear().transform_type() != TransformType::Homography {
+            LocalGeometry::of(warp.jacobian(DVec2::ZERO)).stretch[0]
+        } else {
+            grid::nodes(output.height, STRETCH_GRID)
+                .filter(|y| rows.contains(y))
+                .flat_map(|y| {
+                    grid::nodes(output.width, STRETCH_GRID)
+                        .filter(|x| columns.contains(x))
+                        .map(move |x| DVec2::new(x as f64, y as f64))
+                })
+                .filter(|&p| SourcePos::within(warp.apply(p), *source).is_some())
+                .map(|p| LocalGeometry::of(warp.jacobian(p)).stretch[0])
+                .fold(1.0, f64::max)
+        };
     largest.max(1.0) as f32
 }
 

@@ -26,7 +26,7 @@ use crate::drizzle::registered_pass::RegisteredPass;
 use crate::image::linear_image::LinearImage;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
-use crate::pipeline::calibrated_lights::CalibratedLights;
+use crate::pipeline::calibrated_lights::{CalibratedLights, LightGroup};
 use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
@@ -643,8 +643,10 @@ fn every_entry_refuses_no_frames_and_an_invalid_setting_first() {
                 "calibrate_align_stack_paths",
                 aligned(align.calibrate_align_stack_paths(
                     CalibratedLights {
-                        paths: &paths,
-                        masters: &CalibrationMasters::default(),
+                        groups: &[LightGroup {
+                            paths: &paths,
+                            masters: &CalibrationMasters::default(),
+                        }],
                         cosmic_ray: None,
                     },
                     &ingest,

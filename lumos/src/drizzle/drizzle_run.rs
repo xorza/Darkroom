@@ -223,7 +223,7 @@ impl DrizzleRun<'_> {
             ?drizzle,
             "Starting drizzle stacking"
         );
-        let planned = drizzle.planned(input, deposit)?;
+        let planned = drizzle.planned(input, input.size(), deposit)?;
         let PlannedTier { tier, .. } = DrizzleShape {
             drizzle: planned,
             frame_count,

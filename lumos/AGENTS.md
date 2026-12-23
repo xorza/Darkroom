@@ -294,6 +294,29 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **`Aligned` is made apart from the warp**: the two-pass run gathers every light's in an
   `Alignment`, a one-pass worker makes its own. Refused: the catalog inside `FrameRegistrar`, which
   registers again what the trials already did.
+- **An anchor is a case of `Reference`**, so a named light and an outside grid cannot both be asked
+  for: masters of several filters aligned to one image share its pixels, as by Siril's `-extref=`
+  (`src/core/command.c`). It is the image's stars and size, and one of the lights is still the one
+  the others' gains and backgrounds are fitted to. Refused: an optional argument of every entry
+  point, a second statement of the grid.
+- **A master starts on a whole pixel of its reference's grid** (`Framing`), so its reference is copied
+  and the pixels it shares with another framing are the same, bit for bit. Refused: a fractional
+  origin, which interpolates the one frame that needs none; the box alone cut out of a finished
+  stack, which has no data beyond the reference.
+- **The origin is part of the `WarpTransform`**, so no reader of a warp can leave it out. Refused: an
+  output frame beside each warp, which the drizzle, the blot and the result's caller would each add.
+- **A SIP warp samples nothing past its source's footprint**: a polynomial turns back far from the
+  stars it was fitted to and would sample the source a second time.
+- **A union is cut at one reference frame beyond each side**, which only a much larger light or a wrong
+  fit passes. Its size is known once the lights are registered, so the tier of the warped lights is
+  planned again when it is larger than the reference.
+- **The filter is off by default and one-sided** (`FrameFilter`): it judges on what the reference is
+  chosen by, and by eccentricity, as Siril's filters do, also off. A light it keeps has its weight
+  from its noise. Refused: a weight by sharpness as the default, which costs extended sources 3 to
+  8 % of their SNR.
+- **Each group of lights has its own masters** (`LightGroup`), so nights with flats of their own are
+  one run. Refused: a run a night and a stack of the stacks, which rejects and weighs a night at a
+  time.
 - **The warp keeps surface brightness**, sampling the source at each output pixel with no
   Jacobian, as Siril, PixInsight's StarAlignment and DSS register; a pixel outside the source's
   footprint reads 0 with no coverage.

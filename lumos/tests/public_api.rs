@@ -1,26 +1,27 @@
 use std::io::{Error, ErrorKind};
 
 use common::{Buffer2, CancelToken, ErrorChain};
+use glam::IVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 use lumos::{
     AlignStackConfig, AlignStackConfigError, AlignStackError, BayerPattern, BgConfig,
     CalibrationComponent, CalibrationError, CalibrationMasters, CalibrationReport, CalibrationSet,
     Combine, CombineReport, Coverage, DecodeConfig, DefectSummary, DerivedFacts,
     DetectionDiagnostics, DomainMap, DrizzleConfig, DrizzleError, DrizzleFrame, DrizzleReport,
-    ExtractionConfig, Fallback, FilterConfig, FitsChecksumPolicy, FitsChecksumProvenance,
-    FitsChecksumState, FitsCubeInterpretation, FitsDataMax, FitsFloatScale, FitsHduProvenance,
-    FitsHduSelector, FitsLoadConfig, FitsTransferProvenance, FlagCounts, FrameRegistration,
-    FrameStoreError, FwhmConfig, GesdConfig, ImageMetadata, IngestConfig, InterpolationMethod,
-    InvalidConfigField, LightOutcome, LinearImage, LinearModel, LoadCtx, MarkesteijnPasses,
-    MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Mosaic, Normalization,
-    NullPolicy, ObservationHeader, Pedestal, ProgressMonitor, QualityFilterDiagnostics, QualityMap,
-    QualityPlanes, RansacConfig, RegisteredPass, Registrar, RegistrationCatalog,
-    RegistrationConfig, RegistrationError, RegistrationMatchingConfig, Rejection, Ringing,
-    RunReport, SampleDomain, ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN,
-    SourceProvenance, StackConfig, StackError, StackProduct, StarDetectionConfig, StarDetector,
-    StarField, StarMatch, TrailGrowth, Transform, TransformModel, TransformType, TriangleConfig,
-    TrimConfig, UndeclaredCfa, WarpConfig, WarpTransform, WeightKind, WeightPlane, Weighting,
-    WinsorizedClipConfig,
+    DropReason, ExtractionConfig, Fallback, FilterConfig, FilterMeasure, FitsChecksumPolicy,
+    FitsChecksumProvenance, FitsChecksumState, FitsCubeInterpretation, FitsDataMax, FitsFloatScale,
+    FitsHduProvenance, FitsHduSelector, FitsLoadConfig, FitsTransferProvenance, FlagCounts,
+    FrameRegistration, FrameStoreError, FwhmConfig, GesdConfig, ImageMetadata, IngestConfig,
+    InterpolationMethod, InvalidConfigField, LightOutcome, LinearImage, LinearModel, LoadCtx,
+    MarkesteijnPasses, MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Mosaic,
+    Normalization, NullPolicy, ObservationHeader, Pedestal, ProgressMonitor,
+    QualityFilterDiagnostics, QualityMap, QualityPlanes, RansacConfig, RegisteredPass, Registrar,
+    RegistrationCatalog, RegistrationConfig, RegistrationError, RegistrationMatchingConfig,
+    Rejection, Ringing, RunReport, SampleDomain, ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder,
+    SmallN, SourceProvenance, StackConfig, StackError, StackProduct, StarDetectionConfig,
+    StarDetector, StarField, StarMatch, TrailGrowth, Transform, TransformModel, TransformType,
+    TriangleConfig, TrimConfig, UndeclaredCfa, WarpConfig, WarpTransform, WeightKind, WeightPlane,
+    Weighting, WinsorizedClipConfig,
 };
 
 #[test]
@@ -387,19 +388,24 @@ fn stacking_outputs_and_relationships_use_named_public_types() {
     };
     let _ = product;
     let _: Vec<LightOutcome> = [
-        FrameRegistration::Dropped(RegistrationError::NoMatchingPatterns {
-            found: 3,
-            required: 8,
-        }),
-        FrameRegistration::Reference,
+        FrameRegistration::Dropped(DropReason::Unregistered(
+            RegistrationError::NoMatchingPatterns {
+                found: 3,
+                required: 8,
+            },
+        )),
+        FrameRegistration::Reference {
+            origin: IVec2::ZERO,
+        },
         FrameRegistration::Registered {
             warp: Box::new(WarpTransform::from(Transform::identity())),
             inliers: 40,
             rms_error: 0.1,
         },
-        FrameRegistration::Dropped(RegistrationError::NoMatchingPatterns {
-            found: 3,
-            required: 8,
+        FrameRegistration::Dropped(DropReason::Filtered {
+            measure: FilterMeasure::Score,
+            value: 6.0,
+            limit: 3.5,
         }),
     ]
     .into_iter()

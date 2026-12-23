@@ -4,7 +4,7 @@
 
 use lumos::{
     AlignStackConfig, CalibratedLights, CalibrationMasters, CosmicRayConfig, DrizzleConfig,
-    LinearImage, ProgressMonitor, Reference, RunReport,
+    Framing, LightGroup, LinearImage, ProgressMonitor, Reference, RunReport,
 };
 
 use crate::alone::alone;
@@ -50,8 +50,10 @@ impl Mosaics<'_> {
             config
                 .calibrate_align_stack_paths(
                     CalibratedLights {
-                        paths: &paths,
-                        masters,
+                        groups: &[LightGroup {
+                            paths: &paths,
+                            masters,
+                        }],
                         cosmic_ray,
                     },
                     &ingest,
@@ -143,6 +145,41 @@ fn a_spilled_run_with_a_named_reference_stays_within_its_budget() {
             }
         );
     });
+}
+
+/// A box around every light is larger than a light, and it takes the reference warped onto it too:
+/// each is known once the lights are registered, and the run keeps to its budget still.
+#[test]
+fn a_run_framed_around_its_lights_stays_within_its_budget() {
+    let config = AlignStackConfig {
+        framing: Framing::Union,
+        ..AlignStackConfig::default()
+    };
+    for (label, budget, spilled) in [
+        ("union, spilled", SPILLED, LIGHTS as u64),
+        ("union, resident", Budget::mib(48), 0),
+    ] {
+        alone(|| {
+            let report = Mosaics {
+                label,
+                side: SIDE,
+                lights: LIGHTS,
+                budget,
+                config: &config,
+                masters: &CalibrationMasters::default(),
+                cosmic_ray: None,
+            }
+            .report();
+            assert_eq!(
+                Tiering::of(&report),
+                Tiering {
+                    parked_lights: spilled,
+                    spilled_frames: spilled,
+                    overcommit_bytes: 0,
+                }
+            );
+        });
+    }
 }
 
 /// A run that drizzles its mosaics keeps each beside its light, on the disk where it spills, and

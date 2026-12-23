@@ -1,33 +1,38 @@
 //! [`AlignStackRun`]: one registered stack under way, and its two schedules — every light detected
 //! before any registers, or each light through all of it in one pass.
 
-use common::{CancelToken, par};
+use common::{CancelToken, USize2, par};
+use glam::DVec2;
 use imaginarium::PlanarDesc;
 
-use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::combine::combiner::Combiner;
 use crate::drizzle::checked_drizzle::CheckedDrizzle;
-use crate::drizzle::planned_drizzle::PlannedDrizzle;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
 use crate::frame_store::storage_tier::StorageTier;
+use crate::image::frame_desc;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::file_set::Loaded;
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
 use crate::ingest::parked_image::ParkedImage;
+use crate::memory::run_plan::RunPlan;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
-use crate::pipeline::alignment::{Aligned, Alignment};
+use crate::pipeline::alignment::{Aligned, Alignment, LightStars};
+use crate::pipeline::anchor::Anchor;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
-use crate::pipeline::frame_registrar::FrameRegistrar;
-use crate::pipeline::held_reference::HeldImage;
+use crate::pipeline::frame_registrar::{FrameRegistrar, ParkedLight};
+use crate::pipeline::framing::{Framing, OutputFrame};
+use crate::pipeline::group_masters::GroupMasters;
+use crate::pipeline::held_reference::{HeldImage, OnAnchor, OwnPixels, ReferenceLight};
 use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::light_source::LightSource;
 use crate::pipeline::light_worker::LightWorker;
+use crate::pipeline::master_grid::MasterGrid;
 use crate::pipeline::prepared_light::PreparedLight;
 use crate::pipeline::reference::{Reference, ReferenceCandidate};
 use crate::pipeline::registered_set::RegisteredSet;
@@ -35,7 +40,6 @@ use crate::progress::stacking_progress::StackingStage;
 use crate::progress::stage_counter::StageCounter;
 use crate::registration::registrar::Registrar;
 use crate::registration::resample::WarpResult;
-use crate::star_detection::star::Star;
 
 /// One registered stack under way: what it was asked to do, and the memory reading, decode policy,
 /// cancel token and progress it took at its entry.
@@ -52,14 +56,31 @@ pub(super) struct AlignStackRun<'a> {
 #[derive(Debug)]
 struct DetectedLights<'a> {
     lights: Vec<DetectedLight>,
+    shape: LightShape,
     tier: StorageTier,
     /// How many lights are warped at once.
     warp_width: usize,
     /// How many of the lights were written to `tier`'s scratch to wait for their registration.
     parked_count: u64,
-    masters: Option<&'a CalibrationMasters>,
-    /// The drizzle after the lights' combine, for a run asked for one.
-    planned: Option<PlannedDrizzle>,
+    masters: Option<GroupMasters<'a>>,
+}
+
+/// The detected lights a run registers, and those its filter left out.
+#[derive(Debug)]
+struct Judged {
+    kept: Vec<DetectedLight>,
+    /// One a light of `kept`.
+    candidates: Vec<ReferenceCandidate>,
+    left_out: Vec<ParkedLight>,
+}
+
+/// The master's frame, and the rest of the run as it is planned on it.
+#[derive(Debug)]
+struct Framed {
+    output: OutputFrame,
+    shape: LightShape,
+    /// The warped lights' own tier, where they are larger than the first plan took them for.
+    retiered: Option<PlannedTier>,
 }
 
 impl AlignStackRun<'_> {
@@ -67,16 +88,18 @@ impl AlignStackRun<'_> {
         &self.ingest.ctx.cancel
     }
 
-    /// Stack `lights`. Lights from files with [`Reference::Idx`] go in one pass, each prepared,
-    /// detected, registered, warped and stored by one worker; otherwise every light is prepared
-    /// and detected first — the reference is found among them, or the lights are already in memory —
-    /// and parked until it registers.
+    /// Stack `lights`. Lights from files with [`Reference::Idx`], its own framing and no filter go
+    /// in one pass, each prepared, detected, registered, warped and stored by one worker; otherwise
+    /// every light is prepared and detected first — the reference, the frame or the lights to leave
+    /// out are found among them, or the lights are already in memory — and parked until it
+    /// registers.
     pub(super) fn stack(
         &self,
         lights: LightSource<'_>,
     ) -> Result<AlignStackResult, AlignStackError> {
-        match (self.config.reference, lights) {
-            (Reference::Idx(reference), LightSource::Files(files)) => {
+        let own_frame = self.config.framing == Framing::Reference && self.config.filter.is_none();
+        match (self.config.reference.named(), lights) {
+            (Some(reference), LightSource::Files(files)) if own_frame => {
                 self.stack_in_one_pass(&files, reference)
             }
             (_, lights) => {
@@ -99,7 +122,15 @@ impl AlignStackRun<'_> {
         let count = lights.len();
         debug_assert!(count > 0, "each entry refuses an empty set");
         let budget = ingest.budget;
-        let shape = lights.shape(ingest)?.drizzled(self.drizzle.as_ref())?;
+        let shape = lights.shape(ingest)?;
+        let shape = match &self.config.reference {
+            Reference::Anchor(anchor) => shape.on_master(anchor.size(), true),
+            Reference::Auto | Reference::Idx(_) => {
+                let own = shape.desc.size();
+                shape.on_master(own, self.config.framing != Framing::Reference)
+            }
+        };
+        let shape = shape.drizzled(self.drizzle.as_ref())?;
         let storage = match &lights {
             LightSource::Held(_) => RunStorage::new(&ingest.config.cache_dir, None),
             LightSource::Files(files) => files.storage(),
@@ -129,7 +160,7 @@ impl AlignStackRun<'_> {
                 } else {
                     0
                 },
-                files.masters(),
+                files.masters().cloned(),
             ),
             LightSource::Held(_) => (0, None),
         };
@@ -161,32 +192,31 @@ impl AlignStackRun<'_> {
         };
         Ok(DetectedLights {
             lights,
+            shape,
             tier,
             warp_width: plan.width(LightShape::WARP),
             parked_count,
             masters,
-            planned: shape.drizzle,
         })
     }
 
-    /// Register every light to the chosen reference, warp it, and combine the survivors.
+    /// Leave out the lights the filter judges worse, register the others to the reference or the
+    /// anchor, warp each onto the frame the framing gives them, and combine the survivors.
     ///
-    /// Every route checked each light's dimensions against the first before detection: `warp`
-    /// reprojects into the *source* frame's grid, so a mismatch would reach the combine as
-    /// differently-sized planes.
+    /// Every route checked each light's dimensions against the first before detection, so one warp
+    /// geometry holds for all.
     fn register_warp_and_stack(
         &self,
         detected: DetectedLights<'_>,
     ) -> Result<AlignStackResult, AlignStackError> {
         let DetectedLights {
-            mut lights,
+            lights,
+            shape,
             tier,
             warp_width,
             parked_count,
             masters,
-            planned,
         } = detected;
-        let count = lights.len();
         if self.cancel().is_cancelled() {
             return Err(AlignStackError::Cancelled);
         }
@@ -196,43 +226,195 @@ impl AlignStackRun<'_> {
                 .all(|light| light.image.desc() == lights[0].image.desc()),
             "every entry checks the dimensions before detection"
         );
-        let candidates: Vec<ReferenceCandidate> =
-            lights.iter().map(|light| self.candidate(light)).collect();
+        let Judged {
+            kept: mut lights,
+            candidates,
+            mut left_out,
+        } = self.judge(lights);
         let ranked = self.config.reference.ranked(&candidates);
-        let stars: Vec<&[Star]> = lights.iter().map(|light| light.stars.as_slice()).collect();
-        let Alignment { reference, others } =
-            Alignment::found(&stars, &ranked, &self.registrar, self.cancel())?;
-        let first = lights
-            .remove(reference)
-            .try_map(|image| Ok::<_, AlignStackError>(HeldImage::from(image)))?;
-        let registrar = FrameRegistrar::new(self, &tier, count, reference, first);
+        let stars: Vec<LightStars<'_>> = lights
+            .iter()
+            .zip(&candidates)
+            .map(|(light, candidate)| LightStars {
+                idx: candidate.idx,
+                stars: &light.stars,
+            })
+            .collect();
+        let anchor = self.config.reference.anchor();
+        let alignment = match anchor {
+            Some(anchor) => Alignment::to_anchor(&stars, &ranked, anchor, &self.registrar)?,
+            None => Alignment::found(&stars, &ranked, &self.registrar, self.cancel())?,
+        };
+        let Framed {
+            output,
+            shape,
+            retiered,
+        } = self.framed(&alignment, shape, tier.spills())?;
+        // A light parked in the first tier is read from there until its drizzle.
+        let (tier, warp_width, _first_tier) = match retiered {
+            Some(PlannedTier { tier: larger, plan }) => {
+                (larger, plan.width(LightShape::WARP), Some(tier))
+            }
+            None => (tier, warp_width, None),
+        };
+
+        let Alignment {
+            reference,
+            others,
+            on_anchor,
+        } = alignment;
+        let idxs: Vec<usize> = candidates.iter().map(|candidate| candidate.idx).collect();
+        let reference_idx = idxs[reference];
+        let held = ReferenceLight {
+            idx: reference_idx,
+            light: lights
+                .remove(reference)
+                .try_map(|image| Ok::<_, AlignStackError>(HeldImage::from(image)))?,
+            on_anchor: anchor
+                .zip(on_anchor)
+                .map(|(anchor, registration)| OnAnchor {
+                    registration,
+                    stars: anchor.stars(),
+                }),
+        };
+        let grid = MasterGrid::new(
+            output,
+            middle(anchor.map_or_else(|| shape.desc.size(), Anchor::size)),
+            shape.desc,
+            self.config.warp,
+        );
+        let own = match self.drizzle {
+            None => OwnPixels::Dropped,
+            Some(_) if shape.caller_holds() => OwnPixels::Held,
+            Some(_) => OwnPixels::Kept(&tier),
+        };
+        let registrar = FrameRegistrar::new(self, &tier, grid, own, held)?;
         // Counted once a light is parked; the reference is not registered, so not among them.
-        let registering =
-            StageCounter::new(&self.ingest.progress, StackingStage::Registering, count - 1);
+        let registering = StageCounter::new(
+            &self.ingest.progress,
+            StackingStage::Registering,
+            others.len(),
+        );
         // Taking each detected light by value frees its input as soon as the warped output exists,
         // so this stage never holds the complete input and warped sets at once.
         let mut warped: Vec<Option<WarpResult>> = (0..warp_width).map(|_| None).collect();
-        let others: Vec<(DetectedLight, Aligned)> = lights.into_iter().zip(others).collect();
-        let mut lights = par::slots_owned(others, &mut warped, |warped, pos, (light, aligned)| {
-            let idx = Alignment::light_idx(reference, pos);
-            let parked = registrar.park(warped, idx, light, aligned)?;
-            registering.complete_one();
-            Ok::<_, AlignStackError>(parked)
-        })?;
+        let others: Vec<(usize, DetectedLight, Aligned)> = idxs
+            .into_iter()
+            .filter(|&idx| idx != reference_idx)
+            .zip(lights)
+            .zip(others)
+            .map(|((idx, light), aligned)| (idx, light, aligned))
+            .collect();
+        left_out.extend(par::slots_owned(
+            others,
+            &mut warped,
+            |warped, _, (idx, light, aligned)| {
+                let parked = registrar.park(warped, idx, light, aligned)?;
+                registering.complete_one();
+                Ok::<_, AlignStackError>(parked)
+            },
+        )?);
+        let mut lights = left_out;
         // The workers' warp sets are a warped frame's worth each, and the registrar holds the
         // reference and a warp's flag planes: the combine sizes its chunks against the memory
         // without them.
         drop(warped);
-        lights.insert(reference, registrar.into_reference()?);
+        lights.push(registrar.into_reference()?);
 
         RegisteredSet {
             lights,
+            reference: reference_idx,
             tier,
-            planned,
+            planned: shape.drizzle,
             parked_count,
-            masters,
+            masters: masters.as_ref(),
         }
         .combine(self)
+    }
+
+    /// `lights` in their order, those the run's filter leaves out apart.
+    fn judge(&self, lights: Vec<DetectedLight>) -> Judged {
+        let candidates: Vec<ReferenceCandidate> = lights
+            .iter()
+            .enumerate()
+            .map(|(idx, light)| self.candidate(idx, light))
+            .collect();
+        let Some(filter) = &self.config.filter else {
+            return Judged {
+                kept: lights,
+                candidates,
+                left_out: Vec::new(),
+            };
+        };
+        let reasons = filter.dropped(&candidates, self.config.reference.named());
+        let mut judged = Judged {
+            kept: Vec::with_capacity(lights.len()),
+            candidates: Vec::with_capacity(lights.len()),
+            left_out: Vec::new(),
+        };
+        for ((light, candidate), reason) in lights.into_iter().zip(candidates).zip(reasons) {
+            if let Some(reason) = reason {
+                let light = ParkedLight::dropped(candidate.idx, light, reason);
+                judged.left_out.push(light);
+            } else {
+                judged.kept.push(light);
+                judged.candidates.push(candidate);
+            }
+        }
+        judged
+    }
+
+    /// The master's frame for the lights of `alignment`, planned as `shape` on the frame of the
+    /// reference or the anchor, their tier one that `spilled` or not. A larger master is planned
+    /// again from its size, before any light is warped, and takes a tier of its own.
+    fn framed(
+        &self,
+        alignment: &Alignment,
+        shape: LightShape,
+        spilled: bool,
+    ) -> Result<Framed, AlignStackError> {
+        let output = alignment
+            .output(self.config.framing, shape.master, shape.desc.size())
+            .ok_or(AlignStackError::NoCommonArea)?;
+        if output.size == shape.master {
+            return Ok(Framed {
+                output,
+                shape,
+                retiered: None,
+            });
+        }
+        frame_desc::checked(output.size, shape.desc.layout())
+            .map_err(AlignStackError::FramedSize)?;
+        let larger = output.size.pixel_count() > shape.master.pixel_count();
+        let shape = shape
+            .detected(output.size, spilled)
+            .drizzled(self.drizzle.as_ref())?;
+        tracing::info!(
+            width = output.size.width,
+            height = output.size.height,
+            origin = %output.origin,
+            "Framed the lights"
+        );
+        let retiered = larger.then(|| self.retiered(&shape, spilled)).transpose()?;
+        Ok(Framed {
+            output,
+            shape,
+            retiered,
+        })
+    }
+
+    /// The tier for the lights of `shape`, detected already, their first tier one that `spilled`
+    /// or not.
+    fn retiered(&self, shape: &LightShape, spilled: bool) -> Result<PlannedTier, FrameStoreError> {
+        let budget = self.ingest.budget;
+        let mut run =
+            shape.run_shape(shape.found_reference(self.combiner.planned(), budget.workers()));
+        if !spilled && !RunPlan::of(run.frame_count, &run.stages, budget).resident {
+            // The lights lie in memory until each is warped, beside those in work.
+            let waiting = run.stages[LightShape::PREPARE].kept_bytes * run.frame_count;
+            run.stages[LightShape::WARP].held_bytes += waiting;
+        }
+        run.tier(budget, RunStorage::new(&self.ingest.config.cache_dir, None))
     }
 
     /// Stack `files` against the light at index `reference` in one pass: the reference is prepared
@@ -284,9 +466,27 @@ impl AlignStackRun<'_> {
                 idx: reference,
                 source,
             })?;
-        let first =
-            first.try_map(|light| Ok::<_, AlignStackError>(HeldImage::of_loaded(&tier, light)))?;
-        let registrar = FrameRegistrar::new(self, &tier, count, reference, first);
+        let held = |light: DetectedLight<Loaded<LinearImage>>| {
+            light.try_map(|light| Ok::<_, AlignStackError>(HeldImage::of_loaded(&tier, light)))
+        };
+        let size = shape.desc.size();
+        let grid = MasterGrid::new(
+            OutputFrame::reference(size),
+            middle(size),
+            shape.desc,
+            self.config.warp,
+        );
+        let own = if self.drizzle.is_some() {
+            OwnPixels::Kept(&tier)
+        } else {
+            OwnPixels::Dropped
+        };
+        let first = ReferenceLight {
+            idx: reference,
+            light: held(first)?,
+            on_anchor: None,
+        };
+        let registrar = FrameRegistrar::new(self, &tier, grid, own, first)?;
         intake.complete_one();
 
         let others = (0..count).filter(|&idx| idx != reference);
@@ -299,8 +499,7 @@ impl AlignStackRun<'_> {
             )?;
             let light = worker.detect(&intake, idx, light)?;
             let aligned = Aligned::of(&catalog, &light.stars);
-            let light = self.held(&tier, light)?;
-            let parked = registrar.park(&mut worker.warped, idx, light, aligned)?;
+            let parked = registrar.park(&mut worker.warped, idx, held(light)?, aligned)?;
             intake.complete_one();
             Ok::<_, AlignStackError>(parked)
         })?;
@@ -308,10 +507,11 @@ impl AlignStackRun<'_> {
         // holds, and the registrar's scratch a warp's flag planes: the combine sizes its chunks
         // against the memory without them.
         drop(workers);
-        lights.insert(reference, registrar.into_reference()?);
+        lights.push(registrar.into_reference()?);
 
         RegisteredSet {
             lights,
+            reference,
             tier,
             planned: shape.drizzle,
             // No light waits for its registration, so none is written before it.
@@ -326,31 +526,18 @@ impl AlignStackRun<'_> {
         self.drizzle.map(|_| tier)
     }
 
-    /// `light` in memory for its warp, and in `tier` too where it is drizzled as it is.
-    fn held(
-        &self,
-        tier: &StorageTier,
-        light: DetectedLight<Loaded<LinearImage>>,
-    ) -> Result<DetectedLight<HeldImage>, FrameStoreError> {
-        let drizzled = self.drizzle.is_some() && light.mosaic.is_none();
-        light.try_map(|light| {
-            if drizzled {
-                HeldImage::parked(tier, light)
-            } else {
-                Ok(HeldImage::of_loaded(tier, light))
-            }
-        })
-    }
-
-    /// What `light` offers as the reference: a FWHM only when registration accepts its stars.
-    fn candidate(&self, light: &DetectedLight) -> ReferenceCandidate {
+    /// What `light`, the one at `idx`, offers as the reference: a FWHM only when registration
+    /// accepts its stars.
+    fn candidate(&self, idx: usize, light: &DetectedLight) -> ReferenceCandidate {
         ReferenceCandidate {
+            idx,
             usable: light.stars.iter().filter(|star| !star.saturated).count(),
             median_fwhm: self
                 .registrar
                 .accepts(&light.stars)
                 .then_some(light.detection.median_fwhm)
                 .flatten(),
+            median_eccentricity: light.detection.median_eccentricity,
         }
     }
 
@@ -365,4 +552,9 @@ impl AlignStackRun<'_> {
             &self.ingest,
         )
     }
+}
+
+/// The middle of a frame of `size`, between its outer edges' pixels.
+fn middle(size: USize2) -> DVec2 {
+    DVec2::new(size.width as f64, size.height as f64) / 2.0
 }

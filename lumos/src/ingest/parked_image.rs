@@ -57,6 +57,15 @@ impl<S: Samples> ParkedImage<S> {
         })
     }
 
+    /// The frame where `tier` keeps one: a resident frame written to the scratch of a tier that
+    /// spills, any other as it lies.
+    pub(crate) fn into_tier(self, tier: &StorageTier) -> Result<Self, FrameStoreError> {
+        match self {
+            Self::Resident(image) => Self::parked(tier, Loaded { image, kept: None }),
+            spilled @ Self::Spilled { .. } => Ok(spilled),
+        }
+    }
+
     /// The frame in RAM. A spilled one is read back whole, so the stage's reads hit memory the
     /// plan charges for, not pages of a map it does not count.
     pub(crate) fn into_resident(self) -> Frame<S> {
@@ -80,11 +89,13 @@ mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc, PlanarImage};
 
     use crate::frame_store::run_scratch::RunScratch;
+    use crate::frame_store::storage_tier::{CombineBudget, StorageTier};
     use crate::frame_store::stored_image::StoredImage;
     use crate::image::flags::pixel_flags::PixelFlags;
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
     use crate::ingest::parked_image::ParkedImage;
+    use crate::memory::budget::Budget;
 
     /// A parked frame reaches its next stage read back whole: its planes in RAM, not the map's pages,
     /// holding what was parked, and its flags with them.
@@ -119,5 +130,37 @@ mod tests {
             assert_eq!(plane, image.channel(channel).pixels());
         }
         assert_eq!(resident.flags().unwrap().count(QualityFlags::NO_DATA), 1);
+    }
+
+    /// Moved to a tier that spills, a resident frame is written there, and one already written
+    /// stays the file it is; a resident tier takes either as it lies.
+    #[test]
+    fn a_frame_moves_to_the_tier_that_spills() {
+        let dir = TempDir::new("parked_tier");
+        let spilling = StorageTier::Spilled {
+            scratch: RunScratch::create(dir.path()).unwrap(),
+            combine: CombineBudget::new(Budget::of_memory(1 << 20, 1)),
+        };
+        let memory = StorageTier::Resident {
+            planned_peak_bytes: None,
+        };
+        let desc = PlanarDesc::new((3, 2), ChannelLayout::Mono);
+        let samples = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let resident =
+            ParkedImage::Resident(LinearImage::from_planar_channels(desc, [samples.clone()]))
+                .into_tier(&memory)
+                .unwrap();
+        assert!(matches!(resident, ParkedImage::Resident(_)));
+        let spilled = resident.into_tier(&spilling).unwrap();
+        let mapped = |parked: &ParkedImage| match parked {
+            ParkedImage::Spilled { stored, .. } => stored.planes().next().unwrap().as_ptr(),
+            ParkedImage::Resident(_) => panic!("the frame lies in memory"),
+        };
+        let file = mapped(&spilled);
+        let spilled = spilled.into_tier(&spilling).unwrap();
+        assert_eq!(mapped(&spilled), file);
+        let spilled = spilled.into_tier(&memory).unwrap();
+        assert_eq!(mapped(&spilled), file);
+        assert_eq!(spilled.into_resident().channel(0).pixels(), samples);
     }
 }

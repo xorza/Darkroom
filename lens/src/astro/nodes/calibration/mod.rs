@@ -15,6 +15,7 @@ use scenarium::{
     LibraryBuilder, OutputDecl, async_lambda,
 };
 
+use crate::astro::config::choice::Choice;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
 use crate::astro::nodes::io::astro_frame_paths_type;
@@ -181,7 +182,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 .description("Write each master next to its frames and reuse it next run.")
                 .default(true),
         )
-        .input(7, SensorChoice::input())
+        .input(7, SensorChoice::input(SensorChoice::DESCRIPTION))
         .output(
             1,
             OutputDecl::new("Masters", MASTERS_DATA_TYPE)

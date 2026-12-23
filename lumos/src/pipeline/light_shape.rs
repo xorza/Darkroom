@@ -1,6 +1,7 @@
 //! [`LightShape`]: what a run of lights holds, and the stages it is planned over.
 
 use arrayvec::ArrayVec;
+use common::USize2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::combine::frame_read::slots::Slots;
@@ -17,26 +18,29 @@ use crate::image::error::FrameDescError;
 use crate::memory::footprint::Footprint;
 use crate::memory::run_plan::MAX_STAGES;
 use crate::memory::stage::{Stage, Units};
-use crate::registration::resample::WarpScratch;
+use crate::registration::resample::{WarpScratch, WarpSizes};
 use crate::star_detection::resources::DetectionResources;
 
-/// What a run of lights holds: how many there are, each one's demosaiced dimensions, its way from
-/// its file or the caller to detected, and what the caller held of it before the run read the
-/// machine; what the plan's read of a light left for its preparation, held until taken; the
-/// source gains the lights share, held from their decode to the end of the run; the bytes their
-/// decodes add to the decode cache, and whether it keeps the lights' planes as they are prepared;
-/// and the mosaic they are demosaiced from, with the drizzle after their combine, for a run that
-/// has them.
+/// What a run of lights holds: how many there are, each one's demosaiced dimensions, the size of
+/// the master they are warped onto and whether the reference is warped too, a light's way from its
+/// file or the caller to detected, and what the caller held of it before the run read the machine;
+/// what the plan's read of a light left for its preparation, held until taken; the source gains the
+/// lights share, held from their decode to the end of the run; the bytes their decodes add to the
+/// decode cache; whether what a light is drizzled from lies outside the run's memory and scratch
+/// already, with the caller or in planes on the disk; and the mosaic they are demosaiced from, with
+/// the drizzle after their combine, for a run that has them.
 #[derive(Debug)]
 pub(super) struct LightShape {
     pub(super) count: usize,
     pub(super) desc: PlanarDesc,
+    pub(super) master: USize2,
+    pub(super) warps_reference: bool,
     pub(super) prepared: Footprint,
     pub(super) held_bytes: usize,
     pub(super) peeked_bytes: usize,
     pub(super) gains_bytes: usize,
     pub(super) kept_write_bytes: u64,
-    pub(super) keeps_planes: bool,
+    pub(super) stored_sources: bool,
     pub(super) mosaic: Option<Mosaic>,
     pub(super) drizzle: Option<PlannedDrizzle>,
 }
@@ -52,6 +56,7 @@ impl LightShape {
         let decoded = Self::decoded(peek, count, workers);
         Self {
             held_bytes: decoded.prepared.kept,
+            stored_sources: true,
             ..decoded
         }
     }
@@ -62,15 +67,49 @@ impl LightShape {
         Self {
             count,
             desc: peek.desc,
+            master: peek.desc.size(),
+            warps_reference: false,
             prepared: peek.footprint(workers),
             held_bytes: 0,
             peeked_bytes: 0,
             gains_bytes: 0,
             kept_write_bytes: 0,
-            keeps_planes: false,
+            stored_sources: false,
             mosaic: None,
             drizzle: None,
         }
+    }
+
+    /// Whether the lights lie with the caller, whatever the tier.
+    pub(super) const fn caller_holds(&self) -> bool {
+        self.held_bytes > 0
+    }
+
+    /// The lights warped onto a master of `master`, the reference among them where
+    /// `warps_reference`.
+    pub(super) const fn on_master(self, master: USize2, warps_reference: bool) -> Self {
+        Self {
+            master,
+            warps_reference,
+            ..self
+        }
+    }
+
+    /// The lights as detected and waiting for their warp onto a master of `master`: decoded, so no
+    /// decode is held or written any more, and on the disk where they were `spilled`.
+    pub(super) const fn detected(self, master: USize2, spilled: bool) -> Self {
+        Self {
+            master,
+            peeked_bytes: 0,
+            kept_write_bytes: 0,
+            stored_sources: spilled || self.caller_holds(),
+            ..self
+        }
+    }
+
+    /// The lights as the master takes them.
+    fn registered(&self) -> PlanarDesc {
+        PlanarDesc::new(self.master, self.desc.layout())
     }
 
     /// The lights with `drizzle` after their combine, for a run asked for one.
@@ -86,17 +125,23 @@ impl LightShape {
             .map(|drizzle| match self.mosaic {
                 Some(mosaic) => drizzle.planned(
                     PlanarDesc::new(self.desc.size(), ChannelLayout::Mono),
+                    self.master,
                     Deposit::Mosaic(mosaic),
                 ),
-                None => drizzle.planned(self.desc, Deposit::Channels(self.desc.layout())),
+                None => drizzle.planned(
+                    self.desc,
+                    self.master,
+                    Deposit::Channels(self.desc.layout()),
+                ),
             })
             .transpose()?;
         Ok(Self { drizzle, ..self })
     }
 
     /// The bytes a warped light keeps: its channels, two quality planes, flags and gain grid.
-    const fn warped(&self) -> usize {
-        StoredLayout::warped(self.desc).heap_bytes(self.desc)
+    fn warped(&self) -> usize {
+        let registered = self.registered();
+        StoredLayout::warped(registered).heap_bytes(registered)
     }
 
     /// What each light keeps for its drizzle: the mosaic it was demosaiced from, or itself.
@@ -115,11 +160,14 @@ impl LightShape {
     }
 
     /// The most the lights write to a spill: each as it is warped, no smaller than as parked, and
-    /// beside it what it is drizzled from. Of lights that lie with the caller or in the decode
-    /// cache, that is the reference alone, whose planes the combine takes.
+    /// beside it what it is drizzled from. Where that is stored already, it is the reference's
+    /// alone, and only for one stacked unwarped, whose planes the combine takes.
     fn spill_bytes(&self) -> u64 {
-        let lie_elsewhere = self.mosaic.is_none() && (self.held_bytes > 0 || self.keeps_planes);
-        let sources = if lie_elsewhere { 1 } else { self.count };
+        let sources = if self.stored_sources {
+            usize::from(!self.warps_reference && self.mosaic.is_none())
+        } else {
+            self.count
+        };
         (self.warped() as u64)
             .saturating_mul(self.count as u64)
             .saturating_add((self.source_bytes() as u64).saturating_mul(sources as u64))
@@ -148,13 +196,21 @@ impl LightShape {
     /// What each light's warp on `workers` holds beside its source and its result: a flagged
     /// light's planes.
     const fn warp_bytes(&self, workers: usize) -> usize {
-        WarpScratch::heap_bytes(self.desc.size(), workers)
+        let sizes = WarpSizes {
+            source: self.desc.size(),
+            output: self.master,
+        };
+        WarpScratch::heap_bytes(sizes, workers)
     }
 
     /// What the reference holds in memory while the lights are fitted to it. The resident tier
     /// keeps it so anyway, as one of the lights, and the plan counts it twice there.
-    const fn reference_bytes(&self) -> usize {
-        self.prepared.kept - self.held_bytes
+    fn reference_bytes(&self) -> usize {
+        if self.warps_reference {
+            self.warped()
+        } else {
+            self.prepared.kept - self.held_bytes
+        }
     }
 
     /// The stages of the lights with the reference found, combined as `combine` on `workers`: each
@@ -232,7 +288,7 @@ impl LightShape {
     /// The warped lights as the combine reads them on `workers`: each covers only the pixels its
     /// warp reached.
     fn warped_frames(&self, workers: usize) -> PlannedFrames {
-        let desc = self.desc;
+        let desc = self.registered();
         PlannedFrames {
             count: self.count,
             desc,
@@ -254,6 +310,7 @@ impl LightShape {
 
 #[cfg(test)]
 mod tests {
+    use common::USize2;
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::combine::frame_read::slots::Slots;
@@ -442,7 +499,7 @@ mod tests {
             (
                 "kept",
                 LightShape {
-                    keeps_planes: true,
+                    stored_sources: true,
                     ..decoded()
                 },
                 [(80, 264_920), (304, 64), (304, 312), (80, 0)],
@@ -487,5 +544,75 @@ mod tests {
         let plain = decoded().drizzled(None).unwrap();
         let stages = plain.found_reference(planned, 1);
         assert_eq!(plain.run_shape(stages).writes.spilled_bytes, 3 * 224);
+    }
+
+    /// The lights of the first test on a master of 6 × 5, the reference warped onto it too: warped
+    /// they hold 3 planes of 30 pixels, 360 B, 30 flag bytes and the gain grid, whose nodes lie 4
+    /// px apart, 3 × 2 of them, 24 B: 414 B, the reference as much beside them, and a warp its 80 B
+    /// source, 16 B of grown flags, 30 B of the warped ones and its worker's 32 B: 158 B. Their
+    /// preparation is the same on any master.
+    ///
+    /// Detected, they hold no file and write none to the cache. Spilled, each writes its warped
+    /// form and, where it lay in memory, what it is drizzled from, 80 B; one already on the disk,
+    /// or with the caller, writes none, and a warped reference is no copy of its own frame.
+    #[test]
+    fn a_master_of_another_size_changes_the_warped_lights_alone() {
+        let peek = FrameInfo {
+            desc: PlanarDesc::new((4, 4), ChannelLayout::Mono),
+            cfa_type: None,
+            decoder: DecoderBytes::default(),
+            gain_bytes: 0,
+        };
+        let planned = PlannedCombine {
+            normalization: Normalization::None,
+            quality: QualityPlanes::IMAGE_ONLY,
+            structure: false,
+            trails: false,
+        };
+        let master = USize2::new(6, 5);
+        let shape = LightShape::decoded(peek, 3, 1).on_master(master, true);
+        let stages = shape.found_reference(planned, 1);
+        let own = LightShape::decoded(peek, 3, 1).found_reference(planned, 1);
+        assert_eq!(stages[0], own[0]);
+        assert_eq!(
+            stages[1],
+            Stage {
+                kept_bytes: 414,
+                held_bytes: 414,
+                in_flight_bytes: 158,
+                units: Units::Frames,
+            }
+        );
+        assert_eq!(stages[2].kept_bytes, 414);
+        assert_eq!(stages[2].units, Units::Rows(5));
+
+        let config = DrizzleConfig::default();
+        let stack = StackConfig::light();
+        let drizzle = CheckedDrizzle::checked(&config, &stack, stack.quality).unwrap();
+        let read = LightShape {
+            peeked_bytes: 30,
+            kept_write_bytes: 40,
+            ..LightShape::decoded(peek, 3, 1).on_master((4, 4).into(), true)
+        };
+        let held = LightShape::held(peek, 3, 1).on_master((4, 4).into(), true);
+        for (label, shape, spilled, sources) in [
+            ("in memory", read, false, 3),
+            ("with the caller", held, false, 0),
+            (
+                "on the disk",
+                LightShape::decoded(peek, 3, 1).on_master(master, true),
+                true,
+                0,
+            ),
+        ] {
+            let shape = shape
+                .detected(master, spilled)
+                .drizzled(Some(&drizzle))
+                .unwrap();
+            let run = shape.run_shape(shape.found_reference(planned, 1));
+            assert_eq!(run.stages[0].held_bytes, 0, "{label}");
+            assert_eq!(run.writes.kept_bytes, 0, "{label}");
+            assert_eq!(run.writes.spilled_bytes, 3 * 414 + sources * 80, "{label}");
+        }
     }
 }

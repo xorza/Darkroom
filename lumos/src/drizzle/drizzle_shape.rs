@@ -14,7 +14,7 @@ use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::ingest::file_set::FilesPeek;
 use crate::memory::footprint::Footprint;
 use crate::memory::stage::{Stage, Units};
-use crate::registration::resample::WarpScratch;
+use crate::registration::resample::{WarpScratch, WarpSizes};
 
 /// What a drizzle run of `frame_count` frames holds, which decides the tier it keeps them in: each
 /// frame warped for the registered stack, and beside it as it came, for its drizzle.
@@ -76,6 +76,10 @@ impl DrizzleShape {
         let linear = self.drizzle.linear();
         let warped = self.warped_bytes();
         let source = self.source_bytes();
+        let sizes = WarpSizes {
+            source: input.size(),
+            output: linear.size(),
+        };
         let info = FrameInfo {
             desc: input,
             cfa_type: deposit.mosaic().map(CfaType::Mosaic),
@@ -97,7 +101,7 @@ impl DrizzleShape {
             .beside(FrameStats::heap_bytes(linear, None, workers))
             .then(Footprint {
                 kept: warped,
-                peak: made.kept + warped + WarpScratch::heap_bytes(linear.size(), workers),
+                peak: made.kept + warped + WarpScratch::heap_bytes(sizes, workers),
             });
         let decoded = match self.files {
             Some(_) => info.decoded(),
@@ -209,6 +213,7 @@ mod tests {
         };
         let geometry = DrizzleGeometry::checked(
             input,
+            input.size(),
             Deposit::Channels(ChannelLayout::Mono),
             DrizzleSampling::Point {
                 scale: DrizzleScale::new(2.0),

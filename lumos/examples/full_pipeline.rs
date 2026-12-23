@@ -19,7 +19,7 @@ use std::time::Instant;
 use common::{fs, internals};
 use lumos::{
     AlignStackConfig, CalibratedLights, CalibrationMasters, CalibrationSet, IngestConfig,
-    MastersConfig, ProgressMonitor,
+    LightGroup, MastersConfig, ProgressMonitor,
 };
 
 fn main() {
@@ -50,8 +50,10 @@ fn main() {
     let result = AlignStackConfig::default()
         .calibrate_align_stack_paths(
             CalibratedLights {
-                paths: &light_paths,
-                masters: &masters,
+                groups: &[LightGroup {
+                    paths: &light_paths,
+                    masters: &masters,
+                }],
                 cosmic_ray: None,
             },
             &IngestConfig::default(),

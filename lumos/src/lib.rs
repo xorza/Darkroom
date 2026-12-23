@@ -237,9 +237,13 @@ pub use drizzle::registered_pass::RegisteredPass;
 
 pub use pipeline::align_stack_config::AlignStackConfig;
 pub use pipeline::align_stack_result::{AlignStackResult, LightOutcome};
-pub use pipeline::calibrated_lights::CalibratedLights;
+pub use pipeline::anchor::Anchor;
+pub use pipeline::calibrated_lights::{CalibratedLights, LightGroup};
+pub use pipeline::drop_reason::{DropReason, FilterMeasure};
 pub use pipeline::error::{AlignStackConfigError, AlignStackError};
+pub use pipeline::frame_filter::FrameFilter;
 pub use pipeline::frame_registration::FrameRegistration;
+pub use pipeline::framing::Framing;
 pub use pipeline::reference::Reference;
 
 #[cfg(feature = "internals")]

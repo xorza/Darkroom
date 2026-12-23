@@ -410,6 +410,10 @@
                             port: 10,
                         ), Const(Bool(false))),
                         ((
+                            node_id: ("25b00fb1-cdc1-4b3f-b927-1aa43b072784"),
+                            port: 12,
+                        ), Const(Enum("reference"))),
+                        ((
                             node_id: ("2b827f10-a3a1-4d54-bb25-a40133b3a18c"),
                             port: 1,
                         ), Wire((
@@ -1230,6 +1234,38 @@
                             default_value: Some(Bool(false)),
                         ),
                     ),
+                    (
+                        id: 11,
+                        port: (
+                            name: "Align To",
+                            data_type: Custom(("a69f9a9c-3be7-4d8b-abb1-dbd5c9ee4da2")),
+                            default_value: None,
+                        ),
+                    ),
+                    (
+                        id: 12,
+                        port: (
+                            name: "Framing",
+                            data_type: Enum(("b755e82a-2328-4ee7-8158-97c5fe3ba90e")),
+                            default_value: Some(Enum("reference")),
+                        ),
+                    ),
+                    (
+                        id: 13,
+                        port: (
+                            name: "Quality Limit",
+                            data_type: Float,
+                            default_value: None,
+                        ),
+                    ),
+                    (
+                        id: 14,
+                        port: (
+                            name: "Other Nights",
+                            data_type: Custom(("cb6045a6-4af0-439a-a879-775361f733bb")),
+                            default_value: None,
+                        ),
+                    ),
                 ],
                 outputs: [
                     (
@@ -1473,6 +1509,7 @@
             Custom(("843bff16-61ec-47db-9a86-64bb53c9c1cc")): "Combine",
             Custom(("a69f9a9c-3be7-4d8b-abb1-dbd5c9ee4da2")): "Image",
             Custom(("b08bb9a1-db12-43d4-aa57-fe3e3732e917")): "Stretch",
+            Custom(("cb6045a6-4af0-439a-a879-775361f733bb")): "Light Set",
             Custom(("cb80e688-a5ed-42fd-9087-6a9639a8b056")): "SCNR",
             Custom(("db1bc978-1d0b-4ffc-9a74-6220eff8908e")): "Masters",
             Enum(("3360655d-16af-47d8-a1bb-7ef0b3f0ddf9")): "Clamp",
@@ -1480,6 +1517,7 @@
             Enum(("5795b61b-ff6b-4317-80f5-45714d78e9a2")): "Sensor",
             Enum(("6d9db73e-5c92-4332-af0d-b2eb7c95acd0")): "Conversion Format",
             Enum(("a2400ac8-e657-4a83-8382-ea9b36c15b0c")): "Display Stretch",
+            Enum(("b755e82a-2328-4ee7-8158-97c5fe3ba90e")): "Framing",
             FileKind(("404e04fb-f5c4-43dd-9ee0-684ab9b16200")): "Image",
             FileKind(("5bea0866-9834-4ddd-be25-4c4c5fe6d3c5")): "ONNX Model",
             FileKind(("b706b5f0-5364-4ecc-a873-916e0dee8035")): "Astro Frames",

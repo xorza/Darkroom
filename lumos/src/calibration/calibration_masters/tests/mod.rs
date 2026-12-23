@@ -1,7 +1,6 @@
 mod dark_scale;
 #[cfg(feature = "real-data")]
 mod real_data;
-mod report;
 mod synthetic;
 
 use common::MutexExt;

@@ -1,5 +1,7 @@
 //! Image resampling orchestration for registered frames.
 
+use std::ops::Range;
+
 use arrayvec::ArrayVec;
 use common::{Buffer2, par};
 use imaginarium::{PlanarDesc, PlanarImage};
@@ -19,6 +21,7 @@ use crate::registration::resample::row_poss::RowPoss;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::warp_transform::WarpTransform;
+use crate::registration::warp_transform::footprint::Footprint;
 use crate::scratch_pool::{ScratchPool, Shapeless};
 use common::USize2;
 
@@ -74,11 +77,65 @@ pub(crate) struct WarpScratch {
     flags: ScratchPool<FlagScratch>,
 }
 
+/// The sizes of the frame a warp reads and of the one it makes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WarpSizes {
+    pub(crate) source: USize2,
+    pub(crate) output: USize2,
+}
+
+/// The sizes of a warp, and the columns and rows of its output its source can reach.
+///
+/// A SIP polynomial turns back far from the stars it was fitted to, so an output pixel there would
+/// sample the source a second time: past the source's own footprint nothing is sampled.
+#[derive(Debug, Clone)]
+pub(crate) struct WarpExtent {
+    sizes: WarpSizes,
+    columns: Range<usize>,
+    rows: Range<usize>,
+}
+
+impl WarpExtent {
+    /// All of the output, for a map without a turn.
+    pub(crate) const fn whole(sizes: WarpSizes) -> Self {
+        Self {
+            sizes,
+            columns: 0..sizes.output.width,
+            rows: 0..sizes.output.height,
+        }
+    }
+
+    pub(crate) fn of(warp: &WarpTransform, sizes: WarpSizes) -> Self {
+        let whole = Self::whole(sizes);
+        if warp.sip().is_none() {
+            return whole;
+        }
+        let Some([low, high]) = Footprint::of(warp, sizes.source).bounds() else {
+            return whole;
+        };
+        // A pixel beyond the box, for what an edge bends between two points of the footprint.
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "each end is clamped to the output, from 0 up"
+        )]
+        let span = |low: f64, high: f64, len: usize| {
+            let end = len as f64;
+            let first = (low.ceil() - 1.0).clamp(0.0, end) as usize;
+            first..((high.floor() + 2.0).clamp(0.0, end) as usize).max(first)
+        };
+        Self {
+            columns: span(low.x, high.x, sizes.output.width),
+            rows: span(low.y, high.y, sizes.output.height),
+            sizes,
+        }
+    }
+}
+
 impl WarpScratch {
-    /// The most bytes one warp of a `size` frame on `workers` holds here: its flag planes and
-    /// their growth's block ORs. A row's scratch is not counted.
-    pub(crate) const fn heap_bytes(size: USize2, workers: usize) -> usize {
-        FlagScratch::heap_bytes(size, workers)
+    /// The most bytes one warp of `sizes` on `workers` holds here: its flag planes and their
+    /// growth's block ORs. A row's scratch is not counted.
+    pub(crate) const fn heap_bytes(sizes: WarpSizes, workers: usize) -> usize {
+        FlagScratch::heap_bytes(sizes, workers)
     }
 }
 
@@ -105,6 +162,7 @@ pub(crate) struct Warp<'a> {
 }
 
 impl WarpResult {
+    /// A result of `desc`, for warps onto an output of that size.
     pub(crate) fn new(desc: PlanarDesc) -> Self {
         Self {
             image: LinearImage::new(
@@ -117,8 +175,8 @@ impl WarpResult {
         }
     }
 
-    /// Warp `image` by `warp` into this result, overwriting all three planes and replacing the
-    /// flags and the metadata, in `scratch`.
+    /// Warp `image` by `warp` into this result, whose size the output has, overwriting all three
+    /// planes and replacing the flags and the metadata, in `scratch`.
     ///
     /// Each row's source positions are evaluated once (a SIP correction is the expensive part of a
     /// non-linear warp) and every channel, the quality maps and the flags sample at them.
@@ -132,15 +190,20 @@ impl WarpResult {
             transform: warp_transform,
             params: config,
         } = warp;
-        let desc = image.desc;
+        let output = self.image.desc();
         assert_eq!(
-            self.image.desc(),
-            desc,
-            "warp buffers were sized for a different frame"
+            output.layout(),
+            image.desc.layout(),
+            "warp buffers were made for a frame of other channels"
         );
-        let size = desc.size();
+        let size = output.size();
         let width = size.width;
-        let method = SampleMethod::for_frame(config, warp_transform, size);
+        let sizes = WarpSizes {
+            source: image.size(),
+            output: size,
+        };
+        let extent = WarpExtent::of(warp_transform, sizes);
+        let method = SampleMethod::for_frame(config, warp_transform, &extent);
         let Self {
             image: warped,
             coverage,
@@ -167,7 +230,7 @@ impl WarpResult {
                                 confidence: confidence_row,
                                 flags,
                             }: QualityRow<'_>| {
-                scratch.poss.fill(y, warp_transform, size);
+                scratch.poss.fill(y, warp_transform, &extent);
                 let poss = scratch.poss.poss();
                 sampler.sample_row(
                     poss,

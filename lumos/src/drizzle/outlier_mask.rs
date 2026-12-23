@@ -17,6 +17,7 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
 use crate::image::linear_image::LinearImage;
 use crate::noise::ccd_noise::CcdNoise;
+use crate::registration::resample::WarpSizes;
 use crate::registration::resample::blot::{Blot, BlotRows, BlotScratch};
 use crate::scratch_pool::ScratchPool;
 
@@ -41,12 +42,13 @@ pub(crate) struct MaskScratch {
 const BIT_PLANES: usize = 3;
 
 impl MaskScratch {
-    /// The bytes a mask of a `size` frame against a stack of `channels` holds on `workers`, the
-    /// mask with them.
-    pub(crate) const fn heap_bytes(size: USize2, channels: usize, workers: usize) -> usize {
-        BlotScratch::heap_bytes(size, workers)
-            + workers * BlotRows::heap_bytes(BLOCK_ROWS + 2, size.width, channels)
-            + BIT_PLANES * BitBuffer2::heap_bytes(size)
+    /// The bytes a mask made over a blot of `sizes`, from a stack of `channels`, holds on
+    /// `workers`, the mask with them.
+    pub(crate) const fn heap_bytes(sizes: WarpSizes, channels: usize, workers: usize) -> usize {
+        let frame = sizes.output;
+        BlotScratch::heap_bytes(sizes, workers)
+            + workers * BlotRows::heap_bytes(BLOCK_ROWS + 2, frame.width, channels)
+            + BIT_PLANES * BitBuffer2::heap_bytes(frame)
     }
 }
 
@@ -73,10 +75,9 @@ impl OutlierMask {
             return None;
         }
         let size = image.size();
-        debug_assert_eq!(stack.size(), size, "a frame is registered on its own size");
-        let blot = Blot::new(stack, &frame.warp, &mut scratch.blot);
+        let blot = Blot::new(stack, &frame.warp, size, &mut scratch.blot);
         let sampler = blot.sampler();
-        let test = PixelTest::new(frame, terms, rejection);
+        let test = PixelTest::new(frame, terms, stack.size(), rejection);
         let mask = || BitBuffer2::new_default(size);
         let (mut hits, mut suspects, mut bounds) = (mask(), mask(), mask());
         hits.par_rows_mut()
@@ -142,6 +143,7 @@ enum Verdict {
 struct PixelTest<'a, S> {
     image: &'a Frame<S>,
     pixel_weights: Option<&'a [f32]>,
+    stack_size: USize2,
     deposit: Deposit,
     slots: ArrayVec<SlotTest, 3>,
     rejection: Option<&'a StackRejection>,
@@ -157,13 +159,15 @@ impl<'a, S: Samples> PixelTest<'a, S> {
     fn new(
         frame: &'a DrizzleFrame<Frame<S>>,
         terms: &FrameTerms,
+        stack_size: USize2,
         rejection: Option<&'a StackRejection>,
     ) -> Self {
         let image = &frame.source;
-        let extent = DVec2::new(image.size().width as f64, image.size().height as f64);
+        let extent = DVec2::new(stack_size.width as f64, stack_size.height as f64);
         Self {
             image,
             pixel_weights: frame.pixel_weight_map.as_ref().map(Buffer2::pixels),
+            stack_size,
             deposit: Deposit::of(image),
             slots: terms
                 .slots
@@ -215,9 +219,8 @@ impl<'a, S: Samples> PixelTest<'a, S> {
 
     /// The pixel at `at` against the stack, past a band when any of its samples is.
     fn compare(&self, rejection: &StackRejection, at: USizeVec2, stack: &BlotRows) -> Verdict {
-        let size = self.image.size();
-        let idx = size.idx_of(at);
-        let on_stack = nearest(stack.points(at.y)[at.x], size);
+        let idx = self.image.size().idx_of(at);
+        let on_stack = nearest(stack.points(at.y)[at.x], self.stack_size);
         let miss = |channel: usize, slot: usize| {
             let sample = self.image.channel(channel)[idx];
             let scatter = rejection.scatter_at(slot, on_stack);
@@ -333,7 +336,7 @@ impl Miss {
 #[cfg(test)]
 mod tests {
     use common::{Buffer2, USize2};
-    use glam::{DVec2, USizeVec2};
+    use glam::{DVec2, IVec2, USizeVec2};
 
     use crate::combine::combined::FrameTerms;
     use crate::drizzle::blot_rejection::{BlotBand, BlotRejection};
@@ -673,6 +676,7 @@ mod tests {
 
     /// The stack is read where the frame's pixel lies on it: a hit on the stack's pixel (20, 12) of
     /// a frame shifted by (3, −2) lies on its own (23, 10), and the pixels off the stack are kept.
+    /// A stack of 24 × 16 whose first pixel is (5, 4) of the other's finds the same one.
     #[test]
     fn a_shifted_frame_is_held_to_where_it_lies() {
         let ramp = |x: f32, y: f32| 100.0 * x + 1000.0 * y;
@@ -689,6 +693,21 @@ mod tests {
         let stack = mono_image(SIZE, at_stack.into_vec());
         assert_eq!(
             masked(&frame, &stack, &FrameTerms::alike(1), REJECTION),
+            Some(vec![(23, 10)])
+        );
+        let part = USize2::new(24, 16);
+        let on_part = Buffer2::from_fn(part, |at| ramp(at.x as f32 + 5.0, at.y as f32 + 4.0));
+        let frame = DrizzleFrame {
+            warp: frame.warp.clone().onto(IVec2::new(5, 4)),
+            ..frame
+        };
+        assert_eq!(
+            masked(
+                &frame,
+                &mono_image(part, on_part.into_vec()),
+                &FrameTerms::alike(1),
+                REJECTION
+            ),
             Some(vec![(23, 10)])
         );
     }

@@ -1,4 +1,4 @@
-//! What a run's report states of its lights' calibration.
+use std::ptr;
 
 use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
@@ -7,6 +7,7 @@ use crate::image::cfa::per_color::PerColor;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
+use crate::pipeline::group_masters::GroupMasters;
 use crate::stack_product::run_report::CalibrationReport;
 
 /// A dark compared on the exposure as `exposure_compared` says, on the `temperature` reading, and
@@ -101,7 +102,7 @@ fn the_report_counts_what_calibration_could_not_check() {
         },
     ];
     assert_eq!(
-        CalibrationMasters::default().report(outcomes),
+        GroupMasters::from_iter([(5, &CalibrationMasters::default())]).report(outcomes),
         CalibrationReport {
             unverified_dark_exposures: 1,
             unverified_dark_temperatures: 1,
@@ -118,4 +119,19 @@ fn the_report_counts_what_calibration_could_not_check() {
             masters_share: Some(PerColor::Mosaic([0.5, 0.375, 0.0])),
         }
     );
+}
+
+/// Groups of 2, 0, 1 and 3 lights: lights 0 and 1 are the first's, 2 the third's, 3 to 5 the
+/// last's, and the group of none has no light and no part in the report.
+#[test]
+fn lights_are_numbered_group_after_group() {
+    let masters = [(); 4].map(|()| CalibrationMasters::default());
+    let groups: GroupMasters<'_> = [2, 0, 1, 3].into_iter().zip(&masters).collect();
+    for (idx, group) in [0, 0, 2, 3, 3, 3].into_iter().enumerate() {
+        assert!(
+            ptr::eq(groups.of(idx), &raw const masters[group]),
+            "light {idx}"
+        );
+    }
+    assert_eq!(groups.groups.len(), 3);
 }

@@ -19,6 +19,7 @@ use crate::registration::resample::source_pos::{AxisPos, SourcePos};
 use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 use crate::registration::resample::warp_kernel::internals::bicubic_kernel;
 use crate::registration::resample::warp_kernel::{Filter, WarpKernel};
+use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
@@ -793,7 +794,10 @@ fn coverage_and_confidence_vanish_together() {
         let sample_method = SampleMethod::for_frame(
             WarpConfig::with_method(method),
             &WarpTransform::from(Transform::identity()),
-            size,
+            &WarpExtent::whole(WarpSizes {
+                source: size,
+                output: size,
+            }),
         );
         let source = SourceImage::of(&rgb);
         let sampler = FrameSampler::new(sample_method, &source, None);
@@ -947,7 +951,10 @@ fn filters_reproduce_their_polynomials() {
         let sample_method = SampleMethod::for_frame(
             WarpConfig::with_method(method),
             &WarpTransform::from(Transform::identity()),
-            size,
+            &WarpExtent::whole(WarpSizes {
+                source: size,
+                output: size,
+            }),
         );
         let source = SourceImage::of(&constant);
         let sampler = FrameSampler::new(sample_method, &source, None);

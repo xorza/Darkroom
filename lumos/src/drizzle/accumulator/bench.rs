@@ -103,8 +103,13 @@ pub(crate) fn atomic(c: &mut Criterion) {
             group.bench_function(BenchmarkId::new(id, field.name()), |b| {
                 let frame = DrizzleFrame::new(field.render(FRAME).image, geometry.warp());
                 let deposit = Deposit::of(&frame.source);
-                let geometry = DrizzleGeometry::checked(frame.source.desc(), deposit, sampling)
-                    .expect("the output fits an image");
+                let geometry = DrizzleGeometry::checked(
+                    frame.source.desc(),
+                    frame.source.size(),
+                    deposit,
+                    sampling,
+                )
+                .expect("the output fits an image");
                 let mut drizzler = Drizzler::new(geometry, KernelPlan::new(sampling));
                 let mut sums =
                     OutputSums::new(geometry.output.size(), deposit, QualityPlanes::STANDARD);

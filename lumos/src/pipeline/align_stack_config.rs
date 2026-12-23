@@ -2,10 +2,13 @@
 
 use std::path::Path;
 
+use imaginarium::ChannelLayout;
+
 use crate::combine::combiner::Combiner;
 use crate::combine::stack_config::StackConfig;
 use crate::drizzle::checked_drizzle::CheckedDrizzle;
 use crate::drizzle::drizzle_config::DrizzleConfig;
+use crate::image::frame_desc;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::ingest::ingest_run::IngestRun;
@@ -13,6 +16,8 @@ use crate::pipeline::align_stack_result::AlignStackResult;
 use crate::pipeline::align_stack_run::AlignStackRun;
 use crate::pipeline::calibrated_lights::CalibratedLights;
 use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
+use crate::pipeline::frame_filter::FrameFilter;
+use crate::pipeline::framing::Framing;
 use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_source::LightSource;
 use crate::pipeline::mosaic_preparation::MosaicPreparation;
@@ -36,6 +41,11 @@ pub struct AlignStackConfig {
     /// [`AlignStackResult::drizzled`], with the planes `stack` asks for.
     pub drizzle: Option<DrizzleConfig>,
     pub reference: Reference,
+    /// Which part of the sky the master shows: the reference's own frame by default.
+    pub framing: Framing,
+    /// The lights to leave out as worse than the others, before any registers; `None`, the default,
+    /// for none.
+    pub filter: Option<FrameFilter>,
 }
 
 impl Default for AlignStackConfig {
@@ -47,6 +57,8 @@ impl Default for AlignStackConfig {
             stack: StackConfig::light(),
             drizzle: None,
             reference: Reference::default(),
+            framing: Framing::default(),
+            filter: None,
         }
     }
 }
@@ -54,9 +66,10 @@ impl Default for AlignStackConfig {
 impl AlignStackConfig {
     /// Detect → register → warp → stack a set of light frames into one aligned, combined image.
     ///
-    /// The reference is stacked unwarped and every other frame is aligned to it. Frames that fail
-    /// to register (too few stars, RANSAC failure, accuracy gate) are dropped and listed in
-    /// [`AlignStackResult::dropped`]; a single input frame is its own "stack".
+    /// Every other frame is aligned to the reference, which is stacked unwarped unless the run has
+    /// an anchor or another framing. Frames that fail to register (too few stars, RANSAC failure,
+    /// accuracy gate) or that the filter leaves out are listed in [`AlignStackResult::dropped`]; a
+    /// single input frame is its own "stack".
     ///
     /// Every light must share the first one's dimensions and hold only finite samples; each is
     /// checked before its stars are detected, so a bad input is reported as one instead of
@@ -82,8 +95,8 @@ impl AlignStackConfig {
     /// [`Self::align_stack_images`] for frames on disk: each light is decoded on a worker, checked,
     /// and its stars detected, and when the set would not fit the memory it plans against, parked
     /// and warped through the frame store as [`Self::calibrate_align_stack_paths`] parks its
-    /// lights, so peak RAM stays flat in the frame count. With [`Reference::Idx`] each light goes
-    /// through one pass, written once.
+    /// lights, so peak RAM stays flat in the frame count. With [`Reference::Idx`], the reference's
+    /// framing and no filter, each light goes through one pass, written once.
     pub fn align_stack_paths<P: AsRef<Path>>(
         &self,
         light_paths: &[P],
@@ -98,14 +111,16 @@ impl AlignStackConfig {
 
     /// Calibrate, align, and stack camera-RAW or mosaic-FITS light frames end to end.
     ///
-    /// Each light is loaded as a `CfaImage`, calibrated by the masters, demosaiced and detected,
-    /// then registered, warped and combined. A frame that fails to **load** is a hard error; one
-    /// that fails to **register** is dropped and reported in [`AlignStackResult::dropped`].
+    /// Each light is loaded as a `CfaImage`, calibrated by its group's masters, demosaiced and
+    /// detected, then registered, warped and combined. A frame that fails to **load** is a hard
+    /// error; one that fails to **register** is dropped and reported in
+    /// [`AlignStackResult::dropped`].
     ///
-    /// With [`Reference::Idx`] the reference is prepared first, and each other light then goes
-    /// through its preparation, registration and warp in one pass, written once. With
-    /// [`Reference::Auto`] every light is prepared and detected first, since the reference is found
-    /// among them, and parked until it registers.
+    /// With [`Reference::Idx`], the reference's framing and no filter, the reference is prepared
+    /// first, and each other light then goes through its preparation, registration and warp in one
+    /// pass, written once. Otherwise every light is prepared and detected first, since the
+    /// reference, the frame or the lights to leave out are found among them, and parked until it
+    /// registers.
     ///
     /// The sensor geometry is peeked from the first frame's header without a decode, so the memory
     /// tier is chosen before any pixels are read. When the frame set plus its per-frame scratch
@@ -120,20 +135,23 @@ impl AlignStackConfig {
         ingest: &IngestConfig,
         monitor: ProgressMonitor,
     ) -> Result<AlignStackResult, AlignStackError> {
-        let CalibratedLights {
-            paths: light_paths,
-            masters,
-            cosmic_ray,
-        } = lights;
+        let CalibratedLights { groups, cosmic_ray } = lights;
         if let Some(cosmic_ray) = cosmic_ray {
             cosmic_ray
                 .validate()
                 .map_err(AlignStackConfigError::CosmicRay)?;
         }
-        let light_paths: Vec<&Path> = light_paths.iter().map(AsRef::as_ref).collect();
+        let light_paths: Vec<&Path> = groups
+            .iter()
+            .flat_map(|group| group.paths)
+            .map(AsRef::as_ref)
+            .collect();
         let run = self.begin(light_paths.len(), ingest, monitor)?;
         let mosaic = MosaicPreparation {
-            masters,
+            masters: groups
+                .iter()
+                .map(|group| (group.paths.len(), group.masters))
+                .collect(),
             cosmic_ray,
         };
         let files = LightFiles::calibrated(&light_paths, mosaic, &run.ingest)?;
@@ -147,7 +165,7 @@ impl AlignStackConfig {
     /// # Errors
     ///
     /// [`AlignStackError::NoFrames`], or a stage's configuration out of its range.
-    fn begin<'a>(
+    pub(super) fn begin<'a>(
         &'a self,
         count: usize,
         ingest: &'a IngestConfig,
@@ -172,10 +190,18 @@ impl AlignStackConfig {
             ..self.stack
         })
         .map_err(AlignStackConfigError::Stack)?;
-        if let Reference::Idx(idx) = self.reference
-            && idx >= count
-        {
-            return Err(AlignStackConfigError::ReferenceOutOfRange { idx, count }.into());
+        match &self.reference {
+            &Reference::Idx(idx) if idx >= count => {
+                return Err(AlignStackConfigError::ReferenceOutOfRange { idx, count }.into());
+            }
+            Reference::Anchor(anchor) => {
+                frame_desc::checked(anchor.size(), ChannelLayout::Rgb)
+                    .map_err(AlignStackConfigError::AnchorSize)?;
+            }
+            Reference::Auto | Reference::Idx(_) => {}
+        }
+        if let Some(filter) = &self.filter {
+            filter.validate().map_err(AlignStackConfigError::Filter)?;
         }
         let registrar = Registrar::checked(self.registration.clone())
             .map_err(AlignStackConfigError::Registration)?;
