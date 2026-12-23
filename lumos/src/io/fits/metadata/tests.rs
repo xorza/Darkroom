@@ -13,6 +13,7 @@ use crate::image::metadata::derived_facts::DerivedFacts;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::observation_header::ObservationHeader;
+use crate::image::metadata::stack_record::StackRecord;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::internals::fits::{fits_bytes, fits_refusal, load_cfa};
@@ -232,6 +233,8 @@ fn numeric_keywords_hold_their_ranges() {
             Field::PixelSizeY => metadata.header.pixel_size_y,
             Field::DataMax => read_data_max(header),
             Field::Saturate => read_saturate(header),
+            Field::LiveTime => metadata.header.stack.unwrap().total_exposure_s,
+            Field::StackCount => metadata.header.stack.map(|stack| stack.frame_count as f64),
             Field::Iso => metadata.header.iso.map(f64::from),
             Field::XBinning => metadata.header.xbinning.map(f64::from),
             Field::YBinning => metadata.header.ybinning.map(f64::from),
@@ -253,9 +256,11 @@ fn numeric_keywords_hold_their_ranges() {
         // A level of 0, a "not computed" placeholder, would flag every sample.
         (Field::DataMax, 0.5, 0.0),
         (Field::Saturate, 0.5, 0.0),
+        (Field::LiveTime, 0.0, -0.001),
     ];
     for (field, kept, refused) in reals {
         let mut header = Header::new();
+        header.set("STACKCNT", 2).unwrap();
         header.set(field.keywords()[0], kept).unwrap();
         assert_eq!(read(&header, field), Some(kept), "{field:?} at {kept}");
         header.set(field.keywords()[0], refused).unwrap();
@@ -266,6 +271,7 @@ fn numeric_keywords_hold_their_ranges() {
         (Field::XBinning, 1, Some(0)),
         (Field::YBinning, 1, Some(-2)),
         (Field::Offset, -5, None),
+        (Field::StackCount, 1, Some(0)),
     ];
     for (field, kept, refused) in integers {
         let mut header = Header::new();
@@ -342,6 +348,11 @@ fn every_alias_reads_into_its_field() {
             MetadataField::XBinning => integer(metadata.header.xbinning.map(i64::from)),
             MetadataField::YBinning => integer(metadata.header.ybinning.map(i64::from)),
             MetadataField::Offset => integer(metadata.header.offset.map(i64::from)),
+            MetadataField::StackCount => {
+                integer(metadata.header.stack.map(|stack| stack.frame_count as i64))
+            }
+            MetadataField::LiveTime => real(metadata.header.stack.unwrap().total_exposure_s),
+            MetadataField::EndMjd => real(metadata.header.stack.unwrap().end_mjd),
         }
     };
     let set = |header: &mut Header, field: MetadataField, keyword: &str, value: i32| {
@@ -362,9 +373,13 @@ fn every_alias_reads_into_its_field() {
                 | MetadataField::XBinning
                 | MetadataField::YBinning
                 | MetadataField::Offset
+                | MetadataField::StackCount
         ) {
             header.set(keyword, i64::from(value)).unwrap();
         } else {
+            if matches!(field, MetadataField::LiveTime | MetadataField::EndMjd) {
+                header.set("STACKCNT", 2).unwrap();
+            }
             header.set(keyword, f64::from(value)).unwrap();
         }
     };
@@ -399,6 +414,31 @@ fn every_alias_reads_into_its_field() {
     assert_eq!(written.get_real("EXPTIME").unwrap(), Some(30.0));
     assert_eq!(written.get_real("CCD-TEMP").unwrap(), Some(-10.0));
     assert_eq!(written.get_real("EXPOSURE").unwrap(), None);
+}
+
+/// A stack's record is written as `STACKCNT`, `LIVETIME` and `MJD-END` and reads back, an unknown part
+/// absent. A file that counts no frames is a single exposure, whatever its `LIVETIME`.
+#[test]
+fn a_stack_record_round_trips() {
+    for (total_exposure_s, end_mjd) in [(Some(181.0), Some(61_041.5)), (None, None)] {
+        let stack = StackRecord {
+            frame_count: 3,
+            total_exposure_s,
+            end_mjd,
+        };
+        let mut metadata = ImageMetadata::default();
+        metadata.header.stack = Some(stack);
+        let mut header = Header::new();
+        metadata::write_image(&mut header, &metadata, None).unwrap();
+        assert_eq!(header.get_integer("STACKCNT").unwrap(), Some(3));
+        assert_eq!(header.get_real("LIVETIME").unwrap(), total_exposure_s);
+        assert_eq!(header.get_real("MJD-END").unwrap(), end_mjd);
+        let read = metadata::read(&header, SampleType::F32);
+        assert_eq!(read.header.stack, Some(stack));
+    }
+    let mut single = Header::new();
+    single.set("LIVETIME", 60.0).unwrap();
+    assert_eq!(metadata::read(&single, SampleType::F32).header.stack, None);
 }
 
 /// Each part calibration removed is written as its own logical keyword, and the dark comparison

@@ -1,6 +1,7 @@
 //! [`DrizzleStage`]: the drizzle after a stack, of the frames the stack was made of.
 
 use crate::combine::combined::FrameTerms;
+use crate::combine::effective_gain::EffectiveGain;
 use crate::drizzle::accumulator::Drizzler;
 use crate::drizzle::accumulator::frame_source::FrameTake;
 use crate::drizzle::accumulator::kernel_plan::KernelPlan;
@@ -45,6 +46,7 @@ pub(crate) struct DrizzleStage<'a> {
     frame_count: usize,
     unconverged_points: u64,
     masked_pixels: u64,
+    effective_gain: EffectiveGain,
     /// Whether a frame states no gain, so that its variance is its background's alone.
     gainless: bool,
 }
@@ -65,6 +67,7 @@ impl<'a> DrizzleStage<'a> {
             frame_count: 0,
             unconverged_points: 0,
             masked_pixels: 0,
+            effective_gain: EffectiveGain::default(),
             gainless: false,
         }
     }
@@ -86,6 +89,7 @@ impl<'a> DrizzleStage<'a> {
         self.frame_count += 1;
         self.unconverged_points += unconverged as u64;
         self.masked_pixels += mask.map_or(0, |mask| mask.count());
+        self.effective_gain.add(terms);
         self.gainless |= terms
             .slots
             .iter()
@@ -108,6 +112,7 @@ impl<'a> DrizzleStage<'a> {
             frame_count,
             unconverged_points,
             masked_pixels,
+            effective_gain,
             gainless,
             ..
         } = self;
@@ -120,6 +125,14 @@ impl<'a> DrizzleStage<'a> {
         }
         .of(sums.into_planes(frame_count));
         product.image.metadata = stack.image.metadata.clone();
+        // The image keeps the sky's brightness, so each of the `scale²` pixels an input pixel
+        // becomes reads its light whole and holds that share of its electrons.
+        let scale = config.sampling.scale();
+        product.image.metadata.state_stack_gain(
+            effective_gain
+                .electrons_per_unit()
+                .map(|electrons| electrons / (scale * scale)),
+        );
         // Each output pixel sums the drops of several input pixels.
         product.image.metadata.derived.after_resample();
         if let Some(mosaic) = mosaic {

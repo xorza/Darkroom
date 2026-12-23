@@ -421,7 +421,7 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(ProductRefusal::Version {
                 version: 5,
-                expected: 9,
+                expected: 10,
             }),
         ),
         (

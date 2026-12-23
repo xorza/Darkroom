@@ -42,7 +42,7 @@ use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
 use common::USize2;
 
 /// Raised with each change of the layout, or of what a keyword states.
-const PRODUCT_VERSION: i64 = 9;
+const PRODUCT_VERSION: i64 = 10;
 /// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 

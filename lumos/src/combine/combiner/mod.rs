@@ -1,6 +1,7 @@
 //! [`Combiner`]: the one combine every stack goes through.
 
 use crate::combine::combined::Combined;
+use crate::combine::effective_gain::EffectiveGain;
 use crate::combine::error::StackError;
 use crate::combine::measured_set::frame_weights::FrameWeights;
 use crate::combine::measured_set::sample_noise::SampleNoise;
@@ -8,7 +9,7 @@ use crate::combine::measured_set::{CombineRequest, MeasuredSet, quantization};
 use crate::combine::planned_combine::PlannedCombine;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
-use crate::combine::stack_config::small_n::SmallN;
+use crate::combine::stack_config::small_n::{Fallback, SmallN};
 use crate::combine::stored_set::StoredSet;
 use crate::config_field::ConfigField;
 use crate::error::{Cancelled, InvalidConfigField};
@@ -155,13 +156,30 @@ impl Combiner {
 
         // Every reduction leaves here, so none can hand back a partial stack as a whole one.
         Cancelled::check(set.set.cancel())?;
+        let terms = set.terms(weights.as_ref());
+        // A median's photon noise is no fixed share of the mean's.
+        let electrons_per_unit = (!takes_medians(combine, frame_count))
+            .then(|| terms.iter().collect::<EffectiveGain>().electrons_per_unit())
+            .flatten();
         Ok(Combined {
-            product: set.finish_product(combined, quantization_sigma),
-            terms: set.terms(weights.as_ref()),
+            product: set.finish_product(combined, quantization_sigma, electrons_per_unit),
+            terms,
             weight_kind: weights
                 .as_ref()
                 .map_or(WeightKind::Count, FrameWeights::kind),
         })
+    }
+}
+
+/// Whether `combine` takes the median of `frame_count` frames wherever all reach.
+const fn takes_medians(combine: Combine, frame_count: usize) -> bool {
+    match combine {
+        Combine::Median => true,
+        Combine::RejectedMean {
+            small_n: Some(small_n),
+            ..
+        } => small_n.falls_back(frame_count) && matches!(small_n.fallback, Fallback::Median),
+        Combine::Mean | Combine::RejectedMean { small_n: None, .. } => false,
     }
 }
 

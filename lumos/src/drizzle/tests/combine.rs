@@ -2,6 +2,7 @@ use glam::{DVec2, USizeVec2};
 
 use super::*;
 use crate::drizzle::blot_rejection::BlotRejection;
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use imaginarium::ChannelLayout;
 
 /// A value in [0, 1) for each index, spread with no structure a kernel could resonate with.
@@ -43,6 +44,37 @@ fn a_drizzle_after_a_plain_stack_is_the_drizzle_alone() {
         let after = drizzle_plain(drizzle_frames(images.clone(), &transforms), &config).unwrap();
         assert_eq!(after.image.channel(0), alone.image.channel(0), "{kernel:?}");
         assert_eq!(weight_plane(&after), weight_plane(&alone), "{kernel:?}");
+    }
+}
+
+/// Four frames of 0.5 electrons a unit hold 2 behind a unit of their mean, and a drizzle at scale 2
+/// shares each pixel's among four: 0.5, where one at scale 1 holds the stack's 2.
+#[test]
+fn a_drizzled_pixel_holds_its_share_of_the_electrons() {
+    let size = USize2::new(8, 8);
+    for (scale, expected) in [(1.0, 2.0), (2.0, 0.5)] {
+        let images = (0..4)
+            .map(|frame| {
+                let mut image = textured_image(size, frame);
+                image.metadata.header.egain = Some(0.5);
+                image.metadata.derived.set_domain(Some(SampleDomain {
+                    scale: 1.0,
+                    origin: ScaleOrigin::Declared,
+                    pedestal: Pedestal::Removed,
+                    unit: None,
+                }));
+                image
+            })
+            .collect();
+        let frames = drizzle_frames(images, &[Transform::translation(DVec2::ZERO); 4]);
+        let config = kernel_config(Kernel::Square, scale, 1.0);
+        let header = drizzle_plain(frames, &config)
+            .unwrap()
+            .image
+            .metadata
+            .header;
+        assert_eq!(header.egain, Some(expected), "scale {scale}");
+        assert_eq!(header.stack.unwrap().frame_count, 4);
     }
 }
 

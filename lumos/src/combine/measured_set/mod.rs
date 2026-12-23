@@ -34,7 +34,7 @@ use crate::combine::planned_combine::CombineCost;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stored_set::StoredSet;
-use crate::frame::capture_conditions::CaptureConditions;
+use crate::frame::capture_conditions::{self, CaptureConditions};
 use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::stored_layout::StoredLayout;
@@ -43,6 +43,7 @@ use crate::image::linear_image::LinearImage;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::observation_header::ObservationHeader;
+use crate::image::metadata::stack_record::{self, StackRecord};
 use crate::image::quality_map::QualityMap;
 use crate::memory::stage::Stage;
 use crate::stack_product::StackProduct;
@@ -164,11 +165,43 @@ impl MeasuredSet {
             .collect()
     }
 
+    /// The header of the stack: the reference's, with what the frames share of what each states,
+    /// the first one's dates, and the record of them all. The gain is the stack's own to state.
+    fn header(&self) -> ObservationHeader {
+        let frames = self.set.frames();
+        let conditions =
+            CaptureConditions::shared(frames.iter().map(|frame| frame.admitted.facts.conditions));
+        let headers = || frames.iter().map(|frame| &frame.image.metadata.header);
+        let first = |date: fn(&ObservationHeader) -> Option<&str>| {
+            stack_record::earliest(headers().map(date)).map(str::to_owned)
+        };
+        ObservationHeader {
+            date_obs: first(|header| header.date_obs.as_deref()),
+            date_local: first(|header| header.date_local.as_deref()),
+            exposure_time: conditions.exposure_time,
+            ccd_temp: conditions.ccd_temp,
+            camera_temp: conditions.camera_temp,
+            gain: conditions.setting.gain,
+            iso: conditions.setting.iso,
+            offset: conditions.setting.offset,
+            xbinning: conditions.setting.xbinning,
+            ybinning: conditions.setting.ybinning,
+            filter: capture_conditions::agreed(headers().map(|header| header.filter.as_deref()))
+                .map(str::to_owned),
+            airmass: capture_conditions::agreed(headers().map(|header| header.airmass)),
+            egain: None,
+            stack: Some(StackRecord::of(headers())),
+            ..self.set.metadata().header.clone()
+        }
+    }
+
     /// Assemble the combined image, geometric coverage, and per-channel survivor quality.
+    /// `electrons_per_unit` is what a unit of the image holds, where that is known.
     pub(super) fn finish_product(
         &self,
         combined: CombineOutput,
         quantization_sigma: Option<f32>,
+        electrons_per_unit: Option<f64>,
     ) -> StackProduct {
         let CombineOutput {
             pixels,
@@ -180,39 +213,27 @@ impl MeasuredSet {
             report,
         } = combined;
         let frames = self.set.frames();
-        let metadata = self.set.metadata();
         // Every frame carries the first one's pattern: `SetFacts` held them to it.
         let cfa_type = frames[0].admitted.facts.cfa_type;
         // Every saturated sample of the stack is flagged only when every frame's was.
         let saturation_flagged = frames
             .iter()
             .all(|frame| frame.admitted.facts.saturation_flagged);
-        let conditions =
-            CaptureConditions::shared(frames.iter().map(|frame| frame.admitted.facts.conditions));
         let dark_comparison = frames
             .iter()
             .filter_map(|frame| frame.admitted.facts.dark_comparison)
             .reduce(DarkComparison::union);
-        let image = LinearImage::new(
+        let mut image = LinearImage::new(
             pixels,
             flags.and_then(PixelFlags::from_bytes),
-            // The reference frame's metadata with the combine's own quantization σ, saturation
-            // record, capture conditions and dark comparison, and no mosaic noise: what the
-            // reference's decoder and demosaic recorded describes one frame, not the stack. A
-            // master carries no flat gain.
+            // The reference frame's facts with the combine's own quantization σ, saturation record
+            // and dark comparison, and no mosaic noise: what the reference's decoder and demosaic
+            // recorded describes one frame, not the stack. A master carries no flat gain.
             ImageMetadata {
-                header: ObservationHeader {
-                    exposure_time: conditions.exposure_time,
-                    ccd_temp: conditions.ccd_temp,
-                    camera_temp: conditions.camera_temp,
-                    gain: conditions.setting.gain,
-                    iso: conditions.setting.iso,
-                    offset: conditions.setting.offset,
-                    xbinning: conditions.setting.xbinning,
-                    ybinning: conditions.setting.ybinning,
-                    ..metadata.header.clone()
-                },
-                derived: metadata
+                header: self.header(),
+                derived: self
+                    .set
+                    .metadata()
                     .derived
                     .clone()
                     .rebuild()
@@ -223,6 +244,7 @@ impl MeasuredSet {
                     .build(),
             },
         );
+        image.metadata.state_stack_gain(electrons_per_unit);
         StackProduct {
             image,
             coverage,

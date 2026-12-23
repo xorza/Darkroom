@@ -406,6 +406,16 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   Tukey and McLaughlin's winsorized squares (*Sankhyā* A 25, 1963), the model's by a Gaussian's at
   the shares cut. Refused: the survivors' own scatter, which leaves out the tails
   the trim took.
+- **A master states the electrons of all its frames as its `EGAIN`**, SWarp's maximum equivalent gain
+  (`src/coadd.c`): the mean of sixteen frames has a sixteenth of one's photon noise, which one
+  frame's gain overstates. The least of the channels', and none for a median, whose noise is no
+  fixed share of a mean's. A drizzle at scale `s` divides it by `s²`, as its pixels keep the sky's
+  brightness. Refused: the reference frame's.
+- **A stack's record is part of its header** (`StackRecord`), so a master that is stacked again adds
+  the frames it holds and not one. The count and the total exposure are Siril's `STACKCNT` and
+  `LIVETIME`, the end FITS's `MJD-END`; `DATE-OBS` is the first frame's, and `EXPTIME` stays what
+  each was taken at, which a dark is matched on. What one frame does not state is unknown of the
+  stack. Refused: a field of `StackProduct`, which a written and reread master would lose.
 - **`RunShape` lives in `frame_store`**: it joins a plan to the storage the run writes, and in
   `memory` it would make the two depend on each other.
 

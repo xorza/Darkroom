@@ -23,7 +23,8 @@ impl ImageMetadata {
 
     /// Electrons per unit of these samples: what a unit is worth in the source's own unit, times
     /// `electrons_per_adu` where that unit is the ADU, which a source that states none is taken to
-    /// be in. `None` in any other unit, as a rate or a flux holds no count of electrons.
+    /// be in. `None` in any other unit, as a rate or a flux holds no count of electrons. A stack in
+    /// electrons holds those of all its frames, so its gain is stated as one in ADU is.
     pub(crate) fn electrons_per_unit_at(&self, electrons_per_adu: Option<f64>) -> Option<f32> {
         let domain = self
             .derived
@@ -31,11 +32,23 @@ impl ImageMetadata {
             .filter(|domain| domain.origin == ScaleOrigin::Declared)?;
         let unit = domain.unit.as_deref().unwrap_or("adu").to_ascii_lowercase();
         let electrons = match unit.as_str() {
-            "electron" | "electrons" | "e-" | "e" => 1.0,
-            "adu" | "dn" | "count" | "counts" | "ct" => electrons_per_adu?,
+            "electron" | "electrons" | "e-" | "e" if self.header.stack.is_none() => 1.0,
+            "electron" | "electrons" | "e-" | "e" | "adu" | "dn" | "count" | "counts" | "ct" => {
+                electrons_per_adu?
+            }
             _ => return None,
         };
         Some((electrons * domain.scale) as f32)
+    }
+
+    /// State the gain of a stack that holds `electrons` a unit of these samples, for
+    /// [`Self::electrons_per_unit`] to read.
+    pub(crate) fn state_stack_gain(&mut self, electrons: Option<f64>) {
+        debug_assert!(self.header.stack.is_some());
+        let domain = self.derived.domain();
+        self.header.egain = domain
+            .zip(electrons)
+            .map(|(domain, electrons)| electrons / domain.scale);
     }
 }
 
@@ -45,6 +58,7 @@ mod tests {
     use crate::image::metadata::image_metadata::ImageMetadata;
     use crate::image::metadata::observation_header::ObservationHeader;
     use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
+    use crate::image::metadata::stack_record::StackRecord;
 
     /// 1.5 e⁻/ADU over a declared scale of 65535 ADU per unit is 98302.5 electrons per unit. An
     /// assumed scale, a missing domain or a non-positive gain give none. Samples in electrons need
@@ -98,6 +112,27 @@ mod tests {
                 expected,
                 "{egain:?} in {unit}"
             );
+        }
+    }
+
+    /// A stack in electrons holds more of them than its unit says, and reads the gain it states as
+    /// one in ADU does: 12.8 of a scale of 65535 is 838848 electrons a unit either way.
+    #[test]
+    fn a_stack_reads_the_gain_it_states() {
+        for unit in ["adu", "electron"] {
+            let mut metadata = ImageMetadata::default();
+            metadata.derived.set_domain(Some(SampleDomain {
+                scale: 65_535.0,
+                origin: ScaleOrigin::Declared,
+                pedestal: Pedestal::Removed,
+                unit: Some(unit.to_owned()),
+            }));
+            metadata.header.stack = Some(StackRecord::of([&ObservationHeader::default()]));
+            metadata.state_stack_gain(Some(838_848.0));
+            assert_eq!(metadata.header.egain, Some(12.8), "{unit}");
+            assert_eq!(metadata.electrons_per_unit(), Some(838_848.0), "{unit}");
+            metadata.state_stack_gain(None);
+            assert_eq!(metadata.electrons_per_unit(), None, "{unit}");
         }
     }
 

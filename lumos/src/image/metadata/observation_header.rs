@@ -4,9 +4,10 @@ use fits_well::image::SampleType;
 use serde::{Deserialize, Serialize};
 
 use crate::image::metadata::sample_type_record::SampleTypeRecord;
+use crate::image::metadata::stack_record::StackRecord;
 
 /// What a source stated about the observation and the camera. No step that changes the samples
-/// changes it; the combine states a stack's own capture conditions in it.
+/// changes it, but for the combine, which states a stack's own.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ObservationHeader {
     pub object: Option<String>,
@@ -40,7 +41,8 @@ pub struct ObservationHeader {
     pub filter: Option<String>,
     /// Camera gain setting (unitless, camera-specific).
     pub gain: Option<f64>,
-    /// Electrons per ADU (e-/ADU).
+    /// Electrons per ADU (e-/ADU); of a stack, those of all its frames, whose mean has the photon
+    /// noise of so many more.
     pub egain: Option<f64>,
     /// CCD/sensor temperature in degrees Celsius during exposure.
     pub ccd_temp: Option<f64>,
@@ -70,4 +72,6 @@ pub struct ObservationHeader {
     pub pixel_size_x: Option<f64>,
     /// Pixel size in microns (Y axis).
     pub pixel_size_y: Option<f64>,
+    /// What the image holds as a stack; `None` for a single exposure.
+    pub stack: Option<StackRecord>,
 }

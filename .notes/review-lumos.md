@@ -291,23 +291,12 @@ pub(super) enum StatedCfa { Absent, Unphased, Bayer(BayerPattern), XTrans(XTrans
 // io/fits/decode/plan.rs: replaces SampleScale's one figure
 /// What a stored value is divided by, and what one unit of the result is worth in the source's unit.
 struct SampleScale { divisor: f64, scale: f64, origin: ScaleOrigin }
-// stack_product/stack_record.rs
-pub struct StackRecord {
-    pub frame_count: usize, pub total_exposure_s: Option<f64>,
-    /// The earliest frame's `DATE-OBS`, as it states it.
-    pub start: Option<String>,
-    /// The latest `DATE-OBS` plus its exposure, a Modified Julian Date.
-    pub end_mjd: Option<f64>,
-}
 ```
 
 `shows_mosaic` is true where the largest and least median differ by more than half of `sigma` and by more than 1 % of
 the medians' mean. The second limit spares a mono flat, whose noise is small against the slight unevenness of
 its rows and columns. The refusal names `UndeclaredCfa` and the nodes' setting. The pattern's
 origin, declared or inferred, stays on `DerivedFacts`, and the run counts the inferred ones.
-
-`StackProduct` gains `record: StackRecord`. Its header's `egain` is `(Σw)²/Σ(w²·k/e)`, `None` when a
-frame states no gain or the combine is a median.
 
 ## Ownership graph
 
@@ -417,7 +406,7 @@ calibration/cosmic_ray/   + lattice.rs, mosaic_view.rs, significance.rs, window_
 calibration/subtraction/  + without_bias (from calibration_masters/)
 image/cfa/        + star_balance.rs
 io/fits/          + metadata/stated_cfa.rs, decode/phase_levels.rs
-stack_product/    + stack_record.rs
+image/metadata/   + stack_record.rs
 drizzle/          + blot_rejection.rs, outlier_mask.rs, registered_pass.rs, drizzle_stage.rs  − drizzle_run.rs
 pipeline/         + alignment.rs, anchor.rs, drop_reason.rs, framing.rs, frame_filter.rs
 image_ops/color_calibration/  + color_balance.rs
@@ -597,6 +586,10 @@ can keep it without importing `combine`; `combine` already comes after `registra
   over bands of rows, so no plane of a frame's size is left. 24 MP: 1.85 s to 0.04 on mono, 1.80 to 0.11 on Bayer; dense fields 0.10 and 0.22.
 - Batch 14, `StarGate` is `MosaicView::is_star`: it reads what the view of a mosaic holds already. Mono takes it too.
 - Batch 14, the reference of the tests is L.A.Cosmic written plane by plane from its definition, not the old pass.
+- Batch 15, `StackRecord` is `ObservationHeader::stack`, not a field of `StackProduct`: a master read from a file and stacked again must carry it.
+  It holds no start, which is the header's `DATE-OBS`. The filter and the airmass of a master are stated only where its frames agree, as its
+  temperatures are.
+- Batch 15, the effective gain is the least of the channels', as a header states one, and a drizzle's is divided by its scale squared.
 
 ## Declined
 
@@ -608,13 +601,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 15: what a master states
-
-`combine/measured_set`, `stack_product`. Needs 1.
-
-- [ ] A master states one frame's `EGAIN`, N times too low. The effective gain, as SWarp's (`swarp/src/coadd.c:447`). Tests: 16 × 0.8 → 12.8; weights 1 and 3 at gain 1 → 1.6; one frame without → `None`.
-- [ ] `StackRecord` as `STACKCNT`, `LIVETIME`, `DATE-OBS`, `MJD-END`; counts add when masters are stacked. Test: 60, 60, 61 s → 3 and 181 s; with 60 s more → 4 and 241 s.
 
 ## Batch 16: wider runs
 

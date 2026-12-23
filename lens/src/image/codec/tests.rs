@@ -330,7 +330,7 @@ fn record_layout_is_pinned() {
         .unwrap();
     assert_eq!(
         &blake3::hash(&bytes).to_hex()[..16],
-        "accb0a9019dde9ca",
+        "1fd96874222c1050",
         "the record layout moved: bump VERSION and set this pin to the digest"
     );
 }

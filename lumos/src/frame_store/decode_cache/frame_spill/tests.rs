@@ -39,6 +39,7 @@ use crate::image::metadata::image_provenance::{
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
+use crate::image::metadata::stack_record::StackRecord;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::io::decoder::decoder_kind::DecoderKind;
@@ -129,6 +130,11 @@ fn metadata() -> ImageMetadata {
             dec_deg: Some(-5.39),
             pixel_size_x: Some(3.76),
             pixel_size_y: Some(3.76),
+            stack: Some(StackRecord {
+                frame_count: 12,
+                total_exposure_s: Some(3600.0),
+                end_mjd: Some(61_042.25),
+            }),
         },
         derived: DerivedFacts::builder()
             .provenance(ImageProvenance {

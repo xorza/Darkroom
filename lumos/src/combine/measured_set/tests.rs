@@ -115,7 +115,7 @@ fn mean_product(measured: &MeasuredSet, weights: Option<&[f32]>) -> StackProduct
         noise: Some(&noise),
         ..request(Combine::Mean, QualityPlanes::ALL)
     });
-    measured.finish_product(combined, None)
+    measured.finish_product(combined, None, None)
 }
 
 #[test]

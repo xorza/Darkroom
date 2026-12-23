@@ -1,4 +1,4 @@
-use common::{CancelToken, USize2};
+use common::{Buffer2, CancelToken, USize2};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::combine::combiner::Combiner;
@@ -17,6 +17,10 @@ use crate::combine::stored_set::StoredSet;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::image_metadata::ImageMetadata;
+use crate::image::metadata::observation_header::ObservationHeader;
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
+use crate::image::metadata::stack_record::StackRecord;
 use crate::internals;
 use crate::math::statistics::median_variance::median_variance_factor;
 use crate::progress::progress_callback::ProgressCallback;
@@ -280,4 +284,126 @@ fn median_quality_uses_equal_weights_and_has_no_variance() {
             .pixels(),
         &[3.0; 8]
     );
+}
+
+/// `count` mosaic frames of `EGAIN` 0.8 on a scale of 65535, `change` made to each one's header.
+fn stated_frames(count: usize, change: impl Fn(usize, &mut ObservationHeader)) -> Vec<CfaImage> {
+    (0..count)
+        .map(|idx| {
+            let mut image = CfaImage::from_plane(
+                Buffer2::new((2, 1), vec![0.5, 0.25]),
+                CfaType::Mono,
+                ImageMetadata::default(),
+            );
+            image.metadata.header.egain = Some(0.8);
+            image.metadata.derived.set_domain(Some(SampleDomain {
+                scale: 65_535.0,
+                origin: ScaleOrigin::Declared,
+                pedestal: Pedestal::Removed,
+                unit: None,
+            }));
+            change(idx, &mut image.metadata.header);
+            image
+        })
+        .collect()
+}
+
+fn stacked_header(frames: Vec<CfaImage>, combine: Combine) -> ObservationHeader {
+    let config = StackConfig {
+        combine,
+        weighting: Weighting::Equal,
+        normalization: Normalization::None,
+        ..StackConfig::light()
+    };
+    let set = MeasuredSet::from_images(frames, config.normalization);
+    let combined = Combiner::checked(config).unwrap().reduce(&set).unwrap();
+    combined.product.image.metadata.header
+}
+
+/// The mean of 16 frames of 0.8 electrons an ADU has 12.8 behind each: 16²/(16/52428) electrons a
+/// unit over the scale. The master stacked with a 17th frame, at equal weights, holds
+/// 4/(1/12.8 + 1/0.8) = 3.0118. A frame that states none
+/// leaves none, as does a median, whether asked for or fallen back to, and not a mean fallen
+/// back to.
+#[test]
+fn a_master_states_the_gain_of_all_its_frames() {
+    let mean = stacked_header(stated_frames(16, |_, _| {}), Combine::Mean);
+    let egain = mean.egain.unwrap();
+    // The electrons a unit pass through `f32`.
+    assert!(
+        (egain - 12.8).abs() < 12.8 * f64::from(f32::EPSILON),
+        "{egain}"
+    );
+
+    let with_master = stated_frames(2, |idx, header| {
+        if idx == 0 {
+            *header = mean.clone();
+        }
+    });
+    let restacked = stacked_header(with_master, Combine::Mean);
+    let expected = 4.0 / (1.0 / 12.8 + 1.0 / 0.8);
+    let egain = restacked.egain.unwrap();
+    assert!(
+        (egain - expected).abs() < expected * 3.0 * f64::from(f32::EPSILON),
+        "{egain}"
+    );
+    assert_eq!(restacked.stack.unwrap().frame_count, 17);
+
+    let gainless = stated_frames(3, |idx, header| {
+        if idx == 1 {
+            header.egain = None;
+        }
+    });
+    assert_eq!(stacked_header(gainless, Combine::Mean).egain, None);
+    let falling_back = |fallback| Combine::RejectedMean {
+        rejection: Rejection::sigma_clip(3.0),
+        small_n: Some(SmallN {
+            min_frames: 5,
+            fallback,
+        }),
+        trails: None,
+    };
+    for (combine, stated) in [
+        (Combine::Median, false),
+        (falling_back(Fallback::Median), false),
+        (falling_back(Fallback::Mean), true),
+    ] {
+        let header = stacked_header(stated_frames(4, |_, _| {}), combine);
+        assert_eq!(header.egain.is_some(), stated, "{combine:?}");
+    }
+}
+
+/// A master's header states the stack: the first frame's date in time, not the reference's, what
+/// the frames share, and nothing one frame alone was taken at.
+#[test]
+fn a_masters_header_is_the_sets() {
+    let frames = |filters: [&'static str; 3], airmass: [f64; 3]| {
+        stated_frames(3, move |idx, header| {
+            header.object = Some(format!("M {idx}"));
+            header.date_obs = Some(format!("2026-01-01T00:0{}:00", [5, 0, 3][idx]));
+            header.date_local = (idx != 1).then(|| "2026-01-01T01:00:00".to_owned());
+            header.exposure_time = Some([60.0, 60.0, 61.0][idx]);
+            header.filter = Some(filters[idx].to_owned());
+            header.airmass = Some(airmass[idx]);
+        })
+    };
+    let header = stacked_header(frames(["Ha"; 3], [1.5; 3]), Combine::Mean);
+    assert_eq!(header.object.as_deref(), Some("M 0"));
+    assert_eq!(header.date_obs.as_deref(), Some("2026-01-01T00:00:00"));
+    assert_eq!(header.date_local, None);
+    assert_eq!(header.filter.as_deref(), Some("Ha"));
+    assert_eq!(header.airmass, Some(1.5));
+    assert_eq!(
+        header.stack,
+        Some(StackRecord {
+            frame_count: 3,
+            total_exposure_s: Some(181.0),
+            end_mjd: Some(61_041.0 + 300.0 / 86_400.0 + 60.0 / 86_400.0),
+        })
+    );
+    let mixed = stacked_header(
+        frames(["Ha", "Ha", "OIII"], [1.5, 1.4, 1.3]),
+        Combine::Median,
+    );
+    assert_eq!((mixed.filter, mixed.airmass), (None, None));
 }

@@ -2,6 +2,7 @@
 
 pub(crate) mod combined;
 pub(crate) mod combiner;
+pub(crate) mod effective_gain;
 pub(crate) mod error;
 pub(crate) mod frame_read;
 mod measured_set;

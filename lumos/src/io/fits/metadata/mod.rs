@@ -15,6 +15,7 @@ use crate::image::metadata::derived_facts::DerivedFacts;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::observation_header::ObservationHeader;
+use crate::image::metadata::stack_record::StackRecord;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::metadata::dark_comparison_keywords::DarkComparisonKeywords;
 use crate::io::fits::metadata::stated_cfa::top_down_phase;
@@ -55,6 +56,9 @@ pub(super) enum MetadataField {
     PixelSizeY,
     DataMax,
     Saturate,
+    StackCount,
+    LiveTime,
+    EndMjd,
 }
 
 /// No temperature lies at or below it.
@@ -88,6 +92,10 @@ impl MetadataField {
             Self::PixelSizeY => &["YPIXSZ", "YPIXELSZ", "PIXSIZE2", "PIXSIZEY", "YPIXSIZE"],
             Self::DataMax => &["DATAMAX"],
             Self::Saturate => &["SATURATE"],
+            // Siril's, and IRAF's `imcombine`'s.
+            Self::StackCount => &["STACKCNT", "NCOMBINE"],
+            Self::LiveTime => &["LIVETIME"],
+            Self::EndMjd => &["MJD-END"],
         }
     }
 
@@ -98,7 +106,7 @@ impl MetadataField {
     const fn accepts(self, value: f64) -> bool {
         match self {
             // Seconds; a bias is exposed for 0 s.
-            Self::ExposureTime => value >= 0.0,
+            Self::ExposureTime | Self::LiveTime => value >= 0.0,
             // A camera's gain setting, of which 0 is one.
             Self::Gain => value >= 0.0,
             // Electrons per ADU, millimetres, micrometres.
@@ -106,7 +114,7 @@ impl MetadataField {
             Self::CcdTemp | Self::CameraTemp | Self::SetTemp => value > ABSOLUTE_ZERO_CELSIUS,
             // sec z: 1 at the zenith, more toward the horizon.
             Self::Airmass => value >= 1.0,
-            Self::Iso | Self::XBinning | Self::YBinning => value >= 1.0,
+            Self::Iso | Self::XBinning | Self::YBinning | Self::StackCount => value >= 1.0,
             // A non-positive one, a common "not computed" placeholder, would flag the whole frame.
             Self::DataMax | Self::Saturate => value > 0.0,
             Self::Offset
@@ -116,7 +124,8 @@ impl MetadataField {
             | Self::DateObs
             | Self::DateLocal
             | Self::Filter
-            | Self::ImageType => true,
+            | Self::ImageType
+            | Self::EndMjd => true,
         }
     }
 
@@ -191,6 +200,7 @@ pub(super) fn read(header: &Header, sample_type: SampleType) -> ImageMetadata {
             dec_deg: read_dec_deg(header),
             pixel_size_x: MetadataField::PixelSizeX.real(header),
             pixel_size_y: MetadataField::PixelSizeY.real(header),
+            stack: read_stack(header),
         },
         derived: DerivedFacts::builder()
             .calibration(read_calibration(header))
@@ -200,6 +210,16 @@ pub(super) fn read(header: &Header, sample_type: SampleType) -> ImageMetadata {
             )
             .build(),
     }
+}
+
+/// The record of a file that counts the frames it holds.
+fn read_stack(header: &Header) -> Option<StackRecord> {
+    let frame_count: u32 = MetadataField::StackCount.integer(header)?;
+    Some(StackRecord {
+        frame_count: u64::from(frame_count),
+        total_exposure_s: MetadataField::LiveTime.real(header),
+        end_mjd: MetadataField::EndMjd.real(header),
+    })
 }
 
 /// That the file the image came from named no pattern and was taken as mono: `CFATYPE = 'MONO'`
@@ -313,6 +333,17 @@ pub(super) fn write_image(
     header.set_optional("DEC", metadata.header.dec_deg)?;
     header.set_optional(Field::PixelSizeX.keyword(), metadata.header.pixel_size_x)?;
     header.set_optional(Field::PixelSizeY.keyword(), metadata.header.pixel_size_y)?;
+    if let Some(StackRecord {
+        frame_count,
+        total_exposure_s,
+        end_mjd,
+    }) = metadata.header.stack
+    {
+        let frame_count = i64::try_from(frame_count).expect("a stack's frames fit i64");
+        header.set(Field::StackCount.keyword(), frame_count)?;
+        header.set_optional(Field::LiveTime.keyword(), total_exposure_s)?;
+        header.set_optional(Field::EndMjd.keyword(), end_mjd)?;
+    }
     let CalibrationState {
         bias,
         thermal,
@@ -519,7 +550,7 @@ mod internals {
     use crate::io::fits::metadata::MetadataField;
 
     impl MetadataField {
-        pub(crate) const ALL: [Self; 23] = [
+        pub(crate) const ALL: [Self; 26] = [
             Self::Object,
             Self::Instrument,
             Self::Telescope,
@@ -543,6 +574,9 @@ mod internals {
             Self::PixelSizeY,
             Self::DataMax,
             Self::Saturate,
+            Self::StackCount,
+            Self::LiveTime,
+            Self::EndMjd,
         ];
     }
 }

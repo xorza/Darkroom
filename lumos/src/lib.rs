@@ -99,6 +99,7 @@ pub use image::metadata::image_provenance::{
 pub use image::metadata::mosaic_noise::MosaicNoise;
 pub use image::metadata::observation_header::ObservationHeader;
 pub use image::metadata::sample_domain::{DomainMap, Pedestal, SampleDomain, ScaleOrigin};
+pub use image::metadata::stack_record::StackRecord;
 pub use image::metadata::temperature_difference::TemperatureDifference;
 pub use image::metadata::temperature_source::TemperatureSource;
 pub use image::metadata::unverified_conditions::UnverifiedConditions;
