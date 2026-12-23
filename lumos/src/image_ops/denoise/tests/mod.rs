@@ -1,19 +1,19 @@
 #[cfg(feature = "real-data")]
 mod real_data;
 
-use common::Buffer2;
 use common::Libm;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::image::linear_image::LinearImage;
-use crate::image::quality_map::QualityMap;
-use crate::image_ops::denoise::{Denoise, Threshold};
+use crate::image_ops::denoise;
+use crate::image_ops::denoise::{Denoise, Smooths, Threshold};
 use crate::internals::assertions::assert_close;
 use crate::internals::images::{mono_image, rgb_image};
 use crate::internals::synthetic::metrics::pixel_stats;
 use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::sky_field::SkyNoise;
 use crate::internals::test_rng::TestRng;
+use crate::math::wavelet;
 use common::USize2;
 
 fn noisy(size: USize2, bg: f32, noise: SkyNoise) -> Vec<f32> {
@@ -23,16 +23,93 @@ fn noisy(size: USize2, bg: f32, noise: SkyNoise) -> Vec<f32> {
 }
 
 #[test]
-fn threshold_apply_hand_computed() {
+fn hard_and_soft_rules_hand_computed() {
     // Hard: keep |w| >= t, else 0.
-    assert_eq!(Threshold::Hard.apply(0.3, 0.2), 0.3);
-    assert_eq!(Threshold::Hard.apply(-0.3, 0.2), -0.3);
-    assert_eq!(Threshold::Hard.apply(0.1, 0.2), 0.0);
-    assert_eq!(Threshold::Hard.apply(0.2, 0.2), 0.2); // boundary is kept (>=)
+    assert_eq!(denoise::hard(0.3, 0.2), 0.3);
+    assert_eq!(denoise::hard(-0.3, 0.2), -0.3);
+    assert_eq!(denoise::hard(0.1, 0.2), 0.0);
+    assert_eq!(denoise::hard(0.2, 0.2), 0.2); // boundary is kept (>=)
     // Soft: sign(w) * max(|w| - t, 0).
-    assert_eq!(Threshold::Soft.apply(0.3, 0.2), 0.3 - 0.2);
-    assert_eq!(Threshold::Soft.apply(-0.3, 0.2), -(0.3 - 0.2));
-    assert_eq!(Threshold::Soft.apply(0.1, 0.2), 0.0);
+    assert_eq!(denoise::soft(0.3, 0.2), 0.3 - 0.2);
+    assert_eq!(denoise::soft(-0.3, 0.2), -(0.3 - 0.2));
+    assert_eq!(denoise::soft(0.1, 0.2), 0.0);
+}
+
+/// White noise reads as white at the second layer, so ρ is 1, and noise a B3 kernel smoothed reads
+/// what that kernel leaves of it there. With `a` and `b` the kernel convolved with the layer's fine
+/// and coarse smoothing filters, the layer's variance is `(Σa²)² − 2(Σab)² + (Σb²)²`. The quieter
+/// quartile of the sixteen tiles reads it up to 3 % low.
+#[test]
+fn the_second_layer_reads_its_own_noise() {
+    let convolved = |x: &[f64], step: usize| {
+        let mut out = vec![0.0; x.len() + 4 * step];
+        for (idx, &value) in x.iter().enumerate() {
+            for (tap, weight) in [1.0, 4.0, 6.0, 4.0, 1.0].into_iter().enumerate() {
+                out[idx + tap * step] += value * weight / 16.0;
+            }
+        }
+        out
+    };
+    // The layer between `fine` and its smooth at hole spacing `step`.
+    let layer_sigma = |fine: &[f64], step: usize| {
+        let coarse = convolved(fine, step);
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        // The finer filter sits in the middle of the coarser.
+        let cross = dot(fine, &coarse[2 * step..]);
+        (dot(fine, fine).libm_powi(2) - 2.0 * cross * cross + dot(&coarse, &coarse).libm_powi(2))
+            .sqrt()
+    };
+    let size = USize2::new(512, 512);
+    let noise = SkyNoise {
+        sigma: 0.01,
+        seed: 77,
+    };
+    let mut smooths = Smooths::new(size);
+    smooths
+        .fine
+        .pixels_mut()
+        .copy_from_slice(&noisy(size, 0.3, noise));
+    for before in [vec![1.0], convolved(&[1.0], 1)] {
+        // The smooth of the pass before is this pass's image.
+        wavelet::atrous_smooth(&smooths.fine, &mut smooths.smooth, 1);
+        let image = smooths.smooth.clone();
+        wavelet::atrous_smooth(&smooths.smooth, &mut smooths.coarse, 2);
+        smooths.advance();
+        let expected = 0.01 * layer_sigma(&convolved(&before, 1), 2);
+        assert_close!(
+            smooths.layer_sigma(|_| false),
+            0.985 * expected,
+            0.015 * expected
+        );
+        // Sines of 32 px over the first 300 columns of 512 leave a quarter of the tiles alone.
+        for y in 0..size.height {
+            for x in 0..300 {
+                let phase = core::f32::consts::TAU / 32.0;
+                smooths.fine[(x, y)] += 0.05 * (phase * x as f32).libm_sin();
+            }
+        }
+        let with_structure = smooths.layer_sigma(|_| false);
+        assert_close!(with_structure, expected, 0.03 * expected);
+        // Named out, the quiet columns leave the structure's.
+        let structure = smooths.layer_sigma(|idx| idx % size.width >= 384);
+        assert!(f64::from(structure) > 2.0 * expected, "{structure}");
+        assert_eq!(smooths.layer_sigma(|_| true), 0.0);
+        smooths.fine = image;
+    }
+    let white = [1.0];
+    assert_close!(
+        layer_sigma(&convolved(&white, 1), 2),
+        wavelet::white_noise_sigma(1),
+        1e-12
+    );
+    // The cap on ρ: the second layer over the first of a photosite spread over 3 pixels each way.
+    let ratio = |before: &[f64]| layer_sigma(&convolved(before, 1), 2) / layer_sigma(before, 1);
+    let spread = [1.0 / 3.0; 3];
+    assert_close!(
+        ratio(&spread) / ratio(&white),
+        denoise::MAX_CORRELATION,
+        0.005
+    );
 }
 
 #[test]
@@ -147,41 +224,117 @@ fn strength_zero_is_identity_and_blends_between() {
     }
 }
 
+/// Sixty-four stars of 100σ and 3 px FWHM over white noise of σ 0.001. A star's peak keeps its
+/// height within 0.3σ on average under the bivariate rule, and within 0.1σ under hard
+/// thresholding, which leaves its coefficients whole; soft thresholding takes a threshold off each
+/// layer, over 1.5σ in all. The sky between comes out quieter under the bivariate rule than under
+/// the hard one.
 #[test]
-fn hard_and_soft_thresholds_differ() {
-    let size = USize2::new(64, 64);
-    let px = noisy(
+fn stars_keep_their_height_and_the_sky_goes_quiet() {
+    const SIGMA: f32 = 0.001;
+    let size = USize2::new(256, 256);
+    let mut pixels = noisy(
         size,
-        0.5,
+        0.05,
         SkyNoise {
-            sigma: 0.05,
-            seed: 55,
+            sigma: SIGMA,
+            seed: 21,
         },
     );
-    let mut hard = mono_image(size, px.clone());
-    let mut soft = mono_image(size, px);
-    Denoise {
-        threshold: Threshold::Hard,
-        ..Default::default()
+    let centre = |idx: usize| (16 + 32 * (idx % 8), 16 + 32 * (idx / 8));
+    let peaks: Vec<usize> = (0..64)
+        .map(|star| {
+            let (x, y) = centre(star);
+            y * size.width + x
+        })
+        .collect();
+    for star in 0..64 {
+        let (cx, cy) = centre(star);
+        for y in cy - 8..=cy + 8 {
+            for x in cx - 8..=cx + 8 {
+                let (dx, dy) = (x as f32 - cx as f32, y as f32 - cy as f32);
+                // A Gaussian of FWHM 3: σ² = 9 / (8 ln 2) = 1.623.
+                pixels[y * size.width + x] +=
+                    100.0 * SIGMA * (-(dx * dx + dy * dy) / (2.0 * 1.623)).libm_exp();
+            }
+        }
     }
-    .apply(&mut hard)
-    .unwrap();
-    Denoise {
-        threshold: Threshold::Soft,
-        ..Default::default()
-    }
-    .apply(&mut soft)
-    .unwrap();
-    let hv = hard.channel(0).to_vec();
-    let sv = soft.channel(0).to_vec();
-    assert!(hv != sv, "hard and soft produce different results");
-    // Soft additionally shrinks the kept coefficients, so it is at least as smooth.
-    assert!(
-        (pixel_stats(&sv).std as f32) <= (pixel_stats(&hv).std as f32) + 1e-6,
-        "soft no rougher than hard: soft {} hard {}",
-        (pixel_stats(&sv).std as f32),
-        (pixel_stats(&hv).std as f32)
+    let run = |threshold| {
+        let mut image = mono_image(size, pixels.clone());
+        Denoise {
+            threshold,
+            ..Denoise::default()
+        }
+        .apply(&mut image)
+        .unwrap();
+        let out = image.channel(0).pixels();
+        let change = peaks
+            .iter()
+            .map(|&idx| (out[idx] - pixels[idx]) / SIGMA)
+            .sum::<f32>()
+            / 64.0;
+        // The rows midway between two rows of stars.
+        let sky: Vec<f32> = (0..size.width).map(|x| out[32 * size.width + x]).collect();
+        (change, pixel_stats(&sky).std as f32 / SIGMA)
+    };
+    let (hard, hard_sky) = run(Threshold::Hard);
+    let (soft, _) = run(Threshold::Soft);
+    let (bivariate, bivariate_sky) = run(Threshold::Bivariate);
+    assert!(hard.abs() <= 0.1, "{hard}");
+    assert!(soft <= -1.5, "{soft}");
+    assert!(bivariate.abs() <= 0.3, "{bivariate}");
+    assert!(bivariate_sky <= 0.2, "{bivariate_sky}");
+    assert!(bivariate_sky < hard_sky, "{bivariate_sky} {hard_sky}");
+}
+
+/// Noise averaged over 2 × 2 pixels, as a half-pixel bilinear shift leaves it, holds 2.2 to 2.6
+/// times the white figure in the coarser layers. Their threshold follows what the second one reads,
+/// so 0.16 of it is left by hard thresholding and 0.13 by the bivariate rule, where thresholds at
+/// the white figure leave 0.39 and 0.38.
+#[test]
+fn correlated_noise_goes_with_the_white() {
+    let size = USize2::new(256, 256);
+    let white = noisy(
+        size,
+        0.05,
+        SkyNoise {
+            sigma: 0.001,
+            seed: 13,
+        },
     );
+    let pixels: Vec<f32> = (0..size.pixel_count())
+        .map(|idx| {
+            let (x, y) = (idx % size.width, idx / size.width);
+            let at = |x: usize, y: usize| white[y % size.height * size.width + x % size.width];
+            (at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1)) / 4.0
+        })
+        .collect();
+    for (threshold, bound) in [(Threshold::Hard, 0.17), (Threshold::Bivariate, 0.14)] {
+        let mut denoised = mono_image(size, pixels.clone());
+        Denoise {
+            threshold,
+            ..Denoise::default()
+        }
+        .apply(&mut denoised)
+        .unwrap();
+        let left = pixel_stats(denoised.channel(0)).std / pixel_stats(&pixels).std;
+        assert!(left <= bound, "{threshold:?} leaves {left}");
+    }
+}
+
+/// An image of one value has no noise to take out.
+#[test]
+fn a_flat_image_is_left_as_it_is() {
+    for threshold in [Threshold::Hard, Threshold::Soft, Threshold::Bivariate] {
+        let mut image = mono_image(USize2::new(64, 48), vec![0.3; 64 * 48]);
+        Denoise {
+            threshold,
+            ..Denoise::default()
+        }
+        .apply(&mut image)
+        .unwrap();
+        assert!(image.channel(0).pixels().iter().all(|&value| value == 0.3));
+    }
 }
 
 #[test]
@@ -286,75 +439,13 @@ fn denoise_handles_images_smaller_than_the_kernel() {
     );
 }
 
-/// A zero variance plane says no frame reached any pixel: every threshold is 0 and the image is
-/// left bit for bit, hard or soft.
-#[test]
-fn a_zero_variance_plane_leaves_the_image() {
-    let size = USize2::new(64, 48);
-    let pixels = noisy(
-        size,
-        0.3,
-        SkyNoise {
-            sigma: 0.02,
-            seed: 7,
-        },
-    );
-    for threshold in [Threshold::Hard, Threshold::Soft] {
-        let mut image = LinearImage::from_interleaved(
-            PlanarDesc::new(size, ChannelLayout::Mono),
-            pixels.clone(),
-        );
-        let variance = QualityMap::Shared(Buffer2::new_default(size));
-        Denoise {
-            threshold,
-            strength: 1.0,
-            ..Denoise::default()
-        }
-        .apply_with_variance(&mut image, &variance)
-        .unwrap();
-        assert_eq!(image.channel(0).pixels(), &*pixels, "{threshold:?}");
-    }
-}
-
-/// The threshold scales with the root of the variance: the image times 4 with the variance times
-/// 16 denoises to the output times 4, bit for bit, as every step scales by a power of two.
-#[test]
-fn the_variance_threshold_scales_with_the_data() {
-    let size = USize2::new(64, 64);
-    let pixels = noisy(
-        size,
-        0.25,
-        SkyNoise {
-            sigma: 0.03,
-            seed: 9,
-        },
-    );
-    let denoise = Denoise {
-        threshold: Threshold::Hard,
-        ..Denoise::default()
-    };
-    let run = |scale: f32| {
-        let mut image = LinearImage::from_interleaved(
-            PlanarDesc::new(size, ChannelLayout::Mono),
-            pixels.iter().map(|&value| value * scale).collect(),
-        );
-        let variance = QualityMap::Shared(Buffer2::new_filled(size, 0.03 * 0.03 * scale * scale));
-        denoise.apply_with_variance(&mut image, &variance).unwrap();
-        image.channel(0).pixels().to_vec()
-    };
-    let unit = run(1.0);
-    let scaled = run(4.0);
-    for (a, b) in unit.iter().zip(&scaled) {
-        assert_eq!(a * 4.0, *b);
-    }
-}
-
 /// Structure that fills the frame is not noise. A 0.05 checker of sines with a 32 px period over
-/// the whole 128 × 128 frame, and white noise of σ 0.001. Each scale's threshold is 3 × 0.001 × its
-/// white-noise response, at most 0.0027, so the sines' coefficients stay; what the four scales
-/// remove is noise, at most 3σ times the responses' sum, about 0.0037 at a pixel. A σ read off
-/// each scale's coefficients would see the sines at the coarse scales, put the threshold above
-/// them, and take them out, moving pixels by up to 0.05.
+/// the whole 128 × 128 frame, and white noise of σ 0.001. The finest scale's threshold is
+/// 3 × 0.001 × 0.891, and the coarser ones' 3.31 times the same at their responses of 0.201, 0.086
+/// and 0.041, as the sines leave the second scale no quiet tile and its noise reads the most a
+/// resampling gives. Together they move a pixel by 0.0059 at most, and the sines stay. A σ read
+/// off each scale's coefficients would put the threshold above the sines and take them out, moving
+/// pixels by up to 0.05.
 #[test]
 fn structure_filling_the_frame_survives() {
     let size = USize2::new(128, 128);
@@ -384,5 +475,5 @@ fn structure_filling_the_frame_survives() {
         .zip(&pixels)
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
-    assert!(moved < 0.006, "the denoise moved a pixel by {moved}");
+    assert!(moved < 0.0059, "the denoise moved a pixel by {moved}");
 }

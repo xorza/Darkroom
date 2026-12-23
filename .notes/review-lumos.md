@@ -316,8 +316,6 @@ frame states no gain or the combine is a median.
 ### Image ops
 
 ```rust
-// image_ops/denoise/mod.rs
-pub enum Threshold { Hard, Soft, #[default] Bivariate }             // scales 4, k 3, strength 1
 // image_ops/color_calibration/color_balance.rs
 pub struct ColorBalance { gains: Rgb }                              // finite, > 0, divided by their greatest
 impl ColorBalance {
@@ -603,6 +601,9 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - Batch 12, `StarGain`: a channel with under ten matched stars takes the gain of the best measured channel of the light. Red-only stars, as
   behind an Hα filter, sent the whole light to the ratio of bright pixels, which moved the drizzled flux by up to 9 %. The test of 30 dithers runs without
   normalization, whose scale is that of one light and known no better than its gain; there the flux holds within 0.13 %.
+- Batch 13, ρ is the quieter quartile of the second layer's tiles, at most 3.31, what a 3 × 3 spread gives. Read over the whole frame, structure that
+  fills it raised ρ to any height, and the denoise took pixels of a sine pattern 12σ off.
+- Batch 13, `Denoise::apply_with_variance` is gone: no caller outside its tests, and the bivariate rule reads the noise from the image.
 
 ## Declined
 
@@ -619,7 +620,6 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 
 `image_ops`, `lens/src/astro`. Needs nothing.
 
-- [ ] `denoise/mod.rs`: `Bivariate`, and ρ measured on layer 1 for the coarser ones. Tests: white noise → 1 ± 0.02; a 100σ star keeps its peak within 0.3σ.
 - [ ] `ColorBalance` and its node; the order is background, balance, neutralize.
 - [ ] `ml/backend/mod.rs`: a Hann window, 17–20 % less error at no cost. `ml_denoise.rs:3`: these models take a display image; GraXpert's take a linear one.
 - [ ] `Scnr` keeps lightness by default. Test: (0.3, 0.5, 0.3) → 0.443 each.

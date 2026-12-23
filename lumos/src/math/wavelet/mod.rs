@@ -200,7 +200,7 @@ fn reflected_taps(row: &[f32], x: usize, step: usize) -> f32 {
 /// Mirror-reflect an index into `[0, n)` (whole-sample symmetric, no edge repeat), folding
 /// out-of-range values so even the coarsest hole step is safe on small images.
 #[inline]
-fn reflect(i: isize, n: isize) -> usize {
+pub(crate) fn reflect(i: isize, n: isize) -> usize {
     debug_assert!(n >= 1);
     if n == 1 {
         return 0;

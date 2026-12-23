@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn enum_ports_keep_their_stored_variant_names() {
         assert_eq!(BgMode::VARIANTS, ["subtract", "divide"]);
-        assert_eq!(Threshold::VARIANTS, ["hard", "soft"]);
+        assert_eq!(Threshold::VARIANTS, ["hard", "soft", "bivariate"]);
         assert_eq!(ColorMode::VARIANTS, ["color_preserving", "per_channel"]);
         assert_eq!(AutoStretch::VARIANTS, ["asinh", "stf"]);
     }

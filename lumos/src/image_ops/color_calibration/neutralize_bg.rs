@@ -10,7 +10,7 @@ use crate::math::statistics;
 
 /// The side in pixels of the tiles the sky is looked for in: far wider than a star, and narrower
 /// than the free sky beside an object.
-const TILE_SIZE: usize = 64;
+const TILE_SIZE: usize = 128;
 
 /// One tile in this many is taken for sky.
 const DARKEST_SHARE: usize = 4;
