@@ -67,7 +67,7 @@ impl StoredFrame {
                 metadata,
                 desc,
                 channels: planes.into_iter().map(StoredPlane::Memory).collect(),
-                flags,
+                flags: flags.map(Box::new),
                 flat_gain: flat_gain.map(StoredGain::from),
             },
             samples: None,

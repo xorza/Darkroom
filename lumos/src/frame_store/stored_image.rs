@@ -24,8 +24,9 @@ pub(crate) struct StoredImage {
     pub(crate) desc: PlanarDesc,
     pub(crate) channels: ArrayVec<StoredPlane, 3>,
     /// The image's [`PixelFlags`], for an image that carries any and keeps them. Stored with the
-    /// channels: without them the fill under every null reads back as a measurement.
-    pub(crate) flags: Option<StoredFlags>,
+    /// channels: without them the fill under every null reads back as a measurement. Boxed, as
+    /// its gain is: most images hold none.
+    pub(crate) flags: Option<Box<StoredFlags>>,
     /// The gain a flat applied to the image's pixels, for an image a flat divided.
     pub(crate) flat_gain: Option<StoredGain>,
 }
@@ -52,10 +53,10 @@ impl StoredImage {
             .map(|channel| sink.write(PlaneRole::Channel(channel), image.channel(channel).pixels()))
             .collect::<Result<_, _>>()?;
         let flags = match flags {
-            Some(flags) => Some(StoredFlags {
+            Some(flags) => Some(Box::new(StoredFlags {
                 plane: sink.write(PlaneRole::Flags, flags.bytes())?,
                 counts: *flags.counts(),
-            }),
+            })),
             None => None,
         };
         let flat_gain = image

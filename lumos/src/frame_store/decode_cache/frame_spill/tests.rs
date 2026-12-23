@@ -201,9 +201,11 @@ fn frame(flags: Option<FlagCounts>, admitted: &Admitted) -> StoredFrame {
             metadata: metadata(),
             desc: PlanarDesc::new((4, 3), ChannelLayout::Mono),
             channels: ArrayVec::new(),
-            flags: flags.map(|counts| StoredFlags {
-                plane: StoredPlane::Memory(Buffer2::new_default((4, 3))),
-                counts,
+            flags: flags.map(|counts| {
+                Box::new(StoredFlags {
+                    plane: StoredPlane::Memory(Buffer2::new_default((4, 3))),
+                    counts,
+                })
             }),
             flat_gain: None,
         },
