@@ -595,6 +595,7 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - Batch 13, `ColorBalance` is an enum, `Camera` or `Gains { red, green, blue }`, checked in `apply` as every op here checks its config. The camera's
   gains are in the image it runs on, so a constructor over the header made its caller read the image twice. A balanced image then states a balance of
   1, so the camera's gains are never applied twice.
+- Batch 13, the Hann window has no floor: its least weight is 9.4e-6 an axis, a normal number squared too, and a pixel is a ratio of its sums.
 
 ## Declined
 
@@ -606,13 +607,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 13: ops after the stack
-
-`image_ops`, `lens/src/astro`. Needs nothing.
-
-- [ ] `ml/backend/mod.rs`: a Hann window, 17–20 % less error at no cost. `ml_denoise.rs:3`: these models take a display image; GraXpert's take a linear one.
-- [ ] `Scnr` keeps lightness by default. Test: (0.3, 0.5, 0.3) → 0.443 each.
 
 ## Batch 14: cosmic rays
 

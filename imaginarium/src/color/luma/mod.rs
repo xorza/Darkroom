@@ -2,7 +2,8 @@
 
 const WEIGHTS: [f64; 3] = [0.2126, 0.7152, 0.0722];
 
-pub(crate) const WEIGHTS_F32: [f32; 3] = [WEIGHTS[0] as f32, WEIGHTS[1] as f32, WEIGHTS[2] as f32];
+/// The weights of red, green and blue in the Rec. 709 luma of an RGB value.
+pub const LUMA_WEIGHTS: [f32; 3] = [WEIGHTS[0] as f32, WEIGHTS[1] as f32, WEIGHTS[2] as f32];
 
 /// The weights in 16-bit fixed point for integer channel values: each the nearest multiple of
 /// `2⁻¹⁶`. They sum to exactly `2¹⁶`, so a neutral pixel, `R = G = B`, keeps its value.

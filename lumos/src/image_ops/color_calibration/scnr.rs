@@ -15,6 +15,10 @@ use crate::image_ops::error::OpError;
 /// original: `G′ = (1 − strength)·G + strength·G_full`, exactly `G` at 0 and `G_full` at 1. For the
 /// mask methods that is PixInsight's own `G·(1 − s)·(1 − m) + m·G`, with `G_full = m·G`.
 ///
+/// A cut green darkens its pixel, green holding 72 % of the lightness, so the three channels are then
+/// scaled back to the lightness the pixel had, as PixInsight and Siril do unless told not to. A
+/// pixel whose green stays is left as it was.
+///
 /// `type_id` is this config's identity to an introspecting consumer, which stores it, so it is
 /// fixed for the life of the type.
 #[derive(Debug, Clone, Copy, Introspect)]
@@ -23,6 +27,8 @@ pub struct Scnr {
     pub protection: ScnrProtection,
     /// The blend toward the protection's full-strength green, in `[0, 1]`.
     pub strength: f32,
+    /// Scale a corrected pixel to the Rec. 709 luma it had, holding its hue at white.
+    pub preserve_lightness: bool,
 }
 
 /// Which green-removal protection [`Scnr`] applies; each one's full-strength green is on its
@@ -59,6 +65,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::AverageNeutral,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -68,6 +75,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::MaximumNeutral,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -78,6 +86,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::AdditiveMask,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -87,6 +96,7 @@ impl Scnr {
         Self {
             protection: ScnrProtection::MaximumMask,
             strength,
+            preserve_lightness: true,
         }
     }
 
@@ -104,11 +114,26 @@ impl Scnr {
         let Self {
             protection,
             strength,
+            preserve_lightness,
         } = *self;
-        image.map_rgb(move |px| Rgb {
+        let cut = move |px: Rgb| Rgb {
             g: (1.0 - strength) * px.g + strength * protection.full_strength(px),
             ..px
-        });
+        };
+        if preserve_lightness {
+            image.map_rgb(move |px| {
+                let cut = cut(px);
+                let luma = cut.luma();
+                // A pixel cut to black or below has no hue to carry the lightness.
+                if cut.g == px.g || luma <= 0.0 {
+                    cut
+                } else {
+                    cut.scale_in_display(px.luma() / luma)
+                }
+            });
+        } else {
+            image.map_rgb(cut);
+        }
         Ok(())
     }
 

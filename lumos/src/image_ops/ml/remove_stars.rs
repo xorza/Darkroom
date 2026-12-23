@@ -26,7 +26,7 @@ pub struct StarRemovalResult {
 pub struct RemoveStars {
     pub model: OnnxModel,
     /// Tile stride in px (overlap = 512 − stride), in `1..=384`: a wider stride would leave bands
-    /// that only the feathered edges of tiles cover.
+    /// that only the edges of tiles cover.
     pub stride: usize,
 }
 

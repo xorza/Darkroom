@@ -1,6 +1,6 @@
 //! Shared `ort` (ONNX Runtime) backend for the display-domain ML filters: a caller-loaded
-//! `512×512×3` NHWC [`OnnxModel`], run over an image in overlapping, feather-blended 512×512 tiles.
-//! Used by [`remove_stars`](crate::image_ops::ml::remove_stars) and
+//! `512×512×3` NHWC [`OnnxModel`], run over an image in overlapping 512×512 tiles, blended by a Hann
+//! window. Used by [`remove_stars`](crate::image_ops::ml::remove_stars) and
 //! [`ml_denoise`](crate::image_ops::ml::ml_denoise).
 //!
 //! The tile loop is **sequential** and lets ONNX Runtime use its default (all-core) intra-op
@@ -8,9 +8,10 @@
 //! running tiles concurrently (one `Session` per worker) was measured slower *and* exhausted RAM.
 //! A full 24 MP frame takes ~60 s on a 10-core machine.
 
+use std::f64::consts;
 use std::path::Path;
 
-use common::{CancelToken, fs};
+use common::{CancelToken, Libm, fs};
 use imaginarium::PlanarDesc;
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -22,14 +23,10 @@ use crate::image_ops::error::MlError;
 use glam::USizeVec2;
 
 pub(crate) const WINDOW: usize = 512;
-/// Feather ramp (px): tiles fade in over this border width.
-const FEATHER_RAMP: usize = 64;
-const FEATHER_MIN: f32 = 0.02;
-/// The widest stride at which every pixel lies at full feather weight in some tile: a tile's
-/// full-weight core spans `WINDOW − 2·FEATHER_RAMP` pixels and the next must start before it ends.
-/// Wider, a band between cores takes its value only from two tiles' ramps, where the model sees
-/// least context.
-const MAX_STRIDE: usize = WINDOW - 2 * FEATHER_RAMP;
+/// The widest stride at which every pixel, but those along the frame's own border, lies 64 px or
+/// more inside some tile. Wider, a band between tiles takes its value only from their edges, where
+/// the model sees least of what surrounds a pixel.
+const MAX_STRIDE: usize = WINDOW - 2 * 64;
 
 /// A loaded ONNX model of the shape these filters run: one NHWC `[1, 512, 512, 3]` tile in `[0, 1]`
 /// in, one out. lumos ships **no model**: the caller loads a legally obtained `.onnx` once, at its
@@ -57,8 +54,8 @@ impl OnnxModel {
         Ok(Self { session })
     }
 
-    /// The model over `image` in 512² tiles at `stride`, feather-blended into `image`'s planes,
-    /// until `cancel` is set: see [`run_tiles`].
+    /// The model over `image` in 512² tiles at `stride`, blended into `image`'s planes, until
+    /// `cancel` is set: see [`run_tiles`].
     pub(crate) fn run(
         &mut self,
         image: &mut LinearImage,
@@ -127,8 +124,8 @@ impl Planes<'_> {
 }
 
 /// Run `infer` over `planes`' input in 512² tiles at `stride` (NHWC `[0,1]` in, NHWC out),
-/// feather-blending the overlaps into its output's planes; metadata and flags stay. Mono is
-/// replicated to RGB for the model, then averaged back. Expects a display-domain `[0, 1]` master.
+/// blending the overlaps into its output's planes; metadata and flags stay. Mono is replicated to
+/// RGB for the model, then averaged back. Expects a display-domain `[0, 1]` master.
 ///
 /// Tiles run a row at a time, and every row above the next tile row's start is then final, so the
 /// blend gathers in a band of [`WINDOW`] rows and writes each final row as the tile row ends,
@@ -139,9 +136,10 @@ impl Planes<'_> {
 /// stride).
 ///
 /// # Errors
-/// [`MlError::Config`] for a stride that does not cover the frame at full weight, refused before
-/// any tile runs; [`MlError::TooSmall`] for an image smaller than a tile; [`MlError::Cancelled`]
-/// once `cancel` is set, the output's planes then partly written; and what `infer` returns.
+/// [`MlError::Config`] for a stride that leaves pixels only on the edges of tiles, refused
+/// before any tile runs; [`MlError::TooSmall`] for an image smaller than a tile;
+/// [`MlError::Cancelled`] once `cancel` is set, the output's planes then partly written; and what
+/// `infer` returns.
 fn run_tiles(
     mut planes: Planes<'_>,
     stride: usize,
@@ -154,7 +152,7 @@ fn run_tiles(
     if size.width < WINDOW || size.height < WINDOW {
         return Err(MlError::TooSmall(size));
     }
-    let mut blend = FeatherBlend::new(desc);
+    let mut blend = TileBlend::new(desc);
     let mut input = vec![0.0f32; WINDOW * WINDOW * 3];
     let mut output = vec![0.0f32; WINDOW * WINDOW * 3];
     let xs = tile_starts(size.width, stride);
@@ -219,46 +217,41 @@ fn fill_tile_input(planar: &LinearImage, tile: USizeVec2, input: &mut [f32]) {
     }
 }
 
-/// Per-axis feather weight in `[FEATHER_MIN, 1]` for each of the `WINDOW` tile positions,
-/// precomputed at compile time since it depends only on the distance from the tile edge.
-const FEATHER_LUT: [f32; WINDOW] = {
-    let mut lut = [0.0f32; WINDOW];
-    let mut i = 0;
-    while i < WINDOW {
-        let d = if i < WINDOW - 1 - i {
-            i
-        } else {
-            WINDOW - 1 - i
-        } as f32;
-        lut[i] = (d / FEATHER_RAMP as f32).clamp(FEATHER_MIN, 1.0);
-        i += 1;
-    }
-    lut
-};
-
-#[inline]
-const fn feather(i: usize) -> f32 {
-    FEATHER_LUT[i]
+/// The weight of each of a tile's positions along one axis: the Hann window
+/// `sin²(π(i + ½)/WINDOW)`, as a net's error falls with the distance from the tile's edge all the
+/// way in. Refused: the tile's centre alone, as StarNet and GraXpert keep it, which drops the
+/// second look an overlap gives. No weight is 0, the least about 1e-5, so a border pixel only one
+/// tile covers keeps its value.
+fn hann_window() -> Vec<f32> {
+    (0..WINDOW)
+        .map(|i| {
+            let sin = (consts::PI * (i as f64 + 0.5) / WINDOW as f64).libm_sin();
+            (sin * sin) as f32
+        })
+        .collect()
 }
 
-/// The model's tiles over a band of [`WINDOW`] rows of a frame, each feathered by its weight: the
-/// weighted sum of each output channel and the sum of the weights, row `y` in band row
+/// The model's tiles over a band of [`WINDOW`] rows of a frame, each pixel weighted by its place in
+/// its tile: the weighted sum of each output channel and the sum of the weights, row `y` in band row
 /// `y mod WINDOW`. The rows a tile row spans are `WINDOW` consecutive ones, so none shares a band
 /// row; a row is normalized into the frame's planes and cleared once final.
 #[derive(Debug)]
-struct FeatherBlend {
+struct TileBlend {
     desc: PlanarDesc,
+    /// [`hann_window`], along both axes.
+    window: Vec<f32>,
     channels: [Vec<f32>; 3],
     weight: Vec<f32>,
     /// The frame rows written so far: every row above this one.
     written: usize,
 }
 
-impl FeatherBlend {
+impl TileBlend {
     fn new(desc: PlanarDesc) -> Self {
         let band = WINDOW * desc.width();
         Self {
             desc,
+            window: hann_window(),
             channels: [vec![0.0f32; band], vec![0.0; band], vec![0.0; band]],
             weight: vec![0.0f32; band],
             written: 0,
@@ -268,10 +261,10 @@ impl FeatherBlend {
     fn add(&mut self, out: &[f32], tile: USizeVec2) {
         let width = self.desc.width();
         for hh in 0..WINDOW {
-            let fy = feather(hh);
+            let fy = self.window[hh];
             let row = (tile.y + hh) % WINDOW * width + tile.x;
             for ww in 0..WINDOW {
-                let fw = feather(ww) * fy;
+                let fw = self.window[ww] * fy;
                 let idx = row + ww;
                 let s = (hh * WINDOW + ww) * 3;
                 for c in 0..3 {
@@ -290,6 +283,7 @@ impl FeatherBlend {
             channels,
             weight,
             written,
+            ..
         } = self;
         debug_assert_eq!(image.desc(), *desc);
         let width = desc.width();

@@ -29,7 +29,7 @@ impl Luma for u16 {
 impl Luma for f32 {
     #[inline]
     fn luma(r: Self, g: Self, b: Self) -> Self {
-        let [wr, wg, wb] = luma::WEIGHTS_F32;
+        let [wr, wg, wb] = luma::LUMA_WEIGHTS;
         wr * r + wg * g + wb * b
     }
 }

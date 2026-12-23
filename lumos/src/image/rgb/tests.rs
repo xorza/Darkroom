@@ -2,7 +2,7 @@ use crate::image::rgb::Rgb;
 use crate::internals::assertions::assert_close;
 
 #[test]
-fn intensity_scale_and_zero_have_exact_channel_values() {
+fn intensity_luma_scale_and_zero_have_exact_channel_values() {
     let color = Rgb {
         r: 0.3,
         g: 0.6,
@@ -19,6 +19,8 @@ fn intensity_scale_and_zero_have_exact_channel_values() {
             b: 1.8,
         }
     );
+    // 0.2126·0.3 + 0.7152·0.6 + 0.0722·0.9 = 0.06378 + 0.42912 + 0.06498.
+    assert_close!(color.luma(), 0.557_88, f32::EPSILON);
     assert_eq!(
         Rgb::ZERO,
         Rgb {
