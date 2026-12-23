@@ -3,12 +3,50 @@ mod real_data;
 
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
+use crate::image_ops::color_calibration::color_balance::ColorBalance;
 use crate::image_ops::color_calibration::neutralize_bg::*;
 use crate::image_ops::color_calibration::scnr::*;
+use crate::image_ops::error::OpError;
 use crate::internals::assertions::{assert_close, assert_close_slice};
 use crate::internals::images::{mono_image, rgb_image};
 use crate::internals::test_rng::TestRng;
 use common::{Libm, USize2};
+
+/// Gains of (2, 1, 1.5) are kept as (1, 0.5, 0.75), over their greatest, so (0.1, 0.2, 0.2) comes
+/// out (0.1, 0.1, 0.15). The camera's balance does the same through the header, its first green
+/// taken, and a header that states none is refused with the image as it was. A balanced image states
+/// a balance of 1, and taking it again changes nothing.
+#[test]
+fn a_color_balance_scales_by_its_gains_over_their_greatest() {
+    let gains = ColorBalance::Gains {
+        red: 2.0,
+        green: 1.0,
+        blue: 1.5,
+    };
+    for (balance, stated) in [
+        (gains, None),
+        (gains, Some([3.0, 1.0, 1.0, 1.0])),
+        (ColorBalance::Camera, Some([2.0, 1.0, 1.5, 7.0])),
+    ] {
+        let mut image = rgb_image(USize2::new(1, 1), [vec![0.1], vec![0.2], vec![0.2]]);
+        image.metadata.header.camera_white_balance = stated;
+        balance.apply(&mut image).unwrap();
+        let balanced = [0, 1, 2].map(|channel| image.channel(channel).pixels()[0]);
+        assert_eq!(balanced, [0.1, 0.1, 0.2 * 0.75], "{balance:?}");
+        assert_eq!(image.metadata.header.camera_white_balance, Some([1.0; 4]));
+        ColorBalance::Camera.apply(&mut image).unwrap();
+        let again = [0, 1, 2].map(|channel| image.channel(channel).pixels()[0]);
+        assert_eq!(again, balanced);
+    }
+
+    let mut image = rgb_image(USize2::new(1, 1), [vec![0.1], vec![0.2], vec![0.2]]);
+    assert!(matches!(
+        ColorBalance::Camera.apply(&mut image),
+        Err(OpError::NoCameraBalance)
+    ));
+    assert_eq!(image.channel(1).pixels(), &[0.2]);
+    assert_eq!(image.metadata.header.camera_white_balance, None);
+}
 
 /// A green background at 0.3 over red and blue at 0.1, and a white star 0.4 above every channel.
 /// The flat backgrounds are their own medians, exactly; neutralizing moves green down by 0.2 to the
@@ -162,6 +200,7 @@ fn every_protection_blends_by_its_amount() {
 #[test]
 fn color_ops_are_noops_on_mono() {
     let mut g = mono_image(USize2::new(2, 1), vec![0.3, 0.7]);
+    ColorBalance::Camera.apply(&mut g).unwrap();
     NeutralizeBg.apply(&mut g).unwrap();
     Scnr::average_neutral(1.0).apply(&mut g).unwrap();
     assert_eq!(g.channel(0).pixels(), vec![0.3, 0.7], "mono left unchanged");

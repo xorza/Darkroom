@@ -183,6 +183,11 @@ fn a_few_knobs_are_the_nodes_own_inputs() {
             &["Scales", "K", "Threshold", "Strength"][..],
             "Build Denoise Config",
         ),
+        (
+            "Color Balance",
+            &["Source", "Red", "Green", "Blue"],
+            "Build Color Balance Config",
+        ),
         ("HDR Compression", &["Scales", "Amount"], "Build HDR Config"),
         (
             "Local Contrast",
@@ -274,7 +279,7 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
 #[test]
 fn astro_nodes_are_registered_with_their_ports() {
     let lib = library(&MlModelPaths::default());
-    let rows: [(&str, &[&str], &[&str]); 11] = [
+    let rows: [(&str, &[&str], &[&str]); 12] = [
         ("Load Astro Image", &["Path"], &["Image"]),
         (
             "Build Masters",
@@ -311,6 +316,11 @@ fn astro_nodes_are_registered_with_their_ports() {
             &["Image"],
         ),
         ("SCNR", &["Image", "Protection"], &["Image"]),
+        (
+            "Color Balance",
+            &["Image", "Source", "Red", "Green", "Blue"],
+            &["Image"],
+        ),
         ("Neutralize Background", &["Image"], &["Image"]),
         (
             "HDR Compression",

@@ -313,18 +313,6 @@ origin, declared or inferred, stays on `DerivedFacts`, and the run counts the in
 `StackProduct` gains `record: StackRecord`. Its header's `egain` is `(Σw)²/Σ(w²·k/e)`, `None` when a
 frame states no gain or the combine is a median.
 
-### Image ops
-
-```rust
-// image_ops/color_calibration/color_balance.rs
-pub struct ColorBalance { gains: Rgb }                              // finite, > 0, divided by their greatest
-impl ColorBalance {
-    pub fn checked(gains: Rgb) -> Result<Self, OpError>;  pub fn new(gains: Rgb) -> Self;
-    pub fn of_camera(header: &ObservationHeader) -> Option<Self>;
-    pub fn apply(&self, image: &mut LinearImage);
-}
-```
-
 ## Ownership graph
 
 ```
@@ -604,6 +592,9 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - Batch 13, ρ is the quieter quartile of the second layer's tiles, at most 3.31, what a 3 × 3 spread gives. Read over the whole frame, structure that
   fills it raised ρ to any height, and the denoise took pixels of a sine pattern 12σ off.
 - Batch 13, `Denoise::apply_with_variance` is gone: no caller outside its tests, and the bivariate rule reads the noise from the image.
+- Batch 13, `ColorBalance` is an enum, `Camera` or `Gains { red, green, blue }`, checked in `apply` as every op here checks its config. The camera's
+  gains are in the image it runs on, so a constructor over the header made its caller read the image twice. A balanced image then states a balance of
+  1, so the camera's gains are never applied twice.
 
 ## Declined
 
@@ -620,7 +611,6 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 
 `image_ops`, `lens/src/astro`. Needs nothing.
 
-- [ ] `ColorBalance` and its node; the order is background, balance, neutralize.
 - [ ] `ml/backend/mod.rs`: a Hann window, 17–20 % less error at no cost. `ml_denoise.rs:3`: these models take a display image; GraXpert's take a linear one.
 - [ ] `Scnr` keeps lightness by default. Test: (0.3, 0.5, 0.3) → 0.443 each.
 

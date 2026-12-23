@@ -153,6 +153,7 @@ pub use star_detection::star_detector::detection_result::{
     DetectionDiagnostics, DetectionResult, FwhmSource, QualityFilterDiagnostics,
 };
 
+pub use image_ops::color_calibration::color_balance::ColorBalance;
 pub use image_ops::color_calibration::neutralize_bg::NeutralizeBg;
 pub use image_ops::color_calibration::scnr::{Scnr, ScnrProtection};
 pub use image_ops::denoise::{Denoise, Threshold};

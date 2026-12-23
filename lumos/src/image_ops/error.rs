@@ -32,6 +32,9 @@ pub enum OpError {
     /// each tile for an op that measures by tiles.
     #[error("the image holds no data to measure: its pixels are fills")]
     NoData,
+    /// A color image was to take its camera's white balance, and its header states none.
+    #[error("the image states no camera white balance")]
+    NoCameraBalance,
     /// An auto stretch cannot map the measured background onto its target: the median sits at or
     /// below zero, or the curve's range does not reach the target from it.
     #[error("{method} cannot map a background median of {median} to the target {target}")]

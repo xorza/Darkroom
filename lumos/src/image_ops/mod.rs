@@ -4,7 +4,7 @@
 //! Image mutators drop quantization σ and mosaic noise metadata because the transformed samples
 //! no longer have those properties.
 //!
-//! The ops share a convention rather than a trait: a trait would turn nine inherent `apply`
+//! The ops share a convention rather than a trait: a trait would turn ten inherent `apply`
 //! methods into trait methods needing it in scope at every call site, to express a composability
 //! nothing uses, as `lens` drives each op from its own node. `NeutralizeBg` takes no parameters
 //! and so has no `validate` to call.
