@@ -1,6 +1,7 @@
 //! [`Combine`]: how the samples at one pixel become one value, and its presets.
 
 use crate::combine::rejection::Rejection;
+use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::stack_config::small_n::SmallN;
 use crate::stack_product::quality_planes::QualityPlanes;
 
@@ -56,6 +57,17 @@ impl Combine {
     /// size.
     pub const fn gesd() -> Self {
         Self::rejected(Rejection::gesd())
+    }
+
+    /// Whether a sigma clip's band widens by what a pixel's neighbours show differently.
+    pub(crate) fn reads_structure(self) -> bool {
+        matches!(
+            self,
+            Self::RejectedMean {
+                rejection: Rejection::SigmaClip(SigmaClipConfig { structure, .. }),
+                ..
+            } if structure > 0.0
+        )
     }
 
     /// The planes of `requested` this combine can produce: inverse variance and dispersion belong

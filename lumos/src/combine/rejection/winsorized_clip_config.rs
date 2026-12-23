@@ -61,7 +61,7 @@ impl WinsorizedClipConfig {
         let estimate = Self::estimate(
             pass.samples(),
             |centre| pass.model_sigma(centre),
-            &mut scratch.clamped,
+            &mut scratch.column,
         );
         Narrowing::Window(pass.keep(self.sigma, estimate.centre, estimate.sigma))
     }

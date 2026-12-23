@@ -70,9 +70,15 @@ pub(super) struct ChunkCtx<'a> {
     /// Row width in pixels.
     pub(super) width: usize,
     pub(super) channel: usize,
-    /// Global pixel index of this chunk's first pixel — for indexing full-frame,
-    /// channel-independent maps such as coverage.
-    pub(super) pixel_offset: usize,
+    /// The output row the chunk's first is.
+    pub(super) first_row: usize,
+}
+
+impl ChunkCtx<'_> {
+    /// The rows the chunk's planes hold: those it reduces, and the ones read below them.
+    pub(super) const fn read_rows(&self) -> usize {
+        self.frames[0].len() / self.width
+    }
 }
 
 impl StoredSet {
@@ -235,7 +241,8 @@ impl StoredSet {
     }
 
     /// Walks the output in chunks of `chunk_rows` rows (see [`Self::chunk_rows`]), and every
-    /// channel within a chunk, handing `(output_slice, ChunkCtx)` to `process`.
+    /// channel within a chunk, handing `(output_slice, ChunkCtx)` to `process`, the frames read
+    /// `rows_below` rows further than the output where the image has them.
     ///
     /// Chunk-outer, so a frame's quality planes and flags, which every channel reads, are taken
     /// once per chunk. On the disk tier a chunk is copied out of the maps ([`ChunkCopy`]) on reader
@@ -244,6 +251,7 @@ impl StoredSet {
     pub(super) fn process_chunks<Process>(
         &self,
         chunk_rows: usize,
+        rows_below: usize,
         mut process: Process,
     ) -> PlanarImage
     where
@@ -259,6 +267,10 @@ impl StoredSet {
             let start_row = chunk * chunk_rows;
             let end_row = (start_row + chunk_rows).min(height);
             start_row * width..end_row * width
+        };
+        let read = |chunk: usize| {
+            let pixels = range(chunk);
+            pixels.start..(pixels.end + rows_below * width).min(height * width)
         };
         let channel_count = output.channel_count();
         // What a chunk borrows its planes through, kept empty between chunks so the combine
@@ -282,7 +294,7 @@ impl StoredSet {
                         chunks: views,
                         width,
                         channel,
-                        pixel_offset: pixels.start,
+                        first_row: chunk * chunk_rows,
                     },
                 );
                 self.monitor.progress.report(
@@ -304,7 +316,7 @@ impl StoredSet {
                 views.extend(
                     frames
                         .iter()
-                        .map(|frame| FrameChunk::borrowed(frame, range(chunk))),
+                        .map(|frame| FrameChunk::borrowed(frame, read(chunk))),
                 );
                 let completed = reduce(&views, chunk);
                 kept_views.put(views);
@@ -314,15 +326,15 @@ impl StoredSet {
             }
             return output;
         }
-        let chunk_pixels = range(0).len();
+        let chunk_pixels = read(0).len();
         let mut cur = ChunkCopy::new(frames, chunk_pixels);
         let mut next = ChunkCopy::new(frames, chunk_pixels);
-        cur.fill(frames, range(0));
+        cur.fill(frames, read(0));
         for chunk in 0..chunk_count {
             let completed = thread::scope(|scope| {
                 let reading = (chunk + 1 < chunk_count).then(|| {
                     scope.spawn("lumos-prefetch", || {
-                        next.fill(frames, range(chunk + 1));
+                        next.fill(frames, read(chunk + 1));
                     })
                 });
                 let mut views: Vec<FrameChunk<'_>> = kept_views.take();

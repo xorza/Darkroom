@@ -125,8 +125,9 @@ fn models_follow_the_normalization_and_the_quantization_floor() {
 /// A column's variance at `x`: background 0.25, sky 1, 1/4 per unit above it.
 ///
 /// Each sample's band is in its own σ: at a centre of 1, at the sky, sample 0's σ is
-/// √0.25 = 0.5 and sample 1's √0.75 ≈ 0.866, so a band of 2σ reaches 2 and ≈ 2.732. A value of
-/// 2.5 is outside sample 0's band and inside sample 1's.
+/// √0.25 = 0.5 and sample 1's √0.75 ≈ 0.866, so a band of 2σ, a reach of 1 for the less noisy,
+/// reaches 2 and ≈ 2.732. A value of 2.5 is outside sample 0's band and inside sample 1's, and
+/// half a unit of tolerance brings it into the first.
 #[test]
 fn columns_evaluate_the_model_per_sample() {
     let cols = NoiseCols {
@@ -139,13 +140,23 @@ fn columns_evaluate_the_model_per_sample() {
     assert_eq!(cols.variance_at(1, 3.0), 0.75);
     let band = SampleBand {
         centre: 1.0,
-        bounds: SigmaBounds::symmetric(2.0),
+        reach: SigmaBounds::symmetric(1.0),
+        least_sigma: 0.5,
+        tolerance_floor: 0.0,
     };
-    assert!(band.keeps(&cols, 0, 2.0));
-    assert!(!band.keeps(&cols, 0, 2.5));
-    assert!(band.keeps(&cols, 1, 2.5));
-    assert!(band.keeps(&cols, 1, -0.5));
-    assert!(!band.keeps(&cols, 1, -0.75));
+    let keeps =
+        |band: SampleBand, idx: usize, value| band.keeps(cols.variance_at(idx, 1.0).sqrt(), value);
+    assert!(keeps(band, 0, 2.0));
+    assert!(!keeps(band, 0, 2.5));
+    assert!(keeps(band, 1, 2.5));
+    assert!(keeps(band, 1, -0.5));
+    assert!(!keeps(band, 1, -0.75));
+    let tolerant = SampleBand {
+        tolerance_floor: 0.5,
+        ..band
+    };
+    assert!(keeps(tolerant, 0, 2.5));
+    assert!(!keeps(tolerant, 0, 2.5f32.next_up()));
 }
 
 /// Each sample's noise is its frame's model at the gain its flat multiplied it by. Two frames of 10

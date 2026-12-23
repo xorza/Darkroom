@@ -24,6 +24,13 @@ pub struct SigmaClipConfig {
     /// The most passes to run; the clip stops earlier when a pass rejects nothing.
     pub max_iterations: u32,
     pub scale: RejectionScale,
+    /// How much of what a pixel's neighbours show differently a sample may lie past its band,
+    /// from 0. Frames of different seeing or subpixel placement differ on a star's flank by a share
+    /// of its slope, which no noise model knows, and a band of noise alone cuts the star's own
+    /// light. The tolerance is this share of the range of the medians of the 3 × 3 pixels around,
+    /// less what noise alone gives that range, so a flat sky has none and a hit there is cut as
+    /// before. A mosaic has none anywhere, as its neighbours are of other colors.
+    pub structure: f32,
 }
 
 impl Default for SigmaClipConfig {
@@ -33,26 +40,24 @@ impl Default for SigmaClipConfig {
 }
 
 impl SigmaClipConfig {
-    /// 3σ either side, for at most 3 passes, in the robust unit.
+    /// 3σ either side, for at most 3 passes, in the robust unit, with the whole structure.
     pub const DEFAULT: Self = Self {
         sigma: SigmaBounds::symmetric(3.0),
         max_iterations: 3,
         scale: RejectionScale::Robust,
+        structure: 1.0,
     };
 
-    /// Validate the thresholds and that the cap leaves at least one pass.
+    /// Validate the thresholds, that the cap leaves at least one pass, and the structure's share.
     pub(crate) fn validate(self) -> Result<(), InvalidConfigField> {
         self.sigma.validate()?;
         ConfigField::new("max_iterations", self.max_iterations)
-            .must_be("at least 1", self.max_iterations >= 1)
+            .must_be("at least 1", self.max_iterations >= 1)?;
+        ConfigField::new("structure", self.structure)
+            .finite_and("finite and at least 0", |structure| structure >= 0.0)
     }
 
     pub(crate) fn narrow(self, pass: &Pass<'_>, scratch: &mut MethodScratch) -> Narrowing {
-        match self.scale {
-            RejectionScale::Robust => {
-                Narrowing::Window(pass.clip_about_median(self.sigma, &mut scratch.scores))
-            }
-            RejectionScale::CcdModel => pass.clip_by_model(self.sigma),
-        }
+        Narrowing::PerSample(pass.clip_about_median(self.sigma, self.scale, scratch))
     }
 }

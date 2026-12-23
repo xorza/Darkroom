@@ -3,4 +3,5 @@
 
 pub(crate) mod frame_chunk;
 pub(crate) mod frame_gate;
+pub(crate) mod pixel_group;
 pub(crate) mod slots;

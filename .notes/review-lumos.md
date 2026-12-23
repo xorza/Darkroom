@@ -519,13 +519,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
 
 ## Decisions
 
-- **The rejection's band widens with the image's structure**, as DrizCR's tolerance has a derivative
-  term (`drizzlepac/drizzlepac/drizCR.py`). Clipping single pixels "will tend to reject pixels in the cores of stars on the
-  best-seeing exposures", even at 10σ (Bosch et al. 2018, quoted in [arXiv:2209.09253](https://arxiv.org/abs/2209.09253), §1). Refused: a noise share
-  proportional to the signal, IRAF's `snoise`, too small in the wings. Not cured: a few frames sharper than the rest.
-- **The batch clip takes pixels of unequal count.** A run with 1 % defects leaves about 3.5 % of a frame's samples out, so of
-  30 frames about a third of the pixels keep all, and eight neighbours rarely do (derived). `+∞` padding is how a
-  sorting network holds a short lane. Refused: equal counts alone, which sends most real pixels to the scalar pass.
 - **3σ for lights**, as Siril (`siril/src/core/settings.c:238`) and ccdproc. Refused: 2.5σ, which costs
   5 % of the exposure at every pixel for a gain where an outlier lies.
 - **A saturated sample is a lower bound.** Refused: leaving it out, which picks the frames by their
@@ -594,6 +587,15 @@ Each is rewritten there by the batch named.
 
 ## Changed
 
+- Batch 10, the structure term: a chunk is walked twice in bands of 16 rows a worker, first every pixel by its own samples, then those a
+  first pass cuts of, with the medians around them known; the plan's bands of 16 rows a task sorted two halo rows each, and a spilled
+  chunk of 64 rows has too few of them. The noise allowed for is 4.39σ of a median, the 95th percentile of nine values' range, and not
+  the average of 3, which widened the band at half of a flat sky's pixels and read a clean stack's dispersion 8 % high.
+- Batch 10, `BatchClip`: what a pixel lacks is padded by turns with +∞ and −∞, so one network cut down to its middle ranks finds every
+  lane's median, and the MAD is always its second pass, as each sample's own σ leaves no windowed minimum. A mean, a median and the sums of
+  a clip run eight pixels at once too, so the gather hands over lanes and the reducer is one type, `LaneReducer`.
+  At 30 frames it takes 0.4 of the scalar pass's time and not the plan's 0.27, as each sample's own σ costs a root and a division; the whole
+  combine takes half of what it did.
 - Batch 1, the real-data test of a gain: it holds the pixel gain to the star ratio within four of their combined standard errors, not
   5 %. The 65 536 sampled pixels of a 26 MP light hold 150 to 180 bright ones, so the gain's own error is 3 to 4 %. Batch 8's star gain takes the
   5 % bound.
@@ -669,9 +671,6 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 
 `combine/{rejection, measured_set}`. Needs 1 and 8.
 
-- [ ] Structure term: `MedianRows`, rows in bands, one halo row a chunk, `Pass::tolerance_floor`. Tests: 30 noiseless frames of FWHM 3 ± 10 % keep every sample at 1 and not at 0; a 50σ hit on flat sky is cut; a constant field gives 0.
-- [ ] `Robust` by each sample's own σ. Tests: a 6σ hit in a precise frame is cut and −6 in a noisy one stays; with equal σ the survivors are today's.
-- [ ] `BatchClip`: sort, clip and sum eight pixels at once, short lanes padded. One thread, sort to sums, equal counts: 5 to 6 times faster at 10 and 20 frames, 3.7 at 30 to 100, 3.2 at 300 and 500; unequal counts are not measured. Tests: survivors equal the scalar ones on every tier, at every mix of counts, ties and special values included.
 - [ ] `TrailGrowth`, off by default. Tests: a 20σ trail in one of 20 frames leaves under 0.03 σ_master at 3–5 px; a star-shaped blob grows nothing.
 
 ## Batch 11: mosaics

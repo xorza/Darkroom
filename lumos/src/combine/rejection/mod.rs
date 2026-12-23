@@ -6,6 +6,7 @@
 //! The driver here owns what the methods share: the sort, the loop over passes, the noise floor
 //! under every σ, and the rule that keeps at least `min_survivors` samples.
 
+pub(crate) mod batch;
 pub(crate) mod end_counts;
 pub(crate) mod gesd_config;
 pub(crate) mod normal_scores;
@@ -171,7 +172,8 @@ impl Rejection {
     }
 
     /// The window of `scratch`'s sorted samples that survives. The floor under every measured σ is
-    /// the noise models' σ at the pass's centre, from `noise`.
+    /// the noise models' σ at the pass's centre, from `noise`; sigma clip lets a sample lie
+    /// `tolerance_floor` past its band.
     ///
     /// Passes run until one rejects nothing, or until the method's cap. When a pass proposes fewer
     /// than `min_survivors` samples, the driver keeps the `min_survivors` samples of the previous
@@ -182,6 +184,7 @@ impl Rejection {
         scratch: &mut ScratchBuffers,
         noise: Option<NoiseCols<'_>>,
         min_survivors: usize,
+        tolerance_floor: f32,
     ) -> Range<usize> {
         debug_assert!(min_survivors >= 1);
         let ScratchBuffers {
@@ -200,13 +203,15 @@ impl Rejection {
                 idx,
                 min_survivors,
                 noise,
+                tolerance_floor,
             };
             let proposal = match self.narrow(&pass, methods) {
                 Narrowing::Settled => break,
                 Narrowing::Window(proposal) => proposal,
                 Narrowing::PerSample(band) => {
-                    let noise = noise.expect("a per-sample band reads the noise models");
-                    let keep = |value: f32, pos: u32| band.keeps(&noise, pos as usize, value);
+                    let keep = |value: f32, pos: u32| {
+                        band.keeps(pass::sample_sigma(noise.as_ref(), pos, band.centre), value)
+                    };
                     if sorted.classify(window.clone(), keep) < min_survivors {
                         window = sorted.nearest(window, band.centre, min_survivors);
                         break;

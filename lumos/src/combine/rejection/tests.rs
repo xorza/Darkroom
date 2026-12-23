@@ -35,7 +35,7 @@ fn kept_with(rejection: Rejection, samples: NoisySamples<'_>, min_survivors: usi
         sky: &zeros,
         per_unit: &zeros,
     };
-    let window = rejection.surviving_window(&mut scratch, Some(noise), min_survivors);
+    let window = rejection.surviving_window(&mut scratch, Some(noise), min_survivors, 0.0);
     let mut kept: Vec<usize> = scratch.sorted.poss()[window]
         .iter()
         .map(|&pos| pos as usize)
@@ -79,13 +79,14 @@ fn mean(
     rejection: Rejection,
     quality: SampleQuality,
 ) -> impl Fn(PixelSamples<'_>, &mut ScratchBuffers) -> CombinedSample {
-    RejectedMean {
+    let reducer = RejectedMean {
         rejection,
         small_n: None,
         min_survivors: DEFAULT_MIN_SURVIVORS,
         quality,
     }
-    .reducer()
+    .reducer();
+    move |samples, scratch| reducer.reduce(samples, 0.0, scratch)
 }
 
 fn standard_normal(rng: &mut Rng) -> f32 {
@@ -103,6 +104,7 @@ fn rejection_configs_default_and_construct_as_documented() {
             sigma: symmetric(3.0),
             max_iterations: 3,
             scale: RejectionScale::Robust,
+            structure: 1.0,
         }
     );
     assert_eq!(
@@ -424,19 +426,10 @@ fn every_method_decides_the_same_at_every_scale() {
 #[test]
 fn the_fit_reads_sigma_off_the_normal_scores() {
     let mut scores = normal_scores::NormalScores::default();
-    let z = scores.of_count(9).to_vec();
+    let z = scores.of_count(9);
     let values: Vec<f32> = z.iter().map(|&z| (2.0 + 0.5 * z) as f32).collect();
-    let poss: Vec<u32> = (0..9).collect();
     for (window, tolerance) in [(0..9, 1.5e-7), (2..8, 2.9e-7)] {
-        let pass = Pass {
-            sorted: &values,
-            poss: &poss,
-            noise: None,
-            window: window.clone(),
-            idx: 1,
-            min_survivors: DEFAULT_MIN_SURVIVORS,
-        };
-        let sigma = pass.rank_sigma(&mut scores);
+        let sigma = pass::rank_sigma(&values[window.clone()], &z[window.clone()]);
         assert!((sigma - 0.5).abs() <= tolerance, "{window:?}: {sigma}");
     }
 }
@@ -593,7 +586,8 @@ fn sigma_clip_and_winsorized_reject_clean_data_at_their_reference_rates() {
                 *value = standard_normal(&mut rng);
             }
             scratch.sorted.fill(&values);
-            let window = rejection.surviving_window(&mut scratch, noise, DEFAULT_MIN_SURVIVORS);
+            let window =
+                rejection.surviving_window(&mut scratch, noise, DEFAULT_MIN_SURVIVORS, 0.0);
             rejected += count - window.len();
         }
         let share = rejected as f64 / (count * trials) as f64;
@@ -818,7 +812,8 @@ fn a_hit_among_few_samples_stays_out_of_the_mean() {
             min_survivors: DEFAULT_MIN_SURVIVORS,
             quality: SampleQuality::ValueOnly,
         }
-        .reducer()(
+        .reducer()
+        .reduce(
             PixelSamples {
                 values: &mut samples,
                 weights: &vec![1.0; count],
@@ -828,6 +823,7 @@ fn a_hit_among_few_samples_stays_out_of_the_mean() {
                     per_unit: &vec![0.0; count],
                 }),
             },
+            0.0,
             &mut ScratchBuffers::default(),
         );
         assert_eq!(sample.value, 1.0, "{rejection:?} of {values:?}");
@@ -994,9 +990,10 @@ fn gesd_matches_nist_reference_example() {
         idx: 0,
         min_survivors: DEFAULT_MIN_SURVIVORS,
         noise: None,
+        tolerance_floor: 0.0,
     });
     let window =
-        Rejection::Gesd(config).surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS);
+        Rejection::Gesd(config).surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS, 0.0);
     assert_eq!(window, 0..51);
     let gesd = &mut scratch.methods.gesd;
     assert_eq!(statistics.len(), 10);
@@ -1074,7 +1071,7 @@ fn gesd_gaussian_false_positive_rate_matches_alpha() {
                 *value = standard_normal(&mut rng);
             }
             scratch.sorted.fill(&values);
-            let window = rejection.surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS);
+            let window = rejection.surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS, 0.0);
             if window.len() < count {
                 false_positives += 1;
             }
@@ -1349,9 +1346,9 @@ fn the_survivors_make_the_sample() {
     assert_eq!(rounded_once.dispersion, 0.0);
 }
 
-/// The background columns become the floor as their root mean square: four samples of variance
-/// 0.25 and four of 0.75 give a background of √0.5 = 0.7071. On [0, 0, 0, 0, 0, 0, 0, 1.5], whose
-/// MAD is 0, the band at 2σ is ±1.414, so the 1.5 goes; with no noise gathered the band about the
+/// Each sample's own noise is the floor of its band. On [0, 0, 0, 0, 0, 0, 0, 1.5], whose MAD is 0,
+/// the band at 2σ is 2σ of the last frame's: ±1.732 at a variance of 0.75, which keeps the 1.5, and
+/// ±1 at 0.25, which cuts it, whatever the other frames'. With no noise gathered the band about the
 /// tied zeros is one subnormal step wide and the 1.5 goes all the same, and with variances of 1
 /// the band is ±2 and keeps it.
 #[test]
@@ -1375,7 +1372,9 @@ fn the_gathered_noise_floors_the_spread() {
         );
         sample.weight
     };
-    let mixed = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
+    let mut mixed = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
+    assert_eq!(survivors(Some(&mixed)), 8.0);
+    mixed.reverse();
     assert_eq!(survivors(Some(&mixed)), 7.0);
     assert_eq!(survivors(None), 7.0);
     assert_eq!(survivors(Some(&[1.0; 8])), 8.0);
@@ -1407,21 +1406,23 @@ fn the_ccd_model_reads_photon_noise_the_mad_cannot_see() {
             ..SigmaClipConfig::DEFAULT
         });
         rejection
-            .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS)
+            .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS, 0.0)
             .len()
     };
     assert_eq!(kept_under(RejectionScale::Robust), 6);
     assert_eq!(kept_under(RejectionScale::CcdModel), 6);
 }
 
-/// The CCD model's band is each sample's own. Five precise frames (variance 0.01, σ 0.1) and four
+/// Either scale's band is each sample's own. Five precise frames (variance 0.01, σ 0.1) and four
 /// noisy ones (variance 4, σ 2) at a pixel whose median is 100: the precise 100.4 is 4σ of its own
 /// noise out and goes at 2.5σ, while the noisy 103 is 1.5σ of its own and stays. The 100.4 sits
 /// between kept samples, so the survivors are not a run of the sorted values; the pass moves it
 /// out, and the eight survivors are a run again, ascending. One band for all, the root mean square
-/// √((5 · 0.01 + 4 · 4)/9) = 1.335, keeps every sample.
+/// √((5 · 0.01 + 4 · 4)/9) = 1.335, would keep every sample. The samples scatter no more than their
+/// models say, so the robust scale's unit is the model's: at σ 0.1, their deviations are 0, 0, 0.05
+/// four times, 0.075, 0.15 and 0.4, whose MAD of 0.05 is a σ below it.
 #[test]
-fn the_ccd_model_rejects_each_sample_by_its_own_noise() {
+fn a_clip_rejects_each_sample_by_its_own_noise() {
     let values = [100.0, 98.5, 100.0, 99.0, 100.05, 101.0, 99.95, 103.0, 100.4];
     let bg = [0.01, 4.0, 0.01, 4.0, 0.01, 4.0, 0.01, 4.0, 0.01];
     let zeros = [0.0; 9];
@@ -1438,7 +1439,7 @@ fn the_ccd_model_rejects_each_sample_by_its_own_noise() {
             scale,
             ..SigmaClipConfig::DEFAULT
         })
-        .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS);
+        .surviving_window(&mut scratch, Some(noise), DEFAULT_MIN_SURVIVORS, 0.0);
         let kept = scratch.sorted.values()[window.clone()].to_vec();
         assert!(kept.is_sorted(), "{scale:?}: {kept:?}");
         for (&value, &pos) in kept.iter().zip(&scratch.sorted.poss()[window]) {
@@ -1446,9 +1447,10 @@ fn the_ccd_model_rejects_each_sample_by_its_own_noise() {
         }
         kept
     };
-    assert_eq!(
-        survivors(RejectionScale::CcdModel),
-        [98.5, 99.0, 99.95, 100.0, 100.0, 100.05, 101.0, 103.0]
-    );
-    assert_eq!(survivors(RejectionScale::Robust).len(), 9);
+    for scale in [RejectionScale::CcdModel, RejectionScale::Robust] {
+        assert_eq!(
+            survivors(scale),
+            [98.5, 99.0, 99.95, 100.0, 100.0, 100.05, 101.0, 103.0]
+        );
+    }
 }

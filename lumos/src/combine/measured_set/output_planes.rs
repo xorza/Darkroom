@@ -3,6 +3,7 @@
 use common::Buffer2;
 use imaginarium::{ChannelLayout, PlanarDesc, PlanarImage};
 
+use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::stack_product::quality_planes::QualityPlanes;
 
 /// The planes beside the combined pixels, each present when the combine writes it.
@@ -48,13 +49,13 @@ impl OutputPlanes {
         }
     }
 
-    /// Give each of `rows`, consecutive rows of `channel`, its row of every plane present, from the
-    /// pixel `offset` on.
+    /// Give each of `rows`, consecutive rows of `channel` from `first_row` on, its row of every
+    /// plane present.
     pub(super) fn attach<'a>(
         &'a mut self,
         rows: &mut [QualityRows<'a>],
         channel: usize,
-        offset: usize,
+        first_row: usize,
     ) {
         // A coverage plane shared by the channels is their one gate, so the first channel's gather
         // writes it; one per channel is written by its own.
@@ -63,29 +64,48 @@ impl OutputPlanes {
             .as_mut()
             .filter(|coverage| coverage.layout() == ChannelLayout::Rgb || channel == 0)
         {
-            attach_rows(rows, coverage.channel_mut(channel), offset, |row| {
+            attach_rows(rows, coverage.channel_mut(channel), first_row, |row| {
                 &mut row.coverage
             });
         }
         if let Some(weight) = &mut self.weight {
-            attach_rows(rows, weight.channel_mut(channel), offset, |row| {
+            attach_rows(rows, weight.channel_mut(channel), first_row, |row| {
                 &mut row.weight
             });
         }
         if let Some(inverse_variance) = &mut self.inverse_variance {
-            attach_rows(rows, inverse_variance.channel_mut(channel), offset, |row| {
-                &mut row.inverse_variance
-            });
+            attach_rows(
+                rows,
+                inverse_variance.channel_mut(channel),
+                first_row,
+                |row| &mut row.inverse_variance,
+            );
         }
         if let Some(dispersion) = &mut self.dispersion {
-            attach_rows(rows, dispersion.channel_mut(channel), offset, |row| {
+            attach_rows(rows, dispersion.channel_mut(channel), first_row, |row| {
                 &mut row.dispersion
             });
         }
         // One plane for every channel, each pass ORing into it: a pixel is flagged when any of its
         // channels is.
         if let Some(flags) = &mut self.flags {
-            attach_rows(rows, flags, offset, |row| &mut row.flags);
+            attach_rows(rows, flags, first_row, |row| &mut row.flags);
+        }
+    }
+}
+
+impl QualityRows<'_> {
+    /// Write what pixel `x` was reduced to.
+    pub(super) fn write(&mut self, x: usize, sample: CombinedSample) {
+        self.value[x] = sample.value;
+        if let Some(weight) = self.weight.as_deref_mut() {
+            weight[x] = sample.weight;
+        }
+        if let Some(inverse_variance) = self.inverse_variance.as_deref_mut() {
+            inverse_variance[x] = sample.inverse_variance;
+        }
+        if let Some(dispersion) = self.dispersion.as_deref_mut() {
+            dispersion[x] = sample.dispersion;
         }
     }
 }
@@ -104,17 +124,15 @@ impl<'a> QualityRows<'a> {
     }
 }
 
-/// Hand each of `rows` its row of `plane`, from the pixel `offset` on, through the slot `field`
-/// names.
+/// Hand each of `rows` its row of `plane`, from `first_row` on, through the slot `field` names.
 fn attach_rows<'a, T>(
     rows: &mut [QualityRows<'a>],
     plane: &'a mut Buffer2<T>,
-    offset: usize,
+    first_row: usize,
     field: impl for<'r> Fn(&'r mut QualityRows<'a>) -> &'r mut Option<&'a mut [T]>,
 ) {
     let width = plane.width();
-    debug_assert!(offset.is_multiple_of(width), "a chunk starts at a row");
-    let chunk = &mut plane.pixels_mut()[offset..offset + rows.len() * width];
+    let chunk = &mut plane.pixels_mut()[first_row * width..][..rows.len() * width];
     for (row, pixels) in rows.iter_mut().zip(chunk.chunks_mut(width)) {
         *field(row) = Some(pixels);
     }

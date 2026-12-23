@@ -64,9 +64,7 @@ impl CommonDomain {
         let mut valid = Self::full_mask(pixel_count);
         for gate in frames.map(|frame| FrameGate::of_chunk(frame, channel)) {
             if !gate.everywhere() {
-                intersect(&mut valid, pixel_count, cancel, |idx| {
-                    gate.sample(idx).is_some()
-                })?;
+                intersect(&mut valid, pixel_count, cancel, |idx| gate.contributes(idx))?;
             }
         }
         Ok(Self::of_mask(valid))

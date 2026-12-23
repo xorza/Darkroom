@@ -3,17 +3,17 @@
 use std::ops::Range;
 
 use crate::combine::reducer::pixel_samples::NoiseCols;
-use crate::combine::rejection::normal_scores::NormalScores;
+use crate::combine::rejection::rejection_scale::RejectionScale;
+use crate::combine::rejection::scratch_buffers::MethodScratch;
 use crate::combine::rejection::sigma_bounds::SigmaBounds;
+use crate::math::statistics;
 use crate::math::statistics::spread::Spread;
 
 /// One pass over a pixel's sorted samples: the window still kept, and the noise the frames were
 /// measured to have there.
 #[derive(Debug)]
 pub(crate) struct Pass<'a> {
-    /// All of the pixel's samples, ascending. A method that needs a sample's rank among all of them
-    /// reads it from here. A pass with a band for each sample moves the samples it rejects out of
-    /// order, so only a method that never makes one may read ranks: the robust scales.
+    /// All of the pixel's samples, those in `window` ascending.
     pub(crate) sorted: &'a [f32],
     /// Each sorted sample's gather position, which indexes `noise`.
     pub(crate) poss: &'a [u32],
@@ -23,6 +23,8 @@ pub(crate) struct Pass<'a> {
     pub(crate) min_survivors: usize,
     /// The samples' noise models, by gather position, when the combine gathered them.
     pub(crate) noise: Option<NoiseCols<'a>>,
+    /// How far past its noise band a sample may lie, for what the frames show differently there.
+    pub(crate) tolerance_floor: f32,
 }
 
 /// The window a pass keeps, and the centre that the survivor rule measures nearness from when the
@@ -34,8 +36,8 @@ pub(crate) struct Proposal {
 }
 
 /// What a pass decides: one band for every sample, which keeps a run of the sorted window, a band
-/// for each sample in units of its own noise model, which can keep any subset of it, or nothing
-/// more to test.
+/// for each sample in units of its own noise, which can keep any subset of it, or nothing more to
+/// test.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Narrowing {
     Window(Proposal),
@@ -44,24 +46,59 @@ pub(crate) enum Narrowing {
     Settled,
 }
 
-/// A band about `centre` in units of each sample's own noise model σ there.
+/// A band about `centre` in units of each sample's own noise there.
+///
+/// A deviation is carried to the least noisy sample's scale, times `least_sigma / σᵢ`, which is
+/// exactly 1 where every sample has one σ and never above 1, so no σ near 0 overflows it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SampleBand {
     pub(crate) centre: f32,
-    pub(crate) bounds: SigmaBounds,
+    /// How far below and above the centre the least noisy sample may lie.
+    pub(crate) reach: SigmaBounds,
+    pub(crate) least_sigma: f32,
+    pub(crate) tolerance_floor: f32,
 }
 
 impl SampleBand {
-    /// Whether `value`, the sample at gather `pos`, lies within the band, in units of its own
-    /// model σ under `noise` at the centre, raised to the resolution there.
-    pub(crate) fn keeps(self, noise: &NoiseCols<'_>, pos: usize, value: f32) -> bool {
-        let sigma = noise
-            .variance_at(pos, self.centre)
-            .sqrt()
-            .max(Spread::resolution(self.centre));
+    /// Whether `value`, a sample of noise `sigma`, lies within the band.
+    pub(crate) fn keeps(self, sigma: f32, value: f32) -> bool {
         let deviation = value - self.centre;
-        -self.bounds.low * sigma <= deviation && deviation <= self.bounds.high * sigma
+        let reach = if deviation < 0.0 {
+            self.reach.low
+        } else {
+            self.reach.high
+        };
+        (deviation.abs() - self.tolerance_floor) * (self.least_sigma / sigma) <= reach
     }
+}
+
+/// The σ of the sample at gather `pos` about `centre`: its noise model's, 0 with none gathered,
+/// raised to the resolution there.
+pub(super) fn sample_sigma(noise: Option<&NoiseCols<'_>>, pos: u32, centre: f32) -> f32 {
+    noise
+        .map_or(0.0, |noise| noise.variance_at(pos as usize, centre).sqrt())
+        .max(Spread::resolution(centre))
+}
+
+/// The slope of the least-squares line through ascending `samples` against their normal scores
+/// among all of the pixel's samples, which is their σ. The scores are of the full count, so the
+/// samples a pass left still measure the σ of the whole, whose tails it cut. Sums run in f64 about
+/// the means, so neither cancels.
+pub(super) fn rank_sigma(samples: &[f32], scores: &[f64]) -> f32 {
+    debug_assert!(samples.is_sorted());
+    debug_assert!(samples.len() >= 2);
+    debug_assert_eq!(samples.len(), scores.len());
+    let count = samples.len() as f64;
+    let score_mean = scores.iter().sum::<f64>() / count;
+    let sample_mean = samples.iter().map(|&v| f64::from(v)).sum::<f64>() / count;
+    let mut score_squares = 0.0f64;
+    let mut products = 0.0f64;
+    for (&score, &sample) in scores.iter().zip(samples) {
+        let score = score - score_mean;
+        score_squares += score * score;
+        products += score * (f64::from(sample) - sample_mean);
+    }
+    (products / score_squares) as f32
 }
 
 impl Pass<'_> {
@@ -104,68 +141,63 @@ impl Pass<'_> {
         variance.sqrt()
     }
 
-    /// `spread`'s σ, raised to the model σ at its centre and to the resolution there.
-    pub(crate) fn floored(&self, spread: Spread) -> f32 {
-        spread.floored(self.model_sigma(spread.centre))
-    }
-
-    /// The sigma-clip step: a band about the median. The first pass scales it by the MAD σ of every
-    /// sample; a later one by [`Self::rank_sigma`]'s σ, because the window it measures is what the
-    /// earlier passes left, whose tails they cut: its own MAD, scaled as a complete sample, would
-    /// shrink at every pass and reject clean samples at several times the Gaussian tail share.
+    /// The sigma-clip step: a band about the median, in units of each sample's own noise model
+    /// there, as IRAF `imcombine reject=ccdclip` does. The samples' variances differ, as a frame's
+    /// sky and a warp's confidence do, so one band would be too loose for the precise samples and
+    /// too tight for the noisy ones.
+    ///
+    /// Under [`RejectionScale::Robust`] the unit grows with what the samples scatter beyond their
+    /// models: the first pass reads that off the MAD of every sample; a later one by
+    /// [`rank_sigma`], because the window it measures is what the earlier passes left, whose tails
+    /// they cut: its own MAD, scaled as a complete sample, would shrink at every pass and reject
+    /// clean samples at several times the Gaussian tail share.
     pub(super) fn clip_about_median(
         &self,
         bounds: SigmaBounds,
-        scores: &mut NormalScores,
-    ) -> Proposal {
-        let spread = if self.idx == 0 {
-            Spread::of_sorted(self.samples())
-        } else {
-            Spread {
-                centre: Spread::median_of_sorted(self.samples()),
-                sigma: self.rank_sigma(scores),
+        scale: RejectionScale,
+        scratch: &mut MethodScratch,
+    ) -> SampleBand {
+        let samples = self.samples();
+        let poss = &self.poss[self.window.clone()];
+        let centre = Spread::median_of_sorted(samples);
+        let sigma = |pos: u32| sample_sigma(self.noise.as_ref(), pos, centre);
+        let least_sigma = poss
+            .iter()
+            .map(|&pos| sigma(pos))
+            .fold(f32::INFINITY, f32::min);
+        let unit = match scale {
+            RejectionScale::CcdModel => least_sigma,
+            RejectionScale::Robust => {
+                let residuals = &mut scratch.column;
+                residuals.clear();
+                residuals.extend(
+                    samples
+                        .iter()
+                        .zip(poss)
+                        .map(|(&value, &pos)| (value - centre) * (least_sigma / sigma(pos))),
+                );
+                let spread = if self.idx == 0 {
+                    for residual in residuals.iter_mut() {
+                        *residual = residual.abs();
+                    }
+                    let mad = statistics::median_of_magnitudes(residuals);
+                    statistics::sigma_of_mad(mad, samples.len())
+                } else {
+                    residuals.sort_unstable_by(f32::total_cmp);
+                    let scores = scratch.scores.of_count(self.sorted.len());
+                    rank_sigma(residuals, &scores[self.window.clone()])
+                };
+                spread.max(least_sigma)
             }
         };
-        self.keep(bounds, spread.centre, self.floored(spread))
-    }
-
-    /// The slope of the least-squares line through the kept samples against their normal scores
-    /// among all of the pixel's samples, which is their σ. The scores are of the full count, so the window's ranks place it where it sits in the whole sample, and a window
-    /// whose tails a pass cut still measures the σ of the whole. Sums run in f64 about the means,
-    /// so neither cancels.
-    pub(super) fn rank_sigma(&self, scores: &mut NormalScores) -> f32 {
-        debug_assert!(
-            self.sorted.is_sorted(),
-            "ranks are read only where no per-sample band reordered the samples"
-        );
-        let scores = &scores.of_count(self.sorted.len())[self.window.clone()];
-        let samples = self.samples();
-        debug_assert!(samples.len() >= 2);
-        let count = samples.len() as f64;
-        let score_mean = scores.iter().sum::<f64>() / count;
-        let sample_mean = samples.iter().map(|&v| f64::from(v)).sum::<f64>() / count;
-        let mut score_squares = 0.0f64;
-        let mut products = 0.0f64;
-        for (&score, &sample) in scores.iter().zip(samples) {
-            let score = score - score_mean;
-            score_squares += score * score;
-            products += score * (f64::from(sample) - sample_mean);
+        SampleBand {
+            centre,
+            reach: SigmaBounds {
+                low: bounds.low * unit,
+                high: bounds.high * unit,
+            },
+            least_sigma,
+            tolerance_floor: self.tolerance_floor,
         }
-        (products / score_squares) as f32
-    }
-
-    /// The sigma-clip step in units of each sample's own noise model at the median, as IRAF
-    /// `imcombine reject=ccdclip` does: a sample is kept while `|x − c| / σᵢ` lies within `bounds`.
-    /// The samples' variances differ — a warp's confidence and a frame's gain set them — so one
-    /// band would be too loose for the precise samples and too tight for the noisy ones.
-    pub(super) fn clip_by_model(&self, bounds: SigmaBounds) -> Narrowing {
-        debug_assert!(
-            self.noise.is_some(),
-            "a spread-measuring combine gathers the noise models"
-        );
-        Narrowing::PerSample(SampleBand {
-            centre: Spread::median_of_sorted(self.samples()),
-            bounds,
-        })
     }
 }

@@ -2,8 +2,8 @@ use common::Libm;
 use std::iter;
 
 use crate::internals::test_rng::TestRng;
-use crate::math::sum::simd::{SumF32, WeightedSumsKernel};
-use crate::math::sum::{mean_f32, scalar, sum_f32, weighted_mean_f32};
+use crate::math::sum::simd::SumF32;
+use crate::math::sum::{mean_f32, scalar, sum_f32};
 use simd::IsaTier;
 
 /// Lengths that straddle the one-vector gate and the vectors' remainders: under one vector,
@@ -43,38 +43,17 @@ fn sum_f32_rounds_to_the_same_f32_as_a_sequential_reference() {
     }
 }
 
-/// Both kernels compute the same f64 bits on every tier, at every length and not only past the
-/// gates: the lane split, the padded last vector and the fold are one choice on every CPU.
+/// The kernel computes the same f64 bits on every tier, at every length and not only past the
+/// gate: the lane split, the padded last vector and the fold are one choice on every CPU.
 #[test]
 fn every_tier_sums_to_the_same_bits() {
-    let portable = IsaTier::portable();
     for len in LENGTHS {
         let values = cancelling_values(len);
-        let weights: Vec<f32> = (0..len).map(|i| 1.0 + i as f32 * 0.001).collect();
-        let sum = portable.run(SumF32(&values));
-        let weighted = portable.run(WeightedSumsKernel {
-            values: &values,
-            weights: &weights,
-        });
+        let sum = IsaTier::portable().run(SumF32(&values));
         for tier in IsaTier::supported() {
             assert_eq!(
                 tier.run(SumF32(&values)).to_bits(),
                 sum.to_bits(),
-                "{tier} len={len}"
-            );
-            let tier_weighted = tier.run(WeightedSumsKernel {
-                values: &values,
-                weights: &weights,
-            });
-            assert_eq!(
-                [
-                    tier_weighted.weighted_values.to_bits(),
-                    tier_weighted.weight_total.to_bits()
-                ],
-                [
-                    weighted.weighted_values.to_bits(),
-                    weighted.weight_total.to_bits()
-                ],
                 "{tier} len={len}"
             );
         }
@@ -158,32 +137,6 @@ fn mean_f32_matches_a_rounded_f64_reference_at_every_length() {
     }
 }
 
-/// The unit-weighted mean is the plain mean bit for bit at every length, by construction: `v *
-/// 1.0` is exact in f64, both entry points go vector at one vector, and the weighted kernel
-/// accumulates its numerator with the same lane split, fold and padded last vector. The lengths
-/// cross the gate, or the sweep never leaves the scalar path.
-///
-/// Eight values whose `±1e7` pairs annihilate, leaving `2·0.001 + 2·0.0003` against terms of 1e7,
-/// are the witness two orders would round apart: left to right and lane `i` beside lane `i + 4`
-/// once landed 2 f32 ULPs apart there.
-#[test]
-fn mean_agrees_bit_for_bit_with_the_unit_weighted_mean() {
-    let cancelling = [1e7f32, 0.001, -1e7, 0.0003, 1e7, 0.001, -1e7, 0.0003];
-    assert_eq!(
-        mean_f32(&cancelling).to_bits(),
-        weighted_mean_f32(&cancelling, &[1.0f32; 8]).to_bits()
-    );
-    for len in LENGTHS {
-        let values: Vec<f32> = (0..len).map(|i| 0.1 + (i as f32) * 0.0137).collect();
-        let ones = vec![1.0f32; len];
-        assert_eq!(
-            mean_f32(&values).to_bits(),
-            weighted_mean_f32(&values, &ones).to_bits(),
-            "mean and unit-weighted mean disagree at len {len}"
-        );
-    }
-}
-
 /// Rounding once beats rounding twice, so `mean_f32` must not be reachable as `sum` then divide.
 /// Exact mean is 0.47267352491617204; one rounding gives 0.472673535 (bits 1056047684), two give
 /// 0.472673506 (bits 1056047683).
@@ -211,92 +164,10 @@ fn mean_f32_rounds_once_not_twice() {
     );
 }
 
-/// Hand-computed weighted means, including the cases where the weights carry the answer.
-#[test]
-fn weighted_mean_matches_hand_computed_values() {
-    // (10·3 + 20·1) / 4 = 12.5
-    assert_eq!(weighted_mean_f32(&[10.0, 20.0], &[3.0, 1.0]), 12.5);
-    // Uniform weights collapse to the plain mean of 1..=5.
-    assert_eq!(
-        weighted_mean_f32(&[1.0, 2.0, 3.0, 4.0, 5.0], &[1.0; 5]),
-        3.0
-    );
-    // Only the nonzero weight contributes.
-    assert_eq!(
-        weighted_mean_f32(&[10.0, 20.0, 30.0], &[0.0, 5.0, 0.0]),
-        20.0
-    );
-    // A single sample is its own mean whatever its weight.
-    assert_eq!(weighted_mean_f32(&[42.0], &[5.0]), 42.0);
-    // Symmetric values with equal weights cancel exactly.
-    assert_eq!(weighted_mean_f32(&[-10.0, 10.0], &[1.0, 1.0]), 0.0);
-}
-
-/// Every frame distrusted is data, not a fault: the pixel has no information, which is 0.0.
-#[test]
-fn weighted_mean_of_zero_total_weight_is_zero() {
-    assert_eq!(weighted_mean_f32(&[1.0, 2.0, 3.0], &[0.0, 0.0, 0.0]), 0.0);
-}
-
-/// Crossing the gate must not change the answer, on a smooth ramp and on large values cancelling
-/// against varying weights. Every product is exact in f64, and the sums err by at most `n·ε·1e6`
-/// ≈ 2e-7 absolute (2e-10 in a mean over weights summing past 1), far under a ulp of either mean
-/// in f32, so every order of summation rounds to the sequential f64 reference's f32. Lengths 7/8/9
-/// straddle the gate.
-#[test]
-fn weighted_mean_agrees_with_the_f64_reference_across_every_gate() {
-    for len in LENGTHS {
-        let ramp: Vec<f32> = (0..len).map(|i| 500.0 + (i as f32) * 0.03).collect();
-        let ramp_weights: Vec<f32> = (0..len).map(|i| 2.0 - (i as f32) * 0.0001).collect();
-        let cancelling_weights: Vec<f32> = (0..len).map(|i| 1.0 + (i as f32) * 0.001).collect();
-        for (name, values, weights) in [
-            ("ramp", ramp, ramp_weights),
-            ("cancelling", cancelling_values(len), cancelling_weights),
-        ] {
-            let numerator: f64 = values
-                .iter()
-                .zip(&weights)
-                .map(|(&v, &w)| f64::from(v) * f64::from(w))
-                .sum();
-            let denominator: f64 = weights.iter().map(|&w| f64::from(w)).sum();
-            let expected = (numerator / denominator) as f32;
-            assert_eq!(
-                weighted_mean_f32(&values, &weights),
-                expected,
-                "{name}, len={len}"
-            );
-        }
-    }
-}
-
-/// Every screen below is a `debug_assert!`: the combine runs once per output pixel, so a release
-/// build drops them and the calls return a number instead of panicking.
+/// The screen is a `debug_assert!`: a release build drops it and the call returns NaN.
 #[cfg(debug_assertions)]
-mod contract {
-    use super::*;
-
-    #[test]
-    #[should_panic(expected = "must have the same length")]
-    fn weighted_mean_rejects_mismatched_lengths() {
-        // `zip` would silently truncate to the shorter slice and return a mean over a subset.
-        let _ = weighted_mean_f32(&[1.0, 2.0, 3.0, 4.0, 5.0], &[1.0, 1.0, 1.0]);
-    }
-
-    #[test]
-    #[should_panic(expected = "cannot sum negative")]
-    fn weighted_mean_rejects_negative_weights() {
-        let _ = weighted_mean_f32(&[1.0, 2.0], &[1.0, -2.0]);
-    }
-
-    #[test]
-    #[should_panic(expected = "empty slice")]
-    fn weighted_mean_rejects_an_empty_slice() {
-        let _ = weighted_mean_f32(&[], &[]);
-    }
-
-    #[test]
-    #[should_panic(expected = "empty slice")]
-    fn mean_rejects_an_empty_slice() {
-        let _ = mean_f32(&[]);
-    }
+#[test]
+#[should_panic(expected = "empty slice")]
+fn mean_rejects_an_empty_slice() {
+    let _ = mean_f32(&[]);
 }

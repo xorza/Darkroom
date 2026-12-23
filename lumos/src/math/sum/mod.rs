@@ -1,18 +1,13 @@
 //! Sums and means of f32 samples.
 //!
 //! Every path accumulates in f64 and nothing rounds until a caller asks for an f32, so rounding
-//! happens once, at the edge. [`sum_f32`] is the primitive; [`mean_f32`] and [`weighted_mean_f32`]
-//! are the two routes the combine takes to a pixel, and must agree on it.
-//!
-//! Both take the vector kernel from one vector up and the sequential scalar loop below it: one
-//! gate, so at every length the two walk the same values through the same additions.
+//! happens once, at the edge. The vector kernel runs from one vector up and the sequential scalar
+//! loop below it.
 
 mod scalar;
 mod simd;
-mod weighted_sums;
 
-use crate::math::sum::simd::{SumF32, WeightedSumsKernel};
-use crate::math::sum::weighted_sums::WeightedSums;
+use crate::math::sum::simd::SumF32;
 use ::simd::{F32_LANES, Kernel};
 
 /// Sum f32 values, returning the unrounded f64 total.
@@ -33,49 +28,6 @@ fn sum_f32(values: &[f32]) -> f64 {
 pub(crate) fn mean_f32(values: &[f32]) -> f32 {
     debug_assert!(!values.is_empty(), "mean of an empty slice");
     (sum_f32(values) / values.len() as f64) as f32
-}
-
-/// Weighted mean of f32 values, rounded to f32 exactly once.
-///
-/// Agrees with [`mean_f32`] bit for bit when the weights are equal: `v * w` is exact in f64, both
-/// take the vector kernel from the same length, and the weighted kernel accumulates its numerator
-/// with the same lane split, fold and padded last vector, so unit weights walk the identical
-/// values through the identical additions.
-///
-/// A zero total weight returns 0.0: every frame contributing to this pixel was rejected or
-/// distrusted, which is data, not a fault. An empty slice is a logic error.
-pub(crate) fn weighted_mean_f32(values: &[f32], weights: &[f32]) -> f32 {
-    debug_assert!(!values.is_empty(), "weighted mean of an empty slice");
-    debug_assert_eq!(
-        values.len(),
-        weights.len(),
-        "values and weights must have the same length"
-    );
-
-    let sums = weighted_sums(values, weights);
-    // On the total, not per weight: this runs once per output pixel, so an O(n) scan would cost
-    // more in debug than the combine. A negative total is the only way negative weights reach an
-    // answer, and it would pass for the all-zero case below.
-    debug_assert!(
-        sums.weight_total >= 0.0,
-        "weights are frame trust factors and cannot sum negative"
-    );
-    if sums.weight_total > 0.0 {
-        (sums.weighted_values / sums.weight_total) as f32
-    } else {
-        0.0
-    }
-}
-
-/// Both weighted-mean totals, from the vector kernel at one vector and up, as [`sum_f32`].
-///
-/// The division stays with the caller so the zero-weight decision is stated once.
-fn weighted_sums(values: &[f32], weights: &[f32]) -> WeightedSums {
-    if values.len() >= F32_LANES {
-        WeightedSumsKernel { values, weights }.dispatch()
-    } else {
-        scalar::weighted_sums(values, weights)
-    }
 }
 
 #[cfg(feature = "internals")]

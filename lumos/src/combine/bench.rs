@@ -11,7 +11,6 @@ use common::{MappedFile, TempDir, par};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
 
 use crate::bench::scene::{FRAME, Field, STACKED_LIGHTS};
-use crate::combine::measured_set::sample;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stored_set::StoredSet;
@@ -31,7 +30,6 @@ const SPILLED_MACHINE_BYTES: u64 = 8 << 30;
 
 pub(crate) fn atomic(c: &mut Criterion) {
     rejection::bench::atomic(c);
-    sample::bench::atomic(c);
     normalization::bench::atomic(c);
 }
 

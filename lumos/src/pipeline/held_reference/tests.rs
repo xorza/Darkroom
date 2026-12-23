@@ -95,9 +95,7 @@ fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
             let stored = stored(&tier, HeldImage::from(frame), &image);
             let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&stored, 0..4), 0);
             assert_eq!(
-                (0..4)
-                    .map(|idx| gate.sample(idx).map(|sample| sample.confidence))
-                    .collect::<Vec<_>>(),
+                (0..4).map(|idx| gate.confidence(idx)).collect::<Vec<_>>(),
                 [Some(1.0), None, Some(1.0), Some(1.0)],
                 "{label} {saturated}"
             );

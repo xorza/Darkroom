@@ -1,33 +1,38 @@
 //! [`MeasuredSet`]: a stored set with the norms its combine applies, and the pass that gathers and
 //! reduces every pixel of it.
 
+mod chunk_gather;
+mod chunk_reducer;
+pub(super) mod combine_scratch;
 pub(super) mod frame_weights;
+pub(super) mod median_rows;
 pub(super) mod normalized_stats;
 mod output_planes;
 pub(super) mod quantization;
-mod row_gather;
-pub(super) mod sample;
+mod row_tallies;
 pub(super) mod sample_noise;
 
 use common::{Buffer2, par};
 use imaginarium::{ChannelLayout, PlanarImage};
-use rayon::prelude::*;
 
 use crate::combine::error::StackError;
 use crate::combine::frame_read::frame_gate::FrameGate;
 use crate::combine::frame_read::slots::Slots;
+use crate::combine::measured_set::chunk_gather::ChunkGather;
+use crate::combine::measured_set::chunk_reducer::ChunkReducer;
+use crate::combine::measured_set::combine_scratch::CombineScratch;
 use crate::combine::measured_set::frame_weights::FrameWeights;
+use crate::combine::measured_set::median_rows::MedianRows;
 use crate::combine::measured_set::normalized_stats::NormalizedStats;
 use crate::combine::measured_set::output_planes::{OutputPlanes, QualityRows};
-use crate::combine::measured_set::row_gather::RowGather;
-use crate::combine::measured_set::sample::{CombineScratch, RowTallies};
+use crate::combine::measured_set::row_tallies::RowTallies;
 use crate::combine::measured_set::sample_noise::SampleNoise;
 use crate::combine::normalization::Normalization;
 use crate::combine::normalization::norm_fit::NormFit;
 use crate::combine::planned_combine::CombineCost;
-use crate::combine::reducer::combined_sample::CombinedSample;
-use crate::combine::reducer::pixel_samples::PixelSamples;
-use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::combine::reducer::lane_reducer::LaneReducer;
+use crate::combine::reducer::sample_quality::SampleQuality;
+use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stored_set::StoredSet;
 use crate::frame::capture_conditions::CaptureConditions;
@@ -69,9 +74,11 @@ pub(super) struct CombineOutput {
     report: RunReport,
 }
 
-/// What a combine pass gathers beside the samples, and how many samples it keeps at the least.
+/// What a combine pass reduces each pixel to, what it gathers beside the samples, and how many
+/// samples it keeps at the least.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CombineRequest<'a> {
+    pub(super) combine: Combine,
     /// Per-frame weights; `None` weighs every frame equally.
     pub(super) weights: Option<&'a FrameWeights>,
     pub(super) planes: QualityPlanes,
@@ -212,36 +219,36 @@ impl MeasuredSet {
         }
     }
 
-    /// The combine: for each output pixel, gather the frames that cover it, hand them to `combine`,
-    /// and write the reduced value plus whichever [`QualityPlanes`] were requested.
+    /// The combine: for each output pixel, gather the frames that cover it, reduce them as the
+    /// request's [`Combine`] says, and write the value plus whichever [`QualityPlanes`] were
+    /// requested.
     ///
     /// [`FrameGate`] alone decides whether a frame is gathered at a pixel. A sample carries its
     /// frame's weight into the reduction, and its confidence, positive wherever gathered, divides
     /// its noise model. A frame without frame quality contributes everywhere at unit confidence; a
     /// pixel no frame supports gets `0`.
-    pub(super) fn process_chunked<Combine>(
-        &self,
-        request: CombineRequest<'_>,
-        combine: Combine,
-    ) -> CombineOutput
-    where
-        Combine: Fn(PixelSamples<'_>, &mut ScratchBuffers) -> CombinedSample + Sync,
-    {
+    pub(super) fn process_chunked(&self, request: CombineRequest<'_>) -> CombineOutput {
         let CombineRequest {
+            combine,
             weights,
             planes,
             noise,
-            ..
+            min_survivors,
         } = request;
         let slots = self.slots;
         debug_assert!(noise.is_none_or(|noise| noise.slots() == slots));
         let set = &self.set;
         let frames = set.frames();
         let desc = set.desc();
-        // An in-memory stack is one chunk, so the per-chunk cancel check in `process_chunks` can't
-        // interrupt the combine — poll per row here too.
-        let cancel = set.cancel();
-        let chunking = set.chunk_rows(self.combine_stage(planes));
+        let reducer = LaneReducer::new(
+            combine,
+            SampleQuality::of(planes),
+            min_survivors,
+            frames.len(),
+        );
+        // A mosaic's neighbours are of other colors, whose levels say nothing of its structure.
+        let structure = combine.reads_structure() && slots.mosaic().is_none();
+        let chunking = set.chunk_rows(self.combine_stage(planes, structure));
         // Every frame has the stack's size, so their gains share one grid.
         let gain_grid = GainGrid::of(desc.size());
         let mut output = OutputPlanes::new(
@@ -254,15 +261,18 @@ impl MeasuredSet {
         // One pool for the whole combine: `process_chunks` runs the row loop once per chunk per
         // channel, so the scratch must outlive any single loop.
         let scratch_pool = ScratchPool::<CombineScratch>::new(frames.len());
+        let mut medians = structure.then(|| MedianRows::new(chunking.units, desc, par::threads()));
         // What each chunk borrows its planes through, kept empty between chunks so the combine
         // allocates each once.
         let mut kept_gates: Recycled<FrameGate<'static>> = Recycled::default();
         let mut kept_flags: Recycled<Option<&'static [u8]>> = Recycled::default();
         let mut kept_gains: Recycled<Option<GainRows<'static>>> = Recycled::default();
         let mut kept_rows: Recycled<QualityRows<'static>> = Recycled::default();
-        let pixels = set.process_chunks(chunking.units, |values, chunk| {
+        // A band's last row reads the medians of the row below it.
+        let rows_below = usize::from(structure);
+        let pixels = set.process_chunks(chunking.units, rows_below, |values, chunk| {
             debug_assert_eq!(chunk.frames.len(), frames.len());
-            let (width, channel, offset) = (chunk.width, chunk.channel, chunk.pixel_offset);
+            let (width, channel, first_row) = (chunk.width, chunk.channel, chunk.first_row);
             let mut gates: Vec<FrameGate<'_>> = kept_gates.take();
             gates.extend(
                 chunk
@@ -272,7 +282,7 @@ impl MeasuredSet {
             );
             let mut flags: Vec<Option<&[u8]>> = kept_flags.take();
             flags.extend(chunk.chunks.iter().map(|chunk| chunk.flags));
-            let chunk_rows = offset / width..(offset + values.len()) / width;
+            let read_rows = first_row..first_row + chunk.read_rows();
             let mut gains: Vec<Option<GainRows<'_>>> = kept_gains.take();
             gains.extend(frames.iter().map(|frame| {
                 frame
@@ -283,33 +293,32 @@ impl MeasuredSet {
                     .map(|gain| {
                         debug_assert_eq!(gain.grid(), gain_grid);
                         debug_assert_eq!(gain.channels(), slots.count());
-                        gain.rows(chunk_rows.clone())
+                        gain.rows(read_rows.clone())
                     })
             }));
             let mut rows: Vec<QualityRows<'_>> = kept_rows.take();
             rows.extend(values.chunks_mut(width).map(QualityRows::of_values));
-            output.attach(&mut rows, channel, offset);
-            let gather = RowGather {
-                chunk,
-                request,
-                gates: &gates,
-                flags: &flags,
-                gains: &gains,
-                gain_grid,
-                norms: self.norms.as_deref(),
-                slots,
-                size: desc.size(),
+            output.attach(&mut rows, channel, first_row);
+            let chunk = ChunkReducer {
+                gather: ChunkGather {
+                    chunk,
+                    request,
+                    gates: &gates,
+                    flags: &flags,
+                    gains: &gains,
+                    gain_grid,
+                    norms: self.norms.as_deref(),
+                    slots,
+                    size: desc.size(),
+                },
+                reducer: &reducer,
+                scratch: &scratch_pool,
+                cancel: set.cancel(),
             };
-            let chunk_tallies = par::drain(&mut rows, ..)
-                .enumerate()
-                .map(|(row_idx, row)| {
-                    // Cancelled: skip; the caller discards the partial output.
-                    if cancel.is_cancelled() {
-                        return RowTallies::default();
-                    }
-                    gather.reduce_row(row_idx, row, &mut scratch_pool.acquire(), &combine)
-                })
-                .reduce(RowTallies::default, RowTallies::merged);
+            let chunk_tallies = match &mut medians {
+                Some(medians) => chunk.reduce_by_bands(&mut rows, medians),
+                None => chunk.reduce(&mut rows),
+            };
             tallies = tallies.merged(chunk_tallies);
             kept_rows.put(rows);
             kept_gains.put(gains);
@@ -395,8 +404,9 @@ impl MeasuredSet {
     }
 
     /// The combine as a stage of rows: the [`CombineCost`] of the frames' layouts, the coverage
-    /// planes when any are gathered, and the flag plane when the combine writes one.
-    fn combine_stage(&self, planes: QualityPlanes) -> Stage {
+    /// planes when any are gathered, the flag plane when the combine writes one, and what a clip
+    /// that knows `structure` reads around each pixel.
+    fn combine_stage(&self, planes: QualityPlanes, structure: bool) -> Stage {
         let frames = self.set.frames();
         CombineCost {
             desc: self.set.desc(),
@@ -408,6 +418,7 @@ impl MeasuredSet {
                 .map(|frame| StoredLayout::of(frame).pixel_bytes())
                 .sum(),
             frame_count: frames.len(),
+            structure,
             // The pool the combine leases from holds one scratch for each worker of the pool it
             // runs on.
             workers: par::threads(),

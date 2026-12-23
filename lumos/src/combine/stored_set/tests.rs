@@ -845,6 +845,15 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                         })
                         .collect();
                     px[(f * 7 + channel) % (w * h)] = 0.95; // an outlier so rejection fires
+                    // The first row of the starved walk's second chunk is brighter in every frame,
+                    // and one frame above it is off by less than that step: only the medians of
+                    // the row below, in the next chunk, keep it.
+                    for bright in &mut px[64 * w..65 * w] {
+                        *bright += 0.4;
+                    }
+                    if f == 3 {
+                        px[63 * w + 10] += 0.25;
+                    }
                     px
                 });
                 let mut image = LinearImage::from_planar_channels(desc, planes.collect::<Vec<_>>());
@@ -933,13 +942,18 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
             // 12 frames and the six coverage-and-confidence pairs, 2 × 24 × 64 × (48c + 48) B, and
             // of the one frame's flags, 2 × 24 × 64 B; the four flat gain grids are read where
             // they are mapped, in no chunk: 190 656c + 168 528 B in all, and a combine scratch for
-            // the 12 frames on each worker of the pool, 111 × 12 + 8 × 12² + 8 = 2492 B. The stack
-            // is the same.
+            // the 12 frames on each worker of the pool, 406 × 12 + 8 × 12² + 8 = 6032 B. The clip
+            // reads the image around each pixel: a row more in both chunks, 2 × 24 × (48c + 49) B,
+            // and 4 B a pixel of the medians of a band of 16 rows a worker with the row either
+            // side, of the allowances of one row more than the band, and of a row a channel. The
+            // stack is the same.
+            let band = (16 * par::threads()).min(h);
+            let around = 2 * w * (48 * channels + 49) + 4 * w * (2 * band + 3 + channels);
             let starved = spilled(0);
             assert_eq!(ram.report.combine, starved.report.combine, "{label}");
             assert_eq!(
                 starved.report.memory.overcommit_bytes,
-                190_656 * channels as u64 + 168_528 + par::threads() as u64 * 2492,
+                190_656 * channels as u64 + 168_528 + par::threads() as u64 * 6032 + around as u64,
                 "{label}"
             );
             for channel in 0..channels {

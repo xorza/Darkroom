@@ -1,4 +1,6 @@
-use common::{Buffer2, USize2, par};
+use std::f64::consts::TAU;
+
+use common::{Buffer2, Libm, USize2, par};
 use glam::DVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
@@ -7,11 +9,8 @@ use crate::combine::measured_set::sample_noise::SampleNoise;
 use crate::combine::measured_set::{CombineRequest, MeasuredSet};
 use crate::combine::normalization::Normalization;
 use crate::combine::pixel_coverage::PixelCoverage;
-use crate::combine::reducer::combined_sample::CombinedSample;
-use crate::combine::reducer::pixel_samples::PixelSamples;
-use crate::combine::reducer::rejected_mean::mean_of_all;
-use crate::combine::reducer::sample_quality::SampleQuality;
-use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::combine::rejection::Rejection;
+use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::weighting::Weighting;
@@ -27,7 +26,7 @@ use crate::image::metadata::bg_split::BgSplit;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
-use crate::math::statistics;
+use crate::internals::test_rng::TestRng;
 use crate::memory::stage::{Stage, Units};
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
@@ -38,8 +37,9 @@ use crate::stack_product::quality_planes::QualityPlanes;
 use crate::stack_product::weight_plane::WeightKind;
 
 /// A request with the default survivor minimum, no weights and no noise.
-fn request(planes: QualityPlanes) -> CombineRequest<'static> {
+fn request(combine: Combine, planes: QualityPlanes) -> CombineRequest<'static> {
     CombineRequest {
+        combine,
         weights: None,
         planes,
         min_survivors: DEFAULT_MIN_SURVIVORS,
@@ -70,40 +70,26 @@ fn unrequested_quality_planes_are_never_allocated() {
         ],
         Normalization::None,
     );
-    let reduce = |samples: PixelSamples<'_>, _: &mut ScratchBuffers| {
-        let count = samples.values.len();
-        let mean = samples.values.iter().sum::<f32>() / count as f32;
-        CombinedSample::from_survivors(
-            mean,
-            &PixelSamples {
-                noise: None,
-                ..samples
-            },
-            0..count,
-        )
-    };
+    let combined = |planes| measured.process_chunked(request(Combine::Mean, planes));
 
-    let weight_only = measured.process_chunked(
-        request(QualityPlanes {
-            inverse_variance: false,
-            dispersion: false,
-            ..QualityPlanes::ALL
-        }),
-        reduce,
-    );
+    let weight_only = combined(QualityPlanes {
+        inverse_variance: false,
+        dispersion: false,
+        ..QualityPlanes::ALL
+    });
     assert!(weight_only.weight.is_some());
     assert!(
         weight_only.inverse_variance.is_none() && weight_only.dispersion.is_none(),
         "a variance or dispersion plane was allocated for a combine that did not ask for one"
     );
 
-    let bare = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), reduce);
+    let bare = combined(QualityPlanes::IMAGE_ONLY);
     assert!(bare.weight.is_none());
     assert!(bare.inverse_variance.is_none() && bare.dispersion.is_none());
 
     // Skipping the planes must not disturb the combined pixels. Two equal-weight samples, 1 and 3,
     // about their mean 2: (1 + 1) / ((2 − 1)·2) = 1.
-    let all = measured.process_chunked(request(QualityPlanes::ALL), reduce);
+    let all = combined(QualityPlanes::ALL);
     assert!(
         all.dispersion
             .as_ref()
@@ -123,14 +109,10 @@ fn unrequested_quality_planes_are_never_allocated() {
 fn mean_product(measured: &MeasuredSet, weights: Option<&[f32]>) -> StackProduct {
     let weights = weights.map(|weights| FrameWeights::of_frames(weights, measured.slots));
     let noise = SampleNoise::new(measured.normalized());
-    let request = CombineRequest {
+    let combined = measured.process_chunked(CombineRequest {
         weights: weights.as_ref(),
-        planes: QualityPlanes::ALL,
-        min_survivors: DEFAULT_MIN_SURVIVORS,
         noise: Some(&noise),
-    };
-    let combined = measured.process_chunked(request, |samples, _| {
-        mean_of_all(&samples, SampleQuality::Measured)
+        ..request(Combine::Mean, QualityPlanes::ALL)
     });
     measured.finish_product(combined, None)
 }
@@ -164,9 +146,9 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     let measured = frames(false);
     // A row of the 2 × 1 output copies `input` bytes a pixel of every frame, into each of the two
     // chunk copies, and the output holds `output` bytes a pixel throughout, beside a combine
-    // scratch for the three frames on each worker of the pool, 413 B (see the drizzle shape's
+    // scratch for the three frames on each worker of the pool, 1298 B (see the drizzle shape's
     // test).
-    let scratch = par::threads() * 413;
+    let scratch = par::threads() * 1298;
     let stage = |input: usize, output: usize| Stage {
         kept_bytes: 0,
         held_bytes: output * 2 + scratch,
@@ -179,24 +161,37 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     // variance), the coverage plane the gather writes, the dispersion when asked for, and the flag
     // byte a pixel no frame reached would be flagged in.
     assert_eq!(
-        measured.combine_stage(QualityPlanes::STANDARD),
+        measured.combine_stage(QualityPlanes::STANDARD, false),
         stage(13 * 4, 10 * 4 + 1)
     );
     assert_eq!(
-        measured.combine_stage(QualityPlanes::ALL),
+        measured.combine_stage(QualityPlanes::ALL, false),
         stage(13 * 4, 13 * 4 + 1)
     );
 
     // Declining the quality planes drops their residency, so the same frames buy more rows.
     assert_eq!(
-        measured.combine_stage(QualityPlanes::IMAGE_ONLY),
+        measured.combine_stage(QualityPlanes::IMAGE_ONLY, false),
         stage(13 * 4, 3 * 4 + 1)
+    );
+
+    // A clip that knows the image's structure reads one row more into each copy, and holds the
+    // medians of the one-row band and of the rows either side, the allowances of two rows, and a
+    // row above for each of the three channels: (3 + 2 + 3) rows of 2 × 4 B.
+    let around = measured.combine_stage(QualityPlanes::IMAGE_ONLY, true);
+    let flat = stage(13 * 4, 3 * 4 + 1);
+    assert_eq!(
+        around,
+        Stage {
+            held_bytes: flat.held_bytes + 2 * 13 * 4 * 2 + 8 * 8,
+            ..flat
+        }
     );
 
     // A frame with flags is read a byte a pixel, and the stack's flag plane is the same one byte.
     let flagged = frames(true);
     assert_eq!(
-        flagged.combine_stage(QualityPlanes::STANDARD),
+        flagged.combine_stage(QualityPlanes::STANDARD, false),
         stage(13 * 4 + 1, 10 * 4 + 1)
     );
 
@@ -220,7 +215,7 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
         Normalization::None,
     );
     assert_eq!(
-        masked.combine_stage(QualityPlanes::STANDARD),
+        masked.combine_stage(QualityPlanes::STANDARD, false),
         stage(3 * (3 * 4 + 1), 10 * 4 + 1)
     );
 }
@@ -357,20 +352,15 @@ fn light_and_calibration_frames_combine_through_one_engine() {
     };
     for measured in sets(&[1.0, 3.0, 2.0]) {
         assert_eq!(measured.set.tier().combine_budget(), None);
-        let median = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), |samples, _| {
-            CombinedSample::value_only(statistics::median_mut(samples.values))
-        });
+        let median = measured.process_chunked(request(Combine::Median, QualityPlanes::IMAGE_ONLY));
         assert_eq!(median.pixels.channel(0).pixels(), &[2.0; 4]);
     }
     for measured in sets(&[10.0, 20.0]) {
         let weights = FrameWeights::of_frames(&[1.0, 3.0], measured.slots);
-        let weighted = measured.process_chunked(
-            CombineRequest {
-                weights: Some(&weights),
-                ..request(QualityPlanes::IMAGE_ONLY)
-            },
-            |samples, _| mean_of_all(&samples, SampleQuality::ValueOnly),
-        );
+        let weighted = measured.process_chunked(CombineRequest {
+            weights: Some(&weights),
+            ..request(Combine::Mean, QualityPlanes::IMAGE_ONLY)
+        });
         assert_eq!(weighted.pixels.channel(0).pixels(), &[17.5; 4]);
     }
 
@@ -384,9 +374,7 @@ fn light_and_calibration_frames_combine_through_one_engine() {
         vec![rgb([1.0, 2.0, 3.0]), rgb([5.0, 6.0, 7.0])],
         Normalization::None,
     );
-    let mean = measured.process_chunked(request(QualityPlanes::IMAGE_ONLY), |samples, _| {
-        mean_of_all(&samples, SampleQuality::ValueOnly)
-    });
+    let mean = measured.process_chunked(request(Combine::Mean, QualityPlanes::IMAGE_ONLY));
     for (channel, level) in [3.0, 4.0, 5.0].into_iter().enumerate() {
         assert_eq!(mean.pixels.channel(channel).pixels(), &[level; 4]);
     }
@@ -719,6 +707,59 @@ fn the_report_counts_the_rejected_samples_of_either_end() {
     };
     let report = combine(frames, &config).unwrap().report.combine;
     assert_eq!((report.rejected_low, report.rejected_high), (1, 3));
+}
+
+/// A clip that knows the image's structure keeps a star's own light. Thirty frames without noise,
+/// stated at σ 1, hold one star of 40 000 at a FWHM of 3 px with a σ of 10%, as seeing gives it:
+/// on its core and flanks they differ by hundreds of σ. With the structure's share of 1 every sample
+/// stays, and the star keeps its flux, 40 000 within a part in a million; with 0 the clip takes
+/// samples of it. A hit of 50 on the flat sky, in one frame, is cut either way, alone.
+#[test]
+fn a_clip_that_knows_structure_keeps_a_stars_own_light() {
+    const SIDE: usize = 32;
+    let desc = PlanarDesc::new((SIDE, SIDE), ChannelLayout::Mono);
+    let stacked = |structure: f32| {
+        let mut rng = TestRng::new(0x5EE1);
+        let frames = (0..30)
+            .map(|frame| {
+                let fwhm = 3.0 + 0.3 * f64::from(rng.next_gaussian_f32());
+                let variance = (fwhm / 2.354_82) * (fwhm / 2.354_82);
+                let mut pixels: Vec<f32> = (0..SIDE * SIDE)
+                    .map(|idx| {
+                        let (dx, dy) = ((idx % SIDE) as f64 - 15.5, (idx / SIDE) as f64 - 15.5);
+                        let light = (-(dx * dx + dy * dy) / (2.0 * variance)).libm_exp();
+                        (40_000.0 * light / (TAU * variance)) as f32
+                    })
+                    .collect();
+                if frame == 7 {
+                    pixels[2 * SIDE + 3] += 50.0;
+                }
+                with_noise(LinearImage::from_interleaved(desc, pixels).into(), 1.0)
+            })
+            .collect();
+        let config = StackConfig {
+            combine: Combine::rejected(Rejection::SigmaClip(SigmaClipConfig {
+                structure,
+                ..SigmaClipConfig::DEFAULT
+            })),
+            weighting: Weighting::Equal,
+            normalization: Normalization::None,
+            ..StackConfig::light()
+        };
+        let product = combine(frames, &config).unwrap();
+        let pixels = product.image.channel(0).pixels();
+        // The star itself is far fainter that far out.
+        assert!(pixels[2 * SIDE + 3] < 1e-15, "{structure}: the hit is cut");
+        let flux: f64 = pixels.iter().map(|&value| f64::from(value)).sum();
+        let report = product.report.combine;
+        (flux, report.rejected_low + report.rejected_high)
+    };
+    let (flux, rejected) = stacked(1.0);
+    assert_eq!(rejected, 1);
+    assert!((flux / 40_000.0 - 1.0).abs() < 1e-6, "{flux}");
+    let (flux, rejected) = stacked(0.0);
+    assert!(rejected > 50, "{rejected} {flux}");
+    assert!((flux / 40_000.0 - 1.0).abs() > 1e-4, "{flux}");
 }
 
 /// A star core that saturates in every frame of a registered stack keeps its clipped value: the

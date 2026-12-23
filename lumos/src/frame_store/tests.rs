@@ -184,9 +184,7 @@ fn an_unwarped_frames_nulls_become_the_pair_the_combine_gates_on() {
     let frame = StoredFrame::from_memory(image.clone(), quality, Admitted::measure(&image));
     let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&frame, 0..4), 0);
     assert_eq!(
-        (0..4)
-            .map(|idx| gate.sample(idx).map(|sample| sample.confidence))
-            .collect::<Vec<_>>(),
+        (0..4).map(|idx| gate.confidence(idx)).collect::<Vec<_>>(),
         [Some(1.0), Some(1.0), None, Some(1.0)]
     );
 }

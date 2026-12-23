@@ -287,6 +287,28 @@ fn validate_invalid_config_returns_exact_errors() {
             "outliers_percent",
             0.0,
         ),
+        (
+            StackConfig {
+                combine: Combine::rejected(Rejection::SigmaClip(SigmaClipConfig {
+                    structure: -0.5,
+                    ..SigmaClipConfig::DEFAULT
+                })),
+                ..StackConfig::light()
+            },
+            "structure",
+            -0.5,
+        ),
+        (
+            StackConfig {
+                combine: Combine::rejected(Rejection::SigmaClip(SigmaClipConfig {
+                    structure: f32::INFINITY,
+                    ..SigmaClipConfig::DEFAULT
+                })),
+                ..StackConfig::light()
+            },
+            "structure",
+            f64::INFINITY,
+        ),
         // A floor of 1 falls back at no pixel, a second spelling of none; one past 33 is past
         // the median's tabled variance.
         (

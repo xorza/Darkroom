@@ -336,6 +336,25 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   at a coverage under 0.9, where a warp's guess beside a star is off by over 1 % of the peak.
   Refused: the border's floor alone, which gives the guess a measurement's weight; no weight for
   any sample a bad pixel reaches, as SWarp, which discards nine in ten that are off by 0.1 %.
+- **A sigma clip's band widens with the image's structure**, by what the medians of the 3 × 3 pixels
+  around range over beyond their noise, as DrizCR's tolerance has a derivative term
+  ([drizzlepac](https://github.com/spacetelescope/drizzlepac), `drizCR.py`). A clip of single pixels
+  "will tend to reject pixels in the cores of stars on the best-seeing exposures" (Bosch et al.
+  2018, quoted in [arXiv:2209.09253](https://arxiv.org/abs/2209.09253), §1). The noise allowed for is
+  what nine medians range over in 19 sets of 20, not the average, which widened the band at half of a
+  flat sky's pixels. Refused: a noise share proportional to the signal, IRAF's `snoise`, too small in
+  a star's wings. Not cured: a few frames sharper than the rest. A mosaic has no such term, its
+  neighbours being of other colors.
+- **Each sample is held to its own σ** under both scales of a sigma clip, as IRAF's `ccdclip` does:
+  one σ for all hides an outlier of a precise frame, which weighs the most, behind the noisy ones.
+- **The batch clip takes pixels of unequal count**, eight at once by a sorting network, what a pixel
+  lacks or lost padded to the ends. A run with 1 % defects leaves about 3.5 % of a frame's samples
+  out, so eight neighbours rarely have equal counts. The scalar pass is its reference and takes the
+  pixels the survivor floor decides. Refused: equal counts alone, which sends most real pixels to
+  the scalar pass.
+- **A pixel a first pass cuts nothing of is done there**: a wider band cuts no more, so only the
+  others, a quarter at thirty frames, wait for the medians around them. A chunk is walked in bands
+  of rows for that, one row read past its end.
 - **3σ for lights**, as Siril (`src/core/settings.c`) and ccdproc's `combine`. Refused: 2.5σ, which
   costs 5 % of the exposure at every pixel for a gain where an outlier lies.
 - **Three samples take their median**, under every rejection but the CCD model's, which knows the
