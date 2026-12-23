@@ -452,7 +452,7 @@
                         ((
                             node_id: ("7e110fc6-8391-48bc-b07b-c970827bcdd2"),
                             port: 2,
-                        ), Const(Enum("auto_stf"))),
+                        ), Const(Enum("stf"))),
                         ((
                             node_id: ("8c44e556-5072-44fc-8802-9ae2feec2421"),
                             port: 1,
@@ -1268,7 +1268,7 @@
                         port: (
                             name: "Method",
                             data_type: Custom(("b08bb9a1-db12-43d4-aa57-fe3e3732e917")),
-                            default_value: Some(Enum("auto_asinh")),
+                            default_value: Some(Enum("asinh")),
                         ),
                     ),
                 ],

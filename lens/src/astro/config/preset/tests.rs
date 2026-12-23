@@ -1,13 +1,13 @@
 use std::fmt;
 
 use lumos::{
-    BgMode, ColorMode, Combine, ExtractBg, RegistrationConfig, Scnr, ScnrProtection, StackConfig,
-    StarDetectionConfig, Stretch, StretchMethod,
+    AutoStretch, BgMode, ColorMode, Combine, ExtractBg, RegistrationConfig, Scnr, ScnrProtection,
+    StackConfig, StarDetectionConfig, Stretch, StretchMethod,
 };
 use scenarium::{ConstValue, DynamicValue};
 
 use crate::astro::config::preset::Preset;
-use crate::astro::config::processing::{StretchKnobs, StretchMethodChoice};
+use crate::astro::config::processing::StretchKnobs;
 use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
 use crate::config_node::{ConfigValue, config_data_type};
 
@@ -43,10 +43,10 @@ fn each_input_offers_its_variants_under_their_labels() {
     };
 
     assert_eq!(
-        offered::<StretchMethodChoice>(),
+        offered::<AutoStretch>(),
         [
-            ("auto_asinh".to_owned(), "Auto Asinh"),
-            ("auto_stf".to_owned(), "Auto STF")
+            ("asinh".to_owned(), "Auto Asinh"),
+            ("stf".to_owned(), "Auto STF")
         ]
     );
     assert_eq!(names(offered::<BgMode>()), ["subtract", "divide"]);
@@ -84,11 +84,8 @@ fn each_pick_builds_the_preset_it_names() {
     let same = |a: &dyn fmt::Debug, b: &dyn fmt::Debug| {
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
     };
-    same(
-        &StretchMethodChoice::AutoAsinh.config(),
-        &Stretch::auto_asinh(),
-    );
-    same(&StretchMethodChoice::AutoStf.config(), &Stretch::auto_stf());
+    same(&AutoStretch::Asinh.config(), &Stretch::auto_asinh());
+    same(&AutoStretch::Stf.config(), &Stretch::auto_stf());
     same(
         &ScnrProtection::AverageNeutral.config(),
         &Scnr::average_neutral(1.0),
@@ -179,12 +176,12 @@ fn each_pick_builds_the_preset_it_names() {
 
 #[test]
 fn the_input_runs_its_pick_or_its_wired_config() {
-    let pick = DynamicValue::from(ConstValue::Enum("auto_stf".to_owned()));
-    let picked = StretchMethodChoice::resolve(&pick);
-    assert!(matches!(picked.method, StretchMethod::AutoStf { .. }));
+    let pick = DynamicValue::from(ConstValue::Enum("stf".to_owned()));
+    let picked = AutoStretch::resolve(&pick);
+    assert_eq!(picked.method, StretchMethod::auto(AutoStretch::Stf));
 
     let wired = DynamicValue::from_custom(ConfigValue(StretchKnobs::default()));
-    let configured = StretchMethodChoice::resolve(&wired);
-    assert!(matches!(configured.method, StretchMethod::AutoAsinh { .. }));
+    let configured = AutoStretch::resolve(&wired);
+    assert_eq!(configured.method, StretchMethod::auto(AutoStretch::Asinh));
     assert_eq!(configured.color, ColorMode::ColorPreserving);
 }

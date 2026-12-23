@@ -327,8 +327,6 @@ impl ColorBalance {
     pub fn of_camera(header: &ObservationHeader) -> Option<Self>;
     pub fn apply(&self, image: &mut LinearImage);
 }
-// image_ops/stretch/mod.rs
-pub enum StretchMethod { Auto { curve: AutoStretch, shadow_sigmas: f32, target_bg: f32 }, Asinh { .. }, Ghs { .. } }
 ```
 
 ## Ownership graph
@@ -623,13 +621,10 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 
 `image_ops`, `lens/src/astro`. Needs nothing.
 
-- [ ] `stretch/mod.rs:49`: `AutoStf` refuses a deep master. Delete both midtones limits. Test: median 0.01, σ 3e-6 → median 0.25.
 - [ ] `extract_bg/mod.rs:136`: the fit subtracts nebula. Judge every tile again each pass, +2σ and −4σ, 20 passes. Test: a 20σ blob off centre: within 0.15σ rms.
 - [ ] `denoise/mod.rs`: `Bivariate`, and ρ measured on layer 1 for the coarser ones. Tests: white noise → 1 ± 0.02; a 100σ star keeps its peak within 0.3σ.
-- [ ] `stretch/mod.rs:141`: black from the channels' own medians and σ. Test: at most 0.4 % zeros a channel.
 - [ ] `neutralize_bg.rs`: a red nebula takes red from the sky. The darkest quarter of common tiles. Test: 10σ nebula of radius 0.15 → within 0.15σ.
 - [ ] `ColorBalance` and its node; the order is background, balance, neutralize.
-- [ ] `StretchMethod::Auto { curve, .. }`; `VectorTone` for the MTF and the identity, `ToneCurve` for tests alone.
 - [ ] `ml/backend/mod.rs`: a Hann window, 17–20 % less error at no cost. `ml_denoise.rs:3`: these models take a display image; GraXpert's take a linear one.
 - [ ] `Scnr` keeps lightness by default. Test: (0.3, 0.5, 0.3) → 0.443 each.
 

@@ -1,12 +1,11 @@
 //! Errors the image ops report from their `apply` boundary.
 
-use std::fmt;
-
 #[cfg(feature = "ml")]
 use crate::error::Cancelled;
 use crate::error::InvalidConfigField;
 #[cfg(feature = "ml")]
 use crate::image_ops::ml::backend::WINDOW;
+use crate::image_ops::stretch::AutoStretch;
 #[cfg(feature = "ml")]
 use common::USize2;
 
@@ -40,23 +39,6 @@ pub enum OpError {
         median: f32,
         target: f32,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AutoStretch {
-    /// [`StretchMethod::AutoStf`](crate::StretchMethod::AutoStf).
-    Stf,
-    /// [`StretchMethod::AutoAsinh`](crate::StretchMethod::AutoAsinh).
-    Asinh,
-}
-
-impl fmt::Display for AutoStretch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Stf => "auto STF",
-            Self::Asinh => "auto asinh",
-        })
-    }
 }
 
 #[cfg(feature = "ml")]

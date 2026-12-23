@@ -1,12 +1,13 @@
-//! The tone curves that take a transcendental, arcsinh and the generalized hyperbolic stretch, as
-//! vector kernels on a plane and color-preserving over three.
+//! The tone curves as vector kernels on a plane and color-preserving over three.
 //!
 //! Every lane, the partial last vector's too, computes `asinh`, `exp_m1` and `ln_1p` by [`Math`],
 //! so a sample's value does not depend on where in the band it falls. The one-value kernels
 //! ([`AsinhOf`], [`GhsBaseOf`], [`GhsSlopeOf`]) take the same steps for the curves' constants and
 //! the scalar references.
 
-use crate::image_ops::stretch::{AsinhCurve, BlackPoint, GhsCurve, GhsShape};
+use crate::image_ops::stretch::{
+    AsinhCurve, BlackPoint, GhsCurve, GhsShape, IdentityCurve, MtfCurve,
+};
 use simd::Math;
 use simd::{F32_LANES, F32x8, Isa, Kernel, Mask8};
 
@@ -106,6 +107,26 @@ impl Kernel for AsinhOf {
     #[inline(always)]
     fn run<S: Isa>(self, isa: S) -> f32 {
         isa.asinh_f32(isa.splat_f32(self.0)).to_array()[0]
+    }
+}
+
+impl VectorTone for IdentityCurve {
+    #[inline(always)]
+    fn tone<S: Isa>(self, isa: S, v: S::F32) -> S::F32 {
+        v.max(isa.splat_f32(0.0)).min(isa.splat_f32(1.0))
+    }
+}
+
+impl VectorTone for MtfCurve {
+    /// The MTF between 0 and 1, each its own value: the ratio is 0 at 0, and at 1 a rounding off 1.
+    #[inline(always)]
+    fn tone<S: Isa>(self, isa: S, v: S::F32) -> S::F32 {
+        let one = isa.splat_f32(1.0);
+        let m = self.midtones;
+        let x = v.max(isa.splat_f32(0.0)).min(one);
+        let curved =
+            (isa.splat_f32(m - 1.0) * x) / (isa.splat_f32(2.0 * m - 1.0) * x - isa.splat_f32(m));
+        x.lanes_lt(one).select(curved, one)
     }
 }
 
@@ -278,8 +299,8 @@ impl<V: F32x8> Splat<V> {
 #[cfg(test)]
 mod internals {
     use crate::image::rgb::Rgb;
+    use crate::image_ops::stretch::internals::{ToneCurve, color_preserve_pixel};
     use crate::image_ops::stretch::simd::{ToneColorPreserve, TonePlane};
-    use crate::image_ops::stretch::{ToneCurve, color_preserve_pixel};
 
     impl<T: ToneCurve> TonePlane<'_, T> {
         pub(super) fn run_scalar(self) {

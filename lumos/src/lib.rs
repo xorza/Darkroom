@@ -158,7 +158,7 @@ pub use image_ops::color_calibration::scnr::{Scnr, ScnrProtection};
 pub use image_ops::denoise::{Denoise, Threshold};
 #[cfg(feature = "ml")]
 pub use image_ops::error::MlError;
-pub use image_ops::error::{AutoStretch, OpError};
+pub use image_ops::error::OpError;
 pub use image_ops::extract_bg::{BgMode, ExtractBg};
 pub use image_ops::hdr::Hdr;
 pub use image_ops::local_contrast::LocalContrast;
@@ -168,7 +168,7 @@ pub use image_ops::ml::backend::OnnxModel;
 pub use image_ops::ml::ml_denoise::MlDenoise;
 #[cfg(feature = "ml")]
 pub use image_ops::ml::remove_stars::{RemoveStars, StarRemovalResult};
-pub use image_ops::stretch::{ColorMode, Stretch, StretchMethod};
+pub use image_ops::stretch::{AutoStretch, ColorMode, Stretch, StretchMethod};
 
 pub use registration::distortion::sip::sip_order::SipOrder;
 pub use registration::distortion::sip::{SipConfig, SipPolynomial};

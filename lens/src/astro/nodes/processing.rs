@@ -5,15 +5,14 @@ use std::{fmt, mem};
 
 use common::Introspect;
 use lumos::{
-    BgMode, Denoise, ExtractBg, Hdr, LinearImage, LocalContrast, NeutralizeBg, OpError, Scnr,
-    ScnrProtection, Stretch,
+    AutoStretch, BgMode, Denoise, ExtractBg, Hdr, LinearImage, LocalContrast, NeutralizeBg,
+    OpError, Scnr, ScnrProtection, Stretch,
 };
 use scenarium::{
     Func, FuncBuilder, FuncId, FuncLambda, Invocation, LibraryBuilder, OutputDecl, async_lambda,
 };
 
 use crate::astro::config::preset::Preset;
-use crate::astro::config::processing::StretchMethodChoice;
 use crate::astro::nodes::runtime;
 use crate::config_node::{FieldInputs, declare_fields};
 use crate::image::{IMAGE_DATA_TYPE, Image};
@@ -28,7 +27,7 @@ const HDR_COMPRESSION_FUNC_ID: FuncId = FuncId::literal("300a2ec5-0ccd-47ec-b282
 const LOCAL_CONTRAST_FUNC_ID: FuncId = FuncId::literal("6a28b732-2704-454b-8afd-0a91d385458a");
 
 pub(crate) fn register(library: &mut LibraryBuilder) {
-    library.add(preset_func::<StretchMethodChoice>(
+    library.add(preset_func::<AutoStretch>(
         NodeSpec {
             id: AUTO_STRETCH_FUNC_ID,
             name: "Auto Stretch",
