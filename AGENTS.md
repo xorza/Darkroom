@@ -191,10 +191,12 @@ arguments after a `--`; each submodule runs its own.
   stays true as the code changes, the direction, the rules and what was
   refused, not measurements, history or what the code already states; a
   crate's sit in its own `AGENTS.md`.
-- **`.notes/` holds what is not a decision**: `ISSUES.md` the open issues,
-  `TODO.md` the work ahead, `PERF.md` the performance journal, and
-  `research/` the dated facts and measurements a decision cites, as
-  `palantir` and `fits-well` keep theirs.
+- **`docs/` holds what is not a decision**: `ISSUES.md` the open issues,
+  `TODO.md` the work ahead, `PERF.md` the performance journal, `research/` the
+  dated facts and measurements a decision cites, and a `review-*.md` until its
+  work lands, as `palantir` and `fits-well` keep theirs. Refused: a hidden
+  folder beside it, which `rg` and file browsers skip by default while code
+  cites what it holds.
 - **A document is parsed once, at load.** The load handles each inconsistency
   with the library and reports it; the edit gate keeps the document
   consistent after that. At run time and in each frame, code asserts the

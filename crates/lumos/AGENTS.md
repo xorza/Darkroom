@@ -20,6 +20,9 @@ source extraction, error bars.
 - **Thin-plate-spline distortion stays**, even without a production caller.
 - **Precision outranks speed.** Never trade the stacked result's accuracy for
   throughput.
+- **No photometric color calibration**: it needs a star catalogue the program
+  does not hold. `ColorBalance` scales the channels by the camera's setting or
+  by gains its caller states.
 
 ## Layers
 
@@ -227,6 +230,10 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   by its exact area inside, as photutils'
   [`CircularAperture`](https://photutils.readthedocs.io/en/stable/api/photutils.aperture.CircularAperture.html)
   `exact` method, so neither figure steps with the FWHM. Refused: a whole-pixel square.
+- **A fitted position's σ is the sandwich covariance**
+  ([White 1980](https://www.jstor.org/stable/1912934)): the fit's weights are not the inverse of
+  the pixels' variance, which the inverse Hessian alone assumes. Refused: the Hessian scaled by the
+  fit's own χ², wrong up to five times.
 - **A region has no maximum area by default**, as SExtractor ships `DETECT_MAXAREA 0`. Refused: a
   limit derived from the FWHM, which needs a profile to turn brightness into area.
 - **A background tile reads at most 1024 samples**, its median and MAD to about 3 % and 4 % at one
@@ -439,6 +446,8 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   `LIVETIME`, the end FITS's `MJD-END`; `DATE-OBS` is the first frame's, and `EXPTIME` stays what
   each was taken at, which a dark is matched on. What one frame does not state is unknown of the
   stack. Refused: a field of `StackProduct`, which a written and reread master would lose.
+- **A master carries no plate solution**, its reference's dropped. Refused: carrying it, which
+  demosaic, framing and drizzle would each have to move; a second solve, which costs seconds.
 - **`RunShape` lives in `frame_store`**: it joins a plan to the storage the run writes, and in
   `memory` it would make the two depend on each other.
 

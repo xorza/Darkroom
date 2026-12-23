@@ -1,5 +1,9 @@
 //! [`LightSet`]: nights of lights, each with the masters it is calibrated by, as a
 //! [`CustomValue`].
+//!
+//! A value joins the nights, as a node's ports are fixed. Refused: ports for a second and a third
+//! night, a bound nobody chose; a node that calibrates and hands images on, which holds every light
+//! in memory and loses the run's budget.
 
 use std::fmt;
 use std::fmt::{Display, Formatter};

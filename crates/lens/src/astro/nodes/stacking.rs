@@ -325,6 +325,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 };
 
                 let (result, lights) = runtime::run_cancellable(cancel, move |cancel| {
+                    // Refused: its stars as a value of their own, a second thing to wire that
+                    // nobody can look at.
                     if let Some(image) = align_to {
                         let anchor = Anchor::of(&image, &config.detection)
                             .map_err(AlignStackConfigError::Detection)?;

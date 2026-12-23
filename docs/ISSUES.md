@@ -31,5 +31,5 @@
 - **The default log filter names a crate the build does not hold**
   (`crates/darkroom/src/lib.rs:110`): `rmcp=warn`, and the function's doc explains it, where
   `Cargo.lock` has no `rmcp`.
-- **The performance journal cites a missing file and branch** (`.notes/PERF.md:92`):
-  `.notes/perf-redesigns-simd.md` and `spike-neon-pixel-mix`.
+- **The performance journal cites a missing file and branch** (`docs/PERF.md:92`):
+  `docs/perf-redesigns-simd.md` and `spike-neon-pixel-mix`.
