@@ -1,12 +1,12 @@
 # Review: lumos against the best stackers
 
-Scope: `lumos/src`, with its callers in `lens/src/astro`. Compared with the sources of Siril, DSS,
+Scope: `crates/lumos/src`, with its callers in `crates/lens/src/astro`. Compared with the sources of Siril, DSS,
 SWarp, SExtractor, SEP, photutils, ccdproc, astroscrappy, DrizzlePac, astrometry.net, LSST's
 pipelines, RawTherapee and GraXpert, and with PixInsight's published documents. Those are named below by
-project and path, as `lumos/scripts/clone-refs.sh` clones them into `lumos/.tmp/refs`.
+project and path, as `crates/lumos/scripts/clone-refs.sh` clones them into `crates/lumos/.tmp/refs`.
 
 Measurements are in [`research/2026-12-22-lumos-review.md`](research/2026-12-22-lumos-review.md),
-called *the research file* here. Paths are under `lumos/src` unless they start with a crate.
+called *the research file* here. Paths are under `crates/lumos/src` unless they start with a crate.
 
 # Proposal
 

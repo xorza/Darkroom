@@ -4,7 +4,7 @@ What `review-lumos.md` rests on. Every accuracy figure comes from a throwaway co
 built with `release-dev`; the shipped code was not changed. "Real lights" are the ten bundled
 X-Trans lights (24 MP, FWHM 2.79–2.90 px) with their bundled masters. The rest is synthetic, with
 known truth and fixed seeds. σ is one frame's noise, σ_master is σ/√N. Reference sources are the
-clones `lumos/scripts/clone-refs.sh` makes in `lumos/.tmp/refs`, named here by project and path.
+clones `crates/lumos/scripts/clone-refs.sh` makes in `crates/lumos/.tmp/refs`, named here by project and path.
 
 Nothing here compares a lumos master with one another program made from the same frames.
 

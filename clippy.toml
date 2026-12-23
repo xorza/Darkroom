@@ -243,7 +243,7 @@ disallowed-methods = [
     { path = "image::DynamicImage::save", reason = "encode into the file `common::fs::publish` hands over" },
     { path = "image::DynamicImage::save_with_format", reason = "encode into the file `common::fs::publish` hands over" },
     { path = "ort::session::builder::SessionBuilder::commit_from_file", reason = "read the model through `common::fs` and commit it from memory" },
-    # Parallel work goes through `common::par`, which `common/clippy.toml` leaves unbanned.
+    # Parallel work goes through `common::par`, which `crates/common/clippy.toml` leaves unbanned.
     { path = "rayon::iter::IntoParallelIterator::into_par_iter", reason = "start a parallel loop through `common::par`, which refuses one in a loop's body" },
     { path = "rayon::iter::IntoParallelRefIterator::par_iter", reason = "start a parallel loop through `common::par`, which refuses one in a loop's body" },
     { path = "rayon::iter::IntoParallelRefMutIterator::par_iter_mut", reason = "start a parallel loop through `common::par`, which refuses one in a loop's body" },

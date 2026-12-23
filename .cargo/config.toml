@@ -3,7 +3,7 @@
 rustflags = ["-C", "target-cpu=x86-64-v3"]
 rustdocflags = ["-C", "target-cpu=x86-64-v3"]
 
-# `--workspace` in each lane: `default-members` holds `app` alone.
+# `--workspace` in each lane: `default-members` holds `darkroom-app` alone.
 [alias]
 # `build.warnings` denies cargo's own lints, as `unused_dependencies`, which clippy's `-D warnings`
 # leaves out.

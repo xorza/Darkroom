@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="darkroom/assets/logo.svg" width="240" alt="Darkroom" />
+  <img src="crates/darkroom/assets/logo.svg" width="240" alt="Darkroom" />
 </p>
 
 <p align="center">
@@ -26,10 +26,10 @@ bindings need libclang — the Xcode tools on macOS, `winget install LLVM.LLVM` 
 Windows, `libclang-dev` on Linux.
 
 ```sh
-cargo run --profile release-dev                                  # the editor window
-cargo run --profile release-dev -- darkroom/sample/sample.darkroom  # with the sample project
-cargo run --profile release-dev -- --mcp --headless              # the editor as an MCP server, no window
-cargo run --profile release-dev -- --debug-overlay                # the window, with damage and frame stats
+cargo run --profile release-dev                                            # the editor window
+cargo run --profile release-dev -- crates/darkroom/sample/sample.darkroom  # with the sample project
+cargo run --profile release-dev -- --mcp --headless                        # the editor as an MCP server, no window
+cargo run --profile release-dev -- --debug-overlay                         # the window, with damage and frame stats
 ```
 
 `--mcp` alone serves the open window over stdio, so an agent can drive the
@@ -63,12 +63,12 @@ editor a person is looking at.
 
 ## Under the hood
 
-Darkroom is a Cargo workspace:
+Darkroom is a Cargo workspace, its crates in `crates/`:
 
 | Crate | Role |
 |-------|------|
-| **darkroom-app** (`app/`) | The `darkroom` binary: the window, or with `--mcp` the editor served over stdio. *Default member.* |
-| **[darkroom](darkroom)** | The editor's library: the document and its undo, the GUI, and the driver that plays input into it. |
+| **darkroom-app** | The `darkroom` binary: the window, or with `--mcp` the editor served over stdio. *Default member.* |
+| **[darkroom](crates/darkroom)** | The editor's library: the document and its undo, the GUI, and the driver that plays input into it. |
 | **scenarium** | The headless graph engine: the authoring model and compile → plan → execute on a tokio worker. |
 | **lens** | The node libraries: application nodes, and adapters over `imaginarium` and `lumos`. |
 | **lumos** | The astronomical pipeline: RAW/FITS decode, calibration, star detection, registration, stacking, drizzle. |

@@ -18,8 +18,8 @@ log/
 .tmp/
 tmp/
 
-# Large test-data bundle fetched by lumos/scripts/fetch-test-data.sh.
-/lumos/test_data/
+# Large test-data bundle fetched by crates/lumos/scripts/fetch-test-data.sh.
+/crates/lumos/test_data/
 
 darkroom.preferences.ron
 patch.diff

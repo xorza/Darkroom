@@ -6,14 +6,15 @@ Palantir.
 
 ## Crates
 
-Workspace members, each after the crates it uses:
+Workspace members, each in `crates/` under its own name, after the crates it
+uses:
 
 - **`common`** — the shared base: ids, serialization, cancellation, the 2D
   grid, the logger, and every I/O and thread call. A leaf: in-tree it uses
   only its own derive crate.
 - **`simd`** — every vector instruction of the workspace: the vector types,
   their ops specified to the bit, and the kernel dispatch. A leaf.
-  `simd/AGENTS.md` holds its decisions.
+  `crates/simd/AGENTS.md` holds its decisions.
 - **`scenarium`** — the node-graph framework: the authoring model and the
   compile → plan → execute pipeline.
 - **`imaginarium`** — pixels in both layouts, interleaved and planar, with
@@ -26,11 +27,17 @@ Workspace members, each after the crates it uses:
   `imaginarium` and `lumos`.
 - **`darkroom`** — the editor's library: its core, its GUI and the driver that
   plays input into it; editor work may need a matching Palantir change.
-  `darkroom/AGENTS.md` holds its decisions, the editor harness, the document
-  file and wire ties among them.
-- **`darkroom-app`** (`app/`) — the `darkroom` binary: the window, and with
+  `crates/darkroom/AGENTS.md` holds its decisions, the editor harness, the
+  document file and wire ties among them.
+- **`darkroom-app`** — the `darkroom` binary: the window, and with
   `--mcp --headless` the editor as an MCP server over stdio, for an agent to
   open projects in, click through and look at.
+
+**`crates/` is flat, and a folder is named as its crate**, a derive crate too:
+adding or splitting a crate asks for no place in a tree, and `crates/*` lists
+the members ([Large Rust Workspaces](https://matklad.github.io/2021/08/22/large-rust-workspaces.html)).
+Refused: folders that group crates by topic, which drift from what the crates
+use; the crates at the root, among what is not one.
 
 The submodules `palantir` (GUI) and `fits-well` (FITS) are standalone
 projects, `exclude`d from this workspace with their own lockfiles and
@@ -38,10 +45,10 @@ profiles. Run cargo for them from their own directory, and keep their
 `Cargo.toml` valid in a standalone checkout — never inherit from this
 workspace.
 
-`libraw/LibRaw` is upstream LibRaw at a release tag; never edit it. Its FFI
-bindings are committed in `libraw/src/sys/bindings.rs`, so no build needs
-libclang; when the submodule moves, `cargo run --manifest-path
-libraw/bindgen/Cargo.toml` regenerates them, which needs libclang: Xcode
+`crates/libraw/LibRaw` is upstream LibRaw at a release tag; never edit it. Its
+FFI bindings are committed in `crates/libraw/src/sys/bindings.rs`, so no build
+needs libclang; when the submodule moves, `cargo run --manifest-path
+crates/libraw/bindgen/Cargo.toml` regenerates them, which needs libclang: Xcode
 tools on macOS, `winget install LLVM.LLVM` on Windows, `libclang-dev` on
 Linux.
 
@@ -72,7 +79,7 @@ change in `simd` also lints the other architecture, with `cargo lint-x86` or
 An agent sees the editor through the `darkroom` MCP server: `cargo mcp`
 builds it, and Claude Code starts it, `darkroom --mcp --headless`, from
 `.mcp.json` on its next launch. Then
-`darkroom_open {"project": "darkroom/sample/sample.darkroom", "copy": true}` and
+`darkroom_open {"project": "crates/darkroom/sample/sample.darkroom", "copy": true}` and
 `darkroom_shot {}`. A project opens in place, so leave out `copy` only to edit the
 file itself.
 
@@ -118,10 +125,10 @@ arguments after a `--`; each submodule runs its own.
   keeps of one, the owner of a tokio runtime states its thread counts, and `main` starts the one
   rayon pool through `common::par::start`, as Bevy sizes its pools in one place
   ([`TaskPoolOptions`](https://docs.rs/bevy/latest/bevy/app/struct.TaskPoolOptions.html)).
-  `common::thread::running` counts the process's threads by name, and a test in `app` holds the
-  served editor to exactly its own, so a new one is a decision. It reads the system's list. Refused:
-  a register of the threads `common` spawns, which misses those a library, a driver or the system
-  starts; tokio's defaults, a worker a core and 512 blocking threads
+  `common::thread::running` counts the process's threads by name, and a test in `darkroom-app` holds
+  the served editor to exactly its own, so a new one is a decision. It reads the system's list.
+  Refused: a register of the threads `common` spawns, which misses those a library, a driver or the
+  system starts; tokio's defaults, a worker a core and 512 blocking threads
   ([`Builder`](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html)), where one task
   runs.
 - **A library takes bytes, readers and writers, never paths**; the caller
@@ -152,7 +159,7 @@ arguments after a `--`; each submodule runs its own.
   rule: LibRaw and ONNX Runtime call their own, and `statrs` checks `lumos`'s distributions in its
   tests alone.
 - **Every vector kernel is bit-identical to its scalar reference** on one
-  architecture (`simd/AGENTS.md` holds the NaN limit across two), and a test
+  architecture (`crates/simd/AGENTS.md` holds the NaN limit across two), and a test
   holds each tier the CPU has to it, the special values of its inputs
   included.
 - **`From` and `TryFrom` are lossless.** A conversion that loses data is a

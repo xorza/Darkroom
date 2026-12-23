@@ -1,0 +1,349 @@
+//! [`Dialogs`]: the file pickers `App` asks for paths through: the answers a driver queued, then
+//! native ones (rfd) in the window. A cancelled or failed pick returns `None` rather than
+//! crashing. Project byte⇄type plumbing lives in `crate::core::io::document`.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use common::fs;
+
+use crate::core::io::document::document_format::DocumentFormat;
+
+/// Where `App`'s path picks are answered: the answers a driver queued, one per ask in order, then
+/// the fallback. A queued answer of the other shape reads as a cancel and logs an error, which the
+/// driver reports. `crates/darkroom/AGENTS.md`, "The editor harness", "A dialog takes a queued
+/// answer, else asks the person".
+#[derive(Debug)]
+pub(crate) struct Dialogs {
+    queued: VecDeque<DialogAnswer>,
+    fallback: DialogFallback,
+}
+
+/// One scripted answer to a file dialog, taken by the next dialog the app opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogAnswer {
+    /// One path, for every ask but the multi-file pick.
+    Path(PathBuf),
+    /// The multi-file pick's paths.
+    Paths(Vec<PathBuf>),
+    /// The user closed the dialog.
+    Cancel,
+}
+
+#[derive(Debug)]
+pub(crate) enum DialogFallback {
+    /// The platform's file dialogs, which block until the person answers, with the flag raised.
+    Native(NativeDialogFlag),
+    /// A cancel, and an error for the driver to report: a session no one can see must not block
+    /// on a dialog.
+    Refuse,
+}
+
+/// Raised while a native dialog is open, which blocks the main thread until the person answers:
+/// a driver on another thread reads it to say why the editor does not answer.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NativeDialogFlag(Arc<AtomicBool>);
+
+/// Lowers the flag when dropped, so a dialog that panics does not leave it raised.
+#[derive(Debug)]
+struct RaisedFlag<'a>(&'a AtomicBool);
+
+impl NativeDialogFlag {
+    pub(crate) fn is_raised(&self) -> bool {
+        // Relaxed: the flag publishes no other data, and a reader acts on its value alone.
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn raise(&self) -> RaisedFlag<'_> {
+        self.0.store(true, Ordering::Relaxed);
+        RaisedFlag(&self.0)
+    }
+}
+
+impl Drop for RaisedFlag<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileType<'a> {
+    label: &'a str,
+    extension: &'a str,
+}
+
+/// A kind of file a save names: the file types its dialog offers, of which the first is the one
+/// a typed name without any of their extensions takes, as the native dialogs add none. A kind
+/// of several forms offers each as a type, as Inkscape offers SVG and compressed SVG: rfd reports
+/// the path alone, not the filter picked, so the extension is what carries the choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SavedFile<'a> {
+    types: &'a [FileType<'a>],
+}
+
+const PLAIN_PROJECT: FileType<'static> = FileType {
+    label: "Darkroom project",
+    extension: DocumentFormat::Ron.extension(),
+};
+
+const COMPRESSED_PROJECT: FileType<'static> = FileType {
+    label: "Compressed Darkroom project",
+    extension: DocumentFormat::ZippedRon.extension(),
+};
+
+impl<'a> SavedFile<'a> {
+    /// A project, `format`'s type first: the dialog opens on it and a bare name takes it, so a
+    /// Save As of a compressed project stays compressed unless the person picks otherwise.
+    pub(crate) const fn project(format: DocumentFormat) -> Self {
+        match format {
+            DocumentFormat::Ron => Self {
+                types: &[PLAIN_PROJECT, COMPRESSED_PROJECT],
+            },
+            DocumentFormat::ZippedRon => Self {
+                types: &[COMPRESSED_PROJECT, PLAIN_PROJECT],
+            },
+        }
+    }
+
+    /// A compressed project alone: what an export that bundles files writes, as plain text holds
+    /// none.
+    pub(crate) const ARCHIVE: Self = Self {
+        types: &[COMPRESSED_PROJECT],
+    };
+
+    pub(crate) const PNG: Self = Self {
+        types: &[FileType {
+            label: "PNG image",
+            extension: "png",
+        }],
+    };
+
+    /// The type a name without any of this kind's extensions takes.
+    const fn default_type(self) -> FileType<'a> {
+        self.types[0]
+    }
+
+    /// `path` with one of this kind's extensions: the first type's in place of any other, and one
+    /// that matches without regard to case kept as typed.
+    fn extended(self, mut path: PathBuf) -> PathBuf {
+        let has = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                self.types
+                    .iter()
+                    .any(|kind| extension.eq_ignore_ascii_case(kind.extension))
+            });
+        if !has {
+            path.set_extension(self.default_type().extension);
+        }
+        path
+    }
+
+    /// The file a save to `picked` would replace without the dialog having asked about it: the
+    /// extended name, when it differs from the picked one and exists.
+    fn unconfirmed_target(self, picked: &Path) -> Option<PathBuf> {
+        let target = self.extended(picked.to_path_buf());
+        (target != picked && fs::exists(&target)).then_some(target)
+    }
+}
+
+impl Dialogs {
+    pub(crate) const fn new(fallback: DialogFallback) -> Self {
+        Self {
+            queued: VecDeque::new(),
+            fallback,
+        }
+    }
+
+    pub(crate) fn queue(&mut self, answer: DialogAnswer) {
+        self.queued.push_back(answer);
+    }
+
+    /// A project file to open, the picker starting beside `start`.
+    pub(crate) fn project_open_path(&mut self, start: Option<&Path>) -> Option<PathBuf> {
+        self.path("open a project", || pick_project_open_path(start))
+    }
+
+    /// Where to save a file of `kind`, the picker starting beside `start`; the extension is added.
+    pub(crate) fn save_path(
+        &mut self,
+        kind: SavedFile<'_>,
+        start: Option<&Path>,
+    ) -> Option<PathBuf> {
+        self.save_as(
+            &format!("save a {}", kind.default_type().label),
+            kind,
+            start,
+        )
+    }
+
+    /// One existing file with one of `extensions`, or any file for none.
+    pub(crate) fn existing_file(&mut self, extensions: &[&str]) -> Option<PathBuf> {
+        self.path("pick a file", || pick_existing_file(extensions))
+    }
+
+    /// Existing files with one of `extensions`, sorted, each once, at least one.
+    pub(crate) fn existing_files(&mut self, extensions: &[&str]) -> Option<Vec<PathBuf>> {
+        const ASK: &str = "pick files";
+        match self.queued.pop_front() {
+            Some(DialogAnswer::Paths(paths)) => {
+                normalize_file_selection(paths.into_iter().map(absolute).collect())
+            }
+            Some(DialogAnswer::Cancel) => None,
+            Some(answer) => unanswered(ASK, Some(&answer)),
+            None => self.fall_back(ASK, || pick_existing_files(extensions)),
+        }
+    }
+
+    /// A file to create, with one of `extensions`. With exactly one, a name without it gets it
+    /// and an existing extended name is confirmed, as a save's is; with several no one of them is
+    /// the name's, so the name stays as typed.
+    pub(crate) fn new_file(&mut self, extensions: &[&str]) -> Option<PathBuf> {
+        const ASK: &str = "name a new file";
+        match extensions {
+            [extension] => self.save_as(
+                ASK,
+                SavedFile {
+                    types: &[FileType {
+                        label: "Files",
+                        extension,
+                    }],
+                },
+                None,
+            ),
+            _ => self.path(ASK, || pick_new_file(extensions)),
+        }
+    }
+
+    pub(crate) fn dir(&mut self) -> Option<PathBuf> {
+        self.path("pick a folder", pick_dir)
+    }
+
+    /// A save of `kind` that `ask` names: the next queued answer, else the native save dialog
+    /// behind the fallback, either with the extension added.
+    fn save_as(&mut self, ask: &str, kind: SavedFile<'_>, start: Option<&Path>) -> Option<PathBuf> {
+        match self.queued.pop_front() {
+            Some(answer) => queued_path(ask, answer).map(|path| kind.extended(path)),
+            None => self.fall_back(ask, || pick_save_path(kind, start)),
+        }
+    }
+
+    /// A one-path ask: the next queued answer, else `native` behind the fallback.
+    fn path(&mut self, ask: &str, native: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+        match self.queued.pop_front() {
+            Some(answer) => queued_path(ask, answer),
+            None => self.fall_back(ask, native),
+        }
+    }
+
+    /// `native` for [`DialogFallback::Native`], its flag raised while it runs, else a refusal
+    /// of `ask`.
+    fn fall_back<T>(&self, ask: &str, native: impl FnOnce() -> Option<T>) -> Option<T> {
+        match &self.fallback {
+            DialogFallback::Native(flag) => {
+                let _raised = flag.raise();
+                native()
+            }
+            DialogFallback::Refuse => unanswered(ask, None),
+        }
+    }
+}
+
+fn queued_path(ask: &str, answer: DialogAnswer) -> Option<PathBuf> {
+    match answer {
+        DialogAnswer::Path(path) => Some(absolute(path)),
+        DialogAnswer::Cancel => None,
+        DialogAnswer::Paths(_) => unanswered(ask, Some(&answer)),
+    }
+}
+
+/// `path` as a native dialog answers it: absolute, a relative one taken against the working
+/// directory, so a queued pick holds what a document keeps in memory.
+fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// An ask with no answer of its shape: a cancel, and an error for the driver to report.
+fn unanswered<T>(ask: &str, answer: Option<&DialogAnswer>) -> Option<T> {
+    match answer {
+        None => tracing::error!("a dialog asked to {ask}, and no queued answer was left"),
+        Some(answer) => tracing::error!("a dialog asked to {ask}, and the answer was {answer:?}"),
+    }
+    None
+}
+
+fn file_dialog(start: Option<&Path>) -> rfd::FileDialog {
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(parent) = start.and_then(Path::parent) {
+        dialog = dialog.set_directory(parent);
+    }
+    dialog
+}
+
+fn pick_project_open_path(start: Option<&Path>) -> Option<PathBuf> {
+    file_dialog(start)
+        .add_filter(
+            "Darkroom project",
+            &DocumentFormat::ALL.map(DocumentFormat::extension),
+        )
+        .pick_file()
+}
+
+/// The native dialog confirms overwriting the name the user typed, not the one
+/// [`SavedFile::extended`] makes of it, so when that one exists the dialog asks again with it
+/// filled in and its own overwrite prompt answers for the file to be replaced. A second save
+/// dialog rather than a message box: rfd shows message boxes on Linux through zenity, which a
+/// desktop may lack, and the save then fails with nothing on screen.
+fn pick_save_path(kind: SavedFile<'_>, start: Option<&Path>) -> Option<PathBuf> {
+    let mut picked = save_dialog(kind, start).save_file()?;
+    while let Some(target) = kind.unconfirmed_target(&picked) {
+        let mut dialog = save_dialog(kind, Some(&target));
+        if let Some(name) = target.file_name().and_then(|name| name.to_str()) {
+            dialog = dialog.set_file_name(name);
+        }
+        picked = dialog.save_file()?;
+    }
+    Some(kind.extended(picked))
+}
+
+fn save_dialog(kind: SavedFile<'_>, start: Option<&Path>) -> rfd::FileDialog {
+    kind.types.iter().fold(file_dialog(start), |dialog, kind| {
+        dialog.add_filter(kind.label, &[kind.extension])
+    })
+}
+
+fn filtered_file_dialog(extensions: &[&str]) -> rfd::FileDialog {
+    let mut dialog = rfd::FileDialog::new();
+    if !extensions.is_empty() {
+        dialog = dialog.add_filter("Files", extensions);
+    }
+    dialog
+}
+
+fn pick_existing_file(extensions: &[&str]) -> Option<PathBuf> {
+    filtered_file_dialog(extensions).pick_file()
+}
+
+fn pick_existing_files(extensions: &[&str]) -> Option<Vec<PathBuf>> {
+    normalize_file_selection(filtered_file_dialog(extensions).pick_files()?)
+}
+
+fn normalize_file_selection(mut paths: Vec<PathBuf>) -> Option<Vec<PathBuf>> {
+    paths.sort();
+    paths.dedup();
+    if paths.is_empty() { None } else { Some(paths) }
+}
+
+fn pick_new_file(extensions: &[&str]) -> Option<PathBuf> {
+    filtered_file_dialog(extensions).save_file()
+}
+
+fn pick_dir() -> Option<PathBuf> {
+    rfd::FileDialog::new().pick_folder()
+}
+
+#[cfg(test)]
+mod tests;

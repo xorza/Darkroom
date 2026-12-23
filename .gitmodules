@@ -5,5 +5,5 @@
 	path = fits-well
 	url = git@github.com:xorza/fits-well.git
 [submodule "libraw/LibRaw"]
-	path = libraw/LibRaw
+	path = crates/libraw/LibRaw
 	url = https://github.com/LibRaw/LibRaw.git
