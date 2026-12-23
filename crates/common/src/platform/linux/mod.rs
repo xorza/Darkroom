@@ -28,6 +28,13 @@ pub(super) fn available_memory() -> u64 {
         .map_or(host, |groups| host.min(groups))
 }
 
+pub(super) fn total_memory() -> u64 {
+    let [host] = proc_sizes("/proc/meminfo", ["MemTotal"]);
+    CgroupMemory::of_process(&MountTable::read())
+        .and_then(|groups| groups.limit())
+        .map_or(host, |groups| host.min(groups))
+}
+
 /// The process's anonymous pages, in memory and in swap. `status` is off by a few pages a thread,
 /// which `smaps_rollup` is not, at the cost of a walk of every page table
 /// ([proc_pid_statm(5)](https://man7.org/linux/man-pages/man5/proc_pid_statm.5.html)).

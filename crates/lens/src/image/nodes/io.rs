@@ -31,10 +31,13 @@ pub(super) fn register(library: &mut LibraryBuilder) {
 }
 
 /// The image in the file at `path`, in the format its extension names, refused when its header
-/// states more samples than the process can allocate now.
+/// states more samples than the machine holds in RAM. Refused: the memory free now, under which a
+/// file loads in one run and fails in the next; a fixed limit, as Pillow's
+/// [`MAX_IMAGE_PIXELS`](https://pillow.readthedocs.io/en/stable/reference/limits.html), which
+/// refuses a large mosaic the machine holds.
 fn read(path: &Path) -> Result<imaginarium::InterleavedImage, RasterFileError> {
     let format = raster_format(path)?;
-    Ok(format.decode(BufReader::new(fs::open(path)?), SystemMemory::available())?)
+    Ok(format.decode(BufReader::new(fs::open(path)?), SystemMemory::total())?)
 }
 
 /// `image` written to `path` in the format its extension names, published durably: a reader sees

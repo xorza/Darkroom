@@ -375,13 +375,8 @@ struct ExecFrame<'a, 'r> {
 
 impl ExecFrame<'_, '_> {
     /// The CPU bytes `node_idx`'s slot holds now.
-    fn held_bytes(&self, node_idx: NodeIdx) -> u64 {
-        self.cache[node_idx].output_values().map_or(0, |values| {
-            values
-                .iter()
-                .map(|value| u64::try_from(value.ram_usage().cpu).expect("a size fits in u64"))
-                .sum()
-        })
+    fn held_bytes(&mut self, node_idx: NodeIdx) -> u64 {
+        u64::try_from(self.cache.held_ram(node_idx).cpu).expect("a size fits in u64")
     }
 
     /// Reads the memory the process can still allocate and, while it is under `ram_headroom`,

@@ -135,14 +135,14 @@ impl MappedFile {
     }
 }
 
-/// The memory this process can allocate now: the host's available memory, or less where the
-/// system confines the process (a Linux control group, a Windows job object). macOS has no such
-/// limit to read.
+/// The host's memory, or less where the system confines the process (a Linux control group, a
+/// Windows job object). macOS has no such limit to read.
 #[derive(Debug, Clone, Copy)]
 pub struct SystemMemory;
 
 impl SystemMemory {
-    /// Read once per run, against a decision every stage keeps.
+    /// The memory this process can allocate now. Read once per run, against a decision every stage
+    /// keeps.
     ///
     /// # Panics
     ///
@@ -150,6 +150,15 @@ impl SystemMemory {
     /// would read as a full machine.
     pub fn available() -> u64 {
         os::available_memory()
+    }
+
+    /// The most memory this process can ever hold in RAM, one figure whatever runs beside it.
+    ///
+    /// # Panics
+    ///
+    /// When the system gives no figure, as a Linux with no `/proc`.
+    pub fn total() -> u64 {
+        os::total_memory()
     }
 }
 
@@ -408,10 +417,15 @@ mod tests {
 
     const MIB: usize = 1 << 20;
 
+    /// What is available moves from call to call, within a total that does not.
     #[test]
-    fn available_memory_reports_a_figure_on_every_call() {
+    fn memory_reports_a_figure_on_every_call() {
+        let total = SystemMemory::total();
         for _ in 0..2 {
-            assert!(SystemMemory::available() > MIB as u64);
+            let available = SystemMemory::available();
+            assert!(available > MIB as u64);
+            assert!(available <= total, "{available} of {total}");
+            assert_eq!(SystemMemory::total(), total);
         }
     }
 

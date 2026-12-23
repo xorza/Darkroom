@@ -13,7 +13,7 @@ use crate::logging::log_ring::LogRing;
 use crate::{ErrorChain, env};
 
 /// Writes filtered `tracing` events and `log` records, retaining warnings and errors in the ring.
-/// Spans from `ort` and `rmcp` add nothing to the log lines.
+/// Spans from `ort` add nothing to the log lines.
 #[derive(Clone, Debug)]
 pub struct Logger {
     output: Option<Output>,

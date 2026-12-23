@@ -334,7 +334,7 @@ impl Theme {
             ink,
             badge: BadgeColors::from_palette(p),
             type_colors: p.type_colors.clone(),
-            const_editor: ConstEditorLooks::new(&pal, &metrics, &palantir.text_edit),
+            const_editor: ConstEditorLooks::new(&pal, &metrics, &palantir),
             flat_text_edit: palantir.text_edit.flat(),
             field_error,
             pill,

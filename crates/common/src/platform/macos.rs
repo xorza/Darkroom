@@ -1,5 +1,6 @@
-//! macOS: the kernel's page counts and the process's footprint, no limit on a process's memory to
-//! read, a volume's capacity, no table of memory-backed mounts, and `open` for a URL.
+//! macOS: the kernel's page counts, the memory installed and the process's footprint, no limit on a
+//! process's memory to read, a volume's capacity, no table of memory-backed mounts, and `open` for
+//! a URL.
 
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,25 @@ pub(super) fn available_memory() -> u64 {
     // SAFETY: `vm_kernel_page_size` is set by the system before the program starts and never
     // written after.
     pages * unsafe { vm_kernel_page_size } as u64
+}
+
+pub(super) fn total_memory() -> u64 {
+    let mut bytes = 0_u64;
+    let mut len = size_of_val(&bytes);
+    // SAFETY: the name is a nul-terminated string, `bytes` a local of the size `len` states, which
+    // the call fills, and no new value is set.
+    let answer = unsafe {
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&raw mut bytes).cast(),
+            &raw mut len,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    assert_eq!(answer, 0, "sysctl gave no hw.memsize");
+    assert_eq!(len, size_of_val(&bytes), "hw.memsize is 64 bits");
+    bytes
 }
 
 pub(super) fn private_memory() -> u64 {

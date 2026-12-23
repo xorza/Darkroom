@@ -4,8 +4,8 @@ use glam::Vec2;
 use palantir::InspectedWidget;
 use palantir::{Rect, Sense, Ui};
 use scenarium::{
-    Binding, GhostNode, GhostSource, Graph, GraphId, InputPort, NodeDecl, NodeId, NodeTriggers,
-    OutputPort, ProgramId, SavedPort, Scope, TriggerPort,
+    Binding, GhostNode, GhostSource, Graph, GraphId, InputPort, NodeId, NodeTriggers, OutputPort,
+    ProgramId, SavedPort, Scope, TriggerPort,
 };
 use serde::Serialize;
 
@@ -80,7 +80,7 @@ pub struct GhostNodeSummary {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NodeSummary {
     pub name: String,
-    /// The func it runs, or why none resolves.
+    /// Its declaration's name: the func it runs, the compound it places or the boundary it is.
     pub func: String,
     /// The body's visible rect in the window, `[x, y, w, h]` in logical pixels; `None` off screen.
     pub screen: Option<[f32; 4]>,
@@ -228,11 +228,10 @@ impl Report<'_> {
                 .take(NODE_LIMIT)
                 .map(|node| {
                     let node_id = node.node_id;
-                    let func = scope.resolve(&node);
+                    let decl = scope.decl(&node);
                     let mut state = NodeSummary {
                         name: scope.title(&node).to_owned(),
-                        func: func
-                            .map_or_else(|why| format!("{why:?}"), |func| func.name().to_string()),
+                        func: decl.name().to_string(),
                         screen: ui.response_for(wid::body(id, node_id)).rect.map(rect),
                         id: None,
                         inputs: Vec::new(),
@@ -241,25 +240,19 @@ impl Report<'_> {
                     };
                     if detailed {
                         state.id = Some(node_id.to_string());
-                        if let Ok(func) = func {
-                            state.inputs = func
-                                .inputs()
-                                .iter()
-                                .map(|input| PortSummary {
-                                    name: input.name.clone(),
-                                    binding: binding(
-                                        graph,
-                                        scope,
-                                        InputPort::new(node_id, input.id),
-                                    ),
-                                })
-                                .collect();
-                            state.outputs = func
-                                .outputs()
-                                .iter()
-                                .map(|output| output.name.clone())
-                                .collect();
-                        }
+                        state.inputs = decl
+                            .inputs()
+                            .iter()
+                            .map(|input| PortSummary {
+                                name: input.name.clone(),
+                                binding: binding(graph, scope, InputPort::new(node_id, input.id)),
+                            })
+                            .collect();
+                        state.outputs = decl
+                            .outputs()
+                            .iter()
+                            .map(|output| output.name.clone())
+                            .collect();
                         state.run = through
                             .and_then(|path| app.run_state().node(ProgramId::of(*path, node_id)))
                             .map(|node| format!("{:?}", node.status()));
@@ -320,17 +313,17 @@ const fn rect(rect: Rect) -> [f32; 4] {
     [rect.min.x, rect.min.y, rect.size.w, rect.size.h]
 }
 
-/// `<node>.<output>`, by name.
+/// `<node>.<output>`, by name, of an output a wire of `graph` takes.
 fn output_name(graph: &Graph, scope: Scope<'_>, output: OutputPort) -> String {
-    let Some(node) = graph.find(output.node_id) else {
-        return format!("{}.{}", output.node_id, output.port);
-    };
+    let node = graph
+        .find(output.node_id)
+        .expect("a wire's producer is in the graph");
     let port = scope
-        .resolve(node)
-        .ok()
-        .and_then(|func| func.ports().output(output.port))
-        .map_or_else(|| output.port.to_string(), |port| port.name.clone());
-    format!("{}.{port}", scope.title(node))
+        .decl(node)
+        .ports()
+        .output(output.port)
+        .expect("a wire leaves a declared output");
+    format!("{}.{}", scope.title(node), port.name)
 }
 
 fn binding(graph: &Graph, scope: Scope<'_>, input: InputPort) -> Option<String> {
@@ -374,8 +367,7 @@ fn trigger_name(graph: &Graph, scope: Scope<'_>, trigger: TriggerPort) -> String
     let title = node_title(graph, scope, trigger.node_id);
     let rows = graph
         .find(trigger.node_id)
-        .and_then(|node| scope.resolve(node).ok())
-        .is_some_and(|decl| matches!(decl.triggers(), NodeTriggers::PerEvent(_)));
+        .is_some_and(|node| matches!(scope.decl(node).triggers(), NodeTriggers::PerEvent(_)));
     if trigger.trigger == TriggerPort::NODE && !rows {
         title.to_owned()
     } else {
@@ -419,7 +411,7 @@ fn ghosts(graph: &Graph, scope: Scope<'_>) -> Vec<String> {
 fn wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<String> {
     let mut wires = Vec::new();
     for node in graph.iter() {
-        let ports = scope.resolve(&node).ok().map(NodeDecl::ports);
+        let ports = scope.decl(&node).ports();
         for (port, binding) in graph.wiring().bindings_on(node.node_id) {
             if let Binding::Wire(output) = binding
                 && (listed(scope.title(&node))
@@ -428,12 +420,13 @@ fn wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<
                         .is_some_and(|producer| listed(scope.title(producer))))
             {
                 let input = ports
-                    .and_then(|ports| ports.input(port.port))
-                    .map_or_else(|| port.port.to_string(), |input| input.name.clone());
+                    .input(port.port)
+                    .expect("a wire enters a declared input");
                 wires.push(format!(
-                    "{} -> {}.{input}",
+                    "{} -> {}.{}",
                     output_name(graph, scope, *output),
-                    scope.title(&node)
+                    scope.title(&node),
+                    input.name
                 ));
             }
         }

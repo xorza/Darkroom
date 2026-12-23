@@ -122,20 +122,23 @@ fn reading_inputs<'a>(
     reading
 }
 
+/// Whether the input at `port`, which `graph` binds, reads the files its constant names.
 fn reads_files(scope: Scope<'_>, graph: &Graph, port: InputPort) -> bool {
-    graph
+    let node = graph
         .find(port.node_id)
-        .and_then(|node| scope.resolve(node).ok())
-        .and_then(|decl| decl.ports().input(port.port).map(|input| input.data_type))
-        .is_some_and(|data_type| {
-            matches!(
-                data_type,
-                DataType::File {
-                    mode: FileMode::Open | FileMode::OpenMany,
-                    ..
-                }
-            )
-        })
+        .expect("a bound input's node is in the graph");
+    let input = scope
+        .decl(node)
+        .ports()
+        .input(port.port)
+        .expect("a bound input is declared");
+    matches!(
+        input.data_type,
+        DataType::File {
+            mode: FileMode::Open | FileMode::OpenMany,
+            ..
+        }
+    )
 }
 
 /// Whether the file at `path` is one a pack copies: a regular file not in a resources folder

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use common::{Buffer2, ErrorChain, SerdeFormat, USize2};
 use imaginarium::{ChannelLayout, ColorFormat, InterleavedDesc, InterleavedImage, PlanarDesc};
 use lumos::{FlatGain, FrameGain, ImageMetadata, LinearImage, PixelFlags};
-use scenarium::{CustomValue, CustomValueCodec, Library};
+use scenarium::{CustomValue, CustomValueCodec, Library, RamCounter};
 
 use crate::image::codec::{HEADER_LEN, ImageCodec, ImageRecord, SampleOrder, image_type};
 use crate::image::{IMAGE_TYPE_ID, Image, Pixels};
@@ -33,6 +33,15 @@ fn decoded(bytes: Vec<u8>) -> Image {
         .downcast::<Image>()
         .expect("decoded back into a lens Image");
     Arc::try_unwrap(image).expect("the decode holds the only reference")
+}
+
+/// The CPU RAM `images` hold together.
+fn cpu_bytes(images: &[&Image]) -> usize {
+    let mut ram = RamCounter::default();
+    for image in images {
+        image.count_ram(&mut ram);
+    }
+    ram.usage().cpu
 }
 
 fn record(order: SampleOrder, flat_gain: Option<FlatGain>, flagged: bool) -> Vec<u8> {
@@ -66,6 +75,24 @@ fn gain() -> FlatGain {
               bins: [(bounds: (1.5, 1.5, 1.5, 2.0, 2.0, 2.0, 2.0))])",
         )
         .unwrap()
+}
+
+/// Two images of 2 `f32`s, 8 bytes each, one flat divided: each holds its gain's 8 bytes, and the
+/// two of them hold the gain once.
+#[test]
+fn a_gain_two_images_share_counts_once() {
+    let gain = Arc::new(gain());
+    let divided = || {
+        let mut image = LinearImage::from_planar_channels(
+            PlanarDesc::new((2, 1), ChannelLayout::Mono),
+            [vec![0.5, 1.0]],
+        );
+        image.set_flat_gain(Some(FrameGain::Shared(Arc::clone(&gain))));
+        Image::from(image)
+    };
+    let (first, second) = (divided(), divided());
+    assert_eq!(cpu_bytes(&[&first]), 8 + 8);
+    assert_eq!(cpu_bytes(&[&first, &second]), 8 + 8 + 8);
 }
 
 /// Every interleaved format comes back with its descriptor, bytes, metadata, flags and flat gain,
@@ -187,7 +214,7 @@ fn a_planar_image_round_trips_whole() {
     mono.set_flat_gain(Some(FrameGain::Own(Box::new(gain()))));
     let mono = Image::from(mono);
     // Two `f32` samples, two flag bytes, and the gain's 2 nodes of one channel, 4 bytes each.
-    assert_eq!(mono.ram_bytes().cpu, 8 + 2 + 8);
+    assert_eq!(cpu_bytes(&[&mono]), 8 + 2 + 8);
     let bytes = encoded(&mono);
     assert_eq!(
         &bytes[bytes.len() - 2..],
@@ -196,8 +223,8 @@ fn a_planar_image_round_trips_whole() {
     );
     let decoded = decoded(bytes);
     assert_eq!(
-        decoded.ram_bytes().cpu,
-        8 + 2 + 8,
+        cpu_bytes(&[&decoded, &mono]),
+        2 * (8 + 2 + 8),
         "the read-back gain is the image's own"
     );
     let Pixels::Planar(mono) = &decoded.pixels else {

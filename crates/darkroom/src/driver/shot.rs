@@ -231,31 +231,27 @@ fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Ui) -> Vec<Le
         let Some(rect) = place(ui.response_for(wid::body(active, node.node_id)).rect) else {
             continue;
         };
-        let mut legend = LegendNode {
+        let decl = scope.decl(&node);
+        let port = |port: PortRef, name: &str| {
+            place(ui.response_for(wid::port_circle(active, port)).rect).map(|rect| LegendPort {
+                name: name.to_string(),
+                rect,
+            })
+        };
+        nodes.push(LegendNode {
             name: scope.title(&node).to_owned(),
             rect,
-            inputs: Vec::new(),
-            outputs: Vec::new(),
-        };
-        if let Ok(func) = scope.resolve(&node) {
-            let port = |port: PortRef, name: &str| {
-                place(ui.response_for(wid::port_circle(active, port)).rect).map(|rect| LegendPort {
-                    name: name.to_string(),
-                    rect,
-                })
-            };
-            legend.inputs = func
+            inputs: decl
                 .inputs()
                 .iter()
                 .filter_map(|input| port(PortRef::input(node.node_id, input.id), &input.name))
-                .collect();
-            legend.outputs = func
+                .collect(),
+            outputs: decl
                 .outputs()
                 .iter()
                 .filter_map(|output| port(PortRef::output(node.node_id, output.id), &output.name))
-                .collect();
-        }
-        nodes.push(legend);
+                .collect(),
+        });
     }
     nodes
 }

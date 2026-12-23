@@ -1,4 +1,4 @@
-use common::{Buffer2, TempDir, USize2};
+use common::{Buffer2, ErrorChain, SystemMemory, TempDir, USize2, fs};
 use scenarium::internals::func_invoker::FuncInvoker;
 
 use imaginarium::{ColorFormat, PlanarImage};
@@ -112,6 +112,51 @@ async fn load_and_save_round_trip_exact_pixels() {
         .into_owned();
     assert_eq!(cpu.desc(), desc);
     assert_eq!(cpu.bytes(), [0, 255, 51, 0, 255, 51]);
+}
+
+/// A TIFF whose header states 2³⁰ × 2³⁰ mono bytes, 2⁶⁰ of them, past the RAM of any machine, is
+/// refused for its size before its samples are read.
+#[tokio::test]
+async fn an_image_past_the_machines_ram_is_refused() {
+    let dir = TempDir::new("lens-image-oversized");
+    let path = dir.join("oversized.tiff");
+    let (short, long) = (3_u16, 4_u16);
+    let entries = [
+        (256_u16, long, 1_u32 << 30), // width
+        (257, long, 1 << 30),         // height
+        (258, short, 8),              // bits per sample
+        (259, short, 1),              // no compression
+        (262, short, 1),              // black is zero
+        (273, long, 0),               // strip offset
+        (279, long, 1 << 30),         // strip bytes
+    ];
+    let mut tiff = b"II\x2a\0\x08\0\0\0".to_vec();
+    tiff.extend(u16::try_from(entries.len()).unwrap().to_le_bytes());
+    for (tag, kind, value) in entries {
+        tiff.extend(tag.to_le_bytes());
+        tiff.extend(kind.to_le_bytes());
+        tiff.extend(1_u32.to_le_bytes());
+        tiff.extend(value.to_le_bytes());
+    }
+    tiff.extend([0; 4]);
+    fs::write(&path, tiff).unwrap();
+
+    let library = image_library().build();
+    let refused = FuncInvoker::default()
+        .call(
+            library.by_name("Load Image").unwrap(),
+            [ConstValue::FsPath(path.display().to_string()).into()],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        ErrorChain::new(&refused).to_string(),
+        format!(
+            "the file states {} bytes of samples, past the {} a decode may take",
+            1_u64 << 60,
+            SystemMemory::total()
+        )
+    );
 }
 
 /// Validate independent wires before the kernel can assert. Alpha must be finite and in `[0, 1]` to

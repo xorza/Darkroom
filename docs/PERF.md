@@ -88,7 +88,6 @@ Final, tip `94dbf4eee` against master, time ratio min / median / max per group:
   masks instead of looping changed nothing measurable: Apple laptop affine 0.989–1.010, x86 0.985–1.002.
   **Rejected**: the spills are not on the critical path.
 - **NEON RGBA `f32` affine in pixel layout.** A redesign: a kernel shape per Isa, against
-  `crates/simd/AGENTS.md`. Spiked: Apple laptop in cache 0.816 of base, below master; full frame 0.953. Written up
-  in `docs/perf-redesigns-simd.md`, branch `spike-neon-pixel-mix`.
+  `crates/simd/AGENTS.md`. Spiked: Apple laptop in cache 0.816 of base, below master; full frame 0.953.
 - **lumos's kernels.** Profiled on x86 (convolution, median filter, threshold mask): inlined into
   their loops, no call left out of line, at parity with master on both hosts. No idea left.

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
 use crate::data::dynamic_value::DynamicValue;
+use crate::data::ram_counter::RamCounter;
 use crate::data::ram_usage::RamUsage;
 use crate::decl::cache_mode::{CacheMode, Keep};
 use crate::decl::func::FuncBehavior;
@@ -486,19 +487,22 @@ fn debug_assertions_reject_invalid_cache_arities_and_ports() {
     );
 }
 
+/// A node reports all it holds and the total counts each allocation once, a whole value two slots
+/// hold as well as a part two values share: with `shared` 100/10 in slots A and B, a 5/0 value in
+/// A, and in C and D a value each of 1/0 and 2/0 about one part of 40/4, A holds 105/10, B 100/10,
+/// C 41/4 and D 42/4, and all of them 100 + 5 + 1 + 2 + 40 = 148 and 10 + 4 = 14. C holds its
+/// value twice, which is still one.
 #[test]
-fn measure_resident_ram_accounts_each_owner_once_and_dedups_the_total() {
+fn measure_resident_ram_reports_each_nodes_own_and_counts_what_is_shared_once() {
     use std::fmt;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::data::data_type::custom_type::CustomTypeId;
     use crate::data::dynamic_value::CustomValue;
 
     #[derive(Debug)]
     struct Payload {
-        cpu: usize,
-        gpu: usize,
-        calls: Arc<AtomicUsize>,
+        own: RamUsage,
+        part: Option<Arc<RamUsage>>,
     }
     impl fmt::Display for Payload {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -509,87 +513,61 @@ fn measure_resident_ram_accounts_each_owner_once_and_dedups_the_total() {
         fn custom_type_id(&self) -> CustomTypeId {
             CustomTypeId::from_u128(0x5123)
         }
-        fn ram_bytes(&self) -> RamUsage {
-            self.calls.fetch_add(1, Ordering::Relaxed);
-            RamUsage {
-                cpu: self.cpu,
-                gpu: self.gpu,
+        fn count_ram(&self, ram: &mut RamCounter) {
+            ram.add(self.own);
+            if let Some(part) = &self.part {
+                ram.share(part, |part, ram| ram.add(*part));
             }
         }
     }
 
     let d = Digest([1u8; 32]);
-    // One Arc held by two slots: its bytes exist once.
-    let shared_calls = Arc::new(AtomicUsize::new(0));
-    let distinct_calls = Arc::new(AtomicUsize::new(0));
-    let shared: Arc<dyn CustomValue> = Arc::new(Payload {
-        cpu: 100,
-        gpu: 10,
-        calls: Arc::clone(&shared_calls),
-    });
+    let usage = |cpu, gpu| RamUsage { cpu, gpu };
+    let value = |own, part: Option<&Arc<RamUsage>>| {
+        DynamicValue::from_custom(Payload {
+            own,
+            part: part.cloned(),
+        })
+    };
+    let slot = |values| resident_slot(Some(d), Some(d), values);
+    let shared = value(usage(100, 10), None);
+    let part = Arc::new(usage(40, 4));
+    let twice = value(usage(1, 0), Some(&part));
 
     let mut cache = RuntimeCache::default();
-    // Slot A: the shared value, a distinct 5/0 value and a weightless scalar.
     install(
         &mut cache,
-        &ram_program(3),
+        &ram_program(5),
         [
-            resident_slot(
-                Some(d),
-                Some(d),
-                vec![
-                    DynamicValue::Custom(Arc::clone(&shared)),
-                    DynamicValue::Custom(Arc::new(Payload {
-                        cpu: 5,
-                        gpu: 0,
-                        calls: Arc::clone(&distinct_calls),
-                    })),
-                    DynamicValue::Static(ConstValue::Int(9)),
-                ],
-            ),
-            // Slot B: the same shared Arc again, not counted twice.
-            resident_slot(
-                Some(d),
-                Some(d),
-                vec![DynamicValue::Custom(Arc::clone(&shared))],
-            ),
-            // Slot C: empty, contributes zero.
+            slot(vec![
+                shared.clone(),
+                value(usage(5, 0), None),
+                DynamicValue::Static(ConstValue::Int(9)),
+            ]),
+            slot(vec![shared]),
+            slot(vec![twice.clone(), twice]),
+            slot(vec![value(usage(2, 0), Some(&part))]),
             RuntimeSlot::default(),
         ],
     );
 
-    // Shared (100/10) counted once, plus the 5/0 value.
-    let total = cache.measure_resident_ram();
-    assert_eq!(total, RamUsage { cpu: 105, gpu: 10 });
-    assert_eq!(total.total(), 115);
-
-    // Per-node: no cross-slot dedup. The column spans the program, so empty slot C reads zero.
-    // Slot A holds shared (100/10) + the 5/0 value = 105/10; slot B holds shared again = 100/10.
-    assert_eq!(cache.node_ram().len(), 3);
-    assert_eq!(
-        cache.node_ram()[NodeIdx::from_idx(0)],
-        RamUsage { cpu: 105, gpu: 10 }
-    );
-    assert_eq!(
-        cache.node_ram()[NodeIdx::from_idx(1)],
-        RamUsage { cpu: 100, gpu: 10 }
-    );
-    assert_eq!(cache.node_ram()[NodeIdx::from_idx(2)], RamUsage::default());
-    assert_eq!(shared_calls.load(Ordering::Relaxed), 2);
-    assert_eq!(distinct_calls.load(Ordering::Relaxed), 1);
-
-    // A second measurement refills the cache's own buffers in place.
+    let per_node = [
+        usage(105, 10),
+        usage(100, 10),
+        usage(41, 4),
+        usage(42, 4),
+        RamUsage::default(),
+    ];
+    assert_eq!(cache.measure_resident_ram(), usage(148, 14));
     let capacity = cache.node_ram().capacity();
-    let seen_capacity = cache.ram_seen.capacity();
-    assert_eq!(cache.measure_resident_ram(), RamUsage { cpu: 105, gpu: 10 });
-    assert_eq!(
-        cache.node_ram().capacity(),
-        capacity,
-        "the column is refilled in place"
-    );
-    assert_eq!(cache.ram_seen.capacity(), seen_capacity);
-    assert_eq!(shared_calls.load(Ordering::Relaxed), 4);
-    assert_eq!(distinct_calls.load(Ordering::Relaxed), 2);
+    // A second measurement counts from nothing again and refills the column in place.
+    assert_eq!(cache.measure_resident_ram(), usage(148, 14));
+    assert_eq!(cache.node_ram().capacity(), capacity);
+    assert_eq!(cache.node_ram().len(), per_node.len());
+    for (idx, held) in per_node.into_iter().enumerate() {
+        assert_eq!(cache.node_ram()[NodeIdx::from_idx(idx)], held, "node {idx}");
+        assert_eq!(cache.held_ram(NodeIdx::from_idx(idx)), held, "node {idx}");
+    }
 }
 
 /// Memory pressure drops values kept while memory allows, least recently used first and largest
@@ -615,11 +593,11 @@ fn relief_drops_the_least_recently_used_kept_values_largest_first() {
         fn custom_type_id(&self) -> CustomTypeId {
             CustomTypeId::from_u128(0x5124)
         }
-        fn ram_bytes(&self) -> RamUsage {
-            RamUsage {
+        fn count_ram(&self, ram: &mut RamCounter) {
+            ram.add(RamUsage {
                 cpu: self.0,
                 gpu: 0,
-            }
+            });
         }
     }
 

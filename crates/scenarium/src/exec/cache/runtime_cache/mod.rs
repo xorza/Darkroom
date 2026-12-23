@@ -23,11 +23,12 @@ use std::ops::Index;
 use std::sync::Arc;
 
 use common::CancelToken;
+use hashbrown::HashMap;
 use hashbrown::hash_map::Entry;
-use hashbrown::{HashMap, HashSet};
 
-use crate::containers::col::Col;
+use crate::containers::col::{Col, Idx};
 use crate::data::dynamic_value::DynamicValue;
+use crate::data::ram_counter::RamCounter;
 use crate::data::ram_usage::RamUsage;
 use crate::decl::cache_mode::Keep;
 use crate::decl::func::FuncBehavior;
@@ -64,11 +65,13 @@ pub(crate) struct RuntimeCache {
     paths: PathIdentities,
     /// Scratch for an eviction's downstream walk.
     cone: ConsumerCone,
-    /// Shared values [`measure_resident_ram`](Self::measure_resident_ram) has counted, by pointer
-    /// identity. Scratch.
-    ram_seen: HashSet<usize>,
-    /// The per-node breakdown of the same walk, read through [`node_ram`](Self::node_ram).
-    /// Undeduplicated: a node reports everything it holds.
+    /// Every slot's values, while [`measure_resident_ram`](Self::measure_resident_ram) walks
+    /// them. Scratch.
+    total_ram: RamCounter,
+    /// One slot's values, while [`held_ram`](Self::held_ram) counts them. Scratch.
+    slot_ram: RamCounter,
+    /// The per-node breakdown of the same walk, read through [`node_ram`](Self::node_ram): a node
+    /// reports everything it holds, what other nodes hold too included.
     node_ram: Col<NodeIdx, RamUsage>,
     /// The first node of a run under each digest, while [`mark_leaders`](Self::mark_leaders) walks
     /// it. Scratch. hashbrown's default hasher, not SipHash; refused: a pass-through hasher as
@@ -205,34 +208,29 @@ impl RuntimeCache {
             .await
     }
 
-    /// Measure the RAM held by resident values. Returns the total, which deduplicates shared custom
-    /// values by pointer identity, and leaves the per-node breakdown, which does not, in
+    /// The RAM `node_idx`'s slot holds now, what other slots share with it included.
+    pub(crate) fn held_ram(&mut self, node_idx: NodeIdx) -> RamUsage {
+        self.slot_ram.restart();
+        for value in self.slots[node_idx].output_values().into_iter().flatten() {
+            value.count_ram(&mut self.slot_ram);
+        }
+        self.slot_ram.usage()
+    }
+
+    /// Measure the RAM held by resident values. Returns the total, which counts what several
+    /// nodes share once, and leaves the per-node breakdown, which counts it for each, in
     /// [`node_ram`](Self::node_ram).
     pub(crate) fn measure_resident_ram(&mut self) -> RamUsage {
-        self.ram_seen.clear();
+        self.total_ram.restart();
         self.node_ram.reset(self.slots.len(), RamUsage::default());
-        let mut total = RamUsage::default();
-        for (node_idx, slot) in self.slots.iter_indexed() {
-            let Some(values) = slot.output_values() else {
-                continue;
-            };
-            let mut node_usage = RamUsage::default();
-            for value in values {
-                let usage = value.ram_usage();
-                node_usage += usage;
-                let counts_toward_total = match value {
-                    DynamicValue::Custom(arc) => {
-                        self.ram_seen.insert(Arc::as_ptr(arc).cast::<()>() as usize)
-                    }
-                    _ => true,
-                };
-                if counts_toward_total {
-                    total += usage;
-                }
+        for idx in 0..self.slots.len() {
+            let node_idx = NodeIdx::from_idx(idx);
+            self.node_ram[node_idx] = self.held_ram(node_idx);
+            for value in self.slots[node_idx].output_values().into_iter().flatten() {
+                value.count_ram(&mut self.total_ram);
             }
-            self.node_ram[node_idx] = node_usage;
         }
-        total
+        self.total_ram.usage()
     }
 
     /// The per-node breakdown the last [`measure_resident_ram`](Self::measure_resident_ram) left;
@@ -259,18 +257,14 @@ impl RuntimeCache {
     ) -> u64 {
         self.droppable.clear();
         for (node_idx, e_node) in program.e_nodes.iter_indexed() {
-            let slot = &self.slots[node_idx];
-            if e_node.cache.ram != Keep::Auto || !droppable(node_idx, slot) {
+            if e_node.cache.ram != Keep::Auto || !droppable(node_idx, &self.slots[node_idx]) {
                 continue;
             }
-            let Some(values) = slot.output_values() else {
-                continue;
-            };
-            let bytes = values.iter().map(|value| value.ram_usage().cpu).sum();
+            let bytes = self.held_ram(node_idx).cpu;
             if bytes > 0 {
                 self.droppable.push(Droppable {
                     node_idx,
-                    used_in: slot.used_in(),
+                    used_in: self.slots[node_idx].used_in(),
                     bytes,
                 });
             }

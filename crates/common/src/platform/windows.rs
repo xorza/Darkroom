@@ -109,7 +109,7 @@ pub(super) fn free_space(path: &Path) -> Option<u64> {
 /// the whole job may commit, less what is committed against the cap now. A cap alone would
 /// overstate what a process that already holds memory can allocate.
 pub(super) fn available_memory() -> u64 {
-    let mut available = host_available_memory();
+    let mut available = host_memory().ullAvailPhys;
     let Some(limits) = job_limits() else {
         return available;
     };
@@ -130,7 +130,24 @@ pub(super) fn available_memory() -> u64 {
     available
 }
 
-fn host_available_memory() -> u64 {
+/// The host's physical memory, or less where the process's job object caps what a process or the
+/// whole job may commit.
+pub(super) fn total_memory() -> u64 {
+    let mut total = host_memory().ullTotalPhys;
+    let Some(limits) = job_limits() else {
+        return total;
+    };
+    let flags = limits.BasicLimitInformation.LimitFlags;
+    if flags.contains(JOB_OBJECT_LIMIT_PROCESS_MEMORY) {
+        total = total.min(limits.ProcessMemoryLimit as u64);
+    }
+    if flags.contains(JOB_OBJECT_LIMIT_JOB_MEMORY) {
+        total = total.min(limits.JobMemoryLimit as u64);
+    }
+    total
+}
+
+fn host_memory() -> MEMORYSTATUSEX {
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
@@ -138,7 +155,7 @@ fn host_available_memory() -> u64 {
     // SAFETY: `status` is a local whose `dwLength` states its size, as the call needs.
     unsafe { GlobalMemoryStatusEx(&raw mut status) }
         .expect("GlobalMemoryStatusEx fills a status of the size it was given");
-    status.ullAvailPhys
+    status
 }
 
 pub(super) fn private_memory() -> u64 {

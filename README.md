@@ -21,9 +21,8 @@ stacking pipeline.
 ## Run it
 
 Clone with submodules (`git clone --recursive`, or `git submodule update --init`
-after a plain clone): Palantir, fits-well and LibRaw build from them. LibRaw's
-bindings need libclang — the Xcode tools on macOS, `winget install LLVM.LLVM` on
-Windows, `libclang-dev` on Linux.
+after a plain clone): Palantir, fits-well and LibRaw build from them. LibRaw is
+C++, so the build needs a C++ compiler beside Rust.
 
 ```sh
 cargo run --profile release-dev                                            # the editor window

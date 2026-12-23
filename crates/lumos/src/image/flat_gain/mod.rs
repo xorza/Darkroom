@@ -234,7 +234,8 @@ impl FlatGain {
         self.nodes.len()
     }
 
-    pub(crate) const fn ram_bytes(&self) -> usize {
+    /// The bytes of the grid.
+    pub const fn ram_bytes(&self) -> usize {
         self.grid.bytes(self.channels())
     }
 

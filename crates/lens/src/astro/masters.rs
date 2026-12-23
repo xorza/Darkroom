@@ -4,7 +4,7 @@ use std::fmt;
 use std::fmt::{Display, Formatter};
 
 use lumos::CalibrationMasters;
-use scenarium::{CustomTypeId, CustomValue, DataType, RamUsage};
+use scenarium::{CustomTypeId, CustomValue, DataType, RamCounter, RamUsage};
 
 pub(crate) const MASTERS_TYPE_ID: CustomTypeId =
     CustomTypeId::literal("db1bc978-1d0b-4ffc-9a74-6220eff8908e");
@@ -22,12 +22,12 @@ impl CustomValue for Masters {
         MASTERS_TYPE_ID
     }
 
-    fn ram_bytes(&self) -> RamUsage {
+    fn count_ram(&self, ram: &mut RamCounter) {
         // Calibration frames are CPU-only (lumos has no GPU backend).
-        RamUsage {
+        ram.add(RamUsage {
             cpu: self.masters.ram_bytes(),
             gpu: 0,
-        }
+        });
     }
 }
 
@@ -59,16 +59,14 @@ impl From<CalibrationMasters> for Masters {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod internals {
     use common::{Buffer2, CancelToken};
     use lumos::{
         CalibrationMasters, CalibrationSet, CfaImage, CfaType, ImageMetadata, SigmaThreshold,
     };
 
-    use crate::astro::masters::Masters;
-
     /// A bundle of one dark master and the defect map built from it.
-    fn dark_bundle() -> CalibrationMasters {
+    pub(crate) fn dark_bundle() -> CalibrationMasters {
         CalibrationMasters::from_images(
             CalibrationSet {
                 dark: Some(CfaImage::from_plane(
@@ -83,6 +81,14 @@ mod tests {
         )
         .unwrap()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use lumos::CalibrationMasters;
+
+    use crate::astro::masters::Masters;
+    use crate::astro::masters::internals::dark_bundle;
 
     #[test]
     fn display_empty_bundle() {

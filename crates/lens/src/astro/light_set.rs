@@ -9,7 +9,7 @@ use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::iter;
 
-use scenarium::{CustomTypeId, CustomValue, DataType, DynamicValue, RamUsage};
+use scenarium::{CustomTypeId, CustomValue, DataType, DynamicValue, RamCounter};
 
 use crate::astro::masters::Masters;
 
@@ -74,15 +74,10 @@ impl CustomValue for LightSet {
     }
 
     /// Its masters', which it keeps alive after the node that made them lets them go.
-    fn ram_bytes(&self) -> RamUsage {
-        let masters = self.nights.iter().filter_map(Night::masters);
-        masters.fold(RamUsage::default(), |sum, masters| {
-            let ram = masters.ram_bytes();
-            RamUsage {
-                cpu: sum.cpu + ram.cpu,
-                gpu: sum.gpu + ram.gpu,
-            }
-        })
+    fn count_ram(&self, ram: &mut RamCounter) {
+        for night in &self.nights {
+            night.masters.count_ram(ram);
+        }
     }
 }
 
@@ -90,5 +85,40 @@ impl Display for LightSet {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let count = self.paths().count();
         write!(f, "lights: {count}, nights: {}", self.nights.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use scenarium::{ConstValue, DynamicValue, RamCounter};
+
+    use crate::astro::light_set::{LightSet, Night};
+    use crate::astro::masters::Masters;
+    use crate::astro::masters::internals::dark_bundle;
+
+    /// The dark of 4 × 4 `f32`s, 64 bytes, and its map's mask, 4 rows padded to 128 bits, 64: 128
+    /// bytes a bundle. A set of two nights one bundle calibrates holds it once, joined to a night
+    /// of another both, and the bundles and the two sets counted together hold no more.
+    #[test]
+    fn nights_count_the_masters_they_share_once() {
+        let masters = || DynamicValue::from_custom(Masters::from(dark_bundle()));
+        let joined = |masters: &DynamicValue, others: &DynamicValue| {
+            let lights = ConstValue::FsPaths(vec!["light.fits".to_owned()]).into();
+            DynamicValue::from_custom(LightSet::joined(Night::of_inputs(lights, masters), others))
+        };
+        let cpu = |values: &[&DynamicValue]| {
+            let mut ram = RamCounter::default();
+            for value in values {
+                value.count_ram(&mut ram);
+            }
+            ram.usage().cpu
+        };
+        let (first, second) = (masters(), masters());
+        let two = joined(&first, &joined(&first, &DynamicValue::Unbound));
+        let three = joined(&second, &two);
+        assert_eq!(cpu(&[&first]), 128);
+        assert_eq!(cpu(&[&two]), 128);
+        assert_eq!(cpu(&[&three]), 256);
+        assert_eq!(cpu(&[&first, &second, &two, &three]), 256);
     }
 }

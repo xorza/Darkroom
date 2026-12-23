@@ -103,11 +103,11 @@ fn load_icon() -> Image {
 }
 
 /// The process's logging: `RUST_LOG`-filtered lines on stderr, and the warnings and errors of every
-/// thread in `ring`, for a driver to report. Without `RUST_LOG`, `info` less `rmcp`'s per-step
-/// handshake logs, keeping its warnings. A second call leaves the first logger in place. Then logs
-/// how LibRaw was built, which its build script leaves out of the build output.
+/// thread in `ring`, for a driver to report. Without `RUST_LOG`, `info`. A second
+/// call leaves the first logger in place. Then logs how LibRaw was built, which its build script
+/// leaves out of the build output.
 pub fn init_tracing(ring: Option<&LogRing>) {
-    Logger::install_from_env("info,rmcp=warn", LogOutput::Stderr, ring.cloned());
+    Logger::install_from_env("info", LogOutput::Stderr, ring.cloned());
     tracing::info!(openmp = libraw::OPENMP, "libraw tiled decoders");
 }
 

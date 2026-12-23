@@ -30,7 +30,7 @@ impl Deref for FrameGain {
 impl FrameGain {
     /// Resident RAM the gain adds to its image: the grid of an own gain. A shared gain's owner
     /// counts it.
-    pub fn own_ram_bytes(&self) -> usize {
+    pub(crate) fn own_ram_bytes(&self) -> usize {
         match self {
             Self::Own(gain) => gain.ram_bytes(),
             Self::Shared(_) => 0,

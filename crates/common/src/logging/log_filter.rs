@@ -116,11 +116,11 @@ mod tests {
 
     #[test]
     fn the_longest_matching_directive_decides() {
-        let filter = LogFilter::parse("info, rmcp=warn").unwrap();
+        let filter = LogFilter::parse("info, wgpu_hal=warn").unwrap();
         assert!(filter.enables(Level::INFO, "darkroom::gui"));
         assert!(!filter.enables(Level::DEBUG, "darkroom::gui"));
-        assert!(filter.enables(Level::WARN, "rmcp::service"));
-        assert!(!filter.enables(Level::INFO, "rmcp::service"));
+        assert!(filter.enables(Level::WARN, "wgpu_hal::metal"));
+        assert!(!filter.enables(Level::INFO, "wgpu_hal::metal"));
         assert_eq!(filter.max(), LevelFilter::INFO);
 
         let filter = LogFilter::parse("wgpu=warn,wgpu_core=error,wgpu=DEBUG").unwrap();

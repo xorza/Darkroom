@@ -1,6 +1,6 @@
 //! [`ConstEditorTheme`]: how an inline const editor is styled.
 
-use palantir::{ButtonTheme, DragValueTheme, FontFamily, RgbaF32, TextEditTheme};
+use palantir::{ButtonTheme, DragValueTheme, FontFamily, RgbaF32, TextEditTheme, Theme};
 
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
@@ -34,9 +34,6 @@ pub(crate) struct ConstEditorTheme {
     pub(crate) max_width: f32,
 }
 
-/// The strength of a number's range fill, how far along its span it sits, under its figures.
-const RANGE_FILL_ALPHA: f32 = 0.3;
-
 /// The resting box's strength, of the fill a hovered chip takes.
 const REST_ALPHA: f32 = 0.5;
 /// The box's strength while the pointer is over the node: the fields surface
@@ -56,14 +53,15 @@ pub(crate) struct ConstEditorLooks {
 
 impl ConstEditorLooks {
     /// Shared shape: palantir's `subtle` button over `p` and `m` (no border) as the chip, inset as
-    /// the bridged `field`; the inline editor derives from that chip so both modes share one box,
-    /// and caret, selection and placeholder come from `field`.
-    pub(super) fn new(p: &palantir::Palette, m: &palantir::Metrics, field: &TextEditTheme) -> Self {
+    /// the text field of the bridged `theme`; the inline editor derives from that chip so both
+    /// modes share one box, and the rest comes from `theme`, as [`ConstEditorTheme::with_box`]
+    /// takes it.
+    pub(super) fn new(p: &palantir::Palette, m: &palantir::Metrics, theme: &Theme) -> Self {
         let mut button = ButtonTheme::subtle(p, m);
-        button.defaults.padding = field.defaults.padding;
+        button.defaults.padding = theme.text_edit.defaults.padding;
         Self {
-            rest: ConstEditorTheme::with_box(&button, field, p, REST_ALPHA),
-            revealed: ConstEditorTheme::with_box(&button, field, p, REVEAL_ALPHA),
+            rest: ConstEditorTheme::with_box(&button, theme, p, REST_ALPHA),
+            revealed: ConstEditorTheme::with_box(&button, theme, p, REVEAL_ALPHA),
         }
     }
 
@@ -78,13 +76,10 @@ impl ConstEditorLooks {
 impl ConstEditorTheme {
     /// `button`'s resting box at `alpha` of the hover fill, worn by button, number and field alike
     /// so every value surfaces together; number and field take the caret, selection and placeholder
-    /// of the app's `field`.
-    fn with_box(
-        button: &ButtonTheme,
-        field: &TextEditTheme,
-        p: &palantir::Palette,
-        alpha: f32,
-    ) -> Self {
+    /// of `theme`'s text field, and the number the range fill of its drag value, which holds the
+    /// figures over it at 4.5:1.
+    fn with_box(button: &ButtonTheme, theme: &Theme, p: &palantir::Palette, alpha: f32) -> Self {
+        let field = &theme.text_edit;
         let mut button = button.clone();
         button.unselected.normal.chrome.paint.fill =
             color::wash(p.element_mid, alpha, p.element).into();
@@ -95,8 +90,8 @@ impl ConstEditorTheme {
             caret_width: field.caret_width,
             selection: field.selection,
             placeholder: field.placeholder,
-            range_fill: p.accent.with_alpha(RANGE_FILL_ALPHA),
-            range_fill_disabled: p.text_disabled.with_alpha(RANGE_FILL_ALPHA),
+            range_fill: theme.drag_value.range_fill,
+            range_fill_disabled: theme.drag_value.range_fill_disabled,
         };
         let mut number = proportional.clone();
         for look in number.looks.each_mut() {

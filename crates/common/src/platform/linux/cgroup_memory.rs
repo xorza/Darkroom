@@ -1,4 +1,5 @@
-//! [`CgroupMemory`]: what this process's control groups leave it to allocate.
+//! [`CgroupMemory`]: the memory this process's control groups allow it, and what they leave it to
+//! allocate.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -105,27 +106,32 @@ impl CgroupMemory {
     pub(crate) fn available(&self) -> Option<u64> {
         self.levels.iter().filter_map(Level::available).min()
     }
+
+    /// The least limit any level sets; `None` if none sets one.
+    pub(crate) fn limit(&self) -> Option<u64> {
+        self.levels.iter().filter_map(Level::limit).min()
+    }
 }
 
 impl Level {
+    fn limit(&self) -> Option<u64> {
+        let files: &[&str] = match self.version {
+            CgroupVersion::V2 => &["memory.max", "memory.high"],
+            CgroupVersion::V1 => &["memory.limit_in_bytes"],
+        };
+        files
+            .iter()
+            .filter_map(|file| read_limit(&self.path.join(file)))
+            .min()
+    }
+
     fn available(&self) -> Option<u64> {
         let level = &self.path;
-        let (limit_files, usage_file, inactive_key): (&[&str], _, _) = match self.version {
-            CgroupVersion::V2 => (
-                &["memory.max", "memory.high"],
-                "memory.current",
-                "inactive_file",
-            ),
-            CgroupVersion::V1 => (
-                &["memory.limit_in_bytes"],
-                "memory.usage_in_bytes",
-                "total_inactive_file",
-            ),
+        let (usage_file, inactive_key) = match self.version {
+            CgroupVersion::V2 => ("memory.current", "inactive_file"),
+            CgroupVersion::V1 => ("memory.usage_in_bytes", "total_inactive_file"),
         };
-        let limit = limit_files
-            .iter()
-            .filter_map(|file| read_limit(&level.join(file)))
-            .min()?;
+        let limit = self.limit()?;
         let usage = read_number(&level.join(usage_file))?;
         let inactive = fs::read_to_string(level.join("memory.stat"))
             .ok()
@@ -172,7 +178,8 @@ mod tests {
     /// A v2 hierarchy, by hand. The unit's own group sets `memory.max` 8000 and `memory.high`
     /// 7000, uses 6500 of which 1500 is inactive cache: `7000 − (6500 − 1500)` = 2000. Its slice
     /// sets 10000 against 9500 used, 3000 inactive: `10000 − 6500` = 3500. The top level sets
-    /// nothing. The least is 2000; with the unit's limits lifted to `max`, 3500 remains.
+    /// nothing. The least left is 2000, under a limit of 7000; with the unit's limits lifted to
+    /// `max`, 3500 remains, under the slice's 10000.
     #[test]
     fn the_least_any_level_leaves_with_inactive_cache_free() {
         let root = TempDir::new("cgroup_v2");
@@ -207,6 +214,7 @@ mod tests {
         let memory = CgroupMemory::locate(membership, &mounts, root.path()).unwrap();
         assert_eq!(memory.levels.len(), 3);
         assert_eq!(memory.available(), Some(2000));
+        assert_eq!(memory.limit(), Some(7000));
 
         level(
             root.path(),
@@ -214,6 +222,7 @@ mod tests {
             &[("memory.max", "max\n"), ("memory.high", "max\n")],
         );
         assert_eq!(memory.available(), Some(3500));
+        assert_eq!(memory.limit(), Some(10000));
     }
 
     /// A container sees its group as `/` under a mount whose root is the group's host path, so the
@@ -238,6 +247,7 @@ mod tests {
         let membership = "12:cpu,cpuacct:/docker/abc\n11:memory:/docker/abc\n";
         let memory = CgroupMemory::locate(membership, &mounts, root.path()).unwrap();
         assert_eq!(memory.available(), Some(2096));
+        assert_eq!(memory.limit(), Some(4096));
 
         level(
             root.path(),
@@ -245,6 +255,7 @@ mod tests {
             &[("memory.limit_in_bytes", "9223372036854771712\n")],
         );
         assert_eq!(memory.available(), None);
+        assert_eq!(memory.limit(), None);
 
         assert!(CgroupMemory::locate("11:memory:/elsewhere\n", &mounts, root.path()).is_none());
         assert!(CgroupMemory::locate(membership, &MountTable::default(), root.path()).is_none());

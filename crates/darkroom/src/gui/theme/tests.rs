@@ -256,6 +256,38 @@ fn a_disabled_row_is_dimmer_than_a_hint() {
     }
 }
 
+/// A number's figures read at 4.5:1 over its range fill, WCAG 1.4.3's floor for text, on each
+/// fill its chip takes: at rest, with the pointer over its node, hovered and pressed. The fill is
+/// a layer, which palantir blends in linear light.
+#[test]
+fn a_numbers_figures_read_over_its_range_fill() {
+    for scheme in ColorScheme::ALL {
+        let theme = Theme::new(scheme);
+        let looks = &theme.const_editor;
+        for (state, editor) in [("rest", &looks.rest), ("revealed", &looks.revealed)] {
+            let number = &editor.number;
+            for (chip, look) in [
+                ("normal", &number.looks.normal),
+                ("hovered", &number.looks.hovered),
+                ("active", &number.looks.active),
+            ] {
+                let ground = look.chrome.paint.fill.as_solid().expect("a solid chip");
+                let fill = number.range_fill;
+                let over = |ink: f32, under: f32| under + (ink - under) * fill.a;
+                let filled = RgbaF32::new(
+                    over(fill.r, ground.r),
+                    over(fill.g, ground.g),
+                    over(fill.b, ground.b),
+                    1.0,
+                );
+                let figures = look.to_animated(theme.palantir.text).text.color;
+                let ratio = figures.contrast_ratio(filled);
+                assert!(ratio >= 4.5, "{scheme:?} {state} {chip}: {ratio:.2}:1");
+            }
+        }
+    }
+}
+
 /// Each scheme's theme is its own palette's, and the frame reads the one `Ui` shows.
 #[test]
 fn themes_hand_out_each_schemes_theme() {

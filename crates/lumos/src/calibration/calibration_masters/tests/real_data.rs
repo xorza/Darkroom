@@ -9,10 +9,11 @@ use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use common::CancelToken;
+use glam::USizeVec2;
 
 use crate::calibration::calibration_masters::internals::masters_from_files;
 use crate::calibration::calibration_set::CalibrationSet;
-use crate::calibration::defect_map::DefectMap;
+use crate::calibration::defect_map::HotPixels;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
@@ -144,40 +145,41 @@ struct HotMaskMetrics {
 
 #[derive(Debug)]
 struct DetectedHotMask {
-    map: DefectMap,
+    /// Every pixel over the detection's cut.
+    all: Vec<usize>,
+    /// Those the cap keeps, the brightest of each color.
+    kept: Vec<usize>,
     size: USize2,
 }
 
-fn hot_mask_metrics(map: &DefectMap, size: USize2) -> HotMaskMetrics {
-    const BINS: usize = 8;
+impl DetectedHotMask {
+    fn metrics(&self) -> HotMaskMetrics {
+        const BINS: usize = 8;
 
-    let margin_x = size.width / 10;
-    let margin_y = size.height / 10;
-    let at_edge = map
-        .hot()
-        .idxs
-        .iter()
-        .filter(|&&idx| {
-            let p = size.point_of(idx);
-            let (x, y) = (p.x, p.y);
-            x < margin_x
+        let size = self.size;
+        let margin_x = size.width / 10;
+        let margin_y = size.height / 10;
+        let mut at_edge = 0;
+        let mut bins = [0usize; BINS * BINS];
+        for &idx in &self.kept {
+            let USizeVec2 { x, y } = size.point_of(idx);
+            if x < margin_x
                 || x >= size.width - margin_x
                 || y < margin_y
                 || y >= size.height - margin_y
-        })
-        .count();
-    let mut bins = [0usize; BINS * BINS];
-    for &idx in &map.hot().idxs {
-        let p = size.point_of(idx);
-        let bx = (p.x * BINS / size.width).min(BINS - 1);
-        let by = (p.y * BINS / size.height).min(BINS - 1);
-        bins[by * BINS + bx] += 1;
-    }
+            {
+                at_edge += 1;
+            }
+            let bx = (x * BINS / size.width).min(BINS - 1);
+            let by = (y * BINS / size.height).min(BINS - 1);
+            bins[by * BINS + bx] += 1;
+        }
 
-    HotMaskMetrics {
-        hot: map.hot().idxs.len(),
-        at_edge,
-        fullest_bin: *bins.iter().max().unwrap(),
+        HotMaskMetrics {
+            hot: self.kept.len(),
+            at_edge,
+            fullest_bin: *bins.iter().max().unwrap(),
+        }
     }
 }
 
@@ -227,10 +229,13 @@ fn hot_mask_spatial_distribution_and_repeatability() {
         .run(ProgressMonitor::unattended())
         .expect("master-dark stack failed");
         let size = dark.data().size();
-        let map = DefectMap::new(dark.size())
-            .detect_hot(&dark, SigmaThreshold::DEFAULT, &CancelToken::never())
+        let all = HotPixels::detect(&dark, SigmaThreshold::DEFAULT, &CancelToken::never())
             .expect("hot detection failed");
-        DetectedHotMask { map, size }
+        DetectedHotMask {
+            all: all.idxs.clone(),
+            kept: all.capped(&dark.cfa_type(), size).idxs,
+            size,
+        }
     };
 
     let first = detect(&first_paths);
@@ -239,35 +244,29 @@ fn hot_mask_spatial_distribution_and_repeatability() {
     assert_eq!(second.size, first.size);
     assert_eq!(full.size, first.size);
 
-    let intersection = sorted_intersection_count(&first.map.hot().idxs, &second.map.hot().idxs);
-    let union = first.map.hot().idxs.len() + second.map.hot().idxs.len() - intersection;
-    let jaccard = intersection as f32 / union as f32;
-    let first_metrics = hot_mask_metrics(&first.map, first.size);
-    let second_metrics = hot_mask_metrics(&second.map, second.size);
-    let full_metrics = hot_mask_metrics(&full.map, full.size);
-    println!(
-        "  alternating master-dark hot masks: {} and {}, intersection {}, Jaccard {:.4}",
-        first.map.hot().idxs.len(),
-        second.map.hot().idxs.len(),
-        intersection,
-        jaccard
-    );
-    println!("  first spatial metrics: {first_metrics:?}");
-    println!("  second spatial metrics: {second_metrics:?}");
-    println!("  full spatial metrics: {full_metrics:?}");
-
-    // Hot pixels are a property of the sensor, so the masks of two disjoint halves of the darks
-    // agree: four in five of the pixels either flags, the other flags too.
-    assert!(jaccard >= 0.8, "halves disagree: Jaccard {jaccard}");
+    // Hot pixels are a property of the sensor, so of the pixels one half of the darks keeps, the
+    // other half's cut finds at least 99 in 100 too. The kept masks themselves agree on far fewer:
+    // the cap cuts where the excesses lie densest, 1% of the sensor in the 3% over the detection's
+    // cut, and there the noise of a half moves a pixel's rank past it.
+    for (name, one, other) in [("first", &first, &second), ("second", &second, &first)] {
+        let found = sorted_intersection_count(&one.kept, &other.all) as f64;
+        let share = found / one.kept.len() as f64;
+        println!("  {name}: {share:.4} of the kept hot pixels are hot in the other half");
+        assert!(
+            share >= 0.99,
+            "{name}: {share:.4} are hot in the other half"
+        );
+    }
     // They sit across the frame uniformly: the band within a tenth of each edge, 36% of the area,
     // holds its share to within 5 points (amp glow or an edge gradient would load it), and no 1/64
     // cell holds more than 1.25 times the mean (a cluster of false positives would).
     let band_share = 1.0 - 0.8 * 0.8;
     for (name, metrics) in [
-        ("first", &first_metrics),
-        ("second", &second_metrics),
-        ("full", &full_metrics),
+        ("first", first.metrics()),
+        ("second", second.metrics()),
+        ("full", full.metrics()),
     ] {
+        println!("  {name}: {metrics:?}");
         let edge_share = metrics.at_edge as f64 / metrics.hot as f64;
         assert!(
             (edge_share - band_share).abs() <= 0.05,

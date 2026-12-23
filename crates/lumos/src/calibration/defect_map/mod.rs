@@ -98,6 +98,81 @@ pub(crate) struct HotPixels {
 }
 
 impl HotPixels {
+    /// Every hot pixel of a master dark, before [`Self::capped`]: fit a robust broad per-color
+    /// background, then threshold the residual at `median + kσ` for its CFA color. Per-color keeps
+    /// green (50% of Bayer data) from masking red/blue defects.
+    ///
+    /// # Errors
+    ///
+    /// [`CalibrationError::Cancelled`] if cancellation is requested before detection completes.
+    pub(crate) fn detect(
+        image: &CfaImage,
+        sigma_threshold: SigmaThreshold,
+        cancel: &CancelToken,
+    ) -> Result<Self, CalibrationError> {
+        Cancelled::check(cancel)?;
+
+        let data = image.data();
+        let size = data.size();
+        let cfa_type = image.cfa_type();
+        let sigma_floor = residual_sigma_floor(image);
+        let bg = ColorMesh::measure(
+            MaskedPlane::from(data),
+            &cfa_type,
+            BG_TILE_SIZE,
+            sigma_floor,
+        );
+        Cancelled::check(cancel)?;
+        let residuals = ColorResiduals {
+            data,
+            cfa_type,
+            bg: &bg,
+        };
+        let stats = compute_per_color_residual_stats(residuals, sigma_floor);
+
+        // The broad model reads each color's tile skies rather than same-color neighbour medians,
+        // so a compact same-color cluster stays an outlier. What it calls hot must also stand as
+        // far above the ring's plane, which follows the structure the tiles cannot. A row a task,
+        // its worker's ring taken once for the row's pixels.
+        let rings = PerWorker::new(RingReference::default);
+        let (idxs, (excess, noise)): (Vec<usize>, (Vec<f32>, Vec<f32>)) =
+            par::into_iter(0..size.height)
+                .flat_map_iter(|y| {
+                    let mut ring = rings.get();
+                    let (stats, cfa_type, bg) = (&stats, &cfa_type, &bg);
+                    (y * size.width..(y + 1) * size.width).filter_map(move |i| {
+                        if cancel.is_cancelled() {
+                            return None;
+                        }
+                        let point = size.point_of(i);
+                        let color = cfa_type.slot_at(point);
+                        let ColorStats { median, sigma } = stats[color];
+                        let local = bg.at(color, point);
+                        let noise = sigma.max(local.noise);
+                        let cut = sigma_threshold.get() * noise;
+                        let residual = data[i] - local.sky;
+                        if residual <= median + cut {
+                            return None;
+                        }
+                        match ring.at(RingFrame::of(data), cfa_type, point) {
+                            Some(level) => {
+                                let excess = data[i] - level;
+                                (excess > cut).then_some((i, (excess, noise)))
+                            }
+                            None => Some((i, (residual - median, noise))),
+                        }
+                    })
+                })
+                .unzip();
+
+        Cancelled::check(cancel)?;
+        Ok(Self {
+            idxs,
+            excess,
+            noise,
+        })
+    }
+
     /// The most hot pixels a color of `photosites` keeps: [`MAX_HOT_PERCENT`] of them, at least
     /// [`MIN_HOT_CAP`].
     const fn cap(photosites: usize) -> usize {
@@ -111,7 +186,7 @@ impl HotPixels {
 
     /// These hot pixels with each color past [`Self::cap`] held to it: the brightest excesses
     /// kept, the first in index order of those tied at the cut.
-    fn capped(self, cfa: &CfaType, size: USize2) -> Self {
+    pub(crate) fn capped(self, cfa: &CfaType, size: USize2) -> Self {
         let photosites = cfa.photosites_per_color(size);
         let color_of = |idx: usize| cfa.slot_at(size.point_of(idx));
         let mut counts = [0usize; 3];
@@ -288,7 +363,8 @@ impl DefectMap {
         cancel: &CancelToken,
     ) -> Result<Self, CalibrationError> {
         self.assert_size(dark);
-        self.hot = detect_hot_pixels(dark, sigma_threshold.get(), cancel)?;
+        self.hot =
+            HotPixels::detect(dark, sigma_threshold, cancel)?.capped(&dark.cfa_type(), dark.size());
         self.index();
         Ok(self)
     }
@@ -413,78 +489,6 @@ const MIN_TAIL_SCALE_SAMPLES: usize = 500;
 /// A flat pixel reading below this fraction of its color's local level is dead. 0.5 sits well
 /// below vignetting and dust shadows, which dim by far less.
 const DEAD_PIXEL_FRACTION: f32 = 0.5;
-
-/// Flag hot pixels in a master dark: fit a robust broad per-color background, then threshold the
-/// residual at `median + kσ` for its CFA color. Per-color keeps green (50% of Bayer data) from
-/// masking red/blue defects.
-fn detect_hot_pixels(
-    image: &CfaImage,
-    sigma_threshold: f32,
-    cancel: &CancelToken,
-) -> Result<HotPixels, CalibrationError> {
-    Cancelled::check(cancel)?;
-
-    let data = image.data();
-    let size = data.size();
-    let cfa_type = image.cfa_type();
-    let sigma_floor = residual_sigma_floor(image);
-    let bg = ColorMesh::measure(
-        MaskedPlane::from(data),
-        &cfa_type,
-        BG_TILE_SIZE,
-        sigma_floor,
-    );
-    Cancelled::check(cancel)?;
-    let residuals = ColorResiduals {
-        data,
-        cfa_type,
-        bg: &bg,
-    };
-    let stats = compute_per_color_residual_stats(residuals, sigma_floor);
-
-    // The broad model reads each color's tile skies rather than same-color neighbour medians, so a
-    // compact same-color cluster stays an outlier. What it calls hot must also stand as far above
-    // the ring's plane, which follows the structure the tiles cannot. A row a task, its worker's
-    // ring taken once for the row's pixels.
-    let rings = PerWorker::new(RingReference::default);
-    let (idxs, (excess, noise)): (Vec<usize>, (Vec<f32>, Vec<f32>)) =
-        par::into_iter(0..size.height)
-            .flat_map_iter(|y| {
-                let mut ring = rings.get();
-                let (stats, cfa_type, bg) = (&stats, &cfa_type, &bg);
-                (y * size.width..(y + 1) * size.width).filter_map(move |i| {
-                    if cancel.is_cancelled() {
-                        return None;
-                    }
-                    let point = size.point_of(i);
-                    let color = cfa_type.slot_at(point);
-                    let ColorStats { median, sigma } = stats[color];
-                    let local = bg.at(color, point);
-                    let noise = sigma.max(local.noise);
-                    let cut = sigma_threshold * noise;
-                    let residual = data[i] - local.sky;
-                    if residual <= median + cut {
-                        return None;
-                    }
-                    match ring.at(RingFrame::of(data), cfa_type, point) {
-                        Some(level) => {
-                            let excess = data[i] - level;
-                            (excess > cut).then_some((i, (excess, noise)))
-                        }
-                        None => Some((i, (residual - median, noise))),
-                    }
-                })
-            })
-            .unzip();
-
-    Cancelled::check(cancel)?;
-    Ok(HotPixels {
-        idxs,
-        excess,
-        noise,
-    }
-    .capped(&cfa_type, size))
-}
 
 fn residual_sigma_floor(image: &CfaImage) -> f32 {
     if let Some(sigma) = image

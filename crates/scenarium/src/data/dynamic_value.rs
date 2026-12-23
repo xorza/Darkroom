@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::custom_type::CustomTypeId;
 use crate::data::data_type::{DataType, Strictness};
+use crate::data::ram_counter::RamCounter;
 use crate::data::ram_usage::RamUsage;
 
 /// A value of a type the library registered, carried between nodes behind an `Arc`. `Any` as a
@@ -18,9 +19,9 @@ use crate::data::ram_usage::RamUsage;
 pub trait CustomValue: Any + Send + Sync + Display {
     fn custom_type_id(&self) -> CustomTypeId;
 
-    fn ram_bytes(&self) -> RamUsage {
-        RamUsage::default()
-    }
+    /// Add the RAM this value holds to `ram`: its own, and what it shares with other values
+    /// through [`RamCounter::share`]. A value of no weight adds nothing.
+    fn count_ram(&self, _ram: &mut RamCounter) {}
 }
 
 impl dyn CustomValue {
@@ -232,11 +233,18 @@ impl DynamicValue {
         }
     }
 
-    pub fn ram_usage(&self) -> RamUsage {
-        match self {
-            Self::Custom(data) => data.ram_bytes(),
-            _ => RamUsage::default(),
+    /// Add the RAM this value holds to `ram`, unless `ram` has met it.
+    pub fn count_ram(&self, ram: &mut RamCounter) {
+        if let Self::Custom(data) = self {
+            ram.share(data, CustomValue::count_ram);
         }
+    }
+
+    /// The RAM this value holds, what it shares with others included.
+    pub fn ram_usage(&self) -> RamUsage {
+        let mut ram = RamCounter::default();
+        self.count_ram(&mut ram);
+        ram.usage()
     }
 }
 
