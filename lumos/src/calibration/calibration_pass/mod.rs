@@ -1,5 +1,7 @@
 //! [`CalibrationPass`]: the masters a frame is calibrated by, applied in one pass.
 
+pub(crate) mod masters_share;
+
 use arrayvec::ArrayVec;
 use common::{Buffer2, par};
 use rayon::prelude::*;

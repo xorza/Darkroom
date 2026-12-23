@@ -50,6 +50,7 @@ impl CosmicRayDetector {
             },
             &image.cfa_type(),
             BG_TILE_SIZE,
+            image.metadata.derived.quantization_sigma().unwrap_or(0.0),
         );
         let edit = image.data_mut_with_gain();
         let bgs = PixelBgs {

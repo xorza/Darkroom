@@ -874,3 +874,23 @@ fn a_kept_detector_cleans_each_frame_as_a_fresh_one_does() {
         );
     }
 }
+
+/// Integers under a noise of a quarter of a step, a pixel in 22 a step off: the MAD of a tile is 0,
+/// and against a noise of nothing every pixel a step up is a hit. The frame's stated quantization floors it, and none is.
+#[test]
+fn a_noise_the_steps_hide_makes_no_hits() {
+    let mut rng = TestRng::new(29);
+    let steps = Buffer2::from_fn((64, 64), |_| {
+        (100.0 + 0.25 * rng.next_gaussian_f32()).round()
+    });
+    let found = |quantization_sigma: Option<f32>| {
+        let mut image = cfa_from_plane(steps.clone(), CfaType::Mono);
+        image
+            .metadata
+            .derived
+            .set_quantization_sigma(quantization_sigma);
+        reject(&mut image, &CosmicRayConfig::default()).unwrap()
+    };
+    assert!(found(None) > 0);
+    assert_eq!(found(Some(QUANTIZATION_SIGMA_PER_STEP)), 0);
+}

@@ -12,6 +12,7 @@ pub(crate) mod demosaic;
 pub(crate) mod mosaic;
 pub(crate) mod mosaic_pattern;
 pub(crate) mod mosaic_plane;
+pub(crate) mod per_color;
 pub(crate) mod xtrans_pattern;
 
 #[cfg(test)]

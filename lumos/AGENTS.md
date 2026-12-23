@@ -146,8 +146,21 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   4669, 2002). A dark-scale fit replaces the exposure ratio where its relative standard error is
   below that ratio's uncertainty — `12 % · max(|ΔT|, 1 °C)` where a temperature compared, a third
   where none did — as PixInsight accepts its scale on a noise criterion
-  ([master frames](https://pixinsight.com/tutorials/master-frames/)). Refused: a pixel count as the
-  gate.
+  ([master frames](https://pixinsight.com/tutorials/master-frames/)). That error is the sandwich
+  form ([White 1980](https://www.jstor.org/stable/1912934)), as a hot pixel's shot noise grows with
+  the excess the fit weighs it by. Refused: a pixel count as the gate; one σ from the residuals'
+  MAD, which understates the error two to four times.
+- **A dark's scale is fitted on its 16 384 brightest hot pixels**, chosen on the dark alone, and
+  each one's level in the dark and in the light is read over the same photosites. Refused: a clip
+  of its own for each, which leaves in the light's level the warm pixels its noise hides and reads
+  the scale up to 4 % low; every hot pixel, fifteen times the work.
+- **A defect is screened on its color's mesh and confirmed on a ring**, a dead pixel as a hot one.
+  Refused: the median of the nearest neighbours, which in two dead columns are dead themselves and
+  vouch for each other.
+- **The masters' share of a light's noise is measured on the light**, by how far its calibrated
+  samples go against the masters', and reported, as a stack of undithered lights keeps it whole.
+  Refused: the spread of a master, which counts the sensor's fixed pattern as noise; a covariance
+  term in the inverse variance, which needs every frame's shift at every pixel.
 - **A master cache keys by what lumos composes**: `MasterKey`, one blake3 digest of the versions
   of the decode and of the master stack, the decode options, the role, each frame's name and
   identity, and the subtracted masters' keys, read before the stack. Refused: an FNV-1a digest of
@@ -188,6 +201,10 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **A background tile reads at most 1024 samples**, its median and MAD to about 3 % and 4 % at one
   σ, which the mesh's spline and median filter average further. Refused: every pixel, four times
   the statistics' cost for a precision no stage downstream resolves.
+- **A mosaic's noise is the 3σ-clipped RMS of its same-color differences**, as Siril takes a FITS
+  image's ([`quantize.c`](https://gitlab.com/free-astro/siril/-/blob/master/src/algos/quantize.c)).
+  Refused: a MAD, which on integers moves in steps of one ADU. A tile keeps its MAD, over the
+  frame's stated quantization σ.
 - **Kept: two separations.** `deblend_min_separation` says which peaks are two stars;
   `duplicate_min_separation` drops the fainter of two stars nearer than it, photutils'
   [`DAOStarFinder`](https://photutils.readthedocs.io/en/stable/api/photutils.detection.DAOStarFinder.html)

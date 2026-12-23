@@ -20,7 +20,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
             b.iter(|| {
                 BgEstimate::estimate(
                     MaskedPlane::from(&pixels),
-                    &config,
+                    config.mesh_params(0.0),
                     &resources.surfaces,
                     &mut resources.bg,
                 )

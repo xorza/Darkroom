@@ -67,6 +67,11 @@ pub struct StackProduct {
     /// neighbouring output pixels (Fruchter & Hook 2002); this plane is each pixel's own variance,
     /// not their covariance.
     ///
+    /// The samples count as independent, and the noise of the masters every light lost alike is not:
+    /// it averages down only where a dither of over a pixel moves it between them, so a stack of
+    /// undithered lights is noisier than this plane states, by the factor
+    /// [`CalibrationReport::masters_share`](crate::CalibrationReport::masters_share) gives.
+    ///
     /// A rejecting mean states the variance of the clipped mean: a clip in a band of σ chooses its
     /// survivors from the data, which costs `1/tv` of their variance as fixed, `tv` a unit normal's
     /// variance truncated to the band, 0.911 at ±2.5σ (Huber, *Robust Statistics*, §3.2). A pixel

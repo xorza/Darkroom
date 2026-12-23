@@ -30,6 +30,7 @@ use crate::calibration::subtractor::Subtractor;
 use crate::frame::capture_conditions::{SensorSetting, SettingsCompared};
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::image_metadata::ImageMetadata;
@@ -174,7 +175,9 @@ impl CalibrationMasters {
             floored_flat_pixels: self.floored_flat_pixels() as u64,
             ..CalibrationReport::default()
         };
+        let mut shares = Vec::new();
         for outcome in outcomes {
+            shares.extend(outcome.masters_share);
             report.unverified_settings += u64::from(!outcome.settings_compared);
             report.filter_differences += u64::from(outcome.filter_differs);
             report.inferred_mono_lights += u64::from(outcome.pattern_inferred);
@@ -200,6 +203,7 @@ impl CalibrationMasters {
                 None => {}
             }
         }
+        report.masters_share = PerColor::mean(&shares);
         report
     }
 
@@ -478,7 +482,7 @@ impl CalibrationMasters {
                     .map_or_else(|| dark.matched_scale(), |scale| scale.factor),
             )
         });
-        CalibrationPass {
+        let pass = CalibrationPass {
             subtracted: [bias_term, dark_term].into_iter().flatten().collect(),
             flat: self
                 .flat
@@ -486,8 +490,8 @@ impl CalibrationMasters {
                 .map(|flat| flat.divisor().data().pixels()),
             imposed: self.imposed.as_ref(),
             saturation: Saturation::Detect,
-        }
-        .apply(image);
+        };
+        pass.apply(image);
         subtraction.record(image);
         if let Some(flat) = &self.flat {
             flat.record(image);
@@ -500,6 +504,7 @@ impl CalibrationMasters {
         if let Some(unmeasured) = &unmeasured {
             image.repair_nulls_within(unmeasured);
         }
+        outcome.masters_share = pass.masters_share(image);
         Ok(outcome)
     }
 
@@ -514,12 +519,12 @@ impl CalibrationMasters {
         let matched = dark.matched.expect("a dark is matched to the light");
         match &self.defect_map {
             Some(defects) => DarkScale::fit(
-                defects.hot(),
+                defects,
                 FitLight {
                     light: image,
                     bias,
                     imposed: self.imposed.as_ref(),
-                    dark_gain: dark.map.gain,
+                    dark: dark.subtracted(1.0),
                 },
                 ExposureRatio::of(matched),
             ),

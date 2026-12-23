@@ -370,16 +370,6 @@ fn score_covariance(&self, data: FitData<'_>, params: &[f64; N], noise: StarNois
 ### Calibration, mosaics and noise
 
 ```rust
-// calibration/defect_map/ring_reference.rs
-/// The level of the ring in the dark and in the light, over the photosites both kept.
-pub(crate) struct PairedLevels { pub(crate) dark: f64, pub(crate) light: f64 }
-impl RingReference {
-    pub(crate) fn paired(&mut self, dark: RingFrame<impl Fn(usize) -> f64>, light: RingFrame<impl Fn(usize) -> f64>,
-                         mask: &BitBuffer2, cfa: &CfaType, pos: USizeVec2) -> Option<PairedLevels>;
-}
-// calibration/defect_map/mod.rs: HotPixels gains, chosen on the dark alone
-/// Positions in `idxs` of the 16 384 of largest excess.
-pub(crate) brightest: Vec<u32>,
 // calibration/cosmic_ray/star_gate.rs
 /// Keeps a seed that has light on every side: a star, not a hit.
 pub(super) struct StarGate<'a> { mosaic: &'a Buffer2<f32>, cfa: CfaType, bgs: PixelBgs<'a> }
@@ -390,7 +380,6 @@ pub(crate) struct StarBalance { gains: [f32; 3], cells: usize }
 impl StarBalance { pub(crate) fn measure(mosaic: &CfaImage) -> Option<Self>; pub(crate) const fn gains(&self) -> [f32; 3]; }
 // image/cfa/demosaic/mod.rs
 impl Demosaic { pub(crate) const fn bound_reach(self) -> usize; }   // 5, 6, 8 px
-// noise/mosaic_sampling.rs: `sigma` is a 3σ-clipped RMS about 0
 ```
 
 ### Drizzle
@@ -679,8 +668,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   [objectSizeStarSelector](https://github.com/lsst/meas_algorithms/blob/main/python/lsst/meas/algorithms/objectSizeStarSelector.py) takes the stars
   for the narrow locus of sizes. Refused: the half-sample mode ([Bickel and Frühwirth](https://arxiv.org/abs/math/0505419)), which the plan
   named: its first interval holds half of the sources, so 100 stars among 150 nebula knots never fill it.
-- **The mosaic's noise is a clipped RMS**, as Siril's (`siril/src/algos/quantize.c:1201`). Refused: a
-  MAD, which on integers moves in steps of one ADU.
 - **A mosaic is balanced by its own stars before a demosaic**, the header's balance second. Refused: the
   header alone, which FITS cameras do not write and a camera's setting changes. Siril does not balance;
   this goes past it.
@@ -709,8 +696,6 @@ can keep it without importing `combine`; `combine` already comes after `registra
   which needs a refusal past 65 535 lights.
 - **A stack ends at `MJD-END`**, which the FITS standard defines beside `DATE-OBS` and which is a sum of numbers. Refused: `DATE-END`,
   which needs a calendar written by hand, as `fits-well` turns a date into a Julian day and not back.
-- **A dark's scale is fitted on its 16 384 brightest hot pixels.** Their error is 0.12 % and the
-  threshold selects them least. Refused: an even stride, three times the scatter; all, fifteen times the work.
 - **Denoise takes one measured ratio for its coarser layers.** Refused: a σ a layer, which counts nebula
   as noise, up to 12 times too high. The rule is this review's own; the shrink is Siril's BiShrink.
 
@@ -731,6 +716,11 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - **The noise scale of a plane is one number for the frame**, from the gain and the demosaic's weights, beside the sky's σ. Refused: a scale in
   `SkyNoise`, which detection thresholds read a pixel at a time, where a pixel's own σ is right.
 
+- **The masters' share is measured, not derived from their frame counts**: the regression of a calibrated light's same-colour differences on
+  the masters' holds their noise and not the sensor's fixed pattern, and works for a master read from a file, which states no count. Refused: a
+  master's own spread, an upper bound that on a sensor with fixed pattern can pass the light's whole noise; `1/n` of a frame's noise, which a cached or
+  imported master does not state. The rule is this review's own.
+
 ### Decisions of `lumos/AGENTS.md` this changes
 
 Each is rewritten there by the batch named.
@@ -738,7 +728,6 @@ Each is rewritten there by the batch named.
 - *The norms' reference is the frame least noisy once normalized*: still the final scale; each light is first fitted to the registration reference (8).
 - *`Combine` is three cases*: `RejectedMean` gains `trails` (10).
 - *`Auto` under SIP*: its orders start at 2, each from the last fit (9).
-- *A dark-scale fit replaces the exposure ratio*: the same rule, its error in the sandwich form (7).
 
 # Outcomes
 
@@ -783,6 +772,12 @@ Each is rewritten there by the batch named.
 - Batch 6, what the measured FWHM costs: 27 ms on a frame that took 63, as a second pass over the bright stars; at equal settings
   the detection takes the same time on a sparse field and 5 to 6 % less on a denser one.
 
+- Batch 7, the paired ring takes one closure that gives a photosite's dark and light or leaves it out, so the light's own unmeasured pixels stay out
+  beside the defects; `brightest` is `DefectMap`'s, derived with its mask wherever the lists are set, as `HotPixels` is plain columns.
+- Batch 7, the floor of a tile's σ is a mesh parameter. In star detection it applies to the planes no matched filter averaged. It stops a σ of 0
+  and leaves the steps between 0.5 and 1.7 ADU.
+- Batch 7, `ColorShares` became `PerColor<T>`, which the masters' share uses too, and the product format is version 6 for its keywords.
+
 ## Declined
 
 None yet.
@@ -792,17 +787,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 7: calibration and mosaic noise
-
-`calibration`, `noise`. Moves master snapshots, and so keys masters anew.
-
-- [ ] `defect_map/mod.rs:457`: dead columns and blocks vouch for each other and are divided by the flat's floor. Screen with `ColorMesh`, confirm with `RingReference`. Tests: columns 1 to 8 wide and blocks to 14 × 14 on mono, Bayer and X-Trans: all found, none else; a hard vignette. On 24 MP: 236 → 36 ms mono, 420 → 84 Bayer, 453 → 83 X-Trans.
-- [ ] `noise/mosaic_sampling.rs:180`: σ moves in steps of 1.05 ADU, so weights are off by up to 3 times. The clipped RMS. Test: σ 1.3, 1.6, 2.3, 3.5 on integers → `√(σ² + 1/12)` within 1.5 %. Tile σ of `ClippedStats` on integer mono frames has the same step: raise it to the quantization σ.
-- [ ] `calibration/dark_scale.rs`: the light's ring keeps warm pixels the dark's drops, so the scale reads 1 to 4 % low. `RingReference::paired`. Test: 20 % hot pixels, truth 1: within 0.01.
-- [ ] `calibration/dark_scale.rs`, `HotPixels::brightest`: fit those alone; the sandwich error. Test: pairs (11, 9), light 20, slope 2 → 0.14213. Today's fit of 240 000 takes 58 ms a light on Bayer and 96 on mono; the shorter one is not measured.
-- [ ] `DefectMap::correct` repairs on one thread. Gather in parallel, then write; the result is the same bits. 240 000 defects: 16 → 3 ms a light.
-- [ ] `CalibrationReport`: the masters' share of a light's variance, a colour; `inverse_variance`'s doc says undithered lights share it.
 
 ## Batch 8: gains from stars, fitted in memory
 

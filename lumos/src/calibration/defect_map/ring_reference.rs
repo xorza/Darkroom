@@ -1,5 +1,5 @@
-//! [`RingReference`]: the dark level a hot-pixel candidate is held to, from the photosites of its
-//! color around it.
+//! [`RingReference`]: the level a defect candidate is held to, from the photosites of its color
+//! around it.
 
 use common::Buffer2;
 
@@ -25,17 +25,20 @@ const CLIP_SIGMAS: f64 = 3.0;
 /// The level at a pixel from a robust plane through the photosites of its color 6 to 8 pixels
 /// around it, in the Chebyshev metric.
 ///
-/// The broad tile mesh is the screen, and this the confirmation: a pixel the mesh calls hot is hot
-/// only if it also stands above this plane. Smooth structure the mesh cannot follow (amp glow
-/// curving faster than its tiles, or rising past the outer tile centres) is a plane at the ring's
-/// scale, which the fit takes in, also at a frame edge where the ring is one-sided and a median
-/// would read the level beside the pixel instead of at it. A defect is a point or a compact
-/// cluster, which the ring passes over. The ring's median level clips the samples first, then a
-/// least-squares plane through those it keeps clips them again, and the plane through what is
-/// left is the level: hot pixels in the ring, a third of it on one side, do not tilt it.
+/// The broad tile mesh is the screen, and this the confirmation: a pixel the mesh calls hot or dead
+/// is one only if it also stands off this plane. Smooth structure the mesh cannot follow (amp glow
+/// or vignetting curving faster than its tiles, or rising past the outer tile centres) is a plane
+/// at the ring's scale, which the fit takes in, also at a frame edge where the ring is one-sided
+/// and a median would read the level beside the pixel instead of at it. A defect is a point, a few
+/// columns or a compact cluster, which the ring passes over. The ring's median level clips the
+/// samples first, then a least-squares plane through those it keeps clips them again, and the plane
+/// through what is left is the level: hot pixels in the ring, a third of it on one side, do not
+/// tilt it.
 #[derive(Debug, Default)]
 pub(crate) struct RingReference {
     samples: Vec<RingSample>,
+    /// The light's samples of [`Self::paired`], in the order of `samples`, which hold the dark's.
+    light: Vec<RingSample>,
     residuals: Vec<f64>,
 }
 
@@ -55,11 +58,50 @@ impl RingFrame<()> {
     }
 }
 
+/// A dark's value and a light's at one photosite, or their levels at one pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DarkLight {
+    pub(crate) dark: f64,
+    pub(crate) light: f64,
+}
+
 /// One photosite of the ring: its offset from the pixel, and its value.
 #[derive(Debug, Clone, Copy)]
 struct RingSample {
     offset: IVec2,
     value: f64,
+}
+
+/// Visit the flat index and the offset of each photosite of the ring around `point` that a frame of
+/// `size` holds and that is of its color under `cfa`.
+fn for_each_site(
+    size: USize2,
+    cfa: &CfaType,
+    point: USizeVec2,
+    mut visit: impl FnMut(usize, IVec2),
+) {
+    let color = cfa.slot_at(point);
+    let reach = RING_OUTER as isize;
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
+            if dx.unsigned_abs().max(dy.unsigned_abs()) < RING_INNER {
+                continue;
+            }
+            let (Some(x), Some(y)) = (
+                point.x.checked_add_signed(dx),
+                point.y.checked_add_signed(dy),
+            ) else {
+                continue;
+            };
+            let at = USizeVec2::new(x, y);
+            if x < size.width && y < size.height && cfa.slot_at(at) == color {
+                let offset = IVec2::from_array(
+                    [dx, dy].map(|d| i32::try_from(d).expect("a ring offset is small")),
+                );
+                visit(size.idx_of(at), offset);
+            }
+        }
+    }
 }
 
 impl RingReference {
@@ -72,70 +114,127 @@ impl RingReference {
         point: USizeVec2,
     ) -> Option<f32> {
         let RingFrame { size, value } = frame;
-        let color = cfa.slot_at(point);
         self.samples.clear();
-        let reach = RING_OUTER as isize;
-        for dy in -reach..=reach {
-            for dx in -reach..=reach {
-                if dx.unsigned_abs().max(dy.unsigned_abs()) < RING_INNER {
-                    continue;
-                }
-                let (Some(x), Some(y)) = (
-                    point.x.checked_add_signed(dx),
-                    point.y.checked_add_signed(dy),
-                ) else {
-                    continue;
-                };
-                let at = USizeVec2::new(x, y);
-                if x < size.width && y < size.height && cfa.slot_at(at) == color {
-                    self.samples.push(RingSample {
-                        offset: IVec2::from_array(
-                            [dx, dy].map(|d| i32::try_from(d).expect("a ring offset is small")),
-                        ),
-                        value: value(size.idx_of(at)),
-                    });
-                }
+        for_each_site(size, cfa, point, |idx, offset| {
+            self.samples.push(RingSample {
+                offset,
+                value: value(idx),
+            });
+        });
+        let fit = RobustPlane::of(&self.samples, &mut self.residuals)?;
+        Some(fit.plane.level as f32)
+    }
+
+    /// The levels of a dark and of a light at `point`, each the plane of the same photosites: those
+    /// `frame` gives a value, that both the dark's clip and then the light's keep. `None` as
+    /// [`Self::at`].
+    ///
+    /// The two levels are of one set of photosites because a warm pixel stands clear of a dark's
+    /// noise and inside a light's, several times wider: clipped each on its own, it would raise the
+    /// light's level alone.
+    pub(crate) fn paired(
+        &mut self,
+        frame: RingFrame<impl Fn(usize) -> Option<DarkLight>>,
+        cfa: &CfaType,
+        point: USizeVec2,
+    ) -> Option<DarkLight> {
+        let RingFrame { size, value } = frame;
+        self.samples.clear();
+        self.light.clear();
+        for_each_site(size, cfa, point, |idx, offset| {
+            if let Some(DarkLight { dark, light }) = value(idx) {
+                self.samples.push(RingSample {
+                    offset,
+                    value: dark,
+                });
+                self.light.push(RingSample {
+                    offset,
+                    value: light,
+                });
+            }
+        });
+        let dark = RobustPlane::of(&self.samples, &mut self.residuals)?;
+        let mut kept = 0;
+        for i in 0..self.samples.len() {
+            let sample = self.samples[i];
+            if dark.keeps(sample) {
+                self.samples[kept] = sample;
+                self.light[kept] = self.light[i];
+                kept += 1;
             }
         }
-        if self.samples.len() < MIN_RING_SAMPLES {
+        self.samples.truncate(kept);
+        self.light.truncate(kept);
+        let light = RobustPlane::of(&self.light, &mut self.residuals)?;
+        let mut moments = PlaneMoments::default();
+        for (&dark, &sample) in self.samples.iter().zip(&self.light) {
+            if light.keeps(sample) {
+                moments.add(dark.offset, dark.value);
+            }
+        }
+        Some(DarkLight {
+            dark: moments.plane()?.level,
+            light: light.plane.level,
+        })
+    }
+}
+
+/// The robust plane through a ring's samples, and the clip that chose the samples it is fitted on.
+#[derive(Debug, Clone, Copy)]
+struct RobustPlane {
+    plane: Plane,
+    /// The plane the clip took its residuals from.
+    about: Plane,
+    clip: Clip,
+}
+
+impl RobustPlane {
+    /// `None` for fewer than [`MIN_RING_SAMPLES`], or when those kept fix no plane.
+    fn of(samples: &[RingSample], residuals: &mut Vec<f64>) -> Option<Self> {
+        if samples.len() < MIN_RING_SAMPLES {
             return None;
         }
         // Robust from the start: the ring's median level clips what a third of the ring could tilt
         // a least-squares plane toward, and the plane through what is left clips again.
-        let mut plane = Plane {
-            level: median_of(
-                &mut self.residuals,
-                self.samples.iter().map(|sample| sample.value),
-            ),
+        residuals.clear();
+        residuals.extend(samples.iter().map(|sample| sample.value));
+        let level = Plane {
+            level: statistics::median_mut(residuals),
             slope: DVec2::ZERO,
         };
-        for _ in 0..2 {
-            let cut = self.clip_cut(plane);
-            let mut moments = PlaneMoments::default();
-            for sample in &self.samples {
-                if (sample.value - plane.at(sample.offset) - cut.centre).abs() <= cut.reach {
-                    moments.add(sample.offset, sample.value);
-                }
-            }
-            plane = moments.plane()?;
-        }
-        Some(plane.level as f32)
+        let first = Self::refitted(level, samples, residuals)?;
+        Self::refitted(first.plane, samples, residuals)
     }
 
-    /// The clip about `plane`: the median of the samples' residuals from it, and [`CLIP_SIGMAS`]
-    /// of their σ from the MAD.
-    fn clip_cut(&mut self, plane: Plane) -> Clip {
-        self.residuals.clear();
-        self.residuals.extend(
-            self.samples
+    /// The least-squares plane through the `samples` that a clip about the plane `about` keeps.
+    fn refitted(about: Plane, samples: &[RingSample], residuals: &mut Vec<f64>) -> Option<Self> {
+        residuals.clear();
+        residuals.extend(
+            samples
                 .iter()
-                .map(|sample| sample.value - plane.at(sample.offset)),
+                .map(|sample| sample.value - about.at(sample.offset)),
         );
-        let residual = MedianMad::of_mut(&mut self.residuals);
-        Clip {
-            centre: residual.median,
-            reach: CLIP_SIGMAS * residual.sigma(),
+        let residual = MedianMad::of_mut(residuals);
+        let mut fit = Self {
+            plane: about,
+            about,
+            clip: Clip {
+                centre: residual.median,
+                reach: CLIP_SIGMAS * residual.sigma(),
+            },
+        };
+        let mut moments = PlaneMoments::default();
+        for &sample in samples {
+            if fit.keeps(sample) {
+                moments.add(sample.offset, sample.value);
+            }
         }
+        fit.plane = moments.plane()?;
+        Some(fit)
+    }
+
+    fn keeps(&self, sample: RingSample) -> bool {
+        (sample.value - self.about.at(sample.offset) - self.clip.centre).abs() <= self.clip.reach
     }
 }
 
@@ -144,10 +243,4 @@ impl RingReference {
 struct Clip {
     centre: f64,
     reach: f64,
-}
-
-fn median_of(scratch: &mut Vec<f64>, values: impl Iterator<Item = f64>) -> f64 {
-    scratch.clear();
-    scratch.extend(values);
-    statistics::median_mut(scratch)
 }

@@ -2,6 +2,8 @@ use super::*;
 use crate::bit_buffer2::BitBuffer2;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::internals::test_rng::TestRng;
+use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use common::USize2;
 
 /// An RGGB mosaic of 128 × 128 with red at 1/8 + x/1024, green at 1/4 and blue at 3/8: each
@@ -19,7 +21,7 @@ fn each_color_reads_its_own_level() {
         1 => 0.25,
         _ => 0.375,
     });
-    let mesh = ColorMesh::measure(MaskedPlane::from(&pixels), &cfa, 64);
+    let mesh = ColorMesh::measure(MaskedPlane::from(&pixels), &cfa, 64, 0.0);
     for pos in [
         USizeVec2::new(31, 31),
         USizeVec2::new(64, 10),
@@ -57,7 +59,7 @@ fn a_mostly_masked_tile_takes_its_neighbours_sky() {
         pixels: &pixels,
         mask: Some(&mask),
     };
-    let mesh = ColorMesh::measure(masked, &cfa, 64);
+    let mesh = ColorMesh::measure(masked, &cfa, 64, 0.0);
     for color in 0..3 {
         assert_eq!(
             mesh.at(color, USizeVec2::new(31, 31)).sky,
@@ -75,6 +77,7 @@ fn a_mostly_masked_tile_takes_its_neighbours_sky() {
         },
         &cfa,
         64,
+        0.0,
     );
     for color in 0..3 {
         assert_eq!(
@@ -83,4 +86,24 @@ fn a_mostly_masked_tile_takes_its_neighbours_sky() {
             "color {color}"
         );
     }
+}
+
+/// A frame of integers under a noise of half a step: most samples are the level, so the MAD and
+/// with it every tile's noise is 0, and the floor stands in. A noise of 4 steps the floor leaves as
+/// it is.
+#[test]
+fn a_noise_the_steps_hide_reads_the_floor() {
+    let floor = QUANTIZATION_SIGMA_PER_STEP;
+    let measured = |noise: f32, floor: f32| {
+        let mut rng = TestRng::new(3);
+        let pixels = Buffer2::from_fn((128, 128), |_| {
+            (100.0 + noise * rng.next_gaussian_f32()).round()
+        });
+        ColorMesh::measure(MaskedPlane::from(&pixels), &CfaType::Mono, 64, floor)
+            .at(0, USizeVec2::new(40, 70))
+    };
+    assert_eq!(measured(0.5, 0.0).noise, 0.0);
+    assert_eq!(measured(0.5, floor).noise, floor);
+    assert_eq!(measured(0.5, floor).sky, 100.0);
+    assert_eq!(measured(4.0, floor), measured(4.0, 0.0));
 }

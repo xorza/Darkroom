@@ -79,8 +79,8 @@ fn dropped_warning<P: AsRef<Path>>(result: &AlignStackResult, lights: &[P]) -> O
 }
 
 /// A warning for each thing the calibration of `count` lights could not check, or did in a weaker
-/// form than asked. A dark scaled by a fit on its hot pixels is neither, and neither is a light
-/// taken as mono, which [`inferred_mono`] states.
+/// form than asked. A dark scaled by a fit on its hot pixels is neither, and neither is the masters'
+/// share of the noise, a measurement, or a light taken as mono, which [`inferred_mono`] states.
 fn calibration_warnings(report: &CalibrationReport, count: usize) -> Vec<String> {
     let CalibrationReport {
         unverified_dark_exposures,
@@ -95,6 +95,7 @@ fn calibration_warnings(report: &CalibrationReport, count: usize) -> Vec<String>
         fitted_dark_scales: _,
         flat_dark,
         floored_flat_pixels,
+        masters_share: _,
     } = *report;
     let lights = [
         (
@@ -350,6 +351,7 @@ mod tests {
                 temperature_difference: None,
             }),
             floored_flat_pixels: 9,
+            masters_share: None,
         };
         assert_eq!(
             calibration_warnings(&report, 10),

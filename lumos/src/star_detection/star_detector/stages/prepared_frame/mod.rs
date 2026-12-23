@@ -49,6 +49,8 @@ pub(crate) struct PreparedFrame {
     sources: Option<Pooled<BitBuffer2>>,
     /// The 3×3 median for a demosaiced frame, applied first to its detection plane.
     prefilter: Prefilter,
+    /// The σ of `measure`'s quantization, 0 where the frame states none.
+    quantization_sigma: f32,
 }
 
 impl PreparedFrame {
@@ -74,6 +76,11 @@ impl PreparedFrame {
                 mask
             });
 
+        // A mix of channels averages their steps, which leaves a finer one that nothing states.
+        let quantization_sigma = match mix {
+            None => image.metadata.derived.quantization_sigma().unwrap_or(0.0),
+            Some(_) => 0.0,
+        };
         let refined = RefinedBg::measure(
             &plane,
             PlaneSpec {
@@ -84,6 +91,7 @@ impl PreparedFrame {
                     .map(|mode| config.fwhm.filter_at(mode.seed())),
                 mask: no_data.as_deref(),
                 bg: &config.bg,
+                quantization_sigma,
             },
             resources,
         );
@@ -112,6 +120,7 @@ impl PreparedFrame {
             no_data,
             sources: refined.sources,
             prefilter,
+            quantization_sigma,
         }
     }
 
@@ -149,6 +158,7 @@ impl PreparedFrame {
                 matched: fwhm.map(|fwhm| config.fwhm.filter_at(fwhm)),
                 mask: self.sources.as_deref().or(self.no_data.as_deref()),
                 bg: &config.bg,
+                quantization_sigma: self.quantization_sigma,
             },
             resources,
         )
@@ -169,6 +179,7 @@ impl PreparedFrame {
                 matched: fwhm.map(|fwhm| config.fwhm.filter_at(fwhm)),
                 mask: sources.as_deref().or(self.no_data.as_deref()),
                 bg: &config.bg,
+                quantization_sigma: self.quantization_sigma,
             },
             resources,
         )

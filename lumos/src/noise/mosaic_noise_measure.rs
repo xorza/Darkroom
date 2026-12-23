@@ -42,7 +42,7 @@ impl<'a> MosaicNoiseMeasure<'a> {
     pub(crate) fn heap_bytes(size: USize2, mosaic: Mosaic) -> usize {
         let sampling = MosaicSampling {
             size,
-            mosaic,
+            cfa: mosaic.into(),
             excluded: |_| false,
             per_color: MAX_STATISTIC_SAMPLES,
         };
@@ -60,7 +60,7 @@ impl<'a> MosaicNoiseMeasure<'a> {
         } = self;
         let sampling = MosaicSampling {
             size: plane.size(),
-            mosaic,
+            cfa: mosaic.into(),
             excluded: |idx| flags.is_some_and(|flags| flags.is_flagged(idx)),
             per_color: MAX_STATISTIC_SAMPLES,
         };
@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(
             MosaicSampling {
                 size: USize2::new(8, 4),
-                mosaic: rggb,
+                cfa: rggb.into(),
                 excluded: |_| false,
                 per_color: MAX_STATISTIC_SAMPLES,
             }
@@ -138,7 +138,7 @@ mod tests {
         let mosaic = Buffer2::from_fn((64, 64), |at| levels[rggb.slot_at(at)]);
         let sampling = MosaicSampling {
             size,
-            mosaic: rggb,
+            cfa: rggb.into(),
             excluded: |_| false,
             per_color: 682,
         };

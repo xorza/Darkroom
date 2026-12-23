@@ -3,6 +3,7 @@
 
 use fits_well::header::{Header, Keyword};
 
+use crate::image::cfa::per_color::PerColor;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::metadata::dark_comparison_keywords::DarkComparisonKeywords;
@@ -81,6 +82,10 @@ const CALIBRATION_COUNTS: [Field<CalibrationReport, u64>; 11] = [
     }),
 ];
 
+/// The prefix of the masters' share's keywords, the color slot after it: one for a mono sensor,
+/// three for a mosaic, none for lights the masters took nothing from.
+const MASTERS_SHARE: Keyword = Keyword::new("LUMMSHR");
+
 /// The drizzle group's counts, by their keywords: present for a drizzle alone.
 const DRIZZLE_COUNTS: [Field<DrizzleReport, u64>; 1] = [(Keyword::new("LUMUNCP"), |report| {
     &mut report.unconverged_points
@@ -109,6 +114,14 @@ pub(super) fn write(header: &mut Header, report: &RunReport) -> fits_well::Resul
     if let Some(mut calibration) = calibration {
         write_counts(header, &mut calibration, &CALIBRATION_COUNTS)?;
         DarkComparisonKeywords::FLAT_DARK.write(header, calibration.flat_dark)?;
+        let shares = calibration.masters_share.as_ref();
+        for (slot, &share) in shares
+            .map_or(&[][..], PerColor::as_slice)
+            .iter()
+            .enumerate()
+        {
+            header.set(MASTERS_SHARE.indexed(slot)?, f64::from(share))?;
+        }
     }
     if let Some(mut drizzle) = drizzle {
         write_counts(header, &mut drizzle, &DRIZZLE_COUNTS)?;
@@ -139,17 +152,44 @@ pub(super) fn read(header: &Header) -> Result<RunReport, FitsLoadError> {
         .get_integer(PLANNED_PEAK)?
         .map(|value| non_negative(PLANNED_PEAK, value))
         .transpose()?;
-    let calibration =
-        read_counts(header, &CALIBRATION_COUNTS)?.map(|calibration| CalibrationReport {
-            flat_dark: DarkComparisonKeywords::FLAT_DARK.read(header),
-            ..calibration
-        });
+    let calibration = read_counts(header, &CALIBRATION_COUNTS)?
+        .map(|calibration| -> Result<_, FitsLoadError> {
+            Ok(CalibrationReport {
+                flat_dark: DarkComparisonKeywords::FLAT_DARK.read(header),
+                masters_share: masters_share(header)?,
+                ..calibration
+            })
+        })
+        .transpose()?;
     Ok(RunReport {
         combine,
         memory,
         calibration,
         drizzle: read_counts(header, &DRIZZLE_COUNTS)?,
     })
+}
+
+/// The masters' share `header` states, refused when it is no share or when one color of three has
+/// none.
+fn masters_share(header: &Header) -> Result<Option<PerColor<f32>>, FitsLoadError> {
+    let mut shares = [None; 3];
+    for (slot, share) in shares.iter_mut().enumerate() {
+        let keyword = MASTERS_SHARE.indexed(slot)?;
+        *share = header.get_real(keyword)?.map(|value| value as f32);
+        if share.is_some_and(|share| !(0.0..=1.0).contains(&share)) {
+            return Err(out_of_range(keyword));
+        }
+    }
+    match shares {
+        [None, None, None] => Ok(None),
+        [Some(share), None, None] => Ok(Some(PerColor::Mono(share))),
+        [Some(red), Some(green), Some(blue)] => Ok(Some(PerColor::Mosaic([red, green, blue]))),
+        shares => {
+            let absent = shares.iter().position(Option::is_none);
+            let slot = absent.expect("the three stated are matched above");
+            Err(missing(MASTERS_SHARE.indexed(slot)?))
+        }
+    }
 }
 
 fn write_counts<R>(
@@ -203,10 +243,12 @@ fn count(header: &Header, keyword: Keyword) -> Result<u64, FitsLoadError> {
 
 /// `value`, the integer `keyword` states, as a count: refused when negative.
 fn non_negative(keyword: Keyword, value: i64) -> Result<u64, FitsLoadError> {
-    u64::try_from(value).map_err(|_| {
-        FitsLoadError::from(FitsRefusal::KeywordOutOfRange {
-            keyword: keyword.to_string(),
-        })
+    u64::try_from(value).map_err(|_| out_of_range(keyword))
+}
+
+fn out_of_range(keyword: Keyword) -> FitsLoadError {
+    FitsLoadError::from(FitsRefusal::KeywordOutOfRange {
+        keyword: keyword.to_string(),
     })
 }
 

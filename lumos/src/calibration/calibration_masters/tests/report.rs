@@ -3,6 +3,7 @@
 use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
 use crate::calibration::dark_scale::{DarkScale, DarkScaleSource};
+use crate::image::cfa::per_color::PerColor;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
@@ -27,7 +28,8 @@ fn compared(
 /// fit, and one whose dark was scaled by 1, which is no scaling. The report counts each fact
 /// once per light that met it, two lights taken as mono and one patternless master among them,
 /// and carries the bundle's floored flat pixels and flat-dark
-/// comparison, here none.
+/// comparison, here none. The masters' share is the mean over the two lights that state one:
+/// (0.25 + 0.75)/2 and (0.5 + 0.25)/2.
 #[test]
 fn the_report_counts_what_calibration_could_not_check() {
     let sensor = Some(TemperatureSource::Sensor);
@@ -48,6 +50,7 @@ fn the_report_counts_what_calibration_could_not_check() {
             filter_differs: false,
             pattern_inferred: true,
             patternless_master: false,
+            masters_share: Some(PerColor::Mosaic([0.25, 0.5, 0.0])),
         },
         CalibrationOutcome {
             dark: DarkOutcome::AsIs(compared(true, Some(TemperatureSource::Camera), None)),
@@ -55,6 +58,7 @@ fn the_report_counts_what_calibration_could_not_check() {
             filter_differs: true,
             pattern_inferred: true,
             patternless_master: true,
+            masters_share: Some(PerColor::Mosaic([0.75, 0.25, 0.0])),
         },
         CalibrationOutcome {
             dark: DarkOutcome::Scaled {
@@ -79,6 +83,7 @@ fn the_report_counts_what_calibration_could_not_check() {
             filter_differs: false,
             pattern_inferred: false,
             patternless_master: false,
+            masters_share: None,
         },
         CalibrationOutcome {
             dark: DarkOutcome::Scaled {
@@ -92,6 +97,7 @@ fn the_report_counts_what_calibration_could_not_check() {
             filter_differs: false,
             pattern_inferred: false,
             patternless_master: false,
+            masters_share: None,
         },
     ];
     assert_eq!(
@@ -109,6 +115,7 @@ fn the_report_counts_what_calibration_could_not_check() {
             fitted_dark_scales: 1,
             flat_dark: None,
             floored_flat_pixels: 0,
+            masters_share: Some(PerColor::Mosaic([0.5, 0.375, 0.0])),
         }
     );
 }

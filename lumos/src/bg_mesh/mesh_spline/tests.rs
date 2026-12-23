@@ -10,6 +10,7 @@ const PARAMS: MeshParams = MeshParams {
     tile_size: 32,
     sigma_clip_max_iterations: 2,
     median_filter: MedianFilter::Apply,
+    noise_floor: 0.0,
 };
 
 /// The y spline's second derivatives through the mesh: four tile rows of skies `k²·c` (c = 1/64)

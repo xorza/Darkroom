@@ -27,6 +27,7 @@ fn frame(size: USize2, seed: u64) -> (Buffer2<f32>, MeshSurface) {
             tile_size: 16,
             sigma_clip_max_iterations: 2,
             median_filter: MedianFilter::Apply,
+            noise_floor: 0.0,
         },
     );
     let mut sky = MeshSurface::default();

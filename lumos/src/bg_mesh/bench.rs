@@ -25,6 +25,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                 mask: None,
                 color: None,
                 sigma_clip_max_iterations: config.sigma_clip_max_iterations,
+                noise_floor: 0.0,
             };
             let mut scratch = TileScratch::default();
             b.iter(|| TileStats::compute(&input, tile, &mut scratch));

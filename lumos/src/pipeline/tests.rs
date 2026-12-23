@@ -23,6 +23,7 @@ use crate::combine::stack_config::weighting::Weighting;
 use crate::frame_store::decode_cache::DecodeCache;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::error::FrameDimensionMismatch;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::error::AdmissionError;
@@ -1249,6 +1250,7 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
             Some(CalibrationReport {
                 unverified_settings: paths.len() as u64,
                 inferred_mono_lights: paths.len() as u64,
+                masters_share: Some(PerColor::Mono(0.0)),
                 ..CalibrationReport::default()
             }),
             "{label}"

@@ -1,5 +1,6 @@
 //! [`RunReport`]: what a run decided without failing, so that no decision is silent.
 
+use crate::image::cfa::per_color::PerColor;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::metadata::dark_comparison::DarkComparison;
 
@@ -90,6 +91,12 @@ pub struct CalibrationReport {
     /// Photosites the flat's floor raised, corrected by less than their vignetting asks in every
     /// light.
     pub floored_flat_pixels: u64,
+    /// The share of a light's background noise variance, of each color, that the masters brought,
+    /// the mean over the lights; `None` when they took nothing from any. The lights hold that noise
+    /// alike, so a stack of `n` equal lights that were not dithered has `1 + (n − 1)·share` times
+    /// the variance its inverse variance states, and one dithered by over a pixel has the one
+    /// stated. More master frames lower it.
+    pub masters_share: Option<PerColor<f32>>,
 }
 
 /// What drizzling the frames could not place.

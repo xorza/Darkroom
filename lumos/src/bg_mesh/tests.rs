@@ -10,6 +10,7 @@ const fn params(tile_size: usize) -> MeshParams {
         tile_size,
         sigma_clip_max_iterations: TEST_SIGMA_CLIP_ITERATIONS,
         median_filter: MedianFilter::Apply,
+        noise_floor: 0.0,
     }
 }
 

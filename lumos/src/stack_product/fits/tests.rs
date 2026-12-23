@@ -7,6 +7,7 @@ use imaginarium::PlanarImage;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
@@ -127,6 +128,7 @@ fn rgb_product() -> StackProduct {
                     }),
                 }),
                 floored_flat_pixels: 8,
+                masters_share: Some(PerColor::Mosaic([0.125, 0.1, 0.0])),
             }),
             drizzle: Some(DrizzleReport {
                 unconverged_points: 13,
@@ -284,11 +286,18 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
         inverse_variance: None,
         dispersion: None,
         cfa_type: Some(cfa_type),
-        report: RunReport::default(),
+        report: RunReport {
+            calibration: Some(CalibrationReport {
+                masters_share: Some(PerColor::Mono(0.1)),
+                ..CalibrationReport::default()
+            }),
+            ..RunReport::default()
+        },
     };
     written.write_fits(&path).unwrap();
     let read = StackProduct::read_fits(&path, &LoadCtx::default()).unwrap();
     assert_eq!(read.cfa_type, Some(cfa_type));
+    assert_eq!(read.report, written.report);
     assert!(matches!(read.coverage, Some(Coverage::Full)));
     assert_map_eq(
         read.weight.as_ref().map(|weight| &weight.map),
@@ -297,7 +306,6 @@ fn a_mosaic_product_keeps_its_pattern_and_its_full_coverage() {
     );
     assert!(read.inverse_variance.is_none() && read.dispersion.is_none());
     assert_eq!(bits(read.image.channel(0)), bits(written.image.channel(0)));
-    assert_eq!(read.report, RunReport::default());
     let bytes = fs::read(&path).unwrap();
     let file = FitsReader::from_bytes(&bytes).unwrap();
     assert_eq!(file.hdus().len(), 2, "the primary and WEIGHT");
@@ -396,13 +404,13 @@ fn a_product_edited_out_of_its_format_is_refused() {
             "another product version",
             Box::new(|idx, header, _| {
                 if idx == 0 {
-                    header.set("LUMPRODV", 6).unwrap();
+                    header.set("LUMPRODV", 5).unwrap();
                 }
                 true
             }),
             Refused::from(ProductRefusal::Version {
-                version: 6,
-                expected: 5,
+                version: 5,
+                expected: 6,
             }),
         ),
         (
@@ -473,6 +481,30 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(FitsRefusal::MissingKeyword {
                 keyword: "LUMSCDK".to_owned(),
+            }),
+        ),
+        (
+            "the masters' share of two colors in three",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.remove("LUMMSHR1").unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::MissingKeyword {
+                keyword: "LUMMSHR1".to_owned(),
+            }),
+        ),
+        (
+            "a masters' share past the whole",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.set("LUMMSHR2", 1.5).unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::KeywordOutOfRange {
+                keyword: "LUMMSHR2".to_owned(),
             }),
         ),
         (

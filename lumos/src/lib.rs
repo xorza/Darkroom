@@ -74,6 +74,7 @@ pub use image::cfa::cfa_type::CfaType;
 pub use image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 pub use image::cfa::mosaic::Mosaic;
 pub use image::cfa::mosaic_plane::MosaicPlane;
+pub use image::cfa::per_color::PerColor;
 pub use image::cfa::xtrans_pattern::XTransPattern;
 pub use image::error::{FrameDescError, FrameDimensionMismatch, XTransPatternError};
 pub use image::flags::flag_counts::FlagCounts;
@@ -215,7 +216,7 @@ pub use calibration::calibration_set::CalibrationSet;
 pub use calibration::cosmic_ray::cosmic_ray_config::{CosmicRayConfig, NoiseEstimation};
 pub use calibration::cosmic_ray::error::CosmicRayError;
 pub use calibration::dark_scale::{DarkScale, DarkScaleSource};
-pub use calibration::defect_map::defect_summary::{ColorDefects, ColorShares, DefectSummary};
+pub use calibration::defect_map::defect_summary::{ColorDefects, DefectSummary};
 pub use calibration::defect_map::sigma_threshold::SigmaThreshold;
 pub use calibration::error::{
     CalibrationError, MasterBuildError, MasterMismatch, MasterStackError, SubtractionError,

@@ -44,7 +44,14 @@ struct Span {
 }
 
 impl ColorMesh {
-    pub(crate) fn measure(plane: MaskedPlane<'_>, cfa: &CfaType, tile_size: usize) -> Self {
+    /// The meshes of `plane` in tiles of `tile_size`, no tile's noise under `noise_floor`
+    /// ([`MeshParams::noise_floor`]).
+    pub(crate) fn measure(
+        plane: MaskedPlane<'_>,
+        cfa: &CfaType,
+        tile_size: usize,
+        noise_floor: f32,
+    ) -> Self {
         let MaskedPlane {
             pixels,
             mask: excluded,
@@ -54,6 +61,7 @@ impl ColorMesh {
             tile_size,
             sigma_clip_max_iterations: DEFAULT_SIGMA_CLIP_MAX_ITERATIONS,
             median_filter: MedianFilter::Apply,
+            noise_floor,
         };
         let mut colors = ArrayVec::new();
         let mut x = Vec::new();

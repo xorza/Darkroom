@@ -68,12 +68,13 @@ impl Default for BgConfig {
 
 impl BgConfig {
     /// The mesh the detector's sky and noise are measured on: these tiles and clip passes, each
-    /// tile the median of its neighbourhood.
-    pub(crate) const fn mesh_params(&self) -> MeshParams {
+    /// tile the median of its neighbourhood and none under `noise_floor`.
+    pub(crate) const fn mesh_params(&self, noise_floor: f32) -> MeshParams {
         MeshParams {
             tile_size: self.tile_size,
             sigma_clip_max_iterations: self.sigma_clip_max_iterations,
             median_filter: MedianFilter::Apply,
+            noise_floor,
         }
     }
 

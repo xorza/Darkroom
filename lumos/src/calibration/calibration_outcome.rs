@@ -1,6 +1,7 @@
 //! [`CalibrationOutcome`]: what calibrating one light checked, and what it could not.
 
 use crate::calibration::dark_scale::DarkScale;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::metadata::dark_comparison::DarkComparison;
 
 /// What calibrating one light compared, and what it scaled.
@@ -18,6 +19,9 @@ pub struct CalibrationOutcome {
     /// Whether the light is a mosaic and its bias or dark is of files that name no pattern, taken
     /// as of the light's sensor.
     pub patternless_master: bool,
+    /// The share of the light's background noise variance, of each color, that the masters brought
+    /// into it; `None` for a light nothing was subtracted from or divided by.
+    pub masters_share: Option<PerColor<f32>>,
 }
 
 /// What became of a light's dark: what it was compared to the light on (the record the light's

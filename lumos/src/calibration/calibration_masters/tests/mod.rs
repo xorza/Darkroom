@@ -23,7 +23,6 @@ use crate::calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::dark_scale::{DarkScale, DarkScaleSource};
 use crate::calibration::defect_map::defect_summary::ColorDefects;
-use crate::calibration::defect_map::defect_summary::ColorShares;
 use crate::calibration::defect_map::defect_summary::DefectSummary;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::defect_map::{DefectMap, HotPixels};
@@ -48,6 +47,7 @@ use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
@@ -1436,8 +1436,8 @@ fn ram_bytes_sums_present_frames_and_defects() {
     assert_eq!(dark.ram_bytes(), 10 * 8 * 4);
 
     // The mask's rows pad to 128 bits, so a 10-wide row is two words: 8 rows × 2 × 8 B = 128 B, all
-    // of an empty map. Three indices add 3 × 8 B, and the two hot pixels' excess and noise
-    // 2 × 2 × 4 B.
+    // of an empty map. Three indices add 3 × 8 B, the two hot pixels' excess and noise 2 × 2 × 4 B,
+    // and their two places among the brightest 2 × 8 B.
     let mask_bytes = 8 * 2 * size_of::<u64>();
     assert_eq!(DefectMap::new(USize2::new(10, 8)).ram_bytes(), mask_bytes);
     let defects = DefectMap::from_lists(
@@ -1450,7 +1450,7 @@ fn ram_bytes_sums_present_frames_and_defects() {
         vec![7],
     )
     .unwrap();
-    let list_bytes = 3 * size_of::<usize>() + 2 * 2 * size_of::<f32>();
+    let list_bytes = (3 + 2) * size_of::<usize>() + 2 * 2 * size_of::<f32>();
     assert_eq!(defects.ram_bytes(), list_bytes + mask_bytes);
 
     let masters = CalibrationMasters {
@@ -1477,7 +1477,7 @@ fn ram_bytes_sums_present_frames_and_defects() {
             cold_pixels: 1,
             defective_pixels: 3,
             pixels: 80,
-            colors: ColorShares::Mono(ColorDefects {
+            colors: PerColor::Mono(ColorDefects {
                 hot: 2,
                 cold: 1,
                 defective: 3,
@@ -1643,6 +1643,7 @@ fn an_offset_is_never_divided_by_the_flat() {
         masters.calibrate(&mut removed),
         Ok(CalibrationOutcome {
             settings_compared: true,
+            masters_share: Some(PerColor::Mono(0.0)),
             ..CalibrationOutcome::default()
         })
     );
@@ -1844,6 +1845,7 @@ fn a_dark_is_matched_to_the_light() {
                 comparison: sensor_compared(None),
                 scale: ratio(2.5)
             },
+            masters_share: Some(PerColor::Mono(0.0)),
             ..CalibrationOutcome::default()
         })
     );
@@ -1858,6 +1860,7 @@ fn a_dark_is_matched_to_the_light() {
                     comparison: sensor_compared(None),
                     scale: ratio(1.0)
                 },
+                masters_share: Some(PerColor::Mono(0.0)),
                 ..CalibrationOutcome::default()
             })
         );
@@ -1875,6 +1878,7 @@ fn a_dark_is_matched_to_the_light() {
                 })),
                 scale: ratio(1.0)
             },
+            masters_share: Some(PerColor::Mono(0.0)),
             ..CalibrationOutcome::default()
         })
     );
@@ -1915,6 +1919,7 @@ fn a_dark_is_matched_to_the_light() {
                     comparison: compared,
                     scale: ratio(1.0)
                 },
+                masters_share: Some(PerColor::Mono(0.0)),
                 ..CalibrationOutcome::default()
             })
         );
@@ -1944,6 +1949,7 @@ fn a_dark_is_matched_to_the_light() {
                     comparison: sensor_compared(None),
                     scale: ratio(2.5)
                 },
+                masters_share: Some(PerColor::Mono(0.0)),
                 ..CalibrationOutcome::default()
             })
         );

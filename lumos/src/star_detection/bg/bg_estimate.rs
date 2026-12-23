@@ -4,12 +4,12 @@ use common::{Buffer2, par};
 use rayon::prelude::*;
 
 use crate::bg_mesh::mesh_surface::MeshSurface;
+use crate::bg_mesh::mesh_workspace::MeshParams;
 use crate::bg_mesh::tile_stats::TileComponent;
 use crate::image::masked_plane::MaskedPlane;
 use crate::scratch_pool::{Pooled, ScratchPool};
 use crate::star_detection::bg::sky_noise::{MeshReaders, SkyNoise};
 use crate::star_detection::bg::workspace::BgWorkspace;
-use crate::star_detection::star_detection_config::bg_config::BgConfig;
 
 /// Per-pixel background and noise estimates for an image, each read a row at a time.
 #[derive(Debug)]
@@ -22,14 +22,12 @@ impl BgEstimate {
     /// Estimate background and noise for the plane, leaving out the pixels its mask sets.
     pub(crate) fn estimate(
         plane: MaskedPlane<'_>,
-        config: &BgConfig,
+        mesh: MeshParams,
         surfaces: &ScratchPool<MeshSurface>,
         workspace: &mut BgWorkspace,
     ) -> Self {
         let MaskedPlane { pixels, mask } = plane;
-        let mesh = workspace
-            .mesh
-            .measure(pixels, mask, None, config.mesh_params());
+        let mesh = workspace.mesh.measure(pixels, mask, None, mesh);
         let mut bg = surfaces.acquire();
         workspace.spline.solve(mesh, TileComponent::Sky, &mut bg);
         let sky = SkyNoise::of_mesh(

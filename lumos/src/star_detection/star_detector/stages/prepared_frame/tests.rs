@@ -8,6 +8,7 @@ use crate::image::metadata::image_provenance::{
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::internals::images::mono_image;
 use crate::internals::test_rng::TestRng;
+use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use crate::star_detection::star_detector::stages::detect::DetectionInput;
 use crate::star_detection::star_detector::stages::prepared_frame::*;
 use common::USize2;
@@ -638,4 +639,33 @@ fn only_stars_the_filter_may_keep_are_fitted() {
     }
     assert!(kept > 20, "{kept}");
     assert!(unfitted > 20, "{unfitted}");
+}
+
+/// The σ of a frame's quantization floors the noise of its unfiltered planes: integers under a
+/// noise of half a step have a MAD of 0, which would leave the threshold on the sky. A matched
+/// filter averages the steps, so its plane reads its own noise, the same with the σ stated or not.
+#[test]
+fn a_frames_quantization_floors_its_unfiltered_noise() {
+    let size = USize2::new(128, 128);
+    let mut rng = TestRng::new(17);
+    let steps: Vec<f32> = (0..size.pixel_count())
+        .map(|_| (100.0 + 0.5 * rng.next_gaussian_f32()).round())
+        .collect();
+    let config = StarDetectionConfig::default();
+    let medians = |quantization_sigma: Option<f32>| {
+        let mut image = mono_image(size, steps.clone());
+        image
+            .metadata
+            .derived
+            .set_quantization_sigma(quantization_sigma);
+        let mut pool = DetectionResources::new(size);
+        let frame = PreparedFrame::new(&image, &config, &mut pool);
+        let mut plane = |fwhm| frame.detection_plane(fwhm, &config, &mut pool).noise.median;
+        [frame.sky.median, plane(None), plane(Some(3.0))]
+    };
+    let floor = QUANTIZATION_SIGMA_PER_STEP;
+    let [measured, unfiltered, filtered] = medians(None);
+    assert_eq!([measured, unfiltered], [0.0; 2]);
+    assert!(filtered > 0.0);
+    assert_eq!(medians(Some(floor)), [floor, floor, filtered]);
 }

@@ -3,12 +3,12 @@
 use crate::bg_mesh::BgMesh;
 use crate::bg_mesh::mesh_spline::MeshSpline;
 use crate::bg_mesh::mesh_surface::MeshSurface;
+use crate::bg_mesh::mesh_workspace::MeshParams;
 use crate::bg_mesh::tile_stats::{TileComponent, TileStats};
 use crate::image::masked_plane::MaskedPlane;
 use crate::math::statistics;
 use crate::scratch_pool::{Pooled, ScratchPool};
 use crate::star_detection::bg::workspace::BgWorkspace;
-use crate::star_detection::star_detection_config::bg_config::BgConfig;
 
 /// A per-pixel σ is floored at this fraction of the frame's typical tile σ: far enough below the
 /// real noise never to bind on a healthy estimate, far enough above zero that a degenerate tile
@@ -31,14 +31,12 @@ impl SkyNoise {
     /// mask sets. Only the σ spline runs.
     pub(crate) fn measure(
         plane: MaskedPlane<'_>,
-        config: &BgConfig,
+        mesh: MeshParams,
         surfaces: &ScratchPool<MeshSurface>,
         workspace: &mut BgWorkspace,
     ) -> Self {
         let MaskedPlane { pixels, mask } = plane;
-        let mesh = workspace
-            .mesh
-            .measure(pixels, mask, None, config.mesh_params());
+        let mesh = workspace.mesh.measure(pixels, mask, None, mesh);
         Self::of_mesh(
             mesh,
             surfaces,

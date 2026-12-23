@@ -47,6 +47,7 @@ pub(crate) fn estimate_in(
             matched: None,
             mask: None,
             bg: config,
+            quantization_sigma: 0.0,
         },
         pool,
     )

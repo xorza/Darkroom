@@ -227,6 +227,7 @@ fn collect_samples(
             tile_size: tile,
             sigma_clip_max_iterations: DEFAULT_SIGMA_CLIP_MAX_ITERATIONS,
             median_filter: MedianFilter::Skip,
+            noise_floor: 0.0,
         },
     );
 

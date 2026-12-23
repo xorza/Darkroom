@@ -29,8 +29,14 @@
 //!
 //! A *global* threshold cannot find dead pixels in a real flat: vignetting spreads the per-color
 //! values so wide that `median − kσ` falls below zero. Instead a pixel is dead when it reads below
-//! [`DEAD_PIXEL_FRACTION`] of the median of its *same-color local neighbours*, a reference that
-//! tracks vignetting and ignores dust shadows (which dim by far less than half).
+//! [`DEAD_PIXEL_FRACTION`] of its local level, which tracks vignetting; dust shadows dim by far less
+//! than half. The level is the hot pixels' two: the color's mesh screens, and the ring confirms. A
+//! median of the nearest neighbours would not do: in a pair of dead columns most of a pixel's
+//! neighbours are dead, and vouch for it.
+//!
+//! The ring passes over a defect up to about 11 pixels across, and holds past that while under half
+//! of its photosites are dead: a block of 14 × 14 fills 75 of the 168 around its centre. The tiles'
+//! median filter covers for a tile more than half dead whose neighbours are sound.
 
 pub(crate) mod defect_summary;
 pub(crate) mod ring_reference;
@@ -43,7 +49,7 @@ use rayon::prelude::*;
 
 use crate::bg_mesh::color_mesh::ColorMesh;
 use crate::bit_buffer2::BitBuffer2;
-use crate::calibration::defect_map::defect_summary::{ColorDefects, ColorShares, DefectSummary};
+use crate::calibration::defect_map::defect_summary::{ColorDefects, DefectSummary};
 use crate::calibration::defect_map::ring_reference::{RingFrame, RingReference};
 use crate::calibration::defect_map::sampling::ColorResiduals;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
@@ -51,6 +57,7 @@ use crate::calibration::error::CalibrationError;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_lattice::{CfaLattice, Gathered};
 use crate::image::cfa::cfa_type::CfaType;
+use crate::image::cfa::per_color::PerColor;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::masked_plane::MaskedPlane;
 use crate::math::statistics::median_mad::MedianMad;
@@ -71,6 +78,8 @@ pub(crate) struct DefectMap {
     mask: BitBuffer2,
     /// Pixels set in `mask`; a pixel both hot and dead counts once.
     count: usize,
+    /// The positions in `hot`'s lists a dark's scale is fitted on: [`HotPixels::brightest`].
+    brightest: Vec<usize>,
     size: USize2,
 }
 
@@ -155,6 +164,22 @@ impl HotPixels {
         }
         kept
     }
+
+    /// The positions, ascending, of the [`MAX_SCALE_PIXELS`] of largest excess, the first of those
+    /// tied at the cut; all of them when there are fewer.
+    fn brightest(&self) -> Vec<usize> {
+        let mut positions: Vec<usize> = (0..self.excess.len()).collect();
+        if positions.len() > MAX_SCALE_PIXELS {
+            positions.select_nth_unstable_by(MAX_SCALE_PIXELS - 1, |&a, &b| {
+                self.excess[b]
+                    .total_cmp(&self.excess[a])
+                    .then_with(|| a.cmp(&b))
+            });
+            positions.truncate(MAX_SCALE_PIXELS);
+            positions.sort_unstable();
+        }
+        positions
+    }
 }
 
 impl DefectMap {
@@ -165,6 +190,7 @@ impl DefectMap {
             cold_idxs: Vec::new(),
             mask: BitBuffer2::new_default(size),
             count: 0,
+            brightest: Vec::new(),
             size,
         }
     }
@@ -185,7 +211,7 @@ impl DefectMap {
         let mut map = Self::new(size);
         map.hot = hot;
         map.cold_idxs = cold_idxs;
-        map.rebuild_mask();
+        map.index();
         Some(map)
     }
 
@@ -197,6 +223,16 @@ impl DefectMap {
         &self.hot
     }
 
+    /// The positions in [`Self::hot`]'s lists of the pixels a dark's scale is fitted on: the
+    /// brightest, chosen on the dark alone.
+    pub(crate) fn brightest_hot(&self) -> &[usize] {
+        &self.brightest
+    }
+
+    pub(crate) fn contains(&self, idx: usize) -> bool {
+        self.mask.get(idx)
+    }
+
     /// Flat indices of cold/dead pixels.
     pub(crate) fn cold_idxs(&self) -> &[usize] {
         &self.cold_idxs
@@ -205,22 +241,17 @@ impl DefectMap {
     /// Resident RAM held by the map.
     pub(crate) const fn ram_bytes(&self) -> usize {
         self.hot.idxs.len() * (size_of::<usize>() + 2 * size_of::<f32>())
-            + self.cold_idxs.len() * size_of::<usize>()
+            + (self.cold_idxs.len() + self.brightest.len()) * size_of::<usize>()
             + BitBuffer2::heap_bytes(self.mask.size())
     }
 
     /// How many pixels the map names, in all and per color of `cfa`, the filter of the masters.
     pub(crate) fn summary(&self, cfa: &CfaType) -> DefectSummary {
         let photosites = cfa.photosites_per_color(self.size);
-        let of = |photosites| ColorDefects {
-            photosites,
+        let mut colors = PerColor::from_fn(cfa, |slot| ColorDefects {
+            photosites: photosites[slot],
             ..ColorDefects::default()
-        };
-        let mut colors = match photosites.as_slice() {
-            &[mono] => ColorShares::Mono(of(mono)),
-            &[red, green, blue] => ColorShares::Mosaic([of(red), of(green), of(blue)]),
-            other => unreachable!("a sensor has one color or three, not {}", other.len()),
-        };
+        });
         let color_of = |idx: usize| cfa.slot_at(self.size.point_of(idx));
         for &idx in &self.hot.idxs {
             colors.slot_mut(color_of(idx)).hot += 1;
@@ -257,7 +288,7 @@ impl DefectMap {
     ) -> Result<Self, CalibrationError> {
         self.assert_size(dark);
         self.hot = detect_hot_pixels(dark, sigma_threshold.get(), cancel)?;
-        self.rebuild_mask();
+        self.index();
         Ok(self)
     }
 
@@ -273,8 +304,8 @@ impl DefectMap {
         cancel: &CancelToken,
     ) -> Result<Self, CalibrationError> {
         self.assert_size(flat);
-        self.cold_idxs = detect_cold_pixels(flat, DEAD_PIXEL_FRACTION, cancel)?;
-        self.rebuild_mask();
+        self.cold_idxs = detect_cold_pixels(flat, cancel)?;
+        self.index();
         Ok(self)
     }
 
@@ -287,12 +318,14 @@ impl DefectMap {
         );
     }
 
-    fn rebuild_mask(&mut self) {
+    /// Derive the mask, its count and the brightest from the two lists.
+    fn index(&mut self) {
         self.mask = BitBuffer2::new_default(self.size);
         for &idx in self.hot.idxs.iter().chain(&self.cold_idxs) {
             self.mask.set(idx, true);
         }
         self.count = self.mask.count_ones();
+        self.brightest = self.hot.brightest();
     }
 
     /// Replace defective pixels on raw CFA data with the median of same-color CFA neighbors, and
@@ -308,8 +341,8 @@ impl DefectMap {
         }
         // Every defect and every unmeasured pixel is masked, so each repair draws only on measured
         // neighbours: a clustered defect cannot pull a bad value into a neighbour's median, and
-        // the order of the lists does not matter. A pixel in both lists is repaired twice to the
-        // same value.
+        // the repairs, which read none of each other, are gathered in parallel. A pixel in both
+        // lists is repaired twice to the same value.
         let mask = match unmeasured {
             Some(unmeasured) => {
                 unmeasured.or_with(&self.mask);
@@ -318,18 +351,27 @@ impl DefectMap {
             None => &self.mask,
         };
         let lattice = CfaLattice::new(&image.cfa_type());
-        let mut scratch = Gathered::default();
-        let mut repaired = Vec::with_capacity(self.hot.idxs.len() + self.cold_idxs.len());
-        for &idx in self.hot.idxs.iter().chain(&self.cold_idxs) {
-            let plane = MaskedPlane {
-                pixels: image.data(),
-                mask: Some(mask),
-            };
-            // A defect whose every neighbour is masked keeps its value, flagged a defect alone.
-            if let Some(value) = lattice.median(plane, self.size.point_of(idx), &mut scratch) {
-                image.data_mut()[idx] = value;
-                repaired.push(idx);
-            }
+        let plane = MaskedPlane {
+            pixels: image.data(),
+            mask: Some(mask),
+        };
+        let gathered = PerWorker::new(Gathered::default);
+        // A defect whose every neighbour is masked keeps its value, flagged a defect alone.
+        let (repaired, values): (Vec<usize>, Vec<f32>) =
+            par::chunks(&self.hot.idxs, REPAIRS_PER_TASK)
+                .chain(par::chunks(&self.cold_idxs, REPAIRS_PER_TASK))
+                .flat_map_iter(|idxs| {
+                    let mut scratch = gathered.get();
+                    let lattice = &lattice;
+                    idxs.iter().filter_map(move |&idx| {
+                        let value = lattice.median(plane, self.size.point_of(idx), &mut scratch)?;
+                        Some((idx, value))
+                    })
+                })
+                .unzip();
+        let data = image.data_mut();
+        for (&idx, value) in repaired.iter().zip(values) {
+            data[idx] = value;
         }
         for idxs in [&self.hot.idxs, &self.cold_idxs] {
             image.add_flags_at(QualityFlags::DEFECT, idxs);
@@ -347,11 +389,19 @@ const MAX_HOT_PERCENT: usize = 1;
 /// of pixels. Every sensor of a megapixel and up caps at its share.
 const MIN_HOT_CAP: usize = 64;
 
+/// The most hot pixels a dark's scale is fitted on. The fit weighs a pixel by its excess squared,
+/// so the brightest hold nearly all of what a color's cap keeps, at a fifteenth of the rings on a
+/// sensor of 24 megapixels.
+const MAX_SCALE_PIXELS: usize = 16_384;
+
+/// The repairs one task gathers: enough that taking the worker's scratch costs nothing beside them.
+const REPAIRS_PER_TASK: usize = 1024;
+
 const MAX_MEDIAN_SAMPLES: usize = 100_000;
 
-/// Broad dark-current model tile size: enough Bayer red/blue samples for a robust median, much
-/// smaller than sensor-scale gradients and amp glow.
-const DARK_BG_TILE_SIZE: usize = 64;
+/// The tile size of a master's broad per-color background: enough Bayer red/blue samples for a
+/// robust median, much smaller than sensor-scale gradients, vignetting and amp glow.
+const BG_TILE_SIZE: usize = 64;
 
 /// `1 / Φ⁻¹(0.99)`: the 1st percentile of `N(m, σ)` lies `Φ⁻¹(0.99)·σ` below `m`, so this turns
 /// that distance back into σ.
@@ -359,7 +409,7 @@ const LOWER_RESIDUAL_P1_TO_SIGMA: f32 = 0.429_858_32;
 // Five expected tail samples keep one sparse defect from defining the scale on tiny images.
 const MIN_TAIL_SCALE_SAMPLES: usize = 500;
 
-/// A flat pixel reading below this fraction of its same-color local median is dead. 0.5 sits well
+/// A flat pixel reading below this fraction of its color's local level is dead. 0.5 sits well
 /// below vignetting and dust shadows, which dim by far less.
 const DEAD_PIXEL_FRACTION: f32 = 0.5;
 
@@ -378,11 +428,16 @@ fn detect_hot_pixels(
     let data = image.data();
     let size = data.size();
     let cfa_type = image.cfa_type();
-    let bg = ColorMesh::measure(MaskedPlane::from(data), &cfa_type, DARK_BG_TILE_SIZE);
+    let sigma_floor = residual_sigma_floor(image);
+    let bg = ColorMesh::measure(
+        MaskedPlane::from(data),
+        &cfa_type,
+        BG_TILE_SIZE,
+        sigma_floor,
+    );
     if cancel.is_cancelled() {
         return Err(CalibrationError::Cancelled);
     }
-    let sigma_floor = residual_sigma_floor(image);
     let residuals = ColorResiduals {
         data,
         cfa_type,
@@ -452,11 +507,10 @@ fn residual_sigma_floor(image: &CfaImage) -> f32 {
     Spread::resolution(magnitude)
 }
 
-/// Flag cold/dead pixels in a master flat: those reading below `dead_fraction` of the median of
-/// their same-color local neighbours. Runs on every pixel in parallel, off the hot path.
+/// Flag cold/dead pixels in a master flat: those below [`DEAD_PIXEL_FRACTION`] of their color's
+/// mesh, and of the plane through the ring around them where the flat holds one.
 fn detect_cold_pixels(
     image: &CfaImage,
-    dead_fraction: f32,
     cancel: &CancelToken,
 ) -> Result<Vec<usize>, CalibrationError> {
     if cancel.is_cancelled() {
@@ -465,23 +519,26 @@ fn detect_cold_pixels(
 
     let data = image.data();
     let size = data.size();
-    let lattice = CfaLattice::new(&image.cfa_type());
+    let cfa_type = image.cfa_type();
+    // Its noise is not read, so nothing floors it.
+    let bg = ColorMesh::measure(MaskedPlane::from(data), &cfa_type, BG_TILE_SIZE, 0.0);
 
-    let gathered = PerWorker::new(Gathered::default);
-    // A row a task, its worker's scratch taken once for the row's pixels.
+    // A row a task, its worker's ring taken once for the row's pixels.
+    let rings = PerWorker::new(RingReference::default);
     let idxs = par::into_iter(0..size.height)
         .flat_map_iter(|y| {
-            let mut scratch = gathered.get();
-            let lattice = &lattice;
+            let mut ring = rings.get();
+            let (cfa_type, bg) = (&cfa_type, &bg);
             (y * size.width..(y + 1) * size.width).filter(move |&i| {
                 if cancel.is_cancelled() {
                     return false;
                 }
-                let plane = MaskedPlane::from(data);
-                // A photosite with no neighbour of its color to compare has no local response.
-                lattice
-                    .median(plane, size.point_of(i), &mut scratch)
-                    .is_some_and(|local| data[i] < dead_fraction * local)
+                let point = size.point_of(i);
+                let dead_beside = |level: f32| data[i] < DEAD_PIXEL_FRACTION * level;
+                dead_beside(bg.at(cfa_type.slot_at(point), point).sky)
+                    && ring
+                        .at(RingFrame::of(data), cfa_type, point)
+                        .is_none_or(dead_beside)
             })
         })
         .collect();

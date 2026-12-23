@@ -19,11 +19,15 @@ pub(crate) struct MeshWorkspace {
     tile_scratch: ScratchPool<TileScratch>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MeshParams {
     pub(crate) tile_size: usize,
     pub(crate) sigma_clip_max_iterations: usize,
     pub(crate) median_filter: MedianFilter,
+    /// What no tile's σ or noise reads under: the σ of the frame's own quantization, 0 where
+    /// nothing states one. The MAD of integers is a whole or a half, so of a noise under 0.7 of a
+    /// step it reads none.
+    pub(crate) noise_floor: f32,
 }
 
 /// Whether each tile takes the median of its 3×3 neighbourhood, so a tile a bright object spoiled
@@ -49,6 +53,7 @@ impl MeshWorkspace {
             mask,
             color,
             sigma_clip_max_iterations: params.sigma_clip_max_iterations,
+            noise_floor: params.noise_floor,
         };
         self.fill_tile_stats(&input, params);
         self.grid.as_ref().unwrap()
