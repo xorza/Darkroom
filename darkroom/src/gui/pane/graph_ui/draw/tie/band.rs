@@ -9,7 +9,6 @@ use palantir::{LineCap, Rect, RgbaF32, Shape, Size, Stroke, Ui};
 
 use crate::gui::pane::graph_ui::scene::tie_layout::{Band, SLOT_SPACING};
 use crate::gui::theme::Theme;
-use crate::gui::widgets::support;
 
 /// The band's shape, as an icon's artwork is its own; its strokes are the theme's `stroke.fine`.
 /// `BAND_OVERHANG` is the length past the outer two strands, half at each end.
@@ -79,10 +78,7 @@ impl BandAxes {
     /// A square around everything the band paints at any angle: the knob's rim, `rim` wide.
     pub(crate) fn bounds(self, rim: f32) -> Rect {
         let reach = self.knob_x() + KNOB_RADIUS + rim * 0.5;
-        Rect {
-            min: self.center - Vec2::splat(reach),
-            size: Size::new(reach * 2.0, reach * 2.0),
-        }
+        Rect::from_center_size(self.center, Size::from(2.0 * reach))
     }
 
     /// The axes of a band not placed yet, square to strands along unit `dir`.
@@ -182,7 +178,10 @@ impl BandAxes {
             (left, axis_angle + FRAC_PI_2),
         ] {
             ui.add_shape(
-                Shape::arc(start_angle, PI).at(support::around(self.at(x, 0.0), RING_RADIUS)),
+                Shape::arc(start_angle, PI).at(Rect::from_center_size(
+                    self.at(x, 0.0),
+                    Size::from(2.0 * RING_RADIUS),
+                )),
                 stroke,
             );
         }
@@ -198,7 +197,10 @@ impl BandAxes {
             Some(fill) => (fill, halo),
             None => (halo, ring.color),
         };
-        let knob = Shape::circle().at(support::around(center, KNOB_RADIUS));
+        let knob = Shape::circle().at(Rect::from_center_size(
+            center,
+            Size::from(2.0 * KNOB_RADIUS),
+        ));
         ui.add_shape(knob, fill);
         ui.add_shape(knob, Stroke::new(rim, ring.width));
     }

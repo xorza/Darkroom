@@ -3,7 +3,7 @@
 use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
 use common::LibmVec2;
-use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Stroke, Ui};
+use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke, Ui};
 
 use glam::Vec2;
 
@@ -255,6 +255,11 @@ impl Pen {
         self.origin + point.into() * self.k
     }
 
+    /// The box of a circle of `radius` about `center`.
+    fn around(self, center: impl Into<Vec2>, radius: f32) -> Rect {
+        Rect::from_center_size(self.at(center), Size::from(2.0 * radius * self.k))
+    }
+
     fn rect(self, (x, y, w, h): (f32, f32, f32, f32)) -> Rect {
         let min = self.at((x, y));
         Rect::new(min.x, min.y, w * self.k, h * self.k)
@@ -284,15 +289,12 @@ impl Pen {
     }
 
     fn circle(self, ui: &mut Ui, center: impl Into<Vec2>, radius: f32) {
-        ui.add_shape(
-            Shape::circle().at(support::around(self.at(center), radius * self.k)),
-            self.stroke,
-        );
+        ui.add_shape(Shape::circle().at(self.around(center, radius)), self.stroke);
     }
 
     fn arc(self, ui: &mut Ui, center: impl Into<Vec2>, radius: f32, start_angle: f32, sweep: f32) {
         ui.add_shape(
-            Shape::arc(start_angle, sweep).at(support::around(self.at(center), radius * self.k)),
+            Shape::arc(start_angle, sweep).at(self.around(center, radius)),
             self.stroke,
         );
     }

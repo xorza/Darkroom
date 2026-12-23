@@ -525,13 +525,7 @@ fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, scrub: &mut Op
         ..ui.theme().text
     };
     let label_w = ui
-        .probe_text(TextRun {
-            text: WIDEST_ZOOM,
-            font: style.font(),
-            wrap: TextWrap::SingleLine,
-            align: Align::LEFT,
-            max_width: None,
-        })
+        .probe_text(TextRun::new(WIDEST_ZOOM, style.font()))
         .size()
         .w;
     let viewport = graph_ctx.view().viewport;

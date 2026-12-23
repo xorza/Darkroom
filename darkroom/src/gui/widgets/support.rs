@@ -3,9 +3,9 @@
 //! chips in [`chip`](crate::gui::widgets::chip).
 
 use palantir::{
-    Align, AnimationSpec, Block, ButtonTheme, Chrome, CircleShape, Configure, Corners, FontFamily,
-    FontWeight, Rect, Response, RgbaF32, Shape, SizeSpec, SlotDefaults, Spacing, StatefulLook,
-    TextInput, TextRun, TextStyle, TextWrap, Tooltip, Ui, WidgetLook,
+    AnimationSpec, Block, ButtonTheme, Chrome, CircleShape, Configure, Corners, FontFamily,
+    FontWeight, Rect, Response, RgbaF32, Shape, Size, SizeSpec, SlotDefaults, Spacing,
+    StatefulLook, TextInput, TextRun, TextStyle, Tooltip, Ui, WidgetLook,
 };
 
 use glam::Vec2;
@@ -73,25 +73,11 @@ pub(crate) fn mono_text(ui: &Ui, px: f32) -> TextStyle {
 pub(crate) fn figure_width(ui: &mut Ui, style: &TextStyle, glyphs: u8) -> f32 {
     const FIGURES: &str = "0000000000000000";
     let text = &FIGURES[..usize::from(glyphs)];
-    ui.probe_text(TextRun {
-        text,
-        font: style.font(),
-        wrap: TextWrap::SingleLine,
-        align: Align::LEFT,
-        max_width: None,
-    })
-    .size()
-    .w
-}
-
-/// The square a circle of radius `r` centered on `center` fills, which a circle or an arc shape
-/// takes as its rect.
-pub(crate) const fn around(center: Vec2, r: f32) -> Rect {
-    Rect::new(center.x - r, center.y - r, 2.0 * r, 2.0 * r)
+    ui.probe_text(TextRun::new(text, style.font())).size().w
 }
 
 pub(crate) const fn dot(center: Vec2, r: f32) -> CircleShape {
-    Shape::circle().at(around(center, r))
+    Shape::circle().at(Rect::from_center_size(center, Size::new(2.0 * r, 2.0 * r)))
 }
 
 /// A filled circle of the theme's `icon.dot` side that takes its side in layout, so a label flows
