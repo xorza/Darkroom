@@ -11,6 +11,7 @@ pub(crate) mod frame_file;
 pub(crate) mod gain_extension;
 pub(crate) mod linear;
 pub(crate) mod lumos_extension;
+pub(crate) mod lumos_format;
 pub(crate) mod metadata;
 pub(crate) mod plane_hdu;
 pub(crate) mod tile_parallel;

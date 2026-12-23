@@ -28,11 +28,10 @@ use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::extension_claims::{ExtensionClaims, IMAGE_KEYWORD, PRIMARY};
 use crate::io::fits::flags_extension;
 use crate::io::fits::gain_extension;
-use crate::io::fits::linear;
+use crate::io::fits::linear::{self, LINEAR_FITS_FORMAT};
 use crate::io::fits::lumos_extension::{
-    DescribedImage, LumosExtension, QUALITY_FORMAT, QUALITY_VERSION, WeightUnits,
+    DescribedImage, LumosExtension, QUALITY_FORMAT, WeightUnits,
 };
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
 use crate::io::fits::plane_hdu::{FloatPlanes, NoDataMask, PlaneHdu, PlaneSource};
 use crate::io::load_ctx::LoadCtx;
 use crate::stack_product::StackProduct;
@@ -183,7 +182,7 @@ pub(crate) fn read(source: impl Read + Seek, ctx: &LoadCtx) -> Result<StackProdu
     let mut reader = FitsReader::open(source)?;
     Cancelled::check(&ctx.cancel)?;
     let primary = reader.hdus()[0].header.clone();
-    if !linear::validate_image_header(&primary)? {
+    if !LINEAR_FITS_FORMAT.check_image(&primary)? {
         return Err(ReadFailure::Refused(ProductRefusal::NotAProduct));
     }
     let Some(version) = primary.get_integer(PRODUCT_KEYWORD)? else {
@@ -361,9 +360,8 @@ fn plane_hdu<S: PlaneSource>(
     let mut header = Header::new();
     header
         .set("EXTNAME", extension.extname())?
-        .set(IMAGE_KEYWORD, PRIMARY)?
-        .set(FORMAT_KEYWORD, QUALITY_FORMAT)?
-        .set(VERSION_KEYWORD, QUALITY_VERSION)?;
+        .set(IMAGE_KEYWORD, PRIMARY)?;
+    QUALITY_FORMAT.stamp(&mut header)?;
     if extension == LumosExtension::Uncertainty {
         header.set(UNCERTAINTY_TYPE, INVERSE_VARIANCE)?;
     }

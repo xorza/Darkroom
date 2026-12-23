@@ -16,6 +16,7 @@ use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::metadata::fits_checksum_provenance::FitsChecksumProvenance;
 use crate::image::metadata::fits_transfer_provenance::FitsHduProvenance;
 use crate::io::fits::CHUNK_BYTES;
+use crate::io::fits::cfa::{self, CFA_FITS_FORMAT};
 use crate::io::fits::decode::extension_chunks::ExtensionChunks;
 use crate::io::fits::decode::pixels::HduDecode;
 use crate::io::fits::decode::plan::{self, FitsDecodePlan, FitsHduDescription, HduRule};
@@ -26,10 +27,10 @@ use crate::io::fits::fits_load_config::{
 };
 use crate::io::fits::flags_extension;
 use crate::io::fits::gain_extension::{self, LocatedGain};
+use crate::io::fits::linear::LINEAR_FITS_FORMAT;
 use crate::io::fits::lumos_extension::{DescribedImage, WeightUnits};
 use crate::io::fits::metadata::stated_cfa::{CfaOrigin, SensorCfa};
 use crate::io::fits::tile_parallel;
-use crate::io::fits::{cfa, linear};
 use crate::io::load_ctx::LoadCtx;
 
 /// One image HDU of an open FITS file: the HDU, its decode plan, the mosaic its header declares
@@ -85,7 +86,7 @@ impl SelectedFits {
         idx: usize,
         ctx: &LoadCtx,
     ) -> Result<Self, FitsLoadError> {
-        if !cfa::validate_image_header(&reader.hdus()[idx].header)? {
+        if !CFA_FITS_FORMAT.check_image(&reader.hdus()[idx].header)? {
             return Err(FitsRefusal::NotLumosCfa { hdu: idx }.into());
         }
         let selected = selection::selected_hdu(reader.hdus(), idx)?;
@@ -108,8 +109,8 @@ impl SelectedFits {
         ctx: &LoadCtx,
     ) -> Result<Self, FitsLoadError> {
         let hdu = &reader.hdus()[selected.idx];
-        let lumos_cfa = cfa::validate_image_header(&hdu.header)?;
-        let lumos_linear = linear::validate_image_header(&hdu.header)?;
+        let lumos_cfa = CFA_FITS_FORMAT.check_image(&hdu.header)?;
+        let lumos_linear = LINEAR_FITS_FORMAT.check_image(&hdu.header)?;
         // A Lumos linear image states what its planes are: a cube of three is RGB.
         let cube = if lumos_linear {
             FitsCubeInterpretation::Rgb

@@ -49,7 +49,7 @@ impl GainRun {
 
 /// Samples [`BinnedSamples`] holds and groups by bin in place: one buffer, or columns that are
 /// permuted together.
-pub(crate) trait Samples {
+pub(crate) trait SampleColumns {
     type Run<'a>: Send
     where
         Self: 'a;
@@ -64,7 +64,7 @@ pub(crate) trait Samples {
     fn runs(&mut self, ranges: &[Range<usize>]) -> Vec<Self::Run<'_>>;
 }
 
-impl<T: Send> Samples for Vec<T> {
+impl<T: Send> SampleColumns for Vec<T> {
     type Run<'a>
         = &'a mut [T]
     where
@@ -126,7 +126,7 @@ impl<T> BinnedSamples<Vec<T>> {
     }
 }
 
-impl<S: Samples> BinnedSamples<S> {
+impl<S: SampleColumns> BinnedSamples<S> {
     /// `samples`, each in the bin of the gain `gain` reads for its position: tagged in parallel
     /// shares of [`BIN_SHARE`], the shares' gain sums added in order so the bits do not depend on
     /// the thread count.

@@ -139,13 +139,13 @@ impl DrizzleRun<'_> {
         frames: Vec<DrizzleFrame<P>>,
     ) -> Result<StackProduct, DrizzleError> {
         let run = &self.ingest;
-        let ctx = run.ctx.clone();
+        let ctx = &run.ctx;
         let sources: Vec<PathBuf> = frames
             .iter()
             .map(|frame| frame.source.as_ref().to_path_buf())
             .collect();
         let files = FileSet::<_, D>::new(&sources, run)?;
-        let peek = files.peek(&ctx)?;
+        let peek = files.peek(ctx)?;
         // Lazy, so only the frame in work is resident.
         let loaded = frames.into_iter().enumerate().map(|(idx, frame)| {
             let DrizzleFrame {
@@ -154,7 +154,7 @@ impl DrizzleRun<'_> {
                 ..
             } = frame;
             Ok(DrizzleFrame {
-                source: files.decode(idx, &ctx)?,
+                source: files.decode(idx, ctx)?,
                 warp,
                 pixel_weight_map,
             })

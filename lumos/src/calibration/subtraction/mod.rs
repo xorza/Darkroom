@@ -5,7 +5,7 @@ use arrayvec::ArrayVec;
 
 use crate::calibration::calibration_pass::{CalibrationPass, Saturation, Subtracted};
 use crate::calibration::dark_match::{DarkBias, DarkMatch};
-use crate::calibration::error::SubtractionFault;
+use crate::calibration::error::{CalibrationError, SubtractionFault};
 use crate::calibration::imposed_flags;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::subtractor::Subtractor;
@@ -149,33 +149,32 @@ impl<'a> Subtraction<'a> {
     }
 }
 
+/// `master` without `bias`, when there is one and the master still holds it.
+pub(super) fn without_bias(
+    mut master: CfaImage,
+    bias: Option<&CfaImage>,
+) -> Result<CfaImage, CalibrationError> {
+    if let Some(bias) = bias
+        && !master.metadata.derived.calibration().bias
+    {
+        let subtractors = [Subtractor {
+            role: MasterRole::Bias,
+            master: bias,
+        }];
+        Subtraction::resolve(&master, subtractors)?.apply(
+            &mut master,
+            unmeasured(&subtractors).as_ref(),
+            Saturation::Kept,
+        );
+    }
+    Ok(master)
+}
+
 /// `NO_DATA` wherever one of `subtractors` holds no measurement — a fill, or a saturated bound —
 /// as a pass imposes it: the value subtracted there is not one either. `None` when none holds
 /// such a pixel.
 pub(crate) fn unmeasured(subtractors: &[Subtractor<'_>]) -> Option<PixelFlags> {
     imposed_flags::of(subtractors.iter().map(|subtractor| subtractor.master), None)
-}
-
-#[cfg(feature = "internals")]
-pub(crate) mod internals {
-    use crate::calibration::calibration_pass::Saturation;
-    use crate::calibration::master_role::MasterRole;
-    use crate::calibration::subtraction::{self, Subtraction};
-    use crate::calibration::subtractor::Subtractor;
-    use crate::image::cfa::cfa_image::CfaImage;
-
-    /// Takes `bias` from `master` through the one step a set uses.
-    pub(crate) fn subtract_bias(master: &mut CfaImage, bias: &CfaImage) {
-        let subtractors = [Subtractor {
-            role: MasterRole::Bias,
-            master: bias,
-        }];
-        Subtraction::resolve(master, subtractors).unwrap().apply(
-            master,
-            subtraction::unmeasured(&subtractors).as_ref(),
-            Saturation::Kept,
-        );
-    }
 }
 
 #[cfg(test)]

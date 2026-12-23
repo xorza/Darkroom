@@ -179,7 +179,11 @@ pub(super) const LANE_IDX: [f32; F32_LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0
 impl WarpKernel {
     pub(crate) fn new(filter: Filter, stretch: f32) -> Self {
         debug_assert!(
-            stretch >= 1.0 && stretch.is_finite(),
+            stretch >= 1.0,
+            "a kernel stretch is at least 1, got {stretch}"
+        );
+        debug_assert!(
+            stretch.is_finite(),
             "a kernel stretch is at least 1, got {stretch}"
         );
         Self {

@@ -62,10 +62,8 @@ impl<T: VectorTone> Kernel for ToneColorPreserve<'_, T> {
 
     #[inline(always)]
     fn run<S: Isa>(self, isa: S) {
-        debug_assert!(
-            self.red.len() == self.green.len() && self.green.len() == self.blue.len(),
-            "three planes of one band"
-        );
+        debug_assert_eq!(self.red.len(), self.green.len());
+        debug_assert_eq!(self.green.len(), self.blue.len());
         let splat = Splat::new(isa, self.black);
         let (red, red_tail) = self.red.as_chunks_mut::<F32_LANES>();
         let (green, green_tail) = self.green.as_chunks_mut::<F32_LANES>();

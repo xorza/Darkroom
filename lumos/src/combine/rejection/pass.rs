@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::combine::reducer::pixel_samples::NoiseCols;
+use crate::combine::pixel_samples::NoiseCols;
 use crate::combine::rejection::rejection_scale::RejectionScale;
 use crate::combine::rejection::scratch_buffers::MethodScratch;
 use crate::combine::rejection::sigma_bounds::SigmaBounds;

@@ -125,7 +125,7 @@ fn masters(dark: CfaImage) -> CalibrationMasters {
             bias: Some(constant_cfa(SIZE, BIAS, CfaType::Mono)),
             ..CalibrationSet::default()
         },
-        SigmaThreshold::new(5.0).unwrap(),
+        SigmaThreshold::new(5.0),
         &CancelToken::never(),
     )
     .unwrap()

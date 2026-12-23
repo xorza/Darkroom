@@ -37,10 +37,8 @@ pub(super) struct FitData<'a> {
 impl<'a> FitData<'a> {
     pub(super) const fn new(xyz: [&'a [f64]; 3], weights: Option<&'a [f64]>) -> Self {
         let [x, y, z] = xyz;
-        debug_assert!(
-            x.len() == y.len() && y.len() == z.len(),
-            "x, y and z are indexed in lockstep"
-        );
+        debug_assert!(x.len() == y.len(), "x and y are indexed in lockstep");
+        debug_assert!(y.len() == z.len(), "y and z are indexed in lockstep");
         if let Some(weights) = weights {
             debug_assert!(weights.len() == x.len(), "one weight per sample");
         }

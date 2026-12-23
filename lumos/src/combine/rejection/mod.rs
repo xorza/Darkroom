@@ -22,7 +22,7 @@ pub(crate) mod winsorized_clip_config;
 
 use std::ops::Range;
 
-use crate::combine::reducer::pixel_samples::NoiseCols;
+use crate::combine::pixel_samples::NoiseCols;
 use crate::combine::rejection::gesd_config::GesdConfig;
 use crate::combine::rejection::pass::{Narrowing, Pass, Proposal};
 use crate::combine::rejection::rejection_scale::RejectionScale;
@@ -223,7 +223,12 @@ impl Rejection {
                 }
             };
             debug_assert!(
-                window.start <= proposal.window.start && proposal.window.end <= window.end,
+                window.start <= proposal.window.start,
+                "a pass widened its window: {window:?} to {:?}",
+                proposal.window
+            );
+            debug_assert!(
+                proposal.window.end <= window.end,
                 "a pass widened its window: {window:?} to {:?}",
                 proposal.window
             );

@@ -38,10 +38,16 @@ impl<T> Recycled<T> {
 fn emptied<T, U>(vec: Vec<T>) -> Vec<U> {
     const {
         assert!(
-            size_of::<T>() == size_of::<U>()
-                && size_of::<T>() != 0
-                && align_of::<T>() == align_of::<U>(),
-            "a recycled Vec keeps its element layout",
+            size_of::<T>() != 0,
+            "a Vec of no-size elements has no allocation to keep"
+        );
+        assert!(
+            size_of::<T>() == size_of::<U>(),
+            "a recycled Vec keeps its element size"
+        );
+        assert!(
+            align_of::<T>() == align_of::<U>(),
+            "a recycled Vec keeps its element alignment"
         );
     }
     let mut vec = ManuallyDrop::new(vec);

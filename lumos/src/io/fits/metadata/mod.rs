@@ -20,13 +20,9 @@ use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::metadata::dark_comparison_keywords::DarkComparisonKeywords;
 use crate::io::fits::metadata::stated_cfa::top_down_phase;
 
-/// The keyword that names the Lumos format of an HDU, as `CFAIMAGE` or `PIXFLAGS`.
-pub(crate) const FORMAT_KEYWORD: Keyword = Keyword::new("LUMOSFMT");
 /// Root of the six keywords `XTRNROW0` to `XTRNROW5`, one X-Trans pattern row each, in the phase of
 /// the rows as stored whatever `ROWORDER` says.
 const XTRANS_ROW: Keyword = Keyword::new("XTRNROW");
-/// The keyword that states the version of an HDU's Lumos format.
-pub(crate) const VERSION_KEYWORD: Keyword = Keyword::new("LUMOSVER");
 
 /// A metadata field and the keywords it is read from: the standard or most common spelling first,
 /// which is also the one written, then the aliases other writers use, as Siril reads them
@@ -280,6 +276,7 @@ fn optional<T, E: Error>(keyword: &str, value: Result<Option<T>, E>) -> Option<T
     })
 }
 
+/// Write what `metadata` states of the observation, as a frame of `image_type` where it is named.
 pub(super) fn write_image(
     header: &mut Header,
     metadata: &ImageMetadata,

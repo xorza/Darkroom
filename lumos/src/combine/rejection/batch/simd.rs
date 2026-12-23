@@ -7,10 +7,10 @@
 
 use simd::{F32x8, Isa, Kernel, Mask8};
 
-use crate::combine::reducer::sample_lanes::{self, LANES, Lanes, NoiseLanes};
 use crate::combine::rejection::batch::sort_network::{MedianNetwork, SortNetwork};
 use crate::combine::rejection::end_counts::EndCounts;
 use crate::combine::rejection::sigma_bounds::SigmaBounds;
+use crate::combine::sample_lanes::{self, LANES, Lanes, NoiseLanes};
 
 /// Run `network` over `columns`.
 #[inline(always)]

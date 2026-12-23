@@ -228,10 +228,9 @@ impl LowPass<'_> {
                 lower_max,
                 upper_min,
             } => {
-                debug_assert!(
-                    lower_max >> 16 == lower && upper_min >> 16 == upper,
-                    "the second pass saw other values than the first"
-                );
+                // The second pass saw the first's values.
+                debug_assert_eq!(lower_max >> 16, lower);
+                debug_assert_eq!(upper_min >> 16, upper);
                 (lower_max, upper_min)
             }
         };

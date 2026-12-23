@@ -2,7 +2,7 @@
 
 use crate::combine::measured_set::chunk_gather::GatherScratch;
 use crate::combine::reducer::lane_reducer::ReducerScratch;
-use crate::combine::reducer::sample_lanes::{LANES, SampleLanes};
+use crate::combine::sample_lanes::{LANES, SampleLanes};
 use crate::frame::frame_norm::RowNorm;
 use crate::scratch_pool::{self, Scratch};
 

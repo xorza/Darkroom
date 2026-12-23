@@ -167,7 +167,11 @@ pub(super) fn adaptive_iterations(
     max_iterations: usize,
 ) -> usize {
     debug_assert!(
-        confidence > 0.0 && confidence < 1.0,
+        confidence > 0.0,
+        "a validated confidence lies in (0, 1), not {confidence}"
+    );
+    debug_assert!(
+        confidence < 1.0,
         "a validated confidence lies in (0, 1), not {confidence}"
     );
     debug_assert!(max_iterations >= 1);

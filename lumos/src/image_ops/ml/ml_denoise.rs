@@ -15,22 +15,16 @@ use crate::image_ops::ml::backend::OnnxModel;
 #[derive(Debug)]
 pub struct MlDenoise {
     pub model: OnnxModel,
-    /// Tile stride in px (overlap = 512 − stride), in `1..=384`: a wider stride would leave bands
-    /// that only the edges of tiles cover.
-    pub stride: usize,
 }
 
 impl MlDenoise {
     pub const fn new(model: OnnxModel) -> Self {
-        Self {
-            model,
-            stride: OnnxModel::DEFAULT_STRIDE,
-        }
+        Self { model }
     }
 
     /// Denoise `image` in place, until `cancel` is set: a cancelled run returns
     /// [`MlError::Cancelled`] and leaves `image` partly denoised.
     pub fn apply(&mut self, image: &mut LinearImage, cancel: &CancelToken) -> Result<(), MlError> {
-        self.model.run(image, self.stride, cancel)
+        self.model.run(image, cancel)
     }
 }

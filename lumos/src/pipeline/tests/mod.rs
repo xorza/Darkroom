@@ -741,7 +741,7 @@ fn the_raw_front_end_checks_each_light_at_decode() {
             dark: Some(dark),
             ..CalibrationSet::default()
         },
-        SigmaThreshold::new(5.0).unwrap(),
+        SigmaThreshold::new(5.0),
         &CancelToken::never(),
     )
     .unwrap();

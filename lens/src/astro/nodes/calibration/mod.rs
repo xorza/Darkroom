@@ -135,7 +135,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                     },
                     sigma: {
                         let sigma = inputs[4].required_f64();
-                        SigmaThreshold::new(sigma as f32).map_err(|_refused| {
+                        SigmaThreshold::checked(sigma as f32).map_err(|_refused| {
                             InvokeError::invalid_input(4, "a finite σ of at least 1", sigma)
                         })?
                     },

@@ -12,7 +12,7 @@ use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::CombineRequest;
 use crate::combine::measured_set::row_tallies::RowTallies;
 use crate::combine::measured_set::trail_masks::TrailMasks;
-use crate::combine::reducer::sample_lanes::{LANES, Lanes, NoiseLanes, SampleLanes};
+use crate::combine::sample_lanes::{LANES, Lanes, NoiseLanes, SampleLanes};
 use crate::combine::stored_set::ChunkCtx;
 use crate::frame::frame_norm::{FrameNorm, RowNorm};
 use crate::image::flags::quality_flags::QualityFlags;

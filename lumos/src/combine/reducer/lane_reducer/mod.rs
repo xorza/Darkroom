@@ -5,7 +5,6 @@ use std::array;
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::lane_means;
 use crate::combine::reducer::rejected_mean::{RejectedMean, RejectedMeanReducer};
-use crate::combine::reducer::sample_lanes::{LANES, Lanes, PixelColumn, SampleLanes};
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::batch::sort_network::MedianNetwork;
@@ -13,6 +12,7 @@ use crate::combine::rejection::batch::{
     BatchClip, ClipScratch, ClipStart, Clipped, Screened, Settled,
 };
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
+use crate::combine::sample_lanes::{LANES, Lanes, PixelColumn, SampleLanes};
 use crate::combine::stack_config::combine::Combine;
 use crate::scratch_pool;
 

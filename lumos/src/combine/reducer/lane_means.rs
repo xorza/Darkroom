@@ -8,8 +8,8 @@ use std::array;
 use simd::{F32x8, F64x4, Halves, Isa, Kernel, Mask8};
 
 use crate::combine::reducer::combined_sample::{CombinedSample, SurvivorSums, weighted_mean};
-use crate::combine::reducer::sample_lanes::{self, LANES, Lanes, NoiseLanes, SampleLanes};
 use crate::combine::reducer::sample_quality::SampleQuality;
+use crate::combine::sample_lanes::{self, LANES, Lanes, NoiseLanes, SampleLanes};
 
 /// The weighted mean of each pixel's samples that `kept` holds as finite, `counts` of them, with
 /// `quality` beside it. A pixel with none reads as [`CombinedSample::uncovered`].

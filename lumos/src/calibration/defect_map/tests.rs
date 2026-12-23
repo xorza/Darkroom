@@ -140,7 +140,7 @@ fn cancelled_detection_returns_error() {
     cancel.cancel();
 
     assert!(matches!(
-        DefectMap::new(image.size()).detect_hot(&image, SigmaThreshold::new(5.0).unwrap(), &cancel),
+        DefectMap::new(image.size()).detect_hot(&image, SigmaThreshold::new(5.0), &cancel),
         Err(CalibrationError::Cancelled)
     ));
     assert!(matches!(
@@ -173,11 +173,7 @@ fn quantization_floor_scales_with_bit_depth_and_master_count() {
                 dark.metadata.derived.set_quantization_sigma(Some(sigma));
                 dark.metadata.header.gain = Some(gain);
                 let detected = DefectMap::new(dark.size())
-                    .detect_hot(
-                        &dark,
-                        SigmaThreshold::new(5.0).unwrap(),
-                        &CancelToken::never(),
-                    )
+                    .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
                     .unwrap()
                     .hot()
                     .idxs
@@ -239,11 +235,7 @@ fn cfa_stack_propagates_raw_quantization_into_hot_detection() {
     );
     let master = product.into_cfa_master();
     let detected = DefectMap::new(master.size())
-        .detect_hot(
-            &master,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&master, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap()
         .hot()
         .idxs
@@ -269,11 +261,7 @@ fn correct_clustered_defect_uses_only_good_neighbors() {
     }
     let dark = make_cfa(size, px, cfa);
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
     let mut expected: Vec<usize> = hot.iter().map(|&(x, y)| y * size.width + x).collect();
     expected.sort_unstable();
@@ -326,11 +314,7 @@ fn xtrans_hot_pixel_correction_uses_same_color() {
 
     let dark = build(&[r_hot, b_hot]);
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
     // One R and one B, ascending: (0, 2) is index 24, (2, 0) is index 2.
     assert_eq!(defect_map.hot().idxs, [2, 24]);
@@ -360,11 +344,7 @@ fn cfa_hot_pixel_detection() {
         CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
     );
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
 
     assert_eq!(defect_map.hot().idxs, [0, 14, 35]);
@@ -418,11 +398,7 @@ fn cfa_hot_pixel_detection_large() {
         CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
     );
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
 
     assert_eq!(defect_map.hot().idxs, hot_poss);
@@ -450,11 +426,7 @@ fn per_channel_detection_bayer() {
 
     let dark = make_cfa(USize2::new(8, 8), pixels, pattern);
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(3.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(3.0), &CancelToken::never())
         .unwrap();
 
     // The hot red is the only defect: nothing green or blue is flagged against the red statistics.
@@ -522,11 +494,7 @@ fn hot_detection_rejects_column_noise_gradient_and_amp_glow_but_keeps_clusters()
 
     let dark = make_cfa(size, pixels, cfa);
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
 
     assert_eq!(
@@ -542,11 +510,7 @@ fn cfa_no_defective_pixels() {
     let pixels = vec![100.0; 36];
     let dark = make_cfa(USize2::new(6, 6), pixels, CfaType::Mono);
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
     assert_eq!(defect_map.hot().idxs, [0usize; 0]);
     assert_eq!(defect_map.summary(&CfaType::Mono).defective_pixels, 0);
@@ -567,11 +531,7 @@ fn near_zero_median_dark_flags_only_hot_pixels() {
     let dark = make_cfa(size, pixels, CfaType::Mono);
 
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
 
     // Exactly the hot pixels, not the ~half-the-frame sub-zero ones: 3 of 4096 pixels, 0.0732%.
@@ -657,11 +617,7 @@ fn detect_hot_and_cold_combine() {
     let flat = make_cfa(USize2::new(6, 6), flat_px, CfaType::Mono);
 
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap()
         .detect_cold(&flat, &CancelToken::never())
         .unwrap();
@@ -685,11 +641,7 @@ fn a_hot_pixel_keeps_the_residual_its_detection_tested() {
     corner[0] = 1.0;
     let dark = make_cfa(USize2::new(6, 6), corner, CfaType::Mono);
     let map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
     assert_eq!(
         map.hot(),
@@ -708,11 +660,7 @@ fn a_hot_pixel_keeps_the_residual_its_detection_tested() {
     ramp[hot] = 1.0;
     let dark = make_cfa(size, ramp, CfaType::Mono);
     let map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
     assert_eq!(map.hot().idxs, [hot]);
     assert_eq!(map.hot().excess, [0.734_375]);
@@ -751,6 +699,7 @@ fn xtrans_cold_pixel_detected() {
     );
 }
 
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "cannot feed a defect map")]
 fn correct_cfa_dimension_mismatch() {
@@ -840,11 +789,7 @@ fn a_dense_warm_population_is_held_to_the_cap() {
         .collect();
     let dark = make_cfa(size, pixels, CfaType::Mono);
     let map = DefectMap::new(size)
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
     let expected: Vec<usize> = (346..410).map(|k| 10 * k).collect();
     assert_eq!(map.hot().idxs, expected.as_slice());

@@ -32,7 +32,7 @@ use crate::calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
 use crate::calibration::prepared_flat::PreparedFlat;
-use crate::calibration::subtraction::internals::subtract_bias;
+use crate::calibration::subtraction;
 use crate::calibration::subtractor::Subtractor;
 use crate::combine::error::StackError;
 use crate::combine::rejection::Rejection;
@@ -64,7 +64,7 @@ use crate::internals::cfa::{XTRANS_PATTERN, cfa_from_plane, constant_cfa, make_c
 use crate::internals::fits::rewrite_fits;
 use crate::io::error::{ImageError, LoadError};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
+use crate::io::fits::lumos_format::{FORMAT_KEYWORD, VERSION_KEYWORD};
 use crate::io::load_ctx::LoadCtx;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use crate::progress::progress_callback::ProgressCallback;
@@ -82,12 +82,9 @@ fn calibrating_a_calibrated_light_is_refused() {
     // from the file (`LUMCALB`, `LUMCALD`, `LUMCALF`), so it is refused as input.
     let mut images = CalibrationSet::default();
     *images.get_mut(MasterRole::Dark) = Some(constant_cfa(USize2::new(4, 4), 0.125, CfaType::Mono));
-    let masters = CalibrationMasters::from_images(
-        images,
-        SigmaThreshold::new(5.0).unwrap(),
-        &CancelToken::never(),
-    )
-    .unwrap();
+    let masters =
+        CalibrationMasters::from_images(images, SigmaThreshold::new(5.0), &CancelToken::never())
+            .unwrap();
     let mut light = constant_cfa(USize2::new(4, 4), 0.5, CfaType::Mono);
     masters.calibrate(&mut light).unwrap();
     // The dark still holds the bias, so the light lost both additive parts.
@@ -123,7 +120,7 @@ fn a_flat_with_no_positive_mean_is_refused() {
             subtractor.map(|level| constant_cfa(USize2::new(4, 4), level, cfa_type));
         assert!(
             matches!(
-                CalibrationMasters::from_images(images, SigmaThreshold::new(5.0).unwrap(), &CancelToken::never()),
+                CalibrationMasters::from_images(images, SigmaThreshold::new(5.0), &CancelToken::never()),
                 Err(CalibrationError::NonPositiveFlat { color: c }) if c == color
             ),
             "{cfa_type:?} flat {flat} minus {subtractor:?}"
@@ -226,7 +223,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
     let xtrans_a = CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN));
     let mut shifted = XTRANS_PATTERN.rows();
     shifted.rotate_left(1);
-    let xtrans_b = CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(shifted).unwrap()));
+    let xtrans_b = CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(shifted)));
     let cases = [
         Case {
             role: MasterRole::Dark,
@@ -1020,11 +1017,7 @@ fn defect_detection_zero_median_no_false_positives() {
     );
 
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(
-            &dark,
-            SigmaThreshold::new(5.0).unwrap(),
-            &CancelToken::never(),
-        )
+        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
         .unwrap();
 
     assert_eq!(defect_map.hot().idxs, [50]);
@@ -2183,7 +2176,7 @@ fn flats_are_calibrated_before_they_are_combined() {
         );
         assert_eq!(corner_over_centre(&calibrated), 0.5, "{memory_override:?}");
 
-        let mut late = MasterStack {
+        let late = MasterStack {
             paths: &paths,
             role: MasterRole::Flat,
             config,
@@ -2192,7 +2185,7 @@ fn flats_are_calibrated_before_they_are_combined() {
         }
         .run(ProgressMonitor::unattended())
         .unwrap();
-        subtract_bias(&mut late, &bias);
+        let late = subtraction::without_bias(late, Some(&bias)).unwrap();
         let ratio = corner_over_centre(&late);
         assert!(
             (ratio - 0.4853).abs() < 1e-4,

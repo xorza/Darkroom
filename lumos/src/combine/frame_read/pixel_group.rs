@@ -2,7 +2,7 @@
 
 use std::array;
 
-use crate::combine::reducer::sample_lanes::LANES;
+use crate::combine::sample_lanes::LANES;
 
 /// One to [`LANES`] pixels of one row of a chunk.
 #[derive(Debug, Clone, Copy)]

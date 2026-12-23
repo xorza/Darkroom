@@ -11,7 +11,6 @@ use std::array;
 
 use ::simd::Kernel;
 
-use crate::combine::reducer::sample_lanes::{LANES, Lanes, SampleLanes};
 use crate::combine::rejection::batch::simd::{
     Band, Cut, CutCounts, NoiseSummary, Residual, Sort, Standardize,
 };
@@ -21,6 +20,7 @@ use crate::combine::rejection::normal_scores::NormalScores;
 use crate::combine::rejection::pass;
 use crate::combine::rejection::rejection_scale::RejectionScale;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
+use crate::combine::sample_lanes::{LANES, Lanes, SampleLanes};
 use crate::math::statistics;
 use crate::math::statistics::spread::Spread;
 use crate::scratch_pool;

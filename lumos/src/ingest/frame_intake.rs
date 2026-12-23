@@ -1,7 +1,6 @@
 //! [`FrameIntake`]: how every entry point takes its frames in, checked and measured, a bounded
 //! number at a time.
 
-use std::ops::Range;
 use std::sync::OnceLock;
 
 use common::par;
@@ -162,27 +161,6 @@ impl<'a> FrameIntake<'a> {
             let idx = frames[at];
             Failed::at(idx, Cancelled::check(&self.ctx.cancel).map_err(E::from))?;
             Failed::at(idx, job(slot, idx))
-        })
-        .map_err(|failed| self.settle(failed))
-    }
-
-    /// [`Self::map`] for jobs whose workers carry nothing from one frame to the next: at most
-    /// `width` frames in flight.
-    pub(crate) fn map_at_most<R, E>(
-        &self,
-        idxs: Range<usize>,
-        width: usize,
-        job: impl Fn(usize) -> Result<R, E> + Sync,
-    ) -> Result<Vec<R>, E>
-    where
-        R: Send,
-        E: Send + From<Cancelled> + From<AdmissionError>,
-    {
-        let start = idxs.start;
-        par::slots(idxs.len(), &mut vec![(); width], |(), offset| {
-            let idx = start + offset;
-            Failed::at(idx, Cancelled::check(&self.ctx.cancel).map_err(E::from))?;
-            Failed::at(idx, job(idx))
         })
         .map_err(|failed| self.settle(failed))
     }

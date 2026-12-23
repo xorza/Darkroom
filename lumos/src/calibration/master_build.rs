@@ -4,14 +4,16 @@ use std::path::Path;
 
 use arrayvec::ArrayVec;
 
-use crate::calibration::calibration_masters::{self, CalibrationMasters};
+use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::error::{CalibrationError, MasterBuildError};
 use crate::calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
+use crate::calibration::subtraction;
 use crate::calibration::subtractor::Subtractor;
+use crate::error::Cancelled;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::progress::progress_monitor::ProgressMonitor;
@@ -68,7 +70,7 @@ impl MasterBuild<'_> {
             Some(master) => {
                 let bias = bias.as_ref().map(|bias| &bias.image);
                 Some(KeyedMaster {
-                    image: calibration_masters::without_bias(master.image, bias)?,
+                    image: subtraction::without_bias(master.image, bias)?,
                     ..master
                 })
             }
@@ -111,9 +113,7 @@ impl MasterBuild<'_> {
         if paths.is_empty() {
             return Ok(None);
         }
-        if monitor.cancel.is_cancelled() {
-            return Err(MasterBuildError::Cancelled);
-        }
+        Cancelled::check(&monitor.cancel)?;
         let kept = config.cache.and_then(|cache| {
             let subtracted: ArrayVec<MasterKey, 2> = subtract
                 .iter()

@@ -33,16 +33,22 @@ use crate::io::fits::cfa::{self, CfaFitsHduMetadata};
 use crate::io::fits::decode::selected_fits::{Checksum, SelectedFits};
 use crate::io::fits::error::FitsLoadError;
 use crate::io::fits::flags_extension::{self, FLAGS_EXTNAME};
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
+use crate::io::fits::lumos_format::{LumosFormat, VERSION_KEYWORD};
 use crate::io::fits::tile_parallel;
 use crate::io::load_ctx::LoadCtx;
 use common::USize2;
 
-const BUNDLE_FORMAT: &str = "CALMASTR";
-const DEFECT_FORMAT: &str = "DEFMAP";
-/// Stamped in the primary and the defect table headers; a reader refuses any other. A bundle holds
-/// no flat-dark.
-const BUNDLE_VERSION: i64 = 7;
+/// The version of the primary and the defect table headers alike; a reader refuses any other. A
+/// bundle holds no flat-dark.
+const VERSION: i64 = 7;
+const BUNDLE_FORMAT: LumosFormat = LumosFormat {
+    name: "CALMASTR",
+    version: VERSION,
+};
+const DEFECT_FORMAT: LumosFormat = LumosFormat {
+    name: "DEFMAP",
+    version: VERSION,
+};
 const HOT: u8 = 0;
 const COLD: u8 = 1;
 
@@ -138,9 +144,7 @@ pub(crate) fn read(
 
 fn bundle_primary_header() -> Result<Header, WriteError> {
     let mut header = Header::new();
-    header
-        .set(FORMAT_KEYWORD, BUNDLE_FORMAT)?
-        .set(VERSION_KEYWORD, BUNDLE_VERSION)?;
+    BUNDLE_FORMAT.stamp(&mut header)?;
     Ok(header)
 }
 
@@ -155,7 +159,7 @@ impl<R: Read + Seek> BundleReader<'_, R> {
         let primary = self.reader.hdus().first().ok_or(BundleError::NotABundle)?;
         if primary.kind != HduKind::Primary
             || primary.header.require_integer("NAXIS")? != 0
-            || primary.header.get_text(FORMAT_KEYWORD)? != Some(BUNDLE_FORMAT)
+            || !BUNDLE_FORMAT.names(&primary.header)?
         {
             return Err(BundleError::NotABundle);
         }
@@ -163,10 +167,10 @@ impl<R: Read + Seek> BundleReader<'_, R> {
             .header
             .get_integer(VERSION_KEYWORD)?
             .ok_or(BundleError::MissingVersion)?;
-        if found != BUNDLE_VERSION {
+        if found != BUNDLE_FORMAT.version {
             return Err(BundleError::Version {
                 found,
-                expected: BUNDLE_VERSION,
+                expected: BUNDLE_FORMAT.version,
             });
         }
         Ok(())
@@ -250,10 +254,7 @@ impl<R: Read + Seek> BundleReader<'_, R> {
 
     fn defect_map(&mut self, idx: usize) -> Result<DefectMap, BundleError> {
         let header = &self.reader.hdus()[idx].header;
-        if self.reader.hdus()[idx].kind != HduKind::BinTable
-            || header.get_text(FORMAT_KEYWORD)? != Some(DEFECT_FORMAT)
-            || header.get_integer(VERSION_KEYWORD)? != Some(BUNDLE_VERSION)
-        {
+        if self.reader.hdus()[idx].kind != HduKind::BinTable || !DEFECT_FORMAT.matches(header)? {
             return Err(DefectTableError::Format.into());
         }
         let Some(size) = read_defect_size(header)? else {
@@ -355,10 +356,8 @@ fn encode_defect_map(map: &DefectMap) -> Result<EncodedDefectMap, BundleError> {
         ],
     )?;
     let mut header = Header::new();
-    header
-        .set("EXTNAME", CalibrationComponent::Defects.extname())?
-        .set(FORMAT_KEYWORD, DEFECT_FORMAT)?
-        .set(VERSION_KEYWORD, BUNDLE_VERSION)?;
+    header.set("EXTNAME", CalibrationComponent::Defects.extname())?;
+    DEFECT_FORMAT.stamp(&mut header)?;
     let size = map.size();
     let (Ok(width), Ok(height)) = (i64::try_from(size.width), i64::try_from(size.height)) else {
         return Err(BundleError::DefectExtentOutOfRange { size });

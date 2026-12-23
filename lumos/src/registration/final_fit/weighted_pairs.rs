@@ -29,10 +29,8 @@ impl WeightedPairs {
     }
 
     pub(super) fn push(&mut self, reference: DVec2, target: DVec2, weight: f64) {
-        debug_assert!(
-            weight.is_finite() && weight > 0.0,
-            "a pair's weight is {weight}"
-        );
+        debug_assert!(weight.is_finite(), "a pair's weight is {weight}");
+        debug_assert!(weight > 0.0, "a pair's weight is {weight}");
         self.reference.push(reference);
         self.target.push(target);
         self.weights.push(weight);

@@ -3,8 +3,8 @@ use std::f64::consts::TAU;
 
 use common::Rng;
 
+use crate::combine::pixel_samples::PixelSamples;
 use crate::combine::reducer::combined_sample::CombinedSample;
-use crate::combine::reducer::pixel_samples::PixelSamples;
 use crate::combine::reducer::rejected_mean::{RejectedMean, mean_of_all};
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::sorted_samples::SortedSamples;

@@ -139,7 +139,7 @@ fn a_missing_frame_fails_the_stack_with_the_cache_on_or_off() {
                 dark: vec![missing.clone()],
                 ..CalibrationSet::default()
             },
-            sigma: SigmaThreshold::new(3.0).unwrap(),
+            sigma: SigmaThreshold::new(3.0),
             caching,
             sensor: SensorChoice::Auto,
         }

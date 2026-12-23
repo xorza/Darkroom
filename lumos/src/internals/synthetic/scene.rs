@@ -57,7 +57,8 @@ struct LogUniformFlux {
 impl LogUniformFlux {
     fn new(range: (f32, f32)) -> Self {
         let (min, max) = range;
-        assert!(min > 0.0 && max >= min, "invalid flux range");
+        assert!(min > 0.0, "a flux of {min}");
+        assert!(max >= min, "a flux range of {min} to {max}");
         Self {
             log_min: min.libm_ln(),
             log_max: max.libm_ln(),

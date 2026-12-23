@@ -121,6 +121,7 @@ fn dilate_mask_preserves_original_pixels() {
     assert!(dilated.get(24));
 }
 
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "radius must be <= 63")]
 fn dilate_mask_radius_above_63_panics() {

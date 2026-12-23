@@ -10,6 +10,7 @@ use crate::combine::normalization::fit_side::FitSide;
 use crate::combine::normalization::pair_fit::{Fitted, PairFit};
 use crate::combine::normalization::star_gain::StarGain;
 use crate::drizzle::drop_source::DropSource;
+use crate::error::Cancelled;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_norm::FrameNorm;
 use crate::frame_store::error::FrameStoreError;
@@ -163,9 +164,7 @@ impl<'a> FrameRegistrar<'a> {
         light: DetectedLight<impl Into<HeldImage>>,
         aligned: Aligned,
     ) -> Result<ParkedLight, AlignStackError> {
-        if self.run.cancel().is_cancelled() {
-            return Err(AlignStackError::Cancelled);
-        }
+        Cancelled::check(self.run.cancel())?;
         let registration = match aligned {
             Aligned::Registered(registration) => registration,
             Aligned::Dropped(error) => return Ok(ParkedLight::dropped(idx, light, error.into())),

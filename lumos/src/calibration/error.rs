@@ -241,6 +241,18 @@ impl From<StackError> for MasterBuildError {
     }
 }
 
+impl From<Cancelled> for MasterBuildError {
+    fn from(Cancelled: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
+
+impl From<Cancelled> for CalibrationError {
+    fn from(Cancelled: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
+
 /// A cancel while the set is assembled is the build's cancel.
 impl From<CalibrationError> for MasterBuildError {
     fn from(error: CalibrationError) -> Self {

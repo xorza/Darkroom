@@ -170,11 +170,10 @@ impl Tile {
         let USize2 { width, height } = size;
         let pattern = bayer.pattern();
         let balance = bayer.balance();
-        debug_assert!(
-            top % 2 == 0 && left % 2 == 0,
-            "a tile keeps the frame's phase"
-        );
-        debug_assert!(width <= TILE && height <= TILE, "{size:?} past a tile");
+        debug_assert!(top % 2 == 0, "a tile keeps the frame's phase");
+        debug_assert!(left % 2 == 0, "a tile keeps the frame's phase");
+        debug_assert!(width <= TILE, "{size:?} past a tile");
+        debug_assert!(height <= TILE, "{size:?} past a tile");
         for row in 0..height {
             let at = (row / 2) * STRIDE;
             let parity = 2 * (row % 2);

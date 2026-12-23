@@ -27,6 +27,7 @@ use crate::calibration::prepared_flat::PreparedFlat;
 use crate::calibration::sensor::Sensor;
 use crate::calibration::subtraction::{self, Subtraction, Term};
 use crate::calibration::subtractor::Subtractor;
+use crate::error::Cancelled;
 use crate::frame::capture_conditions::{SensorSetting, SettingsCompared};
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
@@ -234,9 +235,7 @@ impl CalibrationMasters {
         sigma_threshold: SigmaThreshold,
         cancel: &CancelToken,
     ) -> Result<Self, CalibrationError> {
-        if cancel.is_cancelled() {
-            return Err(CalibrationError::Cancelled);
-        }
+        Cancelled::check(cancel)?;
         // Checked first: the work below combines masters by pixel index and asserts on one pair.
         let size = Sensor::shared(images.iter().filter_map(|(role, master)| {
             Some((role.into(), Sensor::of_master(role, master.as_ref()?)))
@@ -258,7 +257,7 @@ impl CalibrationMasters {
             flat_dark,
         } = images;
         let flat_dark = flat_dark
-            .map(|flat_dark| without_bias(flat_dark, bias.as_ref()))
+            .map(|flat_dark| subtraction::without_bias(flat_dark, bias.as_ref()))
             .transpose()?;
         let subtracted_flat = flat
             .map(|mut flat| -> Result<CfaImage, CalibrationError> {
@@ -302,7 +301,7 @@ impl CalibrationMasters {
         // The dark lights are calibrated with, bias removed, so a pixel only the bias sets apart is
         // no hot pixel and the dark-scale fit sees no bias pattern.
         let dark = dark
-            .map(|dark| without_bias(dark, bias.as_ref()))
+            .map(|dark| subtraction::without_bias(dark, bias.as_ref()))
             .transpose()?;
         // Hot pixels from the dark, cold pixels from the subtracted flat. Must precede the floor.
         let defect_map = if dark.is_some() || subtracted_flat.is_some() {
@@ -320,9 +319,7 @@ impl CalibrationMasters {
         };
 
         let flat = subtracted_flat.map(PreparedFlat::new).transpose()?;
-        if cancel.is_cancelled() {
-            return Err(CalibrationError::Cancelled);
-        }
+        Cancelled::check(cancel)?;
 
         Self::assemble(MasterParts {
             additive: Additive::of(bias, dark)?,
@@ -563,27 +560,6 @@ const fn check_record(role: MasterRole, master: &CfaImage) -> Result<(), Calibra
     } else {
         Err(CalibrationError::OverCalibratedMaster { component: role })
     }
-}
-
-/// `master` without `bias`, when there is one and the master still holds it.
-pub(super) fn without_bias(
-    mut master: CfaImage,
-    bias: Option<&CfaImage>,
-) -> Result<CfaImage, CalibrationError> {
-    if let Some(bias) = bias
-        && !master.metadata.derived.calibration().bias
-    {
-        let subtractors = [Subtractor {
-            role: MasterRole::Bias,
-            master: bias,
-        }];
-        Subtraction::resolve(&master, subtractors)?.apply(
-            &mut master,
-            subtraction::unmeasured(&subtractors).as_ref(),
-            Saturation::Kept,
-        );
-    }
-    Ok(master)
 }
 
 #[cfg(all(test, feature = "real-data"))]

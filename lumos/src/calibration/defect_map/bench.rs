@@ -11,7 +11,7 @@ use crate::bench::scene::{self, FRAME};
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::defect_map::{DefectMap, sampling};
-use crate::calibration::subtraction::internals::subtract_bias;
+use crate::calibration::subtraction;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
@@ -26,8 +26,8 @@ pub(crate) fn atomic(c: &mut Criterion) {
         let CalibrationSet {
             bias, dark, flat, ..
         } = scene::masters(FRAME, cfa_type);
-        let (bias, dark, mut flat) = (bias.unwrap(), dark.unwrap(), flat.unwrap());
-        subtract_bias(&mut flat, &bias);
+        let (bias, dark, flat) = (bias.unwrap(), dark.unwrap(), flat.unwrap());
+        let flat = subtraction::without_bias(flat, Some(&bias)).unwrap();
         b.iter_with_large_drop(|| {
             DefectMap::new(FRAME)
                 .detect_hot(&dark, SigmaThreshold::DEFAULT, &CancelToken::never())

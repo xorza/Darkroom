@@ -3,10 +3,8 @@
 /// The nodes a grid of `step` lays along an axis of `length` pixels: every `step` from 0, and the
 /// last pixel, `length − 1`, once, so the far edge is sampled and no node lies past it.
 pub(crate) fn nodes(length: usize, step: usize) -> impl Iterator<Item = usize> + Clone {
-    debug_assert!(
-        length > 0 && step > 0,
-        "{length} pixels at a step of {step}"
-    );
+    debug_assert!(length > 0, "{length} pixels at a step of {step}");
+    debug_assert!(step > 0, "{length} pixels at a step of {step}");
     (0..length)
         .step_by(step)
         .chain((!(length - 1).is_multiple_of(step)).then_some(length - 1))

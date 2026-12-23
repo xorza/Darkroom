@@ -3,8 +3,8 @@
 
 use std::ops::Range;
 
+use crate::combine::pixel_samples::PixelSamples;
 use crate::combine::reducer::combined_sample::CombinedSample;
-use crate::combine::reducer::pixel_samples::PixelSamples;
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::end_counts::EndCounts;

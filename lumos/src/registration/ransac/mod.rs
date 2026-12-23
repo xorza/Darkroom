@@ -65,7 +65,11 @@ pub(super) struct RansacEstimator {
 impl RansacEstimator {
     pub(super) fn new(config: RansacConfig, max_sigma: f64) -> Self {
         debug_assert!(
-            max_sigma.is_finite() && max_sigma > 0.0,
+            max_sigma.is_finite(),
+            "a positive, finite noise scale, not {max_sigma}"
+        );
+        debug_assert!(
+            max_sigma > 0.0,
             "a positive, finite noise scale, not {max_sigma}"
         );
         Self { config, max_sigma }

@@ -43,17 +43,9 @@ pub(super) struct UnpackedRaw {
     pub(super) visible_filters: u32,
     /// The sensor pattern lumos reads itself, or `None` when LibRaw has to process the image.
     cfa_type: Option<CfaType>,
-    camera_white_balance: Option<[f32; 4]>,
-    iso: Option<u32>,
-    exposure_time: Option<f64>,
-    /// The sensor temperature in °C its makernotes state, for the cameras that record one.
-    ccd_temp: Option<f64>,
-    /// The camera body's temperature in °C its makernotes state: Canon's, Kodak's, Leica's,
-    /// Pentax's and Samsung's, which record no sensor's.
-    camera_temp: Option<f64>,
-    instrument: Option<String>,
-    date_local: Option<String>,
-    focal_length: Option<f64>,
+    /// What the file states of the observation and the camera. The camera body's temperature is
+    /// Canon's, Kodak's, Leica's, Pentax's and Samsung's, which record no sensor's.
+    header: ObservationHeader,
     /// Whether LibRaw reads a raw zero as a dead photosite (`zero_is_bad`, set for Panasonic and
     /// some cameras its size table identifies).
     zero_is_bad: bool,
@@ -126,19 +118,25 @@ impl UnpackedRaw {
         let black_level = black(true)?;
         let processed_span = black(false)?.span();
 
-        let camera_white_balance =
-            raw::camera_white_balance(cfa_type, color.cam_mul, color.as_shot_wb_applied);
         let capture = libraw.capture();
-        let iso = iso(capture.iso_speed);
         let shutter = capture.shutter;
-        let exposure_time = (shutter > 0.0).then_some(f64::from(shutter));
         // LibRaw leaves -1000 where the makernotes state no temperature.
         let temperature = |celsius: f32| (celsius > -273.15).then_some(f64::from(celsius));
-        let ccd_temp = temperature(capture.sensor_temperature);
-        let camera_temp = temperature(capture.camera_temperature);
-        let instrument = instrument(&idata.make, &idata.model);
-        let date_local = libraw.camera_clock();
-        let focal_length = (capture.focal_len > 0.0).then_some(f64::from(capture.focal_len));
+        let header = ObservationHeader {
+            iso: iso(capture.iso_speed),
+            exposure_time: (shutter > 0.0).then_some(f64::from(shutter)),
+            ccd_temp: temperature(capture.sensor_temperature),
+            camera_temp: temperature(capture.camera_temperature),
+            instrument: instrument(&idata.make, &idata.model),
+            date_local: libraw.camera_clock(),
+            focal_length: (capture.focal_len > 0.0).then_some(f64::from(capture.focal_len)),
+            camera_white_balance: raw::camera_white_balance(
+                cfa_type,
+                color.cam_mul,
+                color.as_shot_wb_applied,
+            ),
+            ..ObservationHeader::default()
+        };
         let saturation = array::from_fn(|channel| {
             saturation_level(
                 black_level.of_channel(channel),
@@ -159,14 +157,7 @@ impl UnpackedRaw {
             processed_span,
             visible_filters,
             cfa_type,
-            camera_white_balance,
-            iso,
-            exposure_time,
-            ccd_temp,
-            camera_temp,
-            instrument,
-            date_local,
-            focal_length,
+            header,
             zero_is_bad,
             saturation,
             linear_curve,
@@ -197,17 +188,7 @@ impl UnpackedRaw {
             ),
         };
         ImageMetadata {
-            header: ObservationHeader {
-                iso: self.iso,
-                exposure_time: self.exposure_time,
-                ccd_temp: self.ccd_temp,
-                camera_temp: self.camera_temp,
-                instrument: self.instrument.clone(),
-                date_local: self.date_local.clone(),
-                focal_length: self.focal_length,
-                camera_white_balance: self.camera_white_balance,
-                ..Default::default()
-            },
+            header: self.header.clone(),
             derived: DerivedFacts::builder()
                 .domain(domain)
                 // LibRaw hands back the visible area top-down; no RAW format stores it otherwise.

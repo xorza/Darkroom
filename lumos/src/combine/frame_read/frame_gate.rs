@@ -4,7 +4,7 @@
 use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::frame_read::pixel_group::PixelGroup;
 use crate::combine::pixel_coverage::PixelCoverage;
-use crate::combine::reducer::sample_lanes::{LANES, Lanes};
+use crate::combine::sample_lanes::{LANES, Lanes};
 use crate::frame::frame_quality::FrameQuality;
 use crate::image::flags::quality_flags::QualityFlags;
 

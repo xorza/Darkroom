@@ -742,7 +742,7 @@ fn mosaic_fits_uses_the_cfa_calibration_route() {
             bias: None,
             flat_dark: None,
         },
-        SigmaThreshold::new(5.0).unwrap(),
+        SigmaThreshold::new(5.0),
         &CancelToken::never(),
     )
     .unwrap();

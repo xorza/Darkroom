@@ -54,6 +54,7 @@ use crate::calibration::defect_map::ring_reference::{RingFrame, RingReference};
 use crate::calibration::defect_map::sampling::ColorResiduals;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::error::CalibrationError;
+use crate::error::Cancelled;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_lattice::{CfaLattice, Gathered};
 use crate::image::cfa::cfa_type::CfaType;
@@ -421,9 +422,7 @@ fn detect_hot_pixels(
     sigma_threshold: f32,
     cancel: &CancelToken,
 ) -> Result<HotPixels, CalibrationError> {
-    if cancel.is_cancelled() {
-        return Err(CalibrationError::Cancelled);
-    }
+    Cancelled::check(cancel)?;
 
     let data = image.data();
     let size = data.size();
@@ -435,9 +434,7 @@ fn detect_hot_pixels(
         BG_TILE_SIZE,
         sigma_floor,
     );
-    if cancel.is_cancelled() {
-        return Err(CalibrationError::Cancelled);
-    }
+    Cancelled::check(cancel)?;
     let residuals = ColorResiduals {
         data,
         cfa_type,
@@ -480,9 +477,7 @@ fn detect_hot_pixels(
             })
             .unzip();
 
-    if cancel.is_cancelled() {
-        return Err(CalibrationError::Cancelled);
-    }
+    Cancelled::check(cancel)?;
     Ok(HotPixels {
         idxs,
         excess,
@@ -513,9 +508,7 @@ fn detect_cold_pixels(
     image: &CfaImage,
     cancel: &CancelToken,
 ) -> Result<Vec<usize>, CalibrationError> {
-    if cancel.is_cancelled() {
-        return Err(CalibrationError::Cancelled);
-    }
+    Cancelled::check(cancel)?;
 
     let data = image.data();
     let size = data.size();
@@ -543,9 +536,7 @@ fn detect_cold_pixels(
         })
         .collect();
 
-    if cancel.is_cancelled() {
-        return Err(CalibrationError::Cancelled);
-    }
+    Cancelled::check(cancel)?;
     Ok(idxs)
 }
 

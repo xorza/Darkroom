@@ -4,6 +4,7 @@ use crate::combine::stored_set::StoredSet;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drop_source::DropSource;
 use crate::drizzle::planned_drizzle::PlannedDrizzle;
+use crate::error::Cancelled;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::pipeline::align_stack_result::{AlignStackResult, LightOutcome};
 use crate::pipeline::align_stack_run::AlignStackRun;
@@ -35,9 +36,7 @@ impl RegisteredSet<'_> {
         run: &AlignStackRun<'_>,
     ) -> Result<AlignStackResult, AlignStackError> {
         let cancel = run.cancel();
-        if cancel.is_cancelled() {
-            return Err(AlignStackError::Cancelled);
-        }
+        Cancelled::check(cancel)?;
         let mut parked = self.lights;
         parked.sort_unstable_by_key(|light| light.idx);
         let calibration = self

@@ -2,7 +2,7 @@
 
 use simd::{F32_LANES, F32x8, Isa, Mask};
 
-use crate::combine::reducer::pixel_samples::{NoiseCols, PixelSamples};
+use crate::combine::pixel_samples::{NoiseCols, PixelSamples};
 use crate::scratch_pool;
 
 /// The pixels gathered and reduced at once.

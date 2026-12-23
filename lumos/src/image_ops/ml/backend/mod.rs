@@ -34,12 +34,16 @@ const MAX_STRIDE: usize = WINDOW - 2 * 64;
 #[derive(Debug)]
 pub struct OnnxModel {
     session: Session,
+    /// Tile stride in px (overlap = 512 − stride), in `1..=384`: a wider stride would leave bands
+    /// that only the edges of tiles cover.
+    pub stride: usize,
 }
 
 impl OnnxModel {
     pub const DEFAULT_STRIDE: usize = 256;
 
-    /// The model at `path`, its weights read now (about 125 MB for the nets these filters run).
+    /// The model at `path`, run at [`Self::DEFAULT_STRIDE`], its weights read now (about 125 MB for
+    /// the nets these filters run).
     ///
     /// # Errors
     /// [`MlError::Read`] when the file cannot be read; [`MlError::Model`] when ONNX Runtime cannot
@@ -51,20 +55,25 @@ impl OnnxModel {
             source,
         })?;
         let session = Session::builder()?.commit_from_memory(&bytes)?;
-        Ok(Self { session })
+        Ok(Self {
+            session,
+            stride: Self::DEFAULT_STRIDE,
+        })
     }
 
-    /// The model over `image` in 512² tiles at `stride`, blended into `image`'s planes, until
-    /// `cancel` is set: see [`run_tiles`].
+    /// The model over `image` in 512² tiles, blended into `image`'s planes, until `cancel` is
+    /// set: see [`run_tiles`].
     pub(crate) fn run(
         &mut self,
         image: &mut LinearImage,
-        stride: usize,
         cancel: &CancelToken,
     ) -> Result<(), MlError> {
-        run_tiles(Planes::InPlace(image), stride, cancel, |input, output| {
-            self.infer(input, output)
-        })
+        run_tiles(
+            Planes::InPlace(image),
+            self.stride,
+            cancel,
+            |input, output| self.infer(input, output),
+        )
     }
 
     /// [`Self::run`] over `input`, written into `output`'s planes.
@@ -72,13 +81,12 @@ impl OnnxModel {
         &mut self,
         input: &LinearImage,
         output: &mut LinearImage,
-        stride: usize,
         cancel: &CancelToken,
     ) -> Result<(), MlError> {
         debug_assert_eq!(output.desc(), input.desc());
         run_tiles(
             Planes::Apart { input, output },
-            stride,
+            self.stride,
             cancel,
             |input, output| self.infer(input, output),
         )

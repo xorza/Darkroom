@@ -20,8 +20,9 @@ pub(super) struct RowRing<'a> {
 
 impl<'a> RowRing<'a> {
     pub(super) fn new(rows: &'a [f32], size: USize2) -> Self {
+        debug_assert!(!rows.is_empty(), "a ring holds a row");
         debug_assert!(
-            !rows.is_empty() && rows.len().is_multiple_of(size.width),
+            rows.len().is_multiple_of(size.width),
             "a ring holds whole rows"
         );
         Self { rows, size }

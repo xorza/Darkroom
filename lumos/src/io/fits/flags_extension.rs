@@ -20,14 +20,16 @@ use crate::io::error::WriteError;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::extension_claims::{ExtensionClaims, IMAGE_KEYWORD, PRIMARY};
 use crate::io::fits::lumos_extension::{DescribedImage, LumosExtension};
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
+use crate::io::fits::lumos_format::LumosFormat;
 use crate::io::fits::plane_hdu::{FlagBytes, PlaneHdu};
 use common::USize2;
 use glam::USizeVec2;
 
 pub(crate) const FLAGS_EXTNAME: &str = "LUMFLAGS";
-pub(super) const FLAGS_FORMAT: &str = "PIXFLAGS";
-pub(super) const FLAGS_VERSION: i64 = 1;
+pub(super) const FLAGS_FORMAT: LumosFormat = LumosFormat {
+    name: "PIXFLAGS",
+    version: 1,
+};
 
 /// The extension for `flags` of the image HDU named `image_name`, numbered `extver` among the
 /// file's flag extensions; `None` when the NaNs carry every flag.
@@ -48,9 +50,8 @@ pub(crate) fn encode<'a>(
     header
         .set("EXTNAME", FLAGS_EXTNAME)?
         .set("EXTVER", extver)?
-        .set(IMAGE_KEYWORD, image_name.unwrap_or(PRIMARY))?
-        .set(FORMAT_KEYWORD, FLAGS_FORMAT)?
-        .set(VERSION_KEYWORD, FLAGS_VERSION)?;
+        .set(IMAGE_KEYWORD, image_name.unwrap_or(PRIMARY))?;
+    FLAGS_FORMAT.stamp(&mut header)?;
     for (flag, name) in QualityFlags::NAMED {
         header.set(bit_keyword(flag)?, name)?;
     }

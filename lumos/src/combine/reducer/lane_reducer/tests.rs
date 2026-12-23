@@ -1,16 +1,16 @@
 use std::array;
 
+use crate::combine::pixel_samples::{NoiseCols, PixelSamples};
 use crate::combine::reducer::combined_sample::CombinedSample;
 use crate::combine::reducer::lane_reducer::{FirstPass, LaneReducer, ReducerScratch};
-use crate::combine::reducer::pixel_samples::{NoiseCols, PixelSamples};
 use crate::combine::reducer::rejected_mean::{RejectedMean, mean_of_all};
-use crate::combine::reducer::sample_lanes::{LANES, Lanes, SampleLanes};
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::batch::{BatchClip, ClipStart, Screened};
 use crate::combine::rejection::rejection_scale::RejectionScale;
 use crate::combine::rejection::sigma_bounds::SigmaBounds;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
+use crate::combine::sample_lanes::{LANES, Lanes, SampleLanes};
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stack_config::trail_growth::TrailGrowth;

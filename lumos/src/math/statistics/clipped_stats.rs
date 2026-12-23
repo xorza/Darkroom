@@ -127,7 +127,8 @@ impl<D: Fn(i32) -> f32 + Copy> Clipping<'_, D> {
     /// The median leaves the keys partitioned at the middle, and the survivors keep their order, so
     /// the next pass's median is searched for on one side of the survivors of the middle's left.
     fn pass(&mut self, len: usize, boundary: usize, kappa: f32) -> ClipPass {
-        debug_assert!(len >= 3 && self.deviations.len() == self.keys.len());
+        debug_assert!(len >= 3);
+        debug_assert_eq!(self.deviations.len(), self.keys.len());
         let decode = self.decode;
         let median = statistics::median_of_partitioned_keys::<f32>(&mut self.keys[..len], boundary);
         self.fill_deviations(len, median);
@@ -168,7 +169,8 @@ impl<D: Fn(i32) -> f32 + Copy> Clipping<'_, D> {
     }
 
     fn location(&mut self, len: usize, boundary: usize) -> MedianMad {
-        debug_assert!(len > 0 && self.deviations.len() == self.keys.len());
+        debug_assert!(len > 0);
+        debug_assert_eq!(self.deviations.len(), self.keys.len());
         let median = statistics::median_of_partitioned_keys::<f32>(&mut self.keys[..len], boundary);
         self.fill_deviations(len, median);
         MedianMad {

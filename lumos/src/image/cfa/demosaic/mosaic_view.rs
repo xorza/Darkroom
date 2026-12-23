@@ -36,7 +36,7 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
     pub(crate) fn new(data: &'a Buffer2<f32>, pattern: P) -> Self {
         let size = data.size();
         assert!(
-            size.width > 0 && size.height > 0,
+            size.pixel_count() > 0,
             "a mosaic of {size} holds no samples"
         );
         let data = data.pixels();

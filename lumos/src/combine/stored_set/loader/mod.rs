@@ -113,9 +113,8 @@ impl StoredSet {
             intake: &intake,
         };
 
-        let frames = intake.map_at_most(0..paths.len(), plan.width(DECODE), |idx| {
-            loader.frame::<E>(idx)
-        })?;
+        let mut slots = vec![(); plan.width(DECODE)];
+        let frames = intake.map(0..paths.len(), &mut slots, |(), idx| loader.frame::<E>(idx))?;
         tracing::info!(
             frames = frames.len(),
             spilled = tier.spills(),

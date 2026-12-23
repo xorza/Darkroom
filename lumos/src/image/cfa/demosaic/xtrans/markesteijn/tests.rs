@@ -249,7 +249,7 @@ fn markesteijn_inside_the_border_matches_a_larger_frame() {
                 }
             }
             let crop = Buffer2::from_fn(small, |at| samples[(at.x + ox, at.y + oy)]);
-            let pattern = XTransPattern::new(shifted).unwrap();
+            let pattern = XTransPattern::new(shifted);
             let part = demosaic(
                 &MosaicView::new(&crop, pattern),
                 passes,

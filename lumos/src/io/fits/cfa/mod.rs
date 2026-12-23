@@ -9,20 +9,24 @@ use crate::io::error::WriteError;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::frame_file;
 use crate::io::fits::linear::LINEAR_FITS_FORMAT;
+use crate::io::fits::lumos_format::{FORMAT_KEYWORD, LumosFormat};
 use crate::io::fits::metadata;
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD, domain_keywords};
+use crate::io::fits::metadata::domain_keywords;
 use crate::io::fits::plane_hdu::{FloatPlanes, PlaneHdu};
 
-pub(super) const CFA_FITS_FORMAT: &str = "CFAIMAGE";
 /// 5: every flag is kept, in a `LUMFLAGS` extension, and the header records each part calibration
 /// removed (`LUMCALB`, `LUMCALD`, `LUMCALF`) and what its dark was compared on (`LUMDK*`). A file
 /// of an earlier version is refused, so a master cached by one, whose record is missing, is rebuilt
 /// instead.
-pub(super) const CFA_FITS_VERSION: i64 = 5;
+pub(super) const CFA_FITS_FORMAT: LumosFormat = LumosFormat {
+    name: "CFAIMAGE",
+    version: 5,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CfaFitsHduMetadata<'a> {
     pub(crate) extname: Option<&'a str>,
+    /// The `IMAGETYP` to write, `None` for the one the image's metadata holds.
     pub(crate) image_type: Option<&'a str>,
     pub(crate) prepared: bool,
 }
@@ -32,27 +36,14 @@ pub(crate) struct CfaFitsHduMetadata<'a> {
 pub(super) fn validate_container_format(primary: Option<&Header>) -> Result<(), FitsLoadError> {
     if let Some(primary) = primary
         && let Some(format) = primary.get_text(FORMAT_KEYWORD)?
-        && format != CFA_FITS_FORMAT
-        && format != LINEAR_FITS_FORMAT
+        && format != CFA_FITS_FORMAT.name
+        && format != LINEAR_FITS_FORMAT.name
     {
         return Err(FitsLoadError::from(FitsRefusal::NotStandaloneImage {
             format: format.to_owned(),
         }));
     }
     Ok(())
-}
-
-pub(super) fn validate_image_header(image: &Header) -> Result<bool, FitsLoadError> {
-    let is_lumos_cfa = image
-        .get_text(FORMAT_KEYWORD)?
-        .is_some_and(|format| format == CFA_FITS_FORMAT);
-    if is_lumos_cfa {
-        let version = image.get_integer(VERSION_KEYWORD)?;
-        if version != Some(CFA_FITS_VERSION) {
-            return Err(FitsLoadError::from(FitsRefusal::CfaVersion { version }));
-        }
-    }
-    Ok(is_lumos_cfa)
 }
 
 /// Write `image` to `path` as a checksummed floating-point FITS file — see [`write`](fn@write).
@@ -69,7 +60,7 @@ pub(crate) fn write(image: &CfaImage, out: impl Write + Seek) -> Result<(), Writ
         image,
         CfaFitsHduMetadata {
             extname: None,
-            image_type: image.metadata.header.image_type.as_deref(),
+            image_type: None,
             prepared: false,
         },
     )?;
@@ -85,9 +76,7 @@ pub(crate) fn hdu<'a>(
     hdu_metadata: CfaFitsHduMetadata<'_>,
 ) -> Result<PlaneHdu<FloatPlanes<'a>>, WriteError> {
     let mut header = Header::new();
-    header
-        .set(FORMAT_KEYWORD, CFA_FITS_FORMAT)?
-        .set(VERSION_KEYWORD, CFA_FITS_VERSION)?;
+    CFA_FITS_FORMAT.stamp(&mut header)?;
     if let Some(extname) = hdu_metadata.extname {
         header.set("EXTNAME", extname)?;
         header.set("LUMROLE", extname)?;

@@ -185,7 +185,8 @@ pub(super) fn fill_flagged(samples: &mut [f32], flags: &PixelFlags) {
 /// Replace the `missing_count` samples `missing` names, by index and value, with the median of
 /// the others.
 fn fill_where(samples: &mut [f32], missing: impl Fn(usize, f32) -> bool, missing_count: usize) {
-    debug_assert!(missing_count > 0 && missing_count <= samples.len());
+    debug_assert!(missing_count > 0);
+    debug_assert!(missing_count <= samples.len());
     let mut measured = Subsample::data_values(
         samples.len(),
         missing_count,

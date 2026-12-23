@@ -38,7 +38,12 @@ pub(crate) const fn decoded_byte_len(desc: PlanarDesc) -> usize {
 /// When a side of `desc` is past [`MAX_SIDE`].
 pub(crate) fn assert_frame(desc: PlanarDesc) {
     assert!(
-        desc.width() <= MAX_SIDE && desc.height() <= MAX_SIDE,
+        desc.width() <= MAX_SIDE,
+        "{} has a side past MAX_SIDE",
+        desc.size()
+    );
+    assert!(
+        desc.height() <= MAX_SIDE,
         "{} has a side past MAX_SIDE",
         desc.size()
     );

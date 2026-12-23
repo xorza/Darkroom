@@ -12,7 +12,7 @@ use crate::combine::measured_set::frame_weights::FrameWeights;
 use crate::combine::measured_set::normalized_stats::NormalizedStats;
 use crate::combine::measured_set::sample_noise::SampleNoise;
 use crate::combine::normalization::Normalization;
-use crate::combine::reducer::pixel_samples::NoiseCols;
+use crate::combine::pixel_samples::NoiseCols;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::pass::SampleBand;
 use crate::combine::rejection::rejection_scale::RejectionScale;

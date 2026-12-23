@@ -2,12 +2,12 @@ use std::array;
 
 use simd::IsaTier;
 
-use crate::combine::reducer::sample_lanes::{LANES, Lanes, NoiseLanes};
 use crate::combine::rejection::batch::BatchClip;
 use crate::combine::rejection::batch::simd::{Band, Cut, Middles, Residual, Sort, Standardize};
 use crate::combine::rejection::batch::sort_network::{MedianNetwork, SortNetwork};
 use crate::combine::rejection::sigma_bounds::SigmaBounds;
 use crate::combine::rejection::sigma_clip_config::SigmaClipConfig;
+use crate::combine::sample_lanes::{LANES, Lanes, NoiseLanes};
 
 /// Eleven frames at eight pixels whose samples are of every kind a clip meets: ordinary, tied, zero
 /// of either sign, subnormal, the largest, and absent or cut at either end.

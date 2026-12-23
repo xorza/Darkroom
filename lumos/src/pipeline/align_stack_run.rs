@@ -7,6 +7,7 @@ use imaginarium::PlanarDesc;
 
 use crate::combine::combiner::Combiner;
 use crate::drizzle::checked_drizzle::CheckedDrizzle;
+use crate::error::Cancelled;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
@@ -217,9 +218,7 @@ impl AlignStackRun<'_> {
             parked_count,
             masters,
         } = detected;
-        if self.cancel().is_cancelled() {
-            return Err(AlignStackError::Cancelled);
-        }
+        Cancelled::check(self.cancel())?;
         debug_assert!(
             lights
                 .iter()
@@ -448,9 +447,7 @@ impl AlignStackRun<'_> {
         let intake = self.intake(shape.desc, count, slots);
         let mut workers = LightWorker::slots(&self.config.detection, slots);
 
-        if self.cancel().is_cancelled() {
-            return Err(AlignStackError::Cancelled);
-        }
+        Cancelled::check(self.cancel())?;
         // The reference decodes alone, on every thread a decode may use.
         let light = files.prepare(
             reference,

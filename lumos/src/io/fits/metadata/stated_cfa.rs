@@ -135,7 +135,7 @@ fn read_bayerpat(stated: &str) -> Result<Bayerpat, FitsLoadError> {
             _ => return Err(refused()),
         };
     }
-    XTransPattern::new(rows)
+    XTransPattern::checked(rows)
         .map(|pattern| Bayerpat::Mosaic(Mosaic::XTrans(pattern)))
         .map_err(|error| FitsRefusal::XTransPattern(error).into())
 }
@@ -189,7 +189,7 @@ impl Placement {
                     std::array::from_fn(|x| given[row][source(x, self.x_offset)])
                 });
                 Mosaic::XTrans(
-                    XTransPattern::new(rows)
+                    XTransPattern::checked(rows)
                         .expect("a flip and a shift of an X-Trans pattern are X-Trans patterns"),
                 )
             }
@@ -231,7 +231,7 @@ fn read_xtrans_rows(header: &Header) -> Result<XTransPattern, FitsLoadError> {
             };
         }
     }
-    XTransPattern::new(pattern).map_err(|error| FitsRefusal::XTransPattern(error).into())
+    XTransPattern::checked(pattern).map_err(|error| FitsRefusal::XTransPattern(error).into())
 }
 
 #[cfg(test)]
@@ -419,7 +419,7 @@ mod tests {
             });
             assert_eq!(
                 stated(&header, height),
-                CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(expected).unwrap())),
+                CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(expected))),
                 "{order}, {height} rows, offset {x_offset}, {y_offset}"
             );
         }
@@ -444,7 +444,7 @@ mod tests {
         let valid = ["110112", "112110", "201021", "112110", "110112", "021201"];
         assert_eq!(
             stated(&xtrans(valid), 6),
-            CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(XTRANS_ROWS).unwrap()))
+            CfaType::Mosaic(Mosaic::XTrans(XTransPattern::new(XTRANS_ROWS)))
         );
         let mut short = valid;
         short[3] = "11211";

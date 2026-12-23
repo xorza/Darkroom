@@ -17,13 +17,15 @@ use crate::io::error::WriteError;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::extension_claims::{ExtensionClaims, IMAGE_KEYWORD, PRIMARY};
 use crate::io::fits::lumos_extension::{DescribedImage, LumosExtension};
-use crate::io::fits::metadata::{FORMAT_KEYWORD, VERSION_KEYWORD};
+use crate::io::fits::lumos_format::LumosFormat;
 use crate::io::fits::plane_hdu::{FloatPlanes, PlaneHdu};
 use common::USize2;
 
 pub(super) const GAIN_EXTNAME: &str = "LUMGAIN";
-pub(super) const GAIN_FORMAT: &str = "FLATGAIN";
-pub(super) const GAIN_VERSION: i64 = 1;
+pub(super) const GAIN_FORMAT: LumosFormat = LumosFormat {
+    name: "FLATGAIN",
+    version: 1,
+};
 /// The keyword that states the pixels between nodes, which a reader must share.
 const STEP_KEYWORD: Keyword = Keyword::new("LUMGSTEP");
 /// The keyword that states the gain's [`GainKey`], so a reader that holds that gain already reads
@@ -49,9 +51,9 @@ pub(crate) fn encode<'a>(
     let mut header = Header::new();
     header
         .set("EXTNAME", GAIN_EXTNAME)?
-        .set(IMAGE_KEYWORD, image_name.unwrap_or(PRIMARY))?
-        .set(FORMAT_KEYWORD, GAIN_FORMAT)?
-        .set(VERSION_KEYWORD, GAIN_VERSION)?
+        .set(IMAGE_KEYWORD, image_name.unwrap_or(PRIMARY))?;
+    GAIN_FORMAT.stamp(&mut header)?;
+    header
         .set(STEP_KEYWORD, flat_gain::STEP as i64)?
         .set(KEY_KEYWORD, gain.key().to_string())?;
     let grid = GainGrid::of(gain.size());

@@ -14,8 +14,7 @@ use crate::image::error::XTransPatternError;
 use crate::image::flat_gain::{self, GainGrid};
 use crate::image::frame_desc::MAX_SIDE;
 use crate::io::error::ScientificRefusal;
-use crate::io::fits::cfa::{CFA_FITS_FORMAT, CFA_FITS_VERSION};
-use crate::io::fits::linear::LINEAR_FITS_VERSION;
+use crate::io::fits::cfa::CFA_FITS_FORMAT;
 use crate::io::fits::lumos_extension::LumosExtension;
 use crate::io::fits::metadata::domain_keywords::{PEDESTAL, PEDESTAL_LEVEL, SCALE_ORIGIN};
 use crate::io::null_policy::NullSamples;
@@ -167,12 +166,11 @@ pub enum FitsRefusal {
     NotStandaloneImage {
         format: String,
     },
-    CfaVersion {
+    /// An image of a Lumos format, its `LUMOSFMT`, at another version than this reader's.
+    FormatVersion {
+        format: &'static str,
         version: Option<i64>,
-    },
-    /// A Lumos linear image of another version than this reader's.
-    LinearVersion {
-        version: Option<i64>,
+        expected: i64,
     },
     /// A keyword a Lumos format requires, absent.
     MissingKeyword {
@@ -398,19 +396,18 @@ impl Display for FitsRefusal {
                 medians[0], medians[1], medians[2], medians[3]
             ),
             Self::NotLumosCfa { hdu } => {
-                write!(f, "HDU {hdu} is not a Lumos {CFA_FITS_FORMAT} image")
+                write!(f, "HDU {hdu} is not a Lumos {} image", CFA_FITS_FORMAT.name)
             }
             Self::NotStandaloneImage { format } => {
                 write!(f, "Lumos {format} FITS is not a standalone image")
             }
-            Self::CfaVersion { version } => write!(
+            Self::FormatVersion {
+                format,
+                version,
+                expected,
+            } => write!(
                 f,
-                "unsupported Lumos CFA FITS version {}; expected {CFA_FITS_VERSION}",
-                Stated(version.as_ref())
-            ),
-            Self::LinearVersion { version } => write!(
-                f,
-                "unsupported Lumos linear FITS version {}; expected {LINEAR_FITS_VERSION}",
+                "unsupported Lumos {format} FITS version {}; expected {expected}",
                 Stated(version.as_ref())
             ),
             Self::MissingKeyword { keyword } => write!(f, "the keyword {keyword} is missing"),
@@ -423,8 +420,8 @@ impl Display for FitsRefusal {
                 "{extension}: format {} version {}; expected {} version {}",
                 Stated(format.as_ref()),
                 Stated(version.as_ref()),
-                extension.format(),
-                extension.version()
+                extension.format().name,
+                extension.format().version
             ),
             Self::ExtensionNotImage { extension } => {
                 write!(f, "{extension}: not an uncompressed image extension")

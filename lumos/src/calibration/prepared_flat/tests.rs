@@ -4,7 +4,7 @@ use crate::calibration::calibration_masters::additive::Additive;
 use crate::calibration::calibration_masters::{CalibrationMasters, MasterParts};
 use crate::calibration::error::CalibrationError;
 use crate::calibration::prepared_flat::{MIN_NORMALIZED_FLAT, PreparedFlat};
-use crate::calibration::subtraction::internals::subtract_bias;
+use crate::calibration::subtraction;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
@@ -17,11 +17,8 @@ use crate::internals::test_rng::TestRng;
 use common::USize2;
 use glam::USizeVec2;
 
-fn prepare(mut flat: CfaImage, subtractor: Option<&CfaImage>) -> PreparedFlat {
-    if let Some(subtractor) = subtractor {
-        subtract_bias(&mut flat, subtractor);
-    }
-    PreparedFlat::new(flat).unwrap()
+fn prepare(flat: CfaImage, bias: Option<&CfaImage>) -> PreparedFlat {
+    PreparedFlat::new(subtraction::without_bias(flat, bias).unwrap()).unwrap()
 }
 
 /// Calibrate `light` by `prepared` alone, its saturation taken as flagged.

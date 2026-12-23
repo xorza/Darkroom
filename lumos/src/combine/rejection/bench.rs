@@ -10,15 +10,15 @@ use common::bench::{Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};
 
 use crate::bench::scene::{Field, STACKED_LIGHTS};
+use crate::combine::pixel_samples::{NoiseCols, PixelSamples};
 use crate::combine::reducer::lane_reducer::{LaneReducer, ReducerScratch};
-use crate::combine::reducer::pixel_samples::{NoiseCols, PixelSamples};
 use crate::combine::reducer::rejected_mean::RejectedMean;
-use crate::combine::reducer::sample_lanes::{LANES, SampleLanes};
 use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::combine::rejection::Rejection;
 use crate::combine::rejection::batch::ClipStart;
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
 use crate::combine::rejection::trim_config::TrimConfig;
+use crate::combine::sample_lanes::{LANES, SampleLanes};
 use crate::combine::stack_config::DEFAULT_MIN_SURVIVORS;
 use crate::combine::stack_config::combine::Combine;
 use crate::internals::test_rng::TestRng;

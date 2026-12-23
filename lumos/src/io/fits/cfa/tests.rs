@@ -29,7 +29,7 @@ use crate::io::fits::cfa;
 use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::fits::error::FitsRefusal;
 use crate::io::fits::lumos_extension::LumosExtension;
-use crate::io::fits::metadata::VERSION_KEYWORD;
+use crate::io::fits::lumos_format::VERSION_KEYWORD;
 use crate::io::load_ctx::LoadCtx;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 
@@ -534,7 +534,11 @@ fn master_cfa_save_load_round_trips_data_and_pattern() {
     let error = load_cfa(&invalid_version, &LoadCtx::default()).unwrap_err();
     assert_eq!(
         fits_refusal(error),
-        FitsRefusal::CfaVersion { version: Some(0) }
+        FitsRefusal::FormatVersion {
+            format: "CFAIMAGE",
+            version: Some(0),
+            expected: 5
+        }
     );
 
     let mut corrupted = original;

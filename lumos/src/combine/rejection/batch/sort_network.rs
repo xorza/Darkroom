@@ -2,8 +2,8 @@
 
 use simd::Kernel;
 
-use crate::combine::reducer::sample_lanes::{LANES, Lanes};
 use crate::combine::rejection::batch::simd::Middles;
+use crate::combine::sample_lanes::{LANES, Lanes};
 
 /// Batcher's merge exchange (Knuth, *TAOCP* 3, §5.2.2, algorithm M) over `count` samples: every
 /// column takes the same exchanges, so a vector runs eight at once.
