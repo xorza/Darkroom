@@ -271,71 +271,6 @@ impl StarBalance { pub(crate) fn measure(mosaic: &CfaImage) -> Option<Self>; pub
 impl Demosaic { pub(crate) const fn bound_reach(self) -> usize; }   // 5, 6, 8 px
 ```
 
-### Drizzle
-
-```rust
-// drizzle/drizzle_config.rs
-pub struct DrizzleConfig {
-    pub sampling: DrizzleSampling, pub fill_value: f32, pub min_weight_fraction: f32,
-    pub rejection: Option<BlotRejection>,       // Some(default)
-}
-// drizzle/blot_rejection.rs
-/// How far a pixel may lie from the blotted master `m`: `|x − m| ≤ noise_sigmas·σ(m) + gradient·g`.
-pub struct BlotBand { pub noise_sigmas: f32, pub gradient: f32 }        // each finite and ≥ 0
-pub struct BlotRejection {
-    pub hit: BlotBand,          // 3.5, 1.2
-    /// For the 3 × 3 around a hit.
-    pub neighbour: BlotBand,    // 3.0, 0.7
-}
-// drizzle/outlier_mask.rs
-pub(crate) struct OutlierMask { rejected: BitBuffer2 }
-impl OutlierMask {
-    pub(crate) fn of<S: Samples>(frame: &DrizzleFrame<Frame<S>>, clipped: &LinearImage, terms: &FrameTerms,
-                                 rejection: BlotRejection) -> Self;
-}
-// drizzle/drizzle_stage.rs: replaces DrizzleRun's second half
-/// One output for all frames, filled a frame at a time after the registered stack.
-pub(crate) struct DrizzleStage<'a> { config: &'a DrizzleConfig, clipped: &'a LinearImage, drizzler: Drizzler, sums: OutputSums }
-impl<'a> DrizzleStage<'a> {
-    /// `quality` is the registered pass's; `output` comes with batch 16, the reference's own size until then.
-    pub(crate) fn new(config: &'a DrizzleConfig, clipped: &'a LinearImage, input: PlanarDesc, deposit: Deposit,
-                      quality: QualityPlanes, output: OutputFrame) -> Result<Self, DrizzleError>;
-    pub(crate) fn add<S: Samples>(&mut self, frame: &DrizzleFrame<Frame<S>>, terms: &FrameTerms) -> Result<(), DrizzleError>;
-    /// The planes over `config`'s fill gate, with the report and record of the `registered` product.
-    pub(crate) fn finish(self, registered: &StackProduct) -> StackProduct;
-}
-// drizzle/accumulator/mod.rs: Drizzler and OutputSums
-impl Drizzler {
-    pub(crate) fn scatter<S: Samples>(&mut self, frame: &DrizzleFrame<Frame<S>>, terms: &FrameTerms,
-                                      mask: Option<&OutlierMask>, sums: &mut OutputSums) -> Result<u64, DrizzleError>;
-}
-// OutputSums gains, each only when its plane is asked for, one a weight plane
-variance: Option<ArrayVec<Buffer2<f32>, 3>>, square: Option<ArrayVec<Buffer2<f32>, 3>>, frames: Option<ArrayVec<Buffer2<u32>, 3>>,
-// pipeline/align_stack_result.rs
-pub struct AlignStackResult { pub product: StackProduct, pub drizzled: Option<StackProduct>, lights: Vec<LightOutcome> }
-// stack_product/run_report.rs
-pub struct DrizzleReport { pub unconverged_points: u64, pub masked_pixels: u64, pub noise_correlation: Option<f32> }
-```
-
-Removed: `FrameQuality::Drizzled`, `DropPlanes`, `FramePlane::DropWeight`, `FrameGate::Drizzled`,
-`SetCoverage::PerChannel`, `PerChannelNorms`, `DrizzleConfig::stack`. The four `drizzle_*` entries take
-the settings of their registered pass as an argument:
-
-```rust
-// drizzle/registered_pass.rs
-pub struct RegisteredPass { pub warp: WarpConfig, pub stack: StackConfig }
-```
-
-- `OutlierMask::of` samples the clipped master at `WarpTransform::inverse` of each input pixel through the warp's own
-  `FrameSampler`, in the channel of the photosite's colour, and takes it back to the frame's units:
-  `(m − background)/gain`. `g` is the largest difference to its four neighbours. A pixel the master does not cover is kept.
-  A frame that states no gain has no photon term, so the gradient alone protects its stars.
-- A norm's background is read where the drop lands, in the reference's coordinates. The reference itself is
-  drizzled through the identity.
-- A band marks the output pixels a frame reached in a bit row, so `frames` counts a frame once.
-- With `drizzle` set, a mosaic light keeps its calibrated mosaic beside its demosaiced form until the stage ends, in
-  RAM or in the run's scratch, and the plan charges it. A mono light is its own source and is kept once.
-
 ### FITS and product
 
 ```rust
@@ -675,20 +610,14 @@ can keep it without importing `combine`; `combine` already comes after `registra
 
 ## Declined
 
-None yet.
+- Batch 12, eight overlaps at once: a kernel over the pixels of a drop was 18 % slower on the aligned default (426 against 349 to 362 ms a frame),
+  as fast on a turned one and 20 % faster at 45°, and `f32` areas leave 1e-7 of a drop on pixels it does not touch.
 
 # Plan
 
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 12: drizzle after the stack
-
-`drizzle`, `combine`, `frame`, `frame_store`, `pipeline`. Needs 3, 8 and 11.
-
-- [ ] `output_band.rs`: a drop at pixfrac < 1 maps four corners of its own. Where the map is not affine, shrink the shared lattice's: 1.9 times faster with SIP. An affine map keeps its own corners, as the lattice makes it 15 to 30 % slower. Test: corners within 1e-9 px of the direct ones for an affine map.
-- [ ] `drop_quad/mod.rs`: eight overlaps at once, kept only if the whole scatter gains. Not measured.
 
 ## Batch 13: ops after the stack
 

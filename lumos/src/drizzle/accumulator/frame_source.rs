@@ -209,6 +209,11 @@ impl<'a> FrameSource<'a> {
         }
     }
 
+    /// Whether a position costs a Newton inversion, that of a warp with SIP.
+    pub(super) const fn inverts(&self) -> bool {
+        matches!(self.map, InputMap::Sip(_))
+    }
+
     /// Where input point `p` lands on the output grid, or `None` when the SIP inverse does not
     /// converge there.
     #[inline]
@@ -220,30 +225,30 @@ impl<'a> FrameSource<'a> {
     /// side of its centre.
     #[inline]
     pub(super) fn quad(&self, pixel: InputPixel, half_drop: f64) -> DropOutcome<DropQuad> {
-        let centre = DVec2::new(pixel.pos.x as f64, pixel.pos.y as f64);
-        self.quad_of(pixel, |corner| {
-            self.map.pos(centre + QUAD_CORNERS[corner] * half_drop)
+        let centre = pixel.pos.as_dvec2();
+        self.quad_of(pixel, || {
+            let mut corners = QUAD_CORNERS;
+            for corner in &mut corners {
+                *corner = self.map.pos(centre + *corner * half_drop)?;
+            }
+            Some(corners)
         })
     }
 
-    /// The drop at `pixel` as the quadrilateral of its mapped corners, `corner(i)` the `i`-th of
-    /// [`QUAD_CORNERS`], asked for only when the pixel deposits.
+    /// The drop at `pixel` as the quadrilateral of `corners`, in the order of [`QUAD_CORNERS`],
+    /// asked for only when the pixel deposits and `None` when one does not invert.
     #[inline]
     pub(super) fn quad_of(
         &self,
         pixel: InputPixel,
-        mut corner: impl FnMut(usize) -> Option<DVec2>,
+        corners: impl FnOnce() -> Option<[DVec2; 4]>,
     ) -> DropOutcome<DropQuad> {
         if !self.deposits(pixel) {
             return DropOutcome::Empty;
         }
-        let mut corners = [DVec2::ZERO; 4];
-        for (idx, mapped) in corners.iter_mut().enumerate() {
-            let Some(pos) = corner(idx) else {
-                return DropOutcome::Unconverged;
-            };
-            *mapped = pos;
-        }
+        let Some(corners) = corners() else {
+            return DropOutcome::Unconverged;
+        };
 
         // The magnification is the quadrilateral's own signed area, from the cross product of its
         // diagonals: measured, so it holds for any transform.

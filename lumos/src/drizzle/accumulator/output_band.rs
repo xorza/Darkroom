@@ -34,10 +34,10 @@ pub(super) struct RadialScratch {
 
 impl Shapeless for RadialScratch {}
 
-/// The square kernel's corner lattice at pixfrac 1, where neighbouring drops share their corners:
-/// lattice point `(j, k)` is input point `(j − ½, k − ½)`, the corner up to four drops meet at,
-/// mapped once for all of them: a fourth of the transforms, and of a SIP map's Newton inversions.
-/// The points are the ones each drop would map itself, so the deposits are too.
+/// The square kernel's lattice of pixel corners: lattice point `(j, k)` is input point
+/// `(j − ½, k − ½)`, the corner up to four pixels meet at, mapped once for all of them: a fourth of
+/// the transforms, and of a SIP map's Newton inversions. At pixfrac 1 the points are the ones each
+/// drop would map itself, so the deposits are too.
 ///
 /// Two lattice rows are held, the two an input row's drops span. Each point carries the lattice
 /// row it was mapped for, so a band's next input row reuses a row without clearing it. Each lease
@@ -82,6 +82,35 @@ impl Scratch for CornerLattice {
 }
 
 impl CornerLattice {
+    /// The corners of the drop `half_drop` either side of `pixel`'s centre, in the order of
+    /// [`LATTICE_CORNERS`]: the pixel's own, taken toward each other as a map bilinear over the
+    /// pixel takes them, which at a half drop of ½ leaves them as they are. The map bends within a
+    /// pixel by its second derivatives, a lens's under 1e-4 of a pixel a pixel², and the drop's
+    /// corners move by `(⅛ − half_drop²/2)` of them: under 1e-5 of a pixel at pixfrac 0.8.
+    #[inline]
+    fn corners(
+        &mut self,
+        source: &FrameSource<'_>,
+        pixel: USizeVec2,
+        half_drop: f64,
+    ) -> Option<[DVec2; 4]> {
+        let mut corners = [DVec2::ZERO; 4];
+        for (corner, offset) in corners.iter_mut().zip(LATTICE_CORNERS) {
+            *corner = self.corner(source, pixel + offset)?;
+        }
+        let (near, far) = (0.5 + half_drop, 0.5 - half_drop);
+        let [a, b, c, d] = corners;
+        let taken = |own: DVec2, beside: DVec2, opposite: DVec2| {
+            own * (near * near) + beside * (near * far) + opposite * (far * far)
+        };
+        Some([
+            taken(a, b + d, c),
+            taken(b, a + c, d),
+            taken(c, b + d, a),
+            taken(d, a + c, b),
+        ])
+    }
+
     /// Lattice point `point` on the output grid, mapped through `source` the first time it is
     /// asked for in its lattice row.
     #[inline]
@@ -127,14 +156,13 @@ impl OutputBand<'_> {
 
     fn scatter(&mut self, source: &FrameSource<'_>, plan: KernelPlan) -> usize {
         match plan {
-            // Pixfrac 1: every drop's corners are lattice points its neighbours share.
-            KernelPlan::Square { half_drop: 0.5 } => {
+            // At pixfrac 1 a drop's corners are the lattice's own. A smaller drop's cost less mapped
+            // directly than taken from it, but where each is an inversion.
+            KernelPlan::Square { half_drop } if half_drop == 0.5 || source.inverts() => {
                 let mut lattice = self.lattice.acquire();
                 debug_assert!(lattice.has_shape(source.width()));
                 self.distribute_square(source, |pixel| {
-                    source.quad_of(pixel, |corner| {
-                        lattice.corner(source, pixel.pos + LATTICE_CORNERS[corner])
-                    })
+                    source.quad_of(pixel, || lattice.corners(source, pixel.pos, half_drop))
                 })
             }
             KernelPlan::Square { half_drop } => {
@@ -535,8 +563,8 @@ mod tests {
                 for (x, y) in walk {
                     let own = source.quad(pixel(x, y), 0.5);
                     unconverged += usize::from(matches!(own, DropOutcome::Unconverged));
-                    let shared = source.quad_of(pixel(x, y), |corner| {
-                        lattice.corner(&source, USizeVec2::new(x, y) + LATTICE_CORNERS[corner])
+                    let shared = source.quad_of(pixel(x, y), || {
+                        lattice.corners(&source, USizeVec2::new(x, y), 0.5)
                     });
                     assert!(same(own, shared), "{name} {order}: pixel ({x}, {y})");
                 }
@@ -546,6 +574,66 @@ mod tests {
                 folds,
                 "{name}: {unconverged} drops unconverged"
             );
+        }
+    }
+
+    /// A drop smaller than its pixel takes its corners from the lattice where it would map them
+    /// itself: to rounding under an affine map, and to `(⅛ − h²/2)·(∂²x + ∂²y)` under one that
+    /// bends, `h` the half drop. The warp bends by `10⁻⁴·dx²` in x, so its inverse by `−10⁻⁴·dx²`
+    /// near the centre, a second derivative of `−2·10⁻⁴`, twice that on the output at scale 2: at
+    /// `h = 0.4` each corner lies `0.045·4·10⁻⁴ = 1.8·10⁻⁵` off in x, and none in y.
+    #[test]
+    fn a_smaller_drops_corners_come_from_the_lattice() {
+        let size = USize2::new(24, 16);
+        let image = mono_image(size, vec![1.0; size.pixel_count()]);
+        let centre = DVec2::new(12.0, 8.0);
+        let reference: Vec<DVec2> = (0..size.pixel_count())
+            .map(|idx| size.point_of(idx).as_dvec2())
+            .collect();
+        let target: Vec<DVec2> = reference
+            .iter()
+            .map(|&r| r + DVec2::new(1e-4 * (r.x - centre.x) * (r.x - centre.x), 0.0))
+            .collect();
+        let identity = Transform::identity();
+        let bent = SipModel {
+            order: SipOrder::Two,
+            origin: centre,
+        }
+        .fitted_under(&identity, &reference, &target);
+        let turned = Transform::similarity(DVec2::new(1.3, -0.4), 0.3, 1.02);
+        for (name, warp, off_x, tolerance) in [
+            ("affine", WarpTransform::from(turned), 0.0, 1e-9),
+            (
+                "bent",
+                WarpTransform::with_sip(identity, bent),
+                1.8e-5,
+                2e-7,
+            ),
+        ] {
+            let frame = DrizzleFrame::new(image.clone(), warp);
+            let sampling = DrizzleSampling::Point {
+                scale: DrizzleScale::new(2.0),
+            };
+            let geometry =
+                DrizzleGeometry::checked(image.desc(), Deposit::of(&image), sampling).unwrap();
+            let terms = FrameTerms::alike(1);
+            let take = FrameTake {
+                terms: &terms,
+                mask: None,
+            };
+            let source = FrameSource::new(&frame, take, geometry, false);
+            let mut lattice = CornerLattice::build(size.width);
+            for idx in 0..size.pixel_count() {
+                let pos = size.point_of(idx);
+                let DropOutcome::Landed(own) = source.quad(InputPixel { pos, idx }, 0.4) else {
+                    panic!("{name}: the drop at {pos} lands");
+                };
+                let shared = lattice.corners(&source, pos, 0.4).unwrap();
+                for (own, shared) in own.corners.into_iter().zip(shared) {
+                    let off = (shared - own).abs() - DVec2::new(off_x, 0.0);
+                    assert!(off.abs().max_element() < tolerance, "{name} {pos}: {off}");
+                }
+            }
         }
     }
 }
