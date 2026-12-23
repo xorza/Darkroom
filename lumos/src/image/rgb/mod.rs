@@ -57,11 +57,7 @@ impl Rgb {
     pub(crate) fn scale_in_display(self, f: f32) -> Self {
         let scaled = self.scale(f);
         let max = scaled.r.max(scaled.g).max(scaled.b);
-        let capped = if max > 1.0 {
-            scaled.scale(1.0 / max)
-        } else {
-            scaled
-        };
+        let capped = scaled.scale(if max > 1.0 { 1.0 / max } else { 1.0 });
         Self {
             r: capped.r.max(0.0),
             g: capped.g.max(0.0),
