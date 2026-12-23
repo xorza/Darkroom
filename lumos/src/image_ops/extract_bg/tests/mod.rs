@@ -2,6 +2,7 @@
 mod real_data;
 
 use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image_ops::extract_bg::*;
 use crate::image_ops::stretch::{Stretch, StretchMethod};
 use crate::internals::assertions::assert_close;
@@ -275,11 +276,99 @@ fn outlier_tiles_are_rejected_from_the_fit() {
         ..config
     });
     let unrejecting = run(ExtractBg {
-        rejection_sigma: 1e6,
+        reject_above: 1e6,
         ..config
     });
     assert_ne!(unrefined, rejected);
     assert_eq!(unrejecting, unrefined);
+}
+
+/// Each limit keeps the tiles inside it, on its own side. A surface of degree 0 is the mean of the
+/// tiles kept, so it tells them apart: eight each of −2, −1, 0, 1 and 2, whose median is 0 and MAD
+/// 1 with the two strays or without, so `σ = 1.4826` to its small-sample factor, 1.02; and a stray
+/// at 3.4, between 2σ and 2.5σ above, and one at −5, between 3σ and 4σ below.
+#[test]
+fn each_side_of_the_fit_has_its_own_limit() {
+    let samples: Vec<Sample> = (0..40)
+        .map(|idx| f64::from(idx % 5) - 2.0)
+        .chain([3.4, -5.0])
+        .map(|z| Sample { x: 0.0, y: 0.0, z })
+        .collect();
+    let terms = Monomial::up_to(0);
+    let level = |reject_above, reject_below, iterations| {
+        let config = ExtractBg {
+            reject_above,
+            reject_below,
+            iterations,
+            ..Default::default()
+        };
+        config.fit_surface(&samples, &terms).unwrap().at(0.0, 0.0)
+    };
+    for (reject_above, reject_below, iterations, expected) in [
+        (2.0, 4.0, 20, -5.0 / 41.0),
+        (2.5, 4.0, 20, -1.6 / 42.0),
+        (2.0, 3.0, 20, 0.0),
+        (2.5, 3.0, 20, 3.4 / 41.0),
+        (2.0, 3.0, 0, -1.6 / 42.0),
+    ] {
+        assert_close!(
+            level(reject_above, reject_below, iterations),
+            expected,
+            1e-14,
+            "+{reject_above} −{reject_below}, {iterations} passes"
+        );
+    }
+    let defaults = ExtractBg::default();
+    assert_eq!((defaults.reject_above, defaults.reject_below), (2.0, 4.0));
+    assert_eq!(defaults.iterations, 20);
+}
+
+/// A nebula stays in the image: a quadratic gradient under a Gaussian of 20 pixel σ, its radius a
+/// tenth of the width, off the centre. What is removed is the gradient: a surface of its own degree
+/// comes within 0.05σ rms of its shape, and one a degree higher, which has terms to spare for the
+/// nebula, within 0.12σ. A set of tiles that only shrinks misses the second by 0.155σ, and a
+/// symmetric 2.5σ in three such passes the first by 0.30σ.
+#[test]
+fn a_nebula_is_no_part_of_the_background() {
+    const SIGMA: f64 = 0.001;
+    let size = USize2::new(900, 600);
+    let gradient = |x: usize, y: usize| {
+        let (nx, ny) = (norm(x as f64, size.width), norm(y as f64, size.height));
+        0.05 + SIGMA * (4.0 * nx - 3.0 * ny + 2.0 * nx * ny + 3.0 * nx * nx - 2.0 * ny * ny)
+    };
+    let nebula = |x: usize, y: usize| {
+        let (dx, dy) = (x as f64 - 300.0, y as f64 - 250.0);
+        20.0 * SIGMA * (-(dx * dx + dy * dy) / (2.0 * 90.0 * 90.0)).libm_exp()
+    };
+    let mut rng = TestRng::new(11);
+    let before: Vec<f32> = (0..size.pixel_count())
+        .map(|idx| {
+            let (x, y) = (idx % size.width, idx / size.width);
+            (gradient(x, y) + nebula(x, y)) as f32 + SIGMA as f32 * rng.next_gaussian_f32()
+        })
+        .collect();
+    for (degree, bound) in [(2, 0.05), (3, 0.12)] {
+        let mut img = mono_image(size, before.clone());
+        ExtractBg {
+            tile_size: 40,
+            degree,
+            ..Default::default()
+        }
+        .apply(&mut img)
+        .unwrap();
+        // The removed plane has a mean of 0, so the gradient is compared about its own.
+        let error: Vec<f32> = before
+            .iter()
+            .zip(img.channel(0).pixels())
+            .enumerate()
+            .map(|(idx, (&before, &after))| {
+                let removed = f64::from(before) - f64::from(after);
+                ((removed - gradient(idx % size.width, idx / size.width)) / SIGMA) as f32
+            })
+            .collect();
+        let rms = (energy(&error) / error.len() as f64).sqrt();
+        assert!(rms <= bound, "degree {degree}: off by {rms} σ");
+    }
 }
 
 /// The fitted surface is evaluated two ways, `Polynomial::at` (a sum of `powi` monomials) and

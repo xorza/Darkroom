@@ -28,8 +28,9 @@ pub enum OpError {
     /// A background division met a model whose mean is not positive.
     #[error("background division needs a positive model mean, got {mean}")]
     NonPositiveBg { mean: f64 },
-    /// Every pixel of the image holds a fill (`NO_DATA`), so there is nothing to measure.
-    #[error("the image holds no data: every pixel is a fill")]
+    /// The image holds fills (`NO_DATA`) where an op measures it: at every pixel, or at over half of
+    /// each tile for an op that measures by tiles.
+    #[error("the image holds no data to measure: its pixels are fills")]
     NoData,
     /// An auto stretch cannot map the measured background onto its target: the median sits at or
     /// below zero, or the curve's range does not reach the target from it.

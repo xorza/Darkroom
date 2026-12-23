@@ -41,6 +41,15 @@ impl BgMesh {
         self.measured[ty * self.stats.width() + tx]
     }
 
+    /// The statistics of the tiles that measured their own, row by row.
+    pub(crate) fn measured_stats(&self) -> impl Iterator<Item = &TileStats> {
+        self.stats
+            .pixels()
+            .iter()
+            .zip(&self.measured)
+            .filter_map(|(stats, &measured)| measured.then_some(stats))
+    }
+
     /// A `BgMesh` with preallocated, unfilled buffers.
     ///
     /// `tile_size` is clamped to the image, so a small image yields a coarse, possibly single-tile

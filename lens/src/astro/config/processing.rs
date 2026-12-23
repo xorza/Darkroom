@@ -113,7 +113,8 @@ mod tests {
                 "tile_size",
                 "degree",
                 "mode",
-                "rejection_sigma",
+                "reject_above",
+                "reject_below",
                 "iterations",
                 "divide_floor"
             ]

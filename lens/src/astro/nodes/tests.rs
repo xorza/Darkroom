@@ -240,7 +240,8 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
             "Tile Size",
             "Degree",
             "Mode",
-            "Rejection Sigma",
+            "Reject Above",
+            "Reject Below",
             "Iterations",
             "Divide Floor"
         ]

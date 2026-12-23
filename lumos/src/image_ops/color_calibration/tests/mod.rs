@@ -7,7 +7,8 @@ use crate::image_ops::color_calibration::neutralize_bg::*;
 use crate::image_ops::color_calibration::scnr::*;
 use crate::internals::assertions::{assert_close, assert_close_slice};
 use crate::internals::images::{mono_image, rgb_image};
-use common::USize2;
+use crate::internals::test_rng::TestRng;
+use common::{Libm, USize2};
 
 /// A green background at 0.3 over red and blue at 0.1, and a white star 0.4 above every channel.
 /// The flat backgrounds are their own medians, exactly; neutralizing moves green down by 0.2 to the
@@ -45,6 +46,34 @@ fn neutralize_equalizes_backgrounds_and_makes_image_neutral() {
     ));
     let bg = channel_bgs(&img).unwrap();
     assert_eq!((bg.r, bg.b), (0.1, 0.1));
+}
+
+/// A nebula over the middle of the frame, 10σ in red, 1σ in green and 2σ in blue with a radius of
+/// 0.15 of the width, leaves the sky beside it neutral: the channels start at one level and are
+/// shifted by the same amount within 0.15σ. Read off the whole frame, red goes 0.68σ too low
+/// against green. Under noise alone they keep within 0.05σ.
+#[test]
+fn a_nebula_leaves_the_sky_its_color() {
+    const SIGMA: f32 = 0.001;
+    let size = USize2::new(900, 600);
+    let mut rng = TestRng::new(5);
+    for (peaks, bound) in [([10.0f64, 1.0, 2.0], 0.15), ([0.0; 3], 0.05)] {
+        let planes = peaks.map(|peak| {
+            (0..size.pixel_count())
+                .map(|idx| {
+                    let dx = (idx % size.width) as f64 - 450.0;
+                    let dy = (idx / size.width) as f64 - 300.0;
+                    let nebula = peak * (-(dx * dx + dy * dy) / (2.0 * 135.0 * 135.0)).libm_exp();
+                    0.05 + SIGMA * (nebula as f32 + rng.next_gaussian_f32())
+                })
+                .collect::<Vec<f32>>()
+        });
+        let bg = channel_bgs(&rgb_image(size, planes)).unwrap();
+        for (name, channel) in [("red", bg.r), ("blue", bg.b)] {
+            let off = (channel - bg.g).abs() / SIGMA;
+            assert!(off <= bound, "peaks {peaks:?}: {name} is {off}σ off green");
+        }
+    }
 }
 
 /// Average-neutral clamps green to the red/blue mean and nothing else: (0.2, 0.6, 0.2) takes the

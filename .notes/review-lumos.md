@@ -316,8 +316,6 @@ frame states no gain or the combine is a median.
 ### Image ops
 
 ```rust
-// image_ops/extract_bg/mod.rs: replaces rejection_sigma
-pub reject_above: f32 /* 2 */, pub reject_below: f32 /* 4 */, pub iterations: usize /* 20 */
 // image_ops/denoise/mod.rs
 pub enum Threshold { Hard, Soft, #[default] Bivariate }             // scales 4, k 3, strength 1
 // image_ops/color_calibration/color_balance.rs
@@ -621,9 +619,7 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 
 `image_ops`, `lens/src/astro`. Needs nothing.
 
-- [ ] `extract_bg/mod.rs:136`: the fit subtracts nebula. Judge every tile again each pass, +2σ and −4σ, 20 passes. Test: a 20σ blob off centre: within 0.15σ rms.
 - [ ] `denoise/mod.rs`: `Bivariate`, and ρ measured on layer 1 for the coarser ones. Tests: white noise → 1 ± 0.02; a 100σ star keeps its peak within 0.3σ.
-- [ ] `neutralize_bg.rs`: a red nebula takes red from the sky. The darkest quarter of common tiles. Test: 10σ nebula of radius 0.15 → within 0.15σ.
 - [ ] `ColorBalance` and its node; the order is background, balance, neutralize.
 - [ ] `ml/backend/mod.rs`: a Hann window, 17–20 % less error at no cost. `ml_denoise.rs:3`: these models take a display image; GraXpert's take a linear one.
 - [ ] `Scnr` keeps lightness by default. Test: (0.3, 0.5, 0.3) → 0.443 each.
