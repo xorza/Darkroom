@@ -7,6 +7,7 @@ use crate::error::InvalidConfigField;
 use crate::image::linear_image::LinearImage;
 use crate::math::statistics;
 use crate::star_detection::resources::DetectionResources;
+use crate::star_detection::star::Star;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detector::detection_result::{
     DetectionDiagnostics, DetectionResult,
@@ -75,6 +76,7 @@ impl StarDetector {
             MeasureRequest {
                 regions: &candidates.regions,
                 config: &config.measurement,
+                min_snr: config.filter.min_snr,
                 expected_fwhm: fwhm.value(),
             },
             &mut resources.measured,
@@ -112,10 +114,14 @@ impl StarDetector {
 
         if !stars.is_empty() {
             let values = &mut resources.values;
-            // A clipped core's width is no seeing's.
-            values.clear();
-            values.extend(stars.iter().filter(|s| !s.saturated).map(|s| s.fwhm));
-            diagnostics.median_fwhm = (!values.is_empty()).then(|| statistics::median_mut(values));
+            // A clipped core's shape is no seeing's.
+            let mut median_shape = |shape: fn(&Star) -> f32| {
+                values.clear();
+                values.extend(stars.iter().filter(|s| !s.saturated).map(shape));
+                (!values.is_empty()).then(|| statistics::median_mut(values))
+            };
+            diagnostics.median_fwhm = median_shape(|star| star.fwhm);
+            diagnostics.median_eccentricity = median_shape(|star| star.eccentricity);
             values.clear();
             values.extend(stars.iter().map(|s| s.snr));
             diagnostics.median_snr = Some(statistics::median_mut(values));

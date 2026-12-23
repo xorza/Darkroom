@@ -59,6 +59,7 @@ fn constant_skies_come_back_exactly() {
             noise.pixels().iter().all(|&v| v == 0.0),
             "{case}: noise off 0"
         );
+        assert_eq!(estimate.sky.median, 0.0, "{case}");
     }
 }
 

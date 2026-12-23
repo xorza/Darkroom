@@ -88,14 +88,18 @@ pub(super) struct StampData {
 }
 
 /// What a profile fit is fit to: the stamp of `pixels` of `grid`'s radius about `pos`, above the
-/// sky `bg`, each pixel weighted by `1/σ²` from `noise` when it is set.
+/// sky `bg`, its pixels' noise `noise`.
+///
+/// Each pixel is weighted by `1/σ²` of `noise` where it knows the star's own photons, so the
+/// shot-noisy bright core doesn't bias the fit. With the background's noise alone every pixel
+/// weighs the same, and the fit carries no weights.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FitInputs<'a> {
     pub(super) pixels: &'a Buffer2<f32>,
     pub(super) pos: DVec2,
     pub(super) grid: &'a StampGrid,
     pub(super) bg: f32,
-    pub(super) noise: Option<StarNoise>,
+    pub(super) noise: StarNoise,
 }
 
 /// The smallest amplitude a fit from `seed` may take: a millionth of it, so positive (a profile of
@@ -133,8 +137,7 @@ pub(super) struct StampFit {
     pub(super) local_pos: DVec2,
     pub(super) weights: Option<ArrayVec<f64, MAX_STAMP_PIXELS>>,
     pub(super) sigma_est: f64,
-    /// The noise behind `weights`, kept to reweight from the fitted model.
-    noise: Option<StarNoise>,
+    noise: StarNoise,
     sky: f64,
 }
 
@@ -164,6 +167,7 @@ impl StampFit {
         if stamp_size * stamp_size <= N {
             return None;
         }
+        let weighted = noise.electrons_per_unit.is_some();
 
         // Moment arms measured from the rounded centre: at column `dx` the offset from the true
         // centre is `dx - frac_x`, the shared grid's coordinate minus `local_pos`, without going
@@ -196,8 +200,8 @@ impl StampFit {
                 sum_r2 += signal * (ddx * ddx + ddy * ddy);
                 sum_w += signal;
 
-                if let Some(n) = noise {
-                    weights.push(1.0 / n.variance(value64 - sky));
+                if weighted {
+                    weights.push(1.0 / noise.variance(value64 - sky));
                 }
             }
         }
@@ -209,7 +213,7 @@ impl StampFit {
             // same fit with better-conditioned magnitudes, and the coordinate arrays become the
             // shared grid instead of two per-candidate ramps.
             local_pos: pos - origin,
-            weights: noise.map(|_| weights),
+            weights: weighted.then_some(weights),
             sigma_est: sigma_from_moments(sum_r2, sum_w, radius as f64),
             noise,
             sky,
@@ -261,13 +265,66 @@ impl StampFit {
         initial: [f64; N],
     ) -> Option<LmFit<N>> {
         let first = model.fit(self.data(grid), initial)?;
-        let (Some(noise), Some(weights)) = (self.noise, self.weights.as_mut()) else {
+        if self.weights.is_none() {
             return Some(first);
-        };
-        for ((weight, &x), &y) in weights.iter_mut().zip(&grid.x).zip(&grid.y) {
-            *weight = 1.0 / noise.variance(model.evaluate(x, y, &first.params) - self.sky);
         }
+        let variances = self.variances(model, grid, &first.params);
+        self.weights = Some(variances.iter().map(|variance| 1.0 / variance).collect());
         Some(model.fit(self.data(grid), first.params).unwrap_or(first))
+    }
+
+    /// Each pixel's variance with the star `model` at `params`.
+    fn variances<M: LmModel<N>, const N: usize>(
+        &self,
+        model: &M,
+        grid: &StampGrid,
+        params: &[f64; N],
+    ) -> ArrayVec<f64, MAX_STAMP_PIXELS> {
+        let mut variances = self.stamp.z.clone();
+        model.batch_evaluate(self.data(grid), params, &mut variances);
+        for variance in &mut variances {
+            *variance = self.noise.variance(*variance - self.sky);
+        }
+        variances
+    }
+
+    /// The position σ of `fit`, `√((σ_x² + σ_y²)/2)` of its first two parameters, the centre, from
+    /// the covariance `H⁻¹·M·H⁻¹` with `H = JᵀWJ` and `M = JᵀW·Σ·WJ`, `Σ` the pixels' own variances
+    /// (White, [Econometrica 48, 817](https://doi.org/10.2307/1912934)). It holds whatever the
+    /// weights, where `H⁻¹·χ²/(n − p)` counts a star unlike the model as noise and, unweighted,
+    /// misses the photons of the core. `None` when the Hessian at the solution is singular.
+    pub(super) fn pos_sigma<M: LmModel<N>, const N: usize>(
+        &self,
+        model: &M,
+        grid: &StampGrid,
+        fit: &LmFit<N>,
+    ) -> Option<f64> {
+        let inverse = fit.inverse_hessian?;
+        // `M` is the Hessian at the weights `w²·σ²`.
+        let mut scores = self.variances(model, grid, &fit.params);
+        if let Some(weights) = &self.weights {
+            for (score, weight) in scores.iter_mut().zip(weights) {
+                *score *= weight * weight;
+            }
+        }
+        let data = FitData::new([&grid.x, &grid.y, &self.stamp.z], Some(&scores));
+        let meat = model
+            .batch_build_normal_equations(data, &fit.params)
+            .hessian;
+        let variance = |axis: usize| -> f64 {
+            let row = &inverse[axis];
+            row.iter()
+                .zip(&meat)
+                .map(|(&left, meat)| {
+                    left * meat
+                        .iter()
+                        .zip(row)
+                        .map(|(m, right)| m * right)
+                        .sum::<f64>()
+                })
+                .sum()
+        };
+        Some(f64::midpoint(variance(0), variance(1)).sqrt())
     }
 
     /// Amplitude seed: the stamp's peak above the sky; `None` when the peak is not above it and

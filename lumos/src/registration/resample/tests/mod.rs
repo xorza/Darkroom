@@ -543,6 +543,7 @@ fn only_the_nearest_pixel_keeps_the_quantization_step() {
         bg: [0.1, 0.2, 0.3].map(BgSplit::of_sigma),
         sky: [1.0; 3],
         quantization_sigma: Some(0.25),
+        photosite_shares: [0.25, 0.5, 0.25],
     };
     image.metadata.derived.set_mosaic_noise(Some(mosaic_noise));
     let transform = WarpTransform::from(Transform::translation(DVec2::new(0.5, 0.0)));

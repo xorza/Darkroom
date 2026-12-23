@@ -71,6 +71,7 @@ pub(crate) mod internals {
         pub(crate) fn sky_noise(&self) -> SkyNoise {
             SkyNoise {
                 noise: Pooled::loose(self.sky.noise.duplicate(), ()),
+                median: self.sky.median,
                 floor: self.sky.floor,
             }
         }

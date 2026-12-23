@@ -675,10 +675,10 @@ can keep it without importing `combine`; `combine` already comes after `registra
   value; keeping it always, which spoils a set of mixed exposures.
 - **SIP orders are raised one at a time from the last fit**, as astrometry.net's `tweak2.c`. Refused: a
   straight fit of the configured order, which extrapolates from the frame's middle.
-- **A shape cut is relative to its frame, with a floor.** Siril accepts axis ratios to 0.5
-  (`siril/src/core/settings.c:76`). Refused: a fixed 0.8, below which a trailed night has no stars.
-- **The FWHM is measured by default**, as every preset does. Its estimate becomes the half-sample mode
-  ([Bickel and Frühwirth](https://arxiv.org/abs/math/0505419)), as nebula knots can outnumber stars.
+- **The FWHM estimate is the narrowest cluster of widths**, the shortest interval in ln FWHM that holds a quarter of the sources, as LSST's
+  [objectSizeStarSelector](https://github.com/lsst/meas_algorithms/blob/main/python/lsst/meas/algorithms/objectSizeStarSelector.py) takes the stars
+  for the narrow locus of sizes. Refused: the half-sample mode ([Bickel and Frühwirth](https://arxiv.org/abs/math/0505419)), which the plan
+  named: its first interval holds half of the sources, so 100 stars among 150 nebula knots never fill it.
 - **The mosaic's noise is a clipped RMS**, as Siril's (`siril/src/algos/quantize.c:1201`). Refused: a
   MAD, which on integers moves in steps of one ADU.
 - **A mosaic is balanced by its own stars before a demosaic**, the header's balance second. Refused: the
@@ -726,6 +726,11 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - **`PEDESTAL` beside normalized samples is read in 16-bit units**, as no standard defines it and no source was found that says. Refused:
   in the samples' own unit, where a value of 100 would empty the frame.
 
+- **A fitted position's σ is the sandwich covariance** ([White 1980](https://www.jstor.org/stable/1912934)): the fit's weights are not the
+  inverse of the pixels' variance, which the inverse Hessian alone assumes. Refused: the Hessian scaled by the fit's own χ², wrong up to five times.
+- **The noise scale of a plane is one number for the frame**, from the gain and the demosaic's weights, beside the sky's σ. Refused: a scale in
+  `SkyNoise`, which detection thresholds read a pixel at a time, where a pixel's own σ is right.
+
 ### Decisions of `lumos/AGENTS.md` this changes
 
 Each is rewritten there by the batch named.
@@ -769,6 +774,15 @@ Each is rewritten there by the batch named.
 - Batch 5, a frame's level: a mosaic's color is read by a stride over its columns, as the histogram alone cost 17 % more time than the copy it
   replaces; with it both cases are faster than before.
 
+- Batch 6, a clipped star is tested on its SNR and its sharpness, not on its SNR alone: a plateau reads as flat as any star, and the sharpness
+  still refuses a saturated cosmic ray. Its seed is a saturated pixel at the peak or beside it, not any of the region.
+- Batch 6, the FWHM estimate: the narrowest cluster, not the half-sample mode (see Decisions).
+- Batch 6, the correlation of a plane's pixels sits in `NoiseScale` with the electrons a unit holds, not in `SkyNoise`. A demosaiced
+  plane's electrons a unit count each colour's own photosites alone, a quarter or a half of the pixels, which the item left out.
+- Batch 6, the edge margin is 0 by default, not the stamp radius: a star whose stamp leaves the frame is refused by its measurement.
+- Batch 6, what the measured FWHM costs: 27 ms on a frame that took 63, as a second pass over the bright stars; at equal settings
+  the detection takes the same time on a sparse field and 5 to 6 % less on a denser one.
+
 ## Declined
 
 None yet.
@@ -778,26 +792,6 @@ None yet.
 Most effect on the master first. A batch names the ones it needs. Every batch ends green; one that moves snapshots says so.
 Whoever finishes an item deletes it, and a decision
 above moves to `lumos/AGENTS.md` with the batch that makes it true.
-
-## Batch 6: detection and star measurement
-
-`star_detection`, `math/lm_controller`, `image/metadata/mosaic_noise.rs`, `lens/src/astro/config`. Moves detection snapshots.
-
-- [ ] `centroid/mod.rs:96`: the brightest stars are dropped or several pixels off. `ClippedCentre` for a region with a saturated pixel, tested on SNR alone. Tests: the clipped rows of the research file: 100 of 100
-  kept and flagged, median error under 0.06 px; `check()` asks for one report, not at most one.
-- [ ] `filter_config.rs:26`: a trailed light loses its stars. The relative cut and roundness 1. The FWHM pass takes the same floor; diagnostics state the median eccentricity. Tests: eccentricity 0.6, 0.7, 0.8: all kept; a pair at 0.7 registers within 0.005 px.
-  This does not sharpen the bundled master; it keeps other nights usable.
-- [ ] `fwhm_config.rs:48`: `Auto` by default. The node's `expected_fwhm` gains `measure_fwhm: bool` beside it, on: `Auto { fallback }`, off: `Fixed`; `max_eccentricity` becomes `eccentricity_floor`; `stages/fwhm/mod.rs:113`: the half-sample mode in log FWHM, from the 1000 brightest. Tests: FWHM 2, 8, 11 within 1 %; 100 stars at 3.5 with 150 knots at 9–14 → 3.5 ± 0.1.
-- [ ] `measurement_config.rs:64`: the frame's gain never arrives. `PreparedFrame::electrons_per_unit`, over `Σw²` for combined channels. Tests: egain 1.5 at 65535 → 98302.5; three equal weights → 294907.5; the config wins.
-- [ ] `centroid/mod.rs:130`: correlated pixels counted as independent. `SkyNoise::correlation = √(Σw²σ²/f)/σ_plane`. Tests: Bayer 1.05409 and X-Trans 1.09545 of the photosite σ; mono 1.
-- [ ] `stages/detect/mod.rs:195`: a bright star is dropped by its box. Test its peak against the margin, by default the stamp radius. Test: flux 3 and 30 at 20 px: both kept.
-- [ ] `measure_grid.rs:13`: a 15 px stamp cuts stars wider than 8.6 px. Derive 35 from `MAX_FWHM`; the metrics' array becomes a worker's buffer.
-- [ ] `stages/prepared_frame/mod.rs:168`: 21 800 stars are fitted for 346. Photometry and the SNR cut first, the profile fit for survivors. Test: the catalog of a 30 000-star field does not change.
-- [ ] `gaussian_fit`, `moffat_fit`: σ wrong up to five times. Sandwich covariance. Test: photon noise at SNR 200, Gaussian and β 3.5: mean variance within 9.5 % of the mean square error.
-- [ ] `circular_aperture.rs:17`: exact overlap for pixels wholly in or out. Return 1 or 0 first. 1.6 times faster at FWHM 2.5 and 4, 2.3 at 8.5.
-- [ ] `profile_problem.rs:10`: `PIXEL_MEAN_TOLERANCE` 1e-4 and a vector reweighting pass. The tolerance alone makes a fit 1.4 to 2.4 times faster and moves no star by more than 2e-4 px; the vector pass is not measured.
-- [ ] `stages/detect/mod.rs:134`: sum returned counts, no shared atomic.
-- [ ] Docs of `measurement_config.rs:11-22`, `star.rs:32`, `measure_grid.rs:72`, `centroid/tests/basic.rs`: errors, times and window as measured. `the_position_sigma_matches_the_scatter` becomes a table over profile, noise and method, one row demosaiced.
 
 ## Batch 7: calibration and mosaic noise
 

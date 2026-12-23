@@ -34,14 +34,14 @@ fn filter_returns_the_diagnostics_stored_by_the_detector() {
             .with_snr(5.0),
         Star::at(DVec2::new(330.0, 10.0))
             .with_flux(110.0)
-            .with_eccentricity(0.7),
+            .with_eccentricity(0.9),
         Star::at(DVec2::new(370.0, 10.0))
             .with_flux(100.0)
             .with_sharpness(0.8),
         Star::at(DVec2::new(410.0, 10.0))
             .with_flux(90.0)
             .with_roundness(Roundness {
-                ground: 0.6,
+                ground: 1.1,
                 sround: 0.0,
             }),
     ];
@@ -237,7 +237,7 @@ fn filter_fwhm_outliers_over_every_case() {
         let removed = filter_fwhm_outliers(
             &mut subjects,
             deviation,
-            FwhmScratch {
+            &mut ShapeScratch {
                 values: &mut Vec::new(),
                 deviations: &mut Vec::new(),
             },
@@ -496,8 +496,8 @@ fn remove_duplicate_stars_matches_the_brute_force() {
 }
 
 /// Each quality test on its bound passes (every criterion rejects strictly beyond it), and a star
-/// failing two criteria is counted under the first checked: saturation, SNR, eccentricity,
-/// sharpness, roundness.
+/// failing two criteria is counted under the first checked: SNR, sharpness, roundness. A saturated
+/// star is held to the first two alone.
 #[test]
 fn rejection_bounds_and_precedence() {
     let config = FilterConfig::default();
@@ -508,40 +508,105 @@ fn rejection_bounds_and_precedence() {
     };
     let cases = [
         (base.with_snr(config.min_snr), None),
-        (base.with_eccentricity(config.max_eccentricity), None),
+        (base.with_eccentricity(1.0), None),
         (base.with_sharpness(config.max_sharpness), None),
         (base.with_roundness(round(config.max_roundness)), None),
         (base.with_roundness(round(-config.max_roundness)), None),
         (base.with_snr(9.99), Some(FilterRejection::LowSnr)),
-        (
-            base.with_eccentricity(0.61),
-            Some(FilterRejection::Eccentric),
-        ),
         (base.with_sharpness(0.71), Some(FilterRejection::CosmicRay)),
         (
-            base.with_roundness(round(-0.51)),
+            base.with_roundness(round(-1.01)),
             Some(FilterRejection::NotRound),
         ),
-        (base.with_saturated(true), None),
+        (base.with_saturated(true).with_roundness(round(2.0)), None),
+        (
+            base.with_saturated(true).with_sharpness(0.9),
+            Some(FilterRejection::CosmicRay),
+        ),
         (
             base.with_saturated(true).with_snr(1.0),
             Some(FilterRejection::LowSnr),
         ),
         (
-            base.with_snr(1.0).with_eccentricity(0.9),
+            base.with_snr(1.0).with_sharpness(0.9),
             Some(FilterRejection::LowSnr),
         ),
         (
-            base.with_eccentricity(0.9).with_sharpness(0.9),
-            Some(FilterRejection::Eccentric),
-        ),
-        (
-            base.with_sharpness(0.9).with_roundness(round(0.9)),
+            base.with_sharpness(0.9).with_roundness(round(1.5)),
             Some(FilterRejection::CosmicRay),
         ),
     ];
     for (star, expected) in cases {
         assert_eq!(FilterRejection::of(&star, &config), expected, "{star:?}");
+    }
+}
+
+/// The eccentricity cut follows the frame's stars between the floor and 0.95.
+///
+/// The reference is the brighter half of the unsaturated stars, at least five; here five, read at
+/// e − 0.02, e − 0.01, e, e + 0.01, e + 0.02, whose median is e and MAD 0.01, a σ of
+/// 1.4826·`b_5`·0.01 = 0.018043 at five values. At 3σ the cut is e + 0.054130.
+#[test]
+fn the_eccentricity_cut_follows_the_frame() {
+    let field = |median: f32, rest: &[f32]| -> Vec<Star> {
+        [-0.02, -0.01, 0.0, 0.01, 0.02]
+            .iter()
+            .map(|offset| median + offset)
+            .chain(rest.iter().copied())
+            .enumerate()
+            .map(|(rank, eccentricity)| {
+                Star::at(DVec2::ZERO)
+                    .with_flux(100.0 - rank as f32)
+                    .with_eccentricity(eccentricity)
+            })
+            .collect()
+    };
+    let relative = FilterConfig::default();
+    let absolute = FilterConfig {
+        max_eccentricity_deviation: None,
+        ..relative
+    };
+    let saturated = |mut stars: Vec<Star>, at: usize| {
+        stars[at] = stars[at].with_saturated(true);
+        stars
+    };
+    // (the stars, the config, the eccentricities dropped)
+    let cases: [(Vec<Star>, &FilterConfig, &[f32]); 7] = [
+        // Round stars: the cut is the floor, and lies on the kept side.
+        (field(0.3, &[0.866, 0.87]), &relative, &[0.87]),
+        // Trailed ones: 0.85 + 0.0541 = 0.904.
+        (field(0.85, &[0.9, 0.91]), &relative, &[0.91]),
+        (field(0.85, &[0.9, 0.91]), &absolute, &[0.87, 0.9, 0.91]),
+        // 0.92 + 0.0541 passes the ceiling of 0.95.
+        (field(0.92, &[0.95, 0.96]), &relative, &[0.96]),
+        // Three of the brightest five saturated leaves four stars: the floor.
+        (
+            saturated(saturated(saturated(field(0.85, &[0.9, 0.91]), 0), 1), 2),
+            &relative,
+            &[0.87, 0.9, 0.91],
+        ),
+        // A saturated star is kept whatever its shape.
+        (saturated(field(0.3, &[0.99, 0.98]), 5), &relative, &[0.98]),
+        (Vec::new(), &relative, &[]),
+    ];
+    for (stars, config, dropped) in cases {
+        let mut kept = stars.clone();
+        let count = filter_eccentric(
+            &mut kept,
+            config,
+            &mut ShapeScratch {
+                values: &mut Vec::new(),
+                deviations: &mut Vec::new(),
+            },
+        );
+        let expected: Vec<f32> = stars
+            .iter()
+            .map(|star| star.eccentricity)
+            .filter(|e| !dropped.iter().any(|dropped| (dropped - e).abs() < 1e-6))
+            .collect();
+        let survivors: Vec<f32> = kept.iter().map(|star| star.eccentricity).collect();
+        assert_eq!(survivors, expected, "{stars:?}");
+        assert_eq!(count, dropped.len());
     }
 }
 

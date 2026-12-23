@@ -15,6 +15,22 @@ pub(super) struct CircularAperture {
 
 impl CircularAperture {
     pub(super) fn overlap(self, x: f64, y: f64) -> f64 {
+        // Most pixels lie wholly on one side of the circle, which their furthest and nearest points
+        // show without its area.
+        let (dx, dy) = ((x - self.centre.x).abs(), (y - self.centre.y).abs());
+        let square = |a: f64, b: f64| a * a + b * b;
+        let radius_sq = self.radius * self.radius;
+        if square(dx + 0.5, dy + 0.5) <= radius_sq {
+            return 1.0;
+        }
+        if square((dx - 0.5).max(0.0), (dy - 0.5).max(0.0)) >= radius_sq {
+            return 0.0;
+        }
+        self.cut_overlap(x, y)
+    }
+
+    /// The exact area of the pixel's square inside the circle, wherever it lies.
+    fn cut_overlap(self, x: f64, y: f64) -> f64 {
         let (x0, x1) = (x - 0.5 - self.centre.x, x + 0.5 - self.centre.x);
         let (y0, y1) = (y - 0.5 - self.centre.y, y + 0.5 - self.centre.y);
         let corner = |x, y| self.corner(x, y);
@@ -55,8 +71,9 @@ mod tests {
     use crate::star_detection::centroid::circular_aperture::CircularAperture;
 
     /// The overlaps of the pixels covering a circle sum to its area, `π·r²`, wherever its centre
-    /// falls; a pixel wholly inside counts 1 and one wholly outside 0. A circle of radius 0.5 at a
-    /// pixel's centre lies within it: its area, π/4.
+    /// falls; a pixel wholly inside counts 1 and one wholly outside 0, as their exact areas come to
+    /// within rounding, `r²` ulps. A circle of radius 0.5 at a pixel's centre lies within it: its
+    /// area, π/4.
     #[test]
     fn the_overlaps_sum_to_the_circle() {
         for (centre, radius) in [
@@ -82,6 +99,16 @@ mod tests {
         };
         assert_eq!(aperture.overlap(0.0, 0.0), 1.0);
         assert_eq!(aperture.overlap(5.0, 0.0), 0.0);
+        for x in 0..=5 {
+            for y in 0..=5 {
+                let (x, y) = (f64::from(x), f64::from(y));
+                for (centre, radius) in [(DVec2::new(0.3, -0.2), 2.71), (DVec2::ZERO, 2.5)] {
+                    let aperture = CircularAperture { centre, radius };
+                    let (short, exact) = (aperture.overlap(x, y), aperture.cut_overlap(x, y));
+                    assert!((short - exact).abs() <= 1e-14, "{x}, {y}: {short} {exact}");
+                }
+            }
+        }
         let small = CircularAperture {
             centre: DVec2::ZERO,
             radius: 0.5,

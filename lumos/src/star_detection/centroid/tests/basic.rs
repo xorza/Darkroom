@@ -10,8 +10,8 @@ use crate::star_detection::centroid::circular_aperture::CircularAperture;
 /// pipeline runs it before the FWHM is known: one candidate at the nearest pixel, a converged
 /// moments centroid, the flux of the stamp's samples, and every metric as on the true sky.
 ///
-/// The default method is weighted moments with a window of `σ_w = 0.8 · σ(seed FWHM 4.0)`
-/// = 1.359 px. A plain fixed-point step shrinks the error by `c = σ² / (σ² + σ_w²)`, so ten of
+/// The default method is weighted moments with a window of `σ_w = σ(seed FWHM 4.0)`
+/// = 1.699 px. A plain fixed-point step shrinks the error by `c = σ² / (σ² + σ_w²)`, so ten of
 /// them bound the converged centre (see
 /// `the_windowed_centroid_converges_and_the_fits_ignore_the_seed`). The flux sums the residual over
 /// the (2r+1)² stamp around the rounded centroid, r = `measure_grid::stamp_radius(4.0)` = 7, and
@@ -26,7 +26,7 @@ fn a_detected_star_measures_as_on_its_true_sky() {
     // which no area bound drops.
     let config = StarDetectionConfig::default();
     let radius = measure_grid::stamp_radius(SEED_FWHM);
-    let window_sigma = f64::from(0.8 * fwhm::to_sigma(SEED_FWHM));
+    let window_sigma = f64::from(fwhm::to_sigma(SEED_FWHM));
     for (x, y, sigma) in [(64.3, 64.7, 2.5f32), (64.0, 64.0, 3.0), (64.6, 63.8, 3.0)] {
         let truth = DVec2::new(x, y);
         let pixels = SyntheticStar::new(

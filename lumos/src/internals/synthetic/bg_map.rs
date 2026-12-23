@@ -18,6 +18,7 @@ pub(crate) fn uniform(size: USize2, bg: f32, noise: f32) -> BgEstimate {
         bg: Pooled::loose(MeshSurface::uniform(bg, size), ()),
         sky: SkyNoise {
             noise: Pooled::loose(MeshSurface::uniform(noise, size), ()),
+            median: noise,
             // The map is uniform, so the frame's typical σ is `noise` itself and the estimator's
             // median-tile-σ derivation reduces to exactly this.
             floor: noise_floor_for(noise),

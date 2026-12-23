@@ -165,6 +165,20 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   `FLAGS` bit 4 ([flagging](https://sextractor.readthedocs.io/en/latest/Flagging.html));
   registration matches on it and fits without it. Refused: dropping it, which keeps the brightest
   stars out of the pattern match.
+- **A clipped core's centre is its plateau's**, the barycentre of the pixels above half its height,
+  as Siril walks a plateau's edge to its centre
+  ([`star_finder.c`](https://gitlab.com/free-astro/siril/-/blob/master/src/algos/star_finder.c)).
+  Refused: the windowed centroid, which on a plateau wider than its window starts at a peak the
+  noise chose and diverges.
+- **The FWHM is measured by default**, from the narrowest cluster of the bright sources' widths, as
+  LSST tells stars from galaxies by the narrow locus of their sizes
+  ([`objectSizeStarSelector`](https://github.com/lsst/meas_algorithms/blob/main/python/lsst/meas/algorithms/objectSizeStarSelector.py)).
+  Refused: a fixed width, which sizes the filter, the window and the aperture wrong on every other
+  optic; the median of all widths or their half-sample mode, which nebula knots outnumber.
+- **A shape cut is relative to its frame, over a floor.** Siril accepts axis ratios down to 0.5.
+  Refused: a fixed eccentricity limit, below which a trailed night has no stars.
+- **A plane's noise scale stands beside its sky's σ**: a demosaic lowers a pixel's σ and not a
+  star's, so a flux takes the σ times the correlation and a threshold the pixel's own.
 - **Flux and SNR are measured over a circle of radius `1.75·FWHM`**, each boundary pixel weighed
   by its exact area inside, as photutils'
   [`CircularAperture`](https://photutils.readthedocs.io/en/stable/api/photutils.aperture.CircularAperture.html)

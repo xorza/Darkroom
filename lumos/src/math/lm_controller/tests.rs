@@ -90,8 +90,8 @@ impl LmProblem<2> for Rosenbrock {
 }
 
 /// The line through (0, 1), (1, 3), (2, 5), (3, 7) is `1 + 2x` exactly, and the fit lands on it
-/// to rounding from (0, 0). `JᵀJ = [[4, 6], [6, 14]]`, of determinant 20, so `(JᵀJ)⁻¹` has the
-/// diagonal 14/20 and 4/20.
+/// to rounding from (0, 0). `JᵀJ = [[4, 6], [6, 14]]`, of determinant 20, so `(JᵀJ)⁻¹` is
+/// `[[14, −6], [−6, 4]]/20`.
 #[test]
 fn a_line_fits_exactly_with_its_inverse_hessian() {
     let line = Line {
@@ -100,9 +100,12 @@ fn a_line_fits_exactly_with_its_inverse_hessian() {
     let fit = LmController::STANDARD.fit(&line, [0.0, 0.0]).unwrap();
     assert!((fit.params[0] - 1.0).abs() < 1e-12, "{:?}", fit.params);
     assert!((fit.params[1] - 2.0).abs() < 1e-12, "{:?}", fit.params);
-    let inverse = fit.inverse_hessian_diagonal.unwrap();
-    assert!((inverse[0] - 0.7).abs() < 1e-12, "{inverse:?}");
-    assert!((inverse[1] - 0.2).abs() < 1e-12, "{inverse:?}");
+    let inverse = fit.inverse_hessian.unwrap();
+    for (row, expected) in inverse.iter().zip([[0.7, -0.3], [-0.3, 0.2]]) {
+        for (value, expected) in row.iter().zip(expected) {
+            assert!((value - expected).abs() < 1e-12, "{inverse:?}");
+        }
+    }
 }
 
 /// Rosenbrock's valley from Madsen, Nielsen and Tingleff's start (−1.2, 1) reaches its minimum at

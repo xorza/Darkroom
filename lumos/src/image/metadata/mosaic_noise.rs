@@ -19,4 +19,7 @@ pub struct MosaicNoise {
     pub sky: [f32; 3],
     /// The mosaic's quantization σ, the floor of every color's noise.
     pub quantization_sigma: Option<f32>,
+    /// The share of the photosites each color holds, by which a sum over the demosaiced channel
+    /// averages fewer samples than it has pixels.
+    pub photosite_shares: [f32; 3],
 }

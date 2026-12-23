@@ -531,3 +531,16 @@ fn ram_bytes_counts_the_plane_the_flags_and_an_own_gain() {
     image.set_flat_gain(Some(FrameGain::Shared(Arc::new(gain))));
     assert_eq!(image.ram_bytes(), 10);
 }
+
+/// Of a Bayer cell of 4, red and blue hold one photosite and green two, whichever corner red has;
+/// of an X-Trans period of 36, 8, 20 and 8.
+#[test]
+fn photosite_shares_count_the_pattern() {
+    for pattern in [BayerPattern::Rggb, BayerPattern::Gbrg] {
+        assert_eq!(Mosaic::Bayer(pattern).photosite_shares(), [0.25, 0.5, 0.25]);
+    }
+    assert_eq!(
+        Mosaic::XTrans(XTRANS_PATTERN).photosite_shares(),
+        [8.0 / 36.0, 20.0 / 36.0, 8.0 / 36.0]
+    );
+}

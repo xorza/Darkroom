@@ -28,7 +28,6 @@ use crate::star_detection::star_detection_config::bg_config::BgConfig;
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
 use crate::star_detection::star_detection_config::measurement_config::MeasurementConfig;
 use crate::star_detection::star_detector::stages::detect::internals::detect_stars_test;
-use common::USizeRect2;
 
 /// The FWHM most fixtures are built at: σ = 2.5 → 2.3548 · 2.5 = 5.887.
 const TEST_EXPECTED_FWHM: f32 = 5.9;
@@ -113,16 +112,11 @@ impl Measured {
         Self::of(pixels, &bg_map::uniform(size, level, noise))
     }
 
-    /// The region detection hands `measure_star` for a lone star near `pos`: its 11×11
-    /// neighbourhood, peaked at the nearest pixel.
+    /// The region detection hands `measure_star` for a lone star near `pos`, peaked at the
+    /// nearest pixel.
     fn region_at(&self, pos: DVec2) -> Region {
         let (px, py) = (pos.x.round() as usize, pos.y.round() as usize);
-        let (width, height) = (self.residual.width(), self.residual.height());
         Region {
-            bbox: USizeRect2::new(
-                USizeVec2::new(px.saturating_sub(5), py.saturating_sub(5)),
-                USizeVec2::new((px + 6).min(width), (py + 6).min(height)),
-            ),
             peak: USizeVec2::new(px, py),
             area: 50,
         }
@@ -134,18 +128,29 @@ impl Measured {
         config: &MeasurementConfig,
         expected_fwhm: f32,
     ) -> Option<Star> {
+        self.planes(None).measure_star(
+            region,
+            MeasureParams {
+                config,
+                grid: &MeasureGrid::new(expected_fwhm),
+                min_snr: 0.0,
+            },
+            &mut MeasureScratch::new(&self.sky),
+        )
+    }
+
+    /// The planes with no gain and no correlation.
+    fn planes<'a>(&'a self, no_data: Option<&'a BitBuffer2>) -> MeasurePlanes<'a> {
         MeasurePlanes {
             residual: &self.residual,
             sky: &self.sky,
+            scale: NoiseScale {
+                electrons_per_unit: None,
+                correlation: 1.0,
+            },
             saturation: &self.saturation,
-            no_data: None,
+            no_data,
         }
-        .measure_star(
-            region,
-            config,
-            &MeasureGrid::new(expected_fwhm),
-            &mut self.sky.noise.reader(),
-        )
     }
 
     fn windowed(&self, start: DVec2, expected_fwhm: f32) -> Option<WindowedCentroid> {
@@ -155,10 +160,7 @@ impl Measured {
             WindowedInputs {
                 start,
                 offset: 0.0,
-                noise: StarNoise {
-                    bg_sigma: 0.01,
-                    electrons_per_unit: None,
-                },
+                noise: StarNoise::white(0.01),
             },
         )
     }
@@ -192,7 +194,7 @@ fn moment_star(stamp: StampAt<'_>, psf_sigma: f64, bg: StarBg) -> Option<Star> {
         peak: metrics.peak,
         saturated: false,
         sharpness: metrics.sharpness,
-        roundness: metrics.roundness,
+        roundness: metrics.roundness?,
     })
 }
 

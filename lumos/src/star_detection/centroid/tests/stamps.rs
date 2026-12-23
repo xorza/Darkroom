@@ -25,7 +25,7 @@ fn sigma_seed_is_the_truncated_second_moment() {
             pos: DVec2::splat(10.0),
             grid: &StampGrid::new(radius),
             bg: SKY,
-            noise: None,
+            noise: StarNoise::white(0.01),
         })
         .expect("21x21 stamp at its centre");
 
@@ -59,7 +59,7 @@ fn extract(pixels: &Buffer2<f32>, pos: DVec2, radius: usize) -> Option<StampFit>
         pos,
         grid: &StampGrid::new(radius),
         bg: 0.0,
-        noise: None,
+        noise: StarNoise::white(0.01),
     })
 }
 
@@ -124,7 +124,7 @@ fn stamp_too_small_for_the_parameter_count_is_rejected() {
             pos: DVec2::splat(32.0),
             grid: &grid,
             bg: 0.0,
-            noise: None
+            noise: StarNoise::white(0.01)
         })
         .is_some()
     );
@@ -135,7 +135,7 @@ fn stamp_too_small_for_the_parameter_count_is_rejected() {
             pos: DVec2::splat(32.0),
             grid: &point,
             bg: 0.0,
-            noise: None
+            noise: StarNoise::white(0.01)
         })
         .is_none()
     );

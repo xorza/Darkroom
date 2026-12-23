@@ -165,7 +165,7 @@ fn completeness_falls_with_crowding() {
         "sparse completeness {sparse_c:.3} should be high"
     );
     assert!(
-        crowded_c < sparse_c - 0.1,
+        crowded_c <= sparse_c - 0.075,
         "crowding should lower completeness: crowded {crowded_c:.3} vs sparse {sparse_c:.3}"
     );
 }

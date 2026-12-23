@@ -162,6 +162,7 @@ fn a_demosaiced_frames_channel_noise_is_its_mosaics() {
         bg: sigma.map(BgSplit::of_sigma),
         sky: [0.5; 3],
         quantization_sigma: Some(0.125),
+        photosite_shares: [0.25, 0.5, 0.25],
     };
     image
         .metadata
@@ -288,18 +289,13 @@ fn saturation_is_marked_per_channel_or_from_the_decoders_flags() {
     assert_eq!([mask.get(0), mask.get(1)], [false, true]);
 }
 
-/// A demosaiced frame of pure noise as the demosaic correlates it: white noise of σ 0.01 on a sky
-/// of 0.1 laid out as an RGGB mosaic and interpolated by RCD.
-fn demosaiced_noise(size: USize2, seed: u64) -> LinearImage {
+/// `pixels` as an RGGB mosaic, interpolated by RCD.
+fn demosaiced(size: USize2, pixels: Vec<f32>) -> LinearImage {
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::cfa_type::CfaType;
     use crate::image::cfa::mosaic::Mosaic;
     use crate::internals::cfa::make_cfa;
 
-    let mut rng = TestRng::new(seed);
-    let pixels: Vec<f32> = (0..size.pixel_count())
-        .map(|_| 0.1 + 0.01 * rng.next_gaussian_f32())
-        .collect();
     let mut image = make_cfa(
         size,
         pixels,
@@ -314,6 +310,16 @@ fn demosaiced_noise(size: USize2, seed: u64) -> LinearImage {
         row_order: RowOrder::TopDown,
     }));
     image
+}
+
+/// A demosaiced frame of pure noise as the demosaic correlates it: white noise of σ 0.01 on a sky
+/// of 0.1.
+fn demosaiced_noise(size: USize2, seed: u64) -> LinearImage {
+    let mut rng = TestRng::new(seed);
+    let pixels = (0..size.pixel_count())
+        .map(|_| 0.1 + 0.01 * rng.next_gaussian_f32())
+        .collect();
+    demosaiced(size, pixels)
 }
 
 /// On a demosaiced frame of pure noise, the detection plane at FWHM 4 passes about the fraction of
@@ -382,6 +388,8 @@ fn pixels_with_no_data_stay_out_of_the_sky_and_the_threshold() {
     let frame = PreparedFrame::new(&image, &config, &mut pool);
     let sigma = frame.sky.noise.reader().at(USizeVec2::new(32, 32));
     assert!((sigma / 0.01 - 1.0).abs() <= 0.1, "{sigma}");
+    let median = frame.sky.median;
+    assert!((median / 0.01 - 1.0).abs() <= 0.1, "{median}");
     let plane = frame.detection_plane(Some(4.0), &config, &mut pool);
     let detected = Candidates::detect(
         DetectionInput {
@@ -392,4 +400,242 @@ fn pixels_with_no_data_stay_out_of_the_sky_and_the_threshold() {
         &mut pool,
     );
     assert!(detected.pixels_above_threshold <= 10, "{detected:?}");
+}
+
+/// What the mix of three channels makes of the noise.
+///
+/// The gain: a unit of the mean of three channels, each of 98302.5 e⁻ a unit measured at every
+/// pixel, holds 3 times that, `1/Σw²` = 3. Of a Bayer mosaic's, whose colors hold a quarter, a half
+/// and a quarter of the photosites, it holds `1/Σ(w²/f)` = 9/(4 + 2 + 4) = 0.9 of it.
+///
+/// The correlation: with every color's σ 0.01, the sum over many pixels scatters as if each had
+/// `√(Σ w²σ²/f)` = 0.01·√(10/9) = 0.0105409, so 1.05409 times a plane that reads 0.01, 1 times one
+/// that reads more, and 1 where no demosaic ran. σ 0.02, 0.01 and 0.02 weigh 1/6, 4/6 and 1/6:
+/// `(4·4 + 16·2 + 4·4)·1e-4/36` = 1.7778e-4, whose root is 0.0133333.
+#[test]
+fn the_mix_scales_the_gain_and_the_correlation() {
+    let mix = |sigmas: [f32; 3], shares: [f32; 3]| ChannelMix {
+        weights: inverse_variance_weights(sigmas.map(Some)),
+        sigmas: sigmas.map(Some),
+        shares,
+    };
+    let bayer = [0.25, 0.5, 0.25];
+    let equal = [0.01f32; 3];
+    let electrons = 98_302.5;
+    for (mix, plane_sigma, gain, correlation) in [
+        (mix(equal, [1.0; 3]), 0.004, 3.0, 1.0),
+        (mix(equal, bayer), 0.01, 0.9, (10.0f64 / 9.0).sqrt()),
+        (mix(equal, bayer), 0.011, 0.9, 1.0),
+        (mix(equal, bayer), 0.0, 0.9, 1.0),
+        (
+            mix([0.02, 0.01, 0.02], bayer),
+            0.01,
+            36.0 / (4.0 + 32.0 + 4.0),
+            4.0 / 3.0,
+        ),
+    ] {
+        let scale = mix.noise_scale(Some(electrons), plane_sigma);
+        let got = scale.electrons_per_unit.unwrap() / electrons;
+        assert!((got / gain - 1.0).abs() < 1e-6, "{mix:?}: {got}");
+        assert!(
+            (scale.correlation - correlation).abs() < 1e-6,
+            "{mix:?} at {plane_sigma}: {}",
+            scale.correlation
+        );
+        assert_eq!(mix.noise_scale(None, plane_sigma).electrons_per_unit, None);
+    }
+}
+
+/// A star's photons are counted by the gain the config sets, else by the frame's own, 1.5 e⁻/ADU
+/// over 65535 ADU a unit = 98302.5, else not at all.
+#[test]
+fn the_gain_is_the_configs_or_the_frames() {
+    use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
+
+    let size = USize2::new(64, 64);
+    let mut image = mono_image(size, vec![0.5; size.pixel_count()]);
+    let mut config = StarDetectionConfig::default();
+    let gain = |image: &LinearImage, config: &StarDetectionConfig| {
+        let mut pool = DetectionResources::new(size);
+        PreparedFrame::new(image, config, &mut pool).noise_scale
+    };
+    assert_eq!(gain(&image, &config).electrons_per_unit, None);
+    image.metadata.header.egain = Some(1.5);
+    image.metadata.derived.set_domain(Some(SampleDomain {
+        scale: 65_535.0,
+        origin: ScaleOrigin::Declared,
+        pedestal: Pedestal::Removed,
+        unit: None,
+    }));
+    assert_eq!(gain(&image, &config).electrons_per_unit, Some(98_302.5));
+    config.measurement.electrons_per_unit = Some(1000.0);
+    let stated = gain(&image, &config);
+    assert_eq!(stated.electrons_per_unit, Some(1000.0));
+    assert_eq!(stated.correlation, 1.0);
+}
+
+/// On a demosaiced frame a star's σ of position and of flux match their scatter: a grid of 324
+/// Gaussians of FWHM 4 and amplitude 0.3 on an RGGB mosaic interpolated by RCD, at one sub-pixel
+/// phase, over the sky's noise σ 0.01, alone and with the stars' photons at 1000 e⁻ a unit. Two
+/// seeds draw them anew: 648 positions, whose variance over both axes is known to
+/// `√(2/1296)` = 3.9%, and as many fluxes, to 5.6%. The bounds are 3 of those. The mosaic states its
+/// noise, which stars this dense would raise the measure of by 8%.
+#[test]
+fn a_demosaiced_stars_sigmas_match_their_scatter() {
+    use glam::DVec2;
+
+    use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
+    use crate::math::fwhm;
+    use crate::star_detection::deblend::region::Region;
+
+    const SIDE: usize = 18;
+    const PITCH: usize = 32;
+    let size = USize2::new(SIDE * PITCH, SIDE * PITCH);
+    let centres: Vec<DVec2> = (0..SIDE * SIDE)
+        .map(|idx| {
+            let cell = USizeVec2::new(idx % SIDE, idx / SIDE) * PITCH;
+            cell.as_dvec2() + DVec2::new(16.3, 15.6)
+        })
+        .collect();
+    let mut clean = Buffer2::new_filled(size, 0.0f32);
+    for centre in &centres {
+        let profile = StarProfile::gaussian(fwhm::to_sigma(4.0));
+        SyntheticStar::new(centre.as_vec2(), 0.3, profile).add_to(&mut clean);
+    }
+    let regions: Vec<Region> = centres
+        .iter()
+        .map(|centre| Region {
+            peak: centre.round().as_usizevec2(),
+            area: 20,
+        })
+        .collect();
+    for electrons in [None, Some(1000.0f32)] {
+        let mut config = StarDetectionConfig::default();
+        config.measurement.electrons_per_unit = electrons;
+        let (mut offsets, mut fluxes) = (Vec::new(), Vec::new());
+        let (mut pos_variance, mut flux_variance) = (0.0, 0.0);
+        for seed in 0..2 {
+            let mut rng = TestRng::new(seed);
+            let pixels = clean
+                .pixels()
+                .iter()
+                .map(|&signal| {
+                    let photons = electrons.map_or(0.0, |electrons| signal / electrons);
+                    0.1 + signal + (1e-4 + photons).sqrt() * rng.next_gaussian_f32()
+                })
+                .collect();
+            let mut image = demosaiced(size, pixels);
+            image.metadata.derived.set_mosaic_noise(Some(MosaicNoise {
+                bg: [BgSplit::of_sigma(0.01); 3],
+                sky: [0.1; 3],
+                quantization_sigma: None,
+                photosite_shares: [0.25, 0.5, 0.25],
+            }));
+            let mut pool = DetectionResources::new(size);
+            let frame = PreparedFrame::new(&image, &config, &mut pool);
+            let (mut measured, mut stars) = (Vec::new(), Vec::new());
+            frame.measure_stars(
+                MeasureRequest {
+                    regions: &regions,
+                    config: &config.measurement,
+                    min_snr: 10.0,
+                    expected_fwhm: Some(4.0),
+                },
+                &mut measured,
+                &mut stars,
+            );
+            assert_eq!(stars.len(), centres.len());
+            for (star, centre) in stars.iter().zip(&centres) {
+                offsets.push(star.pos - centre);
+                fluxes.push(f64::from(star.flux));
+                pos_variance += star.pos_sigma * star.pos_sigma;
+                flux_variance += f64::from(star.flux / star.snr).libm_powi(2);
+            }
+        }
+        let count = fluxes.len() as f64;
+        let mean_offset = offsets.iter().sum::<DVec2>() / count;
+        let mean_flux = fluxes.iter().sum::<f64>() / count;
+        let pos_scatter: f64 = offsets
+            .iter()
+            .map(|offset| (*offset - mean_offset).length_squared() / 2.0)
+            .sum();
+        let flux_scatter: f64 = fluxes
+            .iter()
+            .map(|flux| (flux - mean_flux).libm_powi(2))
+            .sum();
+        for (what, ratio, bound) in [
+            ("position", pos_variance / pos_scatter, 0.118),
+            ("flux", flux_variance / flux_scatter, 0.167),
+        ] {
+            assert!(
+                (ratio - 1.0).abs() <= bound,
+                "{what}, {electrons:?}: reported/scatter {ratio}"
+            );
+        }
+    }
+}
+
+/// A star under the filter's least SNR is not fitted, and every star at or above it is the same
+/// whatever that is: a field of Gaussians from under 10σ to 60σ, measured by the Gaussian fit with
+/// a least SNR of 0 and of 20.
+#[test]
+fn only_stars_the_filter_may_keep_are_fitted() {
+    use glam::DVec2;
+
+    use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
+    use crate::math::fwhm;
+    use crate::star_detection::deblend::region::Region;
+    use crate::star_detection::star_detection_config::measurement_config::CentroidMethod;
+
+    let size = USize2::new(384, 384);
+    let mut rng = TestRng::new(9);
+    let mut pixels = Buffer2::from_fn(size, |_| 0.1 + 0.01 * rng.next_gaussian_f32());
+    let mut regions = Vec::new();
+    for idx in 0..100u8 {
+        let centre = DVec2::new(
+            20.3 + 36.0 * f64::from(idx % 10),
+            20.6 + 36.0 * f64::from(idx / 10),
+        );
+        let profile = StarProfile::gaussian(fwhm::to_sigma(4.0));
+        SyntheticStar::new(centre.as_vec2(), 0.04 + 0.002 * f32::from(idx), profile)
+            .add_to(&mut pixels);
+        regions.push(Region {
+            peak: centre.round().as_usizevec2(),
+            area: 20,
+        });
+    }
+    let image = mono_image(size, pixels.into_vec());
+    let mut config = StarDetectionConfig::default();
+    config.measurement.centroid_method = CentroidMethod::GaussianFit;
+    let mut pool = DetectionResources::new(size);
+    let frame = PreparedFrame::new(&image, &config, &mut pool);
+    let measure = |min_snr| {
+        let (mut measured, mut stars) = (Vec::new(), Vec::new());
+        frame.measure_stars(
+            MeasureRequest {
+                regions: &regions,
+                config: &config.measurement,
+                min_snr,
+                expected_fwhm: Some(4.0),
+            },
+            &mut measured,
+            &mut stars,
+        );
+        stars
+    };
+    let (fitted, gated) = (measure(0.0), measure(20.0));
+    assert_eq!(fitted.len(), regions.len());
+    assert_eq!(gated.len(), regions.len());
+    let (mut unfitted, mut kept) = (0, 0);
+    for (fitted, gated) in fitted.iter().zip(&gated) {
+        assert_eq!(fitted.snr >= 20.0, gated.snr >= 20.0);
+        if gated.snr >= 20.0 {
+            assert_eq!((fitted.pos, fitted.fwhm), (gated.pos, gated.fwhm));
+            kept += 1;
+        } else {
+            unfitted += usize::from(fitted.pos_sigma != gated.pos_sigma);
+        }
+    }
+    assert!(kept > 20, "{kept}");
+    assert!(unfitted > 20, "{unfitted}");
 }

@@ -1,4 +1,4 @@
-//! [`Assignment`]: the per-peak boxes and areas a component's split accumulates.
+//! [`Assignment`]: the per-peak areas a component's split accumulates.
 
 use crate::star_detection::deblend;
 use crate::star_detection::deblend::pixel::Pixel;
@@ -9,13 +9,12 @@ use glam::USizeVec2;
 /// pixel's nearest peak in the few cells around it, so a split costs pixels, not pixels × peaks.
 const FULL_SEARCH_PEAKS: usize = 8;
 
-/// The per-peak box and area
+/// The per-peak area
 /// [`Component::split_at`](crate::star_detection::deblend::component::Component::split_at)
 /// accumulates, and the cell grid it finds a pixel's nearest peak with, kept by the caller across
 /// components.
 #[derive(Debug, Default)]
 pub(crate) struct Assignment {
-    pub(super) bboxes: Vec<USizeRect2>,
     pub(super) areas: Vec<usize>,
     /// The grid's origin, the component's top-left pixel.
     origin: USizeVec2,
@@ -31,11 +30,9 @@ pub(crate) struct Assignment {
 }
 
 impl Assignment {
-    /// Clear the boxes and areas for `peaks`, and grid them over `bbox` when there are enough:
+    /// Clear the areas for `peaks`, and grid them over `bbox` when there are enough:
     /// cells of side `⌈√(area / peaks)⌉`, about one peak each.
     pub(super) fn reset(&mut self, peaks: &[Pixel], bbox: USizeRect2) {
-        self.bboxes.clear();
-        self.bboxes.resize(peaks.len(), USizeRect2::empty());
         self.areas.clear();
         self.areas.resize(peaks.len(), 0);
         if peaks.len() <= FULL_SEARCH_PEAKS {

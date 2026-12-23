@@ -1,7 +1,7 @@
 //! The parts of one star's measurement, each on one star as production measures a frame's stars on
 //! the global pool, a star a task: the windowed centroid and the profile fits on the stamp of a
-//! tight star (FWHM 4 and 15 px) and of a wide one (FWHM 8.5 and 31 px, the largest stamp), and
-//! the wide star's sky annulus, which reaches furthest.
+//! tight star (FWHM 4 and 15 px) and of a wide one (FWHM 8.5 and 31 px), and the wide star's sky
+//! annulus.
 
 use std::f64::consts::TAU;
 use std::hint::black_box;
@@ -58,7 +58,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                     pos: at,
                     grid: &measured.grid.stamp,
                     bg: 0.0,
-                    noise: None,
+                    noise: StarNoise::white(0.01),
                 })
             };
             assert!(fit().is_some(), "the fit converges on a bright star");
@@ -78,7 +78,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                         pos: at,
                         grid: &measured.grid.stamp,
                         bg: 0.0,
-                        noise: None,
+                        noise: StarNoise::white(0.01),
                     },
                     BETA,
                 )
@@ -123,7 +123,7 @@ struct Star {
 impl Star {
     /// Radius ⌈1.75 · 4⌉ = 7.
     const TIGHT: Self = Self { fwhm: 4.0 };
-    /// Radius ⌈1.75 · 8.5⌉ = 15, the largest.
+    /// Radius ⌈1.75 · 8.5⌉ = 15.
     const WIDE: Self = Self { fwhm: 8.5 };
 
     fn stamp(self) -> usize {
@@ -180,10 +180,7 @@ impl Measured {
         WindowedInputs {
             start: self.start,
             offset: 0.0,
-            noise: StarNoise {
-                bg_sigma: (shot + read * read).sqrt(),
-                electrons_per_unit: None,
-            },
+            noise: StarNoise::white((shot + read * read).sqrt()),
         }
     }
 

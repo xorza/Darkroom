@@ -34,6 +34,9 @@ pub struct DetectionDiagnostics {
     pub quality_filter: QualityFilterDiagnostics,
     /// Median FWHM of the detected stars in pixels, `None` when none was detected.
     pub median_fwhm: Option<f32>,
+    /// Median eccentricity of the detected stars, `None` when none was detected: a round star reads
+    /// near 0, and a light whose guiding or optics elongated every star reads high.
+    pub median_eccentricity: Option<f32>,
     /// Median SNR of the detected stars, `None` when none was detected.
     pub median_snr: Option<f32>,
     /// Where the matched filter's FWHM came from.

@@ -3,6 +3,7 @@ use std::f32::consts::FRAC_PI_4;
 use std::f64::consts::PI;
 
 use common::Buffer2;
+use common::Libm;
 use glam::Vec2;
 
 use crate::internals::synthetic::patterns;
@@ -13,6 +14,7 @@ use crate::star_detection::centroid::profile_problem::internals::{
     assert_jacobian_matches_differences,
 };
 use crate::star_detection::centroid::stamp::StampGrid;
+use crate::star_detection::centroid::star_noise::StarNoise;
 use crate::star_detection::centroid::tests::perturbation::Perturbation;
 use common::USize2;
 
@@ -20,9 +22,9 @@ use common::USize2;
 /// fitter about its background, then check what it got back.
 ///
 /// A clean stamp is samples of the fitted model itself, so the fit must return it to the f32
-/// rounding of those samples, 2⁻²⁴ ≈ 6e-8 of each value, so of `A + B`. That reaches the
-/// parameters relative to the amplitude: an error of `(A + B)/A` times that, carried at up to a
-/// few times more (measured: ≤ 4e-7 at A + B ≈ A). [`EXACT`] times `(A + B)/A` bounds it. A spoiled
+/// rounding of those samples, 2⁻²⁴ ≈ 6e-8 of each value, so of `A + B`, and to the pixel means'
+/// quadrature error, within [`PIXEL_MEAN_TOLERANCE`] of `A` and far under it over most pixels.
+/// Relative to the amplitude the two come to under 1e-5 (measured: up to 8e-6). [`EXACT`] times `(A + B)/A` bounds it. A spoiled
 /// stamp is held to the position's Cramér–Rao bound (see [`RecoveryCase::pos_bound`]).
 #[derive(Debug)]
 struct RecoveryCase {
@@ -43,7 +45,7 @@ struct RecoveryCase {
 
 /// The relative error a clean stamp's fitted parameters keep where the star dominates its samples;
 /// see [`RecoveryCase`].
-const EXACT: f64 = 1e-6;
+const EXACT: f64 = 1e-5;
 
 impl RecoveryCase {
     /// Five standard deviations of the position under the stamp's perturbation: for a Gaussian
@@ -404,7 +406,7 @@ fn gaussian_fit_recovers_known_parameters() {
             pos: case.guess,
             grid: &StampGrid::new(case.fit_radius),
             bg: case.fit_bg.unwrap_or(case.bg),
-            noise: None,
+            noise: StarNoise::white(0.01),
         })
         .unwrap_or_else(|| panic!("{}: fit returned None", case.name));
 
@@ -561,7 +563,7 @@ fn gaussian_fit_rejects_what_the_data_cannot_support() {
             pos: case.seed,
             grid: &StampGrid::new(case.radius),
             bg: 0.1,
-            noise: None,
+            noise: StarNoise::white(0.01),
         });
         assert_eq!(fit.is_some(), case.lands, "{}", case.name);
         if let (Some(fit), Some(sigma)) = (fit, case.sigma) {
@@ -596,7 +598,7 @@ fn gaussian_fit_rms_residual() {
             pos: DVec2::splat(10.0),
             grid: &StampGrid::new(8),
             bg: 0.1,
-            noise: None,
+            noise: StarNoise::white(0.01),
         })
         .unwrap();
         let rms = f64::from(fit.debug.rms_residual);
@@ -700,7 +702,7 @@ fn gaussian_fit_converges_as_fast_on_a_round_star() {
             pos: DVec2::new(15.3, 14.8),
             grid: &StampGrid::new(8),
             bg: 0.1,
-            noise: None,
+            noise: StarNoise::white(0.01),
         })
         .expect("the fit lands");
         fit.debug.iterations

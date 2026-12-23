@@ -6,7 +6,6 @@ use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::scene::Placement;
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::math::fwhm;
-use crate::star_detection::star::Star;
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
 use crate::star_detection::star_detection_config::fwhm_config::FwhmMode;
 use crate::star_detection::star_detector::detection_result::*;
@@ -251,7 +250,7 @@ fn auto_estimated_fwhm_is_used_for_final_measurement() {
         });
         auto_config.fwhm.min_stars = 5;
         auto_config.filter.min_snr = 1.0;
-        auto_config.filter.max_eccentricity = 1.0;
+        auto_config.filter.eccentricity_floor = 1.0;
         auto_config.filter.max_sharpness = 1.0;
         auto_config.filter.max_roundness = 2.0;
         auto_config.filter.max_fwhm_deviation = None;
@@ -321,4 +320,69 @@ fn a_frame_smaller_than_a_tile_finds_its_star() {
         "{}",
         result.stars[0].pos
     );
+}
+
+/// The frame's edge keeps a star by its peak and its stamp, not by how far its light reaches: on
+/// the default settings a star 20 px from the edge is found at a peak of 0.05 and of 0.6 alike,
+/// each over a noise of 0.001. A margin of 20 px admits a peak at x = 20 and one of 21 does not.
+#[test]
+fn a_star_near_the_edge_is_kept_whatever_its_brightness() {
+    let size = USize2::new(128, 128);
+    let detect = |amplitude: f32, edge_margin: usize| {
+        let mut pixels = SyntheticStar::new(
+            Vec2::new(20.0, 64.0),
+            amplitude,
+            StarProfile::gaussian(fwhm::to_sigma(4.0)),
+        )
+        .stamp(size, 0.1);
+        patterns::add_gaussian_noise(pixels.pixels_mut(), 0.001, 5);
+        let mut config = StarDetectionConfig::default();
+        config.extraction.edge_margin = edge_margin;
+        let image = mono_image(size, pixels.into_vec());
+        StarDetector::new(config).detect(&image).stars.len()
+    };
+    for amplitude in [0.05, 0.6] {
+        for (edge_margin, found) in [(0, 1), (20, 1), (21, 0)] {
+            assert_eq!(
+                detect(amplitude, edge_margin),
+                found,
+                "peak {amplitude}, margin {edge_margin}"
+            );
+        }
+    }
+}
+
+/// The medians a result states are of its unsaturated stars: a trailed field of FWHM 4 and
+/// eccentricity 0.7, some of its stars clipped, reads both within 0.05, and a frame with no star
+/// none.
+#[test]
+fn the_diagnostics_state_the_median_shape() {
+    use crate::internals::synthetic::camera::PsfModel;
+
+    let frame = Scenario {
+        size: USize2::new(384, 384),
+        star_count: 40,
+        flux: (8.0, 60.0),
+        psf: Some(PsfModel::Gaussian {
+            fwhm: 4.0,
+            eccentricity: 0.7,
+            angle: 0.5,
+        }),
+        ..Default::default()
+    }
+    .frame();
+    let DetectionResult { stars, diagnostics } = StarDetector::default().detect(&frame.image);
+    assert!(stars.iter().any(|star| star.saturated));
+    let median = |of: fn(&Star) -> f32| {
+        let mut values: Vec<f32> = stars.iter().filter(|s| !s.saturated).map(of).collect();
+        statistics::median_mut(&mut values)
+    };
+    assert_eq!(diagnostics.median_fwhm, Some(median(|star| star.fwhm)));
+    let eccentricity = diagnostics.median_eccentricity.unwrap();
+    assert_eq!(eccentricity, median(|star| star.eccentricity));
+    assert!((eccentricity - 0.7).abs() < 0.05, "{eccentricity}");
+
+    let empty =
+        StarDetector::default().detect(&mono_image(USize2::new(64, 64), vec![0.1; 64 * 64]));
+    assert_eq!(empty.diagnostics.median_eccentricity, None);
 }

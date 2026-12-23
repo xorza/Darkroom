@@ -185,6 +185,7 @@ fn metadata() -> ImageMetadata {
                 ],
                 sky: [0.1, 0.2, 0.3],
                 quantization_sigma: Some(4.4e-6),
+                photosite_shares: [0.25, 0.5, 0.25],
             }))
             .saturation_flagged(true)
             .calibration(CalibrationState {

@@ -30,10 +30,7 @@ fn windowed_centroid_limits() {
             WindowedInputs {
                 start: from,
                 offset: 0.0,
-                noise: StarNoise {
-                    bg_sigma: 0.01,
-                    electrons_per_unit: None,
-                },
+                noise: StarNoise::white(0.01),
             },
         )
         .map(|centre| centre.pos)
@@ -199,10 +196,7 @@ fn the_windowed_centroid_reports_its_propagated_noise() {
         WindowedInputs {
             start: centre,
             offset: 0.0,
-            noise: StarNoise {
-                bg_sigma: f64::from(noise),
-                electrons_per_unit: None,
-            },
+            noise: StarNoise::white(f64::from(noise)),
         },
     )
     .unwrap();
@@ -250,7 +244,6 @@ fn measure_star_multiple_stars_independent() {
 
     // A candidate whose stamp would leave the frame is not measured.
     let edge = Region {
-        bbox: USizeRect2::new(USizeVec2::new(0, 30), USizeVec2::new(6, 36)),
         peak: USizeVec2::new(3, 32),
         area: 18,
     };
@@ -417,7 +410,6 @@ fn annulus_sky_is_centred_on_the_fitted_position() {
     let radius = measure_grid::stamp_radius(4.0);
     // Seeded two pixels off the star, so the fit has to cross a pixel boundary to reach it.
     let region = Region {
-        bbox: USizeRect2::new(USizeVec2::new(28, 26), USizeVec2::new(40, 38)),
         peak: USizeVec2::new(34, 32),
         area: 40,
     };
@@ -441,10 +433,7 @@ fn annulus_sky_is_centred_on_the_fitted_position() {
         MeasureGrid::new(4.0).window_sigma,
         StarBg {
             offset: sky_at_fit.offset,
-            noise: StarNoise {
-                bg_sigma: f64::from(sky_at_fit.noise.max(measured.sky.floor)),
-                electrons_per_unit: None,
-            },
+            noise: StarNoise::white(f64::from(sky_at_fit.noise.max(measured.sky.floor))),
             sky_samples: Some(sky_at_fit.samples),
         },
     )
@@ -584,11 +573,17 @@ fn a_pixel_with_no_data_keeps_out_of_the_measurement() {
     let measure = |residual: &Buffer2<f32>, no_data: &BitBuffer2| {
         MeasurePlanes {
             residual,
-            sky: &star.sky,
-            saturation: &star.saturation,
-            no_data: Some(no_data),
+            ..star.planes(Some(no_data))
         }
-        .measure_star(&region, &config, &grid, &mut star.sky.noise.reader())
+        .measure_star(
+            &region,
+            MeasureParams {
+                config: &config,
+                grid: &grid,
+                min_snr: 0.0,
+            },
+            &mut MeasureScratch::new(&star.sky),
+        )
     };
     let clean = measure(&star.residual, &BitBuffer2::new_default(size)).unwrap();
 

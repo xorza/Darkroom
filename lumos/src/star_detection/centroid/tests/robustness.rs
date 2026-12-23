@@ -1,7 +1,8 @@
+use common::par;
 use glam::Vec2;
+use rayon::prelude::*;
 
 use super::*;
-use crate::star_detection::star_detector::stages::filter::FilterRejection;
 
 /// Overlapping round stars of `sigma`, each `(centre, amplitude)`, rendered untruncated on a 0.1
 /// sky.
@@ -109,7 +110,7 @@ fn gaussian_fit_with_contamination() {
         pos: DVec2::splat(15.0),
         grid: &StampGrid::new(8),
         bg: 0.1,
-        noise: None,
+        noise: StarNoise::white(0.01),
     })
     .expect("the fit lands");
     assert!((fit.pos.x - 15.0 - 0.38168).abs() <= 1e-4, "{}", fit.pos);
@@ -119,15 +120,15 @@ fn gaussian_fit_with_contamination() {
 /// The windowed centroid where a Gaussian's sampled moments are not exact: a star of σ 0.7 is
 /// undersampled, its windowed light a Gaussian of `σ_e² = σ²σ_w²/(σ² + σ_w²)` = 0.33 at the window
 /// of 1, which pixel-centre samples centre off the truth by a term of order `e^(−2π²σ_e²)`; one of
-/// σ 8 is cut by the largest stamp at under 2σ, which an off-centre stamp cuts unevenly. From
-/// 0.76 px off both still converge, 0.0065 and 0.0355 px off (measured), held to 1.5× that. Their
-/// FWHMs read 2.149 against a true 1.648 and 18.02 against 18.84 (measured), pinned to 1e-3
+/// σ 8 is cut by the largest stamp at 4.4σ, which an off-centre stamp cuts unevenly. From
+/// 0.76 px off both still converge, 0.0065 and 2e-5 px off (measured), held to 1.5× that. Their
+/// FWHMs read 2.149 against a true 1.648 and 18.88 against 18.84 (measured), pinned to 1e-3
 /// relative.
 #[test]
 fn the_windowed_centroid_on_undersampled_and_truncated_stars() {
     for (sigma, side, pos_bound, fwhm) in [
         (0.7f32, 64, 0.0098, 2.148_717),
-        (8.0, 128, 0.054, 18.020_363),
+        (8.0, 128, 3e-5, 18.881_294),
     ] {
         let start = DVec2::splat((side / 2) as f64);
         let truth = (start + DVec2::new(0.3, 0.7)).as_vec2();
@@ -152,6 +153,61 @@ fn the_windowed_centroid_on_undersampled_and_truncated_stars() {
     }
 }
 
+/// A clipped star's centre lands within its stated σ a axis of the truth, in the root mean square
+/// over a 5 × 5 grid of sub-pixel phases, however wide the plateau: Gaussians and Moffats of FWHM
+/// 4 whose cores clip out to 1 and 12 px, each measured from a corner of its plateau. The star is
+/// flagged, and kept where the plateau fills the roundness cutout.
+#[test]
+fn a_clipped_star_is_centred_on_its_plateau() {
+    const CLIP: f64 = 0.9;
+    let size = USize2::new(64, 64);
+    let fwhm = 4.0f32;
+    let profiles = [
+        StarProfile::gaussian(fwhm::to_sigma(fwhm)),
+        StarProfile::Moffat {
+            alpha: fwhm / fwhm::per_alpha(2.5) as f32,
+            beta: 2.5,
+        },
+    ];
+    for profile in profiles {
+        for clipped_out_to in [1.0, 2.0, 4.0, 8.0, 12.0] {
+            let amplitude = (CLIP / profile.shape_at(clipped_out_to, 0.0)) as f32;
+            // The phases are independent, so they run in parallel.
+            let error_sq: Vec<f64> = par::into_iter(0..25)
+                .map(|phase| {
+                    let truth = DVec2::splat(32.0)
+                        + DVec2::new(f64::from(phase % 5), f64::from(phase / 5)) * 0.2;
+                    let mut pixels =
+                        SyntheticStar::new(truth.as_vec2(), amplitude, profile).stamp(size, 0.0);
+                    for value in pixels.pixels_mut() {
+                        *value = value.min(CLIP as f32);
+                    }
+                    let mut measured = Measured::flat(&pixels, 0.0, 0.001);
+                    measured.saturation = BitBuffer2::new_default(size);
+                    let mut corner = USizeVec2::new(32, 32);
+                    for y in 0..size.height {
+                        for x in 0..size.width {
+                            if pixels[(x, y)] >= CLIP as f32 {
+                                measured.saturation.set_at(USizeVec2::new(x, y), true);
+                                corner = USizeVec2::new(x, y);
+                            }
+                        }
+                    }
+                    let region = measured.region_at(corner.as_dvec2());
+                    let star = measured
+                        .measure(&region, &MeasurementConfig::default(), fwhm)
+                        .unwrap_or_else(|| panic!("{profile:?} out to {clipped_out_to}: no star"));
+                    assert!(star.saturated);
+                    assert_eq!(star.pos_sigma, 0.05);
+                    (star.pos - truth.as_vec2().as_dvec2()).length_squared() / 2.0
+                })
+                .collect();
+            let rms = (error_sq.iter().sum::<f64>() / 25.0).sqrt();
+            assert!(rms <= 0.05, "{profile:?} out to {clipped_out_to}: {rms}");
+        }
+    }
+}
+
 const fn ellipse(sigma_major: f32, sigma_minor: f32, angle: f32) -> StarProfile {
     StarProfile::Gaussian {
         sigma_x: sigma_major,
@@ -166,7 +222,6 @@ fn on_sky(size: USize2, star: SyntheticStar) -> Buffer2<f32> {
     pixels
 }
 
-///
 /// Centred on a pixel, the light is point-symmetric about the start, so the windowed centroid
 /// stays put (to 1e-12). Axis-aligned, the moments read [`MomentReading`]: eccentricity 0.866015
 /// and FWHM 6.660577 against the PSF's 0.866025 and 6.660437, to 1e-6. Turned, the window's
@@ -245,7 +300,7 @@ fn gaussian_fit_rotated_ellipse() {
         pos: DVec2::new(true_cx, true_cy),
         grid: &StampGrid::new(8),
         bg,
-        noise: None,
+        noise: StarNoise::white(0.01),
     });
 
     assert!(result.is_some(), "Should fit rotated ellipse");
@@ -273,40 +328,23 @@ fn gaussian_fit_rotated_ellipse() {
 }
 
 /// Under `GaussianFit` a 45° elongated star reports the eccentricity of its true shape,
-/// √(1 − 2²/3.5²) = 0.8207 for σ 3.5 × 2.0, and the filter rejects it as eccentric at the
-/// `high_resolution` preset's 0.5.
+/// √(1 − 2²/3.5²) = 0.8207 for σ 3.5 × 2.0.
 #[test]
-fn gaussian_fit_rejects_a_diagonal_elongated_star() {
+fn gaussian_fit_reads_a_diagonal_elongated_star() {
     let size = USize2::new(64, 64);
     let pixels = on_sky(
         size,
         SyntheticStar::new(Vec2::new(32.0, 32.0), 0.8, ellipse(3.5, 2.0, FRAC_PI_4)),
     );
-    let bg = bg_map::uniform(size, 0.1, 0.01);
+    let measured = Measured::flat(&pixels, 0.1, 0.01);
     let config = MeasurementConfig {
         centroid_method: CentroidMethod::GaussianFit,
         ..Default::default()
     };
-    let region = Region {
-        bbox: USizeRect2::new(USizeVec2::new(24, 24), USizeVec2::new(41, 41)),
-        peak: USizeVec2::new(32, 32),
-        area: 200,
-    };
-    let expected_fwhm = 6.23;
-    let sky = bg.sky_noise();
-    let star = MeasurePlanes {
-        residual: &bg.residual_of(&pixels),
-        sky: &sky,
-        saturation: &unsaturated(&pixels),
-        no_data: None,
-    }
-    .measure_star(
-        &region,
-        &config,
-        &MeasureGrid::new(expected_fwhm),
-        &mut sky.noise.reader(),
-    )
-    .expect("the star measures");
+    let region = measured.region_at(DVec2::splat(32.0));
+    let star = measured
+        .measure(&region, &config, 6.23)
+        .expect("the star measures");
     // FWHM = 2√(2 ln 2)·√(3.5·2) = 6.230268. The covariance is fitted to noiseless samples of its
     // own model, so both hold to a few f32 ulps; 1e-5 bounds that.
     assert!(
@@ -315,8 +353,4 @@ fn gaussian_fit_rejects_a_diagonal_elongated_star() {
         star.eccentricity
     );
     assert!((star.fwhm - 6.230_268).abs() < 1e-5, "{}", star.fwhm);
-    assert_eq!(
-        FilterRejection::of(&star, &StarDetectionConfig::high_resolution().filter),
-        Some(FilterRejection::Eccentric)
-    );
 }

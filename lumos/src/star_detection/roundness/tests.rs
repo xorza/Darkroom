@@ -1,4 +1,4 @@
-use crate::star_detection::roundness::{Roundness, RoundnessStamp};
+use crate::star_detection::roundness::Roundness;
 use common::Libm;
 
 /// A Gaussian of `(σx, σy)` and rotation `angle` at `(dx, dy)` from a stamp's centre.
@@ -18,33 +18,21 @@ impl Gaussian {
         }
     }
 
-    fn stamp(self, radius: usize) -> Vec<f64> {
+    fn at(self, dx: isize, dy: isize) -> f64 {
         let Self {
             sigma,
             angle,
             offset,
         } = self;
-        let size = 2 * radius + 1;
         let (sin, cos) = angle.libm_sin_cos();
-        (0..size * size)
-            .map(|idx| {
-                let x = (idx % size) as f64 - radius as f64 - offset.0;
-                let y = (idx / size) as f64 - radius as f64 - offset.1;
-                let (u, v) = (x * cos + y * sin, -x * sin + y * cos);
-                (-(u * u) / (2.0 * sigma.0 * sigma.0) - (v * v) / (2.0 * sigma.1 * sigma.1))
-                    .libm_exp()
-            })
-            .collect()
+        let (x, y) = (dx as f64 - offset.0, dy as f64 - offset.1);
+        let (u, v) = (x * cos + y * sin, -x * sin + y * cos);
+        (-(u * u) / (2.0 * sigma.0 * sigma.0) - (v * v) / (2.0 * sigma.1 * sigma.1)).libm_exp()
     }
-}
 
-fn measure(values: &[f64], radius: usize, psf_sigma: f64) -> Roundness {
-    Roundness::measure(RoundnessStamp {
-        values,
-        radius,
-        psf_sigma,
-    })
-    .unwrap()
+    fn measure(self, psf_sigma: f64) -> Roundness {
+        Roundness::measure(psf_sigma, |dx, dy| self.at(dx, dy)).unwrap()
+    }
 }
 
 /// photutils' `roundness2` and `roundness1` of the same stamps' DAOFIND cutouts, from its marginal
@@ -54,12 +42,12 @@ const PHOTUTILS_F32: f32 = 1e-7;
 
 /// A round star reads 0 on both when centred. Off the centre both read the phase, to second order
 /// for SROUND: at FWHM 2, on the 5 × 5 cutout, its worst over a 21 × 21 phase grid is 0.3637, at the
-/// corner (½, ½), under the default `max_roundness` of 0.5. Measured on DAOFIND's convolved samples
+/// corner (½, ½), under the default `max_roundness` of 1. Measured on DAOFIND's convolved samples
 /// instead, the same star reads up to 0.45.
 #[test]
 fn a_round_star_reads_only_its_phase() {
     let sigma = 2.0 / 2.354_82;
-    let centred = measure(&Gaussian::round(sigma).stamp(4), 4, sigma);
+    let centred = Gaussian::round(sigma).measure(sigma);
     assert!(
         centred.ground.abs() < 1e-12 && centred.sround.abs() < 1e-6,
         "{centred:?}"
@@ -70,15 +58,11 @@ fn a_round_star_reads_only_its_phase() {
         ((0.5, 0.5), 0.0, 0.363_711_33),
         ((-0.3, 0.4), 0.061_485_24, -0.138_095_76),
     ] {
-        let shifted = measure(
-            &Gaussian {
-                offset,
-                ..Gaussian::round(sigma)
-            }
-            .stamp(4),
-            4,
-            sigma,
-        );
+        let shifted = Gaussian {
+            offset,
+            ..Gaussian::round(sigma)
+        }
+        .measure(sigma);
         assert!(
             (shifted.ground - ground).abs() <= PHOTUTILS_F32
                 && (shifted.sround - sround).abs() <= PHOTUTILS_F32,
@@ -98,33 +82,18 @@ fn elongation_has_its_sign_on_both_metrics() {
         ((1.0, 2.0), 0.0, 0.983_267_7, 0.336_543_3),
         ((2.0, 1.0), std::f64::consts::FRAC_PI_4, 0.0, 0.623_014_3),
     ] {
-        let elongated = measure(
-            &Gaussian {
-                sigma,
-                angle,
-                offset: (0.0, 0.0),
-            }
-            .stamp(7),
-            7,
-            1.5,
-        );
+        let elongated = Gaussian {
+            sigma,
+            angle,
+            offset: (0.0, 0.0),
+        }
+        .measure(1.5);
         assert!(
             (elongated.ground - ground).abs() <= PHOTUTILS_F32
                 && (elongated.sround - sround).abs() <= PHOTUTILS_F32,
             "{sigma:?} at {angle}: {elongated:?}"
         );
     }
-    let negative: Vec<f64> = Gaussian::round(1.0)
-        .stamp(4)
-        .into_iter()
-        .map(|value| -value)
-        .collect();
-    assert!(
-        Roundness::measure(RoundnessStamp {
-            values: &negative,
-            radius: 4,
-            psf_sigma: 1.0
-        })
-        .is_none()
-    );
+    let positive = Gaussian::round(1.0);
+    assert!(Roundness::measure(1.0, |dx, dy| -positive.at(dx, dy)).is_none());
 }

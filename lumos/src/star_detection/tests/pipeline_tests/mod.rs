@@ -17,8 +17,8 @@ use crate::internals::visual::{ToneMap, save};
 use crate::star_detection::convolution::filter_kernels::MatchedFilter;
 use crate::star_detection::convolution::internals::matched_filter_fresh;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
-use crate::star_detection::star_detection_config::fwhm_config::FwhmMode;
 use crate::star_detection::star_detector::StarDetector;
+use crate::star_detection::star_detector::detection_result::DetectionResult;
 use crate::star_detection::tests::{MATCH_RADIUS, near};
 
 mod challenging_tests;
@@ -55,10 +55,9 @@ impl PipelineCase<'_> {
     /// - **every one well above the threshold is found**, within 1 px: a noiseless residual peak
     ///   `A` of at least `2·(k + 5)`σ at the `k`σ threshold keeps ≥ 12 of its pixels above it
     ///   through 5σ of noise (`the_threshold_decides_per_star`), and 5σ below the saturation level;
-    /// - **every saturated one is reported flagged, or not at all**: its noiseless peak stands 5σ
+    /// - **every saturated one is found once, within 1 px, flagged**: its noiseless peak stands 5σ
     ///   past the level, so its core reads saturated, and the detector keeps it for its position
-    ///   while every measure of shape leaves it out. One whose plateau's highest pixel lies far
-    ///   from its centre can fail the windowed centroid.
+    ///   while every measure of shape leaves it out.
     ///
     /// And **nothing is found away from a true source** at a threshold of 4σ or more, past
     /// [`BLEND_REACH`] from every one: sky noise does not make 5 connected pixels past 4σ, and an
@@ -83,7 +82,8 @@ impl PipelineCase<'_> {
             ToneMap::Clamp,
         );
 
-        let stars = StarDetector::new(config.clone()).detect(&frame.image).stars;
+        let DetectionResult { stars, diagnostics } =
+            StarDetector::new(config.clone()).detect(&frame.image);
         let metrics = DetectionMetrics::measure(truth, &stars, MATCH_RADIUS);
         Comparison {
             ground_truth: truth,
@@ -128,9 +128,9 @@ impl PipelineCase<'_> {
         // What the threshold is applied to: the residual, or its matched-filtered image, which
         // lifts a smooth plateau by 2√π·s against noise, twice what it lifts a star's peak by.
         let clean_residual = Buffer2::from_fn(size, |at| residual_at(at.x, at.y));
-        let thresholded = match config.fwhm.mode {
+        let thresholded = match diagnostics.fwhm.value() {
             None => clean_residual,
-            Some(FwhmMode::Fixed(fwhm)) => {
+            Some(fwhm) => {
                 let mut output = Buffer2::new_filled(size, 0.0);
                 let mut temp = Buffer2::new_filled(size, 0.0);
                 output.pixels_mut().copy_from_slice(clean_residual.pixels());
@@ -145,7 +145,6 @@ impl PipelineCase<'_> {
                 );
                 output
             }
-            Some(FwhmMode::Auto { .. }) => panic!("the grader needs the filter's FWHM fixed"),
         };
         let edge = config.extraction.edge_margin as f64 + RING + 1.0;
         let island = |star: DVec2| {
@@ -177,15 +176,15 @@ impl PipelineCase<'_> {
             let clean = frame.truth.clean[(x, y)];
             let sigma = sigma_at(x, y);
             if clean >= saturation + 5.0 * sigma {
-                let reported = near(star, &found, BLEND_REACH);
-                assert!(
-                    reported <= 1,
-                    "{label}: the saturated star at {star} was split"
+                assert_eq!(
+                    near(star, &found, BLEND_REACH),
+                    1,
+                    "{label}: the saturated star at {star} was missed or split"
                 );
                 assert_eq!(
-                    near(star, &saturated, BLEND_REACH),
-                    reported,
-                    "{label}: the saturated star at {star} was reported unflagged"
+                    near(star, &saturated, 1.0),
+                    1,
+                    "{label}: the saturated star at {star} was reported unflagged or off"
                 );
                 decided += 1;
             } else if clean <= saturation - 5.0 * sigma

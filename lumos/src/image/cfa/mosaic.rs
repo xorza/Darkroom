@@ -40,6 +40,19 @@ impl Mosaic {
         }
     }
 
+    /// The share of the photosites each color holds: a quarter, a half and a quarter of a Bayer
+    /// pattern, 8, 20 and 8 of an X-Trans pattern's 36.
+    pub(crate) fn photosite_shares(&self) -> [f32; 3] {
+        let period = self.period();
+        let mut counts = [0u8; 3];
+        for y in 0..period {
+            for x in 0..period {
+                counts[self.slot_at(USizeVec2::new(x, y))] += 1;
+            }
+        }
+        counts.map(|count| f32::from(count) / (period * period) as f32)
+    }
+
     /// The planes the pattern's colors make: red, green and blue.
     pub const fn color_layout(&self) -> ChannelLayout {
         ChannelLayout::Rgb

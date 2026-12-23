@@ -285,6 +285,7 @@ mod tests {
             }; 3],
             sky: [0.1; 3],
             quantization_sigma: Some(1e-5),
+            photosite_shares: [0.25, 0.5, 0.25],
         };
         let decoded = DerivedFacts {
             quantization_sigma: Some(2e-5),

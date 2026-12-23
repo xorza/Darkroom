@@ -9,11 +9,10 @@
 //! each pixel.
 //!
 //! All arithmetic is f64 for numerical stability. Each fit reports its position's standard error,
-//! from `(JᵀWJ)⁻¹·χ²/(n − p)`, rather than a fixed accuracy.
+//! from the pixels' own noise, rather than a fixed accuracy.
 
 mod simd;
 
-use common::Libm;
 use std::ops::RangeInclusive;
 
 use glam::DVec2;
@@ -22,10 +21,10 @@ use crate::math::fwhm;
 use crate::math::fwhm::FWHM_PER_SIGMA;
 use crate::math::lm_controller::NormalEquations;
 use crate::math::pixel_quadrature::{AnalyticProfile, PixelQuadrature};
-use crate::star_detection::centroid::moffat_fit::simd::{GeneralPower, MoffatBatch};
+use crate::star_detection::centroid::moffat_fit::simd::MoffatBatch;
 use crate::star_detection::centroid::profile_bounds::ProfileBounds;
 use crate::star_detection::centroid::profile_problem::{FitData, LmModel, PIXEL_MEAN_TOLERANCE};
-use crate::star_detection::centroid::simd::{Chi2Kernel, NormalEquationsKernel};
+use crate::star_detection::centroid::simd::{Chi2Kernel, EvaluateKernel, NormalEquationsKernel};
 use crate::star_detection::centroid::stamp::{FitInputs, StampFit};
 use crate::star_detection::centroid::{profile_problem, stamp};
 use ::simd::Kernel;
@@ -35,7 +34,7 @@ use ::simd::Kernel;
 pub(super) struct MoffatFit {
     pub(super) pos: DVec2,
     pub(super) fwhm: f32,
-    /// `√((σ_x² + σ_y²)/2)` of `pos`, from the fit's `(JᵀWJ)⁻¹·χ²/(n − p)`.
+    /// `√((σ_x² + σ_y²)/2)` of `pos` ([`StampFit::pos_sigma`]).
     pub(super) pos_sigma: f64,
     /// Diagnostics only tests read, gated so a release build neither stores them nor runs the
     /// arithmetic that fills them.
@@ -53,32 +52,6 @@ enum PowStrategy {
     /// General case: `exp(−β·ln u)`, within about 1e-14 relative of the power, far under the
     /// pixel quadrature's 2⁻²⁵.
     General { neg_beta: f64 },
-}
-
-#[inline]
-fn fast_pow_neg(u: f64, strategy: PowStrategy) -> f64 {
-    match strategy {
-        PowStrategy::HalfInt { int_part } => 1.0 / (int_pow(u, int_part) * u.sqrt()),
-        PowStrategy::Int { n } => 1.0 / int_pow(u, n),
-        // The vector kernel's power, computed to the same bits by every Isa, so a lane and this
-        // agree bit for bit.
-        PowStrategy::General { neg_beta } => GeneralPower { u, neg_beta }.dispatch(),
-    }
-}
-
-/// `u^n` by squaring, with the same multiplications in the same order as the vector kernel's
-/// powers, so a lane and the scalar path agree bit for bit at every `n`.
-#[inline]
-fn int_pow(u: f64, n: u32) -> f64 {
-    let (mut result, mut base, mut exp) = (1.0, u, n);
-    while exp > 0 {
-        if exp & 1 == 1 {
-            result *= base;
-        }
-        base *= base;
-        exp >>= 1;
-    }
-    result
 }
 
 #[expect(
@@ -129,14 +102,6 @@ impl MoffatFixedBeta {
 }
 
 impl LmModel<5> for MoffatFixedBeta {
-    #[inline]
-    fn point(&self, x: f64, y: f64, params: &[f64; 5]) -> f64 {
-        let [x0, y0, amp, alpha, bg] = *params;
-        let r2 = (x - x0).libm_powi(2) + (y - y0).libm_powi(2);
-        let u = 1.0 + r2 / (alpha * alpha);
-        amp * fast_pow_neg(u, self.pow_strategy) + bg
-    }
-
     fn quadrature(&self) -> &PixelQuadrature {
         &self.quadrature
     }
@@ -182,12 +147,21 @@ impl LmModel<5> for MoffatFixedBeta {
         }
         .dispatch()
     }
+
+    fn batch_evaluate(&self, data: FitData<'_>, params: &[f64; 5], out: &mut [f64]) {
+        EvaluateKernel {
+            model: MoffatBatch::new(self, *params),
+            data,
+            quadrature: &self.quadrature,
+            out,
+        }
+        .dispatch();
+    }
 }
 
 impl MoffatFit {
-    /// Fit a 2D Moffat profile of `beta` to a star stamp via Levenberg-Marquardt (f64). When
-    /// `inputs.noise` is set, each pixel is weighted by `1/σ²` from the CCD noise model so the
-    /// shot-noisy bright core doesn't bias the fit; `None` is a plain unweighted fit.
+    /// Fit a 2D Moffat profile of `beta` to a star stamp via Levenberg-Marquardt, in f64, weighted
+    /// as [`FitInputs`] states.
     ///
     /// `None` also when the stamp falls outside the frame, holds too few pixels for five
     /// parameters, or the fit lands where the data did not support it: a centre that wandered off
@@ -230,7 +204,7 @@ impl MoffatFit {
 
         Some(Self {
             pos: result_pos,
-            pos_sigma: profile_problem::pos_sigma(&result, fit.stamp.z.len())?,
+            pos_sigma: fit.pos_sigma(&model, grid, &result)?,
             fwhm: fwhm::from_alpha_beta(alpha, f64::from(beta)) as f32,
             #[cfg(test)]
             debug: internals::MoffatFitDebug::of(&result, model.quadrature.nodes().len()),
@@ -241,10 +215,20 @@ impl MoffatFit {
 #[cfg(test)]
 mod internals {
     use crate::math::lm_controller::LmFit;
-    use crate::star_detection::centroid::moffat_fit::{MoffatFixedBeta, fast_pow_neg};
+    use crate::star_detection::centroid::moffat_fit::simd::internals::GeneralPower;
+    use crate::star_detection::centroid::moffat_fit::{MoffatFixedBeta, PowStrategy};
     use crate::star_detection::centroid::profile_problem::internals::{ModelJacobian, ModelSample};
+    use common::Libm;
+    use simd::Kernel;
 
     impl ModelJacobian<5> for MoffatFixedBeta {
+        fn point(&self, x: f64, y: f64, params: &[f64; 5]) -> f64 {
+            let [x0, y0, amp, alpha, bg] = *params;
+            let r2 = (x - x0).libm_powi(2) + (y - y0).libm_powi(2);
+            let u = 1.0 + r2 / (alpha * alpha);
+            amp * fast_pow_neg(u, self.pow_strategy) + bg
+        }
+
         fn point_and_jacobian(&self, x: f64, y: f64, params: &[f64; 5]) -> ModelSample<5> {
             let [x0, y0, amp, alpha, bg] = *params;
             let alpha2 = alpha * alpha;
@@ -268,6 +252,30 @@ mod internals {
                 ],
             }
         }
+    }
+
+    pub(super) fn fast_pow_neg(u: f64, strategy: PowStrategy) -> f64 {
+        match strategy {
+            PowStrategy::HalfInt { int_part } => 1.0 / (int_pow(u, int_part) * u.sqrt()),
+            PowStrategy::Int { n } => 1.0 / int_pow(u, n),
+            // The vector kernel's power, computed to the same bits by every Isa, so a lane and this
+            // agree bit for bit.
+            PowStrategy::General { neg_beta } => GeneralPower { u, neg_beta }.dispatch(),
+        }
+    }
+
+    /// `u^n` by squaring, with the same multiplications in the same order as the vector kernel's
+    /// powers, so a lane and the scalar path agree bit for bit at every `n`.
+    pub(super) fn int_pow(u: f64, n: u32) -> f64 {
+        let (mut result, mut base, mut exp) = (1.0, u, n);
+        while exp > 0 {
+            if exp & 1 == 1 {
+                result *= base;
+            }
+            base *= base;
+            exp >>= 1;
+        }
+        result
     }
 
     #[derive(Debug, Clone, Copy)]

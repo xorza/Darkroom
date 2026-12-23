@@ -69,6 +69,7 @@ impl<'a> MosaicNoiseMeasure<'a> {
             bg: bg.into_inner().expect("a split per color"),
             sky: color_medians(plane, &sampling),
             quantization_sigma,
+            photosite_shares: mosaic.photosite_shares(),
         }
     }
 }

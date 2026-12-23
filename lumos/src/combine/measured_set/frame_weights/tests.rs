@@ -130,6 +130,7 @@ fn noise_weights_read_a_demosaiced_frames_mosaic_noise() {
                 bg: sigma.map(BgSplit::of_sigma),
                 sky: [value; 3],
                 quantization_sigma: None,
+                photosite_shares: [0.25, 0.5, 0.25],
             }));
         StackFrame::from(image)
     };

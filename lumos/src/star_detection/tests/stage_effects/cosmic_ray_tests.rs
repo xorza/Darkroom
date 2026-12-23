@@ -69,7 +69,7 @@ fn sharpness_rejects_isolated_cosmic_rays() {
     let opened = |max_sharpness| {
         let mut config = synthetic_config();
         config.extraction.min_area = 1;
-        config.filter.max_eccentricity = 1.0;
+        config.filter.eccentricity_floor = 1.0;
         config.filter.max_roundness = 2.0;
         config.filter.max_fwhm_deviation = None;
         config.filter.max_sharpness = max_sharpness;

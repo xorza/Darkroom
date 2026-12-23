@@ -3,9 +3,10 @@
 use lumos::{RunReport, bench};
 
 /// The heap no plan charges: the combine's reduction scratch on each worker, the frame list, the
-/// result vectors and each worker's own bookkeeping. None grows with a frame's pixels; at the peak
-/// of a spilled registered run they held 31 KB.
-pub(crate) const UNPLANNED_BYTES: u64 = 64 << 10;
+/// result vectors, each worker's own bookkeeping, and the triangles a registration matches, which
+/// follow its stars. None grows with a frame's pixels; at the peak of a spilled registered run of
+/// 40 stars they held 91 KiB.
+pub(crate) const UNPLANNED_BYTES: u64 = 128 << 10;
 
 /// A run's `memory_override`: the memory it plans as if the machine had.
 #[derive(Debug, Clone, Copy)]

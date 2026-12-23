@@ -1,7 +1,6 @@
 //! Detection stage: thresholds the detection plane, labels its connected components and deblends
 //! them into the regions measurement reads.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{iter, mem};
 
 use common::par;
@@ -107,7 +106,7 @@ fn extract_candidates(
     let values = &plane.values;
     let size = values.size();
     // `validate()` doesn't know the image size, so a margin that swallows the image is caught only
-    // here (no bbox survives once `2 * edge_margin >= dim`). Warn so the empty result isn't read
+    // here (no peak survives once `2 * edge_margin >= dim`). Warn so the empty result isn't read
     // as "no stars in the image".
     if 2 * config.edge_margin >= size.width.min(size.height) {
         tracing::warn!(
@@ -132,13 +131,13 @@ fn extract_candidates(
 
     // Each task deblends into its worker's set through one noise reader that keeps its last solved
     // row; the regions are gathered back in component order.
-    let deblended_components = AtomicUsize::new(0);
-    par::chunks(label_map.components(), COMPONENTS_PER_TASK)
+    let deblended_components = par::chunks(label_map.components(), COMPONENTS_PER_TASK)
         .enumerate()
-        .for_each(|(task, components)| {
+        .map(|(task, components)| {
             let mut buffers = deblenders.set();
             let mut noise = plane.noise.noise.reader();
             let first = task * COMPONENTS_PER_TASK;
+            let mut split_components = 0usize;
             // A component smaller than `min_area` holds no region that large. One larger than
             // `max_area` is still deblended: a crowded group splits into regions within it.
             let large = components.iter().enumerate();
@@ -178,13 +177,12 @@ fn extract_candidates(
                 if data.area > DeblendBuffers::KEPT_PIXELS {
                     buffers.release();
                 }
-                if pushed > 1 {
-                    deblended_components.fetch_add(1, Ordering::Relaxed);
-                }
+                split_components += usize::from(pushed > 1);
             }
-        });
+            split_components
+        })
+        .sum();
     deblenders.gather_into(regions);
-    let deblended_components = deblended_components.into_inner();
 
     tracing::debug!(
         regions = regions.len(),
@@ -192,13 +190,14 @@ fn extract_candidates(
         "Candidate extraction complete"
     );
 
+    let inside = |at: usize, len: usize| {
+        (config.edge_margin..len.saturating_sub(config.edge_margin)).contains(&at)
+    };
     regions.retain(|c| {
         c.area >= config.min_area
             && config.max_area.is_none_or(|max_area| c.area <= max_area)
-            && c.bbox.min.x >= config.edge_margin
-            && c.bbox.min.y >= config.edge_margin
-            && c.bbox.max.x <= size.width.saturating_sub(config.edge_margin)
-            && c.bbox.max.y <= size.height.saturating_sub(config.edge_margin)
+            && inside(c.peak.x, size.width)
+            && inside(c.peak.y, size.height)
     });
     deblended_components
 }
@@ -236,6 +235,7 @@ pub(crate) mod internals {
             values: Pooled::loose(residual.clone(), size),
             noise: SkyNoise {
                 noise: Pooled::loose(sky.noise.duplicate(), ()),
+                median: sky.median,
                 floor: sky.floor,
             },
         };

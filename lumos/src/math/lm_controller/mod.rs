@@ -38,7 +38,6 @@ pub(crate) trait LmProblem<const N: usize> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LmFit<const N: usize> {
     pub(crate) params: [f64; N],
-    pub(crate) chi2: f64,
     #[cfg_attr(
         not(test),
         expect(
@@ -48,9 +47,9 @@ pub(crate) struct LmFit<const N: usize> {
         )
     )]
     pub(crate) iterations: usize,
-    /// The diagonal of `(JᵀWJ)⁻¹` at the solution: each parameter's variance per unit of the
-    /// residuals' variance. `None` when the undamped Hessian is singular there.
-    pub(crate) inverse_hessian_diagonal: Option<[f64; N]>,
+    /// `(JᵀWJ)⁻¹` at the solution, the bread of the parameters' covariance; `None` when the
+    /// undamped Hessian is singular there.
+    pub(crate) inverse_hessian: Option<[[f64; N]; N]>,
 }
 
 /// Levenberg–Marquardt as Madsen, Nielsen and Tingleff state it (*Methods for Non-Linear Least
@@ -115,7 +114,7 @@ impl LmController {
             }
             let scale = Scale::of(&equations.hessian)?;
             if chi2 == 0.0 || self.gradient_is_orthogonal(&equations, &scale, chi2) {
-                return Some(fitted(params, chi2, &equations, iteration - 1));
+                return Some(fitted(params, &equations, iteration - 1));
             }
             if let Some(step) = scale.solve_damped(&equations, 0.0)
                 && (self.is_negligible(&step, &params, &scale)
@@ -127,7 +126,7 @@ impl LmController {
                 }
                 problem.constrain(&mut params);
                 let equations = problem.normal_equations(&params);
-                return Some(fitted(params, equations.chi2, &equations, iteration));
+                return Some(fitted(params, &equations, iteration));
             }
             let step = scale.solve_damped(&equations, damping)?;
             let mut trial = params;
@@ -147,7 +146,7 @@ impl LmController {
                 growth = 2.0;
                 equations = problem.normal_equations(&params);
                 if settled {
-                    return Some(fitted(params, chi2, &equations, iteration));
+                    return Some(fitted(params, &equations, iteration));
                 }
             } else {
                 damping *= growth;
@@ -190,20 +189,18 @@ impl LmController {
     }
 }
 
-/// The fit at `params`, of `chi2`, that `iterations` steps reached: its inverse Hessian's diagonal
-/// from `equations`, the normal equations there.
+/// The fit at `params` that `iterations` steps reached: its inverse Hessian from
+/// `equations`, the normal equations there.
 fn fitted<const N: usize>(
     params: [f64; N],
-    chi2: f64,
     equations: &NormalEquations<N>,
     iterations: usize,
 ) -> LmFit<N> {
     LmFit {
         params,
-        chi2,
         iterations,
-        inverse_hessian_diagonal: Scale::of(&equations.hessian)
-            .and_then(|scale| scale.inverse_diagonal(&equations.hessian)),
+        inverse_hessian: Scale::of(&equations.hessian)
+            .and_then(|scale| scale.inverse(&equations.hessian)),
     }
 }
 
@@ -265,17 +262,19 @@ impl<const N: usize> Scale<N> {
         Some(step)
     }
 
-    /// The diagonal of `H⁻¹ = D·(DHD)⁻¹·D`; `None` when `H` is singular.
-    fn inverse_diagonal(&self, hessian: &[[f64; N]; N]) -> Option<[f64; N]> {
+    /// `H⁻¹ = D·(DHD)⁻¹·D`; `None` when `H` is singular.
+    fn inverse(&self, hessian: &[[f64; N]; N]) -> Option<[[f64; N]; N]> {
         let factor = Cholesky::of(self.scaled(hessian, 0.0), 1.0)?;
-        let mut diagonal = [0.0; N];
-        for (i, value) in diagonal.iter_mut().enumerate() {
-            let mut col = [0.0; N];
-            col[i] = 1.0;
-            factor.solve(&mut col);
-            *value = self.factors[i] * col[i] * self.factors[i];
+        let mut inverse = [[0.0; N]; N];
+        // Symmetric, so its columns are its rows.
+        for (i, row) in inverse.iter_mut().enumerate() {
+            row[i] = 1.0;
+            factor.solve(row);
+            for (value, factor) in row.iter_mut().zip(&self.factors) {
+                *value *= self.factors[i] * factor;
+            }
         }
-        Some(diagonal)
+        Some(inverse)
     }
 }
 
