@@ -17,8 +17,7 @@ source extraction, error bars.
 - **The stacked master comes first.** A science extra must stay simple and
   ride on data the pipeline already computes. Machinery that serves neither
   the image nor its measurement is removed, not carried.
-- **Thin-plate-spline distortion and drizzle stay**, even without a
-  production caller.
+- **Thin-plate-spline distortion stays**, even without a production caller.
 - **Precision outranks speed.** Never trade the stacked result's accuracy for
   throughput.
 
@@ -395,6 +394,30 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   the trim took.
 - **`RunShape` lives in `frame_store`**: it joins a plan to the storage the run writes, and in
   `memory` it would make the two depend on each other.
+
+## Drizzle
+
+- **A drizzle follows the registered stack**: that stack gives each frame its scale and its weight
+  and is clean of what one frame alone holds, so a frame is held to it on its own pixels, then
+  dropped into the one set of sums of the run. As DrizzlePac's median, blot and final drizzle, and
+  [PixInsight](https://www.pixinsight.com/developer/pcl/doc/html/classpcl_1_1DrizzleData.html)'s
+  drizzle data. Refused: a drizzle in the warp's place with the drizzled frames clipped, as Siril
+  does, where a star's samples differ by their phase in the drop: clean undersampled stars lost 1.9 %
+  of their flux; a stored frame of the output's size each.
+- **The noise a pixel is held to knows the seeing**: it is as much larger as the frames the stack kept
+  scatter beyond theirs, by the stack's own dispersion over its modelled variance. DrizzlePac's
+  bands, a noise and a step to the neighbours, are made for a telescope whose stars do not change:
+  on a set whose seeing widens by 40 % they cut 4 % of the flux of clean stars. Refused: a wider
+  step, the range of the 3 × 3 pixels around, which still cut 2.7 %.
+- **A stack that rejects nothing judges nothing**: it holds a share of each hit, and holding a frame
+  to it would cut the good pixels beside the bad ones.
+- **A pixel at its bound leaves where the stack holds a measurement**, whether or not outliers do, as
+  a mean cannot use a lower bound beside values.
+- **A mosaic is stacked demosaiced and dropped by color**: the demosaiced frames measure its scale and
+  its outliers, and no color of the output is interpolated from another.
+- **The sums hold a plane only for what was asked for**, and count the frames that reach a pixel in
+  `f32`, exact to 2²⁴ of them and the coverage's own memory. Refused: `u16`, which needs a refusal
+  past 65 535 lights.
 
 ## Ownership
 

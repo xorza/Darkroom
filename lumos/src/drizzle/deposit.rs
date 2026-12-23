@@ -1,4 +1,4 @@
-//! [`Deposit`]: which output channels a drizzled frame's samples reach, and under which weights.
+//! [`Deposit`]: which output channels a drizzled frame's samples reach.
 
 use imaginarium::ChannelLayout;
 
@@ -8,12 +8,11 @@ use crate::image::frame::{Frame, Samples};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Deposit {
-    /// Each of the frame's channels into the output channel of the same index, all under one
-    /// weight.
+    /// Each of the frame's channels into the output channel of the same index.
     Channels(ChannelLayout),
-    /// A mosaic's one plane, each photosite into the channel of its color alone and under that
-    /// channel's own weight, as Siril's CFA drizzle deposits (`cdrizzlebox.c`, `chan =
-    /// FC_array(...)`): no color is interpolated from another.
+    /// A mosaic's one plane, each photosite into the channel of its color alone, as Siril's
+    /// CFA drizzle deposits (`cdrizzlebox.c`, `chan = FC_array(...)`): no color is interpolated
+    /// from another.
     Mosaic(Mosaic),
 }
 
@@ -40,17 +39,12 @@ impl Deposit {
         }
     }
 
-    pub(super) const fn weight_planes(self) -> usize {
+    /// The coverage planes of its output: a frame's pixel reaches every channel at once, a mosaic's
+    /// photosite its color's alone.
+    pub(super) const fn coverage_planes(self) -> usize {
         match self {
             Self::Channels(_) => 1,
             Self::Mosaic(mosaic) => mosaic.color_count(),
-        }
-    }
-
-    pub(super) const fn weight_plane(self, channel: usize) -> usize {
-        match self {
-            Self::Channels(_) => 0,
-            Self::Mosaic(_) => channel,
         }
     }
 }

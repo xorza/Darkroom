@@ -3,17 +3,20 @@
 use arrayvec::ArrayVec;
 
 use crate::memory::budget::Budget;
-use crate::memory::stage::{Placement, Stage, Width};
+use crate::memory::stage::{Placement, Stage, Units, Width};
 
 const MAX_STAGES: usize = 4;
 
 /// The tier one run keeps its frames in, and how wide each of its stages runs under its budget:
-/// the one rule every entry decides with. A run's last stage is its combine.
+/// the one rule every entry decides with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunPlan {
     pub(crate) resident: bool,
     pub(crate) budget: Budget,
     widths: ArrayVec<Width, MAX_STAGES>,
+    /// The most bytes a stage that is not the combine holds past the budget: zero for a resident
+    /// run, which fits whole. The combine plans its own rows again once it sees the frames.
+    pub(crate) other_overcommit: u64,
     /// The bytes the run holds at its largest stage, each at its width.
     pub(crate) peak_bytes: u64,
 }
@@ -62,27 +65,23 @@ impl RunPlan {
             .map(|((stage, &kept_set), width)| stage.peak_bytes(width.units, placement(kept_set)))
             .max()
             .unwrap_or(0);
+        let other_overcommit = stages
+            .iter()
+            .zip(&widths)
+            .filter(|(stage, _)| !matches!(stage.units, Units::Rows(_)))
+            .map(|(_, width)| width.overcommit_bytes)
+            .max()
+            .unwrap_or(0);
         Self {
             resident,
             budget,
             widths,
+            other_overcommit,
             peak_bytes,
         }
     }
 
     pub(crate) fn width(&self, stage: usize) -> usize {
         self.widths[stage].units
-    }
-
-    /// The most bytes the stages before the last — the combine, which plans its own rows again
-    /// once it sees the frames — hold past the budget: zero for a resident run, which fits whole.
-    pub(crate) fn prior_overcommit(&self) -> u64 {
-        self.widths.split_last().map_or(0, |(_, prior)| {
-            prior
-                .iter()
-                .map(|width| width.overcommit_bytes)
-                .max()
-                .unwrap_or(0)
-        })
     }
 }

@@ -4,6 +4,7 @@ mod combine;
 mod config;
 mod jacobian;
 mod kernels;
+mod rejection;
 mod square;
 mod synthetic;
 
@@ -21,6 +22,7 @@ use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
 use crate::drizzle::error::DrizzleError;
+use crate::drizzle::registered_pass::RegisteredPass;
 use crate::image::error::FrameDimensionMismatch;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::linear_image::LinearImage;
@@ -50,11 +52,11 @@ fn accumulator(input_desc: PlanarDesc, config: DrizzleConfig) -> DrizzleAccumula
         input_desc,
         (0..input_desc.channel_count()).map(|_| vec![0.0; input_desc.pixel_count()]),
     );
-    DrizzleAccumulator::new(&blank, config, 0).expect("test drizzle config must be valid")
+    DrizzleAccumulator::new(&blank, config).expect("test drizzle config must be valid")
 }
 
-/// The combine that makes the drizzled frames the single-pass drizzle: a mean of every sample,
-/// equally weighted and unnormalized, with the standard quality planes.
+/// The stack that leaves a drizzle to itself: every frame at its own scale and a weight of 1, no
+/// sample rejected, with the standard quality planes.
 fn plain_stack() -> StackConfig {
     StackConfig {
         combine: Combine::Mean,
@@ -64,19 +66,32 @@ fn plain_stack() -> StackConfig {
     }
 }
 
+/// The registered pass by `stack`, its frames warped as by default.
+fn pass(stack: StackConfig) -> RegisteredPass {
+    RegisteredPass {
+        stack,
+        ..RegisteredPass::default()
+    }
+}
+
+fn drizzle_after(
+    stack: StackConfig,
+    frames: Vec<DrizzleFrame<LinearImage>>,
+    config: &DrizzleConfig,
+) -> Result<StackProduct, DrizzleError> {
+    config.drizzle_images(
+        frames,
+        &pass(stack),
+        &IngestConfig::default(),
+        ProgressMonitor::unattended(),
+    )
+}
+
 fn drizzle_plain(
     frames: Vec<DrizzleFrame<LinearImage>>,
     config: &DrizzleConfig,
 ) -> Result<StackProduct, DrizzleError> {
-    DrizzleConfig {
-        stack: plain_stack(),
-        ..config.clone()
-    }
-    .drizzle_images(
-        frames,
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
-    )
+    drizzle_after(plain_stack(), frames, config)
 }
 
 /// The five ways a frame is sampled: the three drop shapes, a point, and Lanczos.
@@ -121,14 +136,14 @@ impl Kernel {
     }
 }
 
-/// A drizzle config for `kernel` with no thin-coverage gate, a `fill_value` of 0 unless a case
-/// overrides it by struct update, and the frames combined under [`plain_stack`].
+/// A drizzle config for `kernel` with no thin-coverage gate, no rejection, and a `fill_value`
+/// of 0 unless a case overrides it by struct update.
 fn kernel_config(kernel: Kernel, scale: f64, pixfrac: f64) -> DrizzleConfig {
     DrizzleConfig {
         sampling: kernel.sampling(scale, pixfrac),
         fill_value: 0.0,
         min_weight_fraction: 0.0,
-        stack: plain_stack(),
+        rejection: None,
     }
 }
 
@@ -142,10 +157,9 @@ fn usual_config(kernel: Kernel) -> DrizzleConfig {
 }
 
 fn drizzle_one(config: DrizzleConfig, frame: &DrizzleFrame<LinearImage>) -> StackProduct {
-    let mut acc = DrizzleAccumulator::new(&frame.source, config, 0)
-        .expect("test drizzle config must be valid");
-    acc.add_frame(frame)
-        .expect("test frame must be coherent with the accumulator");
+    let mut acc =
+        DrizzleAccumulator::new(&frame.source, config).expect("test drizzle config must be valid");
+    acc.add_frame(frame);
     acc.finalize()
 }
 

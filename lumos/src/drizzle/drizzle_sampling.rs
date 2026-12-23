@@ -60,6 +60,33 @@ impl DrizzleSampling {
     }
 }
 
+impl DrizzleSampling {
+    /// [`DrizzleReport::noise_correlation`](crate::DrizzleReport::noise_correlation) of these
+    /// drops, `r` output pixels a side: `r/(1 − 1/(3r))` for `r ≥ 1`, `1/(1 − r/3)` below.
+    pub(crate) fn noise_correlation(self) -> Option<f32> {
+        let side = match self {
+            Self::Drops {
+                shape: DropShape::Square | DropShape::Turbo,
+                scale,
+                pixfrac,
+            } => scale.0 * pixfrac.0,
+            // Each sample lands in one output pixel whole.
+            Self::Point { .. } => 0.0,
+            Self::Drops {
+                shape: DropShape::Gaussian,
+                ..
+            }
+            | Self::Lanczos => return None,
+        };
+        let ratio = if side >= 1.0 {
+            side / (1.0 - 1.0 / (3.0 * side))
+        } else {
+            1.0 / (1.0 - side / 3.0)
+        };
+        Some(ratio as f32)
+    }
+}
+
 impl Default for DrizzleSampling {
     fn default() -> Self {
         Self::Drops {
@@ -144,5 +171,34 @@ mod tests {
             1.5
         );
         assert_eq!(DrizzleSampling::Lanczos.scale(), 1.0);
+    }
+
+    /// At `r = pixfrac·scale`: 1.6 gives `1.6/(1 − 1/4.8) = 1.6·4.8/3.8`; 1, where the two forms
+    /// meet, `1/(1 − 1/3) = 1.5`; 0.5, `1/(1 − 1/6) = 1.2`; a point, 1.
+    #[test]
+    fn the_noise_correlation_follows_the_drop_side() {
+        let drops = |shape, scale, pixfrac| DrizzleSampling::Drops {
+            shape,
+            scale: DrizzleScale::new(scale),
+            pixfrac: Pixfrac::new(pixfrac),
+        };
+        let point = DrizzleSampling::Point {
+            scale: DrizzleScale::new(2.0),
+        };
+        for (sampling, expected) in [
+            (drops(DropShape::Square, 2.0, 0.8), Some(1.6 * 4.8 / 3.8)),
+            (drops(DropShape::Turbo, 2.0, 0.8), Some(1.6 * 4.8 / 3.8)),
+            (drops(DropShape::Square, 1.0, 1.0), Some(1.5)),
+            (drops(DropShape::Square, 1.0, 0.5), Some(1.2)),
+            (point, Some(1.0)),
+            (drops(DropShape::Gaussian, 1.0, 1.0), None),
+            (DrizzleSampling::Lanczos, None),
+        ] {
+            assert_eq!(
+                sampling.noise_correlation(),
+                expected.map(|ratio: f64| ratio as f32),
+                "{sampling:?}"
+            );
+        }
     }
 }

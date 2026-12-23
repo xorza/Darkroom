@@ -22,6 +22,7 @@ use crate::combine::stack_config::*;
 use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::error::DrizzleError;
+use crate::drizzle::registered_pass::RegisteredPass;
 use crate::image::linear_image::LinearImage;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
@@ -557,9 +558,10 @@ fn every_entry_refuses_no_frames_and_an_invalid_setting_first() {
     let refusals = |stack: StackConfig, count: usize| -> [(&str, StackError); 9] {
         let paths = vec![missing; count];
         let images = || vec![image(); count];
-        let drizzle = DrizzleConfig {
+        let drizzle = DrizzleConfig::default();
+        let pass = RegisteredPass {
             stack,
-            ..DrizzleConfig::default()
+            ..RegisteredPass::default()
         };
         let align = AlignStackConfig {
             stack,
@@ -609,11 +611,11 @@ fn every_entry_refuses_no_frames_and_an_invalid_setting_first() {
             ),
             (
                 "drizzle_paths",
-                drizzled(drizzle.drizzle_paths(path_frames(), &ingest, monitor())),
+                drizzled(drizzle.drizzle_paths(path_frames(), &pass, &ingest, monitor())),
             ),
             (
                 "drizzle_cfa_paths",
-                drizzled(drizzle.drizzle_cfa_paths(path_frames(), &ingest, monitor())),
+                drizzled(drizzle.drizzle_cfa_paths(path_frames(), &pass, &ingest, monitor())),
             ),
             (
                 "drizzle_images",
@@ -623,6 +625,7 @@ fn every_entry_refuses_no_frames_and_an_invalid_setting_first() {
                             .into_iter()
                             .map(|image| DrizzleFrame::new(image, warp()))
                             .collect(),
+                        &pass,
                         &ingest,
                         monitor(),
                     ),

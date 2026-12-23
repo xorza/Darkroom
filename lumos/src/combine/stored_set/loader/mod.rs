@@ -9,7 +9,6 @@ use crate::combine::stored_set::frame_step::FrameStep;
 use crate::combine::stored_set::{FrameOrigin, StoredSet};
 use crate::error::Cancelled;
 use crate::frame::frame_quality::FrameQuality;
-use crate::frame::frame_stats::Spreads;
 use crate::frame_store::decode_cache::DecodeCache;
 use crate::frame_store::frame_buffers::NewFrame;
 use crate::frame_store::run_shape::{PlannedTier, RunShape};
@@ -101,7 +100,6 @@ impl StoredSet {
                 frame_count: paths.len(),
                 decode_slots: plan.width(DECODE),
                 stage: StackingStage::Loading,
-                spreads: Spreads::Skipped,
             },
             &run,
         );
@@ -161,7 +159,6 @@ fn stages(
                 frame.cfa_type.and_then(CfaType::mosaic),
                 desc.channel_count(),
             ),
-            coverage_planes: 1,
             workers,
         },
         decoded.kept,

@@ -8,14 +8,19 @@ use criterion::{BenchmarkId, Criterion, Throughput};
 use glam::DVec2;
 
 use crate::bench::scene::{FRAME, Field};
+use crate::combine::combined::FrameTerms;
 use crate::drizzle::accumulator::Drizzler;
+use crate::drizzle::accumulator::frame_source::FrameTake;
 use crate::drizzle::accumulator::kernel_plan::KernelPlan;
+use crate::drizzle::accumulator::output_sums::OutputSums;
+use crate::drizzle::deposit::Deposit;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
+use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
-use crate::drizzle::output_grid::OutputGrid;
 use crate::registration::bench::Pair;
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
+use crate::stack_product::quality_planes::QualityPlanes;
 
 /// Each sampling: every drop shape at the default pixfrac 0.8, the square at 1 too, where its
 /// drops tile, and the point, at scale 2; Lanczos at the frame's own scale.
@@ -97,17 +102,18 @@ pub(crate) fn atomic(c: &mut Criterion) {
             let id = format!("{kernel_name}/{}", geometry.name());
             group.bench_function(BenchmarkId::new(id, field.name()), |b| {
                 let frame = DrizzleFrame::new(field.render(FRAME).image, geometry.warp());
-                let mut drizzler = Drizzler::new(
-                    &frame.source,
-                    KernelPlan::new(sampling),
-                    OutputGrid::new(sampling.scale(), FRAME),
-                );
-                let mut sums = drizzler.sums();
-                b.iter(|| {
-                    drizzler
-                        .scatter(&frame, 0, &mut sums)
-                        .expect("the frame drizzles")
-                });
+                let deposit = Deposit::of(&frame.source);
+                let geometry = DrizzleGeometry::checked(frame.source.desc(), deposit, sampling)
+                    .expect("the output fits an image");
+                let mut drizzler = Drizzler::new(geometry, KernelPlan::new(sampling));
+                let mut sums =
+                    OutputSums::new(geometry.output.size(), deposit, QualityPlanes::STANDARD);
+                let terms = FrameTerms::alike(geometry.output.channel_count());
+                let take = FrameTake {
+                    terms: &terms,
+                    mask: None,
+                };
+                b.iter(|| drizzler.scatter(&frame, take, &mut sums));
             });
         }
     }

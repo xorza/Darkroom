@@ -576,6 +576,11 @@ can keep it without importing `combine`; `combine` already comes after `registra
   master's own spread, an upper bound that on a sensor with fixed pattern can pass the light's whole noise; `1/n` of a frame's noise, which a cached or
   imported master does not state. The rule is this review's own.
 
+- **A drizzled pixel's band widens with the scatter of the stack's own frames.** On 12 frames whose seeing widens by 40 %, DrizzlePac's
+  [`driz_cr`](https://drizzlepac.readthedocs.io/en/latest/drizzlepac_api/ablot.html) bands, a noise and a step to the neighbours, cut 3 to 4 % of the
+  flux of clean stars of FWHM 4: its telescope has no seeing. With σ² times the dispersion over the modelled variance, 1 at the least, the loss is
+  0.000 %, and a steady set does not move. Refused: the range of the 3 × 3 pixels as the step, which still cut 2.7 %. The rule is this review's own.
+
 # Outcomes
 
 ## Changed
@@ -656,6 +661,13 @@ can keep it without importing `combine`; `combine` already comes after `registra
 - Batch 11, `aperture_variance_ratio` is an `Option`, `None` where nothing was demosaiced. A drizzled mosaic is such a case, not one over the share:
   its weights count each colour's own photosites already. The product format is version 8, with it and `LUMTRAL`.
 
+- Batch 12, `StackRejection`: the bands of a `BlotRejection` with the scatter the stack's frames show over their modelled noise, so the combine before
+  a drizzle that rejects makes its inverse variance and its dispersion too (see Decisions).
+- Batch 12, `DrizzleStage::new` takes one `StageSpec`, with the whole registered product, whose metadata and report the drizzled one carries on. It
+  cannot fail: the size of the output is checked by `DrizzleGeometry` before the first frame is read. `drizzle_run.rs` stays, as the body of the four
+  entries.
+- Batch 12, the frames that reached a pixel are counted in `f32`, not `u32`: exact to 2²⁴ frames, and the plane then is the coverage's own.
+
 ## Declined
 
 None yet.
@@ -670,15 +682,10 @@ above moves to `lumos/AGENTS.md` with the batch that makes it true.
 
 `drizzle`, `combine`, `frame`, `frame_store`, `pipeline`. Needs 3, 8 and 11.
 
-- [ ] `Combiner::combine` returns `Combined`. `DrizzleStage`, `OutlierMask`, `BlotRejection`; one `OutputSums` for the run, 3.6 GB once in place of 3.6 GB a light. Remove the types named above. Tests: 12 clean frames at FWHM 1.5: flux within 0.05 % of
-  no rejection (today −1.87 %); true gains 0.8, 1, 1.25 on Bayer: within 1 %; a hit just above the band is masked, just below is not.
 - [ ] `AlignStackConfig::drizzle`: each calibrated light is parked and drizzled after the combine, a mosaic by colour. The registered product comes back beside it. `Stack Lights` gains a "Drizzled" output, whose reader turns the stage on, and an input for scale and drop size. Tests: RAW lights through the run against the same warps by hand; Hα-only stars over 30 dithers within 1 %.
 - [ ] `output_band.rs`: a drop at pixfrac < 1 maps four corners of its own. Where the map is not affine, shrink the shared lattice's: 1.9 times faster with SIP. An affine map keeps its own corners, as the lattice makes it 15 to 30 % slower. Test: corners within 1e-9 px of the direct ones for an affine map.
 - [ ] `drop_quad/mod.rs`: eight overlaps at once, kept only if the whole scatter gains. Not measured.
-- [ ] `DrizzleReport::noise_correlation`. Tests: (scale, pixfrac) (2, 0.8) → 2.0211; (1, 1) → 1.5; (1, 0.5) → 1.2.
-- [ ] Delete the doc of `drizzle_config.rs:100-106`: that failure no longer exists. Drop the item from `.notes/TODO.md`.
-
-Until this lands, `DrizzleConfig::default()` with `Combine::winsorized(3.0)` halves the loss.
+- [ ] Drop the item from `.notes/TODO.md`.
 
 ## Batch 13: ops after the stack
 

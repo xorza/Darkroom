@@ -49,6 +49,13 @@ impl SourcePos {
         }
     }
 
+    pub(super) fn point(self) -> DVec2 {
+        DVec2::new(
+            f64::from(self.cell_x) + f64::from(self.fx),
+            f64::from(self.cell_y) + f64::from(self.fy),
+        )
+    }
+
     /// `p` split, when it lies in the footprint of a `size` source — `[-½, w − ½] × [-½, h − ½]`,
     /// the area its pixels cover; `None` outside it or for a non-finite `p`.
     #[inline]

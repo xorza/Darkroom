@@ -6,12 +6,12 @@ use imaginarium::PlanarDesc;
 
 use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::combine::combiner::Combiner;
-use crate::frame::frame_stats::Spreads;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
+use crate::ingest::parked_image::ParkedImage;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
 use crate::pipeline::alignment::{Aligned, Alignment};
@@ -23,7 +23,6 @@ use crate::pipeline::light_files::LightFiles;
 use crate::pipeline::light_shape::LightShape;
 use crate::pipeline::light_source::LightSource;
 use crate::pipeline::light_worker::LightWorker;
-use crate::pipeline::pipeline_frame::PipelineFrame;
 use crate::pipeline::prepared_light::PreparedLight;
 use crate::pipeline::reference::{Reference, ReferenceCandidate};
 use crate::pipeline::registered_set::RegisteredSet;
@@ -133,7 +132,7 @@ impl AlignStackRun<'_> {
                     let light = worker
                         .detect(&intake, idx, PreparedLight::unkept(image, None))?
                         .try_map(|light| {
-                            Ok::<_, AlignStackError>(PipelineFrame::Resident(light.image))
+                            Ok::<_, AlignStackError>(ParkedImage::Resident(light.image))
                         })?;
                     intake.complete_one();
                     Ok::<_, AlignStackError>(light)
@@ -143,7 +142,7 @@ impl AlignStackRun<'_> {
                 let light = files.prepare(idx, intake.ctx(), &mut worker.cosmic_ray)?;
                 let light = worker
                     .detect(&intake, idx, light)?
-                    .try_map(|light| PipelineFrame::parked(&tier, light))?;
+                    .try_map(|light| ParkedImage::parked(&tier, light))?;
                 intake.complete_one();
                 Ok::<_, AlignStackError>(light)
             })?,
@@ -275,7 +274,7 @@ impl AlignStackRun<'_> {
             let light = files.prepare(idx, intake.ctx(), &mut worker.cosmic_ray)?;
             let light = worker
                 .detect(&intake, idx, light)?
-                .try_map(|light| Ok::<_, AlignStackError>(PipelineFrame::Resident(light.image)))?;
+                .try_map(|light| Ok::<_, AlignStackError>(ParkedImage::Resident(light.image)))?;
             let aligned = Aligned::of(&catalog, &light.stars);
             let parked = registrar.park(&mut worker.warped, idx, light, aligned)?;
             intake.complete_one();
@@ -316,7 +315,6 @@ impl AlignStackRun<'_> {
                 frame_count: count,
                 decode_slots: slots,
                 stage: StackingStage::Preparing,
-                spreads: Spreads::Skipped,
             },
             &self.ingest,
         )

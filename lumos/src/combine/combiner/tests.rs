@@ -56,7 +56,8 @@ fn a_master_states_the_largest_step_of_its_inputs() {
         let product = Combiner::checked(config)
             .unwrap()
             .reduce(&measured)
-            .expect("this set is never cancelled");
+            .expect("this set is never cancelled")
+            .product;
         product.image.metadata.derived.quantization_sigma()
     };
     let mean = |rejection| Combine::RejectedMean {
@@ -129,7 +130,7 @@ fn cancelled_combine_reports_cancellation_from_either_exit() {
         let monitor = ProgressMonitor::new(ProgressCallback::default(), cancel.clone());
         let set = StoredSet::of_images(frames, monitor).unwrap();
         let measured = MeasuredSet::new(set, Normalization::None).unwrap();
-        let product = combiner.reduce(&measured).unwrap();
+        let product = combiner.reduce(&measured).unwrap().product;
         assert_eq!(product.image.channel(0).pixels(), &[2.0; 2]);
         assert_eq!(product.image.metadata.derived.quantization_sigma(), step);
 

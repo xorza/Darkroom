@@ -6,4 +6,5 @@ pub(crate) mod frame_check;
 pub(crate) mod frame_intake;
 pub(crate) mod ingest_config;
 pub(crate) mod ingest_run;
+pub(crate) mod parked_image;
 pub(crate) mod set_facts;

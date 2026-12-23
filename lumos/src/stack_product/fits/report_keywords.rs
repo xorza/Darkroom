@@ -100,9 +100,15 @@ const CALIBRATION_COUNTS: [Field<CalibrationReport, u64>; 11] = [
 const MASTERS_SHARE: Keyword = Keyword::new("LUMMSHR");
 
 /// The drizzle group's counts, by their keywords: present for a drizzle alone.
-const DRIZZLE_COUNTS: [Field<DrizzleReport, u64>; 1] = [(Keyword::new("LUMUNCP"), |report| {
-    &mut report.unconverged_points
-})];
+const DRIZZLE_COUNTS: [Field<DrizzleReport, u64>; 2] = [
+    (Keyword::new("LUMUNCP"), |report| {
+        &mut report.unconverged_points
+    }),
+    (Keyword::new("LUMMSKP"), |report| &mut report.masked_pixels),
+];
+
+/// The drizzle's noise correlation, absent where its kernel's is not known.
+const NOISE_CORRELATION: Keyword = Keyword::new("LUMNCOR");
 
 pub(super) fn write(header: &mut Header, report: &RunReport) -> fits_well::Result<()> {
     let RunReport {
@@ -146,6 +152,9 @@ pub(super) fn write(header: &mut Header, report: &RunReport) -> fits_well::Resul
     }
     if let Some(mut drizzle) = drizzle {
         write_counts(header, &mut drizzle, &DRIZZLE_COUNTS)?;
+        if let Some(ratio) = drizzle.noise_correlation {
+            header.set(NOISE_CORRELATION, f64::from(ratio))?;
+        }
     }
     Ok(())
 }
@@ -183,11 +192,19 @@ pub(super) fn read(header: &Header) -> Result<RunReport, FitsLoadError> {
             })
         })
         .transpose()?;
+    let drizzle = read_counts(header, &DRIZZLE_COUNTS)?
+        .map(|drizzle| -> Result<_, FitsLoadError> {
+            Ok(DrizzleReport {
+                noise_correlation: noise_correlation(header)?,
+                ..drizzle
+            })
+        })
+        .transpose()?;
     Ok(RunReport {
         combine,
         memory,
         calibration,
-        drizzle: read_counts(header, &DRIZZLE_COUNTS)?,
+        drizzle,
     })
 }
 
@@ -208,6 +225,18 @@ fn aperture_variance_ratio(header: &Header) -> Result<Option<[f32; 3]>, FitsLoad
         [None, None, None] => Ok(None),
         ratio => all_slots(APERTURE_RATIO, ratio).map(Some),
     }
+}
+
+/// The noise correlation `header` states, refused below 1: a drop correlates noise and never takes
+/// any back.
+fn noise_correlation(header: &Header) -> Result<Option<f32>, FitsLoadError> {
+    let ratio = header
+        .get_real(NOISE_CORRELATION)?
+        .map(|value| value as f32);
+    if ratio.is_some_and(|ratio| !(1.0..=f32::MAX).contains(&ratio)) {
+        return Err(out_of_range(NOISE_CORRELATION));
+    }
+    Ok(ratio)
 }
 
 /// What `header` states under `prefix` for each of three slots, refused outside `range`.

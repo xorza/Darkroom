@@ -36,7 +36,7 @@ pub(super) enum FrameOrigin {
     Files,
     /// Handed over decoded by the caller, resident from the start.
     Held,
-    /// Stored by an earlier stage of the run, as a registered or drizzled set.
+    /// Stored by an earlier stage of the run, as a registered set.
     Stored,
 }
 
@@ -216,7 +216,7 @@ impl StoredSet {
     /// whole image for a resident stack; on the disk tier the rows the budget leaves room for
     /// beside what `stage` and the combine hold, each row priced by its
     /// [`CombineCost`](crate::combine::planned_combine::CombineCost). The overcommit is the
-    /// larger of the combine's and the earlier stages'. A pass the floor puts past the budget says
+    /// larger of the combine's and the other stages'. A pass the floor puts past the budget says
     /// so in the log.
     pub(super) fn chunk_rows(&self, stage: Stage) -> Width {
         let Some(combine) = self.tier.combine_budget() else {
@@ -238,7 +238,7 @@ impl StoredSet {
             );
         }
         Width {
-            overcommit_bytes: width.overcommit_bytes.max(combine.prior_overcommit),
+            overcommit_bytes: width.overcommit_bytes.max(combine.other_overcommit),
             ..width
         }
     }

@@ -89,6 +89,6 @@ impl<P: AsRef<Path>> MasterStack<'_, P> {
                 );
             }
         }
-        Ok(combiner.combine(set)?.into_cfa_master())
+        Ok(combiner.combine(set)?.product.into_cfa_master())
     }
 }

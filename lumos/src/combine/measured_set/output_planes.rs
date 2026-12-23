@@ -11,7 +11,7 @@ use crate::stack_product::quality_planes::QualityPlanes;
 /// The planes beside the combined pixels, each present when the combine writes it.
 #[derive(Debug)]
 pub(super) struct OutputPlanes {
-    /// One plane, or one per channel when a frame is gathered by each channel's own rule.
+    /// One plane, which the channels share.
     pub(super) coverage: Option<PlanarImage>,
     pub(super) weight: Option<PlanarImage>,
     pub(super) inverse_variance: Option<PlanarImage>,
@@ -34,18 +34,14 @@ pub(super) struct QualityRows<'a> {
 }
 
 impl OutputPlanes {
-    /// The planes `planes` asks for of an output of `desc`, zeroed, the coverage in the `coverage`
-    /// layout, and a flag plane when `flags`.
-    pub(super) fn new(
-        planes: QualityPlanes,
-        coverage: Option<ChannelLayout>,
-        flags: bool,
-        desc: PlanarDesc,
-    ) -> Self {
+    /// The planes `planes` asks for of an output of `desc`, zeroed, and a flag plane when
+    /// `flags`.
+    pub(super) fn new(planes: QualityPlanes, flags: bool, desc: PlanarDesc) -> Self {
         let plane = |asked: bool| asked.then(|| PlanarImage::new_zeroed(desc));
         Self {
-            coverage: coverage
-                .map(|layout| PlanarImage::new_zeroed(PlanarDesc::new(desc.size(), layout))),
+            coverage: planes.coverage.then(|| {
+                PlanarImage::new_zeroed(PlanarDesc::new(desc.size(), ChannelLayout::Mono))
+            }),
             weight: plane(planes.weight),
             inverse_variance: plane(planes.inverse_variance),
             dispersion: plane(planes.dispersion),
@@ -61,14 +57,9 @@ impl OutputPlanes {
         channel: usize,
         first_row: usize,
     ) {
-        // A coverage plane shared by the channels is their one gate, so the first channel's gather
-        // writes it; one per channel is written by its own.
-        if let Some(coverage) = self
-            .coverage
-            .as_mut()
-            .filter(|coverage| coverage.layout() == ChannelLayout::Rgb || channel == 0)
-        {
-            attach_rows(rows, coverage.channel_mut(channel), first_row, |row| {
+        // The channels share one gate, so the first channel's gather writes the coverage.
+        if let Some(coverage) = self.coverage.as_mut().filter(|_| channel == 0) {
+            attach_rows(rows, coverage.channel_mut(0), first_row, |row| {
                 &mut row.coverage
             });
         }

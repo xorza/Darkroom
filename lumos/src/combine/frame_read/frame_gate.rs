@@ -8,8 +8,8 @@ use crate::combine::reducer::sample_lanes::{LANES, Lanes};
 use crate::frame::frame_quality::FrameQuality;
 use crate::image::flags::quality_flags::QualityFlags;
 
-/// One frame's quality over a chunk of pixels: whether its sample at each is gathered, the
-/// confidence that divides the sample's noise there, and the weight that multiplies its frame's.
+/// One frame's quality over a chunk of pixels: whether its sample at each is gathered, and
+/// the confidence that divides the sample's noise there.
 /// The one reading of a frame's quality, which the combine, its coverage plane and normalization's
 /// common domain all gather by, so the three describe one set of frames at every pixel.
 #[derive(Debug, Clone, Copy)]
@@ -26,11 +26,6 @@ pub(crate) enum FrameGate<'a> {
         flags: &'a [u8],
         excluded: QualityFlags,
     },
-    /// Where drops landed, a positive `weight`, at the drops' Kish size, weighted by their sum.
-    Drizzled {
-        weight: &'a [f32],
-        confidence: &'a [f32],
-    },
 }
 
 /// One frame at the pixels of a [`PixelGroup`]. Where it is not gathered, the figures beside
@@ -39,16 +34,13 @@ pub(crate) enum FrameGate<'a> {
 pub(crate) struct GateLanes {
     pub(crate) there: [bool; LANES],
     pub(crate) confidences: Lanes,
-    /// The factor that multiplies the frame's weight in the mean: 1 but for a drizzled frame,
-    /// whose drops weigh what they deposited there.
-    pub(crate) weights: Lanes,
     /// [`PixelCoverage::well_supported`]; a frame that is not interpolated always is.
     pub(crate) well_supported: [bool; LANES],
 }
 
 impl<'a> FrameGate<'a> {
-    /// A frame's gate over `chunk`, in `channel`.
-    pub(crate) fn of_chunk(chunk: &FrameChunk<'a>, channel: usize) -> Self {
+    /// A frame's gate over `chunk`.
+    pub(crate) const fn of_chunk(chunk: &FrameChunk<'a>) -> Self {
         match &chunk.quality {
             FrameQuality::None => Self::Everywhere,
             &FrameQuality::Planes {
@@ -64,16 +56,6 @@ impl<'a> FrameGate<'a> {
                     .expect("a masked frame stores the flags its mask reads"),
                 excluded: *excluded,
             },
-            FrameQuality::Drizzled { .. } => {
-                let drops = chunk
-                    .quality
-                    .drops(channel)
-                    .expect("a drizzled frame holds its drops");
-                Self::Drizzled {
-                    weight: drops.weight,
-                    confidence: drops.confidence,
-                }
-            }
         }
     }
 
@@ -86,7 +68,6 @@ impl<'a> FrameGate<'a> {
             Self::Mask { flags, excluded } => {
                 !QualityFlags::from_byte(flags[idx]).intersects(*excluded)
             }
-            Self::Drizzled { weight, .. } => weight[idx] > 0.0,
         }
     }
 
@@ -99,7 +80,6 @@ impl<'a> FrameGate<'a> {
         const WHOLE: GateLanes = GateLanes {
             there: [true; LANES],
             confidences: [1.0; LANES],
-            weights: [1.0; LANES],
             well_supported: [true; LANES],
         };
         match self {
@@ -113,7 +93,6 @@ impl<'a> FrameGate<'a> {
                     there: coverage.map(PixelCoverage::contributes),
                     confidences: group.read(confidence),
                     well_supported: coverage.map(PixelCoverage::well_supported),
-                    ..WHOLE
                 }
             }
             Self::Mask { flags, excluded } => GateLanes {
@@ -122,15 +101,6 @@ impl<'a> FrameGate<'a> {
                     .map(|byte| !QualityFlags::from_byte(byte).intersects(*excluded)),
                 ..WHOLE
             },
-            Self::Drizzled { weight, confidence } => {
-                let weights = group.read(weight);
-                GateLanes {
-                    there: weights.map(|weight| weight > 0.0),
-                    confidences: group.read(confidence),
-                    weights,
-                    ..WHOLE
-                }
-            }
         }
     }
 

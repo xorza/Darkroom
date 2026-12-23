@@ -35,6 +35,6 @@ pub(crate) enum PlaneRole {
     Samples(usize),
     /// A channel's flat gain nodes.
     Gain(usize),
-    /// A warp's or a drizzle's quality plane.
+    /// A warp's quality plane.
     Quality,
 }

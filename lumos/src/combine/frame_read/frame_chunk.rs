@@ -213,13 +213,12 @@ impl ChunkCopy {
 
 #[cfg(test)]
 mod tests {
-    use arrayvec::ArrayVec;
     use common::{Buffer2, TempDir};
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::combine::frame_read::frame_chunk::{ChunkCopy, FrameChunk};
     use crate::frame::admitted::Admitted;
-    use crate::frame::frame_quality::{DropPlanes, FrameQuality};
+    use crate::frame::frame_quality::FrameQuality;
     use crate::frame_store::run_scratch::RunScratch;
     use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
     use crate::image::flags::pixel_flags::PixelFlags;
@@ -227,8 +226,8 @@ mod tests {
     use crate::image::linear_image::LinearImage;
 
     /// A copied chunk reads what the planes hold there, plane for plane, for a frame with warp
-    /// planes and flags and for a drizzled one with drops per channel, spilled and resident alike:
-    /// six pixels of three channels, the chunk pixels 2 to 5, then the last pixel alone.
+    /// planes and flags, spilled and resident alike: six pixels of three channels, the chunk pixels 2
+    /// to 5, then the last pixel alone.
     #[test]
     fn a_copied_chunk_reads_as_the_planes_do() {
         let dir = TempDir::new("frame_chunk_copy");
@@ -248,13 +247,6 @@ mod tests {
             coverage: Buffer2::new((6, 1), ramp(0.5)),
             confidence: Buffer2::new((6, 1), ramp(0.25)),
         };
-        let drops: ArrayVec<DropPlanes<Buffer2<f32>>, 3> = (0..3)
-            .map(|channel| DropPlanes {
-                weight: Buffer2::new((6, 1), ramp(channel as f32)),
-                confidence: Buffer2::new((6, 1), ramp(5.0 + channel as f32)),
-            })
-            .collect();
-        let drizzled = FrameQuality::Drizzled { drops };
         let stats = Admitted::measure(&image);
         let frames = vec![
             FrameWrite {
@@ -265,15 +257,7 @@ mod tests {
             }
             .write(&scratch)
             .unwrap(),
-            FrameWrite {
-                image: &image,
-                quality: drizzled.as_ref(),
-                set: SetKind::Registered,
-                admitted: stats.clone(),
-            }
-            .write(&scratch)
-            .unwrap(),
-            StoredFrame::from_memory(image.clone(), drizzled, stats),
+            StoredFrame::from_memory(image.clone(), warped, stats),
         ];
         let mut copy = ChunkCopy::new(&frames, 3);
         copy.fill(&frames, 2..5);

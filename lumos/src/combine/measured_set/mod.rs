@@ -17,8 +17,9 @@ pub(super) mod trail_masks;
 use std::array;
 
 use common::{Buffer2, par};
-use imaginarium::{ChannelLayout, PlanarImage};
+use imaginarium::PlanarImage;
 
+use crate::combine::combined::{FrameTerms, SlotTerms};
 use crate::combine::error::StackError;
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::measured_set::combine_pass::{CombinePass, TrailStep};
@@ -34,7 +35,7 @@ use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stored_set::StoredSet;
 use crate::frame::capture_conditions::CaptureConditions;
-use crate::frame::frame_norm::{FrameNorm, GainSource};
+use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::image::flags::pixel_flags::PixelFlags;
@@ -128,6 +129,25 @@ impl MeasuredSet {
             Weighting::Noise => Some(noise()?),
             Weighting::PointSource => Some(noise()?.over_widths(&self.widths()?)),
         })
+    }
+
+    /// How each frame is taken under `weights`, equal ones for `None`.
+    pub(super) fn terms(&self, weights: Option<&FrameWeights>) -> Vec<FrameTerms> {
+        let frames = self.set.frames().iter().enumerate();
+        frames
+            .map(|(idx, frame)| FrameTerms {
+                slots: (0..self.slots.count())
+                    .map(|slot| SlotTerms {
+                        norm: self
+                            .norms
+                            .as_ref()
+                            .map_or(SlotNorm::IDENTITY, |norms| norms[idx].slots[slot]),
+                        weight: weights.map_or(1.0, |weights| weights.weight(idx, slot)),
+                        noise: frame.admitted.stats.ccd_noise(slot),
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Each frame's FWHM over the reference's.
@@ -313,19 +333,16 @@ impl MeasuredSet {
         norms.filter(|norm| norm.source == source).count() as u64
     }
 
-    /// The coverage planes the combine writes: none unless one was asked for and some frame carries
-    /// quality planes (without which every pixel is wholly covered, which one number says as well
-    /// as a plane of `1.0`); one per channel when a frame is gathered by each channel's own rule;
-    /// one otherwise.
-    fn coverage_layout(&self, planes: QualityPlanes) -> Option<ChannelLayout> {
-        let frames = self.set.frames();
-        if !planes.coverage || frames.iter().all(|frame| frame.quality.is_none()) {
-            None
-        } else if frames.iter().any(|frame| frame.quality.per_channel()) {
-            Some(self.set.desc().layout())
-        } else {
-            Some(ChannelLayout::Mono)
-        }
+    /// Whether the combine writes the coverage `planes` asks for: when some frame carries quality,
+    /// without which every pixel is wholly covered, which one number says as well as a plane of
+    /// `1.0`.
+    fn covers_partly(&self, planes: QualityPlanes) -> bool {
+        planes.coverage
+            && self
+                .set
+                .frames()
+                .iter()
+                .any(|frame| !frame.quality.is_none())
     }
 
     /// Whether the combine writes a flag plane: when a frame carries flags, whose saturation the
@@ -351,7 +368,7 @@ impl MeasuredSet {
         CombineCost {
             desc: self.set.desc(),
             quality: planes,
-            coverage_planes: self.coverage_layout(planes).map_or(0, ChannelLayout::count),
+            coverage_planes: usize::from(self.covers_partly(planes)),
             flag_planes: usize::from(self.flag_plane()),
             frame_pixel_bytes: frames
                 .iter()

@@ -133,8 +133,8 @@ impl ChunkGather<'_> {
                     array::from_fn(|lane| norms[slots[lane]].apply(values[lane], along[lane]))
                 };
             }
-            // The frame's weight, times a drizzle's drop weight: the warp's confidence enters the
-            // noise model below, never the mean (`WarpResult`).
+            // The frame's weight alone: the warp's confidence enters the noise model below, never
+            // the mean (`WarpResult`).
             let frame_weights = match (weights, slot) {
                 (None, _) => [1.0; LANES],
                 (Some(weights), Some(slot)) => [weights.weight(idx, slot); LANES],
@@ -143,7 +143,6 @@ impl ChunkGather<'_> {
             let GateLanes {
                 there,
                 confidences,
-                weights: drops,
                 well_supported,
             } = self.gates[idx].lanes(group);
             let flags = self.flags[idx].map_or([0; LANES], |plane| group.read(plane));
@@ -164,11 +163,7 @@ impl ChunkGather<'_> {
                     "non-finite pixel value entered the combine",
                 );
                 samples.values[idx][lane] = if there { values[lane] } else { f32::INFINITY };
-                samples.weights[idx][lane] = if there {
-                    frame_weights[lane] * drops[lane]
-                } else {
-                    0.0
-                };
+                samples.weights[idx][lane] = if there { frame_weights[lane] } else { 0.0 };
                 doubts[idx][lane] = if there { doubt } else { 0 };
                 covered[lane] += u32::from(there);
                 doubted[lane] |= doubts[idx][lane];

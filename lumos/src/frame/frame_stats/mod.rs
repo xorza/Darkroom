@@ -12,8 +12,6 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
 use crate::image::metadata::bg_split::BgSplit;
-use crate::math::statistics;
-use crate::math::statistics::median_mad::MedianMad;
 use crate::math::statistics::radix_median::RadixMedian;
 use crate::noise::ccd_noise::CcdNoise;
 use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
@@ -34,10 +32,6 @@ pub(crate) struct FrameStats {
     /// The level `bg` was measured at, in the same slots: each color's median of the
     /// mosaic, or each channel's median.
     pub(crate) sky: ArrayVec<f32, 3>,
-    /// Each slot's robust spread over the same pixels as its median: noise and signal together.
-    /// Measured only where a normalization scales frames one by one, which a drizzle of mosaics
-    /// does ([`Spreads::Measured`]); `None` elsewhere.
-    pub(crate) spread: Option<ArrayVec<SlotSpread, 3>>,
     pub(crate) quantization_sigma: Option<f32>,
     /// From [`ImageMetadata::electrons_per_unit`], when the source states its gain.
     ///
@@ -57,26 +51,6 @@ impl FrameStats {
     /// outlier, and normalization re-measures over the shared pixels once any frame is partially
     /// covering.
     pub(crate) fn measure(image: &Frame<impl Samples>) -> Self {
-        Self::measure_as(image, Spreads::Skipped)
-    }
-
-    /// The most bytes [`Self::measure`] holds beside a frame of `desc` with `threads`
-    /// workers: its noise first — a mosaic's by [`MosaicNoiseMeasure`], any other frame's by
-    /// [`NoisePlane`] one channel at a time — then its levels, a mosaic's colors at once or a
-    /// channel at a time.
-    pub(crate) fn heap_bytes(desc: PlanarDesc, mosaic: Option<Mosaic>, threads: usize) -> usize {
-        let size = desc.size();
-        let noise = match mosaic {
-            Some(mosaic) => MosaicNoiseMeasure::heap_bytes(size, mosaic),
-            None => mrs_noise::heap_bytes(size, threads),
-        };
-        let slots_at_once = mosaic.as_ref().map_or(1, Mosaic::color_count);
-        noise.max(slots_at_once * SlotSamples::heap_bytes(desc.width()))
-    }
-
-    /// [`Self::measure`], and with [`Spreads::Measured`] each slot's [`spread`](Self::spread) from
-    /// the samples its median already took.
-    pub(crate) fn measure_as(image: &Frame<impl Samples>, spreads: Spreads) -> Self {
         let desc = image.desc();
         let metadata = &image.metadata;
         let flags = image.flags();
@@ -126,29 +100,24 @@ impl FrameStats {
                 .collect(),
         };
         let nulls = flags.filter(|flags| flags.contains(QualityFlags::NO_DATA));
-        let level = |channel: usize, color: Option<(Mosaic, usize)>| {
+        let median = |channel: usize, color: Option<(Mosaic, usize)>| {
             SlotSamples {
                 plane: image.channel(channel),
                 color,
                 nulls,
             }
-            .level(spreads)
+            .median()
         };
-        let levels: Vec<SlotLevel> = match mosaic {
+        let medians: ArrayVec<f32, 3> = match mosaic {
             Some(mosaic) => par::into_iter(0..mosaic.color_count())
-                .map(|color| level(0, Some((mosaic, color))))
+                .map(|color| median(0, Some((mosaic, color))))
+                .collect::<Vec<f32>>()
+                .into_iter()
                 .collect(),
             None => (0..desc.channel_count())
-                .map(|channel| level(channel, None))
+                .map(|channel| median(channel, None))
                 .collect(),
         };
-        let medians: ArrayVec<f32, 3> = levels.iter().map(|level| level.median).collect();
-        let spread = (spreads == Spreads::Measured).then(|| {
-            levels
-                .iter()
-                .map(|level| level.spread.expect("measured with its spread"))
-                .collect()
-        });
         let sky = match &mosaic_noise {
             Some(mosaic_noise) => ArrayVec::from(mosaic_noise.sky),
             None => medians.clone(),
@@ -157,13 +126,26 @@ impl FrameStats {
             medians,
             bg,
             sky,
-            spread,
             quantization_sigma: match mosaic_noise {
                 Some(mosaic_noise) => mosaic_noise.quantization_sigma,
                 None => metadata.derived.quantization_sigma(),
             },
             electrons_per_unit: metadata.electrons_per_unit(),
         }
+    }
+
+    /// The most bytes [`Self::measure`] holds beside a frame of `desc` with `threads`
+    /// workers: its noise first — a mosaic's by [`MosaicNoiseMeasure`], any other frame's by
+    /// [`NoisePlane`] one channel at a time — then its medians, a mosaic's colors at once or a
+    /// channel at a time.
+    pub(crate) fn heap_bytes(desc: PlanarDesc, mosaic: Option<Mosaic>, threads: usize) -> usize {
+        let size = desc.size();
+        let noise = match mosaic {
+            Some(mosaic) => MosaicNoiseMeasure::heap_bytes(size, mosaic),
+            None => mrs_noise::heap_bytes(size, threads),
+        };
+        let slots_at_once = mosaic.as_ref().map_or(1, Mosaic::color_count);
+        noise.max(slots_at_once * SlotSamples::heap_bytes(desc.width()))
     }
 
     /// The white noise of a slot where no flat amplified it, raised to the quantization σ.
@@ -185,28 +167,6 @@ impl FrameStats {
     }
 }
 
-/// Whether a measurement takes each slot's [`SlotSpread`] beside its median.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Spreads {
-    Skipped,
-    Measured,
-}
-
-/// One slot's robust spread: σ from the MAD, and how many samples it was taken over, which its
-/// standard error goes as.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SlotSpread {
-    pub(crate) sigma: f32,
-    pub(crate) samples: usize,
-}
-
-/// One slot's level: its median, and its robust spread when asked for.
-#[derive(Debug, Clone, Copy)]
-struct SlotLevel {
-    median: f32,
-    spread: Option<SlotSpread>,
-}
-
 /// The samples of one slot: those of `plane`, or of one color of the mosaic it holds, less the
 /// pixels `nulls` flags to hold no measurement.
 #[derive(Debug, Clone, Copy)]
@@ -217,11 +177,10 @@ struct SlotSamples<'a> {
 }
 
 impl SlotSamples<'_> {
-    /// The samples' median, and with [`Spreads::Measured`] their σ from the MAD, each read twice
-    /// from the plane rather than selected in a copy of it. Both 0 when the slot has no sample:
-    /// such a frame contributes at none of them so the figures are never read, but the median of
-    /// nothing would panic.
-    fn level(self, spreads: Spreads) -> SlotLevel {
+    /// The samples' median, read twice from the plane rather than selected in a copy of it. 0 when
+    /// the slot has no sample: such a frame contributes at none of them so the figure is never read,
+    /// but the median of nothing would panic.
+    fn median(self) -> f32 {
         let mut row = Vec::with_capacity(self.plane.width());
         let mut each_row = |read: &mut dyn FnMut(&mut [f32])| {
             for y in 0..self.plane.height() {
@@ -232,47 +191,12 @@ impl SlotSamples<'_> {
         let mut histogram = RadixMedian::default();
         let mut high = histogram.high_pass();
         each_row(&mut |samples| high.add_all(samples));
-        let count = high.len();
-        if count == 0 {
-            return SlotLevel {
-                median: 0.0,
-                spread: (spreads == Spreads::Measured).then_some(SlotSpread {
-                    sigma: 0.0,
-                    samples: 0,
-                }),
-            };
+        if high.len() == 0 {
+            return 0.0;
         }
         let mut low = high.finish();
         each_row(&mut |samples| low.add_all(samples));
-        let median = low.median();
-        if spreads == Spreads::Skipped {
-            return SlotLevel {
-                median,
-                spread: None,
-            };
-        }
-        let mut high = histogram.high_pass();
-        each_row(&mut |samples| {
-            statistics::abs_deviation_inplace(samples, median);
-            high.add_all(samples);
-        });
-        let mut low = high.finish();
-        each_row(&mut |samples| {
-            statistics::abs_deviation_inplace(samples, median);
-            low.add_all(samples);
-        });
-        let stats = MedianMad {
-            median,
-            mad: low.median(),
-            count,
-        };
-        SlotLevel {
-            median,
-            spread: Some(SlotSpread {
-                sigma: stats.sigma(),
-                samples: count,
-            }),
-        }
+        low.median()
     }
 
     /// Replace `row` with the slot's samples of row `y`, a color's by its columns in turn: a median
@@ -306,7 +230,7 @@ impl SlotSamples<'_> {
         }
     }
 
-    /// What [`Self::level`] holds over a plane `width` wide: its histogram and a row.
+    /// What [`Self::median`] holds over a plane `width` wide: its histogram and a row.
     const fn heap_bytes(width: usize) -> usize {
         RadixMedian::HISTOGRAM_BYTES + width * size_of::<f32>()
     }

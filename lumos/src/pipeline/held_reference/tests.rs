@@ -12,15 +12,15 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::file_set::Loaded;
+use crate::ingest::parked_image::ParkedImage;
 use crate::memory::budget::Budget;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::frame_registrar::{Parked, ParkedLight};
 use crate::pipeline::held_reference::{HeldImage, HeldReference};
-use crate::pipeline::pipeline_frame::PipelineFrame;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
 /// How a reference comes to be held: in hand, as the single pass takes it, or parked by
-/// [`PipelineFrame::parked`], written for its parking or in the planes the decode cache keeps.
+/// [`ParkedImage::parked`], written for its parking or in the planes the decode cache keeps.
 #[derive(Debug, Clone, Copy)]
 enum Arrival {
     InHand,
@@ -88,12 +88,12 @@ fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
             ("kept", spill(), Arrival::Kept),
         ] {
             let frame = match arrival {
-                Arrival::InHand => PipelineFrame::Resident(image.clone()),
-                Arrival::Written => PipelineFrame::parked(&tier, light(None)).unwrap(),
-                Arrival::Kept => PipelineFrame::parked(&tier, light(Some(kept()))).unwrap(),
+                Arrival::InHand => ParkedImage::Resident(image.clone()),
+                Arrival::Written => ParkedImage::parked(&tier, light(None)).unwrap(),
+                Arrival::Kept => ParkedImage::parked(&tier, light(Some(kept()))).unwrap(),
             };
             let stored = stored(&tier, HeldImage::from(frame), &image);
-            let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&stored, 0..4), 0);
+            let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&stored, 0..4));
             assert_eq!(
                 (0..4).map(|idx| gate.confidence(idx)).collect::<Vec<_>>(),
                 [Some(1.0), None, Some(1.0), Some(1.0)],
@@ -115,7 +115,7 @@ fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
     let plain = LinearImage::from_interleaved(desc, vec![0.5, 0.25, 0.75, 1.0]);
     let stored = stored(
         &spill(),
-        HeldImage::from(PipelineFrame::Resident(plain.clone())),
+        HeldImage::from(ParkedImage::Resident(plain.clone())),
         &plain,
     );
     assert!(stored.quality.is_none());

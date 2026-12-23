@@ -7,6 +7,7 @@ use std::f32::consts::SQRT_2;
 
 use super::*;
 use crate::combine::error::StackError;
+use crate::drizzle::blot_rejection::BlotRejection;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
@@ -91,11 +92,15 @@ fn a_cfa_drizzle_puts_each_photosite_in_its_color_alone() {
             .collect();
         let config = DrizzleConfig {
             fill_value: FILL,
-            stack: plain_stack(),
             ..kernel_config(Kernel::Turbo, 1.0, 1.0)
         };
         let product = config
-            .drizzle_cfa_images(frames, ingest, ProgressMonitor::unattended())
+            .drizzle_cfa_images(
+                frames,
+                &pass(plain_stack()),
+                ingest,
+                ProgressMonitor::unattended(),
+            )
             .unwrap();
         assert_eq!(
             product.report.memory.spilled_frames,
@@ -157,10 +162,8 @@ fn a_cfa_drizzle_puts_each_photosite_in_its_color_alone() {
 
 /// The light preset (global normalization, noise weights, σ-clipping) takes a CFA drizzle whole:
 /// eight RGGB frames of a sky `level_c·(1 + x/256)` in reference pixels, levels (0.2, 0.5, 0.3),
-/// white noise σ 0.002 and sub-pixel dithers, at pixfrac and scale one. A red drop is one pixel
-/// wide on a lattice of two, so under a sub-pixel dither it reaches every output pixel beside its
-/// photosite, and each frame shares every interior pixel of every color with the reference, which
-/// the pair-by-pair normalization measures over.
+/// white noise σ 0.002 and sub-pixel dithers, at pixfrac and scale one. The scale and weight
+/// each frame drizzles at are those its demosaiced form got in the stack.
 ///
 /// Every output pixel reads the sky at its reference point to within 6σ (the combine averages
 /// several samples) plus the slope over a drop's reach: a covering photosite lies within one pixel
@@ -193,18 +196,17 @@ fn the_light_preset_combines_a_cfa_drizzle() {
         .collect();
     let config = DrizzleConfig {
         fill_value: -1.0,
+        rejection: Some(BlotRejection::default()),
         ..kernel_config(Kernel::Square, 1.0, 1.0)
     };
-    let product = DrizzleConfig {
-        stack: StackConfig::light(),
-        ..config
-    }
-    .drizzle_cfa_images(
-        frames,
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
-    )
-    .unwrap();
+    let product = config
+        .drizzle_cfa_images(
+            frames,
+            &RegisteredPass::default(),
+            &IngestConfig::default(),
+            ProgressMonitor::unattended(),
+        )
+        .unwrap();
     let bound = 6.0 * SIGMA + 0.5 * SQRT_2 / 256.0;
     let output = product.image.desc().size();
     let mut checked = 0;
@@ -233,96 +235,6 @@ fn the_light_preset_combines_a_cfa_drizzle() {
     );
 }
 
-/// Above scale 1 a normalized CFA drizzle needs no pixel shared between frames: eight RGGB frames
-/// dithered by whole pixels along x, at scale 2 and pixfrac 0.8, so a frame shifted by an odd
-/// pixel puts its red where the reference's green fell and shares no red pixel with it. Frames are
-/// normalized one by one from their source statistics instead of pair by pair.
-///
-/// The scene varies along y alone, `f(y) = 1/4 + (y mod 8)/32`, with no noise, and frame `k`
-/// reads `g_k·f + o_k` at power-of-2 gains and dyadic offsets. A whole-pixel shift along x leaves
-/// every color's samples the same multiset, so each frame's median and spread are exactly `g_k`
-/// times the reference's and its noise is 0: every norm is exact. Red and blue photosites sit on
-/// a product lattice, so a drop's x-weights factor out and every frame reads the same mean over
-/// source rows; normalized, each reads what frame 0 reads (all frames tie at no noise and the
-/// first wins). Green alternates its columns by row, tying its mix of rows to the shift's parity,
-/// so it is not compared.
-///
-/// The bound is rounding: a few f32 drop sums, a power-of-2 scale, a dyadic offset and an f64
-/// mean, a few ulps at a level under 4, so 16 ulps of 4.
-#[test]
-fn a_cfa_drizzle_above_scale_one_is_normalized_frame_by_frame() {
-    let size = USize2::new(32, 32);
-    let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
-    let scene = |y: usize| 0.25 + (y % 8) as f32 / 32.0;
-    let affine = [
-        (1.0f32, 0.0f32),
-        (2.0, 0.125),
-        (0.5, -0.0625),
-        (4.0, 0.25),
-        (1.0, 0.5),
-        (2.0, -0.125),
-        (0.5, 0.375),
-        (4.0, -0.25),
-    ];
-    let frame = |k: usize| {
-        let (gain, offset) = affine[k];
-        let pixels = (0..size.pixel_count())
-            .map(|idx| gain * scene(idx / size.width) + offset)
-            .collect();
-        DrizzleFrame::new(
-            make_cfa(size, pixels, rggb),
-            warp_of(Transform::translation(DVec2::new(k as f64, 0.0))),
-        )
-    };
-    let config = DrizzleConfig {
-        fill_value: -1.0,
-        ..kernel_config(Kernel::Square, 2.0, 0.8)
-    };
-    let drizzle = |frames: Vec<DrizzleFrame<CfaImage>>, normalization| {
-        DrizzleConfig {
-            stack: StackConfig {
-                normalization,
-                weighting: Weighting::Equal,
-                ..StackConfig::light()
-            },
-            ..config.clone()
-        }
-        .drizzle_cfa_images(
-            frames,
-            &IngestConfig::default(),
-            ProgressMonitor::unattended(),
-        )
-        .unwrap()
-    };
-    let all = drizzle(
-        (0..affine.len()).map(frame).collect(),
-        Normalization::Global,
-    );
-    let alone = drizzle(vec![frame(0)], Normalization::None);
-    let bound = 16.0 * f32::EPSILON * 4.0;
-    let mut compared = 0;
-    for c in [0, 2] {
-        for (idx, (&value, &expected)) in all
-            .image
-            .channel(c)
-            .pixels()
-            .iter()
-            .zip(alone.image.channel(c).pixels())
-            .enumerate()
-        {
-            if value == -1.0 || expected == -1.0 {
-                continue;
-            }
-            compared += 1;
-            assert!(
-                (value - expected).abs() <= bound,
-                "channel {c} pixel {idx}: {value} against {expected}"
-            );
-        }
-    }
-    assert!(compared > 0, "no red or blue pixel was compared");
-}
-
 /// A frame of another mosaic pattern is refused before it deposits anything: its photosites
 /// would reach other channels at the same positions.
 #[test]
@@ -338,16 +250,14 @@ fn a_cfa_drizzle_refuses_a_frame_of_another_pattern() {
             warp_of(Transform::identity()),
         )
     };
-    let error = DrizzleConfig {
-        stack: plain_stack(),
-        ..kernel_config(Kernel::Turbo, 1.0, 1.0)
-    }
-    .drizzle_cfa_images(
-        vec![frame(BayerPattern::Rggb), frame(BayerPattern::Bggr)],
-        &IngestConfig::default(),
-        ProgressMonitor::unattended(),
-    )
-    .unwrap_err();
+    let error = kernel_config(Kernel::Turbo, 1.0, 1.0)
+        .drizzle_cfa_images(
+            vec![frame(BayerPattern::Rggb), frame(BayerPattern::Bggr)],
+            &pass(plain_stack()),
+            &IngestConfig::default(),
+            ProgressMonitor::unattended(),
+        )
+        .unwrap_err();
     assert!(
         matches!(
             error,

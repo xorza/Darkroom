@@ -1,6 +1,7 @@
 use glam::{DVec2, USizeVec2};
 
 use super::*;
+use crate::drizzle::blot_rejection::BlotRejection;
 use imaginarium::ChannelLayout;
 
 /// A value in [0, 1) for each index, spread with no structure a kernel could resonate with.
@@ -16,60 +17,32 @@ fn textured_image(size: USize2, seed: usize) -> LinearImage {
     mono_image(size, pixels)
 }
 
-/// With no rejection and equal frame weights, the combine of the drizzled frames is the
-/// single-pass drizzle: `Σ_f W_f·(S_f / W_f) / Σ_f W_f = Σ S / Σ W`.
-///
-/// Only the rounding differs. The single pass sums `N = F·MAX_DEPOSITS` deposits per cell in f32,
-/// each product and addition rounding once against a running total of at most `Σ|w|·x_max`, and
-/// the quotient once: `(2N + 2)·ε·x_max·L` with `L = Σ|w| / Σw`. Each drizzled frame rounds the same
-/// way over its own `MAX_DEPOSITS`, its quotient once more, and the combine's f64 mean once into
-/// f32: `(2·MAX_DEPOSITS + 3)·ε·x_max·L`. Interior cells keep every frame's whole kernel, so `L` is
-/// 1, or at most `LOBE_EXCESS` for Lanczos. The margin is the largest reach, Gaussian's 3 cells
-/// plus a shift of 2 at scale 2, and one more.
+/// After a stack that scales, weighs and rejects nothing, a drizzle is every frame's drops in one
+/// set of sums, bit for bit.
 #[test]
-fn the_unrejected_combine_is_the_single_pass_drizzle() {
-    const FRAMES: usize = 4;
-    const MARGIN: usize = 6;
-
+fn a_drizzle_after_a_plain_stack_is_the_drizzle_alone() {
     let size = USize2::new(16, 16);
-    let shifts = [
+    let transforms = [
         DVec2::new(0.3, -0.2),
         DVec2::new(-0.7, 0.45),
         DVec2::new(0.15, 0.8),
         DVec2::new(-0.4, -0.6),
-    ];
-    let transforms = shifts.map(Transform::translation);
-    let images: Vec<LinearImage> = (0..FRAMES).map(|f| textured_image(size, f)).collect();
-    let x_max = 2.0;
-    let bound = (2.0 * (FRAMES as f32 + 1.0) * MAX_DEPOSITS + 5.0) * f32::EPSILON * x_max;
+    ]
+    .map(Transform::translation);
+    let images: Vec<LinearImage> = (0..4).map(|frame| textured_image(size, frame)).collect();
     for kernel in Kernel::ALL {
         let config = DrizzleConfig {
             fill_value: -1.0,
             ..usual_config(kernel)
         };
-        let mut acc = accumulator(PlanarDesc::new(size, ChannelLayout::Mono), config.clone());
+        let mut acc = accumulator(PlanarDesc::new(size, ChannelLayout::Mono), config);
         for (image, transform) in images.iter().zip(&transforms) {
             acc.add_image(image.clone(), transform, None);
         }
-        let single = acc.finalize();
-        let combined = drizzle_plain(drizzle_frames(images.clone(), &transforms), &config).unwrap();
-        let lobes = if kernel == Kernel::Lanczos {
-            LOBE_EXCESS
-        } else {
-            1.0
-        };
-        let out = single.image.desc().size();
-        assert_eq!(combined.image.desc().size(), out, "{kernel:?}");
-        for y in MARGIN..out.height - MARGIN {
-            for x in MARGIN..out.width - MARGIN {
-                let expected = single.image.channel(0)[(x, y)];
-                let actual = combined.image.channel(0)[(x, y)];
-                assert!(
-                    (actual - expected).abs() <= bound * lobes,
-                    "{kernel:?} ({x}, {y}): {actual}, single pass {expected}"
-                );
-            }
-        }
+        let alone = acc.finalize();
+        let after = drizzle_plain(drizzle_frames(images.clone(), &transforms), &config).unwrap();
+        assert_eq!(after.image.channel(0), alone.image.channel(0), "{kernel:?}");
+        assert_eq!(weight_plane(&after), weight_plane(&alone), "{kernel:?}");
     }
 }
 
@@ -116,9 +89,10 @@ fn a_sliver_frame_weighs_in_by_its_sliver() {
 
 /// A satellite trail in one frame of ten is rejected. Ten dithered frames of a sky at 1 with noise
 /// ±0.005, and frame 3 crossed by a trail of 100 along input row 64, columns 40 to 87. A cell the
-/// trail reaches by any share `a` reads `1 + 99a` in that frame, hundreds of σ off, so the light
-/// preset's σ-clip removes it and every cell reads the sky to within the noise. The plain mean
-/// shows the trail, so the fixture does reach the combine. The frame leaves sky beyond the
+/// trail reaches by any share `a` reads `1 + 99a` in that frame, hundreds of σ off. The light
+/// preset's clip keeps it out of the stack, the 48 pixels lie far from what that says, and every
+/// cell reads the sky to within the noise. The plain mean shows the trail, so the fixture does
+/// reach the drizzle. The frame leaves sky beyond the
 /// trail's 30-pixel reach in the noise estimate's coarsest layer, which noise weighting needs.
 #[test]
 fn a_satellite_trail_in_one_frame_is_rejected() {
@@ -155,14 +129,19 @@ fn a_satellite_trail_in_one_frame_is_rejected() {
         normalization: Normalization::None,
         ..StackConfig::light()
     };
-    let rejected = DrizzleConfig { stack, ..config }
-        .drizzle_images(
-            drizzle_frames(images.clone(), &transforms),
-            &IngestConfig::default(),
-            ProgressMonitor::unattended(),
-        )
-        .unwrap();
+    let rejecting = DrizzleConfig {
+        rejection: Some(BlotRejection::default()),
+        ..config
+    };
+    let frames = drizzle_frames(images.clone(), &transforms);
+    let rejected = drizzle_after(stack, frames, &rejecting).unwrap();
     let plain = drizzle_plain(drizzle_frames(images, &transforms), &config).unwrap();
+    let report = rejected.report.drizzle.unwrap();
+    assert_eq!(report.masked_pixels, 48, "the trail and nothing else");
+    assert_eq!(report.unconverged_points, 0);
+    // r = 2·0.8 = 1.6: r/(1 − 1/(3r)) = 1.6·4.8/3.8 = 192/95.
+    assert_eq!(report.noise_correlation, Some(192.0 / 95.0));
+    assert_eq!(plain.report.drizzle.unwrap().masked_pixels, 0);
     for (idx, &value) in rejected.image.channel(0).pixels().iter().enumerate() {
         assert!(
             value == -1.0 || (value - 1.0).abs() <= 0.005,

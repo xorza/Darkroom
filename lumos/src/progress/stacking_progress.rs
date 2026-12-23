@@ -13,7 +13,8 @@ pub struct StackingProgress {
 /// stage. Each stage reports once per unit it completes, in order. A run emits only the stages its
 /// work needs, not those of the function called: both front ends report `Preparing`, then
 /// `Registering` unless a named reference takes each light through all of it in one pass, and a
-/// statistical combine reports `Loading` and `Combining` where a drizzle reports `Drizzling`.
+/// statistical combine reports `Loading` and `Combining`. A drizzle reports `Registering`, for the
+/// warps of its registered stack, then `Combining`, then `Drizzling`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackingStage {
     /// Turning inputs into frames with detected stars: decoding, calibrating and demosaicing where
@@ -24,7 +25,7 @@ pub enum StackingStage {
     /// that is after its registration and warp, which report no stage of their own.
     Preparing,
     /// Registering each frame against the reference and warping it into place. Counted in
-    /// frames, and the reference itself is not among them.
+    /// frames; the reference itself is not among them, but where every frame came with its warp.
     Registering,
     /// Reading frames into the combine's cache, spilling them to disk on the streaming tier.
     /// Counted in frames.

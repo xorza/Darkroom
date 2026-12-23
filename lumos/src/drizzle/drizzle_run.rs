@@ -1,105 +1,138 @@
 //! [`DrizzleRun`]: one drizzle under way, the body of the drizzle entries of [`DrizzleConfig`],
 //! from paths or from frames in memory, of demosaiced or mono frames or of calibrated mosaics.
 //!
-//! Each frame is drizzled onto the output grid on its own, as Siril does: its drops' weighted
-//! mean, their summed weight and their Kish size, the noise factor of the mean. The drizzled
-//! frames then go through the combine every stack takes, with each frame's drop weight
-//! multiplying its frame weight in the mean, as Siril's (`median_and_mean.c`, `n *= dstack[frame]`)
-//! and DrizzlePac's weights do. Without rejection and with equal frame weights, that is the
-//! single-pass drizzle.
+//! The run goes as DrizzlePac's does. Each frame is warped onto the reference grid, a mosaic
+//! demosaiced first, and the warped frames go through the combine every stack takes. That stack
+//! gives each frame its scale and its weight, and is clean of what one frame alone holds, so each
+//! frame is then compared with it on its own pixels and dropped onto the output grid. Refused:
+//! drizzling each frame on its own and clipping the drizzled frames, as Siril does, where a star's
+//! samples differ by their phase in the drop and a clip takes the peaks for outliers.
 //!
-//! A mosaic drizzles each photosite into the channel of its color alone, so no color is
-//! interpolated from another and a demosaic is skipped. Each channel has its own weights, and the
-//! combine gathers it by them.
+//! A mosaic drizzles each photosite into the channel of its color alone, so no color of the
+//! output is interpolated from another.
 //!
-//! The path form keeps one decoded input resident: a frame is loaded, drizzled, stored, and
-//! dropped before the next is read.
+//! One decoded input is in work at a time. Between the stack and the drizzle a frame waits where
+//! the run's tier keeps it.
 
+use std::borrow::Cow;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use arrayvec::ArrayVec;
-use common::{Buffer2, par};
+use common::{Buffer2, USize2, par};
+use imaginarium::PlanarImage;
 use rayon::prelude::*;
 
 use crate::combine::combiner::Combiner;
 use crate::combine::error::StackError;
 use crate::combine::stored_set::StoredSet;
-use crate::drizzle::accumulator::kernel_plan::KernelPlan;
-use crate::drizzle::accumulator::{DrizzledPlanes, Drizzler, MAX_CHANNELS};
+use crate::drizzle::blot_rejection::BlotRejection;
 use crate::drizzle::deposit::Deposit;
 use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
+use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::drizzle_shape::DrizzleShape;
+use crate::drizzle::drizzle_stage::{DrizzleStage, StageSpec};
 use crate::drizzle::error::DrizzleError;
-use crate::drizzle::output_grid::OutputGrid;
+use crate::drizzle::stack_rejection::StackRejection;
+use crate::error::Cancelled;
 use crate::frame::admitted::Admitted;
-use crate::frame::frame_quality::FrameQuality;
-use crate::frame::frame_stats::Spreads;
-use crate::frame_store::frame_buffers::NewFrame;
+use crate::frame::frame_plane::FramePlane;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
 use crate::frame_store::stored_frame::SetKind;
-use crate::image::cfa::mosaic::Mosaic;
-use crate::image::flat_gain::frame_gain::FrameGain;
+use crate::image::cfa::cfa_image::CfaImage;
+use crate::image::cfa::mosaic_plane::MosaicPlane;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
-use crate::image::frame_desc;
 use crate::image::linear_image::LinearImage;
-use crate::image::metadata::image_metadata::ImageMetadata;
-use crate::image::metadata::image_provenance::DemosaicProvenance;
-use crate::ingest::file_set::{FileSet, FilesPeek};
+use crate::ingest::error::AdmissionError;
+use crate::ingest::file_set::{FileSet, FilesPeek, Loaded};
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
+use crate::ingest::parked_image::ParkedImage;
 use crate::io::decoder::Decoder;
-use crate::io::load_ctx::LoadCtx;
+use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 use crate::progress::stacking_progress::StackingStage;
+use crate::progress::stage_counter::StageCounter;
+use crate::registration::resample::source_image::SourceImage;
+use crate::registration::resample::warp_config::WarpConfig;
+use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::stack_product::StackProduct;
-use crate::stack_product::run_report::DrizzleReport;
+use crate::stack_product::quality_planes::QualityPlanes;
 
 /// One drizzle under way: what it was asked to do, and the memory reading, decode policy, cancel
 /// token and progress it took at its entry.
 #[derive(Debug)]
 pub(super) struct DrizzleRun<'a> {
     pub(super) config: &'a DrizzleConfig,
+    /// What the frames are held to their stack by.
+    pub(super) rejection: Option<BlotRejection>,
+    /// The combine of the registered stack, which makes its image and what `rejection` reads.
     pub(super) combiner: Combiner,
+    pub(super) warp: WarpConfig,
+    /// The planes asked for, which the drizzle makes.
+    pub(super) planes: QualityPlanes,
     pub(super) ingest: IngestRun<'a>,
 }
 
-/// A frame as it reaches the drizzle, and what a decode cache measured of its source, which its
-/// admission takes rather than measuring again.
+/// A frame as the registered stack takes it: linear, and admitted.
 #[derive(Debug)]
-struct Arrival<I> {
-    frame: DrizzleFrame<I>,
-    measured: Option<Admitted>,
+pub(super) struct LinearFrame<'f> {
+    image: Cow<'f, LinearImage>,
+    admitted: Admitted,
 }
 
-/// `frame`, frame `idx` of `files`, its source decoded under `ctx`.
-fn load_drizzle_frame<D: Decoder, P: AsRef<Path>>(
-    frame: DrizzleFrame<P>,
-    idx: usize,
-    files: &FileSet<'_, PathBuf, D>,
-    ctx: &LoadCtx,
-) -> Result<Arrival<Frame<D::Samples>>, DrizzleError> {
-    let DrizzleFrame {
-        warp,
-        pixel_weight_map,
-        ..
-    } = frame;
-    let loaded = files.decode(idx, ctx)?;
-    Ok(Arrival {
-        frame: DrizzleFrame {
-            source: loaded.image,
-            warp,
-            pixel_weight_map,
-        },
-        measured: loaded.kept.map(|kept| kept.admitted),
-    })
+/// What a drizzle takes frames of: planes, or a mosaic.
+pub(super) trait DrizzleSamples: Samples {
+    /// `frame`, frame `idx` of the set of `intake`, checked and in its linear form; `measured` is
+    /// what a decode cache measured of it.
+    fn linear<'f>(
+        idx: usize,
+        frame: &'f Frame<Self>,
+        measured: Option<&Admitted>,
+        intake: &FrameIntake<'_>,
+    ) -> Result<LinearFrame<'f>, DrizzleError>;
+}
+
+impl DrizzleSamples for PlanarImage {
+    fn linear<'f>(
+        idx: usize,
+        frame: &'f LinearImage,
+        measured: Option<&Admitted>,
+        intake: &FrameIntake<'_>,
+    ) -> Result<LinearFrame<'f>, DrizzleError> {
+        Ok(LinearFrame {
+            admitted: intake.admit_measured(idx, frame, measured)?,
+            image: Cow::Borrowed(frame),
+        })
+    }
+}
+
+impl DrizzleSamples for MosaicPlane {
+    fn linear<'f>(
+        idx: usize,
+        frame: &'f CfaImage,
+        _measured: Option<&Admitted>,
+        intake: &FrameIntake<'_>,
+    ) -> Result<LinearFrame<'f>, DrizzleError> {
+        intake.check(idx, frame)?;
+        let ctx = intake.ctx();
+        let noise = MosaicNoiseMeasure::of(frame).map(MosaicNoiseMeasure::measure);
+        let image = frame
+            .clone()
+            .demosaic(ctx.decode.xtrans_passes, noise, &ctx.cancel)
+            .map_err(StackError::from)?;
+        Ok(LinearFrame {
+            admitted: Admitted::measure(&image),
+            image: Cow::Owned(image),
+        })
+    }
 }
 
 impl DrizzleRun<'_> {
     /// The body of the path entries of [`DrizzleConfig`]: each frame decoded by `D` when its turn
     /// comes.
-    pub(super) fn drizzle_files<D: Decoder, P: AsRef<Path>>(
+    pub(super) fn drizzle_files<D: Decoder<Samples: DrizzleSamples>, P: AsRef<Path>>(
         &self,
         frames: Vec<DrizzleFrame<P>>,
     ) -> Result<StackProduct, DrizzleError> {
@@ -111,40 +144,54 @@ impl DrizzleRun<'_> {
             .collect();
         let files = FileSet::<_, D>::new(&sources, run)?;
         let peek = files.peek(&ctx)?;
-        // Lazy, so only the frame currently being drizzled is resident.
-        let loaded = frames
-            .into_iter()
-            .enumerate()
-            .map(|(idx, frame)| load_drizzle_frame(frame, idx, &files, &ctx));
-        self.accumulate(loaded, Some(peek), files.storage())
+        // Lazy, so only the frame in work is resident.
+        let loaded = frames.into_iter().enumerate().map(|(idx, frame)| {
+            let DrizzleFrame {
+                warp,
+                pixel_weight_map,
+                ..
+            } = frame;
+            Ok(DrizzleFrame {
+                source: files.decode(idx, &ctx)?,
+                warp,
+                pixel_weight_map,
+            })
+        });
+        self.drizzle(loaded, Some(peek), files.storage())
     }
 
     /// The body of the in-memory entries of [`DrizzleConfig`].
-    pub(super) fn drizzle_held<S: Samples>(
+    pub(super) fn drizzle_held<S: DrizzleSamples>(
         &self,
         frames: Vec<DrizzleFrame<Frame<S>>>,
     ) -> Result<StackProduct, DrizzleError> {
-        self.accumulate(
-            frames.into_iter().map(|frame| {
-                Ok(Arrival {
-                    frame,
-                    measured: None,
-                })
-            }),
-            None,
-            RunStorage::new(&self.ingest.config.cache_dir, None),
-        )
+        let held = frames.into_iter().map(|frame| {
+            let DrizzleFrame {
+                source,
+                warp,
+                pixel_weight_map,
+            } = frame;
+            Ok(DrizzleFrame {
+                source: Loaded {
+                    image: source,
+                    kept: None,
+                },
+                warp,
+                pixel_weight_map,
+            })
+        });
+        let storage = RunStorage::new(&self.ingest.config.cache_dir, None);
+        self.drizzle(held, None, storage)
     }
 
-    /// Drizzle every frame on its own, store it, combine the stored frames, and gate the product:
-    /// the body every entry point shares.
+    /// Stack the frames registered, then drizzle each: the body every entry point shares.
     ///
     /// Frames arrive as a lazy fallible iterator so the path entries keep one input image
-    /// resident. `files` is what the plan read off the files they are decoded from, `None` for
+    /// in work. `files` is what the plan read off the files they are decoded from, `None` for
     /// frames handed over.
-    fn accumulate<S: Samples>(
+    fn drizzle<S: DrizzleSamples>(
         &self,
-        mut frames: impl ExactSizeIterator<Item = Result<Arrival<Frame<S>>, DrizzleError>>,
+        mut frames: impl ExactSizeIterator<Item = Result<DrizzleFrame<Loaded<Frame<S>>>, DrizzleError>>,
         files: Option<FilesPeek>,
         storage: RunStorage<'_>,
     ) -> Result<StackProduct, DrizzleError> {
@@ -154,146 +201,165 @@ impl DrizzleRun<'_> {
             "`DrizzleConfig::begin` refuses an empty set"
         );
         let Self {
-            config: drizzle,
+            config,
+            rejection,
             combiner,
+            warp,
+            planes,
             ingest: run,
         } = self;
         let cancel = &run.ctx.cancel;
 
         let first = frames.next().expect("frame_count is non-zero")?;
-        let input_desc = first.frame.source.desc();
-        let deposit = Deposit::of(&first.frame.source);
+        let input = first.source.image.desc();
+        let deposit = Deposit::of(&first.source.image);
         tracing::info!(
             from_files = files.is_some(),
             frame_count,
-            input_width = input_desc.width(),
-            input_height = input_desc.height(),
-            channels = input_desc.channel_count(),
+            input_width = input.width(),
+            input_height = input.height(),
+            channels = input.channel_count(),
             mosaic = ?deposit.mosaic(),
-            sampling = ?drizzle.sampling,
+            sampling = ?config.sampling,
             "Starting drizzle stacking"
         );
-        let grid = OutputGrid::new(drizzle.sampling.scale(), input_desc.size());
-        let output = frame_desc::checked(grid.size(), deposit.output_layout())?;
-        let mut drizzler =
-            Drizzler::new(&first.frame.source, KernelPlan::new(drizzle.sampling), grid);
+        let geometry = DrizzleGeometry::checked(input, deposit, config.sampling)?;
         let PlannedTier { tier, .. } = DrizzleShape {
-            input: input_desc,
-            output,
-            deposit,
+            geometry,
+            planes: *planes,
             frame_count,
             files,
+            keeps_sources: storage.kept().is_some(),
+            passes: run.ctx.decode.xtrans_passes,
         }
         .run_shape(combiner.planned(), run.budget.workers())
         .tier(run.budget, storage)?;
-        // Measured on each frame as it arrives, before its drops are spread: the drizzled pixels
-        // average several, and would understate it. A mosaic's are measured per color, which its
-        // drizzle makes the channels.
         let intake = FrameIntake::new(
             IntakePlan {
-                desc: input_desc,
+                desc: input,
                 frame_count,
                 decode_slots: 1,
-                stage: StackingStage::Drizzling,
-                spreads: match deposit {
-                    Deposit::Mosaic(_) => Spreads::Measured,
-                    Deposit::Channels(_) => Spreads::Skipped,
-                },
+                stage: StackingStage::Registering,
             },
             run,
         );
 
-        let mut stored = Vec::with_capacity(frame_count);
-        // Every frame's drop weight at each output pixel, before any frame weight: how much signal
-        // landed there, which the fill gate reads.
-        let mut depth: ArrayVec<Buffer2<f32>, MAX_CHANNELS> = (0..deposit.weight_planes())
-            .map(|_| Buffer2::new_default(output.size()))
-            .collect();
-        let mut unconverged_points = 0;
+        let mut registered = Vec::with_capacity(frame_count);
+        let mut parked = Vec::with_capacity(frame_count);
+        let mut warped = None;
+        let scratch = WarpScratch::default();
         for (idx, frame) in iter::once(Ok(first)).chain(frames).enumerate() {
-            // Between frames, so a cancelled run stops before loading and drizzling the next one.
-            if cancel.is_cancelled() {
-                return Err(StackError::Cancelled.into());
-            }
-            let Arrival { frame, measured } = frame?;
-            let source_stats = intake
-                .admit_measured(idx, &frame.source, measured.as_ref())?
-                .into_drizzled();
-            let DrizzledPlanes {
-                pixels,
-                drops,
-                flags,
-                unconverged_points: unplaced,
-            } = drizzler.drizzle(&frame, idx)?;
-            unconverged_points += unplaced;
-            // Each output pixel sums the drops of several source pixels.
-            let mut frame_metadata = frame.source.metadata.clone();
-            frame_metadata.derived.after_resample();
-            let flat_gain = frame.source.flat_gain().map(|gain| {
-                FrameGain::Own(Box::new(gain.warped(
-                    |pos| frame.warp.apply(grid.reference_point(pos)),
-                    output.size(),
-                )))
-            });
-            if let Deposit::Mosaic(mosaic) = deposit {
-                color_planes(&mut frame_metadata, mosaic);
-            }
-            drop(frame);
-            for (depth, drops) in depth.iter_mut().zip(&drops) {
-                par::iter_mut(depth.pixels_mut())
-                    .zip(par::iter(drops.weight.pixels()))
-                    .for_each(|(depth, &weight)| *depth += weight);
-            }
-            let mut image = LinearImage::from_planar_channels(
-                output,
-                pixels.into_iter().map(Buffer2::into_vec),
-            );
-            image.metadata = frame_metadata;
-            image.set_flags(flags);
-            image.set_flat_gain(flat_gain);
-            let buffers = NewFrame {
-                image,
-                quality: FrameQuality::Drizzled { drops },
+            // Between frames, so a cancelled run stops before loading the next one.
+            Cancelled::check(cancel).map_err(StackError::from)?;
+            let mut frame = frame?;
+            let weightless = if let Some(weights) = &frame.pixel_weight_map {
+                check_weights(idx, weights, input.size())?;
+                flag_weightless(&mut frame.source.image, weights)
+            } else {
+                false
             };
-            stored.push(
-                tier.store(buffers, source_stats, SetKind::Registered)
-                    .map_err(DrizzleError::from)?
-                    .frame,
-            );
+            let LinearFrame { image, admitted } = S::linear(
+                idx,
+                &frame.source.image,
+                // The cache measured the pixels of no weight too.
+                frame.source.measured().filter(|_| !weightless),
+                &intake,
+            )?;
+            let mut result: WarpResult = warped
+                .take()
+                .unwrap_or_else(|| WarpResult::new(image.desc()));
+            let job = Warp {
+                transform: &frame.warp,
+                params: *warp,
+            };
+            result.warp_into(&SourceImage::of(&image), job, &scratch);
+            drop(image);
+            let stored = tier.store(result, admitted, SetKind::Registered)?;
+            registered.push(stored.frame);
+            warped = stored.returned;
+            let DrizzleFrame {
+                source,
+                warp,
+                pixel_weight_map,
+            } = frame;
+            parked.push(DrizzleFrame {
+                // A frame the caller handed over stays where it put it, whatever the tier.
+                source: match files {
+                    Some(_) => ParkedImage::parked(&tier, source)?,
+                    None => ParkedImage::Resident(source.image),
+                },
+                warp,
+                pixel_weight_map,
+            });
             intake.complete_one();
         }
+        drop((warped, scratch));
 
-        let mut product = combiner.combine(StoredSet::of_stage(stored, 0, tier, run.monitor())?)?;
-        // A pixel below the gate is held at the fill value. Floored at the smallest positive
-        // float, so "reached at all" and "reached enough" are one comparison. Each weight plane is
-        // gated against its own deepest: a mosaic's green photosites outnumber its red and blue
-        // ones.
-        let thresholds: ArrayVec<f32, MAX_CHANNELS> = depth
-            .iter()
-            .map(|depth| {
-                let deepest = depth.pixels().iter().copied().fold(0.0f32, f32::max);
-                (drizzle.min_weight_fraction * deepest).max(f32::MIN_POSITIVE)
-            })
-            .collect();
-        product.fill_where(
-            |channel, idx| {
-                let plane = deposit.weight_plane(channel);
-                depth[plane].pixels()[idx] < thresholds[plane]
-            },
-            drizzle.fill_value,
-        );
-        product.report.drizzle = Some(DrizzleReport {
-            unconverged_points: u64::try_from(unconverged_points).expect("a pixel count fits u64"),
+        let mut stacked =
+            combiner.combine(StoredSet::of_stage(registered, 0, tier, run.monitor())?)?;
+        let rejection = rejection.map(|bands| StackRejection::against(bands, &mut stacked.product));
+        let mut stage = DrizzleStage::new(StageSpec {
+            config,
+            geometry,
+            stack: &stacked.product,
+            rejection,
+            planes: *planes,
+            weight_kind: stacked.weight_kind,
         });
-        Ok(product)
+        let drizzled = StageCounter::new(&run.progress, StackingStage::Drizzling, frame_count);
+        for (frame, terms) in parked.into_iter().zip(&stacked.terms) {
+            Cancelled::check(cancel).map_err(StackError::from)?;
+            let DrizzleFrame {
+                source,
+                warp,
+                pixel_weight_map,
+            } = frame;
+            let frame = DrizzleFrame {
+                source: source.into_resident(),
+                warp,
+                pixel_weight_map,
+            };
+            stage.add(&frame, terms);
+            drizzled.complete_one();
+        }
+        Ok(stage.finish())
     }
 }
 
-/// `metadata`, of a `cfa_type` mosaic, as the metadata of the color planes its drizzle makes:
-/// sensor color with nothing interpolated.
-const fn color_planes(metadata: &mut ImageMetadata, mosaic: Mosaic) {
-    if let Some(provenance) = metadata.derived.provenance_mut() {
-        provenance.color = mosaic.planes_color();
-        provenance.demosaic = DemosaicProvenance::CfaDrizzle;
+/// Refuse the pixel weights of frame `idx`, of `size`, unless there is one a pixel, finite and at
+/// least 0.
+fn check_weights(idx: usize, weights: &Buffer2<f32>, size: USize2) -> Result<(), DrizzleError> {
+    let plane = FramePlane::PixelWeight;
+    if weights.size() != size {
+        return Err(StackError::PlaneDimensionMismatch {
+            idx,
+            plane,
+            expected: size,
+            actual: weights.size(),
+        }
+        .into());
     }
+    let refused = par::iter(weights.pixels())
+        .enumerate()
+        .find_first(|(_, value)| !plane.accepts(**value));
+    match refused {
+        Some((pixel, &value)) => Err(AdmissionError::InvalidQualityPlaneValue {
+            idx,
+            plane,
+            pixel,
+            value,
+        }
+        .into()),
+        None => Ok(()),
+    }
+}
+
+/// Flag the pixels of no weight as measuring nothing, so the registered stack leaves them out as
+/// the drizzle does; whether there are any.
+fn flag_weightless(image: &mut Frame<impl Samples>, weights: &Buffer2<f32>) -> bool {
+    let any = par::iter(weights.pixels()).any(|&weight| weight == 0.0);
+    if any {
+        image.add_flags_where(QualityFlags::NO_DATA, |idx| weights[idx] == 0.0);
+    }
+    any
 }

@@ -1,5 +1,6 @@
 //! Statistical per-pixel frame combination.
 
+pub(crate) mod combined;
 pub(crate) mod combiner;
 pub(crate) mod error;
 pub(crate) mod frame_read;

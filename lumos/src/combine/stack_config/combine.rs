@@ -62,6 +62,11 @@ impl Combine {
         Self::rejected(Rejection::gesd())
     }
 
+    /// Whether an outlier among a pixel's samples stays out of its value.
+    pub(crate) const fn clips(self) -> bool {
+        !matches!(self, Self::Mean)
+    }
+
     /// Whether a sigma clip's band widens by what a pixel's neighbours show differently.
     pub(crate) fn reads_structure(self) -> bool {
         matches!(

@@ -162,12 +162,13 @@ impl StackConfig {
     ) -> Result<StackProduct, StackError> {
         let combiner = self.begin(paths.len())?;
         let paths: Vec<&Path> = paths.iter().map(AsRef::as_ref).collect();
-        combiner.combine(StoredSet::load::<LinearDecoder, Infallible, StackError>(
+        let set = StoredSet::load::<LinearDecoder, Infallible, StackError>(
             &paths,
             None,
             combiner.planned(),
             IngestRun::new(ingest, monitor),
-        )?)
+        )?;
+        Ok(combiner.combine(set)?.product)
     }
 
     /// Stack frames already held in memory into a single result, consuming them. Pass
@@ -188,8 +189,9 @@ impl StackConfig {
         frames: Vec<StackFrame>,
         monitor: ProgressMonitor,
     ) -> Result<StackProduct, StackError> {
-        self.begin(frames.len())?
-            .combine(StoredSet::of_images(frames, monitor)?)
+        let combiner = self.begin(frames.len())?;
+        let set = StoredSet::of_images(frames, monitor)?;
+        Ok(combiner.combine(set)?.product)
     }
 
     /// The gate of every combine: the checked configuration of one of `frame_count` frames, before

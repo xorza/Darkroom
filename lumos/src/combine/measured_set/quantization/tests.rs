@@ -12,7 +12,6 @@ fn stats(quantization_sigma: Option<f32>) -> FrameStats {
             .map(BgSplit::of_sigma)
             .collect(),
         sky: [0.5].into_iter().collect(),
-        spread: None,
         quantization_sigma,
         electrons_per_unit: None,
     }

@@ -7,6 +7,7 @@ use imaginarium::PlanarDesc;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::frame_desc;
 use crate::image::metadata::image_metadata::ImageMetadata;
@@ -113,6 +114,36 @@ impl<S: Samples> Frame<S> {
     /// The sensor pattern of an undemosaiced mosaic; `None` for planes.
     pub(crate) fn sensor_pattern(&self) -> Option<CfaType> {
         self.samples.cfa_type()
+    }
+
+    /// OR `flags` into every pixel whose row-major index satisfies `holds`, creating the flag
+    /// plane when needed.
+    pub(crate) fn add_flags_where(
+        &mut self,
+        flags: QualityFlags,
+        holds: impl Fn(usize) -> bool + Sync,
+    ) {
+        let size = self.size();
+        match &mut self.flags {
+            Some(existing) => {
+                debug_assert_eq!(existing.size(), size, "flags for another geometry");
+                existing.or_where(flags, holds);
+            }
+            None => {
+                self.flags = PixelFlags::from_fn(size, |idx| {
+                    if holds(idx) {
+                        flags
+                    } else {
+                        QualityFlags::default()
+                    }
+                });
+            }
+        }
+    }
+
+    /// What the samples are made of their planes by.
+    pub(crate) fn pattern(&self) -> S::Pattern {
+        self.samples.pattern()
     }
 
     /// Resident RAM held by this frame: its `f32` planes, its flag plane, and a flat gain it holds

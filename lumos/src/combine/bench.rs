@@ -166,7 +166,12 @@ impl Lights {
 /// `frames` in `tier` combined under `config`.
 fn stack(frames: Vec<StoredFrame>, tier: StorageTier, config: &StackConfig) -> StackProduct {
     let set = StoredSet::of_stage(frames, 0, tier, ProgressMonitor::unattended()).unwrap();
-    config.begin(STACKED_LIGHTS).unwrap().combine(set).unwrap()
+    config
+        .begin(STACKED_LIGHTS)
+        .unwrap()
+        .combine(set)
+        .unwrap()
+        .product
 }
 
 /// Lights written to the scratch the spilled tier holds.

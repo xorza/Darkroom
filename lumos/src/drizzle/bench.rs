@@ -15,6 +15,7 @@ use crate::bench::scene::{self, FRAME, Field, STACKED_LIGHTS};
 use crate::drizzle::accumulator;
 use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
+use crate::drizzle::registered_pass::RegisteredPass;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
@@ -60,6 +61,7 @@ fn stage(c: &mut Criterion) {
                 DrizzleConfig::default()
                     .drizzle_images(
                         frames,
+                        &RegisteredPass::default(),
                         &IngestConfig::default(),
                         ProgressMonitor::unattended(),
                     )
@@ -97,7 +99,12 @@ fn end_to_end(c: &mut Criterion) {
             },
             |frames| {
                 config
-                    .drizzle_cfa_paths(frames, &ingest, ProgressMonitor::unattended())
+                    .drizzle_cfa_paths(
+                        frames,
+                        &RegisteredPass::default(),
+                        &ingest,
+                        ProgressMonitor::unattended(),
+                    )
                     .unwrap()
             },
             BatchSize::PerIteration,

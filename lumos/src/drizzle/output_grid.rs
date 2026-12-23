@@ -41,15 +41,16 @@ impl OutputGrid {
         self.size
     }
 
+    /// The reference frame, of `input`, in output pixels: `s·w` by `s·h`, which the grid's whole
+    /// pixels round up.
+    pub(crate) fn extent(self, input: USize2) -> DVec2 {
+        DVec2::new(input.width as f64, input.height as f64) * self.scale
+    }
+
     /// The map from reference pixels onto the grid: `o = s·p + (s − 1)/2`.
     pub(super) fn reference_map(self) -> Transform {
         let offset = (self.scale - 1.0) / 2.0;
         Transform::affine([self.scale, 0.0, offset, 0.0, self.scale, offset])
-    }
-
-    /// The reference point output pixel `output` lies at: the inverse of [`Self::reference_map`].
-    pub(crate) fn reference_point(self, output: DVec2) -> DVec2 {
-        (output - (self.scale - 1.0) / 2.0) / self.scale
     }
 }
 

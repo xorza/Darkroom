@@ -48,7 +48,6 @@ fn stats(noise: &[f32], quantization_sigma: Option<f32>, electrons: Option<f32>)
         medians: [0.5].into_iter().collect(),
         bg: noise.iter().copied().map(BgSplit::of_sigma).collect(),
         sky: noise.iter().map(|_| 0.5).collect(),
-        spread: None,
         quantization_sigma,
         electrons_per_unit: electrons,
     }
@@ -396,12 +395,12 @@ fn registered_confidence_divides_the_noise_and_leaves_the_weight() {
     let pixel = 12 * desc.width() + 12;
     let identity_confidence = measured.set.frames()[0]
         .quality
-        .confidence(0)
+        .confidence()
         .unwrap()
         .chunk(pixel..pixel + 1)[0];
     let half_pixel_confidence = measured.set.frames()[1]
         .quality
-        .confidence(0)
+        .confidence()
         .unwrap()
         .chunk(pixel..pixel + 1)[0];
     assert_eq!(identity_confidence, 1.0);
@@ -424,7 +423,8 @@ fn registered_confidence_divides_the_noise_and_leaves_the_weight() {
     let product = Combiner::checked(config)
         .unwrap()
         .reduce(&measured)
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     assert_eq!(
         product.weight.as_ref().unwrap().map.channel(0)[pixel],
         2.0 * base_weights[0]

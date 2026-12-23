@@ -136,6 +136,8 @@ fn rgb_product() -> StackProduct {
             }),
             drizzle: Some(DrizzleReport {
                 unconverged_points: 13,
+                masked_pixels: 24,
+                noise_correlation: Some(1.5),
             }),
         },
     }
@@ -419,7 +421,7 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(ProductRefusal::Version {
                 version: 5,
-                expected: 8,
+                expected: 9,
             }),
         ),
         (

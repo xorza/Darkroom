@@ -41,13 +41,8 @@ use crate::stack_product::fits::error::{ProductError, ProductRefusal};
 use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
 use common::USize2;
 
-/// 1: the report in the primary header, the quality planes in `CCDData`'s layout. 2: what the
-/// frame weights of the weight plane were, which a plane of inverse variances is scaled by. 3: the
-/// weights' kind only beside their plane, a full coverage a logical, and the report in groups, the
-/// calibration's and the drizzle's present for a run that had them. 4: the calibration group counts
-/// the settings it could not compare and the flats of another filter. 5: and the lights and the
-/// masters whose files name no color pattern.
-const PRODUCT_VERSION: i64 = 8;
+/// Raised with each change of the layout, or of what a keyword states.
+const PRODUCT_VERSION: i64 = 9;
 /// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 

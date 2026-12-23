@@ -1,6 +1,8 @@
 //! [`Combiner`]: the one combine every stack goes through.
 
+use crate::combine::combined::Combined;
 use crate::combine::error::StackError;
+use crate::combine::measured_set::frame_weights::FrameWeights;
 use crate::combine::measured_set::sample_noise::SampleNoise;
 use crate::combine::measured_set::{CombineRequest, MeasuredSet, quantization};
 use crate::combine::planned_combine::PlannedCombine;
@@ -10,7 +12,7 @@ use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stored_set::StoredSet;
 use crate::config_field::ConfigField;
 use crate::error::{Cancelled, InvalidConfigField};
-use crate::stack_product::StackProduct;
+use crate::stack_product::weight_plane::WeightKind;
 
 /// A [`StackConfig`] whose every parameter was checked, and the combine it asks for.
 #[derive(Debug, Clone, Copy)]
@@ -64,7 +66,7 @@ impl Combiner {
     ///
     /// The normalization or the weighting finds a frame it cannot measure, a rejection needs a gain
     /// a frame does not state, or the run was cancelled.
-    pub(crate) fn combine(&self, set: StoredSet) -> Result<StackProduct, StackError> {
+    pub(crate) fn combine(&self, set: StoredSet) -> Result<Combined, StackError> {
         let StackConfig {
             combine,
             weighting,
@@ -94,7 +96,7 @@ impl Combiner {
     /// As [`Self::combine`], but for the normalization's. The chunk walk of a cancelled run
     /// abandons the output between chunks, leaving zeros wherever it stopped; the error keeps that
     /// partial image from being mistaken for a stack.
-    pub(super) fn reduce(&self, set: &MeasuredSet) -> Result<StackProduct, StackError> {
+    pub(super) fn reduce(&self, set: &MeasuredSet) -> Result<Combined, StackError> {
         let StackConfig {
             combine,
             weighting,
@@ -153,7 +155,13 @@ impl Combiner {
 
         // Every reduction leaves here, so none can hand back a partial stack as a whole one.
         Cancelled::check(set.set.cancel())?;
-        Ok(set.finish_product(combined, quantization_sigma))
+        Ok(Combined {
+            product: set.finish_product(combined, quantization_sigma),
+            terms: set.terms(weights.as_ref()),
+            weight_kind: weights
+                .as_ref()
+                .map_or(WeightKind::Count, FrameWeights::kind),
+        })
     }
 }
 

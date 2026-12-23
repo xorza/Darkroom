@@ -56,7 +56,6 @@ impl SetFrame<'_> {
                 frame_count: idx + 1,
                 decode_slots: 1,
                 stage: StackingStage::Loading,
-                spreads: Spreads::Skipped,
             },
             &run,
         );

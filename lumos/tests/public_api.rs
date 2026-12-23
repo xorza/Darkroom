@@ -14,12 +14,13 @@ use lumos::{
     InvalidConfigField, LightOutcome, LinearImage, LinearModel, LoadCtx, MarkesteijnPasses,
     MasterRole, MatchIdxs, MeasurementConfig, MemoryReport, ModelChoice, Mosaic, Normalization,
     NullPolicy, ObservationHeader, Pedestal, ProgressMonitor, QualityFilterDiagnostics, QualityMap,
-    QualityPlanes, RansacConfig, Registrar, RegistrationCatalog, RegistrationConfig,
-    RegistrationError, RegistrationMatchingConfig, Rejection, Ringing, RunReport, SampleDomain,
-    ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN, SourceProvenance, StackConfig,
-    StackError, StackProduct, StarDetectionConfig, StarDetector, StarField, StarMatch, TrailGrowth,
-    Transform, TransformModel, TransformType, TriangleConfig, TrimConfig, UndeclaredCfa,
-    WarpConfig, WarpTransform, WeightKind, WeightPlane, Weighting, WinsorizedClipConfig,
+    QualityPlanes, RansacConfig, RegisteredPass, Registrar, RegistrationCatalog,
+    RegistrationConfig, RegistrationError, RegistrationMatchingConfig, Rejection, Ringing,
+    RunReport, SampleDomain, ScaleOrigin, SigmaClipConfig, SipConfig, SipOrder, SmallN,
+    SourceProvenance, StackConfig, StackError, StackProduct, StarDetectionConfig, StarDetector,
+    StarField, StarMatch, TrailGrowth, Transform, TransformModel, TransformType, TriangleConfig,
+    TrimConfig, UndeclaredCfa, WarpConfig, WarpTransform, WeightKind, WeightPlane, Weighting,
+    WinsorizedClipConfig,
 };
 
 #[test]
@@ -243,6 +244,7 @@ fn stacking_configuration_errors_are_available_from_the_crate_root() {
             "light.fits",
             WarpTransform::from(Transform::identity()),
         )],
+        &RegisteredPass::default(),
         &IngestConfig::default(),
         ProgressMonitor::unattended(),
     )

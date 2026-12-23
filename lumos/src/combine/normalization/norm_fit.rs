@@ -1,6 +1,5 @@
 //! [`NormFit`]: a set's frames, put on one photometric scale.
 
-use arrayvec::ArrayVec;
 use common::{CancelToken, Libm, PerWorker, par};
 use rayon::prelude::*;
 
@@ -9,18 +8,11 @@ use crate::combine::frame_read::slots::Slots;
 use crate::combine::normalization::Normalization;
 use crate::combine::normalization::fit_scratch::FitScratch;
 use crate::combine::normalization::fit_side::FitSide;
-use crate::combine::normalization::pair_fit::{self, Fitted, PairFit, SlotEstimate};
+use crate::combine::normalization::pair_fit::{Fitted, PairFit};
 use crate::error::Cancelled;
 use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
-use crate::frame::frame_stats::SlotSpread;
 use crate::frame_store::stored_frame::StoredFrame;
 use crate::image::metadata::sample_domain::DomainMap;
-use crate::math::statistics::MEDIAN_ERROR;
-use crate::math::statistics::subsample::MAX_STATISTIC_SAMPLES;
-
-/// The relative variance of a `1.4826·MAD` estimate of σ per `1/n`: the standard deviation's
-/// `1/2` over the MAD's 36.75% efficiency, for a normal sample.
-const MAD_SIGMA_VARIANCE: f64 = 1.3605;
 
 /// A set whose frames are measured in `slots` against frame `reference`, which each of them
 /// overlaps where any two do: a registered set's reference, or the first of a set nothing moved.
@@ -63,7 +55,6 @@ impl NormFit<'_> {
                 }));
         };
         Cancelled::check(self.cancel)?;
-        let per_channel = self.frames.iter().any(|frame| frame.quality.per_channel());
         let stored: Option<Vec<FrameNorm>> =
             self.frames.iter().map(|frame| frame.norm.clone()).collect();
         debug_assert!(
@@ -72,7 +63,6 @@ impl NormFit<'_> {
         );
         let mut norms = match stored {
             Some(stored) => stored,
-            None if per_channel => choose_per_channel(self.pairwise(kind)?, self.per_frame(kind))?,
             None => self.fitted(kind)?,
         };
         let scale = rebase_on_least_noisy(&mut norms, self.frames);
@@ -95,208 +85,28 @@ impl NormFit<'_> {
         Ok(Some(norms))
     }
 
-    /// Each frame's norm against the reference, over the pixels the two share.
+    /// Each frame's norm against the reference, over the pixels the two share, a frame a job.
     fn fitted(self, kind: Fitted) -> Result<Vec<FrameNorm>, StackError> {
-        self.each_pair(
-            FrameNorm::identity(self.slots.count()),
-            |frame, reference, scratch| self.pair(frame, reference, kind).fit(scratch),
-        )
-    }
-
-    /// Each frame of a set gathered in each channel by its own rule — a mosaic drizzled into the
-    /// channels of its colors — against the reference; `None` for one that shares no pixel of some
-    /// channel with it.
-    ///
-    /// The pixels every frame reached are no domain for these: each frame's drops reach a color at
-    /// only part of the grid (at scale 2 and pixfrac 1, a Bayer red at 9 output pixels of 16), so
-    /// their intersection thins out with every frame added. A pair keeps as many as two frames
-    /// share. Above scale 1 a pair can still share none: two frames a photosite apart put one's red
-    /// where the other's green fell.
-    fn pairwise(self, kind: Fitted) -> Result<Vec<Option<ArrayVec<SlotEstimate, 3>>>, StackError> {
-        let own = (0..self.slots.count())
-            .map(|_| SlotEstimate::EXACT_IDENTITY)
-            .collect();
-        self.each_pair(Some(own), |frame, reference, scratch| {
-            match self.pair(frame, reference, kind).estimates(scratch) {
-                Ok(estimates) => Ok(Some(estimates)),
-                Err(StackError::NoCommonCoverage { .. }) => Ok(None),
-                Err(error) => Err(error),
-            }
-        })
-    }
-
-    const fn pair<'a>(
-        &'a self,
-        frame: &'a FitSide<'a>,
-        reference: &'a FitSide<'a>,
-        kind: Fitted,
-    ) -> PairFit<'a> {
-        PairFit {
-            frame,
-            reference,
-            stars: None,
-            desc: self.frames[0].image.desc,
-            slots: self.slots,
-            kind,
-            cancel: self.cancel,
-        }
-    }
-
-    /// `fit` of each frame against the reference, a frame a job, in order; the reference's own is
-    /// `own`.
-    fn each_pair<T: Clone + Send + Sync>(
-        self,
-        own: T,
-        fit: impl Fn(&FitSide<'_>, &FitSide<'_>, &mut FitScratch) -> Result<T, StackError> + Sync,
-    ) -> Result<Vec<T>, StackError> {
         let reference = FitSide::of_stored(self.frames, self.reference);
         let scratches = PerWorker::new(FitScratch::default);
         par::into_iter(0..self.frames.len())
             .map(|idx| {
                 if idx == self.reference {
-                    return Ok(own.clone());
+                    return Ok(FrameNorm::identity(self.slots.count()));
                 }
-                let frame = FitSide::of_stored(self.frames, idx);
-                fit(&frame, &reference, &mut scratches.get())
+                PairFit {
+                    frame: &FitSide::of_stored(self.frames, idx),
+                    reference: &reference,
+                    stars: None,
+                    desc: self.frames[0].image.desc,
+                    slots: self.slots,
+                    kind,
+                    cancel: self.cancel,
+                }
+                .fit(&mut scratches.get())
             })
             .collect()
     }
-
-    /// The norms of frames gathered in each channel by their own rule, measured one by one from the
-    /// statistics each source was measured with, as Siril's default normalization and PixInsight's
-    /// measure each frame: no pixel is paired, so no pair of frames has to share one.
-    ///
-    /// A slot's location is its source median. Its scale is its robust spread with the white noise
-    /// taken out, `√(spread² − σ²)`: the signal's own spread, which a frame's transparency scales,
-    /// where the spread alone would read a noisier frame as a brighter one. Subtracting variances
-    /// is exact for independent Gaussian parts and an approximation otherwise; `σ` is the noise
-    /// where no flat amplified it, so on a vignetted frame a little noise is left in, alike in
-    /// every frame of one setup. `Global` takes the gain as the reference's scale over the frame's
-    /// and puts the medians on each other; `Multiplicative` takes the ratio of the medians.
-    ///
-    /// A slot whose `spread² − σ²` does not clear [`SIGNAL_SIGNIFICANCE`] standard errors of its
-    /// own estimate holds no signal to scale by: on pure noise the difference scatters about zero.
-    ///
-    /// Each estimate carries its gain's relative standard error, the reference's and the frame's
-    /// added in quadrature: for `Global` each scale's, half the relative error of `spread² − σ²`;
-    /// for `Multiplicative` each median's, `√(π/2)·spread/√n` (the spread, not the noise, since two
-    /// frames measured over different pixels differ by their structure too). A frame measured
-    /// without its spread has no error to state, an infinite one.
-    ///
-    /// # Errors
-    /// [`StackError::NoSignalScale`] for a `Global` slot without a significant signal spread, and
-    /// as [`pair_fit::median_ratio`] for `Multiplicative`.
-    fn per_frame(self, kind: Fitted) -> Result<Vec<ArrayVec<SlotEstimate, 3>>, StackError> {
-        let frames = self.frames;
-        let reference = self.reference;
-        let medians: Vec<ArrayVec<f32, 3>> = frames
-            .iter()
-            .map(|frame| frame.admitted.stats.medians.clone())
-            .collect();
-        let spread = |idx: usize, slot: usize| {
-            frames[idx]
-                .admitted
-                .stats
-                .spread
-                .as_ref()
-                .map(|spread| spread[slot])
-        };
-        let scale = |idx: usize, slot: usize| -> Result<MeasuredScale, StackError> {
-            let stats = &frames[idx].admitted.stats;
-            let spread = spread(idx, slot)
-                .expect("a frame gathered per channel was measured with its spread");
-            let noise = stats.slot_noise(slot);
-            let signal = f64::from(spread.sigma).libm_powi(2) - f64::from(noise).libm_powi(2);
-            if signal > SIGNAL_SIGNIFICANCE * spread_variance_error(spread, noise) {
-                Ok(MeasuredScale {
-                    scale: signal.sqrt(),
-                    relative_error: signal_variance_error(spread, noise) / (2.0 * signal),
-                })
-            } else {
-                Err(StackError::NoSignalScale {
-                    idx,
-                    slot,
-                    spread: spread.sigma,
-                    noise,
-                })
-            }
-        };
-        let median_error = |idx: usize, slot: usize| {
-            spread(idx, slot).map_or(f64::INFINITY, |spread| {
-                MEDIAN_ERROR * f64::from(spread.sigma)
-                    / (spread.samples.max(1) as f64).sqrt()
-                    / f64::from(medians[idx][slot])
-            })
-        };
-        frames
-            .iter()
-            .enumerate()
-            .map(|(idx, frame)| {
-                (0..frame.admitted.stats.medians.len())
-                    .map(|slot| {
-                        if idx == reference {
-                            return Ok(SlotEstimate::EXACT_IDENTITY);
-                        }
-                        match kind {
-                            Fitted::Global => {
-                                let (ours, theirs) = (scale(idx, slot)?, scale(reference, slot)?);
-                                let gain = (theirs.scale / ours.scale) as f32;
-                                Ok(SlotEstimate {
-                                    norm: SlotNorm::constant(
-                                        gain,
-                                        medians[reference][slot] - medians[idx][slot] * gain,
-                                    ),
-                                    source: GainSource::Pixels,
-                                    relative_error: ours
-                                        .relative_error
-                                        .libm_hypot(theirs.relative_error),
-                                })
-                            }
-                            Fitted::Multiplicative => Ok(SlotEstimate {
-                                source: GainSource::Medians,
-                                norm: pair_fit::median_ratio(
-                                    (idx, medians[idx][slot]),
-                                    (reference, medians[reference][slot]),
-                                    slot,
-                                )?,
-                                relative_error: median_error(idx, slot)
-                                    .libm_hypot(median_error(reference, slot)),
-                            }),
-                        }
-                    })
-                    .collect()
-            })
-            .collect()
-    }
-}
-
-/// The norms of frames gathered per channel: the pairwise ones when every pair shares pixels and
-/// each pair's gain is no less precise than the per-frame estimate of the same frame and slot; the
-/// per-frame ones otherwise, for every frame. The per-frame estimator also carries a bias its error
-/// does not state — two frames measured over different pixels — so a tie goes to the pairs.
-///
-/// # Errors
-/// The per-frame estimator's, when the pairs do not stand.
-fn choose_per_channel(
-    pairwise: Vec<Option<ArrayVec<SlotEstimate, 3>>>,
-    per_frame: Result<Vec<ArrayVec<SlotEstimate, 3>>, StackError>,
-) -> Result<Vec<FrameNorm>, StackError> {
-    let shared: Option<Vec<ArrayVec<SlotEstimate, 3>>> = pairwise.into_iter().collect();
-    let pairs = shared.filter(|pairs| {
-        per_frame.as_ref().map_or(true, |per_frame| {
-            pairs
-                .iter()
-                .flatten()
-                .zip(per_frame.iter().flatten())
-                .all(|(pair, single)| pair.relative_error <= single.relative_error)
-        })
-    });
-    tracing::debug!(pairwise = pairs.is_some(), "Chose the per-channel norms");
-    Ok(pairs
-        .map_or(per_frame, Ok)?
-        .into_iter()
-        .map(|slots| SlotEstimate::frame_norm(&slots))
-        .collect())
 }
 
 /// The map that expresses each frame in the domain of the first frame declaring one; the identity
@@ -357,43 +167,4 @@ fn rebase_on_least_noisy(norms: &mut [FrameNorm], frames: &[StoredFrame]) -> usi
         }
     }
     scale
-}
-
-/// A slot's signal scale, `√(spread² − σ²)`, and its relative standard error.
-#[derive(Debug, Clone, Copy)]
-struct MeasuredScale {
-    scale: f64,
-    relative_error: f64,
-}
-
-/// Standard errors of its own estimate that a slot's `spread² − σ²` has to clear to count as
-/// signal: at 3, pure Gaussian noise passes once in about 740 slots, and that one is still refused
-/// loud enough to name, as no other wrong gain would be.
-const SIGNAL_SIGNIFICANCE: f64 = 3.0;
-
-/// The standard error of `spread² − σ²` on pure Gaussian noise of σ `noise`: each side a
-/// `1.4826·MAD` estimate of σ, whose variance is `σ²/(2n)` over its 36.75% efficiency against the
-/// standard deviation, `1.3605·σ²/n`, so `5.442·σ⁴/n` for its square. The spread takes `n` from its
-/// own count; the white noise from pairs of photosites on rows thinned to
-/// [`MAX_STATISTIC_SAMPLES`] per color, taken here as the smaller of that and the spread's count.
-fn spread_variance_error(spread: SlotSpread, noise: f32) -> f64 {
-    squared_spreads_error(noise, spread, noise)
-}
-
-/// The standard error of `spread² − σ²` where the spread holds signal as well: each square's
-/// relative variance `4 · 1.3605/n` at its own size, `σ_spread⁴` and `σ⁴`, the counts as
-/// [`spread_variance_error`] takes them.
-fn signal_variance_error(spread: SlotSpread, noise: f32) -> f64 {
-    squared_spreads_error(spread.sigma, spread, noise)
-}
-
-/// The standard error of `spread² − noise²` for a spread of size `spread_sigma` over
-/// `spread.samples` and a noise over the thinned pairs.
-fn squared_spreads_error(spread_sigma: f32, spread: SlotSpread, noise: f32) -> f64 {
-    let spread_samples = spread.samples.max(1) as f64;
-    let noise_samples = spread.samples.clamp(1, MAX_STATISTIC_SAMPLES) as f64;
-    (4.0 * MAD_SIGMA_VARIANCE
-        * (f64::from(spread_sigma).libm_powi(4) / spread_samples
-            + f64::from(noise).libm_powi(4) / noise_samples))
-        .sqrt()
 }

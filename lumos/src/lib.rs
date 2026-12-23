@@ -226,10 +226,12 @@ pub use calibration::master_build::MastersConfig;
 pub use calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
 pub use calibration::master_role::MasterRole;
 
+pub use drizzle::blot_rejection::{BlotBand, BlotRejection};
 pub use drizzle::drizzle_config::DrizzleConfig;
 pub use drizzle::drizzle_frame::DrizzleFrame;
 pub use drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
 pub use drizzle::error::DrizzleError;
+pub use drizzle::registered_pass::RegisteredPass;
 
 pub use pipeline::align_stack_config::AlignStackConfig;
 pub use pipeline::align_stack_result::{AlignStackResult, LightOutcome};

@@ -10,7 +10,7 @@ use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::{CaptureConditions, SensorSetting};
 use crate::frame::frame_facts::FrameFacts;
 use crate::frame::frame_quality::FrameQuality;
-use crate::frame::frame_stats::{FrameStats, SlotSpread};
+use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::decode_cache::cache_key::CacheKey;
 use crate::frame_store::decode_cache::frame_spill::{
     Commit, FrameSpill, KeptGain, PlaneDigests, SIDECAR_PIN,
@@ -53,15 +53,6 @@ fn stats(channels: &[(f32, f32)], quantization_sigma: Option<f32>) -> Admitted {
             .map(BgSplit::of_sigma)
             .collect(),
         sky: channels.iter().map(|&(median, _)| median).collect(),
-        spread: Some(
-            channels
-                .iter()
-                .map(|&(_, mad)| SlotSpread {
-                    sigma: 2.0 * mad,
-                    samples: 4096,
-                })
-                .collect(),
-        ),
         quantization_sigma,
         electrons_per_unit: Some(2.5),
     };

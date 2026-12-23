@@ -56,17 +56,9 @@ impl FrameCheck<'_> {
                 coverage,
                 confidence,
             } => self.quality_pair(
-                FramePlane::Coverage,
                 coverage.chunk(0..pixel_count),
                 confidence.chunk(0..pixel_count),
             ),
-            FrameQuality::Drizzled { drops } => drops.iter().try_for_each(|drops| {
-                self.quality_pair(
-                    FramePlane::DropWeight,
-                    drops.weight.chunk(0..pixel_count),
-                    drops.confidence.chunk(0..pixel_count),
-                )
-            }),
             FrameQuality::None | FrameQuality::Mask { .. } => Ok(()),
         }
     }
@@ -79,49 +71,46 @@ impl FrameCheck<'_> {
         self.sample_channels(channels.iter().map(|plane| plane.chunk(0..pixel_count)))
     }
 
-    /// A frame-quality pair: the `support` plane, a warp's coverage or a drizzle's drop weight,
-    /// and its confidence, each in its own range, and agreeing on where the frame has support.
+    /// A frame-quality pair: a warp's coverage and its confidence, each in its own range, and
+    /// agreeing on where the frame has support.
     ///
-    /// That agreement, `support == 0` exactly where `confidence == 0` (the invariant
+    /// That agreement, `coverage == 0` exactly where `confidence == 0` (the invariant
     /// [`FrameQuality`] documents), lets the combine gate a sample on support and divide its noise
-    /// by a positive confidence. This
-    /// is where caller-supplied and spilled planes are held to it, in one walk over the pair.
-    fn quality_pair(
-        self,
-        kind: FramePlane,
-        support: &[f32],
-        confidence: &[f32],
-    ) -> Result<(), AdmissionError> {
+    /// by a positive confidence. This is where caller-supplied and spilled planes are held to it,
+    /// in one walk over the pair.
+    fn quality_pair(self, coverage: &[f32], confidence: &[f32]) -> Result<(), AdmissionError> {
         debug_assert_eq!(
-            support.len(),
+            coverage.len(),
             confidence.len(),
             "frame quality planes are validated for geometry before their values"
         );
         let idx = self.idx;
-        for (chunk, (support, confidence)) in support
+        for (chunk, (coverage, confidence)) in coverage
             .chunks(CancelToken::POLL_CHUNK)
             .zip(confidence.chunks(CancelToken::POLL_CHUNK))
             .enumerate()
         {
             Cancelled::check(self.cancel)?;
             let pixel = |offset| chunk * CancelToken::POLL_CHUNK + offset;
-            for (offset, (&support, &confidence)) in support.iter().zip(confidence).enumerate() {
-                for (kind, value) in [(kind, support), (FramePlane::Confidence, confidence)] {
-                    if !kind.accepts(value) {
+            for (offset, (&coverage, &confidence)) in coverage.iter().zip(confidence).enumerate() {
+                for (plane, value) in [
+                    (FramePlane::Coverage, coverage),
+                    (FramePlane::Confidence, confidence),
+                ] {
+                    if !plane.accepts(value) {
                         return Err(AdmissionError::InvalidQualityPlaneValue {
                             idx,
-                            plane: kind,
+                            plane,
                             pixel: pixel(offset),
                             value,
                         });
                     }
                 }
-                if (support > 0.0) != (confidence > 0.0) {
+                if (coverage > 0.0) != (confidence > 0.0) {
                     return Err(AdmissionError::FrameQualityPairMismatch {
                         idx,
                         pixel: pixel(offset),
-                        plane: kind,
-                        support,
+                        coverage,
                         confidence,
                     });
                 }
@@ -141,14 +130,6 @@ impl FrameCheck<'_> {
                 expected: desc.channel_count(),
                 actual: frame.image.channels.len(),
             });
-        }
-        if let FrameQuality::Drizzled { drops } = &frame.quality {
-            assert!(
-                drops.len() == 1 || drops.len() == desc.channel_count(),
-                "a drizzled frame's drops are shared or one per channel, not {} for {}",
-                drops.len(),
-                desc.channel_count()
-            );
         }
         let expected = desc.pixel_count();
         let planes = frame

@@ -7,8 +7,8 @@
 //! detected before any registers, or, for lights on disk against a named reference, each light
 //! through all of it in one pass. Either chooses a memory tier
 //! ([`StorageTier`](crate::frame_store::storage_tier::StorageTier)) first; an all-RAM run and a
-//! memory-bounded one differ in where a [`pipeline_frame::PipelineFrame`] lives, not in which code
-//! executes.
+//! memory-bounded one differ in where a [`ParkedImage`](crate::ingest::parked_image::ParkedImage)
+//! lives, not in which code executes.
 //!
 //! [`AlignStackConfig::align_stack_images`]: align_stack_config::AlignStackConfig::align_stack_images
 //! [`AlignStackConfig::align_stack_paths`]: align_stack_config::AlignStackConfig::align_stack_paths
@@ -29,7 +29,6 @@ mod light_shape;
 mod light_source;
 mod light_worker;
 mod mosaic_preparation;
-mod pipeline_frame;
 mod prepared_light;
 pub(crate) mod reference;
 mod registered_set;

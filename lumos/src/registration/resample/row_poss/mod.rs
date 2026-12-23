@@ -6,6 +6,7 @@ use crate::math::dmat3::DMat3;
 use crate::registration::resample::source_pos::SourcePos;
 use crate::registration::transform::TransformType;
 use crate::registration::warp_transform::WarpTransform;
+use crate::registration::warp_transform::inverse_warp::InverseWarp;
 use common::USize2;
 
 /// The source position of every pixel of one output row, evaluated once and read by every channel
@@ -60,6 +61,15 @@ impl RowPoss {
                 )
             }));
         }
+    }
+
+    /// Fill with where row `y` of a frame lies on a `source`-sized image `inverse` takes it to.
+    pub(super) fn fill_inverse(&mut self, y: usize, inverse: &InverseWarp, source: USize2) {
+        self.poss.clear();
+        self.poss.extend((0..source.width).map(|x| {
+            let p = inverse.pos(DVec2::new(x as f64, y as f64))?;
+            SourcePos::within(p, source)
+        }));
     }
 
     pub(super) fn poss(&self) -> &[Option<SourcePos>] {

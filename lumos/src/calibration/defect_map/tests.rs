@@ -230,7 +230,8 @@ fn cfa_stack_propagates_raw_quantization_into_hot_detection() {
         .begin(frame_count)
         .unwrap()
         .combine(StoredSet::from_images(images))
-        .unwrap();
+        .unwrap()
+        .product;
     assert_eq!(
         product.image.metadata.derived.quantization_sigma(),
         Some(master_sigma),

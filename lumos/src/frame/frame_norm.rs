@@ -2,6 +2,7 @@
 
 use arrayvec::ArrayVec;
 use common::USize2;
+use glam::DVec2;
 
 use crate::image::metadata::sample_domain::DomainMap;
 
@@ -33,6 +34,32 @@ impl RowNorm {
     pub(crate) const fn apply(&self, sample: f32, x: f32) -> f32 {
         let [c0, c1, c2] = self.background;
         sample * self.gain + (c0 + x * (c1 + x * c2))
+    }
+}
+
+/// A norm anywhere on the output: `gain·sample + background(pos)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PointNorm {
+    pub(crate) gain: f32,
+    /// The coefficients of `1, u, v, u², uv, v²`, as [`BackgroundMatch::Quadratic`] has them.
+    terms: [f64; 6],
+    /// From pixels to `u` and `v`: `p·scale + first`.
+    scale: DVec2,
+    first: DVec2,
+}
+
+impl PointNorm {
+    /// `sample` of the frame at `pos` of the output, a pixel's centre at its indices.
+    #[inline(always)]
+    pub(crate) fn apply(&self, sample: f32, pos: DVec2) -> f32 {
+        sample * self.gain + self.background(pos)
+    }
+
+    #[inline(always)]
+    pub(crate) fn background(&self, pos: DVec2) -> f32 {
+        let [level, du, dv, uu, uv, vv] = self.terms;
+        let DVec2 { x: u, y: v } = pos * self.scale + self.first;
+        (level + u * (du + uu * u) + v * (dv + uv * u + vv * v)) as f32
     }
 }
 
@@ -98,6 +125,21 @@ impl SlotNorm {
         RowNorm {
             gain: self.gain,
             background: self.background.row(y, size),
+        }
+    }
+
+    /// The norm over an output `extent` pixels wide and high, not whole ones where a drizzle's
+    /// scale is none.
+    pub(crate) fn over(self, extent: DVec2) -> PointNorm {
+        let scale = extent.recip();
+        PointNorm {
+            gain: self.gain,
+            terms: match self.background {
+                BackgroundMatch::Constant(offset) => [f64::from(offset), 0.0, 0.0, 0.0, 0.0, 0.0],
+                BackgroundMatch::Quadratic(terms) => terms.map(f64::from),
+            },
+            scale,
+            first: 0.5 * scale - 0.5,
         }
     }
 
@@ -169,6 +211,7 @@ impl FrameNorm {
 #[cfg(test)]
 mod tests {
     use common::USize2;
+    use glam::DVec2;
 
     use crate::frame::frame_norm::{BackgroundMatch, SlotNorm};
     use crate::image::metadata::sample_domain::DomainMap;
@@ -177,7 +220,7 @@ mod tests {
     /// `u = (x − 1.5)/4` and `v = (y − 0.5)/2`: the terms (1, 2, 3, 4, 5, 6) at `x` = 3, `y` = 1
     /// are `1 + 2·0.375 + 3·0.25 + 4·0.140625 + 5·0.09375 + 6·0.0625` = 3.90625, and at `x` = 0,
     /// `y` = 0 `1 − 0.75 − 0.75 + 0.5625 + 0.46875 + 0.375` = 0.90625. A constant is the same
-    /// everywhere, and the gain multiplies the sample alone.
+    /// everywhere, and the gain multiplies the sample alone. A norm read at a point is the row's.
     #[test]
     fn a_row_holds_its_background() {
         let size = USize2::new(4, 2);
@@ -188,9 +231,16 @@ mod tests {
         assert_eq!(norm.row(1, size).apply(0.0, 3.0), 3.90625);
         assert_eq!(norm.row(0, size).apply(0.0, 0.0), 0.90625);
         assert_eq!(norm.row(1, size).apply(10.0, 3.0), 23.90625);
+        let extent = DVec2::new(4.0, 2.0);
+        let point = norm.over(extent);
+        assert_eq!(point.apply(0.0, DVec2::new(3.0, 1.0)), 3.90625);
+        assert_eq!(point.apply(0.0, DVec2::new(0.0, 0.0)), 0.90625);
+        assert_eq!(point.apply(10.0, DVec2::new(3.0, 1.0)), 23.90625);
         let flat = SlotNorm::constant(2.0, 0.5);
         for (x, y) in [(0.0, 0), (3.0, 1)] {
             assert_eq!(flat.row(y, size).apply(10.0, x), 20.5);
+            let pos = DVec2::new(f64::from(x), y as f64);
+            assert_eq!(flat.over(extent).apply(10.0, pos), 20.5);
         }
     }
 

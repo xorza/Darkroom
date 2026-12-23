@@ -156,7 +156,6 @@ impl LightShape {
             desc,
             layout: StoredLayout::warped(desc),
             slots: Slots::new(None, desc.channel_count()),
-            coverage_planes: 1,
             workers,
         }
     }

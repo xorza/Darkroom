@@ -107,17 +107,15 @@ pub enum AdmissionError {
     },
 
     /// The two frame-quality planes disagree about whether the frame has support at a pixel. The
-    /// combine gates on support (`plane`, the coverage or the drop weight) and divides the noise
-    /// by confidence, so a pixel supported at zero confidence would have no finite noise and one
+    /// combine gates on coverage and divides the noise by confidence, so a pixel supported at zero confidence would have no finite noise and one
     /// confident at zero support would be dropped despite having data.
     #[error(
-        "frame {idx} has {plane} {support} with confidence {confidence} at pixel {pixel}: a pixel has support and confidence together or neither"
+        "frame {idx} has coverage {coverage} with confidence {confidence} at pixel {pixel}: a pixel has support and confidence together or neither"
     )]
     FrameQualityPairMismatch {
         idx: usize,
         pixel: usize,
-        plane: FramePlane,
-        support: f32,
+        coverage: f32,
         confidence: f32,
     },
 
@@ -212,14 +210,12 @@ impl AdmissionError {
             Self::FrameQualityPairMismatch {
                 idx,
                 pixel,
-                plane,
-                support,
+                coverage,
                 confidence,
             } => Self::FrameQualityPairMismatch {
                 idx: inputs[idx],
                 pixel,
-                plane,
-                support,
+                coverage,
                 confidence,
             },
             Self::Cancelled => Self::Cancelled,

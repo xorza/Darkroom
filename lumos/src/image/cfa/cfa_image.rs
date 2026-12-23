@@ -48,31 +48,6 @@ impl Frame<MosaicPlane> {
         fits::cfa::save(path.as_ref(), self)
     }
 
-    /// OR `flags` into every pixel whose row-major index satisfies `holds`, creating the flag
-    /// plane when needed.
-    pub(crate) fn add_flags_where(
-        &mut self,
-        flags: QualityFlags,
-        holds: impl Fn(usize) -> bool + Sync,
-    ) {
-        let size = self.size();
-        match &mut self.flags {
-            Some(existing) => {
-                debug_assert_eq!(existing.size(), size, "flags for another geometry");
-                existing.or_where(flags, holds);
-            }
-            None => {
-                self.flags = PixelFlags::from_fn(size, |idx| {
-                    if holds(idx) {
-                        flags
-                    } else {
-                        QualityFlags::default()
-                    }
-                });
-            }
-        }
-    }
-
     /// OR `flags` into the pixels at `idxs`, creating the flag plane when needed.
     pub(crate) fn add_flags_at(&mut self, flags: QualityFlags, idxs: &[usize]) {
         let size = self.size();

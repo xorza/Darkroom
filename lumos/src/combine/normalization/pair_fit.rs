@@ -14,7 +14,6 @@ use crate::combine::normalization::star_gain::StarGain;
 use crate::error::Cancelled;
 use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
 use crate::frame_store::stratified_samples::StratifiedSamples;
-use crate::math::statistics::MEDIAN_ERROR;
 use crate::math::statistics::median_mad::MedianMad;
 
 /// Pairs further than this many σ above their median on both sides carry the lever arm the gain
@@ -44,40 +43,17 @@ impl Fitted {
     }
 }
 
-/// One slot's norm and its gain's relative standard error, infinite for a gain nothing measured.
+/// One slot's norm, and what its gain was measured on.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct SlotEstimate {
-    pub(super) norm: SlotNorm,
-    pub(super) relative_error: f64,
-    pub(super) source: GainSource,
+struct SlotEstimate {
+    norm: SlotNorm,
+    source: GainSource,
 }
 
-impl SlotEstimate {
-    /// The reference's own norm, which no estimate makes.
-    pub(super) const EXACT_IDENTITY: Self = Self {
-        norm: SlotNorm::IDENTITY,
-        relative_error: 0.0,
-        source: GainSource::Stated,
-    };
-
-    /// The norm of a frame of these slots, which states the weakest source any of them has.
-    pub(super) fn frame_norm(slots: &[Self]) -> FrameNorm {
-        FrameNorm {
-            slots: slots.iter().map(|estimate| estimate.norm).collect(),
-            source: slots
-                .iter()
-                .map(|estimate| estimate.source)
-                .max()
-                .expect("a frame has a slot"),
-        }
-    }
-}
-
-/// A gain, its relative standard error, and what it was measured on.
+/// A gain, and what it was measured on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct MeasuredGain {
     gain: f32,
-    relative_error: f64,
     source: GainSource,
 }
 
@@ -99,36 +75,25 @@ pub(crate) struct PairFit<'a> {
 }
 
 impl PairFit<'_> {
-    pub(crate) fn fit(&self, scratch: &mut FitScratch) -> Result<FrameNorm, StackError> {
-        Ok(SlotEstimate::frame_norm(&self.estimates(scratch)?))
-    }
-
-    /// Each slot's norm and its gain's error.
+    /// The frame's norm, a slot at a time, which states the weakest source any of them has.
     ///
     /// Where both frames cover every pixel, a slot's median is the one its source was measured
     /// with, and its samples are spread over the whole slot; otherwise both are measured over the
-    /// pixels the two share. A frame gathered in each channel by its own rule shares other pixels
-    /// in each. A global fit takes its gain from the stars where it has them, and puts the frame's
-    /// background on the reference's by a [`BackgroundFit`](super::background_fit::BackgroundFit), or by the two medians where the shared
-    /// pixels are too few for one.
+    /// pixels the two share. A global fit takes its gain from the stars where it has them, and puts
+    /// the frame's background on the reference's by a
+    /// [`BackgroundFit`](super::background_fit::BackgroundFit), or by the two medians where the
+    /// shared pixels are too few for one.
     ///
     /// # Errors
     /// [`StackError::NoCommonCoverage`] when the two share no pixel of a slot, and
     /// [`StackError::NonPositiveMedian`] for a ratio of medians one of which is not positive.
-    pub(super) fn estimates(
-        &self,
-        scratch: &mut FitScratch,
-    ) -> Result<ArrayVec<SlotEstimate, 3>, StackError> {
+    pub(crate) fn fit(&self, scratch: &mut FitScratch) -> Result<FrameNorm, StackError> {
         let qualities = [&self.frame.planes.quality, &self.reference.planes.quality];
-        let per_channel = qualities.iter().any(|quality| quality.per_channel());
         let gated = qualities.iter().any(|quality| !quality.is_none());
-        let shared = (gated && !per_channel)
-            .then(|| self.common_domain(0))
-            .transpose()?;
-        (0..self.slots.count())
+        let shared = gated.then(|| self.common_domain()).transpose()?;
+        let slots: ArrayVec<SlotEstimate, 3> = (0..self.slots.count())
             .map(|slot| {
                 let own = match (&shared, self.slots.mosaic()) {
-                    _ if per_channel => Some(self.common_domain(self.slots.channel(slot))?),
                     (Some(shared), Some(mosaic)) => Some(
                         shared
                             .restricted(
@@ -142,16 +107,20 @@ impl PairFit<'_> {
                 };
                 self.estimate(slot, own.as_ref().or(shared.as_ref()), scratch)
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        Ok(FrameNorm {
+            slots: slots.iter().map(|estimate| estimate.norm).collect(),
+            source: slots
+                .iter()
+                .map(|estimate| estimate.source)
+                .max()
+                .expect("a frame has a slot"),
+        })
     }
 
-    fn common_domain(&self, channel: usize) -> Result<CommonDomain, StackError> {
-        CommonDomain::build(
-            [&self.frame.planes, &self.reference.planes],
-            channel,
-            self.cancel,
-        )?
-        .ok_or_else(|| self.nothing_shared())
+    fn common_domain(&self) -> Result<CommonDomain, StackError> {
+        CommonDomain::build([&self.frame.planes, &self.reference.planes], self.cancel)?
+            .ok_or_else(|| self.nothing_shared())
     }
 
     const fn nothing_shared(&self) -> StackError {
@@ -204,12 +173,11 @@ impl PairFit<'_> {
                     };
                 samples_of(self.frame, frame)?;
                 samples_of(self.reference, reference)?;
-                let MeasuredGain {
-                    gain,
-                    relative_error,
-                    source,
-                } = match self.stars {
-                    Some(stars) => stars[slot].into(),
+                let MeasuredGain { gain, source } = match self.stars {
+                    Some(stars) => MeasuredGain {
+                        gain: stars[slot].gain,
+                        source: GainSource::Stars,
+                    },
                     None => lever_gain(frame, reference, work, self.cancel)?,
                 };
                 let differences = frame
@@ -224,7 +192,6 @@ impl PairFit<'_> {
                 };
                 Ok(SlotEstimate {
                     norm: SlotNorm { gain, background },
-                    relative_error,
                     source,
                 })
             }
@@ -235,23 +202,8 @@ impl PairFit<'_> {
                     (self.reference.idx, median_of(self.reference)?),
                     slot,
                 )?,
-                relative_error: 0.0,
                 source: GainSource::Medians,
             }),
-        }
-    }
-}
-
-impl From<StarGain> for MeasuredGain {
-    fn from(stars: StarGain) -> Self {
-        let StarGain {
-            gain,
-            relative_error,
-        } = stars;
-        Self {
-            gain,
-            relative_error,
-            source: GainSource::Stars,
         }
     }
 }
@@ -262,7 +214,7 @@ impl From<StarGain> for MeasuredGain {
 /// # Errors
 /// [`StackError::NonPositiveMedian`] when a median is not positive: a ratio to it scales nothing,
 /// and unit gain in its place would combine the frame at a scale no one measured.
-pub(super) fn median_ratio(
+fn median_ratio(
     (idx, median): (usize, f32),
     (reference, reference_median): (usize, f32),
     slot: usize,
@@ -280,8 +232,8 @@ pub(super) fn median_ratio(
 }
 
 /// The gain carrying `frame` onto `reference`, samples at the same pixels: the median ratio
-/// `(y − m_y)/(x − m_x)` over the pairs bright on both sides, or 1 with an infinite error when
-/// there are fewer than [`MIN_LEVER_PAIRS`]. `work` holds each side's copy and the ratios in turn.
+/// `(y − m_y)/(x − m_x)` over the pairs bright on both sides, or 1 when there are
+/// fewer than [`MIN_LEVER_PAIRS`]. `work` holds each side's copy and the ratios in turn.
 ///
 /// The ratio is one star's own, so neither the sky's noise nor a frame's share of stars enters it,
 /// and a saturated or variable star, a trail or a mis-registered corner moves the median by its
@@ -311,16 +263,12 @@ fn lever_gain(
     if work.len() < MIN_LEVER_PAIRS {
         return Ok(MeasuredGain {
             gain: 1.0,
-            relative_error: f64::INFINITY,
             source: GainSource::Assumed,
         });
     }
     let ratios = MedianMad::of_mut(work);
     Ok(MeasuredGain {
         gain: ratios.median,
-        relative_error: MEDIAN_ERROR * f64::from(ratios.sigma())
-            / (ratios.count as f64).sqrt()
-            / f64::from(ratios.median),
         source: GainSource::Pixels,
     })
 }

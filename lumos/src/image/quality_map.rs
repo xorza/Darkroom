@@ -19,6 +19,13 @@ impl QualityMap {
             Self::PerChannel(planes) => &planes[channel],
         }
     }
+
+    pub(crate) const fn channel_mut(&mut self, channel: usize) -> &mut Buffer2<f32> {
+        match self {
+            Self::Shared(plane) => plane,
+            Self::PerChannel(planes) => &mut planes[channel],
+        }
+    }
 }
 
 impl From<PlanarImage> for QualityMap {

@@ -24,16 +24,13 @@ pub(crate) struct PlannedCombine {
 }
 
 /// The frames a planned combine reads: `count` frames of `desc` stored in `layout`, read in
-/// `slots`, their coverage told in `coverage_planes`, on `workers`.
+/// `slots`, on `workers`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlannedFrames {
     pub(crate) count: usize,
     pub(crate) desc: PlanarDesc,
     pub(crate) layout: StoredLayout,
     pub(crate) slots: Slots,
-    /// One for frames that cover a pixel in every channel at once, one a channel for frames each
-    /// channel of which has its own rule.
-    pub(crate) coverage_planes: usize,
     pub(crate) workers: usize,
 }
 
@@ -69,14 +66,13 @@ impl PlannedCombine {
             count,
             desc,
             layout,
-            coverage_planes,
             workers,
             ..
         } = frames;
         CombineCost {
             desc,
             quality: self.quality,
-            coverage_planes: usize::from(self.quality.coverage) * coverage_planes,
+            coverage_planes: usize::from(self.quality.coverage),
             flag_planes: 1,
             frame_pixel_bytes: count * layout.pixel_bytes(),
             frame_count: count,

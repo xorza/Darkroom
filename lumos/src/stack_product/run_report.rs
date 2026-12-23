@@ -114,12 +114,21 @@ pub struct CalibrationReport {
     pub masters_share: Option<PerColor<f32>>,
 }
 
-/// What drizzling the frames could not place.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// What the drizzle left out, and how its noise is correlated.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DrizzleReport {
     /// Input pixels, over every frame, whose position a warp's SIP correction could not invert
     /// (see [`InverseWarp::pos`](crate::InverseWarp::pos)). Each deposited nothing, so the output
     /// pixels it would have reached record that frame's absence in their coverage. Zero without
     /// SIP.
     pub unconverged_points: u64,
+    /// Input pixels, over every frame, left out against the registered stack: outliers
+    /// ([`BlotRejection`](crate::BlotRejection)), and bounds at a place other frames measured.
+    pub masked_pixels: u64,
+    /// How many times the noise of a mean over a wide area is that of as many independent pixels of
+    /// the output's own noise, which the inverse variance plane states: a drop spreads one sample
+    /// over neighbours, and they hold its noise alike (Casertano et al. 2000, appendix A; Fruchter &
+    /// Hook 2002, §7). Over an evenly dithered set of square drops. `None` for the kernels it is
+    /// not known in closed form for.
+    pub noise_correlation: Option<f32>,
 }

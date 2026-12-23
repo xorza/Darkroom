@@ -11,8 +11,7 @@
 //! ([`star_gain`]), or as the median ratio of the pixels bright in both where they are too few; and
 //! its background from what is left between the two ([`background_fit`]).
 //! `Normalization::Multiplicative` takes the ratio of medians.
-//! Each pair of frames is measured over the pixels the two share. Frames gathered in each channel
-//! by their own rule, a drizzle of mosaics, are measured one by one when some pair shares no pixel.
+//! Each pair of frames is measured over the pixels the two share.
 
 mod background_fit;
 pub(crate) mod common_domain;

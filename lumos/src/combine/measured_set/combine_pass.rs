@@ -19,6 +19,7 @@ use crate::combine::reducer::sample_quality::SampleQuality;
 use crate::image::flat_gain::{GainGrid, GainRows};
 use crate::recycled::Recycled;
 use crate::scratch_pool::ScratchPool;
+use crate::stack_product::quality_planes::QualityPlanes;
 
 /// The rows of a chunk at most where trails grow: a trail's chunks alone are combined again, so they
 /// are kept small.
@@ -91,7 +92,14 @@ impl<'a> CombinePass<'a> {
             tallies: vec![RowTallies::default(); chunks.len()],
             chunks,
             pixels: PlanarImage::new_zeroed(desc),
-            planes: OutputPlanes::new(planes, set.coverage_layout(planes), set.flag_plane(), desc),
+            planes: OutputPlanes::new(
+                QualityPlanes {
+                    coverage: set.covers_partly(planes),
+                    ..planes
+                },
+                set.flag_plane(),
+                desc,
+            ),
         }
     }
 
@@ -142,12 +150,7 @@ impl<'a> CombinePass<'a> {
             debug_assert_eq!(chunk.frames.len(), frames.len());
             let (width, channel, chunk_rows) = (chunk.width, chunk.channel, chunk.rows.clone());
             let mut gates: Vec<FrameGate<'_>> = kept_gates.take();
-            gates.extend(
-                chunk
-                    .chunks
-                    .iter()
-                    .map(|chunk| FrameGate::of_chunk(chunk, channel)),
-            );
+            gates.extend(chunk.chunks.iter().map(FrameGate::of_chunk));
             let mut flags: Vec<Option<&[u8]>> = kept_flags.take();
             flags.extend(chunk.chunks.iter().map(|chunk| chunk.flags));
             let mut gains: Vec<Option<GainRows<'_>>> = kept_gains.take();

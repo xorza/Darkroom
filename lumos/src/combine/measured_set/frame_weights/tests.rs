@@ -30,7 +30,6 @@ fn stats(noise: &[f32]) -> FrameStats {
         medians: noise.iter().map(|_| 0.5).collect(),
         bg: noise.iter().copied().map(BgSplit::of_sigma).collect(),
         sky: noise.iter().map(|_| 0.5).collect(),
-        spread: None,
         quantization_sigma: None,
         electrons_per_unit: None,
     }
@@ -125,7 +124,8 @@ fn point_source_weights_follow_the_seeing() {
     })
     .unwrap()
     .reduce(&measured)
-    .unwrap();
+    .unwrap()
+    .product;
     assert_close!(
         product.image.channel(0)[0],
         20.0 / 7.0,
@@ -264,7 +264,8 @@ fn noise_weights_survive_rejection() {
     let result = Combiner::checked(config)
         .unwrap()
         .reduce(&measured)
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     assert_close!(
         result.image.channel(0)[0],
         (4096.0 * 100.0 + 90.0) / 4097.0,
@@ -302,7 +303,6 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
                     .map(BgSplit::of_sigma)
                     .collect(),
                 sky: [median].into_iter().collect(),
-                spread: None,
                 quantization_sigma: None,
                 electrons_per_unit: None,
             };
@@ -357,11 +357,13 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
     let first = Combiner::checked(config)
         .unwrap()
         .reduce(&sets[0])
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     let second = Combiner::checked(config)
         .unwrap()
         .reduce(&sets[1])
-        .expect("this set is never cancelled");
+        .expect("this set is never cancelled")
+        .product;
     assert_eq!(
         first.image.channel(0).pixels(),
         second.image.channel(0).pixels()

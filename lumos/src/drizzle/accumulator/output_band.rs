@@ -5,12 +5,12 @@ use std::ops::Range;
 
 use glam::{DVec2, USizeVec2};
 
-use crate::drizzle::accumulator::PlaneSpan;
 use crate::drizzle::accumulator::band_scan::BandScan;
 use crate::drizzle::accumulator::drop_quad::DropQuad;
-use crate::drizzle::accumulator::frame_source::{DropOutcome, Fluxes, FrameSource, InputPixel};
+use crate::drizzle::accumulator::frame_source::{DropOutcome, FrameSource, InputPixel};
 use crate::drizzle::accumulator::gaussian_taps::GaussianTaps;
 use crate::drizzle::accumulator::kernel_plan::{KernelPlan, LANCZOS_ORDER};
+use crate::drizzle::accumulator::output_sums::SumsSpan;
 use crate::math::lanczos::lanczos_lut::LANCZOS_LUT_RESOLUTION;
 use crate::scratch_pool::{Scratch, ScratchPool, Shapeless};
 
@@ -95,7 +95,7 @@ impl CornerLattice {
     }
 }
 
-/// One horizontal slice of the output grid: the rows it owns, and every accumulator restricted to
+/// One horizontal slice of the output grid: the rows it owns, and every sum restricted to
 /// them.
 ///
 /// The scatter cannot be parallelized over the input, since neighbouring input pixels write
@@ -107,7 +107,7 @@ impl CornerLattice {
 pub(super) struct OutputBand<'a> {
     pub(super) rows: Range<usize>,
     pub(super) width: usize,
-    pub(super) planes: PlaneSpan<'a>,
+    pub(super) sums: SumsSpan<'a>,
     /// Which band this is, and the input pixels every band scans for this frame, this one's and
     /// the earlier ones', which decide whether a failed inversion is this band's to count.
     pub(super) idx: usize,
@@ -120,6 +120,12 @@ impl OutputBand<'_> {
     /// Scatter one frame into this band, returning how many input pixels it is the first to scan
     /// could not be inverted through the warp's SIP correction.
     pub(super) fn distribute(&mut self, source: &FrameSource<'_>, plan: KernelPlan) -> usize {
+        let unconverged = self.scatter(source, plan);
+        self.sums.count_frame();
+        unconverged
+    }
+
+    fn scatter(&mut self, source: &FrameSource<'_>, plan: KernelPlan) -> usize {
         match plan {
             // Pixfrac 1: every drop's corners are lattice points its neighbours share.
             KernelPlan::Square { half_drop: 0.5 } => {
@@ -213,12 +219,12 @@ impl OutputBand<'_> {
     ) -> usize {
         self.scan(
             source,
-            |pixel| source.droplet(pixel),
-            |band, pixel, drop| {
+            |pixel| source.centre(pixel),
+            |band, pixel, centre| {
                 // Integer-centred: input pixel `i` is at coordinate `i`, output pixel `o` the
                 // cell `[o - 0.5, o + 0.5)`, so a drop touches `round(min) ..= round(max)`.
-                let (top, bottom) = (drop.centre.y - half_drop, drop.centre.y + half_drop);
-                let (left, right) = (drop.centre.x - half_drop, drop.centre.x + half_drop);
+                let (top, bottom) = (centre.y - half_drop, centre.y + half_drop);
+                let (left, right) = (centre.x - half_drop, centre.x + half_drop);
                 let Some(rows) = band.deposit_rows(top, bottom) else {
                     return;
                 };
@@ -227,8 +233,7 @@ impl OutputBand<'_> {
                     return;
                 }
 
-                let fluxes = source.fluxes(pixel);
-                let weight = drop.weight * inv_area;
+                let fluxes = source.fluxes(pixel, centre);
                 for oy in rows {
                     // The drop is axis-aligned, so its vertical overlap is the same in every column.
                     let overlap_y = bottom.min(oy as f64 + 0.5) - top.max(oy as f64 - 0.5);
@@ -239,10 +244,10 @@ impl OutputBand<'_> {
                     for ox in cols.clone() {
                         let overlap_x = right.min(ox as f64 + 0.5) - left.max(ox as f64 - 0.5);
                         if overlap_x > 0.0 {
-                            band.accumulate(
+                            band.sums.add(
                                 &fluxes,
                                 base + ox,
-                                (weight * overlap_x * overlap_y) as f32,
+                                (inv_area * overlap_x * overlap_y) as f32,
                             );
                         }
                     }
@@ -278,7 +283,7 @@ impl OutputBand<'_> {
                 return;
             }
 
-            let fluxes = source.fluxes(pixel);
+            let fluxes = source.fluxes(pixel, drop.centre());
             for oy in rows {
                 let base = band.row_base(oy);
                 for ox in cols.clone() {
@@ -287,7 +292,8 @@ impl OutputBand<'_> {
                     let corner = DVec2::new(ox as f64 - 0.5, oy as f64 - 0.5);
                     let overlap = drop.overlap(corner);
                     if overlap > 0.0 {
-                        band.accumulate(&fluxes, base + ox, (overlap * drop.weight) as f32);
+                        band.sums
+                            .add(&fluxes, base + ox, (overlap * drop.density) as f32);
                     }
                 }
             }
@@ -298,20 +304,20 @@ impl OutputBand<'_> {
     fn distribute_point(&mut self, source: &FrameSource<'_>) -> usize {
         self.scan(
             source,
-            |pixel| source.droplet(pixel),
-            |band, pixel, drop| {
+            |pixel| source.centre(pixel),
+            |band, pixel, centre| {
                 // All the flux lands in the pixel nearest the drop's centre.
-                let Some(rows) = band.deposit_rows(drop.centre.y, drop.centre.y) else {
+                let Some(rows) = band.deposit_rows(centre.y, centre.y) else {
                     return;
                 };
-                let cols = band.deposit_cols(drop.centre.x, drop.centre.x);
+                let cols = band.deposit_cols(centre.x, centre.x);
                 if cols.is_empty() {
                     return;
                 }
 
-                let fluxes = source.fluxes(pixel);
+                let fluxes = source.fluxes(pixel, centre);
                 let idx = band.row_base(rows.start) + cols.start;
-                band.accumulate(&fluxes, idx, drop.weight as f32);
+                band.sums.add(&fluxes, idx, 1.0);
             },
         )
     }
@@ -340,12 +346,12 @@ impl OutputBand<'_> {
         let reach = radius as f64;
         self.scan(
             source,
-            |pixel| source.droplet(pixel),
-            |band, pixel, drop| {
+            |pixel| source.centre(pixel),
+            |band, pixel, centre| {
                 // Integer-centred: output pixel `o` is centred at `o`, so the neighbourhood is the
                 // `radius` pixels around the drop's rounded centre.
-                let nearest_row = drop.centre.y.round();
-                let nearest_col = drop.centre.x.round();
+                let nearest_row = centre.y.round();
+                let nearest_col = centre.x.round();
 
                 // Both tests come before a single tap is evaluated: a drop landing outside this
                 // band (every band's over-scan produces them) must not build one. They also bound
@@ -363,14 +369,14 @@ impl OutputBand<'_> {
                 let centre_row = nearest_row as isize;
                 let centre_col = nearest_col as isize;
                 let offsets = -radius..=radius;
-                taps(nearest_col - drop.centre.x, &mut scratch.cols);
-                taps(nearest_row - drop.centre.y, &mut scratch.rows);
+                taps(nearest_col - centre.x, &mut scratch.cols);
+                taps(nearest_row - centre.y, &mut scratch.rows);
                 debug_assert_eq!(scratch.cols.len(), offsets.clone().count());
                 debug_assert_eq!(scratch.rows.len(), offsets.clone().count());
                 let total = scratch.cols.iter().sum::<f32>() * scratch.rows.iter().sum::<f32>();
                 debug_assert!(total > 0.0, "a radial kernel's taps sum to {total}");
-                let fluxes = source.fluxes(pixel);
-                let normalizer = (drop.weight / f64::from(total)) as f32;
+                let fluxes = source.fluxes(pixel, centre);
+                let normalizer = 1.0 / total;
                 for (oy, &row_value) in offsets.clone().map(|dy| centre_row + dy).zip(&scratch.rows)
                 {
                     let Ok(oy) = usize::try_from(oy) else {
@@ -386,7 +392,8 @@ impl OutputBand<'_> {
                         if let Ok(ox) = usize::try_from(ox)
                             && ox < band.width
                         {
-                            band.accumulate(&fluxes, base + ox, col_value * row_value * normalizer);
+                            band.sums
+                                .add(&fluxes, base + ox, col_value * row_value * normalizer);
                         }
                     }
                 }
@@ -425,48 +432,18 @@ impl OutputBand<'_> {
         debug_assert!(self.rows.contains(&oy), "deposit outside the band");
         (oy - self.rows.start) * self.width
     }
-
-    /// Accumulate one input pixel's `fluxes` into the band pixel at `idx`.
-    ///
-    /// The flux values travel rather than the coordinate they came from, so there is no
-    /// input/output pair to mix up, and the samples are read once per drop, not per output pixel.
-    ///
-    /// The flags stay tested per deposit although a frame fixes whether it has any: the test is on
-    /// a value the loop cannot change, so it hoists.
-    #[inline]
-    fn accumulate(&mut self, fluxes: &Fluxes, idx: usize, weight: f32) {
-        // A pixel whose channels all deposit shares one weight plane; a photosite deposits its one
-        // sample, and its weight, in its color's.
-        let weights = match fluxes.color {
-            None => {
-                for (plane, &flux) in self.planes.data.iter_mut().zip(&fluxes.values) {
-                    plane[idx] += flux * weight;
-                }
-                0
-            }
-            Some(color) => {
-                self.planes.data[color][idx] += fluxes.values[0] * weight;
-                color
-            }
-        };
-        self.planes.weight[weights][idx] += weight;
-        self.planes.weight_sq[weights][idx] += weight * weight;
-        // A tap of zero weight, where a Lanczos lobe crosses zero, deposits and carries nothing.
-        if weight != 0.0
-            && let Some(flags) = &mut self.planes.flags
-        {
-            flags[idx] |= fluxes.carried;
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
 
     use super::*;
+    use crate::combine::combined::FrameTerms;
+    use crate::drizzle::accumulator::frame_source::FrameTake;
     use crate::drizzle::deposit::Deposit;
     use crate::drizzle::drizzle_frame::DrizzleFrame;
-    use crate::drizzle::output_grid::OutputGrid;
+    use crate::drizzle::drizzle_geometry::DrizzleGeometry;
+    use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale};
     use crate::internals::images::mono_image;
     use crate::registration::distortion::sip::SipModel;
     use crate::registration::distortion::sip::sip_order::SipOrder;
@@ -524,7 +501,7 @@ mod tests {
             (DropOutcome::Landed(a), DropOutcome::Landed(b)) => {
                 a.corners.map(|c| c.to_array().map(f64::to_bits))
                     == b.corners.map(|c| c.to_array().map(f64::to_bits))
-                    && a.weight.to_bits() == b.weight.to_bits()
+                    && a.density.to_bits() == b.density.to_bits()
             }
             (DropOutcome::Empty, DropOutcome::Empty)
             | (DropOutcome::Unconverged, DropOutcome::Unconverged) => true,
@@ -532,7 +509,17 @@ mod tests {
         };
         for LatticeCase { name, warp, folds } in warps {
             let frame = DrizzleFrame::new(image.clone(), warp);
-            let source = FrameSource::new(&frame, Deposit::of(&image), OutputGrid::new(2.0, size));
+            let sampling = DrizzleSampling::Point {
+                scale: DrizzleScale::new(2.0),
+            };
+            let geometry =
+                DrizzleGeometry::checked(image.desc(), Deposit::of(&image), sampling).unwrap();
+            let terms = FrameTerms::alike(1);
+            let take = FrameTake {
+                terms: &terms,
+                mask: None,
+            };
+            let source = FrameSource::new(&frame, take, geometry, false);
             let pixel = |x: usize, y: usize| InputPixel {
                 pos: USizeVec2::new(x, y),
                 idx: y * size.width + x,

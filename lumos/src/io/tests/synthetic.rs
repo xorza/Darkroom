@@ -20,6 +20,7 @@ use crate::combine::stack_config::weighting::Weighting;
 use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::error::DrizzleError;
+use crate::drizzle::registered_pass::RegisteredPass;
 use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
@@ -552,6 +553,7 @@ fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
             float_path,
             WarpTransform::from(Transform::identity()),
         )],
+        &RegisteredPass::default(),
         &ingest(&strict),
         ProgressMonitor::unattended(),
     );

@@ -50,19 +50,18 @@ impl CommonDomain {
         BitBuffer2::heap_bytes(USize2::new(pixel_count, 1))
     }
 
-    /// The pixels of `channel` both `frames` contribute at, each its frame's whole planes; `None`
+    /// The pixels both `frames` contribute at, each its frame's whole planes; `None`
     /// when they share none.
     ///
     /// One span after another: its caller is already parallel over its pairs, and parallel loops do
     /// not nest.
     pub(super) fn build(
         frames: [&FrameChunk<'_>; 2],
-        channel: usize,
         cancel: &CancelToken,
     ) -> Result<Option<Self>, Cancelled> {
-        let pixel_count = frames[0].channels[channel].len();
+        let pixel_count = frames[0].channels[0].len();
         let mut valid = Self::full_mask(pixel_count);
-        for gate in frames.map(|frame| FrameGate::of_chunk(frame, channel)) {
+        for gate in frames.map(FrameGate::of_chunk) {
             if !gate.everywhere() {
                 intersect(&mut valid, pixel_count, cancel, |idx| gate.contributes(idx))?;
             }

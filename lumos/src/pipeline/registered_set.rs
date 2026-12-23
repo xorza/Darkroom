@@ -101,19 +101,20 @@ impl RegisteredSet<'_> {
         }
 
         tracing::info!(frames = frames.len(), "Stacking aligned frames");
-        let mut stacked = StoredSet::of_stage(
+        let mut product = StoredSet::of_stage(
             frames,
             reference.expect("the reference is parked, never dropped"),
             self.tier,
             run.ingest.monitor(),
         )
         .and_then(|set| run.combiner.combine(set))
+        .map(|combined| combined.product)
         // The combine numbers the survivors by position; the caller numbers its lights.
         .map_err(|error| error.renumbered(&survivors))?;
         tracing::info!("Stack complete");
-        stacked.report.memory.parked_lights = self.parked_count;
-        stacked.report.calibration = calibration;
+        product.report.memory.parked_lights = self.parked_count;
+        product.report.calibration = calibration;
 
-        Ok(AlignStackResult::new(stacked, lights))
+        Ok(AlignStackResult::new(product, lights))
     }
 }

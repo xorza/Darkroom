@@ -42,20 +42,6 @@ pub enum StackError {
         median: f32,
     },
 
-    /// A normalization that scales each frame by its own spread found this one's spread no larger
-    /// than its white noise: the slot holds no signal structure to scale by.
-    #[error(
-        "frame {idx} has spread {spread} in slot {slot}, no larger than its white noise {noise}; \
-         it holds no signal to scale a normalization by"
-    )]
-    NoSignalScale {
-        idx: usize,
-        /// A channel, or a color of a mosaic.
-        slot: usize,
-        spread: f32,
-        noise: f32,
-    },
-
     /// `Weighting::Noise` weighs each frame by its inverse noise variance, and this frame measured
     /// none: only synthetic data has no noise at all.
     #[error("frame {idx} has no measured noise to weight by; use Equal weighting")]
@@ -103,17 +89,6 @@ impl StackError {
                 idx: inputs[idx],
                 slot,
                 median,
-            },
-            Self::NoSignalScale {
-                idx,
-                slot,
-                spread,
-                noise,
-            } => Self::NoSignalScale {
-                idx: inputs[idx],
-                slot,
-                spread,
-                noise,
             },
             Self::NoCommonCoverage { idx } => Self::NoCommonCoverage { idx: inputs[idx] },
             Self::NoNoiseToWeigh { idx } => Self::NoNoiseToWeigh { idx: inputs[idx] },

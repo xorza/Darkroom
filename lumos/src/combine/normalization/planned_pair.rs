@@ -18,12 +18,12 @@ pub(crate) struct PlannedPair {
 }
 
 impl PlannedPair {
-    /// The most bytes [`PairFit::estimates`] holds: the pair's mask of shared pixels, one more for
+    /// The most bytes [`PairFit::fit`] holds: the pair's mask of shared pixels, one more for
     /// a color of a mosaic, a median's histogram, and for a fitted gain its largest slot's sample
     /// indices, both frames' samples, one copy of them and the background fit's. A pair that covers
     /// every pixel holds no mask, and no histogram.
     ///
-    /// [`PairFit::estimates`]: crate::combine::normalization::pair_fit::PairFit::estimates
+    /// [`PairFit::fit`]: crate::combine::normalization::pair_fit::PairFit::fit
     pub(crate) fn heap_bytes(self) -> usize {
         let Self {
             desc,

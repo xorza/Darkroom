@@ -22,8 +22,8 @@ use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::CaptureConditions;
 use crate::frame::frame_facts::FrameFacts;
 use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
-use crate::frame::frame_quality::{DropPlanes, FrameQuality};
-use crate::frame::frame_stats::{FrameStats, SlotSpread};
+use crate::frame::frame_quality::FrameQuality;
+use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_scratch::RunScratch;
 use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
 use crate::frame_store::stored_layout::StoredLayout;
@@ -58,7 +58,6 @@ fn channel_stats(channels: &[(f32, f32)]) -> Admitted {
             .map(BgSplit::of_sigma)
             .collect(),
         sky: channels.iter().map(|&(median, _)| median).collect(),
-        spread: None,
         quantization_sigma: None,
         electrons_per_unit: None,
     };
@@ -346,7 +345,6 @@ fn common_domain_excludes_pixels_covered_only_by_border_fill() {
             &FrameChunk::borrowed(&frame, 0..4),
             &FrameChunk::borrowed(&whole, 0..4),
         ],
-        0,
         &CancelToken::never(),
     )
     .unwrap()
@@ -360,59 +358,6 @@ fn common_domain_excludes_pixels_covered_only_by_border_fill() {
     );
     assert!(!domain.valid.get(3));
     assert_eq!(domain.sample_count, 2);
-
-    // A frame gathered in each channel by its own drops narrows each channel's domain by its own:
-    // beside a warped frame covering pixels 0 to 2, drops in pixels {0, 1, 3}, {1, 2, 3} and
-    // {0, 2, 3} leave {0, 1}, {1, 2} and {0, 2}.
-    let rgb = PlanarDesc::new((4, 1), ChannelLayout::Rgb);
-    let warped = StoredFrame::from_memory(
-        LinearImage::from_interleaved(rgb, vec![0.5; 12]),
-        FrameQuality::from_coverage(Buffer2::new((4, 1), vec![1.0, 1.0, 1.0, 0.0])),
-        channel_stats(&[(0.5, 0.1); 3]),
-    );
-    let drops = |weights: [f32; 4]| DropPlanes {
-        weight: Buffer2::new((4, 1), weights.to_vec()),
-        confidence: Buffer2::new((4, 1), weights.to_vec()),
-    };
-    let drizzled = StoredFrame::from_memory(
-        LinearImage::from_interleaved(rgb, vec![0.5; 12]),
-        FrameQuality::Drizzled {
-            drops: [
-                drops([1.0, 1.0, 0.0, 1.0]),
-                drops([0.0, 1.0, 1.0, 1.0]),
-                drops([1.0, 0.0, 1.0, 1.0]),
-            ]
-            .into_iter()
-            .collect(),
-        },
-        channel_stats(&[(0.5, 0.1); 3]),
-    );
-    for (channel, expected) in [
-        [true, true, false, false],
-        [false, true, true, false],
-        [true, false, true, false],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let domain = CommonDomain::build(
-            [
-                &FrameChunk::borrowed(&warped, 0..4),
-                &FrameChunk::borrowed(&drizzled, 0..4),
-            ],
-            channel,
-            &CancelToken::never(),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            (0..4)
-                .map(|pixel| domain.valid.get(pixel))
-                .collect::<Vec<_>>(),
-            expected,
-            "channel {channel}"
-        );
-    }
 }
 
 /// Frames of one strip of 100 pixels, every fifth a star's at 64 + 8i over a sky of four
@@ -779,7 +724,7 @@ fn samples_spread_evenly_by_rank_past_the_limit() {
         frame_stats(0.5, 0.1),
     );
     let chunk = FrameChunk::borrowed(&frame, 0..pixel_count);
-    let domain = CommonDomain::build([&chunk, &chunk], 0, &cancel)
+    let domain = CommonDomain::build([&chunk, &chunk], &cancel)
         .unwrap()
         .unwrap();
     assert_eq!(domain.sample_count, 400_000);
@@ -855,7 +800,8 @@ fn twilight_flats_normalize_per_color() {
     let product = Combiner::checked(StackConfig::flat())
         .unwrap()
         .reduce(&measured)
-        .unwrap();
+        .unwrap()
+        .product;
     assert_eq!(product.image.channel(0).pixels(), reference);
     let weight = product
         .weight
@@ -986,215 +932,6 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
     );
 }
 
-/// Frames gathered in each channel by their own drops are normalized pair by pair: each against the
-/// reference over the pixels both reached in that channel. Three 8×1 RGB frames, the reference
-/// (frame 2, the quietest) reaching pixels 1 to 6 in every channel at `r = (x + 1)(c + 1)`, frame 0
-/// at `2r + 1` and frame 1 at `r/2 − 1/4`. In channels 0 and 2 frame 0 reaches pixels 0 to 3 and
-/// frame 1 pixels 4 to 7, in channel 1 the other way round: no pixel is reached by all three in any
-/// channel, which a common domain would refuse, while every pair shares three.
-///
-/// Three pixels measure no gain, so Global puts the pair's medians, the middle pixel of each three,
-/// on each other at gain 1: offset `r_mid − (a·r_mid + b)` for a frame at `a·r + b`. Multiplicative
-/// divides them: `r_mid / (a·r_mid + b)`. Each frame's spread is its noise and its source median 0,
-/// so no frame has a scale or a level of its own and the pairs stand alone. Frame 2, of MAD 1
-/// against the others' 3, stays the least noisy once normalized.
-#[test]
-fn per_channel_frames_are_normalized_pair_by_pair() {
-    let desc = PlanarDesc::new((8, 1), ChannelLayout::Rgb);
-    let reference = |c: usize, x: usize| ((x + 1) * (c + 1)) as f32;
-    let affine = [(2.0f32, 1.0f32), (0.5, -0.25)];
-    let reaches = |frame: usize, channel: usize| -> std::ops::Range<usize> {
-        match (frame, channel % 2) {
-            (2, _) => 1..7,
-            (0, 0) | (1, 1) => 0..4,
-            _ => 4..8,
-        }
-    };
-    let frames: Vec<StoredFrame> = (0..3)
-        .map(|frame| {
-            let value = |c: usize, x: usize| match frame {
-                2 => reference(c, x),
-                _ => affine[frame].0 * reference(c, x) + affine[frame].1,
-            };
-            let planes: Vec<Vec<f32>> = (0..3)
-                .map(|c| {
-                    (0..8)
-                        .map(|x| {
-                            if reaches(frame, c).contains(&x) {
-                                value(c, x)
-                            } else {
-                                0.0
-                            }
-                        })
-                        .collect()
-                })
-                .collect();
-            let drops = (0..3)
-                .map(|c| {
-                    let reached = Buffer2::from_fn((8, 1), |at| {
-                        f32::from(u8::from(reaches(frame, c).contains(&at.x)))
-                    });
-                    DropPlanes {
-                        weight: reached.clone(),
-                        confidence: reached,
-                    }
-                })
-                .collect();
-            let mad = if frame == 2 { 1.0 } else { 3.0 };
-            let mut admitted = channel_stats(&[(0.0, mad); 3]);
-            let stats = &mut admitted.stats;
-            stats.spread = Some(
-                stats
-                    .bg
-                    .iter()
-                    .map(|&bg| SlotSpread {
-                        sigma: bg.sigma(),
-                        samples: 4096,
-                    })
-                    .collect(),
-            );
-            StoredFrame::from_memory(
-                LinearImage::from_planar_channels(desc, planes),
-                FrameQuality::Drizzled { drops },
-                admitted,
-            )
-        })
-        .collect();
-    let norms = |normalization| {
-        NormFit {
-            frames: &frames,
-            reference: 2,
-            slots: Slots::of_frames(&frames, desc),
-            cancel: &CancelToken::never(),
-        }
-        .norms(normalization)
-        .unwrap()
-        .unwrap()
-    };
-
-    let global = norms(Normalization::Global);
-    let multiplicative = norms(Normalization::Multiplicative);
-    for (frame, &(a, b)) in affine.iter().enumerate() {
-        for c in 0..3 {
-            let shared = reaches(frame, c);
-            let middle = reference(c, shared.start.max(1) + 1);
-            assert_eq!(
-                global[frame].slots[c],
-                SlotNorm::constant(1.0, middle - (a * middle + b)),
-                "frame {frame} channel {c}: global"
-            );
-            assert_eq!(
-                multiplicative[frame].slots[c],
-                SlotNorm::constant(middle / (a * middle + b), 0.0),
-                "frame {frame} channel {c}: multiplicative"
-            );
-        }
-    }
-    assert!(
-        global[2]
-            .slots
-            .iter()
-            .all(|&slot| slot == SlotNorm::IDENTITY)
-    );
-}
-
-/// Frames gathered per channel of which some pair shares no pixel are normalized one by one, from
-/// their source statistics: three 4×1 RGB frames, each reaching one pixel of its own in every
-/// channel, so no pixel is shared at all. The scale is `√(spread² − σ²)`, chosen on 3-4-5 triangles
-/// so every figure is exact: the reference (frame 0, the quietest) has median 2, σ 0.375 and
-/// spread 0.625, a scale of 0.5; frame 1 median 8, σ 3, spread 5, a scale of 4; frame 2 median 4,
-/// σ 0.75, spread 1.25, a scale of 1.
-///
-/// Global: gain `0.5/4 = 0.125`, offset `2 − 8·0.125 = 1`; and `0.5`, `2 − 4·0.5 = 0`.
-/// Multiplicative: `2/8 = 0.25` and `2/4 = 0.5`. A frame whose spread is its noise holds no signal
-/// to scale by and is named; so is one whose excess stays inside three standard errors of the
-/// estimate, `3·σ²·√(5.442·2/n)`: at σ 3 over 4096 samples, 1.392, which a spread of 3.2 (an excess
-/// of 1.24) does not clear.
-#[test]
-fn per_channel_frames_sharing_no_pixel_are_normalized_one_by_one() {
-    let desc = PlanarDesc::new((4, 1), ChannelLayout::Rgb);
-    let frame = |reached: usize, median: f32, noise: f32, spread: f32| {
-        let mut admitted = channel_stats(&[(median, 0.0); 3]);
-        let stats = &mut admitted.stats;
-        stats.bg = [BgSplit::of_sigma(noise); 3].into_iter().collect();
-        stats.spread = Some(
-            [SlotSpread {
-                sigma: spread,
-                samples: 4096,
-            }; 3]
-                .into_iter()
-                .collect(),
-        );
-        let plane: Vec<f32> = (0..4)
-            .map(|x| if x == reached { median } else { 0.0 })
-            .collect();
-        let drops = (0..3)
-            .map(|_| {
-                let reach = Buffer2::from_fn((4, 1), |at| f32::from(u8::from(at.x == reached)));
-                DropPlanes {
-                    weight: reach.clone(),
-                    confidence: reach,
-                }
-            })
-            .collect();
-        StoredFrame::from_memory(
-            LinearImage::from_planar_channels(desc, vec![plane; 3]),
-            FrameQuality::Drizzled { drops },
-            admitted,
-        )
-    };
-    let norms = |frames: &[StoredFrame], normalization| {
-        NormFit {
-            frames,
-            reference: 0,
-            slots: Slots::of_frames(frames, desc),
-            cancel: &CancelToken::never(),
-        }
-        .norms(normalization)
-    };
-    let frames = [
-        frame(0, 2.0, 0.375, 0.625),
-        frame(1, 8.0, 3.0, 5.0),
-        frame(2, 4.0, 0.75, 1.25),
-    ];
-    let expect = |normalization, expected: [(f32, f32); 3]| {
-        let measured = norms(&frames, normalization).unwrap().unwrap();
-        for (idx, (norm, (gain, offset))) in measured.iter().zip(expected).enumerate() {
-            assert!(
-                norm.slots
-                    .iter()
-                    .all(|&slot| slot == SlotNorm::constant(gain, offset)),
-                "frame {idx} under {normalization:?}: {:?}",
-                norm.slots
-            );
-        }
-    };
-    expect(
-        Normalization::Global,
-        [(1.0, 0.0), (0.125, 1.0), (0.5, 0.0)],
-    );
-    expect(
-        Normalization::Multiplicative,
-        [(1.0, 0.0), (0.25, 0.0), (0.5, 0.0)],
-    );
-
-    for (spread, case) in [(3.0, "no excess"), (3.2, "an excess inside the error")] {
-        let flat = [frame(0, 2.0, 0.375, 0.625), frame(1, 8.0, 3.0, spread)];
-        let error = norms(&flat, Normalization::Global).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                StackError::NoSignalScale {
-                    idx: 1,
-                    slot: 0,
-                    ..
-                }
-            ),
-            "{case}: {error:?}"
-        );
-    }
-}
-
 /// What one frame's fit holds, counted by hand for frames of 100 × 100.
 ///
 /// A mono slot samples all 10 000 pixels; a pair's mask is a row of 10 000 bits padded to 79 × 128,
@@ -1237,7 +974,6 @@ fn the_working_set_is_what_the_measurement_holds() {
                 desc,
                 layout: StoredLayout::decoded(desc),
                 slots,
-                coverage_planes: 1,
                 workers,
             };
             let [normalize, _] = planned.stages(frames, 0);
@@ -1582,6 +1318,7 @@ fn frames_fitted_as_they_were_stored_keep_their_norms() {
     .unwrap()
     .reduce(&measured)
     .unwrap()
+    .product
     .report
     .combine;
     assert_eq!(

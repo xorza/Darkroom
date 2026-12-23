@@ -37,7 +37,7 @@ use common::USize2;
 /// `sidecar_layout_is_pinned`. Bitcode is not self-describing, so a file of another layout decodes
 /// into plausible nonsense. [`SIDECAR_FORMAT`] derives from this pin, so a layout change also
 /// changes the tag every commit carries.
-const SIDECAR_PIN: &str = "c9a2ce955b1f29fa";
+const SIDECAR_PIN: &str = "fa1b68bbc227f89c";
 
 /// The tag every commit carries.
 const SIDECAR_FORMAT: u64 = fnv1a::fingerprint(&[SIDECAR_PIN.as_bytes()]);

@@ -22,6 +22,7 @@ use crate::registration::warp_transform::WarpTransform;
 use crate::scratch_pool::{ScratchPool, Shapeless};
 use common::USize2;
 
+pub(crate) mod blot;
 mod cut_window;
 mod filled_window;
 mod flagged_sources;

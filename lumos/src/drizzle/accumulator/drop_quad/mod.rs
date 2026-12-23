@@ -8,12 +8,16 @@ use glam::DVec2;
 pub(super) struct DropQuad {
     /// The shrunken drop's corners in output coordinates, wound counterclockwise: BL, BR, TR, TL.
     pub(super) corners: [DVec2; 4],
-    /// The pixel weight ÷ |signed area of `corners`|, so the drop deposits the pixel weight in
-    /// total.
-    pub(super) weight: f64,
+    /// 1 ÷ |signed area of `corners`|, so the drop's shares sum to 1.
+    pub(super) density: f64,
 }
 
 impl DropQuad {
+    pub(super) fn centre(&self) -> DVec2 {
+        let [a, b, c, d] = self.corners;
+        (a + b + c + d) * 0.25
+    }
+
     /// The area the drop shares with the output pixel whose lower-left corner is `corner`.
     /// Output pixels are integer-centred (pixel `o` spans `[o - 0.5, o + 0.5]`, as at `STScI`), so
     /// a caller passes `o - 0.5`. Port of `boxer()`.

@@ -121,7 +121,7 @@ fn overlap_hand_values() {
     ] {
         let area = DropQuad {
             corners: quad,
-            weight: 1.0,
+            density: 1.0,
         }
         .overlap(DVec2::new(corner.0, corner.1));
         assert_eq!(area, expected, "{derivation}");
@@ -141,7 +141,7 @@ fn the_overlap_of_a_turned_square_is_the_square_less_four_triangles() {
         .map(|(dx, dy)| DVec2::new(0.5 + dx * cos - dy * sin, 0.5 + dx * sin + dy * cos));
     let area = DropQuad {
         corners: quad,
-        weight: 1.0,
+        density: 1.0,
     }
     .overlap(DVec2::ZERO);
     let expected = 2.0 - 2.0 / 3f64.sqrt();

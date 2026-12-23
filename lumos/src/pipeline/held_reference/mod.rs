@@ -15,9 +15,9 @@ use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::frame_store::stored_image::StoredImage;
 use crate::image::linear_image::LinearImage;
 use crate::ingest::file_set::Loaded;
+use crate::ingest::parked_image::ParkedImage;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::frame_registrar::{Parked, ParkedLight};
-use crate::pipeline::pipeline_frame::PipelineFrame;
 use crate::star_detection::centroid::star_photometry::StarPhotometry;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
@@ -40,14 +40,14 @@ impl HeldImage {
     }
 }
 
-impl From<PipelineFrame> for HeldImage {
-    fn from(frame: PipelineFrame) -> Self {
+impl From<ParkedImage> for HeldImage {
+    fn from(frame: ParkedImage) -> Self {
         match frame {
-            PipelineFrame::Resident(image) => Self {
+            ParkedImage::Resident(image) => Self {
                 image,
                 parked: None,
             },
-            PipelineFrame::Spilled(planes) => Self {
+            ParkedImage::Spilled { stored: planes, .. } => Self {
                 image: planes.to_image(()),
                 parked: Some(planes),
             },

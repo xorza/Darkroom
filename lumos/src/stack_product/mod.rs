@@ -26,9 +26,8 @@ use crate::stack_product::weight_plane::WeightPlane;
 
 /// A stacked science product, of a statistical combine or of a drizzle.
 ///
-/// A drizzle drizzles each frame onto the output grid, then combines those frames, each sample
-/// weighted by the drops that formed it and its noise divided by their Kish size. Each plane is
-/// `Some` only when requested (see [`QualityPlanes`](crate::QualityPlanes)) and producible. The
+/// A drizzle's samples are its drops, each of one input pixel, weighted by the area it shares with
+/// the output pixel. Each plane is `Some` only when requested (see [`QualityPlanes`](crate::QualityPlanes)) and producible. The
 /// weight, inverse variance and dispersion are per channel for a color product, because rejection
 /// can keep different samples in each channel, and shared for a monochrome one.
 #[derive(Debug)]
@@ -36,9 +35,9 @@ pub struct StackProduct {
     pub image: LinearImage,
     /// The share of frames that reached each pixel, in `[0, 1]`, for masking and fill gating.
     ///
-    /// A frame counts where its sample cleared the coverage floor, a drizzled frame where any of
-    /// its drops landed. It does not say how much signal landed (a sliver of a drop reads 1.0);
-    /// `weight` does, and drizzle's `min_weight_fraction` gates on it.
+    /// A frame counts where its sample cleared the coverage floor, in a drizzle where any of its
+    /// drops landed. It does not say how much signal landed (a sliver of a drop reads 1.0); `weight`
+    /// does, and drizzle's `min_weight_fraction` gates on it.
     pub coverage: Option<Coverage>,
     /// WHT map: `Σwᵢ` over whatever formed the pixel, with what the frame weights were.
     ///
@@ -47,8 +46,8 @@ pub struct StackProduct {
     /// averaged and no flat amplified the samples the sum is the inverse variance of the mean. A
     /// warp's confidence enters the variance, not the weight (see
     /// [`WarpResult`](crate::WarpResult)). `PointSource` divides those by each frame's star width
-    /// over the reference's, and is no inverse variance. A drizzled frame's weight is multiplied by its drops'
-    /// summed weight at the pixel.
+    /// over the reference's, and is no inverse variance. In a drizzle a drop's weight is its frame's
+    /// times the area it shares with the pixel.
     ///
     /// At a mean pixel it is the denominator the image was divided by. A median pixel, of a median
     /// stack or the small-sample fallback, divided by nothing but reads its samples' `Σwᵢ` all the
@@ -64,9 +63,9 @@ pub struct StackProduct {
     /// ([`CombineReport::variance_bg_only`](crate::CombineReport::variance_bg_only) says when one
     /// did not), both scaled by the gain the frame's flat applied at the sample (the read noise
     /// and dark current by its square), carried through normalization and divided by the warp's
-    /// confidence, or a drizzled frame's drops' Kish size. Drizzle correlates noise between
-    /// neighbouring output pixels (Fruchter & Hook 2002); this plane is each pixel's own variance,
-    /// not their covariance.
+    /// confidence. Drizzle correlates noise between neighbouring output pixels (Fruchter & Hook
+    /// 2002); this plane is each pixel's own variance, not their covariance, whose sum over a wide
+    /// area [`DrizzleReport::noise_correlation`](crate::DrizzleReport::noise_correlation) gives.
     ///
     /// A demosaic correlates it too, and a warp: `vᵢ` is a photosite's noise, of which a demosaiced
     /// pixel holds less and a sum of them more, as many photosites as pixels being counted. For a

@@ -15,8 +15,8 @@ pub struct WeightPlane {
 /// What the frame weights a [`WeightPlane`] sums were: what the plane means, and its units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeightKind {
-    /// Unit weights: the plane counts the frames that formed a pixel (a drizzled frame by the
-    /// share of its drops) and carries no units.
+    /// Unit weights: the plane counts the frames that formed a pixel (a drizzle, the area of the
+    /// drops) and carries no units.
     Count,
     /// Each frame's inverse noise variance: the plane is the inverse variance of each mean pixel,
     /// in the image's units to the power −2 (see
