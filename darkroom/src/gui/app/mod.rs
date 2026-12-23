@@ -313,27 +313,15 @@ impl App {
         }
     }
 
-    /// Mirror the window's live geometry into the preferences, in memory only, so a save on quit
-    /// writes it. Refreshed only while the window is floating: a maximized one keeps its last
-    /// floating geometry, so un-maximizing on the next launch lands at the right size.
+    /// Mirror the window's geometry into the preferences, in memory only, so a save on quit
+    /// writes it. A maximized window's is the one it returns to.
     fn track_window_state(&mut self, ui: &Ui) {
         let geom = ui.window_geometry();
-        match &mut self.preferences.window {
-            Some(w) => {
-                w.maximized = geom.placement.maximized;
-                if !geom.placement.maximized {
-                    w.size = geom.inner_size;
-                    w.physical_pos = geom.placement.physical_pos;
-                }
-            }
-            None => {
-                self.preferences.window = Some(WindowState {
-                    size: geom.inner_size,
-                    maximized: geom.placement.maximized,
-                    physical_pos: geom.placement.physical_pos,
-                });
-            }
-        }
+        self.preferences.window = Some(WindowState {
+            size: geom.inner_size,
+            maximized: geom.placement.maximized,
+            physical_pos: geom.placement.physical_pos,
+        });
     }
 
     /// Persist preferences (with the geometry [`Self::track_window_state`] mirrored) and close the

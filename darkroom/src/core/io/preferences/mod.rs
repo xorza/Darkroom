@@ -94,8 +94,9 @@ impl Default for ViewerPreferences {
 }
 
 /// Persisted main-window geometry. `size` is logical pixels, so it restores to the same apparent
-/// size on a differently-scaled monitor; `physical_pos` is physical pixels, absent when the
-/// platform doesn't report it (Wayland). `size` remains what to return to when un-maximized.
+/// size on a differently-scaled monitor; `physical_pos` is in the unit the desktop places windows
+/// in, absent when the platform doesn't report it (Wayland). Of a maximized window both are what it
+/// returns to.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WindowState {
     /// Logical inner size `(w, h)`, positive on both axes, as palantir opens no window of
@@ -107,7 +108,7 @@ pub(crate) struct WindowState {
     pub(crate) size: Size,
     #[serde(default)]
     pub(crate) maximized: bool,
-    /// Physical outer position `(x, y)`; `None` on Wayland.
+    /// Outer position `(x, y)`, as `WindowPlacement` holds it; `None` on Wayland.
     #[serde(default)]
     pub(crate) physical_pos: Option<IVec2>,
 }
