@@ -217,10 +217,6 @@ impl DockTabs for DockPanes<'_> {
         true
     }
 
-    fn closable(&mut self, tab: TabRef) -> bool {
-        tab != TabRef::Graph(GraphId::Main)
-    }
-
     /// The keyboard-free route to the split a chip drag performs.
     fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<'_, TabRef>) {
         if let TabRef::Graph(GraphId::Compound(compound)) = menu.tab
