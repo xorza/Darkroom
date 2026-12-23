@@ -2,15 +2,13 @@
 //! of the canvas, which palantir's [`Locator`] carries beside a widget's text and a window point.
 
 use glam::Vec2;
-use palantir::{Found, Locate, LocateError, Rect, Ui};
+use palantir::{Found, Locate, LocateMiss, Rect, Ui};
 use scenarium::{GraphId, NodeId, PortId};
 
 use crate::gui::app::App;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
-
-const NEAREST: usize = 10;
 
 /// A place in the window, by what the editor shows: palantir's locator with the editor's places.
 pub type Locator = palantir::Locator<EditorTarget>;
@@ -43,8 +41,7 @@ pub enum Side {
 /// Every place a target names in the frame `ui` ran of `app`, in the active graph's pane: each
 /// node of that name, in the document's order, so `Locator::nth` picks among them.
 impl Locate<App> for EditorTarget {
-    fn find_all(&self, app: &App, ui: &Ui, out: &mut Vec<Found>) -> Result<(), LocateError> {
-        let locator = || format!("{self:?}");
+    fn find_all(&self, app: &App, ui: &Ui, out: &mut Vec<Found>) -> Result<(), LocateMiss> {
         let document = app.open_document().document();
         let graph = document.active;
         match self {
@@ -52,7 +49,7 @@ impl Locate<App> for EditorTarget {
                 let canvas = ui
                     .response_for(canvas::outer_wid(graph))
                     .rect
-                    .ok_or_else(|| LocateError::OffScreen { locator: locator() })?;
+                    .ok_or(LocateMiss::OffScreen)?;
                 // The camera the canvas draws through, so a world point lands where it paints.
                 let camera = document.view(graph).viewport.landed(ui.display());
                 let at = canvas.min + camera.pan + *point * camera.zoom;
@@ -64,19 +61,10 @@ impl Locate<App> for EditorTarget {
             Self::Node(node) | Self::NodeHeader(node) | Self::Port { node, .. } => {
                 let ids = node_ids(app, graph, node);
                 if ids.is_empty() {
-                    return Err(LocateError::NotFound {
-                        locator: locator(),
-                        nearest: nearest(
-                            document.graphs.graph(graph).iter().map(|candidate| {
-                                document
-                                    .graphs
-                                    .scope(app.library(), graph)
-                                    .title(&candidate)
-                                    .to_owned()
-                            }),
-                            node,
-                        ),
-                    });
+                    let scope = document.graphs.scope(app.library(), graph);
+                    let nodes = document.graphs.graph(graph).iter();
+                    let titles = nodes.map(|candidate| scope.title(&candidate).to_owned());
+                    return Err(LocateMiss::not_found(node, titles));
                 }
                 for id in ids {
                     let found = match self {
@@ -96,7 +84,7 @@ impl Locate<App> for EditorTarget {
                                 .map(Found::center_of)
                         }
                         Self::Port { side, port, .. } => {
-                            let port = find_port(self, app, graph, id, *side, port)?;
+                            let port = find_port(app, graph, id, *side, port)?;
                             visible(ui.response_for(wid::port_circle(graph, port)).rect)
                                 .map(Found::center_of)
                         }
@@ -105,7 +93,7 @@ impl Locate<App> for EditorTarget {
                     out.extend(found);
                 }
                 if out.is_empty() {
-                    return Err(LocateError::OffScreen { locator: locator() });
+                    return Err(LocateMiss::OffScreen);
                 }
             }
         }
@@ -131,68 +119,38 @@ fn node_ids(app: &App, graph: GraphId, node: &str) -> Vec<NodeId> {
 
 /// The port of `node_id` of `graph` on `side` named `port`, or at that index.
 fn find_port(
-    target: &EditorTarget,
     app: &App,
     graph: GraphId,
     node_id: NodeId,
     side: Side,
     port: &str,
-) -> Result<PortRef, LocateError> {
+) -> Result<PortRef, LocateMiss> {
     let graphs = &app.open_document().document().graphs;
     let node = graphs
         .graph(graph)
         .find(node_id)
         .expect("a node the locator found is in the graph");
-    let ports: Vec<(PortId, String)> = match graphs.scope(app.library(), graph).resolve(node) {
-        Ok(func) => match side {
-            Side::In => func
-                .inputs()
-                .iter()
-                .map(|input| (input.id, input.name.clone()))
-                .collect(),
-            Side::Out => func
-                .outputs()
-                .iter()
-                .map(|output| (output.id, output.name.clone()))
-                .collect(),
-        },
-        Err(why) => {
-            return Err(LocateError::NotFound {
-                locator: format!("{target:?}"),
-                nearest: vec![format!("the node's func does not resolve: {why:?}")],
-            });
-        }
+    let decl = graphs.scope(app.library(), graph).decl(node);
+    let ports: Vec<(PortId, &str)> = match side {
+        Side::In => decl
+            .inputs()
+            .iter()
+            .map(|input| (input.id, input.name.as_str()))
+            .collect(),
+        Side::Out => decl
+            .outputs()
+            .iter()
+            .map(|output| (output.id, output.name.as_str()))
+            .collect(),
     };
     let idx = ports
         .iter()
-        .position(|(_, name)| name == port)
+        .position(|&(_, name)| name == port)
         .or_else(|| port.parse().ok().filter(|idx| *idx < ports.len()))
-        .ok_or_else(|| LocateError::NotFound {
-            locator: format!("{target:?}"),
-            nearest: ports.iter().map(|(_, name)| name.clone()).collect(),
-        })?;
+        .ok_or_else(|| LocateMiss::not_found(port, ports.iter().map(|&(_, name)| name)))?;
     let (id, _) = ports[idx];
     Ok(match side {
         Side::In => PortRef::input(node_id, id),
         Side::Out => PortRef::output(node_id, id),
     })
-}
-
-/// The candidates that contain `wanted`, ignoring case, or the first few when none does.
-fn nearest(candidates: impl Iterator<Item = String>, wanted: &str) -> Vec<String> {
-    let candidates: Vec<String> = candidates
-        .filter(|candidate| !candidate.is_empty())
-        .collect();
-    let wanted = wanted.to_lowercase();
-    let close: Vec<String> = candidates
-        .iter()
-        .filter(|candidate| candidate.to_lowercase().contains(&wanted))
-        .take(NEAREST)
-        .cloned()
-        .collect();
-    if close.is_empty() {
-        candidates.into_iter().take(NEAREST).collect()
-    } else {
-        close
-    }
 }

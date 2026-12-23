@@ -19,3 +19,8 @@
 - **A number's range fill takes its figures under 4.5:1 in the dark scheme**
   (`darkroom/src/gui/theme/const_editor_theme.rs:38`): `RANGE_FILL_ALPHA` lays 0.3 of the accent under
   the text, which on a hovered chip's `element_mid` reads 2.54:1. The light scheme reads 6.32:1.
+- **The driver answers for a node that does not resolve, which a graph cannot hold**
+  (`darkroom/src/driver/shot.rs:240`, `darkroom/src/driver/state.rs:231`): both ask
+  `Scope::resolve` of a graph's own nodes and carry on past an `Err`, a legend with no ports and
+  the reason in place of the func's name, where the load keeps such a node as a ghost and
+  `Scope::decl` asserts the rest resolve.

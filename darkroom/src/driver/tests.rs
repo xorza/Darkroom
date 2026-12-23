@@ -330,9 +330,9 @@ fn down_then_enter_adds_the_next_ranked_match() {
     assert_eq!(names, [BRIGHTNESS, "Concat"]);
 }
 
-/// A name no node has is not found, with the names there are; two nodes of one name are
-/// ambiguous, with both places, and `nth` picks one of them; an index past them is refused with
-/// the count there is.
+/// A name no node has is not found, with the names there are, and a port likewise, the whole
+/// locator quoted; two nodes of one name are ambiguous, with both places, and `nth` picks one of
+/// them; an index past them is refused with the count there is.
 #[test]
 fn a_node_locator_names_exactly_one_node() {
     let mut driver = driver();
@@ -345,6 +345,24 @@ fn a_node_locator_names_exactly_one_node() {
             error: DriverError::Locate(LocateError::NotFound { nearest, .. }),
         }) => {
             assert_eq!(nearest, [BRIGHTNESS, BRIGHTNESS]);
+        }
+        other => panic!("{other:?}"),
+    }
+    let port = Locator::app(EditorTarget::Port {
+        node: BRIGHTNESS.to_string(),
+        side: Side::Out,
+        port: "imag".to_string(),
+    });
+    match driver.act(&[click(port.nth(1))]) {
+        Err(ActFailure {
+            ran: 0,
+            error: DriverError::Locate(LocateError::NotFound { locator, nearest }),
+        }) => {
+            assert_eq!(nearest, ["Image"]);
+            assert_eq!(
+                locator,
+                format!("App(Port {{ node: {BRIGHTNESS:?}, side: Out, port: \"imag\" }}).nth(1)")
+            );
         }
         other => panic!("{other:?}"),
     }
