@@ -13,6 +13,7 @@ use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
 
 /// A frame's requests, in the order they were raised.
@@ -41,6 +42,8 @@ pub(crate) struct Requests {
     /// Whether a document opened or an edit changed what a run reads since the last spend; Run on
     /// Change runs for it once a frame however many edits landed.
     run_owed: bool,
+    /// Whether an edit landed whole since [`Self::take_edit_landed`] last asked.
+    edit_landed: bool,
 }
 
 impl Requests {
@@ -53,6 +56,7 @@ impl Requests {
         self.document.push_graph(graph, intent);
     }
 
+    /// Queue every edit `iter` yields, each on its own; see [`DocumentQueue::extend_graph`].
     pub(crate) fn extend_graph(
         &mut self,
         graph: GraphId,
@@ -90,6 +94,11 @@ impl Requests {
     /// Queue an edit of the set of graphs.
     pub(crate) fn push_compound(&mut self, intent: CompoundIntent) {
         self.document.push_compound(intent);
+    }
+
+    /// Queue `plan`, edits that hold only together; see [`DocumentQueue::push_plan`].
+    pub(crate) fn push_plan(&mut self, graph: GraphId, plan: Plan) {
+        self.document.push_plan(graph, plan);
     }
 
     /// Queue bringing `tab` into view, where it is open or in its home.
@@ -150,10 +159,17 @@ impl Requests {
     }
 
     /// Owe what the edit that reported `facts` strands: a relayout if it strands the geometry,
-    /// a run if it changed what a run reads.
+    /// a run if it changed what a run reads; and note that it landed.
     pub(crate) const fn owe_after(&mut self, facts: EditFacts) {
         self.relayout_owed |= facts.strands_geometry();
         self.run_owed |= facts.program;
+        self.edit_landed |= facts.committed && facts.refused.is_none();
+    }
+
+    /// Take whether an edit landed with nothing of its batch refused, which answers a warning
+    /// about an earlier one.
+    pub(crate) const fn take_edit_landed(&mut self) -> bool {
+        mem::replace(&mut self.edit_landed, false)
     }
 
     /// Owe a run for a document that opened, which On Change spends on its previews.

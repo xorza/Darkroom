@@ -4,7 +4,7 @@ mod gpu;
 #[cfg(feature = "wgpu")]
 mod pipeline;
 
-use std::str::FromStr;
+use common::IntrospectEnum;
 
 #[cfg(feature = "wgpu")]
 use crate::gpu::Gpu;
@@ -15,7 +15,11 @@ use crate::ops::clamp::Clamp;
 
 /// Blend modes apply to color channels. Operand order matters for `Subtract` and `Overlay`. All
 /// backends follow `BlendMode::blend`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// `type_id` is this enum's identity to an introspecting consumer, which stores it, so it is
+/// fixed for the life of the type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, IntrospectEnum)]
+#[config(type_id = "54d531cf-d353-4e30-8ea7-8823a9b5305f")]
 #[repr(u8)]
 pub enum BlendMode {
     /// `src` — the destination shows through only via the alpha mix.
@@ -31,43 +35,6 @@ pub enum BlendMode {
     Screen,
     /// Multiply where `dst < 0.5`, Screen above it.
     Overlay,
-}
-
-impl BlendMode {
-    pub const ALL: [Self; 6] = [
-        Self::Normal,
-        Self::Add,
-        Self::Subtract,
-        Self::Multiply,
-        Self::Screen,
-        Self::Overlay,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Normal => "Normal",
-            Self::Add => "Add",
-            Self::Subtract => "Subtract",
-            Self::Multiply => "Multiply",
-            Self::Screen => "Screen",
-            Self::Overlay => "Overlay",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("no blend mode has this name")]
-pub struct UnknownBlendMode;
-
-impl FromStr for BlendMode {
-    type Err = UnknownBlendMode;
-
-    fn from_str(name: &str) -> Result<Self, UnknownBlendMode> {
-        Self::ALL
-            .into_iter()
-            .find(|mode| mode.name() == name)
-            .ok_or(UnknownBlendMode)
-    }
 }
 
 /// Parameters for image blending.
@@ -115,27 +82,22 @@ impl Blend {
         self
     }
 
-    /// Blends `src` (the top layer) over `dst` (the bottom one) into `output` on the CPU. An alpha
+    /// Blends `src` (the top layer) over `dst` (the bottom one) in place on the CPU. An alpha
     /// channel is always mixed by `alpha` alone; the mode applies to the color channels.
     ///
     /// # Panics
-    /// Panics unless all three images share a descriptor.
-    pub fn apply_cpu(
-        self,
-        src: &InterleavedImage,
-        dst: &InterleavedImage,
-        output: &mut InterleavedImage,
-    ) {
-        cpu::apply(self, src, dst, output);
+    /// Panics unless both images share a descriptor.
+    pub fn apply_cpu(self, src: &InterleavedImage, dst: &mut InterleavedImage) {
+        cpu::apply(self, src, dst);
     }
 
-    /// Blends `src` over `dst` into `output` on the GPU, as [`Self::apply_cpu`] does.
+    /// Blends `src` over `dst` in place on the GPU, as [`Self::apply_cpu`] does.
     ///
     /// # Panics
-    /// Panics unless all three images share a descriptor.
+    /// Panics unless both images share a descriptor.
     #[cfg(feature = "wgpu")]
-    pub fn apply_gpu(self, gpu: &Gpu, src: &GpuImage, dst: &GpuImage, output: &mut GpuImage) {
-        gpu::apply(self, gpu, src, dst, output);
+    pub fn apply_gpu(self, gpu: &Gpu, src: &GpuImage, dst: &mut GpuImage) {
+        gpu::apply(self, gpu, src, dst);
     }
 }
 
@@ -173,18 +135,21 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use crate::ops::blend::{BlendMode, UnknownBlendMode};
+    use common::IntrospectEnum;
 
-    /// Each name parses back to its mode; any other, a changed case included, is refused.
+    use crate::ops::blend::BlendMode;
+
+    /// The names are what a saved graph holds, so a renamed variant is a format change.
     #[test]
-    fn each_name_parses_back_to_its_mode() {
+    fn each_mode_keeps_its_stored_name_and_label() {
         assert_eq!(
-            BlendMode::ALL.map(BlendMode::name),
+            BlendMode::VARIANTS,
+            ["normal", "add", "subtract", "multiply", "screen", "overlay"]
+        );
+        assert_eq!(
+            BlendMode::LABELS,
             ["Normal", "Add", "Subtract", "Multiply", "Screen", "Overlay"]
         );
-        for mode in BlendMode::ALL {
-            assert_eq!(mode.name().parse(), Ok(mode));
-        }
-        assert_eq!("normal".parse::<BlendMode>(), Err(UnknownBlendMode));
+        assert_eq!(BlendMode::DISPLAY_NAME, "Blend Mode");
     }
 }

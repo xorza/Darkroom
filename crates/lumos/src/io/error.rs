@@ -39,8 +39,8 @@ pub enum LoadError {
     #[error("no decoder reads the file's extension")]
     UnsupportedFormat,
     /// The format cannot serve the entry it was read through.
-    #[error("refused as scientific input: {0}")]
-    Refused(ScientificRefusal),
+    #[error("refused as scientific input")]
+    Refused(#[from] ScientificRefusal),
     #[error(transparent)]
     NullSamples(NullSamples),
     #[error("failed to read the file")]
@@ -56,12 +56,6 @@ pub enum LoadError {
 impl From<io::Error> for LoadError {
     fn from(source: io::Error) -> Self {
         Self::Io(source)
-    }
-}
-
-impl From<ScientificRefusal> for LoadError {
-    fn from(reason: ScientificRefusal) -> Self {
-        Self::Refused(reason)
     }
 }
 
@@ -105,7 +99,7 @@ pub enum RasterLoadError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Codec(#[from] imaginarium::CodecError),
-    #[error("{0}")]
+    #[error(transparent)]
     Refused(ScientificRefusal),
     #[error("raster is {0}, which has a side past {max} px", max = MAX_SIDE)]
     SideTooLong(USize2),
@@ -150,7 +144,7 @@ impl From<fits_well::FitsError> for WriteError {
 }
 
 /// Why an image is refused as scientific input: one case per refusal a caller can tell apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ScientificRefusal {
     /// Camera RAW read as a [`LinearImage`](crate::LinearImage): it is a mosaic until calibrated.
     CameraRaw,
@@ -198,10 +192,32 @@ impl Display for ScientificRefusal {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::path::Path;
 
+    use common::ErrorChain;
     use fits_well::error::CompressionParameter;
 
-    use crate::io::error::WriteError;
+    use crate::image::error::XTransPatternError;
+    use crate::io::error::{ImageError, ScientificRefusal, WriteError};
+    use crate::io::fits::error::FitsRefusal;
+
+    /// Each layer of a refusal says its own words once, and the chain reads them in order.
+    #[test]
+    fn a_refusal_reads_through_its_chain() {
+        let raw = ImageError::new(Path::new("/a.cr2"), ScientificRefusal::CameraRaw);
+        assert_eq!(
+            ErrorChain::new(&raw).to_string(),
+            "failed to load '/a.cr2': refused as scientific input: camera RAW must be loaded as \
+             CfaImage and calibrated before demosaicing"
+        );
+        let pattern =
+            FitsRefusal::XTransPattern(XTransPatternError::ColorCounts { actual: [7, 21, 8] });
+        assert_eq!(
+            ErrorChain::new(&pattern).to_string(),
+            "the X-Trans pattern: invalid X-Trans color counts: expected [8, 20, 8], got \
+             [7, 21, 8]"
+        );
+    }
 
     /// fits-well's I/O failure lands in [`WriteError::Io`], beside lumos's own; any other
     /// fits-well refusal keeps its type.

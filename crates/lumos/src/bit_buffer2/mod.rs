@@ -3,12 +3,14 @@
 //! One bit per element, rows padded to 128 bits for word-based operations.
 //!
 //! **Reach for this on per-pixel masks, not per-item ones.** The 8x pays when the mask is
-//! frame-sized and the saving is memory traffic: cosmic-ray holds three at once, 14 MB packed
-//! against 113 MB. It loses on masks that count stars or point matches: at 10⁴ elements both forms
-//! fit L1, so packing adds a shift and a mask to every read. Measured at +49% on star-detection's
-//! O(n²) deduplication and +82% on registration's fill-scatter-scan, which stay `Vec<bool>`.
+//! frame-sized and the saving is memory traffic: cosmic-ray holds three at once, for a 24 MP
+//! frame 8.6 MiB packed against 68.7 MiB. It loses on masks that count stars or point matches: at
+//! 10⁴ elements both forms fit L1, so packing adds a shift and a mask to every read. Measured at
+//! +49% on star-detection's O(n²) deduplication and +82% on registration's fill-scatter-scan, which
+//! stay `Vec<bool>`.
 
 mod dilation;
+mod erosion;
 
 use std::ops::{Index, Range};
 
@@ -229,25 +231,6 @@ impl BitBuffer2 {
             .sum()
     }
 
-    /// The runs of set pixels along the rows: each set pixel whose left neighbour in its row is
-    /// clear or past the row's start begins one.
-    pub(crate) fn count_runs(&self) -> usize {
-        let words_per_row = self.words_per_row().max(1);
-        self.words
-            .chunks_exact(words_per_row)
-            .map(|row| {
-                let mut left = 0;
-                row.iter()
-                    .map(|&word| {
-                        let starts = word & !((word << 1) | left);
-                        left = word >> (BITS_PER_WORD - 1);
-                        starts.count_ones() as usize
-                    })
-                    .sum::<usize>()
-            })
-            .sum()
-    }
-
     /// Fill the mask by testing every pixel, row by row in parallel, accumulating a whole word
     /// before storing it.
     ///
@@ -348,6 +331,13 @@ impl BitBuffer2 {
     /// `radius` is at most 63. A disk rather than a square, as `dilation::dilate_mask` says.
     pub(crate) fn dilate(&mut self, radius: usize, scratch: &mut Self) {
         dilation::dilate_mask(self, radius, scratch);
+    }
+
+    /// Erode in place by the square of `radius`, at most 63: a pixel stays set where every pixel of
+    /// the frame within `radius` of it on both axes is. `scratch`, of this buffer's size, holds the
+    /// rows meanwhile.
+    pub(crate) fn erode_square(&mut self, radius: usize, scratch: &mut Self) {
+        erosion::erode_mask(self, radius, scratch);
     }
 }
 

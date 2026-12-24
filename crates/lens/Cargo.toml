@@ -10,7 +10,6 @@ common = { workspace = true, features = ["introspect-derive"] }
 glam = { workspace = true, features = ["std"] }
 imaginarium = { workspace = true }
 lumos = { workspace = true, features = ["ml"] }
-notify = { workspace = true }
 scenarium = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 thiserror = { workspace = true }

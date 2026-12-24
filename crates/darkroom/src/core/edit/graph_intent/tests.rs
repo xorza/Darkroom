@@ -1,22 +1,27 @@
 use std::collections::BTreeSet;
 
+use common::ErrorChain;
+
 use glam::Vec2;
 use scenarium::{
     Binding, BindingRejection, Boundary, CacheMode, Compound, CompoundId, ConstValue, DataType,
-    EventDecl, EventPort, FuncId, GhostBinding, GraphId, InputDecl, InputPort, InputState,
-    Interface, Keep, Library, Node, NodeId, OutputDecl, OutputPort, PlacementRejection,
-    ProgramShape, Subscription, SubscriptionRejection, Unresolved, Wiring, internals,
+    DetachReason, EventDecl, EventPort, FuncId, GhostBinding, GhostNode, GraphId, InputDecl,
+    InputPort, InputState, Interface, Keep, Library, Node, NodeId, OutputDecl, OutputPort,
+    PlacementRejection, ProgramShape, Subscription, SubscriptionRejection, Unresolved, Wiring,
+    internals,
 };
 use scenarium::{PortId, internals::test_graph::TestGraph};
 
 use crate::core::document::Document;
+use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
+use crate::core::document::touched::Touched;
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::error::{EditRefusal, IntentError, MalformedIntent, Role};
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
@@ -507,6 +512,64 @@ fn a_wire_that_goes_leaves_its_input_on_its_default() {
         step.apply(&mut document);
     }
     assert_eq!(bindings(&document), [seven(), None]);
+
+    // A ghost of a wire is one too, whether its producer or the consumer is the ghost node.
+    let ghost_wire =
+        |from| InputState::Ghost(GhostBinding::from(Binding::wire(from, PortId::new(1))));
+    document.graphs.main_mut().insert_ghost_node(
+        producer,
+        GhostNode {
+            node: DocumentFixture::missing_node(),
+            reason: DetachReason::Unresolved(Unresolved::MissingFunc),
+            saved: None,
+        },
+    );
+    document
+        .main_view
+        .node_placements
+        .insert(producer, NodePlacement::default());
+    let states =
+        |document: &Document| [knob, bare].map(|port| document.graphs.main().input_state(port));
+    let onto_ghost = [ghost_wire(producer), ghost_wire(producer)];
+    let defaulted = [InputState::from(seven()), InputState::Unbound];
+    for remove_producer in [true, false] {
+        for (port, state) in [knob, bare].into_iter().zip(onto_ghost.clone()) {
+            document.graphs.main_mut().set_input_state(port, state);
+        }
+        let went = if remove_producer {
+            vec![GraphIntent::RemoveNode { node_id: producer }]
+        } else {
+            [knob, bare]
+                .map(|input| GraphIntent::set_input(input, None))
+                .to_vec()
+        };
+        let went = commit_all(&mut document, &library, went);
+        assert_eq!(
+            states(&document),
+            defaulted,
+            "by a removal: {remove_producer}"
+        );
+        undo_all(&mut document, &went);
+        assert_eq!(states(&document), onto_ghost);
+    }
+    let undeclared = InputPort::new(node, PortId::new(9));
+    let on_ghost = InputPort::new(producer, PortId::new(1));
+    for input in [undeclared, on_ghost] {
+        document
+            .graphs
+            .main_mut()
+            .set_input_state(input, ghost_wire(node));
+        commit_all(
+            &mut document,
+            &library,
+            [GraphIntent::set_input(input, None)],
+        );
+        assert_eq!(
+            document.graphs.main().input_state(input),
+            InputState::Unbound,
+            "no declared input, no default: {input:?}"
+        );
+    }
 }
 
 /// The gate holds every write to [`scenarium::Graph::admit`]: a constant the
@@ -1216,6 +1279,10 @@ fn a_rename_to_nothing_or_to_its_title_leaves_a_node_unnamed() {
     );
     commit_all(&mut document, &library, [rename("")]);
     assert_eq!(name(&document), None);
+    commit_all(&mut document, &library, [rename("  Mine ")]);
+    assert_eq!(name(&document), Some("Mine".to_owned()), "trimmed");
+    commit_all(&mut document, &library, [rename("  ")]);
+    assert_eq!(name(&document), None, "a blank name is none");
 }
 
 /// Each one-step edit replays exactly: its revert gives back the whole document as before the
@@ -1898,11 +1965,11 @@ fn selection_and_move_drop_members_whose_widget_is_gone() {
     .unwrap()
     .expect("a move with one live member commits");
     let UndoStep::Graph {
-        step: GraphStep::Positions(step),
+        step: GraphStep::Poss(step),
         ..
     } = &step
     else {
-        panic!("expected a SetPositions step, got {step:?}");
+        panic!("expected a SetPoss step, got {step:?}");
     };
     assert_eq!(step.moves.len(), 1, "only the surviving member is recorded");
     assert_eq!(step.moves[0].item, ItemId::Node(live));
@@ -1960,6 +2027,10 @@ fn a_wire_onto_a_const_only_input_is_refused() {
             port,
             rejection: BindingRejection::WiredConstOnly,
         };
+        assert_eq!(
+            ErrorChain::new(&expected).to_string(),
+            format!("{expected}: {}", BindingRejection::WiredConstOnly)
+        );
         assert_refused(&mut document, &fixture.library, intent, expected, what);
     }
 
@@ -2140,7 +2211,7 @@ fn tied() -> Tied {
     }
 }
 
-/// Each tie edit lands as one `SetTies` step, a tie's move as a `SetPositions`; a revert puts the
+/// Each tie edit lands as one `SetTies` step, a tie's move as a `SetPoss`; a revert puts the
 /// document back exactly. A tie edit dirties the document and leaves the node set and the
 /// geometry caches alone.
 #[test]
@@ -2410,7 +2481,7 @@ fn delete_removes_the_selected_ties_after_the_nodes() {
     document.main_view.selected = [ItemId::Node(a), ItemId::Tie(held), ItemId::Tie(shared)]
         .into_iter()
         .collect();
-    let intents: Vec<GraphIntent> = GraphIntent::remove_selection(&document.main_view).collect();
+    let intents: Vec<GraphIntent> = GraphIntent::remove(&document.main_view.selected).collect();
     let mut ties = [held, shared];
     ties.sort_unstable();
     assert!(
@@ -2478,7 +2549,7 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
         (
             "a piece past the route's end",
             tie_wires(fresh, vec![RouteInsert { wire: ab, at: 2 }]),
-            MalformedIntent::RouteIndexOutOfRange {
+            MalformedIntent::RouteIdxOutOfRange {
                 wire: ab,
                 at: 2,
                 len: 1,

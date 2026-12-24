@@ -21,6 +21,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/test_data"
 DATASET="$DEST/lumos_data"
 ARCHIVE="$ROOT/.tmp/lumos_data.7z"
+UNPACK="$ROOT/.tmp/unpack.$$"
 
 FORCE=0
 case "${1:-}" in
@@ -29,13 +30,9 @@ case "${1:-}" in
   *) echo "unknown option: $1" >&2; exit 2 ;;
 esac
 
-if [ -d "$DATASET" ]; then
-  if [ "$FORCE" -eq 0 ]; then
-    echo "test_data/lumos_data/ already present — nothing to do (use --force to refresh)."
-    exit 0
-  fi
-  echo "--force: removing test_data/lumos_data/"
-  rm -rf "$DATASET"
+if [ -d "$DATASET" ] && [ "$FORCE" -eq 0 ]; then
+  echo "test_data/lumos_data/ already present — nothing to do (use --force to refresh)."
+  exit 0
 fi
 
 SEVENZIP=""
@@ -54,7 +51,16 @@ echo "Downloading $URL"
 curl -fL --progress-bar -o "$ARCHIVE.part" "$URL"
 mv -f "$ARCHIVE.part" "$ARCHIVE"
 
-echo "Unpacking into $DEST"
-"$SEVENZIP" x -y -p"$PASSWORD" -o"$DEST" "$ARCHIVE"
+echo "Unpacking"
+trap 'rm -rf "$UNPACK"' EXIT
+"$SEVENZIP" x -y -p"$PASSWORD" -o"$UNPACK" "$ARCHIVE"
+if [ ! -d "$UNPACK/lumos_data" ]; then
+  echo "error: the archive holds no lumos_data/." >&2
+  exit 1
+fi
+
+# The old dataset goes only once the new one is whole.
+rm -rf "$DATASET"
+mv "$UNPACK/lumos_data" "$DATASET"
 
 echo "Done. test_data/lumos_data/ populated from $(basename "$URL")."

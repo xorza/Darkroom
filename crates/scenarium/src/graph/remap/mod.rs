@@ -6,17 +6,25 @@
 //!   declaration gave it. A port id is a key only within one declaration, so an unnamed port
 //!   whose id the new declaration gives another port moves to a minted id the new one does not
 //!   give: else a later load would make it live on a port it never meant.
+//! - **A moved node goes by the rules a load goes by**: what its old declaration showed is carried
+//!   onto the new ports ([`Moved::before`]), and the load's own steps drop a constant that was the
+//!   old default and give an input the node gains its default. Refused: rules of the remap's own,
+//!   which would part from the load's.
 
 use std::collections::BTreeMap;
 
+use hashbrown::HashMap;
+
 use crate::decl::port_map::{NodeRemap, PortMap};
+use crate::decl::ports::Numbered;
 use crate::decl::saved_decl::{SavedDecl, SavedInput};
 use crate::graph::Graph;
 use crate::graph::binding::Binding;
 use crate::graph::detached::{DetachedGhost, DetachedNode, DetachedNodeParts};
 use crate::graph::ghost_node::GhostNode;
 use crate::graph::ghost_wiring::{GhostBinding, GhostSource, GhostSubscription, GhostWiring};
-use crate::graph::load::{GraphLoad, Restore};
+use crate::graph::load::{Before, GraphLoad, Restore};
+use crate::graph::manifest::Manifest;
 use crate::graph::node::Node;
 use crate::graph::scope::Scope;
 use crate::graph::subscription::Subscription;
@@ -78,6 +86,18 @@ impl Side {
     fn get(&self, old: PortId) -> Landing {
         self.0[&old]
     }
+
+    /// `declared`, the old ports, on the new ids: a port `map` names under its new one, one that
+    /// landed on a ghost port under that, and each other left out, as nothing of it moved.
+    fn carried<T: Clone>(&self, map: &PortMap, declared: &[Numbered<T>]) -> Vec<Numbered<T>> {
+        declared
+            .iter()
+            .filter_map(|old| {
+                let landed = self.0.get(&old.id).map(|landing| landing.id());
+                Some(Numbered::new(map.get(old.id).or(landed)?, old.port.clone()))
+            })
+            .collect()
+    }
 }
 
 /// The three sides of one node's remap.
@@ -135,6 +155,25 @@ impl Sides {
             ),
         }
     }
+
+    /// `before`, the old declaration, on the ports it moved to.
+    fn carried(&self, remap: &NodeRemap, before: &SavedDecl) -> SavedDecl {
+        SavedDecl {
+            name: before.name.clone(),
+            category: before.category.clone(),
+            inputs: self.inputs.carried(&remap.inputs, &before.inputs),
+            outputs: self.outputs.carried(&remap.outputs, &before.outputs),
+            events: self.events.carried(&remap.events, &before.events),
+        }
+    }
+}
+
+/// A node's or a ghost node's record moved to another declaration, and the declaration it had
+/// before on the ports it moved to: what a load compares the new one with.
+#[derive(Debug)]
+pub(crate) struct Moved<T> {
+    record: T,
+    before: SavedDecl,
 }
 
 /// What a remap makes of one node's wiring: the live wiring that lands on new ports, and the
@@ -293,14 +332,13 @@ impl DetachedNode {
     /// `remap` from `before`: what the map names lands on the new ports, the rest becomes a ghost
     /// with `before`'s name and type. Wiring the new declaration refuses for its type is left
     /// for the graph to ghost.
-    #[must_use]
-    pub fn remapped(
+    fn remapped(
         self,
         node: Node,
         remap: &NodeRemap,
         before: &SavedDecl,
         after: &SavedDecl,
-    ) -> Self {
+    ) -> Moved<Self> {
         let Self {
             node_id,
             node: _,
@@ -309,34 +347,46 @@ impl DetachedNode {
         } = self;
         let sides = Sides::of(node_id, remap, after, &wiring, &ghost_wiring);
         let out = Remapped::of(node_id, &sides, before, wiring, ghost_wiring);
-        Self::new(DetachedNodeParts {
-            node_id,
-            node,
-            wiring: out.wiring,
-            ghost_wiring: out.ghosts,
-        })
-        .expect("a remap moves a well-formed record's wiring to distinct ports of its node")
+        Moved {
+            record: Self::new(DetachedNodeParts {
+                node_id,
+                node,
+                wiring: out.wiring,
+                ghost_wiring: out.ghosts,
+            })
+            .expect("a remap moves a well-formed record's wiring to distinct ports of its node"),
+            before: sides.carried(remap, before),
+        }
     }
 }
 
 impl DetachedGhost {
-    /// This ghost node as `ghost`, its ghosts moved through `remap` from `before` to `after`, as
-    /// [`DetachedNode::remapped`] moves a node's: a ghost stays a ghost, on its new port.
-    pub(crate) fn remapped(
+    /// This ghost node as a node `to`, its ghosts moved through `remap` from `before` to `after`,
+    /// as [`DetachedNode::remapped`] moves a node's: a ghost stays a ghost, on its new port. It
+    /// saves `before` on its new ports, for the load that attaches it; nothing where `before` is
+    /// not known.
+    fn remapped(
         self,
-        ghost: GhostNode,
+        to: FuncId,
         remap: &NodeRemap,
-        before: &SavedDecl,
+        before: Option<&SavedDecl>,
         after: &SavedDecl,
     ) -> Self {
         let Self {
-            node_id, wiring, ..
-        } = self;
-        let sides = Sides::of(node_id, remap, after, &Wiring::default(), &wiring);
-        let out = Remapped::of(node_id, &sides, before, Wiring::default(), wiring);
-        Self {
             node_id,
             ghost,
+            wiring,
+        } = self;
+        let sides = Sides::of(node_id, remap, after, &Wiring::default(), &wiring);
+        let known = before.cloned().unwrap_or_default();
+        let out = Remapped::of(node_id, &sides, &known, Wiring::default(), wiring);
+        Self {
+            node_id,
+            ghost: GhostNode {
+                node: ghost.node.redirected(to),
+                reason: ghost.reason,
+                saved: before.map(|before| sides.carried(remap, before)),
+            },
             wiring: out.ghosts,
         }
     }
@@ -344,8 +394,9 @@ impl DetachedGhost {
 
 impl Graph {
     /// `node_id`, a node or a ghost node, as a node of func `to`, its wiring moved through
-    /// `remap` from `before` to `after`. A ghost node stays one, now of `to` and holding
-    /// `after`, for the load's next steps to attach.
+    /// `remap` from `before` to `after`. Hands back `before` on a node's new ports, where it is
+    /// known. A ghost node stays one, now of `to` and saving that itself, for the load's next
+    /// steps to attach.
     ///
     /// # Panics
     /// If the graph holds neither a node nor a ghost node `node_id`, or it runs no func.
@@ -354,28 +405,28 @@ impl Graph {
         node_id: NodeId,
         to: FuncId,
         remap: &NodeRemap,
-        before: &SavedDecl,
+        before: Option<&SavedDecl>,
         after: &SavedDecl,
-    ) {
+    ) -> Option<SavedDecl> {
         if self.find(node_id).is_some() {
             let record = self.detach_node(node_id);
             let node = record.node().redirected(to);
-            self.attach_node(record.remapped(node, remap, before, after));
-            return;
+            let known = before.cloned().unwrap_or_default();
+            let moved = record.remapped(node, remap, &known, after);
+            self.attach_node(moved.record);
+            return before.map(|_| moved.before);
         }
         let record = self.detach_ghost_node(node_id);
-        let ghost = GhostNode {
-            node: record.ghost().node.redirected(to),
-            reason: record.ghost().reason,
-            saved: Some(after.clone()),
-        };
-        self.attach_ghost_node(record.remapped(ghost, remap, before, after));
+        self.attach_ghost_node(record.remapped(to, remap, before, after));
+        None
     }
 
     /// The record `node_id`, a node or a ghost node, would be as `with`, its wiring moved
     /// through `remap`, read under `scope`: what the map names lands live where the new
     /// declaration takes it and as a ghost where it does not, and a ghost the new declaration
-    /// takes comes back live. What Replace puts in place of the node it takes out.
+    /// takes comes back live. An input `remap` names nothing for takes its default, and a constant
+    /// that was its old input's default goes with it, as at a load; one the map names and the node
+    /// left unbound stays so. What Replace puts in place of the node it takes out.
     ///
     /// # Panics
     /// If the graph holds neither a node nor a ghost node `node_id`, or `scope` does not
@@ -392,7 +443,7 @@ impl Graph {
             .expect("a node a replace puts in resolves")
             .saved();
         let mut trial = self.clone();
-        let record = if let Some(node) = self.find(node_id) {
+        let moved = if let Some(node) = self.find(node_id) {
             let before = scope.decl(node).saved();
             trial
                 .detach_node(node_id)
@@ -409,7 +460,7 @@ impl Graph {
             .expect("a ghost node's ghosts all touch it")
             .remapped(with, remap, &before, &after)
         };
-        trial.attach_node(record);
+        trial.attach_node(moved.record);
         // The trial's repairs describe a graph no one keeps: the record is what the replace
         // reports.
         let mut repairs = Vec::new();
@@ -420,6 +471,13 @@ impl Graph {
         };
         load.ghost_refused();
         load.restore(Restore::Touching(node_id));
+        let returned = HashMap::from([(node_id, moved.before)]);
+        let before = Before {
+            manifest: &Manifest::default(),
+            returned: &returned,
+        };
+        let dropped = load.note_ghosts(before);
+        load.seed_defaults(before, &dropped);
         trial
             .snapshot_node(node_id)
             .expect("the replaced node is in the trial")

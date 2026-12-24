@@ -5,11 +5,11 @@
     clippy::print_stdout,
     reason = "an example reports what it did on stdout"
 )]
-use std::io::{BufReader, BufWriter, Write};
+use std::io::BufReader;
 
 use common::fs;
 use common::internals::output_path;
-use imaginarium::{ColorFormat, InterleavedImage, RasterFormat};
+use imaginarium::{ColorFormat, InterleavedImage, JpegQuality, RasterFormat};
 
 pub(crate) fn load_lena_rgba_u8() -> InterleavedImage {
     let path = concat!(
@@ -26,11 +26,10 @@ pub(crate) fn load_lena_rgba_u8() -> InterleavedImage {
 pub(crate) fn save_image(image: &InterleavedImage, filename: &str) {
     let path = output_path(&format!("imaginarium/{filename}"));
     let format = RasterFormat::from_path(&path).expect("an output name with a known extension");
-    let mut out = BufWriter::new(fs::create(&path).expect("Failed to create the output file"));
+    let out = fs::create(&path).expect("Failed to create the output file");
     format
-        .encode(image, &mut out)
+        .encode(image, JpegQuality::default(), out)
         .expect("Failed to save image");
-    out.flush().expect("Failed to save image");
     println!("Saved: {}", path.display());
 }
 

@@ -7,6 +7,7 @@ use std::time::Duration;
 use glam::UVec2;
 use palantir::{GpuRequestError, LocateError, PlayError};
 
+use crate::driver::CopyLimit;
 use crate::gui::app::error::DrivenOpenError;
 
 /// A driver call that could not do what it was asked.
@@ -20,10 +21,7 @@ pub enum DriverError {
     /// out of view. The variant restates the error, which is not a cause under it.
     #[error("{}", locate_message(.0))]
     Locate(LocateError),
-    #[error(
-        "the editor quit, as an action asked (File ▸ Quit or Ctrl+Q), and the session ended; open \
-         a project to go on"
-    )]
+    #[error("the editor quit, as an action asked (File ▸ Quit or Ctrl+Q), and the session ended")]
     Quit,
     #[error("the editor still asked for frames {frames_recorded} frames after {step}")]
     Unsettled { step: String, frames_recorded: u32 },
@@ -46,8 +44,12 @@ pub enum DriverError {
     DeviceLost,
     #[error("the GPU did not finish the frame in time and hangs; the shot has no pixels")]
     GpuTimedOut,
-    #[error("the run did not finish within {seconds} s")]
+    #[error("no run ended within {seconds} s; darkroom_state says what runs")]
     RunTimeout { seconds: f32 },
+    #[error("no run was started since the last wait; start one in a darkroom_act, as with ctrl+r")]
+    NoRun,
+    #[error("the caller no longer waits for the run")]
+    GivenUp,
     #[error(
         "'{chord}' is not a key chord: write modifiers and one key joined by '+', as ctrl+shift+z, \
          enter, escape, f2, delete or a single character"
@@ -62,15 +64,13 @@ pub enum DriverError {
     #[error("a drag of {travel} px is too short to start a drag and would click; drag farther")]
     ShortDrag { travel: f32 },
     #[error(
-        "the project folder {} holds {bytes} bytes, over the {limit}-byte copy limit; open it \
+        "the project folder {} is over the copy limit of {} MiB or {} files and folders; open it \
          in place instead",
-        .folder.display()
+        .folder.display(),
+        .limit.bytes / (1024 * 1024),
+        .limit.entries
     )]
-    FolderTooLarge {
-        folder: PathBuf,
-        bytes: u64,
-        limit: u64,
-    },
+    FolderTooLarge { folder: PathBuf, limit: CopyLimit },
     #[error(
         "{} links to a folder, which a copy cannot follow safely; open the project in place",
         .path.display()

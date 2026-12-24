@@ -89,6 +89,35 @@ fn the_breaker_cuts_a_node_it_crossed_after_a_pan_moves_it_out_of_view() {
     );
 }
 
+/// A flick is one move in one frame: the stroke runs from the press, not from where the drag
+/// latched, so it cuts the wire it passed.
+#[test]
+fn a_flick_across_a_wire_cuts_it() {
+    use palantir::PointerButton;
+    use scenarium::{InputPort, OutputPort, PortId};
+
+    let mut fixture = DocumentFixture::default();
+    let from = fixture.node_at(Vec2::new(40.0, 200.0));
+    let to = fixture.node_at(Vec2::new(700.0, 200.0));
+    let (output, input) = (
+        OutputPort::new(from, PortId::new(1)),
+        InputPort::new(to, PortId::new(1)),
+    );
+    fixture.wire(output, input);
+    let mut h = CanvasHarness::new(fixture);
+    h.prime(2);
+    let middle = (h.port_center(output.into()) + h.port_center(input.into())) * 0.5;
+    h.ui.press(middle - Vec2::new(0.0, 40.0), PointerButton::Right);
+    h.ui.drag_to(middle + Vec2::new(0.0, 40.0));
+    h.frame();
+    h.ui.release(PointerButton::Right);
+    let released = h.frame();
+    assert!(
+        matches!(released[..], [GraphIntent::SetInput { input: cut, to: None }] if cut == input),
+        "{released:?}"
+    );
+}
+
 /// A wire the scribble crossed stays cut when the canvas pans it out of view before the release.
 #[test]
 fn the_breaker_cuts_a_wire_it_crossed_after_a_pan_moves_it_out_of_view() {
@@ -116,12 +145,10 @@ fn the_breaker_cuts_a_wire_it_crossed_after_a_pan_moves_it_out_of_view() {
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
 
-    // Down past the wire's middle, where a cubic with mirrored handles passes; 3 px off it, as the
-    // middle is one of the curve's samples, where the crossing test reads touching as missing.
+    // Down past the wire's middle, where a cubic with mirrored handles passes.
     let middle = (h.port_center(PortRef::output(producer, PortId::new(1)))
         + h.port_center(PortRef::input(consumer, PortId::new(1))))
-        * 0.5
-        + Vec2::new(3.0, 0.0);
+        * 0.5;
     let start = middle - Vec2::new(0.0, 40.0);
     h.ui.press(start, PointerButton::Right);
     h.frame();
@@ -168,11 +195,9 @@ fn a_cut_node_takes_the_cuts_of_its_own_inputs() {
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
 
-    // 3 px off the wire's middle, a curve sample: see the wire test above.
     let middle = (h.port_center(PortRef::output(producer, PortId::new(1)))
         + h.port_center(PortRef::input(consumer, PortId::new(1))))
-        * 0.5
-        + Vec2::new(3.0, 0.0);
+        * 0.5;
     let start = middle - Vec2::new(0.0, 40.0);
     h.ui.press(start, PointerButton::Right);
     h.frame();

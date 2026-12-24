@@ -98,15 +98,25 @@ fn matched_filter_lifts_every_star() {
     );
 }
 
-/// The kernel matched to the stars' 4 px FWHM gives a higher SNR than a narrower or a wider one.
-/// Raw response rises without bound as the kernel narrows; SNR does not.
+/// The kernel matched to the stars' 4 px FWHM gives a higher SNR than a narrower or a wider one:
+/// against white noise a Gaussian of σ `k` reads one of σ `s` at `2sk/(s² + k²)` of what the matched
+/// one does, 0.90 at 2.5 px and 0.95 at 5.5. The noise is that of the same sky without its stars,
+/// whose wings a robust floor takes for noise, the wider kernel's the most.
 #[test]
 fn matched_kernel_maximises_snr() {
     let frame = Scenario {
         star_count: 30,
         ..Default::default()
     };
-    let snr = |kernel_fwhm: f32| Filtered::of(&frame, kernel_fwhm, None).mean_snr();
+    let sky = Scenario {
+        star_count: 0,
+        ..Default::default()
+    };
+    let snr = |kernel_fwhm: f32| {
+        let floor = Filtered::of(&sky, kernel_fwhm, None).floor;
+        let responses = Filtered::of(&frame, kernel_fwhm, None).responses;
+        Filtered { responses, floor }.mean_snr()
+    };
     let (narrow, matched, wide) = (snr(2.5), snr(4.0), snr(5.5));
     assert!(
         matched > narrow && matched > wide,

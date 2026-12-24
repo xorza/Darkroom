@@ -95,15 +95,7 @@ fn mean_stack_reduces_noise_as_sqrt_n() {
     let FrameSet { sims, clean } = frame_set(&scene, n, 100);
 
     let single_rms = rms_diff(sims[0].image.channel(0).pixels(), clean.pixels());
-    let stack = stack_frames(
-        &sims,
-        &StackConfig {
-            combine: Combine::Mean,
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
-    );
+    let stack = stack_frames(&sims, &StackConfig::plain(Combine::Mean));
     let stack_rms = rms_diff(stack.channel(0).pixels(), clean.pixels());
 
     // Averaging N independent frames shrinks the noise by √N. Each RMS over 16 384 pixels carries
@@ -132,24 +124,8 @@ fn sigma_clip_rejects_injected_outliers_where_mean_is_contaminated() {
         inject_spike(&mut sims[f], USizeVec2::new(x, y), 1.0);
     }
 
-    let mean = stack_frames(
-        &sims,
-        &StackConfig {
-            combine: Combine::Mean,
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
-    );
-    let clipped = stack_frames(
-        &sims,
-        &StackConfig {
-            combine: Combine::sigma_clip(2.5),
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
-    );
+    let mean = stack_frames(&sims, &StackConfig::plain(Combine::Mean));
+    let clipped = stack_frames(&sims, &StackConfig::plain(Combine::sigma_clip(2.5)));
 
     // A plain mean is dragged toward the spike by (1 − 0.1)/14 = 0.0643, give or take the 14
     // frames' noise, SKY_SIGMA/√14 = 3.8e-4. Sigma clipping drops the spike, and the 13 frames
@@ -188,51 +164,11 @@ fn all_rejection_methods_remove_outliers() {
     }
 
     let configs: [(&str, StackConfig); 5] = [
-        (
-            "sigma_clip",
-            StackConfig {
-                combine: Combine::sigma_clip(2.5),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "winsorized",
-            StackConfig {
-                combine: Combine::winsorized(2.5),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "trim",
-            StackConfig {
-                combine: Combine::trim(20.0),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "gesd",
-            StackConfig {
-                combine: Combine::gesd(),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "median",
-            StackConfig {
-                combine: Combine::Median,
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
+        ("sigma_clip", StackConfig::plain(Combine::sigma_clip(2.5))),
+        ("winsorized", StackConfig::plain(Combine::winsorized(2.5))),
+        ("trim", StackConfig::plain(Combine::trim(20.0))),
+        ("gesd", StackConfig::plain(Combine::gesd())),
+        ("median", StackConfig::plain(Combine::Median)),
     ];
     for (name, config) in configs {
         if let Combine::RejectedMean {
@@ -269,15 +205,7 @@ fn noise_weighting_beats_equal_on_mixed_quality_frames() {
     sims.extend((0..6).map(|i| render(&scene, &high, &Observation::reference(900 + i * 7919))));
     let clean = sims[0].truth.clean.clone();
 
-    let equal = stack_frames(
-        &sims,
-        &StackConfig {
-            weighting: Weighting::Equal,
-            combine: Combine::Mean,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
-    );
+    let equal = stack_frames(&sims, &StackConfig::plain(Combine::Mean));
     let weighted = stack_frames(
         &sims,
         &StackConfig {
@@ -330,47 +258,15 @@ fn rejection_methods_preserve_clean_frames() {
     let scene = demo_scene(5);
     let FrameSet { sims, clean } = frame_set(&scene, 15, 500);
     let mean_rms = rms_diff(
-        stack_frames(
-            &sims,
-            &StackConfig {
-                combine: Combine::Mean,
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        )
-        .channel(0)
-        .pixels(),
+        stack_frames(&sims, &StackConfig::plain(Combine::Mean))
+            .channel(0)
+            .pixels(),
         clean.pixels(),
     );
     for (name, config) in [
-        (
-            "sigma_clip",
-            StackConfig {
-                combine: Combine::sigma_clip(2.5),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "winsorized",
-            StackConfig {
-                combine: Combine::winsorized(2.5),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "gesd",
-            StackConfig {
-                combine: Combine::gesd(),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
+        ("sigma_clip", StackConfig::plain(Combine::sigma_clip(2.5))),
+        ("winsorized", StackConfig::plain(Combine::winsorized(2.5))),
+        ("gesd", StackConfig::plain(Combine::gesd())),
     ] {
         let rms = rms_diff(
             stack_frames(&sims, &config).channel(0).pixels(),

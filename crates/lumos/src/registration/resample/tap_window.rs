@@ -6,11 +6,17 @@
 
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::registration::resample::flagged_sources::{FlaggedSources, Validity};
-use crate::registration::resample::source_image::SourcePlane;
 use crate::registration::resample::warp_kernel::{LANE_IDX, TapAxis};
 use common::USize2;
 use glam::USizeVec2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
+
+/// One channel of the source, its rows one after another.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SourcePlane<'a> {
+    pub(crate) pixels: &'a [f32],
+    pub(crate) width: usize,
+}
 
 /// Weight sums over the taps of a window; a tap weighs `L = wₓ·w_y`.
 #[derive(Debug, Clone, Copy, Default)]

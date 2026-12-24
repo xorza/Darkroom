@@ -2,27 +2,30 @@
 //! nodes' invocation at the input boundary.
 
 use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 
-use common::{Buffer2, Libm, Rng, TempDir, USize2};
+use common::{ErrorChain, MutexExt, TempDir, fs};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
-    CFA_EXTENSIONS, CfaImage, CfaType, Denoise, DrizzleScale, ExtractBg, Hdr, ImageMetadata,
-    LinearImage, LocalContrast, PREVIEW_IMAGE_EXTENSIONS, Pixfrac, SigmaThreshold,
-    SourceProvenance,
+    AutoStretch, BgMode, CFA_EXTENSIONS, ColorBalance, ColorMode, Denoise, DrizzleScale, ExtractBg,
+    Hdr, LinearImage, LocalContrast, NeutralizeBg, OpError, PREVIEW_IMAGE_EXTENSIONS, Pixfrac,
+    Scnr, ScnrProtection, SigmaThreshold, SourceProvenance, Stretch, StretchMethod, Threshold,
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
-    ConstValue, DataType, DynamicValue, FileMode, Func, FuncBehavior, Library, LogLevel, NodeId,
-    ProgramId,
+    ConstValue, DataType, DynamicValue, EnumVariant, FileMode, FuncBehavior, Library, LogLevel,
+    OutputDemand,
 };
 
+use crate::astro::config::preset::Preset;
 use crate::astro::light_set::{LIGHT_SET_DATA_TYPE, LightSet};
-use crate::astro::masters::MASTERS_DATA_TYPE;
+use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
 use crate::astro::nodes::io::{astro_frame_paths_type, astro_image_path_type};
 use crate::astro::nodes::{MlModelPaths, astro_library};
 use crate::config_node::config_data_type;
 use crate::image::nodes::image_library;
 use crate::image::{IMAGE_DATA_TYPE, Image};
+use crate::internals::{STARS, default_inputs, frame, invoker, write_calibration, write_light};
 
 /// The astro library as the editor composes it, over the image library.
 fn library(model_paths: &MlModelPaths) -> Library {
@@ -98,7 +101,10 @@ async fn load_astro_image_keeps_the_decoded_metadata() {
         let outputs = FuncInvoker::default()
             .call(
                 load,
-                [ConstValue::FsPath(path.display().to_string()).into()],
+                [
+                    ConstValue::FsPath(path.display().to_string()).into(),
+                    DynamicValue::Unbound,
+                ],
             )
             .await
             .unwrap();
@@ -132,6 +138,81 @@ async fn load_astro_image_keeps_the_decoded_metadata() {
             );
         }
     }
+}
+
+/// A mono floating-point FITS file of `samples` and no `DATAMAX`, as a program that states no scale
+/// writes one.
+fn undeclared_fits(samples: [f32; 2]) -> Vec<u8> {
+    let mut file: Vec<u8> = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                  -32",
+        "NAXIS   =                    2",
+        "NAXIS1  =                    2",
+        "NAXIS2  =                    1",
+        "END",
+    ]
+    .iter()
+    .flat_map(|card| format!("{card:<80}").into_bytes())
+    .collect();
+    file.resize(2880, b' ');
+    file.extend(samples.into_iter().flat_map(f32::to_be_bytes));
+    file.resize(2 * 2880, 0);
+    file
+}
+
+/// Samples of 0 and 65535 in a file that states no scale are refused by each node that loads files,
+/// in words that name the input to set; at 65535 they read 0 and 1. Two pixels hold no stars, so the
+/// stack still fails, past its load.
+#[tokio::test]
+async fn a_full_scale_reads_the_files_that_state_none() {
+    let dir = TempDir::new("lens-full-scale");
+    let path = dir.join("adu.fits");
+    fs::write(&path, undeclared_fits([0.0, 65_535.0])).unwrap();
+    let path = path.display().to_string();
+    let library = library(&MlModelPaths::default());
+    let run = async |name: &str, scale: Option<f64>| {
+        let func = library.by_name(name).unwrap();
+        let mut inputs = default_inputs(func);
+        inputs[0] = match name {
+            "Load Astro Image" => ConstValue::FsPath(path.clone()),
+            _ => ConstValue::FsPaths(vec![path.clone(); 3]),
+        }
+        .into();
+        let input = func
+            .inputs()
+            .iter()
+            .position(|input| input.name == "Full Scale")
+            .unwrap();
+        if let Some(scale) = scale {
+            inputs[input] = ConstValue::Float(scale).into();
+        }
+        if name == "Build Masters" {
+            // Kept nowhere, so each run reads the frames.
+            inputs[5] = ConstValue::Bool(false).into();
+        }
+        invoker()
+            .call(func, inputs)
+            .await
+            .map_err(|error| ErrorChain::new(&error).to_string())
+    };
+    let refusal = "floating-point samples reach 65535, and the file does not state their full scale; \
+                   set Full Scale (65535 for 16-bit data)";
+    for name in ["Load Astro Image", "Build Masters", "Stack Lights"] {
+        let refused = run(name, None).await.unwrap_err();
+        assert!(refused.contains(refusal), "{name}: {refused}");
+    }
+    let loaded = run("Load Astro Image", Some(65_535.0)).await.unwrap();
+    let image = Image::take_planar(loaded[0].clone()).unwrap();
+    assert_eq!(image.channel(0).pixels(), [0.0, 1.0]);
+    let built = run("Build Masters", Some(65_535.0)).await.unwrap();
+    let masters = built[0].required_custom::<Masters>();
+    assert_eq!(
+        masters.masters.components().count(),
+        2,
+        "the dark and its defects"
+    );
+    let stacked = run("Stack Lights", Some(65_535.0)).await.unwrap_err();
+    assert!(!stacked.contains("full scale"), "{stacked}");
 }
 
 /// Every preset input is one required, wireable input of its detailed config's wire type,
@@ -191,6 +272,19 @@ fn a_few_knobs_are_the_nodes_own_inputs() {
         ),
         ("HDR Compression", &["Scales", "Amount"], "Build HDR Config"),
         (
+            "Hyperbolic Stretch",
+            &[
+                "Strength",
+                "Local Intensity",
+                "Symmetry Point",
+                "Shadow Protection",
+                "Highlight Protection",
+                "Black Point",
+                "Color",
+            ],
+            "Build Hyperbolic Stretch Config",
+        ),
+        (
             "Local Contrast",
             &["Tiles", "Clip Limit", "Strength"],
             "Build Local Contrast Config",
@@ -230,6 +324,84 @@ fn a_few_knobs_are_the_nodes_own_inputs() {
         Some(ConstValue::Float(f64::from(
             LocalContrast::default().strength
         )))
+    );
+}
+
+/// Each input a config's field makes says what it does, and a number with ends holds a constant to
+/// them; an enum's variants show their labels.
+#[test]
+fn a_configs_inputs_carry_its_help_spans_and_labels() {
+    let lib = library(&MlModelPaths::default());
+    let nodes: Vec<_> = lib
+        .iter()
+        .filter(|func| func.name().starts_with("Build ") && func.name().ends_with(" Config"))
+        .chain(
+            [
+                "Denoise",
+                "HDR Compression",
+                "Local Contrast",
+                "Color Balance",
+                "Hyperbolic Stretch",
+            ]
+            .map(|name| lib.by_name(name).unwrap()),
+        )
+        .collect();
+    assert_eq!(nodes.len(), 11);
+    for func in nodes {
+        for input in func.inputs() {
+            assert!(
+                input
+                    .description
+                    .as_ref()
+                    .is_some_and(|help| !help.is_empty()),
+                "{} {}",
+                func.name(),
+                input.name
+            );
+        }
+    }
+
+    let input = |node: &str, name: &str| {
+        let inputs = lib.by_name(node).unwrap().inputs();
+        inputs.iter().find(|input| input.name == name).unwrap()
+    };
+    let admits = |node: &str, name: &str, value: ConstValue| {
+        let mut input = input(node, name).clone();
+        input.default_value = Some(value);
+        lib.admits_default(&input)
+    };
+    for (strength, admitted) in [(0.0, true), (1.0, true), (1.5, false), (-0.1, false)] {
+        assert_eq!(
+            admits("Denoise", "Strength", ConstValue::Float(strength)),
+            admitted,
+            "{strength}"
+        );
+    }
+    for (degree, admitted) in [(0, false), (1, true), (4, true), (5, false)] {
+        assert_eq!(
+            admits("Build Background Config", "Degree", ConstValue::Int(degree)),
+            admitted,
+            "{degree}"
+        );
+    }
+    assert!(!admits(
+        "Build Background Config",
+        "Iterations",
+        ConstValue::Int(-1)
+    ));
+
+    let DataType::Enum(protection) = input("Build SCNR Config", "Protection").data_type else {
+        panic!("a protection is an enum");
+    };
+    assert_eq!(
+        lib.enum_type(protection).unwrap().variants(),
+        [
+            ("average_neutral", "Average Neutral"),
+            ("additive_mask", "Additive Mask"),
+            ("maximum_neutral", "Maximum Neutral"),
+            ("maximum_mask", "Maximum Mask"),
+        ]
+        .map(EnumVariant::from)
     );
 }
 
@@ -281,8 +453,8 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
 #[test]
 fn astro_nodes_are_registered_with_their_ports() {
     let lib = library(&MlModelPaths::default());
-    let rows: [(&str, &[&str], &[&str]); 13] = [
-        ("Load Astro Image", &["Path"], &["Image"]),
+    let rows: [(&str, &[&str], &[&str]); 14] = [
+        ("Load Astro Image", &["Path", "Full Scale"], &["Image"]),
         (
             "Build Masters",
             &[
@@ -293,6 +465,7 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Sigma",
                 "Cache",
                 "Sensor",
+                "Full Scale",
             ],
             &["Masters"],
         ),
@@ -318,8 +491,23 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Framing",
                 "Quality Limit",
                 "Other Nights",
+                "Full Scale",
             ],
             &["Image", "Coverage", "Weight", "Drizzled"],
+        ),
+        (
+            "Hyperbolic Stretch",
+            &[
+                "Image",
+                "Strength",
+                "Local Intensity",
+                "Symmetry Point",
+                "Shadow Protection",
+                "Highlight Protection",
+                "Black Point",
+                "Color",
+            ],
+            &["Image"],
         ),
         ("Extract Background", &["Image", "Mode"], &["Image"]),
         (
@@ -457,71 +645,6 @@ fn astro_nodes_are_registered_with_their_ports() {
     }
 }
 
-/// The centres of a field of 12 stars.
-const STARS: [(f32, f32); 12] = [
-    (42.0, 48.0),
-    (100.0, 36.0),
-    (166.0, 54.0),
-    (212.0, 90.0),
-    (66.0, 104.0),
-    (128.0, 94.0),
-    (36.0, 158.0),
-    (94.0, 168.0),
-    (158.0, 140.0),
-    (208.0, 182.0),
-    (58.0, 216.0),
-    (142.0, 210.0),
-];
-
-/// A mono light of 256 × 256 under `dir`, `stars` moved by `shift` over a noisy sky.
-fn write_light(dir: &TempDir, name: &str, stars: &[(f32, f32)], shift: (f32, f32)) -> String {
-    let size = USize2::new(256, 256);
-    let mut rng = Rng::seeded(7);
-    let pixels = (0..size.pixel_count())
-        .map(|idx| {
-            let (x, y) = ((idx % 256) as f32, (idx / 256) as f32);
-            let noise = 0.002 * (rng.unit_f32() - 0.5);
-            let light: f32 = stars
-                .iter()
-                .map(|&(sx, sy)| {
-                    let (dx, dy) = (x - sx - shift.0, y - sy - shift.1);
-                    0.5 * (-(dx * dx + dy * dy) / 4.5).libm_exp()
-                })
-                .sum();
-            0.1 + noise + light
-        })
-        .collect();
-    let path = dir.join(name);
-    CfaImage::from_plane(
-        Buffer2::new(size, pixels),
-        CfaType::Mono,
-        ImageMetadata::default(),
-    )
-    .write_fits(&path)
-    .unwrap();
-    path.display().to_string()
-}
-
-/// The inputs of `func` left alone, each its default, as a run delivers them.
-fn default_inputs(func: &Func) -> Vec<DynamicValue> {
-    func.inputs()
-        .iter()
-        .map(|input| {
-            input
-                .default_value
-                .as_ref()
-                .map_or(DynamicValue::Unbound, DynamicValue::from)
-        })
-        .collect()
-}
-
-fn invoker() -> FuncInvoker {
-    let mut node = FuncInvoker::default();
-    node.ctx_mut()
-        .set_cur_program(ProgramId::from(NodeId::unique()));
-    node
-}
-
 fn logs(node: &FuncInvoker) -> Vec<(LogLevel, &str)> {
     node.logs()
         .iter()
@@ -532,7 +655,9 @@ fn logs(node: &FuncInvoker) -> Vec<(LogLevel, &str)> {
 /// Three mono lights: a field of 12 stars, the same field 3 px right and 2 px down, and a
 /// blank. The run says the two are stacked, and one warning names the blank and why registration
 /// refused it; no masters are wired, so nothing is said of a calibration. The stack is of the
-/// lights' size, and the drizzled image, at the default scale, twice it a side.
+/// lights' size, and the drizzled image, at the default scale, twice it a side. The node counts each
+/// stage of it as its steps; a named reference takes each light through registration as it is
+/// prepared, so none is counted for it.
 #[tokio::test]
 async fn a_run_names_each_light_it_leaves_out() {
     let dir = TempDir::new("lens-stack-log");
@@ -547,7 +672,22 @@ async fn a_run_names_each_light_it_leaves_out() {
     inputs[0] = ConstValue::FsPaths(lights).into();
     inputs[5] = ConstValue::Int(0).into();
     let mut node = invoker();
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    node.ctx_mut().set_step_sink({
+        let steps = Arc::clone(&steps);
+        move |_, step| steps.lock_unpoisoned().push(step)
+    });
     let outputs = node.call(stack, inputs).await.unwrap();
+    let steps = steps.lock_unpoisoned();
+    let counts: Vec<_> = steps
+        .iter()
+        .filter(|step| step.label == "Preparing")
+        .map(|step| (step.done, step.total))
+        .collect();
+    assert_eq!(counts, [(1, 3), (2, 3), (3, 3)]);
+    let mut stages: Vec<_> = steps.iter().map(|step| step.label).collect();
+    stages.dedup();
+    assert_eq!(stages, ["Preparing", "Combining", "Drizzling"]);
     let side = |output: usize| {
         let image = outputs[output].as_custom::<Image>().unwrap();
         image.desc().width()
@@ -614,7 +754,11 @@ async fn a_run_stacks_the_nights_of_its_light_sets() {
 
     let load = library.by_name("Load Astro Image").unwrap();
     let path = ConstValue::FsPath(dir.join("first.fits").display().to_string()).into();
-    inputs[10] = invoker().call(load, vec![path]).await.unwrap().remove(0);
+    inputs[10] = invoker()
+        .call(load, vec![path, DynamicValue::Unbound])
+        .await
+        .unwrap()
+        .remove(0);
     inputs[5] = DynamicValue::Unbound;
     inputs[11] = ConstValue::Enum("reference".to_owned()).into();
     let mut node = invoker();
@@ -626,5 +770,345 @@ async fn a_run_stacks_the_nights_of_its_light_sets() {
             LogLevel::Info,
             "Stacked 3 of 3 lights, aligned to the image given."
         )]
+    );
+}
+
+/// A `lumos` op under one config.
+type FrameOp = Box<dyn Fn(&mut LinearImage) -> Result<(), OpError>>;
+
+/// A node over one frame, a pick or a few knobs from its second input on, and the op it runs.
+struct OpCase {
+    node: &'static str,
+    knobs: Vec<ConstValue>,
+    op: FrameOp,
+}
+
+/// Each processing node hands its op the config its inputs state: under each of two, the output is
+/// the op's own on the same frame, and the two differ.
+#[tokio::test]
+async fn a_processing_node_runs_its_op_under_its_inputs() {
+    fn case(
+        node: &'static str,
+        knobs: impl Into<Vec<ConstValue>>,
+        op: impl Fn(&mut LinearImage) -> Result<(), OpError> + 'static,
+    ) -> OpCase {
+        OpCase {
+            node,
+            knobs: knobs.into(),
+            op: Box::new(op),
+        }
+    }
+    fn picked<P>(
+        node: &'static str,
+        pick: P,
+        name: &str,
+        op: fn(&P::Config, &mut LinearImage) -> Result<(), OpError>,
+    ) -> OpCase
+    where
+        P: Preset,
+        P::Config: 'static,
+    {
+        let config = pick.config();
+        case(node, [ConstValue::Enum(name.to_owned())], move |image| {
+            op(&config, image)
+        })
+    }
+    let pick = |name: &str| ConstValue::Enum(name.to_owned());
+    let denoise = |k: f32, threshold, name: &str, strength: f32| {
+        let op = Denoise {
+            scales: 3,
+            k,
+            threshold,
+            strength,
+        };
+        let knobs = [
+            ConstValue::Int(3),
+            ConstValue::Float(k.into()),
+            pick(name),
+            ConstValue::Float(strength.into()),
+        ];
+        case("Denoise", knobs, move |image| op.apply(image))
+    };
+    let hdr = |scales: u8, amount: f32| {
+        let op = Hdr {
+            scales: scales.into(),
+            amount,
+        };
+        let knobs = [
+            ConstValue::Int(scales.into()),
+            ConstValue::Float(amount.into()),
+        ];
+        case("HDR Compression", knobs, move |image| op.apply(image))
+    };
+    let contrast = |tiles: u8, clip_limit: f32, strength: f32| {
+        let op = LocalContrast {
+            tiles: tiles.into(),
+            clip_limit,
+            strength,
+        };
+        let knobs = [
+            ConstValue::Int(tiles.into()),
+            ConstValue::Float(clip_limit.into()),
+            ConstValue::Float(strength.into()),
+        ];
+        case("Local Contrast", knobs, move |image| op.apply(image))
+    };
+    let balance = |[red, green, blue]: [f32; 3]| {
+        let op = ColorBalance::Gains { red, green, blue };
+        let gains = [red, green, blue].map(|gain| ConstValue::Float(gain.into()));
+        let knobs = [vec![pick("gains")], gains.to_vec()].concat();
+        case("Color Balance", knobs, move |image| op.apply(image))
+    };
+    let hyperbolic = |[strength, local_intensity]: [f32; 2]| {
+        let points @ [sp, lp, hp, black_point] = [0.05, 0.01, 0.9, 0.02];
+        let op = Stretch {
+            method: StretchMethod::Ghs {
+                black_point,
+                d: strength,
+                b: local_intensity,
+                sp,
+                lp,
+                hp,
+            },
+            color: ColorMode::ColorPreserving,
+        };
+        let numbers = [&[strength, local_intensity][..], &points].concat();
+        let mut knobs: Vec<ConstValue> = numbers
+            .into_iter()
+            .map(|value| ConstValue::Float(value.into()))
+            .collect();
+        knobs.push(pick("color_preserving"));
+        case("Hyperbolic Stretch", knobs, move |image| op.apply(image))
+    };
+    let cases = [
+        [hyperbolic([3.0, 2.0]), hyperbolic([5.0, -1.0])],
+        [
+            picked("Auto Stretch", AutoStretch::Asinh, "asinh", Stretch::apply),
+            picked("Auto Stretch", AutoStretch::Stf, "stf", Stretch::apply),
+        ],
+        [
+            picked(
+                "Extract Background",
+                BgMode::Subtract,
+                "subtract",
+                ExtractBg::apply,
+            ),
+            picked(
+                "Extract Background",
+                BgMode::Divide,
+                "divide",
+                ExtractBg::apply,
+            ),
+        ],
+        [
+            picked(
+                "SCNR",
+                ScnrProtection::AverageNeutral,
+                "average_neutral",
+                Scnr::apply,
+            ),
+            picked(
+                "SCNR",
+                ScnrProtection::MaximumMask,
+                "maximum_mask",
+                Scnr::apply,
+            ),
+        ],
+        [
+            denoise(2.5, Threshold::Soft, "soft", 0.75),
+            denoise(1.5, Threshold::Hard, "hard", 0.5),
+        ],
+        [hdr(4, 0.75), hdr(5, 0.25)],
+        [contrast(4, 3.0, 0.75), contrast(6, 2.0, 0.5)],
+        [balance([1.25, 1.0, 0.75]), balance([0.75, 1.25, 1.0])],
+    ];
+
+    let library = library(&MlModelPaths::default());
+    let digest = |image: &Image| {
+        let mut hasher = blake3::Hasher::new();
+        image.hash_into(&mut hasher);
+        hasher.finalize()
+    };
+    let frame = frame(0.05);
+    let run = async |node: &str, knobs: &[ConstValue]| {
+        let func = library.by_name(node).unwrap();
+        let mut inputs = default_inputs(func);
+        inputs[0] = frame.clone();
+        assert_eq!(inputs.len(), 1 + knobs.len(), "{node}");
+        for (input, knob) in inputs[1..].iter_mut().zip(knobs) {
+            *input = knob.into();
+        }
+        let outputs = invoker().call(func, inputs).await.unwrap();
+        digest(outputs[0].required_custom::<Image>())
+    };
+    let applied = |op: &FrameOp| {
+        let mut image = Image::take_planar(frame.clone()).unwrap();
+        op(&mut image).unwrap();
+        digest(&Image::from(image))
+    };
+    for pair in cases {
+        let mut digests = Vec::new();
+        for OpCase { node, knobs, op } in &pair {
+            let got = run(node, knobs).await;
+            assert_eq!(got, applied(op), "{node} {knobs:?}");
+            digests.push(got);
+        }
+        assert_ne!(digests[0], digests[1], "{}", pair[0].node);
+    }
+    let neutralized: FrameOp = Box::new(|image| NeutralizeBg.apply(image));
+    let got = run("Neutralize Background", &[]).await;
+    assert_eq!(got, applied(&neutralized));
+    assert_ne!(got, digest(frame.required_custom::<Image>()));
+}
+
+/// Hyperbolic Stretch opens on the curve that changes nothing, over a ramp of `[0, 1]`, and refuses
+/// a shadow protection above its symmetry point by the setting's name.
+#[tokio::test]
+async fn hyperbolic_stretch_opens_unchanged_and_names_a_setting_out_of_range() {
+    let library = library(&MlModelPaths::default());
+    let func = library.by_name("Hyperbolic Stretch").unwrap();
+    let ramp: Vec<f32> = (0..=256).map(|step| step as f32 / 256.0).collect();
+    let desc = PlanarDesc::new((257, 1), ChannelLayout::Mono);
+    let image = Image::from(LinearImage::from_interleaved(desc, ramp.clone()));
+    let mut inputs = default_inputs(func);
+    inputs[0] = DynamicValue::from_custom(image);
+    let outputs = invoker().call(func, inputs.clone()).await.unwrap();
+    let kept = Image::take_planar(outputs[0].clone()).unwrap();
+    assert_eq!(kept.channel(0).pixels(), ramp);
+
+    (inputs[3], inputs[4]) = (ConstValue::Float(0.5).into(), ConstValue::Float(0.6).into());
+    let error = invoker().call(func, inputs).await.unwrap_err();
+    let message = ErrorChain::new(&error).to_string();
+    assert!(message.contains("ghs lp"), "{message}");
+}
+
+/// Three frames wired to a role make that role's master and no other: a dark at input 0, a flat at
+/// 1 with the bias at 2 or the flat-dark at 3, one of which it needs; the flat-dark is spent on it.
+/// The one hot pixel each frame has is 1 of 65 536, 0.0015 %.
+#[tokio::test]
+async fn build_masters_takes_each_role_from_its_own_input() {
+    let dir = TempDir::new("lens-build-masters");
+    let library = library(&MlModelPaths::default());
+    let build = library.by_name("Build Masters").unwrap();
+    let frames: Vec<ConstValue> = [("dark", 0.02), ("flat", 0.5), ("bias", 0.01), ("fd", 0.015)]
+        .into_iter()
+        .map(|(role, level)| {
+            let paths = (0..3)
+                .map(|idx| {
+                    let name = format!("{role}{idx}.fits");
+                    write_calibration(&dir, &name, level, role == "flat", 20 + idx)
+                })
+                .collect();
+            ConstValue::FsPaths(paths)
+        })
+        .collect();
+    for (wired, want) in [
+        (&[0][..], "dark, defects; 1 defective pixels, 0.002%"),
+        (&[1, 2], "flat, bias, defects; 1 defective pixels, 0.002%"),
+        (&[2], "bias"),
+        (&[1, 3], "flat, defects; 1 defective pixels, 0.002%"),
+    ] {
+        let mut inputs = default_inputs(build);
+        for &idx in wired {
+            inputs[idx] = (&frames[idx]).into();
+        }
+        inputs[5] = ConstValue::Bool(false).into();
+        let outputs = invoker().call(build, inputs).await.unwrap();
+        let masters = outputs[0].required_custom::<Masters>().to_string();
+        assert_eq!(masters, format!("masters: {want}"), "{wired:?}");
+    }
+}
+
+/// A master that cannot be kept is told to the node, once for the role, and the node still gives
+/// it: darks of two folders. In one folder it is kept in silence.
+#[tokio::test]
+async fn build_masters_warns_of_a_master_it_cannot_keep() {
+    let dir = TempDir::new("lens-build-uncached");
+    let library = library(&MlModelPaths::default());
+    let build = library.by_name("Build Masters").unwrap();
+    for folder in ["one", "two"] {
+        fs::create_dir(dir.join(folder)).unwrap();
+    }
+    let write = |name: &str, seed| write_calibration(&dir, name, 0.02, false, seed);
+    let darks = [
+        write("one/a.fits", 20),
+        write("one/b.fits", 21),
+        write("two/c.fits", 22),
+    ];
+    let apart = format!(
+        "a master is cached only when its frames share one folder, and '{}' and '{}' do not",
+        darks[0], darks[2]
+    );
+    for (frames, warned, kept) in [
+        (&darks[..], &[(LogLevel::Warn, apart.as_str())][..], false),
+        (&darks[..2], &[], true),
+    ] {
+        let mut inputs = default_inputs(build);
+        inputs[0] = ConstValue::FsPaths(frames.to_vec()).into();
+        let mut node = invoker();
+        let outputs = node.call(build, inputs).await.unwrap();
+        assert!(outputs[0].as_custom::<Masters>().is_some());
+        assert_eq!(logs(&node), warned);
+        assert_eq!(fs::exists(dir.join("one/masters/master_dark.fits")), kept);
+    }
+}
+
+/// The masters wired to the stack calibrate its lights, and the run says what of the calibration it
+/// could not check. An output nothing reads is not made.
+#[tokio::test]
+async fn a_run_calibrates_with_the_masters_wired_to_it() {
+    let dir = TempDir::new("lens-stack-masters");
+    let library = library(&MlModelPaths::default());
+    let build = library.by_name("Build Masters").unwrap();
+    let mut inputs = default_inputs(build);
+    let darks = (0..3)
+        .map(|idx| write_calibration(&dir, &format!("dark{idx}.fits"), 0.02, false, 20 + idx))
+        .collect();
+    inputs[0] = ConstValue::FsPaths(darks).into();
+    inputs[5] = ConstValue::Bool(false).into();
+    let masters = invoker().call(build, inputs).await.unwrap().remove(0);
+
+    let stack = library.by_name("Stack Lights").unwrap();
+    let mut inputs = default_inputs(stack);
+    let lights = [("a.fits", (0.0, 0.0)), ("b.fits", (3.0, 2.0))]
+        .map(|(name, shift)| write_light(&dir, name, &STARS, shift));
+    inputs[0] = ConstValue::FsPaths(lights.to_vec()).into();
+    inputs[1] = masters;
+    inputs[5] = ConstValue::Int(0).into();
+    let mut node = invoker();
+    let demand = [
+        OutputDemand::Produce,
+        OutputDemand::Skip,
+        OutputDemand::Skip,
+        OutputDemand::Skip,
+    ];
+    let outputs = node.call_demanding(stack, inputs, &demand).await.unwrap();
+    assert!(outputs[0].as_custom::<Image>().is_some());
+    assert!(
+        outputs[1..]
+            .iter()
+            .all(|output| matches!(output, DynamicValue::Unbound))
+    );
+    let warned = |how: &str| format!("2 of 2 lights calibrated with {how}.");
+    assert_eq!(
+        logs(&node),
+        [
+            (LogLevel::Info, "Stacked 2 of 2 lights, aligned to a.fits."),
+            (
+                LogLevel::Warn,
+                &warned("a dark whose exposure, or their own, is not stated")
+            ),
+            (
+                LogLevel::Warn,
+                &warned("a dark that shares no temperature reading with them")
+            ),
+            (
+                LogLevel::Warn,
+                &warned(
+                    "a bias or dark whose gain, ISO, offset or binning could not be compared in \
+                     full"
+                )
+            ),
+        ]
     );
 }

@@ -16,6 +16,7 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::quality_map::QualityMap;
 use crate::io::error::WriteError;
 use crate::io::load_ctx::LoadCtx;
@@ -186,7 +187,9 @@ impl StackProduct {
         };
         for channel in 0..channels {
             fill(
-                self.image.channel_mut(channel).pixels_mut(),
+                self.image
+                    .channel_mut(channel, Edit::KeepsScale)
+                    .pixels_mut(),
                 Some(channel),
                 fill_value,
             );

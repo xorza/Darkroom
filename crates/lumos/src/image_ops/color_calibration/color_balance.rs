@@ -3,6 +3,7 @@
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::rgb::Rgb;
 use crate::image_ops::error::OpError;
@@ -46,7 +47,7 @@ impl ColorBalance {
             g: gains.g / greatest,
             b: gains.b / greatest,
         };
-        image.map_rgb(move |px| Rgb {
+        image.map_rgb(Edit::Rescales, move |px| Rgb {
             r: px.r * gains.r,
             g: px.g * gains.g,
             b: px.b * gains.b,

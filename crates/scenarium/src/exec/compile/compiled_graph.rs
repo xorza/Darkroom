@@ -10,10 +10,10 @@
 //! path. Resolving a program id against the artifact is a search of its own id column.
 
 use std::mem;
-use std::ops::Index;
+use std::ops::{Index, Range};
 use std::sync::Arc;
 
-use crate::containers::col::{Col, Span};
+use crate::containers::col::{Col, Idx, Span};
 use crate::data::codec::Codecs;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
@@ -36,12 +36,13 @@ pub(crate) enum ExecBinding {
     Wire(OutputAddr),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct ExecInput {
     pub(crate) required: bool,
-    /// Whether the port declares a path: a bound value's filesystem referent contributes to this
-    /// input's digest, and a run refuses a value this system cannot read as written.
-    pub(crate) fs_path: bool,
+    /// The type the port declares. Of a path one, a bound value's filesystem referent contributes to
+    /// this input's digest, and a run refuses a value this system cannot read as written; of an
+    /// `Int` one, a run refuses a float with no integer.
+    pub(crate) data_type: DataType,
     pub(crate) binding: ExecBinding,
 }
 
@@ -91,6 +92,35 @@ pub(crate) struct ExecNode {
     pub(crate) lambda: FuncLambda,
 }
 
+/// The name each input's declaration gives it, one text after another. Apart from the inputs, as a
+/// run reads one only to refuse the value it holds.
+#[derive(Debug, Default)]
+pub(crate) struct InputNames {
+    text: String,
+    ranges: Col<InputIdx, Range<u32>>,
+}
+
+impl InputNames {
+    pub(crate) fn push(&mut self, name: &str) {
+        let start = self.end();
+        self.text.push_str(name);
+        self.ranges.push(start..self.end());
+    }
+
+    fn end(&self) -> u32 {
+        u32::try_from(self.text.len()).expect("a program's input names fit in 4 GiB")
+    }
+}
+
+impl Index<InputIdx> for InputNames {
+    type Output = str;
+
+    fn index(&self, idx: InputIdx) -> &str {
+        let Range { start, end } = self.ranges[idx];
+        &self.text[start as usize..end as usize]
+    }
+}
+
 /// The compile artifact: the lowered, immutable program. Self-contained: executing it needs
 /// neither the authoring graph nor the library.
 ///
@@ -104,6 +134,7 @@ pub struct CompiledGraph {
     /// direction too; see [`node`](Self::node).
     pub(crate) program_ids: Col<NodeIdx, ProgramId>,
     pub(crate) inputs: Col<InputIdx, ExecInput>,
+    pub(crate) input_names: InputNames,
     pub(crate) events: Col<EventIdx, ExecEvent>,
     /// Every event's subscribers, one event's run after another.
     pub(crate) subscribers: Col<SubscriberIdx, NodeIdx>,
@@ -210,6 +241,16 @@ impl CompiledGraph {
                 ExecBinding::Wire(address) => Some(address),
                 ExecBinding::Const(_) | ExecBinding::None => None,
             })
+    }
+
+    /// The name the editor shows for input `idx` of `node_idx`.
+    ///
+    /// # Panics
+    /// If the node has no such input.
+    pub(crate) fn input_name(&self, node_idx: NodeIdx, idx: usize) -> &str {
+        let inputs = self[node_idx].inputs;
+        assert!(idx < inputs.len(), "a func names an input it declares");
+        &self.input_names[InputIdx::from_idx(inputs.range().start + idx)]
     }
 
     pub(crate) fn output_idx(&self, address: OutputAddr) -> OutputIdx {

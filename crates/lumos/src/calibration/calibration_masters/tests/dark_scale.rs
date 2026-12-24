@@ -13,7 +13,7 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::metadata::calibration_state::CalibrationState;
 use crate::internals::cfa::{constant_cfa, make_cfa};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -88,12 +88,12 @@ impl Light {
             exposure,
             temperature,
         } = self;
-        let mut rng = TestRng::new(27);
+        let mut rng = Rng::seeded(27);
         let mut pixels: Vec<f32> = (0..SIZE.pixel_count())
             .map(|idx| {
                 let point = SIZE.point_of(idx);
                 let sky = 0.1 + 2e-4 * point.x as f32 + 1e-4 * point.y as f32;
-                BIAS + scale * DARK_CURRENT + sky + LIGHT_NOISE * rng.next_gaussian_f32()
+                BIAS + scale * DARK_CURRENT + sky + LIGHT_NOISE * rng.standard_normal() as f32
             })
             .collect();
         for &(pos, excess) in hot {
@@ -229,11 +229,11 @@ fn too_few_hot_pixels_fall_back_to_the_exposures() {
 fn a_dense_warm_population_keeps_the_scale() {
     const UNITS_PER_ELECTRON: f32 = 1.0 / 65_536.0;
     let size = USize2::new(1024, 1024);
-    let mut rng = TestRng::new(6);
+    let mut rng = Rng::seeded(6);
     let warm: Vec<f32> = (0..size.pixel_count())
         .map(|_| {
-            if rng.next_f32() < 0.2 {
-                -10.0 * (1.0 - rng.next_f32()).libm_ln()
+            if rng.unit_f32() < 0.2 {
+                -10.0 * (1.0 - rng.unit_f32()).libm_ln()
             } else {
                 0.0
             }
@@ -244,7 +244,7 @@ fn a_dense_warm_population_keeps_the_scale() {
             .map(|&excess| {
                 let level = sky + excess;
                 let noise = ((level + 9.0) / frames).sqrt();
-                (level + noise * rng.next_gaussian_f32()) * UNITS_PER_ELECTRON
+                (level + noise * rng.standard_normal() as f32) * UNITS_PER_ELECTRON
             })
             .collect()
     };

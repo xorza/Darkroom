@@ -102,12 +102,20 @@ impl BandAxes {
         ]
     }
 
-    /// The tie's hover and press target: the band and head grown by a margin.
-    pub(crate) fn hit_rect(self) -> Rect {
-        let [a, b] = self.reach();
+    /// The tie's hover and press target: upright squares along its reach, each the head and a margin
+    /// wide, centered at most half their side apart, both ends of the reach among the centers. A
+    /// band at a slant is covered past its own width, and bare canvas beside it at most to a
+    /// square's corner; one box around the band would cover several times its area. Their count
+    /// depends on the strands alone, so a tile keeps its id while the band turns.
+    #[expect(clippy::cast_sign_loss, reason = "a band's length is not negative")]
+    pub(crate) fn hit_tiles(self) -> impl ExactSizeIterator<Item = Rect> {
         let grow = HEAD_WIDTH * 0.5 + HIT_MARGIN;
-        let (min, max) = (a.min(b) - Vec2::splat(grow), a.max(b) + Vec2::splat(grow));
-        Rect::from_min_max(min, max)
+        let length = 2.0 * self.half - HEAD_OVERLAP + HEAD_LENGTH;
+        let count = (length / grow).ceil() as usize + 1;
+        (0..count).map(move |idx| {
+            let x = length * (idx as f32 / (count - 1) as f32) - self.half;
+            Rect::from_center_size(self.at(x, 0.0), Size::from(2.0 * grow))
+        })
     }
 
     pub(crate) fn knob_center(self) -> Vec2 {
@@ -203,5 +211,29 @@ impl BandAxes {
         ));
         ui.add_shape(knob, fill);
         ui.add_shape(knob, Stroke::new(rim, ring.width));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ten strands span 9 · 9 = 81, so the band runs 93 and its reach 93 − 2 + 11 = 102: 11 steps
+    /// of at most 10 put 12 squares of side 20 on it, the outer two on its ends, as many at a slant
+    /// as upright. One strand reaches 12 + 9 = 21, in 3 steps.
+    #[test]
+    fn the_hit_tiles_run_along_the_reach() {
+        for dir in [Vec2::X, Vec2::new(0.6, 0.8)] {
+            for (strands, count) in [(10, 12), (1, 4)] {
+                let axes = BandAxes::preview(Vec2::new(300.0, 200.0), dir, strands);
+                let tiles: Vec<Rect> = axes.hit_tiles().collect();
+                assert_eq!(tiles.len(), count);
+                assert!(tiles.iter().all(|tile| tile.size == Size::from(20.0)));
+                let [from, to] = axes.reach();
+                // Within f32 rounding of a point near 300.
+                assert!(tiles[0].center().distance(from) < 1e-3);
+                assert!(tiles[count - 1].center().distance(to) < 1e-3);
+            }
+        }
     }
 }

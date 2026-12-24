@@ -7,9 +7,8 @@ use simd::Isa;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::registration::resample::filled_window::FilledWindow;
 use crate::registration::resample::flagged_sources::{FlaggedSources, Validity};
-use crate::registration::resample::source_image::SourcePlane;
 use crate::registration::resample::source_pos::SourceAt;
-use crate::registration::resample::tap_window::{TapWindow, WindowWeights};
+use crate::registration::resample::tap_window::{SourcePlane, TapWindow, WindowWeights};
 use crate::registration::resample::warp_kernel::{TapAxis, WarpKernel};
 
 /// What a [`CutWindow`] is built in, kept from pixel to pixel.

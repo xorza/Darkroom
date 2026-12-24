@@ -56,13 +56,12 @@ fn main() {
         .apply_gpu(&gpu, &overlay, &mut scratch);
     mem::swap(&mut overlay, &mut scratch);
 
-    let mut blended = GpuImage::new_empty(&gpu, desc).expect("allocate");
     Blend::default()
         .mode(BlendMode::Screen)
         .alpha(0.4)
-        .apply_gpu(&gpu, &overlay, &main, &mut blended);
+        .apply_gpu(&gpu, &overlay, &mut main);
 
-    let result = blended.to_image(&gpu).unwrap();
+    let result = main.to_image(&gpu).unwrap();
     save_image(&result, "pipeline_final.png");
 
     println!("Done! Pipeline completed.");

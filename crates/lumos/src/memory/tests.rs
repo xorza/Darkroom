@@ -16,11 +16,11 @@ use crate::memory::stage::{MIN_CHUNK_ROWS, Placement, Stage, Units, Width};
 use crate::stack_product::quality_planes::QualityPlanes;
 
 const MIB: u64 = 1024 * 1024;
-const GB: u64 = 1024 * MIB;
+const GIB: u64 = 1024 * MIB;
 /// The detector's planes these plans are written for; its own count is pinned against the
 /// planner in `star_detection::tests::pool_working_set`.
 const DETECTOR_PLANES: usize = 7;
-const FRAME_96MB: usize = 6240 * 4160 * size_of::<f32>();
+const FRAME_99MIB: usize = 6240 * 4160 * size_of::<f32>();
 
 const PREPARE: usize = 0;
 const WARP: usize = 1;
@@ -34,12 +34,12 @@ fn usable_keeps_one_quarter_as_headroom_without_overflow() {
     assert_eq!(memory::usable(u64::MAX), 13_835_058_055_282_163_711);
 }
 
-/// Each stage's width by hand. `FRAME_96MB` is 99.02 MiB, so a transient of two is 198.05 MiB.
+/// Each stage's width by hand. `FRAME_99MIB` is 99.02 MiB, so a transient of two is 198.05 MiB.
 /// - 20 736 MiB usable: 20 resident frames take 1980.5, leaving 18 755.5 for 94 transients: the 16
 ///   workers bind.
 /// - 19 200 MiB usable is less than 200 resident frames' 19 804.7: no room, pinned to 1, and the
 ///   200 frames and the one transient, 20 974 387 200 B, are 841 728 000 B past it.
-/// - 3 GiB: three 1 GiB transients, one 2 GiB one, and fifteen of the 96 MB frame's, of which the
+/// - 3 GiB: three 1 GiB transients, one 2 GiB one, and fifteen of the 99 MiB frame's, of which the
 ///   8 workers bind. 1.5 GiB: one 1 GiB transient. 6 GiB: six.
 /// - Spilled, a frame in work holds itself too: 1 GiB kept and 1 GiB in flight are 2 GiB a unit,
 ///   three in 6 GiB.
@@ -48,7 +48,7 @@ fn usable_keeps_one_quarter_as_headroom_without_overflow() {
 ///   beside the set and nothing more.
 #[test]
 fn a_stage_runs_as_wide_as_its_budget_leaves() {
-    let gib = GB as usize;
+    let gib = GIB as usize;
     let frames = |kept, in_flight| Stage {
         kept_bytes: kept,
         held_bytes: 0,
@@ -58,39 +58,39 @@ fn a_stage_runs_as_wide_as_its_budget_leaves() {
     let resident = |kept_set| Placement::Resident { kept_set };
     for (stage, placement, usable, workers, expected) in [
         (
-            frames(FRAME_96MB, 2 * FRAME_96MB),
-            resident(20 * FRAME_96MB as u64),
+            frames(FRAME_99MIB, 2 * FRAME_99MIB),
+            resident(20 * FRAME_99MIB as u64),
             20_736 * MIB,
             16,
             (16, 0),
         ),
         (
-            frames(FRAME_96MB, 2 * FRAME_96MB),
-            resident(200 * FRAME_96MB as u64),
+            frames(FRAME_99MIB, 2 * FRAME_99MIB),
+            resident(200 * FRAME_99MIB as u64),
             19_200 * MIB,
             16,
             (1, 841_728_000),
         ),
-        (frames(gib, gib), resident(0), 3 * GB, 64, (3, 0)),
-        (frames(gib, 2 * gib), resident(0), 3 * GB, 64, (1, 0)),
+        (frames(gib, gib), resident(0), 3 * GIB, 64, (3, 0)),
+        (frames(gib, 2 * gib), resident(0), 3 * GIB, 64, (1, 0)),
         (
-            frames(FRAME_96MB, 2 * FRAME_96MB),
+            frames(FRAME_99MIB, 2 * FRAME_99MIB),
             resident(0),
-            3 * GB,
+            3 * GIB,
             8,
             (8, 0),
         ),
-        (frames(gib, gib), resident(0), 3 * GB / 2, 16, (1, 0)),
-        (frames(gib, gib), resident(0), 6 * GB, 16, (6, 0)),
-        (frames(gib, gib), Placement::Spilled, 6 * GB, 16, (3, 0)),
-        (frames(gib, gib), resident(0), 0, 16, (1, GB)),
+        (frames(gib, gib), resident(0), 3 * GIB / 2, 16, (1, 0)),
+        (frames(gib, gib), resident(0), 6 * GIB, 16, (6, 0)),
+        (frames(gib, gib), Placement::Spilled, 6 * GIB, 16, (3, 0)),
+        (frames(gib, gib), resident(0), 0, 16, (1, GIB)),
         (
             Stage {
                 units: Units::Serial,
                 ..frames(gib, gib)
             },
             resident(0),
-            6 * GB,
+            6 * GIB,
             16,
             (1, 0),
         ),
@@ -101,9 +101,9 @@ fn a_stage_runs_as_wide_as_its_budget_leaves() {
                 ..frames(gib, gib)
             },
             Placement::Spilled,
-            GB,
+            GIB,
             16,
-            (1, GB),
+            (1, GIB),
         ),
     ] {
         let width = stage.width(Budget::new(usable, workers), 1000, placement);
@@ -188,17 +188,16 @@ fn a_warped_run_charges_the_combine_output() {
     assert!(!resident(0, 69 * quarter - 1));
 }
 
-/// 30 RGB frames of 24 MP that the caller holds, eight workers: planes of 96 MB, frames of 288 MB.
-/// The reading already left the 30 × 288 MB = 8.64 GB of inputs out. A warped frame is 288 + 2 ×
-/// 96 + 24 = 504 MB, less the 288 MB source it frees: 30 × 216 MB = 6.48 GB, plus one source in
-/// work, 288 MB, is the warp's 6.768 GB floor. The decode keeps nothing the caller did not hold and
-/// adds the statistics copy and the detector, 288 + 672 = 960 MB. The run stays resident at a
-/// budget of exactly 6.768 GB, seven decodes and one warp wide, and spills a byte below it. Charged
-/// as frames the run decodes, the warp needs 30 × 504 MB + 288 MB = 15.408 GB.
+/// 30 RGB frames that the caller holds, eight workers: planes of 96 MiB, frames of 288 MiB. The
+/// reading already left the 30 × 288 = 8640 MiB of inputs out. A warped frame is 288 + 2 × 96 + 24
+/// = 504 MiB, less the 288 MiB source it frees: 30 × 216 = 6480 MiB, plus one source in work, 288
+/// MiB, is the warp's 6768 MiB floor. The decode keeps nothing the caller did not hold and adds the
+/// statistics copy and the detector, 288 + 672 = 960 MiB. The run stays resident at a budget of
+/// exactly 6768 MiB, seven decodes and one warp wide, and spills a byte below it. Charged as frames
+/// the run decodes, the warp needs 30 × 504 + 288 = 15 408 MiB.
 #[test]
 fn held_frames_are_charged_only_what_the_run_adds() {
-    const MB: usize = 1_000_000;
-    let (plane_bytes, frame_bytes) = (96 * MB, 288 * MB);
+    let (plane_bytes, frame_bytes) = (plane(96), plane(288));
     let decode = Footprint {
         kept: frame_bytes,
         peak: 2 * frame_bytes,
@@ -210,14 +209,14 @@ fn held_frames_are_charged_only_what_the_run_adds() {
         }
         stages
     };
-    assert_eq!(warped(plane_bytes, frame_bytes), 504 * MB);
-    let peak = 6_768 * MB as u64;
+    assert_eq!(warped(plane_bytes, frame_bytes), plane(504));
+    let peak = 6_768 * MIB;
     let plan = RunPlan::of(30, &held(frame_bytes), Budget::new(peak, 8));
     assert!(plan.resident);
     assert_eq!((plan.width(PREPARE), plan.width(WARP)), (7, 1));
     assert!(!RunPlan::of(30, &held(frame_bytes), Budget::new(peak - 1, 8)).resident);
     assert!(!RunPlan::of(30, &held(0), Budget::new(peak, 8)).resident);
-    assert!(RunPlan::of(30, &held(0), Budget::new(15_408 * MB as u64, 8)).resident);
+    assert!(RunPlan::of(30, &held(0), Budget::new(15_408 * MIB, 8)).resident);
 }
 
 /// One pass over ten frames of 10 MiB planes, eight threads: a decode peaks at 7P, the
@@ -310,11 +309,11 @@ fn combine_rows_match_budget_arithmetic() {
         overcommit_bytes,
     };
     for (stage, usable, expected) in [
-        (rows(60, 0, 0, 0, 6000, 20_000), 6 * GB, fits(4473)),
+        (rows(60, 0, 0, 0, 6000, 20_000), 6 * GIB, fits(4473)),
         (rows(60, 0, 0, 0, 6000, 20_000), 768 * MIB, fits(559)),
         (rows(60, 0, 0, 0, 6000, 20_000), 192 * MIB, fits(139)),
-        (rows(60, 0, 0, 0, 6000, 100), 6 * GB, fits(100)),
-        (rows(20, 0, 0, 0, 6000, 20_000), 6 * GB, fits(13_421)),
+        (rows(60, 0, 0, 0, 6000, 100), 6 * GIB, fits(100)),
+        (rows(20, 0, 0, 0, 6000, 20_000), 6 * GIB, fits(13_421)),
         (rows(2, 0, 0, 0, 100, 100), 0, floor(64 * 800)),
         (rows(9, 6, 0, 0, 100, 200), 786_432, fits(85)),
         (rows(9, 6, 1, 0, 100, 200), 786_432, fits(79)),
@@ -328,7 +327,7 @@ fn combine_rows_match_budget_arithmetic() {
                 overcommit_bytes: 41_568,
             },
         ),
-        (rows(60, 3, 0, 0, 0, 100), 6 * GB, fits(100)),
+        (rows(60, 3, 0, 0, 0, 100), 6 * GIB, fits(100)),
     ] {
         assert_eq!(
             stage.width(Budget::new(usable, 1), 1, Placement::Spilled),
@@ -379,7 +378,7 @@ fn a_set_whose_warped_frames_fit_stays_resident_and_narrows_its_warp() {
     let plan = RunPlan::of(
         10,
         &found_reference(plane_bytes, three_channel(plane_bytes, 22), 0),
-        Budget::new(memory::usable(8 * GB), 8),
+        Budget::new(memory::usable(8 * GIB), 8),
     );
     assert!(plan.resident);
     assert_eq!((plan.width(PREPARE), plan.width(WARP)), (1, 2));
@@ -403,7 +402,7 @@ fn widths_follow_each_demosaics_peak() {
         let plan = RunPlan::of(
             10,
             &found_reference(plane_bytes, decode, 0),
-            Budget::new(memory::usable(8 * GB), 8),
+            Budget::new(memory::usable(8 * GIB), 8),
         );
         assert!(plan.resident, "{decode:?}");
         assert_eq!(
@@ -422,7 +421,7 @@ fn small_set_uses_all_workers_in_ram() {
     let plan = RunPlan::of(
         5,
         &found_reference(plane_bytes, three_channel(plane_bytes, 22), 0),
-        Budget::new(memory::usable(8 * GB), 8),
+        Budget::new(memory::usable(8 * GIB), 8),
     );
     assert!(plan.resident);
     assert_eq!((plan.width(PREPARE), plan.width(WARP)), (5, 5));
@@ -508,7 +507,7 @@ fn a_plan_never_overshoots_its_budget() {
             for stages in &runs {
                 for &workers in &[1usize, 8, 32] {
                     for &budget_gib in &[1u64, 2, 4, 8, 16] {
-                        let budget = Budget::new(memory::usable(budget_gib * GB), workers);
+                        let budget = Budget::new(memory::usable(budget_gib * GIB), workers);
                         let plan = RunPlan::of(frames, stages, budget);
                         let mut before = 0;
                         for (idx, stage) in stages.iter().enumerate() {
@@ -555,8 +554,8 @@ fn budget_flips_the_tier_and_scales_the_widths() {
     let plane_bytes = plane(100);
     let stages = found_reference(plane_bytes, three_channel(plane_bytes, 22), 0);
     for (usable, resident, widths, overcommit) in [
-        (memory::usable(2 * GB), false, (1, 1), 1364 * MIB),
-        (memory::usable(16 * GB), true, (2, 5), 0),
+        (memory::usable(2 * GIB), false, (1, 1), 1364 * MIB),
+        (memory::usable(16 * GIB), true, (2, 5), 0),
         (1 << 50, true, (16, 16), 0),
     ] {
         let plan = RunPlan::of(20, &stages, Budget::new(usable, 16));

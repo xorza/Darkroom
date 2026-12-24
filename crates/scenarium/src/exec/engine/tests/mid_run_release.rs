@@ -86,9 +86,9 @@ fn tracked_graph() -> TestGraph {
     g
 }
 
-/// Run a 4-stage relay chain into a sink with every relay set to `relay_mode`, and return the
-/// peak number of tracked outputs resident at once.
-async fn chain_peak(relay_mode: CacheMode) -> usize {
+/// Run a 4-stage relay chain into a sink with every relay set to `relay_mode` and the first one
+/// `head`, and return the peak number of tracked outputs resident at once.
+async fn chain_peak(relay_mode: CacheMode, head: FuncBehavior) -> usize {
     let tracker = Arc::new(Mutex::new(LiveTracker::default()));
     let mut g = tracked_graph();
     for stage in 0..4 {
@@ -97,6 +97,7 @@ async fn chain_peak(relay_mode: CacheMode) -> usize {
             relay(Arc::clone(&tracker), relay_mode),
         );
     }
+    g.edit_func("relay0", |func| func.behavior = head);
     g.add("sink", |n| n.sink().input(tracked()));
     for stage in 1..4 {
         g.wire(&format!("relay{}", stage - 1), &format!("relay{stage}"));
@@ -110,18 +111,24 @@ async fn chain_peak(relay_mode: CacheMode) -> usize {
 
 /// The cache mode drives peak residency. With `None`, each stage's output is freed the moment the
 /// next stage reads it, so only a producer/consumer pair is resident: peak 2, whatever the chain
-/// length. Kept always, every stage is retained for cross-run reuse: peak 4.
+/// length. Kept always, every stage is retained for cross-run reuse: peak 4, unless the chain
+/// starts at an impure node: no later run can reuse a value below it, so each goes as with `None`.
 #[tokio::test]
 async fn none_cache_bounds_peak_residency_but_ram_accumulates() {
     assert_eq!(
-        chain_peak(CacheMode::NEVER).await,
+        chain_peak(CacheMode::NEVER, FuncBehavior::Pure).await,
         2,
         "None frees each stage the instant it is drained"
     );
     assert_eq!(
-        chain_peak(CacheMode::ALWAYS).await,
+        chain_peak(CacheMode::ALWAYS, FuncBehavior::Pure).await,
         4,
         "Ram retains every stage for the whole run"
+    );
+    assert_eq!(
+        chain_peak(CacheMode::ALWAYS, FuncBehavior::Impure).await,
+        2,
+        "nothing below an impure node can be reused"
     );
 }
 
@@ -132,16 +139,17 @@ struct ProbeRun {
     live_after: usize,
 }
 
-/// Run `relay -> n_probes x probe` with the relay in `relay_mode`.
+/// Run `relay -> n_probes x probe` with the relay in `relay_mode` and of `behavior`.
 ///
 /// A probe takes its input out of the invoke buffer and records whether it was uniquely owned
 /// (`into_custom` succeeded): the observable contract of the executor's move-on-last-use.
-async fn probe_run(relay_mode: CacheMode, probes: usize) -> ProbeRun {
+async fn probe_run(relay_mode: CacheMode, behavior: FuncBehavior, probes: usize) -> ProbeRun {
     let tracker = Arc::new(Mutex::new(LiveTracker::default()));
     let reads = Arc::new(Mutex::new(Vec::new()));
 
     let mut g = tracked_graph();
     g.add("relay", relay(Arc::clone(&tracker), relay_mode));
+    g.edit_func("relay", |func| func.behavior = behavior);
     for probe in 0..probes {
         let reads = Arc::clone(&reads);
         g.add(&format!("probe{probe}"), move |n: NodeSpec| {
@@ -170,10 +178,10 @@ async fn probe_run(relay_mode: CacheMode, probes: usize) -> ProbeRun {
 /// Move-on-last-use: the last read of a non-RAM output hands the consumer the slot's own value,
 /// uniquely held, so `into_custom` succeeds without a copy, and nothing stays live after the run.
 /// A RAM-cached producer keeps its slot copy, so the probe observes a shared value; with fan-out
-/// only the final read is the move.
+/// only the final read is the move. An impure producer keeps nothing, whatever its mode.
 #[tokio::test]
 async fn last_read_of_non_ram_output_is_uniquely_owned() {
-    let run = probe_run(CacheMode::NEVER, 1).await;
+    let run = probe_run(CacheMode::NEVER, FuncBehavior::Pure, 1).await;
     assert_eq!(
         run.unique_reads,
         [true],
@@ -181,7 +189,7 @@ async fn last_read_of_non_ram_output_is_uniquely_owned() {
     );
     assert_eq!(run.live_after, 0, "moved value dropped with the probe");
 
-    let run = probe_run(CacheMode::ALWAYS, 1).await;
+    let run = probe_run(CacheMode::ALWAYS, FuncBehavior::Pure, 1).await;
     assert_eq!(
         run.unique_reads,
         [false],
@@ -189,7 +197,11 @@ async fn last_read_of_non_ram_output_is_uniquely_owned() {
     );
     assert_eq!(run.live_after, 1, "the RAM slot retains the value");
 
-    let run = probe_run(CacheMode::NEVER, 2).await;
+    let run = probe_run(CacheMode::ALWAYS, FuncBehavior::Impure, 1).await;
+    assert_eq!(run.unique_reads, [true], "no later run can reuse the value");
+    assert_eq!(run.live_after, 0);
+
+    let run = probe_run(CacheMode::NEVER, FuncBehavior::Pure, 2).await;
     assert_eq!(
         run.unique_reads,
         [false, true],

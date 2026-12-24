@@ -10,6 +10,7 @@
 //! use common::json_schema::{RootSchema, Shape};
 //!
 //! #[derive(Debug, serde::Deserialize, JsonSchema)]
+//! #[serde(deny_unknown_fields)]
 //! struct Find {
 //!     /// The text to find.
 //!     text: String,

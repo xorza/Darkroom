@@ -1,8 +1,8 @@
 use super::*;
 use crate::internals::invariance::Affine;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics::MAD_TO_SIGMA;
 use common::Libm;
+use common::Rng;
 
 /// The centre and the MAD are medians at both parities. [1, 3, 7, 9]: centre (3 + 7)/2 = 5,
 /// deviations ranked [2, 2, 4, 4], MAD (2 + 4)/2 = 3. [1, 3, 7]: centre 3, deviations ranked
@@ -23,11 +23,11 @@ fn the_centre_and_the_mad_are_medians_at_both_parities() {
         &[10.0, 10.0, 10.0],
         &[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
     ];
-    let mut rng = TestRng::new(11);
+    let mut rng = Rng::seeded(11);
     let random: Vec<Vec<f32>> = (1..=40)
         .map(|len| {
             let mut window: Vec<f32> = (0..len)
-                .map(|_| (rng.next_f32() * 8.0).round() * 0.25)
+                .map(|_| (rng.unit_f32() * 8.0).round() * 0.25)
                 .collect();
             window.sort_unstable_by(f32::total_cmp);
             window
@@ -77,13 +77,13 @@ fn sigma_carries_the_small_sample_factor() {
 /// the factor the mean would be 1/1.217 = 0.82 and 1/1.19 = 0.84.
 #[test]
 fn sigma_is_unbiased_for_gaussian_windows() {
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     for n in [5usize, 6] {
         let mut total = 0.0f64;
         let mut window = vec![0.0f32; n];
         for _ in 0..20_000 {
             for sample in &mut window {
-                *sample = rng.next_gaussian_f32();
+                *sample = rng.standard_normal() as f32;
             }
             window.sort_unstable_by(f32::total_cmp);
             total += f64::from(Spread::of_sorted(&window).sigma);

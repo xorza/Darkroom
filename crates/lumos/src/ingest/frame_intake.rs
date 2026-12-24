@@ -10,7 +10,7 @@ use crate::error::Cancelled;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_facts::FrameFacts;
 use crate::frame::frame_stats::FrameStats;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::frame::{Frame, Samples};
 use crate::ingest::error::AdmissionError;
 use crate::ingest::frame_check::FrameCheck;
@@ -108,7 +108,7 @@ impl<'a> FrameIntake<'a> {
         idx: usize,
         image: &Frame<impl Samples>,
     ) -> Result<FrameFacts, AdmissionError> {
-        FrameDimensionMismatch::check(idx, self.desc, image.desc())?;
+        FrameDescMismatch::check(idx, self.desc, image.desc())?;
         let facts = FrameFacts::of(image);
         self.check_facts(idx, &facts)?;
         FrameCheck {

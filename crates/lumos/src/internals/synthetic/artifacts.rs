@@ -6,7 +6,7 @@ use common::Buffer2;
 
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_color::CfaColor;
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use glam::USizeVec2;
 
 /// `count` random cosmic-ray hits, each of an amplitude drawn uniformly from `amplitude`, placed
@@ -33,16 +33,16 @@ impl CosmicRays {
         let (width, height) = (pixels.width(), pixels.height());
         let mut poss = Vec::with_capacity(count);
 
-        let mut rng = TestRng::new(seed);
+        let mut rng = Rng::seeded(seed);
 
         for _ in 0..count {
-            let x = (rng.next_f32() * width as f32) as usize;
-            let y = (rng.next_f32() * height as f32) as usize;
-            let amp = amplitude.start + rng.next_f32() * (amplitude.end - amplitude.start);
+            let x = (rng.unit_f32() * width as f32) as usize;
+            let y = (rng.unit_f32() * height as f32) as usize;
+            let amp = amplitude.start + rng.unit_f32() * (amplitude.end - amplitude.start);
 
             pixels[y * width + x] += amp;
 
-            if rng.next_f32() > 0.7 {
+            if rng.unit_f32() > 0.7 {
                 let bleed = amp * 0.15;
                 if x > 0 {
                     pixels[y * width + x - 1] += bleed;
@@ -84,9 +84,11 @@ pub(crate) fn add_bayer_pattern(pixels: &mut Buffer2<f32>, strength: f32, patter
 mod tests {
     use crate::internals::synthetic::artifacts::*;
 
+    /// Each of the ten positions returned holds a hit of at least 0.5, and every other lit pixel is
+    /// what one bled into, on its left or its right.
     #[test]
-    fn cosmic_rays_count() {
-        let mut pixels = Buffer2::new_default((64, 64));
+    fn cosmic_rays_land_where_they_say() {
+        let mut pixels = Buffer2::<f32>::new_default((64, 64));
 
         let poss = CosmicRays {
             count: 10,
@@ -97,7 +99,15 @@ mod tests {
 
         assert_eq!(poss.len(), 10);
 
-        let non_zero_count = pixels.iter().filter(|&&p| p > 0.0).count();
-        assert!(non_zero_count >= 10);
+        let hits: Vec<usize> = poss.iter().map(|pos| pos.y * 64 + pos.x).collect();
+        for &hit in &hits {
+            assert!(pixels[hit] >= 0.5, "{hit}: {}", pixels[hit]);
+        }
+        for (idx, _) in pixels.iter().enumerate().filter(|&(_, &p)| p > 0.0) {
+            let beside = hits
+                .iter()
+                .any(|&hit| hit / 64 == idx / 64 && hit.abs_diff(idx) <= 1);
+            assert!(beside, "{idx} is lit by no hit");
+        }
     }
 }

@@ -473,7 +473,7 @@ mod tests {
     use crate::drizzle::drizzle_geometry::DrizzleGeometry;
     use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale};
     use crate::internals::images::mono_image;
-    use crate::registration::distortion::sip::SipModel;
+    use crate::registration::distortion::sip::SipPolynomial;
     use crate::registration::distortion::sip::sip_order::SipOrder;
     use crate::registration::transform::Transform;
     use crate::registration::warp_transform::WarpTransform;
@@ -497,20 +497,14 @@ mod tests {
         let size = USize2::new(24, 16);
         let image = mono_image(size, vec![1.0; size.pixel_count()]);
         let centre = DVec2::new(12.0, 8.0);
-        let reference: Vec<DVec2> = (0..size.height)
-            .flat_map(|y| (0..size.width).map(move |x| DVec2::new(x as f64, y as f64)))
-            .collect();
-        let bend = |r: DVec2| {
-            let d = r - centre;
-            r + DVec2::new(-0.05 * d.x * d.x, 0.004 * d.x * d.y)
-        };
-        let target: Vec<DVec2> = reference.iter().map(|&r| bend(r)).collect();
-        let identity = Transform::identity();
-        let sip = SipModel {
-            order: SipOrder::Three,
-            origin: centre,
-        }
-        .fitted_under(&identity, &reference, &target);
+        let sip = SipPolynomial::of_terms(
+            centre,
+            SipOrder::Two,
+            &[
+                ((2, 0), DVec2::new(-0.05, 0.0)),
+                ((1, 1), DVec2::new(0.0, 0.004)),
+            ],
+        );
         let warps = [
             LatticeCase {
                 name: "homography",
@@ -521,7 +515,7 @@ mod tests {
             },
             LatticeCase {
                 name: "sip",
-                warp: WarpTransform::with_sip(identity, sip),
+                warp: WarpTransform::with_sip(Transform::identity(), sip),
                 folds: true,
             },
         ];
@@ -588,25 +582,14 @@ mod tests {
         let size = USize2::new(24, 16);
         let image = mono_image(size, vec![1.0; size.pixel_count()]);
         let centre = DVec2::new(12.0, 8.0);
-        let reference: Vec<DVec2> = (0..size.pixel_count())
-            .map(|idx| size.point_of(idx).as_dvec2())
-            .collect();
-        let target: Vec<DVec2> = reference
-            .iter()
-            .map(|&r| r + DVec2::new(1e-4 * (r.x - centre.x) * (r.x - centre.x), 0.0))
-            .collect();
-        let identity = Transform::identity();
-        let bent = SipModel {
-            order: SipOrder::Two,
-            origin: centre,
-        }
-        .fitted_under(&identity, &reference, &target);
+        let bent =
+            SipPolynomial::of_terms(centre, SipOrder::Two, &[((2, 0), DVec2::new(1e-4, 0.0))]);
         let turned = Transform::similarity(DVec2::new(1.3, -0.4), 0.3, 1.02);
         for (name, warp, off_x, tolerance) in [
             ("affine", WarpTransform::from(turned), 0.0, 1e-9),
             (
                 "bent",
-                WarpTransform::with_sip(identity, bent),
+                WarpTransform::with_sip(Transform::identity(), bent),
                 1.8e-5,
                 2e-7,
             ),

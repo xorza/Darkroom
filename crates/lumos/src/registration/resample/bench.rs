@@ -18,7 +18,6 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::registration::bench::Pair;
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;
@@ -27,26 +26,38 @@ pub(crate) fn integration(c: &mut Criterion) {
     let field = Field::Typical;
     let pair = OnceCell::new();
     let similarity = || pair.get_or_init(Pair::typical).similarity_warp();
+    let mono = OnceCell::new();
+    let mono = || mono.get_or_init(|| field.render(FRAME).image);
     let mut group = Kind::Integration.group(c, "warp", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
     for method in InterpolationMethod::ALL {
         let id = format!("{}/mono", name(method));
         group.bench_function(BenchmarkId::new(id, field.name()), |b| {
-            let light = field.render(FRAME).image;
             warp(
                 b,
                 WarpCase {
-                    light: &light,
+                    light: mono(),
                     transform: &similarity(),
                     method,
                 },
             );
         });
     }
+    let rgb = OnceCell::new();
     let rgb = || {
-        field
-            .mosaic(FRAME, CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)))
-            .demosaic_measured(MarkesteijnPasses::One)
+        rgb.get_or_init(|| {
+            field
+                .mosaic(FRAME, CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)))
+                .demosaic_measured(MarkesteijnPasses::One)
+        })
+    };
+    let flagged = OnceCell::new();
+    let flagged = || {
+        flagged.get_or_init(|| {
+            let mut light = mono().clone();
+            light.set_flags(calibration_flags(&light));
+            light
+        })
     };
     let method = InterpolationMethod::default();
     let id = |variant: &str| BenchmarkId::new(format!("{}/{variant}", name(method)), field.name());
@@ -54,19 +65,17 @@ pub(crate) fn integration(c: &mut Criterion) {
         warp(
             b,
             WarpCase {
-                light: &rgb(),
+                light: rgb(),
                 transform: &similarity(),
                 method,
             },
         );
     });
     group.bench_function(id("mono_flagged"), |b| {
-        let mut light = field.render(FRAME).image;
-        light.set_flags(calibration_flags(&light));
         warp(
             b,
             WarpCase {
-                light: &light,
+                light: flagged(),
                 transform: &similarity(),
                 method,
             },
@@ -76,7 +85,7 @@ pub(crate) fn integration(c: &mut Criterion) {
         warp(
             b,
             WarpCase {
-                light: &rgb(),
+                light: rgb(),
                 transform: &pair.get_or_init(Pair::typical).sip_warp(),
                 method,
             },
@@ -139,8 +148,7 @@ fn warp(b: &mut Bencher<'_>, case: WarpCase<'_>) {
             ..WarpConfig::default()
         },
     };
-    let source = SourceImage::of(light);
     let mut buffers = WarpResult::new(light.desc());
     let scratch = WarpScratch::default();
-    b.iter(|| buffers.warp_into(&source, warp, &scratch));
+    b.iter(|| buffers.warp_into(light, warp, &scratch));
 }

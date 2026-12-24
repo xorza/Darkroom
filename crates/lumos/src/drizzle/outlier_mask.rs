@@ -17,8 +17,8 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
 use crate::image::linear_image::LinearImage;
 use crate::noise::ccd_noise::CcdNoise;
-use crate::registration::resample::WarpSizes;
 use crate::registration::resample::blot::{Blot, BlotRows, BlotScratch};
+use crate::registration::resample::warp_extent::WarpSizes;
 use crate::scratch_pool::ScratchPool;
 
 /// Rows a worker reads off the stack at once, with one more above and below for the steps to the
@@ -46,7 +46,7 @@ impl MaskScratch {
     /// `workers`, the mask with them.
     pub(crate) const fn heap_bytes(sizes: WarpSizes, channels: usize, workers: usize) -> usize {
         let frame = sizes.output;
-        BlotScratch::heap_bytes(sizes, workers)
+        BlotScratch::heap_bytes(sizes.source, workers)
             + workers * BlotRows::heap_bytes(BLOCK_ROWS + 2, frame.width, channels)
             + BIT_PLANES * BitBuffer2::heap_bytes(frame)
     }
@@ -89,7 +89,7 @@ impl OutlierMask {
                 let mut stack_rows = scratch.rows.acquire();
                 let start = block * BLOCK_ROWS;
                 let read = start.saturating_sub(1)..(start + rows.len() + 1).min(size.height);
-                sampler.read(read, stack.channel_count(), &mut stack_rows);
+                sampler.read(read, &mut stack_rows);
                 for (y, ((hits, suspects), bounds)) in (start..).zip(rows) {
                     for (x, verdict) in test.row(y, &stack_rows).enumerate() {
                         let bit = 1 << (x % u64::BITS as usize);
@@ -261,15 +261,13 @@ impl<'a, S: Samples> PixelTest<'a, S> {
         let USizeVec2 { x, y } = at;
         let row = stack.channel(slot, y);
         let level = row[x];
-        let background = norm.background(stack.points(y)[x]);
+        let bg = norm.bg(stack.points(y)[x]);
         let flat_gain = self
             .image
             .flat_gain()
             .map_or(1.0, |gain| gain.at(slot, x as f32, y as f32));
         // The noise is the frame's, at the level the stack gives in the frame's units.
-        let variance = noise
-            .at(flat_gain)
-            .variance((level - background) / norm.gain);
+        let variance = noise.at(flat_gain).variance((level - bg) / norm.gain);
         let step = |x: usize, y: usize| {
             if stack.coverage(y)[x] > 0.0 {
                 (stack.channel(slot, y)[x] - level).abs()
@@ -291,7 +289,7 @@ impl<'a, S: Samples> PixelTest<'a, S> {
             gradient = gradient.max(step(x, y + 1));
         }
         Miss {
-            distance: (value * norm.gain + background - level).abs(),
+            distance: (value * norm.gain + bg - level).abs(),
             sigma: (variance * scatter).sqrt() * norm.gain,
             gradient,
         }
@@ -343,7 +341,7 @@ mod tests {
     use crate::drizzle::drizzle_frame::DrizzleFrame;
     use crate::drizzle::outlier_mask::{MaskScratch, OutlierMask};
     use crate::drizzle::stack_rejection::StackRejection;
-    use crate::frame::frame_norm::{BackgroundMatch, SlotNorm};
+    use crate::frame::frame_norm::{BgMatch, SlotNorm};
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::cfa_type::CfaType;
     use crate::image::cfa::mosaic::Mosaic;
@@ -507,7 +505,7 @@ mod tests {
         let mut terms = FrameTerms::alike(1);
         terms.slots[0].norm = SlotNorm {
             gain: 2.0,
-            background: BackgroundMatch::Constant(1.0),
+            bg: BgMatch::Constant(1.0),
         };
         assert_eq!(
             masked(&frame, &stack, &terms, REJECTION),
@@ -544,11 +542,11 @@ mod tests {
             coverage: None,
             weight: None,
             inverse_variance: Some(shared(&[], 8.0)),
-            dispersion: Some(dispersion),
+            dispersion: None,
             cfa_type: None,
             report: RunReport::default(),
         };
-        let rejection = StackRejection::against(REJECTION.unwrap(), &product);
+        let rejection = StackRejection::against(REJECTION.unwrap(), &product, Some(dispersion));
         let frame = DrizzleFrame::new(
             mono_image(
                 SIZE,

@@ -15,9 +15,9 @@ use crate::frame::frame_quality::FrameQuality;
 use crate::image::linear_image::LinearImage;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::assert_close;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics::median_variance::median_variance_factor;
 use crate::stack_product::quality_planes::QualityPlanes;
+use common::Rng;
 
 /// A clipped pixel's dispersion reads the variance of the clipped mean: its survivors scatter as a
 /// Gaussian truncated to the band, `σ²·tv`, and choosing them from the data costs `1/tv` more, so
@@ -36,11 +36,8 @@ fn a_clipped_pixels_dispersion_reads_the_full_scatter() {
         let stacked = combine(
             frames,
             &StackConfig {
-                combine: method,
                 quality: QualityPlanes::ALL,
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
+                ..StackConfig::plain(method)
             },
         )
         .unwrap();
@@ -63,24 +60,24 @@ fn a_clipped_pixels_dispersion_reads_the_full_scatter() {
 /// survivors from the data makes larger than the survivors' own. Ten frames of a flat 0.5 under
 /// unit Gaussian noise, which the model states, clipped at ±2.5σ and ±3σ: over 16384 independent
 /// pixels the realized variance of the combined value about 0.5 is known to √(2/16384) = 1.1% at
-/// one σ. Neither plane's mean, the inverse variance's reciprocal or the dispersion, reads below
-/// it by more than three of those, 3.3%, where the survivors' variance as fixed reads 6% and 12.5%
-/// low at ±2.5σ. Neither reads above it by more than 6%: the correction is asymptotic, and at ten
-/// frames it overstates a little, more as the band narrows.
+/// one σ. The correction is asymptotic, and at ten frames it overstates a little, more as the band
+/// narrows: by the shares below, each plane's mean over 1024² pixels against the variance realized
+/// there, which knows it to 0.14%. Here each holds to three of its own standard errors, 3.3%, where
+/// the survivors' variance as fixed reads 6% and 12.5% low at ±2.5σ.
 #[test]
 fn a_clipped_stacks_planes_state_the_clipped_means_variance() {
     const SIDE: usize = 128;
     const FRAMES: usize = 10;
     let desc = PlanarDesc::new((SIDE, SIDE), ChannelLayout::Mono);
-    let mut rng = TestRng::new(29);
+    let mut rng = Rng::seeded(29);
     let pixels: Vec<Vec<f32>> = (0..FRAMES)
         .map(|_| {
             (0..SIDE * SIDE)
-                .map(|_| 0.5 + rng.next_gaussian_f32())
+                .map(|_| 0.5 + rng.standard_normal() as f32)
                 .collect()
         })
         .collect();
-    for sigma in [2.5, 3.0] {
+    for (sigma, overstated) in [(2.5, [1.034, 1.064]), (3.0, [1.007, 1.015])] {
         let frames: Vec<StackFrame> = pixels
             .iter()
             .map(|pixels| {
@@ -93,15 +90,12 @@ fn a_clipped_stacks_planes_state_the_clipped_means_variance() {
         let product = combine(
             frames,
             &StackConfig {
-                combine: Combine::RejectedMean {
+                quality: QualityPlanes::ALL,
+                ..StackConfig::plain(Combine::RejectedMean {
                     rejection: Rejection::sigma_clip(sigma),
                     small_n: None,
                     trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                quality: QualityPlanes::ALL,
-                ..StackConfig::light()
+                })
             },
         )
         .unwrap();
@@ -130,10 +124,11 @@ fn a_clipped_stacks_planes_state_the_clipped_means_variance() {
             product.dispersion.as_ref().unwrap().channel(0).pixels(),
             f64::from,
         );
-        for (plane, variance) in [("inverse variance", stated), ("dispersion", dispersion)] {
+        let planes = [("inverse variance", stated), ("dispersion", dispersion)];
+        for ((plane, variance), overstated) in planes.into_iter().zip(overstated) {
             let ratio = variance / realized;
             assert!(
-                (0.967..=1.06).contains(&ratio),
+                (ratio / overstated - 1.0).abs() < 0.033,
                 "{plane} at {sigma}σ states {ratio} of the realized variance"
             );
         }
@@ -157,16 +152,11 @@ fn coverage_keeps_real_values_from_sigma_rejection_at_sparse_edges() {
             )
         })
         .collect();
-    let config = StackConfig {
-        combine: Combine::RejectedMean {
-            rejection: Rejection::sigma_clip(2.5),
-            small_n: Some(SmallN::median_below(5)),
-            trails: None,
-        },
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::RejectedMean {
+        rejection: Rejection::sigma_clip(2.5),
+        small_n: Some(SmallN::median_below(5)),
+        trails: None,
+    });
     let edge = combine(frames, &config).unwrap();
     assert_eq!(edge.image.channel(0).pixels(), &[0.125]);
 
@@ -174,12 +164,7 @@ fn coverage_keeps_real_values_from_sigma_rejection_at_sparse_edges() {
         .iter()
         .map(|&v| LinearImage::from_interleaved(desc, vec![v]).into())
         .collect();
-    let mean = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let mean = StackConfig::plain(Combine::Mean);
     let dark = combine(uncovered, &mean).unwrap();
     assert_eq!(dark.image.channel(0).pixels(), &[0.05]);
 }
@@ -221,11 +206,8 @@ fn a_pixel_too_few_frames_reached_combines_by_its_median() {
         })
         .collect();
     let config = StackConfig {
-        combine: Combine::sigma_clip(2.5),
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
         quality: QualityPlanes::ALL,
-        ..StackConfig::light()
+        ..StackConfig::plain(Combine::sigma_clip(2.5))
     };
     let product = combine(frames, &config).unwrap();
     assert_eq!(product.image.channel(0).pixels(), &[1.0, 3.0, 1.5]);

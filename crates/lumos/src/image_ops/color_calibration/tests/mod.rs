@@ -9,7 +9,7 @@ use crate::image_ops::color_calibration::scnr::*;
 use crate::image_ops::error::OpError;
 use crate::internals::assertions::{assert_close, assert_close_slice};
 use crate::internals::images::{mono_image, rgb_image};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::{Libm, USize2};
 
 /// Gains of (2, 1, 1.5) are kept as (1, 0.5, 0.75), over their greatest, so (0.1, 0.2, 0.2) comes
@@ -94,7 +94,7 @@ fn neutralize_equalizes_backgrounds_and_makes_image_neutral() {
 fn a_nebula_leaves_the_sky_its_color() {
     const SIGMA: f32 = 0.001;
     let size = USize2::new(900, 600);
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     for (peaks, bound) in [([10.0f64, 1.0, 2.0], 0.15), ([0.0; 3], 0.05)] {
         let planes = peaks.map(|peak| {
             (0..size.pixel_count())
@@ -102,7 +102,7 @@ fn a_nebula_leaves_the_sky_its_color() {
                     let dx = (idx % size.width) as f64 - 450.0;
                     let dy = (idx / size.width) as f64 - 300.0;
                     let nebula = peak * (-(dx * dx + dy * dy) / (2.0 * 135.0 * 135.0)).libm_exp();
-                    0.05 + SIGMA * (nebula as f32 + rng.next_gaussian_f32())
+                    0.05 + SIGMA * (nebula as f32 + rng.standard_normal() as f32)
                 })
                 .collect::<Vec<f32>>()
         });
@@ -160,9 +160,7 @@ fn scnr_average_neutral_clamps_only_green_excess() {
         USize2::new(2, 1),
         [vec![0.2, 0.5], vec![0.6, 0.3], vec![0.2, 0.5]],
     );
-    cut_alone(Scnr::average_neutral(1.0))
-        .apply(&mut img)
-        .unwrap();
+    cut_alone(Scnr::default()).apply(&mut img).unwrap();
     assert_eq!(img.channel(0).pixels(), &[0.2, 0.5], "R unchanged");
     assert_eq!(img.channel(1).pixels(), &[0.2, 0.3]);
     assert_eq!(img.channel(2).pixels(), &[0.2, 0.5], "B unchanged");
@@ -183,9 +181,13 @@ fn scnr_additive_mask_hand_computed() {
         ((0.7, 0.6, 0.5), 1.0, 0.6),
     ] {
         let mut img = rgb_image(USize2::new(1, 1), [vec![r], vec![g], vec![b]]);
-        cut_alone(Scnr::additive_mask(amount))
-            .apply(&mut img)
-            .unwrap();
+        cut_alone(Scnr {
+            protection: ScnrProtection::AdditiveMask,
+            strength: amount,
+            ..Scnr::default()
+        })
+        .apply(&mut img)
+        .unwrap();
         let green = img.channel(1).pixels()[0];
         assert_close!(
             green,
@@ -211,15 +213,18 @@ fn scnr_additive_mask_hand_computed() {
 /// larger than G: 2ε·G. Red and blue never move.
 #[test]
 fn every_protection_blends_by_its_amount() {
-    type Protection = fn(f32) -> Scnr;
     let (r, g, b) = (0.1f32, 0.6f32, 0.3f32);
-    let protections: [(&str, Protection, _, _); 4] = [
-        ("average neutral", Scnr::average_neutral, 0.2, 0.4),
-        ("maximum neutral", Scnr::maximum_neutral, 0.3, 0.45),
-        ("additive mask", Scnr::additive_mask, 0.24, 0.42),
-        ("maximum mask", Scnr::maximum_mask, 0.18, 0.39),
-    ];
-    for (name, scnr, full, half) in protections {
+    for (protection, full, half) in [
+        (ScnrProtection::AverageNeutral, 0.2, 0.4),
+        (ScnrProtection::MaximumNeutral, 0.3, 0.45),
+        (ScnrProtection::AdditiveMask, 0.24, 0.42),
+        (ScnrProtection::MaximumMask, 0.18, 0.39),
+    ] {
+        let scnr = |strength| Scnr {
+            protection,
+            strength,
+            ..Scnr::default()
+        };
         for (amount, expected) in [(0.0f32, 0.6f64), (0.5, half), (1.0, full)] {
             let mut img = rgb_image(USize2::new(1, 1), [vec![r], vec![g], vec![b]]);
             cut_alone(scnr(amount)).apply(&mut img).unwrap();
@@ -227,7 +232,7 @@ fn every_protection_blends_by_its_amount() {
                 img.channel(1).pixels()[0],
                 expected,
                 2.0 * f32::EPSILON * g,
-                "{name} at {amount}"
+                "{protection:?} at {amount}"
             );
             assert_eq!(
                 (img.channel(0).pixels()[0], img.channel(2).pixels()[0]),
@@ -235,7 +240,7 @@ fn every_protection_blends_by_its_amount() {
             );
         }
         let mut img = rgb_image(USize2::new(1, 1), [vec![r], vec![g], vec![b]]);
-        assert!(scnr(1.5).apply(&mut img).is_err(), "{name}");
+        assert!(scnr(1.5).apply(&mut img).is_err(), "{protection:?}");
     }
 }
 
@@ -244,6 +249,6 @@ fn color_ops_are_noops_on_mono() {
     let mut g = mono_image(USize2::new(2, 1), vec![0.3, 0.7]);
     ColorBalance::Camera.apply(&mut g).unwrap();
     NeutralizeBg.apply(&mut g).unwrap();
-    Scnr::average_neutral(1.0).apply(&mut g).unwrap();
+    Scnr::default().apply(&mut g).unwrap();
     assert_eq!(g.channel(0).pixels(), vec![0.3, 0.7], "mono left unchanged");
 }

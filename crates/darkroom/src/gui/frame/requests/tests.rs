@@ -37,7 +37,8 @@ fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
             DocumentRequest::Graph { .. }
             | DocumentRequest::InGesture { .. }
             | DocumentRequest::Cancel { .. }
-            | DocumentRequest::Compound(_) => "graph",
+            | DocumentRequest::Compound(_)
+            | DocumentRequest::Plan { .. } => "graph",
             DocumentRequest::View(_)
             | DocumentRequest::Enter { .. }
             | DocumentRequest::Show(_)

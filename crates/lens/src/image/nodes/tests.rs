@@ -1,8 +1,11 @@
+use std::f64::consts::FRAC_PI_2;
+use std::iter;
+
 use common::{Buffer2, ErrorChain, SystemMemory, TempDir, USize2, fs};
 use scenarium::internals::func_invoker::FuncInvoker;
 
-use imaginarium::{ColorFormat, PlanarImage};
-use scenarium::{ConstValue, DynamicValue};
+use imaginarium::{ColorFormat, InterleavedDesc, InterleavedImage, JpegQuality, PlanarImage};
+use scenarium::{ConstValue, DynamicValue, InvokeError, InvokeResult};
 
 use crate::image::format::{AS_IS, CONVERSION_FORMAT_DATATYPE};
 use crate::image::nodes::image_library;
@@ -25,17 +28,19 @@ fn enum_defaults_are_exact() {
         .iter()
         .map(|input| input.name.as_str())
         .collect();
-    assert_eq!(names, ["Image", "Path", "Format"]);
+    assert_eq!(names, ["Image", "Path", "Format", "Quality"]);
     assert_eq!(
         save.inputs()[2].default_value,
         Some(ConstValue::Enum(AS_IS.to_string())),
     );
+    assert_eq!(save.inputs()[3].default_value, Some(ConstValue::Int(85)));
+    assert_eq!(JpegQuality::default().get(), 85);
 
     let blend = library.by_name("Blend").unwrap();
     assert_eq!(blend.inputs()[2].name, "Mode");
     assert_eq!(
         blend.inputs()[2].default_value,
-        Some(ConstValue::Enum("Normal".to_string())),
+        Some(ConstValue::Enum("normal".to_string())),
     );
 
     for (name, idx) in [("Brightness / Contrast", 3), ("Blend", 4)] {
@@ -43,7 +48,7 @@ fn enum_defaults_are_exact() {
         assert_eq!(func.inputs()[idx].name, "Clamp", "{name}");
         assert_eq!(
             func.inputs()[idx].default_value,
-            Some(ConstValue::Enum("Black".to_string())),
+            Some(ConstValue::Enum("black".to_string())),
             "{name}"
         );
     }
@@ -53,9 +58,9 @@ fn enum_defaults_are_exact() {
 async fn load_and_save_round_trip_exact_pixels() {
     let dir = TempDir::new("lens-image-io");
     let path = dir.join("roundtrip.png");
-    let desc = imaginarium::InterleavedDesc::new(USize2::new(2, 1), ColorFormat::RGB_U8);
+    let desc = InterleavedDesc::new(USize2::new(2, 1), ColorFormat::RGB_U8);
     let pixels = vec![10, 20, 30, 40, 50, 60];
-    let image = imaginarium::InterleavedImage::new_with_data(desc, pixels.clone()).unwrap();
+    let image = InterleavedImage::new_with_data(desc, pixels.clone()).unwrap();
     let library = image_library().build();
 
     let mut invoker = FuncInvoker::default();
@@ -66,6 +71,7 @@ async fn load_and_save_round_trip_exact_pixels() {
                 DynamicValue::from_custom(Image::from(image)),
                 ConstValue::FsPath(path.display().to_string()).into(),
                 ConstValue::Enum(AS_IS.to_string()).into(),
+                ConstValue::Int(85).into(),
             ],
         )
         .await
@@ -94,6 +100,7 @@ async fn load_and_save_round_trip_exact_pixels() {
                 DynamicValue::from_custom(Image::from(planes)),
                 ConstValue::FsPath(converted.display().to_string()).into(),
                 ConstValue::Enum(ColorFormat::RGB_U8.to_string()).into(),
+                ConstValue::Int(85).into(),
             ],
         )
         .await
@@ -112,6 +119,28 @@ async fn load_and_save_round_trip_exact_pixels() {
         .into_owned();
     assert_eq!(cpu.desc(), desc);
     assert_eq!(cpu.bytes(), [0, 255, 51, 0, 255, 51]);
+
+    // A wired quality no JPEG has fails the node and leaves the file that was there.
+    let before = fs::read(&converted).unwrap();
+    for quality in [0, 101] {
+        let refused = invoker
+            .call(
+                library.by_name("Save Image").unwrap(),
+                [
+                    outputs[0].clone(),
+                    ConstValue::FsPath(converted.display().to_string()).into(),
+                    ConstValue::Enum(AS_IS.to_string()).into(),
+                    ConstValue::Int(quality).into(),
+                ],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            ErrorChain::new(&refused).to_string(),
+            format!("a JPEG quality is from 1 to 100, and this is {quality}")
+        );
+    }
+    assert_eq!(fs::read(&converted).unwrap(), before);
 }
 
 /// A TIFF whose header states 2³⁰ × 2³⁰ mono bytes, 2⁶⁰ of them, past the RAM of any machine, is
@@ -165,17 +194,17 @@ async fn an_image_past_the_machines_ram_is_refused() {
 async fn blend_refuses_a_mismatched_destination_and_an_alpha_out_of_range() {
     let library = image_library().build();
     let image = |width, format| {
-        DynamicValue::from_custom(Image::from(imaginarium::InterleavedImage::new_zeroed(
-            imaginarium::InterleavedDesc::new(USize2::new(width, 2), format),
+        DynamicValue::from_custom(Image::from(InterleavedImage::new_zeroed(
+            InterleavedDesc::new(USize2::new(width, 2), format),
         )))
     };
     let blend = |source: DynamicValue, destination: DynamicValue, alpha: f64| {
         let inputs = [
             source,
             destination,
-            ConstValue::Enum("Normal".to_owned()).into(),
+            ConstValue::Enum("normal".to_owned()).into(),
             ConstValue::Float(alpha).into(),
-            ConstValue::Enum("Black".to_owned()).into(),
+            ConstValue::Enum("black".to_owned()).into(),
         ];
         let blend = library.by_name("Blend").unwrap();
         async move { FuncInvoker::default().call(blend, inputs).await }
@@ -188,14 +217,14 @@ async fn blend_refuses_a_mismatched_destination_and_an_alpha_out_of_range() {
     ] {
         assert!(matches!(
             blend(rgb(), destination, 0.5).await,
-            Err(scenarium::InvokeError::InvalidInput { idx: 1, .. })
+            Err(InvokeError::InvalidInput { idx: 1, .. })
         ));
     }
     for alpha in [-0.1, 1.5, f64::NAN] {
         assert!(
             matches!(
                 blend(rgb(), rgb(), alpha).await,
-                Err(scenarium::InvokeError::InvalidInput { idx: 3, .. })
+                Err(InvokeError::InvalidInput { idx: 3, .. })
             ),
             "alpha {alpha}"
         );
@@ -205,37 +234,182 @@ async fn blend_refuses_a_mismatched_destination_and_an_alpha_out_of_range() {
     }
 }
 
-/// A zero or non-finite scale, and a non-finite rotation or shift, fail the node with an input
-/// error instead of crashing the worker; the identity runs.
+/// Each image op reads each of its inputs, by numbers no two of which could change places: contrast
+/// 2 and brightness 0.125 take 0.25 to 0.5 · (1 − 2) + 0.125 + 0.25 · 2 = 0.125; 0.75 over 0.25 at
+/// a quarter is 0.1875 + 0.1875 = 0.375, and 0.25 taken from 0.75 is 0.5.
+#[tokio::test]
+async fn an_image_op_reads_each_input_in_its_place() {
+    let library = image_library().build();
+    let image = |value: f32| DynamicValue::from_custom(Image::from(mono_f32(1, vec![value; 3])));
+    let float = |value: f64| DynamicValue::from(ConstValue::Float(value));
+    let pick = |name: &str| DynamicValue::from(ConstValue::Enum(name.to_owned()));
+    for (node, inputs, want) in [
+        (
+            "Brightness / Contrast",
+            vec![image(0.25), float(0.125), float(2.0), pick("black")],
+            0.125,
+        ),
+        (
+            "Blend",
+            vec![
+                image(0.75),
+                image(0.25),
+                pick("normal"),
+                float(0.25),
+                pick("black"),
+            ],
+            0.375,
+        ),
+        (
+            "Blend",
+            vec![
+                image(0.25),
+                image(0.75),
+                pick("subtract"),
+                float(1.0),
+                pick("black"),
+            ],
+            0.5,
+        ),
+    ] {
+        let outputs = FuncInvoker::default()
+            .call(library.by_name(node).unwrap(), inputs)
+            .await
+            .unwrap();
+        assert_eq!(f32_samples(&outputs[0]), [want; 3], "{node}");
+    }
+
+    let desc = InterleavedDesc::new((1, 1), ColorFormat::RGB_U8);
+    let rgb = InterleavedImage::new_with_data(desc, vec![0, 255, 51]).unwrap();
+    for (format, converted, bytes) in [
+        ("RGBA u8", ColorFormat::RGBA_U8, &[0, 255, 51, 255][..]),
+        (AS_IS, ColorFormat::RGB_U8, &[0, 255, 51]),
+    ] {
+        let image = DynamicValue::from_custom(Image::from(rgb.clone()));
+        let outputs = FuncInvoker::default()
+            .call(library.by_name("Convert").unwrap(), [image, pick(format)])
+            .await
+            .unwrap();
+        let image = outputs[0].required_custom::<Image>().interleaved();
+        assert_eq!(image.desc().color_format(), converted, "{format}");
+        assert_eq!(image.bytes(), bytes, "{format}");
+    }
+}
+
+/// The lower layer is blended in place where the node alone holds it, and copied where another
+/// wire does: 0.25 over 0.75 at a quarter is 0.625 in both, and the held one keeps its 0.75.
+#[tokio::test]
+async fn blend_leaves_a_destination_held_elsewhere() {
+    let library = image_library().build();
+    let image = |value: f32| DynamicValue::from_custom(Image::from(mono_f32(1, vec![value; 6])));
+    let held = image(0.75);
+    for destination in [held.clone(), image(0.75)] {
+        let outputs = FuncInvoker::default()
+            .call(
+                library.by_name("Blend").unwrap(),
+                [
+                    image(0.25),
+                    destination,
+                    ConstValue::Enum("normal".to_owned()).into(),
+                    ConstValue::Float(0.25).into(),
+                    ConstValue::Enum("black".to_owned()).into(),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(f32_samples(&outputs[0]), [0.625; 6]);
+    }
+    assert_eq!(f32_samples(&held), [0.75; 6]);
+}
+
+/// A mono `f32` image of `height` rows.
+fn mono_f32(height: usize, samples: Vec<f32>) -> InterleavedImage {
+    let size = USize2::new(samples.len() / height, height);
+    let bytes = samples.into_iter().flat_map(f32::to_ne_bytes).collect();
+    InterleavedImage::new_with_data(InterleavedDesc::new(size, ColorFormat::MONO_F32), bytes)
+        .unwrap()
+}
+
+fn f32_samples(image: &DynamicValue) -> Vec<f32> {
+    let image = image.required_custom::<Image>().interleaved();
+    let (samples, _) = image.bytes().as_chunks();
+    samples.iter().copied().map(f32::from_ne_bytes).collect()
+}
+
+/// The Transform node over the scale, the rotation and the shift in `values`.
+async fn transform(image: InterleavedImage, values: [f64; 5]) -> InvokeResult<DynamicValue> {
+    let library = image_library().build();
+    let inputs = iter::once(DynamicValue::from_custom(Image::from(image)))
+        .chain(values.map(|value| ConstValue::Float(value).into()))
+        .collect::<Vec<_>>();
+    let mut outputs = FuncInvoker::default()
+        .call(library.by_name("Transform").unwrap(), inputs)
+        .await?;
+    Ok(outputs.remove(0))
+}
+
+/// The image scales and turns about its center and shifts after that, over the rows 10 20 30,
+/// 40 50 60, 70 80 90. A quarter turn takes the left column to the top row, bottom end first:
+/// 70 40 10, 80 50 20, 90 60 30, and a shift then leaves an empty edge. A third of the size is the
+/// middle pixel alone. Twice the size steps half a pixel at a time, and shifted by one it starts
+/// between 10 and 40, at 25.
+#[tokio::test]
+async fn transform_scales_and_turns_about_the_center_then_shifts() {
+    let image = || mono_f32(3, (1..=9_u8).map(|idx| f32::from(10 * idx)).collect());
+    for (values, want) in [
+        (
+            [1.0, 1.0, 0.0, 1.0, 0.0],
+            [0.0, 10.0, 20.0, 0.0, 40.0, 50.0, 0.0, 70.0, 80.0],
+        ),
+        (
+            [1.0, 1.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+        ),
+        (
+            [1.0, 1.0, FRAC_PI_2, 1.0, 0.0],
+            [0.0, 70.0, 40.0, 0.0, 80.0, 50.0, 0.0, 90.0, 60.0],
+        ),
+        (
+            [1.0, 1.0, FRAC_PI_2, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 70.0, 40.0, 10.0, 80.0, 50.0, 20.0],
+        ),
+        (
+            [1.0 / 3.0, 1.0 / 3.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            [2.0, 2.0, 0.0, 1.0, 0.0],
+            [25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0],
+        ),
+    ] {
+        let got = f32_samples(&transform(image(), values).await.unwrap());
+        for (got, want) in got.iter().zip(want) {
+            // The cosine of π/2 as an `f32` is −4.4e-8 and a third is not exact, so a point is off
+            // by some 1e-7 of a pixel, and 90 a pixel is the steepest edge.
+            assert!((got - want).abs() < 1e-4, "{values:?}: {got} for {want}");
+        }
+    }
+}
+
+/// A zero or non-finite scale, and a non-finite rotation or shift, fail the node with an error on
+/// the input at fault instead of crashing the worker; the identity runs. A scale of 1e-39 is not
+/// zero, and no `f32` holds its inverse.
 #[tokio::test]
 async fn transform_refuses_a_transform_with_no_inverse() {
-    let library = image_library().build();
-    let transform = library.by_name("Transform").unwrap();
-    let run = |values: [f64; 5]| {
-        let image =
-            DynamicValue::from_custom(Image::from(imaginarium::InterleavedImage::new_zeroed(
-                imaginarium::InterleavedDesc::new(USize2::new(2, 2), ColorFormat::MONO_U8),
-            )));
-        let inputs = [image]
-            .into_iter()
-            .chain(values.map(|value| ConstValue::Float(value).into()))
-            .collect::<Vec<DynamicValue>>();
-        async move { FuncInvoker::default().call(transform, inputs).await }
-    };
-
-    for values in [
-        [0.0, 1.0, 0.0, 0.0, 0.0],
-        [1.0, f64::NAN, 0.0, 0.0, 0.0],
-        [1.0, 1.0, f64::INFINITY, 0.0, 0.0],
-        [1.0, 1.0, 0.0, 0.0, f64::NAN],
+    let image = || mono_f32(2, vec![0.0; 4]);
+    for (values, fault) in [
+        ([0.0, 1.0, 0.0, 0.0, 0.0], 1),
+        ([1.0, 0.0, 0.0, 0.0, 0.0], 2),
+        ([1.0, f64::NAN, 0.0, 0.0, 0.0], 2),
+        ([0.0, 1.0, f64::INFINITY, 0.0, 0.0], 3),
+        ([1.0, 1.0, 0.0, 0.0, f64::NAN], 5),
+        ([1e-39, 1.0, 0.0, 0.0, 0.0], 1),
     ] {
-        assert!(
-            matches!(
-                run(values).await,
-                Err(scenarium::InvokeError::InvalidInput { idx: 1, .. })
-            ),
-            "{values:?}"
-        );
+        match transform(image(), values).await.unwrap_err() {
+            InvokeError::InvalidInput { idx, .. } => assert_eq!(idx, fault, "{values:?}"),
+            error => panic!("{values:?}: {error}"),
+        }
     }
-    assert!(run([1.0, 1.0, 0.0, 0.0, 0.0]).await.is_ok());
+    let unmoved = transform(image(), [1.0, 1.0, 0.0, 0.0, 0.0]).await;
+    assert_eq!(f32_samples(&unmoved.unwrap()), [0.0; 4]);
 }

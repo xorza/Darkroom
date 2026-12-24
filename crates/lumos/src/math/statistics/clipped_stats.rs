@@ -57,7 +57,8 @@ impl ClippedStats {
     /// Sigma-clipped median, MAD-sigma and mean of `values`, under `clip`.
     ///
     /// `values` must be non-empty and NaN-free, as a NaN never passes the clip's band and so has no
-    /// place among the survivors, and is reordered in place.
+    /// place among the survivors, and is overwritten: the survivors first, nothing defined after
+    /// them.
     ///
     /// `deviations` is borrowed scratch, overwritten in full and sized by [`DeviationScratch`], so
     /// a heap caller can reuse one `Vec` and a stamp-sized caller keep its scratch on the stack.

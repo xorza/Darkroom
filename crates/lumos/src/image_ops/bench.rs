@@ -119,7 +119,7 @@ impl Op {
             .apply(image),
             Self::Neutralize => NeutralizeBg.apply(image),
             Self::Denoise => Denoise::default().apply(image),
-            Self::Scnr => Scnr::average_neutral(1.0).apply(image),
+            Self::Scnr => Scnr::default().apply(image),
             Self::ExtractBg => ExtractBg::default().apply(image),
             Self::Hdr => Hdr::default().apply(image),
             Self::LocalContrast => LocalContrast::default().apply(image),

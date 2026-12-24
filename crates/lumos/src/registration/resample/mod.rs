@@ -1,7 +1,5 @@
 //! Image resampling orchestration for registered frames.
 
-use std::ops::Range;
-
 use arrayvec::ArrayVec;
 use common::{Buffer2, par};
 use imaginarium::{PlanarDesc, PlanarImage};
@@ -10,18 +8,20 @@ use rayon::prelude::*;
 
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::frame_buffers::{FrameBuffers, NewFrame};
+use crate::image::flags::flag_counts::FlagCounts;
+use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::registration::resample::cut_window::WindowScratch;
 use crate::registration::resample::flagged_sources::FlagScratch;
 use crate::registration::resample::frame_sampler::{FrameSampler, RowOutput, SampleMethod};
 use crate::registration::resample::row_poss::RowPoss;
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::WarpConfig;
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::warp_transform::WarpTransform;
-use crate::registration::warp_transform::footprint::Footprint;
 use crate::scratch_pool::{ScratchPool, Shapeless};
 use common::USize2;
 
@@ -33,10 +33,10 @@ mod frame_sampler;
 mod interior_window;
 mod ringing_floor;
 pub(super) mod row_poss;
-pub(crate) mod source_image;
 mod source_pos;
 mod tap_window;
 pub(crate) mod warp_config;
+pub(crate) mod warp_extent;
 mod warp_kernel;
 
 /// Output of [`WarpConfig::warp`](crate::WarpConfig::warp): the aligned image plus per-pixel
@@ -74,68 +74,52 @@ pub struct WarpResult {
 #[derive(Debug, Default)]
 pub(crate) struct WarpScratch {
     rows: ScratchPool<RowScratch>,
-    flags: ScratchPool<FlagScratch>,
+    frames: ScratchPool<FrameScratch>,
 }
 
-/// The sizes of the frame a warp reads and of the one it makes.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct WarpSizes {
-    pub(crate) source: USize2,
-    pub(crate) output: USize2,
+/// The flag planes of one frame's warp: its source's, and the warped ones.
+#[derive(Debug, Default)]
+struct FrameScratch {
+    sources: FlagScratch,
+    /// A plane for the warped flags, kept from a frame that carried none.
+    output: Option<Buffer2<u8>>,
 }
 
-/// The sizes of a warp, and the columns and rows of its output its source can reach.
-///
-/// A SIP polynomial turns back far from the stars it was fitted to, so an output pixel there would
-/// sample the source a second time: past the source's own footprint nothing is sampled.
-#[derive(Debug, Clone)]
-pub(crate) struct WarpExtent {
-    sizes: WarpSizes,
-    columns: Range<usize>,
-    rows: Range<usize>,
-}
-
-impl WarpExtent {
-    /// All of the output, for a map without a turn.
-    pub(crate) const fn whole(sizes: WarpSizes) -> Self {
-        Self {
-            sizes,
-            columns: 0..sizes.output.width,
-            rows: 0..sizes.output.height,
-        }
-    }
-
-    pub(crate) fn of(warp: &WarpTransform, sizes: WarpSizes) -> Self {
-        let whole = Self::whole(sizes);
-        if warp.sip().is_none() {
-            return whole;
-        }
-        let Some([low, high]) = Footprint::of(warp, sizes.source).bounds() else {
-            return whole;
-        };
-        // A pixel beyond the box, for what an edge bends between two points of the footprint.
-        #[expect(
-            clippy::cast_sign_loss,
-            reason = "each end is clamped to the output, from 0 up"
-        )]
-        let span = |low: f64, high: f64, len: usize| {
-            let end = len as f64;
-            let first = (low.ceil() - 1.0).clamp(0.0, end) as usize;
-            first..((high.floor() + 2.0).clamp(0.0, end) as usize).max(first)
-        };
-        Self {
-            columns: span(low.x, high.x, sizes.output.width),
-            rows: span(low.y, high.y, sizes.output.height),
-            sizes,
-        }
-    }
-}
+impl Shapeless for FrameScratch {}
 
 impl WarpScratch {
-    /// The most bytes one warp of `sizes` on `workers` holds here: its flag planes and their
-    /// growth's block ORs. A row's scratch is not counted.
+    /// The most bytes one warp of `sizes` on `workers` holds here: what its source's flags are
+    /// prepared in, and the plane for the warped ones. A row's scratch is not counted.
     pub(crate) const fn heap_bytes(sizes: WarpSizes, workers: usize) -> usize {
-        FlagScratch::heap_bytes(sizes, workers)
+        FlagScratch::heap_bytes(sizes.source, workers) + sizes.output.pixel_count()
+    }
+}
+
+impl FrameScratch {
+    fn keep(&mut self, flags: Option<PixelFlags>) {
+        if let Some(flags) = flags {
+            self.output = Some(flags.into_buffer());
+        }
+    }
+
+    /// A plane for the warped flags of a frame of `size`: the one kept here, or a new one. Every
+    /// pixel is written, so none is cleared.
+    fn output(&mut self, size: USize2) -> Buffer2<u8> {
+        match self.output.take() {
+            Some(plane) if plane.size() == size => plane,
+            _ => Buffer2::new_default(size),
+        }
+    }
+
+    /// The warped flags in `plane`; the plane kept here when it holds none.
+    fn finish(&mut self, plane: Buffer2<u8>) -> Option<PixelFlags> {
+        let counts = FlagCounts::of(plane.pixels());
+        if counts.any() {
+            PixelFlags::from_counted(plane, counts)
+        } else {
+            self.output = Some(plane);
+            None
+        }
     }
 }
 
@@ -180,12 +164,7 @@ impl WarpResult {
     ///
     /// Each row's source positions are evaluated once (a SIP correction is the expensive part of a
     /// non-linear warp) and every channel, the quality maps and the flags sample at them.
-    pub(crate) fn warp_into(
-        &mut self,
-        image: &SourceImage<'_>,
-        warp: Warp<'_>,
-        scratch: &WarpScratch,
-    ) {
+    pub(crate) fn warp_into(&mut self, image: &LinearImage, warp: Warp<'_>, scratch: &WarpScratch) {
         let Warp {
             transform: warp_transform,
             params: config,
@@ -193,7 +172,7 @@ impl WarpResult {
         let output = self.image.desc();
         assert_eq!(
             output.layout(),
-            image.desc.layout(),
+            image.desc().layout(),
             "warp buffers were made for a frame of other channels"
         );
         let size = output.size();
@@ -209,18 +188,18 @@ impl WarpResult {
             coverage,
             confidence,
         } = self;
-        let mut flag_scratch = scratch.flags.acquire();
+        let mut frame_scratch = scratch.frames.acquire();
         // The last frame's flag plane is this frame's, so a worker never holds two.
-        flag_scratch.keep(warped.take_flags());
+        frame_scratch.keep(warped.take_flags());
         let mut flag_plane = image
-            .flags
+            .flags()
             .filter(|flags| flags.contains(QualityFlags::RESAMPLE_CARRIED))
-            .map(|_| flag_scratch.output(size));
+            .map(|_| frame_scratch.output(size));
         // The sampler borrows the flag scratch, so it ends before the plane is kept.
         {
             let flagged = image
-                .flags
-                .map(|flags| flag_scratch.prepare(flags, method.window_reach()));
+                .flags()
+                .map(|flags| frame_scratch.sources.prepare(flags, method.window_reach()));
             let sampler = FrameSampler::new(method, image, flagged.as_ref());
             let warp_row = |scratch: &mut RowScratch,
                             y: usize,
@@ -257,7 +236,8 @@ impl WarpResult {
                     confidence,
                     flags,
                 });
-            let mut planes: ArrayVec<&mut Buffer2<f32>, 3> = warped.planes_mut().collect();
+            let mut planes: ArrayVec<&mut Buffer2<f32>, 3> =
+                warped.planes_mut(Edit::KeepsScale).collect();
             match planes.as_mut_slice() {
                 [mono] => par::chunks_mut(mono.pixels_mut(), width)
                     .zip(quality_rows)
@@ -286,11 +266,11 @@ impl WarpResult {
             if method.interpolates() {
                 warped.metadata.derived.after_resample();
             }
-            warped.set_flat_gain(image.flat_gain.map(|gain| {
+            warped.set_flat_gain(image.flat_gain().map(|gain| {
                 FrameGain::Own(Box::new(gain.warped(|p| warp_transform.apply(p), size)))
             }));
         }
-        warped.set_flags(flag_plane.and_then(|plane| flag_scratch.finish(plane)));
+        warped.set_flags(flag_plane.and_then(|plane| frame_scratch.finish(plane)));
     }
 }
 

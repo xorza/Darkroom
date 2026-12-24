@@ -27,23 +27,6 @@ pub enum SourceProvenance {
     },
 }
 
-impl SourceProvenance {
-    pub const fn decoder(&self) -> DecoderProvenance {
-        match self {
-            Self::Fits(_) => DecoderProvenance::FitsWell,
-            Self::CameraRaw => DecoderProvenance::LibRaw,
-            Self::Raster { .. } => DecoderProvenance::Imaginarium,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DecoderProvenance {
-    FitsWell,
-    LibRaw,
-    Imaginarium,
-}
-
 /// How a raster's samples relate to light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RasterTransfer {
@@ -73,9 +56,29 @@ pub enum DemosaicProvenance {
     LibRaw,
     /// No demosaic: a CFA drizzle put each photosite into the channel of its color alone.
     CfaDrizzle,
-    /// No demosaic: the green photosites as they are, the others filled from their green
-    /// neighbours; a plane to register on, not a color image.
-    GreenProxy,
+}
+
+impl DemosaicProvenance {
+    /// How far lumos's demosaic carries a photosite's bound, on each axis, one that reads near the
+    /// light and not nothing of it: past this a clipped photosite moves a pixel by under a tenth of
+    /// its own noise, where [`Demosaic::support`] bounds the reach of any value. Flagged further
+    /// out, a frame whose star clips would leave the stack where it is sound
+    /// (`a_clipped_star_moves_nothing_past_the_bounds_reach`). 0 for a frame whose flags no
+    /// demosaic of lumos spread.
+    ///
+    /// [`Demosaic::support`]: crate::image::cfa::demosaic::Demosaic::support
+    pub(crate) const fn bound_reach(self) -> usize {
+        match self {
+            Self::None | Self::LibRaw | Self::CfaDrizzle => 0,
+            Self::LumosRcd => 5,
+            Self::LumosMarkesteijn {
+                passes: MarkesteijnPasses::One,
+            } => 6,
+            Self::LumosMarkesteijn {
+                passes: MarkesteijnPasses::Three,
+            } => 8,
+        }
+    }
 }
 
 /// Which end of the image the first stored row belongs to.

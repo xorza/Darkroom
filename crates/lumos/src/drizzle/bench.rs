@@ -77,13 +77,14 @@ fn stage(c: &mut Criterion) {
 fn end_to_end(c: &mut Criterion) {
     let field = Field::Typical;
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
+    let files = OnceCell::new();
     // The bench's median iteration on a mobile AMD CPU, x86-64-v3.
     let iteration = Duration::from_millis(64_730);
     let mut group = Kind::Integration.group(c, "pipeline/drizzle", Scale::Slow { iteration });
     group.throughput(Throughput::Elements((LIGHTS * FRAME.pixel_count()) as u64));
     let set = format!("{LIGHTS}x{}", field.name());
     group.bench_function(BenchmarkId::new("rggb", set), |b| {
-        let files = Files::calibrated_mosaics(field, cfa_type);
+        let files: &Files = files.get_or_init(|| Files::calibrated_mosaics(field, cfa_type));
         let config = DrizzleConfig::default();
         let ingest = IngestConfig::with_cache_dir(files.dir().join("cache"));
         b.iter_batched(

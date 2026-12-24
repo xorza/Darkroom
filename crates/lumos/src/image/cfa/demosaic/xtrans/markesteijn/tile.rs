@@ -810,7 +810,7 @@ pub(crate) mod internals {
 mod tests {
     use crate::image::cfa::demosaic::xtrans::markesteijn::TILE;
     use crate::image::cfa::demosaic::xtrans::markesteijn::tile::{PlaneStages, Tile};
-    use crate::internals::test_rng::TestRng;
+    use common::Rng;
     use simd::IsaTier;
 
     /// The plane stages compute the same derivatives and homogeneity, bit for bit, on every Isa
@@ -819,10 +819,10 @@ mod tests {
     #[test]
     fn the_plane_stages_agree_on_every_isa() {
         for (directions, rows, cols) in [(8, TILE, TILE), (4, TILE - 21, TILE - 13)] {
-            let mut rng = TestRng::new(7);
+            let mut rng = Rng::seeded(7);
             let mut seeded = Tile::new(directions);
             for rgb in &mut seeded.rgb {
-                *rgb = [rng.next_f32(), rng.next_f32(), rng.next_f32()];
+                *rgb = [rng.unit_f32(), rng.unit_f32(), rng.unit_f32()];
             }
             let run = |tier: IsaTier| {
                 let mut tile = Tile::new(directions);

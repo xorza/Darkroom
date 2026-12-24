@@ -14,7 +14,8 @@ use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::ingest::file_set::FilesPeek;
 use crate::memory::footprint::Footprint;
 use crate::memory::stage::{Stage, Units};
-use crate::registration::resample::{WarpScratch, WarpSizes};
+use crate::registration::resample::WarpScratch;
+use crate::registration::resample::warp_extent::WarpSizes;
 
 /// What a drizzle run of `frame_count` frames holds, which decides the tier it keeps them in: each
 /// frame warped for the registered stack, and beside it as it came, for its drizzle.
@@ -182,9 +183,9 @@ mod tests {
     ///
     /// The drizzle holds that stack, 20 B; the sums of 16 pixels, a flux, a weight and a flag byte
     /// each, 144 B; and what a mask is made in: 3 bit planes of 2 rows padded to 16 B, 96 B; the
-    /// grown and the warped flags, 4 B each, and two block ORs of a strip of 2 columns down 2 rows,
-    /// 8 B; and its worker's 34 rows of 2 pixels, 3 floats, a flag byte and a position each, 29 B a
-    /// pixel, 1972 B. 2248 in all.
+    /// stack's grown flags, 4 B, and two block ORs of a strip of 2 columns down 2 rows, 8 B; and its
+    /// worker's 34 rows of 2 pixels, 3 floats, a flag byte and a position each, 29 B a pixel,
+    /// 1972 B. 2244 in all.
     ///
     /// A peek that holds 8 B for its frame's decode charges them to the first stage alone; the
     /// source gains the frames share, 16 B, stay beside every stage. The decode cache is written its
@@ -237,7 +238,7 @@ mod tests {
                 (68 + source, held, 262_084, Units::Serial),
                 (68 + source, 0, 0, Units::Whole),
                 (source, 1321, 156, Units::Rows(2)),
-                (source, 2248, 0, Units::Serial),
+                (source, 2244, 0, Units::Serial),
             ]
             .map(|(kept_bytes, held_bytes, in_flight_bytes, units)| Stage {
                 kept_bytes,
@@ -266,8 +267,8 @@ mod tests {
         // the stack keeps, its coverage among them.
         let drizzle = shape(None, false).drizzle;
         for (stacked, scatter, bytes) in [
-            (QualityPlanes::IMAGE_ONLY, true, 2264),
-            (QualityPlanes::STANDARD, false, 2248 + 3 * 16),
+            (QualityPlanes::IMAGE_ONLY, true, 2260),
+            (QualityPlanes::STANDARD, false, 2244 + 3 * 16),
         ] {
             let held = PlannedDrizzle {
                 stacked,

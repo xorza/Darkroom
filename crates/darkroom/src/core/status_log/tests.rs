@@ -51,6 +51,26 @@ fn a_success_clears_only_its_own_familys_failure() {
     assert_eq!(log.cur(), None);
 }
 
+/// Another document takes down what the bar says of the one it replaced, and leaves what is not
+/// about it.
+#[test]
+fn a_replaced_document_takes_its_line_with_it() {
+    for (family, stays) in [
+        (StatusFamily::Run, false),
+        (StatusFamily::Document, false),
+        (StatusFamily::Edit, false),
+        (StatusFamily::Preferences, true),
+        (StatusFamily::View, true),
+        (StatusFamily::Library, true),
+        (StatusFamily::Job, true),
+    ] {
+        let mut log = StatusLog::default();
+        log.error(family, "failed".into());
+        log.document_replaced();
+        assert_eq!(log.cur().is_some(), stays, "{family:?}");
+    }
+}
+
 const fn error(line: &str) -> StatusMessage<'_> {
     StatusMessage {
         severity: Severity::Error,

@@ -55,7 +55,7 @@ pub enum DetachReason {
     Recursive,
     #[error("it nests compounds past {max} levels", max = ProgramId::MAX_LEN)]
     TooDeep,
-    #[error("it makes the program larger than {max} nodes", max = ProgramShape::MAX_NODES)]
+    #[error("it makes the program larger than {max} nodes and instances", max = ProgramShape::MAX_NODES)]
     TooLarge,
 }
 
@@ -114,8 +114,12 @@ pub enum GraphValidationError {
     GhostOnBoundInput { port: InputPort },
     #[error("subscription {subscription:?} is made and kept as a ghost")]
     GhostOfSubscription { subscription: Subscription },
-    #[error("node {node_id:?} does not resolve: {reason}")]
-    Unresolved { node_id: NodeId, reason: Unresolved },
+    #[error("node {node_id:?} does not resolve")]
+    Unresolved {
+        node_id: NodeId,
+        #[source]
+        reason: Unresolved,
+    },
     #[error("binding on missing node {node_id:?}")]
     BindingMissingNode { node_id: NodeId },
     #[error(
@@ -135,14 +139,16 @@ pub enum GraphValidationError {
         event: EventPort,
         subscriber: NodeId,
     },
-    #[error("the binding on {port:?} is refused: {rejection}")]
+    #[error("the binding on {port:?} is refused")]
     RejectedBinding {
         port: InputPort,
+        #[source]
         rejection: BindingRejection,
     },
-    #[error("subscription {subscription:?} is refused: {rejection}")]
+    #[error("subscription {subscription:?} is refused")]
     RejectedSubscription {
         subscription: Subscription,
+        #[source]
         rejection: SubscriptionRejection,
     },
     #[error("the wire into {port:?} closes a data cycle")]
@@ -167,7 +173,8 @@ pub struct GraphSetValidationError {
     pub error: GraphValidationError,
 }
 
-/// Why [`GraphSet::admit_nodes`](crate::GraphSet::admit_nodes) refuses to add nodes to a graph.
+/// Why a set refuses the nodes or the definitions an edit would put in: what
+/// [`GraphSet::admit_nodes`](crate::GraphSet::admit_nodes) answers.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum PlacementRejection {
     #[error("it places a compound inside itself")]
@@ -175,7 +182,7 @@ pub enum PlacementRejection {
     #[error("graph {graph:?} would nest {levels} levels, past {max}", max = ProgramShape::MAX_LEVELS)]
     TooDeep { graph: GraphId, levels: usize },
     #[error(
-        "graph {graph:?} would expand into {node_count} program nodes, past {max}",
+        "graph {graph:?} would expand into {node_count} nodes and instances, past {max}",
         max = ProgramShape::MAX_NODES
     )]
     TooLarge { graph: GraphId, node_count: usize },

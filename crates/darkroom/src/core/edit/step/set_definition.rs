@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::graph_view::GraphView;
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::document::touched::Touched;
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Change, Direction};
 
 /// A compound's definition and view, before and after, under the interface an interface edit

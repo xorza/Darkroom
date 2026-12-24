@@ -49,6 +49,10 @@ pub(crate) struct MeasureGrid {
     /// held to the stamp's bounds, so it moves continuously with the FWHM where the stamp's radius
     /// steps.
     pub(super) aperture: f64,
+    /// The half-width of a star's core about its peak, at least 1: half the expected FWHM, rounded
+    /// up. Not half the star's own, as a blob beside a clipped star measures wide and would reach
+    /// the clip with the width that marks it no star.
+    pub(super) core_radius: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,7 @@ pub(super) struct AnnulusRadii {
 }
 
 impl MeasureGrid {
+    #[expect(clippy::cast_sign_loss, reason = "a half-width of at least 1")]
     pub(crate) fn new(expected_fwhm: f32) -> Self {
         let radius = stamp_radius(expected_fwhm);
         let window_sigma = f64::from(fwhm::to_sigma(expected_fwhm)).clamp(1.0, radius as f64 / 2.0);
@@ -67,6 +72,7 @@ impl MeasureGrid {
             annulus: AnnulusRadii::enclosing(f64::from(expected_fwhm), radius),
             aperture: f64::from(expected_fwhm * APERTURE_FWHM)
                 .clamp(MIN_STAMP_RADIUS as f64, radius as f64),
+            core_radius: (0.5 * expected_fwhm).ceil().max(1.0) as usize,
         }
     }
 }
@@ -100,9 +106,9 @@ mod tests {
     use crate::star_detection::centroid::measure_grid::{AnnulusRadii, MeasureGrid};
 
     /// FWHM 4: a stamp of ⌈7⌉ = 7, a window of σ 4/2.3548 = 1.699, an annulus from ⌈16.04⌉ = 17
-    /// out by 7 to 24. FWHM 1: the smallest stamp, 4, a window held to 1, and an annulus from
-    /// past the stamp, 5, to 9. FWHM 20, the widest: a stamp of 35, a window of σ 20/2.3548 = 8.493,
-    /// an aperture of 35.
+    /// out by 7 to 24, a core of 2. FWHM 1: the smallest stamp, 4, a window held to 1, and an annulus from
+    /// past the stamp, 5, to 9, a core of 1. FWHM 20, the widest: a stamp of 35, a window of
+    /// σ 20/2.3548 = 8.493, an aperture of 35, a core of 10.
     #[test]
     fn the_grid_follows_the_expected_fwhm() {
         let grid = MeasureGrid::new(4.0);
@@ -119,13 +125,16 @@ mod tests {
                 outer: 24
             }
         );
+        assert_eq!(grid.core_radius, 2);
         let narrow = MeasureGrid::new(1.0);
         assert_eq!(narrow.stamp.radius, 4);
         assert_eq!(narrow.window_sigma, 1.0);
         assert_eq!(narrow.annulus, AnnulusRadii { inner: 5, outer: 9 });
+        assert_eq!(narrow.core_radius, 1);
         let wide = MeasureGrid::new(20.0);
         assert_eq!(wide.stamp.radius, 35);
         assert!((wide.window_sigma - 8.493_218).abs() < 1e-5);
         assert_eq!(wide.aperture, 35.0);
+        assert_eq!(wide.core_radius, 10);
     }
 }

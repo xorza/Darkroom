@@ -41,7 +41,7 @@ fn cpu_bytes(images: &[&Image]) -> usize {
     for image in images {
         image.count_ram(&mut ram);
     }
-    ram.usage().cpu
+    ram.usage()
 }
 
 fn record(order: SampleOrder, flat_gain: Option<FlatGain>, flagged: bool) -> Vec<u8> {

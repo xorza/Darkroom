@@ -9,9 +9,11 @@ use super::*;
 use crate::async_lambda;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
+use crate::data::path_form::PathForm;
 use crate::decl::cache_mode::{CacheMode, Keep};
-use crate::decl::func::func_lambda::{FuncLambda, internals};
+use crate::decl::func::func_lambda::{FuncLambda, Invocation, OutputDemand, internals};
 use crate::exec::compile::compiled_graph::ExecBinding;
+use crate::exec::idx::OutputIdx;
 use crate::identity::program_id::ProgramId;
 use crate::identity::{FuncId, NodeId};
 use crate::internals::program::ProgramBuilder;
@@ -80,12 +82,14 @@ async fn runs_in_order_resolving_binds_and_storing_outputs() {
     let mut prog = ProgramBuilder::default();
     let a = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .outputs(1)
         .lambda(producer())
         .add();
     let b = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .input(a.out(0))
         .outputs(1)
@@ -114,15 +118,17 @@ async fn upstream_error_retires_skipped_reads_without_harming_live_readers() {
         Ok(())
     });
     // `healthy` retains nothing, so an emptied slot below is the mid-run release, not an eviction.
-    let healthy = prog.node().outputs(1).lambda(producer()).add();
+    let healthy = prog.node().pure().outputs(1).lambda(producer()).add();
     let failed = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .outputs(1)
         .lambda(failing)
         .add();
     let blocked = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .input(healthy.out(0))
         .input(failed.out(0))
@@ -131,6 +137,7 @@ async fn upstream_error_retires_skipped_reads_without_harming_live_readers() {
         .add();
     let surviving = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .input(healthy.out(0))
         .outputs(1)
@@ -184,7 +191,7 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
     let mut prog = ProgramBuilder::default();
     let const_refused = prog
         .node()
-        .fs_path_input(bound_path(&foreign))
+        .typed_input(DataType::Dir, bound_path(&foreign))
         .lambda(refused())
         .add();
     let source = prog
@@ -202,7 +209,7 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
     let wire_refused = prog
         .node()
         .const_input(1)
-        .fs_path_input(source.out(0))
+        .typed_input(DataType::Dir, source.out(0))
         .outputs(1)
         .lambda(refused())
         .add();
@@ -213,7 +220,7 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
         .add();
     let mut accepted = Vec::new();
     for value in [absolute.as_str(), "a.fit", ""] {
-        let node = prog.node().fs_path_input(bound_path(value));
+        let node = prog.node().typed_input(DataType::Dir, bound_path(value));
         accepted.push(node.outputs(1).lambda(producer()).add());
     }
     // A foreign string in an input that does not name a file stays free, as for `source`.
@@ -229,11 +236,11 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
     };
     assert_eq!(
         text(const_refused),
-        format!("input 0 names {foreign:?}, a path this system cannot read as written")
+        format!("\"in0\" names {foreign:?}, a path this system cannot read as written")
     );
     assert_eq!(
         text(wire_refused),
-        format!("input 1 names {foreign:?}, a path this system cannot read as written")
+        format!("\"in1\" names {foreign:?}, a path this system cannot read as written")
     );
     assert!(matches!(
         run.error(blocked),
@@ -295,6 +302,7 @@ async fn an_invoke_lets_its_inputs_go_when_it_returns() {
     let mut prog = ProgramBuilder::default();
     let source = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .output_types([DataType::Custom(BLOB_TYPE)])
         .lambda(async_lambda!(|Invocation { outputs, .. }| {
@@ -323,12 +331,14 @@ async fn unbound_output_errors_only_when_demanded() {
     let silent = FuncLambda::stub();
     let a = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .outputs(2)
         .lambda(silent)
         .add();
     let b = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .input(a.out(0))
         .input(a.out(1))
@@ -354,6 +364,7 @@ async fn unbound_output_errors_only_when_demanded() {
     let mut prog = ProgramBuilder::default();
     let skipped = prog
         .node()
+        .pure()
         .cache(CacheMode::ALWAYS)
         .outputs(1)
         .lambda(FuncLambda::stub())
@@ -407,22 +418,27 @@ async fn a_value_its_output_does_not_hold_fails_the_producer() {
 
 /// Retention after a run is the cache mode's call, not the reader count's. `Executor::run` does
 /// no end-of-run eviction, so an emptied slot is the mid-run release: a `None` producer is dropped
-/// when its last consumer reads it (or, with no consumer, when it finishes), a kept one never.
+/// when its last consumer reads it (or, with no consumer, when it finishes), a kept one never. An
+/// impure producer is dropped whatever its mode, as no later run can reuse what it made.
 ///
 /// `consumed` picks the shape, as a reader count has to match the wiring: wired is
 /// `a(mode) → b(Ram)` with readers `[1, 1]` (b reads a, and a phantom consumer keeps b
 /// resident), unwired is two independent producers with readers `[0, 0]`.
 #[tokio::test]
 async fn ram_retention_survives_the_last_read_and_none_does_not() {
-    for (mode, consumed) in [
-        (CacheMode::NEVER, true),
-        (CacheMode::ALWAYS, true),
-        (CacheMode::NEVER, false),
-        (CacheMode::ALWAYS, false),
+    for (mode, pure, consumed) in [
+        (CacheMode::NEVER, true, true),
+        (CacheMode::ALWAYS, true, true),
+        (CacheMode::NEVER, true, false),
+        (CacheMode::ALWAYS, true, false),
+        (CacheMode::ALWAYS, false, true),
+        (CacheMode::ALWAYS, false, false),
     ] {
         let mut prog = ProgramBuilder::default();
-        let a = prog.node().cache(mode).outputs(1).lambda(producer()).add();
-        let b = prog.node().cache(CacheMode::ALWAYS).outputs(1);
+        let a = prog.node().cache(mode).outputs(1).lambda(producer());
+        let a = if pure { a.pure() } else { a }.add();
+        let b = prog.node().pure().cache(CacheMode::ALWAYS).outputs(1);
+        let kept = pure && mode.caches_in_ram();
         // b reads a's 7 and writes 7+1, so its value says the read landed.
         let (b, readers, expected_b) = if consumed {
             (b.input(a.out(0)).lambda(increment()), [1, 1], 8)
@@ -436,10 +452,10 @@ async fn ram_retention_survives_the_last_read_and_none_does_not() {
 
         assert_eq!(
             run.output_i64(a, 0).is_some(),
-            mode.caches_in_ram(),
-            "{mode:?} producer, consumed={consumed}: residency must equal caches_in_ram()"
+            kept,
+            "{mode:?} producer, pure={pure}, consumed={consumed}"
         );
-        if mode.caches_in_ram() {
+        if kept {
             assert_eq!(run.output_i64(a, 0), Some(7), "{mode:?} keeps its own 7");
         }
         assert_eq!(

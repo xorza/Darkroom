@@ -1,5 +1,5 @@
-//! The ties on the canvas as widgets: each band paints, and records a hover and press target the
-//! size of the band and its head; a selected one records its knob too. A hover lights the tie's
+//! The ties on the canvas as widgets: each band paints, and records its hover and press targets,
+//! squares along the band and its head; a selected one records its knob too. A hover lights the tie's
 //! wires, a press selects it and starts the group drag, and the knob's drag turns the band.
 
 use common::Libm;
@@ -8,6 +8,7 @@ use std::rc::Rc;
 use glam::Vec2;
 use palantir::{
     Configure, Modifiers, Panel, PointerAction, PointerButton, PointerEdge, Sense, Sizing, Ui,
+    WidgetId,
 };
 use scenarium::GraphId;
 
@@ -69,55 +70,36 @@ impl TieWidgets {
         self.knob.is_some()
     }
 
+    pub(crate) fn held_tie(&self) -> Option<TieId> {
+        self.knob.map(|knob| knob.tie)
+    }
+
     /// Pre-record: turns a held knob's band to the pointer. The frames of one knob drag fold into
     /// one undo entry; Esc puts the angle back.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
-        let ctx = stage.ctx;
-        let out = &mut *stage.out;
-        let Some(knob) = self.knob.as_ref().copied() else {
+        let graph_ctx = stage.ctx.graph_ctx();
+        let graph = graph_ctx.graph();
+        let Some(knob) = self.knob else {
             return;
         };
-        let turn = |angle| GraphIntent::SetTieAngle {
-            tie: knob.tie,
-            angle,
-            gesture: Some(knob.gesture),
-        };
-        if ctx.cancelled() {
-            out.push_graph(ctx.graph_ctx().graph(), turn(knob.from));
+        if stage.ctx.cancelled() {
+            stage.out.push_graph(graph, knob.set(knob.from));
             self.knob = None;
             return;
         }
-        let graph_ctx = ctx.graph_ctx();
-        let center = graph_ctx.view().ties.get(&knob.tie).map(|tie| tie.pos);
-        let (Some(center), Some(_)) = (
-            center,
-            ui.response_for(wid::tie_knob(ctx.graph_ctx().graph(), knob.tie))
-                .left
-                .drag
-                .delta(),
-        ) else {
+        let drag = ui.response_for(wid::tie_knob(graph, knob.tie)).left.drag;
+        if drag.delta().is_none() || !graph_ctx.view().ties.contains_key(&knob.tie) {
             self.knob = None;
             return;
-        };
-        let snap = if ui.modifiers().contains(Modifiers::SHIFT) {
-            AngleSnap::Steps
-        } else {
-            AngleSnap::Free
-        };
-        if let Some(pointer) = ui
-            .response_for(canvas::outer_wid(graph_ctx.graph()))
-            .pointer_local
-        {
-            let offset = graph_ctx.camera().to_world(pointer) - center;
-            out.push_graph(
-                graph_ctx.graph(),
-                turn(TieAngle::Pinned(knob_angle(offset, snap))),
-            );
+        }
+        if let Some(turned) = knob.turn(ui, graph_ctx) {
+            stage.out.push_graph(graph, turned);
         }
     }
 
     pub(crate) fn act_on_knob(
         &mut self,
+        ui: &mut Ui,
         tie: TieId,
         action: PointerAction,
         stage: &mut Stage<'_, CanvasCtx<'_>>,
@@ -137,20 +119,50 @@ impl TieWidgets {
                 );
             }
             PointerEdge::DragStarted => {
-                self.knob = Some(KnobDrag {
+                let graph_ctx = stage.ctx.graph_ctx();
+                let knob = KnobDrag {
                     tie,
-                    from: stage.ctx.graph_ctx().view().ties[&tie].angle,
+                    from: graph_ctx.view().ties[&tie].angle,
                     gesture: stage.out.open_gesture(),
-                });
+                };
+                // Turned at once, as a drag is past its threshold when it latches, and a flick
+                // may let go before the next frame.
+                if let Some(turned) = knob.turn(ui, graph_ctx) {
+                    stage.out.push_graph(graph_ctx.graph(), turned);
+                }
+                self.knob = Some(knob);
             }
             _ => {}
         }
     }
 }
 
+impl KnobDrag {
+    const fn set(self, angle: TieAngle) -> GraphIntent {
+        GraphIntent::SetTieAngle {
+            tie: self.tie,
+            angle,
+            gesture: Some(self.gesture),
+        }
+    }
+
+    /// The band turned to the pointer, by whole [`SNAP_DEGREES`] steps under Shift; `None` with no
+    /// pointer or no such tie.
+    fn turn(self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) -> Option<GraphIntent> {
+        let center = graph_ctx.view().ties.get(&self.tie)?.pos;
+        let snap = if ui.modifiers().contains(Modifiers::SHIFT) {
+            AngleSnap::Steps
+        } else {
+            AngleSnap::Free
+        };
+        let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera())?;
+        Some(self.set(TieAngle::Pinned(knob_angle(pointer - center, snap))))
+    }
+}
+
 impl TiePass<'_, '_> {
-    /// Paints each band with a strand on screen and records its targets: the hover and press
-    /// target, and on a selected tie its knob. Runs after the wires and before the node bodies, so
+    /// Paints each band with a strand on screen and records its targets: the tiles, and on a
+    /// selected tie its knob. Runs after the wires and before the node bodies, so
     /// a body covers a band as it covers wires, and wins a press over it.
     pub(crate) fn record(&mut self, ui: &mut Ui) {
         let draw_ctx = self.draw_ctx;
@@ -162,14 +174,15 @@ impl TiePass<'_, '_> {
             .filter(|band| band.strand_count() > 0)
         {
             let axes = BandAxes::of(band);
-            if !draw_ctx.cull().keeps_rect(axes.bounds(theme.stroke.fine)) {
+            let item = ItemId::Tie(band.tie);
+            let held = draw_ctx.is_held(item);
+            if !held && !draw_ctx.cull().keeps_rect(axes.bounds(theme.stroke.fine)) {
                 continue;
             }
-            let item = ItemId::Tie(band.tie);
             let selected = draw_ctx.is_selected(item);
             let ink = if self.line.cross_band(band.tie, axes.reach()) {
                 BandInk::Crossed
-            } else if selected || ui.response_for(wid::tie_body(graph, band.tie)).hovered() {
+            } else if selected || ui.is_hover_within(wid::tie_body(graph, band.tie)) {
                 BandInk::Lit
             } else {
                 BandInk::Rest
@@ -183,18 +196,43 @@ impl TiePass<'_, '_> {
                     pinned: matches!(band.angle, TieAngle::Pinned(_)),
                 },
             );
-            let hit = axes.hit_rect();
-            Panel::zstack()
-                .id(wid::tie_body(graph, band.tie))
-                .at(hit.min)
-                .size((Sizing::fixed(hit.size.w), Sizing::fixed(hit.size.h)))
-                .sense(Sense::CLICK | Sense::DRAG)
-                .show(ui, |_| {});
-            if selected {
+            record_tiles(ui, graph, band.tie, axes);
+            if selected || held {
                 record_knob(ui, graph, band.tie, axes.knob_center());
             }
         }
     }
+}
+
+/// The tie whose tile the last record drew as `id`, of `ties`, the layout it drew.
+pub(crate) fn pressed_tie(ties: &TieLayout, graph: GraphId, id: WidgetId) -> Option<TieId> {
+    let band = ties.bands().iter().find(|band| {
+        band.strand_count() > 0
+            && (0..BandAxes::of(band).hit_tiles().len())
+                .any(|idx| wid::tie_tile(graph, band.tie, idx) == id)
+    })?;
+    Some(band.tie)
+}
+
+fn record_tiles(ui: &mut Ui, graph: GraphId, tie: TieId, axes: BandAxes) {
+    // The tiles run in a line, so the outer two span them all.
+    let mut tiles = axes.hit_tiles();
+    let first = tiles.next().expect("a reach has two ends");
+    let bounds = first.union(tiles.last().expect("a reach has two ends"));
+    Panel::canvas()
+        .id(wid::tie_body(graph, tie))
+        .at(bounds.min)
+        .size((Sizing::fixed(bounds.size.w), Sizing::fixed(bounds.size.h)))
+        .show(ui, |ui| {
+            for (idx, tile) in axes.hit_tiles().enumerate() {
+                Panel::zstack()
+                    .id(wid::tie_tile(graph, tie, idx))
+                    .at(tile.min - bounds.min)
+                    .size((Sizing::fixed(tile.size.w), Sizing::fixed(tile.size.h)))
+                    .sense(Sense::CLICK | Sense::DRAG)
+                    .show(ui, |_| {});
+            }
+        });
 }
 
 fn record_knob(ui: &mut Ui, graph: GraphId, tie: TieId, center: Vec2) {
@@ -206,9 +244,9 @@ fn record_knob(ui: &mut Ui, graph: GraphId, tie: TieId, center: Vec2) {
         .show(ui, |_| {});
 }
 
-/// The group drag of a pressed tie: with the selection when the tie is in it, else alone,
+/// The group drag of `tie`, pressed on its tile `handle`: with the selection when the tie is in it, else alone,
 /// selected, with the ties inside the moving nodes, which are none.
-pub(crate) fn grab(graph_ctx: GraphCtx<'_>, tie: TieId) -> GrabStart {
+pub(crate) fn grab(graph_ctx: GraphCtx<'_>, tie: TieId, handle: WidgetId) -> GrabStart {
     let item = ItemId::Tie(tie);
     let (members, joined) = if graph_ctx.is_selected(item) {
         (group_drag::selected_group(graph_ctx), Vec::new())
@@ -223,8 +261,9 @@ pub(crate) fn grab(graph_ctx: GraphCtx<'_>, tie: TieId) -> GrabStart {
     GrabStart {
         grab: Grab {
             item,
+            held_by: item,
             members,
-            handle: wid::tie_body(graph_ctx.graph(), tie),
+            handle,
         },
         joined,
     }

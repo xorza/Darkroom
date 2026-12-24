@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use glam::Vec2;
 use palantir::{Ui, WidgetId};
-use scenarium::{GraphId, NodeId};
+use scenarium::NodeId;
 
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::item_id::ItemId;
@@ -21,12 +21,16 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 
 /// One in-flight group drag, or none.
 ///
-/// Every committed position is `start + drag_delta` against the snapshot taken at latch, not a
-/// running integration, so a dropped frame can't accumulate drift.
+/// Every committed position is its start plus the way from the pressed place to the pointer, both in
+/// world units, not a running integration: a dropped frame cannot drift, and a camera that pans or
+/// zooms under the drag leaves the item under the pointer. As React Flow's
+/// [`XYDrag`](https://github.com/xyflow/xyflow/blob/main/packages/system/src/xydrag/XYDrag.ts)
+/// measures one.
 #[derive(Default, Debug)]
 pub(crate) struct GroupDrag {
     anchor: Option<Anchor>,
@@ -38,12 +42,14 @@ pub(crate) struct GroupDrag {
 pub(crate) struct Grab {
     /// The item the pointer grabbed, which [`GroupDrag::input`] checks against the view.
     pub(crate) item: ItemId,
+    /// The item whose widget [`Self::handle`] is; the canvas records it while the drag holds.
+    pub(crate) held_by: ItemId,
     /// Every item moving with this drag, at its position at latch: the whole selection when the
     /// grabbed node was already selected, else just it, plus the ties inside the moving nodes
     /// ([`with_inner_ties`]). Shared with each frame's intent, so a frame copies no list.
     pub(crate) members: Rc<[DragStart]>,
-    /// The widget whose drag delta drives the gesture, captured at latch so later frames need not
-    /// know which of the caller's grab targets started it.
+    /// The widget whose press holds the gesture, captured at latch so later frames need not know
+    /// which of the caller's grab targets started it.
     pub(crate) handle: WidgetId,
 }
 
@@ -55,11 +61,13 @@ pub(crate) struct GrabStart {
     pub(crate) joined: Vec<GraphIntent>,
 }
 
-/// The latched drag: what was grabbed, and the undo gesture every frame folds into.
+/// The latched drag: what was grabbed, the undo gesture every frame folds into, and the world point
+/// the press went down on.
 #[derive(Debug)]
 struct Anchor {
     grab: Grab,
     gesture: GestureId,
+    pressed_at: Vec2,
 }
 
 impl GroupDrag {
@@ -72,16 +80,39 @@ impl GroupDrag {
         self.anchor.is_some()
     }
 
+    pub(crate) fn held_by(&self) -> Option<ItemId> {
+        self.anchor.as_ref().map(|anchor| anchor.grab.held_by)
+    }
+
     /// Starts (or replaces) the gesture on what `start` grabbed, and moves it to where the pointer
     /// has travelled, as a latch is past the drag threshold, so a frame with no later input still
     /// shows the move.
-    pub(crate) fn latch(&mut self, start: GrabStart, graph: GraphId, ui: &Ui, out: &mut Requests) {
+    pub(crate) fn latch(
+        &mut self,
+        start: GrabStart,
+        graph_ctx: GraphCtx<'_>,
+        ui: &Ui,
+        out: &mut Requests,
+    ) {
         let GrabStart { grab, joined } = start;
+        let graph = graph_ctx.graph();
+        // The press and its travel are the last record's, whose camera is the stored one.
+        let recorded = graph_ctx.view().viewport.landed(ui.display());
+        let (Some(pointer), Some(travel)) = (
+            canvas::world_pointer(ui, graph, recorded),
+            ui.response_for(grab.handle).left.drag.delta(),
+        ) else {
+            return;
+        };
         let gesture = out.open_gesture();
         out.extend_graph_in(gesture, graph, joined);
-        let anchor = Anchor { grab, gesture };
-        if let Some(delta) = ui.response_for(anchor.grab.handle).left.drag.delta() {
-            out.push_graph(graph, anchor.frame(delta));
+        let anchor = Anchor {
+            grab,
+            gesture,
+            pressed_at: pointer - travel,
+        };
+        if let Some(offset) = anchor.offset(ui, graph_ctx) {
+            out.push_graph(graph, anchor.frame(offset));
         }
         self.anchor = Some(anchor);
     }
@@ -125,18 +156,26 @@ impl GroupDrag {
             self.anchor = None;
             return;
         }
-        // No delta means the drag isn't latched anymore: release, or the pointer left the surface.
-        let Some(delta) = resp.left.drag.delta() else {
+        // No delta is the release alone: a pointer off the surface keeps its travel.
+        if resp.left.drag.delta().is_none() {
             self.anchor = None;
             return;
-        };
-        // Palantir reports drag deltas in the widget's pre-transform frame, the canvas-world space
-        // item positions live in.
-        stage.out.push_graph(graph_ctx.graph(), anchor.frame(delta));
+        }
+        if let Some(offset) = anchor.offset(ui, graph_ctx) {
+            stage
+                .out
+                .push_graph(graph_ctx.graph(), anchor.frame(offset));
+        }
     }
 }
 
 impl Anchor {
+    /// How far the pointer is from the pressed place, in world units; `None` off the surface.
+    fn offset(&self, ui: &Ui, graph_ctx: GraphCtx<'_>) -> Option<Vec2> {
+        let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera())?;
+        Some(pointer - self.pressed_at)
+    }
+
     /// The frame of this drag that puts every member at its start plus `offset`.
     fn frame(&self, offset: Vec2) -> GraphIntent {
         GraphIntent::MoveSelection {
@@ -165,6 +204,7 @@ pub(crate) fn node_grab(node: NodeCtx<'_>, handle: WidgetId) -> GrabStart {
     GrabStart {
         grab: Grab {
             item,
+            held_by: item,
             members,
             handle,
         },

@@ -17,34 +17,14 @@ impl InterleavedDesc {
     /// # Panics
     ///
     /// When `size` has a zero side or its pixels have more bytes than a `usize` counts.
-    pub const fn new(size: USize2, color_format: ColorFormat) -> Self {
-        match Self::checked(size, color_format) {
-            Ok(desc) => desc,
-            Err(DescError::ZeroWidth) => panic!("width must be positive"),
-            Err(DescError::ZeroHeight) => panic!("height must be positive"),
-            Err(_) => panic!("the pixels' bytes overflow usize"),
-        }
+    pub fn new(size: impl Into<USize2>, color_format: ColorFormat) -> Self {
+        Self::checked(size.into(), color_format).unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// The descriptor `size` and `color_format` make, or the first rule they break.
     pub const fn checked(size: USize2, color_format: ColorFormat) -> Result<Self, DescError> {
-        let USize2 { width, height } = size;
-        if width == 0 {
-            return Err(DescError::ZeroWidth);
-        }
-        if height == 0 {
-            return Err(DescError::ZeroHeight);
-        }
-        let pixel_byte_len = color_format.byte_len();
-        let byte_len = match width.checked_mul(height) {
-            Some(pixel_count) => pixel_count.checked_mul(pixel_byte_len),
-            None => None,
-        };
-        if byte_len.is_none() {
-            return Err(DescError::TooLarge {
-                size,
-                pixel_byte_len,
-            });
+        if let Err(error) = DescError::check_size(size, color_format.byte_len()) {
+            return Err(error);
         }
         Ok(Self { size, color_format })
     }
@@ -164,6 +144,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "height must be positive")]
     fn new_panics_on_the_rule_broken() {
-        InterleavedDesc::new(USize2::new(4, 0), ColorFormat::MONO_U8);
+        InterleavedDesc::new((4, 0), ColorFormat::MONO_U8);
     }
 }

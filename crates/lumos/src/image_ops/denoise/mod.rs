@@ -25,18 +25,16 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::SAMPLES_PER_BLOCK;
 use crate::image::linear_image::{LinearImage, PlanesWithFlags};
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::denoise::simd::{ShrinkRow, WINDOW};
 use crate::image_ops::error::OpError;
 use crate::math::wavelet;
+use crate::noise::clipped_rms::clipped_rms;
 use crate::noise::mrs_noise::NoisePlane;
-use crate::noise::{CLIP_SIGMAS, K_SIGMA_RESPONSE};
 use ::simd::Kernel;
 use common::{Libm, USize2};
 
 mod simd;
-
-/// The passes of the second layer's clip at most, as `NoisePlane` bounds its own.
-const LAYER_CLIP_ITERATIONS: usize = 50;
 
 /// The least side in pixels of the tiles the second layer's noise is measured in: 4096 samples
 /// give a tile's to about 2 %.
@@ -80,13 +78,28 @@ pub struct Denoise {
     /// Number of wavelet scales `J`; scale `j` targets structure ~`2^j` px wide. More scales reach
     /// larger mottle at the cost of touching real extended signal. Clamped to what the image size
     /// supports.
+    #[config(
+        help = "Wavelet scales cleaned, each twice as wide as the one before. More of them reach larger mottle and touch faint broad signal.",
+        min = 1
+    )]
     pub scales: usize,
     /// Threshold in units of each scale's noise σ. Under [`Threshold::Hard`], `k = 3` keeps only
     /// coefficients with a <0.27% chance of being pure noise; higher `k` smooths more aggressively.
+    #[config(
+        help = "How many sigmas of noise a detail must exceed to be kept, above 0. A higher one smooths more."
+    )]
     pub k: f32,
+    #[config(
+        help = "Hard keeps a detail over the threshold whole, Soft lowers each by it, Bivariate weighs a detail by its surroundings."
+    )]
     pub threshold: Threshold,
     /// Blend of the denoised result with the original, in `[0, 1]`: `1` = full denoise, `0` =
     /// no-op. Applied as a fraction of the removed noise, so it's a single global strength dial.
+    #[config(
+        help = "Share of the noise removed: 0 leaves the image as it is, 1 removes all that was found.",
+        min = 0.0,
+        max = 1.0
+    )]
     pub strength: f32,
 }
 
@@ -114,7 +127,7 @@ impl Denoise {
         let size = image.size();
         let scales = self.scales.min(wavelet::max_scales(size));
         let mut smooths = Smooths::new(size);
-        let PlanesWithFlags { planes, flags } = image.planes_mut_with_flags();
+        let PlanesWithFlags { planes, flags } = image.planes_mut_with_flags(Edit::KeepsScale);
         let excluded = |idx: usize| flags.is_some_and(|flags| flags.is_flagged(idx));
         for plane in planes {
             let sigma = NoisePlane {
@@ -288,18 +301,17 @@ impl Smooths {
                 let cols =
                     bound(tx, count.width, size.width)..bound(tx + 1, count.width, size.width);
                 let sampled = rows.len().div_ceil(LAYER_STRIDE) * cols.len().div_ceil(LAYER_STRIDE);
-                let mut energies = Vec::with_capacity(sampled);
+                let mut coefficients = Vec::with_capacity(sampled);
                 for y in rows.step_by(LAYER_STRIDE) {
                     let (fine, smooth) = (self.fine.row(y), self.smooth.row(y));
-                    energies.extend(
+                    coefficients.extend(
                         cols.clone()
                             .step_by(LAYER_STRIDE)
                             .filter(|x| !excluded(y * size.width + x))
-                            .map(|x| f64::from(fine[x] - smooth[x]).libm_powi(2)),
+                            .map(|x| fine[x] - smooth[x]),
                     );
                 }
-                (2 * energies.len() >= sampled)
-                    .then(|| (clipped_mean(&energies).sqrt() / K_SIGMA_RESPONSE) as f32)
+                (2 * coefficients.len() >= sampled).then(|| clipped_rms(&coefficients) as f32)
             })
             .collect();
         if sigmas.is_empty() {
@@ -308,28 +320,6 @@ impl Smooths {
         let quartile = (sigmas.len() - 1) / 4;
         *sigmas.select_nth_unstable_by(quartile, f32::total_cmp).1
     }
-}
-
-/// The mean of the `energies`, not empty, within 9 times it: an iterated 3σ clip about zero.
-fn clipped_mean(energies: &[f64]) -> f64 {
-    let mut mean = f64::INFINITY;
-    for _ in 0..LAYER_CLIP_ITERATIONS {
-        let limit = CLIP_SIGMAS * CLIP_SIGMAS * mean;
-        let (mut sum, mut count) = (0.0, 0usize);
-        for &energy in energies {
-            if energy <= limit {
-                sum += energy;
-                count += 1;
-            }
-        }
-        // The mean is within 9 times itself, so a clip never takes every value.
-        let next = sum / count as f64;
-        if next == mean {
-            break;
-        }
-        mean = next;
-    }
-    mean
 }
 
 #[cfg(test)]

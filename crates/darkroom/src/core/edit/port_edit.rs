@@ -3,9 +3,9 @@
 //!
 //! # Decisions
 //!
-//! - **A port's type is inferred when the port is made, then held as its declaration**: the first
-//!   wire names the type, the name and the default; a collapse reads them off each crossing wire;
-//!   the inspector changes one on request. As Blender's hollow socket. Refused: a type derived
+//! - **A port is declared as what it feeds when it is made, then held as that declaration**
+//!   ([`exposed_input`]): the first wire gives the type, the name, the default, the picker and the
+//!   need; a collapse reads them off each crossing wire; the inspector changes one on request. As Blender's hollow socket. Refused: a type derived
 //!   from the inner wiring on every edit, where removing the last inner wire breaks wires on
 //!   instances in other graphs; a type picked by hand first, as Unreal's Function Input ([material
 //!   function
@@ -15,10 +15,14 @@
 //!   already. Refused: a blank last row on each boundary node as the drop target, a placeholder
 //!   that could be wired to another and name no type.
 
+use std::mem;
+
 use scenarium::{
-    ConstValue, DataType, EventDecl, InputDecl, Interface, Numbered, OutputDecl, PortId,
+    ConstValue, DataType, EventDecl, InputDecl, Interface, Library, Numbered, OutputDecl, PortId,
     ValueDomain,
 };
+
+use crate::core::edit::free_name::free_name;
 
 /// Which list of an interface a port is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +45,7 @@ pub(crate) enum Shift {
 /// with each binding the new one does not hold dropped.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PortEdit {
+    /// Name a port `name`, trimmed; a blank one keeps the port's own.
     Rename {
         side: InterfaceSide,
         port: PortId,
@@ -67,51 +72,49 @@ pub(crate) enum PortEdit {
         port: PortId,
         value: Option<ConstValue>,
     },
-    /// Add a data port at the end of its list, under `port`, a fresh id.
-    Add {
-        side: DataSide,
+    /// Add an input at the end of its list, under `port`, a fresh id.
+    AddInput {
         port: PortId,
-        name: String,
-        data_type: DataType,
+        decl: InputDecl,
     },
-    /// Add an event at the end of the list, under `port`, a fresh id.
+    /// Add an output at the end of its list, under `port`, a fresh id.
+    AddOutput {
+        port: PortId,
+        decl: OutputDecl,
+    },
+    /// Add an event at the end of the list, under `port`, a fresh id, named "event" with the next
+    /// free number.
     AddEvent {
         port: PortId,
-        name: String,
     },
-    /// Give the interface the trigger an instance hears on its pin, or take it away.
+    /// Give the interface the trigger an instance hears on its pin, or take it away. A blank name
+    /// keeps the trigger's own.
     SetTrigger(Option<EventDecl>),
-}
-
-/// The data lists of an interface, the sides a typed port is added to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DataSide {
-    Inputs,
-    Outputs,
 }
 
 impl PortEdit {
     /// The interface this edit leaves of `interface`: the same one for an edit of a stale port or
-    /// a default its port's type does not take.
-    pub(crate) fn apply(self, interface: &Interface) -> Interface {
+    /// a default its port's type does not take, an enum's by the variants `library` registers.
+    pub(crate) fn apply(self, interface: &Interface, library: &Library) -> Interface {
         let mut ports = interface.ports().clone();
         let mut events = interface.event_ports().clone();
         match self {
+            Self::Rename { name, .. } if name.trim().is_empty() => {}
             Self::Rename { side, port, name } => match side {
                 InterfaceSide::Inputs => {
                     if let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port) {
-                        input.name = name;
+                        name.trim().clone_into(&mut input.name);
                     }
                 }
                 InterfaceSide::Outputs => {
                     if let Some(output) = ports.outputs.iter_mut().find(|output| output.id == port)
                     {
-                        output.name = name;
+                        name.trim().clone_into(&mut output.name);
                     }
                 }
                 InterfaceSide::Events => {
                     if let Some(event) = events.events.iter_mut().find(|event| event.id == port) {
-                        event.name = name;
+                        name.trim().clone_into(&mut event.name);
                     }
                 }
             },
@@ -124,11 +127,9 @@ impl PortEdit {
                     if let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port) {
                         input.data_type = data_type;
                         input.domain = ValueDomain::Any;
-                    }
-                    if Interface::checked(ports.clone()).is_err()
-                        && let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port)
-                    {
-                        input.default_value = None;
+                        if !library.admits_default(input) {
+                            input.default_value = None;
+                        }
                     }
                 }
                 InterfaceSide::Outputs => {
@@ -157,34 +158,64 @@ impl PortEdit {
             },
             Self::Default { port, value } => {
                 if let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port) {
-                    input.default_value = value;
+                    let held = mem::replace(&mut input.default_value, value);
+                    if !library.admits_default(input) {
+                        input.default_value = held;
+                    }
                 }
             }
-            Self::Add {
-                side,
-                port,
-                name,
-                data_type,
-            } => match side {
-                DataSide::Inputs => ports
-                    .inputs
-                    .push(Numbered::new(port, InputDecl::optional(name, data_type))),
-                DataSide::Outputs => ports
-                    .outputs
-                    .push(Numbered::new(port, OutputDecl::new(name, data_type))),
-            },
-            Self::AddEvent { port, name } => {
+            Self::AddInput { port, decl } => ports.inputs.push(Numbered::new(port, decl)),
+            Self::AddOutput { port, decl } => ports.outputs.push(Numbered::new(port, decl)),
+            Self::AddEvent { port } => {
+                let held = &events.events;
+                let name = free_name("event", held.len(), |name| {
+                    held.iter().any(|event| event.name == name)
+                });
                 events
                     .events
                     .push(Numbered::new(port, EventDecl::new(name)));
             }
-            Self::SetTrigger(trigger) => events.trigger = trigger,
+            Self::SetTrigger(trigger) => {
+                let held = events.trigger.take();
+                events.trigger = trigger.and_then(|trigger| {
+                    let name = match trigger.name.trim() {
+                        "" => held?.name,
+                        named => named.to_owned(),
+                    };
+                    Some(EventDecl { name, ..trigger })
+                });
+            }
         }
         // The events go with the data ports, so an edit of one list keeps the others.
         Interface::checked(ports)
             .and_then(|edited| edited.with_event_ports(events))
             .unwrap_or_else(|_| interface.clone())
     }
+}
+
+/// The declaration an interface input of `data_type` takes from the inputs it feeds, at least one:
+/// the first one's whole where all are of that type and admit the same constants, else its name
+/// alone. It is required, or takes only a constant, where any of them is or does. A path default
+/// stays out, as it names a place on this machine.
+pub(crate) fn exposed_input(data_type: DataType, consumers: &[&InputDecl]) -> InputDecl {
+    let first = consumers[0];
+    let alike = consumers
+        .iter()
+        .all(|consumer| consumer.data_type == data_type && consumer.domain == first.domain);
+    let mut decl = if alike {
+        first.clone()
+    } else {
+        InputDecl::optional(first.name.clone(), data_type)
+    };
+    decl.required = consumers.iter().any(|consumer| consumer.required);
+    decl.const_only = consumers.iter().any(|consumer| consumer.const_only);
+    let path = matches!(data_type, DataType::Dir | DataType::File { .. });
+    // "Explicitly unset" is no default of a port another consumer requires.
+    let unset = decl.required && decl.default_value == Some(ConstValue::Null);
+    if path || unset {
+        decl.default_value = None;
+    }
+    decl
 }
 
 /// Move the item `is` names one place in `items` by `shift`; nothing at the end of the list or
@@ -205,10 +236,11 @@ fn shift_port<T>(items: &mut [T], is: impl Fn(&T) -> bool, shift: Shift) {
 #[cfg(test)]
 mod tests {
     use scenarium::{
-        ConstValue, DataType, InputDecl, Interface, Numbered, OutputDecl, PortId, Ports,
+        ConstValue, DataType, EnumId, EnumType, FloatSpan, InputDecl, Interface, Library, Numbered,
+        OutputDecl, PortId, Ports,
     };
 
-    use crate::core::edit::port_edit::{DataSide, InterfaceSide, PortEdit, Shift};
+    use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift, exposed_input};
 
     fn interface() -> Interface {
         Interface::new(Ports {
@@ -252,7 +284,7 @@ mod tests {
                 port: id(port),
                 shift,
             }
-            .apply(&base)
+            .apply(&base, &Library::default())
         };
         assert_eq!(names(&moved(2, Shift::Earlier)), ["b", "a", "c"]);
         assert_eq!(names(&moved(2, Shift::Later)), ["a", "c", "b"]);
@@ -272,13 +304,13 @@ mod tests {
             port: id(2),
             name: "gain".to_string(),
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(names(&renamed), ["a", "gain", "c"]);
         let removed = PortEdit::Remove {
             side: inputs,
             port: id(1),
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(names(&removed), ["b", "c"]);
 
         let retyped = |data_type| {
@@ -287,7 +319,7 @@ mod tests {
                 port: id(1),
                 data_type,
             }
-            .apply(&base)
+            .apply(&base, &Library::default())
             .inputs()[0]
                 .port
                 .clone()
@@ -314,22 +346,20 @@ mod tests {
             port: id(3),
             value: None,
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(cleared.inputs()[2].default_value, None);
         let set = PortEdit::Default {
             port: id(3),
             value: Some(ConstValue::Int(7)),
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(set.inputs()[2].default_value, Some(ConstValue::Int(7)));
 
-        let added = PortEdit::Add {
-            side: DataSide::Outputs,
+        let added = PortEdit::AddOutput {
             port: id(10),
-            name: "more".to_string(),
-            data_type: DataType::Bool,
+            decl: OutputDecl::new("more", DataType::Bool),
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(
             added.outputs().iter().map(|o| o.id).collect::<Vec<_>>(),
             [id(9), id(10)]
@@ -339,9 +369,95 @@ mod tests {
                 side: inputs,
                 port: id(99)
             }
-            .apply(&base),
+            .apply(&base, &Library::default()),
             base
         );
+    }
+
+    /// An input alone in feeding a port declares it whole, but for a path default. Two of one type
+    /// and span do so by the first, the need of either kept; of two spans, or of another type than
+    /// the wire's, only the name goes over.
+    #[test]
+    fn an_exposed_input_is_declared_as_what_it_feeds() {
+        let spanned = |name: &str, max| {
+            InputDecl::required(name, DataType::Float)
+                .float_span(FloatSpan::between(0.0, max))
+                .default(1.0)
+                .description("how much")
+        };
+        let gain = spanned("gain", 1.0);
+        assert_eq!(exposed_input(DataType::Float, &[&gain]), gain);
+        let bias = InputDecl {
+            required: false,
+            const_only: true,
+            ..spanned("bias", 1.0)
+        };
+        assert_eq!(
+            exposed_input(DataType::Float, &[&bias, &gain]),
+            InputDecl {
+                required: true,
+                ..bias.clone()
+            }
+        );
+        let plain = |name: &str, data_type| InputDecl::required(name, data_type);
+        let wide = spanned("wide", 10.0);
+        assert_eq!(
+            exposed_input(DataType::Float, &[&gain, &wide]),
+            plain("gain", DataType::Float)
+        );
+        assert_eq!(
+            exposed_input(DataType::Int, &[&gain]),
+            plain("gain", DataType::Int)
+        );
+
+        let folder = InputDecl::optional("folder", DataType::Dir);
+        let here = folder
+            .clone()
+            .default(ConstValue::FsPath("/data".to_owned()));
+        assert_eq!(exposed_input(DataType::Dir, &[&here]), folder);
+        let unset = InputDecl::optional("seed", DataType::Int).default(ConstValue::Null);
+        let needed = InputDecl::required("seed", DataType::Int);
+        assert_eq!(exposed_input(DataType::Int, &[&unset]), unset);
+        assert_eq!(exposed_input(DataType::Int, &[&unset, &needed]), needed);
+    }
+
+    /// A default is an enum's own variant: a retype keeps the one the new enum has too and clears
+    /// one it lacks, and a default no variant names is not taken.
+    #[test]
+    fn an_enum_default_is_held_to_the_variants_of_its_enum() {
+        let [a, b, both] = [1, 2, 3].map(EnumId::from_u128);
+        let mut library = Library::default();
+        library.add_enum(a, EnumType::new("A", ["x"]));
+        library.add_enum(b, EnumType::new("B", ["y"]));
+        library.add_enum(both, EnumType::new("Both", ["x", "y"]));
+        let port = PortId::new(1);
+        let variant = |name: &str| Some(ConstValue::Enum(name.to_owned()));
+        let base = Interface::new(Ports {
+            inputs: vec![Numbered::new(
+                port,
+                InputDecl::optional("mode", DataType::Enum(a)).default(variant("x").unwrap()),
+            )],
+            outputs: vec![],
+        });
+        let default = |edit: PortEdit| {
+            edit.apply(&base, &library).inputs()[0]
+                .default_value
+                .clone()
+        };
+        for (to, kept) in [(b, None), (both, variant("x"))] {
+            let data_type = DataType::Enum(to);
+            let side = InterfaceSide::Inputs;
+            assert_eq!(
+                default(PortEdit::Retype {
+                    side,
+                    port,
+                    data_type
+                }),
+                kept
+            );
+        }
+        let value = variant("y");
+        assert_eq!(default(PortEdit::Default { port, value }), variant("x"));
     }
 
     /// Events are added, renamed, moved and removed as data ports are; the trigger is set,
@@ -358,17 +474,34 @@ mod tests {
                 .map(|event| event.name.clone())
                 .collect::<Vec<_>>()
         };
-        let add = |interface: &Interface, port, name: &str| {
-            PortEdit::AddEvent {
+        let add = |interface: &Interface, port| {
+            PortEdit::AddEvent { port: id(port) }.apply(interface, &Library::default())
+        };
+        let name = |interface: &Interface, port, name: &str| {
+            PortEdit::Rename {
+                side: InterfaceSide::Events,
                 port: id(port),
                 name: name.to_string(),
             }
-            .apply(interface)
+            .apply(interface, &Library::default())
         };
-        let with = add(&interface(), 20, "done");
-        let with = add(&with, 21, "failed");
-        let with = PortEdit::SetTrigger(Some(EventDecl::new("go"))).apply(&with);
         let strings = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let two = add(&add(&interface(), 20), 21);
+        assert_eq!(events(&two), strings(&["event", "event 2"]));
+        let second = PortEdit::Remove {
+            side: InterfaceSide::Events,
+            port: id(20),
+        }
+        .apply(&two, &Library::default());
+        assert_eq!(
+            events(&add(&second, 22)),
+            strings(&["event 2", "event"]),
+            "the free name, and not one more than the count"
+        );
+        let with = name(&add(&add(&interface(), 20), 21), 20, "done");
+        let with = name(&with, 21, " failed ");
+        let with =
+            PortEdit::SetTrigger(Some(EventDecl::new("go"))).apply(&with, &Library::default());
         assert_eq!(events(&with), strings(&["done", "failed"]));
         assert_eq!(with.trigger(), Some(&EventDecl::new("go")));
         let moved = PortEdit::Move {
@@ -376,33 +509,49 @@ mod tests {
             port: id(21),
             shift: Shift::Earlier,
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(events(&moved), strings(&["failed", "done"]));
         let renamed = PortEdit::Rename {
             side: InterfaceSide::Events,
             port: id(20),
             name: "finished".to_string(),
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(events(&renamed), strings(&["finished", "failed"]));
         let removed = PortEdit::Remove {
             side: InterfaceSide::Events,
             port: id(20),
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(events(&removed), strings(&["failed"]));
-        let retriggered = PortEdit::SetTrigger(Some(EventDecl::new("start"))).apply(&with);
+        let retriggered =
+            PortEdit::SetTrigger(Some(EventDecl::new("start"))).apply(&with, &Library::default());
         assert_eq!(retriggered.trigger(), Some(&EventDecl::new("start")));
         assert_eq!(events(&retriggered), events(&with), "the events stay");
-        let untriggered = PortEdit::SetTrigger(None).apply(&with);
+        for blank in ["", "  "] {
+            for side in [InterfaceSide::Inputs, InterfaceSide::Events] {
+                let port = if side == InterfaceSide::Events { 20 } else { 1 };
+                let name = blank.to_owned();
+                let port = id(port);
+                let cleared =
+                    PortEdit::Rename { side, port, name }.apply(&with, &Library::default());
+                assert_eq!(cleared, with, "a blank name on {side:?} changes nothing");
+            }
+            assert_eq!(
+                PortEdit::SetTrigger(Some(EventDecl::new(blank))).apply(&with, &Library::default()),
+                with,
+                "a blank name keeps the trigger's own"
+            );
+        }
+        let untriggered = PortEdit::SetTrigger(None).apply(&with, &Library::default());
         assert_eq!(untriggered.trigger(), None);
         assert_eq!(events(&untriggered), events(&with), "the events stay");
         let data = PortEdit::Rename {
             side: InterfaceSide::Inputs,
             port: id(1),
-            name: "first".to_string(),
+            name: " first ".to_string(),
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(
             data.event_ports(),
             with.event_ports(),

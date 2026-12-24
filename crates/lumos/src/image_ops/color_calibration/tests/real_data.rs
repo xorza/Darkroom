@@ -56,7 +56,7 @@ fn neutralize_then_stretch_removes_green() {
     Stretch::auto_stf().apply(&mut img).unwrap();
     visual::save_linear(&img, "color/stacked_light_neutralized_stf");
 
-    Scnr::average_neutral(1.0).apply(&mut img).unwrap();
+    Scnr::default().apply(&mut img).unwrap();
     visual::save_linear(&img, "color/stacked_light_neutralized_scnr");
 
     NeutralizeBg.apply(&mut img).unwrap();

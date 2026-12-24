@@ -184,7 +184,7 @@ impl<'a> FrameRegistrar<'a> {
             transform = %registration.warp().linear(),
             "registered"
         );
-        let median_fwhm = detection.median_fwhm.filter(|&fwhm| fwhm > 0.0);
+        let median_fwhm = detection.median_fwhm;
         let held: HeldImage = image.into();
         let image = &held.image;
         let gains = self

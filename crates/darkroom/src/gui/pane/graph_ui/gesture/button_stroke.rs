@@ -17,7 +17,11 @@ pub(crate) struct ButtonStroke {
 pub(crate) enum StrokeStep {
     /// Nothing this frame: no stroke, an Esc dropped it, or the pointer is off the surface.
     Idle,
-    Started(Vec2),
+    /// The drag latched: the press went down on `from`, and the pointer is at `at`.
+    Started {
+        from: Vec2,
+        at: Vec2,
+    },
     Moved(Vec2),
     /// The button let go; the owner acts on what the stroke crossed.
     Released,
@@ -43,22 +47,28 @@ impl ButtonStroke {
     ) -> StrokeStep {
         let resp = ui.response_for(canvas::outer_wid(ctx.graph_ctx().graph()));
         let viewport = ctx.graph_ctx().camera();
-        let at = resp.pointer_local.map(|local| viewport.to_world(local));
         if ctx.cancelled() {
             self.latched = None;
             return StrokeStep::Idle;
         }
         if self.latched.is_none()
-            && let (Some(button), Some(at)) = (latch, at)
+            && let Some(button) = latch
+            && let (Some(local), Some(travel)) =
+                (resp.pointer_local, resp.button(button).drag.delta())
         {
             self.latched = Some(button);
-            return StrokeStep::Started(at);
+            return StrokeStep::Started {
+                from: viewport.to_world(local - travel),
+                at: viewport.to_world(local),
+            };
         }
         let Some(button) = self.latched else {
             return StrokeStep::Idle;
         };
         if resp.button(button).drag.delta().is_some() {
-            return at.map_or(StrokeStep::Idle, StrokeStep::Moved);
+            return resp.pointer_local.map_or(StrokeStep::Idle, |local| {
+                StrokeStep::Moved(viewport.to_world(local))
+            });
         }
         self.latched = None;
         StrokeStep::Released

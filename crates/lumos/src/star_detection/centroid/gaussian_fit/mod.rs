@@ -87,14 +87,14 @@ impl LmModel<7> for Gaussian2D {
         self.quadrature = PixelQuadrature::gauss_legendre(order);
     }
 
-    /// From the narrower of the σ along each pixel axis at a fixed offset along the other,
-    /// `1/√a` and `1/√c`; within the curvature range it is at least
-    /// [`MIN_PROFILE_SIGMA`](crate::star_detection::centroid::profile_bounds::MIN_PROFILE_SIGMA),
-    /// where the order is 7.
+    /// The least that meets [`PIXEL_MEAN_TOLERANCE`] at the narrower of the σ along each pixel axis
+    /// at a fixed offset along the other, `1/√a` and `1/√c`; within the curvature range it is at
+    /// least
+    /// [`MIN_PROFILE_SIGMA`](crate::star_detection::centroid::profile_bounds::MIN_PROFILE_SIGMA).
     fn sufficient_order(&self, params: &[f64; 7]) -> usize {
         let sigma = 1.0 / params[3].max(params[5]).sqrt();
         PixelQuadrature::sufficient_order(AnalyticProfile::Gaussian { sigma }, PIXEL_MEAN_TOLERANCE)
-            .expect("a Gaussian of σ 0.5 or wider needs order 7")
+            .expect("an order meets the tolerance for a Gaussian of σ 0.5 or wider")
     }
 
     /// Amplitude at least `min_amplitude`, and the principal widths within

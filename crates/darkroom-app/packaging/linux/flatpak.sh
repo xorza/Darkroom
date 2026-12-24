@@ -128,9 +128,9 @@ esac
 printf '%s\n' "$MIME_XML" | install -Dm644 /dev/stdin "$FILES/share/mime/packages/$APP_ID.xml"
 
 # Ask the binary, not Cargo.toml: it describes what was packaged and proves the copy runs under
-# the runtime it ships against.
-VERSION=$(flatpak build "$BUILD" /app/bin/darkroom --version 2>/dev/null | awk 'NR==1{print $NF}') || true
-[ -n "$VERSION" ] || echo "warning: the built binary reported no version" >&2
+# the runtime it ships against: a bundle that does not is no result.
+VERSION=$(flatpak build "$BUILD" /app/bin/darkroom --version | awk 'NR==1{print $NF}') || VERSION=
+[ -n "$VERSION" ] || { echo "error: the bundled binary does not run" >&2; exit 1; }
 
 # Wayland with an X11 fallback (which needs ipc for MIT-SHM), the GPU for wgpu's vulkan backend,
 # and $HOME for the files the editor opens. Portals need no permission of their own.
@@ -144,7 +144,7 @@ mkdir -p "$(dirname "$BUNDLE")"
 flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
   "$REPO" "$BUNDLE" "$APP_ID" "$BRANCH"
 
-echo "done: $BUNDLE ($(du -h "$BUNDLE" | awk '{print $1}'), version ${VERSION:-unknown})"
+echo "done: $BUNDLE ($(du -h "$BUNDLE" | awk '{print $1}'), version $VERSION)"
 echo "      flatpak install --user $BUNDLE"
 echo "debug info: $DEBUG"
 

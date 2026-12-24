@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::panic;
 use std::panic::AssertUnwindSafe;
 
 use common::{ErrorChain, SerdeFormat};
 
+use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
 use crate::data::data_type::custom_type::{CustomType, CustomTypeId};
 use crate::data::data_type::enum_type::{EnumId, EnumType};
@@ -44,6 +46,42 @@ use crate::library::Library;
 
 fn empty(name: &str) -> Compound {
     Compound::new(name, Interface::default())
+}
+
+/// An interface default that names no variant of its enum is cleared at a load, which says so and
+/// nothing else; a registered variant stays, and so does any default of an enum the library lacks.
+#[test]
+fn a_load_clears_an_interface_default_its_enum_lacks() {
+    let [known, unknown] = [0x33, 0x34].map(EnumId::from_u128);
+    let mut library = library();
+    library.add_enum(known, EnumType::new("Mode", ["New"]));
+    for (enum_id, variant, kept) in [
+        (known, "Old", false),
+        (known, "New", true),
+        (unknown, "Old", true),
+    ] {
+        let value = ConstValue::Enum(variant.to_owned());
+        let input = InputDecl::optional("mode", DataType::Enum(enum_id)).default(value.clone());
+        let interface = inputs(vec![Numbered::new(PortId::new(1), input)]);
+        let mut set = GraphSet::default();
+        set.insert_compound(s(1), Compound::new("modal", interface.clone()));
+        let report = set.reconcile(&library, &Manifest::default());
+        let dropped = Repair::InterfaceDefaultDropped {
+            port: PortId::new(1),
+            value,
+        };
+        let held = &set.compound(s(1)).unwrap().decl.interface;
+        if kept {
+            assert!(report.is_empty(), "{variant}: {report:?}");
+            assert_eq!(*held, interface);
+        } else {
+            assert_eq!(
+                report.repairs,
+                BTreeMap::from([(GraphId::Compound(s(1)), vec![dropped])])
+            );
+            assert_eq!(held.inputs()[0].default_value, None);
+        }
+    }
 }
 
 /// A node with no name of its own reads its declaration's, a ghost node its saved one's, so a
@@ -131,6 +169,12 @@ fn a_placement_that_closes_a_loop_is_refused() {
     );
     assert_eq!(admit(GraphId::Compound(s(1)), s(2)), Ok(()));
     assert_eq!(admit(GraphId::Main, s(1)), Ok(()));
+    let mut looped = set.graph(GraphId::Compound(s(2))).clone();
+    looped.insert(n(11), instance(s(1)));
+    assert_eq!(
+        set.admit_definitions(BTreeMap::from([(s(2), &looped)])),
+        Err(PlacementRejection::Recursive)
+    );
 
     // Compound 1 places nothing yet, so a walk in id order reaches it before 2; an instance of 2
     // added to it is measured all the same.
@@ -263,6 +307,38 @@ fn a_ninth_level_is_refused_and_detached() {
     let second = Node::instance(s(2));
     assert_eq!(set.admit_nodes(GraphId::Main, [&second]), Ok(()));
 
+    // The last link's definition grows one level: past the bound where the main graph places the
+    // first of the eight below it, within it where it places the next one down.
+    let mut grown = set.graph(GraphId::Compound(s(8))).clone();
+    grown.insert(n(2), Node::instance(s(9)));
+    let mut leaf = empty("leaf").graph;
+    leaf.insert(n(1), node(&library, SRC));
+    let update =
+        |set: &GraphSet| set.admit_definitions(BTreeMap::from([(s(8), &grown), (s(9), &leaf)]));
+    let mut placing = set.clone();
+    placing.main_mut().insert(n(2), Node::instance(s(2)));
+    placing
+        .graph_mut(GraphId::Compound(s(1)))
+        .detach_node(n(101));
+    assert_eq!(
+        update(&placing),
+        Err(PlacementRejection::TooDeep {
+            graph: GraphId::Main,
+            levels: 9
+        })
+    );
+    placing.main_mut().detach_node(n(2));
+    placing.main_mut().insert(n(2), Node::instance(s(3)));
+    assert_eq!(update(&placing), Ok(()));
+    assert_eq!(
+        update(&set),
+        Err(PlacementRejection::TooDeep {
+            graph: GraphId::Compound(s(1)),
+            levels: 9
+        }),
+        "the main graph fits, and the first compound past the bound is named"
+    );
+
     set.main_mut().insert(n(2), first);
     let error = set.validate_with(&library).unwrap_err();
     assert_eq!(error.graph, GraphId::Main);
@@ -284,23 +360,40 @@ fn a_ninth_level_is_refused_and_detached() {
     set.validate_with(&library).unwrap();
 }
 
-/// 256 `src`s in one compound and 256 instances of it in another make 2¹⁶ program nodes, which
-/// [`ProgramShape::MAX_NODES`] admits; a `src` beside an instance of the second in the main graph
-/// makes one more, which it does not. Nodes are taken in id order, so the `src`, 1, stays and the
-/// instance, 2, goes.
+/// 255 `src`s in one compound and 255 instances of it in another make 255 × (255 + 1) = 65 280
+/// nodes and instances. 256 `src`s and an instance of the second in the main graph are 256 +
+/// 65 281 = 65 537, one past [`ProgramShape::MAX_NODES`]. Nodes are taken in id order, so the
+/// `src`s, 1 to 256, stay and the instance, 1000, goes. A replacement counts without the node it
+/// takes the place of, so the main graph at the bound takes one instance for another of its size.
 #[test]
 fn a_program_past_the_node_bound_is_refused_and_detached() {
     let library = library();
     let mut set = GraphSet::default();
     set.insert_compound(s(1), empty("wide"));
     set.insert_compound(s(2), empty("wider"));
-    for id in 0..256 {
+    for id in 0..255 {
         set.graph_mut(GraphId::Compound(s(1)))
             .insert(n(1000 + id), node(&library, SRC));
         place(&mut set, GraphId::Compound(s(2)), n(1000 + id), s(1));
     }
-    set.main_mut().insert(n(1), node(&library, SRC));
-    place(&mut set, GraphId::Main, n(2), s(2));
+    for id in 1..=255 {
+        set.main_mut().insert(n(id), node(&library, SRC));
+    }
+    place(&mut set, GraphId::Main, n(1000), s(2));
+    set.validate_with(&library).unwrap();
+    let instance = Node::instance(s(2));
+    assert_eq!(
+        set.admit_replacement(GraphId::Main, n(1000), &instance),
+        Ok(())
+    );
+    assert_eq!(
+        set.admit_nodes(GraphId::Main, [&instance]),
+        Err(PlacementRejection::TooLarge {
+            graph: GraphId::Main,
+            node_count: ProgramShape::MAX_NODES + 65_281
+        })
+    );
+    set.main_mut().insert(n(256), node(&library, SRC));
 
     let error = set.validate_with(&library).unwrap_err();
     assert_eq!(error.graph, GraphId::Main);
@@ -315,15 +408,51 @@ fn a_program_past_the_node_bound_is_refused_and_detached() {
     let report = set.reconcile(&library, &Manifest::default());
     assert_eq!(
         ghosted(&report.of(GraphId::Main)),
-        [(n(2), DetachReason::TooLarge)]
+        [(n(1000), DetachReason::TooLarge)]
     );
-    assert!(set.main().find(n(1)).is_some());
+    assert_eq!(set.main().len(), 256);
     set.validate_with(&library).unwrap();
 }
 
-/// An add grows every graph that places the graph it lands in. Compound 1 holds 255 `src`s,
-/// compound 2 holds 256 instances of it, 255 × 256 = 65 280 program nodes, and the main graph an
-/// instance of 2 and 255 `src`s, 65 535. One `src` more inside 2 brings the main graph to
+/// 32 instances a level of a compound that holds no func: each instance is a visit, so compounds
+/// 1 to 4 weigh 0, 32, 32 × 33 = 1 056 and 32 × 1 057 = 33 824. A fifth takes one instance of the
+/// fourth, 33 825, and a second would make 67 650.
+#[test]
+fn instances_of_an_empty_compound_count_against_the_bound() {
+    let mut set = GraphSet::default();
+    for id in 1..=5 {
+        set.insert_compound(s(id), empty("level"));
+    }
+    for id in 2..=4 {
+        for instance in 0..32 {
+            place(
+                &mut set,
+                GraphId::Compound(s(id)),
+                n(100 + instance),
+                s(id - 1),
+            );
+        }
+    }
+    let shapes = set.shapes(&set.walk().post_order);
+    assert_eq!(
+        [1, 2, 3, 4].map(|id| shapes[&s(id)].node_count),
+        [0, 32, 1056, 33_824]
+    );
+    let fifth = GraphId::Compound(s(5));
+    let instance = Node::instance(s(4));
+    assert_eq!(set.admit_nodes(fifth, [&instance]), Ok(()));
+    assert_eq!(
+        set.admit_nodes(fifth, [&instance, &instance]),
+        Err(PlacementRejection::TooLarge {
+            graph: fifth,
+            node_count: 67_650
+        })
+    );
+}
+
+/// An add grows every graph that places the graph it lands in. Compound 1 holds 254 `src`s,
+/// compound 2 holds 256 instances of it, 255 × 256 = 65 280 nodes and instances, and the main
+/// graph an instance of 2 and 254 `src`s, 65 535. One `src` more inside 2 brings the main graph to
 /// 65 536, the bound, and is admitted; two bring it to 65 537 and are refused, naming the main
 /// graph and its count, though 2 itself stays within the bound.
 #[test]
@@ -332,7 +461,7 @@ fn an_add_inside_a_compound_is_held_to_the_bound_of_each_graph_that_places_it() 
     let mut set = GraphSet::default();
     set.insert_compound(s(1), empty("leaves"));
     set.insert_compound(s(2), empty("rows"));
-    for id in 0..255 {
+    for id in 0..254 {
         set.graph_mut(GraphId::Compound(s(1)))
             .insert(n(1000 + id), node(&library, SRC));
         set.main_mut().insert(n(1000 + id), node(&library, SRC));
@@ -353,7 +482,7 @@ fn an_add_inside_a_compound_is_held_to_the_bound_of_each_graph_that_places_it() 
         })
     );
     // Two more in `leaves` pass the bound in both graphs that place it: `rows` expands into
-    // 256 × 257 = 65 792 nodes and the main graph into 255 more. The main graph, first in id
+    // 256 × 257 = 65 792 and the main graph into 255 more. The main graph, first in id
     // order, is named.
     assert_eq!(
         set.admit_nodes(GraphId::Compound(s(1)), [&src, &src]),
@@ -436,6 +565,8 @@ fn a_load_keeps_every_inputs_node_and_one_outputs_node() {
             ..
         }
     ));
+    let cause = error.error.source().unwrap();
+    assert_eq!(cause.downcast_ref(), Some(&Unresolved::NoInterface));
 
     let report = set.reconcile(&library, &Manifest::default());
     assert_eq!(
@@ -1156,6 +1287,79 @@ fn an_interface_port_removed_drops_its_wires_in_every_graph_and_undo_restores_th
     assert_eq!(set, before);
 }
 
+/// Input 1, default 5, gives way to input 2, default 0.5. An instance holding the old default
+/// loses it and one holding a 7 loses that as the fate says, and both take the new input's
+/// default, but for one whose input keeps a ghost. Retyped with another default, the old default
+/// gives way to the new one. The backward write puts each back.
+#[test]
+fn an_interface_edit_moves_the_defaults_of_its_instances() {
+    let library = library();
+    let [one, two] = [1, 2].map(PortId::new);
+    let input = |id, data_type, default: ConstValue| {
+        let input = InputDecl::optional("in", data_type).default(default);
+        inputs(vec![Numbered::new(id, input)])
+    };
+    let before = input(one, DataType::Int, 5i64.into());
+    let swapped = input(two, DataType::Float, 0.5.into());
+    let retyped = input(one, DataType::Float, 0.5.into());
+    let mut set = GraphSet::default();
+    set.insert_compound(s(1), Compound::new("gain", before));
+    let constant = |value: ConstValue| InputState::Live(Binding::Const(value));
+    let kept = InputState::Ghost(GhostBinding::from(Binding::Const(3i64.into())));
+    for (id, value) in [(1, 5i64), (2, 7)] {
+        set.main_mut().insert(n(id), Node::instance(s(1)));
+        set.main_mut()
+            .set_input_state(InputPort::new(n(id), one), constant(value.into()));
+    }
+    set.main_mut()
+        .set_input_state(InputPort::new(n(2), two), kept.clone());
+    let held = |set: &GraphSet| {
+        [(1, one), (1, two), (2, one), (2, two)]
+            .map(|(id, port)| set.main().input_state(InputPort::new(n(id), port)))
+    };
+    let ghost = |name: Option<&str>| {
+        InputState::Ghost(GhostBinding {
+            input: name.map(|name| SavedPort {
+                name: name.to_owned(),
+                data_type: DataType::Int,
+            }),
+            source: GhostSource::Const(7i64.into()),
+        })
+    };
+    let half = constant(0.5.into());
+    let unbound = InputState::Unbound;
+    let start = set.clone();
+    for (to, fate, expected) in [
+        (
+            &swapped,
+            RefusedFate::Ghost,
+            [&unbound, &half, &ghost(Some("in")), &kept],
+        ),
+        (
+            &swapped,
+            RefusedFate::Drop,
+            [&unbound, &half, &unbound, &kept],
+        ),
+    ] {
+        let change = set.plan_interface(s(1), to.clone(), &library, fate);
+        assert_eq!(change.refused_bindings().len(), 1, "the 7 alone is refused");
+        set.write_interface(&change, ChangeSide::After);
+        assert_eq!(held(&set).each_ref(), expected, "{fate:?}");
+        set.validate_with(&library).unwrap();
+        set.write_interface(&change, ChangeSide::Before);
+        assert_eq!(set, start);
+    }
+    // Only a type that refuses the old default moves it: a Float input takes an authored 5.
+    let to = input(one, DataType::String, "x".into());
+    for (to, held_by_one) in [(retyped, constant(5i64.into())), (to, constant("x".into()))] {
+        let change = set.plan_interface(s(1), to, &library, RefusedFate::Drop);
+        set.write_interface(&change, ChangeSide::After);
+        assert_eq!(held(&set)[0], held_by_one);
+        set.write_interface(&change, ChangeSide::Before);
+        assert_eq!(set, start);
+    }
+}
+
 /// A port retyped drops only what the new type refuses: `b` as a `String` refuses the constant 7
 /// on the instance and its wire into the `Int` input of `add`, and keeps every binding of `a`.
 #[test]
@@ -1235,6 +1439,9 @@ fn a_ghost_node_of_a_missing_func_stays_one_until_the_library_holds_it() {
 /// inner node, a changed placed compound, or a ghost it keeps, changes it.
 #[test]
 fn a_digest_names_the_definition_and_not_its_ids() {
+    use crate::decl::ports::EventDecl;
+    use crate::graph::interface::EventPorts;
+
     let library = library();
     // A definition whose nodes, the boundary nodes among them, go in under fixed ids in `order`.
     let definition = |name: &str, order: &[(u128, Node)]| {
@@ -1299,6 +1506,36 @@ fn a_digest_names_the_definition_and_not_its_ids() {
         one.digest(s(1)),
         "a placed compound's change reaches the one that places it"
     );
+
+    // Its events and its trigger are its interface, as its ports are.
+    let evented = |events: &[&str], trigger: Option<&str>| {
+        let events = events
+            .iter()
+            .map(|name| Numbered::new(PortId::new(1), EventDecl::new(*name)))
+            .collect();
+        let interface = Interface::default()
+            .with_event_ports(EventPorts {
+                events,
+                trigger: trigger.map(EventDecl::new),
+            })
+            .unwrap();
+        let mut held = definition("evented", &[(1, Node::from(Boundary::Inputs))]);
+        held.decl.interface = interface;
+        let mut set = GraphSet::default();
+        set.insert_compound(s(1), held);
+        set.digest(s(1))
+    };
+    let digests = [
+        evented(&[], None),
+        evented(&["done"], None),
+        evented(&["ready"], None),
+        evented(&[], Some("go")),
+        evented(&[], Some("start")),
+    ];
+    assert_eq!(evented(&[], None), digests[0]);
+    for (at, digest) in digests.iter().enumerate() {
+        assert!(!digests[..at].contains(digest), "{at}");
+    }
 
     // What a graph keeps is part of its definition: a ghost node and a ghost on an input each
     // change the digest.

@@ -23,7 +23,7 @@ use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
 use crate::drizzle::error::DrizzleError;
 use crate::drizzle::registered_pass::RegisteredPass;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::linear_image::LinearImage;
 use crate::image::quality_map::QualityMap;
@@ -58,12 +58,7 @@ fn accumulator(input_desc: PlanarDesc, config: DrizzleConfig) -> DrizzleAccumula
 /// The stack that leaves a drizzle to itself: every frame at its own scale and a weight of 1, no
 /// sample rejected, with the standard quality planes.
 fn plain_stack() -> StackConfig {
-    StackConfig {
-        combine: Combine::Mean,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    }
+    StackConfig::plain(Combine::Mean)
 }
 
 /// The registered pass by `stack`, its frames warped as by default.

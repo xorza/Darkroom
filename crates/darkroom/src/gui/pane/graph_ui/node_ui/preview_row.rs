@@ -8,14 +8,14 @@ use palantir::{
     Text, TextWrap, Ui, VAlign, Visibility, fmt,
 };
 
+use crate::gui::format::bytes::Bytes;
+use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::card::LabeledValue;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::preview_store::{DrawablePreview, StoredContent};
 use crate::gui::theme::Theme;
-use crate::gui::widgets::format::bytes::Bytes;
-use crate::gui::widgets::format::pixel_size::PixelSize;
 use crate::gui::widgets::support;
 
 /// Height of the value area itself, excluding the header, port row, and info footer. Fixed, so

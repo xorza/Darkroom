@@ -241,6 +241,187 @@ fn a_load_moves_a_redirected_funcs_nodes_to_the_func_its_redirects_end_at() {
     );
 }
 
+/// `blur` 2 a ghost node between `src` 1 and `sink` 3, both wires ghosts, and a ghost wire from 1
+/// into another sink 4. Replaced by `sharpen`, the wires on both its sides come back live, `x` on
+/// its new port 5, and the ghost between the two others stays one.
+#[test]
+fn a_replaced_ghost_node_takes_back_the_wires_on_both_its_sides() {
+    let library = with_filters(library());
+    let saved = |id| NodeDecl::Func(library.by_id(id).unwrap()).saved();
+    let mut graph = Graph::default();
+    graph.insert(n(1), node(&library, SRC));
+    graph.insert(n(3), node(&library, SINK));
+    graph.insert(n(4), node(&library, SINK));
+    graph.insert_ghost_node(
+        n(2),
+        GhostNode {
+            node: internals::unresolved_node(FuncId::from_u128(80)),
+            reason: DetachReason::Unresolved(Unresolved::MissingFunc),
+            saved: Some(saved(BLUR)),
+        },
+    );
+    let [into, out, apart] = [
+        (InputPort::new(n(2), p(1)), Binding::wire(n(1), p(1))),
+        (InputPort::new(n(3), p(1)), Binding::wire(n(2), p(1))),
+        (InputPort::new(n(4), p(1)), Binding::wire(n(1), p(1))),
+    ];
+    for (port, wire) in [into, out.clone(), apart.clone()] {
+        graph.set_input_state(port, InputState::Ghost(GhostBinding::from(wire)));
+    }
+    let set = GraphSet::from(graph.clone());
+    let scope = set.scope(&library, GraphId::Main);
+    let remap = NodeRemap::propose(&saved(BLUR), &saved(SHARPEN));
+    let record = graph.replaced(scope, n(2), node(&library, SHARPEN), &remap);
+    let live: Vec<_> = record
+        .wiring()
+        .bindings()
+        .map(|(port, binding)| (port, binding.clone()))
+        .collect();
+    assert_eq!(
+        live,
+        [(InputPort::new(n(2), p(5)), Binding::wire(n(1), p(1))), out]
+    );
+    assert!(record.ghost_wiring().is_empty());
+    graph.detach_ghost_node(n(2));
+    graph.attach_node(record);
+    let kept: Vec<_> = graph
+        .ghost_wiring()
+        .bindings()
+        .map(|(port, ghost)| (port, ghost.binding()))
+        .collect();
+    assert_eq!(kept, [apart]);
+}
+
+/// A func whose inputs are 1 `x`, an `Int`, and 2 `amount`, a `Float` of default 0.5.
+const DIM: FuncId = FuncId::from_u128(73);
+/// Inputs 1 `label`, a `String` of default "s", 4 `x`, an `Int` of default 9, and 5 `kept`, an
+/// `Int` of default 6.
+const TINT: FuncId = FuncId::from_u128(74);
+
+fn with_defaults(mut library: Library) -> Library {
+    let input = |name: &str, data_type, value| InputDecl::optional(name, data_type).default(value);
+    library.add(
+        internals::stub_func(DIM, "dim")
+            .sink()
+            .input(1, InputDecl::optional("x", DataType::Int))
+            .input(2, input("amount", DataType::Float, ConstValue::Float(0.5)))
+            .build(),
+    );
+    library.add(
+        internals::stub_func(TINT, "tint")
+            .sink()
+            .input(
+                1,
+                input("label", DataType::String, ConstValue::String("s".into())),
+            )
+            .input(4, input("x", DataType::Int, ConstValue::Int(9)))
+            .input(5, input("kept", DataType::Int, ConstValue::Int(6)))
+            .build(),
+    );
+    library
+}
+
+/// `dim` 1 as `tint`, by a map of `x` 1 → 5 alone: `label` and `x` 4, which the map names nothing
+/// for, take their defaults, though `label`'s id was `x`'s; 5 stays as `x` was left; `amount`
+/// goes where it holds its default 0.5, as nobody set it, and is a ghost where it holds 0.7.
+#[test]
+fn a_moved_node_takes_and_drops_defaults_as_a_load_does() {
+    let library = with_defaults(library());
+    let remap = NodeRemap {
+        inputs: PortMap::new([(p(1), p(5))]),
+        ..NodeRemap::default()
+    };
+    let seeded = [
+        (p(1), ConstValue::String("s".into())),
+        (p(4), ConstValue::Int(9)),
+    ];
+    for (x, amount) in [(None, 0.5), (None, 0.7), (Some(ConstValue::Int(3)), 0.5)] {
+        let mut graph = Graph::default();
+        graph.insert(n(1), node(&library, DIM));
+        graph.set_input_binding(InputPort::new(n(1), p(1)), x.clone().map(Binding::Const));
+        graph.set_input_binding(
+            InputPort::new(n(1), p(2)),
+            Binding::Const(ConstValue::Float(amount)),
+        );
+        let set = GraphSet::from(graph.clone());
+        let scope = set.scope(&library, GraphId::Main);
+        let record = graph.replaced(scope, n(1), node(&library, TINT), &remap);
+        let live: Vec<_> = record
+            .wiring()
+            .bindings()
+            .map(|(port, binding)| (port.port, binding.clone()))
+            .collect();
+        let expected: Vec<_> = seeded
+            .iter()
+            .cloned()
+            .chain(x.map(|x| (p(5), x)))
+            .map(|(port, value)| (port, Binding::Const(value)))
+            .collect();
+        assert_eq!(live, expected);
+        let ghosts: Vec<_> = record
+            .ghost_wiring()
+            .bindings()
+            .map(|(port, ghost)| (port.port, ghost.binding()))
+            .collect();
+        let kept: &[_] = if amount == 0.5 {
+            &[]
+        } else {
+            &[(p(2), Binding::Const(ConstValue::Float(0.7)))]
+        };
+        assert_eq!(ghosts, kept);
+    }
+}
+
+/// A redirect to a func that gained inputs gives them their defaults, on a node the file saved
+/// live and on one it saved as a ghost; the input the map names stays unbound, as it was cleared.
+#[test]
+fn a_redirected_node_takes_the_defaults_of_the_inputs_it_gains() {
+    let old_dim = FuncId::from_u128(82);
+    let defaults = with_defaults(library());
+    let dim = NodeDecl::Func(defaults.by_id(DIM).unwrap()).saved();
+    let mut library = defaults.into_builder();
+    library.add_redirect(FuncRedirect {
+        from: old_dim,
+        to: TINT,
+        remap: NodeRemap {
+            inputs: PortMap::new([(p(1), p(5))]),
+            ..NodeRemap::default()
+        },
+    });
+    let library = library.build();
+    let manifest: Manifest = [(old_dim, dim.clone())].into_iter().collect();
+    let mut graph = Graph::default();
+    graph.insert(n(1), internals::unresolved_node(old_dim));
+    graph.insert_ghost_node(
+        n(2),
+        GhostNode {
+            node: internals::unresolved_node(old_dim),
+            reason: DetachReason::Unresolved(Unresolved::MissingFunc),
+            saved: Some(dim),
+        },
+    );
+    let mut set = GraphSet::from(graph);
+    set.reconcile(&library, &manifest);
+    let live: Vec<_> = set
+        .main()
+        .wiring()
+        .bindings()
+        .map(|(port, binding)| (port, binding.clone()))
+        .collect();
+    let expected: Vec<_> = [n(1), n(2)]
+        .into_iter()
+        .flat_map(|node_id| {
+            [
+                (p(1), ConstValue::String("s".into())),
+                (p(4), ConstValue::Int(9)),
+            ]
+            .map(|(port, value)| (InputPort::new(node_id, port), Binding::Const(value)))
+        })
+        .collect();
+    assert_eq!(live, expected);
+    assert!(set.main().ghost_wiring().is_empty());
+}
+
 /// A redirect from a registered func, and redirects that loop, break the library's contract.
 #[test]
 #[should_panic(expected = "loop, run past")]

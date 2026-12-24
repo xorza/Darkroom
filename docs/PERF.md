@@ -94,6 +94,13 @@ Final, tip `94dbf4eee` against master, time ratio min / median / max per group:
   `crates/simd/AGENTS.md`. Spiked: Apple laptop in cache 0.816 of base, below master; full frame 0.953.
 - **lumos's kernels.** Profiled on x86 (convolution, median filter, threshold mask): inlined into
   their loops, no call left out of line, at parity with master on both hosts. No idea left.
+- **An early return of the ringing floor**, `value` as soon as one of its eight lanes lies below it, in
+  place of their scalar minimum: three ABBA rounds of `integration/warp/lanczos3` on the Apple laptop,
+  mono 1.037 of the time, RGB and flagged mono 1.017. **Rejected.**
+- **A similarity under SIP in closed form**, the constant and the terms partialled out once as for a
+  rotation, in place of one coupled solve twice as tall and twice as wide. **Kept.** Apple laptop,
+  two AB rounds: `registration/final_fit/similarity_sip` 7.08 → 3.89 ms, `integration/register/pair`
+  34.9 → 31.4 ms, both over the fixtures drawn anew that day.
 
 ## Baselines, 2026-12-24
 
@@ -107,13 +114,22 @@ a prototype timed and taken back out.
     of view and no rule yet for a ghost wire's ends: 0.24 ms less in both cases.
   - The cull asked before a node's declaration is resolved: 0.04 ms less in both cases, alone or on
     top of the first.
+  - The first is in the code, with the rule for a ghost wire's ends: `cached` 0.60 → 0.37 ms and
+    `pan` 0.68 → 0.46 ms.
 - **Pack Resources over 100 files of 50 MiB**: 4.1 s, and 3.9 s with every copy there already, all in
   one frame. The files were in the page cache, so a cold disk takes longer.
 - **A save of a `.darkroomz` that bundles 20 FITS files of 50 MiB**, 16-bit noise that deflates to
-  59 %: 10.9 s, and 10.8 and 10.7 s for the two saves after it with nothing changed.
+  59 %: 10.9 s, and 10.8 and 10.7 s for the two saves after it with nothing changed. With the
+  entries of the replaced archive copied as they lie, and noise that deflates to 70 %: 0.41 s for
+  each of the three saves after the first.
 - **Detection and registration of the dataset's first and last X-Trans lights**
-  (`cargo real-data register_two_lights -- --nocapture`, the precise ground preset): 2,090 and 2,362
-  stars, 1,447 matched pairs, and a final fit of 0.3551 px rms, 0.3454 px with the SIP correction.
+  (`cargo real-data register_two_lights -- --nocapture`, the precise ground preset): 2,307 and 2,567
+  stars, 1,568 matched pairs, and a final fit of 0.3557 px rms, 0.3476 px with the SIP correction.
+  - It was 2,090 and 2,362 stars, 1,447 pairs, 0.3551 and 0.3454 px. A tile sampled over all its
+    columns puts 5.0 and 4.8 M pixels above the threshold in the two, where a stride in phase with the
+    rows put 5.7 and 4.1 M there; with the sky's error counted as a median's, which the SNR of 15 the
+    preset asks for reads against, that made 2,044 and 2,062 stars and 1,333 pairs, 0.3558 and
+    0.3455 px. Channels weighed by their photosites as well as their noise make the rest.
 - **The noise estimate's share of a detection**: 3.7 ms for one 4096 × 4096 plane
   (`noise/frame/mrs_estimate`), 99.8 ms for `integration/detect/typical`, which is one channel and
   measures none this way. On a 24 MP RGB frame, spiked, the three channels take 8.6 of a detection's
@@ -122,7 +138,8 @@ a prototype timed and taken back out.
   defects and 24 clipped (`rcd/rggb_flagged`). The scan for an unrepaired photosite run in parallel,
   spiked: four ABBA pairs, 0.951 to 0.981 of the time, 3.4 % less over all, so not taken: 5 % was set
   for it.
-- **Labeling**, `detection/labeling/frame`: 0.512 ms typical, 1.67 ms dense.
+- **Labeling**, `detection/labeling/frame`: 0.311 ms typical, 0.965 ms dense, with plain disjoint sets
+  a strip in place of one shared atomic set, which took 0.517 and 1.72 ms beside it.
 - **Warp**, `integration/warp/lanczos3`: mono 87.5 ms, RGB 166.5 ms, mono flagged 123.9 ms, RGB with
   SIP 179.5 ms.
 - **The final fit of a similarity with SIP** over 3,000 stars: 4.67 ms.
@@ -130,6 +147,8 @@ a prototype timed and taken back out.
   rounds, NEON in cache. Contrast 0.834 of the time for each layout; blend 0.875 to 0.898 for normal,
   add, subtract and multiply, 0.911 to 0.914 for screen, 0.942 to 0.945 for overlay. In µs, before
   and after: contrast RGBA 2.13 and 1.77, blend normal RGBA 2.83 and 2.49.
+  - It is in the code, with a blend in place of its destination: integer blends 0.94 to 0.956 of the
+    time in cache, a full-frame blend 0.85 to 1.0, two ABBA rounds.
 - **Tests over 1 s**, two runs of `cargo gate-test`, all in `lumos`, in seconds:
 
   | Test | First | Second |

@@ -55,18 +55,20 @@ mod layout_file;
 pub(crate) mod load_report;
 pub(crate) mod pane_kind;
 pub(crate) mod route;
+pub(crate) mod sync_state;
 pub(crate) mod tab_ref;
 pub(crate) mod tie;
+pub(crate) mod touched;
 pub(crate) mod view_target;
 pub(crate) mod viewport;
 pub(crate) mod wire_key;
 
+use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::slice;
 
-use glam::Vec2;
+use common::IntrospectEnum;
 use lens::DisplayStretch;
 use palantir::{DockDrop, DockOperation, DockState, SplitHalf, SplitSide, SplitSize, TabGroup};
 use scenarium::{
@@ -78,16 +80,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::error::DocumentValidationError;
-use crate::core::document::graph_view::{GraphView, NodePlacement};
+use crate::core::document::graph_view::GraphView;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport, ViewRepair};
-use crate::core::document::route::Route;
+use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport};
 use crate::core::document::tab_ref::{TabHome, TabRef};
-use crate::core::document::tie::{TieAngle, TieId};
+use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::document::viewport::Viewport;
-use crate::core::edit::edit_facts::Touched;
+use crate::core::edit::free_name::free_name;
 use crate::core::preview_sink;
 
 /// The thing being edited: its graphs and ghost nodes, the editor's view of each, and the pane
@@ -364,8 +364,8 @@ impl Document {
     }
 
     /// Put `compound` and its `view` in place of the definition held under `id`, its interface
-    /// the same, then close each tab and clear each `through` that stopped resolving. Returns
-    /// what it replaced.
+    /// the same, then close each tab and clear each `through` that stopped resolving. The camera
+    /// stays where it is, as it is navigation and no undo state. Returns what it replaced.
     ///
     /// # Panics
     /// As [`GraphSet::replace_compound`].
@@ -377,27 +377,19 @@ impl Document {
     ) -> (Compound, GraphView) {
         let replaced = self.graphs.replace_compound(id, compound);
         let side = self.sides.get_mut(&id).expect("each compound has a side");
-        let view = mem::replace(&mut side.view, view);
+        let viewport = side.view.viewport;
+        let view = mem::replace(&mut side.view, GraphView { viewport, ..view });
         self.prune_views(&mut |_| {});
         (replaced, view)
     }
 
-    /// `base`, or `base N` with the least `N` from 2 that no compound is named.
-    pub(crate) fn free_compound_name(&self, base: &str) -> String {
-        let taken = |name: &str| {
+    /// [`free_name`] among the compounds' names but `except`'s, the one being renamed.
+    pub(crate) fn free_compound_name(&self, wanted: &str, except: Option<CompoundId>) -> String {
+        free_name(wanted, self.graphs.compounds().len(), |name| {
             self.graphs
                 .compounds()
-                .any(|(_, compound)| compound.decl.name == name)
-        };
-        if !taken(base) {
-            return base.to_string();
-        }
-        // One name is free past the count of compounds.
-        let last = self.graphs.compounds().len() + 2;
-        (2..=last)
-            .map(|n| format!("{base} {n}"))
-            .find(|name| !taken(name))
-            .expect("a name past the count of compounds is free")
+                .any(|(id, compound)| Some(id) != except && compound.decl.name == name)
+        })
     }
 
     /// The compounds no node places, then those only they placed, in removal order. What Remove
@@ -426,12 +418,15 @@ impl Document {
     }
 
     /// Bring the graph an undo or a redo wrote to the front when it has a tab. Returns the graph
-    /// left with no tab, for the status bar to name; `None` when the edit wrote no one graph, or
-    /// one on screen now.
+    /// left with no tab, for the status bar to name; `None` when the edit wrote no one graph, one
+    /// on screen now, or one the document no longer holds, as a redo of its removal leaves it.
     pub(crate) fn bring_forward(&mut self, touched: Touched) -> Option<GraphId> {
         let Touched::Graph(graph) = touched else {
             return None;
         };
+        if !holds_graph(&self.graphs, graph) {
+            return None;
+        }
         let tab = TabRef::Graph(graph);
         if !self.layout.all_tabs().any(|open| open == tab) {
             return Some(graph);
@@ -545,7 +540,7 @@ impl Document {
         match self.graphs.graph(graph).wiring().binding(port) {
             Some(Binding::Const(value)) => value
                 .as_enum()
-                .and_then(|name| name.parse().ok())
+                .and_then(DisplayStretch::from_variant)
                 .expect("the const gate holds Display to a stretch's name"),
             Some(Binding::Wire(_)) => unreachable!("Display is const-only"),
             None => DisplayStretch::default(),
@@ -563,12 +558,14 @@ impl Document {
     /// Make a decoded document consistent with itself and `library`, and report each change:
     /// [`GraphSet::reconcile`] the graphs, give each compound a side and drop each side of none,
     /// repair each view, clear each stale `through`, make the main graph active in place of a
-    /// graph the set lacks, and close each tab the document no longer holds. Afterwards
+    /// graph the set lacks, and close each tab the document no longer holds. None of it is an edit,
+    /// so each copy of a library compound that was untouched stays so. Afterwards
     /// [`Self::validate`] holds, and the graphs compile.
     ///
     /// `manifest` is what the document's file says each func declared at the save; a document
     /// made in memory has an empty one.
     pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> LoadReport {
+        let untouched = self.untouched();
         let mut repairs: Vec<DocumentRepair> = self
             .graphs
             .reconcile(library, manifest)
@@ -600,16 +597,21 @@ impl Document {
                 repairs.push(DocumentRepair::SideAdded { compound });
             }
         }
-        repair_view(GraphId::Main, main_view, graphs.main(), &mut repairs);
+        let mut repair = |graph, view: &mut GraphView| {
+            view.repair(graphs.graph(graph), &mut |repair| {
+                repairs.push(DocumentRepair::View { graph, repair });
+            });
+        };
+        repair(GraphId::Main, main_view);
         for (&compound, side) in sides.iter_mut() {
-            let graph = GraphId::Compound(compound);
-            repair_view(graph, &mut side.view, graphs.graph(graph), &mut repairs);
+            repair(GraphId::Compound(compound), &mut side.view);
         }
         if !holds_graph(graphs, *active) {
             repairs.push(DocumentRepair::ActiveReset { graph: *active });
             *active = GraphId::Main;
         }
         self.prune_views(&mut |repair| repairs.push(repair));
+        self.settle(&untouched);
         debug_assert!(
             self.validate().is_ok(),
             "a reconciled document is consistent: {:?}",
@@ -629,6 +631,34 @@ impl Document {
             foreign_paths,
             unknown_types: self.graphs.unknown_types(library),
             refused_entries: Vec::new(),
+        }
+    }
+
+    /// The compounds that are as they last synced with the library. Taken before a change of form
+    /// that is no edit, for [`Self::settle`] after it.
+    pub(crate) fn untouched(&self) -> Vec<CompoundId> {
+        self.sides
+            .iter()
+            .filter_map(|(&id, side)| Some((id, side.synced?)))
+            .filter(|&(id, synced)| {
+                self.graphs.compound(id).is_some() && self.graphs.digest(id) == synced.local
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Take each of `ids` as it now stands for what it last synced.
+    pub(crate) fn settle(&mut self, ids: &[CompoundId]) {
+        for &id in ids {
+            let local = self.graphs.digest(id);
+            let side = self
+                .sides
+                .get_mut(&id)
+                .expect("an untouched compound has a side");
+            side.synced
+                .as_mut()
+                .expect("an untouched compound has synced")
+                .local = local;
         }
     }
 
@@ -767,104 +797,6 @@ fn holds_graph(graphs: &GraphSet, graph: GraphId) -> bool {
 /// Whether `path` is the main graph's own path or ends in an instance whose expansion is `graph`.
 fn shows(graphs: &GraphSet, path: InstancePath, graph: GraphId) -> bool {
     graphs.graph_at(path) == Some(graph)
-}
-
-/// Repair `view` of `graph` (`held`): reset a bad viewport, drop stale placements, reset
-/// non-finite positions, place unplaced nodes at the origin, repair the ties, and drop stale
-/// selection entries.
-fn repair_view(
-    graph: GraphId,
-    view: &mut GraphView,
-    held: &CoreGraph,
-    repairs: &mut Vec<DocumentRepair>,
-) {
-    let mut push = |repair| repairs.push(DocumentRepair::View { graph, repair });
-    if !view.viewport.is_valid() {
-        view.viewport = Viewport::default();
-        push(ViewRepair::ViewportReset);
-    }
-    let placements = &mut view.node_placements;
-    placements.retain(|&node_id, _| {
-        let kept = held.holds(node_id);
-        if !kept {
-            push(ViewRepair::PlacementDropped { node_id });
-        }
-        kept
-    });
-    for (&node_id, placement) in placements.iter_mut() {
-        if !placement.pos.is_finite() {
-            placement.pos = Vec2::ZERO;
-            push(ViewRepair::PosReset { node_id });
-        }
-    }
-    let mut unplaced: Vec<NodeId> = held
-        .iter()
-        .map(|node| node.node_id)
-        .chain(held.ghost_nodes().map(|(node_id, _)| node_id))
-        .filter(|node_id| !placements.contains_key(node_id))
-        .collect();
-    unplaced.sort_unstable();
-    for node_id in unplaced {
-        placements.insert(node_id, NodePlacement::default());
-        push(ViewRepair::Placed { node_id });
-    }
-    repair_ties(view, held, &mut push);
-    let mut selected = mem::take(&mut view.selected);
-    selected.retain(|&item| {
-        let kept = view.holds(item);
-        if !kept {
-            push(ViewRepair::SelectionDropped { item });
-        }
-        kept
-    });
-    view.selected = selected;
-}
-
-/// Drop each route to a wire the graph does not hold, each step to no tie or repeated, and each
-/// empty route; then drop each tie no route names, reset non-finite ties to the origin, and free
-/// each pinned angle outside `[0, 360)`.
-fn repair_ties(view: &mut GraphView, held: &CoreGraph, push: &mut impl FnMut(ViewRepair)) {
-    let GraphView { ties, routes, .. } = view;
-    routes.retain(|&wire, route| {
-        if !wire.is_held_by(held) {
-            push(ViewRepair::RouteDropped { wire });
-            return false;
-        }
-        let mut steps: Vec<TieId> = Vec::with_capacity(route.iter().len());
-        for &tie in route.iter() {
-            if !ties.contains_key(&tie) {
-                push(ViewRepair::RouteStepDropped { wire, tie });
-            } else if steps.contains(&tie) {
-                push(ViewRepair::RouteStepRepeated { wire, tie });
-            } else {
-                steps.push(tie);
-            }
-        }
-        if steps.is_empty() {
-            push(ViewRepair::EmptyRouteDropped { wire });
-            return false;
-        }
-        if steps.len() != route.iter().len() {
-            *route = Route::new(steps);
-        }
-        true
-    });
-    let routed: BTreeSet<TieId> = routes.values().flatten().copied().collect();
-    ties.retain(|&tie, placed| {
-        if !routed.contains(&tie) {
-            push(ViewRepair::TieDropped { tie });
-            return false;
-        }
-        if !placed.pos.is_finite() {
-            placed.pos = Vec2::ZERO;
-            push(ViewRepair::TiePosReset { tie });
-        }
-        if !placed.angle.is_valid() {
-            placed.angle = TieAngle::Auto;
-            push(ViewRepair::TieAngleFreed { tie });
-        }
-        true
-    });
 }
 
 fn is_preview_node(graph: &CoreGraph, node_id: NodeId) -> bool {

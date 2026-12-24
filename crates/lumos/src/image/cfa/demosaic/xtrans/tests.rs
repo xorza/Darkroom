@@ -7,7 +7,7 @@ use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::image::error::XTransPatternError;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::XTRANS_PATTERN;
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -199,10 +199,10 @@ fn a_uniform_frame_demosaics_to_itself() {
 #[test]
 fn markesteijn_is_odd() {
     let size = USize2::new(96, 96);
-    let mut rng = TestRng::new(13);
+    let mut rng = Rng::seeded(13);
     let data = Buffer2::from_fn(size, |at| {
         let stripe = (at.x + at.y) % 7 < 3;
-        (if stripe { -0.05 } else { -0.45 }) + 0.01 * (rng.next_f32() - 0.5)
+        (if stripe { -0.05 } else { -0.45 }) + 0.01 * (rng.unit_f32() - 0.5)
     });
     let negated = Buffer2::new(size, data.iter().map(|&value| -value).collect());
     for passes in [MarkesteijnPasses::One, MarkesteijnPasses::Three] {

@@ -2,7 +2,7 @@
 
 use common::Buffer2;
 
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 
 /// A gradient `(x + y * 0.5) / (width + height)` that varies in both axes, for interpolation tests.
@@ -28,8 +28,8 @@ pub(crate) fn horizontal_gradient(size: USize2, left: f32, right: f32) -> Buffer
 ///
 /// [`render`]: crate::internals::synthetic::observe::render
 pub(crate) fn add_gaussian_noise(pixels: &mut [f32], sigma: f32, seed: u64) {
-    let mut rng = TestRng::new(seed);
+    let mut rng = Rng::seeded(seed);
     for p in pixels.iter_mut() {
-        *p += rng.next_gaussian_f32() * sigma;
+        *p += rng.standard_normal() as f32 * sigma;
     }
 }

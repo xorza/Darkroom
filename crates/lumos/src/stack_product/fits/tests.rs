@@ -1,3 +1,5 @@
+use std::error::Error;
+
 use common::{Buffer2, TempDir, fs};
 use fits_well::FitsReader;
 use fits_well::header::Header;
@@ -18,6 +20,7 @@ use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin}
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::image::quality_map::QualityMap;
+use crate::internals::assertions::bits;
 use crate::internals::fits::{fits_refusal, rewrite_fits};
 use crate::io::fits::error::FitsRefusal;
 use crate::io::fits::lumos_extension::LumosExtension;
@@ -141,14 +144,6 @@ fn rgb_product() -> StackProduct {
             }),
         },
     }
-}
-
-fn bits(plane: &Buffer2<f32>) -> Vec<u32> {
-    plane
-        .pixels()
-        .iter()
-        .map(|sample| sample.to_bits())
-        .collect()
 }
 
 fn assert_map_eq(read: Option<&QualityMap>, written: Option<&QualityMap>, name: &str) {
@@ -373,8 +368,17 @@ enum Refused {
 impl Refused {
     /// The refusal `error` holds; panics on any other error.
     fn of(error: ProductError) -> Self {
+        let cause = error
+            .source()
+            .and_then(|cause| cause.downcast_ref())
+            .cloned();
+        let text = error.to_string();
         match error {
-            ProductError::Refused { refusal, .. } => Self::Product(refusal),
+            ProductError::Refused { path, refusal } => {
+                assert_eq!(cause.as_ref(), Some(&refusal));
+                assert_eq!(text, path.display().to_string());
+                Self::Product(refusal)
+            }
             ProductError::Image(error) => Self::Fits(fits_refusal(error)),
         }
     }
@@ -421,8 +425,18 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(ProductRefusal::Version {
                 version: 5,
-                expected: 10,
+                expected: 11,
             }),
+        ),
+        (
+            "an image another program scaled again",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.set("BSCALE", 1.0).unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::Rewritten { hdu: 0 }),
         ),
         (
             "no weight kind",

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::fs;
 
+use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
 
 /// Where `App`'s path picks are answered: the answers a driver queued, one per ask in order, then
@@ -93,6 +94,15 @@ const COMPRESSED_PROJECT: FileType<'static> = FileType {
     extension: DocumentFormat::ZippedRon.extension(),
 };
 
+/// Every extension the app itself writes.
+const WRITTEN: [&str; 3] = [
+    DocumentFormat::Ron.extension(),
+    DocumentFormat::ZippedRon.extension(),
+    PNG_EXTENSION,
+];
+
+const PNG_EXTENSION: &str = "png";
+
 impl<'a> SavedFile<'a> {
     /// A project, `format`'s type first: the dialog opens on it and a bare name takes it, so a
     /// Save As of a compressed project stays compressed unless the person picks otherwise.
@@ -116,7 +126,7 @@ impl<'a> SavedFile<'a> {
     pub(crate) const PNG: Self = Self {
         types: &[FileType {
             label: "PNG image",
-            extension: "png",
+            extension: PNG_EXTENSION,
         }],
     };
 
@@ -125,19 +135,36 @@ impl<'a> SavedFile<'a> {
         self.types[0]
     }
 
-    /// `path` with one of this kind's extensions: the first type's in place of any other, and one
-    /// that matches without regard to case kept as typed.
+    /// `path` with one of this kind's extensions: one it ends in, without regard to case, kept as
+    /// typed; else the first type's, in place of another the app writes, and after any other name,
+    /// whose dot is the person's, as in "M31 2.5h". Blender replaces a known image extension alone
+    /// too, as removing any other "may remove part of the user defined name"
+    /// ([`do_ensure_image_extension`](https://github.com/blender/blender/blob/main/source/blender/blenkernel/intern/image_format.cc)).
     fn extended(self, mut path: PathBuf) -> PathBuf {
-        let has = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                self.types
-                    .iter()
-                    .any(|kind| extension.eq_ignore_ascii_case(kind.extension))
-            });
-        if !has {
-            path.set_extension(self.default_type().extension);
+        let Some(name) = path.file_name() else {
+            return path;
+        };
+        let ends_in = |extension: &str| {
+            let name = name.as_encoded_bytes();
+            name.len()
+                .checked_sub(extension.len() + 1)
+                .filter(|&stem_len| stem_len > 0)
+                .is_some_and(|stem_len| {
+                    let (dot, tail) = name[stem_len..].split_at(1);
+                    dot == b"." && tail.eq_ignore_ascii_case(extension.as_bytes())
+                })
+        };
+        if self.types.iter().any(|kind| ends_in(kind.extension)) {
+            return path;
+        }
+        let extension = self.default_type().extension;
+        if ends_in("") || WRITTEN.into_iter().any(ends_in) {
+            path.set_extension(extension);
+        } else {
+            let mut name = name.to_os_string();
+            name.push(".");
+            name.push(extension);
+            path.set_file_name(name);
         }
         path
     }
@@ -160,6 +187,14 @@ impl Dialogs {
 
     pub(crate) fn queue(&mut self, answer: DialogAnswer) {
         self.queued.push_back(answer);
+    }
+
+    /// Drop the answers no dialog took; how many there were. One left queued would answer a later
+    /// dialog, the person's own included, with no prompt before a save over its path.
+    pub(crate) fn drop_unanswered(&mut self) -> usize {
+        let count = self.queued.len();
+        self.queued.clear();
+        count
     }
 
     /// A project file to open, the picker starting beside `start`.
@@ -260,10 +295,9 @@ fn queued_path(ask: &str, answer: DialogAnswer) -> Option<PathBuf> {
     }
 }
 
-/// `path` as a native dialog answers it: absolute, a relative one taken against the working
-/// directory, so a queued pick holds what a document keeps in memory.
+/// `path` as a native dialog answers it: as a document keeps one in memory.
 fn absolute(path: PathBuf) -> PathBuf {
-    std::path::absolute(&path).unwrap_or(path)
+    document::absolute_path(&path).unwrap_or(path)
 }
 
 /// An ask with no answer of its shape: a cancel, and an error for the driver to report.

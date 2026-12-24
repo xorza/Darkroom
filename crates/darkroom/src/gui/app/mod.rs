@@ -14,35 +14,45 @@ use scenarium::Library;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
+use crate::core::edit::port_edit::PortEdit;
 use crate::core::edit::replace_plan::ReplacePlan;
-use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
-use crate::core::io::document::resources;
-use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult};
+use crate::core::io::document::resources::{self, pack};
 use crate::core::io::export;
 use crate::core::io::preferences::preferences_store::{
     OpenFailure, OpenedPreferences, PreferencesStore, Saved,
 };
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, WindowState};
-use crate::core::open_document::{Launched, Loaded, OpenDocument};
+use crate::core::io::recovery::{LeftBehind, OpenedRecovery, Recovery};
+use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::shared_library;
+use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
 use crate::core::shared_library::scanner::LibraryScanner;
 use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
 use crate::gui::MAIN_WINDOW;
-use crate::gui::app::discard_dialog::{Answered, DiscardChoice, DiscardGuard, PendingTransition};
+use crate::gui::app::conflict_dialog::{ConflictChoice, ConflictPrompt};
+use crate::gui::app::discard_dialog::{
+    DiscardChoice, DiscardOutcome, DiscardPrompt, PendingTransition,
+};
+use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::app::error::DrivenOpenError;
 use crate::gui::app::error::NonUnicodePath;
 use crate::gui::app::export_dialog::{ExportChoice, ExportDialog};
 use crate::gui::app::quit_flag::QuitFlag;
+use crate::gui::app::recover_dialog::{RecoverChoice, RecoverPrompt};
 use crate::gui::app::replace_dialog::{ReplaceChoice, ReplaceDialog};
 use crate::gui::app::session::Session;
 use crate::gui::app::view_capture::{CaptureTarget, ViewCapture};
 use crate::gui::dialogs::{Dialogs, SavedFile};
 use crate::gui::frame::app_command::{
-    AppCommand, EditCommand, FileCommand, MlModelKind, PathPick, RunCommand, ViewCommand,
+    AppCommand, EditCommand, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand,
+    ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::requests::Requests;
@@ -53,10 +63,14 @@ use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
 use crate::gui::theme::themes::Themes;
 
+mod confirm_dialog;
+mod conflict_dialog;
 mod discard_dialog;
+mod document_dialog;
 pub(crate) mod error;
 mod export_dialog;
 pub(crate) mod quit_flag;
+mod recover_dialog;
 mod replace_dialog;
 pub(crate) mod screenshot_ask;
 pub(crate) mod session;
@@ -75,6 +89,8 @@ pub(crate) struct App {
     /// The last completed run's per-node state, keyed by `NodeId`: status, log lines, and the
     /// values previews and viewers read. `App` is its only writer; lent through [`AppCtx`].
     run_state: RunState,
+    /// The pack or export that runs off the frame.
+    jobs: FileJobs,
     /// The library folder's shared compounds, scanned off the frame; lent through [`AppCtx`].
     library_scan: LibraryScanner,
     /// The outcome log behind the status bar's sticky slot. On `App` rather than the runtime as
@@ -93,19 +109,16 @@ pub(crate) struct App {
     /// Where [`Self::preferences`] persist: [`PreferencesStore::Memory`] when the file existed
     /// but could not be read or set aside, so the file stays as it is.
     preferences_store: PreferencesStore,
+    /// The copy of the unsaved work; `None` in a driven session, and where its folder cannot be
+    /// used.
+    recovery: Option<Recovery>,
     /// Where path picks are answered: native dialogs, or a driver script.
     dialogs: Dialogs,
-    /// The unsaved-changes prompt, and the transition it holds while it is up.
-    discard: DiscardGuard,
-    /// The export waiting on its dialog.
-    export: Option<ExportDialog>,
-    /// The replace waiting on its dialog.
-    replace: Option<ReplaceDialog>,
     /// The image of the window a View command waits on; a second command replaces the first.
     capture: Option<ViewCapture>,
-    /// Throttled sampler behind the status bar's `MEM` clause. On `App` as it measures the process;
-    /// [`MemorySampler::sample`] refreshes at most once per interval, so a second record pass
-    /// repeats the first one's reading.
+    /// Throttled sampler behind the status bar's `Memory` clause. On `App` as it measures the
+    /// process; [`MemorySampler::sample`] refreshes at most once per interval, so a second record
+    /// pass repeats the first one's reading.
     memory_sampler: MemorySampler,
     /// The frame's request queue, lent to [`Session::input`] and [`Session::record`] and drained of
     /// its app tier once the pass is over. A field only so the allocation is reused.
@@ -130,6 +143,9 @@ pub(crate) struct LaunchInputs {
     pub(crate) preferences: OpenedPreferences,
     /// The document the command line named, if it named one.
     pub(crate) document: Option<PathBuf>,
+    /// The folder of the recovery copies; `None` for a driven session, which neither reads nor
+    /// writes a person's.
+    pub(crate) recovery: Option<PathBuf>,
     /// Where path picks are answered.
     pub(crate) dialogs: Dialogs,
 }
@@ -150,6 +166,7 @@ impl App {
                     failure,
                 },
             document,
+            recovery,
             dialogs,
         } = launch;
         let waker = ui.waker();
@@ -185,6 +202,7 @@ impl App {
         }
         let run_state = RunState::new(Arc::clone(&wake));
         let library_scan = LibraryScanner::new(Arc::clone(&wake));
+        let jobs = FileJobs::new(Arc::clone(&wake));
         let mut runtime =
             RuntimeHost::new(wake, &preferences.ml_models, preferences.memory_headroom);
         let remembered = preferences
@@ -196,25 +214,26 @@ impl App {
             forgot_remembered,
         } = OpenDocument::open_at_launch(document, remembered, &mut status, runtime.library.cur());
         runtime.set_document_cache(open.path());
+        let (recovery, left) = open_recovery(recovery.as_deref());
         let mut app = Self {
             session: Session::new(open),
             runtime,
             run_state,
             library_scan,
+            jobs,
             status,
             themes: Themes::new(),
             quitting: QuitFlag::default(),
             saved_preferences: preferences.clone(),
             preferences,
             preferences_store,
+            recovery,
             dialogs,
-            discard: DiscardGuard::default(),
-            export: None,
-            replace: None,
             capture: None,
             memory_sampler: MemorySampler::default(),
             requests: Requests::default(),
         };
+        app.session.dialog = RecoverPrompt::new(left).map(DocumentDialog::Recover);
         // The document the launch opened owes a run, as one a later open adopts does.
         app.requests.owe_run();
         // Onto the Ui before frame 1, so palantir's own widgets paint right, in the scheme the
@@ -241,6 +260,21 @@ impl App {
         app
     }
 
+    /// Run every queued command, in order; one a command queues runs too. Popped one at a time,
+    /// as running one needs all of `self`. An edit that landed takes a warning about an earlier
+    /// one down, asked before each command, as an undo run here lands one and queues its own.
+    fn run_commands(&mut self) {
+        loop {
+            if self.requests.take_edit_landed() {
+                self.status.succeeded(StatusFamily::Edit);
+            }
+            let Some(command) = self.requests.pop_app() else {
+                break;
+            };
+            self.run_command(command);
+        }
+    }
+
     /// Run a command the frame raised, once the pass is over: each needs `&mut App`, a blocking
     /// dialog, or both. Only an edit can strand the canvas's cached geometry, and it owes that on
     /// the requests.
@@ -256,38 +290,45 @@ impl App {
             AppCommand::File(FileCommand::Save) => self.save_cur(),
             AppCommand::File(FileCommand::SaveAs) => self.save_document_as(),
             AppCommand::File(FileCommand::PackResources) => self.pack_resources(),
-            AppCommand::Run(run) => self.run(run),
+            AppCommand::File(FileCommand::CancelPack) => self.cancel_pack(),
+            // A run the person asks for is what they look at next, so a warning about an edit
+            // makes room for its outcome.
+            AppCommand::Run(run) => {
+                self.status.succeeded(StatusFamily::Edit);
+                self.run(run);
+            }
             AppCommand::PickMlModel(kind) => self.pick_ml_model(kind),
             AppCommand::Publish { compound } => self.publish(compound),
             AppCommand::Export { compound } => {
-                self.export = Some(ExportDialog::new(
+                if self.refused_by_job() {
+                    return;
+                }
+                self.session.dialog = Some(DocumentDialog::Export(ExportDialog::new(
                     self.session.open.document(),
                     compound,
                     self.runtime.library.cur(),
-                ));
+                )));
             }
             AppCommand::ProposeReplace {
                 graph,
                 node_id,
                 with,
             } => {
-                self.replace = ReplacePlan::propose(
+                self.session.dialog = ReplacePlan::propose(
                     self.session.open.document(),
                     graph,
                     self.runtime.library.cur(),
                     node_id,
                     *with,
                 )
-                .map(ReplaceDialog::new);
+                .map(|plan| DocumentDialog::Replace(ReplaceDialog::new(plan)));
             }
             AppCommand::PickLibraryFolder => {
                 if let Some(folder) = self.dialogs.dir() {
                     self.preferences.library_folder = Some(folder);
                 }
             }
-            AppCommand::Edit(EditCommand::PickInputPath(pick)) => {
-                self.pick_input_path(pick);
-            }
+            AppCommand::Edit(EditCommand::PickPath(pick)) => self.pick_path(pick),
             AppCommand::View(ViewCommand::CopyImage) => {
                 self.capture = Some(ViewCapture::new(CaptureTarget::Clipboard));
             }
@@ -329,6 +370,7 @@ impl App {
     /// titlebar-X close saves in [`Self::handle_close_request`] instead.
     fn quit(&mut self) {
         self.save_preferences();
+        self.drop_recovery();
         self.quitting.raise();
     }
 
@@ -347,10 +389,15 @@ impl App {
     /// edits worth protecting. Every path that would discard the open document routes through here.
     fn guard_discard(&mut self, transition: PendingTransition) {
         if self.needs_discard_confirmation() {
-            self.discard.hold(transition);
+            self.prompt_discard(transition);
         } else {
             self.perform(transition);
         }
+    }
+
+    /// Ask about the unsaved edits before `transition`, in place of any dialog that is up.
+    fn prompt_discard(&mut self, transition: PendingTransition) {
+        self.session.dialog = Some(DocumentDialog::Discard(DiscardPrompt { transition }));
     }
 
     /// Run a transition the guard cleared. `OpenPicked` picks its file here, after the prompt.
@@ -373,7 +420,7 @@ impl App {
     }
 
     /// The titlebar X. The window stays open only while the prompt is up
-    /// ([`DiscardGuard::record`] calls `keep_open`); with nothing to protect, the close proceeds.
+    /// ([`DiscardPrompt::record`] calls `keep_open`); with nothing to protect, the close proceeds.
     fn handle_close_request(&mut self, ui: &Ui) {
         if !ui.close_requested() {
             return;
@@ -381,19 +428,35 @@ impl App {
 
         self.save_preferences();
         if self.needs_discard_confirmation() {
-            self.discard.hold(PendingTransition::Quit);
+            self.prompt_discard(PendingTransition::Quit);
+        } else {
+            self.drop_recovery();
         }
     }
 
-    /// Apply the prompt's answer: run the save it asked for, then let
-    /// [`DiscardOutcome::resolve`](crate::gui::app::discard_dialog::DiscardOutcome::resolve)
+    /// The unsaved work is saved or given up, so no launch offers it.
+    fn drop_recovery(&mut self) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.remove();
+        }
+    }
+
+    /// Open what `left` holds in place of the open document, unsaved as it was.
+    fn restore(&mut self, left: LeftBehind) {
+        let recovery = self
+            .recovery
+            .as_mut()
+            .expect("a copy was found by this session's recovery");
+        let contents = recovery.restore(left);
+        let Loaded { open, report } = OpenDocument::restored(contents, self.runtime.library.cur());
+        self.replace_session(open);
+        report.report(&mut self.status);
+    }
+
+    /// Apply the prompt's answer: run the save it asked for, then let [`DiscardOutcome::resolve`]
     /// decide, against the dirty flag the save left, whether the transition goes through and
     /// whether the guard stays on.
-    fn apply_discard_outcome(&mut self, answered: Answered) {
-        let Answered {
-            transition,
-            outcome,
-        } = answered;
+    fn apply_discard_outcome(&mut self, transition: PendingTransition, outcome: DiscardOutcome) {
         if outcome.choice == DiscardChoice::Save {
             self.save_cur();
         }
@@ -406,76 +469,165 @@ impl App {
         }
     }
 
-    fn record_discard_prompt(&mut self, ui: &mut Ui) {
-        let file_name = self
-            .session
-            .open
-            .path()
-            .and_then(|p| p.file_name())
-            .and_then(|s| s.to_str());
-        let theme = self.themes.shown(ui);
-        if let Some(answered) = self.discard.record(ui, theme, file_name) {
-            self.apply_discard_outcome(answered);
-        }
-    }
-
-    /// The export dialog while it is up, and the export it asked for: the file picked, then the
-    /// library document written, bundling what the person ticked.
-    fn record_export_dialog(&mut self, ui: &mut Ui) {
-        let Some(dialog) = &mut self.export else {
+    /// The dialog over the document while one is up, and what its answer asks for. It leaves the
+    /// session before its answer acts, so one that replaces the document leaves none behind.
+    fn record_dialog(&mut self, ui: &mut Ui) {
+        let Some(dialog) = self.session.dialog.take() else {
             return;
         };
-        match dialog.record(ui, self.themes.shown(ui)) {
-            ExportChoice::Stay => return,
-            ExportChoice::Cancel => {}
-            ExportChoice::Export => {
-                let bundled = dialog.bundled();
-                let compound = dialog.compound();
-                let kind = if bundled.is_empty() {
-                    SavedFile::project(DocumentFormat::Ron)
-                } else {
-                    SavedFile::ARCHIVE
-                };
-                if let Some(path) = self.dialogs.save_path(kind, None) {
-                    let library = self.runtime.library.cur();
-                    let document =
-                        export::exported(self.session.open.document(), compound, library, &bundled);
-                    match document::save_bundling(&document, library, &path, &bundled) {
-                        Ok(()) => self.status.succeeded(StatusFamily::Document),
-                        Err(error) => self
-                            .status
-                            .error(StatusFamily::Document, ErrorChain::new(&error).to_string()),
+        let theme = self.themes.shown(ui);
+        match dialog {
+            DocumentDialog::Discard(prompt) => {
+                let file_name = self
+                    .session
+                    .open
+                    .path()
+                    .and_then(|p| p.file_name())
+                    .and_then(|s| s.to_str());
+                match prompt.record(ui, theme, file_name) {
+                    None => {
+                        self.session.dialog = Some(DocumentDialog::Discard(prompt));
+                        return;
                     }
+                    Some(outcome) => self.apply_discard_outcome(prompt.transition, outcome),
                 }
             }
+            DocumentDialog::Conflict(prompt) => match prompt.record(ui, theme) {
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Conflict(prompt));
+                    return;
+                }
+                Some(ConflictChoice::Cancel) => {}
+                Some(ConflictChoice::Overwrite) => {
+                    self.save_document(prompt.path(), Overwrite::Always);
+                }
+                Some(ConflictChoice::SaveAs) => self.save_document_as(),
+            },
+            DocumentDialog::Recover(mut prompt) => match prompt.record(ui, theme) {
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Recover(prompt));
+                    return;
+                }
+                Some(RecoverChoice::Later) => {}
+                Some(RecoverChoice::Discard) => {
+                    self.session.dialog = prompt.discard().map(DocumentDialog::Recover);
+                }
+                Some(RecoverChoice::Restore) => self.restore(prompt.into_asked()),
+            },
+            DocumentDialog::Export(mut export) => match export.record(ui, theme) {
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Export(export));
+                    return;
+                }
+                Some(ExportChoice::Cancel) => {}
+                Some(ExportChoice::Export) => self.export(&export),
+            },
+            DocumentDialog::Replace(replace) => match replace.record(ui, theme) {
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Replace(replace));
+                    return;
+                }
+                Some(ReplaceChoice::Cancel) => {}
+                Some(ReplaceChoice::Replace) => {
+                    let plan = replace.into_plan();
+                    self.session.apply_edit(
+                        plan.graph,
+                        plan.intent(),
+                        self.runtime.library.cur(),
+                        &mut self.requests,
+                    );
+                }
+            },
         }
-        self.export = None;
+        // The answer raised another, as a save that found the file changed: it shows next frame.
+        if self.session.dialog.is_some() {
+            ui.request_repaint();
+        }
     }
 
-    /// The Replace dialog while it is up, and the replace it confirmed.
-    fn record_replace_dialog(&mut self, ui: &mut Ui) {
-        let Some(dialog) = &self.replace else {
+    /// Pick the file of the export `dialog` confirmed, then write the library document,
+    /// bundling what the person ticked.
+    fn export(&mut self, dialog: &ExportDialog) {
+        let bundled = dialog.bundled();
+        let kind = if bundled.is_empty() {
+            SavedFile::project(DocumentFormat::Ron)
+        } else {
+            SavedFile::ARCHIVE
+        };
+        let Some(path) = self.dialogs.save_path(kind, None) else {
             return;
         };
-        let choice = dialog.record(ui, self.themes.shown(ui));
-        if choice == ReplaceChoice::Stay {
+        if self.refused_by_job() {
             return;
         }
-        let dialog = self.replace.take().expect("the dialog is up");
-        if choice == ReplaceChoice::Replace {
-            let plan = dialog.into_plan();
-            self.session.apply_edit(
-                plan.graph,
-                plan.intent(),
-                self.runtime.library.cur(),
-                &mut self.requests,
-            );
+        let library = self.runtime.library.cur();
+        let document = export::exported(
+            self.session.open.document(),
+            dialog.compound(),
+            library,
+            &bundled,
+        );
+        let manifest = document.graphs.manifest(library);
+        self.status.succeeded(StatusFamily::Job);
+        self.jobs.start_export(document, manifest, path, bundled);
+    }
+
+    /// Whether a job runs, which a command that would start one is refused for, and says so.
+    fn refused_by_job(&mut self) -> bool {
+        let Some(job) = self.jobs.status() else {
+            return false;
+        };
+        let line = match job.kind {
+            JobKind::Pack => "resources are being packed: wait for it to end, or cancel it",
+            JobKind::Export => "an export is being written: wait for it to end",
+        };
+        self.status.warn(StatusFamily::Job, line.to_owned());
+        true
+    }
+
+    /// Stop a pack that runs, and take down the word a command it refused left.
+    fn cancel_pack(&mut self) {
+        self.jobs.cancel_pack();
+        self.status.succeeded(StatusFamily::Job);
+    }
+
+    /// Take in the job that ended.
+    fn land_job(&mut self) {
+        let Some(result) = self.jobs.poll() else {
+            return;
+        };
+        self.status.succeeded(StatusFamily::Job);
+        match result {
+            JobResult::Packed(Ok(copies)) => {
+                let library = self.runtime.library.cur();
+                let edits = pack::repointed(self.session.open.document(), library, &copies)
+                    .into_iter()
+                    .map(|input| DocumentRequest::Graph {
+                        graph: input.graph,
+                        intent: GraphIntent::SetInput {
+                            input: input.port,
+                            to: Some(Binding::Const(input.value)),
+                        },
+                    });
+                self.session.apply_edits(edits, library, &mut self.requests);
+            }
+            JobResult::Packed(Err(error)) => self
+                .status
+                .error(StatusFamily::Job, ErrorChain::new(&error).to_string()),
+            JobResult::Exported(Ok(report)) => {
+                if let Some(line) = report.missing_line("exported") {
+                    self.status.warn(StatusFamily::Job, line);
+                }
+            }
+            JobResult::Exported(Err(error)) => self
+                .status
+                .error(StatusFamily::Job, ErrorChain::new(&error).to_string()),
         }
     }
 
-    /// Open a file dialog for a node's path const input and apply the chosen paths as a `SetInput`
-    /// edit through [`Session::apply_edit`], after authoring.
-    fn pick_input_path(&mut self, pick: PathPick) {
+    /// Open a file dialog for a path constant and apply what it answered as an edit, after
+    /// authoring.
+    fn pick_path(&mut self, pick: PathPick) {
         let extensions: Vec<&str> = pick
             .path_type
             .extensions(self.runtime.library.cur())
@@ -500,15 +652,32 @@ impl App {
             }
         };
         self.status.succeeded(StatusFamily::Edit);
-        self.session.apply_edit(
-            pick.graph,
-            GraphIntent::SetInput {
-                input: pick.port,
-                to: Some(Binding::Const(value)),
+        let library = self.runtime.library.cur();
+        let edit = match pick.target {
+            PathPickTarget::Input { graph, port } => DocumentRequest::Graph {
+                graph,
+                intent: GraphIntent::SetInput {
+                    input: port,
+                    to: Some(Binding::Const(value)),
+                },
             },
-            self.runtime.library.cur(),
-            &mut self.requests,
-        );
+            PathPickTarget::InterfaceDefault { compound, port } => {
+                let graphs = &self.session.open.document().graphs;
+                let Some(held) = graphs.compound(compound) else {
+                    return;
+                };
+                let edit = PortEdit::Default {
+                    port,
+                    value: Some(value),
+                };
+                DocumentRequest::Compound(CompoundIntent::SetInterface {
+                    id: compound,
+                    to: Box::new(edit.apply(&held.decl.interface, library)),
+                })
+            }
+        };
+        self.session
+            .apply_edits([edit], library, &mut self.requests);
     }
 
     /// Prompt for a project file and load it: the [`PendingTransition::OpenPicked`] body.
@@ -531,20 +700,36 @@ impl App {
     /// previous session's statuses, logs and previews to nodes that have not run.
     /// [`RunState::clear`](crate::gui::state::run_state::RunState::clear) drops the
     /// document-derived half and leaves the worker-stream half (`compiled`, `activity`,
-    /// `cache_ram`), as an in-flight run still reports against the program the worker
+    /// `cache_ram_bytes`), as an in-flight run still reports against the program the worker
     /// acknowledged; the worker's `Cleared` acknowledgement resets that half.
     ///
     /// The worker's disk cache repoints to the new document's store, a status-bar failure about the
-    /// replaced document is cleared, and the new document owes a run.
+    /// replaced document is cleared, and the new document owes a run. Its followers update from
+    /// the library last, as one undo entry of its own.
+    ///
+    /// A question about a crashed session's work stays up over the new document: a person who opens
+    /// their file from the desktop after a crash is still asked.
     fn adopt_document(&mut self, open: OpenDocument) {
+        self.drop_recovery();
+        let asked = self
+            .session
+            .dialog
+            .take_if(|dialog| matches!(dialog, DocumentDialog::Recover(_)));
+        self.replace_session(open);
+        self.session.dialog = asked;
+    }
+
+    fn replace_session(&mut self, open: OpenDocument) {
+        // Its copies are the old document's. An export is written from a document of its own.
+        self.cancel_pack();
         self.run_state.clear();
-        self.runtime.clear_program();
+        self.runtime.swap_document(open.path());
         // One assignment, so no window holds fresh panes over a stale graph's gesture state.
         self.session = Session::new(open);
         self.requests.owe_run();
-        self.runtime.set_document_cache(self.session.open.path());
         self.remember_document_path();
-        self.status.succeeded(StatusFamily::Document);
+        self.status.document_replaced();
+        self.follow_library();
     }
 
     /// Load `path` into a fresh editor, and say whether it loaded. A missing or corrupt file
@@ -564,10 +749,11 @@ impl App {
         true
     }
 
-    /// Cmd+S: overwrite the current file in the format its extension names, else Save As.
+    /// Cmd+S: overwrite the current file in the format its extension names, else Save As. One that
+    /// changed since it was opened is asked about first.
     fn save_cur(&mut self) {
         match self.session.open.path().map(Path::to_path_buf) {
-            Some(path) => self.save_document(&path),
+            Some(path) => self.save_document(&path, Overwrite::IfUnchanged),
             None => self.save_document_as(),
         }
     }
@@ -580,12 +766,13 @@ impl App {
             .and_then(DocumentFormat::of_path)
             .unwrap_or(DocumentFormat::Ron);
         if let Some(path) = self.dialogs.save_path(SavedFile::project(format), cur) {
-            self.save_document(&path);
+            self.save_document(&path, Overwrite::Always);
         }
     }
 
-    /// Copy each file the document reads into its resources folder, beside its file, and point
-    /// the paths there as one edit. An untitled document has no folder until it is saved.
+    /// Copy each file the document reads into its resources folder, beside its file, off the frame;
+    /// [`Self::land_job`] points the paths there as one edit. An untitled document has no folder
+    /// until it is saved.
     fn pack_resources(&mut self) {
         let Some(path) = self.session.open.path().map(Path::to_path_buf) else {
             self.status.warn(
@@ -594,42 +781,37 @@ impl App {
             );
             return;
         };
+        if self.refused_by_job() {
+            return;
+        }
+        let root = resources::folder(&path);
         let library = self.runtime.library.cur();
-        let packed = match resources::pack::pack(
-            self.session.open.document(),
-            library,
-            &resources::folder(&path),
-        ) {
-            Ok(packed) => packed,
-            Err(error) => {
-                self.status
-                    .error(StatusFamily::Document, ErrorChain::new(&error).to_string());
-                return;
-            }
-        };
-        let edits = packed.into_iter().map(|input| DocumentRequest::Graph {
-            graph: input.graph,
-            intent: GraphIntent::SetInput {
-                input: input.port,
-                to: Some(Binding::Const(input.value)),
-            },
-        });
-        self.session.apply_edits(edits, library, &mut self.requests);
-        self.status.succeeded(StatusFamily::Document);
+        let sources = pack::sources(self.session.open.document(), library, &root);
+        self.status.succeeded(StatusFamily::Job);
+        if !sources.is_empty() {
+            self.jobs.start_pack(sources, root);
+        }
     }
 
     /// Write the document to `path` and adopt it as the save target. Save As moves the document, so
     /// the worker's disk cache repoints to the new location's store; the old one stays.
-    fn save_document(&mut self, path: &Path) {
+    fn save_document(&mut self, path: &Path, overwrite: Overwrite) {
         match self.session.open.save_to(
             self.runtime.library.cur(),
             path,
             self.preferences.saved_paths(),
+            overwrite,
         ) {
-            Ok(()) => {
+            Ok(report) => {
                 self.runtime.set_document_cache(self.session.open.path());
                 self.remember_document_path();
                 self.status.succeeded(StatusFamily::Document);
+                if let Some(line) = report.missing_line("saved") {
+                    self.status.warn(StatusFamily::Document, line);
+                }
+            }
+            Err(DocumentSaveError::ChangedOnDisk { path }) => {
+                self.session.dialog = Some(DocumentDialog::Conflict(ConflictPrompt::new(path)));
             }
             Err(err) => self.status.error(
                 StatusFamily::Document,
@@ -682,9 +864,9 @@ impl App {
         }
     }
 
-    /// Write `compound`'s definition and those it places into the library file that holds it,
-    /// marked shared, the file reconciled and written whole; then record the digest as the one
-    /// the copy last shared. A failure names itself on the status bar and writes nothing.
+    /// Write `compound`'s definition and those it places into the library file that holds it, then
+    /// record each as last shared at what the file now holds. A failure names itself on the status
+    /// bar and writes nothing.
     fn publish(&mut self, compound: CompoundId) {
         let library = self.library_scan.library();
         let Some(entry) = library.entry(compound) else {
@@ -694,28 +876,36 @@ impl App {
             );
             return;
         };
-        let path = library.path(entry).to_path_buf();
-        let document = self.session.open.document();
-        let digest = document.graphs.digest(compound);
-        let funcs = self.runtime.library.cur();
-        let file = shared_library::published(
-            library.document(entry),
-            library.manifest(entry),
-            document,
-            compound,
-            funcs,
+        let outcome = publish::publish(
+            Publish {
+                path: library.path(entry),
+                expected: entry.digest,
+                document: self.session.open.document(),
+                id: compound,
+            },
+            self.runtime.library.cur(),
         );
-        match document::save(&file, funcs, &path, SavedPaths::Relative) {
-            Ok(()) => {
+        match outcome {
+            Ok(Published { digests, report }) => {
                 self.status.succeeded(StatusFamily::Library);
-                self.requests.push_compound(CompoundIntent::Synced {
-                    id: compound,
-                    digest,
+                if let Some(line) = report.missing_line("published") {
+                    self.status.warn(StatusFamily::Library, line);
+                }
+                let synced = digests.into_iter().map(|(id, library)| {
+                    DocumentRequest::Compound(CompoundIntent::Synced { id, library })
                 });
+                self.session
+                    .apply_edits(synced, self.runtime.library.cur(), &mut self.requests);
+                self.library_scan.rescan();
             }
-            Err(error) => self
-                .status
-                .error(StatusFamily::Library, ErrorChain::new(&error).to_string()),
+            Err(error) => {
+                self.status
+                    .error(StatusFamily::Library, ErrorChain::new(&error).to_string());
+                // The file is not the one the scan read.
+                if matches!(error, PublishError::Moved { .. } | PublishError::Load(_)) {
+                    self.library_scan.rescan();
+                }
+            }
         }
     }
 
@@ -723,17 +913,19 @@ impl App {
     /// last run's failure; the ids were read frames ago, so a node may be gone, which the runtime
     /// answers as nothing to run.
     fn run(&mut self, command: RunCommand) {
-        let graphs = self.session.graphs();
+        let document = self.session.open.document();
+        let graphs = &document.graphs;
+        let shown = |program_id| self.run_state.previews().holds(program_id);
         let outcome = match command {
             RunCommand::Once => {
-                self.runtime.run_once(graphs);
+                self.runtime.run_once(document, shown);
                 Ok(())
             }
             RunCommand::Previews => {
-                self.runtime.run_previews(self.session.open.document());
+                self.runtime.run_previews(document, shown);
                 Ok(())
             }
-            RunCommand::Node(program_id) => self.runtime.run_node(graphs, program_id),
+            RunCommand::Node(program_id) => self.runtime.run_node(document, shown, program_id),
             // An eviction projects its outcome onto exactly the nodes it reaches.
             RunCommand::EvictCache(addr) => self
                 .runtime
@@ -742,7 +934,7 @@ impl App {
             // A flush only gains the value a copy on disk, so no projection moves.
             RunCommand::FlushCache(addr) => self.runtime.flush_cache(graphs, addr),
             RunCommand::StartEvents => {
-                self.runtime.start_event_loop(graphs);
+                self.runtime.start_event_loop(document, shown);
                 Ok(())
             }
             RunCommand::Cancel => {
@@ -763,14 +955,15 @@ impl App {
     }
 
     /// Run the previews' cones once a document opened or an edit changed what a run reads, in On
-    /// Change: the run in flight stops first, so the last edit's run is the one that finishes. The
-    /// cancel goes out whether or not the editor has heard a run start: one the worker took and
-    /// has not reported stops, and with none the worker clears it when it takes the new run.
+    /// Change. The refresh an earlier edit started stops first, so the last edit's is the one that
+    /// finishes; a run the person asked for goes on, and the refresh waits behind it. The worker
+    /// tells the two apart, as the editor hears of a run only after it started. In Manual the run
+    /// stays owed, so turning Run on Change on shows what changed meanwhile.
     fn spend_run(&mut self) {
-        if !self.requests.take_run() || self.preferences.run_mode != RunMode::OnChange {
+        if self.preferences.run_mode != RunMode::OnChange || !self.requests.take_run() {
             return;
         }
-        self.run(RunCommand::Cancel);
+        self.runtime.cancel_refresh();
         self.run(RunCommand::Previews);
     }
 
@@ -799,6 +992,7 @@ impl App {
             self.session.open.document(),
         );
         self.session.reconcile_caches();
+        self.land_job();
         self.library_scan
             .follow(self.preferences.library_folder.as_deref());
         if self.library_scan.poll() {
@@ -807,51 +1001,60 @@ impl App {
         }
     }
 
-    /// Name each library file the last scan could not load: logged, and counted on the status
-    /// bar, which a scan that loads them all clears.
+    /// Name each library file the last scan could not load, and each bundled file it could not
+    /// unpack: logged, and counted on the status bar, which a scan with none clears.
     fn report_library_scan(&mut self) {
-        let failures = self.library_scan.library().failures();
-        for failure in failures {
-            tracing::warn!(
-                target: "darkroom::library",
-                path = %failure.path.display(),
-                error = %ErrorChain::new(&failure.error),
-                "a library file did not load"
-            );
+        let problems = self.library_scan.library().problems();
+        for problem in problems {
+            tracing::warn!(target: "darkroom::library", "{}", ErrorChain::new(problem));
         }
-        match failures {
-            [] => self.status.succeeded(StatusFamily::Library),
-            [only] => self.status.warn(
-                StatusFamily::Library,
-                format!("the library file {} did not load", only.path.display()),
-            ),
-            many => self.status.warn(
-                StatusFamily::Library,
-                format!("{} library files did not load", many.len()),
-            ),
+        match shared_library::problems_line(problems) {
+            None => self.status.succeeded(StatusFamily::Library),
+            Some(line) => self.status.warn(StatusFamily::Library, line),
         }
     }
 
-    /// Update each compound that follows the library from the scan just landed, where the
+    /// Update each compound that follows the library from the library as last scanned, where the
     /// library's copy moved and this one is as it last synced, as one undo entry, and say so.
     fn follow_library(&mut self) {
-        let updates: Vec<DocumentRequest> = self
+        let graph = self.session.open.document().active;
+        let updates = self
             .library_scan
             .library()
-            .follower_updates(self.session.open.document())
+            .follower_updates(self.session.open.document());
+        let ids: Vec<CompoundId> = updates.iter().map(|update| update.id).collect();
+        let updates: Vec<DocumentRequest> = updates
             .into_iter()
-            .map(|update| DocumentRequest::Compound(CompoundIntent::Update(Box::new(update))))
+            .map(|update| {
+                let mut plan = Plan::default();
+                plan.compound(CompoundIntent::Update(Box::new(update)));
+                DocumentRequest::Plan { graph, plan }
+            })
             .collect();
         if updates.is_empty() {
             return;
         }
-        let count = updates.len();
         self.session
             .apply_edits(updates, self.runtime.library.cur(), &mut self.requests);
-        self.status.warn(
-            StatusFamily::Library,
-            format!("updated {count} followed compound(s) from the library"),
+        // One the document refused is named by the edit's own line.
+        let (library, sides) = (
+            self.library_scan.library(),
+            &self.session.open.document().sides,
         );
+        let count = ids
+            .iter()
+            .filter(|&&id| {
+                let synced = sides.get(&id).and_then(|side| side.synced);
+                let entry = library.entry(id);
+                synced.map(|synced| synced.library) == entry.map(|entry| entry.digest)
+            })
+            .count();
+        if count > 0 {
+            self.status.warn(
+                StatusFamily::Library,
+                format!("updated {count} followed compound(s) from the library"),
+            );
+        }
     }
 
     /// What this frame's input means, and what the host handed over with it.
@@ -865,6 +1068,7 @@ impl App {
             &self.run_state,
             self.library_scan.library(),
             self.preferences.run_mode,
+            self.jobs.status(),
         );
         self.session.input(
             ui,
@@ -873,9 +1077,6 @@ impl App {
                 out: &mut self.requests,
             },
         );
-        while let Some(command) = self.requests.pop_app() {
-            self.run_command(command);
-        }
     }
 
     /// Hand the image that landed this frame to the capture that asked for it.
@@ -892,6 +1093,23 @@ impl App {
             Err(error) => self
                 .status
                 .error(StatusFamily::View, ErrorChain::new(&error).to_string()),
+        }
+    }
+}
+
+/// This session's recovery copy in `folder`, and the ones crashed sessions left there. A folder that
+/// cannot be used leaves the session without one, which the log says.
+fn open_recovery(folder: Option<&Path>) -> (Option<Recovery>, Vec<LeftBehind>) {
+    match folder.map(Recovery::open).transpose() {
+        Ok(Some(OpenedRecovery { recovery, left })) => (Some(recovery), left),
+        Ok(None) => (None, Vec::new()),
+        Err(error) => {
+            tracing::warn!(
+                target: "darkroom::recovery",
+                error = %ErrorChain::new(&error),
+                "unsaved work has no recovery copy in this session"
+            );
+            (None, Vec::new())
         }
     }
 }
@@ -923,6 +1141,7 @@ impl palantir::App for App {
         // again, which costs a lookup per entry.
         if pass != RecordPass::Second {
             self.sweep(ui);
+            self.run_commands();
         }
         if pass == RecordPass::First {
             self.read_input(ui);
@@ -933,6 +1152,7 @@ impl palantir::App for App {
                 &self.run_state,
                 self.library_scan.library(),
                 self.preferences.run_mode,
+                self.jobs.status(),
             );
             self.session.settle(
                 ui,
@@ -943,12 +1163,15 @@ impl palantir::App for App {
             );
         }
 
-        // Ahead of the session, so a menu open when the prompt comes up closes before it
-        // records, with no second pass. A close request raises it in `read_input`, a file handed
+        self.run_commands();
+
+        // Ahead of the session, so a menu open when the dialog comes up closes before it
+        // records, with no second pass. A close request raises one in `read_input`, a file handed
         // over between frames.
-        let prompted = self.discard.is_up();
-        if prompted {
-            self.record_discard_prompt(ui);
+        let asked = self.session.dialog.is_some();
+        if asked {
+            self.record_dialog(ui);
+            self.run_commands();
         }
         // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
         // timer ticks; a long node emits no progress events.
@@ -963,6 +1186,7 @@ impl palantir::App for App {
             &self.run_state,
             self.library_scan.library(),
             self.preferences.run_mode,
+            self.jobs.status(),
         );
         self.session.record(
             ui,
@@ -978,12 +1202,7 @@ impl palantir::App for App {
                 },
             },
         );
-        // Every command the frame raised, in order, so a chord and a click on one frame both land.
-        // Popped one at a time so the queue is not borrowed while a command runs, which lets
-        // `App::run_command` take all of `self`.
-        while let Some(command) = self.requests.pop_app() {
-            self.run_command(command);
-        }
+        self.run_commands();
         // The Preferences tab edits the size in place; palantir takes a new one from the next
         // frame, and only a new one, as each re-rasterizes every glyph.
         let interface = self.preferences.interface_size.user_scale();
@@ -999,32 +1218,37 @@ impl palantir::App for App {
                 ..ui.preferences()
             });
         }
+        // A dialog the commands above raised records here, and a menu that recorded before it
+        // costs a second pass.
+        if !asked {
+            self.record_dialog(ui);
+            self.run_commands();
+        }
         // Palantir runs frames until the image lands, and `read_input` hands it over.
         if let Some(capture) = &mut self.capture {
             capture.ask(ui);
         }
-        // The app's one relayout request, past both tiers: everything that can strand
-        // `CanvasGeometry`'s cross-frame caches has owed by here.
+        // The app's one relayout request, past both tiers and the dialog: everything that can
+        // strand `CanvasGeometry`'s cross-frame caches has owed by here.
         self.requests.spend_relayout(ui);
         // Every edit of the frame has owed by here too, so one run answers them all.
         self.spend_run();
 
-        // A prompt the commands above raised records here, and a menu that recorded before it
-        // costs a second pass.
-        if !prompted {
-            self.record_discard_prompt(ui);
-        }
-        self.record_export_dialog(ui);
-        self.record_replace_dialog(ui);
         self.sync_preferences();
         if self.quitting.is_raised() {
             ui.close_window(MAIN_WINDOW);
+        } else if let Some(recovery) = &mut self.recovery
+            && let Some(due) =
+                recovery.tick(&self.session.open, self.runtime.library.cur(), ui.now())
+        {
+            ui.request_repaint_after(due);
         }
     }
 
-    /// A preview converts on its thread, which wakes the window when the result lands.
+    /// A preview converts on its thread and a job runs on its own, each of which wakes the window
+    /// when its result lands.
     fn is_busy(&self) -> bool {
-        self.run_state.previews().in_flight()
+        self.run_state.previews().in_flight() || self.jobs.status().is_some()
     }
 }
 
@@ -1040,6 +1264,10 @@ impl App {
 
     pub(crate) const fn run_state(&self) -> &RunState {
         &self.run_state
+    }
+
+    pub(crate) const fn runs_asked(&self) -> u64 {
+        self.runtime.runs_asked()
     }
 
     pub(crate) const fn library(&self) -> &Library {
@@ -1113,6 +1341,7 @@ pub(crate) mod internals {
                 LaunchInputs {
                     preferences: PreferencesStore::Memory.open(),
                     document: None,
+                    recovery: None,
                     dialogs: Dialogs::new(DialogFallback::Refuse),
                 },
             )
@@ -1121,913 +1350,4 @@ pub(crate) mod internals {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::mem;
-
-    use scenarium::GraphId;
-
-    use super::*;
-
-    /// A pick with a unit that is not Unicode is refused whole, naming that path, rather than
-    /// pointing the node at a file that does not exist.
-    #[test]
-    fn a_pick_that_is_not_unicode_is_refused_whole() {
-        use common::internals::non_unicode_name;
-
-        let good = PathBuf::from("/data/a.fit");
-        let mut bad_name = non_unicode_name(0);
-        bad_name.push("b.fit");
-        let bad = Path::new("/data").join(bad_name);
-
-        assert!(matches!(
-            fs_path(good.clone()),
-            Ok(ConstValue::FsPath(path)) if path == "/data/a.fit"
-        ));
-        assert!(matches!(
-            fs_paths(vec![good.clone()]),
-            Ok(ConstValue::FsPaths(paths)) if paths == ["/data/a.fit"]
-        ));
-        assert!(matches!(fs_path(bad.clone()), Err(NonUnicodePath(path)) if path == bad));
-        assert!(matches!(
-            fs_paths(vec![good, bad.clone()]),
-            Err(NonUnicodePath(path)) if path == bad
-        ));
-    }
-
-    /// A handed-in document waits on the prompt while the open one has unsaved edits, and the
-    /// answer decides: Don't Save opens it, a Save whose dialog is cancelled leaves the edits and
-    /// the document open, as Cancel does. Each answer takes the prompt down.
-    #[test]
-    fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
-        use common::TempDir;
-        use glam::UVec2;
-        use palantir::Harness;
-
-        use crate::core::io::document::saved_paths::SavedPaths;
-        use crate::gui::app::discard_dialog::DiscardOutcome;
-
-        let dir = TempDir::new("darkroom-discard-prompt");
-        let handed = dir.join("handed.darkroom");
-        OpenDocument::default()
-            .save_to(&Library::default(), &handed, SavedPaths::Relative)
-            .unwrap();
-        for (choice, opened) in [
-            (DiscardChoice::Discard, true),
-            (DiscardChoice::Save, false),
-            (DiscardChoice::Cancel, false),
-        ] {
-            let mut ui = Harness::new(UVec2::new(800, 600));
-            let mut app = App::offscreen(ui.ui_mut());
-            app.session.open.set_dirty(true);
-            app.open_document_at(handed.clone());
-            assert!(app.discard.is_up(), "{choice:?}: the prompt holds the open");
-            assert_eq!(app.session.open.path(), None);
-
-            let answered = app
-                .discard
-                .answer(DiscardOutcome {
-                    choice,
-                    dont_ask_again: false,
-                })
-                .unwrap();
-            app.apply_discard_outcome(answered);
-            assert!(!app.discard.is_up(), "{choice:?}: the answer takes it down");
-            assert_eq!(
-                (app.session.open.path(), app.session.open.is_dirty()),
-                if opened {
-                    (Some(handed.as_path()), false)
-                } else {
-                    (None, true)
-                },
-                "{choice:?}"
-            );
-        }
-    }
-
-    /// A launch owes one run for the document it opened, as a later open does.
-    #[test]
-    fn a_launch_owes_a_run_for_its_document() {
-        use common::TempDir;
-        use glam::UVec2;
-        use palantir::Harness;
-
-        use crate::core::io::preferences::preferences_store::PreferencesStore;
-        use crate::gui::dialogs::{DialogFallback, Dialogs};
-        use crate::internals::fixture;
-
-        let dir = TempDir::new("darkroom-launch-run");
-        let path = fixture::previews_beside_a_save(dir.path());
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::new(
-            ui.ui_mut(),
-            LaunchInputs {
-                preferences: PreferencesStore::Memory.open(),
-                document: Some(path.clone()),
-                dialogs: Dialogs::new(DialogFallback::Refuse),
-            },
-        );
-        assert_eq!(app.session.open.path(), Some(path.as_path()));
-        assert!(app.requests.take_run(), "the launch owes a run");
-        assert!(!app.requests.take_run(), "one run");
-    }
-
-    /// A view capture asks frames until its image lands, and the app reads as busy only while a
-    /// preview converts, which wakes the window; File ▸ Quit raises the quit flag at once, as a
-    /// clone of it reads, and closes the window as its pass ends.
-    #[test]
-    fn a_capture_asks_frames_and_a_quit_closes_the_window() {
-        use glam::UVec2;
-        use palantir::{App as _, Harness, WindowCommand};
-
-        use crate::gui::frame::app_command::ViewCommand;
-
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
-        assert!(!ui.frame_app(&mut app).repaint_requested, "nothing waits");
-        assert!(!app.is_busy());
-        app.run_command(AppCommand::View(ViewCommand::CopyImage));
-        assert!(
-            ui.frame_app(&mut app).repaint_requested,
-            "the capture waits"
-        );
-        assert!(
-            !app.is_busy(),
-            "a capture is the frames' work, not a wake's"
-        );
-        app.capture = None;
-        assert!(!ui.frame_app(&mut app).repaint_requested);
-
-        assert!(ui.window_commands().is_empty());
-        let quit = app.quit_flag().clone();
-        assert!(!quit.is_raised());
-        app.run_command(AppCommand::Quit);
-        assert!(quit.is_raised(), "a clone sees the quit");
-        ui.frame_app(&mut app);
-        assert!(matches!(
-            ui.window_commands(),
-            [WindowCommand::Close(window)] if *window == MAIN_WINDOW
-        ));
-    }
-
-    /// A driver's open loads the file and reports a load that fails, also of the open document's
-    /// own file, which stays open; with unsaved edits it refuses, and a new document too, unless
-    /// told to discard them.
-    #[test]
-    fn a_driven_open_reports_its_load_and_keeps_unsaved_edits() {
-        use common::{TempDir, fs};
-        use glam::UVec2;
-        use palantir::Harness;
-
-        use crate::core::io::document::saved_paths::SavedPaths;
-
-        let dir = TempDir::new("darkroom-driven-open");
-        let document = dir.join("scene.darkroom");
-        OpenDocument::default()
-            .save_to(&Library::default(), &document, SavedPaths::Relative)
-            .unwrap();
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
-        app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
-        assert_eq!(app.session.open.path(), Some(document.as_path()));
-
-        fs::write(&document, b"not a document").unwrap();
-        match app.open_driven(&document, UnsavedEdits::Refuse) {
-            Err(DrivenOpenError::NotOpened { path, status }) => {
-                assert_eq!(path, document);
-                assert!(status.is_some_and(|line| line.starts_with("load failed: ")));
-            }
-            other => panic!("{other:?}"),
-        }
-        assert_eq!(
-            app.session.open.path(),
-            Some(document.as_path()),
-            "still open"
-        );
-
-        app.session.open.set_dirty(true);
-        let unsaved = DrivenOpenError::Unsaved {
-            document: Some(document.clone()),
-        };
-        assert_eq!(
-            app.open_driven(&document, UnsavedEdits::Refuse),
-            Err(unsaved.clone())
-        );
-        assert_eq!(app.new_driven(UnsavedEdits::Refuse), Err(unsaved));
-        assert!(app.session.open.is_dirty(), "the edits stay");
-        app.new_driven(UnsavedEdits::Discard).unwrap();
-        assert_eq!(app.session.open.path(), None, "a discard goes through");
-        assert!(!app.session.open.is_dirty());
-    }
-
-    /// An app on the driver's host: a scripted Open dialog opens the answered document; with a
-    /// file store the open is remembered in that file, and with the memory store nothing is
-    /// written. A file store whose file does not parse sets it aside and remembers the open in a
-    /// new file; one whose file cannot be read runs as the memory store, so the file stays as it
-    /// is. The status line says which at launch, until a save of the preferences succeeds.
-    #[test]
-    fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
-        use common::{TempDir, fs};
-        use glam::UVec2;
-        use palantir::Harness;
-
-        use crate::core::io::document::saved_paths::SavedPaths;
-        use crate::gui::dialogs::DialogAnswer;
-        use crate::gui::dialogs::DialogFallback;
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        enum File {
-            Valid,
-            Unparsable,
-            Unreadable,
-        }
-
-        let dir = TempDir::new("darkroom-scripted-open");
-        let document = dir.join("scene.darkroom");
-        OpenDocument::default()
-            .save_to(&Library::default(), &document, SavedPaths::Relative)
-            .unwrap();
-        let preferences_file = dir.join("darkroom.preferences.ron");
-
-        // A file store over a valid file, a memory store, a file store over a file that does not
-        // parse, and one over a file that cannot be read, a directory.
-        let backup = dir.join("darkroom.preferences.invalid.ron");
-        for (store, file) in [
-            (
-                PreferencesStore::File(preferences_file.clone()),
-                File::Valid,
-            ),
-            (PreferencesStore::Memory, File::Valid),
-            (
-                PreferencesStore::File(preferences_file.clone()),
-                File::Unparsable,
-            ),
-            (
-                PreferencesStore::File(preferences_file.clone()),
-                File::Unreadable,
-            ),
-        ] {
-            fs::remove_file(&preferences_file).ok();
-            match file {
-                File::Valid => {}
-                File::Unparsable => fs::write(&preferences_file, b"not ron").unwrap(),
-                File::Unreadable => fs::create_dir(&preferences_file).unwrap(),
-            }
-            let mut ui = Harness::new(UVec2::new(800, 600));
-            let mut dialogs = Dialogs::new(DialogFallback::Refuse);
-            dialogs.queue(DialogAnswer::Path(document.clone()));
-            let mut app = App::new(
-                ui.ui_mut(),
-                LaunchInputs {
-                    preferences: store.clone().open(),
-                    document: None,
-                    dialogs,
-                },
-            );
-            let status = app.status.cur().map(|message| message.line.to_owned());
-            let says = |words: &str| {
-                assert!(
-                    status.as_deref().is_some_and(|line| line.contains(words)),
-                    "{file:?}: the status line says {words:?} at launch: {status:?}"
-                );
-            };
-            assert_eq!(app.session.open.path(), None, "{file:?}: launched empty");
-            app.run_command(AppCommand::File(FileCommand::Open));
-            assert_eq!(
-                app.session.open.path(),
-                Some(document.as_path()),
-                "{file:?}"
-            );
-            ui.ui_mut().request_repaint();
-            ui.frame_app(&mut app);
-            match (&store, file) {
-                (PreferencesStore::File(_), File::Valid) => assert_eq!(
-                    store.open().preferences.document_path,
-                    Some(document.clone()),
-                    "the file store remembers the open"
-                ),
-                (PreferencesStore::File(_), File::Unparsable) => {
-                    assert_eq!(app.preferences_store, store);
-                    says(&format!("kept it as '{}'", backup.display()));
-                    assert_eq!(
-                        app.status.cur(),
-                        None,
-                        "the save that remembers the open clears it"
-                    );
-                    assert_eq!(fs::read(&backup).unwrap(), b"not ron", "set aside whole");
-                    assert_eq!(
-                        store.clone().open().preferences.document_path,
-                        Some(document.clone()),
-                        "the new file remembers the open"
-                    );
-                }
-                (PreferencesStore::File(_), File::Unreadable) => {
-                    assert_eq!(app.preferences_store, PreferencesStore::Memory);
-                    says("settings are not saved");
-                    assert!(fs::is_dir(&preferences_file), "the file stays as it was");
-                    fs::remove_dir(&preferences_file).unwrap();
-                }
-                (PreferencesStore::Memory, _) => assert!(
-                    !fs::exists(&preferences_file),
-                    "the memory store writes nothing"
-                ),
-            }
-        }
-    }
-
-    /// The app, counting its record passes. With `undo_after_pass`, it undoes once after its next
-    /// pass, where a menu's Undo lands, and asks a second pass as that click does.
-    #[derive(Debug)]
-    struct CountedPasses {
-        app: App,
-        passes: u32,
-        undo_after_pass: bool,
-    }
-
-    impl palantir::App for CountedPasses {
-        fn record(&mut self, window: palantir::WindowToken, ui: &mut Ui) {
-            self.passes += 1;
-            palantir::App::record(&mut self.app, window, ui);
-            if mem::take(&mut self.undo_after_pass) {
-                let _edit = self.app.session.open.undo();
-                ui.request_relayout();
-            }
-        }
-    }
-
-    fn wires_anchored(app: &App) -> usize {
-        use crate::gui::port_ref::PortRef;
-
-        let geometry = app.session.geometry();
-        app.session
-            .open
-            .document()
-            .graphs
-            .main()
-            .wiring()
-            .bindings()
-            .filter_map(|(input, binding)| match binding {
-                Binding::Wire(output) => Some((input, *output)),
-                Binding::Const(_) => None,
-            })
-            .filter(|&(input, output)| {
-                geometry.ports.center(PortRef::from(input)).is_some()
-                    && geometry.ports.center(PortRef::from(output)).is_some()
-            })
-            .count()
-    }
-
-    /// A window's first frame opens with the warmup, as no frame is on screen to read, so it and
-    /// the pass past it take the document from no rects to every wire anchored, in two records.
-    #[test]
-    fn a_cold_window_anchors_every_wire_in_its_first_frame() {
-        use glam::UVec2;
-        use palantir::OffscreenHost;
-        use palantir::internals::headless_test_gpu;
-
-        let gpu = headless_test_gpu();
-        let target = gpu.target("darkroom.test.cold", UVec2::new(1600, 1000));
-        let mut host = OffscreenHost::builder(gpu.handles()).build();
-        let mut counted = CountedPasses {
-            app: App::offscreen(host.ui_mut()),
-            passes: 0,
-            undo_after_pass: false,
-        };
-        counted
-            .app
-            .open_document_at(PathBuf::from("sample/sample.darkroom"));
-        host.frame(target.as_target(), &mut counted);
-        assert_eq!(counted.passes, 2, "the warmup and the pass past it");
-        assert_eq!(wires_anchored(&counted.app), 13);
-    }
-
-    /// The input stage acts on a frame's input once, over the frame's two passes: a click on a
-    /// node's body selects, on bare canvas clears, a right click opens the node's menu, and a
-    /// drag's latch and stop move a node, or a rubber band, once.
-    #[test]
-    fn the_input_stage_acts_once_over_a_frames_two_passes() {
-        use glam::{UVec2, Vec2};
-        use palantir::{Harness, Locator, PointerButton};
-
-        use crate::core::document::viewport::Viewport;
-        use crate::gui::pane::graph_ui::{canvas, wid};
-
-        const NODE: &str = "Auto Stretch";
-
-        let mut ui = Harness::new(UVec2::new(1600, 1000));
-        let mut counted = CountedPasses {
-            app: App::offscreen(ui.ui_mut()),
-            passes: 0,
-            undo_after_pass: false,
-        };
-        counted
-            .app
-            .open_document_at(PathBuf::from("sample/sample.darkroom"));
-        let document = counted.app.session.open.document_mut();
-        let node = document
-            .graphs
-            .main()
-            .iter()
-            .find(|node| node.name.as_deref() == Some(NODE))
-            .expect("the sample holds the node")
-            .node_id;
-        let moved_from = document.main_view.node_placements[&node].pos;
-        // The camera at zoom 1 with the node in view, whatever the sample was saved at, so a drag
-        // moves the node by the pixels it travels.
-        document.main_view.viewport = Viewport {
-            pan: Vec2::splat(200.0) - moved_from,
-            zoom: 1.0,
-        };
-        ui.ui_mut().request_repaint();
-        for _ in 0..4 {
-            ui.frame_app(&mut counted);
-        }
-        let selected =
-            |counted: &CountedPasses| counted.app.session.open.document().main_view.selected.len();
-        let body = wid::body(GraphId::Main, node);
-        // The click's release frame, past the press frame the harness runs before it.
-        let click = |ui: &mut Harness, counted: &mut CountedPasses, at: Locator, button| {
-            ui.advance_past_double_click();
-            ui.press(at, button);
-            ui.frame_app(counted);
-            ui.release(button);
-            counted.passes = 0;
-            ui.frame_app(counted);
-            counted.passes
-        };
-
-        assert_eq!(
-            click(&mut ui, &mut counted, body.into(), PointerButton::Left),
-            2,
-            "a click on a body"
-        );
-        assert_eq!(selected(&counted), 1, "the click selected");
-
-        let bare = ui.point_in(canvas::outer_wid(GraphId::Main), Vec2::new(4.0, 4.0));
-        assert_eq!(
-            click(&mut ui, &mut counted, bare.into(), PointerButton::Left),
-            2,
-            "a click on bare canvas"
-        );
-        assert_eq!(selected(&counted), 0, "the click cleared it");
-
-        assert_eq!(
-            click(&mut ui, &mut counted, body.into(), PointerButton::Right),
-            2,
-            "a right click on a body"
-        );
-        assert_eq!(selected(&counted), 1, "the right click selected");
-        assert_eq!(ui.widgets(Some("Replace with")).len(), 1, "the menu shows");
-        ui.key(palantir::Key::Escape);
-        ui.frame_app(&mut counted);
-        ui.frame_app(&mut counted);
-
-        // The passes of a left drag from `from`'s latch frame and its stop frame.
-        let drag = |ui: &mut Harness, counted: &mut CountedPasses, from: Vec2| {
-            ui.advance_past_double_click();
-            ui.press(from, PointerButton::Left);
-            ui.frame_app(counted);
-            ui.drag_to(from + Vec2::new(30.0, 20.0));
-            counted.passes = 0;
-            ui.frame_app(counted);
-            let latch = counted.passes;
-            ui.release(PointerButton::Left);
-            counted.passes = 0;
-            ui.frame_app(counted);
-            [latch, counted.passes]
-        };
-        let footer = ui
-            .rect(wid::footer(GraphId::Main, node))
-            .expect("the node shows")
-            .center();
-        assert_eq!(drag(&mut ui, &mut counted, footer), [2, 2], "a node's drag");
-        assert_eq!(
-            counted
-                .app
-                .session
-                .open
-                .document()
-                .main_view
-                .node_placements[&node]
-                .pos,
-            moved_from + Vec2::new(30.0, 20.0),
-            "the node followed"
-        );
-        let band = ui.point_in(canvas::outer_wid(GraphId::Main), Vec2::new(4.0, 4.0));
-        assert_eq!(drag(&mut ui, &mut counted, band), [2, 2], "a band's drag");
-
-        let title = ui
-            .widgets(Some("File"))
-            .into_iter()
-            .find(|widget| widget.text == "File")
-            .expect("the menu bar shows")
-            .id;
-        assert_eq!(
-            click(&mut ui, &mut counted, title.into(), PointerButton::Left),
-            2,
-            "a click on a menu title"
-        );
-    }
-
-    /// A change saves once, however it came: a form's edit in place, then nothing while no choice
-    /// moves, a resize included, and an edit back saves again. A deleted file shows each write. A
-    /// failed write does not retry until the next change.
-    #[test]
-    fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
-        use common::{TempDir, fs};
-        use glam::UVec2;
-        use palantir::Harness;
-
-        use crate::core::document::tab_ref::TabRef;
-        use crate::gui::dialogs::DialogFallback;
-
-        let dir = TempDir::new("darkroom-preferences-saves");
-        let file = dir.join("darkroom.preferences.ron");
-        let store = PreferencesStore::File(file.clone());
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::new(
-            ui.ui_mut(),
-            LaunchInputs {
-                preferences: store.clone().open(),
-                document: None,
-                dialogs: Dialogs::new(DialogFallback::Refuse),
-            },
-        );
-        let frame = |ui: &mut Harness, app: &mut App| {
-            ui.ui_mut().request_repaint();
-            ui.frame_app(app);
-        };
-        frame(&mut ui, &mut app);
-        assert!(!fs::exists(&file), "a launch writes nothing");
-
-        // The Preferences tab's own checkbox, through a real click.
-        app.session
-            .open
-            .document_mut()
-            .layout
-            .apply(palantir::DockOperation::OpenTab {
-                tab: TabRef::Preferences,
-            });
-        frame(&mut ui, &mut app);
-        frame(&mut ui, &mut app);
-        let label = "Ask to save unsaved changes";
-        let checkbox = |ui: &Harness| {
-            ui.widgets(Some(label))
-                .first()
-                .expect("the tab shows the checkbox")
-                .id
-        };
-        let id = checkbox(&ui);
-        ui.click(id);
-        frame(&mut ui, &mut app);
-        assert!(
-            !app.preferences.confirm_unsaved_changes,
-            "the click edited it"
-        );
-        assert!(
-            !store.clone().open().preferences.confirm_unsaved_changes,
-            "the edit reached the file"
-        );
-
-        fs::remove_file(&file).unwrap();
-        frame(&mut ui, &mut app);
-        assert!(!fs::exists(&file), "no change, no write");
-
-        let before = app.preferences.window;
-        ui.resize(UVec2::new(900, 700));
-        frame(&mut ui, &mut app);
-        assert_ne!(app.preferences.window, before, "the geometry followed");
-        assert!(!fs::exists(&file), "a resize writes nothing");
-
-        app.preferences.confirm_unsaved_changes = true;
-        frame(&mut ui, &mut app);
-        assert!(
-            store.open().preferences.confirm_unsaved_changes,
-            "the edit back reached the file"
-        );
-
-        // A model path also reaches the library that a new node takes its default from.
-        let model = dir.join("denoise.onnx");
-        app.preferences.ml_models.denoise = Some(model.clone());
-        frame(&mut ui, &mut app);
-        let denoise = app.runtime.library.cur().by_name("ML Denoise").unwrap();
-        assert_eq!(
-            denoise.inputs()[1].default_value,
-            Some(ConstValue::FsPath(model.to_str().unwrap().to_string())),
-        );
-
-        // A failed write reports itself and waits for the next change, not the next frame: a
-        // folder in the file's place refuses it, and is gone before the frame that would retry.
-        fs::remove_file(&file).unwrap();
-        fs::create_dir(&file).unwrap();
-        app.preferences.relative_paths = !app.preferences.relative_paths;
-        frame(&mut ui, &mut app);
-        assert!(app.status.cur().is_some(), "the failure reports itself");
-        fs::remove_dir(&file).unwrap();
-        frame(&mut ui, &mut app);
-        assert!(!fs::exists(&file), "no retry with no change");
-        app.preferences.relative_paths = !app.preferences.relative_paths;
-        frame(&mut ui, &mut app);
-        assert!(fs::exists(&file), "the next change writes");
-        assert!(app.status.cur().is_none(), "and clears the failure");
-    }
-
-    /// A framing row takes the one route a framing has, a command the record raises, and lands in
-    /// the second pass of its click: Zoom to 100% from zoom 2 ends at zoom 1, in that frame.
-    #[test]
-    fn a_framing_row_lands_in_its_clicks_second_pass() {
-        use glam::UVec2;
-        use palantir::{Harness, PointerButton};
-
-        use crate::gui::command::Command;
-        use crate::gui::pane::graph_ui::pane_header;
-
-        let mut ui = Harness::new(UVec2::new(1600, 1000));
-        let mut counted = CountedPasses {
-            app: App::offscreen(ui.ui_mut()),
-            passes: 0,
-            undo_after_pass: false,
-        };
-        counted
-            .app
-            .open_document_at(PathBuf::from("sample/sample.darkroom"));
-        ui.ui_mut().request_repaint();
-        for _ in 0..4 {
-            ui.frame_app(&mut counted);
-        }
-        counted
-            .app
-            .session
-            .open
-            .document_mut()
-            .main_view
-            .viewport
-            .zoom = 2.0;
-        ui.ui_mut().request_repaint();
-        ui.frame_app(&mut counted);
-
-        ui.click(pane_header::zoom_control_wid(GraphId::Main));
-        ui.frame_app(&mut counted);
-        ui.frame_app(&mut counted);
-        let label = Command::ZoomToActual.spec().label;
-        let row = ui
-            .widgets(Some(label))
-            .into_iter()
-            .find(|widget| widget.text.starts_with(label))
-            .expect("the zoom control lists the row")
-            .id;
-        ui.press(row, PointerButton::Left);
-        ui.frame_app(&mut counted);
-        ui.release(PointerButton::Left);
-        counted.passes = 0;
-        ui.frame_app(&mut counted);
-        assert_eq!(counted.passes, 2, "the click's two passes");
-        let view = &counted.app.session.open.document().main_view;
-        assert_eq!(view.viewport.zoom, 1.0, "the framing landed");
-    }
-
-    /// A prompt raised between frames records ahead of the menu bar, so the frame that shows it
-    /// closes an open menu in its one record pass. Save holds the focus after it, whether a click
-    /// or the keyboard opened the menu, which leaves the focus on a row of its own.
-    #[test]
-    fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
-        use glam::UVec2;
-        use palantir::{Harness, Key};
-
-        for by_keyboard in [false, true] {
-            let mut ui = Harness::new(UVec2::new(800, 600));
-            let mut counted = CountedPasses {
-                app: App::offscreen(ui.ui_mut()),
-                passes: 0,
-                undo_after_pass: false,
-            };
-            counted.app.session.open.set_dirty(true);
-            ui.frame_app(&mut counted);
-            ui.frame_app(&mut counted);
-            let widget = |ui: &Harness, text: &str| {
-                ui.widgets(Some(text))
-                    .into_iter()
-                    .find(|widget| widget.text == text)
-                    .unwrap_or_else(|| panic!("no widget reads {text:?}"))
-                    .id
-            };
-            let file = widget(&ui, "File");
-            if by_keyboard {
-                // Tab reaches the first title and shows the ring, so the menu takes focus.
-                ui.key(Key::Tab);
-                ui.frame_app(&mut counted);
-                assert_eq!(ui.ui().focus(), Some(file));
-                ui.key(Key::Enter);
-            } else {
-                ui.click(file);
-            }
-            ui.frame_app(&mut counted);
-            ui.frame_app(&mut counted);
-            assert_eq!(ui.widgets(Some("Save As")).len(), 1, "the menu is open");
-            assert_eq!(
-                ui.ui().focus().is_some_and(|focus| focus != file),
-                by_keyboard,
-                "by keyboard {by_keyboard}: the keyboard's menu takes the focus"
-            );
-
-            counted
-                .app
-                .open_document_at(PathBuf::from("/tmp/handed.darkroom"));
-            ui.ui_mut().request_repaint();
-            counted.passes = 0;
-            ui.frame_app(&mut counted);
-            assert_eq!(counted.passes, 1, "by keyboard {by_keyboard}");
-            assert_eq!(ui.widgets(Some("Save As")).len(), 0, "the menu closed");
-            assert_eq!(
-                ui.ui().focus(),
-                Some(widget(&ui, "Save")),
-                "by keyboard {by_keyboard}: Return presses Save"
-            );
-        }
-    }
-
-    /// An edit that lands after pass A, as a menu's Undo does, first records its node in pass B,
-    /// which has no rects for it. That frame shows neither the node nor its wires, the other 5 of
-    /// the sample's 7, and asks the next frame by itself, with no input and no change under the
-    /// pointer. That frame shows the node and all 7 in one pass. An Undo from the keyboard lands
-    /// before pass A, so its own frame shows them all.
-    #[test]
-    fn a_node_and_its_wires_appear_together_after_an_undo() {
-        use glam::UVec2;
-        use palantir::Harness;
-
-        use scenarium::GraphId;
-
-        use crate::gui::command::Command;
-        use crate::gui::pane::graph_ui::wid;
-
-        const NODE: &str = "Auto Stretch";
-
-        let mut ui = Harness::new(UVec2::new(1600, 1000));
-        let mut counted = CountedPasses {
-            app: App::offscreen(ui.ui_mut()),
-            passes: 0,
-            undo_after_pass: false,
-        };
-        counted
-            .app
-            .open_document_at(PathBuf::from("sample/sample.darkroom"));
-        ui.ui_mut().request_repaint();
-        for _ in 0..4 {
-            ui.frame_app(&mut counted);
-        }
-        assert_eq!(wires_anchored(&counted.app), 13);
-        // The node's body, which a hidden node does not list. By its id, as the sample's zoom draws
-        // its nodes at the title level, whose hidden words a widget's text still names; a delete
-        // and its undo keep the id.
-        let node_id = counted
-            .app
-            .session
-            .open
-            .document()
-            .graphs
-            .main()
-            .iter()
-            .find(|node| node.name.as_deref() == Some(NODE))
-            .expect("the sample holds the node")
-            .node_id;
-        let title = |ui: &Harness| {
-            ui.widgets(None)
-                .into_iter()
-                .find(|widget| widget.id == wid::body(GraphId::Main, node_id))
-        };
-
-        let delete = |ui: &mut Harness, counted: &mut CountedPasses| {
-            let node = title(ui).expect("the node shows").id;
-            // A second click in the span would open the title's rename editor, which takes the key.
-            ui.advance_past_double_click();
-            ui.click(node);
-            ui.frame_app(counted);
-            ui.key(Command::Delete.chord_keys());
-            for _ in 0..2 {
-                ui.frame_app(counted);
-            }
-            assert!(title(ui).is_none(), "deleted");
-            let document = counted.app.session.open.document();
-            assert!(
-                document
-                    .graphs
-                    .main()
-                    .iter()
-                    .all(|node| node.name.as_deref() != Some(NODE))
-            );
-        };
-
-        delete(&mut ui, &mut counted);
-        counted.undo_after_pass = true;
-        ui.ui_mut().request_repaint();
-        counted.passes = 0;
-        let report = ui.frame_app(&mut counted);
-        assert_eq!(counted.passes, 2);
-        assert!(title(&ui).is_none(), "laid out unseen");
-        assert_eq!(wires_anchored(&counted.app), 11, "the other wires");
-        assert!(report.repaint_requested, "the edit asks the next frame");
-        counted.passes = 0;
-        let report = ui.frame_app(&mut counted);
-        assert_eq!(counted.passes, 1);
-        assert!(title(&ui).is_some(), "the node shows");
-        assert_eq!(wires_anchored(&counted.app), 13, "with all its wires");
-        assert!(!report.repaint_requested, "settled");
-
-        delete(&mut ui, &mut counted);
-        ui.key(Command::Undo.chord_keys());
-        ui.frame_app(&mut counted);
-        assert!(title(&ui).is_some(), "the chord's own frame shows it");
-        assert_eq!(wires_anchored(&counted.app), 13);
-
-        // An edit no frame raised owes its pass too, as a command run between frames does.
-        delete(&mut ui, &mut counted);
-        counted.app.run_command(AppCommand::Undo);
-        ui.ui_mut().request_repaint();
-        counted.passes = 0;
-        ui.frame_app(&mut counted);
-        assert_eq!(counted.passes, 2, "the record and the relayout it owed");
-        assert!(title(&ui).is_some(), "the command's frame shows it");
-        assert_eq!(wires_anchored(&counted.app), 13);
-    }
-
-    /// File ▸ Pack Resources copies the file a Load Image node reads into the document's
-    /// resources folder and points its path there, as one undo entry; an untitled document has
-    /// no folder, so the command only says so.
-    #[test]
-    fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
-        use common::{TempDir, fs};
-        use glam::UVec2;
-        use palantir::Harness;
-        use scenarium::{ConstValue, InputPort, Node, PortId};
-
-        use crate::core::document::Document;
-        use crate::core::document::graph_view::NodePlacement;
-        use crate::core::io::document::saved_paths::SavedPaths;
-        use crate::gui::dialogs::DialogFallback;
-
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::new(
-            ui.ui_mut(),
-            LaunchInputs {
-                preferences: PreferencesStore::Memory.open(),
-                document: None,
-                dialogs: Dialogs::new(DialogFallback::Refuse),
-            },
-        );
-        app.run_command(AppCommand::File(FileCommand::PackResources));
-        assert!(
-            app.status
-                .cur()
-                .is_some_and(|message| message.line.contains("save the document first")),
-            "{:?}",
-            app.status.cur()
-        );
-
-        let dir = TempDir::new("darkroom-pack-resources");
-        let picture = dir.join("pic.tiff");
-        fs::write(&picture, b"tiff bytes").unwrap();
-        let library = app.runtime.library.cur();
-        let load = library.by_name("Load Image").unwrap();
-        let mut scene = Document::default();
-        let node_id = scene.graphs.main_mut().add(Node::from(load));
-        scene
-            .main_view
-            .node_placements
-            .insert(node_id, NodePlacement::default());
-        let port = InputPort::new(node_id, PortId::new(1));
-        let path = picture.to_str().unwrap().to_owned();
-        scene
-            .graphs
-            .main_mut()
-            .set_input_binding(port, Binding::Const(ConstValue::FsPath(path.clone())));
-        let mut open = OpenDocument::over(scene);
-        let document = dir.join("scene.darkroom");
-        open.save_to(library, &document, SavedPaths::Relative)
-            .unwrap();
-        app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
-
-        app.run_command(AppCommand::File(FileCommand::PackResources));
-        let copy = dir
-            .join("scene.darkroom-resources")
-            .join(blake3::hash(b"tiff bytes").to_hex().as_str())
-            .join("pic.tiff");
-        let bound = |app: &App| {
-            app.session
-                .open
-                .document()
-                .graphs
-                .main()
-                .wiring()
-                .binding(port)
-                .unwrap()
-                .clone()
-        };
-        assert_eq!(
-            bound(&app),
-            Binding::Const(ConstValue::FsPath(copy.to_str().unwrap().to_owned()))
-        );
-        assert_eq!(fs::read(&copy).unwrap(), b"tiff bytes");
-        app.run_command(AppCommand::Undo);
-        assert_eq!(bound(&app), Binding::Const(ConstValue::FsPath(path)));
-    }
-}
+mod tests;

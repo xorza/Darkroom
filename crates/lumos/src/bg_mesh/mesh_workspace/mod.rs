@@ -48,48 +48,39 @@ impl MeshWorkspace {
         color: Option<ColorSites>,
         params: MeshParams,
     ) -> &BgMesh {
+        let MeshParams {
+            tile_size,
+            sigma_clip_max_iterations,
+            median_filter,
+            noise_floor,
+        } = params;
+        let size = pixels.size();
+        if self
+            .grid
+            .as_ref()
+            .is_some_and(|grid| !grid.matches_layout(size, tile_size))
+        {
+            self.grid = None;
+            self.median_filter_scratch = None;
+        }
+        let grid = self
+            .grid
+            .get_or_insert_with(|| BgMesh::new_uninit(size, tile_size));
         let input = TileInput {
             pixels,
             mask,
             color,
-            sigma_clip_max_iterations: params.sigma_clip_max_iterations,
-            noise_floor: params.noise_floor,
+            sigma_clip_max_iterations,
+            noise_floor,
         };
-        self.fill_tile_stats(&input, params);
-        self.grid.as_ref().unwrap()
-    }
-
-    /// Measure every tile of `input` into the grid, rebuilding the grid when the frame or the tile
-    /// size changed.
-    fn fill_tile_stats(&mut self, input: &TileInput<'_>, params: MeshParams) {
-        let size = input.pixels.size();
-        let tile_size = params.tile_size;
-        if self
-            .grid
-            .as_ref()
-            .is_none_or(|grid| !grid.matches_layout(size, tile_size))
-        {
-            self.grid = Some(BgMesh::new_uninit(size, tile_size));
-            self.median_filter_scratch = None;
-        }
-
-        let grid = self.grid.as_ref().unwrap();
-        let tiles_x = grid.stats.width();
-        let tiles_y = grid.stats.height();
-        let median_filter = params.median_filter == MedianFilter::Apply;
-        if median_filter
-            && self
+        grid.fill_tile_stats(&input, &self.tile_scratch);
+        if median_filter == MedianFilter::Apply {
+            let scratch = self
                 .median_filter_scratch
-                .as_ref()
-                .is_none_or(|scratch| scratch.width() != tiles_x || scratch.height() != tiles_y)
-        {
-            self.median_filter_scratch = Some(Buffer2::new_default((tiles_x, tiles_y)));
+                .get_or_insert_with(|| Buffer2::new_default(grid.stats.size()));
+            grid.apply_median_filter(scratch);
         }
-        let grid = self.grid.as_mut().unwrap();
-        grid.fill_tile_stats(input, &self.tile_scratch);
-        if median_filter {
-            grid.apply_median_filter(self.median_filter_scratch.as_mut().unwrap());
-        }
+        grid
     }
 
     pub(crate) fn clear(&mut self) {

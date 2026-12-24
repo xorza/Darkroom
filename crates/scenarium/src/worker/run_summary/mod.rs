@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::node_status::NodeStatus;
 use crate::runtime::log_entry::LogEntry;
@@ -18,7 +17,7 @@ pub struct RunSummary {
     /// One row per node, in compiled order, so a node appears at most once.
     pub nodes: Vec<NodeStatus>,
     pub logs: Vec<LogEntry>,
-    pub cache_ram: RamUsage,
+    pub cache_ram_bytes: usize,
 }
 
 /// Publishes each completed run into one retained allocation. A host that dropped the last summary
@@ -51,7 +50,7 @@ impl RunSummaryPublisher {
         summary.nodes.append(&mut outcome.nodes);
         summary.logs.clear();
         summary.logs.append(&mut outcome.logs);
-        summary.cache_ram = outcome.cache_ram;
+        summary.cache_ram_bytes = outcome.cache_ram_bytes;
         Arc::clone(&self.summary)
     }
 }

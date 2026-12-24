@@ -8,10 +8,11 @@
 //! Confidence is the Kish effective sample size of the coefficients the sample was taken with. The
 //! flags are the carried flags of the source pixels the sample gave weight; see `FlaggedSources`.
 //!
-//! Both are zero exactly where the sample is outside the source footprint. The combine gates on
-//! coverage alone and divides the noise by confidence, so a covered pixel at zero confidence would
-//! enter its statistics with no finite noise; see `PixelCoverage`, and `FrameCheck::quality_pair`,
-//! which holds caller-supplied planes to the same pairing.
+//! Both are zero together, exactly where the sample has no data: outside the source footprint, or
+//! over excluded pixels alone. The combine gates on coverage alone and divides the noise by
+//! confidence, so a covered pixel at zero confidence would enter its statistics with no finite
+//! noise; see `PixelCoverage`, and `FrameCheck::quality_pair`, which holds caller-supplied planes
+//! to the same pairing.
 //!
 //! **Where the ringing floor acts, confidence describes the kernel's coefficients.** The sample is
 //! then one source pixel, chosen per channel, whose effective size is 1.
@@ -20,14 +21,15 @@ use arrayvec::ArrayVec;
 
 use crate::image::flags::pixel_flags::Reach;
 use crate::image::flags::quality_flags::QualityFlags;
-use crate::registration::resample::WarpExtent;
+use crate::image::linear_image::LinearImage;
 use crate::registration::resample::cut_window::{CutWindow, WindowScratch};
 use crate::registration::resample::flagged_sources::FlaggedSources;
 use crate::registration::resample::interior_window::InteriorWindow;
 use crate::registration::resample::ringing_floor::RingingFloor;
-use crate::registration::resample::source_image::{SourceImage, SourcePlane};
 use crate::registration::resample::source_pos::{SourceAt, SourcePos};
+use crate::registration::resample::tap_window::SourcePlane;
 use crate::registration::resample::warp_config::{Ringing, WarpConfig};
+use crate::registration::resample::warp_extent::WarpExtent;
 use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
 use crate::registration::resample::warp_kernel::{Filter, WarpKernel};
 use crate::registration::warp_transform::WarpTransform;
@@ -100,7 +102,7 @@ struct PixelQuality {
 impl<'a> FrameSampler<'a> {
     pub(crate) fn new(
         method: SampleMethod,
-        image: &SourceImage<'a>,
+        image: &'a LinearImage,
         flagged: Option<&'a FlaggedSources<'a>>,
     ) -> Self {
         Self {
@@ -109,10 +111,19 @@ impl<'a> FrameSampler<'a> {
                 SampleMethod::Nearest => None,
                 SampleMethod::Filter(filter) => PhaseTable::of(&filter.kernel),
             },
-            sources: image.planes.clone(),
+            sources: (0..image.channel_count())
+                .map(|channel| SourcePlane {
+                    pixels: image.channel(channel).pixels(),
+                    width: image.width(),
+                })
+                .collect(),
             flagged,
             size: image.size(),
         }
+    }
+
+    pub(super) const fn channel_count(&self) -> usize {
+        self.sources.len()
     }
 
     /// Every channel and the quality of one output row at its source `poss`, `None` outside the

@@ -161,7 +161,12 @@ fn defect_map_detects_the_cameras_hot_and_dead_pixels() {
 
     let dark = expose(0.0, 1);
     let map = DefectMap::new(dark.size())
-        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
+        .detect_hot(
+            &dark,
+            dark.cfa_type(),
+            SigmaThreshold::new(5.0),
+            &CancelToken::never(),
+        )
         .unwrap();
     assert_eq!(map.hot().idxs, hot);
 
@@ -192,7 +197,7 @@ fn hot_detection_sigma_threshold_picks_its_tier() {
     let dark = make_cfa(size, dark_px, CfaType::Mono);
     let hot_at = |sigma| {
         DefectMap::new(dark.size())
-            .detect_hot(&dark, sigma, &CancelToken::never())
+            .detect_hot(&dark, dark.cfa_type(), sigma, &CancelToken::never())
             .unwrap()
             .hot()
             .idxs
@@ -261,6 +266,7 @@ fn defect_correction_replaces_hot_pixels_with_neighbours() {
     let map = DefectMap::new(size)
         .detect_hot(
             &make_cfa(size, dark, CfaType::Mono),
+            CfaType::Mono,
             SigmaThreshold::new(5.0),
             &CancelToken::never(),
         )

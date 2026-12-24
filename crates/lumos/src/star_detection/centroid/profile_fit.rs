@@ -6,8 +6,8 @@ use crate::star_detection::centroid::covariance::Cov2;
 use crate::star_detection::centroid::gaussian_fit::GaussianFit;
 use crate::star_detection::centroid::moffat_fit::MoffatFit;
 
-/// A converged profile fit: the centre, its σ from `(JᵀWJ)⁻¹·χ²/(n − p)`, and the shape the model
-/// can tell.
+/// A converged profile fit: the centre, its σ from the sandwich covariance of
+/// `StampFit::pos_sigma`, and the shape the model can tell.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ProfileFit {
     pub(super) pos: DVec2,

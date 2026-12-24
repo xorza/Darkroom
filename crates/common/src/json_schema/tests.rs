@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 /// A shape of every kind.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "parsed and described, never read")]
 struct Every {
     /// Two lines
@@ -35,7 +36,7 @@ enum Plain {
 
 /// A place.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[expect(dead_code, reason = "parsed and described, never read")]
 enum Place {
     /// By name.
@@ -81,6 +82,7 @@ fn a_type_is_described_as_serde_reads_it() {
             "other": { "anyOf": [{ "$ref": "#/$defs/Place" }, { "type": "null" }] },
         },
         "required": ["text", "count", "steps", "ratio", "tags", "point", "place"],
+        "additionalProperties": false,
         "$defs": {
             "Plain": { "type": "string", "enum": ["Left", "Right"] },
             "Place": {
@@ -105,6 +107,7 @@ fn a_type_is_described_as_serde_reads_it() {
                                     "by": { "type": "integer", "format": "uint32", "minimum": 0 },
                                 },
                                 "required": ["of"],
+                                "additionalProperties": false,
                             },
                         },
                         "required": ["moved_by"],
@@ -159,6 +162,7 @@ mod twin {
 #[should_panic(expected = "two types named Plain")]
 fn two_types_of_one_name_are_refused() {
     #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
     #[expect(dead_code, reason = "described, never read")]
     struct Both {
         one: Plain,

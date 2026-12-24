@@ -267,6 +267,24 @@ impl DocumentFixture {
         layout.apply(DockOperation::OpenTab { tab });
         self
     }
+
+    /// Open `tab` in a pane of its own that takes the right half of the primary group.
+    pub(crate) fn with_tab_beside(self, tab: TabRef) -> Self {
+        use palantir::{DockDrop, SplitSide, SplitSize};
+
+        let mut fixture = self.with_tab(tab);
+        let layout = &mut fixture.document.layout;
+        let group = layout.primary().id();
+        layout.apply(DockOperation::MoveTab {
+            tab,
+            to: DockDrop::Split {
+                group,
+                side: SplitSide::Right,
+                size: SplitSize::HALF,
+            },
+        });
+        fixture
+    }
 }
 
 impl From<TestGraph> for DocumentFixture {

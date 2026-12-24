@@ -45,7 +45,7 @@ impl Kernels {
 
 impl Gpu {
     /// Opens a device with wgpu's downlevel limits, raised to the adapter's own buffer
-    /// limits: a 24 MP `RGBA_F32` frame is 384 MB, and asking for more than the adapter has
+    /// limits: a 24 MP `RGBA_F32` frame is 366 MiB, and asking for more than the adapter has
     /// would fail the device.
     pub fn new() -> Result<Self, GpuError> {
         let instance = Self::instance();
@@ -160,13 +160,10 @@ mod tests {
         }
     }
 
-    /// A device exists when the host has a GPU, and it binds at least wgpu's downlevel
-    /// 128 MiB storage buffer.
+    /// A device binds at least wgpu's downlevel 128 MiB storage buffer.
     #[test]
     fn a_device_binds_large_buffers() {
-        let Some(gpu) = test_gpu() else {
-            return;
-        };
+        let gpu = test_gpu();
         assert!(
             gpu.max_buffer_byte_len() >= 128 << 20,
             "{}",

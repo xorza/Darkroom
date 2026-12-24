@@ -20,6 +20,7 @@ use scenarium::{GhostBinding, GhostSource, InputState};
 use scenarium::{GraphSet, Library};
 
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 use crate::core::preview_sink;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -315,8 +316,6 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
                 record.node.graph_ctx.graph(),
                 GraphIntent::set_input(input.port(), None),
             ),
-            // Boundary ports route the interface — no const affordance, so an
-            // unbound one has nothing to seed (its label double-click renames).
             None => {
                 if let Some(default) = input.default() {
                     record.stage.out.push_graph(
@@ -494,17 +493,17 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
             let pos = draw_ctx
                 .geometry()
                 .ports
-                .center(port)
+                .center(node_ctx.graph_ctx.view(), port)
                 .map_or(Vec2::ZERO, |center| center + PREVIEW_SPAWN_OFFSET);
-            record.stage.out.extend_graph(
-                record.node.graph_ctx.graph(),
-                PreviewSpawn {
-                    port: output.port(),
-                    pos,
-                    node_id: NodeId::unique(),
-                }
-                .intents(func),
-            );
+            let spawn = PreviewSpawn {
+                port: output.port(),
+                pos,
+                node_id: NodeId::unique(),
+            };
+            let graph = record.node.graph_ctx.graph();
+            let mut plan = Plan::default();
+            plan.graph(graph, spawn.intents(func));
+            record.stage.out.push_plan(graph, plan);
         }
     });
 }
@@ -709,6 +708,12 @@ impl GhostRow<'_> {
             .grid_cell((grid_row(row), col))
             .align(align)
             .size(SizeSpec::HUG)
+            // A row with nothing to act on lets the press reach the body.
+            .sense(if held.is_some() {
+                Sense::CLICK
+            } else {
+                Sense::NONE
+            })
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| match side {
@@ -741,7 +746,7 @@ impl GhostRow<'_> {
         let Some(input) = port.port.input_port() else {
             return;
         };
-        if cell.inner.left.double_clicked() {
+        if cell.response.left.double_clicked() || cell.inner.left.double_clicked() {
             record
                 .stage
                 .out
@@ -761,13 +766,15 @@ impl GhostRow<'_> {
                     .left
                     .clicked()
                 {
-                    record.stage.out.extend_graph(
+                    let mut plan = Plan::default();
+                    plan.graph(
                         graph,
                         [
                             GraphIntent::set_input(target.port(), binding),
                             GraphIntent::set_input(input, None),
                         ],
                     );
+                    record.stage.out.push_plan(graph, plan);
                 }
             }
             if MenuItem::new("Clear").show(ui).left.clicked() {
@@ -807,7 +814,7 @@ fn kept_value(ui: &mut Ui, theme: &Theme, value: &ConstValue) {
         color: color::wash(theme.port.label, GHOST_INK, theme.card.fill),
         ..ui.theme().text
     };
-    Text::new(fmt!(ui, "kept {}", value.value_text()))
+    Text::new(fmt!(ui, "kept {value}"))
         .style(&style)
         .text_wrap(TextWrap::Ellipsis)
         .show(ui);

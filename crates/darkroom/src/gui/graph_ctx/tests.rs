@@ -463,7 +463,7 @@ fn run_results_read_through_the_instance_a_pane_shows() {
     use palantir::Display;
     use scenarium::{
         Compound, CompoundId, GraphId, Interface, InvokeError, NodeExecStatus, NodeStatus,
-        RamUsage, RunError, RunSummary,
+        RunError, RunSummary,
     };
 
     use crate::core::document::internals::insert_compound;
@@ -479,7 +479,7 @@ fn run_results_read_through_the_instance_a_pane_shows() {
     let row = |instance, status| NodeStatus {
         program_id: ProgramId::of(InstancePath::new(&[instance]), inside),
         status: Some(status),
-        ram: RamUsage::default(),
+        ram_bytes: 0,
     };
     fixture.run_state.complete(RunSummary {
         nodes: vec![

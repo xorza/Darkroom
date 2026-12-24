@@ -8,7 +8,7 @@ use rayon::prelude::*;
 
 use crate::bit_buffer2::BitBuffer2;
 use crate::star_detection::labeling::component_data::ComponentData;
-use crate::star_detection::labeling::run::{Run, RunJoin};
+use crate::star_detection::labeling::run::{Run, RunJoin, StripEdge};
 use crate::star_detection::labeling::union_find::UnionFind;
 use crate::star_detection::labeling::{LabelMap, LabelRun, run};
 use crate::star_detection::star_detection_config::extraction_config::Connectivity;
@@ -19,17 +19,17 @@ use glam::USizeVec2;
 const MIN_ROWS_PER_STRIP: usize = 64;
 
 /// RLE-based connected-component labeling: strip the mask into horizontal bands, label each in
-/// parallel against one shared union-find, stitch the labels across the band boundaries, then
+/// parallel in sets of its own, append those and stitch them across the band boundaries, then
 /// gather each component's runs, and its box and area from them. Components are numbered in
-/// raster order of their first pixel, whatever the strips.
+/// raster order of their first pixel, whatever the strips: that pixel's run starts the component's
+/// least label.
 ///
 /// Every buffer lives here and is refilled, so a frame after the first allocates nothing.
 #[derive(Debug, Default)]
 pub(crate) struct Labeler {
-    union_find: UnionFind,
     strips: Vec<Strip>,
-    /// Provisional label → final label; see [`UnionFind::build_label_map`].
-    mapping: Vec<u32>,
+    /// The strips' sets, one after another and stitched.
+    union_find: UnionFind,
     /// The last mask's components, refilled by the next.
     map: LabelMap,
 }
@@ -37,6 +37,10 @@ pub(crate) struct Labeler {
 /// One horizontal band of the mask and the runs found in it.
 #[derive(Debug, Default)]
 struct Strip {
+    /// The sets of the band's own labels.
+    union_find: UnionFind,
+    /// What the band's labels are moved by in [`Labeler::union_find`].
+    first_label: u32,
     /// Every run in the band, with its row.
     runs: Vec<(u32, Run)>,
     /// Runs of the band's first row, for stitching to the band above.
@@ -70,9 +74,8 @@ impl Labeler {
         let height = mask.size().height;
 
         let Self {
-            union_find,
             strips,
-            mapping,
+            union_find,
             map,
         } = self;
         map.size = mask.size();
@@ -98,36 +101,32 @@ impl Labeler {
             strip_idx * rows_per_strip..end
         };
 
-        // Each run of a row takes one provisional label, and a strip holds whole rows.
-        union_find.reset(mask.count_runs());
         if strips.len() < strip_count {
             strips.resize_with(strip_count, Strip::default);
         }
         let strips = &mut strips[..strip_count];
-        let join = RunJoin {
-            union_find,
-            connectivity,
-        };
-
         par::iter_mut(strips)
             .enumerate()
             .for_each(|(strip_idx, strip)| {
-                strip.label_rows(mask, strip_rows(strip_idx), join);
+                strip.label_rows(mask, strip_rows(strip_idx), connectivity);
             });
 
-        for pair in strips.windows(2) {
-            join.stitch(&pair[0].last_row_runs, &pair[1].first_row_runs);
+        union_find.clear();
+        for strip in strips.iter_mut() {
+            strip.first_label = union_find.append(&strip.union_find);
         }
-
-        let count = union_find.build_label_map(
-            strips
-                .iter()
-                .flat_map(|strip| strip.runs.iter().map(|&(_, run)| run.label)),
-            mapping,
-        );
+        let mut join = RunJoin {
+            union_find,
+            connectivity,
+        };
+        for pair in strips.windows(2) {
+            join.stitch(pair[0].last_row(), pair[1].first_row());
+        }
+        let count = union_find.number();
         if count == 0 {
             return map;
         }
+        let numbers = union_find.numbers();
 
         // Each component's runs counted, its slice placed after the ones before it, then filled
         // in the strips' raster order, which each slice keeps.
@@ -141,7 +140,7 @@ impl Labeler {
         run_starts.resize(count + 1, 0);
         for strip in strips.iter() {
             for &(y, run) in &strip.runs {
-                let label = mapping[run.label as usize];
+                let label = numbers[(strip.first_label + run.label) as usize];
                 let component = &mut components[label as usize - 1];
                 component.label = label;
                 component
@@ -164,7 +163,7 @@ impl Labeler {
         let mut placed = 0;
         for strip in strips.iter() {
             for &(y, run) in &strip.runs {
-                let idx = mapping[run.label as usize] as usize - 1;
+                let idx = numbers[(strip.first_label + run.label) as usize] as usize - 1;
                 runs[cursor[idx] as usize] = LabelRun {
                     y,
                     start: run.start,
@@ -183,20 +182,41 @@ impl Labeler {
 }
 
 impl Strip {
+    fn first_row(&self) -> StripEdge<'_> {
+        StripEdge {
+            runs: &self.first_row_runs,
+            first_label: self.first_label,
+        }
+    }
+
+    fn last_row(&self) -> StripEdge<'_> {
+        StripEdge {
+            runs: &self.last_row_runs,
+            first_label: self.first_label,
+        }
+    }
+
     /// Find the runs of `rows` of `mask`, joining each to the runs of the row above it.
-    fn label_rows(&mut self, mask: &BitBuffer2, rows: Range<usize>, join: RunJoin<'_>) {
+    fn label_rows(&mut self, mask: &BitBuffer2, rows: Range<usize>, connectivity: Connectivity) {
         let Self {
+            union_find,
+            first_label: _,
             runs,
             first_row_runs,
             last_row_runs,
             prev_runs,
             cur_runs,
         } = self;
+        union_find.clear();
         runs.clear();
         first_row_runs.clear();
         last_row_runs.clear();
         prev_runs.clear();
 
+        let mut join = RunJoin {
+            union_find,
+            connectivity,
+        };
         let first = rows.start;
         let last = rows.end - 1;
         for y in rows {

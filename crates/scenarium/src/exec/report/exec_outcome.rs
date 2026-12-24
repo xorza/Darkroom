@@ -1,6 +1,5 @@
 //! [`ExecOutcome`]: what a completed run hands back.
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::report::armed_event::ArmedEvent;
 use crate::exec::report::node_status::NodeStatus;
 use crate::runtime::log_entry::LogEntry;
@@ -14,7 +13,7 @@ pub(crate) struct ExecOutcome {
     pub(crate) armed_events: Vec<ArmedEvent>,
     pub(crate) logs: Vec<LogEntry>,
     pub(crate) cancelled: bool,
-    pub(crate) cache_ram: RamUsage,
+    pub(crate) cache_ram_bytes: usize,
 }
 
 impl ExecOutcome {
@@ -24,7 +23,7 @@ impl ExecOutcome {
         self.armed_events.clear();
         self.logs.clear();
         self.cancelled = false;
-        self.cache_ram = RamUsage::default();
+        self.cache_ram_bytes = 0;
     }
 }
 

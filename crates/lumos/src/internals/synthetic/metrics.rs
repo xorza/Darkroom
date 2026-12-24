@@ -1,5 +1,5 @@
 //! Quantitative graders for synthetic-recovery tests: detection completeness and reliability,
-//! astrometric error, rejection precision/recall and noise statistics, as bounds checkable on
+//! rejection precision/recall and noise statistics, as bounds checkable on
 //! paper.
 
 use common::Libm;
@@ -94,19 +94,6 @@ pub(crate) fn score_detection(
         truth_count: truth.len(),
         recovered_count: recovered.len(),
     }
-}
-
-/// RMS positional error (pixels) over matched pairs; `INFINITY` if nothing matches.
-pub(crate) fn astrometric_rms(truth: &[DVec2], recovered: &[DVec2], max_dist: f64) -> f64 {
-    let pairs = match_catalogs(truth, recovered, max_dist);
-    if pairs.is_empty() {
-        return f64::INFINITY;
-    }
-    let sum_sq: f64 = pairs
-        .iter()
-        .map(|&(ti, ri)| truth[ti].distance_squared(recovered[ri]))
-        .sum();
-    (sum_sq / pairs.len() as f64).sqrt()
 }
 
 /// Precision/recall of a rejection mask against the injected outliers, both sets of opaque
@@ -222,15 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn astrometric_rms_exact() {
-        // distances 0.5 and 0 → rms = sqrt((0.25+0)/2) = 0.35355.
-        let truth = [DVec2::new(0.0, 0.0), DVec2::new(20.0, 0.0)];
-        let recovered = [DVec2::new(0.3, 0.4), DVec2::new(20.0, 0.0)];
-        let rms = astrometric_rms(&truth, &recovered, 2.0);
-        assert!((rms - (0.125f64).sqrt()).abs() < 1e-12, "rms {rms}");
-    }
-
-    #[test]
     fn rejection_precision_recall_exact() {
         // injected {1,2,3}, rejected {2,3,4}: tp=2, fp=1, fn=1.
         let s = score_rejection(&[2, 3, 4], &[1, 2, 3]);
@@ -260,11 +238,6 @@ mod tests {
         let s = score_detection(&some, &none, 2.0);
         assert_eq!(s.reliability(), 1.0);
         assert_eq!(s.completeness(), 0.0);
-        // No in-radius match → infinite RMS.
-        assert_eq!(
-            astrometric_rms(&some, &[DVec2::new(99.0, 99.0)], 2.0),
-            f64::INFINITY
-        );
         // Empty rejection sets → precision and recall both 1.0.
         let r = score_rejection(&[], &[]);
         assert_eq!((r.precision, r.recall), (1.0, 1.0));

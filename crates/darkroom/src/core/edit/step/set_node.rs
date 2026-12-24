@@ -162,12 +162,13 @@ impl SetNode {
         }
     }
 
-    /// The graph inputs a removal's node fed, which its removal leaves unbound;
-    /// none for an insertion.
+    /// The inputs a removal's node fed, by a wire or a ghost of one, which its removal leaves
+    /// unbound; none for an insertion.
     pub(crate) fn fed_inputs(&self) -> impl Iterator<Item = InputPort> + '_ {
         let node_id = self.entry.node_id();
         self.entry
             .wires()
+            .chain(self.entry.ghost_wires())
             .filter(move |_| self.edit == EntryEdit::Removal)
             .filter_map(move |wire| match wire {
                 WireKey::Data(DataWire { output, input }) if output.node_id == node_id => {

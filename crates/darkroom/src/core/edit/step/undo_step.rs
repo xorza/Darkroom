@@ -9,7 +9,8 @@ use scenarium::GraphId;
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::document::touched::Touched;
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::Direction;
 use crate::core::edit::step::graph_step::GraphStep;
 use crate::core::edit::step::set_compound::SetCompound;

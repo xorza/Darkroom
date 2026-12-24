@@ -1,8 +1,8 @@
 //! Blend packed channels in parallel, selecting `src` for RGBA alpha lanes so they use `Normal`.
 //!
 //! Match [`Sample::to_unit`] by dividing. Reciprocal multiplication differs for 126 byte values.
-//! Round the alpha products and sum separately. Exact `div_scale` measured 1.00–1.16× slower on a
-//! mobile AMD CPU because division overlaps the other arithmetic here.
+//! Round the alpha products and sum separately. Exact `Isa::div_full_scale` measured
+//! 1.00–1.16× slower on a mobile AMD CPU because division overlaps the other arithmetic here.
 
 use simd::{
     F32_LANES, F32x8, I32_LANES, I32x8, Isa, Kernel, Mask8, U8_LANES, U8x32, U16_LANES, U16x16,
@@ -17,8 +17,7 @@ pub(super) struct BlendRow<'a, T> {
     pub(super) params: Blend,
     pub(super) alpha: Alpha,
     pub(super) src: &'a [T],
-    pub(super) dst: &'a [T],
-    pub(super) out: &'a mut [T],
+    pub(super) dst: &'a mut [T],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,19 +28,12 @@ pub(super) enum Alpha {
 }
 
 impl<'a, T: Sample> BlendRow<'a, T> {
-    pub(super) fn new(
-        params: Blend,
-        alpha: Alpha,
-        src: &'a [u8],
-        dst: &'a [u8],
-        out: &'a mut [u8],
-    ) -> Self {
+    pub(super) fn new(params: Blend, alpha: Alpha, src: &'a [u8], dst: &'a mut [u8]) -> Self {
         Self {
             params,
             alpha,
             src: bytemuck::cast_slice(src),
-            dst: bytemuck::cast_slice(dst),
-            out: bytemuck::cast_slice_mut(out),
+            dst: bytemuck::cast_slice_mut(dst),
         }
     }
 }
@@ -52,14 +44,14 @@ impl Kernel for BlendRow<'_, u8> {
     #[inline(always)]
     fn run<S: Isa>(self, isa: S) {
         let splat = Splat::new(isa, self.params, self.alpha, u8::FULL_SCALE_F32);
-        row_groups::zip::<u8, U8_LANES>(self.src, self.dst, self.out, |src, dst, out| {
+        row_groups::zip_in_place::<u8, U8_LANES>(self.src, self.dst, |src, dst| {
             let (src, _) = src.as_chunks::<I32_LANES>();
-            let (dst, _) = dst.as_chunks::<I32_LANES>();
-            let i0 = splat.blend_octets(isa, src[0], dst[0]);
-            let i1 = splat.blend_octets(isa, src[1], dst[1]);
-            let i2 = splat.blend_octets(isa, src[2], dst[2]);
-            let i3 = splat.blend_octets(isa, src[3], dst[3]);
-            isa.narrow_i32_to_u8([i0, i1, i2, i3]).store(out);
+            let (dst_octets, _) = dst.as_chunks::<I32_LANES>();
+            let i0 = splat.blend_octets(isa, src[0], dst_octets[0]);
+            let i1 = splat.blend_octets(isa, src[1], dst_octets[1]);
+            let i2 = splat.blend_octets(isa, src[2], dst_octets[2]);
+            let i3 = splat.blend_octets(isa, src[3], dst_octets[3]);
+            isa.narrow_i32_to_u8([i0, i1, i2, i3]).store(dst);
         });
     }
 }
@@ -70,13 +62,12 @@ impl Kernel for BlendRow<'_, u16> {
     #[inline(always)]
     fn run<S: Isa>(self, isa: S) {
         let splat = Splat::new(isa, self.params, self.alpha, u16::FULL_SCALE_F32);
-        row_groups::zip::<u16, U16_LANES>(self.src, self.dst, self.out, |src, dst, out| {
-            let (src, dst) = (isa.load_u16(src).widen(), isa.load_u16(dst).widen());
+        row_groups::zip_in_place::<u16, U16_LANES>(self.src, self.dst, |src, dst| {
+            let (s, d) = (isa.load_u16(src).widen(), isa.load_u16(dst).widen());
             let scale = splat.full_scale;
-            let low = splat.blend_rounded(isa, src.low.to_f32() / scale, dst.low.to_f32() / scale);
-            let high =
-                splat.blend_rounded(isa, src.high.to_f32() / scale, dst.high.to_f32() / scale);
-            low.narrow_u16(high).store(out);
+            let low = splat.blend_rounded(isa, s.low.to_f32() / scale, d.low.to_f32() / scale);
+            let high = splat.blend_rounded(isa, s.high.to_f32() / scale, d.high.to_f32() / scale);
+            low.narrow_u16(high).store(dst);
         });
     }
 }
@@ -89,8 +80,8 @@ impl Kernel for BlendRow<'_, f32> {
     #[inline(always)]
     fn run<S: Isa>(self, isa: S) {
         let splat = Splat::new(isa, self.params, self.alpha, f32::FULL_SCALE_F32);
-        row_groups::zip::<f32, F32_LANES>(self.src, self.dst, self.out, |src, dst, out| {
-            splat.blend(isa.load_f32(src), isa.load_f32(dst)).store(out);
+        row_groups::zip_in_place::<f32, F32_LANES>(self.src, self.dst, |src, dst| {
+            splat.blend(isa.load_f32(src), isa.load_f32(dst)).store(dst);
         });
     }
 }
@@ -108,7 +99,8 @@ struct Splat<F: F32x8> {
     full_scale: F,
     /// Lanes 3 and 7 in an RGBA row, the alpha channel of each pixel; none in another.
     alpha_lanes: F::Mask,
-    /// The clamp's ends of `[0, 1]`, `∓∞` in an alpha lane, which no clamp holds.
+    /// The clamp's ends of `[0, 1]`, `∓∞` in an alpha lane, which no clamp holds. `high` is so
+    /// positive in every lane, as [`F32x8::min_positive`] asks.
     low: F,
     high: F,
 }
@@ -179,6 +171,6 @@ impl<F: F32x8> Splat<F> {
         };
         let blended = self.alpha_lanes.select(src, blended);
         let mixed = blended * self.alpha + dst * self.one_minus_alpha;
-        self.low.max(mixed).min(self.high)
+        self.low.max(mixed).min_positive(self.high)
     }
 }

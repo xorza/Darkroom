@@ -11,11 +11,11 @@ use crate::image::flat_gain::FlatGain;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::internals::images::mono_image;
-use crate::registration::distortion::sip::SipModel;
+use crate::registration::distortion::sip::SipPolynomial;
 use crate::registration::distortion::sip::sip_order::SipOrder;
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::transform::Transform;
@@ -281,31 +281,23 @@ fn warp_into_overwrites_dirty_buffers_completely() {
                     let fresh = params.warp(image, transform);
 
                     let mut sentinel = WarpResult::new(desc);
-                    for plane in sentinel.image.planes_mut() {
+                    for plane in sentinel.image.planes_mut(Edit::KeepsScale) {
                         plane.pixels_mut().fill(f32::NAN);
                     }
                     sentinel.coverage.pixels_mut().fill(f32::NAN);
                     sentinel.confidence.pixels_mut().fill(f32::NAN);
-                    sentinel.warp_into(
-                        &SourceImage::of(image),
-                        Warp { transform, params },
-                        &scratch,
-                    );
+                    sentinel.warp_into(image, Warp { transform, params }, &scratch);
 
                     let mut reused = WarpResult::new(desc);
                     reused.warp_into(
-                        &SourceImage::of(&prev),
+                        &prev,
                         Warp {
                             transform: &transforms[0],
                             params,
                         },
                         &scratch,
                     );
-                    reused.warp_into(
-                        &SourceImage::of(image),
-                        Warp { transform, params },
-                        &scratch,
-                    );
+                    reused.warp_into(image, Warp { transform, params }, &scratch);
 
                     for buffers in [&sentinel, &reused] {
                         for channel in 0..channels {
@@ -349,20 +341,10 @@ fn an_origin_moves_the_output_by_whole_pixels() {
         _ => QualityFlags::default(),
     }));
     let similarity = Transform::similarity(DVec2::new(0.5, -1.25), 0.05, 0.95);
-    let bent: Vec<DVec2> = (0..size.pixel_count())
-        .map(|idx| size.point_of(idx).as_dvec2())
-        .collect();
-    let sip = SipModel {
-        order: SipOrder::Two,
-        origin: DVec2::new(10.0, 7.0),
-    }
-    .fitted_under(
-        &similarity,
-        &bent,
-        &bent
-            .iter()
-            .map(|&p| similarity.apply(p + DVec2::new(1e-3 * p.x * p.y, 0.0)))
-            .collect::<Vec<_>>(),
+    let sip = SipPolynomial::of_terms(
+        DVec2::new(10.0, 7.0),
+        SipOrder::Two,
+        &[((1, 1), DVec2::new(1e-3, 0.0))],
     );
     let transforms = [
         WarpTransform::from(similarity),
@@ -376,7 +358,7 @@ fn an_origin_moves_the_output_by_whole_pixels() {
         let plain = params.warp(&image, &transform);
         let mut moved = WarpResult::new(PlanarDesc::new(output, ChannelLayout::Mono));
         moved.warp_into(
-            &SourceImage::of(&image),
+            &image,
             Warp {
                 transform: &transform.onto(origin),
                 params,

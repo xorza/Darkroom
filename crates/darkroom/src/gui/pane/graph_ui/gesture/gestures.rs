@@ -3,19 +3,20 @@
 use std::mem;
 
 use palantir::{EditableLabel, Key, Modifiers, PointerAction, PointerButton, PointerEdge, Ui};
-use scenarium::{GraphId, Node, NodeId};
+use scenarium::{Node, NodeId};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::gui::frame::stage::Stage;
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, CanvasInput, Escape};
+use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, CanvasInput, Escape, EscapeScope};
 use crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi;
 use crate::gui::pane::graph_ui::gesture::group_drag::{self, GroupDrag};
-use crate::gui::pane::graph_ui::gesture::new_node_ui::NewNodeUi;
+use crate::gui::pane::graph_ui::gesture::new_node_ui::{NewNodeUi, Purpose};
 use crate::gui::pane::graph_ui::gesture::node_menu_ui::NodeMenuUi;
 use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture;
 use crate::gui::pane::graph_ui::gesture::preview_drag;
@@ -25,6 +26,7 @@ use crate::gui::pane::graph_ui::gesture::tie_ui::TieUi;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_menu_ui::TieMenuUi;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{self, TieWidgets};
 use crate::gui::pane::graph_ui::gesture::wire_ui::WireUi;
+use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 use crate::gui::pane::graph_ui::wid;
 
@@ -48,7 +50,7 @@ pub(crate) struct Gestures {
     pub(crate) tie_ui: TieUi,
     pub(crate) tie_widgets: TieWidgets,
     pub(crate) tie_menu: TieMenuUi,
-    /// The camera's input in flight: a pan drag's latch and the run of wheel or pinch input.
+    /// A pan drag's latch.
     pub(crate) camera: CameraGesture,
     /// The frame's edges, kept so each frame reuses the capacity: at most three a button.
     actions: Vec<PointerAction>,
@@ -115,21 +117,37 @@ impl Gestures {
             || camera.in_flight()
     }
 
+    /// The item whose widget holds the pointer for the gesture in flight, of which there is at most
+    /// one. The canvas records it wherever the camera goes: palantir ends the press of a widget
+    /// that left the cascade, which every gesture reads as its release.
+    pub(crate) fn held_item(&self) -> Option<ItemId> {
+        self.wire_ui
+            .held_node()
+            .or_else(|| self.subscription_ui.held_node())
+            .map(ItemId::Node)
+            .or_else(|| self.group_drag.held_by())
+            .or_else(|| self.tie_widgets.held_tie().map(ItemId::Tie))
+    }
+
     /// What this frame's input means on the canvas, read once ahead of every controller. Esc
     /// cancels what is in flight whatever the modifiers: Ctrl still held from a spawn drag's chord
-    /// must not swallow the cancel. Deselect is plain Esc alone. Both read every frame, so each
-    /// stays watched.
-    pub(crate) fn read_input(&self, ui: &mut Ui, graph: GraphId) -> CanvasInput {
+    /// must not swallow the cancel. Deselect is plain Esc alone, with nothing in flight in any
+    /// pane, and in the active graph alone. Both read every frame, so each stays watched.
+    pub(crate) fn read_input(
+        &self,
+        ui: &mut Ui,
+        graph_ctx: GraphCtx<'_>,
+        scope: EscapeScope,
+    ) -> CanvasInput {
         let cancel = ui.key_pressed(Key::Escape);
         let plain = ui.shortcut_pressed(Key::Escape);
-        let escape = if self.in_flight() && cancel {
-            Escape::Cancels
-        } else if plain {
-            Escape::Deselects
-        } else {
-            Escape::Unpressed
+        let active = graph_ctx.graph() == graph_ctx.document().active;
+        let escape = match scope {
+            EscapeScope::Gestures if cancel && self.in_flight() => Escape::Cancels,
+            EscapeScope::Selection if plain && active => Escape::Deselects,
+            EscapeScope::Gestures | EscapeScope::Selection => Escape::Unpressed,
         };
-        let canvas = ui.response_for(canvas::outer_wid(graph));
+        let canvas = ui.response_for(canvas::outer_wid(graph_ctx.graph()));
         CanvasInput {
             gesture: CanvasGesture::classify(&canvas, ui.modifiers()),
             escape,
@@ -137,19 +155,24 @@ impl Gestures {
     }
 
     pub(crate) fn before_geometry(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
-        self.camera.input(ui, stage);
         self.group_drag.input(ui, stage);
         self.tie_widgets.input(ui, stage);
     }
 
-    pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    /// `ties` is the layout the last record drew, whose targets this frame's presses landed on.
+    pub(crate) fn input(
+        &mut self,
+        ui: &mut Ui,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+        ties: &TieLayout,
+    ) {
         // Both port-drag claimants sit after the rebuild so they read this frame's drag edges and
         // centers; `preview_drag::modifier_held` keeps them disjoint.
         if !self.group_drag.in_flight()
             && let Some(start) = preview_drag::start(ui, stage.ctx)
         {
             self.group_drag
-                .latch(start, stage.ctx.graph_ctx().graph(), ui, stage.out);
+                .latch(start, stage.ctx.graph_ctx(), ui, stage.out);
         }
         let dropped = self.wire_ui.input(ui, stage);
         // Subscription wires latch and commit here; an emitter glyph and a data port can't both
@@ -158,29 +181,39 @@ impl Gestures {
         self.selection_ui.input(ui, stage);
         self.breaker_ui.input(ui, stage);
         self.tie_ui.input(ui, stage);
-        self.new_node_ui.open(ui, stage.ctx, dropped);
+        let added = stage.ctx.gesture() == Some(CanvasGesture::NewNode);
+        if let Some(purpose) = dropped
+            .map(Purpose::Wire)
+            .or_else(|| added.then_some(Purpose::Add))
+        {
+            self.new_node_ui.open(ui, stage.ctx.graph_ctx(), purpose);
+        }
 
         let mut actions = mem::take(&mut self.actions);
         actions.clear();
         actions.extend(ui.pointer_actions());
         for &action in &actions {
-            self.act_on(ui, action, stage);
+            self.act_on(ui, action, stage, ties);
         }
         self.actions = actions;
     }
 
     /// Acts on `action` when it is the canvas's: a click on the bare canvas, and a click or a
     /// drag's latch on a node's handle, a tie or its knob.
-    fn act_on(&mut self, ui: &mut Ui, action: PointerAction, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    fn act_on(
+        &mut self,
+        ui: &mut Ui,
+        action: PointerAction,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+        ties: &TieLayout,
+    ) {
         let (graph, view) = (stage.ctx.graph_ctx().graph(), stage.ctx.graph_ctx().view());
         if action.id == canvas::outer_wid(graph) {
             deselect_on_click(action, stage);
             return;
         }
-        if let Some(&tie) = view
-            .ties
-            .keys()
-            .find(|&&tie| wid::tie_body(graph, tie) == action.id)
+        if let Some(tie) = tie_widget::pressed_tie(ties, graph, action.id)
+            && view.ties.contains_key(&tie)
         {
             self.act_on_tie(ui, tie, action, stage);
             return;
@@ -190,7 +223,7 @@ impl Gestures {
             .keys()
             .find(|&&tie| wid::tie_knob(graph, tie) == action.id)
         {
-            self.tie_widgets.act_on_knob(tie, action, stage);
+            self.tie_widgets.act_on_knob(ui, tie, action, stage);
             return;
         }
         let handles =
@@ -246,8 +279,7 @@ impl Gestures {
                     .node(node)
                     .expect("the placements list the context's own nodes");
                 let start = group_drag::node_grab(node, action.id);
-                self.group_drag
-                    .latch(start, stage.ctx.graph_ctx().graph(), ui, stage.out);
+                self.group_drag.latch(start, graph_ctx, ui, stage.out);
             }
             _ => {}
         }
@@ -276,9 +308,8 @@ impl Gestures {
                     .extend_graph(stage.ctx.graph_ctx().graph(), opened);
             }
             (PointerEdge::DragStarted, PointerButton::Left) => {
-                let start = tie_widget::grab(graph_ctx, tie);
-                self.group_drag
-                    .latch(start, stage.ctx.graph_ctx().graph(), ui, stage.out);
+                let start = tie_widget::grab(graph_ctx, tie, action.id);
+                self.group_drag.latch(start, graph_ctx, ui, stage.out);
             }
             _ => {}
         }
@@ -296,5 +327,136 @@ fn deselect_on_click(action: PointerAction, stage: &mut Stage<'_, CanvasCtx<'_>>
             stage.ctx.graph_ctx().graph(),
             GraphIntent::clear_selection(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use glam::Vec2;
+    use palantir::{Modifiers, PointerButton, WidgetId};
+    use scenarium::{EventPort, GraphId, InputPort, NodeId, OutputPort, PortId};
+
+    use crate::core::document::internals::DocumentFixture;
+    use crate::core::document::item_id::ItemId;
+    use crate::core::document::tie::TieId;
+    use crate::core::preview_sink::{self, PreviewSink};
+    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::wid;
+    use crate::gui::port_ref::PortRef;
+
+    /// A wire from `node` through a selected `tie`, and a preview func to spawn.
+    struct Held {
+        h: CanvasHarness,
+        node: NodeId,
+        tie: TieId,
+    }
+
+    struct Case {
+        what: &'static str,
+        modifiers: Modifiers,
+        handle: fn(&Held) -> WidgetId,
+        in_flight: fn(&CanvasHarness) -> bool,
+    }
+
+    fn fixture() -> Held {
+        let mut fixture = DocumentFixture::default();
+        fixture
+            .library
+            .add(preview_sink::func(Arc::<PreviewSink>::default()));
+        let node = fixture.node_at(Vec2::new(40.0, 200.0));
+        let to = fixture.node_at(Vec2::new(700.0, 200.0));
+        let wire = fixture.wire(
+            OutputPort::new(node, PortId::new(1)),
+            InputPort::new(to, PortId::new(1)),
+        );
+        let tie = fixture.tie(Vec2::new(470.0, 450.0), [wire]);
+        fixture.document.main_view.selected.insert(ItemId::Tie(tie));
+        let mut h = CanvasHarness::new(fixture);
+        h.prime(3);
+        Held { h, node, tie }
+    }
+
+    /// A gesture goes on while the camera carries the item that holds it out of view: the item
+    /// stays recorded, so its press is not ended under the pointer.
+    #[test]
+    fn a_gesture_outlives_the_cull_of_the_item_that_holds_it() {
+        let cases = [
+            Case {
+                what: "wire",
+                modifiers: Modifiers::NONE,
+                handle: |held| {
+                    wid::port_circle(GraphId::Main, PortRef::output(held.node, PortId::new(1)))
+                },
+                in_flight: |h| h.graph_ui.gestures.wire_ui.in_flight(),
+            },
+            Case {
+                what: "event wire",
+                modifiers: Modifiers::NONE,
+                handle: |held| {
+                    wid::event_glyph(GraphId::Main, EventPort::new(held.node, PortId::new(1)))
+                },
+                in_flight: |h| h.graph_ui.gestures.subscription_ui.in_flight(),
+            },
+            Case {
+                what: "node",
+                modifiers: Modifiers::NONE,
+                handle: |held| wid::footer(GraphId::Main, held.node),
+                in_flight: |h| h.graph_ui.gestures.group_drag.in_flight(),
+            },
+            Case {
+                what: "preview",
+                modifiers: Modifiers::CTRL,
+                handle: |held| {
+                    wid::port_circle(GraphId::Main, PortRef::output(held.node, PortId::new(1)))
+                },
+                in_flight: |h| h.graph_ui.gestures.group_drag.in_flight(),
+            },
+            Case {
+                what: "tie",
+                modifiers: Modifiers::NONE,
+                handle: |held| wid::tie_tile(GraphId::Main, held.tie, 0),
+                in_flight: |h| h.graph_ui.gestures.group_drag.in_flight(),
+            },
+            Case {
+                what: "knob",
+                modifiers: Modifiers::NONE,
+                handle: |held| wid::tie_knob(GraphId::Main, held.tie),
+                in_flight: |h| h.graph_ui.gestures.tie_widgets.in_flight(),
+            },
+        ];
+        for Case {
+            what,
+            modifiers,
+            handle,
+            in_flight,
+        } in cases
+        {
+            let mut held = fixture();
+            let handle = handle(&held);
+            let h = &mut held.h;
+            let from = h.ui.rect(handle).expect("the handle shows").center();
+            h.ui.hold_modifiers(modifiers);
+            h.ui.press(from, PointerButton::Left);
+            h.frame_applied();
+            h.ui.drag_to(from + Vec2::new(40.0, 0.0));
+            h.frame_applied();
+            assert!(in_flight(h), "{what} latches");
+            h.document_mut().main_view.viewport.pan = Vec2::new(-5000.0, -5000.0);
+            for _ in 0..3 {
+                h.frame_applied();
+                assert!(in_flight(h), "{what} goes on");
+                assert!(!h.graph_ui.gestures.new_node_ui.in_flight(), "{what}");
+            }
+            h.ui.release(PointerButton::Left);
+            h.frame_applied();
+            assert!(!in_flight(h), "{what} ends on the release");
+            assert_eq!(
+                h.graph_ui.gestures.new_node_ui.in_flight(),
+                what == "wire",
+                "a wire let go over bare canvas opens the palette: {what}"
+            );
+        }
     }
 }

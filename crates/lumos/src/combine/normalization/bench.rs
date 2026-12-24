@@ -4,6 +4,8 @@
 //! `multiplicative` over frames that cover every pixel divides the medians their statistics
 //! already hold, and has no work of its own to measure.
 
+use std::cell::OnceCell;
+
 use common::bench::{Kind, Scale};
 use common::{Buffer2, CancelToken};
 use criterion::{BenchmarkId, Criterion, Throughput};
@@ -23,9 +25,10 @@ pub(crate) fn atomic(c: &mut Criterion) {
     let mut group = Kind::Atomic.group(c, "combine/normalization/frame", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
     let field = Field::Typical;
+    let frames = OnceCell::new();
     group.bench_function(BenchmarkId::new("global", field.name()), |b| {
-        let frames: Vec<StoredFrame> = (0..2)
-            .map(|idx| {
+        let frames: &[StoredFrame; 2] = frames.get_or_init(|| {
+            [0, 1].map(|idx| {
                 let image = field.aligned(FRAME, idx).image;
                 let coverage = Buffer2::from_fn(FRAME, |at| {
                     let outside = at.x >= FRAME.width - DITHER[0] || at.y < DITHER[1];
@@ -38,11 +41,12 @@ pub(crate) fn atomic(c: &mut Criterion) {
                 let stats = Admitted::measure(&image);
                 StoredFrame::from_memory(image, quality, stats)
             })
-            .collect();
+        });
         b.iter(|| {
             NormFit {
-                frames: &frames,
+                frames,
                 reference: 0,
+                domain: None,
                 slots: Slots::new(None, 1),
                 cancel: &CancelToken::never(),
             }

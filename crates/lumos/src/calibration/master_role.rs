@@ -70,10 +70,8 @@ impl MasterRole {
         matches!(self, Self::Flat)
     }
 
-    /// The preset this role's frames stack under, the one role → preset table. Darks, biases and
-    /// flat-darks are a Winsorized mean at any frame count; flats a σ-clipped mean that falls back
-    /// to the median below 8 frames. Each preset carries its own small-frame fallback
-    /// (`Combine::small_n`).
+    /// The preset this role's frames stack under, the one role → preset table. Every role is a
+    /// Winsorized mean, flats after a multiplicative normalization.
     pub const fn stack_config(self) -> StackConfig {
         match self {
             Self::Dark | Self::FlatDark | Self::Bias => StackConfig::bias_or_dark(),

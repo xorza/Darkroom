@@ -4,6 +4,8 @@ use std::fmt;
 
 use syn::{DeriveInput, LitStr};
 
+use crate::words;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Derive {
     Introspect,
@@ -23,7 +25,7 @@ impl fmt::Display for Derive {
 #[derive(Debug)]
 pub(super) struct TypeIdentity {
     pub(super) type_id: LitStr,
-    /// The name a person reads: `name`, else the type's own name in words ([`type_label`]).
+    /// The name a person reads: `name`, else the type's own name in words ([`words::title_case`]).
     pub(super) name: LitStr,
 }
 
@@ -73,29 +75,13 @@ impl TypeIdentity {
             )
         })?;
         let name = name.unwrap_or_else(|| {
-            LitStr::new(&type_label(&input.ident.to_string()), input.ident.span())
+            LitStr::new(
+                &words::title_case(&input.ident.to_string()),
+                input.ident.span(),
+            )
         });
         Ok(Self { type_id, name })
     }
-}
-
-/// Split `PascalCase` into Title Case, keeping acronym runs together (`HTTPServer` → `HTTP
-/// Server`). Use `name` to override mixed-case acronyms like `Hdr`.
-fn type_label(ident: &str) -> String {
-    let chars: Vec<char> = ident.chars().collect();
-    let mut label = String::with_capacity(ident.len() + chars.len() / 2);
-    for (idx, &c) in chars.iter().enumerate() {
-        let starts_word = idx > 0 && c.is_uppercase() && {
-            let prev = chars[idx - 1];
-            let next_lower = chars.get(idx + 1).is_some_and(|next| next.is_lowercase());
-            prev.is_lowercase() || prev.is_ascii_digit() || (prev.is_uppercase() && next_lower)
-        };
-        if starts_word {
-            label.push(' ');
-        }
-        label.push(c);
-    }
-    label
 }
 
 #[cfg(test)]

@@ -18,10 +18,8 @@
 
 use common::Buffer2;
 
-use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::pixel_flags::{DilationScratch, DilationSpec, PixelFlags, Reach};
 use crate::image::flags::quality_flags::QualityFlags;
-use crate::registration::resample::WarpSizes;
 use crate::registration::resample::source_pos::SourcePos;
 use crate::scratch_pool::Shapeless;
 use common::USize2;
@@ -44,18 +42,13 @@ pub(crate) struct FlaggedSources<'a> {
 pub(crate) struct FlagScratch {
     near: Option<Buffer2<u8>>,
     dilation: DilationScratch,
-    /// A plane for the warped flags, kept from a frame that carried none.
-    output: Option<Buffer2<u8>>,
 }
 
 impl FlagScratch {
-    /// The bytes the scratch holds beside a warp of `sizes` on at most `workers`: its source's
-    /// flags grown by the kernel's window, that growth's block ORs, and the plane for the warped
-    /// flags.
-    pub(crate) const fn heap_bytes(sizes: WarpSizes, workers: usize) -> usize {
-        let WarpSizes { source, output } = sizes;
-        (source.pixel_count() + output.pixel_count()) * size_of::<u8>()
-            + DilationScratch::heap_bytes(source, workers)
+    /// The bytes the scratch holds for a `source` on at most `workers`: its flags grown by the
+    /// kernel's window, and that growth's block ORs.
+    pub(crate) const fn heap_bytes(source: USize2, workers: usize) -> usize {
+        source.pixel_count() + DilationScratch::heap_bytes(source, workers)
     }
 
     /// `flags`' sources prepared in this scratch, for windows that read `reach` around their
@@ -78,32 +71,6 @@ impl FlagScratch {
         FlaggedSources {
             flags,
             near: self.near.as_ref().filter(|_| reach.is_some()),
-        }
-    }
-
-    pub(crate) fn keep(&mut self, flags: Option<PixelFlags>) {
-        if let Some(flags) = flags {
-            self.output = Some(flags.into_buffer());
-        }
-    }
-
-    /// A plane for the warped flags of a frame of `size`: the one kept here, or a new one. Every
-    /// pixel is written, so none is cleared.
-    pub(crate) fn output(&mut self, size: USize2) -> Buffer2<u8> {
-        match self.output.take() {
-            Some(plane) if plane.size() == size => plane,
-            _ => Buffer2::new_default(size),
-        }
-    }
-
-    /// The warped flags in `plane`; the plane kept here when it holds none.
-    pub(crate) fn finish(&mut self, plane: Buffer2<u8>) -> Option<PixelFlags> {
-        let counts = FlagCounts::of(plane.pixels());
-        if counts.any() {
-            PixelFlags::from_counted(plane, counts)
-        } else {
-            self.output = Some(plane);
-            None
         }
     }
 }

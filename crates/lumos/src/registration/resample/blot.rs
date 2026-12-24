@@ -9,22 +9,22 @@ use glam::DVec2;
 
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
+use crate::registration::resample::RowScratch;
 use crate::registration::resample::flagged_sources::{FlagScratch, FlaggedSources};
 use crate::registration::resample::frame_sampler::{FrameSampler, RowOutput, SampleMethod};
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::source_pos::SourcePos;
 use crate::registration::resample::warp_config::WarpConfig;
-use crate::registration::resample::{RowScratch, WarpExtent, WarpSizes};
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::registration::warp_transform::inverse_warp::InverseWarp;
-use crate::scratch_pool::Shapeless;
+use crate::scratch_pool::{self, Shapeless};
 
 /// A stack, and where the pixels of one of its frames lie on it. Sampled as a frame is warped by
 /// default, so a pixel here is what the stack says the frame's pixel should hold.
 #[derive(Debug)]
 pub(crate) struct Blot<'a> {
-    image: SourceImage<'a>,
+    image: &'a LinearImage,
     flagged: Option<FlaggedSources<'a>>,
     method: SampleMethod,
     map: ToStack,
@@ -43,9 +43,9 @@ enum ToStack {
 pub(crate) struct BlotScratch(FlagScratch);
 
 impl BlotScratch {
-    /// The bytes a blot of `sizes`, from the stack to a frame, holds here on `workers`.
-    pub(crate) const fn heap_bytes(sizes: WarpSizes, workers: usize) -> usize {
-        FlagScratch::heap_bytes(sizes, workers)
+    /// The bytes a blot from a stack of `source` holds here on `workers`.
+    pub(crate) const fn heap_bytes(source: USize2, workers: usize) -> usize {
+        FlagScratch::heap_bytes(source, workers)
     }
 }
 
@@ -80,9 +80,8 @@ impl<'a> Blot<'a> {
         size: USize2,
         scratch: &'a mut BlotScratch,
     ) -> Self {
-        let image = SourceImage::of(stack);
         let extent = WarpExtent::whole(WarpSizes {
-            source: image.size(),
+            source: stack.size(),
             output: size,
         });
         // The kernel stretches where the frame's pixels are the larger, which the linear part says.
@@ -90,10 +89,10 @@ impl<'a> Blot<'a> {
         let linear = WarpTransform::from(to_stack.compose(&warp.linear().inverse()));
         let method = SampleMethod::for_frame(WarpConfig::default(), &linear, &extent);
         Self {
-            flagged: image
-                .flags
+            flagged: stack
+                .flags()
                 .map(|flags| scratch.0.prepare(flags, method.window_reach())),
-            image,
+            image: stack,
             method,
             map: match warp.sip() {
                 Some(_) => ToStack::Sip(warp.inverse()),
@@ -105,7 +104,7 @@ impl<'a> Blot<'a> {
 
     pub(crate) fn sampler(&self) -> BlotSampler<'_> {
         BlotSampler {
-            sampler: FrameSampler::new(self.method, &self.image, self.flagged.as_ref()),
+            sampler: FrameSampler::new(self.method, self.image, self.flagged.as_ref()),
             map: &self.map,
             extent: &self.extent,
         }
@@ -114,9 +113,9 @@ impl<'a> Blot<'a> {
 
 impl BlotSampler<'_> {
     /// Rows `rows` of the frame, into `out`.
-    pub(crate) fn read(&self, rows: Range<usize>, channels: usize, out: &mut BlotRows) {
+    pub(crate) fn read(&self, rows: Range<usize>, out: &mut BlotRows) {
         let width = self.extent.sizes.output.width;
-        out.fit(rows.clone(), width, channels);
+        out.fit(rows.clone(), width, self.sampler.channel_count());
         for (at, y) in rows.enumerate() {
             match self.map {
                 ToStack::Linear(warp) => out.row.poss.fill(y, warp, self.extent),
@@ -158,10 +157,10 @@ impl BlotRows {
             .iter_mut()
             .chain([&mut self.coverage, &mut self.confidence])
         {
-            fit_exact(plane, pixels, 0.0);
+            scratch_pool::fit_col(plane, pixels);
         }
-        fit_exact(&mut self.flags, pixels, 0);
-        fit_exact(&mut self.points, pixels, DVec2::ZERO);
+        scratch_pool::fit_col(&mut self.flags, pixels);
+        scratch_pool::fit_col(&mut self.points, pixels);
         self.rows = rows;
         self.width = width;
     }
@@ -200,25 +199,21 @@ impl BlotRows {
     }
 }
 
-/// Resize `values` to `len` with no room past it: the runs of a frame's rows differ by the rows at
-/// its edges, and amortized growth would hold twice what [`BlotRows::heap_bytes`] states.
-fn fit_exact<T: Clone>(values: &mut Vec<T>, len: usize, value: T) {
-    values.reserve_exact(len.saturating_sub(values.len()));
-    values.resize(len, value);
-}
-
 #[cfg(test)]
 mod tests {
     use common::{Buffer2, USize2};
     use glam::{DVec2, IVec2};
 
-    use crate::image::flags::pixel_flags::PixelFlags;
+    use crate::image::flags::pixel_flags::{DilationScratch, PixelFlags};
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
     use crate::internals::images::mono_image;
-    use crate::registration::distortion::sip::SipModel;
+    use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosOrder};
+    use crate::registration::distortion::sip::SipPolynomial;
     use crate::registration::distortion::sip::sip_order::SipOrder;
+    use crate::registration::resample::WarpScratch;
     use crate::registration::resample::blot::{Blot, BlotRows, BlotScratch};
+    use crate::registration::resample::warp_extent::WarpSizes;
     use crate::registration::transform::Transform;
     use crate::registration::warp_transform::WarpTransform;
 
@@ -228,7 +223,7 @@ mod tests {
         let mut scratch = BlotScratch::default();
         let blot = Blot::new(stack, warp, SIZE, &mut scratch);
         let mut rows = BlotRows::default();
-        blot.sampler().read(0..SIZE.height, 1, &mut rows);
+        blot.sampler().read(0..SIZE.height, &mut rows);
         rows
     }
 
@@ -281,23 +276,15 @@ mod tests {
         }
 
         let origin = DVec2::new(24.0, 20.0);
-        let grid: Vec<DVec2> = (0..SIZE.pixel_count())
-            .map(|idx| SIZE.point_of(idx).as_dvec2())
-            .collect();
-        let bent: Vec<DVec2> = grid
-            .iter()
-            .map(|&p| {
-                let d = p - origin;
-                p + DVec2::new(1e-3 * d.x * d.x, -1e-3 * d.x * d.y)
-            })
-            .collect();
-        let identity = Transform::identity();
-        let sip = SipModel {
-            order: SipOrder::Two,
+        let bent = SipPolynomial::of_terms(
             origin,
-        }
-        .fitted_under(&identity, &grid, &bent);
-        let warp = WarpTransform::with_sip(identity, sip);
+            SipOrder::Two,
+            &[
+                ((2, 0), DVec2::new(1e-3, 0.0)),
+                ((1, 1), DVec2::new(0.0, -1e-3)),
+            ],
+        );
+        let warp = WarpTransform::with_sip(Transform::identity(), bent);
         let blot = rows(&stack, &warp);
         let inverse = warp.inverse();
         for (x, y) in [(40, 8), (8, 32), (44, 12)] {
@@ -313,6 +300,79 @@ mod tests {
             let read = f64::from(blot.channel(0, y)[x]);
             assert!((read - plane(place)).abs() < 0.1001, "({x}, {y}): {read}");
         }
+    }
+
+    /// A frame turned a quarter against its stack: the warp takes reference (x, y) to frame
+    /// (40 − y, x), so frame (x, y) lies at reference (y, 40 − x), and on a stack of 30 × 24 whose
+    /// first pixel is reference (6, 4) at (y − 6, 36 − x): covered for y in 6..36 and x in 13..=36.
+    /// Taking the stack's origin off before the turn is undone would give (y − 4, 46 − x).
+    #[test]
+    fn a_turned_blot_starts_at_the_stacks_own_origin() {
+        let origin = IVec2::new(6, 4);
+        let plane = |p: DVec2| 10.0 + 2.0 * p.x + 3.0 * p.y;
+        let part = USize2::new(30, 24);
+        let ramp = Buffer2::from_fn(part, |at| plane((at.as_ivec2() + origin).as_dvec2()) as f32);
+        let quarter = Transform::affine([0.0, -1.0, 40.0, 1.0, 0.0, 0.0]);
+        let blot = rows(
+            &mono_image(part, ramp.into_vec()),
+            &WarpTransform::from(quarter).onto(origin),
+        );
+        for y in 0..SIZE.height {
+            for x in 0..SIZE.width {
+                let covered = (13..=36).contains(&x) && (6..36).contains(&y);
+                assert_eq!(blot.coverage(y)[x] > 0.0, covered, "({x}, {y})");
+                if covered {
+                    let place = DVec2::new(y as f64, 40.0 - x as f64);
+                    assert_eq!(blot.points(y)[x], place - origin.as_dvec2(), "({x}, {y})");
+                    assert_eq!(blot.channel(0, y)[x], plane(place) as f32, "({x}, {y})");
+                }
+            }
+        }
+    }
+
+    /// A frame whose pixels are twice a stack's reads it through a kernel stretched by 2, so a
+    /// stack whose columns run 2, 0, 2, 0 reads the 1.0029 that
+    /// `a_halved_nyquist_grating_does_not_alias` derives, where an unstretched one reads 2.
+    #[test]
+    fn a_blot_of_larger_pixels_does_not_alias() {
+        let stack = USize2::new(96, 80);
+        let grating = Buffer2::from_fn(stack, |at| if at.x % 2 == 0 { 2.0 } else { 0.0 });
+        let halving = WarpTransform::from(Transform::similarity(DVec2::ZERO, 0.0, 0.5));
+        let blot = rows(&mono_image(stack, grating.into_vec()), &halving);
+        let lut = LanczosOrder::Three.lut();
+        let entry = |distance: f32| f64::from(lut.at(distance * LANCZOS_LUT_RESOLUTION as f32));
+        let (alternating, total) = (-5i32..=5).fold((0.0, 0.0), |(alternating, total), t| {
+            let weight = entry(t.unsigned_abs() as f32 / 2.0);
+            let sign = if t % 2 == 0 { 1.0 } else { -1.0 };
+            (alternating + sign * weight, total + weight)
+        });
+        let expected = 1.0 + alternating / total;
+        let tolerance = 121.0 * f64::from(f32::EPSILON) * 2.0 * 2.0;
+        // The frame's pixels whose window, ±5 of the stack's about `2x`, lies in it.
+        for y in 3..=37 {
+            for x in 3..=45 {
+                let value = f64::from(blot.channel(0, y)[x]);
+                assert!(
+                    (value - expected).abs() <= tolerance,
+                    "({x}, {y}): {value} against {expected}"
+                );
+            }
+        }
+    }
+
+    /// A blot is priced for what it holds beside its rows: a byte a pixel of the stack for the flags
+    /// grown by the kernel's window, and that growth's own scratch. A warp of the same source holds
+    /// a byte a pixel of its output beside them, for the flags it makes.
+    #[test]
+    fn a_blot_holds_no_plane_of_the_frame() {
+        let (stack, frame) = (USize2::new(300, 200), USize2::new(64, 32));
+        let grown = 300 * 200 + DilationScratch::heap_bytes(stack, 4);
+        assert_eq!(BlotScratch::heap_bytes(stack, 4), grown);
+        let sizes = WarpSizes {
+            source: stack,
+            output: frame,
+        };
+        assert_eq!(WarpScratch::heap_bytes(sizes, 4), grown + 64 * 32);
     }
 
     /// The stack's flags come along: a pixel it measured nothing at covers nothing where the

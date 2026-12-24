@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use common::{CancelToken, is_debug};
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::disk_store::error::PruneError;
 use crate::exec::cache::runtime_cache::RuntimeCache;
@@ -24,6 +23,7 @@ use crate::exec::schedule::RunSchedule;
 use crate::exec::schedule::planner::Planner;
 use crate::exec::seeds::RunSeeds;
 use crate::identity::program_id::ProgramId;
+use crate::runtime::node_step::StepSink;
 
 /// The run-side pipeline container. Compilation happens on the host
 /// ([`Compiler`](crate::exec::compile::Compiler)); the engine only receives ready
@@ -47,8 +47,9 @@ pub(crate) struct ExecEngine {
     /// The runs executed so far; stamps each node a run used so memory pressure drops the least
     /// recently used first.
     runs: u64,
-    /// The memory the process keeps free for everything else: after each run, values kept while
-    /// memory allows are dropped while allocatable memory is under it. Zero keeps them all.
+    /// The memory the process keeps free for everything else: during and after each run, values
+    /// kept while memory allows are dropped while allocatable memory is under it. Zero keeps them
+    /// all.
     ram_headroom: u64,
     /// Where the allocatable memory is read.
     memory: MemoryProbe,
@@ -94,8 +95,13 @@ impl ExecEngine {
 
     /// What the runtime cache's resident values hold right now. The worker reads it after an
     /// install, since reconciling onto a program that dropped nodes frees their values.
-    pub(crate) fn resident_cache_ram(&mut self) -> RamUsage {
+    pub(crate) fn resident_cache_ram(&mut self) -> usize {
         self.cache.measure_resident_ram()
+    }
+
+    /// Send the steps each node reports to `sink`.
+    pub(crate) fn set_step_sink(&mut self, sink: StepSink) {
+        self.executor.set_step_sink(sink);
     }
 
     /// Attach `disk_store`, which owes a [`prune_store`](Self::prune_store).
@@ -182,7 +188,7 @@ impl ExecEngine {
 
         // The resident set is final (post-eviction): total here, per-node left on the cache for
         // the reduction below.
-        outcome.cache_ram = self.cache.measure_resident_ram();
+        outcome.cache_ram_bytes = self.cache.measure_resident_ram();
 
         // Phase 4: reduce the run to one status row per node, last because a row carries the RAM
         // the steps above settled.

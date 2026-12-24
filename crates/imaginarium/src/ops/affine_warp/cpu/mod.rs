@@ -153,10 +153,10 @@ fn apply_typed<T, const N: usize>(
         .for_each(|(y, out_bytes)| {
             let out_row: &mut [T] = bytemuck::cast_slice_mut(out_bytes);
             for x in 0..out_w {
-                let src = map.position(x, y);
+                let point = map.point(x, y);
                 let rgba = match filter {
-                    FilterMode::Nearest => source.nearest::<N>(src),
-                    FilterMode::Bilinear => source.bilinear::<N>(src),
+                    FilterMode::Nearest => source.nearest::<N>(point),
+                    FilterMode::Bilinear => source.bilinear::<N>(point),
                 };
                 write_pixel::<T, N>(&mut out_row[x * N..x * N + N], rgba);
             }

@@ -9,7 +9,6 @@ use palantir::ImageSizeError;
 /// Why a preview value could not become a texture.
 ///
 /// Terminal and stored: an entry keeps its failure rather than retrying every frame that draws it.
-/// once and reported the same way from then on.
 #[derive(Clone, Debug, thiserror::Error)]
 pub(crate) enum DrawablePreviewError {
     /// The node published something that isn't an image, such as a number. Not a fault: the card

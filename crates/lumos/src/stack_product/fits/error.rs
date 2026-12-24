@@ -51,9 +51,10 @@ pub enum ProductError {
     #[error(transparent)]
     Image(#[from] ImageError),
     /// The file reads as FITS, and breaks the product's format.
-    #[error("{}: {refusal}", path.display())]
+    #[error("{}", path.display())]
     Refused {
         path: PathBuf,
+        #[source]
         refusal: ProductRefusal,
     },
 }

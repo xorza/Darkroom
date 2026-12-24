@@ -3,6 +3,7 @@ use common::WorkerPool;
 use crate::calibration::calibration_masters::additive::Additive;
 use crate::calibration::calibration_masters::{CalibrationMasters, MasterParts};
 use crate::calibration::error::CalibrationError;
+use crate::calibration::master_role::MasterRole;
 use crate::calibration::prepared_flat::{MIN_NORMALIZED_FLAT, PreparedFlat};
 use crate::calibration::subtraction;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -13,12 +14,12 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
 fn prepare(flat: CfaImage, bias: Option<&CfaImage>) -> PreparedFlat {
-    PreparedFlat::new(subtraction::without_bias(flat, bias).unwrap()).unwrap()
+    PreparedFlat::new(subtraction::without_bias(MasterRole::Flat, flat, bias).unwrap()).unwrap()
 }
 
 /// Calibrate `light` by `prepared` alone, its saturation taken as flagged.
@@ -163,9 +164,9 @@ fn prepared_flat_is_bit_exact_for_bayer_and_xtrans_with_subtraction() {
 #[test]
 fn preparation_does_not_depend_on_the_thread_count() {
     let size = USize2::new(300, 260);
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     let pixels: Vec<f32> = (0..size.pixel_count())
-        .map(|_| 0.4 + 0.2 * rng.next_f32())
+        .map(|_| 0.4 + 0.2 * rng.unit_f32())
         .collect();
     for cfa_type in [
         CfaType::Mono,

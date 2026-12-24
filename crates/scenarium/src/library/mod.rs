@@ -45,6 +45,7 @@ use crate::data::data_type::{DataType, Strictness};
 use crate::decl::func::Func;
 use crate::decl::ports::error::BindingRejection;
 use crate::decl::ports::{InputDecl, OutputDecl};
+use crate::decl::value_domain::ValueDomain;
 use crate::identity::FuncId;
 use crate::library::func_redirect::FuncRedirect;
 
@@ -145,7 +146,7 @@ impl Library {
         }
     }
 
-    pub fn knows_type(&self, type_ref: TypeRef) -> bool {
+    pub(crate) fn knows_type(&self, type_ref: TypeRef) -> bool {
         match type_ref {
             TypeRef::FileKind(kind) => self.file_kinds.contains_key(&kind),
             TypeRef::Custom(id) => self.custom_types.contains_key(&id),
@@ -154,7 +155,7 @@ impl Library {
     }
 
     /// The name the library registers `type_ref` under.
-    pub fn registered_name(&self, type_ref: TypeRef) -> Option<&str> {
+    pub(crate) fn registered_name(&self, type_ref: TypeRef) -> Option<&str> {
         match type_ref {
             TypeRef::FileKind(kind) => self.file_kind(kind).map(FileKind::name),
             TypeRef::Custom(id) => self.custom_types.get(&id).map(CustomType::name),
@@ -200,20 +201,12 @@ impl Library {
                 );
             }
             for input in func.inputs() {
-                let (DataType::Enum(enum_id), Some(ConstValue::Enum(name)), true) = (
-                    input.data_type,
-                    &input.default_value,
-                    input.domain.variants().is_empty(),
-                ) else {
-                    continue;
-                };
                 assert!(
-                    self.enum_type(enum_id)
-                        .is_some_and(|enum_type| enum_type.has_variant(name)),
-                    "function {:?} input {:?} defaults to {name:?}, which is not a variant of \
-                     its enum",
+                    self.admits_default(input),
+                    "function {:?} input {:?} defaults to {:?}, which is not a variant of its enum",
                     func.name(),
                     input.name,
+                    input.default_value,
                 );
             }
         }
@@ -228,7 +221,7 @@ impl Library {
                 .enum_type(id)?
                 .variants()
                 .first()
-                .map(|first| ConstValue::Enum(first.clone())),
+                .map(|first| ConstValue::Enum(first.name.clone())),
             DataType::Any => Some(ConstValue::String(String::new())),
             data_type => data_type.default_value(),
         }
@@ -236,7 +229,7 @@ impl Library {
 
     /// Whether [`Self::type_default`] is some, answered without building it, for a reader that
     /// asks every frame.
-    pub fn has_type_default(&self, data_type: DataType) -> bool {
+    fn has_type_default(&self, data_type: DataType) -> bool {
         match data_type {
             DataType::Enum(id) => self
                 .enum_type(id)
@@ -246,18 +239,41 @@ impl Library {
         }
     }
 
-    /// The constant `input` starts with: its declared default, else its type's.
+    /// The constant `input` starts with, one its domain admits: its declared default, else a
+    /// picker's first variant, a span's number nearest to 0, or its type's own.
     pub fn default_const(&self, input: &InputDecl) -> Option<ConstValue> {
         input
             .default_value
             .clone()
-            .or_else(|| self.type_default(input.data_type))
+            .or_else(|| input.domain.start(self.type_default(input.data_type)))
     }
 
     /// Whether `input` can hold a constant: [`Self::default_const`] is some, answered without
     /// building it.
     pub fn takes_const(&self, input: &InputDecl) -> bool {
-        input.default_value.is_some() || self.has_type_default(input.data_type)
+        input.default_value.is_some()
+            || match &input.domain {
+                ValueDomain::Any => self.has_type_default(input.data_type),
+                ValueDomain::Variants(variants) => !variants.is_empty(),
+                ValueDomain::Int(_) | ValueDomain::Float(_) => true,
+            }
+    }
+
+    /// Whether `input` may declare the default it holds: none, or one its type and domain take
+    /// exactly, an enum's a registered variant. An enum the library lacks keeps its default, as
+    /// every constant of it is kept.
+    pub fn admits_default(&self, input: &InputDecl) -> bool {
+        input.default_value.as_ref().is_none_or(|value| {
+            input.accepts_const(value, Strictness::Declared, |enum_id, name| {
+                self.has_variant(enum_id, name)
+            })
+        })
+    }
+
+    /// Whether `enum_id` has the variant `name`, as far as the library knows.
+    fn has_variant(&self, enum_id: EnumId, name: &str) -> bool {
+        self.enum_type(enum_id)
+            .is_none_or(|enum_type| enum_type.has_variant(name))
     }
 
     /// Whether an authored `Const` literal `value` may sit on `input`: the `Const` half of
@@ -266,8 +282,7 @@ impl Library {
     /// [`InputDecl::accepts_const`].
     pub(crate) fn const_satisfies(&self, input: &InputDecl, value: &ConstValue) -> bool {
         input.accepts_const(value, Strictness::Authored, |enum_id, name| {
-            self.enum_type(enum_id)
-                .is_none_or(|enum_type| enum_type.has_variant(name))
+            self.has_variant(enum_id, name)
         })
     }
 

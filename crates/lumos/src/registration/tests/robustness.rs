@@ -6,7 +6,8 @@ use glam::DVec2;
 use rayon::prelude::*;
 
 use crate::internals::synthetic::transforms::{StarScatter, add_star_noise};
-use crate::internals::test_rng::TestRng;
+use crate::registration::distortion::sip::SipConfig;
+use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::error::{ModelFailure, RegistrationCatalog, RegistrationError};
 use crate::registration::final_fit::FitModel;
 use crate::registration::final_fit::fit_catalogs::FitCatalogs;
@@ -21,10 +22,12 @@ use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::tests::helpers::{
     self, FWHM_NORMAL, FieldMotion, map_stars, max_deviation,
 };
+use crate::registration::transform::linear_model::LinearModel;
 use crate::registration::transform::{Transform, TransformType};
 use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::registration::tuning;
 use crate::star_detection::star::Star;
+use common::Rng;
 
 /// How far an exact fit may stray, in pixels, anywhere on the field.
 ///
@@ -89,7 +92,7 @@ impl Scenario {
             self.noise,
             self.seed + 1,
         );
-        let mut drop = TestRng::new(self.seed + 2);
+        let mut drop = Rng::seeded(self.seed + 2);
         let inside = |star: &Star| {
             let range = 50.0..=self.side - 50.0;
             !self.overlap || (range.contains(&star.pos.x) && range.contains(&star.pos.y))
@@ -97,7 +100,7 @@ impl Scenario {
         let mut target = Vec::new();
         let mut pairs = Vec::new();
         for (idx, star) in images.into_iter().enumerate() {
-            if inside(&star) && drop.next_f64() >= self.missing {
+            if inside(&star) && drop.unit_f64() >= self.missing {
                 pairs.push(MatchIdxs {
                     reference: idx,
                     target: target.len(),
@@ -492,7 +495,8 @@ fn a_mirrored_field_is_refused() {
     assert!(
         matches!(
             error,
-            RegistrationError::NoMatchingPatterns { .. } | RegistrationError::TooFewInliers { .. }
+            RegistrationError::NoMatchingPatterns { .. }
+                | RegistrationError::Model(ModelFailure::TooFewInliers { .. })
         ),
         "{error}"
     );
@@ -664,8 +668,8 @@ fn a_shallow_frame_registers_to_a_deep_one() {
     }
 }
 
-/// Twelve stars a frame of which eight are shared: triangles match fewer than the eight pairs a
-/// fit needs, and the fit finds them all.
+/// Twelve stars a frame of which eight are shared, over ten fields: triangles match fewer than the
+/// eight pairs a fit needs in some of them, and the fit finds all eight in every one.
 #[test]
 fn eight_shared_stars_of_twelve_register() {
     let truth = Transform::translation(DVec2::new(30.0, -18.0));
@@ -677,23 +681,74 @@ fn eight_shared_stars_of_twelve_register() {
         }
         .stars(FWHM_NORMAL)
     };
-    let reference = field(3);
-    let mut target = map_stars(&reference, &truth);
-    target[8..].copy_from_slice(&field(4)[8..]);
+    let registrar = Registrar::new(RegistrationConfig::default());
+    let mut fewest = usize::MAX;
+    for seed in 0..10 {
+        let reference = field(2 * seed);
+        let mut target = map_stars(&reference, &truth);
+        target[8..].copy_from_slice(&field(2 * seed + 1)[8..]);
+        let catalog = registrar.reference(reference).unwrap();
+        let pair = PreparedPair::new(&catalog, &target).unwrap();
+        fewest = fewest.min(pair.matches().len());
+        let result = catalog.register(&target).unwrap();
+        let matched: Vec<usize> = result
+            .matches()
+            .iter()
+            .map(|star_match| star_match.idxs.reference)
+            .collect();
+        assert_eq!(matched, (0..8).collect::<Vec<_>>(), "seed {seed}");
+    }
+    assert!(fewest < 8, "triangles match all eight in every field");
+}
+
+/// A linear model under a SIP correction registers from its own sample, the 1 to 3 matches a
+/// homography cannot be drawn from: the fit then finds all 20 pairs, over the 9 an order of 2
+/// asks for and under the 36 of an order of 4.
+#[test]
+fn a_corrected_model_registers_from_its_own_sample() {
+    let truth = Transform::translation(DVec2::new(30.0, -18.0));
+    let reference = StarScatter {
+        count: 20,
+        side: 2000.0,
+        seed: 3,
+    }
+    .stars(FWHM_NORMAL);
+    let target = map_stars(&reference, &truth);
     let registrar = Registrar::new(RegistrationConfig::default());
     let catalog = registrar.reference(reference).unwrap();
-    let voted = PreparedPair::new(&catalog, &target)
-        .unwrap()
-        .matches()
-        .len();
-    assert!((4..8).contains(&voted), "{voted} by triangles");
-    let result = catalog.register(&target).unwrap();
-    let matched: Vec<usize> = result
-        .matches()
-        .iter()
-        .map(|star_match| star_match.idxs.reference)
-        .collect();
-    assert_eq!(matched, (0..8).collect::<Vec<_>>());
+    let pair = PreparedPair::new(&catalog, &target).unwrap();
+    let matches = pair.matches();
+    let fit = |linear, match_count: usize, order| {
+        let sip = SipConfig {
+            max_order: order,
+            ..Default::default()
+        };
+        pair.search(&matches[..match_count]).fit(
+            TransformModel::WithSip(ModelChoice::Fixed(linear), sip),
+            catalog.origin(),
+        )
+    };
+    for (linear, match_count) in [
+        (LinearModel::Translation, 1),
+        (LinearModel::Translation, 3),
+        (LinearModel::Euclidean, 2),
+        (LinearModel::Similarity, 2),
+        (LinearModel::Affine, 3),
+    ] {
+        let fitted = fit(linear, match_count, SipOrder::Two).unwrap();
+        assert_eq!(fitted.result.matches().len(), 20, "{linear:?}");
+    }
+    let refused = fit(LinearModel::Translation, 3, SipOrder::Four).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            RegistrationError::Model(ModelFailure::TooFewSipPoints {
+                found: 20,
+                required: 36
+            })
+        ),
+        "{refused:?}"
+    );
 }
 
 /// Two unrelated skies do not register, by any preset. Of 2000 stars each over 6000 × 6000 px, a
@@ -701,6 +756,16 @@ fn eight_shared_stars_of_twelve_register() {
 /// were held against chance 13 such skies of 200 did register.
 #[test]
 fn unrelated_skies_do_not_register() {
+    assert_unrelated_skies_are_refused(RegistrationConfig::default());
+}
+
+#[test]
+fn unrelated_skies_do_not_register_in_a_wide_field() {
+    assert_unrelated_skies_are_refused(RegistrationConfig::wide_field());
+}
+
+/// `config` refuses 40 pairs of unrelated skies, some of them by chance alone.
+fn assert_unrelated_skies_are_refused(config: RegistrationConfig) {
     let sky = |seed| {
         StarScatter {
             count: 2000,
@@ -709,30 +774,21 @@ fn unrelated_skies_do_not_register() {
         }
         .stars(FWHM_NORMAL)
     };
-    let registrars = [
-        RegistrationConfig::default(),
-        RegistrationConfig::wide_field(),
-    ]
-    .map(Registrar::new);
-    let refused_by_chance: usize = par::into_iter(0..40_u64)
-        .map(|seed| {
-            registrars
-                .iter()
-                .filter(|registrar| {
-                    let error = registrar
-                        .register(&sky(seed), &sky(1000 + seed))
-                        .expect_err("two skies");
-                    match error {
-                        RegistrationError::ByChance { .. } => true,
-                        RegistrationError::EveryModelFailed { failures } => failures
-                            .iter()
-                            .any(|failed| matches!(failed.failure, ModelFailure::ByChance { .. })),
-                        _ => false,
-                    }
-                })
-                .count()
+    let registrar = Registrar::new(config);
+    let refused_by_chance = par::into_iter(0..40_u64)
+        .filter(|&seed| {
+            let error = registrar
+                .register(&sky(seed), &sky(1000 + seed))
+                .expect_err("two skies");
+            match error {
+                RegistrationError::Model(ModelFailure::ByChance { .. }) => true,
+                RegistrationError::EveryModelFailed { failures } => failures
+                    .iter()
+                    .any(|failed| matches!(failed.failure, ModelFailure::ByChance { .. })),
+                _ => false,
+            }
         })
-        .sum();
+        .count();
     assert!(refused_by_chance > 0, "no pair of skies reached the test");
 }
 

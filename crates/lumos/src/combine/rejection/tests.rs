@@ -1,5 +1,4 @@
 use common::Libm;
-use std::f64::consts::TAU;
 
 use common::Rng;
 
@@ -11,7 +10,6 @@ use crate::combine::rejection::sorted_samples::SortedSamples;
 use crate::combine::rejection::*;
 use crate::combine::stack_config::DEFAULT_MIN_SURVIVORS;
 use crate::internals::invariance::Affine;
-use crate::internals::test_rng::TestRng;
 use crate::math::{normal, students_t};
 use std::num::NonZeroU32;
 
@@ -87,12 +85,6 @@ fn mean(
     }
     .reducer();
     move |samples, scratch| reducer.reduce(samples, 0.0, scratch)
-}
-
-fn standard_normal(rng: &mut Rng) -> f32 {
-    let u1 = rng.unit_f64().max(f64::MIN_POSITIVE);
-    let u2 = rng.unit_f64();
-    ((-2.0 * u1.libm_ln()).sqrt() * (TAU * u2).libm_cos()) as f32
 }
 
 #[test]
@@ -212,7 +204,7 @@ fn sigma_clip_keeps_exactly_the_samples_its_bands_hold() {
         .collect();
     let mut rng = Rng::seeded(3);
     let mut hot: Vec<f32> = (0..19)
-        .map(|_| 0.5 + 1e-3 * standard_normal(&mut rng))
+        .map(|_| 0.5 + 1e-3 * rng.standard_normal() as f32)
         .collect();
     hot.push(1e6);
     for (name, values, config, kept_poss) in [
@@ -387,9 +379,9 @@ fn the_background_floors_a_window_of_tied_integers() {
 /// the data.
 #[test]
 fn every_method_decides_the_same_at_every_scale() {
-    let mut rng = TestRng::new(11);
+    let mut rng = Rng::seeded(11);
     let mut values: Vec<f32> = (0..20)
-        .map(|_| Affine::quantize(0.25 + 1e-4 * rng.next_gaussian_f32()))
+        .map(|_| Affine::quantize(0.25 + 1e-4 * rng.standard_normal() as f32))
         .collect();
     values[7] = Affine::quantize(0.5);
     for rejection in [
@@ -583,7 +575,7 @@ fn sigma_clip_and_winsorized_reject_clean_data_at_their_reference_rates() {
         let mut values = vec![0.0f32; count];
         for _ in 0..trials {
             for value in &mut values {
-                *value = standard_normal(&mut rng);
+                *value = rng.standard_normal() as f32;
             }
             scratch.sorted.fill(&values);
             let window =
@@ -874,13 +866,13 @@ fn a_trims_planes_state_the_trimmed_means_variance() {
 fn a_trimmed_stacks_planes_state_its_realized_variance() {
     const COUNT: usize = 50;
     const PIXELS: usize = 80_000;
-    let mut rng = TestRng::new(31);
+    let mut rng = Rng::seeded(31);
     let mut scratch = ScratchBuffers::default();
     let reduce = mean(Rejection::trim(10.0), SampleQuality::Measured);
     let [mut realized, mut stated, mut dispersion] = [0.0f64; 3];
     let mut values = [0.0f32; COUNT];
     for _ in 0..PIXELS {
-        values.fill_with(|| rng.next_gaussian_f32());
+        values.fill_with(|| rng.standard_normal() as f32);
         let sample = reduce(
             PixelSamples {
                 values: &mut values,
@@ -928,6 +920,18 @@ fn gesd_drops_an_outlier_and_keeps_clean_sets() {
             "{name}"
         );
     }
+}
+
+/// One percent of twenty samples is none to test, so the test keeps them all, the hit among them.
+#[test]
+fn a_gesd_that_tests_nothing_keeps_everything() {
+    let mut values = vec![1.0; 19];
+    values.push(100.0);
+    let gesd = Rejection::Gesd(GesdConfig {
+        outliers_percent: 1.0,
+        ..GesdConfig::default()
+    });
+    assert_eq!(kept(gesd, &values), all_but(20, &[]));
 }
 
 /// Seventeen clean samples, −1.6 … 1.6 in steps of 0.2, and three at 10. With all twenty the mean
@@ -1055,8 +1059,6 @@ fn gesd_is_sign_symmetric() {
 fn gesd_gaussian_false_positive_rate_matches_alpha() {
     const ALPHA: f32 = 0.05;
     const TRIALS: usize = 4_000;
-    // Not `TestRng`: Box-Muller over consecutive LCG outputs lays the pairs on a handful of
-    // spirals, which distorts the tails an outlier test measures.
     let mut rng = Rng::seeded(0x947e_4d3a_7c16_b205);
     let mut scratch = ScratchBuffers::default();
     for count in [15, 25, 50, 100] {
@@ -1068,7 +1070,7 @@ fn gesd_gaussian_false_positive_rate_matches_alpha() {
         let mut values = vec![0.0f32; count];
         for _ in 0..TRIALS {
             for value in &mut values {
-                *value = standard_normal(&mut rng);
+                *value = rng.standard_normal() as f32;
             }
             scratch.sorted.fill(&values);
             let window = rejection.surviving_window(&mut scratch, None, DEFAULT_MIN_SURVIVORS, 0.0);
@@ -1141,7 +1143,7 @@ fn the_driver_keeps_the_minimum_nearest_the_centre() {
             Rejection::trim(45.0),
         ] {
             for _ in 0..20 {
-                let values: Vec<f32> = (0..10).map(|_| standard_normal(&mut rng)).collect();
+                let values: Vec<f32> = (0..10).map(|_| rng.standard_normal() as f32).collect();
                 let survivors = kept_with(
                     rejection,
                     NoisySamples {

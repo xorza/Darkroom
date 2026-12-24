@@ -66,7 +66,7 @@ pub(super) struct CombineOutput {
     dispersion: Option<PlanarImage>,
     /// The stack's flags, for a frame set where a frame carries flags or is not gathered at every
     /// pixel — see [`MeasuredSet::flag_plane`]: `NO_DATA` where no frame reached a pixel,
-    /// `SATURATED` where a kept sample was.
+    /// `SATURATED` where a sample its value is made of was.
     flags: Option<Buffer2<u8>>,
     report: RunReport,
 }
@@ -102,6 +102,7 @@ impl MeasuredSet {
         let norms = NormFit {
             frames: set.frames(),
             reference: set.reference(),
+            domain: set.domain(),
             slots,
             cancel: set.cancel(),
         }
@@ -223,25 +224,28 @@ impl MeasuredSet {
             .iter()
             .filter_map(|frame| frame.admitted.facts.dark_comparison)
             .reduce(DarkComparison::union);
+        // The reference frame's facts with the combine's own quantization σ, saturation record, dark
+        // comparison and domain, and no mosaic noise: what the reference's decoder and demosaic
+        // recorded describes one frame, not the stack. A master carries no flat gain.
+        let mut facts = self
+            .set
+            .metadata()
+            .derived
+            .clone()
+            .rebuild()
+            .quantization_sigma(quantization_sigma)
+            .mosaic_noise(None)
+            .saturation_flagged(saturation_flagged)
+            .dark_comparison(dark_comparison);
+        if let Some(domain) = self.set.domain() {
+            facts = facts.domain(domain.clone());
+        }
         let mut image = LinearImage::new(
             pixels,
             flags.and_then(PixelFlags::from_bytes),
-            // The reference frame's facts with the combine's own quantization σ, saturation record
-            // and dark comparison, and no mosaic noise: what the reference's decoder and demosaic
-            // recorded describes one frame, not the stack. A master carries no flat gain.
             ImageMetadata {
                 header: self.header(),
-                derived: self
-                    .set
-                    .metadata()
-                    .derived
-                    .clone()
-                    .rebuild()
-                    .quantization_sigma(quantization_sigma)
-                    .mosaic_noise(None)
-                    .saturation_flagged(saturation_flagged)
-                    .dark_comparison(dark_comparison)
-                    .build(),
+                derived: facts.build(),
             },
         );
         image.metadata.state_stack_gain(electrons_per_unit);

@@ -31,7 +31,7 @@ fn a_demosaiced_frame_measures_its_stars_unfiltered() {
 
     use crate::internals::images::rgb_image;
     use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
-    use crate::internals::test_rng::TestRng;
+    use common::Rng;
     use common::USize2;
 
     let size = USize2::new(64, 64);
@@ -43,11 +43,11 @@ fn a_demosaiced_frame_measures_its_stars_unfiltered() {
     )
     .add_to(&mut star);
     let truth: f64 = star.pixels().iter().map(|&value| f64::from(value)).sum();
-    let mut rng = TestRng::new(3);
+    let mut rng = Rng::seeded(3);
     let channel: Vec<f32> = star
         .pixels()
         .iter()
-        .map(|&value| 0.1 + value + 0.001 * rng.next_gaussian_f32())
+        .map(|&value| 0.1 + value + 0.001 * rng.standard_normal() as f32)
         .collect();
     let frame = |demosaic| {
         let mut image = rgb_image(size, [channel.clone(), channel.clone(), channel.clone()]);
@@ -90,12 +90,13 @@ fn a_demosaiced_frame_measures_its_stars_unfiltered() {
 /// - Under a power-of-two scale every sum, median and product scales exactly, so the stars
 ///   are the same, bit for bit, their flux scaled.
 /// - Under a pedestal each sample rounds by up to half an ulp of the largest sample, `u`,
-///   before the sky takes the pedestal out. Against the faintest star's peak `A`, scaled, that
-///   moves a centroid by at most the stamp radius, 7 px at FWHM 4, times `u / (s·A)`. The sky
-///   itself is computed at the pedestal's magnitude in f32 — the Pearson mode `2.5·median −
-///   1.5·mean`, the plane fit, the bicubic spline — and rounds by a few ulps of it, which every
-///   pixel of a flux's 15 × 15 stamp carries alike: 32 `u` per pixel bound a flux's change by
-///   `225·32·u / (s·F)` of the faintest flux `F`.
+///   before the sky takes the pedestal out. The sky itself is computed at the pedestal's
+///   magnitude in f32 — the Pearson mode `2.5·median − 1.5·mean`, the plane fit, the bicubic
+///   spline — and rounds by a few ulps of it, which every pixel of a star's 15 × 15 stamp carries
+///   alike: 32 `u` per pixel bound a flux `F`'s change by `225·32·u / (s·F)`. On an axis the
+///   pixels' own rounding moves a centroid by at most `Σ|x|·u` = 840 px·`u`, 7 px either side, and
+///   the sky's by half a pixel of the flux it adds, as the stamp's centre lies that near the
+///   star's: 4440 px·`u / (s·F)`.
 /// - Rotated by 180°, on a frame of whole tiles, the mesh's tiles and samples map onto
 ///   themselves, so every star maps onto its own; only the order of a few sums changes, which
 ///   moves a centroid by under 1e-9 px.
@@ -119,8 +120,6 @@ fn detection_is_invariant_to_scale_zero_point_and_rotation() {
     };
     let reference = detect(base.clone());
     assert!(reference.len() > 10, "{}", reference.len());
-    let faintest = |of: fn(&Star) -> f32| reference.iter().map(of).fold(f32::INFINITY, f32::min);
-    let (peak, flux) = (faintest(|star| star.peak), faintest(|star| star.flux));
 
     for case in Affine::CASES {
         let stars = detect(case.apply_all(&base));
@@ -132,14 +131,11 @@ fn detection_is_invariant_to_scale_zero_point_and_rotation() {
                 assert_eq!(ratio, 0.0, "{case:?}");
             } else {
                 let rounding = f64::from((case.offset + case.scale) * f32::EPSILON / 2.0);
-                let moved = (star.pos - expected.pos).length();
+                let share = rounding / f64::from(case.scale * expected.flux);
+                let moved = (star.pos - expected.pos).abs().max_element();
+                assert!(moved <= 4440.0 * share, "{case:?}: {moved}");
                 assert!(
-                    moved <= 7.0 * rounding / f64::from(case.scale * peak),
-                    "{case:?}: {moved}"
-                );
-                assert!(
-                    f64::from(ratio.abs())
-                        <= 225.0 * 32.0 * rounding / f64::from(case.scale * flux),
+                    f64::from(ratio.abs()) <= 225.0 * 32.0 * share,
                     "{case:?}: {ratio}"
                 );
             }
@@ -350,6 +346,28 @@ fn a_star_near_the_edge_is_kept_whatever_its_brightness() {
             );
         }
     }
+}
+
+/// A light most of whose stars are narrower than a pixel states no FWHM, where a 0 would rank it the
+/// sharpest: of 0, 0 and 3 the median is 0, of 0, 2 and 3 it is 2. A clipped star counts in neither.
+#[test]
+fn a_median_width_of_zero_is_none() {
+    let median = |fwhms: [f32; 3]| {
+        let mut stars = fwhms
+            .map(|fwhm| Star {
+                fwhm,
+                ..Star::at(DVec2::ZERO)
+            })
+            .to_vec();
+        stars.push(Star {
+            saturated: true,
+            fwhm: 9.0,
+            ..Star::at(DVec2::ZERO)
+        });
+        median_fwhm(&stars, &mut Vec::new())
+    };
+    assert_eq!(median([0.0, 0.0, 3.0]), None);
+    assert_eq!(median([0.0, 3.0, 2.0]), Some(2.0));
 }
 
 /// The medians a result states are of its unsaturated stars: a trailed field of FWHM 4 and

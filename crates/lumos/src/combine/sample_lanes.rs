@@ -49,7 +49,7 @@ pub(crate) fn present<S: Isa>(isa: S, values: S::F32) -> Mask<S> {
 
 /// One pixel's samples taken out of a [`SampleLanes`], packed in frame order.
 #[derive(Debug, Default)]
-pub(crate) struct PixelColumn {
+pub(crate) struct PixelCol {
     values: Vec<f32>,
     weights: Vec<f32>,
     bg: Vec<f32>,
@@ -66,8 +66,8 @@ impl SampleLanes {
     /// A row for each of `frame_count` frames, what they hold unspecified but for the noise, which
     /// stays 0 until something is gathered into it.
     pub(crate) fn fit(&mut self, frame_count: usize) {
-        for column in self.columns_mut() {
-            scratch_pool::fit_column(column, frame_count);
+        for col in self.cols_mut() {
+            scratch_pool::fit_col(col, frame_count);
         }
     }
 
@@ -75,7 +75,7 @@ impl SampleLanes {
         self.values.len()
     }
 
-    const fn columns_mut(&mut self) -> [&mut Vec<Lanes>; 5] {
+    const fn cols_mut(&mut self) -> [&mut Vec<Lanes>; 5] {
         let Self {
             values,
             weights,
@@ -85,26 +85,26 @@ impl SampleLanes {
         [values, weights, bg, sky, per_unit]
     }
 
-    /// Pixel `lane`'s samples, packed into `column`.
-    pub(crate) fn pixel<'a>(&self, lane: usize, column: &'a mut PixelColumn) -> PixelSamples<'a> {
-        column.clear();
+    /// Pixel `lane`'s samples, packed into `col`.
+    pub(crate) fn pixel<'a>(&self, lane: usize, col: &'a mut PixelCol) -> PixelSamples<'a> {
+        col.clear();
         if self.counts[lane] == self.frame_count() {
-            for (taken, lanes) in column.columns_mut().into_iter().zip(self.columns()) {
+            for (taken, lanes) in col.cols_mut().into_iter().zip(self.cols()) {
                 taken.extend(lanes.iter().map(|row| row[lane]));
             }
-            return column.samples();
+            return col.samples();
         }
         for (idx, values) in self.values.iter().enumerate() {
             if values[lane] < f32::INFINITY {
-                column.values.push(values[lane]);
-                column.weights.push(self.weights[idx][lane]);
-                column.bg.push(self.noise.bg[idx][lane]);
-                column.sky.push(self.noise.sky[idx][lane]);
-                column.per_unit.push(self.noise.per_unit[idx][lane]);
+                col.values.push(values[lane]);
+                col.weights.push(self.weights[idx][lane]);
+                col.bg.push(self.noise.bg[idx][lane]);
+                col.sky.push(self.noise.sky[idx][lane]);
+                col.per_unit.push(self.noise.per_unit[idx][lane]);
             }
         }
-        debug_assert_eq!(column.values.len(), self.counts[lane]);
-        column.samples()
+        debug_assert_eq!(col.values.len(), self.counts[lane]);
+        col.samples()
     }
 
     /// The frame of the sample at `pos` of what [`Self::pixel`] packs for pixel `lane`.
@@ -119,7 +119,7 @@ impl SampleLanes {
             .expect("the pixel holds the sample")
     }
 
-    const fn columns(&self) -> [&Vec<Lanes>; 5] {
+    const fn cols(&self) -> [&Vec<Lanes>; 5] {
         let Self {
             values,
             weights,
@@ -130,7 +130,7 @@ impl SampleLanes {
     }
 }
 
-impl PixelColumn {
+impl PixelCol {
     /// The bytes [`Self::reserve`] holds for `frame_count` frames.
     pub(crate) const fn heap_bytes(frame_count: usize) -> usize {
         frame_count.saturating_mul(5 * size_of::<f32>())
@@ -139,8 +139,8 @@ impl PixelColumn {
     /// Emptied, with room for a pixel all of `frame_count` frames cover.
     pub(crate) fn reserve(&mut self, frame_count: usize) {
         self.clear();
-        for column in self.columns_mut() {
-            column.reserve_exact(frame_count);
+        for col in self.cols_mut() {
+            col.reserve_exact(frame_count);
         }
     }
 
@@ -157,12 +157,12 @@ impl PixelColumn {
     }
 
     fn clear(&mut self) {
-        for column in self.columns_mut() {
-            column.clear();
+        for col in self.cols_mut() {
+            col.clear();
         }
     }
 
-    const fn columns_mut(&mut self) -> [&mut Vec<f32>; 5] {
+    const fn cols_mut(&mut self) -> [&mut Vec<f32>; 5] {
         let Self {
             values,
             weights,

@@ -1,12 +1,13 @@
 //! [`RasterFormat`]: the image file formats imaginarium reads and writes.
 
 use std::fmt;
-use std::io::{BufRead, Seek, Write};
+use std::io::{BufRead, BufWriter, Seek, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::codec;
+use crate::codec::jpeg_quality::JpegQuality;
 use crate::error::CodecError;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
@@ -39,7 +40,8 @@ impl RasterFormat {
         })
     }
 
-    /// Decodes from a reader, rejecting headers that claim more than `max_bytes` of samples
+    /// Decodes from a reader into the image as it is seen: turned as its orientation tag says, its
+    /// alpha straight. Rejects headers that claim more than `max_bytes` of samples
     /// before allocating, like the image crate's `Limits::max_alloc`.
     pub fn decode(
         self,
@@ -49,12 +51,17 @@ impl RasterFormat {
         codec::decode(&mut input, self, max_bytes)
     }
 
+    /// Encodes into `out` through a buffer of its own, flushed before it returns, so a write that
+    /// fails at the end is this call's error. `quality` is read for a JPEG alone.
     pub fn encode(
         self,
         image: &InterleavedImage,
-        mut out: impl Write + Seek,
+        quality: JpegQuality,
+        out: impl Write + Seek,
     ) -> Result<(), CodecError> {
-        codec::encode(image, self, &mut out)
+        let mut out = BufWriter::new(out);
+        codec::encode(image, self, quality, &mut out)?;
+        out.flush().map_err(CodecError::Write)
     }
 
     pub fn from_path(path: &Path) -> Option<Self> {

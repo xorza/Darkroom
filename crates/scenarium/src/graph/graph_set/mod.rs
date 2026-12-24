@@ -8,21 +8,22 @@
 //!   apart.
 //! - **The hierarchy lives here, not in a host.** The compounds sit beside the main graph and the
 //!   compile flattens them, as MaterialX keeps node graphs in its core and flattens there
-//!   ([`NodeGraph::flattenCompounds`](https://www.sidefx.com/docs/hdk/class_node_graph.html)).
+//!   ([`NodeGraph::flattenSubgraphs`](https://www.sidefx.com/docs/hdk/class_node_graph.html)).
 //! - **Compounds do not recurse.** No compound places itself, directly or through others, as
 //!   Blender ("Recursive node groups are prohibited") and Substance Designer forbid
 //!   ([graph instances](https://helpx.adobe.com/substance-3d-designer/substance-model-graphs/graph-instances-in-substance-model-graphs.html)).
 //!   A load breaks a loop at the instance that closes it in a walk in id order, so every load
 //!   makes the same choice; [`GraphSet::admit_nodes`] is the edit gate's question.
 //! - **Every graph's expansion has a bound: [`ProgramShape::MAX_LEVELS`] levels and
-//!   [`ProgramShape::MAX_NODES`] program nodes.** Two instances a level over thirty levels are
-//!   2³⁰ program nodes, and a compile has no expected failure, so the edit that would pass a
+//!   [`ProgramShape::MAX_NODES`] program nodes and instances, as a compile visits both.** Two
+//!   instances a level over thirty levels are 2³⁰ of them, and a compile has no expected failure, so the edit that would pass a
 //!   bound is refused and a load detaches the instance that passes it. Held for every graph, so a
 //!   compound within its bounds fits where it is placed at the top; an add inside a compound
 //!   grows each graph that places it, so the gate asks them all. Cost: a ninth level is refused.
 
 pub(crate) mod digest;
 pub(crate) mod program_shape;
+mod set_edit;
 pub(crate) mod unknown_type;
 
 use std::collections::BTreeMap;
@@ -47,6 +48,7 @@ use crate::graph::error::{
 use crate::graph::ghost_node::GhostNode;
 use crate::graph::ghost_wiring::GhostSource;
 use crate::graph::graph_set::program_shape::ProgramShape;
+use crate::graph::graph_set::set_edit::{NodeEdit, SetEdit};
 use crate::graph::graph_set::unknown_type::{InterfacePort, UnknownType};
 use crate::graph::interface::Interface;
 use crate::graph::load::{Before, GraphLoad, Refusal, Restore};
@@ -349,7 +351,7 @@ impl GraphSet {
 
     /// Whether `nodes` may be added to `graph`: no instance among them places a compound inside
     /// itself, and with them in place `graph` and each graph that places it, however deep, stay
-    /// within both bounds. The edit gate's question for an add, a paste and an update.
+    /// within both bounds. The edit gate's question for an add and a paste.
     ///
     /// # Panics
     /// If an instance among `nodes` places a compound this set does not hold, which the gate
@@ -359,56 +361,87 @@ impl GraphSet {
         graph: GraphId,
         nodes: impl IntoIterator<Item = &'a Node>,
     ) -> Result<(), PlacementRejection> {
-        let nodes: Vec<&Node> = nodes.into_iter().collect();
-        if nodes
-            .iter()
-            .filter_map(|node| node.compound())
-            .any(|placed| self.would_recurse(graph, placed))
-        {
+        let edit = SetEdit {
+            nodes: Some(NodeEdit {
+                graph,
+                removed: None,
+                added: nodes.into_iter().collect(),
+            }),
+            ..SetEdit::default()
+        };
+        self.admit(&edit, graph)
+    }
+
+    /// Whether `with` may take the place of node `node_id` of `graph`: [`Self::admit_nodes`] with
+    /// that node gone.
+    ///
+    /// # Panics
+    /// As [`Self::admit_nodes`].
+    pub fn admit_replacement(
+        &self,
+        graph: GraphId,
+        node_id: NodeId,
+        with: &Node,
+    ) -> Result<(), PlacementRejection> {
+        let edit = SetEdit {
+            nodes: Some(NodeEdit {
+                graph,
+                removed: Some(node_id),
+                added: vec![with],
+            }),
+            ..SetEdit::default()
+        };
+        self.admit(&edit, graph)
+    }
+
+    /// Whether each of `definitions` may be put in as the graph of the compound under its id, held
+    /// or not: with all of them in place no compound places itself, and every graph of the set
+    /// stays within both bounds. The edit gate's question for an update.
+    ///
+    /// # Panics
+    /// If an instance among them places a compound neither this set nor `definitions` holds.
+    pub fn admit_definitions(
+        &self,
+        definitions: BTreeMap<CompoundId, &Graph>,
+    ) -> Result<(), PlacementRejection> {
+        let edit = SetEdit {
+            definitions,
+            nodes: None,
+        };
+        self.admit(&edit, GraphId::Main)
+    }
+
+    /// Whether `edit` leaves a set within its rules, asked before it runs: a refusal names `first`
+    /// if that graph is past a bound, else the first such in graph order.
+    fn admit(&self, edit: &SetEdit<'_>, first: GraphId) -> Result<(), PlacementRejection> {
+        let walk = dfs::back_edges(edit.compounds(self), |owner, next| {
+            next.extend(
+                edit.nodes(self, GraphId::Compound(owner))
+                    .filter_map(Node::compound)
+                    .filter(|&placed| edit.holds(self, placed))
+                    .map(|placed| ((), placed)),
+            );
+        });
+        if !walk.closing.is_empty() {
             return Err(PlacementRejection::Recursive);
         }
-        let walk = self.walk();
-        debug_assert!(walk.closing.is_empty(), "a set a host keeps holds no loop");
-        // Read off the shapes as they are: a compound an added instance places does not hold
-        // `graph`, or the add would recurse, so the add leaves its shape alone.
-        let before = self.shapes(&walk.post_order);
-        let grown = nodes.iter().fold(ProgramShape::default(), |grown, node| {
-            grown.beside(ProgramShape::of_node(&node.kind, &before))
-        });
-        let mut shapes: HashMap<CompoundId, ProgramShape> =
-            HashMap::with_capacity(walk.post_order.len());
-        let shape_with = |id: GraphId, held: &Graph, shapes: &HashMap<CompoundId, ProgramShape>| {
-            let shape = ProgramShape::of_graph(held, shapes);
-            if id == graph {
-                shape.beside(grown)
-            } else {
-                shape
-            }
-        };
+        let mut shapes = HashMap::with_capacity(walk.post_order.len());
         for &id in &walk.post_order {
-            let shape = shape_with(GraphId::Compound(id), &self.bodies[&id], &shapes);
+            let shape = ProgramShape::of_nodes(edit.nodes(self, GraphId::Compound(id)), &shapes);
             shapes.insert(id, shape);
         }
-        let main = shape_with(GraphId::Main, &self.main, &shapes);
-        let own = match graph {
-            GraphId::Main => main,
-            GraphId::Compound(id) => *shapes
-                .get(&id)
-                .expect("the graph an add lands in is in the set"),
-        };
-        if let Some(rejection) = rejection(own, graph) {
-            return Err(rejection);
+        let main = ProgramShape::of_nodes(edit.nodes(self, GraphId::Main), &shapes);
+        let mut rejections: Vec<(GraphId, PlacementRejection)> = shapes
+            .into_iter()
+            .map(|(id, shape)| (GraphId::Compound(id), shape))
+            .chain([(GraphId::Main, main)])
+            .filter_map(|(graph, shape)| Some((graph, rejection(shape, graph)?)))
+            .collect();
+        rejections.sort_unstable_by_key(|&(graph, _)| (graph != first, graph));
+        match rejections.first() {
+            Some(&(_, rejection)) => Err(rejection),
+            None => Ok(()),
         }
-        // The graphs that place `graph` grow with it; the first in id order past a bound is named.
-        let others = [(GraphId::Main, main)].into_iter().chain(
-            shapes
-                .iter()
-                .map(|(id, shape)| (GraphId::Compound(*id), *shape)),
-        );
-        others
-            .filter_map(|(id, shape)| rejection(shape, id).map(|rejection| (id, rejection)))
-            .min_by_key(|(id, _)| *id)
-            .map_or(Ok(()), |(_, rejection)| Err(rejection))
     }
 
     /// Validates this set as one a host may compile against `library`: each graph holds the load
@@ -526,7 +559,8 @@ impl GraphSet {
         self.type_names.learn(names, library);
     }
 
-    /// Makes a decoded set one `library` can run, reporting each change graph by graph. In each
+    /// Makes a decoded set one `library` can run, reporting each change graph by graph. Clears each
+    /// interface default the library refuses, which a new instance would hold as a constant. In each
     /// graph: removes a node under the nil id, a ghost node under a node's id and wiring that
     /// names a missing node; moves nodes of redirected funcs to where the redirects end; attaches
     /// each ghost node that resolves again; keeps one boundary node a side in a compound's; makes
@@ -548,11 +582,21 @@ impl GraphSet {
         let ids: Vec<GraphId> = self.graphs().map(|(graph, _)| graph).collect();
         let mut reports: BTreeMap<GraphId, Vec<Repair>> = BTreeMap::new();
         let mut reattached: BTreeMap<GraphId, BTreeMap<NodeId, GhostNode>> = BTreeMap::new();
+        let mut redirected: BTreeMap<GraphId, HashMap<NodeId, SavedDecl>> = BTreeMap::new();
+
+        for (id, decl) in &mut self.decls {
+            let cleared = decl.interface.clear_refused_defaults(library);
+            reports.entry(GraphId::Compound(*id)).or_default().extend(
+                cleared
+                    .into_iter()
+                    .map(|(port, value)| Repair::InterfaceDefaultDropped { port, value }),
+            );
+        }
 
         for &graph in &ids {
             let mut load = self.load(library, graph, reports.entry(graph).or_default());
             load.repair_structure();
-            load.redirect(manifest);
+            redirected.insert(graph, load.redirect(manifest));
             reattached.insert(graph, load.reattach());
             load.add_missing_boundaries();
             load.detach_unresolved(manifest);
@@ -596,10 +640,14 @@ impl GraphSet {
         .detach(manifest, refused);
 
         for &graph in &ids {
-            let returned: HashMap<NodeId, SavedDecl> = reattached[&graph]
-                .iter()
-                .filter_map(|(node_id, ghost)| Some((*node_id, ghost.saved.clone()?)))
-                .collect();
+            let mut returned = redirected
+                .remove(&graph)
+                .expect("each graph's nodes were redirected above");
+            returned.extend(
+                reattached[&graph]
+                    .iter()
+                    .filter_map(|(node_id, ghost)| Some((*node_id, ghost.saved.clone()?))),
+            );
             let mut load = self.load(library, graph, reports.entry(graph).or_default());
             load.ghost_refused();
             load.drop_impossible_ghosts();
@@ -698,17 +746,6 @@ impl GraphSet {
             }
         }
         unknown
-    }
-
-    /// Whether placing `placed` in `graph` would put a compound inside itself: `graph` is the
-    /// graph of `placed`, or of a compound it holds, however deep.
-    fn would_recurse(&self, graph: GraphId, placed: CompoundId) -> bool {
-        let GraphId::Compound(owner) = graph else {
-            return false;
-        };
-        dfs::reaches(placed, owner, |id, next| {
-            next.extend(self.placed_compounds(id));
-        })
     }
 
     /// The compounds `id`'s instances place that this set holds, in node-id order.

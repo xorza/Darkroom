@@ -10,6 +10,7 @@
 use scenarium::{GraphId, Library};
 
 use crate::core::document::Document;
+use crate::core::io::document::file_job::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
@@ -70,5 +71,9 @@ impl<'a> DocCtx<'a> {
 
     pub(crate) const fn run_mode(self) -> RunMode {
         self.app.run_mode()
+    }
+
+    pub(crate) const fn job(self) -> Option<JobStatus> {
+        self.app.job()
     }
 }

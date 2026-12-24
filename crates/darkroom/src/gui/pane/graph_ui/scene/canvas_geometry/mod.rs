@@ -3,28 +3,29 @@ use std::fmt::Debug;
 
 use glam::Vec2;
 use palantir::{Rect, Size, Ui};
-use scenarium::{NodeId, TriggerPort};
+use scenarium::{EventPort, NodeId, Subscription, TriggerPort};
 
-use crate::core::document::graph_view::GraphView;
+use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::{NodePlace, PortLayer};
+use crate::gui::node_key::NodeKey;
+use crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::PortLayer;
+use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::{PortKind, PortRef};
-use scenarium::EventPort;
 
 pub(crate) mod port_layer;
 
 /// The canvas's response-derived geometry: a per-frame snapshot of every port-ish glyph plus the
 /// cross-frame node-size cache, all filled by one [`Self::rebuild`] pass polling
 /// [`Ui::response_for`] on deterministic widget ids. Rebuilt in
-/// [`crate::gui::pane::graph_ui::GraphUi::input`], its centers moved by [`Self::reposition`] to
-/// where the record finds the nodes, and reused by [`crate::gui::pane::graph_ui::GraphUi::record`].
-/// Each glyph snapshot keeps the few fields read of it, not the whole `Response`.
+/// [`crate::gui::pane::graph_ui::GraphUi::input`] and reused by
+/// [`crate::gui::pane::graph_ui::GraphUi::record`]. Each glyph snapshot keeps the few fields read
+/// of it, not the whole `Response`; a glyph that did not record answers every question with no.
 ///
-/// A port that hasn't recorded yet (first frame after a node spawns) has an entry with
-/// `layout_center` / `screen_rect` = `None` and the edge bools `false`, so `drag_started` /
-/// `dragging` queries need no presence check.
+/// Where a glyph sits is not stored: a center is its node's position in the view the caller reads
+/// plus the glyph's measured offset ([`PortLayer::center`]), so nothing has to move with a node the
+/// frame's drain moved.
 ///
 /// **The one place a node body's rect is polled, and a port glyph's one level down.**
 /// [`Self::rebuild`] reads each response once, so every caller agrees on where a node is: world
@@ -97,18 +98,6 @@ impl CanvasGeometry {
         self.node_screen.values().any(|r| r.contains(pointer))
     }
 
-    /// Moves every glyph's center to where its node sits in `view`: the record reads the document
-    /// the frame's drain left, a dragged node already moved, where [`Self::rebuild`] read it
-    /// before.
-    pub(crate) fn reposition(&mut self, view: &GraphView) {
-        self.ports.reposition(view);
-        self.events.reposition(view);
-        self.triggers.reposition(view);
-        self.ghost_ports.reposition(view);
-        self.ghost_events.reposition(view);
-        self.ghost_triggers.reposition(view);
-    }
-
     /// Drops every cross-frame entry whose node `keep` rejects.
     ///
     /// `offsets` and `node_sizes` deliberately outlive the scene, as a graph whose tab is merely
@@ -137,10 +126,6 @@ impl CanvasGeometry {
         self.node_screen.clear();
         self.has_unmeasured = false;
         for n in graph_ctx.nodes() {
-            // Port offsets within a node are stable; its canvas-local position changes when
-            // dragged. Take `port_offset = port_rect.center - node_rect.min` from last frame's
-            // layout (same frame for both, so any shared canvas-origin term cancels) and combine
-            // with this frame's `n.pos`, so curves anchor on the moved node's current ports.
             let body = ui.response_for(wid::body(graph_ctx.graph(), n.node_id));
             if let Some(r) = body.layout_rect {
                 self.node_sizes.insert(n.node_id, r.size);
@@ -149,97 +134,117 @@ impl CanvasGeometry {
                 self.node_screen.insert(n.node_id, r);
             }
             self.has_unmeasured |= !self.node_sizes.contains_key(&n.node_id);
-            // A node that didn't record has no glyph that did either, so every response is the
-            // default: skip to the cached-offset reconstruction. A culled node costs one lookup,
-            // not one per port, event glyph and trigger.
-            let Some(place) = body.layout_rect.map(|r| NodePlace {
-                layout_min: r.min,
-                pos: n.pos,
-            }) else {
-                self.replay_cached(n);
+            // A node that didn't record has no glyph that did either: nothing to measure, and
+            // nothing of it interacts. A culled node costs one lookup, not one per glyph.
+            let Some(node_min) = body.layout_rect.map(|r| r.min) else {
                 continue;
             };
             for kind in [PortKind::Input, PortKind::Output] {
                 for port in n.ports(kind) {
                     let r = ui.response_for(wid::port_circle(graph_ctx.graph(), port));
-                    self.ports.record(port, r, place);
+                    self.ports.record(port, r, node_min);
                 }
             }
             for ev in n.event_ports() {
                 let r = ui.response_for(wid::event_glyph(graph_ctx.graph(), ev));
-                self.events.record(ev, r, place);
+                self.events.record(ev, r, node_min);
             }
             for ghost in n.ghost_trigger_ports() {
                 let r = ui.response_for(wid::ghost_trigger_glyph(graph_ctx.graph(), ghost));
-                self.ghost_triggers.record(ghost, r, place);
+                self.ghost_triggers.record(ghost, r, node_min);
             }
             for trigger in n.trigger_ports() {
                 let r = ui.response_for(wid::trigger_glyph(graph_ctx.graph(), trigger));
-                self.triggers.record(trigger, r, place);
+                self.triggers.record(trigger, r, node_min);
             }
             for ghost in n.ghost_inputs().chain(n.ghost_outputs()) {
                 let r = ui.response_for(wid::ghost_port(graph_ctx.graph(), ghost.port));
-                self.ghost_ports.record(ghost.port, r, place);
+                self.ghost_ports.record(ghost.port, r, node_min);
             }
             for ghost in n.ghost_events() {
                 let r = ui.response_for(wid::ghost_event(graph_ctx.graph(), ghost.event));
-                self.ghost_events.record(ghost.event, r, place);
+                self.ghost_events.record(ghost.event, r, node_min);
             }
         }
     }
 
-    /// Where a wire, live or ghost, ends on the data port `port`: its circle's center, or its
-    /// ghost dot's for a port its node no longer declares.
-    pub(crate) fn port_center(&self, port: PortRef) -> Option<Vec2> {
-        self.ports
-            .center(port)
-            .or_else(|| self.ghost_ports.center(port))
+    /// Where a wire of `form` ends on the data port `port`: its circle's center, or its ghost dot's
+    /// for a port its node does not declare.
+    pub(crate) fn port_center(
+        &self,
+        graph_ctx: GraphCtx<'_>,
+        port: PortRef,
+        form: WireForm,
+    ) -> Option<Vec2> {
+        let layers = [&self.ports, &self.ghost_ports];
+        end_center(layers, graph_ctx, port, form, |node| match port.kind {
+            PortKind::Input => node.input(port.port).is_some(),
+            PortKind::Output => node.output(port.port).is_some(),
+        })
     }
 
-    /// [`Self::port_center`] for an event wire's trigger end: its glyph's center, or its ghost's
-    /// for a node that no longer has the trigger.
-    pub(crate) fn trigger_center(&self, trigger: TriggerPort) -> Option<Vec2> {
-        self.triggers
-            .center(trigger)
-            .or_else(|| self.ghost_triggers.center(trigger))
+    /// [`Self::port_center`] for an event wire's emitter end.
+    pub(crate) fn event_center(
+        &self,
+        graph_ctx: GraphCtx<'_>,
+        event: EventPort,
+        form: WireForm,
+    ) -> Option<Vec2> {
+        let layers = [&self.events, &self.ghost_events];
+        end_center(layers, graph_ctx, event, form, |node| {
+            node.event(event.event).is_some()
+        })
     }
 
-    pub(crate) fn trigger_hovered(&self, trigger: TriggerPort) -> bool {
-        self.triggers.is_hovered(trigger) || self.ghost_triggers.is_hovered(trigger)
+    /// [`Self::port_center`] for an event wire's trigger end.
+    pub(crate) fn trigger_center(
+        &self,
+        graph_ctx: GraphCtx<'_>,
+        trigger: TriggerPort,
+        form: WireForm,
+    ) -> Option<Vec2> {
+        let layers = [&self.triggers, &self.ghost_triggers];
+        end_center(layers, graph_ctx, trigger, form, |node| {
+            node.has_trigger(trigger.trigger)
+        })
     }
 
-    pub(crate) fn event_center(&self, event: EventPort) -> Option<Vec2> {
-        self.events
-            .center(event)
-            .or_else(|| self.ghost_events.center(event))
-    }
-
-    /// Fill in `n`'s glyph snapshots from the persistent offsets alone, for a node that recorded
-    /// nothing last frame. Positions still track this frame's `n.pos`, so a wire leaving the
-    /// viewport stays anchored to the off-screen port it runs to; every interaction flag is
-    /// false, as nothing off screen interacts.
-    fn replay_cached(&mut self, n: NodeCtx<'_>) {
-        for kind in [PortKind::Input, PortKind::Output] {
-            for port in n.ports(kind) {
-                self.ports.replay(port, n.pos);
+    /// Whether the glyph at either end of `wire` is hovered. A port shows in one layer a frame, the
+    /// live or the ghost one, so both are asked.
+    pub(crate) fn wire_end_hovered(&self, wire: WireKey) -> bool {
+        match wire {
+            WireKey::Data(DataWire { output, input }) => {
+                [PortRef::from(output), PortRef::from(input)]
+                    .into_iter()
+                    .any(|port| self.ports.is_hovered(port) || self.ghost_ports.is_hovered(port))
+            }
+            WireKey::Event(Subscription { event, trigger }) => {
+                self.events.is_hovered(event)
+                    || self.ghost_events.is_hovered(event)
+                    || self.triggers.is_hovered(trigger)
+                    || self.ghost_triggers.is_hovered(trigger)
             }
         }
-        for ev in n.event_ports() {
-            self.events.replay(ev, n.pos);
-        }
-        for ghost in n.ghost_trigger_ports() {
-            self.ghost_triggers.replay(ghost, n.pos);
-        }
-        for trigger in n.trigger_ports() {
-            self.triggers.replay(trigger, n.pos);
-        }
-        for ghost in n.ghost_inputs().chain(n.ghost_outputs()) {
-            self.ghost_ports.replay(ghost.port, n.pos);
-        }
-        for ghost in n.ghost_events() {
-            self.ghost_events.replay(ghost.event, n.pos);
-        }
     }
+}
+
+/// The center of `key` in the layer its wire ends in, of `[live, ghost]`. A committed wire joins
+/// two declared ports, so its ends are live. A ghost's end is live where its node still `declares`
+/// the port, which is asked: an offset outlives its port's declaration, so finding one in the live
+/// layer says nothing.
+fn end_center<K: NodeKey>(
+    [live, ghost]: [&PortLayer<K>; 2],
+    graph_ctx: GraphCtx<'_>,
+    key: K,
+    form: WireForm,
+    declares: impl FnOnce(NodeCtx<'_>) -> bool,
+) -> Option<Vec2> {
+    let is_live = match form {
+        WireForm::Live => true,
+        WireForm::Ghost => graph_ctx.node(key.node()).is_some_and(declares),
+    };
+    let layer = if is_live { live } else { ghost };
+    layer.center(graph_ctx.view(), key)
 }
 
 #[cfg(test)]

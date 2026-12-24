@@ -229,8 +229,13 @@ fn hot_mask_spatial_distribution_and_repeatability() {
         .run(ProgressMonitor::unattended())
         .expect("master-dark stack failed");
         let size = dark.data().size();
-        let all = HotPixels::detect(&dark, SigmaThreshold::DEFAULT, &CancelToken::never())
-            .expect("hot detection failed");
+        let all = HotPixels::detect(
+            &dark,
+            dark.cfa_type(),
+            SigmaThreshold::DEFAULT,
+            &CancelToken::never(),
+        )
+        .expect("hot detection failed");
         DetectedHotMask {
             all: all.idxs.clone(),
             kept: all.capped(&dark.cfa_type(), size).idxs,

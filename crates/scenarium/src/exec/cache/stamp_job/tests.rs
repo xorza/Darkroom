@@ -3,7 +3,7 @@ use std::path::MAIN_SEPARATOR;
 use std::slice;
 
 use common::internals::non_unicode_name;
-use common::{CancelToken, FileId, FileIdentity, TempDir, Unreadable, fs};
+use common::{CancelToken, FileId, FileIdentity, FileSystem, TempDir, Unreadable, fs};
 
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
@@ -185,6 +185,36 @@ fn directory_identity_tracks_nested_changes() {
     // ...and stops being one the moment it holds something.
     fs::write(sub.join("deeper").join("empty").join("c.bin"), b"c").unwrap();
     assert_ne!(fingerprint(&path), after_deep_add);
+}
+
+/// A link to a file is that file, so an edit behind it moves the directory; a link to a directory
+/// is a leaf, so the walk ends; and one whose target is gone still stamps. Skipped where the system
+/// makes no link.
+#[test]
+fn directory_identity_follows_a_link_to_a_file() {
+    let outside = TempDir::new("link-target");
+    let dir = TempDir::new("links");
+    if !FileSystem::symlinks_allowed(dir.path()) {
+        return;
+    }
+    let path = dir.path().to_string_lossy().into_owned();
+    let target = outside.join("frame.bin");
+    fs::write(&target, b"1").unwrap();
+    fs::symlink(&target, dir.join("a")).unwrap();
+
+    let one_byte = fingerprint(&path);
+    assert_eq!(fingerprint(&path), one_byte);
+    fs::write(&target, b"123").unwrap();
+    let three_bytes = fingerprint(&path);
+    assert_ne!(three_bytes, one_byte);
+
+    fs::symlink_dir(dir.path(), dir.join("loop")).unwrap();
+    let with_loop = fingerprint(&path);
+    assert_ne!(with_loop, three_bytes);
+    assert_eq!(fingerprint(&path), with_loop);
+
+    fs::remove_file(&target).unwrap();
+    assert_ne!(fingerprint(&path), with_loop);
 }
 
 /// A walk must leave nothing of itself behind: a stale entry would fold into the next

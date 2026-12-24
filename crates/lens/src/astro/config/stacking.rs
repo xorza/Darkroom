@@ -12,6 +12,9 @@ use crate::astro::config::preset::Preset;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
 #[config(type_id = "5f3563ab-f65d-4ed2-99ad-c63b9d3377ba")]
 pub(crate) enum DetectionPreset {
+    Default,
+    /// Named by the stars it is for: a wide-field lens gives narrow ones.
+    #[config(label = "Wide Stars")]
     WideField,
     HighResolution,
     CrowdedField,
@@ -24,6 +27,7 @@ impl Preset for DetectionPreset {
 
     fn config(self) -> StarDetectionConfig {
         match self {
+            Self::Default => StarDetectionConfig::default(),
             Self::WideField => StarDetectionConfig::wide_field(),
             Self::HighResolution => StarDetectionConfig::high_resolution(),
             Self::CrowdedField => StarDetectionConfig::crowded_field(),
@@ -62,11 +66,30 @@ impl Preset for RegistrationPreset {
 #[derive(Debug, Clone, Introspect)]
 #[config(type_id = "4512544e-537c-4c1c-96ad-e596cc88d60d", name = "Detection")]
 pub(crate) struct DetectionKnobs {
+    #[config(
+        help = "How many sigmas of the background noise a star must stand above it, above 0."
+    )]
     sigma_threshold: f32,
+    #[config(
+        help = "Measures the star width in each light. Off, every star is taken as Expected FWHM wide."
+    )]
     measure_fwhm: bool,
+    #[config(
+        help = "Star width in pixels, above 0 and up to 20: the one used where it is not measured, or cannot be."
+    )]
     expected_fwhm: f32,
+    #[config(
+        help = "The fewest pixels above the threshold that make a star.",
+        min = 1
+    )]
     min_area: usize,
+    #[config(help = "The least signal-to-noise ratio of a star that is kept, above 0.")]
     min_snr: f32,
+    #[config(
+        help = "How elongated a star may be in any light: 0 is round, 0.866 half as wide as long. A trailed light allows more.",
+        min = 0.0,
+        max = 1.0
+    )]
     eccentricity_floor: f32,
 }
 
@@ -120,11 +143,30 @@ impl From<DetectionKnobs> for StarDetectionConfig {
     name = "Registration"
 )]
 pub(crate) struct RegistrationKnobs {
+    #[config(
+        help = "How many of the brightest stars are matched.",
+        min = 8,
+        max = 2000
+    )]
     max_stars: usize,
+    #[config(help = "The fewest matched stars that register a light.", min = 4)]
     min_matches: usize,
+    #[config(
+        help = "How far the side ratios of two star triangles may differ and still match, between 0 and 1."
+    )]
     ratio_tolerance: f64,
+    #[config(
+        help = "The most tries at finding the matches that agree on one transform.",
+        min = 1
+    )]
     ransac_iterations: usize,
+    #[config(
+        help = "The largest error of the fit, in pixels, at which a light is still used, above 0."
+    )]
     max_rms_error_px: f64,
+    #[config(
+        help = "Also fits the distortion of the lens, beside the shift, rotation and perspective."
+    )]
     sip_enabled: bool,
 }
 
@@ -215,9 +257,21 @@ impl From<WeightingChoice> for Weighting {
 #[derive(Debug, Clone, Introspect)]
 #[config(type_id = "843bff16-61ec-47db-9a86-64bb53c9c1cc", name = "Combine")]
 pub(crate) struct CombineKnobs {
+    #[config(
+        help = "How the lights become one pixel: a mean, with or without outliers left out, or the median."
+    )]
     method: CombineMethodChoice,
+    #[config(
+        help = "How many sigmas from the rest a value is left out, above 0. Read by Sigma Clipped and Winsorized."
+    )]
     sigma: f32,
+    #[config(
+        help = "Matches each light to the reference before they combine: Global its sky and scale, Multiplicative its scale alone."
+    )]
     normalization: Normalization,
+    #[config(
+        help = "What a light counts for: Noise by how clean it is, Point Source also by how sharp its stars are, Equal the same for each."
+    )]
     weighting: WeightingChoice,
 }
 

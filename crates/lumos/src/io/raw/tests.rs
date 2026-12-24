@@ -1,5 +1,5 @@
 use common::{Buffer2, CancelToken, TempDir};
-use libraw::internals::BayerDump;
+use libraw::internals::{BayerDump, synthetic_dng};
 use libraw::{LibrawCode, LibrawError, ProcessedSamples};
 
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -465,6 +465,33 @@ fn a_cancelled_token_stops_libraw() {
     ));
 }
 
+/// A linear DNG has three samples a pixel and no mosaic: the preview is LibRaw's own processing of it,
+/// each plane the color it holds over 65535 to within one 16-bit code, and a load or a peek of its
+/// mosaic says that it has none.
+#[test]
+fn a_raw_file_without_a_mosaic_previews_through_libraw() {
+    let color = [6553u16, 13_107, 26_214];
+    let dir = TempDir::new("lumos-linear-dng");
+    let path = dir.join("linear.dng");
+    fs::write(&path, synthetic_dng::linear(USize2::new(24, 24), color)).unwrap();
+    let ctx = LoadCtx::default();
+    let preview = load_preview(&path, &ctx).unwrap();
+    assert_eq!(
+        preview.desc(),
+        PlanarDesc::new((24, 24), ChannelLayout::Rgb)
+    );
+    for (channel, value) in color.into_iter().enumerate() {
+        for &sample in preview.channel(channel).pixels() {
+            let code = sample * 65_535.0;
+            assert!((code - f32::from(value)).abs() <= 1.0, "{channel}: {code}");
+        }
+    }
+    let not_a_mosaic =
+        |error: ImageError| matches!(error.kind, LoadError::Raw(RawError::NotACfaFrame));
+    assert!(not_a_mosaic(load_cfa(&path, &ctx).unwrap_err()));
+    assert!(not_a_mosaic(cfa_peek(&path, &ctx).unwrap_err()));
+}
+
 /// The peek counts what LibRaw holds: the 24 × 24 × 2 = 1152-byte file it parses in place until
 /// the sensor data is unpacked, and the raw buffer of as many samples it unpacks into, beside the
 /// frame.
@@ -529,6 +556,7 @@ fn the_instrument_joins_the_normalized_make_and_model() {
     for (make, model, expected) in [
         ("Canon", "EOS 6D", Some("Canon EOS 6D")),
         ("Canon ", " EOS 6D", Some("Canon EOS 6D")),
+        ("Canon\u{fffd}", "R5", Some("Canon? R5")),
         ("ZWO", "", Some("ZWO")),
         ("", "ASI2600MC", Some("ASI2600MC")),
         ("", "", None),

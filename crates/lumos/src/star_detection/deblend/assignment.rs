@@ -31,7 +31,7 @@ pub(crate) struct Assignment {
 
 impl Assignment {
     /// Clear the areas for `peaks`, and grid them over `bbox` when there are enough:
-    /// cells of side `⌈√(area / peaks)⌉`, about one peak each.
+    /// cells of side `⌊√⌊area / peaks⌋⌋`, at least 1, about one peak each.
     pub(super) fn reset(&mut self, peaks: &[Pixel], bbox: USizeRect2) {
         self.areas.clear();
         self.areas.resize(peaks.len(), 0);

@@ -26,24 +26,27 @@
 //!   Simulink's Restore Link and Push Link ([disable or break
 //!   links](https://www.mathworks.com/help/simulink/ug/disable-links-to-library-blocks.html)) and
 //!   Houdini's Match Current Definition and Save Node Type.
-//! - **A copy remembers the digest it last shared with the library** ([`SyncState`]). Refused:
-//!   version numbers, which order two copies and say nothing of a third made beside them.
+//! - **A copy tells an update from an edit of its own** by the digests of its last share
+//!   ([`SyncState`]).
 
+pub(crate) mod publish;
 pub(crate) mod scanner;
 
 use std::path::{Path, PathBuf};
 
 use common::fs;
-use scenarium::{Compound, CompoundDigest, CompoundId, Library, Manifest};
+use scenarium::{Compound, CompoundDigest, CompoundId, Manifest};
+use thiserror::Error;
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
+use crate::core::document::sync_state::SyncState;
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::compound_intent::Update;
 use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentLoadError;
+use crate::core::io::document::resources::RefusedEntry;
 
 #[derive(Debug, Default)]
 pub(crate) struct SharedLibrary {
@@ -52,7 +55,7 @@ pub(crate) struct SharedLibrary {
     generation: u64,
     files: Vec<LibraryFile>,
     entries: Vec<LibraryEntry>,
-    failures: Vec<ScanFailure>,
+    problems: Vec<ScanProblem>,
 }
 
 /// One file of the folder that loaded: its path, its document and its manifest.
@@ -71,10 +74,48 @@ pub(crate) struct LibraryEntry {
     file: usize,
 }
 
-#[derive(Debug)]
-pub(crate) struct ScanFailure {
-    pub(crate) path: PathBuf,
-    pub(crate) error: DocumentLoadError,
+/// What a scan could not take in.
+#[derive(Debug, Error)]
+pub(crate) enum ScanProblem {
+    /// The library file at `path` did not load.
+    #[error("the library file {path} did not load", path = .path.display())]
+    File {
+        path: PathBuf,
+        #[source]
+        error: DocumentLoadError,
+    },
+    /// The library file at `path` loaded, without a file it bundles.
+    #[error("the library file {path} bundles a file that was not unpacked", path = .path.display())]
+    Resource {
+        path: PathBuf,
+        #[source]
+        refused: RefusedEntry,
+    },
+}
+
+/// What the status line says of `problems`, files that did not load apart from resources that were
+/// not unpacked; `None` with none.
+pub(crate) fn problems_line(problems: &[ScanProblem]) -> Option<String> {
+    let files: Vec<&PathBuf> = problems
+        .iter()
+        .filter_map(|problem| match problem {
+            ScanProblem::File { path, .. } => Some(path),
+            ScanProblem::Resource { .. } => None,
+        })
+        .collect();
+    let resources = problems.len() - files.len();
+    let mut parts = Vec::new();
+    match files.as_slice() {
+        [] => {}
+        [only] => parts.push(format!("the library file {} did not load", only.display())),
+        many => parts.push(format!("{} library files did not load", many.len())),
+    }
+    if resources > 0 {
+        parts.push(format!(
+            "{resources} bundled file(s) of the library were not unpacked"
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// Read every `.darkroom` and `.darkroomz` file of `folder` in name order, and list the compounds
@@ -88,7 +129,7 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
             .filter(|path| DocumentFormat::of_path(path).is_some())
             .collect(),
         Err(source) => {
-            library.failures.push(ScanFailure {
+            library.problems.push(ScanProblem::File {
                 path: folder.to_path_buf(),
                 error: DocumentLoadError::Open {
                     path: folder.to_path_buf(),
@@ -101,8 +142,17 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
     paths.sort_unstable();
     for path in paths {
         match document::load(&path) {
-            Ok(loaded) => library.add_file(path, loaded.document, loaded.manifest),
-            Err(error) => library.failures.push(ScanFailure { path, error }),
+            Ok(loaded) => {
+                let refused = loaded.refused.into_iter();
+                library
+                    .problems
+                    .extend(refused.map(|refused| ScanProblem::Resource {
+                        path: path.clone(),
+                        refused,
+                    }));
+                library.add_file(path, loaded.document, loaded.manifest);
+            }
+            Err(error) => library.problems.push(ScanProblem::File { path, error }),
         }
     }
     library
@@ -146,8 +196,8 @@ impl SharedLibrary {
         &self.entries
     }
 
-    pub(crate) fn failures(&self) -> &[ScanFailure] {
-        &self.failures
+    pub(crate) fn problems(&self) -> &[ScanProblem] {
+        &self.problems
     }
 
     /// The entry the library lists under `id`, when it lists exactly one, which a copy under that
@@ -183,13 +233,18 @@ impl SharedLibrary {
             .filter_map(|(&id, side)| {
                 let entry = self.entry(id)?;
                 let state = SyncState::of(side.synced, document.graphs.digest(id), entry.digest);
-                (state == SyncState::UpdateAvailable).then(|| Update {
-                    id,
-                    carried: self.carried(entry),
-                    manifest: self.manifest(entry).clone(),
-                })
+                (state == SyncState::UpdateAvailable).then(|| self.update(entry))
             })
             .collect()
+    }
+
+    /// The update that brings a copy to `entry`'s definition.
+    pub(crate) fn update(&self, entry: &LibraryEntry) -> Update {
+        Update {
+            id: entry.id,
+            carried: self.carried(entry),
+            manifest: self.manifest(entry).clone(),
+        }
     }
 
     pub(crate) fn carried(&self, entry: &LibraryEntry) -> Vec<Carried> {
@@ -211,88 +266,11 @@ impl SharedLibrary {
                     id,
                     compound,
                     view,
-                    synced: Some(document.graphs.digest(id)),
+                    library: Some(document.graphs.digest(id)),
                     locked: side.is_some_and(|side| side.locked),
                 }
             })
             .collect()
-    }
-}
-
-/// `file`, a library document, with `document`'s compound `id` and each one it places written in
-/// place of the definitions it holds under their ids, or beside them, each marked as last shared
-/// at its digest and `id` marked shared, then reconciled against `library` and `manifest`, the
-/// file's own, as what places them there may no longer fit their ports. A publish writes it
-/// whole over the file.
-pub(crate) fn published(
-    file: &Document,
-    manifest: &Manifest,
-    document: &Document,
-    id: CompoundId,
-    library: &Library,
-) -> Document {
-    let mut file = file.clone();
-    for placed in document.graphs.placed_first(id) {
-        let definition = document
-            .graphs
-            .compound(placed)
-            .expect("a placed compound is held")
-            .into();
-        let side = CompoundSide {
-            through: None,
-            synced: Some(document.graphs.digest(placed)),
-            shared: placed == id || file.sides.get(&placed).is_some_and(|held| held.shared),
-            ..document.sides[&placed].clone()
-        };
-        file.graphs.put_compound(placed, definition);
-        file.sides.insert(placed, side);
-    }
-    for repair in file.reconcile(library, manifest).repairs {
-        tracing::info!(target: "darkroom::library", "publishing: {repair}");
-    }
-    file
-}
-
-/// Where a copy of a library compound stands against the library, read off three digests: the
-/// one it last shared, its own and the library's. A two-way comparison cannot tell changed in
-/// both from either other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SyncState {
-    InSync,
-    /// The library changed since the copy last shared with it; the copy did not.
-    UpdateAvailable,
-    /// The copy changed since; the library did not.
-    ChangedHere,
-    ChangedInBoth,
-}
-
-impl SyncState {
-    /// Where a copy whose own digest is `local`, which last shared `synced` with a library
-    /// holding `library`, stands: in sync when the two definitions are equal, whatever the last
-    /// share. A copy that never shared, `synced` none, and differs reads changed in both.
-    pub(crate) fn of(
-        synced: Option<CompoundDigest>,
-        local: CompoundDigest,
-        library: CompoundDigest,
-    ) -> Self {
-        if local == library {
-            return Self::InSync;
-        }
-        match (synced == Some(local), synced == Some(library)) {
-            (true, _) => Self::UpdateAvailable,
-            (false, true) => Self::ChangedHere,
-            (false, false) => Self::ChangedInBoth,
-        }
-    }
-
-    /// The words the pane header shows it as.
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::InSync => "in sync with the library",
-            Self::UpdateAvailable => "update available",
-            Self::ChangedHere => "changed here",
-            Self::ChangedInBoth => "changed here and in the library",
-        }
     }
 }
 

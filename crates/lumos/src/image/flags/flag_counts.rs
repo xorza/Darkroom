@@ -58,6 +58,15 @@ impl FlagCounts {
         }
     }
 
+    /// Count one less under each flag `flags` holds.
+    pub(crate) const fn untally(&mut self, flags: QualityFlags) {
+        let mut remaining = flags.byte();
+        while remaining != 0 {
+            self.0[remaining.trailing_zeros() as usize] -= 1;
+            remaining &= remaining - 1;
+        }
+    }
+
     pub(crate) const fn merged(mut self, other: Self) -> Self {
         let mut bit = 0;
         while bit < self.0.len() {

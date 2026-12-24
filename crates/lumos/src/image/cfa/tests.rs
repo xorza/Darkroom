@@ -1,5 +1,4 @@
 use common::Libm;
-use std::f64::consts::FRAC_1_SQRT_2;
 use std::sync::Arc;
 
 use arrayvec::ArrayVec;
@@ -20,10 +19,10 @@ use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::{ColorProvenance, DemosaicProvenance};
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::test_rng::TestRng;
 use crate::io::raw;
 use crate::math::pixel_gaussian::PixelGaussian;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -93,11 +92,11 @@ fn a_demosaiced_frame_keeps_its_mosaics_noise() {
     let size = USize2::new(64, 64);
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let (level, sigma) = ([0.125f32, 0.25, 0.375], [0.02f32, 0.01, 0.03]);
-    let mut rng = TestRng::new(7);
+    let mut rng = Rng::seeded(7);
     let pixels = (0..size.pixel_count())
         .map(|idx| {
             let color = cfa_type.slot_at(USizeVec2::new(idx % 64, idx / 64));
-            level[color] + sigma[color] * rng.next_gaussian_f32()
+            level[color] + sigma[color] * rng.standard_normal() as f32
         })
         .collect();
     let mut cfa = make_cfa(size, pixels, cfa_type);
@@ -293,9 +292,9 @@ fn the_demosaic_support_bounds_every_impulse_response() {
         let size = USize2::new(SIDE, SIDE);
         let mut reach = 0usize;
         for seed in 1..=6u64 {
-            let mut rng = TestRng::new(seed);
+            let mut rng = Rng::seeded(seed);
             let base: Vec<f32> = (0..size.pixel_count())
-                .map(|_| 0.2 + 0.3 * rng.next_f32())
+                .map(|_| 0.2 + 0.3 * rng.unit_f32())
                 .collect();
             let reference = make_cfa(size, base.clone(), cfa_type).demosaic_measured(passes);
             for (cx, cy) in [(30usize, 30usize), (31, 30), (31, 31), (33, 32)] {
@@ -327,7 +326,8 @@ fn the_demosaic_support_bounds_every_impulse_response() {
 /// A bound on one photosite covers every output pixel it moves by a share of the noise, and a
 /// repaired photosite stays where it was: a saturated photosite at (20, 20) flags the 11 × 11 square
 /// around it, while the null at (40, 40), the defect at (40, 5) and the hit at (5, 40) flag their
-/// own pixel alone, each `REPAIRED`.
+/// own pixel alone, each `REPAIRED`. A bound a repair replaced spreads nowhere: the defects at
+/// (5, 5), once saturated, and at (30, 5), once at the flat's floor, flag their own pixel alone.
 #[test]
 fn demosaic_spreads_flags_by_their_reach() {
     let size = USize2::new(48usize, 48usize);
@@ -341,8 +341,11 @@ fn demosaic_spreads_flags_by_their_reach() {
         idx if idx == 40 * 48 + 40 => QualityFlags::NO_DATA,
         idx if idx == 5 * 48 + 40 => QualityFlags::DEFECT.union(QualityFlags::REPAIRED),
         idx if idx == 40 * 48 + 5 => QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED),
+        idx if idx == 5 * 48 + 5 => QualityFlags::SATURATED,
+        idx if idx == 5 * 48 + 30 => QualityFlags::FLAT_FLOOR,
         _ => QualityFlags::default(),
     }));
+    cfa.mark_repaired(QualityFlags::DEFECT, &[5 * 48 + 5, 5 * 48 + 30]);
     let flags = cfa
         .demosaic_measured(MarkesteijnPasses::One)
         .flags()
@@ -350,9 +353,10 @@ fn demosaic_spreads_flags_by_their_reach() {
         .unwrap();
     assert_eq!(flags.count(QualityFlags::SATURATED), 11 * 11);
     assert_eq!(flags.count(QualityFlags::NO_DATA), 1);
-    assert_eq!(flags.count(QualityFlags::DEFECT), 1);
+    assert_eq!(flags.count(QualityFlags::FLAT_FLOOR), 0);
+    assert_eq!(flags.count(QualityFlags::DEFECT), 3);
     assert_eq!(flags.count(QualityFlags::COSMIC_RAY), 1);
-    assert_eq!(flags.count(QualityFlags::REPAIRED), 3);
+    assert_eq!(flags.count(QualityFlags::REPAIRED), 5);
     assert_eq!(
         flags.at_pos(USizeVec2::new(40, 5)),
         QualityFlags::DEFECT.union(QualityFlags::REPAIRED)
@@ -369,7 +373,7 @@ fn demosaic_spreads_flags_by_their_reach() {
     );
 }
 
-/// A star that clips moves nothing past [`Demosaic::bound_reach`] of a clipped photosite: against
+/// A star that clips moves nothing past [`DemosaicProvenance::bound_reach`] of a clipped photosite: against
 /// the same noisy field unclipped, the pixels at each of the next 8 distances differ by under 0.1σ
 /// of their own noise, rms, where those 2 px off differ by over 0.5σ. Stars of FWHM 2.5 px and of up
 /// to 4 times the full well, 50 000 electrons, over a read noise of 3.
@@ -396,13 +400,13 @@ fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
             MarkesteijnPasses::Three,
         ),
     ] {
-        let mut rng = TestRng::new(21);
+        let mut rng = Rng::seeded(21);
         let mut light = vec![0.01f64; size.pixel_count()];
         for star in 0..PER_SIDE * PER_SIDE {
             let corner = USizeVec2::new(star % PER_SIDE, star / PER_SIDE) * PITCH;
-            let mut place = || 21.0 + 6.0 * f64::from(rng.next_f32());
+            let mut place = || 21.0 + 6.0 * f64::from(rng.unit_f32());
             let centre = [place(), place()];
-            let peak = 1.3 + 2.7 * f64::from(rng.next_f32());
+            let peak = 1.3 + 2.7 * f64::from(rng.unit_f32());
             for y in 0..PITCH {
                 for x in 0..PITCH {
                     light[(corner.y + y) * size.width + corner.x + x] += peak
@@ -413,7 +417,7 @@ fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
         }
         let sigma = |idx: usize| ((light[idx] * FULL_WELL + 9.0).sqrt() / FULL_WELL) as f32;
         let whole: Vec<f32> = (0..light.len())
-            .map(|idx| light[idx] as f32 + sigma(idx) * rng.next_gaussian_f32())
+            .map(|idx| light[idx] as f32 + sigma(idx) * rng.standard_normal() as f32)
             .collect();
         let clipped: Vec<f32> = whole.iter().map(|sample| sample.min(1.0)).collect();
         // Flagged alike, so both take their balance and noise from the same photosites.
@@ -428,7 +432,7 @@ fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
             }));
             cfa.demosaic_measured(passes)
         });
-        let reach = Demosaic::of(cfa_type, passes).bound_reach();
+        let reach = Demosaic::of(cfa_type, passes).provenance().bound_reach();
         let mut at = PixelFlags::from_fn(size, |idx| {
             if light[idx] > 1.0 {
                 QualityFlags::SATURATED
@@ -474,9 +478,9 @@ fn rcd_adds_no_noise_to_a_sky_at_zero() {
     let pattern = BayerPattern::Rggb;
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(pattern));
     let gains = [2.0f32, 1.0, 2.0];
-    let mut rng = TestRng::new(22);
+    let mut rng = Rng::seeded(22);
     let noise: Vec<f32> = (0..size.pixel_count())
-        .map(|_| SIGMA * rng.next_gaussian_f32())
+        .map(|_| SIGMA * rng.standard_normal() as f32)
         .collect();
     let sky_at = |balanced: f32| {
         let samples = noise
@@ -564,91 +568,6 @@ fn a_balanced_demosaic_keeps_neutral_detail_neutral() {
             );
         }
     }
-}
-
-/// The green proxy keeps every green photosite and fills the others from the greens of their 3×3
-/// neighbourhood, weighed 1 beside and 1/√2 on a diagonal, over the mosaic `v = x + 10y`.
-///
-/// RGGB: red (0, 0) has greens (1, 0) and (0, 1) beside it, 1 and 10, so 5.5; blue (1, 1) has
-/// greens 10, 12, 1 and 21 beside it, so 11, as a Bayer site's diagonals are never green.
-/// X-Trans: red (2, 0) has greens (1, 0) and (3, 0) beside it, 1 and 3, and (1, 1) and (3, 1) on
-/// its diagonals, 11 and 13, so `(4 + 24r) / (2 + 2r)` with `r = 1/√2`. A filled photosite carries
-/// the flags of the greens it was filled from: green (1, 0) is saturated, and so are the red
-/// (0, 0) and blue (1, 1) it fills, while blue (3, 3), whose greens are (2, 3), (4, 3), (3, 2)
-/// and (3, 4), carries nothing: the defect repaired at green (3, 2) stays on it. The null at
-/// green (2, 5), which no repair filled, reaches red (2, 4) beside it.
-#[test]
-fn the_green_proxy_fills_each_photosite_from_its_greens() {
-    let size = USize2::new(6, 6);
-    let pixels: Vec<f32> = (0..size.pixel_count())
-        .map(|idx| (idx % 6 + 10 * (idx / 6)) as f32)
-        .collect();
-    let mut bayer = make_cfa(
-        size,
-        pixels.clone(),
-        CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
-    );
-    bayer.add_flags_where(QualityFlags::SATURATED, |idx| idx == 1);
-    let repaired = QualityFlags::DEFECT.union(QualityFlags::REPAIRED);
-    bayer.add_flags_where(repaired, |idx| idx == 15);
-    bayer.add_flags_where(QualityFlags::NO_DATA, |idx| idx == 32);
-    let proxy = bayer.green_proxy();
-    let plane = proxy.channel(0);
-    assert_eq!(plane[(0, 0)], 5.5);
-    assert_eq!(plane[(1, 1)], 11.0);
-    assert_eq!(plane[(1, 0)], 1.0, "a green photosite is kept");
-    let flags = proxy.flags().unwrap();
-    for (pixel, expected) in [
-        (1, QualityFlags::SATURATED),
-        (0, QualityFlags::SATURATED),
-        (7, QualityFlags::SATURATED),
-        (21, QualityFlags::default()),
-        (15, repaired),
-        (26, QualityFlags::NO_DATA),
-        (32, QualityFlags::NO_DATA),
-    ] {
-        assert_eq!(flags.at(pixel), expected, "pixel {pixel}");
-    }
-    assert_eq!(
-        proxy.metadata.derived.provenance().map(|p| p.demosaic),
-        bayer
-            .metadata
-            .derived
-            .provenance()
-            .map(|_| DemosaicProvenance::GreenProxy)
-    );
-
-    let xtrans = make_cfa(
-        size,
-        pixels.clone(),
-        CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
-    )
-    .green_proxy();
-    let r = FRAC_1_SQRT_2;
-    let expected = ((4.0 + 24.0 * r) / (2.0 + 2.0 * r)) as f32;
-    let actual = xtrans.channel(0)[(2, 0)];
-    assert!(
-        (actual - expected).abs() <= f32::EPSILON * expected,
-        "{actual}, expected {expected}"
-    );
-
-    // A filled mosaic mixes its samples, so its quantization step goes; a mono frame is its own
-    // proxy.
-    let quantized = |cfa_type| {
-        let mut frame = make_cfa(size, pixels.clone(), cfa_type);
-        frame.metadata.derived.set_quantization_sigma(Some(0.25));
-        frame
-    };
-    let bayer = quantized(CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb))).green_proxy();
-    assert_eq!(bayer.metadata.derived.quantization_sigma(), None);
-    let mono = quantized(CfaType::Mono);
-    let proxy = mono.green_proxy();
-    assert_eq!(proxy.channel(0).pixels(), mono.data().pixels());
-    assert_eq!(proxy.metadata.derived.quantization_sigma(), Some(0.25));
-    assert_eq!(
-        proxy.metadata.derived.provenance().map(|p| p.demosaic),
-        mono.metadata.derived.provenance().map(|p| p.demosaic)
-    );
 }
 
 /// A 2×1 frame holds 8 bytes of samples, 2 of flags, and the 8 bytes of a one-grid gain of its

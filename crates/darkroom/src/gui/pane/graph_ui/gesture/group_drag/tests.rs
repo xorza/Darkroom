@@ -1,5 +1,5 @@
 use glam::Vec2;
-use palantir::{Key, Modifiers, PointerButton};
+use palantir::{Key, Modifiers, PointerButton, ZoomFactor};
 use scenarium::{InputPort, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
@@ -66,6 +66,53 @@ fn a_body_drag_moves_the_node_by_the_pointers_travel() {
         None,
         "a cancelled drag moves nothing: {after:?}"
     );
+}
+
+/// The item stays under the pointer while the camera moves below it: a pan of (0, −100) under a
+/// still pointer is 100 more world units of travel, in the frame of the scroll; a zoom about the
+/// pointer is none, and past it 50 px are 25 world units at zoom 2. A scroll in the frame the drag
+/// latches counts too.
+#[test]
+fn a_dragged_node_stays_under_the_pointer_as_the_camera_moves() {
+    let drag = |h: &mut CanvasHarness| {
+        h.prime(2);
+        let node = h.node(0);
+        let grab = h.node_center(node).round();
+        h.ui.press(grab, PointerButton::Left);
+        h.frame_applied();
+        h.ui.drag_to(grab + Vec2::new(50.0, 0.0));
+        (node, grab)
+    };
+    let pos = |h: &CanvasHarness, node| h.document().main_view.node_placements[&node].pos;
+    let scroll_100_down = |h: &mut CanvasHarness, at: Vec2| {
+        h.ui.scroll_pixels(at, Vec2::new(0.0, 100.0));
+    };
+
+    for scrolled_at_latch in [false, true] {
+        let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+        let start = pos(&h, h.node(0));
+        let (node, grab) = drag(&mut h);
+        if !scrolled_at_latch {
+            h.frame_applied();
+            assert_eq!(pos(&h, node) - start, Vec2::new(50.0, 0.0));
+        }
+        scroll_100_down(&mut h, grab + Vec2::new(50.0, 0.0));
+        h.frame_applied();
+        assert_eq!(h.document().main_view.viewport.pan, Vec2::new(0.0, -100.0));
+        assert_eq!(pos(&h, node) - start, Vec2::new(50.0, 100.0));
+    }
+
+    let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+    let start = pos(&h, h.node(0));
+    let (node, grab) = drag(&mut h);
+    h.frame_applied();
+    h.ui.pinch(grab + Vec2::new(50.0, 0.0), ZoomFactor::new(2.0).unwrap());
+    h.frame_applied();
+    assert_eq!(h.document().main_view.viewport.zoom, 2.0);
+    assert_eq!(pos(&h, node) - start, Vec2::new(50.0, 0.0));
+    h.ui.drag_to(grab + Vec2::new(100.0, 0.0));
+    h.frame_applied();
+    assert_eq!(pos(&h, node) - start, Vec2::new(75.0, 0.0));
 }
 
 /// The selection a grab makes joins the drag's one undo entry: one Ctrl+Z takes back both, and Esc

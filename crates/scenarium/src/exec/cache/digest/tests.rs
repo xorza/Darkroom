@@ -92,16 +92,16 @@ fn deterministic_and_per_function_distinct() {
     assert_eq!(
         first.at(b),
         Stamp::Keyed(Digest([
-            218, 160, 43, 122, 147, 145, 128, 55, 200, 36, 197, 1, 235, 238, 80, 75, 192, 5, 136,
-            252, 76, 188, 202, 146, 164, 147, 200, 171, 207, 11, 182, 247
+            199, 181, 136, 27, 153, 0, 94, 160, 90, 79, 110, 219, 79, 174, 239, 37, 105, 75, 230,
+            79, 22, 218, 63, 111, 74, 193, 193, 147, 18, 198, 78, 27
         ])),
         "bound-input node digest"
     );
     assert_eq!(
         first.at(c),
         Stamp::Keyed(Digest([
-            140, 195, 137, 23, 86, 44, 240, 67, 152, 58, 210, 86, 150, 213, 65, 221, 13, 30, 181,
-            158, 150, 238, 179, 54, 252, 26, 58, 152, 9, 240, 66, 159
+            115, 182, 31, 95, 140, 82, 40, 177, 143, 130, 35, 129, 8, 133, 7, 177, 23, 236, 45, 39,
+            13, 191, 130, 152, 100, 159, 157, 131, 169, 215, 164, 77
         ])),
         "const-input node digest"
     );
@@ -109,7 +109,7 @@ fn deterministic_and_per_function_distinct() {
     // Another id under the same signature, so only the identity moves.
     let signature = p.program().by_id(a.program_id).func_ref.signature();
     p.program_mut().by_id_mut(a.program_id).func_ref =
-        FuncRef::new(FuncId::from_u128(11), signature);
+        FuncRef::new(FuncId::from_u128(11), 0, signature);
     let refunced = Digests::of(&p);
     assert_ne!(
         first.at(a),
@@ -126,6 +126,16 @@ fn deterministic_and_per_function_distinct() {
         refunced.at(c),
         "an independent node ignores another function's identity"
     );
+
+    // The first id at another revision, so only the revision moves.
+    p.program_mut().by_id_mut(a.program_id).func_ref =
+        FuncRef::new(FuncId::from_u128(10), 1, signature);
+    let revised = Digests::of(&p);
+    for node in [a, b] {
+        assert_ne!(first.at(node), revised.at(node));
+        assert_ne!(refunced.at(node), revised.at(node));
+    }
+    assert_eq!(first.at(c), revised.at(c));
 }
 
 #[test]
@@ -308,8 +318,8 @@ fn fs_path_folds_file_identity_and_path() {
     assert_eq!(
         d_here,
         Stamp::Keyed(Digest([
-            113, 177, 158, 170, 108, 26, 209, 194, 130, 29, 184, 97, 226, 144, 76, 71, 134, 231,
-            151, 208, 139, 81, 76, 150, 21, 4, 74, 203, 196, 190, 243, 11
+            207, 170, 114, 252, 151, 32, 243, 189, 123, 43, 130, 124, 181, 136, 128, 36, 132, 128,
+            148, 118, 246, 63, 207, 22, 8, 237, 140, 117, 19, 205, 135, 31
         ])),
         "the single-path digest encoding must remain stable"
     );
@@ -329,7 +339,9 @@ fn bound_fs_path_folds_delivered_file_identity() {
     // port through an undeclared input (no fold).
     let mut p = ProgramBuilder::default();
     let producer = pure(&mut p, 10, 1).add();
-    let declared = pure(&mut p, 20, 1).fs_path_input(producer.out(0)).add();
+    let declared = pure(&mut p, 20, 1)
+        .typed_input(DataType::Dir, producer.out(0))
+        .add();
     let control = pure(&mut p, 20, 1).input(producer.out(0)).add();
 
     // Stamp the producer and install `value` as its delivered output (`None` leaves it empty).
@@ -448,6 +460,11 @@ fn bound_fs_path_folds_delivered_file_identity() {
         typed_unread,
         Stamp::Deferred,
         "an unreadable reference value defers the key"
+    );
+    assert_eq!(
+        digests_with(Some(DynamicValue::Unbound)).typed,
+        Stamp::Deferred,
+        "and so does an output its producer skipped"
     );
     assert!(
         matches!(plain_unread, Stamp::Keyed(_)),

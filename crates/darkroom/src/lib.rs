@@ -21,6 +21,9 @@ use crate::gui::dialogs::{DialogFallback, Dialogs, NativeDialogFlag};
 
 pub use crate::gui::dialogs::DialogAnswer;
 
+/// Beside the preferences, the folder of the recovery copies.
+const RECOVERY_FOLDER: &str = "recovery";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunConfig {
     pub document: Option<PathBuf>,
@@ -31,23 +34,25 @@ pub struct RunConfig {
 /// Launch the Palantir desktop editor. The winit event loop owns the main thread, so this doesn't
 /// return until the window closes.
 pub fn run(config: RunConfig) -> Result<(), WinitHostError> {
-    run_with(config, PreferencesStore::user(), |_| {})
+    let recovery = platform::config_dir().map(|folder| folder.join(RECOVERY_FOLDER));
+    run_with(config, PreferencesStore::user(), recovery, |_| {})
 }
 
 /// [`run`], handing `serve` the link a driver on another thread reaches the window through, on
 /// the main thread once the app exists and before its first frame. Its preferences are the
 /// defaults, kept in memory, as an offscreen driver's are: `crates/darkroom/AGENTS.md`, "The editor
-/// harness", "A driven session leaves the preferences file alone".
+/// harness", "A driven session leaves the preferences file alone". It keeps no recovery copy.
 pub fn run_driven(
     config: RunConfig,
     serve: impl FnOnce(WindowLink) + 'static,
 ) -> Result<(), WinitHostError> {
-    run_with(config, PreferencesStore::Memory, serve)
+    run_with(config, PreferencesStore::Memory, None, serve)
 }
 
 fn run_with(
     config: RunConfig,
     store: PreferencesStore,
+    recovery: Option<PathBuf>,
     serve: impl FnOnce(WindowLink) + 'static,
 ) -> Result<(), WinitHostError> {
     let RunConfig { document, overlay } = config;
@@ -79,6 +84,7 @@ fn run_with(
                 LaunchInputs {
                     preferences,
                     document,
+                    recovery,
                     dialogs,
                 },
             );

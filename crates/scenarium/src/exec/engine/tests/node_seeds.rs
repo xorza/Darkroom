@@ -22,7 +22,7 @@ async fn seeded_run_executes_only_the_cone_without_retaining_outputs() {
     assert_eq!(run.ran(), ["get_b", "get_a", "sum"], "only sum's cone runs");
     assert_eq!(run.executed_node_count, 3);
     assert!(run.holding_ram().is_empty());
-    assert_eq!(run.cache_ram.total(), 0);
+    assert_eq!(run.cache_ram_bytes, 0);
     assert!(
         e.outputs("sum").is_empty(),
         "the targeted output is produced but not retained"

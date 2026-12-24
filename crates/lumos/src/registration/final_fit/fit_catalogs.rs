@@ -8,8 +8,9 @@ use glam::DVec2;
 use crate::math::statistics;
 use crate::math::statistics::CHI2_999_2DOF;
 use crate::registration::chance_test::ChanceTest;
+use crate::registration::error::ModelFailure;
 use crate::registration::final_fit::weighted_pairs::WeightedPairs;
-use crate::registration::final_fit::{FinalFit, FinalFitFailure, FitModel};
+use crate::registration::final_fit::{FinalFit, FitModel};
 use crate::registration::kd_tree::KdTree;
 use crate::registration::match_idxs::MatchIdxs;
 use crate::registration::registration_result::{RegistrationResult, StarMatch};
@@ -203,7 +204,7 @@ impl FitCatalogs {
         seed: &WarpTransform,
         model: FitModel,
         radius: f64,
-    ) -> Result<FinalFit, FinalFitFailure> {
+    ) -> Result<FinalFit, ModelFailure> {
         let mut warp = seed.clone();
         let mut gate = Gate::Radius(radius);
         let mut candidates = Vec::new();
@@ -215,13 +216,13 @@ impl FitCatalogs {
             self.candidates(&warp, gate, &mut candidates);
             let found = candidates.len();
             if found < model.transform_type().min_points() {
-                return Err(FinalFitFailure::TooFewPairs {
+                return Err(ModelFailure::TooFewInliers {
                     found,
                     required: model.transform_type().min_points(),
                 });
             }
             if found < model.required_pairs() {
-                return Err(FinalFitFailure::TooFewSipPairs {
+                return Err(ModelFailure::TooFewSipPoints {
                     found,
                     required: model.required_pairs(),
                 });
@@ -239,7 +240,11 @@ impl FitCatalogs {
                     robust / variance,
                 );
             }
-            let refit = pairs.fit_warp(model).ok_or(FinalFitFailure::Degenerate)?;
+            let refit = pairs
+                .fit_warp(model)
+                .ok_or_else(|| ModelFailure::DegenerateFit {
+                    model: model.transform_type(),
+                })?;
 
             let same_pairs = candidates
                 .iter()

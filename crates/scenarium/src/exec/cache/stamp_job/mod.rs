@@ -171,10 +171,10 @@ impl StampJob {
     /// listing, so `root/sub/file` changing moves `root`'s fingerprint. One pass, so no file can
     /// vanish between a listing and its identity.
     ///
-    /// **Symlinks are listed, never followed.** A link to a directory is a leaf: the walk
-    /// terminates (a link pointing back up the tree would otherwise never stop) and repointing
-    /// the link still moves the identity. The type usually arrives with the directory entry,
-    /// leaving one `stat` per file and none per directory.
+    /// **A link to a file is that file; a link to a directory is a leaf.** The walk enters no
+    /// link, so one pointing back up the tree cannot keep it from ending, and repointing a link
+    /// still moves the identity. The type usually arrives with the directory entry, leaving one
+    /// `stat` per file and none per directory.
     ///
     /// Iterative, because a user-chosen directory's depth must not decide the stack size.
     fn collect_files(&mut self, root: &Path, cancel: &CancelToken) -> Result<(), StampError> {
@@ -195,11 +195,22 @@ impl StampJob {
                     source,
                 };
                 let file_name = entry.file_name();
-                if entry.file_type().map_err(failed)?.is_dir() {
+                let file_type = entry.file_type().map_err(failed)?;
+                if file_type.is_dir() {
                     self.pending.push(rel_dir.join(file_name));
                     continue;
                 }
-                let metadata = fs::entry_metadata(&entry).map_err(failed)?;
+                // A link whose target will not read is the link itself: once the target reads,
+                // the identity moves.
+                let target = file_type
+                    .is_symlink()
+                    .then(|| fs::metadata(entry.path()).ok())
+                    .flatten()
+                    .filter(|target| !target.is_dir());
+                let metadata = match target {
+                    Some(target) => target,
+                    None => fs::entry_metadata(&entry).map_err(failed)?,
+                };
                 let identity = FileIdentity::from_metadata(&metadata).map_err(failed)?;
                 let start = self.names.len();
                 if !rel_dir.as_os_str().is_empty() {

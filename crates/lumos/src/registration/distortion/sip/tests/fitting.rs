@@ -7,6 +7,7 @@ const STEP_50: Grid = Grid {
 };
 use crate::registration::estimate::Pairs;
 use crate::registration::transform::TransformType;
+use common::Rng;
 use common::USize2;
 use std::f64::consts::PI;
 
@@ -41,7 +42,7 @@ fn invalid_config_returns_error() {
     assert!(SipConfig::default().validate().is_ok());
 }
 
-/// Coincident points determine no polynomial: both fits refuse them.
+/// Coincident points determine no polynomial: the fit refuses them.
 #[test]
 fn coincident_points_fit_nothing() {
     let coincident = vec![DVec2::ZERO; 9];
@@ -51,17 +52,6 @@ fn coincident_points_fit_nothing() {
         target: &coincident,
         weights: &weights,
     };
-    assert!(
-        SipPolynomial::fit_under(
-            &Transform::identity(),
-            pairs,
-            SipModel {
-                order: SipOrder::Two,
-                origin: DVec2::ZERO
-            }
-        )
-        .is_none()
-    );
     assert!(
         SipPolynomial::fit_with(
             LinearModel::Affine,
@@ -98,55 +88,11 @@ fn max_correction_is_the_corner_correction() {
     );
 }
 
-/// SIP corrects reference pixels before the transform, whatever the transform's linear part. The
-/// field is a radial distortion in the reference frame, `d(r) = (r − c)·k·|r − c|²` with
-/// `|d| ≤ 35 px`, carried through `T`: `t = T(r + d(r))`. A fit that took `t − T(r)` as the
-/// correction would leave `|(J − I)·d|`: 6 px at 10°, 70 px at 180°.
-///
-/// Up to affine, `T(r + c) = T(r) + J·c` and order 3 holds a cubic exactly, so what remains is
-/// rounding: coordinates of order 10³ resolved to `u·10³` ≈ 1e-13, amplified by the design's
-/// conditioning, far under 1e-8 px. For the homography the fit is first order: the second-order
-/// term `½·|∂²T|·|d|²`, with `|∂²T|` ≈ `2·|g|·|J|` ≈ 4e-6 per pixel, is at most 2.5e-3 px, and
-/// 1e-2 px holds it.
-#[test]
-fn sip_corrects_in_the_reference_frame_under_any_linear_part() {
-    let cases = [
-        (
-            "10°",
-            Transform::similarity(DVec2::new(30.0, -20.0), 10f64.to_radians(), 1.02),
-            EXACT_FIT_PX,
-        ),
-        (
-            "180°",
-            Transform::euclidean(DVec2::new(1000.0, 1000.0), PI),
-            EXACT_FIT_PX,
-        ),
-        (
-            "homography",
-            Transform::homography([1.01, 0.02, 15.0, -0.015, 0.99, -8.0, 2e-6, -1e-6]),
-            1e-2,
-        ),
-    ];
-    for (name, transform, bound) in cases {
-        let field = RadialField {
-            transform,
-            ..barrel()
-        };
-        let RadialPairs { reference, target } = field.pairs(STEP_50);
-        let warp = WarpTransform::with_sip(transform, fit_field(&field, STEP_50, SipOrder::Three));
-        let worst = reference
-            .iter()
-            .zip(&target)
-            .map(|(&r, &t)| (warp.apply(r) - t).length())
-            .fold(0.0, f64::max);
-        assert!(worst < bound, "{name}: warp lands {worst:e} px off");
-    }
-}
-
 /// Every linear part and its correction fitted together reach the joint optimum: a barrel field
-/// before a translation, a 10° rotation, a similarity and a sheared affine map, `t = T(r + d(r))`,
-/// comes back exactly (`T` and `d` to rounding) at uneven weights, which move nothing on exact
-/// pairs. Fitting the affine map first leaves part of the field in it, 1 px and more off the truth.
+/// before a translation, a 10° and a half turn, a similarity and a sheared affine map,
+/// `t = T(r + d(r))`, comes back exactly (`T` and `d` to rounding) at uneven weights, which move
+/// nothing on exact pairs. A fit that took `t − T(r)` as the correction would leave `|(J − I)·d|`:
+/// 6 px at 10°, 70 px at 180°. Fitting the affine map first leaves part of the field in it, 1 px and more off the truth.
 #[test]
 fn each_linear_part_and_its_correction_fit_together() {
     let cases = [
@@ -157,6 +103,10 @@ fn each_linear_part_and_its_correction_fit_together() {
         (
             LinearModel::Euclidean,
             Transform::euclidean(DVec2::new(30.0, -20.0), 10f64.to_radians()),
+        ),
+        (
+            LinearModel::Euclidean,
+            Transform::euclidean(DVec2::new(1000.0, 1000.0), PI),
         ),
         (
             LinearModel::Similarity,
@@ -202,16 +152,79 @@ fn each_linear_part_and_its_correction_fit_together() {
     }
 
     let RadialPairs { reference, target } = RadialField {
-        transform: cases[3].1,
+        transform: cases[4].1,
         ..barrel()
     }
     .pairs(STEP_50);
     let first = Pairs::unit(&reference, &target)
         .estimate(TransformType::Affine)
         .unwrap();
-    let off = (first.apply(DVec2::ZERO) - cases[3].1.apply(DVec2::ZERO)).length();
+    let off = (first.apply(DVec2::ZERO) - cases[4].1.apply(DVec2::ZERO)).length();
     assert!(
         off > 1.0,
         "the affine map alone lands {off} px from the truth"
     );
+}
+
+/// On pairs no model fits, at uneven weights, a similarity and its correction are at the least of
+/// the weighted χ²: moving either of its two coefficients by 1e-4 and refitting the constant and
+/// the terms raises it, all four ways. So is a rotation's angle, moved by 1e-4 either way.
+#[test]
+fn a_noisy_conformal_fit_is_at_the_least_chi_squared() {
+    let field = RadialField {
+        transform: Transform::similarity(DVec2::new(-5.0, 9.0), -0.3, 1.02),
+        ..barrel()
+    };
+    let RadialPairs {
+        reference,
+        mut target,
+    } = field.pairs(STEP_50);
+    let mut rng = Rng::seeded(17);
+    for t in &mut target {
+        *t += DVec2::new(rng.standard_normal(), rng.standard_normal());
+    }
+    let weights: Vec<f64> = (0..reference.len()).map(|i| 1.0 + (i % 4) as f64).collect();
+    let pairs = SipPairs {
+        reference: &reference,
+        target: &target,
+        weights: &weights,
+    };
+    let system = SipSystem::new(
+        pairs,
+        SipModel {
+            order: SipOrder::Three,
+            origin: field.centre,
+        },
+    );
+    let chi2 = |fit: &SipFit| -> f64 {
+        reference
+            .iter()
+            .zip(&target)
+            .zip(&weights)
+            .map(|((&r, &t), &w)| w * fit.transform.apply(fit.sip.correct(r)).distance_squared(t))
+            .sum()
+    };
+    let held = |a: f64, b: f64| {
+        let linear = DMat2::from_cols_array(&[a, b, -b, a]);
+        chi2(&system.fit_fixed(LinearModel::Similarity, linear).unwrap())
+    };
+
+    let fit = system.fit_conformal(Scale::Fitted).unwrap();
+    let origin = fit.transform.apply(DVec2::ZERO);
+    let column = fit.transform.apply(DVec2::X) - origin;
+    let least = chi2(&fit);
+    assert!((held(column.x, column.y) / least - 1.0).abs() < 1e-9);
+    for (da, db) in [(1e-4, 0.0), (-1e-4, 0.0), (0.0, 1e-4), (0.0, -1e-4)] {
+        assert!(held(column.x + da, column.y + db) > least, "({da}, {db})");
+    }
+
+    let fit = system.fit_conformal(Scale::Unit).unwrap();
+    let origin = fit.transform.apply(DVec2::ZERO);
+    let column = fit.transform.apply(DVec2::X) - origin;
+    let angle = column.y.libm_atan2(column.x);
+    let least = chi2(&fit);
+    for step in [1e-4, -1e-4] {
+        let (sin, cos) = (angle + step).libm_sin_cos();
+        assert!(held(cos, sin) > least, "{step}");
+    }
 }

@@ -179,16 +179,17 @@ impl SyntheticStar {
         let cx = self.center.x.round() as i32;
         let cy = self.center.y.round() as i32;
 
-        let x_min = (cx - radius).max(0) as usize;
-        let x_max = ((cx + radius).max(0) as usize).min(width - 1);
-        let y_min = (cy - radius).max(0) as usize;
-        let y_max = ((cy + radius).max(0) as usize).min(height - 1);
+        // Empty for a star whose reach is off the frame.
+        let reached = |centre: i32, length: usize| {
+            let on_frame = |at: i32| at.clamp(0, length as i32) as usize;
+            on_frame(centre - radius)..on_frame(centre + radius + 1)
+        };
+        let (cols, rows) = (reached(cx, width), reached(cy, height));
 
         let star = self.pixels();
-        for py in y_min..=y_max {
-            let row = &mut pixels.row_mut(py)[x_min..=x_max];
-            for (offset, sample) in row.iter_mut().enumerate() {
-                *sample += star.value(x_min + offset, py);
+        for y in rows {
+            for (x, sample) in cols.clone().zip(&mut pixels.row_mut(y)[cols.clone()]) {
+                *sample += star.value(x, y);
             }
         }
     }

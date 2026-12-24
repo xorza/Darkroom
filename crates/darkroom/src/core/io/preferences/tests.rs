@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::str;
 
+use common::internals::non_unicode_name;
 use common::{SerdeFormat, TempDir, fs};
 use glam::IVec2;
 use lens::MlModelPaths;
@@ -166,13 +167,40 @@ fn partial_preferences_fill_defaults() {
     }
 }
 
+/// A path that is not Unicode is left out of the file, wherever it stands, and the rest is saved.
+#[test]
+fn a_path_that_is_not_unicode_keeps_no_other_field_from_the_file() {
+    let dir = TempDir::new("darkroom-preferences-non-unicode");
+    let odd = PathBuf::from(non_unicode_name(0));
+    let mut recent = RecentDocuments::default();
+    recent.note(Path::new("a.darkroom"));
+    let kept = Preferences {
+        recent,
+        load_last_document: false,
+        ..Preferences::default()
+    };
+    let mut session = Preferences {
+        document_path: Some(odd.clone()),
+        ml_models: MlModelPaths {
+            denoise: Some(odd.clone()),
+            star_removal: Some(odd.clone()),
+        },
+        library_folder: Some(odd.clone()),
+        ..kept.clone()
+    };
+    session.recent.note(&odd);
+    let file = dir.join("darkroom.preferences.ron");
+    session.save_to(&file).unwrap();
+    assert_eq!(Preferences::load_from(&file).unwrap(), kept);
+}
+
 /// Each field but the window's is a choice: a change to it reads as different, and a change to the
 /// window alone reads as the same.
 #[test]
 fn every_field_but_the_window_is_a_choice() {
     let base = Preferences::default();
     assert!(base.same_choices(&base.clone()));
-    let edits: [fn(&mut Preferences); 8] = [
+    let edits: [fn(&mut Preferences); 12] = [
         |p| p.document_path = Some(PathBuf::from("a.darkroom")),
         |p| p.load_last_document = !p.load_last_document,
         |p| p.confirm_unsaved_changes = !p.confirm_unsaved_changes,
@@ -186,6 +214,10 @@ fn every_field_but_the_window_is_a_choice() {
         |p| p.color_scheme = Preference::System,
         |p| p.viewer.bg = ViewerBg::Black,
         |p| p.ml_models.denoise = Some(PathBuf::from("b.onnx")),
+        |p| p.recent.note(Path::new("c.darkroom")),
+        |p| p.run_mode = RunMode::Manual,
+        |p| p.memory_headroom = MemoryHeadroom::Gib(3),
+        |p| p.library_folder = Some(PathBuf::from("lib")),
     ];
     for (idx, edit) in edits.into_iter().enumerate() {
         let mut edited = base.clone();

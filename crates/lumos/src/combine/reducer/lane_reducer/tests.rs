@@ -14,8 +14,8 @@ use crate::combine::sample_lanes::{LANES, Lanes, SampleLanes};
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stack_config::trail_growth::TrailGrowth;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
+use common::Rng;
 
 /// One pixel's samples, packed, as the scalar reducer takes them.
 #[derive(Debug, Clone, Default)]
@@ -56,12 +56,7 @@ enum Scene {
 
 /// `frames` frames at eight pixels, a share `present` of which cover each, with weights and
 /// noise of their own; the pixels beside, packed.
-fn scene(
-    scene: Scene,
-    frames: usize,
-    present: f32,
-    rng: &mut TestRng,
-) -> (SampleLanes, Vec<Pixel>) {
+fn scene(scene: Scene, frames: usize, present: f32, rng: &mut Rng) -> (SampleLanes, Vec<Pixel>) {
     let mut lanes = SampleLanes::default();
     lanes.fit(frames);
     lanes.counts = [0; LANES];
@@ -71,13 +66,13 @@ fn scene(
         for (lane, pixel) in pixels.iter_mut().enumerate() {
             let bg = sigma * sigma * (1.0 + 0.1 * lane as f32);
             let (sky, per_unit) = (0.25 * lane as f32, 0.125 * (idx % 3) as f32);
-            let noise = sigma * rng.next_gaussian_f32();
+            let noise = sigma * rng.standard_normal() as f32;
             let pick = |values: [f32; 4], at: f32| {
                 values[[0.25, 0.5, 0.75].iter().filter(|&&step| at >= step).count()]
             };
-            let draw = rng.next_f32();
+            let draw = rng.unit_f32();
             let hit = if draw < 0.125 {
-                40.0 * (rng.next_f32() - 0.5)
+                40.0 * (rng.unit_f32() - 0.5)
             } else {
                 0.0
             };
@@ -89,7 +84,7 @@ fn scene(
                     pick([f32::MIN_POSITIVE / 4.0, 0.0, f32::MAX / 4.0, -1e30], draw)
                 }
             };
-            if rng.next_f32() >= present {
+            if rng.unit_f32() >= present {
                 lanes.values[idx][lane] = f32::INFINITY;
                 continue;
             }
@@ -136,17 +131,18 @@ fn bits(sample: &CombinedSample) -> ([u32; 4], bool, [usize; 2]) {
 
 /// `reducer`'s reductions of `lanes`, the medians around each pixel ranging over `ranges`, those its
 /// first pass settles taken from it, as the combine takes them, and by frame the pixels whose sample
-/// of it was cut above the band.
+/// of it was cut above the band, of those `bounded` names where `reducer` marks no other.
 fn reduced(
     reducer: &LaneReducer,
     lanes: &SampleLanes,
+    bounded: [bool; LANES],
     ranges: Lanes,
     scratch: &mut ReducerScratch,
 ) -> ([CombinedSample; LANES], Vec<u8>) {
     let FirstPass {
         mut samples,
         screened,
-    } = reducer.first(lanes, scratch);
+    } = reducer.first(lanes, bounded, scratch);
     let mut cut_high = scratch.cut_high.clone();
     if let Some(Screened {
         medians,
@@ -160,7 +156,7 @@ fn reduced(
             waits: cuts,
             ranges,
         };
-        let settled = reducer.settle(lanes, &start, scratch);
+        let settled = reducer.settle(lanes, &start, bounded, scratch);
         for lane in (0..LANES).filter(|&lane| cuts[lane]) {
             samples[lane] = settled[lane];
         }
@@ -203,7 +199,8 @@ fn tolerance_floor(rejection: Rejection, samples: &PixelSamples<'_>, range: f32)
 
 /// Eight pixels at once come out as each does alone, to the bit: every combine, over every mix of
 /// samples a pixel may lack, ties, zeros of either sign, and values at both ends of f32, with and
-/// without structure around it. The samples cut above the band are the same too.
+/// without structure around it. The samples cut above the band are the same too, and with no trails to
+/// grow, those of the bounded pixels alone.
 #[test]
 fn eight_pixels_reduce_as_each_does_alone() {
     let clip = |scale, sigma: SigmaBounds, max_iterations| {
@@ -233,7 +230,7 @@ fn eight_pixels_reduce_as_each_does_alone() {
         (Rejection::trim(20.0), 1),
         (Rejection::gesd(), 3),
     ];
-    let mut rng = TestRng::new(0x01A9E5);
+    let mut rng = Rng::seeded(0x01A9E5);
     let mut scratch = ReducerScratch::default();
     let mut rejected = 0;
     for kind in [Scene::Noise, Scene::Coarse, Scene::Ties, Scene::Extremes] {
@@ -249,7 +246,26 @@ fn eight_pixels_reduce_as_each_does_alone() {
                                  scratch: &mut ReducerScratch,
                                  alone: &mut dyn FnMut(usize, PixelSamples<'_>) -> Alone| {
                         let reducer = LaneReducer::new(combine, quality, min_survivors, frames);
-                        let (together, cut_high) = reduced(&reducer, &lanes, ranges, scratch);
+                        let unbounded = [false; LANES];
+                        let (together, cut_high) =
+                            reduced(&reducer, &lanes, unbounded, ranges, scratch);
+                        if let Combine::RejectedMean {
+                            rejection, small_n, ..
+                        } = combine
+                        {
+                            let without_trails = Combine::RejectedMean {
+                                rejection,
+                                small_n,
+                                trails: None,
+                            };
+                            let reducer =
+                                LaneReducer::new(without_trails, quality, min_survivors, frames);
+                            let even = array::from_fn(|lane| lane % 2 == 0);
+                            let (_, of_bounded) = reduced(&reducer, &lanes, even, ranges, scratch);
+                            let of_even: Vec<u8> =
+                                cut_high.iter().map(|cut| cut & 0b0101_0101).collect();
+                            assert_eq!(of_bounded, of_even, "{label} {combine:?}");
+                        }
                         let mut taken = 0;
                         for (lane, pixel) in pixels.iter().enumerate() {
                             let mut pixel = pixel.clone();

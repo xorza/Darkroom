@@ -6,6 +6,7 @@ mod cgroup_memory;
 mod mount_table;
 
 use std::ffi::CString;
+use std::fs::File;
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,10 @@ pub(super) const fn attach_parent_console() {}
 
 pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 'static) {
     unix::spawn_detached("xdg-open", [url], on_failure);
+}
+
+pub(super) fn sync(file: &File) -> io::Result<()> {
+    file.sync_all()
 }
 
 pub(super) fn available_memory() -> u64 {

@@ -129,10 +129,9 @@ async fn a_probed_blob_that_stops_decoding_fails_its_node_and_self_heals() {
     assert_eq!(dir.entry_count(), 1);
 }
 
-/// A blob whose header the store refuses (here one written under the previous format version) is
-/// deleted when the reuse probe rejects it, so the same run recomputes and writes a fresh one.
-/// Without the delete, `store_node`'s skip-if-exists keeps the old file and the node recomputes
-/// on every run. Each session is a fresh engine, so the disk cache is the only source. (A blob
+/// The probe refuses a blob whose header the store cannot read (here one written under the previous
+/// format version), so the node recomputes and its write, made on a known miss, replaces the file.
+/// Each session is a fresh engine, so the disk cache is the only source. (A blob
 /// whose body fails to decode takes the other path, in
 /// `a_probed_blob_that_stops_decoding_fails_its_node_and_self_heals`.)
 #[tokio::test]
@@ -363,6 +362,35 @@ async fn a_failed_write_is_retried_by_an_install_a_new_store_and_a_flush() {
         assert!(fs::is_file(&blob), "{retry:?} retries the write");
         assert_eq!(calls.count(), 1, "{retry:?}: from RAM, not recomputed");
     }
+}
+
+/// A func whose revision is raised computes something else under the same id and ports, so the blob
+/// of the revision before is not served; the same revision's is.
+#[tokio::test]
+async fn a_raised_revision_recomputes_what_disk_holds() {
+    let dir = TempDir::new("revision");
+    let calls = Calls::default();
+    let mut g = TestGraph::new();
+    g.add("make", |n| {
+        n.counted(7, &calls).cache(CacheMode {
+            ram: Keep::Never,
+            disk: true,
+        })
+    });
+    g.add("print", NodeSpec::records);
+    g.wire("make", "print");
+    let mut e = TestEngine::over(g).with_disk_store(dir.path());
+    e.run_sinks().await;
+    assert_eq!(calls.count(), 1);
+
+    let mut e = e.reopen();
+    e.run_sinks().await;
+    assert_eq!(calls.count(), 1);
+
+    e.graph.edit_func("make", |func| func.revision = 1);
+    let mut e = e.reopen();
+    e.run_sinks().await;
+    assert_eq!(calls.count(), 2);
 }
 
 /// A redefined output type can't serve a stale blob: `produce`'s func changes `Int -> Float` with

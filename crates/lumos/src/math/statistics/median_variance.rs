@@ -1,6 +1,9 @@
-//! The small-sample variance of the median of normal samples.
+//! The variance of the median of normal samples.
 
-pub(crate) const MAX_SAMPLES: usize = 32;
+use std::f64::consts::FRAC_PI_2;
+
+/// The counts [`FACTORS`] states.
+const MAX_SAMPLES: usize = 32;
 
 /// `n · Var(median)` of `n` unit-normal samples, `n` from 1, to nine digits: the factor a mean's
 /// variance `σ²/n` is multiplied by to give the median's. 1 for one or two samples, whose median
@@ -44,16 +47,15 @@ const FACTORS: [f64; MAX_SAMPLES] = [
     1.504791509,
 ];
 
-/// `n · Var(median)` of `n` unit-normal samples — see [`FACTORS`].
+/// `n · Var(median)` of `n` unit-normal samples: [`FACTORS`]' up to [`MAX_SAMPLES`], and their
+/// limit `π/2` past it, which is high by under 4.5 % at 34 samples and by a share that falls as
+/// `1/n`.
 ///
 /// # Panics
-/// When `n` is 0 or past [`MAX_SAMPLES`].
+/// When `n` is 0.
 pub(crate) fn median_variance_factor(n: usize) -> f64 {
-    assert!(
-        (1..=MAX_SAMPLES).contains(&n),
-        "a median variance factor of {n} samples"
-    );
-    FACTORS[n - 1]
+    assert!(n > 0, "a median of no samples");
+    FACTORS.get(n - 1).copied().unwrap_or(FRAC_PI_2)
 }
 
 #[cfg(test)]
@@ -65,11 +67,12 @@ mod tests {
 
     /// The odd factors again, by Simpson quadrature of the middle order statistic's density,
     /// `n!/(k!)² Φᵏ(1 − Φ)ᵏ φ`, over ±10σ, where the tails hold nothing an f64 keeps; and the
-    /// counts of one and two, whose median is a mean.
+    /// counts of one and two, whose median is a mean. Past the table the factor is its limit.
     #[test]
     fn the_odd_factors_are_the_middle_order_statistics_variance() {
         assert_eq!(median_variance_factor(1), 1.0);
         assert_eq!(median_variance_factor(2), 1.0);
+        assert_eq!(median_variance_factor(33), std::f64::consts::FRAC_PI_2);
         let steps = 20_000u32;
         let h = 20.0 / f64::from(steps);
         for n in (3..=31).step_by(2) {

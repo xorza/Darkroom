@@ -144,9 +144,7 @@ mod tests {
     use glam::{DVec2, IVec2};
 
     use crate::drizzle::accumulator::input_map::InputMap;
-    use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};
-    use crate::registration::distortion::sip::SipModel;
-    use crate::registration::distortion::sip::sip_order::SipOrder;
+    use crate::internals::synthetic::distortion::RadialField;
     use crate::registration::transform::Transform;
     use crate::registration::warp_transform::WarpTransform;
 
@@ -156,20 +154,7 @@ mod tests {
     #[test]
     fn an_origin_moves_every_drop_by_whole_reference_pixels() {
         let transform = Transform::similarity(DVec2::new(3.0, -2.0), 0.02, 1.01);
-        let field = RadialField {
-            transform,
-            ..RadialField::new(DVec2::new(50.0, 50.0), 1e-6)
-        };
-        let RadialPairs { reference, target } = field.pairs(Grid {
-            start: 5,
-            step: 10,
-            extent: 95,
-        });
-        let sip = SipModel {
-            order: SipOrder::Three,
-            origin: field.centre,
-        }
-        .fitted_under(&transform, &reference, &target);
+        let sip = RadialField::new(DVec2::new(50.0, 50.0), 1e-6).correction();
         let grid = Transform::affine([2.0, 0.0, 0.5, 0.0, 2.0, 0.5]);
         for warp in [
             WarpTransform::from(transform),

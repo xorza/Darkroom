@@ -4,7 +4,6 @@ use common::CancelToken;
 
 use crate::containers::col::Col;
 use crate::data::dynamic_value::DynamicValue;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::func::func_lambda::OutputDemand;
 use crate::exec::cache::runtime_cache::RuntimeCache;
 use crate::exec::compile::compiled_graph::CompiledGraph;
@@ -135,6 +134,8 @@ impl<'a> Runs<'a> {
         let program = &owner.program;
         if *resolve {
             resolve::sweep(program, schedule, cache).await;
+        } else {
+            cache.stamp_digests(program, schedule);
         }
         executor
             .run(
@@ -155,7 +156,7 @@ impl<'a> Runs<'a> {
             .await;
         // No RAM is measured: the engine's post-run release sweep fills that column.
         let mut node_ram = Col::default();
-        node_ram.reset(program.e_nodes.len(), RamUsage::default());
+        node_ram.reset(program.e_nodes.len(), 0);
         executor.collect_outcome(
             CollectRequest {
                 program,

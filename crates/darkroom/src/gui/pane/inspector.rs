@@ -19,13 +19,13 @@ use palantir::{
     Block, Border, Chrome, ClipMode, Configure, Corners, Panel, RgbaF32, Scroll, Sense, SizeSpec,
     Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, Ui, VAlign, WidgetId, fmt,
 };
-use scenarium::LogLevel;
-use scenarium::NodeId;
-use scenarium::{DataType, GraphId};
+use scenarium::{DataType, GraphId, LogLevel, NodeAddr, NodeId};
 
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
+use crate::gui::format;
+use crate::gui::format::shown_value::UNSET;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
@@ -36,12 +36,10 @@ use crate::gui::pane::graph_ui::node_ui::header;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
 use crate::gui::pane::interface_card::{self, InterfaceCard};
-use crate::gui::port_ref::PortKind;
+use crate::gui::port_ref::PortRef;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
-use crate::gui::widgets::format;
-use crate::gui::widgets::format::shown_value::UNSET;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::support;
@@ -101,6 +99,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
         .program_id()
         .map_or(&[][..], |id| node.graph_ctx.run_state().logs(id));
     let error = error_message(node.exec_status());
+    let base = inspector_wid(target, node.addr());
     Panel::vstack()
         .id_salt("inspector_header")
         .size(SizeSpec::FILL_W)
@@ -109,25 +108,25 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
             // One row as tall as a port row, its chip and pin centered on the title, the kind
             // mark after the title as on the node.
             Panel::hstack()
-                .id(title_wid())
+                .id(base.with("title"))
                 .size((Sizing::FILL, Sizing::fixed(theme.row_height())))
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
                     Text::new(node.name())
-                        .id(title_wid().with("text"))
+                        .id(base.with("title_text"))
                         .style(&support::title_text(ui, theme))
                         .text_wrap(TextWrap::Ellipsis)
                         .show(ui);
-                    header::kind_mark(ui, node, kind_mark_wid());
-                    header::compound_mark(ui, node, compound_mark_wid(), stage.out);
+                    header::kind_mark(ui, node, base.with("kind_mark"));
+                    header::compound_mark(ui, node, base.with("compound_mark"), stage.out);
                     support::hspacer(ui, "inspector_title_spacer");
-                    status_chip(ui, theme, node.exec_status());
+                    status_chip(ui, theme, base.with("status"), node.exec_status());
                     if target == InspectTarget::Selection
                         && !node.ghost()
                         && IconButton::press(
                             Icon::Pin,
-                            pin_wid(),
+                            base.with("pin"),
                             theme.colors.accent,
                             "Pin — keep this node in its own tab",
                         )
@@ -162,7 +161,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
     // The failure's cause under the header turns a generic status into an actionable message (e.g.
     // "no light frames provided").
     if let Some(message) = error {
-        error_callout(ui, theme, message);
+        error_callout(ui, theme, base.with("error"), message);
     }
     if !node.description().is_empty() {
         line(
@@ -179,50 +178,65 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
     let inputs = node.inputs();
     if inputs.len() > 0 {
         let out = &mut *stage.out;
-        card(ui, theme, "Inputs", inputs.len(), |ui| {
-            for (idx, input) in inputs.enumerate() {
-                let wid = port_wid(PortKind::Input, idx);
-                InspectedPort {
-                    wid,
-                    name: input.name(),
-                    dot: if input.const_only() {
-                        PortDot::BLANK
-                    } else {
-                        PortDot::of(node.graph_ctx, input.data_type())
-                    },
-                    type_name: graphs.type_name(library, input.data_type()),
+        card(
+            ui,
+            theme,
+            card_wid(base, "Inputs"),
+            "Inputs",
+            inputs.len(),
+            |ui| {
+                for input in inputs {
+                    let wid = port_wid(base, PortRef::from(input.port()));
+                    InspectedPort {
+                        wid,
+                        name: input.name(),
+                        dot: if input.const_only() {
+                            PortDot::BLANK
+                        } else {
+                            PortDot::of(node.graph_ctx, input.data_type())
+                        },
+                        type_name: graphs.type_name(library, input.data_type()),
+                    }
+                    .show(ui, theme, |ui| {
+                        input_value(ui, out, input, wid.with("value"));
+                    });
                 }
-                .show(ui, theme, |ui| {
-                    input_value(ui, out, input, wid.with("value"));
-                });
-            }
-        });
+            },
+        );
     }
     let outputs = node.outputs();
     if outputs.len() > 0 {
-        card(ui, theme, "Outputs", outputs.len(), |ui| {
-            for (idx, output) in outputs.enumerate() {
-                let wid = port_wid(PortKind::Output, idx);
-                let type_name = graphs.type_name(library, output.data_type());
-                InspectedPort {
-                    wid,
-                    name: output.name(),
-                    dot: PortDot::of(node.graph_ctx, output.data_type()),
-                    type_name,
+        card(
+            ui,
+            theme,
+            card_wid(base, "Outputs"),
+            "Outputs",
+            outputs.len(),
+            |ui| {
+                for output in outputs {
+                    let wid = port_wid(base, PortRef::from(output.port()));
+                    let type_name = graphs.type_name(library, output.data_type());
+                    InspectedPort {
+                        wid,
+                        name: output.name(),
+                        dot: PortDot::of(node.graph_ctx, output.data_type()),
+                        type_name,
+                    }
+                    .show(ui, theme, |ui| {
+                        Text::new(type_name)
+                            .id(wid.with("value"))
+                            .style(&support::muted_text(ui, theme, theme.font.caption))
+                            .text_wrap(TextWrap::EllipsisMiddle)
+                            .show(ui);
+                    });
                 }
-                .show(ui, theme, |ui| {
-                    Text::new(type_name)
-                        .id(wid.with("value"))
-                        .style(&support::muted_text(ui, theme, theme.font.caption))
-                        .text_wrap(TextWrap::EllipsisMiddle)
-                        .show(ui);
-                });
-            }
-        });
+            },
+        );
     }
     if let Some(compound) = node.shows_interface() {
         let document = node.graph_ctx.document();
         let card = InterfaceCard {
+            wid: base.with(compound),
             theme,
             library,
             graphs: &document.graphs,
@@ -236,7 +250,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
     // card of their own so they read as the run's record, not as the node's fields.
     if !logs.is_empty() {
         let shown = &logs[logs.len().saturating_sub(LOG_LINE_CAP)..];
-        card(ui, theme, "Log", logs.len(), |ui| {
+        card(ui, theme, card_wid(base, "Log"), "Log", logs.len(), |ui| {
             for entry in shown {
                 line(
                     ui,
@@ -257,11 +271,11 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
 fn card(
     ui: &mut Ui,
     theme: &Theme,
+    wid: WidgetId,
     caption: &'static str,
     count: usize,
     rows: impl FnOnce(&mut Ui),
 ) {
-    let wid = card_wid(caption);
     Panel::vstack()
         .id(wid)
         .size(SizeSpec::FILL_W)
@@ -290,36 +304,19 @@ fn card(
         });
 }
 
-fn port_wid(kind: PortKind, idx: usize) -> WidgetId {
-    WidgetId::from_hash(("darkroom.inspector.port", kind, idx))
+/// The base every widget id of one inspector tab derives from, while it shows `node`: ids are
+/// global, two tabs can show one node, and a field's draft lives under its id, so it goes with the
+/// node it was typed for.
+pub(super) fn inspector_wid(target: InspectTarget, node: NodeAddr) -> WidgetId {
+    WidgetId::from_hash(("darkroom.inspector", target, node))
 }
 
-fn card_wid(caption: &'static str) -> WidgetId {
-    WidgetId::from_hash(("darkroom.inspector.card", caption))
+fn port_wid(base: WidgetId, port: PortRef) -> WidgetId {
+    base.with(("port", port.kind, port.port))
 }
 
-fn title_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.inspector.title")
-}
-
-fn kind_mark_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.inspector.kind_mark")
-}
-
-fn compound_mark_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.inspector.compound_mark")
-}
-
-fn pin_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.inspector.pin")
-}
-
-fn status_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.inspector.status")
-}
-
-fn error_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.inspector.error")
+fn card_wid(base: WidgetId, caption: &'static str) -> WidgetId {
+    base.with(("card", caption))
 }
 
 fn error_message(status: &ExecStatus) -> Option<&str> {
@@ -331,9 +328,9 @@ fn error_message(status: &ExecStatus) -> Option<&str> {
 
 /// The last run's word on the node as a chip: the node footer's own [`RunStatus`] on a soft wash
 /// of its ink.
-fn status_chip(ui: &mut Ui, theme: &Theme, status: &ExecStatus) {
+fn status_chip(ui: &mut Ui, theme: &Theme, wid: WidgetId, status: &ExecStatus) {
     Panel::hstack()
-        .id(status_wid())
+        .id(wid)
         .size(SizeSpec::HUG)
         .padding(Spacing::xy(theme.space.sm, theme.space.xxs))
         .chrome(Chrome::rounded(
@@ -346,11 +343,11 @@ fn status_chip(ui: &mut Ui, theme: &Theme, status: &ExecStatus) {
 /// A failure's message in the body ink on a wash of the error ink, a bar of it at the left: the
 /// cause reads as an alert, not as the loudest text in the window. It wraps anywhere, so a path
 /// does not push the pane wide.
-fn error_callout(ui: &mut Ui, theme: &Theme, message: &str) {
+fn error_callout(ui: &mut Ui, theme: &Theme, wid: WidgetId, message: &str) {
     let error = theme.status.error;
     let pad = theme.space.sm;
     Panel::hstack()
-        .id(error_wid())
+        .id(wid)
         .size(SizeSpec::FILL_W)
         .padding(Spacing::new(0.0, 0.0, pad, 0.0))
         .gap(pad)
@@ -367,7 +364,7 @@ fn error_callout(ui: &mut Ui, theme: &Theme, message: &str) {
                 .chrome(Chrome::new(error))
                 .show(ui);
             Text::new(message)
-                .id(error_wid().with("message"))
+                .id(wid.with("message"))
                 .style(&support::body_text(ui, theme))
                 .text_wrap(TextWrap::Wrap)
                 .margin(Spacing::new(0.0, pad, 0.0, pad))
@@ -506,7 +503,7 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
             return;
         }
         InputField::KeptConst(value) => {
-            Text::new(fmt!(ui, "kept {}", value.value_text()))
+            Text::new(fmt!(ui, "kept {value}"))
                 .id(wid)
                 .style(&muted)
                 .text_wrap(TextWrap::Ellipsis)
@@ -530,15 +527,108 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
 mod tests {
     use super::*;
     use palantir::ColorScheme;
+    use scenarium::{InputPort, PortId};
+
+    use crate::core::document::internals::DocumentFixture;
+    use crate::core::edit::graph_intent::GraphIntent;
+    use crate::gui::app::session::internals::SessionHarness;
+
+    /// The base of the selection's tab while it shows `node` of the main graph.
+    fn selection_wid(node: NodeId) -> WidgetId {
+        inspector_wid(InspectTarget::Selection, NodeAddr::new(GraphId::Main, node))
+    }
+
+    fn input_wid(node: NodeId) -> WidgetId {
+        let port = InputPort::new(node, PortId::new(1));
+        port_wid(selection_wid(node), PortRef::from(port))
+    }
+
+    /// Two inspectors side by side on one node share no widget id: on a func's node, and on an
+    /// instance, whose interface card shows its fields twice.
+    #[test]
+    fn two_inspectors_of_one_node_share_no_id() {
+        use scenarium::{Compound, CompoundId, InputDecl, Interface, Numbered, Ports};
+
+        use crate::core::document::internals::insert_compound;
+
+        for instance in [false, true] {
+            let mut fixture = DocumentFixture::probes(1);
+            let node = if instance {
+                let id = CompoundId::from_u128(1);
+                let input = InputDecl::optional("a", DataType::Int);
+                let interface = Interface::new(Ports {
+                    inputs: vec![Numbered::new(PortId::new(1), input)],
+                    outputs: vec![],
+                });
+                let compound = Compound::new("inner", interface);
+                insert_compound(&mut fixture.document, id, compound);
+                fixture.add_instance(id)
+            } else {
+                fixture.node(0)
+            };
+            let addr = NodeAddr::new(GraphId::Main, node);
+            let pinned = InspectTarget::Node {
+                addr,
+                through: None,
+            };
+            let mut h = SessionHarness::new(
+                fixture
+                    .with_tab(TabRef::Inspector(InspectTarget::Selection))
+                    .with_tab_beside(TabRef::Inspector(pinned)),
+            );
+            h.apply(GraphIntent::SetSelection {
+                to: [ItemId::Node(node)].into(),
+            });
+            h.prime(3);
+            for target in [InspectTarget::Selection, pinned] {
+                let title = inspector_wid(target, addr).with("title");
+                assert!(h.ui.rect(title).is_some(), "premise: {target:?} shows");
+            }
+            assert_eq!(h.ui.ui().explicit_id_collision_count(), 0, "{instance}");
+        }
+    }
+
+    /// A value typed in one node's field and not entered goes with the node: the selection moves
+    /// to another by a key, and Enter there commits nothing on either.
+    #[test]
+    fn a_draft_does_not_pass_to_the_node_the_tab_shows_next() {
+        use palantir::Key;
+        use scenarium::{Binding, ConstValue, InputState};
+
+        let fixture =
+            DocumentFixture::probes(2).with_tab(TabRef::Inspector(InspectTarget::Selection));
+        let nodes = [0, 1].map(|idx| fixture.node(idx));
+        let mut h = SessionHarness::new(fixture);
+        let three = || Binding::Const(ConstValue::Int(3));
+        let ports = nodes.map(|node| InputPort::new(node, PortId::new(1)));
+        for port in ports {
+            h.apply(GraphIntent::set_input(port, three()));
+        }
+        let select = |h: &mut SessionHarness, node| {
+            h.apply(GraphIntent::SetSelection {
+                to: [ItemId::Node(node)].into(),
+            });
+            h.prime(3);
+        };
+        select(&mut h, nodes[0]);
+        h.ui.click(input_wid(nodes[0]).with("value").with("editor"));
+        h.frame();
+        h.ui.type_text("7");
+        h.frame();
+        select(&mut h, nodes[1]);
+        h.ui.key(Key::Enter);
+        h.frame();
+        h.drain();
+        for port in ports {
+            let state = h.session.open.document().graphs.main().input_state(port);
+            assert_eq!(state, InputState::Live(three()));
+        }
+    }
 
     /// A port row is 28 px high, its value boxed at the row's right edge, which is the card's
     /// right padding: a probe node's input, read in the inspector tab over the selected node.
     #[test]
     fn a_port_row_is_one_line_with_its_value_at_the_right() {
-        use crate::core::document::internals::DocumentFixture;
-        use crate::core::edit::graph_intent::GraphIntent;
-        use crate::gui::app::session::internals::SessionHarness;
-
         let fixture =
             DocumentFixture::probes(1).with_tab(TabRef::Inspector(InspectTarget::Selection));
         let mut h = SessionHarness::new(fixture);
@@ -557,13 +647,13 @@ mod tests {
         });
         h.prime(3);
         let row =
-            h.ui.rect(port_wid(PortKind::Input, 0))
+            h.ui.rect(input_wid(node_id))
                 .expect("the input row recorded");
         let value =
-            h.ui.rect(port_wid(PortKind::Input, 0).with("value"))
+            h.ui.rect(input_wid(node_id).with("value"))
                 .expect("the value recorded");
         let card =
-            h.ui.rect(card_wid("Inputs"))
+            h.ui.rect(card_wid(selection_wid(node_id), "Inputs"))
                 .expect("the inputs card recorded");
         let theme = Theme::new(ColorScheme::Dark);
         assert_eq!(row.size.h, theme.row_height());
@@ -579,7 +669,7 @@ mod tests {
             "the row ends at the card's right padding"
         );
         let dot =
-            h.ui.rect(port_wid(PortKind::Input, 0).with("dot"))
+            h.ui.rect(input_wid(node_id).with("dot"))
                 .expect("the dot recorded");
         assert_eq!(
             (dot.size.w, dot.size.h, dot.min.x - row.min.x),
@@ -594,11 +684,8 @@ mod tests {
     #[test]
     fn the_inspector_edits_a_constant_as_the_node_does() {
         use palantir::{Key, Modifiers};
-        use scenarium::{Binding, ConstValue, InputPort, InputState, PortId};
+        use scenarium::{Binding, ConstValue, InputState};
 
-        use crate::core::document::internals::DocumentFixture;
-        use crate::core::edit::graph_intent::GraphIntent;
-        use crate::gui::app::session::internals::SessionHarness;
         use crate::gui::pane::graph_ui::wid;
 
         let mut h = SessionHarness::new(DocumentFixture::probes(2));
@@ -623,7 +710,7 @@ mod tests {
             to: [ItemId::Node(nodes[1])].into(),
         });
         h.prime(3);
-        let editor = port_wid(PortKind::Input, 0).with("value").with("editor");
+        let editor = input_wid(nodes[1]).with("value").with("editor");
         h.ui.click(h.ui.rect(editor).expect("the field records").center());
         h.frame();
         h.ui.hold_modifiers(Modifiers::CTRL);
@@ -664,9 +751,6 @@ mod tests {
     /// node's kind mark follows the title, at the node header's gap, and a pure node shows none.
     #[test]
     fn the_title_row_centers_its_chip_and_pin_and_marks_the_kind() {
-        use crate::core::document::internals::DocumentFixture;
-        use crate::core::edit::graph_intent::GraphIntent;
-        use crate::gui::app::session::internals::SessionHarness;
         use scenarium::internals::stub_func;
         use scenarium::{FuncId, InputDecl};
 
@@ -687,7 +771,7 @@ mod tests {
                 to: [ItemId::Node(node_id)].into(),
             });
             h.prime(3);
-            h
+            (h, selection_wid(node_id))
         };
         let theme = Theme::new(ColorScheme::Dark);
         let impure = stub_func(FuncId::unique(), "probe")
@@ -695,22 +779,22 @@ mod tests {
             .build();
         let mut fixture = DocumentFixture::default();
         fixture.add(&impure);
-        let h = inspect(fixture);
+        let (h, base) = inspect(fixture);
         let rect = |wid: WidgetId| h.ui.rect(wid).expect("recorded");
-        let row = rect(title_wid());
+        let row = rect(base.with("title"));
         assert_eq!(row.size.h, theme.row_height());
-        let title = rect(title_wid().with("text"));
-        let mark = rect(kind_mark_wid());
+        let title = rect(base.with("title_text"));
+        let mark = rect(base.with("kind_mark"));
         assert_eq!(
             mark.min.x,
             title.max().x + theme.space.xs,
             "the mark follows the title"
         );
         for (what, wid) in [
-            ("title", title_wid().with("text")),
-            ("chip", status_wid()),
-            ("pin", pin_wid()),
-            ("mark", kind_mark_wid()),
+            ("title", base.with("title_text")),
+            ("chip", base.with("status")),
+            ("pin", base.with("pin")),
+            ("mark", base.with("kind_mark")),
         ] {
             assert_eq!(
                 rect(wid).center().y,
@@ -719,25 +803,21 @@ mod tests {
             );
         }
 
-        let pure = inspect(DocumentFixture::probes(1));
+        let (pure, base) = inspect(DocumentFixture::probes(1));
         assert_eq!(
-            pure.ui.rect(kind_mark_wid()),
+            pure.ui.rect(base.with("kind_mark")),
             None,
             "a pure node shows no mark"
         );
     }
 
-    /// A port's dot wears its type's hue, an input that takes any type is a ring in the untyped
-    /// port's ink, and a type the library does not register is a disc in that neutral ink.
     /// An instance's inspector wears its compound mark after the title, as the node does; a
     /// func's node wears none.
     #[test]
     fn an_instances_inspector_wears_its_compound_mark() {
         use scenarium::{Compound, CompoundId, Interface};
 
-        use crate::core::document::internals::{DocumentFixture, insert_compound};
-        use crate::core::edit::graph_intent::GraphIntent;
-        use crate::gui::app::session::internals::SessionHarness;
+        use crate::core::document::internals::insert_compound;
 
         let mut fixture = DocumentFixture::probes(1);
         let probe = fixture.node(0);
@@ -755,12 +835,15 @@ mod tests {
                 to: [ItemId::Node(node)].into(),
             });
             h.prime(3);
-            h.ui.rect(compound_mark_wid()).is_some()
+            h.ui.rect(selection_wid(node).with("compound_mark"))
+                .is_some()
         };
         assert!(shows_mark(&mut h, instance));
         assert!(!shows_mark(&mut h, probe));
     }
 
+    /// A port's dot wears its type's hue, an input that takes any type is a ring in the untyped
+    /// port's ink, and a type the library does not register is a disc in that neutral ink.
     #[test]
     fn a_port_dot_wears_its_type_hue() {
         use scenarium::CustomTypeId;
@@ -799,7 +882,13 @@ mod tests {
             (ExecStatus::None, None),
             (ExecStatus::Cached, None),
             (ExecStatus::Executed(0.5), None),
-            (ExecStatus::Running(std::time::Instant::now()), None),
+            (
+                ExecStatus::Running {
+                    since: std::time::Instant::now(),
+                    step: None,
+                },
+                None,
+            ),
             (ExecStatus::MissingInputs(Vec::new()), None),
             (ExecStatus::Errored(None), None),
             (failed, Some("no light frames")),

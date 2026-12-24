@@ -106,8 +106,8 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 
 - **`DATAMAX` is the array's maximum**, "the maximum valid physical value represented by the
   array" ([FITS keyword dictionary](https://heasarc.gsfc.nasa.gov/docs/fcg/standard_dict.html)):
-  it decides a float HDU's scale and flags nothing by default. A saturation level is read from and
-  written to `SATURATE`, SExtractor's default `SATUR_KEY`, and taken as given ("the level at which
+  it decides a float HDU's scale and flags nothing by default. A saturation level is read from
+  `SATURATE`, SExtractor's default `SATUR_KEY`, and taken as given ("the level at which
   arises saturation"); a load that reads `DATAMAX` as MaxIm DL's saturation level
   ([header definitions](https://cdn.diffractionlimited.com/help/maximdl/FITS_File_Header_Definitions.htm))
   takes 0.95 of it, the RAW decoder's margin below an ADC ceiling. `SATURATE` wins where both are
@@ -134,6 +134,17 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **An integer FITS that states no saturation level shows its own**: a maximum near `2^b − 1` that
   eight samples share, as a 14-bit camera stored unscaled in 16 bits clips at a quarter of its
   container. Refused: the container's level alone, which flags none of its stars.
+- **What lumos records of an image holds while the file is as lumos wrote it**: its checksums there and
+  its scaling the one the record repeats in `LUMSCALE`. Siril keeps the cards it does not know, resets
+  a float image's scaling to `BSCALE = 1` and writes checksums only when asked
+  ([source](https://gitlab.com/free-astro/siril/-/blob/master/src/io/fits_keywords.c)), so the record
+  of a frame it saved is of other samples. Such a frame reads as any program's, with no record, flags
+  or gain; a stack product or a bundle, which is nothing without its record, is refused. Refused:
+  `BSCALE` alone, which says nothing of who wrote it; a refusal of every such file, which shuts out a
+  frame a person only looked at and saved.
+- **A float FITS whose samples pass what a normalized image holds, and that states no scale, is
+  refused with the setting that answers it**, `Full Scale` in the editor. Refused: 65535 for
+  it, as Siril divides, which is a guess that a 12-bit or a summed frame proves wrong.
 - **`preview` reads a three-plane FITS cube as RGB** whatever `FitsCubeInterpretation` says, and
   clamps a mosaic's preview to `[0, 1]` from either container, recorded as `clipped`, through one
   `LoadCtx::demosaic_preview`; `linear` and `cfa` keep refusing an undeclared cube.
@@ -167,8 +178,8 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   light is recorded, not refused. Refused: recording a stated difference and calibrating anyway.
 - **Dark current changes 12 % a degree**, doubling every 5.5–6.3 °C (Widenhorn et al., Proc. SPIE
   4669, 2002). A dark-scale fit replaces the exposure ratio where its relative standard error is
-  below that ratio's uncertainty — `12 % · max(|ΔT|, 1 °C)` where a temperature compared, a third
-  where none did — as PixInsight accepts its scale on a noise criterion
+  below that ratio's uncertainty — `12 % · max(|ΔT|, 1 °C)` where a temperature and the exposure
+  compared, a third where either did not — as PixInsight accepts its scale on a noise criterion
   ([master frames](https://pixinsight.com/tutorials/master-frames/)). That error is the sandwich
   form ([White 1980](https://www.jstor.org/stable/1912934)), as a hot pixel's shot noise grows with
   the excess the fit weighs it by. Refused: a pixel count as the gate; one σ from the residuals'
@@ -188,8 +199,13 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   of the decode and of the master stack, the decode options, the role, each frame's name and
   identity, and the subtracted masters' keys, read before the stack. Refused: an FNV-1a digest of
   the settings within it, a second hash; FNV-1a stays where a `const` needs a digest. The cache is
-  a `&dyn MasterCache` that never fails a build — a miss on load, a warning on store — as Siril's
+  a `&dyn MasterCache` that never fails a build — a miss on load, a report on store — as Siril's
   and PixInsight's process containers keep masters by their inputs.
+- **A kept master states its own key**, in its header, so one file holds the master and what it was
+  stacked from, and a cache tells its own files from a person's, which it never replaces. The key
+  counts while lumos's record of the file does. Refused: a marker beside the master, two files a
+  crash can part, whose absence says nothing of whose the master is; the file's identity kept
+  elsewhere, which a copy to another disk loses.
 - **An empty role is decided once**, in `MasterBuild`, and `MasterStack` always returns a master
   ([push ifs up](https://matklad.github.io/2023/11/15/push-ifs-up-and-fors-down.html)).
 - **The cosmic-ray pass is an option of the calibrated lights**, so linear lights cannot ask for
@@ -286,8 +302,9 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   `√(2 ln 2)`, `median(dᵢ²/(2 ln 2) − σᵢ²)` in closed form, and weighs each pair by `1/(σᵢ² + σ_e²)`, 0 where the formal σ explains the
   residuals, as Astrometry.net and SCAMP add a systematic floor in quadrature to each centroid's
   error.
-- **A SIP fit's rotation is closed form**: with the terms partialled out, the weighted Procrustes
-  angle `atan2(Σ r̃ × t̃, Σ r̃ · t̃)` (Schönemann 1966), then one solve for the terms.
+- **A SIP fit's rotation and scale are closed form**: with the terms partialled out, the weighted
+  Procrustes angle `atan2(Σ r̃ × t̃, Σ r̃ · t̃)` (Schönemann 1966) and, for a similarity, the scale
+  that angle's cross-covariance has over `Σ |r̃|²`, then one solve for the terms.
 - **A `ReferenceCatalog` owns its stars**, checked and made once for every target; a reference no
   light can register to fails the run as its own error. A `Star` is `Copy`, and a borrow would tie
   the catalog to the frame they were moved out of.
@@ -376,13 +393,26 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   fit over the pixels, which assumes one noise variance where the residual grows with the signal
   and moved a sound ratio by up to a third; the ratio of two blank skies' spreads, which is that of
   their noises.
-- **A frame's background is matched by a quadratic**, fitted to tile medians of what is left between
-  the two frames, as LSST matches a warp's background by binned differences
+- **A frame's background is matched by a quadratic, or by a plane where a quadratic would
+  extrapolate**, fitted to tile medians of what is left between the two frames, as LSST matches a
+  warp's background by binned differences
   ([MatchBackgroundsTask](https://pipelines.lsst.io/api/lsst.pipe.tasks.matchBackgrounds.MatchBackgroundsTask.html));
-  the six terms are this crate's own. Where too little is shared for one, the two medians give an
-  offset. Refused: an offset alone, under which a turning gradient widens the spread at a frame's
-  edges until the rejection keeps a trail there; a mesh, which follows a nebula when the gain is a
-  little wrong.
+  the six terms are this crate's own. The order hangs on where the fit is read: a quadratic stays
+  while its leverage at each corner of the frame's own pixels is at most a tile's, so the background
+  is nowhere less certain than one tile's median, a bound of ours. Panels of a mosaic share a strip,
+  and a quadratic fitted to 30 % of a frame is 11 times as uncertain at its far side as a plane.
+  Montage corrects each image of a mosaic by a plane
+  ([mBackground](https://irsa.ipac.caltech.edu/Montage/docs/mBackground.html)); leverage is the
+  usual measure of extrapolation
+  ([JMP](https://jmp.com/support/help/en/16.0/jmp/extrapolation-control-metrics.shtml)). Where too
+  little is shared for one, the two medians give an offset. Refused: an offset alone, under which a
+  turning gradient widens the spread at a frame's edges until the rejection keeps a trail there; a
+  mesh, which follows a nebula when the gain is a little wrong; a gate on the plane in its turn,
+  which at the least tiles a fit takes is off by 0.07σ of a frame at worst, where an offset leaves
+  the gradient between two panels.
+- **A stack is in the sample domain of its reference**, else in the first a frame declares: the norms
+  map every frame into it, and the header, the scale and the EGAIN state it. Refused: the first
+  declared always, which was another frame's than the one the header describes.
 - **The stack's scale is that of the frame least noisy once normalized**, `min Σ(g·σ)²`, the frame
   a weighting by `1/(g·σ)²` ranks first, and its level that frame's mean. The shape of the sky
   stays the reference's, which was measured over the whole output. Refused: that frame's own shape,

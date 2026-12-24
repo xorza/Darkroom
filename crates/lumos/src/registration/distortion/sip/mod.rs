@@ -37,6 +37,7 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::math::lstsq::Lstsq;
 use crate::registration::distortion::sip::sip_order::SipOrder;
+use crate::registration::estimate::moments::Scale;
 use crate::registration::point_normalization::PointNormalization;
 use crate::registration::transform::Transform;
 use crate::registration::transform::linear_model::LinearModel;
@@ -133,9 +134,8 @@ impl SipPolynomial {
     /// `A·c`, so with `H = A·c` the warp `A·r + t₀ + H(u)` is linear in everything but a rotation's
     /// angle, and `c` is `A⁻¹·H`.
     ///
-    /// A translation holds `A = I`, a similarity `A = [a −b; b a]`, an affine map frees `A`. A
-    /// rotation's angle is in closed form ([`SipSystem::fit_rotation`]). A homography has no SIP
-    /// fit: see [`LinearModel`]. `None` when the pairs do not determine the fit, or its linear
+    /// A translation holds `A = I`, an affine map frees `A`, and a rotation and its scale are in
+    /// closed form ([`SipSystem::fit_conformal`]). A homography has no SIP fit: see [`LinearModel`]. `None` when the pairs do not determine the fit, or its linear
     /// part is singular.
     pub(crate) fn fit_with(
         model: LinearModel,
@@ -145,8 +145,8 @@ impl SipPolynomial {
         let system = SipSystem::new(pairs, sip);
         match model {
             LinearModel::Translation => system.fit_fixed(LinearModel::Translation, DMat2::IDENTITY),
-            LinearModel::Euclidean => system.fit_rotation(),
-            LinearModel::Similarity => system.fit_similarity(),
+            LinearModel::Euclidean => system.fit_conformal(Scale::Unit),
+            LinearModel::Similarity => system.fit_conformal(Scale::Fitted),
             LinearModel::Affine => system.fit_affine(),
         }
     }
@@ -330,16 +330,21 @@ impl<'a> SipSystem<'a> {
         })
     }
 
-    /// The rotation's joint fit, its angle in closed form. With the angle held, the constant and
-    /// the terms are a weighted linear solve shared by both axes, so the profiled χ² is
-    /// `Σw|P(R(θ)·r − t)|²`, `P` the weighted projector off the constant and the terms. `P`
-    /// commutes with the rotation, so with `r̃ = P·r` and `t̃ = P·t` the χ² is a constant less
-    /// `2·(C·cos θ + S·sin θ)`, `C = Σw·r̃·t̃` and `S = Σw·r̃ × t̃`, least at `θ = atan2(S, C)`:
-    /// the Procrustes rotation (Schönemann 1966). The solution for `t − R·r` is `t`'s less `R`
-    /// times `r`'s, so one solve serves the angle and the rest.
-    fn fit_rotation(&self) -> Option<SipFit> {
+    /// The joint fit of a rotation, and of its scale when that is `Fitted`, in closed form. With the
+    /// linear part `A = [a −b; b a]` held, the constant and the terms are a weighted linear solve
+    /// shared by both axes, so the profiled χ² is `Σw|P(A·r − t)|²`, `P` the weighted projector off
+    /// the constant and the terms. `P` commutes with `A`, so with `r̃ = P·r` and `t̃ = P·t` it is
+    /// `Σw|t̃ − A·r̃|²`, least over the angle at `atan2(S, C)`, `C = Σw·r̃·t̃` and `S = Σw·r̃ × t̃`:
+    /// the Procrustes rotation (Schönemann 1966); and over both at `a = C/R` and `b = S/R`,
+    /// `R = Σw|r̃|²`. The solution for `t − A·r` is `t`'s less `A` times `r`'s, so one solve serves
+    /// the linear part and the rest.
+    ///
+    /// Degenerate, as `Moments::procrustes` is, when `R` is at most `ε` times the spread about the
+    /// origin: rounding then sets the angle.
+    fn fit_conformal(&self, scale: Scale) -> Option<SipFit> {
         let n = self.pairs.reference.len();
         let mut rhs = DMatrix::zeros(n, 4);
+        let mut raw_spread = 0.0;
         for (row, ((&r, &t), &w)) in self
             .pairs
             .reference
@@ -352,20 +357,31 @@ impl<'a> SipSystem<'a> {
             for (col, value) in [r.x, r.y, t.x, t.y].into_iter().enumerate() {
                 rhs[(row, col)] = root * value;
             }
+            raw_spread += w * r.length_squared();
         }
         let design = self.constant_and_terms();
         let solution = Lstsq::new(design.clone()).solve(&rhs)?;
         let projected = &rhs - &design * &solution;
-        let (mut c, mut s) = (0.0, 0.0);
+        let (mut c, mut s, mut spread) = (0.0, 0.0, 0.0);
         for row in 0..n {
             let r = DVec2::new(projected[(row, 0)], projected[(row, 1)]);
             let t = DVec2::new(projected[(row, 2)], projected[(row, 3)]);
             c += r.dot(t);
             s += r.perp_dot(t);
+            spread += r.length_squared();
         }
-        let (sin, cos) = s.libm_atan2(c).libm_sin_cos();
-        let linear = DMat2::from_cols_array(&[cos, sin, -sin, cos]);
-        self.held(LinearModel::Euclidean, linear, |row| {
+        if spread <= f64::EPSILON * raw_spread {
+            return None;
+        }
+        let (model, a, b) = match scale {
+            Scale::Unit => {
+                let (sin, cos) = s.libm_atan2(c).libm_sin_cos();
+                (LinearModel::Euclidean, cos, sin)
+            }
+            Scale::Fitted => (LinearModel::Similarity, c / spread, s / spread),
+        };
+        let linear = DMat2::from_cols_array(&[a, b, -b, a]);
+        self.held(model, linear, |row| {
             let r = DVec2::new(solution[(row, 0)], solution[(row, 1)]);
             DVec2::new(solution[(row, 2)], solution[(row, 3)]) - linear * r
         })
@@ -385,57 +401,6 @@ impl<'a> SipSystem<'a> {
                 linear,
                 constant: solved(0),
                 h: (1..=self.order.term_count()).map(solved).collect(),
-            },
-        )
-    }
-
-    /// `A = [a −b; b a]`: the two shared coefficients couple the axes, so one solve takes both
-    /// rows.
-    fn fit_similarity(&self) -> Option<SipFit> {
-        let k = self.order.term_count();
-        let n = self.pairs.reference.len();
-        let mut design = DMatrix::zeros(2 * n, 4 + 2 * k);
-        let mut rhs = DMatrix::zeros(2 * n, 1);
-        let mut basis = [0.0; MAX_TERMS];
-        for (i, ((&r, &t), &w)) in self
-            .pairs
-            .reference
-            .iter()
-            .zip(self.pairs.target)
-            .zip(self.pairs.weights)
-            .enumerate()
-        {
-            let root = w.sqrt();
-            let u = self.norm.normalize(r);
-            evaluate_basis(u, self.order.terms(), &mut basis[..k]);
-            let (x, y) = (2 * i, 2 * i + 1);
-            design[(x, 0)] = root;
-            design[(y, 1)] = root;
-            design[(x, 2)] = root * u.x;
-            design[(x, 3)] = -root * u.y;
-            design[(y, 2)] = root * u.y;
-            design[(y, 3)] = root * u.x;
-            for (col, &value) in basis[..k].iter().enumerate() {
-                design[(x, 4 + col)] = root * value;
-                design[(y, 4 + k + col)] = root * value;
-            }
-            rhs[(x, 0)] = root * t.x;
-            rhs[(y, 0)] = root * t.y;
-        }
-        let solution = Lstsq::new(design).solve(&rhs)?;
-        let (a, b) = (solution[(2, 0)], solution[(3, 0)]);
-        let linear =
-            DMat2::from_cols(DVec2::new(a, b), DVec2::new(-b, a)) * (1.0 / self.norm.scale());
-        let constant = DVec2::new(solution[(0, 0)], solution[(1, 0)]) - linear * self.norm.center();
-        let h: Vec<DVec2> = (0..k)
-            .map(|i| DVec2::new(solution[(4 + i, 0)], solution[(4 + k + i, 0)]))
-            .collect();
-        self.assemble(
-            LinearModel::Similarity,
-            JointSolution {
-                linear,
-                constant,
-                h,
             },
         )
     }
@@ -555,153 +520,35 @@ fn evaluate_basis(uv: DVec2, terms: &[(usize, usize)], basis: &mut [f64]) {
 #[cfg(test)]
 pub(crate) mod internals {
     use super::*;
-    use crate::registration::transform::TransformType;
     use common::USize2;
 
-    /// A fit's u and v coefficients.
-    #[derive(Debug)]
-    struct Coefficients {
-        u: ArrayVec<f64, MAX_TERMS>,
-        v: ArrayVec<f64, MAX_TERMS>,
-    }
-
-    impl SipModel {
-        /// The correction this model fits under `transform` from `reference` onto `target`, every
-        /// pair weighed alike.
-        pub(crate) fn fitted_under(
-            self,
-            transform: &Transform,
-            reference: &[DVec2],
-            target: &[DVec2],
-        ) -> SipPolynomial {
-            let weights = vec![1.0; reference.len()];
-            let pairs = SipPairs {
-                reference,
-                target,
-                weights: &weights,
-            };
-            SipPolynomial::fit_under(transform, pairs, self).expect("a fixture's pairs fit")
-        }
-    }
-
-    impl SipSystem<'_> {
-        /// The u and v coefficients apart, on the reference-frame targets `J⁻¹·(t − T(r))` at
-        /// weights `w·|det J|`.
-        fn conformal(&self, transform: &Transform) -> Option<Coefficients> {
-            let k = self.order.term_count();
-            let n = self.pairs.reference.len();
-            let mut design = DMatrix::zeros(n, k);
-            let mut rhs = DMatrix::zeros(n, 2);
-            let mut basis = [0.0; MAX_TERMS];
-            for (row, ((&r, &t), &w)) in self
-                .pairs
-                .reference
-                .iter()
-                .zip(self.pairs.target)
-                .zip(self.pairs.weights)
-                .enumerate()
-            {
-                let jacobian = transform.jacobian(r);
-                let root = (w * jacobian.determinant().abs()).sqrt();
-                evaluate_basis(self.norm.normalize(r), self.order.terms(), &mut basis[..k]);
-                let target = self
-                    .norm
-                    .normalize_delta(jacobian.inverse() * (t - transform.apply(r)));
-                for (col, &value) in basis[..k].iter().enumerate() {
-                    design[(row, col)] = root * value;
-                }
-                rhs[(row, 0)] = root * target.x;
-                rhs[(row, 1)] = root * target.y;
-            }
-            let solution = Lstsq::new(design).solve(&rhs)?;
-            Some(Coefficients {
-                u: solution.column(0).iter().copied().collect(),
-                v: solution.column(1).iter().copied().collect(),
-            })
-        }
-
-        /// Both coefficient sets in one system: each pair's two rows are `√w·J` applied to the
-        /// correction's basis, against `√w·(t − T(r))`.
-        fn coupled(&self, transform: &Transform) -> Option<Coefficients> {
-            let k = self.order.term_count();
-            let n = self.pairs.reference.len();
-            let mut design = DMatrix::zeros(2 * n, 2 * k);
-            let mut rhs = DMatrix::zeros(2 * n, 1);
-            let mut basis = [0.0; MAX_TERMS];
-            for (i, ((&r, &t), &w)) in self
-                .pairs
-                .reference
-                .iter()
-                .zip(self.pairs.target)
-                .zip(self.pairs.weights)
-                .enumerate()
-            {
-                let root = w.sqrt();
-                evaluate_basis(self.norm.normalize(r), self.order.terms(), &mut basis[..k]);
-                let jacobian = transform.jacobian(r);
-                // Normalized correction is `scale` times smaller than in pixels: divide the
-                // residual by the scale instead of multiplying every column.
-                let residual = self.norm.normalize_delta(t - transform.apply(r));
-                for (col, &value) in basis[..k].iter().enumerate() {
-                    design[(2 * i, col)] = root * jacobian.x_axis.x * value;
-                    design[(2 * i, k + col)] = root * jacobian.y_axis.x * value;
-                    design[(2 * i + 1, col)] = root * jacobian.x_axis.y * value;
-                    design[(2 * i + 1, k + col)] = root * jacobian.y_axis.y * value;
-                }
-                rhs[(2 * i, 0)] = root * residual.x;
-                rhs[(2 * i + 1, 0)] = root * residual.y;
-            }
-            let solution = Lstsq::new(design).solve(&rhs)?;
-            Some(Coefficients {
-                u: (0..k).map(|i| solution[(i, 0)]).collect(),
-                v: (0..k).map(|i| solution[(k + i, 0)]).collect(),
-            })
-        }
-    }
-
     impl SipPolynomial {
-        /// The correction `sip` that `transform` warps the pairs best by: the weighted least
-        /// squares of `T(r) + J(r)·c(r) − t` in target pixels. Exact for an affine `T`, first order
-        /// for a homography. `None` when the pairs do not determine it.
-        ///
-        /// A conformal `T` has `JᵀJ = s²·I`, so the residual separates exactly into the reference
-        /// frame, `c − J⁻¹·(t − T(r))` at weight `w·s²`, and the u and v coefficients solve apart.
-        /// Any other `T` couples them through `J`.
-        pub(crate) fn fit_under(
-            transform: &Transform,
-            pairs: SipPairs<'_>,
-            sip: SipModel,
-        ) -> Option<Self> {
-            let system = SipSystem::new(pairs, sip);
-            let conformal = matches!(
-                transform.transform_type(),
-                TransformType::Translation | TransformType::Euclidean | TransformType::Similarity
-            );
-            let coefficients = if conformal {
-                system.conformal(transform)?
-            } else {
-                system.coupled(transform)?
-            };
-            Some(Self {
-                norm: system.norm,
-                order: system.order,
-                coeffs_u: coefficients.u,
-                coeffs_v: coefficients.v,
-            })
-        }
-
-        /// The corrected residual of each pair: `|T(r + c(r)) − t|`, in target pixels.
-        pub(crate) fn corrected_residuals(
-            &self,
-            ref_points: &[DVec2],
-            target_points: &[DVec2],
-            transform: &Transform,
-        ) -> Vec<f64> {
-            ref_points
-                .iter()
-                .zip(target_points)
-                .map(|(&r, &t)| (transform.apply(self.correct(r)) - t).length())
-                .collect()
+        /// The polynomial of `terms`, the coefficients in pixels of `uᵖ·vᵠ` by their `(p, q)`, about
+        /// `origin`.
+        pub(crate) fn of_terms(
+            origin: DVec2,
+            order: SipOrder,
+            terms: &[((usize, usize), DVec2)],
+        ) -> Self {
+            let held = order.terms();
+            for (term, _) in terms {
+                assert!(held.contains(term), "{order:?} holds no term {term:?}");
+            }
+            let coefficients = held.iter().map(|term| {
+                terms
+                    .iter()
+                    .find(|(stated, _)| stated == term)
+                    .map_or(DVec2::ZERO, |&(_, coefficient)| coefficient)
+            });
+            Self {
+                norm: PointNormalization::new(origin, 1.0),
+                order,
+                coeffs_u: coefficients
+                    .clone()
+                    .map(|coefficient| coefficient.x)
+                    .collect(),
+                coeffs_v: coefficients.map(|coefficient| coefficient.y).collect(),
+            }
         }
 
         /// The largest correction over a grid of `grid_spacing` across `size`, far edges included.

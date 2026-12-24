@@ -5,6 +5,6 @@ use crate::gpu::{Gpu, GpuOp};
 
 pub(super) fn kernel(gpu: &Gpu) -> &ComputeKernel {
     gpu.kernel(GpuOp::Blend, |gpu| {
-        ComputeKernel::new(gpu, "blend", include_str!("blend.wgsl"), 3)
+        ComputeKernel::new(gpu, "blend", include_str!("blend.wgsl"), 2)
     })
 }

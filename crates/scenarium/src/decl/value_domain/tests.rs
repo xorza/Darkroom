@@ -157,18 +157,21 @@ fn a_ports_check_holds_the_domain_to_its_input() {
     );
 }
 
-/// A domain round-trips through a file, and a file's empty span or input with no domain stated
-/// decode as the checks say: the first refused, the second of no domain.
+/// A domain round-trips through a file, and one whose ceiling a person lowered to its floor is
+/// refused as an empty span.
 #[test]
 fn a_domain_round_trips_and_a_file_cannot_build_an_empty_span() {
-    let input = InputDecl::optional("x", DataType::Float).float_span(FloatSpan::between(0.0, 1.0));
-    let text = ron::to_string(&input).unwrap();
-    let back: InputDecl = ron::from_str(&text).unwrap();
-    assert_eq!(back, input);
-
-    let empty = text.replace("max:Some(1.0)", "max:Some(0.0)");
-    assert_ne!(empty, text, "premise: the max is written as {text}");
-    assert!(ron::from_str::<InputDecl>(&empty).is_err());
-    let int = r#"(name:"n",required:true,data_type:Int,description:None,const_only:false,default_value:None,domain:Int((min:3,max:Some(3))))"#;
-    assert!(ron::from_str::<InputDecl>(int).is_err());
+    let float = InputDecl::optional("x", DataType::Float).float_span(FloatSpan::between(0.0, 1.0));
+    let int = InputDecl::optional("n", DataType::Int).int_span(IntSpan::between(3, 4));
+    for (input, max, floor) in [
+        (float, "max:Some(1.0)", "max:Some(0.0)"),
+        (int, "max:Some(4)", "max:Some(3)"),
+    ] {
+        let text = ron::to_string(&input).unwrap();
+        assert_eq!(ron::from_str::<InputDecl>(&text).unwrap(), input);
+        let empty = text.replace(max, floor);
+        assert_ne!(empty, text, "premise: the text holds {max}");
+        let refused = ron::from_str::<InputDecl>(&empty).unwrap_err().to_string();
+        assert!(refused.contains(&SpanError::Empty.to_string()), "{refused}");
+    }
 }

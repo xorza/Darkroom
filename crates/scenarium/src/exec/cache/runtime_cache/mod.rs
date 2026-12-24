@@ -29,7 +29,6 @@ use hashbrown::hash_map::Entry;
 use crate::containers::col::{Col, Idx};
 use crate::data::dynamic_value::DynamicValue;
 use crate::data::ram_counter::RamCounter;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::cache_mode::Keep;
 use crate::decl::func::FuncBehavior;
 use crate::decl::func::func_lambda::OutputDemand;
@@ -72,7 +71,7 @@ pub(crate) struct RuntimeCache {
     slot_ram: RamCounter,
     /// The per-node breakdown of the same walk, read through [`node_ram`](Self::node_ram): a node
     /// reports everything it holds, what other nodes hold too included.
-    node_ram: Col<NodeIdx, RamUsage>,
+    node_ram: Col<NodeIdx, usize>,
     /// The first node of a run under each digest, while [`mark_leaders`](Self::mark_leaders) walks
     /// it. Scratch. hashbrown's default hasher, not SipHash; refused: a pass-through hasher as
     /// rustc's
@@ -120,14 +119,13 @@ pub(crate) enum ReuseOutcome {
 }
 
 /// One node reached by the run loop with no digest yet, for
-/// [`restamp_and_hydrate`](RuntimeCache::restamp_and_hydrate).
+/// [`restamp`](RuntimeCache::restamp).
 #[derive(Debug)]
 pub(crate) struct Restamp<'a> {
     pub(crate) program: &'a CompiledGraph,
     /// Decides what each input delivers.
     pub(crate) schedule: &'a RunSchedule,
     pub(crate) node_idx: NodeIdx,
-    pub(crate) demand: &'a [OutputDemand],
     pub(crate) cancel: CancelToken,
 }
 
@@ -209,7 +207,7 @@ impl RuntimeCache {
     }
 
     /// The RAM `node_idx`'s slot holds now, what other slots share with it included.
-    pub(crate) fn held_ram(&mut self, node_idx: NodeIdx) -> RamUsage {
+    pub(crate) fn held_ram(&mut self, node_idx: NodeIdx) -> usize {
         self.slot_ram.restart();
         for value in self.slots[node_idx].output_values().into_iter().flatten() {
             value.count_ram(&mut self.slot_ram);
@@ -220,9 +218,9 @@ impl RuntimeCache {
     /// Measure the RAM held by resident values. Returns the total, which counts what several
     /// nodes share once, and leaves the per-node breakdown, which counts it for each, in
     /// [`node_ram`](Self::node_ram).
-    pub(crate) fn measure_resident_ram(&mut self) -> RamUsage {
+    pub(crate) fn measure_resident_ram(&mut self) -> usize {
         self.total_ram.restart();
-        self.node_ram.reset(self.slots.len(), RamUsage::default());
+        self.node_ram.reset(self.slots.len(), 0);
         for idx in 0..self.slots.len() {
             let node_idx = NodeIdx::from_idx(idx);
             self.node_ram[node_idx] = self.held_ram(node_idx);
@@ -235,12 +233,12 @@ impl RuntimeCache {
 
     /// The per-node breakdown the last [`measure_resident_ram`](Self::measure_resident_ram) left;
     /// empty until the first measurement.
-    pub(crate) const fn node_ram(&self) -> &Col<NodeIdx, RamUsage> {
+    pub(crate) const fn node_ram(&self) -> &Col<NodeIdx, usize> {
         &self.node_ram
     }
 
     /// Drop values kept while memory allows ([`Keep::Auto`]) until they held at least `deficit`
-    /// bytes of CPU memory: least recently used first, and among those used in one run the
+    /// bytes: least recently used first, and among those used in one run the
     /// largest first, so the fewest values go. As ComfyUI's default cache drops what it holds once
     /// free RAM falls under a headroom
     /// ([startup flags](https://docs.comfy.org/development/comfyui-server/startup-flags)) and Nuke's
@@ -260,7 +258,7 @@ impl RuntimeCache {
             if e_node.cache.ram != Keep::Auto || !droppable(node_idx, &self.slots[node_idx]) {
                 continue;
             }
-            let bytes = self.held_ram(node_idx).cpu;
+            let bytes = self.held_ram(node_idx);
             if bytes > 0 {
                 self.droppable.push(Droppable {
                     node_idx,
@@ -384,8 +382,8 @@ impl RuntimeCache {
         self.slots[node_idx].set_stamp(stamp);
     }
 
-    /// A node's **content digest**, the one key it is cached under: its identity (func id + port
-    /// signature) plus its structural inputs. Computed producer-first, so a `Wire` producer is
+    /// A node's **content digest**, the one key it is cached under: its identity (func id,
+    /// revision and port signature) plus its structural inputs. Computed producer-first, so a `Wire` producer is
     /// already stamped.
     ///
     /// - An **`Impure`** node is [`Stamp::Unkeyed`]: it never caches, and neither does a node
@@ -416,6 +414,7 @@ impl RuntimeCache {
         hasher
             .write_bytes(DOMAIN)
             .write_pod(e_node.func_ref.id().as_u128())
+            .write_pod(e_node.func_ref.revision())
             .write_bytes(e_node.func_ref.signature().bytes());
 
         for input in &program.inputs[e_node.inputs] {
@@ -456,7 +455,9 @@ impl RuntimeCache {
                         .write_pod(addr.port_idx);
                     // The external state behind the runtime value is part of the key, like the
                     // `Const` arm's fold.
-                    if input.fs_path && self.hash_bound_fs_path(&mut hasher, addr).is_none() {
+                    if input.data_type.is_path()
+                        && self.hash_bound_fs_path(&mut hasher, addr).is_none()
+                    {
                         deferred = true;
                     }
                 }
@@ -470,14 +471,18 @@ impl RuntimeCache {
     }
 
     /// Fold the referent identity behind a **Bind-delivered** resource input, read off the
-    /// producer's resident slot. An unreadable value (producer not resident) is `None`, deferring
-    /// the key. A mis-typed delivered value folds a distinct marker instead.
+    /// producer's resident slot. A value not there yet (a producer not resident, or an output it
+    /// skipped) is `None`, deferring the key. A mis-typed delivered value folds a distinct marker
+    /// instead.
     fn hash_bound_fs_path(&self, hasher: &mut DigestHasher, addr: OutputAddr) -> Option<()> {
         // The current snapshot, so a value produced under an older digest cannot deliver here.
         let delivered = self.slots[addr.node_idx]
             .cur_snapshot()?
             .values()
             .get(addr.port_idx as usize)?;
+        if matches!(delivered, DynamicValue::Unbound) {
+            return None;
+        }
         match delivered.as_fs_paths() {
             Some(paths) => {
                 hasher.write_input_tag(InputTag::BoundPaths);
@@ -494,9 +499,8 @@ impl RuntimeCache {
     /// Identify every executing node's filesystem paths in one off-thread pass, before the digests
     /// that fold them are stamped.
     ///
-    /// A prefetch, not a decision: a path that fails to stamp leaves its node's digest `None`, and
-    /// [`Self::restamp_and_hydrate`] re-stamps it at its turn, where the failure belongs to one
-    /// node.
+    /// A prefetch, not a decision: a path that fails to stamp leaves its node [`Stamp::Deferred`],
+    /// and [`Self::restamp`] re-stamps it at its turn, where the failure belongs to one node.
     pub(crate) async fn prepare(
         &mut self,
         program: &CompiledGraph,
@@ -531,7 +535,8 @@ impl RuntimeCache {
                 ExecBinding::Const(value) => value.as_fs_paths(),
                 // Any resident value, not only a current one: digests are not stamped yet.
                 // Over-requesting costs one walk; under-requesting costs a node its pruning.
-                ExecBinding::Wire(address) if input.fs_path => self.slots[address.node_idx]
+                ExecBinding::Wire(address) if input.data_type.is_path() => self.slots
+                    [address.node_idx]
                     .output_values()
                     .and_then(|values| values.get(address.port_idx as usize))
                     .and_then(DynamicValue::as_fs_paths),
@@ -544,26 +549,19 @@ impl RuntimeCache {
         }
     }
 
-    /// Identify one node's paths, stamp the digest they complete, and hydrate its value if that
-    /// digest hits: the late second chance at reuse for a node whose digest the pre-run pass could
-    /// not fold because a wired path had no value yet.
-    ///
-    /// Returns what [`Self::hydrate_reuse`] does. A stamping failure is that node's alone: the
-    /// caller fails it and the errored-upstream cascade takes its dependents.
-    pub(crate) async fn restamp_and_hydrate(
-        &mut self,
-        restamp: Restamp<'_>,
-    ) -> Result<ReuseOutcome, StampError> {
+    /// Identify one node's paths and stamp the digest they complete, for a node whose digest the
+    /// pre-run pass could not fold because a wired path had no value yet. A failure is that node's
+    /// alone, and leaves it without a key.
+    pub(crate) async fn restamp(&mut self, restamp: Restamp<'_>) -> Result<(), StampError> {
         let Restamp {
             program,
             schedule,
             node_idx,
-            demand,
             cancel,
         } = restamp;
         self.identify(program, iter::once(node_idx), cancel).await?;
         self.stamp_digest(program, schedule, node_idx);
-        Ok(self.hydrate_reuse(program, node_idx, demand).await)
+        Ok(())
     }
 
     /// The blob a disk-backed node with a digest reads and writes.
@@ -786,7 +784,7 @@ impl RuntimeCache {
             let retained = resident_len == e_node.outputs.len()
                 && e_node.cache.caches_in_ram()
                 && e_node.behavior == FuncBehavior::Pure
-                && self.is_resident_cur(node_idx);
+                && self.slots[node_idx].may_hit();
             if !retained {
                 self.slots[node_idx].clear_output();
             }

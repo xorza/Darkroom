@@ -12,8 +12,8 @@ use crate::internals::images::{mono_image, rgb_image};
 use crate::internals::synthetic::metrics::pixel_stats;
 use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::sky_field::SkyNoise;
-use crate::internals::test_rng::TestRng;
 use crate::math::wavelet;
+use common::Rng;
 use common::USize2;
 
 fn noisy(size: USize2, bg: f32, noise: SkyNoise) -> Vec<f32> {
@@ -339,7 +339,7 @@ fn a_flat_image_is_left_as_it_is() {
 
 #[test]
 fn denoise_preserves_bright_feature() {
-    // A bright 8x8 block on a faintly noisy background: hard thresholding keeps its large
+    // A bright 8x8 block on a faintly noisy background: the bivariate rule keeps its large
     // coefficients, so the block stays bright while the flat background is smoothed.
     let size = USize2::new(64, 64);
     let mut px = noisy(
@@ -449,13 +449,13 @@ fn denoise_handles_images_smaller_than_the_kernel() {
 #[test]
 fn structure_filling_the_frame_survives() {
     let size = USize2::new(128, 128);
-    let mut rng = TestRng::new(31);
+    let mut rng = Rng::seeded(31);
     let pixels: Vec<f32> = (0..size.pixel_count())
         .map(|idx| {
             let (x, y) = ((idx % 128) as f32, (idx / 128) as f32);
             let phase = core::f32::consts::TAU / 32.0;
             0.5 + 0.05 * (phase * x).libm_sin() * (phase * y).libm_sin()
-                + 0.001 * rng.next_gaussian_f32()
+                + 0.001 * rng.standard_normal() as f32
         })
         .collect();
     let mut image =

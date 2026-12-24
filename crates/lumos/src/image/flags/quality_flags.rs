@@ -25,7 +25,8 @@ impl QualityFlags {
     pub const DEFECT: Self = Self(1 << 2);
     /// Found by L.A.Cosmic.
     pub const COSMIC_RAY: Self = Self(1 << 3);
-    /// The value is an interpolation from neighbours, not the photosite's own.
+    /// The value is an interpolation from neighbours, not the photosite's own. The photosite holds
+    /// no [`Self::SATURATED`] or [`Self::FLAT_FLOOR`] beside it: those bound the value replaced.
     pub const REPAIRED: Self = Self(1 << 4);
     /// The flat divisor was clamped at its floor, so the value is corrected by less than its
     /// vignetting asks.
@@ -84,6 +85,13 @@ impl QualityFlags {
     #[must_use]
     pub(crate) const fn intersection(self, other: Self) -> Self {
         Self(self.0 & other.0)
+    }
+
+    /// These flags but those of `other`.
+    #[inline]
+    #[must_use]
+    pub(crate) const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
     }
 
     #[inline]

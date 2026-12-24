@@ -11,7 +11,7 @@ use crate::math::statistics::CHI2_999_2DOF;
 use crate::registration::distortion::sip::{SipConfig, SipModel};
 use crate::registration::error::{FailedModel, ModelFailure, RegistrationError};
 use crate::registration::final_fit::fit_catalogs::FitCatalogs;
-use crate::registration::final_fit::{FinalFit, FinalFitFailure, FitModel};
+use crate::registration::final_fit::{FinalFit, FitModel};
 use crate::registration::match_idxs::MatchIdxs;
 use crate::registration::point_pairs::PointPairs;
 use crate::registration::ransac::RansacEstimator;
@@ -208,12 +208,15 @@ impl ModelSearch<'_> {
     }
 
     /// RANSAC's estimate of `model`'s transform, then the final fit of `model` over the full
-    /// catalogs. A SIP correction starts from the plain homography where one fits, and is raised to
-    /// its order one at a time.
+    /// catalogs. A SIP correction starts from the plain homography where the matches give one, and
+    /// is raised to its order one at a time.
     pub(super) fn estimate_and_refine(&self, model: FitModel) -> Result<FinalFit, ModelFailure> {
         let mut seed = WarpTransform::from(self.hypothesis(model.transform_type())?);
         if let FitModel::WithSip(linear, sip) = model {
-            if let Ok(fit) = self.estimate_and_refine(FitModel::Plain(TransformType::Homography)) {
+            if self.pairs.reference.len() >= TransformType::Homography.min_points()
+                && let Ok(fit) =
+                    self.estimate_and_refine(FitModel::Plain(TransformType::Homography))
+            {
                 seed = fit.result.into_warp();
             }
             for order in sip.order.up_to().filter(|&order| order < sip.order) {
@@ -229,20 +232,7 @@ impl ModelSearch<'_> {
     /// The final fit of `model` over the full catalogs, from `seed`.
     fn refine(&self, model: FitModel, seed: &WarpTransform) -> Result<FinalFit, ModelFailure> {
         let t0 = Instant::now();
-        let fit = self
-            .catalogs
-            .fit(seed, model, self.recovery_radius)
-            .map_err(|failure| match failure {
-                FinalFitFailure::TooFewPairs { found, required } => {
-                    ModelFailure::TooFewInliers { found, required }
-                }
-                FinalFitFailure::TooFewSipPairs { found, required } => {
-                    ModelFailure::TooFewSipPoints { found, required }
-                }
-                FinalFitFailure::Degenerate => ModelFailure::DegenerateFit {
-                    model: model.transform_type(),
-                },
-            })?;
+        let fit = self.catalogs.fit(seed, model, self.recovery_radius)?;
         let fit_ms = t0.elapsed().as_secs_f64() * 1000.0;
         // A transform supported by a minimal sample has a near-zero RMS by construction, so the
         // accuracy gate alone would pass it.

@@ -4,7 +4,7 @@ use common::Buffer2;
 use imaginarium::PlanarImage;
 
 use crate::image_ops::ml::backend::*;
-use crate::internals::assertions::assert_close;
+use crate::internals::assertions::{assert_close, bits};
 use common::USize2;
 
 /// A plane whose every sample names its pixel and channel: `c/4 + (x + y·w)/(4·w·h)`, inside
@@ -118,7 +118,7 @@ fn an_identity_model_reproduces_the_input() {
         output.metadata.header.exposure_time = Some(30.0);
         run_tiles(
             Planes::InPlace(&mut output),
-            OnnxModel::DEFAULT_STRIDE,
+            STRIDE,
             &CancelToken::never(),
             |input, tile| {
                 tile.copy_from_slice(input);
@@ -145,31 +145,11 @@ fn an_identity_model_reproduces_the_input() {
     }
 }
 
-/// The stride keeps every pixel 64 px inside some tile or is refused before any tile runs: 0 never
-/// advances, and past 512 − 2·64 = 384 a band between tiles lies nearer to the edges of both.
+/// Bytes that hold no model are the model's own error.
 #[test]
-fn the_stride_must_cover_the_frame() {
-    assert_eq!(MAX_STRIDE, 384);
-    for stride in [1, 256, MAX_STRIDE] {
-        assert_eq!(validate_stride(stride), Ok(()), "{stride}");
-    }
-    for stride in [0, MAX_STRIDE + 1, WINDOW] {
-        let mut image = LinearImage::from(PlanarImage::new_mono(Buffer2::new_filled(
-            (WINDOW, WINDOW),
-            0.5f32,
-        )));
-        let error = run_tiles(
-            Planes::InPlace(&mut image),
-            stride,
-            &CancelToken::never(),
-            |_, _| panic!("a stride refused runs no tile"),
-        )
-        .unwrap_err();
-        assert!(
-            matches!(&error, MlError::Config(invalid) if invalid.field == "ML tile stride"),
-            "{stride}: {error:?}"
-        );
-    }
+fn bytes_of_no_model_are_refused() {
+    let error = OnnxModel::from_bytes(b"not a model").unwrap_err();
+    assert!(matches!(error, MlError::Model(_)), "{error:?}");
 }
 
 /// The whole-frame blend the band replaced: every tile's weighted sums, normalized once all are
@@ -283,12 +263,6 @@ fn a_band_blends_what_the_whole_frame_blended() {
         )
         .unwrap();
         for (c, expected) in expected.iter().enumerate() {
-            let bits = |plane: &[f32]| {
-                plane
-                    .iter()
-                    .map(|value| value.to_bits())
-                    .collect::<Vec<_>>()
-            };
             assert_eq!(
                 bits(in_place.channel(c).pixels()),
                 bits(expected),
@@ -318,18 +292,13 @@ fn a_cancel_stops_the_run_before_the_next_tile() {
             cancel.cancel();
         }
         let mut tiles = 0;
-        let error = run_tiles(
-            Planes::InPlace(&mut image),
-            OnnxModel::DEFAULT_STRIDE,
-            &cancel,
-            |_, _| {
-                tiles += 1;
-                if tiles == cancel_at {
-                    cancel.cancel();
-                }
-                Ok(())
-            },
-        )
+        let error = run_tiles(Planes::InPlace(&mut image), STRIDE, &cancel, |_, _| {
+            tiles += 1;
+            if tiles == cancel_at {
+                cancel.cancel();
+            }
+            Ok(())
+        })
         .unwrap_err();
         assert!(matches!(error, MlError::Cancelled), "{error:?}");
         assert_eq!(tiles, tiles_run, "cancelled at {cancel_at}");

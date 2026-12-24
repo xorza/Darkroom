@@ -4,10 +4,11 @@ use glam::Vec2;
 use scenarium::{
     CacheMode, CompoundId, DetachReason, EventDecl, EventPort, Func, GhostNode, GhostSource,
     GhostWiring, GraphId, InputPort, Node, NodeAddr, NodeDecl, NodeId, NodeTriggers, Numbered,
-    PortId, ProgramId, RamUsage, SavedDecl, TriggerPort, Unresolved,
+    PortId, ProgramId, SavedDecl, TriggerPort, Unresolved,
 };
 
 use crate::core::preview_sink;
+use crate::gui::format;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -17,7 +18,6 @@ use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeRunState};
 use crate::gui::theme::Theme;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::theme::hover::Hover;
-use crate::gui::widgets::format;
 
 /// One placed item of the graph pane, a graph node or a ghost node: its authoring record, its
 /// position in the paint stack, and what it declares. The leaf of the context chain.
@@ -466,10 +466,10 @@ impl<'a> NodeCtx<'a> {
     }
 
     /// RAM this node's cached output holds, system and GPU; zero for a node that retains none.
-    pub(crate) fn ram(self) -> RamUsage {
+    pub(crate) const fn ram_bytes(self) -> usize {
         match self.run {
-            RunView::Node(node) => node.ram(),
-            RunView::None | RunView::Instance(_) => RamUsage::default(),
+            RunView::Node(node) => node.ram_bytes(),
+            RunView::None | RunView::Instance(_) => 0,
         }
     }
 
@@ -523,6 +523,11 @@ impl<'a> NodeCtx<'a> {
             NodeTriggers::PerEvent(events) => events,
             NodeTriggers::None | NodeTriggers::Own => &[],
         }
+    }
+
+    /// Whether the node shows the trigger `trigger`, its own or a row's.
+    pub(crate) fn has_trigger(self, trigger: PortId) -> bool {
+        self.triggers().contains(trigger)
     }
 
     /// Every `TriggerPort` the node shows, its own or its rows': [`Self::event_ports`] for a

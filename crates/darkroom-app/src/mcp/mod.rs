@@ -20,7 +20,7 @@ use glam::UVec2;
 use palantir::SystemScale;
 
 use crate::mcp::connection::Connection;
-use crate::mcp::server_end::{ServerEnd, ServerEnds};
+use crate::mcp::server_end::{ServeUntil, ServerEnd, ServerEnds};
 use crate::mcp::session_thread::{Ended, SessionThread};
 
 /// Serve the editor in an offscreen window of `size` physical pixels at `scale`, on `document`
@@ -49,7 +49,7 @@ pub(crate) fn serve_headless(
             return ExitCode::FAILURE;
         }
     };
-    match Connection::stdio().serve(&session, ends) {
+    match Connection::stdio().serve(&session, ends, ServeUntil::SessionOrClient) {
         ServerEnd::ClientLeft | ServerEnd::Session(Ended::Quit | Ended::Closed) => {
             ExitCode::SUCCESS
         }
@@ -58,8 +58,9 @@ pub(crate) fn serve_headless(
 }
 
 /// Run the editor's window `config` describes on this, the main thread, and serve it from another
-/// until the window closes, its logs kept in `log`. The window stays when the server ends, as a
-/// quit from the server would discard the person's edits.
+/// until the window closes, its logs kept in `log`. The window stays when the client leaves or the
+/// session ends, as a quit from the server would discard the person's edits; a session that does
+/// not start or that ends tells each call why.
 pub(crate) fn serve_window(config: RunConfig, log: LogRing) -> ExitCode {
     let (sessions, session) = mpsc::sync_channel(1);
     let run = darkroom::run_driven(config, move |link| {
@@ -69,27 +70,20 @@ pub(crate) fn serve_window(config: RunConfig, log: LogRing) -> ExitCode {
             let ends = ServerEnds::new();
             let started =
                 SessionThread::start(move || Driver::window(link, log), ends.sender.clone());
-            let session = match started {
-                Ok(session) => Arc::new(session),
-                Err(error) => {
-                    let error = ErrorChain::new(&error);
-                    tracing::error!("darkroom: the MCP session did not start: {error}");
-                    return;
-                }
-            };
+            let session = Arc::new(started.unwrap_or_else(|error| {
+                tracing::error!(
+                    "darkroom: the MCP session did not start: {}",
+                    ErrorChain::new(&error)
+                );
+                SessionThread::not_started(&error)
+            }));
             sessions.send(Arc::clone(&session)).ok();
-            match Connection::stdio().serve(&session, ends) {
-                ServerEnd::ClientLeft => {
-                    tracing::info!("darkroom: the MCP client left; the window stays");
-                }
-                ServerEnd::Session(ended) => {
-                    tracing::info!("darkroom: the MCP session ended: {ended:?}");
-                }
-            }
+            Connection::stdio().serve(&session, ends, ServeUntil::Client);
+            tracing::info!("darkroom: the MCP client left; the window stays");
         });
     });
-    // The window is gone. A session that started ends before the process, so its directory goes
-    // with it; one that did not start dropped the sender.
+    // The window is gone. Its session ends before the process, so its directory goes with it; a
+    // server thread that panicked dropped the sender.
     if let Ok(session) = session.recv() {
         session.close();
     }

@@ -17,7 +17,7 @@ use crate::image::flags::quality_flags::{QualityFlags, SATURATION_FRACTION};
 use crate::image::metadata::fits_checksum_provenance::FitsChecksumProvenance;
 use crate::image::metadata::fits_transfer_provenance::{FitsHduProvenance, FitsTransferProvenance};
 use crate::image::metadata::image_provenance::{
-    ColorProvenance, DemosaicProvenance, ImageProvenance, SourceProvenance,
+    ColorProvenance, ImageProvenance, SourceProvenance,
 };
 use crate::image::metadata::sample_domain::SampleDomain;
 use crate::io::fits::decode::DecodedFitsImage;
@@ -25,7 +25,8 @@ use crate::io::fits::decode::plan::{self, FitsDecodePlan};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::fits_load_config::FitsChecksumPolicy;
 use crate::io::fits::metadata;
-use crate::io::fits::metadata::domain_keywords;
+use crate::io::fits::metadata::demosaic_keywords::{self, DemosaicRecord};
+use crate::io::fits::metadata::domain_keywords::DomainRecord;
 use crate::io::fits::tile_parallel;
 use crate::io::load_ctx::LoadCtx;
 use crate::io::null_policy::{CountedPlane, PlaneNulls};
@@ -38,6 +39,8 @@ pub(super) struct HduDecode<'a> {
     pub(super) hdu: FitsHduProvenance,
     pub(super) header: &'a Header,
     pub(super) plan: &'a FitsDecodePlan,
+    /// What lumos recorded of the samples, for an image it wrote and no program rewrote since.
+    pub(super) record: Option<&'a DomainRecord>,
     /// Whether the image is a sensor's mosaic, which the selection resolved.
     pub(super) mosaic: bool,
     pub(super) ctx: &'a LoadCtx,
@@ -75,6 +78,7 @@ impl HduDecode<'_> {
         let Self {
             header,
             plan,
+            record,
             mosaic,
             ctx,
             ..
@@ -88,13 +92,16 @@ impl HduDecode<'_> {
         // The keywords that can fail a load are read before a plane is: a frame they refuse costs
         // no decode.
         let row_order = metadata::read_row_order(header)?;
-        // The unit is half the sample domain, which decides whether frames combine. An all-blank
-        // BUNIT parses to the single space §4.2.1.1 requires, which states no unit, so it is
-        // dropped, as are surrounding blanks. Downstream compares plain equality (see
-        // `SampleDomain::conversion_to`).
-        let unit = metadata::read_text(header, keywords::BUNIT)?
-            .map(|unit| unit.trim().to_owned())
-            .filter(|unit| !unit.is_empty());
+        // The unit is half the sample domain, which decides whether frames combine, compared by
+        // plain equality (see `SampleDomain::conversion_to`).
+        let unit = metadata::read_text(header, keywords::BUNIT)?;
+        let DemosaicRecord {
+            demosaic,
+            mosaic_noise,
+        } = match record {
+            Some(_) => demosaic_keywords::read(header)?,
+            None => DemosaicRecord::NONE,
+        };
         let mut planes = self.read_planes(&mut image)?;
         let checksum = checksum(image)?;
         let scan = planes
@@ -102,21 +109,23 @@ impl HduDecode<'_> {
             .map(|plane| plane.scan)
             .fold(SampleScan::EMPTY, SampleScan::merge);
         plan.sample_scale.check_maximum(scan.maximum)?;
-        let quantization_sigma = match domain_keywords::read_quantization_sigma(header)? {
-            Some(sigma) => Some(sigma),
+        let quantization_sigma = match record {
+            Some(record) => record.quantization_sigma,
             None => plan.sample_type.is_integer().then(|| {
                 let step = scan.integer_step(plan.scaling.bscale) / plan.sample_scale.divisor;
                 step as f32 * QUANTIZATION_SIGMA_PER_STEP
             }),
         };
-        let pedestal = domain_keywords::read_pedestal(header)?.unwrap_or(ctx.decode.fits.pedestal);
+        let pedestal = record
+            .and_then(|record| record.pedestal)
+            .unwrap_or(ctx.decode.fits.pedestal);
         let mut metadata = metadata::read(header, plan.sample_type);
         let saturation = plan
             .saturation
             .or_else(|| self.clipped_level(&planes, scan))
             .map(|level| plan.sample_scale.decoded(level));
         let saturation_flagged =
-            saturation.is_some() || domain_keywords::read_saturation_flagged(header)?;
+            saturation.is_some() || record.is_some_and(|record| record.saturation_flagged);
         let flags = self.resolve_flags(&mut planes, saturation)?;
         let pixels = PlanarImage::from_planar_channels(
             plan.desc,
@@ -138,7 +147,7 @@ impl HduDecode<'_> {
                 ColorProvenance::Unspecified
             },
             clipped: false,
-            demosaic: DemosaicProvenance::None,
+            demosaic,
             // Recorded, not acted on: the rows were copied in file order and only the Bayer phase
             // was corrected, but it lets a set mixing both orders (mutually mirrored) be named.
             row_order,
@@ -153,6 +162,7 @@ impl HduDecode<'_> {
                 unit,
             })
             .quantization_sigma(quantization_sigma)
+            .mosaic_noise(mosaic_noise)
             .provenance(provenance)
             .build();
 

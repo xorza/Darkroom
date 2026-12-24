@@ -1,18 +1,20 @@
 //! The raster formats imaginarium reads (TIFF, PNG, JPEG), decoded into a linear image for science
 //! or a preview, and a linear image written back as one. FITS and RAW have their own decoders.
 
-use std::io::{BufRead, BufWriter, Seek, Write};
+use std::io::{BufRead, Seek};
 use std::path::Path;
 
 use arrayvec::ArrayVec;
 use common::{USize2, fs};
-use imaginarium::{ChannelCount, InterleavedImage, PlanarDesc, PlanarImage, RasterFormat};
+use imaginarium::{
+    ChannelCount, InterleavedImage, JpegQuality, PlanarDesc, PlanarImage, RasterFormat,
+};
 
 use crate::error::Cancelled;
 use crate::frame::frame_info::DecoderBytes;
 use crate::image::frame_desc::MAX_SIDE;
 use crate::image::linear_image::LinearImage;
-use crate::image::metadata::derived_facts::DerivedFacts;
+use crate::image::metadata::derived_facts::{DerivedFacts, Edit};
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::{
     ColorProvenance, DemosaicProvenance, ImageProvenance, RasterTransfer, RowOrder,
@@ -33,15 +35,12 @@ pub(crate) fn read(
 }
 
 /// What a raster decode of a frame of `desc` holds beside the planes it makes: the interleaved
-/// samples, which a mono frame's plane keeps as its own and a color frame's planes are copied from.
+/// samples, which a color frame's planes are copied from and a quarter turn moves to a second
+/// buffer.
 pub(crate) const fn decoded_beside(desc: PlanarDesc) -> DecoderBytes {
     DecoderBytes {
         source: 0,
-        beside: if desc.channel_count() == 1 {
-            0
-        } else {
-            desc.byte_len()
-        },
+        beside: desc.byte_len(),
     }
 }
 
@@ -92,15 +91,7 @@ pub(crate) fn linear(
     let mut image = LinearImage::from(
         PlanarImage::try_from(decoded).expect("a float mono or RGB raster has planes"),
     );
-    let size = image.desc().size();
-    let flags = {
-        let mut planes = image
-            .planes_mut()
-            .map(|plane| CountedPlane::count(plane.pixels_mut()))
-            .collect::<ArrayVec<CountedPlane<'_>, 3>>();
-        ctx.decode.nulls.resolve(&mut planes, size, None)?
-    };
-    image.set_flags(flags);
+    resolve_nulls(&mut image, ctx)?;
     // A float raster is taken as it stands: one sample is one unit of whatever the file held,
     // whose span and zero point it does not state.
     image.metadata.derived = DerivedFacts::builder()
@@ -115,7 +106,23 @@ pub(crate) fn linear(
     Ok(image)
 }
 
-/// The `format` raster `source` as a preview, in `f32` planes, with the alpha channel dropped.
+/// Fill the non-finite samples of `image`, decoded from a float raster, and flag their pixels
+/// `NO_DATA`, by the context's policy.
+fn resolve_nulls(image: &mut LinearImage, ctx: &LoadCtx) -> Result<(), RasterLoadError> {
+    let size = image.desc().size();
+    let flags = {
+        let mut planes = image
+            .planes_mut(Edit::KeepsScale)
+            .map(|plane| CountedPlane::count(plane.pixels_mut()))
+            .collect::<ArrayVec<CountedPlane<'_>, 3>>();
+        ctx.decode.nulls.resolve(&mut planes, size, None)?
+    };
+    image.set_flags(flags);
+    Ok(())
+}
+
+/// The `format` raster `source` as a preview, in `f32` planes, with the alpha channel dropped and
+/// the nulls of a floating-point one resolved by the context's policy.
 pub(crate) fn preview(
     source: impl BufRead + Seek,
     format: RasterFormat,
@@ -124,7 +131,8 @@ pub(crate) fn preview(
     let decoded = read(source, format)?;
     Cancelled::check(&ctx.cancel)?;
     check_side(decoded.desc().size())?;
-    let alpha_dropped = decoded.desc().color_format().has_alpha();
+    let color_format = decoded.desc().color_format();
+    let alpha_dropped = color_format.has_alpha();
     let planes = PlanarImage::without_alpha(&decoded);
     let mut image = LinearImage::from(planes);
     image.metadata = ImageMetadata {
@@ -137,6 +145,9 @@ pub(crate) fn preview(
             ))
             .build(),
     };
+    if color_format.sample_type.is_float() {
+        resolve_nulls(&mut image, ctx)?;
+    }
     Ok(image)
 }
 
@@ -159,9 +170,7 @@ pub(crate) fn write_image(path: &Path, image: &InterleavedImage) -> Result<(), W
         path: path.to_path_buf(),
     })?;
     fs::publish(path, fs::PublicationMode::Durable, |file| {
-        let mut out = BufWriter::new(file);
-        format.encode(image, &mut out)?;
-        Ok::<_, WriteError>(out.flush()?)
+        Ok::<_, WriteError>(format.encode(image, JpegQuality::default(), file)?)
     })
 }
 
@@ -188,10 +197,10 @@ mod tests {
         }
     }
 
-    /// A color raster's decode holds interleaved samples beside the planes: 4·3·6 = 72 bytes for a
-    /// 3×2 RGB frame. A mono frame's plane is the decoded buffer.
+    /// A raster's decode holds its samples a second time beside the planes: 4·3·6 = 72 bytes for a
+    /// 3×2 RGB frame, 4·6 = 24 for a mono one.
     #[test]
-    fn a_color_raster_holds_its_interleaved_samples_beside_the_planes() {
+    fn a_raster_holds_its_samples_beside_the_planes() {
         let rgb = PlanarDesc::new((3, 2), ChannelLayout::Rgb);
         assert_eq!(
             decoded_beside(rgb),
@@ -201,6 +210,12 @@ mod tests {
             }
         );
         let mono = PlanarDesc::new((3, 2), ChannelLayout::Mono);
-        assert_eq!(decoded_beside(mono), DecoderBytes::default());
+        assert_eq!(
+            decoded_beside(mono),
+            DecoderBytes {
+                source: 0,
+                beside: 24
+            }
+        );
     }
 }

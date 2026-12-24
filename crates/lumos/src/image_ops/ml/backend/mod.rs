@@ -4,21 +4,20 @@
 //! [`ml_denoise`](crate::image_ops::ml::ml_denoise).
 //!
 //! The tile loop is **sequential** and lets ONNX Runtime use its default (all-core) intra-op
-//! threading. These nets are memory-bandwidth-bound (~125 MB of weights streamed per tile), so
-//! running tiles concurrently (one `Session` per worker) was measured slower *and* exhausted RAM.
-//! A full 24 MP frame takes ~60 s on a 10-core machine.
+//! threading. These nets are memory-bandwidth-bound (111 to 125 MiB of weights streamed per tile),
+//! so running tiles concurrently (one `Session` per worker) was measured slower *and* exhausted
+//! RAM. A full 24 MP frame takes ~60 s on a 10-core machine.
 
 use std::f64::consts;
-use std::path::Path;
 
-use common::{CancelToken, Libm, fs};
+use common::{CancelToken, Libm};
 use imaginarium::PlanarDesc;
 use ort::session::Session;
 use ort::value::TensorRef;
 
-use crate::config_field::ConfigField;
-use crate::error::{Cancelled, InvalidConfigField};
+use crate::error::Cancelled;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::error::MlError;
 use glam::USizeVec2;
 
@@ -27,38 +26,27 @@ pub(crate) const WINDOW: usize = 512;
 /// more inside some tile. Wider, a band between tiles takes its value only from their edges, where
 /// the model sees least of what surrounds a pixel.
 const MAX_STRIDE: usize = WINDOW - 2 * 64;
+/// Tiles step by this many pixels, half a window, so each pixel lies in up to four.
+const STRIDE: usize = WINDOW / 2;
+const _: () = assert!(STRIDE >= 1 && STRIDE <= MAX_STRIDE);
 
 /// A loaded ONNX model of the shape these filters run: one NHWC `[1, 512, 512, 3]` tile in `[0, 1]`
-/// in, one out. lumos ships **no model**: the caller loads a legally obtained `.onnx` once, at its
+/// in, one out. lumos ships **no model**: the caller reads a legally obtained `.onnx` once, at its
 /// own edge.
 #[derive(Debug)]
 pub struct OnnxModel {
     session: Session,
-    /// Tile stride in px (overlap = 512 − stride), in `1..=384`: a wider stride would leave bands
-    /// that only the edges of tiles cover.
-    pub stride: usize,
 }
 
 impl OnnxModel {
-    pub const DEFAULT_STRIDE: usize = 256;
-
-    /// The model at `path`, run at [`Self::DEFAULT_STRIDE`], its weights read now (about 125 MB for
-    /// the nets these filters run).
+    /// The model a `.onnx` file's bytes hold, its weights copied (111 to 125 MiB for the nets these
+    /// filters run).
     ///
     /// # Errors
-    /// [`MlError::Read`] when the file cannot be read; [`MlError::Model`] when ONNX Runtime cannot
-    /// start or parse the model.
-    pub fn load(path: impl AsRef<Path>) -> Result<Self, MlError> {
-        let path = path.as_ref();
-        let bytes = fs::read(path).map_err(|source| MlError::Read {
-            path: path.to_owned(),
-            source,
-        })?;
-        let session = Session::builder()?.commit_from_memory(&bytes)?;
-        Ok(Self {
-            session,
-            stride: Self::DEFAULT_STRIDE,
-        })
+    /// [`MlError::Model`] when ONNX Runtime cannot start or parse the model.
+    pub fn from_bytes(model: &[u8]) -> Result<Self, MlError> {
+        let session = Session::builder()?.commit_from_memory(model)?;
+        Ok(Self { session })
     }
 
     /// The model over `image` in 512² tiles, blended into `image`'s planes, until `cancel` is
@@ -68,12 +56,9 @@ impl OnnxModel {
         image: &mut LinearImage,
         cancel: &CancelToken,
     ) -> Result<(), MlError> {
-        run_tiles(
-            Planes::InPlace(image),
-            self.stride,
-            cancel,
-            |input, output| self.infer(input, output),
-        )
+        run_tiles(Planes::InPlace(image), STRIDE, cancel, |input, output| {
+            self.infer(input, output)
+        })
     }
 
     /// [`Self::run`] over `input`, written into `output`'s planes.
@@ -86,7 +71,7 @@ impl OnnxModel {
         debug_assert_eq!(output.desc(), input.desc());
         run_tiles(
             Planes::Apart { input, output },
-            self.stride,
+            STRIDE,
             cancel,
             |input, output| self.infer(input, output),
         )
@@ -140,12 +125,10 @@ impl Planes<'_> {
 /// which an image read in place allows too. One input and one output buffer serve every tile.
 ///
 /// `cancel` is polled before each tile, the unit ONNX Runtime runs without a return: about 0.17 s
-/// on a 10-core machine (60 s over the 23 × 15 tiles of a 6000 × 4000 frame at the default
-/// stride).
+/// on a 10-core machine (60 s over the 23 × 15 tiles of a 6000 × 4000 frame at [`STRIDE`]).
 ///
 /// # Errors
-/// [`MlError::Config`] for a stride that leaves pixels only on the edges of tiles, refused
-/// before any tile runs; [`MlError::TooSmall`] for an image smaller than a tile;
+/// [`MlError::TooSmall`] for an image smaller than a tile;
 /// [`MlError::Cancelled`] once `cancel` is set, the output's planes then partly written; and what
 /// `infer` returns.
 fn run_tiles(
@@ -154,7 +137,7 @@ fn run_tiles(
     cancel: &CancelToken,
     mut infer: impl FnMut(&[f32], &mut [f32]) -> Result<(), MlError>,
 ) -> Result<(), MlError> {
-    validate_stride(stride)?;
+    debug_assert!((1..=MAX_STRIDE).contains(&stride));
     let desc = planes.input().desc();
     let size = desc.size();
     if size.width < WINDOW || size.height < WINDOW {
@@ -177,11 +160,6 @@ fn run_tiles(
         blend.write_rows(planes.output(), final_rows);
     }
     Ok(())
-}
-
-fn validate_stride(stride: usize) -> Result<(), InvalidConfigField> {
-    ConfigField::count("ML tile stride", stride)
-        .must_be("between 1 and 384", (1..=MAX_STRIDE).contains(&stride))
 }
 
 /// Tile origins covering `dim` with 512-px windows at `stride`, the last one flush to the edge.
@@ -301,7 +279,7 @@ impl TileBlend {
             if desc.is_rgb() {
                 for (c, channel) in channels.iter_mut().enumerate() {
                     let sums = &mut channel[band.clone()];
-                    let row = image.channel_mut(c).row_mut(y);
+                    let row = image.channel_mut(c, Edit::KeepsScale).row_mut(y);
                     for ((out, &sum), &wt) in row.iter_mut().zip(&*sums).zip(&*weight) {
                         *out = (sum / wt).clamp(0.0, 1.0);
                     }
@@ -311,7 +289,7 @@ impl TileBlend {
                 let [red, green, blue] = channels
                     .each_mut()
                     .map(|channel| &mut channel[band.clone()]);
-                let row = image.channel_mut(0).row_mut(y);
+                let row = image.channel_mut(0, Edit::KeepsScale).row_mut(y);
                 for (i, out) in row.iter_mut().enumerate() {
                     *out = ((red[i] + green[i] + blue[i]) / (3.0 * weight[i])).clamp(0.0, 1.0);
                 }

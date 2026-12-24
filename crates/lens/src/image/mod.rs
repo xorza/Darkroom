@@ -16,9 +16,7 @@ use imaginarium::{ChannelLayout, PixelSample, PlanarDesc, PlanarImage};
 use lumos::{
     FrameDescError, FrameGain, FrameParts, ImageMetadata, LinearImage, PixelFlags, frame_desc,
 };
-use scenarium::{
-    CustomTypeId, CustomValue, DataType, DynamicValue, InputDecl, RamCounter, RamUsage,
-};
+use scenarium::{CustomTypeId, CustomValue, DataType, DynamicValue, InputDecl, RamCounter};
 
 use crate::image::display_stretch::{DisplayStretch, DisplayStretchError};
 
@@ -194,18 +192,17 @@ impl CustomValue for Image {
     /// The samples, the flag plane and the flat gain, one other images hold too counted as shared;
     /// the same sum in either layout. Metadata is negligible.
     fn count_ram(&self, ram: &mut RamCounter) {
-        let cpu = |bytes| RamUsage { cpu: bytes, gpu: 0 };
         let samples = match &self.pixels {
             Pixels::Planar(planes) => planes.desc().byte_len(),
             Pixels::Interleaved(image) => image.bytes().len(),
         };
         let flags = self.flags.as_ref().map_or(0, |flags| flags.bytes().len());
-        ram.add(cpu(samples + flags));
+        ram.add(samples + flags);
         match &self.flat_gain {
             Some(FrameGain::Shared(gain)) => {
-                ram.share(gain, |gain, ram| ram.add(cpu(gain.ram_bytes())));
+                ram.share(gain, |gain, ram| ram.add(gain.ram_bytes()));
             }
-            Some(FrameGain::Own(gain)) => ram.add(cpu(gain.ram_bytes())),
+            Some(FrameGain::Own(gain)) => ram.add(gain.ram_bytes()),
             None => {}
         }
     }
@@ -252,6 +249,38 @@ impl From<LinearImage> for Image {
             metadata,
             flags,
             flat_gain,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod internals {
+    use common::{Buffer2, SerdeFormat};
+
+    use crate::image::{Image, Pixels};
+
+    impl Image {
+        /// Folds all this image holds into `hasher`, the same on every system: a NaN of its planes
+        /// as one pattern, as a new one's bits differ by architecture.
+        pub(crate) fn hash_into(&self, hasher: &mut blake3::Hasher) {
+            hasher.update(format!("{} {:?}", self.desc(), self.metadata).as_bytes());
+            match &self.pixels {
+                Pixels::Planar(planes) => {
+                    for sample in planes.planes().iter().flat_map(Buffer2::pixels) {
+                        let sample = if sample.is_nan() { f32::NAN } else { *sample };
+                        hasher.update(&sample.to_le_bytes());
+                    }
+                }
+                Pixels::Interleaved(image) => {
+                    hasher.update(image.bytes());
+                }
+            }
+            if let Some(flags) = &self.flags {
+                hasher.update(flags.bytes());
+            }
+            if let Some(gain) = &self.flat_gain {
+                hasher.update(&SerdeFormat::Bitcode.serialize(&**gain).unwrap());
+            }
         }
     }
 }

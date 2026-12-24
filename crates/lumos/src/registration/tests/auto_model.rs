@@ -227,10 +227,10 @@ fn a_frame_too_sparse_for_its_sip_registers_by_a_plain_model() {
     assert!(
         matches!(
             fixed,
-            Err(RegistrationError::TooFewSipPoints {
+            Err(RegistrationError::Model(ModelFailure::TooFewSipPoints {
                 found: 40,
                 required: 54
-            })
+            }))
         ),
         "{fixed:?}"
     );

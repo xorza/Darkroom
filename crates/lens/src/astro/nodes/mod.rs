@@ -13,10 +13,10 @@ use lumos::Framing;
 use scenarium::{CustomType, LibraryBuilder};
 
 use crate::astro::config;
-use crate::astro::config::choice::Choice;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::light_set::LIGHT_SET_TYPE_ID;
 use crate::astro::masters::MASTERS_TYPE_ID;
+use crate::choice::Choice;
 
 /// The ONNX files the ML nodes load, each unset until a person picks one: lumos ships no model,
 /// and a bare file name would resolve against a working directory nobody chose. A missing field

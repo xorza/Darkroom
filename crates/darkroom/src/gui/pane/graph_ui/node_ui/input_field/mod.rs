@@ -11,11 +11,10 @@ use palantir::Ui;
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::app_command::{AppCommand, EditCommand, PathPick};
+use crate::gui::frame::app_command::{AppCommand, EditCommand, PathPick, PathPickTarget};
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, Field};
-use crate::gui::path_type::PathType;
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, Field};
 
 /// What an input's value cell holds, read once from its [`InputCtx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,33 +70,25 @@ pub(crate) fn record(
     };
     let port = input.port();
     let graph = input.graph();
-    let data_type = input.data_type();
-    // A path editor's pick button raises a blocking file dialog only `App` can run. Whether a click
-    // means "pick a path" depends on the port's type, which decided to draw the button, so it is
-    // answered here.
-    if ui.response_for(field.id).clicked()
-        && matches!(value, ConstValue::FsPath(_) | ConstValue::FsPaths(_))
-        && let Some(path_type) = PathType::of(data_type)
-    {
-        out.push_app(AppCommand::Edit(EditCommand::PickInputPath(PathPick {
-            graph,
-            port,
-            path_type,
-        })));
-    }
     let edited = ConstEditor {
         field,
         library: input.library(),
         value,
-        data_type,
+        data_type: input.data_type(),
         domain: input.domain(),
     }
     .show(ui);
-    if let Some(new_value) = edited {
-        out.push_graph(
-            graph,
-            GraphIntent::set_input(port, Binding::Const(new_value)),
-        );
+    match edited {
+        None => {}
+        Some(ConstEdit::Set(to)) => {
+            out.push_graph(graph, GraphIntent::set_input(port, Binding::Const(to)));
+        }
+        Some(ConstEdit::PickPath(path_type)) => {
+            out.push_app(AppCommand::Edit(EditCommand::PickPath(PathPick {
+                target: PathPickTarget::Input { graph, port },
+                path_type,
+            })));
+        }
     }
 }
 

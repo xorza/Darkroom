@@ -27,8 +27,9 @@ use crate::frame_store::decode_cache::DecodeCache;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::cfa::per_color::PerColor;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::ingest::error::AdmissionError;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::assertions::bits;
@@ -309,7 +310,7 @@ fn mismatched_frame_dimensions_are_rejected_before_registration() {
         )
         .unwrap_err();
 
-    let AlignStackError::Admission(AdmissionError::DimensionMismatch(FrameDimensionMismatch {
+    let AlignStackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch {
         idx,
         expected,
         actual,
@@ -374,16 +375,11 @@ fn an_invalid_stack_config_is_caught_before_the_frames_are_worked() {
 
     let config = AlignStackConfig {
         reference: Reference::Idx(0),
-        stack: StackConfig {
-            combine: Combine::RejectedMean {
-                rejection: Rejection::sigma_clip(f32::NAN),
-                small_n: Some(SmallN::median_below(5)),
-                trails: None,
-            },
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
+        stack: StackConfig::plain(Combine::RejectedMean {
+            rejection: Rejection::sigma_clip(f32::NAN),
+            small_n: Some(SmallN::median_below(5)),
+            trails: None,
+        }),
         ..Default::default()
     };
 
@@ -700,7 +696,7 @@ fn the_raw_front_end_checks_each_light_at_decode() {
     };
 
     let error = run(&paths, None);
-    let AlignStackError::Admission(AdmissionError::DimensionMismatch(FrameDimensionMismatch {
+    let AlignStackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch {
         idx,
         expected,
         actual,
@@ -911,97 +907,135 @@ fn kept_lights_are_read_back_by_the_next_run() {
     );
 }
 
+/// Where a run keeps its frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tier {
+    Ram,
+    /// On disk, under a memory budget of a byte.
+    Spill,
+    /// Spilled, with a decode cache that stays.
+    Kept,
+}
+
+impl Tier {
+    /// `ingest` on this tier, under a directory of its own in `scratch`.
+    fn ingest(self, scratch: &TempDir, ingest: &IngestConfig) -> IngestConfig {
+        IngestConfig {
+            memory_override: Some(match self {
+                Self::Ram => u64::MAX,
+                Self::Spill | Self::Kept => 1,
+            }),
+            cache_dir: scratch.join(format!("{self:?}")),
+            keep_cache: self == Self::Kept,
+            ..ingest.clone()
+        }
+    }
+}
+
+/// The lights and the frames a run wrote to its disk.
+fn written(result: &AlignStackResult) -> (u64, u64) {
+    let memory = &result.product.report.memory;
+    (memory.parked_lights, memory.spilled_frames)
+}
+
 /// Calibrated lights on disk stack through `AlignStackConfig::align_stack_paths` as they do decoded
 /// and held, with the found reference. The spilled two-pass run parks every light and reads back
-/// every registered frame, and writes none it parks when the decode cache keeps them. A cosmic-ray
-/// pass, which runs on mosaics alone, is refused for linear lights by both entries.
+/// every registered frame.
 #[test]
 fn calibrated_lights_on_disk_stack_as_held_ones_do_around_the_found_reference() {
     let scratch = TempDir::new("lumos_linear_paths_found");
     let lights = LinearLights::write(&scratch);
-    assert_tiers_stack_as_held(&lights, &scratch, |_| Reference::Auto);
+    let expected = lights.stack_held();
+    lights.assert_files_stack_as(
+        &expected,
+        &scratch,
+        &Reference::Auto,
+        &[Tier::Ram, Tier::Spill],
+    );
 }
 
-/// Calibrated lights on disk stack through `AlignStackConfig::align_stack_paths` as they do decoded
-/// and held, with the held run's reference named. The spilled one-pass run parks no light.
+/// A spilled run that keeps a decode cache parks each light, the reference among them, in the
+/// planes the cache keeps, and writes none for it; and a light the caller holds waits for its
+/// registration where the caller put it, though the tier spills.
+#[test]
+fn a_light_kept_or_held_is_not_written_to_wait() {
+    let scratch = TempDir::new("lumos_linear_paths_kept");
+    let lights = LinearLights::write(&scratch);
+    let expected = lights.stack_held();
+    let spilled = lights
+        .config
+        .align_stack_images(
+            lights.held(),
+            &Tier::Spill.ingest(&scratch, &lights.ingest),
+            ProgressMonitor::unattended(),
+        )
+        .unwrap();
+    assert_eq!(written(&spilled), (0, expected.stacked_count() as u64));
+    assert_eq!(spilled.product.report.calibration, None);
+    assert_same_stack(&expected, &spilled, "held");
+    lights.assert_files_stack_as(&expected, &scratch, &Reference::Auto, &[Tier::Kept]);
+}
+
+/// The lights on disk stack as the held ones do with the held run's reference named. The spilled
+/// one-pass run parks no light.
 #[test]
 fn calibrated_lights_on_disk_stack_as_held_ones_do_around_a_named_reference() {
     let scratch = TempDir::new("lumos_linear_paths_named");
     let lights = LinearLights::write(&scratch);
-    assert_tiers_stack_as_held(&lights, &scratch, Reference::Idx);
+    let expected = lights.stack_held();
+    let named = Reference::Idx(expected.reference());
+    let tiers = [Tier::Ram, Tier::Spill, Tier::Kept];
+    lights.assert_files_stack_as(&expected, &scratch, &named, &tiers);
 }
 
-/// The held run of `lights`, read as RGB, registers every light, and
-/// `AlignStackConfig::align_stack_paths` matches it bit for bit resident and spilled, under the
-/// reference `reference` makes of the held run's. A spilled run that keeps a decode cache parks
-/// each light, the reference among them, in the planes the cache keeps, and writes none for it.
-fn assert_tiers_stack_as_held(
-    lights: &LinearLights,
-    scratch: &TempDir,
-    reference: impl Fn(usize) -> Reference,
-) {
-    let LinearLights {
-        paths,
-        config,
-        ingest,
-        ctx,
-        ..
-    } = lights;
-    let held: Vec<LinearImage> = paths.iter().map(|path| ctx.linear(path).unwrap()).collect();
-    assert_eq!(held[0].channel_count(), 3, "the lights are read as RGB");
-    let expected = config
-        .align_stack_images(held.clone(), ingest, ProgressMonitor::unattended())
-        .unwrap();
-    let registered = expected.stacked_count();
-    assert_eq!(registered, paths.len(), "every light registers");
-    // A held light waits for its registration where the caller put it, though the tier spills.
-    let held_ingest = IngestConfig {
-        memory_override: Some(1),
-        cache_dir: scratch.join("held"),
-        ..ingest.clone()
-    };
-    let spilled_held = config
-        .align_stack_images(held, &held_ingest, ProgressMonitor::unattended())
-        .unwrap();
-    let memory = &spilled_held.product.report.memory;
-    assert_eq!(
-        (memory.parked_lights, memory.spilled_frames),
-        (0, registered as u64)
-    );
-    assert_eq!(spilled_held.product.report.calibration, None);
-    assert_same_stack(&expected, &spilled_held, "held");
+impl LinearLights {
+    fn held(&self) -> Vec<LinearImage> {
+        self.paths
+            .iter()
+            .map(|path| self.ctx.linear(path).unwrap())
+            .collect()
+    }
 
-    let reference = reference(expected.reference());
-    let parked_when_spilled = match reference {
-        Reference::Auto => paths.len() as u64,
-        Reference::Idx(_) => 0,
-        Reference::Anchor(_) => unreachable!("no caller has one"),
-    };
-    for (memory, cache, keep_cache, parked, spilled) in [
-        (u64::MAX, "ram", false, 0, 0),
-        (1, "spill", false, parked_when_spilled, registered as u64),
-        (1, "kept", true, 0, registered as u64),
-    ] {
-        let config = AlignStackConfig {
-            reference: reference.clone(),
-            ..config.clone()
-        };
-        let ingest = IngestConfig {
-            memory_override: Some(memory),
-            cache_dir: scratch.join(cache),
-            keep_cache,
-            ..ingest.clone()
-        };
-        let result = config
-            .align_stack_paths(paths, &ingest, ProgressMonitor::unattended())
+    /// The resident stack of the lights as the caller holds them, read as RGB, every one
+    /// registered.
+    fn stack_held(&self) -> AlignStackResult {
+        let held = self.held();
+        assert_eq!(held[0].channel_count(), 3, "the lights are read as RGB");
+        let stacked = self
+            .config
+            .align_stack_images(held, &self.ingest, ProgressMonitor::unattended())
             .unwrap();
-        let report = &result.product.report;
-        assert_eq!(
-            (report.memory.parked_lights, report.memory.spilled_frames),
-            (parked, spilled),
-            "{cache}"
-        );
-        assert_same_stack(&expected, &result, cache);
+        assert_eq!(stacked.stacked_count(), self.paths.len());
+        stacked
+    }
+
+    /// `AlignStackConfig::align_stack_paths` around `reference` matches `expected` bit for bit on
+    /// each of `tiers`, and writes what the tier and the reference ask it to.
+    fn assert_files_stack_as(
+        &self,
+        expected: &AlignStackResult,
+        scratch: &TempDir,
+        reference: &Reference,
+        tiers: &[Tier],
+    ) {
+        let registered = expected.stacked_count() as u64;
+        for &tier in tiers {
+            let config = AlignStackConfig {
+                reference: reference.clone(),
+                ..self.config.clone()
+            };
+            let ingest = tier.ingest(scratch, &self.ingest);
+            let result = config
+                .align_stack_paths(&self.paths, &ingest, ProgressMonitor::unattended())
+                .unwrap();
+            let expected_writes = match (tier, reference) {
+                (Tier::Ram, _) => (0, 0),
+                (Tier::Spill, Reference::Auto) => (self.paths.len() as u64, registered),
+                (Tier::Spill | Tier::Kept, _) => (0, registered),
+            };
+            assert_eq!(written(&result), expected_writes, "{tier:?}");
+            assert_same_stack(expected, &result, &format!("{tier:?}"));
+        }
     }
 }
 
@@ -1116,133 +1150,138 @@ fn both_front_ends_report_the_same_stages() {
     assert_eq!(preparing, [(1, 3), (2, 3), (3, 3)]);
 }
 
-/// The all-RAM and memory-bounded runs must produce the same stack, in two passes and in one.
-/// [`StorageTier`] decides only where a frame lives, so the result has to be bit-identical either
-/// way. A named reference takes each light through one pass, a found one through two, and they
-/// agree too.
-///
-/// Both runs read the same mono-CFA FITS lights and differ only in `memory_override`. RANSAC is
-/// seeded, removing the pipeline's only other source of nondeterminism, so any difference is a
-/// real divergence.
-#[test]
-fn ram_and_streaming_tiers_produce_identical_stacks() {
-    let scratch = TempDir::new("lumos_tier_equivalence");
-    // Smaller than `base_field`, since the lights are stacked four times.
-    let base = star_field(USize2::new(160, 160), 24, 66666).image;
+/// Mono mosaic lights on disk of which two register to nothing, and masters that move no sample.
+#[derive(Debug)]
+struct MosaicFiles {
+    scratch: TempDir,
+    paths: Vec<PathBuf>,
+    masters: CalibrationMasters,
+}
 
-    // Five dithered exposures: five clears `StackConfig`'s default `SmallN::median_below(5)`, so
-    // the σ-clipped mean runs and the combine emits a linear-variance plane; without that the
-    // comparison would skip one of the four output planes. Two starless frames at non-adjacent
-    // indices fail registration on both tiers, so the drop bookkeeping and its ascending order are
-    // compared too.
-    let desc = base.desc();
-    let blank = || LinearImage::from_interleaved(desc, vec![0.1; desc.pixel_count()]);
-    let frames = [
-        base.clone(),
-        shifted(&base, 6.0, -4.0),
-        blank(),
-        shifted(&base, -5.0, 7.0),
-        shifted(&base, 3.0, 9.0),
-        blank(),
-        shifted(&base, -8.0, -2.0),
-    ];
-    // Frames 1 and 3 declare a block of pixels null, so both tiers carry a mask from decode to
-    // warp: the spill tier has to bring it back from disk for the two stacks to agree.
-    let paths: Vec<PathBuf> = frames
-        .iter()
-        .enumerate()
-        .map(|(idx, frame)| {
-            let mut frame = frame.clone();
-            if idx == 1 || idx == 3 {
-                let width = frame.width();
-                let pixels = frame.channel_mut(0).pixels_mut();
-                for y in 10..18 {
-                    pixels[y * width + 20..y * width + 30].fill(f32::NAN);
+impl MosaicFiles {
+    fn write() -> Self {
+        let scratch = TempDir::new("lumos_tier_equivalence");
+        // Smaller than `base_field`, since the lights are stacked three times.
+        let base = star_field(USize2::new(160, 160), 24, 66666).image;
+
+        // Five dithered exposures: five clears `StackConfig`'s default `SmallN::median_below(5)`, so
+        // the σ-clipped mean runs and the combine emits a linear-variance plane; without that the
+        // comparison would skip one of the four output planes. Two starless frames at non-adjacent
+        // indices fail registration on both tiers, so the drop bookkeeping and its ascending order
+        // are compared too.
+        let desc = base.desc();
+        let blank = || LinearImage::from_interleaved(desc, vec![0.1; desc.pixel_count()]);
+        let frames = [
+            base.clone(),
+            shifted(&base, 6.0, -4.0),
+            blank(),
+            shifted(&base, -5.0, 7.0),
+            shifted(&base, 3.0, 9.0),
+            blank(),
+            shifted(&base, -8.0, -2.0),
+        ];
+        // Frames 1 and 3 declare a block of pixels null, so both tiers carry a mask from decode to
+        // warp: the spill tier has to bring it back from disk for the two stacks to agree.
+        let paths = frames
+            .into_iter()
+            .enumerate()
+            .map(|(idx, mut frame)| {
+                if idx == 1 || idx == 3 {
+                    let width = frame.width();
+                    let pixels = frame.channel_mut(0, Edit::KeepsScale).pixels_mut();
+                    for y in 10..18 {
+                        pixels[y * width + 20..y * width + 30].fill(f32::NAN);
+                    }
                 }
-            }
-            write_mono_cfa_light(scratch.path(), idx, &frame)
-        })
-        .collect();
+                write_mono_cfa_light(scratch.path(), idx, &frame)
+            })
+            .collect();
+        // A bias of zero, which moves no sample: neither it nor a light states a sensor setting, so
+        // the report counts every light as unverified, the two that drop among them.
+        let masters = CalibrationMasters::from_images(
+            CalibrationSet {
+                dark: None,
+                flat: None,
+                bias: Some(constant_cfa(base.size(), 0.0, CfaType::Mono)),
+                flat_dark: None,
+            },
+            SigmaThreshold::DEFAULT,
+            &CancelToken::never(),
+        )
+        .unwrap();
+        Self {
+            scratch,
+            paths,
+            masters,
+        }
+    }
 
-    let mut config = AlignStackConfig::default();
-    config.registration.ransac.seed = 0x5EED_0F5E;
-
-    let ram_ingest = IngestConfig {
-        memory_override: Some(u64::MAX),
-        ..IngestConfig::with_cache_dir(scratch.join("ram_cache"))
-    };
-    let streaming_ingest = IngestConfig {
-        memory_override: Some(1),
-        ..IngestConfig::with_cache_dir(scratch.join("streaming_cache"))
-    };
-
-    // A bias of zero, which moves no sample: neither it nor a light states a sensor setting, so
-    // the report counts every light as unverified, the two that drop among them.
-    let masters = CalibrationMasters::from_images(
-        CalibrationSet {
-            dark: None,
-            flat: None,
-            bias: Some(constant_cfa(base.size(), 0.0, CfaType::Mono)),
-            flat_dark: None,
-        },
-        SigmaThreshold::DEFAULT,
-        &CancelToken::never(),
-    )
-    .unwrap();
-    let run = |config: &AlignStackConfig, ingest: &IngestConfig| {
-        config
+    /// The stack around `reference` on `tier`, which leaves a file where its cache was asked to
+    /// stay and nowhere else.
+    fn stack(&self, reference: Reference, tier: Tier) -> AlignStackResult {
+        let mut config = AlignStackConfig {
+            reference,
+            ..AlignStackConfig::default()
+        };
+        config.registration.ransac.seed = 0x5EED_0F5E;
+        let ingest = tier.ingest(&self.scratch, &IngestConfig::default());
+        let result = config
             .calibrate_align_stack_paths(
                 CalibratedLights {
                     groups: &[LightGroup {
-                        paths: &paths,
-                        masters: &masters,
+                        paths: &self.paths,
+                        masters: &self.masters,
                     }],
                     cosmic_ray: None,
                 },
-                ingest,
+                &ingest,
                 ProgressMonitor::unattended(),
             )
-            .expect("stack the lights")
-    };
-    let ram = run(&config, &ram_ingest);
-    let streaming = run(&config, &streaming_ingest);
+            .expect("stack the lights");
+        let root = &ingest.cache_dir;
+        let left = fs::exists(root) && fs::read_dir(root).unwrap().next().is_some();
+        assert_eq!(left, tier == Tier::Kept, "{tier:?}");
+        assert_eq!(
+            result.product.report.calibration,
+            Some(CalibrationReport {
+                unverified_settings: self.paths.len() as u64,
+                inferred_mono_lights: self.paths.len() as u64,
+                masters_share: Some(PerColor::Mono(0.0)),
+                ..CalibrationReport::default()
+            }),
+            "{tier:?}"
+        );
+        result
+    }
+}
 
-    // Premise: the two budgets must straddle the tier boundary, which the report shows by which
-    // frames went to disk. The streaming run parks every light before the reference is known, then
-    // reads every registered frame back; the RAM run writes nothing. Neither leaves a file in its
-    // cache root.
-    let report = |result: &AlignStackResult| {
-        (
-            result.product.report.memory.parked_lights,
-            result.product.report.memory.spilled_frames,
-        )
-    };
-    assert_eq!(report(&ram), (0, 0), "RAM tier spilled to disk");
-    assert_eq!(
-        report(&streaming),
-        (paths.len() as u64, ram.stacked_count() as u64),
-        "streaming tier did not park every light and read back every registered frame"
-    );
+/// The all-RAM and memory-bounded runs must produce the same stack. [`StorageTier`] decides only
+/// where a frame lives, so the result has to be bit-identical either way.
+///
+/// The runs read the same mono-CFA FITS lights and differ only in their tier. RANSAC is seeded,
+/// removing the pipeline's only other source of nondeterminism, so any difference is a real
+/// divergence.
+#[test]
+fn ram_and_streaming_tiers_produce_identical_stacks() {
+    let lights = MosaicFiles::write();
+    let ram = lights.stack(Reference::Auto, Tier::Ram);
+    let streaming = lights.stack(Reference::Auto, Tier::Spill);
+    // The two budgets straddle the tier boundary, which the report shows by which frames went to
+    // disk. The streaming run parks every light before the reference is known, then reads every
+    // registered frame back; the RAM run writes nothing.
+    assert_eq!(written(&ram), (0, 0));
+    let all_parked = (lights.paths.len() as u64, ram.stacked_count() as u64);
+    assert_eq!(written(&streaming), all_parked);
+    assert_same_stack(&ram, &streaming, "streaming");
     // A decode cache keeps the mosaics, not the lights made of them, so every light is still
     // written to wait for its registration.
-    let kept_ingest = IngestConfig {
-        keep_cache: true,
-        cache_dir: scratch.join("kept_cache"),
-        ..streaming_ingest.clone()
-    };
-    let kept = run(&config, &kept_ingest);
-    assert_eq!(report(&kept), report(&streaming));
-    for ingest in [&ram_ingest, &streaming_ingest] {
-        let root = &ingest.cache_dir;
-        assert!(
-            !fs::exists(root) || fs::read_dir(root).unwrap().next().is_none(),
-            "{} kept a file",
-            root.display()
-        );
-    }
+    let kept = lights.stack(Reference::Auto, Tier::Kept);
+    assert_eq!(written(&kept), all_parked);
+    assert_same_stack(&ram, &kept, "streaming, kept");
+
     assert_eq!(
         ram.dropped().collect::<Vec<_>>(),
-        vec![2, 5],
+        [2, 5],
         "the two starless frames should drop, in ascending index order"
     );
     assert_eq!(
@@ -1258,42 +1297,22 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
          the metadata comparison would be vacuous"
     );
     assert_eq!(ram.product.image.metadata.header.exposure_time, Some(10.0));
+}
 
-    // Naming the reference the automatic choice found takes each light through one pass on both
-    // tiers, with the same stack. The spilled one-pass run writes each light once, warped; the
-    // two-pass run parks every calibrated light before its registration.
-    let one_pass = AlignStackConfig {
-        reference: Reference::Idx(ram.reference()),
-        ..config
-    };
-    let ram_one_pass = run(&one_pass, &ram_ingest);
-    let streaming_one_pass = run(&one_pass, &streaming_ingest);
-    assert_eq!(report(&streaming_one_pass), (0, ram.stacked_count() as u64));
-    for (result, label) in [
-        (&ram, "RAM"),
-        (&streaming, "streaming"),
-        (&ram_one_pass, "RAM one-pass"),
-        (&streaming_one_pass, "streaming one-pass"),
+/// Naming the reference the automatic choice found takes each light through one pass on both tiers,
+/// with the stack of the two passes. The spilled one-pass run writes each light once, warped.
+#[test]
+fn one_pass_around_a_named_reference_stacks_as_two_do() {
+    let lights = MosaicFiles::write();
+    let found = lights.stack(Reference::Auto, Tier::Ram);
+    let named = Reference::Idx(found.reference());
+    for (tier, writes) in [
+        (Tier::Ram, (0, 0)),
+        (Tier::Spill, (0, found.stacked_count() as u64)),
     ] {
-        assert_eq!(
-            result.product.report.calibration,
-            Some(CalibrationReport {
-                unverified_settings: paths.len() as u64,
-                inferred_mono_lights: paths.len() as u64,
-                masters_share: Some(PerColor::Mono(0.0)),
-                ..CalibrationReport::default()
-            }),
-            "{label}"
-        );
-    }
-
-    for (other, label) in [
-        (&streaming, "streaming"),
-        (&kept, "streaming, kept"),
-        (&ram_one_pass, "RAM one-pass"),
-        (&streaming_one_pass, "streaming one-pass"),
-    ] {
-        assert_same_stack(&ram, other, label);
+        let one_pass = lights.stack(named.clone(), tier);
+        assert_eq!(written(&one_pass), writes, "{tier:?}");
+        assert_same_stack(&found, &one_pass, &format!("{tier:?} one-pass"));
     }
 }
 

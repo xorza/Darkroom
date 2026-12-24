@@ -22,24 +22,24 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
             NodeStatus {
                 program_id: executed,
                 status: Some(NodeExecStatus::Executed { elapsed_secs: 0.5 }),
-                ram: RamUsage { cpu: 3, gpu: 0 },
+                ram_bytes: 3,
             },
             NodeStatus {
                 program_id: missing,
                 status: Some(NodeExecStatus::MissingInputs { ports: vec![1, 3] }),
-                ram: RamUsage::default(),
+                ram_bytes: 0,
             },
             NodeStatus {
                 program_id: failed,
                 status: Some(NodeExecStatus::Errored {
                     error: RunError::Invoke(internals::failure("failed")),
                 }),
-                ram: RamUsage::default(),
+                ram_bytes: 0,
             },
             NodeStatus {
                 program_id: resident,
                 status: None,
-                ram: RamUsage { cpu: 5, gpu: 7 },
+                ram_bytes: 5,
             },
         ]
     };
@@ -52,14 +52,14 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
             message: "warning".into(),
         }],
         cancelled: true,
-        cache_ram: RamUsage { cpu: 13, gpu: 17 },
+        cache_ram_bytes: 13,
         ..ExecOutcome::default()
     };
     let summary = RunSummaryPublisher::default().publish(WorkerActivity::EventLoop, &mut outcome);
 
     assert_eq!(summary.activity, WorkerActivity::EventLoop);
     assert_eq!((summary.executed_node_count, summary.cancelled), (2, true));
-    assert_eq!(summary.cache_ram, RamUsage { cpu: 13, gpu: 17 });
+    assert_eq!(summary.cache_ram_bytes, 13);
     assert_eq!(summary.logs.len(), 1);
     assert_eq!(summary.logs[0].message, "warning");
 
@@ -67,7 +67,7 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
     assert_eq!(summary.nodes.len(), rows.len());
     for (published, produced) in summary.nodes.iter().zip(&rows) {
         assert_eq!(published.program_id, produced.program_id);
-        assert_eq!(published.ram, produced.ram);
+        assert_eq!(published.ram_bytes, produced.ram_bytes);
         match (&published.status, &produced.status) {
             (
                 Some(NodeExecStatus::Executed { elapsed_secs: a }),
@@ -98,7 +98,7 @@ fn a_dropped_summary_is_reused_and_a_held_one_is_left_alone() {
     let row = || NodeStatus {
         program_id: ProgramId::from(NodeId::unique()),
         status: Some(NodeExecStatus::Cached),
-        ram: RamUsage::default(),
+        ram_bytes: 0,
     };
     let mut publisher = RunSummaryPublisher::default();
     let mut outcome = ExecOutcome::default();

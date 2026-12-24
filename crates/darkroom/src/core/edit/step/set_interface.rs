@@ -1,12 +1,15 @@
 //! [`SetInterface`]: an edit of a compound's interface, with what it takes out of every view.
 
 use scenarium::Interface;
-use scenarium::{Binding, ChangeSide, CompoundId, GraphId, InterfaceChange, Library, RefusedFate};
+use scenarium::{
+    Binding, ChangeSide, CompoundId, GraphId, InputPort, InterfaceChange, Library, RefusedFate,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
+use crate::core::document::touched::Touched;
 use crate::core::document::wire_key::{DataWire, WireKey};
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::Direction;
 use crate::core::edit::step::reversible::Reversible;
 use crate::core::edit::step::set_ties::{SetTies, TiesDraft};
@@ -65,6 +68,14 @@ impl SetInterface {
         Self { change, views }
     }
 
+    /// Each input that holds a wire the new interface refuses, with its graph.
+    pub(crate) fn refused_inputs(&self) -> impl Iterator<Item = (GraphId, InputPort)> + '_ {
+        self.change.graphs().flat_map(|(graph, wiring)| {
+            let wires = wiring.refused().wires();
+            wires.map(move |(input, _)| (graph, input))
+        })
+    }
+
     pub(crate) fn is_noop(&self) -> bool {
         self.change.before() == self.change.after()
     }
@@ -81,10 +92,12 @@ impl SetInterface {
     }
 
     /// The ports of every instance and both boundary nodes change, in every graph that places
-    /// one, and a refused constant takes its editor with it.
+    /// one, and a refused constant and a moved default change which inputs show an editor.
     pub(super) fn facts(&self) -> EditFacts {
-        let refused = || self.change.graphs().map(|(_, wiring)| wiring.refused());
-        let count = refused()
+        let count = self
+            .change
+            .graphs()
+            .map(|(_, wiring)| wiring.refused())
             .map(|refused| refused.bindings().len() + refused.subscriptions().len())
             .sum();
         let (dropped, ghosted) = match self.change.fate() {
@@ -93,10 +106,12 @@ impl SetInterface {
         };
         EditFacts {
             ports: true,
-            binding_kind: refused().any(|refused| {
-                refused
-                    .bindings()
-                    .any(|(_, ghost)| matches!(ghost.binding(), Binding::Const(_)))
+            binding_kind: self.change.graphs().any(|(_, wiring)| {
+                wiring.moves_defaults()
+                    || wiring
+                        .refused()
+                        .bindings()
+                        .any(|(_, ghost)| matches!(ghost.binding(), Binding::Const(_)))
             }),
             dropped,
             ghosted,

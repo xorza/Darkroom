@@ -14,8 +14,8 @@ use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use crate::internals::cfa::make_cfa;
-use crate::internals::test_rng::TestRng;
 use crate::noise::ccd_noise::CcdNoise;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -79,12 +79,12 @@ fn a_mosaic_has_a_sky_per_color() {
 fn a_flat_divided_frame_splits_its_noise_by_the_flat_gain() {
     let gain = |x: usize| 1.0 + 2.0 * x as f64 / 511.0;
     let frame = |size: USize2, read: f64, sky: f64| {
-        let mut rng = TestRng::new(SEED);
+        let mut rng = Rng::seeded(SEED);
         let pixels: Vec<f32> = (0..size.pixel_count())
             .map(|idx| {
                 let g = gain(idx % size.width);
                 let sigma = (read * g * g + sky * g).sqrt();
-                (0.5 + sigma * f64::from(rng.next_gaussian_f32())) as f32
+                (0.5 + sigma * rng.standard_normal()) as f32
             })
             .collect();
         let divisor = Buffer2::from_fn(size, |at| (1.0 / gain(at.x)) as f32);

@@ -2,7 +2,6 @@
 
 use glam::DVec2;
 
-use crate::math::floor_i32::FloorI32;
 use common::USize2;
 
 /// A source position as its integer cell and the fraction within that cell.
@@ -66,8 +65,8 @@ impl SourcePos {
         if !(p.x >= -0.5 && p.y >= -0.5 && p.x <= max_x && p.y <= max_y) {
             return None;
         }
-        let cell_x = p.x.floor_i32();
-        let cell_y = p.y.floor_i32();
+        let cell_x = p.x.floor() as i32;
+        let cell_y = p.y.floor() as i32;
         Some(Self {
             cell_x,
             cell_y,
@@ -76,59 +75,19 @@ impl SourcePos {
         })
     }
 
-    /// This position held to the grid of pixel centres, `[0, w − 1] × [0, h − 1]`, where
-    /// [`Self::nearest_idx`] reads the half-pixel rim of the footprint.
+    /// The index of the pixel nearest this position in a `size` source, a half rounding up, and in
+    /// the half-pixel rim of the footprint the edge pixel.
     #[inline]
-    const fn clamped_to_centers(self, size: USize2) -> Self {
-        let x = ClampedAxis::of(self.cell_x, self.fx, size.width);
-        let y = ClampedAxis::of(self.cell_y, self.fy, size.height);
-        Self {
-            cell_x: x.cell,
-            cell_y: y.cell,
-            fx: x.fraction,
-            fy: y.fraction,
-        }
-    }
-
-    /// The index of the pixel nearest this position in a `size` source, a half rounding up.
-    #[inline]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "a position clamped to the pixel-centre grid has non-negative cells"
-    )]
-    pub(super) const fn nearest_idx(self, size: USize2) -> usize {
-        let pos = self.clamped_to_centers(size);
-        let x = pos.cell_x as usize + (pos.fx >= 0.5) as usize;
-        let y = pos.cell_y as usize + (pos.fy >= 0.5) as usize;
-        y * size.width + x
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ClampedAxis {
-    cell: i32,
-    fraction: f32,
-}
-
-impl ClampedAxis {
-    /// Inside the footprint the cell is at least −1 and at most `length − 1`, so the two clamps
-    /// are the rim on either side.
-    #[inline]
-    const fn of(cell: i32, fraction: f32, length: usize) -> Self {
-        let last = length as i32 - 1;
-        if cell < 0 {
-            Self {
-                cell: 0,
-                fraction: 0.0,
-            }
-        } else if cell >= last {
-            Self {
-                cell: last,
-                fraction: 0.0,
-            }
-        } else {
-            Self { cell, fraction }
-        }
+    pub(super) fn nearest_idx(self, size: USize2) -> usize {
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "the pixel is clamped to the source, from 0 up"
+        )]
+        let nearest = |cell: i32, frac: f32, length: usize| {
+            (cell + i32::from(frac >= 0.5)).clamp(0, length as i32 - 1) as usize
+        };
+        nearest(self.cell_y, self.fy, size.height) * size.width
+            + nearest(self.cell_x, self.fx, size.width)
     }
 }
 

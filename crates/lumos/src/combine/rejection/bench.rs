@@ -21,7 +21,7 @@ use crate::combine::rejection::trim_config::TrimConfig;
 use crate::combine::sample_lanes::{LANES, SampleLanes};
 use crate::combine::stack_config::DEFAULT_MIN_SURVIVORS;
 use crate::combine::stack_config::combine::Combine;
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 
 /// The pixels of a block: one 64 × 64 tile.
@@ -71,7 +71,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                 );
                 b.iter(|| {
                     for samples in &lanes {
-                        let first = reducer.first(samples, &mut scratch);
+                        let first = reducer.first(samples, [false; LANES], &mut scratch);
                         if let Some(screened) = &first.screened
                             && screened.cuts != [false; LANES]
                         {
@@ -81,7 +81,12 @@ pub(crate) fn atomic(c: &mut Criterion) {
                                 waits: screened.cuts,
                                 ranges: [0.0; LANES],
                             };
-                            black_box(reducer.settle(samples, &start, &mut scratch));
+                            black_box(reducer.settle(
+                                samples,
+                                &start,
+                                [false; LANES],
+                                &mut scratch,
+                            ));
                         }
                         black_box(first);
                     }
@@ -139,17 +144,17 @@ impl Block {
         let bg: Vec<f32> = (0..frames)
             .map(|frame| (read * read + sky / FULL_WELL_E) * (0.9 + 0.05 * (frame % 5) as f32))
             .collect();
-        let mut rng = TestRng::new(0xB10C);
+        let mut rng = Rng::seeded(0xB10C);
         let mut samples = Vec::with_capacity(BLOCK.pixel_count() * frames);
         for &level in tile.pixels() {
             samples.extend(bg.iter().map(|&variance| {
                 let sigma = (variance + (level - sky).max(0.0) / FULL_WELL_E).sqrt();
-                let hit = if rng.next_f32() < 0.01 {
-                    0.3 + 0.7 * rng.next_f32()
+                let hit = if rng.unit_f32() < 0.01 {
+                    0.3 + 0.7 * rng.unit_f32()
                 } else {
                     0.0
                 };
-                level + sigma * rng.next_gaussian_f32() + hit
+                level + sigma * rng.standard_normal() as f32 + hit
             }));
         }
         Self {

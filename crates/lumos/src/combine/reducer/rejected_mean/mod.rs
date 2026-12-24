@@ -76,11 +76,10 @@ impl RejectedMeanReducer {
         } = self.mean;
         let count = samples.values.len();
         debug_assert_eq!(count, samples.weights.len());
-        if let Some(small_n) = small_n.filter(|small_n| small_n.falls_back(count)) {
-            // One or two samples' median is their mean, whose variance is exact.
-            let sample = match small_n.fallback {
-                Fallback::Median if count > 2 => CombinedSample::of_small_median(samples, quality),
-                Fallback::Median | Fallback::Mean => mean_of_all(&samples, quality),
+        if let Some(fallback) = small_n.and_then(|small_n| small_n.fallback_of(count)) {
+            let sample = match fallback {
+                Fallback::Median => CombinedSample::of_small_median(samples, quality),
+                Fallback::Mean => mean_of_all(&samples, quality),
             };
             return CombinedSample {
                 small_n_fallback: true,

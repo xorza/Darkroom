@@ -4,15 +4,15 @@
 use std::collections::BTreeSet;
 
 use palantir::{
-    Button, Checkbox, Configure, Modal, OverlayClose, Panel, Scroll, SizeSpec, Spacing, Text,
-    TextWrap, Ui, VAlign, WidgetId, fmt,
+    Checkbox, Configure, Panel, Scroll, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt,
 };
 use scenarium::{CompoundId, Library};
 
 use crate::core::document::Document;
 use crate::core::io::export::{ExportPath, export_paths};
+use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::format::bytes::Bytes;
 use crate::gui::theme::Theme;
-use crate::gui::widgets::format::bytes::Bytes;
 use crate::gui::widgets::support;
 
 /// The most a row list shows before it scrolls, in logical px.
@@ -28,10 +28,8 @@ pub(super) struct ExportDialog {
     bundled: Vec<bool>,
 }
 
-/// What a frame of the dialog came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExportChoice {
-    Stay,
     Cancel,
     Export,
 }
@@ -68,84 +66,51 @@ impl ExportDialog {
             .collect()
     }
 
-    /// Record the dialog over this frame; what its buttons came to.
-    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme) -> ExportChoice {
-        let mut choice = ExportChoice::Stay;
-        let inset = theme.space.xl;
+    /// Record the dialog over this frame; the answer given in it.
+    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme) -> Option<ExportChoice> {
         let title = ui.fmt(format_args!("Export \u{201c}{}\u{201d}", self.name));
-        let resp = Modal::new()
-            .id(WidgetId::from_hash("darkroom.export.modal"))
-            .padding(Spacing::ZERO)
-            .show(ui, |ui| {
-                Panel::vstack()
-                    .id_salt("export_message")
-                    .size(SizeSpec::FILL_W)
-                    .padding(Spacing::all(inset))
-                    .gap(theme.space.sm)
+        let note = if self.paths.is_empty() {
+            "It holds no path."
+        } else {
+            "A path left unticked is stripped, and the receiver's default takes its place; a \
+             ticked one travels in the file."
+        };
+        ConfirmDialog {
+            name: "export",
+            title,
+            note,
+            dismissed: ExportChoice::Cancel,
+            buttons: &[
+                DialogButton {
+                    wid: WidgetId::from_hash("darkroom.export.cancel"),
+                    label: "Cancel",
+                    answer: ExportChoice::Cancel,
+                },
+                DialogButton {
+                    wid: export_wid(),
+                    label: "Export\u{2026}",
+                    answer: ExportChoice::Export,
+                },
+            ],
+        }
+        .show(
+            ui,
+            theme,
+            |ui| {
+                Scroll::vertical()
+                    .id(WidgetId::from_hash("darkroom.export.paths"))
+                    .size(SizeSpec::HUG)
+                    .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
                     .show(ui, |ui| {
-                        Text::new(title)
-                            .style(&support::title_text(ui, theme))
-                            .text_wrap(TextWrap::Wrap)
-                            .show(ui);
-                        let note = if self.paths.is_empty() {
-                            "It holds no path."
-                        } else {
-                            "A path left unticked is stripped, and the receiver's default \
-                             takes its place; a ticked one travels in the file."
-                        };
-                        Text::new(note)
-                            .style(&support::muted_text(ui, theme, theme.font.body))
-                            .text_wrap(TextWrap::Wrap)
-                            .show(ui);
-                        Scroll::vertical()
-                            .id(WidgetId::from_hash("darkroom.export.paths"))
-                            .size(SizeSpec::HUG)
-                            .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
-                            .show(ui, |ui| {
-                                for (idx, (path, picked)) in
-                                    self.paths.iter().zip(&mut self.bundled).enumerate()
-                                {
-                                    path_row(ui, theme, idx, path, picked);
-                                }
-                            });
-                    });
-                Panel::hstack()
-                    .id_salt("export_footer")
-                    .size(SizeSpec::FILL_W)
-                    .padding(Spacing::xy(inset, theme.space.lg))
-                    .gap(theme.space.sm)
-                    .child_align(VAlign::Center)
-                    .chrome(theme.footer_chrome(theme.float_inner_radius()))
-                    .show(ui, |ui| {
-                        support::hspacer(ui, "export_spacer");
-                        if Button::new()
-                            .id(WidgetId::from_hash("darkroom.export.cancel"))
-                            .label("Cancel")
-                            .show(ui)
-                            .left
-                            .clicked()
+                        for (idx, (path, picked)) in
+                            self.paths.iter().zip(&mut self.bundled).enumerate()
                         {
-                            choice = ExportChoice::Cancel;
-                        }
-                        if Button::new()
-                            .id(export_wid())
-                            .label("Export\u{2026}")
-                            .style(&theme.primary_button)
-                            .show(ui)
-                            .left
-                            .clicked()
-                        {
-                            choice = ExportChoice::Export;
+                            path_row(ui, theme, idx, path, picked);
                         }
                     });
-            });
-        if resp.close == Some(OverlayClose::Dismissed) {
-            choice = ExportChoice::Cancel;
-        }
-        if choice != ExportChoice::Stay {
-            ui.withdraw_input_scope(resp.id);
-        }
-        choice
+            },
+            |_| {},
+        )
     }
 }
 
@@ -195,6 +160,7 @@ mod tests {
     use glam::UVec2;
     use palantir::ColorScheme;
     use palantir::Harness;
+    use palantir::Key;
 
     use crate::core::io::export::ExportPath;
     use crate::gui::app::export_dialog::{ExportChoice, ExportDialog, bundle_wid, export_wid};
@@ -233,10 +199,39 @@ mod tests {
         });
         h.click(export_wid());
         let choice = h.frame_value(|ui| dialog.record(ui, &theme));
-        assert_eq!(choice, ExportChoice::Export);
+        assert_eq!(choice, Some(ExportChoice::Export));
         assert_eq!(
             dialog.bundled().into_iter().collect::<Vec<_>>(),
             ["/b.fits"]
         );
+    }
+
+    /// Return answers Export, the last button, with nothing bundled, and Esc cancels.
+    #[test]
+    fn return_exports_and_escape_cancels() {
+        let theme = Theme::new(ColorScheme::Dark);
+        for (key, expected) in [
+            (Key::Enter, ExportChoice::Export),
+            (Key::Escape, ExportChoice::Cancel),
+        ] {
+            let mut dialog = ExportDialog {
+                compound: CompoundId::from_u128(1),
+                name: "Calibrate".to_string(),
+                paths: vec![ExportPath {
+                    path: "/a.fits".to_string(),
+                    size: Some(4),
+                    output: false,
+                }],
+                bundled: vec![false],
+            };
+            let mut h = Harness::new(UVec2::new(900, 700));
+            h.prime(2, |ui| {
+                assert_eq!(dialog.record(ui, &theme), None);
+            });
+            h.key(key);
+            let choice = h.frame_value(|ui| dialog.record(ui, &theme));
+            assert_eq!(choice, Some(expected));
+            assert!(dialog.bundled().is_empty());
+        }
     }
 }

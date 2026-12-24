@@ -1,45 +1,182 @@
-//! [`bring_in`]: definitions from another file entering a document, by a paste or a place from
+//! [`Entered`]: definitions from another file entering a document, by a paste or a place from
 //! the library.
 //!
 //! - **Nothing but an explicit Update changes a definition the document holds.** One equal by
-//!   digest to the definition held under its id is that definition; a different one comes in
-//!   beside it under a fresh id, and what came with it names that one. As Cargo builds two copies
-//!   of a dependency two packages need at incompatible versions. Refused: one version per
-//!   document, which changes a compound nobody touched.
+//!   digest to the definition held under its id is that definition, and so is one the held copy
+//!   last synced with and nobody edited since; a different one comes in beside it under a fresh
+//!   id, and what came with it names that one. As Cargo builds two copies of a dependency two
+//!   packages need at incompatible versions. Refused: one version per document, which changes a
+//!   compound nobody touched.
 //! - **A definition from another file is parsed against this library**, as a load parses a
-//!   document ([`GraphSet::reconcile`]), with the manifest its file held: a node its graph cannot
-//!   hold here stays a ghost node, so the definition travels whole. Refused: taking it in as the
-//!   other file held it, which leaves the document a graph the compile refuses.
+//!   document ([`GraphSet::reconcile`]), with the manifest its file held, and its view is made one
+//!   of what comes out: a node its graph cannot hold here stays a ghost node, so the definition
+//!   travels whole. Refused: taking it in as the other file held it, which leaves the document a
+//!   graph the compile refuses.
 //! - **A definition from another file loses its output paths**, as a write inside a compound is
 //!   one the receiver did not pick and cannot see; the input takes the receiver's library
 //!   default, as a new node's input does. A node pasted onto the canvas keeps its own, which is
 //!   in view.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use scenarium::{
-    Binding, Compound, CompoundDigest, CompoundId, DataType, FileMode, GraphSet, InputPort,
-    InputState, Library, Manifest, NodeId,
+    Binding, Compound, CompoundDigest, CompoundId, DataType, FileMode, Graph, GraphId, GraphSet,
+    InputPort, InputState, Library, Manifest, NodeId, TypeNames,
 };
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
+use crate::core::document::sync_state::SyncState;
 use crate::core::edit::compound_intent::NewCompound;
 
-/// A definition from another file, under the id that file held it under, with its view and the
-/// digest it last shared with the library there.
-#[derive(Debug)]
+/// A definition from another file, under the id that file held it under, with its view.
+#[derive(Clone, Debug)]
 pub(crate) struct Carried {
     pub(crate) id: CompoundId,
     pub(crate) compound: Compound,
     pub(crate) view: GraphView,
-    pub(crate) synced: Option<CompoundDigest>,
+    /// The digest of the library definition it is; `None` for one from a clip.
+    pub(crate) library: Option<CompoundDigest>,
     pub(crate) locked: bool,
 }
 
-/// What a [`bring_in`] adds, in an order whose insertions each hold, and the id each carried
-/// definition goes by in the document.
+/// Definitions of another file in the form this document takes: each one this library can run,
+/// with its own output paths out and this library's defaults in, and a view of it.
+#[derive(Debug)]
+pub(crate) struct Entered {
+    /// Each after those it places.
+    definitions: Vec<Carried>,
+    digests: HashMap<CompoundId, CompoundDigest>,
+    type_names: TypeNames,
+}
+
+impl Entered {
+    /// `carried`, each definition after those it places, read against `library` and `manifest`, the
+    /// one of their file. They reconcile together, as each resolves the instances it places against
+    /// the others.
+    pub(crate) fn parse(mut carried: Vec<Carried>, library: &Library, manifest: &Manifest) -> Self {
+        let mut set = GraphSet::default();
+        for definition in &carried {
+            set.insert_compound(definition.id, definition.compound.clone());
+        }
+        for (graph, repairs) in set.reconcile(library, manifest).repairs {
+            for repair in repairs {
+                tracing::info!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
+            }
+        }
+        for Carried {
+            id, compound, view, ..
+        } in &mut carried
+        {
+            let graph = set.graph_mut(GraphId::Compound(*id));
+            strip_output_paths(graph, library);
+            take_path_defaults(graph, library);
+            view.repair(graph, &mut |repair| {
+                tracing::info!(target: "darkroom::edit", "bringing in the view of {id:?}: {repair}");
+            });
+            *compound = set
+                .compound(*id)
+                .expect("each carried definition is in the set")
+                .into();
+        }
+        Self {
+            digests: carried
+                .iter()
+                .map(|definition| (definition.id, set.digest(definition.id)))
+                .collect(),
+            definitions: carried,
+            type_names: manifest.types().clone(),
+        }
+    }
+
+    /// An update's own definition, the last one.
+    pub(crate) fn take_last(&mut self) -> Carried {
+        self.definitions
+            .pop()
+            .expect("an update carries its definition last")
+    }
+
+    /// What `document` takes in of these for a node that places `roots`: each definition they reach
+    /// that it does not hold already, by the rules in the module doc.
+    pub(crate) fn bring_into(
+        self,
+        document: &Document,
+        roots: impl IntoIterator<Item = CompoundId>,
+    ) -> BroughtIn {
+        let Self {
+            definitions,
+            digests,
+            type_names,
+        } = self;
+        let mut placed: HashSet<CompoundId> = roots.into_iter().collect();
+        let mut ids = HashMap::new();
+        let mut incoming = Vec::new();
+        // Each before those it places, so what a held definition places comes in for no one.
+        for definition in definitions.into_iter().rev() {
+            let id = definition.id;
+            if !placed.contains(&id) {
+                continue;
+            }
+            if document.graphs.compound(id).is_none() {
+                ids.insert(id, id);
+            } else if is_held(document, &definition, digests[&id]) {
+                continue;
+            } else {
+                ids.insert(id, CompoundId::unique());
+            }
+            placed.extend(
+                definition
+                    .compound
+                    .graph
+                    .iter()
+                    .filter_map(|node| node.compound()),
+            );
+            incoming.push(definition);
+        }
+        let mut brought = BroughtIn {
+            compounds: Vec::with_capacity(incoming.len()),
+            ids,
+        };
+        for definition in incoming.into_iter().rev() {
+            let Carried {
+                id,
+                mut compound,
+                view,
+                library,
+                locked,
+            } = definition;
+            brought.repoint(&mut compound.graph);
+            let side = CompoundSide {
+                view,
+                locked,
+                ..CompoundSide::new(&compound.graph)
+            };
+            brought.compounds.push(NewCompound {
+                id: brought.id(id),
+                compound,
+                side,
+                library,
+                type_names: type_names.clone(),
+            });
+        }
+        brought
+    }
+}
+
+/// Whether the compound `document` holds under `entering`'s id is that definition, of digest
+/// `entered`: equal to it, or a copy of the same library definition nobody edited since.
+fn is_held(document: &Document, entering: &Carried, entered: CompoundDigest) -> bool {
+    let held = document.graphs.digest(entering.id);
+    held == entered
+        || entering.library.is_some_and(|library| {
+            let synced = document.sides[&entering.id].synced;
+            SyncState::of(synced, held, library) == SyncState::InSync
+        })
+}
+
+/// What an [`Entered::bring_into`] adds, in an order whose insertions each hold, and the id each
+/// goes by in the document.
 #[derive(Debug)]
 pub(crate) struct BroughtIn {
     pub(crate) compounds: Vec<NewCompound>,
@@ -47,101 +184,27 @@ pub(crate) struct BroughtIn {
 }
 
 impl BroughtIn {
-    /// The id the definition carried under `id` goes by in the document; `id` for one not carried.
+    /// The id the definition carried under `id` goes by in the document; `id` for one not brought
+    /// in.
     pub(crate) fn id(&self, id: CompoundId) -> CompoundId {
         self.ids.get(&id).copied().unwrap_or(id)
     }
-}
 
-/// Make each definition of `carried` one `library` can run, as a load does, against `manifest`,
-/// the one of their file. They reconcile together, as each resolves the instances it places
-/// against the others. The set they make is handed back for its digests.
-pub(crate) fn reconcile(
-    carried: &mut [Carried],
-    library: &Library,
-    manifest: &Manifest,
-) -> GraphSet {
-    let mut set = GraphSet::default();
-    for definition in &*carried {
-        set.insert_compound(definition.id, definition.compound.clone());
-    }
-    for (graph, repairs) in set.reconcile(library, manifest).repairs {
-        for repair in repairs {
-            tracing::info!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
+    /// Point each instance of `graph` at the id the compound it places goes by in the document.
+    pub(crate) fn repoint(&self, graph: &mut Graph) {
+        let nodes: Vec<NodeId> = graph.iter().map(|node| node.node_id).collect();
+        for node_id in nodes {
+            let node = graph.find_mut(node_id).expect("listed above");
+            if let Some(placed) = node.compound() {
+                node.set_compound(self.id(placed));
+            }
         }
     }
-    for definition in carried {
-        definition.compound = set
-            .compound(definition.id)
-            .expect("each carried definition is in the set")
-            .into();
-    }
-    set
 }
 
-/// Take `carried`, each definition after those it places, into `document` by the rules in the
-/// module doc.
-pub(crate) fn bring_in(
-    document: &Document,
-    library: &Library,
-    mut carried: Vec<Carried>,
-    manifest: &Manifest,
-) -> BroughtIn {
-    let set = reconcile(&mut carried, library, manifest);
-    let mut ids: HashMap<CompoundId, CompoundId> = HashMap::new();
-    let mut incoming = Vec::new();
-    for definition in carried {
-        let id = match document.graphs.compound(definition.id) {
-            Some(_) if document.graphs.digest(definition.id) == set.digest(definition.id) => {
-                ids.insert(definition.id, definition.id);
-                continue;
-            }
-            Some(_) => CompoundId::unique(),
-            None => definition.id,
-        };
-        ids.insert(definition.id, id);
-        incoming.push((id, definition));
-    }
-    let compounds = incoming
-        .into_iter()
-        .map(|(id, definition)| {
-            let mut compound = definition.compound;
-            enter(&mut compound, &ids, library);
-            let side = CompoundSide {
-                view: definition.view,
-                synced: definition.synced,
-                locked: definition.locked,
-                ..CompoundSide::new(&compound.graph)
-            };
-            NewCompound {
-                id,
-                compound,
-                side,
-                type_names: manifest.types().clone(),
-            }
-        })
-        .collect();
-    BroughtIn { compounds, ids }
-}
-
-/// Point each instance of `compound` at the id `ids` gives the compound it places, and strip its
-/// output paths against `library`.
-fn enter(compound: &mut Compound, ids: &HashMap<CompoundId, CompoundId>, library: &Library) {
-    let nodes: Vec<NodeId> = compound.graph.iter().map(|node| node.node_id).collect();
-    for node_id in nodes {
-        let node = compound.graph.find_mut(node_id).expect("listed above");
-        if let Some(placed) = node.compound() {
-            node.set_compound(ids.get(&placed).copied().unwrap_or(placed));
-        }
-    }
-    strip_output_paths(compound, library);
-    take_path_defaults(compound, library);
-}
-
-/// Put the library's default on each empty path input of `compound`'s func nodes, as a new
-/// node's input takes it, so an input an export stripped follows the receiver's preferences.
-fn take_path_defaults(compound: &mut Compound, library: &Library) {
-    let graph = &mut compound.graph;
+/// Put the library's default on each empty path input of `graph`'s func nodes, as a new node's
+/// input takes it, so an input an export stripped follows the receiver's preferences.
+fn take_path_defaults(graph: &mut Graph, library: &Library) {
     let mut defaults = Vec::new();
     for node in graph.iter() {
         let Some(func) = node.func_id().and_then(|id| library.by_id(id)) else {
@@ -163,18 +226,9 @@ fn take_path_defaults(compound: &mut Compound, library: &Library) {
     }
 }
 
-impl BroughtIn {
-    /// Ready `compound`, carried in beside what this brought in, as each definition it brought
-    /// in was; an update does this to the definition it puts in place.
-    pub(crate) fn enter(&self, compound: &mut Compound, library: &Library) {
-        enter(compound, &self.ids, library);
-    }
-}
-
-/// Take each constant out of an input of `compound`'s func nodes that names a file to write,
-/// putting the library's default in its place where the func declares one.
-fn strip_output_paths(compound: &mut Compound, library: &Library) {
-    let graph = &mut compound.graph;
+/// Take each constant out of an input of `graph`'s func nodes that names a file to write, putting
+/// the library's default in its place where the func declares one.
+fn strip_output_paths(graph: &mut Graph, library: &Library) {
     let outputs: Vec<_> = graph
         .wiring()
         .bindings()
@@ -201,12 +255,19 @@ fn strip_output_paths(compound: &mut Compound, library: &Library) {
 mod tests {
     use scenarium::{
         Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, FuncId,
-        InputDecl, InputPort, Interface, Library, Manifest, Node, PortId, internals,
+        InputDecl, InputPort, Interface, Library, Manifest, Node, OutputPort, PortId, internals,
     };
+
+    use glam::Vec2;
 
     use crate::core::document::Document;
     use crate::core::document::graph_view::GraphView;
-    use crate::core::edit::bring_in::{Carried, bring_in};
+    use crate::core::document::internals::{DocumentFixture, insert_compound};
+    use crate::core::document::route::Route;
+    use crate::core::document::tie::{Tie, TieAngle, TieId};
+    use crate::core::document::wire_key::{DataWire, WireKey};
+    use crate::core::edit::bring_in::{Carried, Entered};
+    use crate::core::edit::compound_intent::CompoundIntent;
 
     /// An entering definition loses the constant on a file-to-write input, keeps the one on a
     /// file-to-read input, and an empty path input takes the library's default.
@@ -238,18 +299,15 @@ mod tests {
         compound.graph.set_input_binding(write, path("out.tif"));
         let view = GraphView::new(&compound.graph);
         let id = CompoundId::from_u128(1);
-        let brought = bring_in(
-            &Document::default(),
-            &library,
-            vec![Carried {
-                id,
-                compound,
-                view,
-                synced: None,
-                locked: false,
-            }],
-            &Manifest::default(),
-        );
+        let carried = Carried {
+            id,
+            compound,
+            view,
+            library: None,
+            locked: false,
+        };
+        let brought = Entered::parse(vec![carried], &library, &Manifest::default())
+            .bring_into(&Document::default(), [id]);
         let [entered] = brought.compounds.as_slice() else {
             panic!("one definition comes in");
         };
@@ -264,5 +322,87 @@ mod tests {
             ))),
             "a path input left empty takes the receiver's default"
         );
+    }
+
+    /// A carried view is made one of its graph: the node it does not place lands at the origin, and
+    /// its route to a wire the graph lacks goes with the tie only it held.
+    #[test]
+    fn a_definition_enters_with_a_view_of_its_graph() {
+        let mut fixture = DocumentFixture::default();
+        let mut compound = Compound::new("odd", Interface::default());
+        let inside = compound.graph.add(fixture.plain_node());
+        let mut view = GraphView::new(&compound.graph);
+        view.node_placements.remove(&inside);
+        let first = PortId::new(1);
+        let tie = TieId::from_u128(5);
+        let absent = WireKey::Data(DataWire {
+            output: OutputPort::new(inside, first),
+            input: InputPort::new(compound.graph.outputs_node(), first),
+        });
+        view.ties.insert(
+            tie,
+            Tie {
+                pos: Vec2::ZERO,
+                angle: TieAngle::Auto,
+            },
+        );
+        view.routes.insert(absent, Route::new([tie]));
+        let whole = GraphView::new(&compound.graph);
+        let id = CompoundId::from_u128(1);
+        let carried = Carried {
+            id,
+            compound,
+            view,
+            library: None,
+            locked: false,
+        };
+        let mut brought = Entered::parse(vec![carried], &fixture.library, &Manifest::default())
+            .bring_into(&fixture.document, [id]);
+        let new = brought.compounds.pop().unwrap();
+        assert_eq!(new.side.view, whole);
+        CompoundIntent::Add(Box::new(new))
+            .commit(&mut fixture.document, &fixture.library, &mut Vec::new())
+            .unwrap();
+        fixture.document.validate().unwrap();
+    }
+
+    /// A definition comes in for the nodes that will place it: one that only a held definition
+    /// places stays out, though the document's own under its id is another.
+    #[test]
+    fn what_only_a_held_definition_places_stays_out() {
+        let [outer, inner, fresh] = [1, 2, 3].map(CompoundId::from_u128);
+        let mut enclosing = Compound::new("outer", Interface::default());
+        let instance = enclosing.graph.add(Node::instance(inner));
+        let theirs = Compound::new("inner, theirs", Interface::default());
+        let carried = |id, compound: &Compound| Carried {
+            id,
+            compound: compound.clone(),
+            view: GraphView::new(&compound.graph),
+            library: None,
+            locked: false,
+        };
+        let entered = || {
+            let both = vec![carried(inner, &theirs), carried(outer, &enclosing)];
+            Entered::parse(both, &Library::default(), &Manifest::default())
+        };
+        let mut document = Document::default();
+        let own = Compound::new("inner, ours", Interface::default());
+        insert_compound(&mut document, inner, own);
+        insert_compound(&mut document, fresh, theirs.clone());
+        let mut held = enclosing.clone();
+        held.graph.find_mut(instance).unwrap().set_compound(fresh);
+        insert_compound(&mut document, outer, held);
+
+        let brought = entered().bring_into(&document, [outer]);
+        assert!(brought.compounds.is_empty(), "{:?}", brought.compounds);
+        assert_eq!(brought.id(outer), outer);
+
+        let brought = entered().bring_into(&document, [outer, inner]);
+        let [new] = brought.compounds.as_slice() else {
+            panic!("the inner one, placed on its own, comes in: {brought:?}");
+        };
+        assert_eq!(new.compound, theirs);
+        assert_eq!(brought.id(inner), new.id);
+        assert_ne!(new.id, inner);
     }
 }

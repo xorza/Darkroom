@@ -23,8 +23,8 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::breaker_ui::breaker_probe::BreakerProbe;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_probe::TieProbe;
-use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
-use crate::gui::pane::graph_ui::scene::wire::{BEZIER_SAMPLES, Wire};
+use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout};
+use crate::gui::pane::graph_ui::scene::wire::{BEZIER_SAMPLES, Wire, WireForm};
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 use crate::gui::theme::color;
@@ -107,9 +107,8 @@ impl WirePass<'_, '_, '_> {
     ///
     /// A wire the cull drops is still probed, as a stroke can pan or zoom its crossings out of
     /// view; only its paint is skipped. The ends' `tint` is called only for a wire painted
-    /// unbroken. Recording the hit stays with the caller, which knows the domain key to hand
-    /// `probe.mark_broken_*`.
-    pub(crate) fn draw_wire(
+    /// unbroken.
+    fn draw_wire(
         &mut self,
         ui: &mut Ui,
         pieces: &[Wire],
@@ -184,152 +183,85 @@ impl WirePass<'_, '_, '_> {
 }
 
 impl WirePass<'_, '_, '_> {
-    /// Paints every committed data wire the cull keeps, marking those the active breaker crosses
-    /// as broken via `probe.mark_broken_input`.
+    /// Paints every committed data wire the cull keeps.
     pub(crate) fn draw_data_wires(&mut self, ui: &mut Ui) {
-        let (graph_ctx, geometry) = (self.draw_ctx.graph_ctx(), self.draw_ctx.geometry());
-        for (consumer, producer) in graph_ctx.wires() {
-            let (src, tgt) = (PortRef::from(producer), PortRef::from(consumer));
-            let (Some(p0), Some(p3)) = (geometry.ports.center(src), geometry.ports.center(tgt))
-            else {
-                continue;
-            };
-            let key = WireKey::Data(DataWire {
-                output: producer,
-                input: consumer,
+        let graph_ctx = self.draw_ctx.graph_ctx();
+        for (input, output) in graph_ctx.wires() {
+            let key = WireKey::Data(DataWire { output, input });
+            self.draw_committed(ui, key, WireForm::Live, || {
+                data_tint(graph_ctx, PortRef::from(output), PortRef::from(input))
             });
-            let hover = Hover::from(
-                geometry.ports.is_hovered(src)
-                    || geometry.ports.is_hovered(tgt)
-                    || self.lit == Some(key)
-                    || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), key),
-            );
-            let untied = [Wire::new(p0, p3)];
-            let pieces = self.ties.pieces(key).unwrap_or(&untied);
-            let ends = WireEnds {
-                wire: key,
-                hover,
-                tint: || data_tint(graph_ctx, src, tgt),
-                form: WireForm::Live,
-            };
-            if self.draw_wire(ui, pieces, ends) {
-                self.probe.mark_broken_input(consumer);
-            }
         }
     }
 
-    /// Paints every committed event wire the cull keeps, marking those the active breaker crosses
-    /// as broken via `probe.mark_broken_subscription`.
+    /// Paints every committed event wire the cull keeps. Events carry no data type, so one neutral
+    /// swatch runs the whole curve.
     pub(crate) fn draw_event_wires(&mut self, ui: &mut Ui) {
-        let (theme, graph_ctx, geometry) = (
-            self.draw_ctx.theme(),
-            self.draw_ctx.graph_ctx(),
-            self.draw_ctx.geometry(),
-        );
-        for s in graph_ctx.subscriptions() {
-            let (Some(p0), Some(p3)) = (
-                geometry.events.center(s.event),
-                geometry.trigger_center(s.trigger),
-            ) else {
-                continue;
-            };
-            let key = WireKey::Event(s);
-            let hover = Hover::from(
-                geometry.events.is_hovered(s.event)
-                    || geometry.trigger_hovered(s.trigger)
-                    || self.lit == Some(key)
-                    || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), key),
-            );
-            let untied = [Wire::new(p0, p3)];
-            let pieces = self.ties.pieces(key).unwrap_or(&untied);
-            // Events carry no data type, so one neutral swatch runs the whole curve.
-            let ends = WireEnds {
-                wire: key,
-                hover,
-                tint: || WireTint::flat(theme.port.event),
-                form: WireForm::Live,
-            };
-            if self.draw_wire(ui, pieces, ends) {
-                self.probe.mark_broken_subscription(s);
-            }
+        let tint = WireTint::flat(self.draw_ctx.theme().port.event);
+        for subscription in self.draw_ctx.graph_ctx().subscriptions() {
+            self.draw_committed(ui, WireKey::Event(subscription), WireForm::Live, || tint);
         }
     }
-}
 
-impl WirePass<'_, '_, '_> {
     /// Paints every ghost wire and ghost subscription broken into the ghost dash, between the
     /// ports and ghost ports it names, through the ties it was in. The breaker cuts one as it cuts
     /// a wire.
     pub(crate) fn draw_ghost_wires(&mut self, ui: &mut Ui) {
-        let (theme, graph_ctx, geometry) = (
-            self.draw_ctx.theme(),
-            self.draw_ctx.graph_ctx(),
-            self.draw_ctx.geometry(),
-        );
+        let graph_ctx = self.draw_ctx.graph_ctx();
         let ghosts = graph_ctx.body().ghost_wiring();
-        for (consumer, ghost) in ghosts.bindings() {
+        for (input, ghost) in ghosts.bindings() {
             let GhostSource::Wire { output, saved } = &ghost.source else {
-                continue;
-            };
-            let (src, tgt) = (PortRef::from(*output), PortRef::from(consumer));
-            let (Some(p0), Some(p3)) = (geometry.port_center(src), geometry.port_center(tgt))
-            else {
                 continue;
             };
             let key = WireKey::Data(DataWire {
                 output: *output,
-                input: consumer,
+                input,
             });
-            let hover = Hover::from(
-                geometry.ghost_ports.is_hovered(src)
-                    || geometry.ghost_ports.is_hovered(tgt)
-                    || geometry.ports.is_hovered(src)
-                    || geometry.ports.is_hovered(tgt)
-                    || self.lit == Some(key)
-                    || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), key),
-            );
-            let untied = [Wire::new(p0, p3)];
-            let pieces = self.ties.pieces(key).unwrap_or(&untied);
-            let ends = WireEnds {
-                wire: key,
-                hover,
-                tint: || {
-                    WireTint::new(
-                        graph_ctx.ghost_color(graph_ctx.ghost_end_type(src, saved.as_ref())),
-                        graph_ctx.ghost_color(graph_ctx.ghost_end_type(tgt, ghost.input.as_ref())),
-                    )
-                },
-                form: WireForm::Ghost,
-            };
-            if self.draw_wire(ui, pieces, ends) {
-                self.probe.mark_broken_input(consumer);
-            }
+            self.draw_committed(ui, key, WireForm::Ghost, || {
+                let end =
+                    |port, saved| graph_ctx.ghost_color(graph_ctx.ghost_end_type(port, saved));
+                WireTint::new(
+                    end(PortRef::from(*output), saved.as_ref()),
+                    end(PortRef::from(input), ghost.input.as_ref()),
+                )
+            });
         }
-        for (s, _) in ghosts.subscriptions() {
-            let (Some(p0), Some(p3)) = (
-                geometry.event_center(s.event),
-                geometry.trigger_center(s.trigger),
-            ) else {
-                continue;
-            };
-            let key = WireKey::Event(s);
-            let hover = Hover::from(
-                geometry.ghost_events.is_hovered(s.event)
-                    || geometry.events.is_hovered(s.event)
-                    || geometry.trigger_hovered(s.trigger)
-                    || self.lit == Some(key)
-                    || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), key),
-            );
-            let untied = [Wire::new(p0, p3)];
-            let pieces = self.ties.pieces(key).unwrap_or(&untied);
-            let ends = WireEnds {
-                wire: key,
-                hover,
-                tint: || WireTint::flat(theme.port.event),
-                form: WireForm::Ghost,
-            };
-            if self.draw_wire(ui, pieces, ends) {
-                self.probe.mark_broken_subscription(s);
+        let tint = WireTint::flat(self.draw_ctx.theme().port.event);
+        for (subscription, _) in ghosts.subscriptions() {
+            self.draw_committed(ui, WireKey::Event(subscription), WireForm::Ghost, || tint);
+        }
+    }
+
+    /// Draws the wire `key` names through its ties, and marks it when the breaker crosses it. One
+    /// with an end not measured yet draws nothing.
+    fn draw_committed(
+        &mut self,
+        ui: &mut Ui,
+        key: WireKey,
+        form: WireForm,
+        tint: impl FnOnce() -> WireTint,
+    ) {
+        let (graph_ctx, geometry) = (self.draw_ctx.graph_ctx(), self.draw_ctx.geometry());
+        let Some(Span { start, end }) = Span::of(geometry, graph_ctx, key, form) else {
+            return;
+        };
+        let hover = Hover::from(
+            geometry.wire_end_hovered(key)
+                || self.lit == Some(key)
+                || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), key),
+        );
+        let untied = [Wire::new(start, end)];
+        let pieces = self.ties.pieces(key).unwrap_or(&untied);
+        let ends = WireEnds {
+            wire: key,
+            hover,
+            tint,
+            form,
+        };
+        if self.draw_wire(ui, pieces, ends) {
+            match key {
+                WireKey::Data(wire) => self.probe.mark_broken_input(wire.input),
+                WireKey::Event(subscription) => self.probe.mark_broken_subscription(subscription),
             }
         }
     }
@@ -400,20 +332,11 @@ fn shares(pieces: &[Wire]) -> impl ExactSizeIterator<Item = Range<f32>> + '_ {
 /// What a committed wire's ends bring to its paint: the wire they bound, whether an endpoint glyph
 /// or a tie on it is hovered, `tint`, and whether it is live or a ghost.
 #[derive(Debug)]
-pub(crate) struct WireEnds<F> {
-    pub(crate) wire: WireKey,
-    pub(crate) hover: Hover,
-    pub(crate) tint: F,
-    pub(crate) form: WireForm,
-}
-
-/// Whether a wire is one the graph holds or a ghost, which paints broken into the ghost dash in
-/// its type's hue: a status and a type share a hue, never a form (`crates/darkroom/AGENTS.md`, "The
-/// look").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WireForm {
-    Live,
-    Ghost,
+struct WireEnds<F> {
+    wire: WireKey,
+    hover: Hover,
+    tint: F,
+    form: WireForm,
 }
 
 /// The endpoint colors a family paints a wire with before the emphasis tier: `start` at the

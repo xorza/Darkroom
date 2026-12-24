@@ -1,10 +1,11 @@
 //! [`PairFit`]: one frame's norm, fitted against the reference's over the pixels both measured.
 
 use arrayvec::ArrayVec;
-use common::CancelToken;
+use common::{CancelToken, USizeRect2};
 use imaginarium::PlanarDesc;
 
 use crate::combine::error::StackError;
+use crate::combine::frame_read::frame_gate::FrameGate;
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::normalization::Normalization;
 use crate::combine::normalization::common_domain::CommonDomain;
@@ -12,7 +13,7 @@ use crate::combine::normalization::fit_scratch::FitScratch;
 use crate::combine::normalization::fit_side::FitSide;
 use crate::combine::normalization::star_gain::StarGain;
 use crate::error::Cancelled;
-use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
+use crate::frame::frame_norm::{BgMatch, FrameNorm, GainSource, SlotNorm};
 use crate::frame_store::stratified_samples::StratifiedSamples;
 use crate::math::statistics::median_mad::MedianMad;
 
@@ -81,7 +82,7 @@ impl PairFit<'_> {
     /// with, and its samples are spread over the whole slot; otherwise both are measured over the
     /// pixels the two share. A global fit takes its gain from the stars where it has them, and puts
     /// the frame's background on the reference's by a
-    /// [`BackgroundFit`](super::background_fit::BackgroundFit), or by the two medians where the
+    /// [`BgFit`](super::bg_fit::BgFit), or by the two medians where the
     /// shared pixels are too few for one.
     ///
     /// # Errors
@@ -91,6 +92,8 @@ impl PairFit<'_> {
         let qualities = [&self.frame.planes.quality, &self.reference.planes.quality];
         let gated = qualities.iter().any(|quality| !quality.is_none());
         let shared = gated.then(|| self.common_domain()).transpose()?;
+        // Where the frame's norm is read: at every pixel the frame has.
+        let read = FrameGate::of_chunk(&self.frame.planes).bounds(self.desc.size());
         let slots: ArrayVec<SlotEstimate, 3> = (0..self.slots.count())
             .map(|slot| {
                 let own = match (&shared, self.slots.mosaic()) {
@@ -105,7 +108,7 @@ impl PairFit<'_> {
                     ),
                     _ => None,
                 };
-                self.estimate(slot, own.as_ref().or(shared.as_ref()), scratch)
+                self.estimate(slot, own.as_ref().or(shared.as_ref()), read, scratch)
             })
             .collect::<Result<_, _>>()?;
         Ok(FrameNorm {
@@ -129,11 +132,12 @@ impl PairFit<'_> {
         }
     }
 
-    /// `slot`'s norm over `domain`, or over every pixel.
+    /// `slot`'s norm over `domain`, or over every pixel, to be read over `read`.
     fn estimate(
         &self,
         slot: usize,
         domain: Option<&CommonDomain>,
+        read: USizeRect2,
         scratch: &mut FitScratch,
     ) -> Result<SlotEstimate, StackError> {
         let FitScratch {
@@ -142,7 +146,7 @@ impl PairFit<'_> {
             frame,
             reference,
             work,
-            background,
+            bg_fit,
         } = scratch;
         let channel = self.slots.channel(slot);
         let mut median_of = |side: &FitSide<'_>| match domain {
@@ -184,14 +188,14 @@ impl PairFit<'_> {
                     .iter()
                     .zip(&*reference)
                     .map(|(&ours, &theirs)| theirs - gain * ours);
-                let background = match background.quadratic(self.desc.size(), idxs, differences) {
-                    Some(terms) => BackgroundMatch::Quadratic(terms),
-                    None => BackgroundMatch::Constant(
+                let bg = match bg_fit.fit(self.desc.size(), idxs, differences, read) {
+                    Some(terms) => BgMatch::Quadratic(terms),
+                    None => BgMatch::Constant(
                         median_of(self.reference)? - median_of(self.frame)? * gain,
                     ),
                 };
                 Ok(SlotEstimate {
-                    norm: SlotNorm { gain, background },
+                    norm: SlotNorm { gain, bg },
                     source,
                 })
             }

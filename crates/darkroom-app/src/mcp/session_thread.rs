@@ -1,16 +1,17 @@
 //! [`SessionThread`]: the one thread the editor lives on, and the edge where a panic in it ends
-//! the session, which the server ends with, rather than unwinding through the server.
+//! the session rather than unwinding through the server.
 
-use std::collections::HashMap;
+use std::any::Any;
+use std::cell::Cell;
 use std::fmt;
 use std::mem;
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::path::Path;
+use std::sync::Once;
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Mutex, OnceLock};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::JoinHandle;
 
-use common::{ErrorChain, LogRing, MutexExt as _, thread as threads};
+use common::{ErrorChain, LogRing, thread as threads};
 use darkroom::driver::error::DriverError;
 use darkroom::driver::{Driver, OpenMode, SessionConfig};
 
@@ -18,13 +19,19 @@ use crate::mcp::connection::UNANSWERED_MAX;
 use crate::mcp::content::{Content, ToolAnswer};
 use crate::mcp::server_end::ServerEnd;
 
-/// The last panic of each editor thread, written by the panic hook. The hook is the process's own,
-/// so its record is global too: installed once, in front of the hook before it.
-static PANICS: OnceLock<Mutex<HashMap<ThreadId, Option<String>>>> = OnceLock::new();
+thread_local! {
+    /// The message and place of this thread's last panic: the payload `catch_unwind` returns has no
+    /// place.
+    #[expect(clippy::disallowed_types, reason = "a panic hook takes no user data")]
+    static LAST_PANIC: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+const NO_MESSAGE: &str = "a panic with no message";
 
 pub(crate) struct Job(Box<RunJob>);
 
-type RunJob = dyn FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send;
+/// A call's work, on the session and on what tells whether its client still waits.
+type RunJob = dyn FnOnce(&mut Session, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError> + Send;
 
 /// The thread that owns the editor; the server hands it tasks in turn. The editor's types hold
 /// `Rc`s and a GPU device, so they never leave the thread they are made on.
@@ -56,12 +63,14 @@ pub(crate) enum Session {
     /// Boxed: the driver is over 200 bytes, beside an end reason of 24.
     Live(Box<Live>),
     Ended(Ended),
+    /// Why there never was a driver.
+    NotStarted(String),
 }
 
 #[derive(Debug)]
 pub(crate) struct Live {
     driver: Driver,
-    /// Told when the session ends, so the server ends with it.
+    /// Told when the session ends.
     ends: SyncSender<ServerEnd>,
 }
 
@@ -78,7 +87,9 @@ pub(crate) struct ToolError(pub(crate) String);
 
 impl Job {
     pub(crate) fn new(
-        run: impl FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send + 'static,
+        run: impl FnOnce(&mut Session, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError>
+        + Send
+        + 'static,
     ) -> Self {
         Self(Box::new(run))
     }
@@ -111,7 +122,7 @@ impl SessionThread {
         let (posts, tasks) = mpsc::sync_channel(UNANSWERED_MAX);
         let (started, startup) = mpsc::sync_channel(1);
         let thread = threads::spawn("mcp-session", move || {
-            let _panics = PanicRecord::register();
+            install_hook();
             let driver = match make() {
                 Ok(driver) => driver,
                 Err(error) => {
@@ -133,6 +144,19 @@ impl SessionThread {
         Ok(session)
     }
 
+    /// The thread of a session that did not start for `error`, which each call answers.
+    pub(crate) fn not_started(error: &DriverError) -> Self {
+        let why = ErrorChain::new(error).to_string();
+        let (posts, tasks) = mpsc::sync_channel(UNANSWERED_MAX);
+        let thread = threads::spawn("mcp-session", move || {
+            run(&tasks, Session::NotStarted(why));
+        });
+        Self {
+            tasks: Tasks(posts),
+            thread: Some(thread),
+        }
+    }
+
     pub(crate) const fn tasks(&self) -> &Tasks {
         &self.tasks
     }
@@ -140,7 +164,9 @@ impl SessionThread {
     /// End the session because its window closed, and wait until its driver and session directory
     /// are gone: the process ends with the window and would leave the directory behind.
     pub(crate) fn close(&self) {
-        self.run_and_wait(|session| session.end(Ended::Closed));
+        self.run_and_wait(|session| {
+            session.end(Ended::Closed);
+        });
     }
 
     pub(crate) fn settle(&self) {
@@ -191,22 +217,18 @@ fn run(tasks: &Receiver<Posted>, mut session: Session) {
 }
 
 impl Session {
-    /// Run `job` inside the panic edge: a panic is the call's answer and the session's end.
-    pub(crate) fn run(&mut self, job: Job) -> ToolAnswer {
-        match panic::catch_unwind(AssertUnwindSafe(|| job.0(self))) {
+    /// Run `job` inside the panic edge: a panic is the call's answer and the session's end. A long
+    /// job stops once `given_up` answers that no one waits for it.
+    pub(crate) fn run(&mut self, job: Job, given_up: &dyn Fn() -> bool) -> ToolAnswer {
+        match catch(|| job.0(self, given_up)) {
             Ok(Ok(content)) => ToolAnswer {
                 content,
                 is_error: false,
             },
             Ok(Err(ToolError(message))) => ToolAnswer::error(message),
-            Err(_) => {
-                let panic = take_panic();
-                let answer = ToolAnswer::error(format!(
-                    "the editor panicked: {panic}. The session is closed and the server ends with \
-                     it; report the panic."
-                ));
-                self.end(Ended::Panic(panic));
-                answer
+            Err(panic) => {
+                let ended = self.end(Ended::Panic(panic));
+                ToolAnswer::error(format!("{ended}. The session is closed; report the panic."))
             }
         }
     }
@@ -215,16 +237,8 @@ impl Session {
     pub(crate) fn driver(&mut self) -> Result<&mut Driver, ToolError> {
         match self {
             Self::Live(live) => Ok(&mut live.driver),
-            Self::Ended(Ended::Panic(panic)) => Err(ToolError(format!(
-                "the session ended when the editor panicked: {panic}; the server is ending"
-            ))),
-            Self::Ended(Ended::Quit) => Err(ToolError(
-                "the session ended when an action quit the editor; the server is ending"
-                    .to_string(),
-            )),
-            Self::Ended(Ended::Closed) => Err(ToolError(
-                "the session ended when its window closed; the server is ending".to_string(),
-            )),
+            Self::Ended(ended) => Err(ToolError(format!("the session ended when {ended}"))),
+            Self::NotStarted(why) => Err(ToolError(format!("the session did not start: {why}"))),
         }
     }
 
@@ -247,82 +261,90 @@ impl Session {
         self.end(Ended::Quit);
     }
 
-    /// End a live session for `why`, and tell the server once its driver is dropped. A drop that
-    /// panics ends it by that panic unless the session ended already; that state is broken and the
-    /// first panic is the cause.
-    fn end(&mut self, why: Ended) {
+    /// End a live session for `why`, and tell the server once its driver is dropped; `why`, with
+    /// what the drop panicked with. One that ended already keeps its first reason.
+    fn end(&mut self, why: Ended) -> Ended {
         let Live { driver, ends } = match mem::replace(self, Self::Ended(why.clone())) {
             Self::Live(live) => *live,
-            ended @ Self::Ended(_) => {
-                *self = ended;
-                return;
+            over @ (Self::Ended(_) | Self::NotStarted(_)) => {
+                *self = over;
+                return why;
             }
         };
-        let dropped = panic::catch_unwind(AssertUnwindSafe(move || drop(driver)));
-        let why = match why {
-            Ended::Quit | Ended::Closed if dropped.is_err() => Ended::Panic(take_panic()),
-            why => why,
+        let why = match catch(move || drop(driver)) {
+            Ok(()) => why,
+            Err(panic) => why.after_drop_panicked(panic),
         };
         *self = Self::Ended(why.clone());
         // The server already gone: no one waits for the end.
-        ends.send(ServerEnd::Session(why)).ok();
+        ends.send(ServerEnd::Session(why.clone())).ok();
+        why
     }
 }
 
-/// The panic record's entry for the thread that registered it, removed when that thread ends.
-#[derive(Debug)]
-struct PanicRecord(ThreadId);
-
-impl PanicRecord {
-    /// Record this thread's panics from now on, installing the hook on the first call.
-    fn register() -> Self {
-        let id = thread::current().id();
-        let panics = PANICS.get_or_init(|| {
-            let previous = panic::take_hook();
-            panic::set_hook(Box::new(move |info| {
-                record(info);
-                previous(info);
-            }));
-            Mutex::default()
-        });
-        panics.lock_unpoisoned().insert(id, None);
-        Self(id)
-    }
+/// Run `f` inside the panic edge, or say what it panicked with.
+fn catch<R>(f: impl FnOnce() -> R) -> Result<R, String> {
+    // An older panic, caught elsewhere, does not answer for this one.
+    LAST_PANIC.take();
+    panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| panic_text(&*payload))
 }
 
-impl Drop for PanicRecord {
-    fn drop(&mut self) {
-        if let Some(panics) = PANICS.get() {
-            panics.lock_unpoisoned().remove(&self.0);
+/// Keep the message and place of each panic of this process, ahead of the hook set before, which
+/// still runs.
+fn install_hook() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            // A thread that panics as its locals are dropped has no slot left, and a panic here
+            // would abort.
+            LAST_PANIC
+                .try_with(|last| last.set(Some(record(info))))
+                .ok();
+            previous(info);
+        }));
+    });
+}
+
+fn record(info: &PanicHookInfo<'_>) -> String {
+    let message = info.payload_as_str().unwrap_or(NO_MESSAGE);
+    let place = info
+        .location()
+        .map_or_else(String::new, |location| format!(" at {location}"));
+    format!("{message}{place}")
+}
+
+/// What `payload`, just caught on this thread, says: the hook's record with its place, else its
+/// own text, as a panic resumed from another thread runs no hook.
+fn panic_text(payload: &(dyn Any + Send)) -> String {
+    LAST_PANIC.take().unwrap_or_else(|| {
+        payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| NO_MESSAGE.to_owned())
+    })
+}
+
+impl Ended {
+    /// This end, once the driver's drop panicked with `panic`: the worker's own panic, which the
+    /// drop resumes, so after a panic of the editor's it names the cause.
+    fn after_drop_panicked(self, panic: String) -> Self {
+        match self {
+            Self::Panic(first) if first != panic => Self::Panic(format!("{first}, after {panic}")),
+            Self::Panic(_) | Self::Quit | Self::Closed => Self::Panic(panic),
         }
     }
 }
 
-/// The panic the hook recorded on this thread, a registered one, since the last take.
-fn take_panic() -> String {
-    PANICS
-        .get()
-        .and_then(|panics| {
-            panics
-                .lock_unpoisoned()
-                .get_mut(&thread::current().id())
-                .and_then(Option::take)
-        })
-        .unwrap_or_else(|| "a panic the hook did not see".to_string())
-}
-
-/// Keep the message and location of a panic on a registered thread: the payload `catch_unwind`
-/// returns has no location.
-fn record(info: &PanicHookInfo<'_>) {
-    let Some(panics) = PANICS.get() else {
-        return;
-    };
-    if let Some(slot) = panics.lock_unpoisoned().get_mut(&thread::current().id()) {
-        let message = info.payload_as_str().unwrap_or("a panic with no message");
-        let location = info
-            .location()
-            .map_or_else(String::new, |location| format!(" at {location}"));
-        *slot = Some(format!("{message}{location}"));
+/// What ended it, as a clause after "the session ended when".
+impl fmt::Display for Ended {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Panic(panic) => write!(f, "the editor panicked: {panic}"),
+            Self::Quit => f.write_str("an action quit the editor"),
+            Self::Closed => f.write_str("its window closed"),
+        }
     }
 }
 
@@ -338,5 +360,48 @@ impl fmt::Debug for Posted {
 impl From<DriverError> for ToolError {
     fn from(error: DriverError) -> Self {
         Self(ErrorChain::new(&error).to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic;
+
+    use crate::mcp::session_thread::{Ended, catch, install_hook, panic_text};
+
+    /// A panic reads with its place, one resumed from another thread, which runs no hook, as its
+    /// own text, and never as an older one; a payload that is no text says so.
+    #[test]
+    fn a_caught_panic_says_what_it_was() {
+        install_hook();
+        let line = line!() + 1;
+        let here = catch(|| panic!("here")).unwrap_err();
+        let place = format!("here at {}:{line}:", file!());
+        assert!(here.starts_with(&place), "{here}");
+        for resumed in [
+            catch(|| panic::resume_unwind(Box::new("worker".to_owned()))),
+            catch(|| panic::resume_unwind(Box::new("worker"))),
+        ] {
+            assert_eq!(resumed.unwrap_err(), "worker");
+        }
+        assert_eq!(panic_text(&7_u8), "a panic with no message");
+        assert_eq!(catch(|| 7), Ok(7));
+    }
+
+    /// The driver's drop resumes the worker's panic: it is the end of a session that ended for
+    /// another reason, and the cause beside a panic of the editor's, named once.
+    #[test]
+    fn a_drop_that_panics_names_the_cause() {
+        for (why, text) in [
+            (Ended::Quit, "the editor panicked: node"),
+            (Ended::Closed, "the editor panicked: node"),
+            (
+                Ended::Panic("worker exited".to_owned()),
+                "the editor panicked: worker exited, after node",
+            ),
+            (Ended::Panic("node".to_owned()), "the editor panicked: node"),
+        ] {
+            assert_eq!(why.after_drop_panicked("node".to_owned()).to_string(), text);
+        }
     }
 }

@@ -1,13 +1,12 @@
 use palantir::Ui;
-use scenarium::{Binding, Boundary, CompoundId, GraphId, InputPort, Interface, OutputPort, PortId};
+use scenarium::{Binding, Boundary, GraphId, InputPort, NodeId, OutputPort, PortId};
 
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::port_edit::{DataSide, PortEdit};
-use crate::gui::frame::requests::Requests;
+use crate::core::edit::plan::Plan;
+use crate::core::edit::port_edit::{self, PortEdit};
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
@@ -38,10 +37,15 @@ impl WireUi {
         self.state.is_some()
     }
 
+    /// The node whose port holds the drag.
+    pub(crate) fn held_node(&self) -> Option<NodeId> {
+        self.state.map(GlyphDrag::node)
+    }
+
     /// Drives the in-flight wire: latches a fresh drag, tracks the snap target, and resolves on
     /// the button's release.
     ///
-    /// The first port whose `PortLayer::first_drag_started` fires starts a wire. While it is held,
+    /// The first port whose `PortLayer::started_drag` names starts a wire. While it is held,
     /// every port is rescanned each frame for the topmost opposite-kind port under the pointer
     /// (`drag.snap`). On release a compatible snap commits, a drop on a boundary node exposes the
     /// port, an input dropped on its own body gets a const, and a drop on empty canvas returns the
@@ -86,7 +90,7 @@ impl WireUi {
             return None;
         }
         if let Some(exposed) = exposed_on_boundary(ui, ctx, drag.from) {
-            exposed.raise(graph_ctx.graph(), out);
+            out.push_plan(graph_ctx.graph(), exposed);
             return None;
         }
         if let Some(set_const) = const_drop(ui, ctx, drag.from) {
@@ -114,11 +118,11 @@ impl WireUi {
             return;
         };
         let start_port = drag.from;
-        let Some(start) = geometry.ports.center(start_port) else {
+        let Some(start) = geometry.ports.center(graph_ctx.view(), start_port) else {
             return;
         };
         let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera());
-        let Some(end) = drag.free_end(pointer, &geometry.ports) else {
+        let Some(end) = drag.free_end(pointer, &geometry.ports, graph_ctx.view()) else {
             return;
         };
         // Oriented by kind (`p0` the output end), so the preview matches the committed curve.
@@ -134,14 +138,6 @@ impl WireUi {
     }
 }
 
-/// Whether `port` is a const-only input, one that rejects a wired binding, so a dragged wire never
-/// snaps to it or starts a bind from it.
-fn input_const_only(graph_ctx: GraphCtx<'_>, port: PortRef) -> bool {
-    port.input_port()
-        .and_then(|input| graph_ctx.node(input.node_id)?.input(input.port))
-        .is_some_and(InputCtx::const_only)
-}
-
 /// Port currently under the pointer that is a compatible target for `start`: opposite kind, a
 /// different node, type-compatible, and not cycle-forming. A geometry test against the cached
 /// port rect, as palantir suppresses `response.hovered` on every widget except the LMB-capture
@@ -149,11 +145,6 @@ fn input_const_only(graph_ctx: GraphCtx<'_>, port: PortRef) -> bool {
 fn scan_snap_target(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<PortRef> {
     let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
     let pointer = ui.pointer_pos()?;
-    // A drag that starts on a const-only input never snaps, so its release falls through to the
-    // set-const gesture.
-    if input_const_only(graph_ctx, start) {
-        return None;
-    }
     let candidates = graph_ctx
         .nodes()
         .filter(|n| n.node_id != start.node_id)
@@ -184,31 +175,12 @@ fn accepts_wire(graph_ctx: GraphCtx<'_>, start: PortRef, port: PortRef) -> bool 
         .is_ok()
 }
 
-/// A wire dropped on a compound's boundary node of the side that takes it: a port the interface
-/// gains, read off the end the wire grew out of, and the wire to it, in one batch so one history
-/// entry.
-#[derive(Debug)]
-struct Exposed {
-    compound: CompoundId,
-    to: Interface,
-    wire: GraphIntent,
-}
-
-impl Exposed {
-    fn raise(self, graph: GraphId, out: &mut Requests) {
-        out.push_compound(CompoundIntent::SetInterface {
-            id: self.compound,
-            to: Box::new(self.to),
-        });
-        out.push_graph(graph, self.wire);
-    }
-}
-
 /// The port a held wire from `start` adds when released over a boundary node of a compound's pane:
 /// an output dropped on the `Outputs` node becomes an interface output of its type and name, wired
 /// from it; an input dropped on the `Inputs` node becomes an interface input of its declaration,
-/// wired to it. `None` off a boundary node, or on the side that does not take it.
-fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<Exposed> {
+/// wired to it. The interface's edit and the wire are one plan. `None` off a boundary node, or on
+/// the side that does not take it.
+fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<Plan> {
     let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
     let GraphId::Compound(compound) = graph_ctx.graph() else {
         return None;
@@ -240,11 +212,9 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
             let output = decl.ports().output(start.port)?;
             let port = PortId::mint(|id| interface.ports().output(id).is_some());
             (
-                PortEdit::Add {
-                    side: DataSide::Outputs,
+                PortEdit::AddOutput {
                     port,
-                    name: output.name.clone(),
-                    data_type: output.data_type,
+                    decl: output.port.clone(),
                 },
                 GraphIntent::SetInput {
                     input: InputPort::new(boundary, port),
@@ -254,16 +224,24 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
         }
         PortKind::Input => {
             let input = decl.ports().input(start.port)?;
-            if input.const_only {
-                return None;
-            }
             let port = PortId::mint(|id| interface.ports().input(id).is_some());
+            let mut exposed = port_edit::exposed_input(input.data_type, &[input]);
+            // What the input held is the port's default, so each instance goes on as it ran. A path
+            // is this machine's.
+            if let Some(Binding::Const(value)) = body
+                .wiring()
+                .binding(InputPort::new(start.node_id, start.port))
+                && value.as_fs_paths().is_none()
+            {
+                let holding = exposed.clone().default(value.clone());
+                if graph_ctx.library().admits_default(&holding) {
+                    exposed = holding;
+                }
+            }
             (
-                PortEdit::Add {
-                    side: DataSide::Inputs,
+                PortEdit::AddInput {
                     port,
-                    name: input.name.clone(),
-                    data_type: input.data_type,
+                    decl: exposed,
                 },
                 GraphIntent::SetInput {
                     input: InputPort::new(start.node_id, start.port),
@@ -272,11 +250,13 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
             )
         }
     };
-    Some(Exposed {
-        compound,
-        to: edit.apply(interface),
-        wire,
-    })
+    let mut plan = Plan::default();
+    plan.compound(CompoundIntent::SetInterface {
+        id: compound,
+        to: Box::new(edit.apply(interface, graph_ctx.library())),
+    });
+    plan.graph(graph_ctx.graph(), [wire]);
+    Some(plan)
 }
 
 /// "Set const": an input-port drag released over its own node's body (and not onto a compatible

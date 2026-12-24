@@ -1,7 +1,7 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use common::TempDir;
+use common::{MutexExt, TempDir};
 
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::{Duration, timeout};
@@ -9,7 +9,6 @@ use tokio::time::{Duration, timeout};
 use crate::async_lambda;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::cache_mode::CacheMode;
 use crate::decl::func::error::InvokeError;
 use crate::decl::func::event_lambda::EventLambda;
@@ -23,6 +22,7 @@ use crate::identity::program_id::ProgramId;
 use crate::internals::calls::Calls;
 use crate::internals::test_graph::TestGraph;
 use crate::internals::worker::{PATIENCE, TestWorker};
+use crate::runtime::node_step::NodeStep;
 use crate::worker::Worker;
 use crate::worker::activity::WorkerActivity;
 use crate::worker::error::{ExitError, WorkerError};

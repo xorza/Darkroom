@@ -22,6 +22,7 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::io::preferences::Preferences;
+use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
@@ -30,7 +31,6 @@ use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPa
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
 use crate::gui::pane::reference;
-use crate::gui::widgets::format;
 
 /// Everything a pane's body needs, borrowed for one record pass.
 #[derive(Debug)]
@@ -147,10 +147,10 @@ impl DockTabs for DockPanes<'_> {
                 let viewer = self
                     .image_viewers
                     .entry(target)
-                    .or_insert_with(|| ImageViewer::new(program_id));
+                    .or_insert_with(|| ImageViewer::new(target, program_id));
                 // The following viewer starts over, at fit, on the next preview.
                 if viewer.program_id() != program_id {
-                    *viewer = ImageViewer::new(program_id);
+                    *viewer = ImageViewer::new(target, program_id);
                 }
                 // Viewer-toolbar edits go through the same in-place preferences path as the
                 // Preferences tab.
@@ -264,7 +264,7 @@ mod tests {
     use crate::core::preview_sink;
     use crate::gui::main_window::dock_panes::tab_label;
 
-    /// Each tab names what it shows: the main graph's pane "Graph", a compound's pane the
+    /// Each tab names what it shows: the main graph's pane "Main", a compound's pane the
     /// compound, and a viewer and a pinned inspector the node inside the compound they show.
     #[test]
     fn a_tab_names_what_it_shows_in_any_graph() {

@@ -46,3 +46,31 @@ impl Display for CalibrationComponent {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::calibration::calibration_component::CalibrationComponent;
+    use crate::calibration::master_role::MasterRole;
+
+    #[test]
+    fn every_component_round_trips_through_its_extname() {
+        // One name table: the writer stamps `extname()` and the reader recognizes the HDU through
+        // `from_extname`, so a role that fails to round-trip vanishes from a saved bundle.
+        for component in MasterRole::ALL
+            .into_iter()
+            .map(CalibrationComponent::Master)
+            .chain([CalibrationComponent::Defects])
+        {
+            assert_eq!(
+                CalibrationComponent::from_extname(component.extname()),
+                Some(component)
+            );
+        }
+        assert_eq!(CalibrationComponent::from_extname("MASTER_LIGHT"), None);
+        // Only the flat is stored prepared.
+        assert!(MasterRole::Flat.prepared());
+        for role in [MasterRole::Dark, MasterRole::Bias, MasterRole::FlatDark] {
+            assert!(!role.prepared(), "{role} must not be prepared");
+        }
+    }
+}

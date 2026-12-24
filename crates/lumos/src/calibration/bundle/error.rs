@@ -1,6 +1,5 @@
 //! Why a calibration bundle could not be written or read.
 
-use common::USize2;
 use std::io;
 
 use crate::calibration::error::CalibrationError;
@@ -15,12 +14,6 @@ use crate::io::fits::error::FitsLoadError;
 pub enum BundleError {
     #[error("calibration-master bundle")]
     Write(#[from] WriteError),
-    /// A defect's pixel index past the FITS signed 64-bit range.
-    #[error("defect index {idx} exceeds the FITS signed 64-bit range")]
-    DefectIdxOutOfRange { idx: usize },
-    /// A defect map's sensor extent past the FITS signed 64-bit range.
-    #[error("defect map of {size} exceeds the FITS signed 64-bit range")]
-    DefectExtentOutOfRange { size: USize2 },
     #[error("calibration-master bundle")]
     Io(#[from] io::Error),
     /// The file is not well-formed FITS, or a header value has the wrong type.
@@ -56,8 +49,8 @@ pub enum BundleError {
     /// A master's HDU is not an uncompressed 32-bit float image.
     #[error("the {role} master of the bundle is not an uncompressed BITPIX=-32 image")]
     MasterEncoding { role: MasterRole },
-    /// A master's HDU states another role, or another prepared state, than its `EXTNAME`'s.
-    #[error("the {role} master of the bundle states another role or prepared state")]
+    /// A master's HDU states another prepared state than its `EXTNAME`'s.
+    #[error("the {role} master of the bundle states another prepared state")]
     MasterRecord { role: MasterRole },
     #[error("the {role} master of the bundle")]
     Master {

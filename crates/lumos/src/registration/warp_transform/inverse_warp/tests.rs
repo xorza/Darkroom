@@ -1,36 +1,19 @@
 use glam::DVec2;
 
-use crate::registration::distortion::sip::SipModel;
+use crate::internals::synthetic::distortion::RadialField;
+use crate::registration::distortion::sip::SipPolynomial;
 use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::registration::warp_transform::inverse_warp::NEWTON_TOLERANCE_PX;
-
-fn sip_on(transform: Transform, extent: i32, field: impl Fn(DVec2) -> DVec2) -> WarpTransform {
-    let mut reference = Vec::new();
-    for y in (-extent..=extent).step_by(5) {
-        for x in (-extent..=extent).step_by(5) {
-            reference.push(DVec2::new(f64::from(x), f64::from(y)));
-        }
-    }
-    let target: Vec<DVec2> = reference
-        .iter()
-        .map(|&r| transform.apply(r + field(r)))
-        .collect();
-    let sip = SipModel {
-        order: SipOrder::Three,
-        origin: DVec2::ZERO,
-    }
-    .fitted_under(&transform, &reference, &target);
-    WarpTransform::with_sip(transform, sip)
-}
 
 /// Back through the inverse lands where the forward warp started, to the Newton tolerance; without
 /// SIP it is `T⁻¹` exactly.
 #[test]
 fn the_inverse_undoes_the_forward_warp() {
     let transform = Transform::similarity(DVec2::new(12.0, -7.0), 0.3, 1.05);
-    let warp = sip_on(transform, 200, |r| r * 1e-6 * r.length_squared());
+    let barrel = RadialField::new(DVec2::ZERO, 1e-6).correction();
+    let warp = WarpTransform::with_sip(transform, barrel);
     let inverse = warp.inverse();
     for r in [
         DVec2::ZERO,
@@ -54,9 +37,12 @@ fn the_inverse_undoes_the_forward_warp() {
 /// target at x = 30 has no preimage; one at x = 10 has `x = (1 − √0.6) / 0.02` ≈ 11.27.
 #[test]
 fn a_point_past_a_fold_does_not_invert() {
-    let warp = sip_on(Transform::identity(), 40, |r| {
-        DVec2::new(-0.01 * r.x * r.x, 0.0)
-    });
+    let folding = SipPolynomial::of_terms(
+        DVec2::ZERO,
+        SipOrder::Two,
+        &[((2, 0), DVec2::new(-0.01, 0.0))],
+    );
+    let warp = WarpTransform::with_sip(Transform::identity(), folding);
     let inverse = warp.inverse();
     assert!(inverse.pos(DVec2::new(30.0, 0.0)).is_none());
     let inside = inverse.pos(DVec2::new(10.0, 5.0)).unwrap();

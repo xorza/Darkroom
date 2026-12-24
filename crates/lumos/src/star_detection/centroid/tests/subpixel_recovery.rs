@@ -5,7 +5,7 @@ use super::*;
 use common::par;
 use rayon::prelude::*;
 
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 
 /// One field of round Gaussians on a 0.1 sky with white noise σₙ = 0.01, its sky estimated at the
 /// default tile size, each star measured from its nearest pixel at the matched FWHM 4.0, lands
@@ -107,11 +107,11 @@ fn the_position_sigma_matches_the_scatter() {
             // The draws are independent, so they run in parallel; the sums run in seed order.
             let draws: Vec<Draw> = par::into_iter(0..DRAWS)
                 .map(|seed| {
-                    let mut rng = TestRng::new(seed);
+                    let mut rng = Rng::seeded(seed);
                     let mut residual = clean.clone();
                     for value in residual.pixels_mut() {
                         let sigma = noise.variance(f64::from(*value)).sqrt() as f32;
-                        *value += sigma * rng.next_gaussian_f32();
+                        *value += sigma * rng.standard_normal() as f32;
                     }
                     let windowed = WindowedCentroid::measure(
                         &residual,

@@ -2,6 +2,8 @@
 //! measures the sky around them: by the radius the crowded-field preset dilates with, and by the
 //! widest a configuration takes.
 
+use std::cell::OnceCell;
+
 use common::bench::{self, Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};
 
@@ -20,12 +22,13 @@ pub(crate) fn atomic(c: &mut Criterion) {
     else {
         unreachable!("the crowded-field preset refines the background")
     };
-    let mask = Stages::of(field).mask;
-    let mut scratch = BitBuffer2::new_default(FRAME);
+    let mask = OnceCell::new();
     for radius in [mask_dilation, IterativeRefinement::MAX_MASK_DILATION] {
         group.bench_function(
             BenchmarkId::new(format!("radius_{radius}"), field.name()),
             |b| {
+                let mask: &BitBuffer2 = mask.get_or_init(|| Stages::of(field).mask);
+                let mut scratch = BitBuffer2::new_default(FRAME);
                 b.iter_batched_ref(
                     || mask.clone(),
                     |mask| mask.dilate(radius, &mut scratch),

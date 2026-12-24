@@ -4,6 +4,7 @@ use crate::internals::create_test_image;
 use crate::internals::image_diff::pixels_equal;
 use common::USize2;
 use glam::Vec2;
+use std::f32::consts::FRAC_PI_2;
 
 fn image_u8(size: USize2, fmt: ColorFormat, bytes: Vec<u8>) -> InterleavedImage {
     InterleavedImage::new_with_data(InterleavedDesc::new(size, fmt), bytes).unwrap()
@@ -53,10 +54,79 @@ fn test_integer_translate_shifts_pixels() {
     assert_eq!(output.bytes(), &[0, 10, 20, 30]);
 }
 
-/// Nearest-neighbor 2x downscale picks even source columns.
-/// `src_x` = 2*ox + 0.5, round-ties-to-even → 0, 2, ... so [10,20,30,40] → [10,30].
+/// Each step acts on what those before it made: (50, 50) stays under a quarter turn about itself,
+/// then shifts to (60, 50); twice as far from (50, 50) and then shifted, (60, 50) is at (80, 50).
+/// In the other order the shift itself is turned to (50, 60), or doubled to (90, 50).
 #[test]
-fn test_nearest_downscale_picks_even_columns() {
+fn steps_apply_in_the_order_of_the_calls() {
+    let center = Vec2::splat(50.0);
+    let shift = Vec2::new(10.0, 0.0);
+    let turned = |warp: AffineWarp| warp.rotate_around(FRAC_PI_2, center);
+    let doubled = |warp: AffineWarp| warp.scale_around(Vec2::splat(2.0), center);
+    for (warp, from, to) in [
+        (
+            turned(AffineWarp::new()).translate(shift),
+            center,
+            [60.0, 50.0],
+        ),
+        (
+            turned(AffineWarp::new().translate(shift)),
+            center,
+            [50.0, 60.0],
+        ),
+        (
+            doubled(AffineWarp::new()).translate(shift),
+            center + shift,
+            [80.0, 50.0],
+        ),
+        (
+            doubled(AffineWarp::new().translate(shift)),
+            center + shift,
+            [90.0, 50.0],
+        ),
+        (
+            AffineWarp::new().scale(Vec2::splat(0.5)).translate(shift),
+            center,
+            [35.0, 25.0],
+        ),
+        (
+            AffineWarp::new().rotate(FRAC_PI_2).translate(shift),
+            center,
+            [-40.0, 50.0],
+        ),
+    ] {
+        let point = warp.transform.transform_point2(from);
+        // The cosine of π/2 as an `f32` is −4.4e-8, off by 50 times that on these points.
+        assert!(
+            point.abs_diff_eq(Vec2::from_array(to), 1e-4),
+            "{point} {to:?}"
+        );
+    }
+}
+
+/// A half-pixel shift samples each pixel's left edge, which is the pixel's own, so none is doubled
+/// or dropped: the centre 0.5, 1.5, … shifts to 0, 1, ….
+#[test]
+fn nearest_keeps_every_pixel_of_a_half_pixel_shift() {
+    let input = image_u8(
+        USize2::new(4, 1),
+        ColorFormat::MONO_U8,
+        vec![10, 20, 30, 40],
+    );
+    for (shift, shifted) in [(0.5, [10, 20, 30, 40]), (0.75, [0, 10, 20, 30])] {
+        let mut output = InterleavedImage::new_zeroed(input.desc());
+        AffineWarp::new()
+            .translate(Vec2::new(shift, 0.0))
+            .filter(FilterMode::Nearest)
+            .apply_cpu(&input, &mut output);
+        assert_eq!(output.bytes(), &shifted, "{shift}");
+    }
+}
+
+/// A nearest 2× downscale of a row samples between two pixels, at 1 and 3, and takes the later: pixels 1
+/// and 3 of [10, 20, 30, 40].
+#[test]
+fn nearest_takes_the_later_pixel_on_a_tie() {
     let input = image_u8(
         USize2::new(4, 1),
         ColorFormat::MONO_U8,
@@ -68,11 +138,11 @@ fn test_nearest_downscale_picks_even_columns() {
     ));
 
     AffineWarp::new()
-        .scale(Vec2::new(0.5, 0.5))
+        .scale(Vec2::new(0.5, 1.0))
         .filter(FilterMode::Nearest)
         .apply_cpu(&input, &mut output);
 
-    assert_eq!(output.bytes(), &[10, 30]);
+    assert_eq!(output.bytes(), &[20, 40]);
 }
 
 /// Bilinear with a half-pixel translation averages adjacent samples 50/50.

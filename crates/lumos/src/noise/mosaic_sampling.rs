@@ -9,8 +9,9 @@ use common::Buffer2;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::flat_gain::FlatGain;
 use crate::image::metadata::bg_split::BgSplit;
+use crate::noise::bg_from_gain;
 use crate::noise::binned_samples::BinnedSamples;
-use crate::noise::{CLIP_SIGMAS, K_SIGMA_RESPONSE, bg_from_gain};
+use crate::noise::clipped_rms::clipped_rms;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -178,72 +179,13 @@ impl<E: Fn(usize) -> bool> MosaicSampling<E> {
     }
 }
 
-/// The relative change of the clipped RMS that ends its passes: a tenth of the 0.1% the scatter of
-/// a full sample leaves on it, and each pass moves it by under a tenth of the last.
-const CLIP_TOLERANCE: f64 = 1e-4;
-/// The lanes a pass sums in, fixed so that the sum has the same bits on every CPU.
-const SUM_LANES: usize = 8;
-/// A bound on the clip passes; the RMS of a normal settles in five.
-const MAX_CLIP_PASSES: usize = 50;
-
-/// The white noise σ of `differences`, each the difference of two independent samples: their RMS
-/// about 0, refitted on those within 3 of it until it settles, over what that reads of a normal;
-/// `0` for fewer than two.
-///
-/// A MAD would step: the differences of a mosaic of integers are integers, and so is their median
-/// magnitude, which moves σ by 1.05 of the ADC's step at a time. The RMS moves with every
-/// difference, a zero one too, as Siril takes a FITS image's noise (`quantize.c`).
+/// The white noise σ of `differences`, each the difference of two independent samples, by
+/// [`clipped_rms`]; `0` for fewer than two.
 fn sigma(differences: &[f32]) -> f32 {
     if differences.len() < 2 {
         return 0.0;
     }
-    let mut rms = rms_within(differences, f64::INFINITY);
-    for _ in 0..MAX_CLIP_PASSES {
-        let clipped = rms_within(differences, CLIP_SIGMAS * rms);
-        let settled = (rms - clipped).abs() <= CLIP_TOLERANCE * rms;
-        rms = clipped;
-        if settled {
-            break;
-        }
-    }
-    (rms / K_SIGMA_RESPONSE / f64::from(SQRT_2)) as f32
-}
-
-/// The RMS about 0 of the `differences` within `reach` of it, of which there is one: no RMS is
-/// above three times itself.
-fn rms_within(differences: &[f32], reach: f64) -> f64 {
-    let mut lanes = [Squares::default(); SUM_LANES];
-    let (chunks, rest) = differences.as_chunks::<SUM_LANES>();
-    let within = reach * reach;
-    for chunk in chunks {
-        for (lane, &difference) in lanes.iter_mut().zip(chunk) {
-            lane.add(difference, within);
-        }
-    }
-    for (lane, &difference) in lanes.iter_mut().zip(rest) {
-        lane.add(difference, within);
-    }
-    let sum: f64 = lanes.iter().map(|lane| lane.sum).sum();
-    let count: f64 = lanes.iter().map(|lane| lane.count).sum();
-    (sum / count).sqrt()
-}
-
-/// One lane's squares: their sum, and how many it kept.
-#[derive(Debug, Clone, Copy, Default)]
-struct Squares {
-    sum: f64,
-    count: f64,
-}
-
-impl Squares {
-    /// Take the square of `difference` when it is at most `within`, with no branch.
-    #[inline(always)]
-    fn add(&mut self, difference: f32, within: f64) {
-        let square = f64::from(difference) * f64::from(difference);
-        let kept = f64::from(u8::from(square <= within));
-        self.sum += square * kept;
-        self.count += kept;
-    }
+    (clipped_rms(differences) / f64::from(SQRT_2)) as f32
 }
 
 #[cfg(test)]
@@ -252,43 +194,16 @@ mod tests {
 
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::mosaic::Mosaic;
-    use crate::internals::test_rng::TestRng;
     use crate::math::statistics::subsample::MAX_STATISTIC_SAMPLES;
     use crate::noise::mosaic_sampling::{MosaicSampling, sigma};
+    use common::Rng;
     use common::USize2;
 
-    /// The noise of samples rounded to whole steps is the noise before them and the rounding's,
-    /// `√(σ² + 1/12)`, at every σ: a MAD of the integer differences reads 1.048, 2.097 and 2.097 for
-    /// the first three, from 21% under to 29% over. Over 200 000 independent pairs the RMS has a standard error of
-    /// `σ/√(2n)`, 0.16%, and the rounding is uniform to better than 1e-3 from σ = 1 up. The bound is
-    /// 0.6%.
+    /// One difference tells no spread.
     #[test]
-    fn integer_noise_reads_what_it_is() {
-        let mut rng = TestRng::new(41);
-        for noise in [1.3f32, 1.6, 2.3, 3.5] {
-            let mut sample = || (1000.0 + noise * rng.next_gaussian_f32()).round();
-            let differences: Vec<f32> = (0..200_000).map(|_| sample() - sample()).collect();
-            let truth = (noise * noise + 1.0 / 12.0).sqrt();
-            let read = sigma(&differences);
-            assert!((read / truth - 1.0).abs() < 0.006, "{noise}: {read}");
-        }
-    }
-
-    /// Stars and hits leave the estimate where it was: one difference in fifty at 100σ, which
-    /// raises the first RMS to 14σ, is out of the settled clip, so the rest read what they read
-    /// alone, to the clip's tolerance. No difference, one, and none but zeros read 0.
-    #[test]
-    fn the_clip_drops_the_hits() {
-        let mut rng = TestRng::new(43);
-        let clean: Vec<f32> = (0..50_000).map(|_| rng.next_gaussian_f32()).collect();
-        let mut hit = clean.clone();
-        hit.extend([100.0; 500]);
-        hit.extend([-100.0; 500]);
-        let alone = sigma(&clean);
-        assert!((sigma(&hit) - alone).abs() < 1e-4 * alone);
+    fn fewer_than_two_differences_read_no_noise() {
         assert_eq!(sigma(&[]), 0.0);
         assert_eq!(sigma(&[3.0]), 0.0);
-        assert_eq!(sigma(&[0.0; 8]), 0.0);
     }
 
     /// Each color of a Bayer mosaic reads its own noise, through a gradient the differences
@@ -303,10 +218,10 @@ mod tests {
         let size = USize2::new(512, 512);
         let rggb = Mosaic::Bayer(BayerPattern::Rggb);
         let sigmas = [0.01f32, 0.02, 0.03];
-        let mut rng = TestRng::new(9);
+        let mut rng = Rng::seeded(9);
         let mosaic = Buffer2::from_fn((512, 512), |at| {
             let color = rggb.slot_at(at);
-            0.2 + 0.3 * (at.x as f32 / 512.0) + sigmas[color] * rng.next_gaussian_f32()
+            0.2 + 0.3 * (at.x as f32 / 512.0) + sigmas[color] * rng.standard_normal() as f32
         });
         for per_color in [MAX_STATISTIC_SAMPLES, 43_690] {
             let sampling = MosaicSampling {

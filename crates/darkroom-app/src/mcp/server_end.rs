@@ -10,7 +10,17 @@ pub(crate) enum ServerEnd {
     Session(Ended),
 }
 
-/// The ends the server's threads tell of, of which the first counts.
+/// What the server serves until.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ServeUntil {
+    /// The session ends or the client leaves: the process ends then, and its pipes with it.
+    SessionOrClient,
+    /// The client leaves: past the session's end each call answers why it ended, as the process
+    /// goes on and a client would wait for an answer that never comes.
+    Client,
+}
+
+/// The ends the server's threads tell of, of which the first counts that [`ServeUntil`] names.
 #[derive(Debug)]
 pub(crate) struct ServerEnds {
     pub(crate) sender: SyncSender<ServerEnd>,

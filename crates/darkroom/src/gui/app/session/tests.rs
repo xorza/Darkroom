@@ -15,6 +15,7 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
+use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
@@ -362,7 +363,10 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
 
     test.session.main_window.image_viewers.insert(
         ViewTarget::Node(ProgramId::from(node_id)),
-        ImageViewer::new(ProgramId::from(node_id)),
+        ImageViewer::new(
+            ViewTarget::Node(ProgramId::from(node_id)),
+            ProgramId::from(node_id),
+        ),
     );
     test.session
         .open
@@ -425,15 +429,44 @@ fn each_edit_route_owes_what_it_strands() {
     assert!(owed_then_clear(&mut test), "a redo of a rename");
 }
 
-/// Two panes side by side on a compound and its copy, which holds the same node under the same
-/// id: a click on the node in one pane selects it in that graph alone, and makes it active.
+/// A window resized in one step draws its panes for the new size in that frame: a node only the
+/// wider canvas shows is recorded, by a second pass, which a frame at an unchanged size does not
+/// take.
 #[test]
-fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
-    use palantir::{DockDrop, SplitSide, SplitSize};
+fn a_resized_window_draws_for_its_new_size_at_once() {
+    use palantir::RecordPass;
+
+    let mut fixture = DocumentFixture::default();
+    fixture.node_at(Vec2::new(40.0, 40.0));
+    let far = fixture.node_at(Vec2::new(1000.0, 40.0));
+    let mut test = SessionHarness::new(fixture);
+    test.ui.resize(UVec2::new(600, 800));
+    test.prime(3);
+    let body = wid::body(GraphId::Main, far);
+    assert_eq!(test.ui.rect(body), None);
+    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+
+    test.ui.resize(UVec2::new(1400, 800));
+    test.frame();
+    assert!(test.ui.rect(body).is_some());
+    assert_eq!(test.ui.ui().record_pass(), RecordPass::Second);
+    test.frame();
+    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+}
+
+/// Two panes side by side on a compound and its copy, which holds the node `shared` under the same
+/// id.
+struct TwoPanes {
+    test: SessionHarness,
+    left: GraphId,
+    right: GraphId,
+    shared: NodeId,
+}
+
+fn two_panes() -> TwoPanes {
     use scenarium::{Compound, CompoundId, Interface};
 
     use crate::core::document::internals::insert_compound;
-    use crate::core::document::item_id::ItemId;
 
     let mut fixture = DocumentFixture::default();
     let [left, right] = [1, 2].map(CompoundId::from_u128);
@@ -443,39 +476,90 @@ fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
         compound.graph.insert(shared, fixture.plain_node());
         insert_compound(&mut fixture.document, id, compound);
     }
-    let layout = &mut fixture.document.layout;
-    let group = layout.primary().id();
-    let [left_tab, right_tab] = [left, right].map(|id| TabRef::Graph(GraphId::Compound(id)));
-    layout.apply(DockOperation::OpenTab { tab: left_tab });
-    layout.apply(DockOperation::OpenTab { tab: right_tab });
-    layout.apply(DockOperation::MoveTab {
-        tab: right_tab,
-        to: DockDrop::Split {
-            group,
-            side: SplitSide::Right,
-            size: SplitSize::HALF,
-        },
-    });
-    let mut test = SessionHarness::new(fixture);
-    test.prime(2);
     let [left_graph, right_graph] = [left, right].map(GraphId::Compound);
+    let mut test = SessionHarness::new(
+        fixture
+            .with_tab(TabRef::Graph(left_graph))
+            .with_tab_beside(TabRef::Graph(right_graph)),
+    );
+    test.prime(2);
     for graph in [left_graph, right_graph] {
         assert!(
             test.ui.rect(wid::body(graph, shared)).is_some(),
             "premise: {graph:?}'s pane shows the node"
         );
     }
+    TwoPanes {
+        test,
+        left: left_graph,
+        right: right_graph,
+        shared,
+    }
+}
 
-    test.ui.click(wid::body(left_graph, shared));
+/// A click on the node in one pane selects it in that graph alone, and makes it active.
+#[test]
+fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
+    let TwoPanes {
+        mut test,
+        left,
+        right,
+        shared,
+    } = two_panes();
+    test.ui.click(wid::body(left, shared));
     test.frame();
     test.drain();
     let document = test.session.open.document();
     assert_eq!(
-        document.view(left_graph).selected,
+        document.view(left).selected,
         [ItemId::Node(shared)].into_iter().collect()
     );
-    assert!(document.view(right_graph).selected.is_empty());
-    assert_eq!(document.active, left_graph);
+    assert!(document.view(right).selected.is_empty());
+    assert_eq!(document.active, left);
+}
+
+/// One Esc acts once across the panes in view: with nothing in flight it clears the active graph's
+/// selection alone, and with a drag held it ends the drag and clears none.
+#[test]
+fn an_esc_acts_in_one_pane() {
+    use palantir::{Key, PointerButton};
+
+    let esc = |drags: bool| {
+        let TwoPanes {
+            mut test,
+            left,
+            right,
+            shared,
+        } = two_panes();
+        for graph in [right, left] {
+            test.ui.click(wid::body(graph, shared));
+            test.frame();
+            test.drain();
+            test.ui.advance_past_double_click();
+        }
+        let place = |test: &SessionHarness| {
+            test.session.open.document().view(left).node_placements[&shared].pos
+        };
+        let start = place(&test);
+        if drags {
+            let footer = test.ui.rect(wid::footer(left, shared)).unwrap().center();
+            test.ui.press(footer, PointerButton::Left);
+            test.frame();
+            test.ui.drag_to(footer + Vec2::new(40.0, 0.0));
+            test.frame();
+            test.drain();
+            assert_eq!(place(&test), start + Vec2::new(40.0, 0.0));
+        }
+        test.ui.key(Key::Escape);
+        test.frame();
+        test.drain();
+        assert_eq!(place(&test), start);
+        let document = test.session.open.document();
+        assert_eq!(document.active, left);
+        [left, right].map(|graph| document.view(graph).selected.len())
+    };
+    assert_eq!(esc(false), [0, 1]);
+    assert_eq!(esc(true), [1, 1]);
 }
 
 /// A wire from a node's output dropped on the `Outputs` node of its compound's pane gives the
@@ -544,6 +628,89 @@ fn a_wire_dropped_on_the_outputs_node_adds_an_interface_output() {
             .outputs()
             .is_empty()
     );
+}
+
+/// A wire from a node's input dropped on the `Inputs` node gives the interface that input's
+/// declaration, the constant it held its default, and each instance placed before holds it, so it
+/// runs as it did. A held path is no default, and one undo takes it all back.
+#[test]
+fn a_wire_dropped_on_the_inputs_node_exposes_what_the_input_held() {
+    use palantir::PointerButton;
+    use scenarium::{
+        Compound, CompoundId, ConstValue, DataType, FloatSpan, FuncId, InputDecl, InputState,
+        Interface, Node, internals,
+    };
+
+    use crate::core::document::internals::insert_compound;
+    use crate::gui::port_ref::PortRef;
+
+    let first = PortId::new(1);
+    let gain = InputDecl::optional("gain", DataType::Float)
+        .float_span(FloatSpan::between(0.5, 4.0))
+        .default(1.0);
+    let folder = InputDecl::optional("folder", DataType::Dir);
+    let path = ConstValue::FsPath("/data".to_owned());
+    for (input, held, exposed) in [
+        (&gain, None, gain.clone()),
+        (&gain, Some(2.0.into()), gain.clone().default(2.0)),
+        (&folder, Some(path), folder.clone()),
+    ] {
+        let func = internals::stub_func(FuncId::unique(), "amplify")
+            .input(1, input.clone())
+            .build();
+        let mut fixture = DocumentFixture::default();
+        fixture.library.add(func.clone());
+        let id = CompoundId::from_u128(1);
+        let mut compound = Compound::new("inner", Interface::default());
+        let inside = compound.graph.add(Node::from(&func));
+        let inner = InputPort::new(inside, first);
+        compound.graph.set_input_state(
+            inner,
+            held.map_or(InputState::Unbound, |value| {
+                InputState::Live(Binding::Const(value))
+            }),
+        );
+        let inputs = compound.graph.inputs_node();
+        insert_compound(&mut fixture.document, id, compound);
+        let instance = fixture.add_instance(id);
+        let graph = GraphId::Compound(id);
+        let before = fixture.document.graphs.clone();
+        let mut test = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
+        test.prime(2);
+        let center = |test: &SessionHarness, wid| test.ui.rect(wid).expect("it shows").center();
+        let from = center(
+            &test,
+            wid::port_circle(graph, PortRef::input(inside, first)),
+        );
+        let onto = center(&test, wid::body(graph, inputs));
+        test.ui.press(from, PointerButton::Left);
+        test.frame();
+        test.ui.drag_to(onto);
+        test.frame();
+        test.ui.release(PointerButton::Left);
+        test.frame();
+        test.drain();
+
+        let graphs = &test.session.open.document().graphs;
+        let interface = &graphs.compound(id).unwrap().decl.interface;
+        let [port] = interface.inputs() else {
+            panic!("one input: {interface:?}");
+        };
+        assert_eq!(port.port, exposed);
+        assert_eq!(
+            graphs.graph(graph).wiring().binding(inner),
+            Some(&Binding::wire(inputs, port.id))
+        );
+        assert_eq!(
+            graphs
+                .main()
+                .wiring()
+                .binding(InputPort::new(instance, port.id)),
+            exposed.default_value.map(Binding::Const).as_ref()
+        );
+        assert!(test.undo());
+        assert_eq!(test.session.open.document().graphs, before);
+    }
 }
 
 /// The ghost subscriptions on an `Outputs` node's trigger, whose interface event is gone, show as
@@ -778,4 +945,40 @@ fn a_compounds_tab_renames_it_in_place() {
     test.prime(2);
     assert!(!editing(&test));
     assert_eq!(name(&test), "Denoise", "Escape keeps the name");
+}
+
+/// Remove Unused takes a compound out, undo puts it back and redo takes it out again: no tab shows
+/// a compound that is gone, so neither step names one, and an undone Add leaves none either.
+#[test]
+fn a_redone_removal_names_no_compound() {
+    use scenarium::{Compound, CompoundId, Interface};
+
+    use crate::core::document::internals::insert_compound;
+
+    let mut fixture = DocumentFixture::default();
+    let id = CompoundId::from_u128(1);
+    insert_compound(
+        &mut fixture.document,
+        id,
+        Compound::new("inner", Interface::default()),
+    );
+    let mut test = SessionHarness::new(fixture);
+    let held = |test: &SessionHarness| test.session.open.document().graphs.compound(id).is_some();
+    test.requests.push_compound(CompoundIntent::Remove { id });
+    test.drain();
+    assert!(!held(&test));
+    let open = &mut test.session;
+    open.undo(&mut test.requests);
+    let warned = |test: &mut SessionHarness| -> Vec<AppCommand> {
+        iter::from_fn(|| test.requests.pop_app()).collect()
+    };
+    assert!(held(&test));
+    let named = warned(&mut test);
+    assert!(
+        matches!(named.as_slice(), [AppCommand::Warn(line)] if line.contains("\"inner\"")),
+        "the undo names the compound no tab shows: {named:?}"
+    );
+    test.session.redo(&mut test.requests);
+    assert!(!held(&test));
+    assert!(warned(&mut test).is_empty());
 }

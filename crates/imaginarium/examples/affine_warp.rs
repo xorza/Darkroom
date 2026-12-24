@@ -83,8 +83,7 @@ fn main() {
         .apply_gpu(&ctx, &buffer_a, &mut buffer_b);
 
     AffineWarp::new()
-        .scale(Vec2::new(0.9, 0.9))
-        .translate(center * 0.1)
+        .scale_around(Vec2::splat(0.9), center)
         .apply_gpu(&ctx, &buffer_b, &mut buffer_a);
 
     AffineWarp::new()
@@ -92,8 +91,7 @@ fn main() {
         .apply_gpu(&ctx, &buffer_a, &mut buffer_b);
 
     AffineWarp::new()
-        .scale(Vec2::new(0.9, 0.9))
-        .translate(center * 0.1)
+        .scale_around(Vec2::splat(0.9), center)
         .apply_gpu(&ctx, &buffer_b, &mut buffer_a);
 
     let output_cpu = buffer_a.to_image(&ctx).unwrap();

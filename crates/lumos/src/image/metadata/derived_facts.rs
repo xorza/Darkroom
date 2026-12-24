@@ -7,7 +7,7 @@ use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::image_provenance::{DemosaicProvenance, ImageProvenance, RowOrder};
 use crate::image::metadata::mosaic_noise::MosaicNoise;
-use crate::image::metadata::sample_domain::SampleDomain;
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain};
 
 /// What the pipeline knows of an image's samples beyond the source's header. A decoder states
 /// them; a step that changes the samples moves them by one of the named transitions.
@@ -16,7 +16,8 @@ pub struct DerivedFacts {
     provenance: Option<ImageProvenance>,
     /// What one sample is worth in the source's own terms: span, pedestal and unit.
     ///
-    /// `None` for a synthesized image and for a preview raster that declared no domain. Two frames
+    /// `None` for a synthesized image, for a preview raster that declared no domain, and for an image
+    /// an edit rescaled ([`Edit::Rescales`]). Two frames
     /// are commensurate when both answer and [`SampleDomain::conversion_to`] relates the answers;
     /// `None` means nothing to compare, not agreement. Calibration updates the pedestal when it
     /// subtracts a master.
@@ -44,6 +45,17 @@ pub struct DerivedFacts {
     /// What taking a master holding dark signal from this frame compared (a light's dark, a
     /// flat's flat-dark), or the union over a stack's frames; `None` when none was taken.
     dark_comparison: Option<DarkComparison>,
+}
+
+/// What an in-place edit did to the scale of the samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edit {
+    /// Values repaired, clamped, denoised or filled in: a unit is worth what it was.
+    KeepsScale,
+    /// An offset was added or taken: the scale holds, the pedestal is no longer known.
+    Shifts,
+    /// Multiplied, or mapped by a curve: no one scale relates a sample to the source.
+    Rescales,
 }
 
 /// The facts a decoder or the combine states; each unset one is unknown or absent.
@@ -140,7 +152,8 @@ impl DerivedFacts {
 
     /// The level a consumer flags saturation at in samples whose decoder flagged none:
     /// [`SATURATION_FRACTION`] of the normalized full scale. `None` once every saturated pixel is
-    /// flagged. It describes the samples as decoded; calibration flags against it first.
+    /// flagged. It describes the samples as decoded; calibration flags against it first. Of an edited
+    /// image it is a guess, which at worst leaves a bright star out of a fit.
     pub(crate) const fn unflagged_saturation(&self) -> Option<f32> {
         if self.saturation_flagged {
             None
@@ -184,10 +197,20 @@ impl DerivedFacts {
         );
     }
 
-    /// After an edit of the samples in place: no noise fact describes the edited samples.
-    pub(crate) const fn after_edit(&mut self) {
+    /// After an `edit` of the samples in place: no noise fact describes the edited samples, and the
+    /// domain holds as far as the edit left it.
+    pub(crate) fn after_edit(&mut self, edit: Edit) {
         self.quantization_sigma = None;
         self.mosaic_noise = None;
+        match edit {
+            Edit::KeepsScale => {}
+            Edit::Shifts => {
+                if let Some(domain) = &mut self.domain {
+                    domain.pedestal = Pedestal::Unknown;
+                }
+            }
+            Edit::Rescales => self.domain = None,
+        }
     }
 
     /// After a resample that mixes source samples into each one, as an interpolating warp and a
@@ -216,7 +239,7 @@ impl DerivedFacts {
     }
 
     /// Whether these samples came out of a demosaic and so carry its interpolation artifacts. A
-    /// monochrome frame, a CFA drizzle and a green proxy do not.
+    /// monochrome frame and a CFA drizzle do not.
     pub(crate) fn is_demosaiced(&self) -> bool {
         self.provenance
             .as_ref()
@@ -224,9 +247,7 @@ impl DerivedFacts {
                 DemosaicProvenance::LumosRcd
                 | DemosaicProvenance::LumosMarkesteijn { .. }
                 | DemosaicProvenance::LibRaw => true,
-                DemosaicProvenance::None
-                | DemosaicProvenance::CfaDrizzle
-                | DemosaicProvenance::GreenProxy => false,
+                DemosaicProvenance::None | DemosaicProvenance::CfaDrizzle => false,
             })
     }
 }
@@ -271,13 +292,15 @@ pub(crate) mod internals {
 mod tests {
     use crate::image::metadata::bg_split::BgSplit;
     use crate::image::metadata::calibration_state::CalibrationState;
-    use crate::image::metadata::derived_facts::DerivedFacts;
+    use crate::image::metadata::derived_facts::{DerivedFacts, Edit};
     use crate::image::metadata::mosaic_noise::MosaicNoise;
+    use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 
     /// An edit drops both noise facts, a resample the step alone, and an interpolation the step
-    /// with the mosaic's noise taken from its argument. Each leaves the facts no noise rule names.
+    /// with the mosaic's noise taken from its argument. Of the domain a repair keeps all, a shift
+    /// loses the pedestal and a rescale the whole. Each leaves the facts no rule names.
     #[test]
-    fn each_transition_moves_only_the_noise_facts_its_rule_names() {
+    fn each_transition_moves_only_the_facts_its_rule_names() {
         let noise = |sigma: f32| MosaicNoise {
             bg: [BgSplit {
                 variance: sigma * sigma,
@@ -287,7 +310,14 @@ mod tests {
             quantization_sigma: Some(1e-5),
             photosite_shares: [0.25, 0.5, 0.25],
         };
+        let domain = |pedestal| SampleDomain {
+            scale: 65_535.0,
+            origin: ScaleOrigin::Declared,
+            pedestal,
+            unit: Some("ADU".to_owned()),
+        };
         let decoded = DerivedFacts {
+            domain: Some(domain(Pedestal::Removed)),
             quantization_sigma: Some(2e-5),
             mosaic_noise: Some(noise(0.01)),
             saturation_flagged: true,
@@ -304,13 +334,23 @@ mod tests {
             facts
         };
 
-        let edited = moved(&DerivedFacts::after_edit);
-        assert_eq!(edited.quantization_sigma, None);
-        assert_eq!(edited.mosaic_noise, None);
+        let edits = [
+            (Edit::KeepsScale, Some(domain(Pedestal::Removed))),
+            (Edit::Shifts, Some(domain(Pedestal::Unknown))),
+            (Edit::Rescales, None),
+        ]
+        .map(|(edit, expected)| {
+            let edited = moved(&|facts| facts.after_edit(edit));
+            assert_eq!(edited.quantization_sigma, None, "{edit:?}");
+            assert_eq!(edited.mosaic_noise, None, "{edit:?}");
+            assert_eq!(edited.domain, expected, "{edit:?}");
+            edited
+        });
 
         let resampled = moved(&DerivedFacts::after_resample);
         assert_eq!(resampled.quantization_sigma, None);
         assert_eq!(resampled.mosaic_noise, Some(noise(0.01)));
+        assert_eq!(resampled.domain, decoded.domain);
 
         for measured in [Some(noise(0.02)), None] {
             let interpolated = moved(&|facts| facts.after_interpolation(measured));
@@ -318,7 +358,7 @@ mod tests {
             assert_eq!(interpolated.mosaic_noise, measured);
         }
 
-        for facts in [edited, resampled] {
+        for facts in edits.into_iter().chain([resampled]) {
             assert!(facts.saturation_flagged);
             assert_eq!(facts.calibration, decoded.calibration);
         }

@@ -2,7 +2,7 @@
 //! are `#[ignore]`d; regenerate the images with:
 //!
 //! ```bash
-//! cargo test -p lumos gallery -- --ignored --nocapture
+//! DARKROOM_TEST_OUTPUT=1 cargo gate-test gallery -- --ignored --nocapture
 //! ```
 //!
 //! Output lands under `test_output/synthetic_gallery/` (gitignored). Dark astronomical frames use
@@ -12,8 +12,8 @@
 use std::f32::consts::FRAC_PI_4;
 use std::path::PathBuf;
 
+use common::Buffer2;
 use common::internals::DEBUG_OUTPUT_VAR;
-use common::{Buffer2, internals};
 use glam::{DVec2, USizeVec2, Vec2};
 
 use crate::image::cfa::cfa_type::CfaType;
@@ -33,6 +33,7 @@ fn save(pixels: &Buffer2<f32>, name: &str, tone: ToneMap) -> PathBuf {
     let path = visual::debug_file(&name)
         .unwrap_or_else(|| panic!("the gallery writes images; set {DEBUG_OUTPUT_VAR}=1 to run it"));
     visual::save(pixels, &name, tone);
+    println!("{}", path.display());
     path
 }
 
@@ -482,16 +483,5 @@ fn gallery_fixtures() {
             .channel(0),
         "fixtures/cluster_field_dense",
         ToneMap::Asinh,
-    );
-}
-
-#[test]
-#[ignore = "visual gallery; run with --ignored"]
-fn gallery_print_output_dir() {
-    let probe = internals::debug_output_path("synthetic_gallery/.probe")
-        .unwrap_or_else(|| panic!("the gallery writes images; set {DEBUG_OUTPUT_VAR}=1 to run it"));
-    println!(
-        "synthetic gallery directory: {}",
-        probe.parent().unwrap().display()
     );
 }

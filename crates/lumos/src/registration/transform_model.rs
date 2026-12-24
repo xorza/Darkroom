@@ -44,16 +44,7 @@ impl TransformModel {
             Self::Plain(ModelChoice::Auto) | Self::WithSip(ModelChoice::Auto, _) => {
                 TransformType::Homography
             }
-            Self::WithSip(ModelChoice::Fixed(LinearModel::Translation), _) => {
-                TransformType::Translation
-            }
-            Self::WithSip(ModelChoice::Fixed(LinearModel::Euclidean), _) => {
-                TransformType::Euclidean
-            }
-            Self::WithSip(ModelChoice::Fixed(LinearModel::Similarity), _) => {
-                TransformType::Similarity
-            }
-            Self::WithSip(ModelChoice::Fixed(LinearModel::Affine), _) => TransformType::Affine,
+            Self::WithSip(ModelChoice::Fixed(linear), _) => linear.transform_type(),
         }
     }
 

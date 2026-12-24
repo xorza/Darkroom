@@ -4,7 +4,7 @@ use std::fmt;
 use std::fmt::{Display, Formatter};
 
 use lumos::CalibrationMasters;
-use scenarium::{CustomTypeId, CustomValue, DataType, RamCounter, RamUsage};
+use scenarium::{CustomTypeId, CustomValue, DataType, RamCounter};
 
 pub(crate) const MASTERS_TYPE_ID: CustomTypeId =
     CustomTypeId::literal("db1bc978-1d0b-4ffc-9a74-6220eff8908e");
@@ -23,11 +23,7 @@ impl CustomValue for Masters {
     }
 
     fn count_ram(&self, ram: &mut RamCounter) {
-        // Calibration frames are CPU-only (lumos has no GPU backend).
-        ram.add(RamUsage {
-            cpu: self.masters.ram_bytes(),
-            gpu: 0,
-        });
+        ram.add(self.masters.ram_bytes());
     }
 }
 

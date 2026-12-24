@@ -1,5 +1,5 @@
 use palantir::SystemScale;
-use scenarium::GraphId;
+use scenarium::{GraphId, InputPort, OutputPort, PortId};
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;
@@ -7,7 +7,7 @@ use crate::gui::graph_ctx::internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 
 #[test]
-fn node_bounds_uses_cached_sizes_and_falls_back_to_points() {
+fn item_bounds_uses_cached_sizes_and_falls_back_to_points() {
     // Regression for "Show all leaves nodes offscreen": node extents must come from the
     // cross-frame size cache, as a culled node records no response. Three nodes:
     //   a: (0,0) 150×80      — on-screen, size cached
@@ -25,17 +25,54 @@ fn node_bounds_uses_cached_sizes_and_falls_back_to_points() {
     // Union: min = c's x / a's y = (-50, 0); max = b's far corner (1000+200, 500+100) =
     // (1200, 600) → size (1250, 600). Without the cache, b would count as a point and max.x would
     // be 1000.
-    let all = node_bounds(&geometry, scene.graph_ctx(), Bounded::All).unwrap();
+    let all = item_bounds(&geometry, scene.graph_ctx(), Bounded::All).unwrap();
     assert_eq!(all.min, Vec2::new(-50.0, 0.0));
     assert_eq!(all.size, Size::new(1250.0, 600.0));
 
     let scene = scene.with_selection([b]);
-    let sel = node_bounds(&geometry, scene.graph_ctx(), Bounded::Selected).unwrap();
+    let sel = item_bounds(&geometry, scene.graph_ctx(), Bounded::Selected).unwrap();
     assert_eq!(sel.min, Vec2::new(1000.0, 500.0));
     assert_eq!(sel.size, Size::new(200.0, 100.0));
 
     let empty = GraphCtxFixture::over(DocumentFixture::default());
-    assert!(node_bounds(&geometry, empty.graph_ctx(), Bounded::All).is_none());
+    assert!(item_bounds(&geometry, empty.graph_ctx(), Bounded::All).is_none());
+}
+
+/// A tie counts as a point at its place: alone when it alone is selected, and beside the nodes.
+#[test]
+fn item_bounds_counts_a_tie() {
+    let mut fixture = DocumentFixture::default();
+    let [from, to] = [0, 1].map(|_| fixture.node_at(Vec2::ZERO));
+    let wire = fixture.wire(
+        OutputPort::new(from, PortId::new(1)),
+        InputPort::new(to, PortId::new(1)),
+    );
+    let place = Vec2::new(1000.0, 500.0);
+    let tie = fixture.tie(place, [wire]);
+    let mut geometry = CanvasGeometry::default();
+    for node in [from, to] {
+        geometry.seed_node_size(node, Size::new(150.0, 80.0));
+    }
+    let both = Rect::from_min_max(Vec2::ZERO, place);
+    let cases = [
+        (
+            vec![ItemId::Tie(tie)],
+            Bounded::Selected,
+            Rect::from_min_max(place, place),
+        ),
+        (
+            vec![ItemId::Tie(tie), ItemId::Node(from)],
+            Bounded::Selected,
+            both,
+        ),
+        (Vec::new(), Bounded::All, both),
+    ];
+    let mut scene = GraphCtxFixture::over(fixture);
+    for (selected, bounded, want) in cases {
+        scene.open.document_mut().main_view.selected = selected.into_iter().collect();
+        let bounds = item_bounds(&geometry, scene.graph_ctx(), bounded);
+        assert_eq!(bounds, Some(want), "{bounded:?}");
+    }
 }
 
 /// Fitting puts the bounds' center on the pane's center, at the tighter axis's scale, never past

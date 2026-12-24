@@ -21,7 +21,7 @@ use crate::combine::stack_frame::internals::stack_frame;
 use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::CaptureConditions;
 use crate::frame::frame_facts::FrameFacts;
-use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
+use crate::frame::frame_norm::{BgMatch, FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_scratch::RunScratch;
@@ -40,13 +40,13 @@ use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
 use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField};
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
 use crate::math::statistics::median_mad::MedianMad;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
+use common::Rng;
 
 /// Statistics with one `(median, mad)` per channel and nothing else stated.
 fn channel_stats(channels: &[(f32, f32)]) -> Admitted {
@@ -134,6 +134,7 @@ fn a_multiplicative_norm_refuses_a_non_positive_median() {
     let result = NormFit {
         frames: measured.set.frames(),
         reference: 0,
+        domain: measured.set.domain(),
         slots: measured.slots,
         cancel: &CancelToken::never(),
     }
@@ -153,6 +154,7 @@ fn norms(images: Vec<LinearImage>, normalization: Normalization) -> Vec<(f32, f3
     NormFit {
         frames: measured.set.frames(),
         reference: 0,
+        domain: measured.set.domain(),
         slots: measured.slots,
         cancel: &CancelToken::never(),
     }
@@ -166,7 +168,7 @@ fn norms(images: Vec<LinearImage>, normalization: Normalization) -> Vec<(f32, f3
 
 /// The gain and the offset of a norm that fitted no gradient.
 fn gain_and_offset(slot: SlotNorm) -> (f32, f32) {
-    let BackgroundMatch::Constant(offset) = slot.background else {
+    let BgMatch::Constant(offset) = slot.bg else {
         panic!("a gradient fitted: {slot:?}");
     };
     (slot.gain, offset)
@@ -409,6 +411,7 @@ fn the_norms_are_rebased_on_the_least_noisy_frame_once_normalized() {
             let norms = NormFit {
                 frames: &frames,
                 reference,
+                domain: None,
                 slots: Slots::new(None, 1),
                 cancel: &CancelToken::never(),
             }
@@ -439,6 +442,7 @@ fn each_frame_is_fitted_over_its_own_overlap_with_the_reference() {
         NormFit {
             frames,
             reference: 0,
+            domain: None,
             slots: Slots::new(None, 1),
             cancel: &CancelToken::never(),
         }
@@ -481,6 +485,7 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
         NormFit {
             frames: &frames,
             reference: 0,
+            domain: None,
             slots: Slots::of_frames(&frames, desc),
             cancel: &CancelToken::never(),
         }
@@ -524,6 +529,7 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
     let error = NormFit {
         frames: &frames,
         reference: 0,
+        domain: None,
         slots: Slots::of_frames(&frames, desc),
         cancel: &cancel,
     }
@@ -548,14 +554,14 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
 #[test]
 fn global_gains_are_recovered_from_a_star_field_and_one_blank_pixel_does_not_move_them() {
     let size = USize2::new(256, 256);
-    let mut rng = TestRng::new(0x9a17);
+    let mut rng = Rng::seeded(0x9a17);
     let stars: Vec<(Vec2, f32)> = (0..150)
         .map(|_| {
             let center = Vec2::new(
-                8.0 + rng.next_f32() * (size.width - 16) as f32,
-                8.0 + rng.next_f32() * (size.height - 16) as f32,
+                8.0 + rng.unit_f32() * (size.width - 16) as f32,
+                8.0 + rng.unit_f32() * (size.height - 16) as f32,
             );
-            (center, 0.02 + rng.next_f32() * 0.78)
+            (center, 0.02 + rng.unit_f32() * 0.78)
         })
         .collect();
     let sky = Sky {
@@ -612,6 +618,7 @@ fn global_gains_are_recovered_from_a_star_field_and_one_blank_pixel_does_not_mov
         NormFit {
             frames,
             reference: 0,
+            domain: None,
             slots: Slots::of_frames(frames, desc),
             cancel: &CancelToken::never(),
         }
@@ -665,6 +672,7 @@ fn equal_exposures_get_equal_gains() {
         let norms = NormFit {
             frames: &frames,
             reference: 0,
+            domain: None,
             slots: Slots::of_frames(&frames, desc),
             cancel: &CancelToken::never(),
         }
@@ -675,12 +683,12 @@ fn equal_exposures_get_equal_gains() {
         norms[0].slots[0].gain / norms[1].slots[0].gain
     };
     for seed in 0..12 {
-        let mut rng = TestRng::new(1000 + seed);
+        let mut rng = Rng::seeded(1000 + seed);
         let stars: Vec<(Vec2, f32)> = (0..100)
             .map(|_| {
-                let mut at = || 8.0 + rng.next_f32() * 240.0;
+                let mut at = || 8.0 + rng.unit_f32() * 240.0;
                 let center = Vec2::new(at(), at());
-                (center, 0.02 + rng.next_f32() * 0.3)
+                (center, 0.02 + rng.unit_f32() * 0.3)
             })
             .collect();
         assert_close!(gain(&stars, seed), 1.0, 0.05, "seed {seed}");
@@ -828,13 +836,13 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
     let size = USize2::new(512, 600);
     let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let pixels = |frame: usize, channel: usize| -> Vec<f32> {
-        let mut rng = TestRng::new(frame as u64 * 3 + channel as u64);
+        let mut rng = Rng::seeded(frame as u64 * 3 + channel as u64);
         let gain = 1.0 + 0.25 * frame as f32;
         (0..size.pixel_count())
             .map(|idx| {
                 let level = 0.2 + 0.1 * channel as f32 + (idx % 512) as f32 / 5120.0;
                 let star = if idx % 97 == 0 { 0.4 } else { 0.0 };
-                (level + star) * gain + 0.01 * frame as f32 + 0.01 * (rng.next_f32() - 0.5)
+                (level + star) * gain + 0.01 * frame as f32 + 0.01 * (rng.unit_f32() - 0.5)
             })
             .collect()
     };
@@ -861,6 +869,7 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
             NormFit {
                 frames,
                 reference: 0,
+                domain: None,
                 slots,
                 cancel: &CancelToken::never(),
             }
@@ -874,7 +883,7 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
             resident[1..]
                 .iter()
                 .flat_map(|norm| &norm.slots)
-                .all(|slot| matches!(slot.background, BackgroundMatch::Quadratic(_))),
+                .all(|slot| matches!(slot.bg, BgMatch::Quadratic(_))),
             "{resident:?}"
         );
     };
@@ -1073,15 +1082,7 @@ fn only_normalization_requires_common_coverage() {
     .unwrap_err();
     assert!(matches!(error, StackError::NoCommonCoverage { idx: 1 }));
 
-    let product = combine(
-        frames(),
-        &StackConfig {
-            normalization: Normalization::None,
-            weighting: Weighting::Equal,
-            ..StackConfig::light()
-        },
-    )
-    .unwrap();
+    let product = combine(frames(), &StackConfig::plain(StackConfig::light().combine)).unwrap();
     assert_eq!(product.image.channel(0).pixels(), &[1.0, 4.0, 0.0]);
     let flags = product.image.flags().unwrap();
     assert_eq!(
@@ -1105,14 +1106,14 @@ fn only_normalization_requires_common_coverage() {
 fn registered_global_normalization_uses_paired_signal_samples() {
     let size = USize2::new(128, 128);
     let desc = PlanarDesc::new((size.width, size.height), ChannelLayout::Mono);
-    let mut rng = TestRng::new(0x5ca1e);
+    let mut rng = Rng::seeded(0x5ca1e);
     let stars: Vec<(Vec2, f32)> = (0..60)
         .map(|_| {
             let center = Vec2::new(
-                8.0 + rng.next_f32() * (size.width - 16) as f32,
-                8.0 + rng.next_f32() * (size.height - 16) as f32,
+                8.0 + rng.unit_f32() * (size.width - 16) as f32,
+                8.0 + rng.unit_f32() * (size.height - 16) as f32,
             );
-            (center, 0.05 + rng.next_f32() * 0.7)
+            (center, 0.05 + rng.unit_f32() * 0.7)
         })
         .collect();
     let sky = Sky {
@@ -1186,6 +1187,7 @@ fn a_gradient_between_two_frames_is_fitted() {
     let norms = NormFit {
         frames: measured.set.frames(),
         reference: 0,
+        domain: measured.set.domain(),
         slots: measured.slots,
         cancel: &CancelToken::never(),
     }
@@ -1195,14 +1197,58 @@ fn a_gradient_between_two_frames_is_fitted() {
     // The two tie for the least noise, which the reference takes.
     assert_eq!(norms[0].slots[0], SlotNorm::IDENTITY);
     assert_eq!(norms[1].source, GainSource::Assumed);
-    let SlotNorm { gain, background } = norms[1].slots[0];
+    let SlotNorm { gain, bg } = norms[1].slots[0];
     assert_eq!(gain, 1.0);
-    let BackgroundMatch::Quadratic(terms) = background else {
-        panic!("{background:?}");
+    let BgMatch::Quadratic(terms) = bg else {
+        panic!("{bg:?}");
     };
     for (term, expected) in terms.into_iter().zip([0.0, -0.01, 0.02, 0.0, 0.0, 0.0]) {
         assert_close!(term, expected, 1e-6, "{terms:?}");
     }
+}
+
+/// Two panels of one flat sky that share 307 of their 1024 columns, on the 1741 of their union: the
+/// stack's far side is as level as its middle. What the panels share is 5 × 8 tiles of 64 px, each
+/// median known to `√2·σ·√(π/2)/64` = 2.8e-5 of a sky of noise 0.001, and a plane fitted to them is
+/// off at the far edge by √2.7 of that at one σ, 4.5e-5: the mean of the last 64 columns lies within
+/// four of them of the sky, against 19 of a tile's for a quadratic.
+#[test]
+fn a_panel_beside_the_reference_is_level_to_its_far_side() {
+    let (width, height, panel) = (1741usize, 512usize, 1024usize);
+    let desc = PlanarDesc::new((width, height), ChannelLayout::Mono);
+    let frames = [0..panel, width - panel..width]
+        .into_iter()
+        .enumerate()
+        .map(|(seed, columns)| {
+            let there = |idx: usize| columns.contains(&(idx % width));
+            let mut pixels = vec![0.1; desc.pixel_count()];
+            patterns::add_gaussian_noise(&mut pixels, 0.001, seed as u64);
+            for (idx, pixel) in pixels.iter_mut().enumerate() {
+                if !there(idx) {
+                    *pixel = 0.0;
+                }
+            }
+            let coverage = (0..desc.pixel_count())
+                .map(|idx| f32::from(u8::from(there(idx))))
+                .collect();
+            let quality = FrameQuality::from_coverage(Buffer2::new((width, height), coverage));
+            stack_frame(LinearImage::from_interleaved(desc, pixels), quality)
+        })
+        .collect();
+    let config = StackConfig {
+        normalization: Normalization::Global,
+        ..StackConfig::plain(Combine::Mean)
+    };
+    let stack = combine(frames, &config).unwrap().image;
+    let far = stack
+        .channel(0)
+        .pixels()
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| idx % width >= width - 64)
+        .map(|(_, &value)| f64::from(value));
+    let mean = far.sum::<f64>() / (64 * height) as f64;
+    assert_close!(mean, 0.1, 4.0 * 4.5e-5);
 }
 
 /// Twenty exposures under a gradient of 10% of the sky that turns once around: at the edge the
@@ -1295,6 +1341,7 @@ fn frames_fitted_as_they_were_stored_keep_their_norms() {
         let norms = NormFit {
             frames: measured.set.frames(),
             reference: 0,
+            domain: measured.set.domain(),
             slots: measured.slots,
             cancel: &CancelToken::never(),
         }

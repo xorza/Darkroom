@@ -53,14 +53,16 @@ desktop for an agent or a test.
   the two it knows until a client drops them. Refused: `rmcp`, 25 crates more and an async
   runtime for a server that never waits for two things at once.
 - **The process is the session**: an open replaces the project, a quit or a panic ends the
-  server. Refused: sessions inside one server.
+  server. Beside a window the server stays past the session's end and answers each call with why,
+  as the window keeps the process and its pipes open. Refused: sessions inside one server.
 - **A project opens in place**, as a person's Open does; `copy` opens a copy in a temp folder.
   Refused: a copy by default, whose saves a person watching would have to find.
 - **A driven session leaves the preferences file alone**: it starts on the defaults and keeps its
   changes in memory, so a test neither reads the person's settings nor writes them. Refused:
   reading the file, which makes two runs of one test differ by machine.
-- **A dialog takes a queued answer, else asks the person**, and headless refuses. Refused: every
-  dialog scripted under `--mcp`, which cancels the person's own.
+- **A dialog takes a queued answer, else asks the person**, and headless refuses. An answer lives
+  for the act that queued it. Refused: every dialog scripted under `--mcp`, which cancels the
+  person's own; an answer that waits for a later act, which the person's own dialog would take.
 - **A screenshot is product API**, the request View ▸ Copy View as Image makes. Refused: a
   test-only readback.
 - **A lost device is replaced offscreen too**, through the call the start made, so an agent sees

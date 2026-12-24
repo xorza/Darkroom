@@ -17,7 +17,7 @@ use crate::frame_store::storage_tier::StorageTier;
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::frame_store::stored_layout::StoredLayout;
 use crate::image::cfa::cfa_type::CfaType;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::frame::Frame;
 use crate::image::frame_desc;
 use crate::ingest::error::AdmissionError;
@@ -92,7 +92,7 @@ impl StoredSet {
         tracing::info!(
             frame_count = paths.len(),
             sample_count = desc.sample_count(),
-            budget_mb = budget.usable() / (1024 * 1024),
+            budget_mib = budget.usable() / (1024 * 1024),
             resident = plan.resident,
             "Image cache storage decision"
         );
@@ -245,7 +245,7 @@ impl<D: Decoder, S: FrameStep<Frame<D::Samples>>> FrameLoader<'_, D, S> {
     /// checks, as a decode is on admission.
     fn reused(&self, idx: usize, frame: StoredFrame) -> Result<StoredFrame, StackError> {
         let desc = self.intake.desc();
-        FrameDimensionMismatch::check(idx, desc, frame.image.desc)?;
+        FrameDescMismatch::check(idx, desc, frame.image.desc)?;
         self.intake.check_facts(idx, &frame.admitted.facts)?;
         let check = FrameCheck {
             idx,

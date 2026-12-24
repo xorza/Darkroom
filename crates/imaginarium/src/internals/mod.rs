@@ -54,24 +54,27 @@ pub(crate) fn lena(format: ColorFormat) -> InterleavedImage {
 
 #[cfg(feature = "wgpu")]
 pub(crate) mod gpu {
-    use std::sync::OnceLock;
+    use std::sync::LazyLock;
 
     use common::ErrorChain;
 
     use crate::gpu::Gpu;
 
-    /// Shares the roughly two-second GPU initialization across tests. The first caller
-    /// reports an unavailable adapter on stderr so a skipped test stays visible.
-    pub(crate) fn test_gpu() -> Option<&'static Gpu> {
-        static TEST_GPU: OnceLock<Option<Gpu>> = OnceLock::new();
-        TEST_GPU
-            .get_or_init(|| match Gpu::new() {
-                Ok(gpu) => Some(gpu),
-                Err(error) => {
-                    eprintln!("GPU tests skipped, no device: {}", ErrorChain::new(&error));
-                    None
-                }
+    /// Shares the roughly two-second GPU initialization across tests.
+    ///
+    /// # Panics
+    ///
+    /// With no device: a test that returned early would pass, and libtest hides what a passing
+    /// test prints.
+    pub(crate) fn test_gpu() -> &'static Gpu {
+        static TEST_GPU: LazyLock<Gpu> = LazyLock::new(|| {
+            Gpu::new().unwrap_or_else(|error| {
+                panic!(
+                    "no GPU device, install a software Vulkan driver: {}",
+                    ErrorChain::new(&error)
+                )
             })
-            .as_ref()
+        });
+        &TEST_GPU
     }
 }

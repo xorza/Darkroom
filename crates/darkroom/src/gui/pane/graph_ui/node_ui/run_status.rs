@@ -3,10 +3,11 @@
 use palantir::{
     Configure, Panel, Rect, RgbaF32, SizeSpec, Spinner, Text, TextStyle, Ui, VAlign, fmt,
 };
+use scenarium::NodeStep;
 
+use crate::gui::format::elapsed::Elapsed;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
-use crate::gui::widgets::format::elapsed::Elapsed;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
 
@@ -21,8 +22,8 @@ use crate::gui::widgets::support;
 const RUN_TIME_GLYPHS: u8 = 7;
 
 /// The last run's word on a node, in its status ink: a check and the time when it ran, the
-/// spinner and the live time while it runs, a cross and "Failed" when it failed, and a word for
-/// the rest. One table of words, so the node and the inspector say one thing.
+/// spinner, the live time and the node's own step while it runs, a cross and "Failed" when it
+/// failed, and a word for the rest. One table of words, so the node and the inspector say one thing.
 #[derive(Debug)]
 pub(crate) struct RunStatus<'a> {
     status: &'a ExecStatus,
@@ -64,12 +65,15 @@ impl<'a> RunStatus<'a> {
                     status_icon(ui, theme, Icon::Check, color);
                     run_time(ui, theme, *secs, color);
                 }
-                ExecStatus::Running(at) => {
+                ExecStatus::Running { since, step } => {
                     Spinner::new()
                         .size(theme.icon.inline.icon)
                         .color(color)
                         .show(ui);
-                    run_time(ui, theme, at.elapsed().as_secs_f64(), color);
+                    run_time(ui, theme, since.elapsed().as_secs_f64(), color);
+                    if let Some(step) = step {
+                        node_step(ui, theme, *step, color);
+                    }
                 }
                 ExecStatus::Errored(_) => {
                     status_icon(ui, theme, Icon::Cross, color);
@@ -108,6 +112,22 @@ fn run_time(ui: &mut Ui, theme: &Theme, secs: f64, color: RgbaF32) {
     let style = run_time_style(ui, theme, color);
     let floor = support::figure_width(ui, &style, RUN_TIME_GLYPHS);
     Text::new(elapsed)
+        .style(&style)
+        .min_size((floor, 0.0))
+        .show(ui);
+}
+
+/// `Registering 12 / 80`: the count's floor is its width at the last step, so the node's right edge
+/// holds still within a stage, as [`RUN_TIME_GLYPHS`] holds it for the time.
+fn node_step(ui: &mut Ui, theme: &Theme, step: NodeStep, color: RgbaF32) {
+    let NodeStep { label, done, total } = step;
+    word(ui, theme, label, color);
+    let style = run_time_style(ui, theme, color);
+    let count = fmt!(ui, "{done} / {total}");
+    let digits = total.checked_ilog10().map_or(1, |power| power + 1);
+    let glyphs = u8::try_from(2 * digits + 3).expect("two counts take at most 43 glyphs");
+    let floor = support::figure_width(ui, &style, glyphs);
+    Text::new(count)
         .style(&style)
         .min_size((floor, 0.0))
         .show(ui);

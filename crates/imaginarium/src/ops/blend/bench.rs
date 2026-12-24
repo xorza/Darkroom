@@ -7,16 +7,14 @@ use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion};
 
-use common::USize2;
-use common::bench::{Kind, Scale};
+use common::bench::{self, Kind, Scale};
+use common::{IntrospectEnum, USize2};
 
 use crate::bench::fixture::{self, Backend, Backends, Variant};
 use crate::bench::scene::{self, FRAME};
 use crate::color::color_format::ColorFormat;
 #[cfg(feature = "wgpu")]
 use crate::gpu::gpu_image::GpuImage;
-use crate::interleaved::interleaved_desc::InterleavedDesc;
-use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::blend::cpu::BlendKernel;
 use crate::ops::blend::{Blend, BlendMode, cpu};
 
@@ -29,17 +27,16 @@ const ALPHA: f32 = 0.5;
 const GPU_ITERATION: Duration = Duration::from_millis(470);
 
 /// `atomic/blend/cpu/<variant>/<mode>/<format>`: one row pair of the standard frame in every mode,
-/// through the scalar reference and the format's kernel on each tier this CPU has. Per pixel,
-/// reading both rows.
+/// through the scalar reference and the format's kernel on each tier this CPU has, onto a fresh
+/// copy of the lower one each iteration. Per pixel, reading both rows.
 pub(crate) fn atomic(c: &mut Criterion) {
     let mut group = Kind::Atomic.group(c, "blend", Scale::Micros);
     for format in ColorFormat::ALL {
         let mut layers = None;
-        let mut out =
-            InterleavedImage::new_zeroed(InterleavedDesc::new(USize2::new(FRAME.width, 1), format));
+        let bytes = FRAME.width * format.byte_len();
         group.throughput(fixture::throughput(FRAME.width, 2 * format.byte_len()));
         let kernel = BlendKernel::of(format);
-        for mode in BlendMode::ALL {
+        for &mode in BlendMode::ALL {
             let params = Blend::new(mode, ALPHA);
             for variant in Variant::all(Some(kernel)) {
                 let input = format!(
@@ -53,27 +50,25 @@ pub(crate) fn atomic(c: &mut Criterion) {
                         let [src, dst] = layers.get_or_insert_with(|| {
                             [1, 2].map(|seed| scene::sky(format, USize2::new(FRAME.width, 1), seed))
                         });
-                        let (src, dst, out) = (src.bytes(), dst.bytes(), out.bytes_mut());
+                        let src = src.bytes();
                         if let Variant::Kernel { kernel, tier } = variant {
-                            b.iter(|| {
-                                kernel.blend_row(
-                                    tier,
-                                    params,
-                                    black_box(src),
-                                    black_box(dst),
-                                    black_box(&mut *out),
-                                );
-                            });
+                            b.iter_batched_ref(
+                                || dst.clone(),
+                                |dst| {
+                                    let dst = black_box(dst.bytes_mut());
+                                    kernel.blend_row(tier, params, black_box(src), dst);
+                                },
+                                bench::fresh_copies(bytes),
+                            );
                         } else {
-                            b.iter(|| {
-                                cpu::internals::scalar_row(
-                                    params,
-                                    format,
-                                    black_box(src),
-                                    black_box(dst),
-                                    out,
-                                );
-                            });
+                            b.iter_batched_ref(
+                                || dst.clone(),
+                                |dst| {
+                                    let dst = black_box(dst.bytes_mut());
+                                    cpu::internals::scalar_row(params, format, black_box(src), dst);
+                                },
+                                bench::fresh_copies(bytes),
+                            );
                         }
                     },
                 );
@@ -84,8 +79,9 @@ pub(crate) fn atomic(c: &mut Criterion) {
 }
 
 /// `integration/blend/<backend>/<format>`: the op on two standard frames in the default mode,
-/// which the modes' atomic cases compare against. On the CPU into a caller's output; on the GPU
-/// the uploads, the op and the readback. Per pixel, reading both frames.
+/// which the modes' atomic cases compare against. On the CPU onto a fresh copy of the lower one
+/// each iteration; on the GPU the uploads, the op and the readback. Per pixel, reading both
+/// frames.
 pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
     let mut group = Kind::Integration.group(c, "blend", Scale::Millis);
     let params = Blend::new(BlendMode::default(), ALPHA);
@@ -107,19 +103,19 @@ pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
                 let [src, dst] = layers
                     .get_or_insert_with(|| [1, 2].map(|seed| scene::sky(format, FRAME, seed)));
                 match backend {
-                    Backend::Cpu => {
-                        let mut output = InterleavedImage::new_zeroed(src.desc());
-                        b.iter(|| params.apply_cpu(black_box(src), black_box(dst), &mut output));
-                    }
+                    Backend::Cpu => b.iter_batched_ref(
+                        || dst.clone(),
+                        |dst| params.apply_cpu(black_box(src), black_box(dst)),
+                        bench::fresh_copies(pixels * format.byte_len()),
+                    ),
                     #[cfg(feature = "wgpu")]
                     Backend::Gpu => {
                         let gpu = backends.gpu();
                         b.iter_with_large_drop(|| {
                             let top = GpuImage::from_image(gpu, src).unwrap();
-                            let bottom = GpuImage::from_image(gpu, dst).unwrap();
-                            let mut output = GpuImage::new_empty(gpu, src.desc()).unwrap();
-                            params.apply_gpu(gpu, &top, &bottom, &mut output);
-                            output.to_image(gpu).unwrap()
+                            let mut bottom = GpuImage::from_image(gpu, dst).unwrap();
+                            params.apply_gpu(gpu, &top, &mut bottom);
+                            bottom.to_image(gpu).unwrap()
                         });
                     }
                 }

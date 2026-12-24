@@ -76,7 +76,7 @@ pub use image::cfa::mosaic::Mosaic;
 pub use image::cfa::mosaic_plane::MosaicPlane;
 pub use image::cfa::per_color::PerColor;
 pub use image::cfa::xtrans_pattern::XTransPattern;
-pub use image::error::{FrameDescError, FrameDimensionMismatch, XTransPatternError};
+pub use image::error::{FrameDescError, FrameDescMismatch, XTransPatternError};
 pub use image::flags::flag_counts::FlagCounts;
 pub use image::flags::pixel_flags::PixelFlags;
 pub use image::flags::quality_flags::QualityFlags;
@@ -93,8 +93,8 @@ pub use image::metadata::fits_checksum_provenance::{FitsChecksumProvenance, Fits
 pub use image::metadata::fits_transfer_provenance::{FitsHduProvenance, FitsTransferProvenance};
 pub use image::metadata::image_metadata::ImageMetadata;
 pub use image::metadata::image_provenance::{
-    ColorProvenance, DecoderProvenance, DemosaicProvenance, ImageProvenance, RasterTransfer,
-    RowOrder, SourceProvenance,
+    ColorProvenance, DemosaicProvenance, ImageProvenance, RasterTransfer, RowOrder,
+    SourceProvenance,
 };
 pub use image::metadata::mosaic_noise::MosaicNoise;
 pub use image::metadata::observation_header::ObservationHeader;
@@ -250,4 +250,4 @@ pub use pipeline::reference::Reference;
 pub mod bench;
 
 #[cfg(feature = "internals")]
-mod internals;
+pub mod internals;

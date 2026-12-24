@@ -6,13 +6,13 @@
 use glam::Vec2;
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
-use crate::internals::test_rng::TestRng;
 use crate::star_detection::deblend::assignment::Assignment;
 use crate::star_detection::deblend::internals::{TestComponent, make_test_component};
 use crate::star_detection::deblend::local_maxima::*;
 use crate::star_detection::labeling::LabelMap;
 use crate::star_detection::labeling::component_data::ComponentData;
 use crate::star_detection::star_detection_config::extraction_config::{Deblend, ExtractionConfig};
+use common::Rng;
 use common::{USize2, USizeRect2};
 
 fn default_separation() -> usize {
@@ -345,6 +345,36 @@ fn is_local_maximum_cases() {
     }
 }
 
+/// A component whose peak touches a brighter pixel outside it, as beside a masked one whose plane
+/// keeps its value, keeps that peak, and another of its pixels beside such a one is no maximum: a
+/// ridge of 0.2 over x 2..22, y 9..14 peaks at (7, 11) = 0.9 beside the 1.0 left out at (6, 11), and
+/// at (16, 11) = 0.6, and splits in two.
+#[test]
+fn a_brighter_pixel_outside_the_component_takes_no_peak_from_it() {
+    let size = USize2::new(24, 20);
+    let mut pixels = Buffer2::new_filled(size, 0.0f32);
+    let mut labels = Buffer2::new_filled(size, 0u32);
+    for y in 9..14 {
+        for x in 2..22 {
+            pixels[(x, y)] = 0.2;
+            labels[(x, y)] = 1;
+        }
+    }
+    pixels[(6, 11)] = 1.0;
+    labels[(6, 11)] = 0;
+    pixels[(7, 11)] = 0.9;
+    pixels[(16, 11)] = 0.6;
+    let labels = LabelMap::from_raw(&labels, 1);
+    let data = ComponentData {
+        bbox: USizeRect2::new(USizeVec2::new(2, 9), USizeVec2::new(22, 14)),
+        label: 1,
+        area: 99,
+    };
+    let component = Component::new(&data, &pixels, &labels);
+    assert_eq!(poss(&maxima(&component, 3, 0.3)), [(7, 11), (16, 11)]);
+    assert_eq!(deblended(&component, 3, 0.3).len(), 2);
+}
+
 #[test]
 fn plateau_has_its_first_pixel_as_maximum() {
     let mut pixels = Buffer2::new_filled((10, 10), 0.0f32);
@@ -448,8 +478,8 @@ fn voronoi_assignment_and_its_tie() {
 /// A full-box component of random values, quantized to 16 levels so neighbouring maxima often tie,
 /// and its label map: hundreds of local maxima, many equal in value and in distance.
 fn noise_component(size: USize2, seed: u64) -> TestComponent {
-    let mut rng = TestRng::new(seed);
-    let pixels = Buffer2::from_fn(size, |_| 0.1 + (rng.next_f32() * 16.0).floor() / 16.0);
+    let mut rng = Rng::seeded(seed);
+    let pixels = Buffer2::from_fn(size, |_| 0.1 + (rng.unit_f32() * 16.0).floor() / 16.0);
     let labels = LabelMap::from_raw(&Buffer2::new_filled(size, 1u32), 1);
     let data = ComponentData {
         bbox: USizeRect2::new(USizeVec2::ZERO, USizeVec2::new(size.width, size.height)),
@@ -465,7 +495,7 @@ fn noise_component(size: USize2, seed: u64) -> TestComponent {
 
 /// The windowed suppression and the cell-grid split give what the plain definitions give: every
 /// candidate against every kept peak, every pixel against every peak. A noise field of tied values
-/// and distances, separations from none to wide, peak counts from under the grid's crossover to
+/// and distances, separations from none to past the field, which keep its brightest alone, peak counts from under the grid's crossover to
 /// hundreds.
 #[test]
 fn fast_paths_match_the_definitions() {
@@ -475,6 +505,8 @@ fn fast_paths_match_the_definitions() {
         (3, 3, 0.1),
         (4, 8, 0.1),
         (5, 2, 0.95),
+        (6, 200, 0.1),
+        (7, usize::MAX, 0.1),
     ] {
         let TestComponent {
             pixels,
@@ -495,7 +527,7 @@ fn fast_paths_match_the_definitions() {
             if expected.iter().all(|kept| {
                 kept.pos().x.abs_diff(candidate.pos().x).pow(2)
                     + kept.pos().y.abs_diff(candidate.pos().y).pow(2)
-                    >= separation * separation
+                    >= separation.saturating_mul(separation)
             }) {
                 expected.push(candidate);
             }
@@ -506,6 +538,9 @@ fn fast_paths_match_the_definitions() {
             poss(&expected),
             "seed {seed}, separation {separation}"
         );
+        if separation >= 200 {
+            assert_eq!(poss(&peaks), poss(&[component.peak()]));
+        }
 
         let mut regions = Vec::new();
         component.split_at(&peaks, &mut Assignment::default(), &mut regions);

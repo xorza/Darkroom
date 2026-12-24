@@ -5,14 +5,14 @@ use std::mem;
 use std::sync::Mutex;
 
 use common::MutexExt;
-use scenarium::{WorkerError, WorkerReport};
+use scenarium::{RunPhase, WorkerError, WorkerReport};
 
 /// The reports since the last drain, each merged as it is posted: a report the
 /// [fold](crate::gui::state::run_state::RunState) would overwrite before a frame shows it goes,
 /// and the runs that ended in it are carried as a count. A hidden window drains nothing, so a
 /// queue that kept each report would grow for as long as an event loop runs. This one holds, back
 /// to the last structural report, at most one `Activity`, one `Completed`, one run error and the
-/// progress of the run after them; a structural report answers a command or ends the event loop,
+/// progress of the run after them, of each node's steps the last; a structural report answers a command or ends the event loop,
 /// so the commands bound their count. Refused: pausing the event loops while the window is
 /// hidden, as a browser stops `requestAnimationFrame`, which would stop a Watch Directory too; a
 /// `RunState` shared with the worker thread.
@@ -94,10 +94,11 @@ const fn ends_a_run(report: &WorkerReport) -> bool {
 /// Whether folding `new` after `old` leaves what folding `new` alone leaves, the run count aside:
 /// an `Activity` overwrites the activity; a `Completed` replaces every node's results, and with
 /// them every `Progress`, the activity, and the summary and RAM of an earlier one; a run error
-/// clears the nodes, so a `Progress` and an earlier run error with them. Refused: a `Completed`
+/// clears the nodes, so a `Progress` and an earlier run error with them; a step replaces the step
+/// before it of the same node. Refused: a `Completed`
 /// over a run error, which clears the previews a `Completed` keeps, and the other way round, as a
 /// run error keeps the RAM and activity a `Completed` sets.
-const fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
+fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
     match new {
         WorkerReport::Activity(_) => matches!(old, WorkerReport::Activity(_)),
         WorkerReport::Completed(_) => matches!(
@@ -107,6 +108,14 @@ const fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
         WorkerReport::Error(WorkerError::Exec { .. }) => matches!(
             old,
             WorkerReport::Error(WorkerError::Exec { .. }) | WorkerReport::Progress { .. }
+        ),
+        WorkerReport::Progress {
+            program_id,
+            phase: RunPhase::Working(_),
+        } => matches!(
+            old,
+            WorkerReport::Progress { program_id: held, phase: RunPhase::Working(_) }
+                if held == program_id
         ),
         WorkerReport::Installed { .. }
         | WorkerReport::Cleared

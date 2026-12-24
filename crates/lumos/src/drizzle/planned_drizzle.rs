@@ -7,7 +7,7 @@ use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::outlier_mask::MaskScratch;
 use crate::image::frame_desc;
 use crate::memory::stage::{Stage, Units};
-use crate::registration::resample::WarpSizes;
+use crate::registration::resample::warp_extent::WarpSizes;
 use crate::stack_product::quality_planes::QualityPlanes;
 
 #[derive(Debug, Clone, Copy)]

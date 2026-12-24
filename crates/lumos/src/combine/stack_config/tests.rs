@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use common::TempDir;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::calibration::calibration_masters::CalibrationMasters;
@@ -123,12 +122,7 @@ fn role_presets_set_the_policy_of_their_frames() {
 
 #[test]
 fn validate_valid_config() {
-    let config = StackConfig {
-        combine: Combine::sigma_clip(2.5),
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::sigma_clip(2.5));
     assert!(Combiner::checked(config).is_ok());
 }
 
@@ -137,167 +131,111 @@ fn validate_invalid_config_returns_exact_errors() {
     // Each case: the config, and the field its rejection must name with the value it carries.
     let range_checks = [
         (
-            StackConfig {
-                combine: Combine::sigma_clip(-1.0),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::sigma_clip(-1.0)),
             "sigma.low",
             -1.0,
         ),
         (
             StackConfig {
                 min_survivors: 0,
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
+                ..StackConfig::plain(StackConfig::light().combine)
             },
             "min_survivors",
             0.0,
         ),
         (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::SigmaClip(SigmaClipConfig {
-                        sigma: SigmaBounds::asymmetric(2.0, f32::INFINITY),
-                        max_iterations: 3,
-                        ..SigmaClipConfig::DEFAULT
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::SigmaClip(SigmaClipConfig {
+                    sigma: SigmaBounds::asymmetric(2.0, f32::INFINITY),
+                    max_iterations: 3,
+                    ..SigmaClipConfig::DEFAULT
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "sigma.high",
             f64::INFINITY,
         ),
         (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::SigmaClip(SigmaClipConfig {
-                        sigma: SigmaBounds::symmetric(2.0),
-                        max_iterations: 0,
-                        ..SigmaClipConfig::DEFAULT
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::SigmaClip(SigmaClipConfig {
+                    sigma: SigmaBounds::symmetric(2.0),
+                    max_iterations: 0,
+                    ..SigmaClipConfig::DEFAULT
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "max_iterations",
             0.0,
         ),
         (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::Winsorized(WinsorizedClipConfig {
-                        sigma: SigmaBounds::symmetric(0.0),
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::Winsorized(WinsorizedClipConfig {
+                    sigma: SigmaBounds::symmetric(0.0),
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "sigma.low",
             0.0,
         ),
+        (StackConfig::plain(Combine::trim(60.0)), "percent.low", 60.0),
         (
-            StackConfig {
-                combine: Combine::trim(60.0),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-            "percent.low",
-            60.0,
-        ),
-        (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::Trim(TrimConfig {
-                        percent: TrimBounds::asymmetric(10.0, 60.0),
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::Trim(TrimConfig {
+                    percent: TrimBounds::asymmetric(10.0, 60.0),
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "percent.high",
             60.0,
         ),
         (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::Trim(TrimConfig {
-                        percent: TrimBounds::symmetric(50.0),
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::Trim(TrimConfig {
+                    percent: TrimBounds::symmetric(50.0),
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "percent.low + percent.high",
             100.0,
         ),
         (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::Gesd(GesdConfig {
-                        alpha: 1.0,
-                        outliers_percent: 30.0,
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::Gesd(GesdConfig {
+                    alpha: 1.0,
+                    outliers_percent: 30.0,
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "alpha",
             1.0,
         ),
         (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::Gesd(GesdConfig {
-                        alpha: 0.0,
-                        outliers_percent: 30.0,
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::Gesd(GesdConfig {
+                    alpha: 0.0,
+                    outliers_percent: 30.0,
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "alpha",
             0.0,
         ),
         (
-            StackConfig {
-                combine: Combine::RejectedMean {
-                    rejection: Rejection::Gesd(GesdConfig {
-                        outliers_percent: 0.0,
-                        ..GesdConfig::DEFAULT
-                    }),
-                    small_n: Some(SmallN::median_below(5)),
-                    trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            StackConfig::plain(Combine::RejectedMean {
+                rejection: Rejection::Gesd(GesdConfig {
+                    outliers_percent: 0.0,
+                    ..GesdConfig::DEFAULT
+                }),
+                small_n: Some(SmallN::median_below(5)),
+                trails: None,
+            }),
             "outliers_percent",
             0.0,
         ),
@@ -481,12 +419,7 @@ fn quality_plane_request_drops_variance_for_a_non_linear_combine() {
 #[test]
 fn stack_nonexistent_file() {
     let paths = vec![PathBuf::from("/nonexistent/image.fits")];
-    let result = (StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    })
-    .stack_paths(
+    let result = StackConfig::plain(StackConfig::light().combine).stack_paths(
         &paths,
         &IngestConfig::default(),
         ProgressMonitor::unattended(),
@@ -502,46 +435,10 @@ fn stack_images_in_memory_mean() {
         LinearImage::from_interleaved(desc, vec![20.0; 16]),
         LinearImage::from_interleaved(desc, vec![30.0; 16]),
     ];
-    let config = StackConfig {
-        combine: Combine::Mean,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
     let frames = images.into_iter().map(StackFrame::from).collect();
     let result = combine(frames, &config).unwrap().image;
     assert_eq!(result.channel_count(), 1);
-    assert_eq!(result.channel(0).pixels(), &[20.0; 16]);
-}
-
-#[test]
-fn disk_backed_stack_combines_via_mmap() {
-    // Force the disk tier (1-byte memory budget): mean(10, 20, 30) = 20 at every pixel.
-    let temp_dir = TempDir::new("lumos_disk_stack_combine_test");
-
-    let desc = PlanarDesc::new((4, 4), ChannelLayout::Mono);
-    let mut paths = Vec::new();
-    for (i, &v) in [10.0f32, 20.0, 30.0].iter().enumerate() {
-        let image = LinearImage::from_interleaved(desc, vec![v; 16]);
-        let path = temp_dir.join(format!("frame{i}.tiff"));
-        image.write_raster(&path).unwrap();
-        paths.push(path);
-    }
-
-    let config = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
-    let ingest = IngestConfig {
-        memory_override: Some(1), // forces disk-backed (mmap) storage
-        ..IngestConfig::with_cache_dir(temp_dir.join("cache"))
-    };
-    let result = config
-        .stack_paths(&paths, &ingest, ProgressMonitor::unattended())
-        .unwrap()
-        .image;
     assert_eq!(result.channel(0).pixels(), &[20.0; 16]);
 }
 

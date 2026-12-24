@@ -30,52 +30,31 @@ impl BlendKernel {
     }
 
     #[inline]
-    pub(super) fn blend_row(
-        self,
-        tier: IsaTier,
-        params: Blend,
-        src: &[u8],
-        dst: &[u8],
-        out: &mut [u8],
-    ) {
+    pub(super) fn blend_row(self, tier: IsaTier, params: Blend, src: &[u8], dst: &mut [u8]) {
         match self.sample_type {
-            SampleType::U8 => tier.run(BlendRow::<u8>::new(params, self.alpha, src, dst, out)),
-            SampleType::U16 => tier.run(BlendRow::<u16>::new(params, self.alpha, src, dst, out)),
-            SampleType::F32 => tier.run(BlendRow::<f32>::new(params, self.alpha, src, dst, out)),
+            SampleType::U8 => tier.run(BlendRow::<u8>::new(params, self.alpha, src, dst)),
+            SampleType::U16 => tier.run(BlendRow::<u16>::new(params, self.alpha, src, dst)),
+            SampleType::F32 => tier.run(BlendRow::<f32>::new(params, self.alpha, src, dst)),
         }
     }
 }
 
-/// Blends `src` over `dst` into `output`, all three sharing a descriptor.
-pub(super) fn apply(
-    params: Blend,
-    src: &InterleavedImage,
-    dst: &InterleavedImage,
-    output: &mut InterleavedImage,
-) {
-    apply_on(IsaTier::widest(), params, src, dst, output);
+/// Blends `src` over `dst` in place, both sharing a descriptor.
+pub(super) fn apply(params: Blend, src: &InterleavedImage, dst: &mut InterleavedImage) {
+    apply_on(IsaTier::widest(), params, src, dst);
 }
 
-fn apply_on(
-    tier: IsaTier,
-    params: Blend,
-    src: &InterleavedImage,
-    dst: &InterleavedImage,
-    output: &mut InterleavedImage,
-) {
+fn apply_on(tier: IsaTier, params: Blend, src: &InterleavedImage, dst: &mut InterleavedImage) {
     src.desc().assert_same(dst.desc(), "src/dst");
-    src.desc().assert_same(output.desc(), "src/output");
 
     let kernel = BlendKernel::of(src.desc().color_format());
     let stride = src.desc().row_byte_len();
-    let (src_bytes, dst_bytes) = (src.bytes(), dst.bytes());
+    let src_bytes = src.bytes();
 
-    par::chunks_mut(output.bytes_mut(), stride)
+    par::chunks_mut(dst.bytes_mut(), stride)
         .enumerate()
-        .for_each(|(y, out_row)| {
-            let src_row = &src_bytes[y * stride..][..stride];
-            let dst_row = &dst_bytes[y * stride..][..stride];
-            kernel.blend_row(tier, params, src_row, dst_row, out_row);
+        .for_each(|(y, dst_row)| {
+            kernel.blend_row(tier, params, &src_bytes[y * stride..][..stride], dst_row);
         });
 }
 
@@ -100,64 +79,38 @@ pub(crate) mod internals {
     /// Blends one pixel in place: `params.mode` over the leading `color_count` channels, and a
     /// plain alpha mix over the last where the format carries alpha.
     #[inline]
-    fn blend_pixel<T: Sample>(
-        params: Blend,
-        src: &[T],
-        dst: &[T],
-        out: &mut [T],
-        color_count: usize,
-    ) {
+    fn blend_pixel<T: Sample>(params: Blend, src: &[T], dst: &mut [T], color_count: usize) {
         let Blend { mode, alpha, clamp } = params;
-        for ((&s, &d), o) in src[..color_count]
-            .iter()
-            .zip(&dst[..color_count])
-            .zip(out[..color_count].iter_mut())
-        {
-            *o = blend_value(s, d, mode, alpha, clamp);
+        let (color, rest) = dst.split_at_mut(color_count);
+        for (&s, d) in src[..color_count].iter().zip(color) {
+            *d = blend_value(s, *d, mode, alpha, clamp);
         }
-        for ((&s, &d), o) in src[color_count..]
-            .iter()
-            .zip(&dst[color_count..])
-            .zip(out[color_count..].iter_mut())
-        {
-            *o = blend_value(s, d, BlendMode::Normal, alpha, Clamp::None);
+        for (&s, d) in src[color_count..].iter().zip(rest) {
+            *d = blend_value(s, *d, BlendMode::Normal, alpha, Clamp::None);
         }
     }
 
     /// The scalar reference over one packed row pair of `format`, which the tests hold every
     /// kernel to.
-    pub(crate) fn scalar_row(
-        params: Blend,
-        format: ColorFormat,
-        src: &[u8],
-        dst: &[u8],
-        out: &mut [u8],
-    ) {
+    pub(crate) fn scalar_row(params: Blend, format: ColorFormat, src: &[u8], dst: &mut [u8]) {
         match format.sample_type {
-            SampleType::U8 => typed_row::<u8>(params, format, src, dst, out),
-            SampleType::U16 => typed_row::<u16>(params, format, src, dst, out),
-            SampleType::F32 => typed_row::<f32>(params, format, src, dst, out),
+            SampleType::U8 => typed_row::<u8>(params, format, src, dst),
+            SampleType::U16 => typed_row::<u16>(params, format, src, dst),
+            SampleType::F32 => typed_row::<f32>(params, format, src, dst),
         }
     }
 
-    fn typed_row<T: Sample>(
-        params: Blend,
-        format: ColorFormat,
-        src: &[u8],
-        dst: &[u8],
-        out: &mut [u8],
-    ) {
+    fn typed_row<T: Sample>(params: Blend, format: ColorFormat, src: &[u8], dst: &mut [u8]) {
         let channel_count = format.channel_count.count();
         let color_count = channel_count - usize::from(format.has_alpha());
         let src: &[T] = bytemuck::cast_slice(src);
-        let dst: &[T] = bytemuck::cast_slice(dst);
-        let out: &mut [T] = bytemuck::cast_slice_mut(out);
+        let dst: &mut [T] = bytemuck::cast_slice_mut(dst);
 
-        let inputs = src
+        for (src_px, dst_px) in src
             .chunks_exact(channel_count)
-            .zip(dst.chunks_exact(channel_count));
-        for ((src_px, dst_px), out_px) in inputs.zip(out.chunks_exact_mut(channel_count)) {
-            blend_pixel(params, src_px, dst_px, out_px, color_count);
+            .zip(dst.chunks_exact_mut(channel_count))
+        {
+            blend_pixel(params, src_px, dst_px, color_count);
         }
     }
 }

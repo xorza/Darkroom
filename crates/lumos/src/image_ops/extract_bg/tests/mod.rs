@@ -8,8 +8,8 @@ use crate::image_ops::stretch::{Stretch, StretchMethod};
 use crate::internals::assertions::assert_close;
 use crate::internals::images::mono_image;
 use crate::internals::images::rgb_image;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
+use common::Rng;
 use glam::USizeVec2;
 
 fn fill(size: USize2, f: impl Fn(usize, usize) -> f32) -> Vec<f32> {
@@ -91,14 +91,15 @@ fn subtract_removes_linear_gradients_per_channel() {
     }
 }
 
-/// Fills flagged `NO_DATA` take no part in the fit: the plane with its first tile column held at 0
-/// and flagged is fitted from the other tiles and comes out flat at the plane's mean exactly.
-/// Unflagged, the zeros tilt the model.
+/// Fills flagged `NO_DATA` take no part in the fit nor in the mean, and keep their value: the plane
+/// with its first tile column held at 0 and flagged comes out flat at the mean of columns 40 to 199,
+/// 0.5 + 239/2048 + 159/4096, exactly by either mode's subtraction and to a division's two
+/// roundings. Unflagged, the zeros tilt the model.
 #[test]
-fn subtract_fits_the_data_and_not_the_fills() {
+fn fills_are_left_out_of_the_fit_and_of_the_removal() {
     let size = USize2::new(200, 160);
     let tile = 40;
-    let plane = |fill_flagged: bool| {
+    let extracted = |mode: BgMode, fill_flagged: bool| {
         let mut img = mono_of(size, |x, y| if x < tile { 0.0 } else { dyadic_plane(x, y) });
         if fill_flagged {
             let fills: Vec<usize> = (0..size.pixel_count())
@@ -109,22 +110,32 @@ fn subtract_fits_the_data_and_not_the_fills() {
         ExtractBg {
             degree: 1,
             tile_size: tile,
+            mode,
             ..Default::default()
         }
         .apply(&mut img)
         .unwrap();
         img
     };
-    let data_flat = |img: &LinearImage| {
-        img.channel(0)
-            .pixels()
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| idx % size.width >= tile)
-            .all(|(_, &v)| v == dyadic_plane_mean(size))
+    let level = 0.5 + 239.0 / 2048.0 + 159.0 / 4096.0;
+    // The most a data pixel lies off the level, and whether every fill holds its 0.
+    let read = |img: &LinearImage| {
+        let pixels = img.channel(0).pixels().iter().enumerate();
+        let (mut off, mut kept) = (0.0f32, true);
+        for (idx, &value) in pixels {
+            if idx % size.width < tile {
+                kept &= value == 0.0;
+            } else {
+                off = off.max((value - level).abs());
+            }
+        }
+        (off, kept)
     };
-    assert!(data_flat(&plane(true)));
-    assert!(!data_flat(&plane(false)));
+    assert_eq!(read(&extracted(BgMode::Subtract, true)), (0.0, true));
+    let (off, kept) = read(&extracted(BgMode::Divide, true));
+    assert!(off <= 2.0 * f32::EPSILON * level, "{off}");
+    assert!(kept);
+    assert!(read(&extracted(BgMode::Subtract, false)).0 > 0.01);
 }
 
 /// A flat sky has no gradient to remove: `Subtract` leaves it exactly, lone star pixels included
@@ -340,11 +351,11 @@ fn a_nebula_is_no_part_of_the_background() {
         let (dx, dy) = (x as f64 - 300.0, y as f64 - 250.0);
         20.0 * SIGMA * (-(dx * dx + dy * dy) / (2.0 * 90.0 * 90.0)).libm_exp()
     };
-    let mut rng = TestRng::new(11);
+    let mut rng = Rng::seeded(11);
     let before: Vec<f32> = (0..size.pixel_count())
         .map(|idx| {
             let (x, y) = (idx % size.width, idx / size.width);
-            (gradient(x, y) + nebula(x, y)) as f32 + SIGMA as f32 * rng.next_gaussian_f32()
+            (gradient(x, y) + nebula(x, y)) as f32 + SIGMA as f32 * rng.standard_normal() as f32
         })
         .collect();
     for (degree, bound) in [(2, 0.05), (3, 0.12)] {
@@ -391,14 +402,19 @@ fn surface_evaluators_agree() {
         let magnitude: f64 = polynomial.coeffs.iter().map(|c| c.abs()).sum();
         let surface = Surface::new(&polynomial, size);
         let mut model = Buffer2::new_filled(size, 0.0f32);
-        surface.remove(&mut model, |_, m| m);
+        surface.remove(&mut model, None, |_, m| m);
 
-        let mut total = 0.0;
+        let mut fills = BitBuffer2::new_default(size);
+        fills.fill_from_predicate(|idx| idx % 5 == 2);
+        let (mut total, mut beside) = (0.0, 0.0);
         for y in 0..size.height {
             for x in 0..size.width {
                 let expected =
                     polynomial.at(norm(x as f64, size.width), norm(y as f64, size.height));
                 total += expected;
+                if !fills.get_at(USizeVec2::new(x, y)) {
+                    beside += expected;
+                }
                 let got = f64::from(model[(x, y)]);
                 let bound = 1e-12 * magnitude + f64::from(f32::EPSILON) / 2.0 * expected.abs();
                 assert!(
@@ -413,6 +429,8 @@ fn surface_evaluators_agree() {
             "degree {degree}: mean {} vs {average}",
             surface.mean()
         );
+        let average = beside / (size.pixel_count() - fills.count_ones()) as f64;
+        assert!((surface.mean_beside(&fills) - average).abs() <= 1e-12 * magnitude);
     }
 }
 
@@ -515,7 +533,7 @@ fn rank_deficient_sample_grid_is_reported_without_mutating_the_image() {
 #[test]
 fn auto_stretches_hit_their_target_after_gradient_removal() {
     let size = USize2::new(129, 129);
-    let mut rng = TestRng::new(7);
+    let mut rng = Rng::seeded(7);
     let sky: Vec<f32> = fill(size, |x, y| {
         let star = if (x % 31, y % 29) == (15, 14) {
             0.6
@@ -525,7 +543,7 @@ fn auto_stretches_hit_their_target_after_gradient_removal() {
         0.08 + 0.0004 * x as f32 + 0.0003 * y as f32 + star
     })
     .into_iter()
-    .map(|v| v + 0.002 * rng.next_gaussian_f32())
+    .map(|v| v + 0.002 * rng.standard_normal() as f32)
     .collect();
     for stretch in [Stretch::auto_asinh(), Stretch::auto_stf()] {
         let mut img = mono_image(size, sky.clone());

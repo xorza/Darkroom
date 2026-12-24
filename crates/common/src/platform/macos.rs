@@ -1,8 +1,12 @@
 //! macOS: the kernel's page counts, the memory installed and the process's footprint, no limit on a
-//! process's memory to read, a volume's capacity, no table of memory-backed mounts, and `open` for
-//! a URL.
+//! process's memory to read, a volume's capacity and file system, a sync to the disk's platter where
+//! one is offered, and `open` for a URL.
 
+use std::ffi::{CStr, CString};
+use std::fs::File;
 use std::mem::MaybeUninit;
+use std::os::fd::AsRawFd as _;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 use std::{io, process};
@@ -18,6 +22,35 @@ pub(super) const fn attach_parent_console() {}
 
 pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 'static) {
     unix::spawn_detached("open", [url], on_failure);
+}
+
+/// `F_FULLFSYNC`, which `File::sync_all` is here, and plain `fsync` where the file system has no
+/// such request, as Go's `File.Sync`
+/// ([source](https://github.com/golang/go/blob/master/src/internal/poll/fd_fsync_darwin.go)).
+/// Refused: `fsync` after any error, which would call a lost write a save.
+pub(super) fn sync(file: &File) -> io::Result<()> {
+    match file.sync_all() {
+        Err(error) if refuses_full_sync(&error) => {}
+        synced => return synced,
+    }
+    loop {
+        // SAFETY: the descriptor is `file`'s, open while it is borrowed.
+        if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+/// An SMB share answers `ENOTSUP`, a WebDAV one `ENOTTY`.
+fn refuses_full_sync(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::ENOTSUP | libc::ENOTTY | libc::EINVAL)
+    )
 }
 
 unsafe extern "C" {
@@ -133,9 +166,24 @@ pub(super) fn user_cache_root(var: &dyn Fn(&str) -> Option<PathBuf>) -> PathBuf 
     )
 }
 
-/// macOS has no tmpfs, and a RAM disk is a disk image it does not list as one.
-pub(super) const fn memory_backed(_path: &Path) -> Option<String> {
-    None
+/// `mount_tmpfs` makes the one such file system; a RAM disk is a disk image, which the system does
+/// not list as memory.
+pub(super) fn memory_backed(path: &Path) -> Option<String> {
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: the path is a live nul-terminated string, and `stats` a local the call fills.
+    let answer = unsafe { libc::statfs(path.as_ptr(), stats.as_mut_ptr()) };
+    if answer != 0 {
+        return None;
+    }
+    // SAFETY: `statfs` returned 0, so it filled `stats`.
+    let stats = unsafe { stats.assume_init() };
+    // SAFETY: the system nul-terminates `f_fstypename`.
+    memory_backed_type(unsafe { CStr::from_ptr(stats.f_fstypename.as_ptr()) })
+}
+
+fn memory_backed_type(name: &CStr) -> Option<String> {
+    (name == c"tmpfs").then(|| "tmpfs".to_owned())
 }
 
 #[cfg(feature = "internals")]
@@ -216,9 +264,34 @@ pub(crate) mod internals {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::path::PathBuf;
+    use std::io;
+    use std::path::{Path, PathBuf};
 
-    use crate::platform::UserCache;
+    use crate::platform::macos::{memory_backed_type, refuses_full_sync};
+    use crate::platform::{FileSystem, UserCache};
+
+    #[test]
+    fn only_a_refusal_of_the_request_falls_back_to_a_plain_sync() {
+        for (code, refuses) in [
+            (libc::ENOTSUP, true),
+            (libc::ENOTTY, true),
+            (libc::EINVAL, true),
+            (libc::EIO, false),
+            (libc::ENOSPC, false),
+            (libc::EACCES, false),
+        ] {
+            let error = io::Error::from_raw_os_error(code);
+            assert_eq!(refuses_full_sync(&error), refuses, "{error}");
+        }
+    }
+
+    #[test]
+    fn tmpfs_alone_is_memory() {
+        assert_eq!(memory_backed_type(c"tmpfs").as_deref(), Some("tmpfs"));
+        assert_eq!(memory_backed_type(c"apfs"), None);
+        assert_eq!(memory_backed_type(c"smbfs"), None);
+        assert_eq!(FileSystem::memory_backed(Path::new("/")), None);
+    }
 
     #[test]
     fn the_cache_follows_macos() {

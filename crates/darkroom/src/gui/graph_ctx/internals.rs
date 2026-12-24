@@ -86,7 +86,7 @@ impl GraphCtxFixture {
             shared,
             theme,
         } = self;
-        let app = AppCtx::new(theme, library, run_state, shared, RunMode::default());
+        let app = AppCtx::new(theme, library, run_state, shared, RunMode::default(), None);
         GraphCtx::of(DocCtx::new(app, open), graph, display)
     }
 }

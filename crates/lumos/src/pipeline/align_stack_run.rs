@@ -142,7 +142,7 @@ impl AlignStackRun<'_> {
         let slots = plan.width(LightShape::PREPARE);
         tracing::info!(
             lights = count,
-            budget_mb = budget.usable() / (1024 * 1024),
+            budget_mib = budget.usable() / (1024 * 1024),
             concurrency = slots,
             spilling = tier.spills(),
             "Preparing lights and detecting stars"
@@ -438,7 +438,7 @@ impl AlignStackRun<'_> {
         tracing::info!(
             lights = count,
             reference,
-            budget_mb = budget.usable() / (1024 * 1024),
+            budget_mib = budget.usable() / (1024 * 1024),
             concurrency = workers,
             spilling = tier.spills(),
             "Preparing, detecting and registering lights in one pass"

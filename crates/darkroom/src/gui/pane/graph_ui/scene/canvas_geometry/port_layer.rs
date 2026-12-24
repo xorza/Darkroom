@@ -12,7 +12,8 @@ use crate::gui::node_key::NodeKey;
 
 /// One key-domain's port snapshot, in two tiers by lifetime:
 ///
-/// - `live` is cleared and rebuilt every frame from last frame's responses.
+/// - `live` is cleared and rebuilt every frame from last frame's responses, and holds the glyphs of
+///   the nodes that recorded in it alone.
 /// - `offsets` (per-widget intra-node offset, `widget_rect.center - node_rect.min`) is kept across
 ///   frames and tab switches. An offset depends only on the node's content, not its position, so on
 ///   the frame after switching back to a graph's tab, where none of its widgets recorded, centers
@@ -27,14 +28,6 @@ pub(crate) struct PortLayer<K> {
     started_drag: Option<K>,
 }
 
-/// Where a node's body measured last frame, and where it sits this frame: the
-/// two ends a glyph's offset spans.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct NodePlace {
-    pub(super) layout_min: Vec2,
-    pub(super) pos: Vec2,
-}
-
 impl<K> Default for PortLayer<K> {
     fn default() -> Self {
         Self {
@@ -46,46 +39,24 @@ impl<K> Default for PortLayer<K> {
 }
 
 impl<K: NodeKey> PortLayer<K> {
-    /// Snapshots one widget's response `r` into `live`: refreshes the intra-node offset from this
-    /// frame's rects when both recorded, else falls back to the cached offset so a just-shown graph
-    /// still anchors. The center is the node's position plus the offset, so a moved node's glyph
-    /// tracks it.
-    pub(super) fn record(&mut self, key: K, r: Response, node: NodePlace) {
-        let fresh_offset = r.layout_rect.map(|rect| rect.center() - node.layout_min);
-        if let Some(offset) = fresh_offset {
-            self.offsets.insert(key, offset);
+    /// Snapshots one widget's response `r` into `live`, and its offset from `node_min`, the layout
+    /// corner its node had in the same frame, so any shared canvas-origin term cancels.
+    pub(super) fn record(&mut self, key: K, r: Response, node_min: Vec2) {
+        if let Some(rect) = r.layout_rect {
+            self.offsets.insert(key, rect.center() - node_min);
         }
-        let layout_center = fresh_offset
-            .or_else(|| self.offsets.get(&key).copied())
-            .map(|offset| node.pos + offset);
-        let info = PortInfo {
-            layout_center,
-            screen_rect: r.rect,
-            hovered: r.hovered(),
-            drag_started: r.left.drag.started(),
-            dragging: r.left.drag.started() || r.left.drag.delta().is_some(),
-        };
-        if info.drag_started && self.started_drag.is_none() {
+        let started = r.left.drag.started();
+        if started && self.started_drag.is_none() {
             self.started_drag = Some(key);
         }
-        self.live.insert(key, info);
-    }
-
-    /// Moves each center to its node's position in `view`, which a dragged node reaches in the
-    /// drain between the input stage and the record; interaction state stays as the input stage
-    /// read it.
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "each center moves on its own, so the order changes nothing"
-    )]
-    pub(super) fn reposition(&mut self, view: &GraphView) {
-        for (key, info) in &mut self.live {
-            if let (Some(offset), Some(placement)) =
-                (self.offsets.get(key), view.node_placements.get(&key.node()))
-            {
-                info.layout_center = Some(placement.pos + *offset);
-            }
-        }
+        self.live.insert(
+            key,
+            PortInfo {
+                screen_rect: r.rect,
+                hovered: r.hovered(),
+                dragging: started || r.left.drag.delta().is_some(),
+            },
+        );
     }
 
     /// Drop the offsets of every glyph on a node `keep` refuses; see
@@ -100,30 +71,13 @@ impl<K: NodeKey> PortLayer<K> {
         self.started_drag = None;
     }
 
-    /// The entry for a glyph whose node didn't record: its center from the persistent offset
-    /// against this frame's `node_pos`, and no interaction state; equivalent to [`Self::record`]
-    /// with a default response.
-    pub(super) fn replay(&mut self, key: K, node_pos: Vec2) {
-        let Some(offset) = self.offsets.get(&key).copied() else {
-            return;
-        };
-        self.live.insert(
-            key,
-            PortInfo {
-                layout_center: Some(node_pos + offset),
-                screen_rect: None,
-                hovered: false,
-                drag_started: false,
-                dragging: false,
-            },
-        );
-    }
-
-    /// Canvas-local pre-transform center, or `None` when the widget or its parent node hasn't
-    /// measured yet. `pub(crate)` for the port menu's "Add preview"
-    /// (`crate::gui::pane::graph_ui::node_ui::port_row`).
-    pub(crate) fn center(&self, key: K) -> Option<Vec2> {
-        self.live.get(&key)?.layout_center
+    /// The glyph's center in canvas-local pre-transform coords, its node placed as `view` has it:
+    /// for a node off screen too, so a wire leaving the viewport stays anchored to the port it runs
+    /// to. `None` when the glyph hasn't measured yet or `view` does not place its node. An offset
+    /// outlives its port's declaration, so the caller asks only for a port the node shows.
+    pub(crate) fn center(&self, view: &GraphView, key: K) -> Option<Vec2> {
+        let offset = *self.offsets.get(&key)?;
+        Some(view.node_placements.get(&key.node())?.pos + offset)
     }
 
     /// First key in `keys` whose widget contains `pointer` (screen coords), or `None`.
@@ -168,11 +122,6 @@ impl<K: NodeKey> PortLayer<K> {
 
 #[derive(Clone, Copy, Debug)]
 struct PortInfo {
-    /// Port-circle center in canvas-local (inner-canvas pre-transform) coords, computed as
-    /// `node.pos + port_offset_within_node` so a just-moved node's curves anchor on this frame's
-    /// port positions, not last frame's stale `response.layout_rect`. `None` when the port or its
-    /// node hasn't measured yet.
-    layout_center: Option<Vec2>,
     /// Post-transform/clip screen rect for pointer hit-test (snap), which bypasses palantir's
     /// drag-capture hover suppression by reading geometry directly.
     screen_rect: Option<Rect>,
@@ -180,9 +129,7 @@ struct PortInfo {
     /// `rebuild`, and forced on via `set_hovered` for an active drag's snap target, which
     /// palantir's drag-capture suppression hides.
     hovered: bool,
-    /// One-frame edge: a drag latched on this port this frame.
-    drag_started: bool,
-    /// Continuous: a drag is live on this port (`drag_delta` is `Some` or `drag_started` fired
-    /// this frame). Read on the start port to detect release.
+    /// Continuous: a drag is live on this port, the frame it started among them. Read on the start
+    /// port to detect release.
     dragging: bool,
 }

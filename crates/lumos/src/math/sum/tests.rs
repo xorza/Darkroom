@@ -1,9 +1,9 @@
 use common::Libm;
 use std::iter;
 
-use crate::internals::test_rng::TestRng;
 use crate::math::sum::simd::SumF32;
 use crate::math::sum::{mean_f32, scalar, sum_f32};
+use common::Rng;
 use simd::IsaTier;
 
 /// Lengths that straddle the one-vector gate and the vectors' remainders: under one vector,
@@ -85,9 +85,9 @@ fn exact_sum(values: &[f32]) -> f64 {
 /// accumulator would be off by `n·2⁻²⁴` relative and fail it.
 #[test]
 fn sum_f32_stays_within_reassociation_error_of_the_exact_sum() {
-    let mut rng = TestRng::new(17);
+    let mut rng = Rng::seeded(17);
     let values: Vec<f32> = (0..10_000)
-        .map(|i| (rng.next_f32() - 0.3) * 10f32.libm_powi(i % 20 - 10))
+        .map(|i| (rng.unit_f32() - 0.3) * 10f32.libm_powi(i % 20 - 10))
         .collect();
     let exact = exact_sum(&values);
     assert_ne!(

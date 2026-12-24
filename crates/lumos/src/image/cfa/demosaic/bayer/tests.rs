@@ -12,7 +12,7 @@ use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -168,8 +168,8 @@ fn constant_color_reconstructs_on_every_phase() {
 fn rcd_beyond_the_border_matches_a_larger_frame() {
     let large = USize2::new(300, 280);
     let offset = 16;
-    let mut rng = TestRng::new(7);
-    let samples = Buffer2::from_fn(large, |_| 0.1 + 0.8 * rng.next_f32());
+    let mut rng = Rng::seeded(7);
+    let samples = Buffer2::from_fn(large, |_| 0.1 + 0.8 * rng.unit_f32());
     let small = USize2::new(240, 236);
     let crop = Buffer2::from_fn(small, |at| samples[(at.x + offset, at.y + offset)]);
     for pattern in BayerPattern::ALL {
@@ -475,8 +475,8 @@ fn rcd_returns_a_flat_field_at_any_level() {
 #[test]
 fn rcd_is_odd() {
     let size = USize2::new(40, 32);
-    let mut rng = TestRng::new(11);
-    let data = Buffer2::from_fn(size, |_| 0.02 * (rng.next_f32() - 0.5));
+    let mut rng = Rng::seeded(11);
+    let data = Buffer2::from_fn(size, |_| 0.02 * (rng.unit_f32() - 0.5));
     let negated = Buffer2::new(size, data.iter().map(|&value| -value).collect());
     for pattern in BayerPattern::ALL {
         let planes = demosaic(&data, pattern);

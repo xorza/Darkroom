@@ -231,20 +231,29 @@ fn sextractor_sky(stats: &ClippedStats) -> f32 {
     }
 }
 
-/// The `k`-th of `count` ordinals picked from `0..candidates`: evenly spread and point-symmetric,
-/// `k` and `count − 1 − k` summing to `candidates − 1`. Over a tile in raster order that is the
-/// reflection through its centre, so the samples centre on it exactly. Starting from the first
-/// ordinal would put their centre half a spacing early and the sky off by that step of its
-/// gradient.
+/// The `k`-th of `count` ordinals picked from `0..candidates`: one in each equal stretch, and
+/// point-symmetric, `k` and `count − 1 − k` summing to `candidates − 1`. Over a tile in raster order
+/// that is the reflection through its centre, so the samples centre on it exactly and a gradient
+/// moves no sky.
 ///
-/// `count` is at most `candidates`, and even whenever `candidates` is, so no self-symmetric middle
-/// ordinal exists.
+/// The place within a stretch runs through the golden-ratio sequence, `k/φ mod 1`, which fills an
+/// interval as evenly as a sequence can at every length. A fixed place steps in phase with the rows:
+/// 1024 of a 1024 px tile would read two columns, and could take a star's disk for the sky.
+///
+/// `count` is at most `candidates`, and even whenever `candidates` is, so an odd count has a middle
+/// ordinal to take.
 const fn sample_ordinal(k: usize, count: usize, candidates: usize) -> usize {
-    if 2 * k < count {
-        ((2 * k + 1) * candidates - count) / (2 * count)
-    } else {
-        candidates - 1 - sample_ordinal(count - 1 - k, count, candidates)
+    if 2 * k + 1 == count {
+        return (candidates - 1) / 2;
     }
+    if 2 * k >= count {
+        return candidates - 1 - sample_ordinal(count - 1 - k, count, candidates);
+    }
+    let start = k * candidates / count;
+    let end = (k + 1) * candidates / count;
+    // 2³²/φ.
+    let fraction = (k as u64 * 2_654_435_769) & 0xffff_ffff;
+    start + ((fraction * (end - start) as u64) >> 32) as usize
 }
 
 /// How many of `candidates` pixels a tile samples: all up to [`MAX_TILE_SAMPLES`], which is even as

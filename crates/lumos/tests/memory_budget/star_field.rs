@@ -1,7 +1,7 @@
 //! [`StarField`]: one field of stars, exposed at a dither and written as FITS.
 
 use common::Libm;
-use std::f32::consts::{LN_2, TAU};
+use std::f32::consts::LN_2;
 use std::path::{Path, PathBuf};
 
 use common::Rng;
@@ -84,9 +84,6 @@ impl StarField {
 
     fn write(&self, path: &Path, idx: usize, layout: Layout) {
         let mut header = Header::new();
-        // The sky stands on zero signal: a cosmic-ray pass with no gain reads its photon noise off
-        // it, and a frame keeping an offset it does not state is refused.
-        header.set("LUMPED", "REMOVED").unwrap();
         if layout == Layout::Mosaic {
             header.set("BAYERPAT", "RGGB").unwrap();
         }
@@ -126,9 +123,7 @@ impl StarField {
             }
         }
         for sample in &mut pixels {
-            let (u, v) = (1.0 - rng.unit_f32(), rng.unit_f32());
-            // Box–Muller.
-            *sample += NOISE * (-2.0 * u.libm_ln()).sqrt() * (TAU * v).libm_cos();
+            *sample += NOISE * rng.standard_normal() as f32;
         }
         pixels
     }

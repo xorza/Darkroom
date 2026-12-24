@@ -47,8 +47,9 @@ cp ../../../darkroom/assets/icons/darkroom.icns "$APP/Contents/Resources/darkroo
 printf 'APPL????' >"$APP/Contents/PkgInfo" # type code + unset creator code
 ln -sfn "$BIN" "$APP/Contents/MacOS/darkroom"
 
-# Stamp the version Info.plist omits, from the binary, which also proves the symlink runs.
-VERSION=$("$APP/Contents/MacOS/darkroom" --version 2>/dev/null | awk 'NR==1{print $NF}')
+# Stamp the version Info.plist omits, from the binary, which also proves the symlink runs. One that
+# does not is a warning: the link follows the build output, which the next build replaces.
+VERSION=$("$APP/Contents/MacOS/darkroom" --version | awk 'NR==1{print $NF}') || VERSION=
 if [ -n "$VERSION" ]; then
   plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
@@ -78,8 +79,3 @@ else
     fi
   done
 fi
-
-# Without this the first double-click reads as the install having failed.
-echo "note: Finder routes projects here, but the app opens empty — the path"
-echo "      arrives as an Apple Event winit swallows (see Info.plist). Pass it"
-echo "      on the command line meanwhile."

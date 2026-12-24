@@ -51,10 +51,13 @@ fn batch_intent_accumulates_simple_flags() {
         WorkerMessage::RunNodes {
             program_ids: vec![program_id],
         },
+        WorkerMessage::RefreshNodes {
+            program_ids: vec![program_id, program_id],
+        },
         WorkerMessage::Sync { reply: reply_ack },
     ]);
 
-    assert!(matches!(intent.graph_state, Some(GraphOp::Clear)));
+    assert!(intent.cleared);
     assert!(matches!(intent.loop_request, Some(LoopCommand::Start)));
     assert!(intent.seeds.sinks);
     assert_eq!(intent.seeds.events, [event]);
@@ -63,6 +66,7 @@ fn batch_intent_accumulates_simple_flags() {
         [program_id],
         "duplicate node seeds union to one"
     );
+    assert_eq!(intent.refresh, [program_id]);
     assert_eq!(intent.evict_cache, [program_id]);
     assert_eq!(intent.flush_cache, [program_id]);
     assert_eq!(intent.syncs.len(), 1);
@@ -79,12 +83,13 @@ fn batch_intent_accumulates_simple_flags() {
     intent.push(WorkerMessage::StopEventLoop);
     assert!(!intent.is_empty(), "a loop command alone is work");
 
-    assert!(intent.graph_state.is_none());
+    assert!(!intent.cleared);
     assert!(matches!(intent.loop_request, Some(LoopCommand::Stop)));
     assert!(!intent.seeds.sinks);
     assert!(!intent.seeds.event_sources);
     assert!(intent.seeds.events.is_empty());
     assert!(intent.seeds.program_ids.is_empty());
+    assert!(intent.refresh.is_empty());
     assert!(intent.evict_cache.is_empty());
     assert!(intent.flush_cache.is_empty());
     assert!(intent.syncs.is_empty());
@@ -155,8 +160,8 @@ fn batch_intent_accumulates_unique_cache_nodes_in_order() {
     );
 }
 
-/// A node seed named before a graph op survives only if the program the op leaves holds it; one
-/// named after the op is kept as named, so an absent one still fails the run.
+/// A node seed or a refresh named before a graph op survives only if the program the op leaves holds
+/// it; one named after the op is kept as named, so an absent one still fails the run.
 #[test]
 fn batch_intent_graph_op_drops_node_seeds_its_program_lacks() {
     let kept = ProgramId::from(NodeId::from_u128(1));
@@ -171,24 +176,34 @@ fn batch_intent_graph_op_drops_node_seeds_its_program_lacks() {
         program_ids: vec![program_id],
     };
 
+    let refresh = |program_id| WorkerMessage::RefreshNodes {
+        program_ids: vec![program_id],
+    };
+
     // `deleted` was named against `both`; `without_deleted` replaced it.
     let intent = batch_intent([
         update(&both),
         run(kept),
         run(deleted),
+        refresh(kept),
+        refresh(deleted),
         update(&without_deleted),
         run(after),
+        refresh(after),
     ]);
     assert_eq!(intent.seeds.program_ids, [kept, after]);
+    assert_eq!(intent.refresh, [kept, after]);
 
     let intent = batch_intent([
         update(&both),
         run(kept),
+        refresh(kept),
+        WorkerMessage::RunSinks,
         WorkerMessage::Clear,
         update(&both),
     ]);
     assert!(
-        intent.seeds.program_ids.is_empty(),
+        intent.seeds.is_empty() && intent.refresh.is_empty(),
         "a Clear voids every seed before it, even one the next program holds"
     );
 }
@@ -219,8 +234,8 @@ fn batch_intent_graph_op_voids_the_events_fired_before_it() {
     );
 }
 
-/// A cancel voids every run a batch asks for, sinks, event sources, fired events and node
-/// seeds, and keeps everything that is no run.
+/// A cancel voids every run a batch asks for, sinks, event sources, fired events, node seeds and
+/// refreshes, and keeps everything that is no run.
 #[test]
 fn batch_intent_void_runs_keeps_what_is_no_run() {
     let program_id = ProgramId::from(NodeId::from_u128(1));
@@ -243,10 +258,12 @@ fn batch_intent_void_runs_keeps_what_is_no_run() {
         },
     ]);
     intent.seeds.event_sources = true;
+    intent.refresh.push(program_id);
 
     intent.void_runs();
     assert!(intent.seeds.is_empty());
-    assert!(matches!(intent.graph_state, Some(GraphOp::Clear)));
+    assert!(intent.refresh.is_empty());
+    assert!(intent.cleared);
     assert!(matches!(intent.loop_request, Some(LoopCommand::Start)));
     assert_eq!(intent.ram_headroom, Some(7));
     assert_eq!(intent.evict_cache, [program_id]);
@@ -261,28 +278,16 @@ fn batch_intent_last_write_wins_per_slot() {
     let update = |compiled: &Arc<CompiledGraph>| WorkerMessage::Update {
         compiled: Arc::clone(compiled),
     };
-    let replaced = |intent: &BatchIntent| match &intent.graph_state {
-        Some(GraphOp::Replace(compiled)) => Some(Arc::as_ptr(compiled)),
-        _ => None,
+    let state = |msgs: Vec<WorkerMessage>| {
+        let intent = batch_intent(msgs);
+        (intent.cleared, intent.install.as_ref().map(Arc::as_ptr))
     };
-
-    let intent = batch_intent([update(&first), update(&second)]);
-    assert_eq!(
-        replaced(&intent),
-        Some(Arc::as_ptr(&second)),
-        "Update then Update"
-    );
-    let intent = batch_intent([WorkerMessage::Clear, update(&first)]);
-    assert_eq!(
-        replaced(&intent),
-        Some(Arc::as_ptr(&first)),
-        "Clear then Update"
-    );
-    let intent = batch_intent([update(&first), WorkerMessage::Clear]);
-    assert!(
-        matches!(intent.graph_state, Some(GraphOp::Clear)),
-        "Update then Clear"
-    );
+    let clear = || WorkerMessage::Clear;
+    let [one, two] = [&first, &second].map(|compiled| Some(Arc::as_ptr(compiled)));
+    assert_eq!(state(vec![update(&first), update(&second)]), (false, two));
+    // A clear is a fact of its own, which an install after it does not hide.
+    assert_eq!(state(vec![clear(), update(&first)]), (true, one));
+    assert_eq!(state(vec![update(&first), clear()]), (true, None));
 
     let intent = batch_intent([WorkerMessage::StartEventLoop, WorkerMessage::StopEventLoop]);
     assert!(matches!(intent.loop_request, Some(LoopCommand::Stop)));
@@ -297,4 +302,23 @@ fn batch_intent_last_write_wins_per_slot() {
     assert!(!intent.is_empty(), "a headroom is work");
     intent.clear();
     assert!(intent.is_empty(), "a cleared batch forgets it");
+}
+
+/// A clear stops the loop of the program it drops, whatever start came before it and also where an
+/// install follows; a start after it is the next program's.
+#[test]
+fn batch_intent_clear_stops_the_loop_started_before_it() {
+    let update = || WorkerMessage::Update {
+        compiled: empty_compiled(),
+    };
+    let start = || WorkerMessage::StartEventLoop;
+    for (msgs, starts) in [
+        (vec![WorkerMessage::Clear, update()], false),
+        (vec![WorkerMessage::Clear, update(), start()], true),
+        (vec![start(), WorkerMessage::Clear, update()], false),
+    ] {
+        let request = batch_intent(msgs).loop_request;
+        assert_eq!(matches!(request, Some(LoopCommand::Start)), starts);
+        assert_eq!(matches!(request, Some(LoopCommand::Stop)), !starts);
+    }
 }

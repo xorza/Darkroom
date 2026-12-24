@@ -1,10 +1,10 @@
-//! [`RunEpoch`]: the count of the batches a worker has finished, which paces its event sources.
+//! [`RunEpoch`]: the count of the takes a worker has answered, which paces its event sources.
 
 use tokio::sync::watch;
 
-/// The batches a worker has finished. An event source fires, then waits for the count to move, so
-/// it fires at most once per batch however fast its stream yields. `watch`, as only the last count
-/// matters.
+/// The takes a worker has answered: a batch run, or a wake a cancel left nothing in. An event
+/// source fires, then waits for the count to move, so it fires at most once per take however fast
+/// its stream yields. `watch`, as only the last count matters.
 #[derive(Debug)]
 pub(crate) struct RunEpoch(watch::Sender<u64>);
 

@@ -65,7 +65,7 @@ impl GraphSet {
         };
         write(compound.decl.name.as_bytes());
         write(&encode(&compound.decl.description));
-        write(&encode(compound.decl.interface.ports()));
+        write(&encode(&compound.decl.interface));
         let graph = &compound.graph;
         for node in graph.iter() {
             write(&encode(&node.node_id));

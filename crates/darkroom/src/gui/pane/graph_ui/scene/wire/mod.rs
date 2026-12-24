@@ -3,6 +3,9 @@
 use glam::Vec2;
 use palantir::Rect;
 
+use crate::core::document::wire_key::WireKey;
+use crate::gui::graph_ctx::GraphCtx;
+
 /// Chords a wire is sampled into for a hit test: 16, cheap enough to redo every frame for every
 /// visible wire.
 pub(crate) const BEZIER_SAMPLES: usize = 16;
@@ -20,6 +23,27 @@ const MAX_HANDLE: f32 = 120.0;
 /// a big gap) yet ever more slowly, so it never sprawls out to the sides as a linear reach does.
 /// Tuned so a node-width backlink (~180px) reaches ~135px.
 const BACKREACH_GAIN: f32 = 10.0;
+
+/// Whether a wire is one the graph holds or a ghost, which paints broken into the ghost dash in
+/// its type's hue: a status and a type share a hue, never a form (`crates/darkroom/AGENTS.md`, "The
+/// look").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WireForm {
+    Live,
+    Ghost,
+}
+
+impl WireForm {
+    /// The form of `wire`, which the graph in view holds.
+    pub(crate) fn of(graph_ctx: GraphCtx<'_>, wire: WireKey) -> Self {
+        let wiring = graph_ctx.body().wiring();
+        let live = match wire {
+            WireKey::Data(wire) => wiring.binding(wire.input).is_some(),
+            WireKey::Event(subscription) => wiring.is_subscribed(subscription),
+        };
+        if live { Self::Live } else { Self::Ghost }
+    }
+}
 
 /// One wire's full cubic: the endpoints `p0` → `p3` plus the interior control points its handle
 /// rule placed, one rule for data and event wires alike, each leaving rightward and meeting its end

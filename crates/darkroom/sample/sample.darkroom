@@ -192,7 +192,7 @@
                         ((
                             node_id: ("1085106c-81f8-4cdc-a47b-94fc3ffd2b8f"),
                             port: 2,
-                        ), Const(Enum("Linear"))),
+                        ), Const(Enum("linear"))),
                         ((
                             node_id: ("1597eb8d-1700-4637-9d30-37da1b6d28d4"),
                             port: 1,
@@ -210,7 +210,7 @@
                         ((
                             node_id: ("1597eb8d-1700-4637-9d30-37da1b6d28d4"),
                             port: 3,
-                        ), Const(Enum("Normal"))),
+                        ), Const(Enum("normal"))),
                         ((
                             node_id: ("1597eb8d-1700-4637-9d30-37da1b6d28d4"),
                             port: 4,
@@ -218,7 +218,7 @@
                         ((
                             node_id: ("1597eb8d-1700-4637-9d30-37da1b6d28d4"),
                             port: 5,
-                        ), Const(Enum("Black"))),
+                        ), Const(Enum("black"))),
                         ((
                             node_id: ("3b60adfe-c8f3-4913-8de3-eef560a90417"),
                             port: 458834370,
@@ -240,7 +240,7 @@
                         ((
                             node_id: ("696af895-549c-44c9-9b92-5917e2dfbd9a"),
                             port: 2,
-                        ), Const(Enum("Linear"))),
+                        ), Const(Enum("linear"))),
                         ((
                             node_id: ("6b35d277-448c-4251-93e3-fd0ca81d492c"),
                             port: 1,
@@ -270,11 +270,11 @@
                         ((
                             node_id: ("88281733-0d48-4ecf-b97f-0519ebd03bc3"),
                             port: 2,
-                        ), Const(Enum("Linear"))),
+                        ), Const(Enum("linear"))),
                         ((
                             node_id: ("990c1378-f9da-4dbc-ab2e-3b29467853bd"),
                             port: 2,
-                        ), Const(Enum("Linear"))),
+                        ), Const(Enum("linear"))),
                         ((
                             node_id: ("a47d4036-480f-47fe-b367-432c2662c8c5"),
                             port: 3361973106,
@@ -292,7 +292,7 @@
                         ((
                             node_id: ("ae3e2593-782b-47a6-ab2e-feffa1cb6636"),
                             port: 2,
-                        ), Const(Enum("Linear"))),
+                        ), Const(Enum("linear"))),
                         ((
                             node_id: ("b6d15313-26a0-4631-81cd-4543bd27bbdb"),
                             port: 1,
@@ -303,7 +303,7 @@
                         ((
                             node_id: ("b6d15313-26a0-4631-81cd-4543bd27bbdb"),
                             port: 2,
-                        ), Const(Enum("Linear"))),
+                        ), Const(Enum("linear"))),
                         ((
                             node_id: ("c3b97484-121a-4c3e-8b83-6644eeb5f563"),
                             port: 1,
@@ -326,7 +326,7 @@
                         ((
                             node_id: ("ef3d267f-7460-490f-a885-3944c99a9fdb"),
                             port: 4,
-                        ), Const(Enum("Black"))),
+                        ), Const(Enum("black"))),
                         ((
                             node_id: ("f6f72b9b-3e13-4d8d-bcbb-bffad1eeaa4b"),
                             port: 1,
@@ -337,7 +337,7 @@
                         ((
                             node_id: ("f6f72b9b-3e13-4d8d-bcbb-bffad1eeaa4b"),
                             port: 2,
-                        ), Const(Enum("Linear"))),
+                        ), Const(Enum("linear"))),
                         ((
                             node_id: ("fcbce7ce-a04b-4b54-85fd-830e5b2fa22a"),
                             port: 1,
@@ -579,7 +579,7 @@
                                 ((
                                     node_id: ("a68a1c90-964c-46ae-ac17-b33ddef67633"),
                                     port: 2,
-                                ), Const(Enum("Linear"))),
+                                ), Const(Enum("linear"))),
                                 ((
                                     node_id: ("a87a9b1a-6aec-4171-b564-7321081d7f85"),
                                     port: 1,
@@ -612,7 +612,7 @@
                                 ((
                                     node_id: ("be4c4e76-dbb7-42e7-9367-17e5fb372a87"),
                                     port: 4,
-                                ), Const(Enum("Black"))),
+                                ), Const(Enum("black"))),
                             ],
                             subscriptions: [
                                 (
@@ -899,7 +899,10 @@
                 ),
                 through: None,
                 shared: false,
-                synced: Some(("533ae5398f21e0bdb4a29d583d3cd85f272d72392830cb7fbe99737750aade84")),
+                synced: Some((
+                    library: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                    local: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                )),
                 follows: true,
                 locked: true,
             ),
@@ -984,7 +987,7 @@
                         port: (
                             name: "Display",
                             data_type: Enum(("a2400ac8-e657-4a83-8382-ea9b36c15b0c")),
-                            default_value: Some(Enum("Linear")),
+                            default_value: Some(Enum("linear")),
                         ),
                     ),
                 ],
@@ -1016,7 +1019,7 @@
                         port: (
                             name: "Mode",
                             data_type: Enum(("54d531cf-d353-4e30-8ea7-8823a9b5305f")),
-                            default_value: Some(Enum("Normal")),
+                            default_value: Some(Enum("normal")),
                         ),
                     ),
                     (
@@ -1032,7 +1035,7 @@
                         port: (
                             name: "Clamp",
                             data_type: Enum(("3360655d-16af-47d8-a1bb-7ef0b3f0ddf9")),
-                            default_value: Some(Enum("Black")),
+                            default_value: Some(Enum("black")),
                         ),
                     ),
                 ],
@@ -1139,7 +1142,7 @@
                         port: (
                             name: "Clamp",
                             data_type: Enum(("3360655d-16af-47d8-a1bb-7ef0b3f0ddf9")),
-                            default_value: Some(Enum("Black")),
+                            default_value: Some(Enum("black")),
                         ),
                     ),
                 ],
@@ -1166,6 +1169,14 @@
                                 kind: ("5009fdc9-bc05-4fe1-acaf-8e13bce260bf"),
                                 mode: Open,
                             ),
+                            default_value: None,
+                        ),
+                    ),
+                    (
+                        id: 2,
+                        port: (
+                            name: "Full Scale",
+                            data_type: Float,
                             default_value: None,
                         ),
                     ),

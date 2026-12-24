@@ -45,6 +45,12 @@ impl BgRuntime {
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
         self.runtime.block_on(future)
     }
+
+    /// End without waiting for work that does not return: its thread runs until the process exits.
+    /// For a caller whose patience ran out; an ordinary drop joins.
+    pub fn abandon(self) {
+        self.runtime.shutdown_background();
+    }
 }
 
 #[cfg(test)]

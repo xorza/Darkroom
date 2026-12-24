@@ -15,7 +15,8 @@ use crate::core::document::compound_side::SideMarks;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::document::touched::Touched;
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::step::change::Change;
 use crate::core::edit::step::graph_step::GraphStep;
@@ -28,7 +29,7 @@ use crate::core::edit::step::set_interface::SetInterface;
 use crate::core::edit::step::set_node::{NodeEntry, SetNode};
 use crate::core::edit::step::set_node_name::SetNodeName;
 use crate::core::edit::step::set_node_property::{PropertyChange, SetNodeProperty};
-use crate::core::edit::step::set_positions::{Move, SetPositions};
+use crate::core::edit::step::set_poss::{Move, SetPoss};
 use crate::core::edit::step::set_selection::SetSelection;
 use crate::core::edit::step::set_side::SetSide;
 use crate::core::edit::step::set_subscription::SetSubscription;
@@ -42,8 +43,8 @@ const fn main(step: GraphStep) -> UndoStep {
     }
 }
 
-fn set_positions(node_id: NodeId, from: Vec2, to: Vec2) -> UndoStep {
-    main(GraphStep::Positions(SetPositions {
+fn set_poss(node_id: NodeId, from: Vec2, to: Vec2) -> UndoStep {
+    main(GraphStep::Poss(SetPoss {
         moves: vec![Move {
             item: ItemId::Node(node_id),
             pos: Change { from, to },
@@ -160,7 +161,7 @@ fn every_kind_answers_the_frame_questions() {
         ),
         (
             "move",
-            set_positions(node_id, Vec2::ZERO, Vec2::new(5.0, 5.0)),
+            set_poss(node_id, Vec2::ZERO, Vec2::new(5.0, 5.0)),
             (true, EditFacts::NONE),
         ),
         (
@@ -409,7 +410,7 @@ fn every_kind_answers_the_frame_questions() {
         };
         match step {
             GraphStep::Node(_) => 0,
-            GraphStep::Positions(_) => 1,
+            GraphStep::Poss(_) => 1,
             GraphStep::NodeName(_) => 2,
             GraphStep::Input(_) => 3,
             GraphStep::Selection(_) => 4,
@@ -448,7 +449,7 @@ fn a_held_gesture_absorbs_its_next_frame_in_place() {
         item: ItemId::Node(node_id),
         pos: Change { from, to },
     };
-    let mut open = main(GraphStep::Positions(SetPositions {
+    let mut open = main(GraphStep::Poss(SetPoss {
         moves: vec![
             mv(a, Vec2::ZERO, Vec2::new(10.0, 0.0)),
             mv(b, Vec2::ONE, Vec2::new(11.0, 1.0)),
@@ -456,16 +457,12 @@ fn a_held_gesture_absorbs_its_next_frame_in_place() {
     }));
     let elsewhere = UndoStep::Graph {
         graph: GraphId::Compound(CompoundId::from_u128(1)),
-        step: GraphStep::Positions(SetPositions {
+        step: GraphStep::Poss(SetPoss {
             moves: vec![mv(a, Vec2::new(10.0, 0.0), Vec2::new(25.0, 0.0))],
         }),
     };
     assert!(
-        open.absorbs(&set_positions(
-            a,
-            Vec2::new(10.0, 0.0),
-            Vec2::new(25.0, 0.0)
-        )),
+        open.absorbs(&set_poss(a, Vec2::new(10.0, 0.0), Vec2::new(25.0, 0.0))),
         "a frame of the same kind on the same graph"
     );
     assert!(
@@ -473,13 +470,9 @@ fn a_held_gesture_absorbs_its_next_frame_in_place() {
         "a frame on another graph is no frame of this gesture"
     );
     // `a` dragged on to 25; `b` vanished, so the frame no longer carries it.
-    open.absorb(&set_positions(
-        a,
-        Vec2::new(10.0, 0.0),
-        Vec2::new(25.0, 0.0),
-    ));
+    open.absorb(&set_poss(a, Vec2::new(10.0, 0.0), Vec2::new(25.0, 0.0)));
     let UndoStep::Graph {
-        step: GraphStep::Positions(folded),
+        step: GraphStep::Poss(folded),
         ..
     } = &open
     else {
@@ -504,7 +497,7 @@ fn a_held_gesture_absorbs_its_next_frame_in_place() {
 #[should_panic(expected = "a gesture cannot fold")]
 fn a_gesture_refuses_a_frame_of_another_kind() {
     let a = NodeId::unique();
-    let mut open = set_positions(a, Vec2::ZERO, Vec2::ONE);
+    let mut open = set_poss(a, Vec2::ZERO, Vec2::ONE);
     open.absorb(&main(GraphStep::Depth(SetDepth {
         node_id: a,
         z: Change { from: 0, to: 1 },

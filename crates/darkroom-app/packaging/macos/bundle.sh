@@ -57,14 +57,22 @@ cp "$BIN" "$APP/Contents/MacOS/darkroom"
 # The debug map's symbols are the last debug data in the binary.
 strip -S "$APP/Contents/MacOS/darkroom"
 
-# Stamp the version Info.plist omits, from the binary, which also proves the copy runs.
-VERSION=$("$APP/Contents/MacOS/darkroom" --version 2>/dev/null | awk 'NR==1{print $NF}')
-if [ -n "$VERSION" ]; then
-  plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
-  plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
-else
-  echo "warning: the built binary reported no version" >&2
-fi
+# The oldest system the plist states is the one the binary was linked for: on an older one than
+# that, dyld refuses it with a missing symbol where Finder would have said why.
+PLIST_MIN=$(plutil -extract LSMinimumSystemVersion raw -o - Info.plist)
+BIN_MIN=$(otool -l "$APP/Contents/MacOS/darkroom" |
+  awk '$2 == "LC_BUILD_VERSION" { build = 1 } build && $1 == "minos" { print $2; build = 0 }')
+[ "$BIN_MIN" = "$PLIST_MIN" ] || {
+  echo "error: the binary needs macOS ${BIN_MIN:-unknown} and Info.plist states $PLIST_MIN" >&2
+  exit 1
+}
+
+# Stamp the version Info.plist omits, from the binary, which also proves the copy runs: a bundle
+# that does not is no result.
+VERSION=$("$APP/Contents/MacOS/darkroom" --version | awk 'NR==1{print $NF}') || VERSION=
+[ -n "$VERSION" ] || { echo "error: the bundled binary does not run" >&2; exit 1; }
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
 
 # The signature covers Info.plist, so it follows the stamping. The linker's ad-hoc signature on
 # arm64 covers the executable alone; signing the bundle makes the plist and icon tamper-evident.
@@ -89,6 +97,6 @@ fi
 # Catches a plist that parses but says nothing usable, which Launch Services would reject.
 plutil -lint -s "$APP/Contents/Info.plist"
 
-echo "done: $APP ($(du -sh "$APP" | awk '{print $1}'), version ${VERSION:-unknown})"
+echo "done: $APP ($(du -sh "$APP" | awk '{print $1}'), version $VERSION)"
 [ -d "$BIN.dSYM" ] && echo "debug info: $BIN.dSYM"
 echo "$NOTE"

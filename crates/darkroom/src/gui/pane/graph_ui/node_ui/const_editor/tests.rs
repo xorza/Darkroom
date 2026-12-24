@@ -296,19 +296,16 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         h.frame(&mut record);
         (committed, fill)
     };
+    let set = |value| ConstEdit::Set(ConstValue::Float(value));
     // 0.25 of the field's 200 px, the harness's width, which the field fills.
     let (committed, fill) = commit(&mut h, &span, 0.25, "1.7");
-    assert_eq!(committed, [ConstValue::Float(1.0)]);
+    assert_eq!(committed, [set(1.0)]);
     assert_eq!(fill, Some(50.0));
     let (committed, _) = commit(&mut h, &span, 0.5, "-3");
-    assert_eq!(committed, [ConstValue::Float(0.0)]);
+    assert_eq!(committed, [set(0.0)]);
     let unbounded = ValueDomain::Float(FloatSpan::at_least(0.0));
     let (committed, fill) = commit(&mut h, &unbounded, 0.5, "7");
-    assert_eq!(
-        committed,
-        [ConstValue::Float(7.0)],
-        "no ceiling to hold it under"
-    );
+    assert_eq!(committed, [set(7.0)], "no ceiling to hold it under");
     assert_eq!(fill, None, "no far end to fill toward");
 
     // A scrub moves the fill while it is held, before the commit moves the document's value:
@@ -340,6 +337,69 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     assert_eq!(fill(&h), Some(100.0), "the fill follows the drag");
     h.release(palantir::PointerButton::Left);
     h.frame(&mut record);
+}
+
+/// An enum's dropdown reads its variants' labels, and a pick writes the variant's name.
+#[test]
+fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
+    use scenarium::{EnumId, EnumType, LibraryBuilder};
+
+    let theme = Theme::new(ColorScheme::Dark);
+    let protection = EnumId::from_u128(1);
+    let mut library = LibraryBuilder::default();
+    library.add_enum(
+        protection,
+        EnumType::new(
+            "Protection",
+            [
+                ("average_neutral", "Average Neutral"),
+                ("maximum_mask", "Maximum Mask"),
+            ],
+        ),
+    );
+    let library = library.build();
+    let id = WidgetId::from_hash("const_editor::enum");
+    let value = ConstValue::Enum("maximum_mask".to_owned());
+    let mut picked = Vec::new();
+    let mut h = Harness::builder(UVec2::new(300, 200)).mono().build();
+    let mut record = |ui: &mut Ui| {
+        let editor = ConstEditor {
+            field: Field {
+                theme: &theme.const_editor.rest,
+                id,
+            },
+            library: &library,
+            value: &value,
+            data_type: DataType::Enum(protection),
+            domain: &ValueDomain::Any,
+        };
+        // At its own height, so the list has room below it.
+        Panel::vstack().id_salt("column").show(ui, |ui| {
+            picked.extend(editor.show(ui));
+        });
+    };
+    h.frame(&mut record);
+    h.click(id);
+    h.frame(&mut record);
+    let shown = |h: &Harness, text: &str| h.widgets(Some(text)).len();
+    assert_eq!(
+        shown(&h, "Maximum Mask"),
+        2,
+        "on the button and in the list"
+    );
+    assert_eq!(shown(&h, "average_neutral"), 0);
+    let row = h.widgets(Some("Average Neutral"));
+    let [row] = row.as_slice() else {
+        panic!("one row reads Average Neutral: {row:?}");
+    };
+    h.click(row.id);
+    h.frame(&mut record);
+    assert_eq!(
+        picked,
+        [ConstEdit::Set(ConstValue::Enum(
+            "average_neutral".to_owned()
+        ))]
+    );
 }
 
 /// Every editor in a column takes the column's width so the boxes line up on both edges: a picker

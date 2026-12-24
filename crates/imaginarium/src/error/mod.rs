@@ -1,7 +1,8 @@
-use std::fmt;
+use std::{fmt, io};
 
 use common::USize2;
 use thiserror::Error;
+use zune_jpeg::errors::DecodeErrors;
 
 use crate::codec::raster_format::RasterFormat;
 use crate::color::color_format::{ColorFormat, SampleType};
@@ -20,6 +21,31 @@ pub enum DescError {
     PlaneSize { expected: USize2, got: USize2 },
     #[error("{size} pixels of {pixel_byte_len} bytes overflow usize")]
     TooLarge { size: USize2, pixel_byte_len: usize },
+}
+
+impl DescError {
+    /// `Ok` for a size of at least one pixel whose pixels of `pixel_byte_len` bytes a `usize`
+    /// counts, else the first rule broken.
+    pub(crate) const fn check_size(size: USize2, pixel_byte_len: usize) -> Result<(), Self> {
+        let USize2 { width, height } = size;
+        if width == 0 {
+            return Err(Self::ZeroWidth);
+        }
+        if height == 0 {
+            return Err(Self::ZeroHeight);
+        }
+        let byte_len = match width.checked_mul(height) {
+            Some(pixel_count) => pixel_count.checked_mul(pixel_byte_len),
+            None => None,
+        };
+        match byte_len {
+            Some(_) => Ok(()),
+            None => Err(Self::TooLarge {
+                size,
+                pixel_byte_len,
+            }),
+        }
+    }
 }
 
 /// Bytes that are not the pixels of the descriptor they came with.
@@ -50,8 +76,14 @@ pub enum PlanesError {
 pub enum CodecError {
     #[error("PNG or JPEG codec error")]
     Image(#[from] image::ImageError),
+    /// A JPEG that does not decode, one cut short included.
+    #[error("JPEG decoder error")]
+    Jpeg(#[from] DecodeErrors),
     #[error("TIFF codec error")]
     Tiff(#[from] tiff::TiffError),
+    /// The last of the encoded bytes; a write that fails earlier is in the codec's own error.
+    #[error("the encoded image does not write")]
+    Write(#[source] io::Error),
     #[error("unsupported color type {0:?}")]
     ImageColor(image::ColorType),
     #[error("unsupported TIFF color type {0:?}")]

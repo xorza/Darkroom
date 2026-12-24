@@ -161,7 +161,6 @@ pub(super) struct HeldReference {
     frame: NewFrame<LinearImage>,
     place: Place,
     admitted: Admitted,
-    /// `None` where its stars are narrower than a pixel too.
     median_fwhm: Option<f32>,
     detection: DetectionDiagnostics,
     calibration: Option<CalibrationOutcome>,
@@ -216,7 +215,7 @@ impl HeldReference {
             on_anchor,
         } = reference;
         let image = &held.image;
-        let mut median_fwhm = detection.median_fwhm.filter(|&fwhm| fwhm > 0.0);
+        let mut median_fwhm = detection.median_fwhm;
         let mut photometry = median_fwhm
             .filter(|_| photometry)
             .map(|fwhm| StarPhotometry::measure(image, &admitted.stats, &stars, fwhm));

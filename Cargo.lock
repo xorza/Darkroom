@@ -669,7 +669,6 @@ dependencies = [
  "imaginarium",
  "lens",
  "libraw",
- "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -1167,8 +1166,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash 0.2.0",
- "serde",
- "serde_core",
 ]
 
 [[package]]
@@ -1242,8 +1239,8 @@ dependencies = [
  "simd",
  "thiserror 2.0.21",
  "tiff",
- "tokio",
  "wgpu",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1427,7 +1424,6 @@ dependencies = [
  "glam",
  "imaginarium",
  "lumos",
- "notify",
  "scenarium",
  "serde",
  "thiserror 2.0.21",
@@ -1540,7 +1536,6 @@ dependencies = [
  "criterion",
  "fits-well",
  "glam",
- "image",
  "imaginarium",
  "libraw",
  "nalgebra",

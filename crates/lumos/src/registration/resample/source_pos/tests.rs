@@ -50,21 +50,24 @@ fn the_fraction_is_split_before_it_is_narrowed() {
     assert!((f64::from(narrowed_first) - 0.123).abs() > 4e-5);
 }
 
-/// The rim on either side snaps to the edge pixel's centre; the interior is untouched.
+/// The nearest pixel, a half rounding up: on 2 × 2 pixels, (0.4, 0.4) is pixel 0, (1.4, 0.4) is 1,
+/// (0.4, 1.4) is 2, and (0.5, 0) rounds up to 1. In the rim past the outer centres it holds to the
+/// edge pixel: (1.45, −0.45) is 1 and (−0.25, 1) is 2, and so are the footprint's own corners.
 #[test]
-fn clamping_holds_positions_to_pixel_centres() {
-    let clamp = |x, y| {
-        SourcePos::within(DVec2::new(x, y), SIZE)
-            .unwrap()
-            .clamped_to_centers(SIZE)
-    };
-    let at = |cell_x, fx, cell_y, fy| SourcePos {
-        cell_x,
-        cell_y,
-        fx,
-        fy,
-    };
-    assert_eq!(clamp(-0.25, 9.0 - 4.0), at(0, 0.0, 5, 0.0));
-    assert_eq!(clamp(9.25, 0.5), at(9, 0.0, 0, 0.5));
-    assert_eq!(clamp(4.5, 2.25), at(4, 0.5, 2, 0.25));
+fn nearest_rounds_a_half_up() {
+    let size = USize2::new(2, 2);
+    for (x, y, expected) in [
+        (0.4, 0.4, 0),
+        (1.4, 0.4, 1),
+        (0.4, 1.4, 2),
+        (1.4, 1.4, 3),
+        (0.5, 0.0, 1),
+        (1.45, -0.45, 1),
+        (-0.25, 1.0, 2),
+        (-0.5, -0.5, 0),
+        (1.5, 1.5, 3),
+    ] {
+        let pos = SourcePos::within(DVec2::new(x, y), size).unwrap();
+        assert_eq!(pos.nearest_idx(size), expected, "({x}, {y})");
+    }
 }

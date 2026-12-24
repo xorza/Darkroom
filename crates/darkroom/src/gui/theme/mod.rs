@@ -170,7 +170,7 @@ impl Theme {
             ExecStatus::None | ExecStatus::Skipped => self.ink.muted,
             ExecStatus::Cached => self.status.info,
             ExecStatus::Executed(_) => self.status.success,
-            ExecStatus::Running(_) => self.status.busy,
+            ExecStatus::Running { .. } => self.status.busy,
             ExecStatus::MissingInputs(_) => self.status.warning,
             ExecStatus::Errored(_) => self.status.error,
         }
@@ -185,7 +185,7 @@ impl Theme {
             | ExecStatus::Cached
             | ExecStatus::Executed(_)
             | ExecStatus::Skipped => None,
-            ExecStatus::Running(_) => Some(self.status.busy),
+            ExecStatus::Running { .. } => Some(self.status.busy),
             ExecStatus::MissingInputs(_) => Some(self.status.warning),
             ExecStatus::Errored(_) => Some(self.status.error),
         }

@@ -26,8 +26,9 @@ register. imaginarium and lumos build their kernels on it.
   ([Rust](https://doc.rust-lang.org/std/primitive.f32.html) leaves it non-deterministic).
   Refused: rewriting each NaN, a cost per op for bits no reader takes as a value.
 - **A gather never reads outside its table**: a lane outside it reads zero.
-- **A row's last partial group runs the kernel's own step**, overlapping the group before, or
-  padded in a row shorter than a group, through a scratch group. Refused: the scalar reference
+- **A row's last partial group runs the kernel's own step**, through a scratch group: overlapping
+  the group before, or padded in a row shorter than a group and in one stepped in place, where the
+  overlap would be stepped twice. Refused: the scalar reference
   for the tail, slow on short rows; the overlapping group stored in place, which waits on the
   earlier store.
 - **A kernel calls an op in place and names its vectors**: a closure cannot carry

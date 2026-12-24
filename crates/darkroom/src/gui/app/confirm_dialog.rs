@@ -1,0 +1,306 @@
+//! [`ConfirmDialog`]: the frame every dialog over the document records in, a message band over a
+//! footer of buttons, and the rule that ends it.
+
+use std::fmt::{self, Debug, Formatter};
+
+use palantir::{
+    Button, Configure, InternedStr, Modal, OverlayClose, Panel, SizeSpec, Spacing, Text, TextWrap,
+    Ui, VAlign, WidgetId,
+};
+
+use crate::gui::theme::Theme;
+use crate::gui::widgets::support;
+
+/// A dialog that asks one question. The message follows macOS alerts.
+pub(super) struct ConfirmDialog<'a, T> {
+    /// Keys every widget id of the dialog.
+    pub(super) name: &'static str,
+    pub(super) title: InternedStr,
+    pub(super) note: &'a str,
+    /// What Esc and a press outside answer.
+    pub(super) dismissed: T,
+    /// Left to right; the last is the default: it wears the accent and holds focus on opening, so
+    /// Return answers it. Never one that destroys what the person did not ask to lose.
+    pub(super) buttons: &'a [DialogButton<T>],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DialogButton<T> {
+    pub(super) wid: WidgetId,
+    pub(super) label: &'static str,
+    pub(super) answer: T,
+}
+
+impl<T> Debug for ConfirmDialog<'_, T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfirmDialog")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: Copy> ConfirmDialog<'_, T> {
+    /// Record the dialog over the current frame, `body` under the note and `leading` at the
+    /// footer's left, and hand back the answer given this frame; `None` while it stays up.
+    ///
+    /// # Panics
+    /// If it has no button.
+    pub(super) fn show(
+        self,
+        ui: &mut Ui,
+        theme: &Theme,
+        body: impl FnOnce(&mut Ui),
+        leading: impl FnOnce(&mut Ui),
+    ) -> Option<T> {
+        let Self {
+            name,
+            title,
+            note,
+            dismissed,
+            buttons,
+        } = self;
+        let default = buttons.last().expect("a dialog has a button").wid;
+        let inset = theme.space.xl;
+        let measure = (title_measure(theme), f32::INFINITY);
+        let mut answer = None;
+        // The bands seat flush inside the panel's border, which the layout insets them by; each
+        // pads its own content.
+        let resp = Modal::new()
+            .id(part_wid(name, "modal"))
+            .padding(Spacing::ZERO)
+            .show(ui, |ui| {
+                Panel::vstack()
+                    .id(part_wid(name, "message"))
+                    .size(SizeSpec::FILL_W)
+                    .padding(Spacing::all(inset))
+                    .gap(theme.space.sm)
+                    .show(ui, |ui| {
+                        Text::new(title)
+                            .id(part_wid(name, "title"))
+                            .style(&support::title_text(ui, theme))
+                            .text_wrap(TextWrap::Wrap)
+                            .max_size(measure)
+                            .show(ui);
+                        Text::new(note)
+                            .id(part_wid(name, "note"))
+                            .style(&support::muted_text(ui, theme, theme.font.body))
+                            .text_wrap(TextWrap::Wrap)
+                            .max_size(measure)
+                            .show(ui);
+                        body(ui);
+                    });
+                Panel::hstack()
+                    .id(part_wid(name, "footer"))
+                    .size(SizeSpec::FILL_W)
+                    .padding(Spacing::xy(inset, theme.space.lg))
+                    .gap(theme.space.sm)
+                    .child_align(VAlign::Center)
+                    .chrome(theme.footer_chrome(theme.float_inner_radius()))
+                    .show(ui, |ui| {
+                        leading(ui);
+                        support::hspacer(ui, "confirm_dialog_spacer");
+                        for button in buttons {
+                            let mut shown = Button::new().id(button.wid).label(button.label);
+                            if button.wid == default {
+                                shown = shown.style(&theme.primary_button);
+                            }
+                            if shown.show(ui).left.clicked() {
+                                answer = Some(button.answer);
+                            }
+                        }
+                    });
+            });
+        if resp.opened {
+            ui.set_focus(default);
+        }
+        if resp.close == Some(OverlayClose::Dismissed) {
+            answer = Some(dismissed);
+        }
+        // An answer ends the dialog, so its input goes back now, not a frame late.
+        if answer.is_some() {
+            ui.withdraw_input_scope(resp.id);
+        }
+        answer
+    }
+}
+
+/// The id of `part` ("modal", "message", "footer", "title", "note") of the dialog `name`.
+pub(super) fn part_wid(name: &'static str, part: &'static str) -> WidgetId {
+    WidgetId::from_hash(("darkroom.dialog", name, part))
+}
+
+/// The title's and the note's measure: about 60 characters at the title size, 30 of its ems,
+/// inside the 45 to 75 a line of reading text holds (Bringhurst, *The Elements of Typographic
+/// Style*, 2.1.2), so a long name wraps rather than widening the dialog. The band has no such
+/// bound, as a list of paths under the note takes the width it needs.
+fn title_measure(theme: &Theme) -> f32 {
+    30.0 * theme.font.title
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{UVec2, Vec2};
+    use palantir::{Checkbox, Chrome, ColorScheme, Configure as _, Corners, Harness, Key, Rect};
+    use palantir::{Ui, WidgetId};
+
+    use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid, title_measure};
+    use crate::gui::theme::Theme;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Answer {
+        Discard,
+        Cancel,
+        Save,
+    }
+
+    const NAME: &str = "test";
+
+    fn wid(part: &'static str) -> WidgetId {
+        WidgetId::from_hash(("test.confirm", part))
+    }
+
+    fn show(ui: &mut Ui, theme: &Theme, title: &str) -> Option<Answer> {
+        let title = ui.intern(title);
+        let button = |part, label, answer| DialogButton {
+            wid: wid(part),
+            label,
+            answer,
+        };
+        ConfirmDialog {
+            name: NAME,
+            title,
+            note: "Your changes will be lost if you don't save them.",
+            dismissed: Answer::Cancel,
+            buttons: &[
+                button("discard", "Don't Save", Answer::Discard),
+                button("cancel", "Cancel", Answer::Cancel),
+                button("save", "Save", Answer::Save),
+            ],
+        }
+        .show(
+            ui,
+            theme,
+            |_| {},
+            |ui| {
+                Checkbox::new(&mut false)
+                    .id(wid("leading"))
+                    .label("Don't ask again")
+                    .show(ui);
+            },
+        )
+    }
+
+    /// The message and the footer band under it seat flush inside the panel's 1 px hairline, the
+    /// footer rounded at the float radius less that hairline, 10 − 1 = 9. The note sits a `sm`
+    /// under the title, the leading control starts the footer where the title starts the message,
+    /// one `xl` in, and the buttons end it one `xl` from the right, an `lg` under its top, in the
+    /// order given, the last in the accent, all centered on one line. A long title wraps inside
+    /// its measure; Return picks the last button, and Esc the dismissed answer.
+    #[test]
+    fn the_last_button_ends_the_footer_in_the_accent_and_return_picks_it() {
+        let theme = Theme::new(ColorScheme::Dark);
+        let mut h = Harness::new(UVec2::new(1200, 800));
+        let long = "Save changes to “a file name long enough to run well past the title's \
+                    measure.darkroom” before quitting?";
+        let answer = |h: &mut Harness| h.frame_value(|ui| show(ui, &theme, long));
+        assert_eq!(answer(&mut h), None);
+        assert_eq!(answer(&mut h), None);
+        let rect = |wid: WidgetId| h.rect(wid).expect("recorded");
+        let [
+            panel,
+            message,
+            footer,
+            title,
+            note,
+            leading,
+            discard,
+            cancel,
+            save,
+        ] = [
+            part_wid(NAME, "modal").with("panel"),
+            part_wid(NAME, "message"),
+            part_wid(NAME, "footer"),
+            part_wid(NAME, "title"),
+            part_wid(NAME, "note"),
+            wid("leading"),
+            wid("discard"),
+            wid("cancel"),
+            wid("save"),
+        ]
+        .map(rect);
+        let inset = theme.space.xl;
+
+        let edge = theme.stroke.hairline;
+        assert_eq!(edge, 1.0);
+        assert_eq!(theme.palantir.modal.panel.paint.border.width, edge);
+        assert_eq!(
+            message.min,
+            panel.min + Vec2::splat(edge),
+            "flush at the top"
+        );
+        assert_eq!(
+            footer.min.y,
+            message.max().y,
+            "the footer closes the message"
+        );
+        assert_eq!(footer.min.x, message.min.x);
+        assert_eq!(footer.size.w, message.size.w);
+        assert_eq!(
+            footer.max(),
+            panel.max() - Vec2::splat(edge),
+            "flush at the bottom"
+        );
+        assert_eq!(
+            theme.footer_chrome(theme.float_inner_radius()),
+            Chrome::rounded(theme.colors.surround_bg, Corners::new(0.0, 0.0, 9.0, 9.0))
+        );
+
+        assert_eq!(title.min, message.min + Vec2::splat(inset));
+        assert_eq!(note.min.x, title.min.x);
+        assert_eq!(note.min.y, title.max().y + theme.space.sm);
+        assert_eq!(message.max().y, note.max().y + inset);
+        assert_eq!(
+            leading.min.x, title.min.x,
+            "the footer's content lines up with the title"
+        );
+        assert!(leading.max().x < discard.min.x);
+        assert!(discard.max().x < cancel.min.x);
+        assert!(cancel.max().x < save.min.x);
+        assert_eq!(save.max().x, footer.max().x - inset);
+        assert_eq!(save.min.y, footer.min.y + theme.space.lg);
+        assert_eq!(save.max().y, footer.max().y - theme.space.lg);
+        let mid = |r: Rect| r.min.y + r.size.h / 2.0;
+        for (slot, r) in [
+            ("leading", leading),
+            ("don't save", discard),
+            ("cancel", cancel),
+        ] {
+            assert_eq!(mid(r), mid(save), "{slot} centers on the row");
+        }
+
+        let measure = title_measure(&theme) + 2.0 * inset;
+        assert!(message.size.w <= measure, "{}", message.size.w);
+        let line = theme
+            .palantir
+            .text
+            .with_font_size(theme.font.title)
+            .line_height();
+        assert!(
+            title.size.h >= 2.0 * line,
+            "the title wraps: {}",
+            title.size.h
+        );
+        assert_eq!(
+            theme.primary_button.unselected.normal.chrome.paint.fill,
+            theme.colors.accent.into()
+        );
+        h.key(Key::Enter);
+        assert_eq!(answer(&mut h), Some(Answer::Save));
+
+        let mut h = Harness::new(UVec2::new(1200, 800));
+        assert_eq!(answer(&mut h), None);
+        assert_eq!(answer(&mut h), None);
+        h.key(Key::Escape);
+        assert_eq!(answer(&mut h), Some(Answer::Cancel));
+    }
+}

@@ -141,8 +141,8 @@ impl MappedFile {
 pub struct SystemMemory;
 
 impl SystemMemory {
-    /// The memory this process can allocate now. Read once per run, against a decision every stage
-    /// keeps.
+    /// The memory this process can allocate now: the host's free memory, or what the system still
+    /// lets a process commit when that is less, as on Windows with a small page file.
     ///
     /// # Panics
     ///
@@ -202,13 +202,13 @@ pub struct FileSystem;
 
 impl FileSystem {
     /// The type of the memory-backed file system `path` lies on (tmpfs, ramfs), where writing
-    /// spends RAM; `None` on a disk, or where the system has no mount table, as macOS and
-    /// Windows.
+    /// spends RAM; `None` on a disk, on a RAM disk made as a disk image, and on Windows, which
+    /// lists none.
     #[cfg_attr(
-        not(target_os = "linux"),
+        windows,
         expect(
             clippy::missing_const_for_fn,
-            reason = "const where there is no table to read, not on Linux"
+            reason = "const where no such file system is listed, on Windows alone"
         )
     )]
     pub fn memory_backed(path: &Path) -> Option<String> {
@@ -263,6 +263,14 @@ pub(crate) fn attach_parent_console() {
     os::attach_parent_console();
 }
 
+/// `file` on its disk, as far as the file system it lies on offers.
+pub(crate) fn sync(file: &File) -> io::Result<()> {
+    os::sync(file)
+}
+
+/// The renames in `parent` on their disk, as far as the system offers: the published file is in
+/// place already, so a folder that cannot be opened or synced is no failed save. An error of the
+/// disk itself stays one.
 #[cfg_attr(
     not(unix),
     expect(
@@ -359,8 +367,8 @@ pub(crate) mod internals {
     }
 
     impl ScratchFile {
-        /// Whether a scratch file keeps its name in its directory while open: not on Unix, which
-        /// unlinks it at creation, nor on Windows, which deletes it as its last handle closes.
+        /// Whether a scratch file keeps its name in its directory while open: on Windows, which
+        /// deletes it as its last handle closes; not on Unix, which unlinks it at creation.
         pub const KEEPS_NAME: bool = files::internals::SCRATCH_KEEPS_NAME;
     }
 

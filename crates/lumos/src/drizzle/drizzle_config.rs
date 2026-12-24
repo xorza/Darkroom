@@ -109,8 +109,7 @@ impl DrizzleConfig {
     /// Each photosite deposits into the output channel of its color alone, so an output pixel no
     /// photosite of a color reached holds the fill in that channel. That takes many well-dithered
     /// frames; a few undithered frames are better demosaiced and stacked. The stack by `pass` is of
-    /// the frames demosaiced. Register them on [`CfaImage::green_proxy`], which interpolates
-    /// nothing but the green the stars are measured on.
+    /// the frames demosaiced. Register the frames demosaiced, as the pipeline does.
     ///
     /// A RAW file is decoded as it stands: the drizzle calibrates nothing. Calibrate the frames
     /// first, and drizzle the calibrated mosaics, through [`Self::drizzle_cfa_images`] or as FITS

@@ -13,7 +13,8 @@ pub(crate) mod status_bar;
 use std::collections::{BTreeMap, HashMap};
 
 use palantir::{
-    Chrome, Configure, DockOperation, DockView, Panel, SizeSpec, TabOverflow, Ui, VAlign, WidgetId,
+    Chrome, Configure, DockOperation, DockView, Panel, Size, SizeSpec, TabOverflow, Ui, VAlign,
+    WidgetId,
 };
 use scenarium::GraphId;
 
@@ -27,6 +28,7 @@ use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::dock_panes::DockPanes;
 use crate::gui::pane::graph_ui::GraphUi;
+use crate::gui::pane::graph_ui::canvas_input::EscapeScope;
 use crate::gui::pane::image_viewer::ImageViewer;
 
 /// Smallest a dock pane can be squeezed on its split axis, in logical px.
@@ -46,6 +48,8 @@ pub(crate) struct MainWindow {
     /// One image-viewer navigation state per rendered viewer tab ([`TabRef::Viewer`]), keyed by
     /// what the tab shows; the following viewer's is made anew when its preview changes.
     pub(crate) image_viewers: HashMap<ViewTarget, ImageViewer>,
+    /// The window's logical size at the last record pass; see [`Self::record`].
+    recorded_size: Option<Size>,
     /// Kept so the navigation scan and the record reuse one buffer.
     dock_ops: Vec<DockOperation<TabRef>>,
 }
@@ -79,21 +83,23 @@ impl MainWindow {
     /// has no cached geometry to draw its first frame from.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>) {
         let display = ui.display();
+        let layout = &stage.ctx.document().layout;
+        let shown = || layout.active_tabs().filter_map(TabRef::graph);
+        // Once for the window, ahead of the panes, so that one Esc acts once.
+        let escape = EscapeScope::over(
+            shown()
+                .filter_map(|graph| self.graph_panes.get(&graph))
+                .map(|pane| &pane.gestures),
+        );
         // Reached from `active_tabs`, so a pane is showing the graph by construction. No other
         // kind derives a document mutation from input: preferences edits go through their own
         // widgets, and a viewer only navigates its own texture.
-        for graph in stage
-            .ctx
-            .document()
-            .layout
-            .active_tabs()
-            .filter_map(TabRef::graph)
-        {
+        for graph in shown() {
             let ctx = GraphCtx::of(stage.ctx, graph, display);
             self.graph_panes
                 .entry(graph)
                 .or_default()
-                .input(ui, &mut stage.with(ctx));
+                .input(ui, escape, &mut stage.with(ctx));
         }
     }
 
@@ -128,10 +134,23 @@ impl MainWindow {
             status,
         } = parts;
         let ctx = stage.ctx;
+        // A pane reads its size off the last arranged pass, so a pass at a new window size draws
+        // for the old one: record again. A live resize pays two passes a frame. The size alone, not
+        // the whole `Display`, whose refresh rate moves nothing. Refused: culling by the window's
+        // surface, which leaves the canvas's dots, its header and an image viewer's fit stale.
+        let size = ui.display().logical_size();
+        if self
+            .recorded_size
+            .replace(size)
+            .is_some_and(|last| last != size)
+        {
+            stage.out.owe_relayout();
+        }
         let fill = ctx.theme().colors.surround_bg;
         let Self {
             graph_panes,
             image_viewers,
+            recorded_size: _,
             dock_ops,
         } = self;
         Panel::vstack().size(SizeSpec::FILL).show(ui, |ui| {

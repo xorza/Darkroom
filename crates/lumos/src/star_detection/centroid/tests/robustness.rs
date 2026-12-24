@@ -198,7 +198,7 @@ fn a_clipped_star_is_centred_on_its_plateau() {
                         .measure(&region, &MeasurementConfig::default(), fwhm)
                         .unwrap_or_else(|| panic!("{profile:?} out to {clipped_out_to}: no star"));
                     assert!(star.saturated);
-                    assert_eq!(star.pos_sigma, 0.05);
+                    assert_eq!(star.pos_sigma, ClippedCentre::SIGMA);
                     (star.pos - truth.as_vec2().as_dvec2()).length_squared() / 2.0
                 })
                 .collect();

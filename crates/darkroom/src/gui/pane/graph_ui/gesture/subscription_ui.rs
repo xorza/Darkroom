@@ -72,6 +72,11 @@ impl SubscriptionUi {
         self.state.as_ref().is_some()
     }
 
+    /// The node whose glyph holds the drag.
+    pub(crate) fn held_node(&self) -> Option<NodeId> {
+        self.state.map(InFlight::node)
+    }
+
     /// Drives the in-flight event wire: latches a fresh drag from an event or a trigger glyph,
     /// tracks the snapped opposite end, and commits `SetSubscription { to: true }` on release over
     /// a valid target. The context's Esc drops the wire.
@@ -154,14 +159,16 @@ impl SubscriptionUi {
             return;
         };
         let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera());
+        let view = graph_ctx.view();
         let ends = match state {
-            InFlight::Event(drag) => geometry
-                .events
-                .center(drag.from)
-                .zip(drag.free_end(pointer, &geometry.triggers)),
+            InFlight::Event(drag) => geometry.events.center(view, drag.from).zip(drag.free_end(
+                pointer,
+                &geometry.triggers,
+                view,
+            )),
             InFlight::Trigger(drag) => drag
-                .free_end(pointer, &geometry.events)
-                .zip(geometry.triggers.center(drag.from)),
+                .free_end(pointer, &geometry.events, view)
+                .zip(geometry.triggers.center(view, drag.from)),
         };
         let Some((p0, p3)) = ends else {
             return;

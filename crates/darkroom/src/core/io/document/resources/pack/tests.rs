@@ -1,11 +1,66 @@
-use common::{TempDir, fs};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use common::{CancelToken, TempDir, fs};
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, FuncId, GraphId,
-    InputDecl, InputPort, Interface, Node, PortId, internals,
+    InputDecl, InputPort, Interface, Library, Node, PortId, internals,
 };
 
+use crate::core::document::Document;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::io::document::resources::pack::{PackedInput, pack};
+use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::resources::pack::{
+    PackError, PackedInput, copy_all, repointed, sources,
+};
+
+/// The whole of a pack, as one step.
+fn pack(
+    document: &Document,
+    library: &Library,
+    root: &Path,
+) -> Result<Vec<PackedInput>, PackError> {
+    let copies = copy_all(
+        &sources(document, library, root),
+        root,
+        &JobProgress::default(),
+    )?;
+    Ok(repointed(document, library, &copies))
+}
+
+/// A token set once the first of two files is copied: the pack stops with `Cancelled` before the
+/// second, and leaves the first's folder and no temporary file.
+#[test]
+fn a_cancelled_pack_stops_and_leaves_no_temporary_file() {
+    let dir = TempDir::new("darkroom-pack-cancelled");
+    let paths = [("a.png", b"aaaa"), ("b.png", b"bbbb")].map(|(name, bytes)| {
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_owned()
+    });
+    let root = dir.join("doc.darkroom-resources");
+    let copy_until = |wakes: usize| {
+        let token = Arc::new(OnceLock::<CancelToken>::new());
+        let left = AtomicUsize::new(wakes);
+        let progress = JobProgress::watched({
+            let token = Arc::clone(&token);
+            Arc::new(move || {
+                if left.fetch_sub(1, Ordering::Relaxed) == 1 {
+                    token.get().unwrap().cancel();
+                }
+            })
+        });
+        token.set(progress.cancel.clone()).unwrap();
+        copy_all(&BTreeSet::from(paths.clone()), &root, &progress)
+    };
+    // The pack wakes as it begins, and after each file.
+    for (wakes, folders) in [(1, 0), (2, 1)] {
+        assert!(matches!(copy_until(wakes), Err(PackError::Cancelled)));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), folders);
+    }
+}
 
 /// A node reading one file on input 1 and several on 2, writing one on 3, and reading a folder on
 /// 4: a pack copies `a.png` and `b.png` once each into `<digest>/<name>`, read-only, and names the
@@ -102,4 +157,23 @@ fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
         [],
         "a packed document packs nothing more"
     );
+
+    // Another document's resources folder is that document's to lose, so its file is copied.
+    let other = dir.path().join("other.darkroomz-resources");
+    fs::rename(&root, &other).unwrap();
+    let there = |copy: &str| copy.replace("doc.darkroom-resources", "other.darkroomz-resources");
+    moved
+        .graphs
+        .main_mut()
+        .set_input_binding(port(1), Binding::Const(ConstValue::FsPath(there(&a_copy))));
+    moved.graphs.main_mut().set_input_binding(port(2), None);
+    assert_eq!(
+        pack(&moved, &fixture.library, &root).unwrap(),
+        [PackedInput {
+            graph: GraphId::Main,
+            port: port(1),
+            value: ConstValue::FsPath(a_copy.clone()),
+        }]
+    );
+    assert_eq!(fs::read(&a_copy).unwrap(), b"aaaa");
 }

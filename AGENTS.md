@@ -182,7 +182,10 @@ arguments after a `--`; each submodule runs its own.
   `AGENTS.md` says.
 - **New ids come from `uuidgen | tr 'A-Z' 'a-z'`** — every new `common::Id`
   UUID, never hand-typed or invented, which can collide; `rg` it to confirm it
-  is unique. A shipped id never changes: saved graphs bind to it. A func's port
+  is unique. A shipped id never changes: saved graphs bind to it. A func whose
+  result changes keeps its id and raises its revision, which keys the values kept
+  of it; `crates/lens/snapshots/func_outputs.ron` holds the output of each cached
+  func to that. A func's port
   ids are the numbers it gives its ports, unique on each side: one shipped is
   never changed or given to another port, as a protobuf field number
   ([field numbers](https://protobuf.dev/programming-guides/proto3/#assigning)).

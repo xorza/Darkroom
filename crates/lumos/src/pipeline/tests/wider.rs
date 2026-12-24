@@ -45,14 +45,12 @@ fn plain(framing: Framing) -> AlignStackConfig {
         reference: Reference::Idx(0),
         framing,
         stack: StackConfig {
-            normalization: Normalization::None,
-            weighting: Weighting::Equal,
             quality: QualityPlanes {
                 coverage: true,
                 weight: true,
                 ..QualityPlanes::IMAGE_ONLY
             },
-            ..StackConfig::light()
+            ..StackConfig::plain(StackConfig::light().combine)
         },
         ..AlignStackConfig::default()
     }

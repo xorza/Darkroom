@@ -80,22 +80,16 @@ fn a_master_states_the_largest_step_of_its_inputs() {
         },
     );
     assert_eq!(normalized, Some(0.04));
-    let equal = |combine| StackConfig {
-        combine,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
     let median = stated(
         vec![vec![0.3; 2], vec![0.4; 2], vec![0.5; 2]],
         &[0.01; 3],
-        equal(Combine::Median),
+        StackConfig::plain(Combine::Median),
     );
     assert_eq!(median, Some(0.01));
     let winsorized = stated(
         vec![vec![0.3; 2], vec![0.5; 2]],
         &[0.01, 0.02],
-        equal(Combine::winsorized(2.5)),
+        StackConfig::plain(Combine::winsorized(2.5)),
     );
     assert_eq!(winsorized, Some(0.02));
     let rejected = stated(
@@ -103,7 +97,7 @@ fn a_master_states_the_largest_step_of_its_inputs() {
             .map(|frame| vec![[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 100.0][frame], 1.0])
             .collect(),
         &[0.01; 8],
-        equal(mean(Rejection::sigma_clip(2.0))),
+        StackConfig::plain(mean(Rejection::sigma_clip(2.0))),
     );
     assert_eq!(rejected, Some(0.01));
 }
@@ -115,13 +109,7 @@ fn a_master_states_the_largest_step_of_its_inputs() {
 #[test]
 fn cancelled_combine_reports_cancellation_from_either_exit() {
     let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
-    let combiner = Combiner::checked(StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    })
-    .unwrap();
+    let combiner = Combiner::checked(StackConfig::plain(Combine::Mean)).unwrap();
     for step in [None, Some(0.01)] {
         let frames = [1.0, 3.0]
             .map(|level| {
@@ -185,41 +173,10 @@ fn median_quality_uses_equal_weights_and_has_no_variance() {
     );
 
     for (name, config) in [
-        (
-            "default",
-            StackConfig {
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "sigma",
-            StackConfig {
-                combine: Combine::sigma_clip(2.5),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "trim",
-            StackConfig {
-                combine: Combine::trim(10.0),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
-        (
-            "GESD",
-            StackConfig {
-                combine: Combine::gesd(),
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
-        ),
+        ("default", StackConfig::plain(StackConfig::light().combine)),
+        ("sigma", StackConfig::plain(Combine::sigma_clip(2.5))),
+        ("trim", StackConfig::plain(Combine::trim(10.0))),
+        ("GESD", StackConfig::plain(Combine::gesd())),
         ("flat", StackConfig::flat()),
         ("light", StackConfig::light()),
     ] {
@@ -263,19 +220,14 @@ fn median_quality_uses_equal_weights_and_has_no_variance() {
         );
     }
 
-    let linear_fallback = stack(&StackConfig {
-        combine: Combine::RejectedMean {
-            rejection: Rejection::sigma_clip(2.5),
-            small_n: Some(SmallN {
-                min_frames: 4,
-                fallback: Fallback::Mean,
-            }),
-            trails: None,
-        },
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    });
+    let linear_fallback = stack(&StackConfig::plain(Combine::RejectedMean {
+        rejection: Rejection::sigma_clip(2.5),
+        small_n: Some(SmallN {
+            min_frames: 4,
+            fallback: Fallback::Mean,
+        }),
+        trails: None,
+    }));
     assert_eq!(
         linear_fallback
             .inverse_variance
@@ -309,12 +261,7 @@ fn stated_frames(count: usize, change: impl Fn(usize, &mut ObservationHeader)) -
 }
 
 fn stacked_header(frames: Vec<CfaImage>, combine: Combine) -> ObservationHeader {
-    let config = StackConfig {
-        combine,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(combine);
     let set = MeasuredSet::from_images(frames, config.normalization);
     let combined = Combiner::checked(config).unwrap().reduce(&set).unwrap();
     combined.product.image.metadata.header
@@ -324,7 +271,7 @@ fn stacked_header(frames: Vec<CfaImage>, combine: Combine) -> ObservationHeader 
 /// unit over the scale. The master stacked with a 17th frame, at equal weights, holds
 /// 4/(1/12.8 + 1/0.8) = 3.0118. A frame that states none
 /// leaves none, as does a median, whether asked for or fallen back to, and not a mean fallen
-/// back to.
+/// back to, or a median of two samples, which is one.
 #[test]
 fn a_master_states_the_gain_of_all_its_frames() {
     let mean = stacked_header(stated_frames(16, |_, _| {}), Combine::Mean);
@@ -371,6 +318,19 @@ fn a_master_states_the_gain_of_all_its_frames() {
         let header = stacked_header(stated_frames(4, |_, _| {}), combine);
         assert_eq!(header.egain.is_some(), stated, "{combine:?}");
     }
+    // Two samples' median is their mean, of 0.8 electrons an ADU each.
+    let of_medians = |count| {
+        stacked_header(
+            stated_frames(count, |_, _| {}),
+            falling_back(Fallback::Median),
+        )
+    };
+    let egain = of_medians(2).egain.unwrap();
+    assert!(
+        (egain - 1.6).abs() < 1.6 * f64::from(f32::EPSILON),
+        "{egain}"
+    );
+    assert_eq!(of_medians(3).egain, None);
 }
 
 /// A master's header states the stack: the first frame's date in time, not the reference's, what

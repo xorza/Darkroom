@@ -9,15 +9,16 @@ fn correct_at_reference_point_is_identity() {
 
 /// An order-3 fit of a cubic field recovers it: the correction at any point is the field's
 /// displacement there, to [`EXACT_FIT_PX`], under an identity, a translation and a similarity,
-/// for barrel and pincushion fields about different centres. Up to affine the fit target
-/// `J⁻¹·(t − T(r))` is the displacement itself.
+/// for barrel and pincushion fields about different centres, and the warp lands where the field
+/// puts it.
 #[test]
 fn an_order_3_fit_recovers_a_cubic_field() {
     let pincushion = RadialField::new(DVec2::new(512.0, 384.0), -5e-8);
     let fields = [
-        (barrel(), Grid::DEFAULT),
-        (pincushion, Grid::DEFAULT),
+        (LinearModel::Translation, barrel(), Grid::DEFAULT),
+        (LinearModel::Translation, pincushion, Grid::DEFAULT),
         (
+            LinearModel::Translation,
             RadialField {
                 transform: Transform::translation(DVec2::new(10.0, 5.0)),
                 ..barrel()
@@ -29,6 +30,7 @@ fn an_order_3_fit_recovers_a_cubic_field() {
             },
         ),
         (
+            LinearModel::Similarity,
             RadialField {
                 transform: Transform::similarity(DVec2::new(30.0, -20.0), 0.2, 1.02),
                 ..pincushion
@@ -36,8 +38,15 @@ fn an_order_3_fit_recovers_a_cubic_field() {
             Grid::DEFAULT,
         ),
     ];
-    for (field, grid) in fields {
-        let sip = fit_field(&field, grid, SipOrder::Three);
+    for (model, field, grid) in fields {
+        let SipFit { transform, sip } = fit_alike(
+            model,
+            &field.pairs(grid),
+            SipModel {
+                order: SipOrder::Three,
+                origin: field.centre,
+            },
+        );
         for p in [
             DVec2::new(700.0, 300.0),
             DVec2::new(123.4, 876.5),
@@ -46,6 +55,8 @@ fn an_order_3_fit_recovers_a_cubic_field() {
         ] {
             let miss = (sip.correct(p) - p - field.displacement(p)).length();
             assert!(miss <= EXACT_FIT_PX, "{field:?} at {p:?}: {miss:e}");
+            let off = transform.apply(sip.correct(p)).distance(field.image(p));
+            assert!(off <= 2.0 * EXACT_FIT_PX, "{field:?} at {p:?}: {off:e}");
         }
     }
 }

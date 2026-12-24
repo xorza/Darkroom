@@ -51,5 +51,5 @@ pub const fn unresolved_node(func_id: FuncId) -> Node {
 /// The address of func `func_id` declared with no ports, for a fixture that
 /// names a func without declaring one.
 pub(crate) fn portless_func_ref(func_id: FuncId) -> FuncRef {
-    FuncRef::new(func_id, FuncSignature::of(&Ports::default(), &[]))
+    FuncRef::new(func_id, 0, FuncSignature::of(&Ports::default(), &[]))
 }

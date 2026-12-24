@@ -77,6 +77,26 @@ async fn fps_event_throttles_without_source_reexecution_and_preserves_delta_cloc
     assert_eq!(next.frame_no, 2);
 }
 
+/// The rate holds where the timer, of 1 ms, wakes late: at 400 Hz the events are due at 2.5, 5,
+/// 7.5 ms, …, so the 400th fires at 1000 ms. After a stall of 101 ms, 40 periods, one event fires at
+/// once and the next a period later, at 103.5 ms, which the timer makes 104.
+#[tokio::test(start_paused = true)]
+async fn the_fps_event_keeps_its_rate_over_a_coarse_timer() {
+    let mut source = FrameSource::new();
+    source.tick(400.0).await.unwrap();
+    let start = time::Instant::now();
+    for _ in 0..400 {
+        source.fps_event().await.unwrap();
+    }
+    assert_eq!(start.elapsed(), Duration::from_secs(1));
+
+    time::advance(Duration::from_millis(101)).await;
+    source.fps_event().await.unwrap();
+    assert_eq!(start.elapsed(), Duration::from_millis(1101));
+    source.fps_event().await.unwrap();
+    assert_eq!(start.elapsed(), Duration::from_millis(1104));
+}
+
 /// Re-executing the source must not postpone a waiting FPS event.
 ///
 /// `last_fps_emit` is stamped by the event callback alone: if the lambda stamped it too, every

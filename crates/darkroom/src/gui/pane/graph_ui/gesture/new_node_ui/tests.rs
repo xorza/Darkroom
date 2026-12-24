@@ -2,12 +2,15 @@ use palantir::ColorScheme;
 use std::time::Duration;
 
 use glam::UVec2;
-use palantir::RgbaF32;
-use scenarium::{FuncId, Graph, Library, internals};
+use palantir::{PointerButton, RgbaF32};
+use scenarium::internals::test_graph::TestGraph;
+use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, internals};
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;
+use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::wid;
 
 fn enlarge(t: &mut palantir::Theme) {
     t.text.font_size *= 3.0;
@@ -159,6 +162,42 @@ fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
         Some(opened),
         "the palette closed across a paint-only frame",
     );
+}
+
+/// Replace asked with no pointer over the window opens the palette, in the middle of the pane, and
+/// its key hint says that a pick replaces.
+#[test]
+fn a_replace_with_no_pointer_opens_the_palette() {
+    let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+    h.prime(2);
+    let node = h.node(0);
+    h.graph_ui.ask(PaneAsk::Replace(node));
+    h.prime(3);
+    assert!(h.graph_ui.gestures.new_node_ui.in_flight());
+    let pane = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
+    let middle = Vec2::new(pane.size.w, pane.size.h) * 0.5;
+    assert_eq!(h.graph_ui.gestures.new_node_ui.world_pos, middle);
+    assert!(!h.ui.widgets(Some("replace")).is_empty());
+}
+
+/// A wire that no function takes says so, and no query is quoted.
+#[test]
+fn a_wire_nothing_takes_says_so() {
+    let mut g = TestGraph::new();
+    let node = g.add("text", |n| n.input(DataType::String));
+    let port = PortRef::input(node, PortId::new(1));
+    let mut h = CanvasHarness::new(g);
+    h.prime(2);
+    h.ui.press(wid::port_circle(GraphId::Main, port), PointerButton::Left);
+    h.frame();
+    h.ui.drag_to(Vec2::new(600.0, 600.0));
+    h.frame();
+    h.ui.release(PointerButton::Left);
+    h.prime(3);
+    assert!(h.graph_ui.gestures.new_node_ui.in_flight());
+    let texts = |text| h.ui.widgets(Some(text)).len();
+    assert!(texts("No function takes this wire.") > 0);
+    assert_eq!(texts("\u{201c}"), 0);
 }
 
 /// The search reports a change only when its fold changed: once per edit of the query, not every

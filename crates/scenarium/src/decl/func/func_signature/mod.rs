@@ -49,22 +49,31 @@ impl FuncSignature {
     }
 }
 
-/// The implementation a compiled node runs: its func's id and the signature of its ports, which
-/// a node's state and cached values are owned by. Internal to the crate: a node names its func by
-/// its [`FuncId`] alone.
+/// The implementation a compiled node runs: its func's id, its revision and the signature of its
+/// ports, which a node's state and cached values are owned by. Internal to the crate: a node names
+/// its func by its [`FuncId`] alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FuncRef {
     id: FuncId,
+    revision: u32,
     signature: FuncSignature,
 }
 
 impl FuncRef {
-    pub(crate) const fn new(id: FuncId, signature: FuncSignature) -> Self {
-        Self { id, signature }
+    pub(crate) const fn new(id: FuncId, revision: u32, signature: FuncSignature) -> Self {
+        Self {
+            id,
+            revision,
+            signature,
+        }
     }
 
     pub(crate) const fn id(self) -> FuncId {
         self.id
+    }
+
+    pub(crate) const fn revision(self) -> u32 {
+        self.revision
     }
 
     pub(crate) const fn signature(self) -> FuncSignature {

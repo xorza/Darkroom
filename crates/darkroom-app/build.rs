@@ -39,7 +39,7 @@ fn embed_icon() {
 }
 
 /// Reserve the 8 MiB main thread stack Linux and macOS give, where the Windows linker's
-/// default is 1 MB
+/// default is 1 MiB
 /// ([thread stack size](https://learn.microsoft.com/en-us/windows/win32/procthread/thread-stack-size)).
 /// Rust does not set the main thread's stack, and `libtest` runs tests on spawned threads, so
 /// `tests/main_stack.rs` reads the reserve the binary states. Slint and Zed's storybook crate
@@ -56,7 +56,7 @@ fn reserve_main_stack() {
 
 fn record_build() {
     let commit = git(&["rev-parse", "--short=12", "HEAD"]);
-    let build = match (&commit, git(&["status", "--porcelain"])) {
+    let build = match (&commit, status()) {
         (Some(commit), Some(status)) if status.is_empty() => commit.clone(),
         (Some(commit), Some(_)) => format!("{commit} with uncommitted changes"),
         _ => "an unknown commit".to_string(),
@@ -100,6 +100,13 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
         })
         .map(|entry| entry.path())
         .collect()
+}
+
+/// What differs from the commit. Without the optional locks, as git's manual asks of a status in the
+/// background, so it never writes the index this script watches, nor makes a commit beside it fail
+/// ([background refresh](https://git-scm.com/docs/git-status#_background_refresh)).
+fn status() -> Option<String> {
+    git(&["--no-optional-locks", "status", "--porcelain"])
 }
 
 /// What git prints for `args`, trimmed; `None` where git is missing or the tree is no checkout.

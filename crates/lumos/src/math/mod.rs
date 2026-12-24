@@ -1,7 +1,6 @@
 //! Mathematical primitives for image processing.
 
 pub(crate) mod dmat3;
-pub(crate) mod floor_i32;
 pub(crate) mod fwhm;
 pub(crate) mod grid;
 pub(crate) mod wavelet;

@@ -20,8 +20,9 @@ use crate::combine::stack_frame::StackFrame;
 use crate::error::Cancelled;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::frame_store::stored_frame::StoredFrame;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::metadata::image_metadata::ImageMetadata;
+use crate::image::metadata::sample_domain::SampleDomain;
 use crate::ingest::frame_check::FrameCheck;
 use crate::ingest::set_facts::SetFacts;
 use crate::memory::stage::{Placement, Stage, Width};
@@ -125,11 +126,11 @@ impl StoredSet {
         // Width and height before the shared check, which a stored plane can only compare by
         // sample count: a 4×2 frame in a 2×4 set has the right count and the wrong shape.
         for (idx, frame) in frames.iter().enumerate() {
-            FrameDimensionMismatch::check(idx, desc, frame.image.desc())?;
+            FrameDescMismatch::check(idx, desc, frame.image.desc())?;
             for (kind, plane) in frame.quality.present() {
                 let actual = plane.size();
                 if actual != desc.size() {
-                    return Err(StackError::PlaneDimensionMismatch {
+                    return Err(StackError::PlaneSizeMismatch {
                         idx,
                         plane: kind,
                         expected: desc.size(),
@@ -204,6 +205,16 @@ impl StoredSet {
         &self.frames[self.reference].image.metadata
     }
 
+    /// The domain the stack is computed and stated in: the reference's, else the first a frame
+    /// declares.
+    pub(super) fn domain(&self) -> Option<&SampleDomain> {
+        let stated = self.frames[self.reference].admitted.facts.domain.as_ref();
+        stated.or_else(|| {
+            let mut frames = self.frames.iter();
+            frames.find_map(|frame| frame.admitted.facts.domain.as_ref())
+        })
+    }
+
     pub(super) const fn tier(&self) -> &StorageTier {
         &self.tier
     }
@@ -243,9 +254,15 @@ impl StoredSet {
         }
     }
 
+    /// The rows of the frames `rows` of the output read: `rows_beside` further either way where the
+    /// image has them.
+    pub(super) fn read_rows(&self, rows: &Range<usize>, rows_beside: usize) -> Range<usize> {
+        rows.start.saturating_sub(rows_beside)..(rows.end + rows_beside).min(self.desc().height())
+    }
+
     /// Walks `output` over `chunks`, runs of its rows (see [`Self::chunk_rows`]), and every channel
-    /// within a chunk, handing `(output_slice, ChunkCtx)` to `process`, the frames read
-    /// `rows_beside` rows further than the output either way where the image has them.
+    /// within a chunk, handing `(output_slice, ChunkCtx)` to `process`, the frames read as
+    /// [`Self::read_rows`] says.
     ///
     /// Chunk-outer, so a frame's quality planes and flags, which every channel reads, are taken
     /// once per chunk. On the disk tier a chunk is copied out of the maps ([`ChunkCopy`]) on reader
@@ -263,11 +280,8 @@ impl StoredSet {
         let frames = self.frames();
         let desc = self.desc();
         let width = desc.width();
-        let read_rows = |chunk: &Range<usize>| {
-            chunk.start.saturating_sub(rows_beside)..(chunk.end + rows_beside).min(desc.height())
-        };
         let read = |chunk: usize| {
-            let rows = read_rows(&chunks[chunk]);
+            let rows = self.read_rows(&chunks[chunk], rows_beside);
             rows.start * width..rows.end * width
         };
         let channel_count = output.channel_count();
@@ -294,7 +308,7 @@ impl StoredSet {
                         width,
                         channel,
                         rows: rows.clone(),
-                        read_rows: read_rows(rows),
+                        read_rows: self.read_rows(rows, rows_beside),
                     },
                 );
                 self.monitor.progress.report(

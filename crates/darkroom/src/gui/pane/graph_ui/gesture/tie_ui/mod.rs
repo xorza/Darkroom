@@ -1,6 +1,7 @@
 //! The tie line: Shift+RMB-drag, or Ctrl+Shift+LMB-drag, across wires ties them into a new tie, or
-//! into the first tie it crosses. `crates/darkroom/AGENTS.md`, "Wire ties", "The line only ties",
-//! holds the decision. The ties themselves, their targets and knobs, are [`tie_widget`].
+//! into the first tie it crosses. `crates/darkroom/AGENTS.md`, "Wire ties", "The tie line is
+//! Shift+RMB-drag", holds the decision. The ties themselves, their targets and knobs, are
+//! [`tie_widget`].
 
 pub(crate) mod tie_line;
 pub(crate) mod tie_menu_ui;
@@ -55,7 +56,10 @@ impl TieUi {
         };
         let zoom = ctx.graph_ctx().camera().zoom;
         match self.stroke.step(ui, ctx, latch) {
-            StrokeStep::Started(at) => self.line.restart(at, zoom),
+            StrokeStep::Started { from, at } => {
+                self.line.restart(from, zoom);
+                self.line.reach(at, zoom);
+            }
             StrokeStep::Moved(at) => self.line.reach(at, zoom),
             StrokeStep::Released => release(&self.line, ctx.graph_ctx(), stage.out),
             StrokeStep::Idle => {}

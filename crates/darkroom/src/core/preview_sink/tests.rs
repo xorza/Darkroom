@@ -1,6 +1,6 @@
 use super::*;
 use scenarium::internals::func_invoker::FuncInvoker;
-use scenarium::{AnyState, CtxManager, NodeId, SharedAnyState};
+use scenarium::{AnyState, ConstValue, CtxManager, NodeId, SharedAnyState};
 
 #[test]
 fn the_declaration_is_a_sink_that_produces_nothing() {
@@ -21,12 +21,12 @@ fn the_declaration_is_a_sink_that_produces_nothing() {
     // Display is a choice of the picture, set where the node sits, never wired.
     let display = &func.inputs()[1];
     assert_eq!(display.name, "Display");
-    assert_eq!(display.data_type, DISPLAY_STRETCH_DATA_TYPE);
+    assert_eq!(display.data_type, DisplayStretch::DATA_TYPE);
     assert!(display.const_only);
     assert!(!display.required);
     assert_eq!(
         display.default_value,
-        Some(ConstValue::Enum("Linear".to_owned()))
+        Some(ConstValue::Enum("linear".to_owned()))
     );
     assert!(is_func(func.id()));
 }

@@ -5,13 +5,13 @@
 //! source's SNR mean what the detector's thresholds assume. A fixture that wants one constant σ
 //! uses `patterns::add_gaussian_noise`.
 
-use crate::internals::test_rng::TestRng;
 use common::Libm;
+use common::Rng;
 
 /// Draws a Poisson sample with mean `lambda`: Knuth's multiplicative method below 30, above it a
 /// Gaussian `N(λ, λ)` (clamped ≥ 0, rounded), which agrees to well under a percent and avoids
 /// Knuth's ~λ loop iterations per sample.
-fn poisson(rng: &mut TestRng, lambda: f32) -> f32 {
+fn poisson(rng: &mut Rng, lambda: f32) -> f32 {
     if lambda <= 0.0 {
         return 0.0;
     }
@@ -22,14 +22,14 @@ fn poisson(rng: &mut TestRng, lambda: f32) -> f32 {
         let mut product = 1.0f32;
         loop {
             k += 1;
-            product *= rng.next_f32();
+            product *= rng.unit_f32();
             if product <= threshold {
                 break;
             }
         }
         (k - 1) as f32
     } else {
-        (lambda + lambda.sqrt() * rng.next_gaussian_f32())
+        (lambda + lambda.sqrt() * rng.standard_normal() as f32)
             .max(0.0)
             .round()
     }
@@ -37,7 +37,7 @@ fn poisson(rng: &mut TestRng, lambda: f32) -> f32 {
 
 /// Applies Poisson shot noise in place: each pixel `v` is resampled from Poisson(`v * full_well_e`)
 /// and converted back. The mean is preserved; the variance is `v / full_well_e`.
-pub(crate) fn apply_shot_noise(pixels: &mut [f32], full_well_e: f32, rng: &mut TestRng) {
+pub(crate) fn apply_shot_noise(pixels: &mut [f32], full_well_e: f32, rng: &mut Rng) {
     assert!(full_well_e > 0.0, "full_well_e must be positive");
     for p in pixels.iter_mut() {
         let electrons = (*p * full_well_e).max(0.0);
@@ -54,7 +54,7 @@ pub(crate) struct ReadNoise {
 }
 
 impl ReadNoise {
-    pub(crate) fn add_to(self, pixels: &mut [f32], rng: &mut TestRng) {
+    pub(crate) fn add_to(self, pixels: &mut [f32], rng: &mut Rng) {
         let Self {
             sigma_e: read_noise_e,
             full_well_e,
@@ -65,7 +65,7 @@ impl ReadNoise {
         }
         let sigma = read_noise_e / full_well_e;
         for p in pixels.iter_mut() {
-            *p += rng.next_gaussian_f32() * sigma;
+            *p += rng.standard_normal() as f32 * sigma;
         }
     }
 }
@@ -80,7 +80,7 @@ pub(crate) struct DarkCurrent {
 }
 
 impl DarkCurrent {
-    pub(crate) fn add_to(self, pixels: &mut [f32], rng: &mut TestRng) {
+    pub(crate) fn add_to(self, pixels: &mut [f32], rng: &mut Rng) {
         let Self {
             e_per_s: dark_current_e_per_s,
             exposure_s,

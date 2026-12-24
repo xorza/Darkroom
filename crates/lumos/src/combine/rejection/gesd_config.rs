@@ -60,9 +60,6 @@ impl GesdConfig {
     /// one whose statistic passes its critical value.
     pub(crate) fn narrow(self, pass: &Pass<'_>, scratch: &mut MethodScratch) -> Narrowing {
         let tests = self.tests(pass);
-        if tests == 0 {
-            return Narrowing::Settled;
-        }
         let gesd = &mut scratch.gesd;
         gesd.prepare(self.alpha);
         let mut kept = pass.window.clone();

@@ -10,6 +10,7 @@ use rayon::prelude::*;
 
 use crate::image::SAMPLES_PER_BLOCK;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::error::MlError;
 use crate::image_ops::ml::backend::OnnxModel;
 
@@ -73,7 +74,7 @@ impl RemoveStars {
 /// the layer that screens back over the starless image to reconstruct the original. In place, as
 /// each output sample depends only on the same-index input samples.
 fn build_stars(image: &mut LinearImage, starless: &LinearImage) {
-    for (channel, plane) in image.planes_mut().enumerate() {
+    for (channel, plane) in image.planes_mut(Edit::Rescales).enumerate() {
         let sless = starless.channel(channel).pixels();
         par::chunks_mut(plane.pixels_mut(), SAMPLES_PER_BLOCK)
             .zip(par::chunks(sless, SAMPLES_PER_BLOCK))

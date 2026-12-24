@@ -50,6 +50,8 @@ pub trait Libm: Copy {
     fn libm_log2(self) -> Self;
     #[must_use]
     fn libm_log10(self) -> Self;
+    /// Exact on the powers of 10 and 2 under those bases, where a quotient of two rounded
+    /// logarithms is not.
     #[must_use]
     fn libm_log(self, base: Self) -> Self;
     #[must_use]
@@ -178,7 +180,13 @@ macro_rules! impl_libm {
             }
             #[inline]
             fn libm_log(self, base: Self) -> Self {
-                libm::$log(self) / libm::$log(base)
+                if base == 10.0 {
+                    self.libm_log10()
+                } else if base == 2.0 {
+                    self.libm_log2()
+                } else {
+                    libm::$log(self) / libm::$log(base)
+                }
             }
             #[inline]
             fn libm_powf(self, exponent: Self) -> Self {
@@ -274,7 +282,9 @@ mod tests {
         assert_eq!(0.0_f32.libm_ln_1p(), 0.0);
         assert_eq!(8.0_f64.libm_log2(), 3.0);
         assert_eq!(1000.0_f32.libm_log10(), 3.0);
-        assert_eq!(1.0_f64.libm_log(2.0), 0.0);
+        assert_eq!(1000.0_f64.libm_log(10.0), 3.0);
+        assert_eq!(2.0_f64.powi(29).libm_log(2.0), 29.0);
+        assert_eq!(2.0_f64.libm_log(3.0), 0.630_929_753_571_457_5);
         assert_eq!(2.0_f32.libm_powf(3.0), 8.0);
         assert_eq!(27.0_f64.libm_cbrt(), 3.0);
         assert_eq!(3.0_f32.libm_hypot(4.0), 5.0);

@@ -19,7 +19,8 @@
 //! (render + `FrameTruth`), [`noise`] (physical Poisson + read noise), [`fixtures`]
 //! (ready-made field builders), [`metrics`] (graders).
 //!
-//! Building blocks: [`star_profiles`] (PSF kernels), [`bgs`] (background fields),
+//! Building blocks: [`star_profiles`] (PSF kernels), [`stars`] (a clean `Star` to shape), [`bgs`]
+//! (background fields),
 //! [`artifacts`] (cosmic rays, Bayer pattern), [`transforms`] (random star fields for
 //! registration), [`distortion`] (radial lens fields for SIP), [`patterns`] (warp/interpolation
 //! fixtures), [`bg_map`] (`BgEstimate` fixtures).
@@ -41,4 +42,5 @@ pub(crate) mod patterns;
 pub(crate) mod scene;
 pub(crate) mod sky_field;
 pub(crate) mod star_profiles;
+mod stars;
 pub(crate) mod transforms;

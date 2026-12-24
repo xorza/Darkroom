@@ -12,6 +12,7 @@ use crate::error::Cancelled;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::io::decode_config::DecodeConfig;
 use crate::io::decoder::Decoder;
 use crate::io::decoder::cfa_decoder::CfaDecoder;
@@ -98,7 +99,7 @@ impl LoadCtx {
         let noise = MosaicNoiseMeasure::of(&cfa).map(MosaicNoiseMeasure::measure);
         let mut image = cfa.demosaic(self.decode.xtrans_passes, noise, &self.cancel)?;
         for channel in 0..image.channel_count() {
-            par::iter_mut(image.channel_mut(channel).pixels_mut())
+            par::iter_mut(image.channel_mut(channel, Edit::KeepsScale).pixels_mut())
                 .for_each(|sample| *sample = sample.clamp(0.0, 1.0));
         }
         if let Some(provenance) = image.metadata.derived.provenance_mut() {

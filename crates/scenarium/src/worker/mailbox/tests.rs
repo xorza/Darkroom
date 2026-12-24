@@ -6,7 +6,7 @@ use crate::graph::graph_set::GraphSet;
 use crate::identity::NodeId;
 use crate::identity::program_id::ProgramId;
 use crate::library::Library;
-use crate::worker::batch_intent::{BatchIntent, GraphOp};
+use crate::worker::batch_intent::BatchIntent;
 use crate::worker::mailbox::{Mailbox, Taken};
 use crate::worker::protocol::WorkerMessage;
 
@@ -33,9 +33,7 @@ fn a_replaced_update_drops_its_program_on_merge() {
 
     let mut intent = BatchIntent::default();
     assert_eq!(mailbox.take_into(&mut intent), Taken::Batch);
-    assert!(
-        matches!(&intent.graph_state, Some(GraphOp::Replace(taken)) if Arc::ptr_eq(taken, &second))
-    );
+    assert!(Arc::ptr_eq(&intent.install.unwrap(), &second));
 }
 
 /// A stopped loop's events go and a post beside them stays: a batch left with a run takes it, one
@@ -82,4 +80,49 @@ fn a_cancel_voids_the_runs_posted_before_it() {
     assert_eq!(mailbox.take_into(&mut intent), Taken::Batch);
     assert!(intent.seeds.sinks);
     assert!(!token.is_cancelled());
+}
+
+/// An edit takes back a refresh and nothing else: of the batch in flight, only one that asks for no
+/// other run is cancelled, a fired event and a loop's start being runs asked for; of the posts
+/// waiting, only the refresh goes.
+#[test]
+fn a_refresh_alone_is_taken_back() {
+    let program_id = ProgramId::from(NodeId::from_u128(1));
+    let refresh = || WorkerMessage::RefreshNodes {
+        program_ids: vec![program_id],
+    };
+    let fire = || WorkerMessage::FireEvents {
+        events: vec![ProgramEvent {
+            program_id,
+            event_idx: 0,
+        }],
+    };
+    for (msgs, cancelled) in [
+        (vec![refresh()], true),
+        (vec![WorkerMessage::RunSinks], false),
+        (vec![WorkerMessage::RunSinks, refresh()], false),
+        (vec![fire(), refresh()], false),
+        (vec![WorkerMessage::StartEventLoop, refresh()], false),
+    ] {
+        let mailbox = Mailbox::default();
+        let label = format!("{msgs:?}");
+        mailbox.post(msgs).unwrap();
+        let mut intent = BatchIntent::default();
+        assert_eq!(mailbox.take_into(&mut intent), Taken::Batch);
+        mailbox.cancel_refresh();
+        assert_eq!(mailbox.cancel_token().is_cancelled(), cancelled, "{label}");
+    }
+
+    let mailbox = Mailbox::default();
+    let mut intent = BatchIntent::default();
+    mailbox.post([WorkerMessage::RunSinks, refresh()]).unwrap();
+    mailbox.cancel_refresh();
+    assert_eq!(mailbox.take_into(&mut intent), Taken::Batch);
+    assert!(intent.seeds.sinks);
+    assert!(intent.refresh.is_empty());
+
+    mailbox.post([refresh()]).unwrap();
+    mailbox.cancel_refresh();
+    intent.clear();
+    assert_eq!(mailbox.take_into(&mut intent), Taken::Nothing);
 }

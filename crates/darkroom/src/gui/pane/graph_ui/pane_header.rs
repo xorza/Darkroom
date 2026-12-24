@@ -37,15 +37,18 @@ use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
+use crate::core::document::sync_state::SyncState;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::viewport::Viewport;
-use crate::core::edit::compound_intent::{CompoundIntent, Update};
+use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::make_unique::MakeUnique;
+use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::run_mode::RunMode;
-use crate::core::shared_library::{LibraryEntry, SyncState};
+use crate::core::shared_library::LibraryEntry;
 use crate::gui::command::Command;
 use crate::gui::command::menu::{self, RUN_MENU, Unavailable, ZOOM_MENU};
+use crate::gui::format::percent::Percent;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
@@ -53,7 +56,6 @@ use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::gesture::pan_zoom;
 use crate::gui::pane::graph_ui::node_ui::header::read_only_icon;
 use crate::gui::widgets::chip::Chip;
-use crate::gui::widgets::format::percent::Percent;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::pill;
@@ -274,9 +276,8 @@ impl PaneHeader {
             .show_icon(ui, theme, Icon::MakeUnique)
             && let Some(unique) = MakeUnique::plan(document, holder, &[instance])
         {
-            let copy = unique.copy.id;
-            unique.queue(stage.out.document());
-            stage.out.push_enter(copy, Some(through));
+            stage.out.push_plan(graph_ctx.graph(), unique.plan);
+            stage.out.push_enter(unique.copy, Some(through));
         }
         let side = &document.sides[&compound];
         let entry = shared.entry(compound);
@@ -288,13 +289,9 @@ impl PaneHeader {
                 )
                 .show_icon(ui, theme, Icon::Update)
                 {
-                    stage
-                        .out
-                        .push_compound(CompoundIntent::Update(Box::new(Update {
-                            id: compound,
-                            carried: shared.carried(entry),
-                            manifest: shared.manifest(entry).clone(),
-                        })));
+                    let mut plan = Plan::default();
+                    plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
+                    stage.out.push_plan(graph_ctx.graph(), plan);
                 }
                 if state == SyncState::UpdateAvailable {
                     self.publish_asked = false;
@@ -321,10 +318,26 @@ impl PaneHeader {
                 .selected(follows)
                 .show_icon(ui, theme, read_only_icon(ReadOnly::Follows))
             {
-                stage.out.push_compound(CompoundIntent::SetFollows {
+                // A copy that starts to follow comes to the library's definition with it, as one
+                // edit: the next scan alone would bring it there, and none may come.
+                let mut plan = Plan::default();
+                if !follows && let Some(entry) = entry {
+                    plan.compound(if sync == Some(SyncState::UpdateAvailable) {
+                        CompoundIntent::Update(Box::new(shared.update(entry)))
+                    } else {
+                        // Level by equality alone, as a copy pasted from another document, it would
+                        // read changed in both at the library's next change.
+                        CompoundIntent::Synced {
+                            id: compound,
+                            library: entry.digest,
+                        }
+                    });
+                }
+                plan.compound(CompoundIntent::SetFollows {
                     id: compound,
                     follows: !follows,
                 });
+                stage.out.push_plan(graph_ctx.graph(), plan);
             }
         }
         let tooltip = if side.locked {
@@ -616,6 +629,7 @@ mod tests {
 
     use crate::core::document::Document;
     use crate::core::document::internals::{DocumentFixture, insert_compound};
+    use crate::core::document::sync_state::Synced;
     use crate::gui::pane::graph_ui::pane_header::{Crumb, CrumbTarget, for_each_crumb};
     use crate::gui::theme::Theme;
 
@@ -844,6 +858,7 @@ mod tests {
         use scenarium::Library;
 
         use crate::core::io::document;
+        use crate::core::io::document::Replace;
         use crate::core::io::document::saved_paths::SavedPaths;
         use crate::core::shared_library::scan;
         use crate::gui::app::session::internals::SessionHarness;
@@ -868,6 +883,7 @@ mod tests {
             &Library::default(),
             &dir.join("library.darkroom"),
             SavedPaths::Relative,
+            Replace::Any,
         )
         .unwrap();
 
@@ -918,8 +934,57 @@ mod tests {
         );
         assert!(chip(&h, "update").is_none(), "in sync");
         assert!(chip(&h, "publish").is_none(), "in sync");
+        // Level by equality alone, as a pasted copy is, it starts to follow from the library's
+        // definition of now, so the library's next change is an update to it.
+        let digest = document.graphs.digest(compound);
+        let sides = &mut h.session.open.document_mut().sides;
+        sides.get_mut(&compound).unwrap().synced = None;
         press(&mut h, "follow");
-        assert!(h.session.open.document().sides[&compound].follows);
+        let side = &h.session.open.document().sides[&compound];
+        assert!(side.follows);
+        assert_eq!(
+            side.synced,
+            Some(Synced {
+                library: digest,
+                local: digest,
+            })
+        );
+
+        // The library moves on, so Follow brings its definition with it, one entry to undo.
+        press(&mut h, "follow");
+        let document = h.session.open.document().clone();
+        let mut library_file = DocumentFixture::default();
+        let moved = Compound::new("Adjust more", Interface::default());
+        insert_compound(&mut library_file.document, compound, moved);
+        let side = library_file.document.sides.get_mut(&compound).unwrap();
+        side.shared = true;
+        document::save(
+            &library_file.document,
+            &Library::default(),
+            &dir.join("library.darkroom"),
+            SavedPaths::Relative,
+            Replace::Any,
+        )
+        .unwrap();
+        // A header of its own, as a scan made here is no newer than the first.
+        let mut h = SessionHarness::new(DocumentFixture {
+            document,
+            library: Library::default(),
+        });
+        h.shared = scan(dir.path());
+        h.prime(2);
+        let standing = |h: &SessionHarness| {
+            let document = h.session.open.document();
+            (
+                document.sides[&compound].follows,
+                document.graphs.digest(compound) == h.shared.entry(compound).unwrap().digest,
+            )
+        };
+        assert_eq!(standing(&h), (false, false));
+        press(&mut h, "follow");
+        assert_eq!(standing(&h), (true, true));
+        assert!(h.undo());
+        assert_eq!(standing(&h), (false, false), "one entry took both back");
     }
 
     /// The path down to a compound two levels in names the main graph, the enclosing compound

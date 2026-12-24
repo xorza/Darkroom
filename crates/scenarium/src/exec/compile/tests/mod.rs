@@ -194,7 +194,7 @@ fn summary(compiled: &CompiledGraph, authored: &[ProgramId]) -> Vec<String> {
             e_node.cache,
             e_node.special,
         ));
-        for input in &compiled.inputs[e_node.inputs] {
+        for (idx, input) in compiled.inputs[e_node.inputs].iter().enumerate() {
             let binding = match &input.binding {
                 ExecBinding::None => "none".to_string(),
                 ExecBinding::Const(value) => format!("const {value:?}"),
@@ -204,8 +204,10 @@ fn summary(compiled: &CompiledGraph, authored: &[ProgramId]) -> Vec<String> {
                 ),
             };
             out.push(format!(
-                "  in required={} fs_path={} {binding}",
-                input.required, input.fs_path
+                "  in {:?} required={} {:?} {binding}",
+                &compiled.input_names[e_node.inputs.nth(idx as u32)],
+                input.required,
+                input.data_type
             ));
         }
         out.push(format!("  outputs {}", e_node.outputs.len()));

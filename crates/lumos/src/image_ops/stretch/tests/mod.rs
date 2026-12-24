@@ -7,9 +7,9 @@ use crate::image_ops::stretch::internals::ToneCurve;
 use crate::image_ops::stretch::*;
 use crate::internals::assertions::assert_close;
 use crate::internals::images::{mono_image, rgb_image};
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
 use crate::math::statistics::subsample::{MAX_STATISTIC_SAMPLES, Subsample};
+use common::Rng;
 use common::USize2;
 use std::array;
 use std::f32::consts::LN_10;
@@ -632,9 +632,13 @@ fn color_preserving_keeps_channel_ratio_and_caps_highlights() {
         [vec![0.3, 0.9], vec![0.15, 0.45], vec![0.15, 0.45]],
     );
     let cfg = Stretch {
-        method: StretchMethod::Asinh {
+        method: StretchMethod::Ghs {
             black_point: 0.0,
-            beta: 0.05,
+            d: 20.0,
+            b: -1.0,
+            sp: 0.0,
+            lp: 0.0,
+            hp: 1.0,
         },
         color: ColorMode::ColorPreserving,
     };
@@ -775,9 +779,13 @@ fn faint_h_alpha_keeps_its_hue() {
     let stretch = |black_point: f32| {
         let mut image = rgb_image(USize2::new(1, 1), [vec![0.055], vec![0.05], vec![0.05]]);
         Stretch {
-            method: StretchMethod::Asinh {
+            method: StretchMethod::Ghs {
                 black_point,
-                beta: 0.01,
+                d: 100.0,
+                b: -1.0,
+                sp: 0.0,
+                lp: 0.0,
+                hp: 1.0,
             },
             color: ColorMode::ColorPreserving,
         }
@@ -834,11 +842,11 @@ fn the_auto_black_point_keeps_a_faint_color() {
 #[test]
 fn an_auto_stretch_keeps_a_color_skys_noise() {
     let size = USize2::new(512, 512);
-    let mut rng = TestRng::new(1);
+    let mut rng = Rng::seeded(1);
     for stretch in [Stretch::auto_asinh(), Stretch::auto_stf()] {
         let sky = array::from_fn(|_| {
             (0..size.pixel_count())
-                .map(|_| 0.05 + 0.001 * rng.next_gaussian_f32())
+                .map(|_| 0.05 + 0.001 * rng.standard_normal() as f32)
                 .collect::<Vec<f32>>()
         });
         let mut image = rgb_image(size, sky);

@@ -1,3 +1,4 @@
+use crate::calibration::calibration_component::CalibrationComponent;
 use crate::calibration::error::MasterMismatch;
 use crate::calibration::master_subtraction::*;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -16,6 +17,16 @@ fn frame(value: f32, exposure: f64) -> CfaImage {
 fn lost(mut frame: CfaImage, calibration: CalibrationState) -> CfaImage {
     frame.metadata.derived.set_calibration(calibration);
     frame
+}
+
+/// `result` refuses frame `idx` for `want`.
+fn assert_unfit(result: Result<(), SubtractionError>, idx: usize, want: &CalibrationError) {
+    match result {
+        Err(SubtractionError::Unfit { idx: at, source }) => {
+            assert_eq!((at, *source), (idx, want.clone()));
+        }
+        other => panic!("{other:?}, not {want:?}"),
+    }
 }
 
 /// A flat of 2 s at 0.5 loses what each subtractor still holds. A bias of 1/32 leaves 0.46875
@@ -75,16 +86,17 @@ fn each_frame_loses_what_the_subtractor_holds() {
     )
     .unwrap()
     .unwrap();
-    assert!(matches!(
+    assert_unfit(
         unscalable.apply(3, &mut frame(0.5, 2.0)),
-        Err(SubtractionError::SubtractorConditions {
-            idx: 3,
+        3,
+        &CalibrationError::MasterMismatch {
+            component: MasterRole::FlatDark,
             source: MasterMismatch::Exposure {
                 frame: 2.0,
-                dark: 1.0
-            }
-        })
-    ));
+                dark: 1.0,
+            },
+        },
+    );
 
     let mut bias_free = lost(frame(0.5, 2.0), CalibrationState::BIAS);
     let error = MasterSubtraction::new(
@@ -119,14 +131,15 @@ fn each_frame_loses_what_the_subtractor_holds() {
     .unwrap();
     let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let mut mosaic = constant_cfa(USize2::new(2, 2), 0.5, rggb);
-    assert!(matches!(
+    assert_unfit(
         subtraction.apply(4, &mut mosaic),
-        Err(SubtractionError::SubtractorPattern {
-            idx: 4,
-            frame,
-            subtractor: CfaType::Mono,
-        }) if frame == rggb
-    ));
+        4,
+        &CalibrationError::CfaPatternMismatch {
+            component: MasterRole::Bias,
+            expected: rggb,
+            master: CfaType::Mono,
+        },
+    );
     // The same bias of files that name no pattern is taken from the mosaic.
     let mut patternless = constant_cfa(USize2::new(2, 2), 0.125, CfaType::Mono);
     patternless.metadata.derived.mark_pattern_inferred();
@@ -143,14 +156,15 @@ fn each_frame_loses_what_the_subtractor_holds() {
     .unwrap();
     assert_eq!(mosaic.data().pixels(), &[0.375; 4]);
     let mut wide = constant_cfa(USize2::new(4, 2), 0.5, CfaType::Mono);
-    assert!(matches!(
+    assert_unfit(
         subtraction.apply(5, &mut wide),
-        Err(SubtractionError::SubtractorShape {
-            idx: 5,
-            frame,
-            subtractor,
-        }) if frame == USize2::new(4, 2) && subtractor == USize2::new(2, 2)
-    ));
+        5,
+        &CalibrationError::SizeMismatch {
+            component: CalibrationComponent::Master(MasterRole::Bias),
+            expected: USize2::new(4, 2),
+            master: USize2::new(2, 2),
+        },
+    );
 }
 
 /// A subtractor that lost what it holds, a flat, and one that holds more than the stacked frames

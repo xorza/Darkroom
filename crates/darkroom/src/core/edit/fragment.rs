@@ -5,13 +5,17 @@
 //! - **One fragment is what Duplicate, Copy, Paste, Collapse and Expand move.** Duplicate is a
 //!   capture and a paste into the same graph, as Unreal's graph editors duplicate by copying and
 //!   pasting the selection. Refused: the copy written out once per command, five times.
+//! - **A copy keeps the ghosts of its nodes as ghosts.** What a person made is not dropped in
+//!   silence, as at a load, and a tie on a ghost wire has its wire. Refused: leaving them out, or
+//!   only their ties, which hides the loss.
 
 use std::collections::{BTreeSet, HashMap};
 
 use glam::Vec2;
 use scenarium::{
-    Binding, CompoundId, EventPort, GraphId, InputPort, Library, Node, NodeId, OutputPort, PortId,
-    Subscription, TriggerPort, Wiring,
+    Binding, CompoundId, EventPort, GhostBinding, GhostSource, GhostSubscription, GraphId,
+    InputPort, InputState, Library, Node, NodeId, OutputPort, Subscription, SubscriptionState,
+    TriggerPort, Wiring,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +40,11 @@ pub(crate) struct Fragment {
     /// Each subscription of a node of the fragment that it keeps, in the graph's order: to an
     /// emitter inside it, or one outside that [`IncomingWires::Keep`] keeps.
     subscriptions: Vec<Subscription>,
+    /// Each ghost on an input of a node it holds: a constant, a wire from another of its nodes, or
+    /// one from outside that [`IncomingWires::Keep`] keeps.
+    ghost_bindings: Vec<(InputPort, GhostBinding)>,
+    /// Each ghost subscription of a node it holds, as [`Self::subscriptions`] holds the live ones.
+    ghost_subscriptions: Vec<(Subscription, GhostSubscription)>,
     ties: Vec<FragmentTie>,
     routes: Vec<FragmentRoute>,
 }
@@ -93,6 +102,8 @@ impl Fragment {
             nodes: Vec::with_capacity(inside.len()),
             wires: Vec::new(),
             subscriptions: Vec::new(),
+            ghost_bindings: Vec::new(),
+            ghost_subscriptions: Vec::new(),
             ties: Vec::new(),
             routes: Vec::new(),
         };
@@ -118,6 +129,17 @@ impl Fragment {
                     bindings.bind(port, binding);
                 }
             }
+            for (port, ghost) in held.ghost_wiring().bindings_on(node_id) {
+                let dropped = incoming == IncomingWires::Drop
+                    && ghost
+                        .output()
+                        .is_some_and(|source| !inside.contains(&source.node_id));
+                if !dropped {
+                    fragment.ghost_bindings.push((port, ghost.clone()));
+                } else if let Some(default) = unwired::binding(held, scope, port) {
+                    bindings.bind(port, default);
+                }
+            }
             fragment.nodes.push(FragmentNode {
                 node_id,
                 node: node.clone(),
@@ -129,13 +151,20 @@ impl Fragment {
                 bindings,
             });
         }
+        let copied = |subscription: Subscription| {
+            inside.contains(&subscription.trigger.node_id)
+                && (incoming == IncomingWires::Keep || inside.contains(&subscription.event.node_id))
+        };
         fragment.subscriptions = held
             .wiring()
             .subscriptions()
-            .filter(|subscription| inside.contains(&subscription.trigger.node_id))
-            .filter(|subscription| {
-                incoming == IncomingWires::Keep || inside.contains(&subscription.event.node_id)
-            })
+            .filter(|&subscription| copied(subscription))
+            .collect();
+        fragment.ghost_subscriptions = held
+            .ghost_wiring()
+            .subscriptions()
+            .filter(|&(subscription, _)| copied(subscription))
+            .map(|(subscription, ghost)| (subscription, ghost.clone()))
             .collect();
         fragment.ties = view
             .ties_within(|node_id| inside.contains(&node_id))
@@ -185,23 +214,16 @@ impl Fragment {
         self.nodes.iter().map(|node| node.node_id)
     }
 
-    /// Put `to`'s answer for each port of `node`, a node outside the fragment, in place of each
-    /// wire the fragment reads from that port; an input `to` answers nothing for is left unbound.
-    /// An expand uses it for the wires from a compound's `Inputs` node.
-    pub(crate) fn rebind_from(&mut self, node: NodeId, to: impl Fn(PortId) -> Option<Binding>) {
+    /// What a paste of it selects: its nodes and its ties.
+    pub(crate) fn items(&self) -> BTreeSet<ItemId> {
+        let ties = self.ties.iter().map(|tie| ItemId::Tie(tie.tie));
+        self.node_ids().map(ItemId::Node).chain(ties).collect()
+    }
+
+    /// Disable each of its nodes, as a disabled instance disables what it holds.
+    pub(crate) fn disable(&mut self) {
         for fragment_node in &mut self.nodes {
-            let read: Vec<(InputPort, PortId)> = fragment_node
-                .bindings
-                .wires()
-                .filter(|(_, source)| source.node_id == node)
-                .map(|(port, source)| (port, source.port))
-                .collect();
-            for (port, source) in read {
-                match to(source) {
-                    Some(binding) => fragment_node.bindings.bind(port, binding),
-                    None => fragment_node.bindings.unbind(port),
-                };
-            }
+            fragment_node.node.disabled = true;
         }
     }
 
@@ -252,6 +274,28 @@ impl Fragment {
                 .collect(),
             wires: self.wires.into_iter().map(wire).collect(),
             subscriptions: self.subscriptions.into_iter().map(subscription).collect(),
+            ghost_bindings: self
+                .ghost_bindings
+                .into_iter()
+                .map(|(port, ghost)| {
+                    let source = match ghost.source {
+                        GhostSource::Wire {
+                            output: held,
+                            saved,
+                        } => GhostSource::Wire {
+                            output: output(held),
+                            saved,
+                        },
+                        constant @ GhostSource::Const(_) => constant,
+                    };
+                    (input(port), GhostBinding { source, ..ghost })
+                })
+                .collect(),
+            ghost_subscriptions: self
+                .ghost_subscriptions
+                .into_iter()
+                .map(|(held, ghost)| (subscription(held), ghost))
+                .collect(),
             ties: self
                 .ties
                 .into_iter()
@@ -275,18 +319,13 @@ impl Fragment {
     }
 
     /// The edits that add this fragment `offset` from where it sits, and select it: each node
-    /// with its bindings, then the wires once every node exists, the subscriptions, the ties with
-    /// their routes, and the selection. Empty for a fragment of no node.
+    /// with its bindings, then the wires once every node exists, the subscriptions, the ghosts, the
+    /// ties with their routes, and the selection. Empty for a fragment of no node.
     pub(crate) fn into_intents(self, offset: Vec2) -> Vec<GraphIntent> {
         if self.nodes.is_empty() {
             return Vec::new();
         }
-        let selection: BTreeSet<ItemId> = self
-            .nodes
-            .iter()
-            .map(|node| ItemId::Node(node.node_id))
-            .chain(self.ties.iter().map(|tie| ItemId::Tie(tie.tie)))
-            .collect();
+        let selection = self.items();
         let mut intents: Vec<GraphIntent> = self
             .nodes
             .into_iter()
@@ -307,6 +346,20 @@ impl Fragment {
                 to: true,
             }
         }));
+        intents.extend(self.ghost_bindings.into_iter().map(|(input, ghost)| {
+            GraphIntent::KeepInput {
+                input,
+                to: InputState::Ghost(ghost),
+            }
+        }));
+        intents.extend(
+            self.ghost_subscriptions
+                .into_iter()
+                .map(|(subscription, ghost)| GraphIntent::KeepSubscription {
+                    subscription,
+                    to: SubscriptionState::Ghost(ghost),
+                }),
+        );
         let mut made = BTreeSet::new();
         for FragmentTie { tie, placed } in self.ties {
             // A tie joins each route behind the ties already made on it.

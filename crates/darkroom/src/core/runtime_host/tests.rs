@@ -1,4 +1,6 @@
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+use std::time::Duration;
 
 use common::{TempDir, fs};
 use lens::MlModelPaths;
@@ -7,6 +9,7 @@ use scenarium::{
     Node, NodeAddr, NodeId, ProgramId,
 };
 
+use crate::core::document::Document;
 use crate::core::io::cache;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::error::NoCompiledWork;
@@ -48,32 +51,40 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
         graphs.main_mut().insert(instance, placed);
     }
 
-    host.run_once(&graphs);
+    let document = Document {
+        graphs,
+        ..Document::default()
+    };
+    let graphs = &document.graphs;
+    host.run_once(&document, |_| true);
     let main = |node_id| NodeAddr::new(GraphId::Main, node_id);
     assert_eq!(
-        host.evict_cache(&graphs, main(node)),
+        host.evict_cache(graphs, main(node)),
         Ok(vec![ProgramId::from(node)])
     );
     let mut each_instance =
         instances.map(|instance| ProgramId::of(InstancePath::new(&[instance]), inside));
     each_instance.sort_unstable();
     assert_eq!(
-        host.evict_cache(&graphs, NodeAddr::new(GraphId::Compound(compound), inside)),
+        host.evict_cache(graphs, NodeAddr::new(GraphId::Compound(compound), inside)),
         Ok(each_instance.to_vec())
     );
     let gone = NodeId::unique();
     assert_eq!(
-        host.evict_cache(&graphs, main(gone)),
+        host.evict_cache(graphs, main(gone)),
         Err(NoCompiledWork),
         "a node the program has no work for reaches nothing"
     );
     assert_eq!(
-        host.run_node(&graphs, ProgramId::from(gone)),
+        host.run_node(&document, |_| true, ProgramId::from(gone)),
         Err(NoCompiledWork)
     );
-    assert_eq!(host.flush_cache(&graphs, main(gone)), Err(NoCompiledWork));
-    assert_eq!(host.run_node(&graphs, ProgramId::from(node)), Ok(()));
-    assert_eq!(host.run_node(&graphs, each_instance[1]), Ok(()));
+    assert_eq!(host.flush_cache(graphs, main(gone)), Err(NoCompiledWork));
+    assert_eq!(
+        host.run_node(&document, |_| true, ProgramId::from(node)),
+        Ok(())
+    );
+    assert_eq!(host.run_node(&document, |_| true, each_instance[1]), Ok(()));
 }
 
 #[test]
@@ -133,21 +144,21 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
         "opening a document writes nothing"
     );
 
-    let mut memory_only = GraphSet::default();
+    let mut document = Document::default();
     let func = host
         .library
         .cur()
         .by_name("ML Denoise")
         .expect("built-in present");
-    let node = memory_only.main_mut().add_func_node(func);
-    host.run_once(&memory_only);
+    let node = document.graphs.main_mut().add_func_node(func);
+    host.run_once(&document, |_| true);
     assert!(
         !fs::exists(&first_root),
         "a memory-only program writes nothing"
     );
 
-    let mut disk_backed = memory_only;
-    *disk_backed
+    *document
+        .graphs
         .main_mut()
         .find_mut(node)
         .unwrap()
@@ -156,7 +167,7 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
         ram: Keep::Never,
         disk: true,
     };
-    host.run_once(&disk_backed);
+    host.run_once(&document, |_| true);
     assert!(
         fs::is_file(first_root.join(".gitignore")),
         "a disk-backed program prepares the root before it can write"
@@ -176,13 +187,83 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
     assert!(fs::is_file(cache::root(&third_path).join(".gitignore")));
 
     // A cleared program holds no disk-backed node, so a root after it waits.
-    host.clear_program();
     let fourth_path = dir.join("fourth.darkroom");
-    host.set_document_cache(Some(&fourth_path));
+    host.swap_document(Some(&fourth_path));
+    assert_eq!(root_of(&host), Some(cache::root(&fourth_path).as_path()));
     assert!(
         !fs::exists(cache::root(&fourth_path)),
         "nothing can write there"
     );
+}
+
+/// A swap ends the outgoing document's run: the sink that waits is cancelled, the one that reads it
+/// never runs, and the worker lets the program go.
+#[test]
+fn a_swap_ends_the_outgoing_documents_run() {
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Instant;
+
+    use scenarium::internals::calls::Calls;
+    use scenarium::internals::test_graph::TestGraph;
+    use scenarium::{Compiler, DataType, Invocation, InvokeError, WorkerReport};
+    use tokio::sync::mpsc;
+    use tokio::time;
+
+    let (entered, mut has_entered) = mpsc::unbounded_channel();
+    let calls = Calls::default();
+    let mut graph = TestGraph::new();
+    graph.add("held", |node| {
+        node.output(DataType::Int).lambda(scenarium::async_lambda!(
+            move |Invocation { ctx, .. }| { entered = entered.clone() } => {
+                let cancel = ctx.cancel_flag();
+                entered.send(()).unwrap();
+                while !cancel.is_cancelled() {
+                    time::sleep(Duration::from_millis(1)).await;
+                }
+                Err(InvokeError::Cancelled)
+            }
+        ))
+    });
+    graph.add("after", |node| {
+        let calls = calls.clone();
+        node.sink()
+            .input(DataType::Int)
+            .observes(move |_| calls.bump())
+    });
+    graph.wire("held", "after");
+    let mut host = RuntimeHost::new(
+        wake::internals::noop(),
+        &MlModelPaths::default(),
+        MemoryHeadroom::default(),
+    );
+    let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
+    host.worker.install(Arc::new(compiled)).unwrap();
+    host.worker.run_sinks().unwrap();
+    has_entered.blocking_recv().expect("the run starts");
+
+    host.swap_document(None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut ended = Vec::new();
+    while ended.len() < 2 {
+        assert!(Instant::now() < deadline, "the run ends: {ended:?}");
+        let mut reports = VecDeque::new();
+        host.drain(&mut reports, &mut HashMap::new());
+        ended.extend(
+            reports.into_iter().filter(|report| {
+                matches!(report, WorkerReport::Completed(_) | WorkerReport::Cleared)
+            }),
+        );
+        thread::yield_now();
+    }
+    assert!(
+        matches!(
+            ended.as_slice(),
+            [WorkerReport::Completed(summary), WorkerReport::Cleared] if summary.cancelled
+        ),
+        "{ended:?}"
+    );
+    assert_eq!(calls.count(), 0);
 }
 
 fn root_of(host: &RuntimeHost) -> Option<&Path> {

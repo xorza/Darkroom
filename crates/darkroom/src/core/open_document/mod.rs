@@ -15,25 +15,27 @@
 //!   the editor, as new UI to design and build.
 
 use std::collections::HashMap;
-use std::path;
 use std::path::{Path, PathBuf};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
 use crate::core::document::load_report::LoadReport;
+use crate::core::document::touched::Touched;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::error::IntentError;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::step::undo_step::UndoStep;
 use crate::core::edit::undo_history::UndoHistory;
-use crate::core::io::document;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
+use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::document::{self, Replace, SaveReport};
 use crate::core::status_log::{StatusFamily, StatusLog};
 use common::ErrorChain;
-use scenarium::{GraphId, Library};
+use scenarium::{GraphId, Library, Manifest};
+use serde::{Deserialize, Serialize};
 
 /// Byte budget for the undo history's packed buffer (1 MiB); the oldest entries drop on overflow.
 const UNDO_HISTORY_BYTES: usize = 1 << 20;
@@ -52,14 +54,31 @@ impl StepSignals {
     fn fold(&mut self, step: &UndoStep) {
         self.dirtied |= step.dirties_document();
         self.facts |= step.facts();
+        self.facts.committed = true;
+    }
+
+    /// Fold what one request came to: the steps it `landed` and a refusal.
+    ///
+    /// # Panics
+    /// On a malformed intent; see [`OpenDocument::commit`].
+    fn settle(&mut self, outcome: Result<(), IntentError>, landed: &[UndoStep]) {
+        match outcome {
+            Ok(()) => {}
+            Err(IntentError::Refused(refusal)) => self.facts.refused = Some(refusal),
+            Err(error @ IntentError::Malformed(_)) => panic!("{}", ErrorChain::new(&error)),
+        }
+        for step in landed {
+            self.fold(step);
+        }
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct OpenDocument {
     document: Document,
-    path: Option<PathBuf>,
-    /// Whether `document` differs from what is at `path`. Set by any content-changing edit
+    /// Its file, once it has one.
+    on_disk: Option<OnDisk>,
+    /// Whether `document` differs from its file. Set by any content-changing edit
     /// (including undo/redo replay), cleared by [`Self::save_to`]; navigation leaves it alone, see
     /// [`UndoStep::dirties_document`](crate::core::edit::step::undo_step::UndoStep::dirties_document).
     /// It can read dirty after an undo returns to the saved state, the safe direction.
@@ -92,7 +111,7 @@ impl Default for OpenDocument {
     fn default() -> Self {
         Self {
             document: Document::default(),
-            path: None,
+            on_disk: None,
             dirty: false,
             revisions: HashMap::new(),
             content_revision: 0,
@@ -115,8 +134,12 @@ impl OpenDocument {
         &self.document
     }
 
+    pub(crate) const fn on_disk(&self) -> Option<&OnDisk> {
+        self.on_disk.as_ref()
+    }
+
     pub(crate) fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+        self.on_disk.as_ref().map(|on_disk| on_disk.path.as_path())
     }
 
     pub(crate) const fn is_dirty(&self) -> bool {
@@ -161,9 +184,10 @@ impl OpenDocument {
     /// Apply `queued`: a graph edit is built, applied and recorded; a view op goes straight to the
     /// layout.
     ///
-    /// No-op and stale intents are dropped per intent, and an empty batch records nothing. A run
-    /// of intents becomes one undo entry, and a batch whose every step joins a held gesture folds
-    /// into that gesture's entry, so a drag held for N frames is one Ctrl+Z; a cancel takes the
+    /// No-op and stale intents are dropped per intent, a refused
+    /// [`Plan`](crate::core::edit::plan::Plan) whole, and an empty batch records nothing. A run of
+    /// intents becomes one undo entry, and a batch whose every step joins a held gesture folds into
+    /// that gesture's entry, so a drag held for N frames is one Ctrl+Z; a cancel takes the
     /// gesture's open entry back whole.
     ///
     /// Returns the [`EditFacts`] the batch changed, for whoever holds the `Ui`; the dirtied flag
@@ -240,16 +264,18 @@ impl OpenDocument {
                 // An edit of the set of graphs joins the batch's entry, outside any gesture.
                 DocumentRequest::Compound(intent) => {
                     let committed = self.batch.len();
-                    match intent.commit(&mut self.document, library, &mut self.batch) {
-                        Ok(()) => {}
-                        Err(IntentError::Refused(refusal)) => signals.facts.refused = Some(refusal),
-                        Err(IntentError::Malformed(malformed)) => {
-                            panic!("a widget built a malformed intent: {malformed}");
-                        }
+                    let landed = intent.commit(&mut self.document, library, &mut self.batch);
+                    signals.settle(landed, &self.batch[committed..]);
+                    if self.batch.len() > committed {
+                        gesture = gesture.and(None);
                     }
-                    for step in &self.batch[committed..] {
-                        signals.fold(step);
-                    }
+                    continue;
+                }
+                DocumentRequest::Plan { graph, plan } => {
+                    self.document.active = graph;
+                    let committed = self.batch.len();
+                    let landed = plan.commit(&mut self.document, library, &mut self.batch);
+                    signals.settle(landed, &self.batch[committed..]);
                     if self.batch.len() > committed {
                         gesture = gesture.and(None);
                     }
@@ -258,20 +284,11 @@ impl OpenDocument {
             };
             self.document.active = graph;
             let committed = self.batch.len();
-            match intent.commit(&mut self.document, graph, library, &mut self.batch) {
-                Ok(()) => {}
-                Err(IntentError::Refused(refusal)) => signals.facts.refused = Some(refusal),
-                Err(IntentError::Malformed(malformed)) => {
-                    panic!("a widget built a malformed intent: {malformed}");
-                }
+            let landed = intent.commit(&mut self.document, graph, library, &mut self.batch);
+            signals.settle(landed, &self.batch[committed..]);
+            if self.batch.len() > committed {
+                gesture = gesture.and(joins);
             }
-            if self.batch.len() == committed {
-                continue;
-            }
-            for step in &self.batch[committed..] {
-                signals.fold(step);
-            }
-            gesture = gesture.and(joins);
         }
         self.history.push(&mut self.batch, gesture.named());
         self.land(&signals)
@@ -344,16 +361,35 @@ impl OpenDocument {
             mut document,
             manifest,
             refused,
+            stamp,
         } = document::load(&path)?;
         let mut report = document.reconcile(library, &manifest);
         report.refused_entries = refused;
         let open = Self {
             document,
-            path: Some(path),
+            on_disk: Some(OnDisk { path, stamp }),
             dirty: !report.repairs.is_empty(),
             ..Self::default()
         };
         Ok(Loaded { open, report })
+    }
+
+    /// Open what a crashed session left unsaved, made consistent with `library` as a load is. It is
+    /// dirty: its file, if it has one, holds an older version.
+    pub(crate) fn restored(recovered: RecoveryFile, library: &Library) -> Loaded {
+        let RecoveryFile {
+            on_disk,
+            manifest,
+            mut document,
+        } = recovered;
+        let report = document.reconcile(library, &manifest);
+        let open = Self {
+            document,
+            on_disk,
+            dirty: true,
+            ..Self::default()
+        };
+        Loaded { open, report }
     }
 
     /// The document a launching frontend opens: its `argument` when the command line named a
@@ -374,7 +410,7 @@ impl OpenDocument {
             // Made absolute up front: a relative argument is against the shell's working
             // directory, which the file dialogs' anchor and the worker's disk cache outlive. One
             // that cannot be made absolute does not load, as memory holds every path absolute.
-            (Some(argument), _) => match path::absolute(&argument) {
+            (Some(argument), _) => match document::absolute_path(&argument) {
                 Ok(path) => (path, false),
                 Err(error) => {
                     status.error(
@@ -434,18 +470,63 @@ impl OpenDocument {
     }
 
     /// Write the document to `path` in the format its extension names, with `library`'s
-    /// manifest, and adopt it. Clears [`dirty`](Self::dirty) only on success.
+    /// manifest, and adopt it. Clears [`dirty`](Self::dirty) only on success; a file that changed
+    /// since this document last read or wrote it is written over as `overwrite` says.
     pub(crate) fn save_to(
         &mut self,
         library: &Library,
         path: &Path,
         paths: SavedPaths,
-    ) -> Result<(), DocumentSaveError> {
-        document::save(&self.document, library, path, paths)?;
-        self.path = Some(path.to_path_buf());
+        overwrite: Overwrite,
+    ) -> Result<SaveReport, DocumentSaveError> {
+        let replace = match (overwrite, &self.on_disk) {
+            (
+                Overwrite::IfUnchanged,
+                Some(OnDisk {
+                    path: opened,
+                    stamp: Some(stamp),
+                }),
+            ) if opened == path => Replace::Unchanged(*stamp),
+            _ => Replace::Any,
+        };
+        let report = document::save(&self.document, library, path, paths, replace)?;
+        self.on_disk = Some(OnDisk {
+            path: path.to_path_buf(),
+            stamp: report.stamp,
+        });
         self.dirty = false;
-        Ok(())
+        Ok(report)
     }
+}
+
+/// The file of an open document: where it is, and the version this session read or wrote last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OnDisk {
+    pub(crate) path: PathBuf,
+    /// `None` where the system states no time, and a save then asks nothing.
+    pub(crate) stamp: Option<FileStamp>,
+}
+
+/// What a recovery copy holds of an open document.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoveryFile {
+    /// So the first save after a restore still asks before it writes over another version; `None`
+    /// too for a path that is not Unicode, which the text cannot hold.
+    pub(crate) on_disk: Option<OnDisk>,
+    pub(crate) manifest: Manifest,
+    /// Its paths absolute, as memory holds them.
+    pub(crate) document: Document,
+}
+
+/// What a save does with a file that changed since this document last read or wrote it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Overwrite {
+    /// Refuse with [`DocumentSaveError::ChangedOnDisk`].
+    IfUnchanged,
+    /// Write over it: the person was asked.
+    Always,
 }
 
 /// A document a load opened, and what the load changed. The caller reports the changes after any
@@ -489,6 +570,8 @@ pub(crate) mod internals {
     use std::path::PathBuf;
 
     use crate::core::document::Document;
+    #[cfg(test)]
+    use crate::core::open_document::OnDisk;
     use crate::core::open_document::OpenDocument;
 
     impl OpenDocument {
@@ -509,12 +592,20 @@ pub(crate) mod internals {
             self.dirty = dirty;
         }
 
+        /// Count an edit of the saved content.
+        #[cfg(test)]
+        pub(crate) const fn touch_content(&mut self) {
+            self.content_revision += 1;
+        }
+
         #[cfg(test)]
         pub(crate) fn set_path(&mut self, path: PathBuf) {
-            self.path = Some(path);
+            self.on_disk = Some(OnDisk { path, stamp: None });
         }
     }
 }
 
+#[cfg(test)]
+mod round_trip_tests;
 #[cfg(test)]
 mod tests;

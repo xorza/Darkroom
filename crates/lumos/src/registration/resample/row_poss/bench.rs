@@ -10,7 +10,7 @@ use criterion::{BenchmarkId, Criterion, Throughput};
 use crate::bench::scene::FRAME;
 use crate::registration::bench::{Correction, Pair};
 use crate::registration::resample::row_poss::RowPoss;
-use crate::registration::resample::{WarpExtent, WarpSizes};
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::transform::TransformType;
 
 pub(crate) fn atomic(c: &mut Criterion) {

@@ -1,8 +1,15 @@
 use std::error::Error as _;
-use std::io;
+use std::sync::Mutex;
+use std::{io, mem};
+
+use common::MutexExt;
 
 use super::*;
 use crate::async_lambda;
+use crate::decl::func::Func;
+use crate::decl::ports::InputDecl;
+use crate::identity::FuncId;
+use crate::library::library_builder::LibraryBuilder;
 
 /// A lambda's failure with a cause of its own.
 #[derive(Debug, thiserror::Error)]
@@ -56,4 +63,58 @@ async fn node_error_propagates_to_dependents() {
         Some("disk gone")
     );
     assert!(matches!(run.error("sum"), Some(RunError::SkippedUpstream)));
+}
+
+/// A run refuses an input whose value its lambda cannot take, naming it as its declaration does: a
+/// float with no integer, before the lambda runs, and a value the lambda refuses itself. A float
+/// with a fraction is read cut to its integer.
+#[tokio::test]
+async fn a_refused_input_is_named_as_its_declaration_names_it() {
+    let counts = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&counts);
+    let blend = Func::builder(
+        FuncId::from_u128(0xb1e7d),
+        "Blend",
+        async_lambda!(move |Invocation { inputs, .. }| { record = Arc::clone(&record) } => {
+            record.lock_unpoisoned().push(inputs[1].required_i64());
+            let alpha = inputs[2].required_f64();
+            if alpha > 1.0 {
+                return Err(InvokeError::invalid_input(2, "an alpha in [0, 1]", alpha));
+            }
+            Ok(())
+        }),
+    )
+    .sink()
+    .input(1, InputDecl::required("Base", DataType::Float))
+    .input(2, InputDecl::required("Count", DataType::Int))
+    .input(3, InputDecl::required("Alpha", DataType::Float))
+    .build();
+
+    let not_an_integer = |value: &str| Some(format!("\"Count\" must be an integer, got {value}"));
+    let alpha = "\"Alpha\" must be an alpha in [0, 1], got 1.5";
+    for (count, alpha, read, refused) in [
+        (2.7, 0.5, Some(2), None),
+        (-2.7, 0.5, Some(-2), None),
+        (f64::NAN, 0.5, None, not_an_integer("NaN")),
+        (f64::INFINITY, 0.5, None, not_an_integer("inf")),
+        (1e300, 0.5, None, not_an_integer("1e300")),
+        (3.0, 1.5, Some(3), Some(alpha.to_owned())),
+    ] {
+        let mut library = LibraryBuilder::default();
+        library.add(blend.clone());
+        let mut g = TestGraph::over(library.build());
+        g.add_declared("Blend");
+        g.add("count", |n| n.returns(count));
+        g.constant("Blend", 0, 0.25);
+        g.wire("count", ("Blend", 1));
+        g.constant("Blend", 2, alpha);
+        let run = TestEngine::over(g).run_sinks().await;
+        assert_eq!(
+            run.error("Blend").map(ToString::to_string),
+            refused,
+            "{count}"
+        );
+        let reads = mem::take(&mut *counts.lock_unpoisoned());
+        assert_eq!(reads, Vec::from_iter(read), "{count}");
+    }
 }

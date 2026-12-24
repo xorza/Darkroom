@@ -224,7 +224,7 @@ fn noise_weighting_refuses_a_frame_with_no_noise() {
 /// first two with noise 1/16 and 4. Sigma clipping at 2σ — median 100, MAD 10, σ = 10 · 1.4826 ·
 /// 1.4869, so a band of ±44.1 — drops the 999, and the two left average under weights in the
 /// ratio (4·16)² = 4096 : 1: (4096·100 + 90)/4097. The median of the three, 100, is what the
-/// small-stack fallback would give, so `SmallN::none()` and a minimum of 2 survivors are what let
+/// small-stack fallback would give, so `small_n: None` and a minimum of 2 survivors are what let
 /// the clip run. The weights' roundings move the mean by under 1e-9; the result rounds once, half
 /// an ulp of 100.
 #[test]
@@ -329,11 +329,7 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
             );
         }
         assert_eq!(norms[2].slots[0].gain, 1.0);
-        assert!(
-            norms
-                .iter()
-                .all(|norm| norm.slots[0].background.mean() == 0.0)
-        );
+        assert!(norms.iter().all(|norm| norm.slots[0].bg.mean() == 0.0));
 
         // σ, its gain, square, inverse, the sum and the quotient: 7 f32 roundings, 4ε relative.
         let weights = FrameWeights::inverse_variance(measured.normalized()).unwrap();

@@ -1,5 +1,5 @@
-//! Warps of synthetic star fields: roundtrips through every `TransformType`, the quality order of
-//! the kernels, SIP, and the quality maps at the border.
+//! Warps through the public entry: where every model reads its source, the quality order of the
+//! kernels on a star field, and the quality maps at the border.
 
 use common::Buffer2;
 use common::Libm;
@@ -7,23 +7,16 @@ use glam::{DVec2, USizeVec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::image::linear_image::LinearImage;
+use crate::internals::synthetic::distortion::RadialField;
 use crate::internals::synthetic::fixtures::star_field;
 use crate::internals::synthetic::metrics;
 use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
-use crate::registration::transform::{Transform, TransformType};
+use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;
 
 /// Moves the image content by `transform` (stars move by T); the plane warp maps output→input, so
 /// it is handed T⁻¹.
-fn do_warp(
-    input: &Buffer2<f32>,
-    transform: &Transform,
-    method: InterpolationMethod,
-) -> Buffer2<f32> {
-    warp_with(input, transform, WarpConfig::with_method(method))
-}
-
 fn warp_with(input: &Buffer2<f32>, transform: &Transform, params: WarpConfig) -> Buffer2<f32> {
     params.warp_plane(input, &WarpTransform::from(transform.inverse()))
 }
@@ -33,162 +26,61 @@ fn compute_psnr(a: &[f32], b: &[f32], max_val: f32) -> f64 {
     20.0 * (f64::from(max_val) / metrics::rms_diff(a, b)).libm_log10()
 }
 
-/// Normalized cross-correlation of two images, in [-1, 1]; 0 when either is flat.
-fn compute_ncc(a: &[f32], b: &[f32]) -> f64 {
-    let n = a.len() as f64;
-    let mean_a: f64 = a.iter().map(|&x| f64::from(x)).sum::<f64>() / n;
-    let mean_b: f64 = b.iter().map(|&x| f64::from(x)).sum::<f64>() / n;
-
-    let mut cov = 0.0;
-    let mut var_a = 0.0;
-    let mut var_b = 0.0;
-
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        let dx = f64::from(x) - mean_a;
-        let dy = f64::from(y) - mean_b;
-        cov += dx * dy;
-        var_a += dx * dx;
-        var_b += dy * dy;
-    }
-
-    if var_a < 1e-10 || var_b < 1e-10 {
-        return 0.0;
-    }
-
-    cov / (var_a.sqrt() * var_b.sqrt())
-}
-
-type MethodThresholds = &'static [(InterpolationMethod, f64, f64)];
-
-/// A roundtrip warp test: a star field of `seed` warped by `forward` then its inverse, whose
-/// central region, `margin` pixels in from each edge, matches the original within per-method
-/// thresholds.
-#[derive(Debug, Clone, Copy)]
-struct Roundtrip {
-    seed: u64,
-    forward: Transform,
-    margin: usize,
-    thresholds: MethodThresholds,
-}
-
-impl Roundtrip {
-    fn check(self) {
-        let ref_buf = star_field(USize2::new(256, 256), 30, self.seed)
-            .image
-            .channel(0)
-            .clone();
-        let inverse = self.forward.inverse();
-        let model = self.forward.transform_type();
-
-        for &(method, min_psnr, min_ncc) in self.thresholds {
-            let warped = do_warp(&ref_buf, &self.forward, method);
-            let restored = do_warp(&warped, &inverse, method);
-
-            let CentralRegions {
-                a: central_ref,
-                b: central_restored,
-            } = extract_central_region(&ref_buf, &restored, self.margin);
-
-            let psnr = compute_psnr(&central_ref, &central_restored, 1.0);
-            let ncc = compute_ncc(&central_ref, &central_restored);
-
+/// A warp reads its source where its model puts each pixel, for every linear part and a SIP
+/// correction under one: bilinear reproduces the plane `f(x, y) = 10 + 2x + 3y`, so output pixel
+/// `p` holds `f(warp(p))` wherever that lies on the source. No warp here shrinks its source, whose
+/// kernel would stretch.
+///
+/// The plane is at most 325. The four taps' sum and its normalization round by `2·16·ε·325`, and
+/// the fraction narrowed to an f32 by `2⁻²⁵` on slopes of 2 and 3: 1.24e-3 in all.
+#[test]
+fn a_warp_reads_a_plane_where_its_model_puts_it() {
+    let size = USize2::new(64, 64);
+    let plane = |p: DVec2| 10.0 + 2.0 * p.x + 3.0 * p.y;
+    let image = LinearImage::from_interleaved(
+        PlanarDesc::new(size, ChannelLayout::Mono),
+        (0..size.pixel_count())
+            .map(|idx| plane(size.point_of(idx).as_dvec2()) as f32)
+            .collect(),
+    );
+    let config = WarpConfig {
+        ringing: Ringing::Kept,
+        ..WarpConfig::with_method(InterpolationMethod::Bilinear)
+    };
+    let tolerance = 2.0 * 16.0 * f64::from(f32::EPSILON) * 325.0 + 5.0 * 2f64.libm_powi(-25);
+    let similarity = Transform::similarity(DVec2::new(2.5, -1.25), 0.05, 0.95);
+    let pincushion = RadialField::new(DVec2::splat(32.0), -2e-5).correction();
+    let warps = [
+        WarpTransform::from(Transform::translation(DVec2::new(5.25, -3.5))),
+        WarpTransform::from(Transform::euclidean(DVec2::new(4.0, -2.5), 0.06)),
+        WarpTransform::from(similarity),
+        WarpTransform::from(Transform::affine([0.96, -0.05, 2.0, 0.04, 0.95, 1.5])),
+        WarpTransform::from(Transform::homography([
+            0.95, 0.02, -0.5, -0.01, 0.94, 1.0, 1e-4, -2e-4,
+        ])),
+        WarpTransform::with_sip(similarity, pincushion),
+    ];
+    for warp in warps {
+        let warped = config.warp(&image, &warp).image;
+        let (mut checked, mut bent_px) = (0, 0.0f64);
+        for idx in 0..size.pixel_count() {
+            let p = size.point_of(idx).as_dvec2();
+            let q = warp.apply(p);
+            if q.min_element() < 0.0 || q.max_element() > 63.0 {
+                continue;
+            }
+            let read = f64::from(warped.channel(0)[idx]);
             assert!(
-                psnr > min_psnr,
-                "{model:?} {method:?}: PSNR {psnr} < {min_psnr} dB",
+                (read - plane(q)).abs() <= tolerance,
+                "{warp:?} at {p}: {read} against {}",
+                plane(q)
             );
-            assert!(ncc > min_ncc, "{model:?} {method:?}: NCC {ncc} < {min_ncc}");
+            checked += 1;
+            bent_px = bent_px.max((plane(q) - plane(warp.linear().apply(p))).abs());
         }
+        assert!(checked > 1000, "{warp:?}: {checked}");
+        assert_eq!(bent_px > 0.1, warp.sip().is_some(), "{warp:?}: {bent_px}");
     }
-}
-
-#[test]
-fn warp_translation_roundtrip() {
-    Roundtrip {
-        seed: 11111,
-        forward: Transform::translation(DVec2::new(10.5, -7.3)),
-        margin: 20,
-        thresholds: &[
-            (InterpolationMethod::Nearest, 15.0, 0.25),
-            (InterpolationMethod::Bilinear, 22.0, 0.70),
-            (InterpolationMethod::Lanczos3, 25.0, 0.80),
-        ],
-    }
-    .check();
-}
-
-#[test]
-fn warp_euclidean_roundtrip() {
-    Roundtrip {
-        seed: 22222,
-        forward: Transform::euclidean(DVec2::new(5.0, -3.0), 2.0_f64.to_radians()),
-        margin: 30,
-        thresholds: &[
-            (InterpolationMethod::Nearest, 12.0, 0.25),
-            (InterpolationMethod::Bilinear, 25.0, 0.85),
-            (InterpolationMethod::Lanczos3, 30.0, 0.90),
-        ],
-    }
-    .check();
-}
-
-#[test]
-fn warp_similarity_roundtrip() {
-    Roundtrip {
-        seed: 33333,
-        forward: Transform::similarity(DVec2::new(8.0, -5.0), 1.5_f64.to_radians(), 1.02),
-        margin: 40,
-        thresholds: &[
-            (InterpolationMethod::Nearest, 12.0, 0.85),
-            (InterpolationMethod::Bilinear, 22.0, 0.85),
-            (InterpolationMethod::Lanczos3, 28.0, 0.85),
-        ],
-    }
-    .check();
-}
-
-#[test]
-fn warp_affine_roundtrip() {
-    let angle_rad = 0.5_f64.to_radians();
-    let (cos_a, sin_a) = (angle_rad.libm_cos(), angle_rad.libm_sin());
-    let forward = Transform::affine([
-        1.01 * cos_a,
-        -0.99 * sin_a,
-        6.0,
-        1.01 * sin_a,
-        0.99 * cos_a,
-        -4.0,
-    ]);
-    assert_eq!(forward.transform_type(), TransformType::Affine);
-
-    Roundtrip {
-        seed: 44444,
-        forward,
-        margin: 40,
-        thresholds: &[
-            (InterpolationMethod::Nearest, 12.0, 0.85),
-            (InterpolationMethod::Bilinear, 22.0, 0.85),
-            (InterpolationMethod::Lanczos3, 26.0, 0.85),
-        ],
-    }
-    .check();
-}
-
-#[test]
-fn warp_homography_roundtrip() {
-    let forward = Transform::homography([1.0, 0.0, 5.0, 0.0, 1.0, -3.0, 0.00005, 0.00003]);
-    assert_eq!(forward.transform_type(), TransformType::Homography);
-
-    Roundtrip {
-        seed: 55555,
-        forward,
-        margin: 50,
-        thresholds: &[
-            (InterpolationMethod::Nearest, 10.0, 0.80),
-            (InterpolationMethod::Bilinear, 20.0, 0.80),
-            (InterpolationMethod::Lanczos3, 24.0, 0.80),
-        ],
-    }
-    .check();
 }
 
 /// A wider kernel restores a sub-pixel roundtrip better: bilinear below Catmull-Rom, and each
@@ -297,56 +189,6 @@ fn extract_central_region(a: &Buffer2<f32>, b: &Buffer2<f32>, margin: usize) -> 
     }
 }
 
-/// The public `warp` samples through the SIP correction: it is the plane warp of the same
-/// `WarpTransform` bit for bit, whose positions are `T(p + c(p))` (see `RowPoss`' and
-/// `WarpTransform`'s tests), for every method, on a field whose correction reaches past 0.1 px.
-#[test]
-fn the_public_warp_samples_through_the_sip_correction() {
-    use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};
-    use crate::registration::distortion::sip::SipModel;
-    use crate::registration::distortion::sip::sip_order::SipOrder;
-
-    let size = USize2::new(128, 128);
-    let transform = Transform::translation(DVec2::new(5.0, -3.0));
-    let field = RadialField {
-        transform,
-        ..RadialField::new(DVec2::new(64.0, 64.0), 3e-6)
-    };
-    let RadialPairs {
-        reference: ref_points,
-        target: target_points,
-    } = field.pairs(Grid {
-        start: 10,
-        step: 11,
-        extent: 109,
-    });
-    let sip = SipModel {
-        order: SipOrder::Three,
-        origin: field.centre,
-    }
-    .fitted_under(&transform, &ref_points, &target_points);
-    assert!(sip.max_grid_correction(size, 10.0) > 0.1);
-    let warp_transform = WarpTransform::with_sip(transform, sip);
-
-    let pixels = star_field(size, 20, 12321).image.channel(0).clone();
-    let image = LinearImage::from_interleaved(
-        PlanarDesc::new((size.width, size.height), ChannelLayout::Mono),
-        pixels.pixels().to_vec(),
-    );
-    for method in InterpolationMethod::ALL {
-        let params = WarpConfig::with_method(method);
-        let warped = params.warp(&image, &warp_transform).image;
-        let plane = params.warp_plane(&pixels, &warp_transform);
-        for (idx, (a, e)) in warped.channel(0).iter().zip(plane.iter()).enumerate() {
-            assert_eq!(
-                a.to_bits(),
-                e.to_bits(),
-                "{method:?} pixel {idx}: {a} against {e}"
-            );
-        }
-    }
-}
-
 /// `warp` emits independent geometric support and interpolation-confidence maps and renormalizes
 /// partially-covered bilinear border pixels back to the in-bounds average.
 #[test]
@@ -389,76 +231,5 @@ fn warp_emits_coverage_and_renormalizes_bilinear_border() {
                 "({x}, {y}): coverage, confidence, value"
             );
         }
-    }
-}
-
-/// The default negative-lobe kernel (Lanczos3) emits magnitude-based coverage and independent
-/// interpolation confidence while preserving a flat field through its edge fallback.
-#[test]
-fn warp_renormalizes_lanczos_edges_and_emits_coverage() {
-    const V: f32 = 0.5;
-    let size = USize2::new(32usize, 8usize);
-    let image = LinearImage::from_interleaved(
-        PlanarDesc::new((size.width, size.height), ChannelLayout::Mono),
-        vec![V; size.pixel_count()],
-    );
-
-    // src = (x + 3.5, y): a Lanczos3 kernel reaches off the right edge for x ≳ 26 and lands
-    // outside by x = 31.
-    let transform = Transform::translation(DVec2::new(3.5, 0.0));
-    let config = WarpConfig {
-        method: InterpolationMethod::Lanczos3,
-        ..Default::default()
-    };
-
-    let result = config.warp(&image, &WarpTransform::from(transform));
-    let cov = result.coverage.pixels();
-    let confidence = result.confidence.pixels();
-    let val = result.image.channel(0).pixels();
-    let at = |x: usize, y: usize| size.idx_of(USizeVec2::new(x, y));
-    let y = 4;
-
-    // Interior: every kernel tap is in bounds, so the support fraction is 1 exactly.
-    assert_eq!(cov[at(10, y)], 1.0);
-    // Far past the edge: every tap is outside.
-    assert_eq!(cov[at(31, y)], 0.0, "column 31 is fully extrapolated");
-    // A fractional border band exists between the two.
-    let partial = (24..32)
-        .filter(|&x| cov[at(x, y)] > 0.0 && cov[at(x, y)] < 1.0)
-        .count();
-    assert!(
-        partial >= 2,
-        "expected a fractional coverage band, got {partial} columns"
-    );
-
-    // Fully supported Lanczos and its edge-extended bilinear fallback both preserve a flat field,
-    // to the rounding of 36 products, their sum and the normalization: 39·ε·V.
-    let tolerance = 39.0 * f32::EPSILON * V;
-    assert!(
-        (val[at(10, y)] - V).abs() <= tolerance,
-        "interior value should be V, got {}",
-        val[at(10, y)]
-    );
-    let edge_x = (24..31)
-        .find(|&x| cov[at(x, y)] > 0.05 && cov[at(x, y)] < 0.95)
-        .expect("a partially-covered edge column");
-    assert!(
-        (val[at(edge_x, y)] - V).abs() <= tolerance,
-        "renormalized Lanczos edge value should recover V, got {} at col {edge_x} (cov {})",
-        val[at(edge_x, y)],
-        cov[at(edge_x, y)]
-    );
-    assert!(
-        confidence[at(10, y)].is_finite() && confidence[at(10, y)] > 0.0,
-        "interior confidence should be finite and positive"
-    );
-    assert!(
-        confidence[at(edge_x, y)].is_finite() && confidence[at(edge_x, y)] > 0.0,
-        "partial-kernel confidence should follow the finite bilinear fallback"
-    );
-
-    for (&c, &q) in cov.iter().zip(confidence.iter()) {
-        assert!((0.0..=1.0).contains(&c), "coverage {c} out of range");
-        assert!(q.is_finite() && q >= 0.0, "invalid confidence {q}");
     }
 }

@@ -31,6 +31,9 @@ pub(crate) enum EditRefusal {
     /// itself, or one past a bound.
     #[error("the node was not added")]
     Placement(#[source] PlacementRejection),
+    /// An update whose definition the set refuses, as one that would nest past the bound.
+    #[error("the compound was not updated")]
+    Update(#[source] PlacementRejection),
     /// A removal of a compound's `Outputs` node or last `Inputs` node, or a second `Outputs`.
     #[error("a compound keeps one Outputs node and at least one Inputs node")]
     BoundaryNode,
@@ -61,8 +64,11 @@ pub(crate) enum MalformedIntent {
     #[error("node {node_id:?} already exists in the document")]
     NodeAlreadyExists { node_id: NodeId },
     /// An inserted node the library cannot resolve.
-    #[error("new node does not resolve: {reason}")]
-    UnresolvedNode { reason: Unresolved },
+    #[error("new node does not resolve")]
+    UnresolvedNode {
+        #[source]
+        reason: Unresolved,
+    },
     /// A cache mode set on a node that caches nothing of its own: an instance or a boundary
     /// node. The canvas draws no cache chips on one.
     #[error("node {node_id:?} has no body, so no cache mode")]
@@ -81,15 +87,17 @@ pub(crate) enum MalformedIntent {
     CyclicSeedBinding { port: InputPort },
     /// A binding the graph may not hold ([`scenarium::Graph::admit`]); the canvas offers only
     /// bindings that fit.
-    #[error("the binding on {port:?} is refused: {rejection}")]
+    #[error("the binding on {port:?} is refused")]
     Rejected {
         port: InputPort,
+        #[source]
         rejection: BindingRejection,
     },
     /// A subscription the graph may not hold ([`scenarium::Graph::admit_subscription`]).
-    #[error("subscription {subscription:?} is refused: {rejection}")]
+    #[error("subscription {subscription:?} is refused")]
     RejectedSubscription {
         subscription: Subscription,
+        #[source]
         rejection: SubscriptionRejection,
     },
     /// A seed binding landing on another node: an insertion may only author its own node's
@@ -113,7 +121,7 @@ pub(crate) enum MalformedIntent {
     #[error("wire {wire:?} is not in the graph")]
     WireAbsent { wire: WireKey },
     #[error("piece {at} of wire {wire:?} is past its route of {len} tie(s)")]
-    RouteIndexOutOfRange {
+    RouteIdxOutOfRange {
         wire: WireKey,
         at: usize,
         len: usize,
@@ -137,9 +145,13 @@ pub(crate) enum Role {
     RenameNode,
     SetInputDestination,
     SetInputProducer,
+    KeepInputDestination,
+    KeepInputProducer,
     SetNodeProperty,
     SetSubscriptionEmitter,
     SetSubscriptionSubscriber,
+    KeepSubscriptionEmitter,
+    KeepSubscriptionSubscriber,
     Raise,
     TieWires,
     JoinTie,
@@ -159,9 +171,13 @@ impl Display for Role {
             Self::RenameNode => "RenameNode",
             Self::SetInputDestination => "SetInput destination",
             Self::SetInputProducer => "SetInput producer",
+            Self::KeepInputDestination => "KeepInput destination",
+            Self::KeepInputProducer => "KeepInput producer",
             Self::SetNodeProperty => "SetNodeProperty",
             Self::SetSubscriptionEmitter => "SetSubscription emitter",
             Self::SetSubscriptionSubscriber => "SetSubscription subscriber",
+            Self::KeepSubscriptionEmitter => "KeepSubscription emitter",
+            Self::KeepSubscriptionSubscriber => "KeepSubscription subscriber",
             Self::Raise => "Raise",
             Self::TieWires => "TieWires",
             Self::JoinTie => "JoinTie",

@@ -61,14 +61,14 @@ pub(crate) struct InvalidFlatGain {
 /// pixel-weight map has no channels, a calibration master is measured against the sensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("frame {idx} is {actual}, expected {expected}")]
-pub struct FrameDimensionMismatch {
+pub struct FrameDescMismatch {
     pub idx: usize,
     /// The geometry every frame has to match: frame 0's, or the accumulator's.
     pub expected: PlanarDesc,
     pub actual: PlanarDesc,
 }
 
-impl FrameDimensionMismatch {
+impl FrameDescMismatch {
     /// The error with its frame index, a position in the list it was raised over, mapped through
     /// `inputs` into the caller's numbering.
     pub(crate) const fn renumbered(self, inputs: &[usize]) -> Self {
@@ -98,14 +98,14 @@ impl FrameDimensionMismatch {
 mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
 
-    use crate::image::error::FrameDimensionMismatch;
+    use crate::image::error::FrameDescMismatch;
 
     #[test]
     fn a_frame_mismatch_names_the_frame_and_both_geometries() {
         let expected = PlanarDesc::new((100, 100), ChannelLayout::Rgb);
-        assert_eq!(FrameDimensionMismatch::check(2, expected, expected), Ok(()));
+        assert_eq!(FrameDescMismatch::check(2, expected, expected), Ok(()));
 
-        let mismatch = FrameDimensionMismatch::check(
+        let mismatch = FrameDescMismatch::check(
             2,
             expected,
             PlanarDesc::new((200, 100), ChannelLayout::Mono),
@@ -117,7 +117,7 @@ mod tests {
         );
         // Channels alone are a mismatch: the samples would line up in count but not in meaning.
         assert!(
-            FrameDimensionMismatch::check(
+            FrameDescMismatch::check(
                 0,
                 expected,
                 PlanarDesc::new((100, 100), ChannelLayout::Mono)

@@ -78,6 +78,22 @@ impl PixelFlags {
         }
     }
 
+    /// Mark the pixels at `idxs` as repaired for `cause`. What bounded the value replaced says
+    /// nothing of the new one, so its [`QualityFlags::RESAMPLE_CARRIED`] flags go.
+    pub(crate) fn repair_at(&mut self, cause: QualityFlags, idxs: &[usize]) {
+        let bytes = self.bits.pixels_mut();
+        for &idx in idxs {
+            let held = QualityFlags::from_byte(bytes[idx]);
+            let repaired = held
+                .without(QualityFlags::RESAMPLE_CARRIED)
+                .union(QualityFlags::REPAIRED)
+                .union(cause);
+            self.counts.untally(held.without(repaired));
+            self.counts.tally(repaired.without(held));
+            bytes[idx] = repaired.byte();
+        }
+    }
+
     /// A `size` plane holding `flags` at `idxs` alone; `None` when none are set.
     pub(crate) fn at_idxs(size: USize2, flags: QualityFlags, idxs: &[usize]) -> Option<Self> {
         if idxs.is_empty() || flags == QualityFlags::default() {
@@ -494,12 +510,45 @@ pub(crate) mod internals {
 mod tests {
     use common::{Buffer2, par};
 
+    use crate::image::flags::flag_counts::FlagCounts;
     use crate::image::flags::pixel_flags::{
         DilationScratch, DilationSpec, PixelFlags, Reach, dilate_bytes,
     };
     use crate::image::flags::quality_flags::QualityFlags;
-    use crate::internals::test_rng::TestRng;
+    use common::Rng;
     use common::USize2;
+
+    /// A repair leaves a photosite its `DEFECT` and its `NO_DATA`, takes its bounds and marks it
+    /// `REPAIRED`, a second repair changes nothing, and the counts stay those of the bytes; `cause`
+    /// joins what the photosite holds.
+    #[test]
+    fn a_repair_takes_the_bounds_of_the_value_it_replaced() {
+        const REPAIRED: QualityFlags = QualityFlags::REPAIRED;
+        let size = USize2::new(5, 1);
+        let held = [
+            QualityFlags::SATURATED.union(QualityFlags::DEFECT),
+            QualityFlags::FLAT_FLOOR,
+            QualityFlags::default(),
+            QualityFlags::NO_DATA,
+            QualityFlags::SATURATED,
+        ];
+        let mut flags = PixelFlags::from_fn(size, |idx| held[idx]).unwrap();
+        for _ in 0..2 {
+            flags.repair_at(QualityFlags::default(), &[0, 1, 2, 3]);
+            let expected = [
+                QualityFlags::DEFECT.union(REPAIRED),
+                REPAIRED,
+                REPAIRED,
+                QualityFlags::NO_DATA.union(REPAIRED),
+                QualityFlags::SATURATED,
+            ];
+            assert_eq!(flags.bytes(), expected.map(QualityFlags::byte));
+            assert_eq!(*flags.counts(), FlagCounts::of(flags.bytes()));
+        }
+        flags.repair_at(QualityFlags::COSMIC_RAY, &[4]);
+        assert_eq!(flags.at(4), QualityFlags::COSMIC_RAY.union(REPAIRED));
+        assert_eq!(*flags.counts(), FlagCounts::of(flags.bytes()));
+    }
 
     #[test]
     fn a_pixel_has_no_data_when_any_channel_is_non_finite() {
@@ -604,7 +653,7 @@ mod tests {
     /// of any width; `NO_DATA` does not spread.
     #[test]
     fn dilation_matches_the_brute_force_window() {
-        let mut rng = TestRng::new(7);
+        let mut rng = Rng::seeded(7);
         for (width, height) in [(1usize, 1usize), (7, 5), (13, 17), (32, 3), (70, 9)] {
             let size = USize2::new(width, height);
             for reach in [1usize, 2, 3, 6, 40]

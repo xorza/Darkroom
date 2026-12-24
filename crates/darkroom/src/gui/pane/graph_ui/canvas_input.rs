@@ -3,7 +3,8 @@
 
 use palantir::{Modifiers, PointerButton, Response, ShortcutMods};
 
-use crate::gui::widgets::format::gesture_keys::GestureKeys;
+use crate::gui::format::gesture_keys::GestureKeys;
+use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 
 /// What this frame's input means on the canvas, resolved once at the top of
 /// [`GraphUi::input`](crate::gui::pane::graph_ui::GraphUi::input) and read back by every controller
@@ -131,6 +132,25 @@ pub(crate) enum Escape {
     Unpressed,
     Cancels,
     Deselects,
+}
+
+/// What an Esc acts on in the whole window, which its graph panes share: the gestures in flight,
+/// else the active graph's selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EscapeScope {
+    Gestures,
+    Selection,
+}
+
+impl EscapeScope {
+    /// The scope over every pane in view, each by its gestures.
+    pub(crate) fn over<'a>(panes: impl IntoIterator<Item = &'a Gestures>) -> Self {
+        if panes.into_iter().any(Gestures::in_flight) {
+            Self::Gestures
+        } else {
+            Self::Selection
+        }
+    }
 }
 
 #[cfg(test)]

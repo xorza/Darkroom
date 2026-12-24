@@ -1,6 +1,6 @@
 //! [`Budget`]: the memory a run plans against, and the heap it may hold for it.
 
-use lumos::{RunReport, bench};
+use lumos::{RunReport, internals};
 
 /// The heap no plan charges: the combine's reduction scratch on each worker, the frame list, the
 /// result vectors, each worker's own bookkeeping, and the triangles a registration matches, which
@@ -30,7 +30,7 @@ impl Budget {
     }
 
     pub(crate) fn bytes(self) -> u64 {
-        bench::usable_memory(self.memory_override)
+        internals::usable_memory(self.memory_override)
     }
 
     /// Assert a run of `label` held at most `peak_bytes`: the budget, the `overcommit_bytes` it

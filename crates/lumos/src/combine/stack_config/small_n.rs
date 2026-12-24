@@ -36,4 +36,16 @@ impl SmallN {
     pub(crate) const fn falls_back(self, count: usize) -> bool {
         count < self.min_frames
     }
+
+    /// How `count` samples combine where they are too few for the rejection; `None` where they are
+    /// not. The median of one or two samples is their mean, whose variance is exact.
+    pub(crate) const fn fallback_of(self, count: usize) -> Option<Fallback> {
+        if !self.falls_back(count) {
+            None
+        } else if count <= 2 {
+            Some(Fallback::Mean)
+        } else {
+            Some(self.fallback)
+        }
+    }
 }

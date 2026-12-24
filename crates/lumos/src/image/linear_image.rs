@@ -13,6 +13,7 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, sealed};
 use crate::image::intensity::Intensity;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::rgb::Rgb;
 use crate::io::error::WriteError;
@@ -134,14 +135,15 @@ impl Frame<PlanarImage> {
         self.samples.is_rgb()
     }
 
-    /// The plane of channel `c`, mutably. Drops the metadata's quantization σ and mosaic noise.
-    pub const fn channel_mut(&mut self, c: usize) -> &mut Buffer2<f32> {
-        self.samples_mut().channel_mut(c)
+    /// The plane of channel `c`, for an `edit`.
+    pub(crate) fn channel_mut(&mut self, c: usize, edit: Edit) -> &mut Buffer2<f32> {
+        self.samples_mut(edit).channel_mut(c)
     }
 
-    /// The samples, mutably, with the noise facts dropped. Every mutable path comes through here.
-    const fn samples_mut(&mut self) -> &mut PlanarImage {
-        self.metadata.derived.after_edit();
+    /// The samples, for an `edit`, with the facts dropped that will not hold after it. Every mutable
+    /// path comes through here.
+    fn samples_mut(&mut self, edit: Edit) -> &mut PlanarImage {
+        self.metadata.derived.after_edit(edit);
         &mut self.samples
     }
 
@@ -150,13 +152,13 @@ impl Frame<PlanarImage> {
     }
 
     /// The channel planes in channel order: one for mono, three for RGB.
-    pub(crate) fn planes_mut(&mut self) -> impl Iterator<Item = &mut Buffer2<f32>> {
-        self.samples_mut().planes_mut().iter_mut()
+    pub(crate) fn planes_mut(&mut self, edit: Edit) -> impl Iterator<Item = &mut Buffer2<f32>> {
+        self.samples_mut(edit).planes_mut().iter_mut()
     }
 
     /// The channel planes to edit beside the flags of their pixels, as a split borrow.
-    pub(crate) fn planes_mut_with_flags(&mut self) -> PlanesWithFlags<'_> {
-        self.metadata.derived.after_edit();
+    pub(crate) fn planes_mut_with_flags(&mut self, edit: Edit) -> PlanesWithFlags<'_> {
+        self.metadata.derived.after_edit(edit);
         PlanesWithFlags {
             planes: self.samples.planes_mut().iter_mut(),
             flags: self.flags.as_ref(),
@@ -165,16 +167,16 @@ impl Frame<PlanarImage> {
 
     /// # Panics
     /// On a mono image; callers gate on [`Self::is_rgb`].
-    pub(crate) fn rgb_planes_mut(&mut self) -> [&mut [f32]; 3] {
-        self.samples_mut().rgb_planes_mut()
+    pub(crate) fn rgb_planes_mut(&mut self, edit: Edit) -> [&mut [f32]; 3] {
+        self.samples_mut(edit).rgb_planes_mut()
     }
 
     /// Per-pixel parallel in-place map over all three channels at once. A no-op on mono.
-    pub(crate) fn map_rgb(&mut self, rgb: impl Fn(Rgb) -> Rgb + Sync) {
+    pub(crate) fn map_rgb(&mut self, edit: Edit, rgb: impl Fn(Rgb) -> Rgb + Sync) {
         if !self.is_rgb() {
             return;
         }
-        self.rgb_blocks_mut(|_, [r, g, b]| {
+        self.rgb_blocks_mut(edit, |_, [r, g, b]| {
             for ((r, g), b) in r.iter_mut().zip(g.iter_mut()).zip(b.iter_mut()) {
                 let out = rgb(Rgb {
                     r: *r,
@@ -190,9 +192,13 @@ impl Frame<PlanarImage> {
 
     /// `block` over the three planes in lockstep, in parallel, [`SAMPLES_PER_BLOCK`] pixels at a
     /// time, with the block's first pixel.
-    pub(crate) fn rgb_blocks_mut(&mut self, block: impl Fn(usize, [&mut [f32]; 3]) + Sync) {
+    pub(crate) fn rgb_blocks_mut(
+        &mut self,
+        edit: Edit,
+        block: impl Fn(usize, [&mut [f32]; 3]) + Sync,
+    ) {
         debug_assert!(self.is_rgb(), "the blocks of an RGB image");
-        let [r, g, b] = self.rgb_planes_mut();
+        let [r, g, b] = self.rgb_planes_mut(edit);
         par::chunks_mut(r, SAMPLES_PER_BLOCK)
             .zip(par::chunks_mut(g, SAMPLES_PER_BLOCK))
             .zip(par::chunks_mut(b, SAMPLES_PER_BLOCK))
@@ -232,16 +238,19 @@ impl Frame<PlanarImage> {
     pub(crate) fn remap_intensity(&mut self, map: impl FnOnce(Intensity<'_>) -> Buffer2<f32>) {
         let mapped = map(self.intensity());
         if !self.is_rgb() {
-            par::chunks_mut(self.channel_mut(0).pixels_mut(), SAMPLES_PER_BLOCK)
-                .zip(par::chunks(mapped.pixels(), SAMPLES_PER_BLOCK))
-                .for_each(|(out, mapped)| {
-                    for (out, &m) in out.iter_mut().zip(mapped) {
-                        *out = m.clamp(0.0, 1.0);
-                    }
-                });
+            par::chunks_mut(
+                self.channel_mut(0, Edit::Rescales).pixels_mut(),
+                SAMPLES_PER_BLOCK,
+            )
+            .zip(par::chunks(mapped.pixels(), SAMPLES_PER_BLOCK))
+            .for_each(|(out, mapped)| {
+                for (out, &m) in out.iter_mut().zip(mapped) {
+                    *out = m.clamp(0.0, 1.0);
+                }
+            });
             return;
         }
-        self.rgb_blocks_mut(|start, [r, g, b]| {
+        self.rgb_blocks_mut(Edit::Rescales, |start, [r, g, b]| {
             let mapped = &mapped.pixels()[start..start + r.len()];
             for (((r, g), b), &m) in r.iter_mut().zip(g.iter_mut()).zip(b.iter_mut()).zip(mapped) {
                 let out = Rgb {
@@ -315,6 +324,7 @@ mod tests {
     use crate::image::flat_gain::frame_gain::FrameGain;
     use crate::image::frame::FrameParts;
     use crate::image::linear_image::LinearImage;
+    use crate::image::metadata::derived_facts::Edit;
     use crate::internals::images::{mono_image, rgb_image};
     use common::USize2;
 
@@ -385,14 +395,14 @@ mod tests {
             USize2::new(2, 1),
             [vec![0.1, 0.4], vec![0.2, 0.5], vec![0.3, 0.6]],
         );
-        image.map_rgb(|px| px.scale(2.0));
+        image.map_rgb(Edit::Rescales, |px| px.scale(2.0));
         assert_eq!(image.channel(0).pixels(), &[0.2, 0.8]);
         assert_eq!(image.channel(1).pixels(), &[0.4, 1.0]);
         assert_eq!(image.channel(2).pixels(), &[0.6, 1.2]);
 
         // Mono is left alone rather than having the closure applied to (l, l, l).
         let mut mono = mono_image(USize2::new(3, 1), vec![0.25, 0.5, 0.75]);
-        mono.map_rgb(|px| px.scale(2.0));
+        mono.map_rgb(Edit::Rescales, |px| px.scale(2.0));
         assert_eq!(mono.channel(0).pixels(), &[0.25, 0.5, 0.75]);
     }
 

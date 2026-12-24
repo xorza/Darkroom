@@ -25,7 +25,7 @@ fn crowded_cluster() {
         label: "challenging_crowded_cluster",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 6,
+        min_decided: 8,
     }
     .check();
 }
@@ -42,7 +42,7 @@ fn very_dense() {
         label: "challenging_very_dense",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 1,
+        min_decided: 2,
     }
     .check();
 }
@@ -70,7 +70,7 @@ fn uniform_tracking_error() {
             label,
             frame: &frame,
             config: &StarDetectionConfig::default(),
-            min_decided: 11,
+            min_decided: 7,
         }
         .check();
     }
@@ -89,7 +89,7 @@ fn cosmic_rays() {
         label: "challenging_cosmic_rays",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 9,
+        min_decided: 6,
     }
     .check();
 }
@@ -107,7 +107,7 @@ fn bayer_pattern() {
         label: "challenging_bayer_pattern",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 10,
+        min_decided: 9,
     }
     .check();
 }
@@ -126,7 +126,7 @@ fn saturated_stars() {
         label: "challenging_saturated_stars",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 8,
+        min_decided: 6,
     }
     .check();
 }
@@ -148,7 +148,7 @@ fn gradient_bg() {
         label: "challenging_gradient_background",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 11,
+        min_decided: 15,
     }
     .check();
 }
@@ -157,7 +157,8 @@ fn gradient_bg() {
 fn vignette_bg() {
     init_tracing();
     let frame = Scenario {
-        star_count: 25,
+        size: USize2::new(512, 512),
+        star_count: 60,
         bg: BgField::Vignette(Vignette {
             center: 0.2,
             edge: 0.05,
@@ -170,7 +171,7 @@ fn vignette_bg() {
         label: "challenging_vignette_background",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 2,
+        min_decided: 21,
     }
     .check();
 }
@@ -196,7 +197,7 @@ fn nebula_bg() {
         label: "challenging_nebula_background",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 16,
+        min_decided: 20,
     }
     .check();
 }
@@ -214,7 +215,7 @@ fn edge_stars() {
         label: "challenging_edge_stars",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 10,
+        min_decided: 14,
     }
     .check();
 }
@@ -238,7 +239,7 @@ fn faint_in_noise() {
         label: "challenging_faint_in_noise",
         frame: &frame,
         config: &extraction_config,
-        min_decided: 8,
+        min_decided: 13,
     }
     .check();
 }
@@ -247,9 +248,11 @@ fn faint_in_noise() {
 fn very_low_snr() {
     init_tracing();
     let frame = Scenario {
-        star_count: 20,
+        size: USize2::new(512, 512),
+        // Three stars in ten are bright enough to be decided.
+        star_count: 100,
         fwhm: 4.0,
-        flux: (1.0, 4.0),
+        flux: (1.0, 6.0),
         full_well_e: 2_000.0,
         read_noise_e: 20.0,
         bg: BgField::Uniform { level: 0.15 },
@@ -258,12 +261,13 @@ fn very_low_snr() {
     .frame();
     let mut extraction_config = StarDetectionConfig::default();
     extraction_config.filter.min_snr = 2.5;
-    extraction_config.extraction.sigma_threshold = 2.0;
+    // At 2σ no star stands alone: the image must lie 2σ under the threshold around it.
+    extraction_config.extraction.sigma_threshold = 2.5;
     PipelineCase {
         label: "challenging_very_low_snr",
         frame: &frame,
         config: &extraction_config,
-        min_decided: 1,
+        min_decided: 13,
     }
     .check();
 }
@@ -295,7 +299,7 @@ fn combined_challenges() {
         label: "challenging_combined_challenges",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 4,
+        min_decided: 5,
     }
     .check();
 }

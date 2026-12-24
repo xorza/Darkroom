@@ -206,7 +206,6 @@ impl Rejection {
                 tolerance_floor,
             };
             let proposal = match self.narrow(&pass, methods) {
-                Narrowing::Settled => break,
                 Narrowing::Window(proposal) => proposal,
                 Narrowing::PerSample(band) => {
                     let keep = |value: f32, pos: u32| {

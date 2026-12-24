@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use crate::worker::error::WorkerError;
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::report::run_reporter::RunPhase;
@@ -17,7 +16,7 @@ pub enum WorkerReport {
         /// What the runtime cache holds once its slots are reconciled onto `compiled`. An install
         /// changes it too, which a host told only by completed runs would not see until another
         /// run.
-        cache_ram: RamUsage,
+        cache_ram_bytes: usize,
     },
     /// The engine was emptied: no program, no cache, so no footprint is carried.
     Cleared,
@@ -37,6 +36,7 @@ pub enum WorkerMessage {
     Update {
         compiled: Arc<CompiledGraph>,
     },
+    /// Drop the program, all it cached and the runs asked for so far, and stop its event loop.
     Clear,
     EvictCache {
         program_ids: Vec<ProgramId>,
@@ -56,15 +56,20 @@ pub enum WorkerMessage {
     /// Attach the store the cache persists to and serves from. Attaching alone
     /// writes nothing; see [`Self::FlushAllCaches`].
     SetDiskStore(DiskStore),
-    /// Keep this many bytes of memory free for everything else: after each run, the values kept
-    /// while memory allows are dropped, the least recently used first, while the memory the
-    /// process can still allocate is under it. Zero keeps them all.
+    /// Keep this many bytes of memory free for everything else: during and after each run, the
+    /// values kept while memory allows are dropped, the least recently used first, while the memory
+    /// the process can still allocate is under it. Zero keeps them all.
     SetRamHeadroom(u64),
     RunSinks,
     /// Run these nodes of the installed program and deliver every output, as "run to this node". A
     /// disabled node named here runs for this run; one the program does not hold fails the run,
     /// unless a later `Update` or `Clear` in the batch replaced the program.
     RunNodes {
+        program_ids: Vec<ProgramId>,
+    },
+    /// Run these nodes as [`Self::RunNodes`] does, to keep a view current. Unlike that one,
+    /// [`Worker::cancel_refresh`](crate::Worker::cancel_refresh) takes it back.
+    RefreshNodes {
         program_ids: Vec<ProgramId>,
     },
     /// Run the subscribers of these events, as if the event loop fired them.

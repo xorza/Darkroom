@@ -407,7 +407,7 @@ pub(crate) mod internals {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use common::{TempDir, fs};
+    use common::{TempDir, fs, internals};
 
     use crate::frame_store::decode_cache::{STALE_TEMP, sweep_stale_temporaries};
 
@@ -427,7 +427,7 @@ mod tests {
         for (name, age, _) in files {
             let path = dir.path().join(name);
             fs::write(&path, [0u8]).unwrap();
-            fs::open_write(&path)
+            internals::open_write(&path)
                 .unwrap()
                 .set_modified(now - age)
                 .unwrap();

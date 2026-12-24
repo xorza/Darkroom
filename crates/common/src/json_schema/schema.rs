@@ -34,11 +34,11 @@ pub enum Shape {
     Reference(&'static str),
 }
 
+/// An object of the properties listed and no other, as the derive holds each type to
+/// `#[serde(deny_unknown_fields)]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectShape {
     pub properties: Vec<Property>,
-    /// Whether a property that is not listed is refused; `serde` skips one unless told.
-    pub closed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +82,6 @@ impl Schema {
                 schema: data,
                 required: true,
             }],
-            closed: true,
         }))
     }
 
@@ -172,10 +171,7 @@ impl ObjectShape {
         if !required.is_empty() {
             map.serialize_entry("required", &required)?;
         }
-        if self.closed {
-            map.serialize_entry("additionalProperties", &false)?;
-        }
-        Ok(())
+        map.serialize_entry("additionalProperties", &false)
     }
 }
 

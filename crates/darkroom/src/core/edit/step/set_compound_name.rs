@@ -4,7 +4,8 @@ use scenarium::{CompoundId, GraphId};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::document::touched::Touched;
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Change, Direction};
 
 /// A compound's name, before and after.

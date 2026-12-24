@@ -1,3 +1,4 @@
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -7,93 +8,124 @@ use lumos::{
     MasterRole, MasterSlot, SigmaThreshold,
 };
 
+use crate::astro::config::full_scale::FullScale;
 use crate::astro::config::sensor::SensorChoice;
-use crate::astro::nodes::calibration::{
-    CacheError, Caching, MastersRequest, RoleCachePaths, SourceDirCache,
-};
+use crate::astro::nodes::calibration::{CacheError, Caching, MastersFolder, MastersRequest};
 
-#[test]
-fn role_cache_requires_one_source_directory() {
-    let frames = [
-        Path::new("calibration/darks/a.raf"),
-        Path::new("calibration/darks/b.raf"),
-    ];
-    let paths = RoleCachePaths::beside(&frames, "master_dark.fits").unwrap();
-    assert_eq!(
-        paths.master,
-        PathBuf::from("calibration/darks/master_dark.fits")
-    );
-    assert_eq!(
-        paths.marker,
-        PathBuf::from("calibration/darks/master_dark.fits.source")
-    );
-
-    let mixed = [
-        Path::new("calibration/darks/a.raf"),
-        Path::new("archive/darks/b.raf"),
-    ];
-    let error = RoleCachePaths::beside(&mixed, "master_dark.fits").unwrap_err();
-    assert!(matches!(
-        error,
-        CacheError::SourceDirs {
-            first,
-            other
-        } if first == mixed[0] && other == mixed[1]
-    ));
+/// The files `names` in `dir`, no images: a key reads their identities alone.
+fn frames_in(dir: &TempDir, names: &[&str]) -> Vec<PathBuf> {
+    names
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, name.as_bytes()).unwrap();
+            path
+        })
+        .collect()
 }
 
-/// A master is read back under the key it was stored with and no other: the marker beside it
-/// holds the key, and a slot of another key finds none. A failed store leaves no marker, so no
-/// master is read under a key it was not written for; the cache reports it and the build keeps
-/// its master.
+fn dark(level: f32) -> CfaImage {
+    CfaImage::from_plane(
+        Buffer2::new_filled((4, 4), level),
+        CfaType::Mono,
+        ImageMetadata::default(),
+    )
+}
+
+/// A master is kept in the `masters` folder beside its frames, that file alone, and read back under
+/// the key it was stored with and no other; one of another key replaces it.
 #[test]
 fn a_master_is_read_back_under_its_key_alone() {
     let dir = TempDir::new("lens-master-cache");
-    let frame = dir.join("a.raf");
-    fs::write(&frame, b"a").unwrap();
-    let frames = [frame.as_path()];
-    let slot = |key| MasterSlot {
+    let paths = frames_in(&dir, &["a.raf", "b.raf"]);
+    let (a, b) = ([paths[0].as_path()], [paths[1].as_path()]);
+    let slot = |frames| MasterSlot {
+        role: MasterRole::Dark,
+        frames,
+        key: lumos_key(frames),
+    };
+    let cancel = CancelToken::never();
+    let cache = MastersFolder::new(&cancel);
+    let load = |frames| cache.load(&slot(frames)).map(|kept| kept.data().clone());
+
+    assert_eq!(load(&a), None);
+    cache.store(&slot(&a), &dark(0.1));
+    let folder = dir.join("masters");
+    let held = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    assert_eq!(held, [folder.join("master_dark.fits")]);
+    assert_eq!(load(&a), Some(dark(0.1).data().clone()));
+    assert_eq!(load(&b), None);
+    cache.store(&slot(&b), &dark(0.2));
+    assert_eq!(load(&a), None);
+    assert_eq!(load(&b), Some(dark(0.2).data().clone()));
+    assert!(cache.failures.lock_unpoisoned().is_empty());
+}
+
+/// What this app did not keep is neither read nor replaced: a file that is no FITS, an image
+/// without a key, and a folder of the master's name.
+#[test]
+fn a_file_of_somebody_elses_is_left_as_it_is() {
+    let dir = TempDir::new("lens-master-foreign");
+    let paths = frames_in(&dir, &["a.raf"]);
+    let frames = [paths[0].as_path()];
+    let slot = MasterSlot {
         role: MasterRole::Dark,
         frames: &frames,
-        key,
+        key: lumos_key(&frames),
     };
-    let other_frame = dir.join("b.raf");
-    fs::write(&other_frame, b"b").unwrap();
-    let key = lumos_key(&frames);
-    let other = lumos_key(&[other_frame.as_path()]);
-    let cache = SourceDirCache {
-        cancel: &CancelToken::never(),
+    let path = dir.join("masters/master_dark.fits");
+    fs::create_dir(dir.join("masters")).unwrap();
+    let refused = || {
+        let cancel = CancelToken::never();
+        let mut cache = MastersFolder::new(&cancel);
+        assert!(cache.load(&slot).is_none());
+        cache.store(&slot, &dark(0.1));
+        let failures = mem::take(cache.failures.get_mut_unpoisoned());
+        assert!(
+            matches!(&*failures, [CacheError::NotOurs { path: at }] if *at == path),
+            "{failures:?}"
+        );
     };
-    let master = CfaImage::from_plane(
-        Buffer2::new_filled((4, 4), 0.1),
-        CfaType::Mono,
-        ImageMetadata::default(),
-    );
+    fs::write(&path, b"mine").unwrap();
+    refused();
+    assert_eq!(fs::read(&path).unwrap(), b"mine");
+    dark(0.3).write_fits(&path).unwrap();
+    let image = fs::read(&path).unwrap();
+    refused();
+    assert_eq!(fs::read(&path).unwrap(), image);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    refused();
+    assert!(fs::is_dir(&path));
+}
 
-    assert!(cache.load(&slot(key)).is_none());
-    cache.store(&slot(key), &master);
-    assert_eq!(
-        fs::read_to_string(dir.join("master_dark.fits.source")).unwrap(),
-        key.to_string()
+/// Frames of two folders have no one folder to keep a master in, said once: the load is a miss.
+#[test]
+fn frames_of_two_folders_keep_no_master() {
+    let dir = TempDir::new("lens-master-folders");
+    let paths = frames_in(&dir, &["one/a.raf", "two/b.raf"]);
+    let frames = [paths[0].as_path(), paths[1].as_path()];
+    let slot = MasterSlot {
+        role: MasterRole::Dark,
+        frames: &frames,
+        key: lumos_key(&frames),
+    };
+    let cancel = CancelToken::never();
+    let mut cache = MastersFolder::new(&cancel);
+    assert!(cache.load(&slot).is_none());
+    cache.store(&slot, &dark(0.1));
+    let failures = mem::take(cache.failures.get_mut_unpoisoned());
+    assert!(
+        matches!(
+            &*failures,
+            [CacheError::SourceDirs { first, other }] if *first == paths[0] && *other == paths[1]
+        ),
+        "{failures:?}"
     );
-    assert_eq!(
-        cache.load(&slot(key)).map(|kept| kept.data().clone()),
-        Some(master.data().clone())
-    );
-    assert!(cache.load(&slot(other)).is_none());
-
-    // The master's path is a directory, which the write cannot replace.
-    let master_path = dir.join("master_dark.fits");
-    fs::remove_file(&master_path).unwrap();
-    fs::create_dir(&master_path).unwrap();
-    assert!(matches!(
-        SourceDirCache::try_store(&slot(key), &master),
-        Err(CacheError::WriteMaster { .. })
-    ));
-    cache.store(&slot(key), &master);
-    assert!(!fs::exists(dir.join("master_dark.fits.source")));
-    fs::remove_dir(&master_path).unwrap();
-    assert!(cache.load(&slot(key)).is_none());
 }
 
 /// A key as lumos composes one for a dark of `frames`, by building its master through a cache that
@@ -142,11 +174,12 @@ fn a_missing_frame_fails_the_stack_with_the_cache_on_or_off() {
             sigma: SigmaThreshold::new(3.0),
             caching,
             sensor: SensorChoice::Auto,
+            full_scale: FullScale::UNSET,
         }
-        .build(&CancelToken::never())
+        .build(&CancelToken::never(), lumos::ProgressCallback::default())
         .unwrap_err()
     };
-    for caching in [Caching::BesideFrames, Caching::Off] {
+    for caching in [Caching::MastersFolder, Caching::Off] {
         assert!(matches!(build(caching), MasterBuildError::Stack(_)));
     }
 }

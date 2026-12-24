@@ -25,6 +25,7 @@ use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, StackedNode};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
+use crate::core::io::document::file_job::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
@@ -73,6 +74,10 @@ impl<'a> GraphCtx<'a> {
         self.doc.run_mode()
     }
 
+    pub(crate) const fn job(self) -> Option<JobStatus> {
+        self.doc.job()
+    }
+
     pub(crate) const fn graph(self) -> GraphId {
         self.graph
     }
@@ -106,6 +111,11 @@ impl<'a> GraphCtx<'a> {
     /// compound's side names; `None` for a compound shown through none, whose nodes show no run.
     pub(crate) const fn through(self) -> Option<InstancePath> {
         self.through.copied()
+    }
+
+    /// This context drawn through `camera`, the one the frame's record will use.
+    pub(crate) const fn with_camera(self, camera: Viewport) -> Self {
+        Self { camera, ..self }
     }
 
     /// This context read through `through` in place of the pane's instance, as a pinned

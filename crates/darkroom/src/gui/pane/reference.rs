@@ -13,7 +13,7 @@ use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
 /// Cap on the page's column, so a row's name and its keys stay within one glance on a wide pane.
-const COLUMN_MAX_WIDTH: f32 = 480.0;
+const COL_MAX_WIDTH: f32 = 480.0;
 
 /// The most rows the page holds: a caption for each of its two sections, a row for each command
 /// and for each gesture. A command with no chord takes none, so the page reads a prefix.
@@ -37,7 +37,7 @@ pub(crate) fn show(ui: &mut Ui, theme: &Theme) {
             Grid::new()
                 .id_salt("reference_body")
                 .size(SizeSpec::FILL_W)
-                .max_size((COLUMN_MAX_WIDTH, f32::INFINITY))
+                .max_size((COL_MAX_WIDTH, f32::INFINITY))
                 .padding(theme.pane_padding())
                 .cols([Track::FILL, Track::HUG])
                 .rows(&ROWS[..row_count])

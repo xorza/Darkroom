@@ -1,21 +1,11 @@
 use crate::calibration::dark_match::*;
-use crate::frame::capture_conditions::SensorSetting;
-
-fn conditions(exposure_time: Option<f64>, ccd_temp: Option<f64>) -> CaptureConditions {
-    CaptureConditions {
-        exposure_time,
-        ccd_temp,
-        camera_temp: None,
-        setting: SensorSetting::default(),
-    }
-}
 
 #[test]
 fn a_bias_free_dark_of_another_exposure_scales_by_the_ratio() {
     // 300 s light, 120 s dark: 300 / 120 = 2.5.
     let matched = DarkMatch::new(
-        conditions(Some(300.0), Some(-10.0)),
-        conditions(Some(120.0), Some(-10.5)),
+        CaptureConditions::stating(Some(300.0), Some(-10.0)),
+        CaptureConditions::stating(Some(120.0), Some(-10.5)),
         DarkBias::Removed,
     )
     .unwrap();
@@ -36,8 +26,8 @@ fn a_bias_free_dark_of_another_exposure_scales_by_the_ratio() {
     for (dark, bias) in [(120.0, DarkBias::Held), (0.0, DarkBias::Removed)] {
         assert_eq!(
             DarkMatch::new(
-                conditions(Some(300.0), None),
-                conditions(Some(dark), None),
+                CaptureConditions::stating(Some(300.0), None),
+                CaptureConditions::stating(Some(dark), None),
                 bias,
             ),
             Err(MasterMismatch::Exposure { frame: 300.0, dark })
@@ -49,8 +39,8 @@ fn a_bias_free_dark_of_another_exposure_scales_by_the_ratio() {
 fn agreeing_or_unstated_conditions_leave_the_dark_unscaled() {
     // 300 and 301 s are inside 1% of 301 s: one exposure, whatever the bias.
     let agreeing = DarkMatch::new(
-        conditions(Some(301.0), None),
-        conditions(Some(300.0), None),
+        CaptureConditions::stating(Some(301.0), None),
+        CaptureConditions::stating(Some(300.0), None),
         DarkBias::Held,
     )
     .unwrap();
@@ -67,8 +57,8 @@ fn agreeing_or_unstated_conditions_leave_the_dark_unscaled() {
     );
     assert_eq!(agreeing.factor(), 1.0);
     let silent = DarkMatch::new(
-        conditions(None, Some(0.0)),
-        conditions(Some(60.0), Some(0.5)),
+        CaptureConditions::stating(None, Some(0.0)),
+        CaptureConditions::stating(Some(60.0), Some(0.5)),
         DarkBias::Held,
     )
     .unwrap();
@@ -90,8 +80,8 @@ fn agreeing_or_unstated_conditions_leave_the_dark_unscaled() {
 #[test]
 fn a_dark_of_another_temperature_is_recorded_not_refused() {
     let matched = DarkMatch::new(
-        conditions(Some(300.0), Some(-7.0)),
-        conditions(Some(120.0), Some(-10.0)),
+        CaptureConditions::stating(Some(300.0), Some(-7.0)),
+        CaptureConditions::stating(Some(120.0), Some(-10.0)),
         DarkBias::Removed,
     )
     .unwrap();
@@ -111,8 +101,8 @@ fn a_dark_of_another_temperature_is_recorded_not_refused() {
         }
     );
     let within = DarkMatch::new(
-        conditions(Some(300.0), Some(-9.0)),
-        conditions(Some(300.0), Some(-10.0)),
+        CaptureConditions::stating(Some(300.0), Some(-9.0)),
+        CaptureConditions::stating(Some(300.0), Some(-10.0)),
         DarkBias::Held,
     )
     .unwrap();
@@ -127,7 +117,7 @@ fn a_dark_of_another_temperature_is_recorded_not_refused() {
 fn the_camera_temperature_matches_only_where_the_sensors_do_not() {
     let with_body = |ccd_temp, camera_temp| CaptureConditions {
         camera_temp,
-        ..conditions(Some(300.0), ccd_temp)
+        ..CaptureConditions::stating(Some(300.0), ccd_temp)
     };
     let matched = |frame, dark| DarkMatch::new(frame, dark, DarkBias::Held);
     assert_eq!(

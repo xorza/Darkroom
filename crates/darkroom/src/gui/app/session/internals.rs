@@ -58,6 +58,7 @@ impl App for SessionFrame<'_> {
             self.run_state,
             self.shared,
             self.preferences.run_mode,
+            None,
         );
         let mut stage = Stage {
             ctx,
@@ -102,7 +103,7 @@ pub(crate) struct SessionHarness {
     pub(crate) shared: SharedLibrary,
     pub(crate) preferences: Preferences,
     /// Footprint handed to the status bar. `0`, the default, is the no-reading path, so a
-    /// geometry assertion does not read a figure that moves between runs; set it to pin `MEM`.
+    /// geometry assertion does not read a figure that moves between runs; set it to pin `Memory`.
     pub(crate) process_memory: u64,
     /// `App`'s status log in production.
     pub(crate) status_message: Option<StatusMessage<'static>>,

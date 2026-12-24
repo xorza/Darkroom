@@ -8,24 +8,25 @@
 
 mod shared;
 
-use imaginarium::{Blend, BlendMode, InterleavedImage};
+#[cfg(feature = "wgpu")]
+use imaginarium::InterleavedImage;
+use imaginarium::{Blend, BlendMode};
 use shared::{load_lena_rgba_u8, print_image_info, save_image};
 
 fn main() {
     let src = load_lena_rgba_u8();
-    let dst = load_lena_rgba_u8();
     print_image_info("Source", &src);
 
-    let mut output = InterleavedImage::new_zeroed(src.desc());
-    Blend::new(BlendMode::Screen, 0.5).apply_cpu(&src, &dst, &mut output);
+    let mut output = src.clone();
+    Blend::new(BlendMode::Screen, 0.5).apply_cpu(&src, &mut output);
     save_image(&output, "blend_cpu.png");
 
     #[cfg(feature = "wgpu")]
-    on_gpu(&src, &dst);
+    on_gpu(&src);
 }
 
 #[cfg(feature = "wgpu")]
-fn on_gpu(src: &InterleavedImage, dst: &InterleavedImage) {
+fn on_gpu(src: &InterleavedImage) {
     use imaginarium::{Gpu, GpuImage};
 
     let Ok(gpu) = Gpu::new() else {
@@ -34,9 +35,8 @@ fn on_gpu(src: &InterleavedImage, dst: &InterleavedImage) {
     };
 
     let src_gpu = GpuImage::from_image(&gpu, src).expect("upload");
-    let dst_gpu = GpuImage::from_image(&gpu, dst).expect("upload");
-    let mut output_gpu = GpuImage::new_empty(&gpu, src.desc()).expect("allocate");
-    Blend::new(BlendMode::Screen, 0.5).apply_gpu(&gpu, &src_gpu, &dst_gpu, &mut output_gpu);
+    let mut output_gpu = src_gpu.clone_buffer(&gpu).expect("copy");
+    Blend::new(BlendMode::Screen, 0.5).apply_gpu(&gpu, &src_gpu, &mut output_gpu);
 
     save_image(&output_gpu.to_image(&gpu).unwrap(), "blend_gpu.png");
 }

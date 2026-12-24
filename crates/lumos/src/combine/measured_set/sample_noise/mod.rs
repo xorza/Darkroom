@@ -66,7 +66,7 @@ impl SampleNoise {
                 ..model.bg
             },
             quantization_variance: model.quantization_variance * gain * gain,
-            sky: model.sky * gain + norm.background.mean() as f32,
+            sky: model.sky * gain + norm.bg.mean() as f32,
             electrons_per_unit: model.electrons_per_unit.map(|electrons| electrons / gain),
         }
     }

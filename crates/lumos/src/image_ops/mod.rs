@@ -9,7 +9,7 @@
 //! nothing uses, as `lens` drives each op from its own node. `NeutralizeBg` takes no parameters
 //! and so has no `validate` to call.
 //!
-//! The two `ml`-gated ops (`MlDenoise`, `RemoveStars`) hold the `OnnxModel` their caller loaded,
+//! The two `ml`-gated ops (`MlDenoise`, `RemoveStars`) hold the `OnnxModel` their caller made,
 //! so they `apply` through `&mut self`. A run lasts up to a minute, so they also take a
 //! `CancelToken`. They report `MlError`, as a model that does not run, an image smaller than one
 //! tile or a cancel is no config range that `InvalidConfigField` describes.

@@ -4,14 +4,13 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
-use common::{TempDir, USize2, WorkerPool, fs};
+use common::{TempDir, USize2, WorkerPool, fs, internals};
 use fits_well::header::Header;
 use fits_well::image::{Image as FitsImage, Scaling};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
-use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stored_set::loader::*;
 use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::frame_store::decode_cache::cached_source::CachedSource;
@@ -22,6 +21,7 @@ use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::cfa::make_cfa;
 use crate::internals::fits::write_fits;
@@ -93,14 +93,14 @@ fn spill_of<'a>(kept: &'a Path, source: &'a CachedSource) -> FrameSpill<'a> {
 
 /// Overwrite sample `idx` of a spilled plane in place, as anything outside lumos could.
 fn poke(path: &Path, idx: usize, value: f32) {
-    let mut file = fs::open_write(path).unwrap();
+    let mut file = internals::open_write(path).unwrap();
     file.seek(SeekFrom::Start((idx * size_of::<f32>()) as u64))
         .unwrap();
     file.write_all(&value.to_le_bytes()).unwrap();
 }
 
 fn set_mtime(path: &Path, nanos_past_epoch: u64) {
-    fs::open_write(path)
+    internals::open_write(path)
         .unwrap()
         .set_modified(UNIX_EPOCH + Duration::from_nanos(nanos_past_epoch))
         .unwrap();
@@ -287,7 +287,7 @@ impl FrameStep<LinearImage> for AddOne {
     type Error = Infallible;
 
     fn apply(&self, _idx: usize, image: &mut LinearImage) -> Result<(), Infallible> {
-        for plane in image.planes_mut() {
+        for plane in image.planes_mut(Edit::KeepsScale) {
             for sample in plane.pixels_mut() {
                 *sample += 1.0;
             }
@@ -309,11 +309,7 @@ impl FrameStep<LinearImage> for AddOne {
 fn a_kept_cache_is_reused_by_the_next_run() {
     let temp_dir = TempDir::new("lumos_cache_kept_run");
     let desc = PlanarDesc::new((4, 3), ChannelLayout::Mono);
-    let config = StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(StackConfig::light().combine);
     for (format, memory_override, spills) in [
         ("tiff", Some(1), true),
         ("tiff", None, false),
@@ -438,7 +434,7 @@ fn cache_frame_dimension_mismatch() {
 
     assert!(matches!(
         result.unwrap_err(),
-        StackError::Admission(AdmissionError::DimensionMismatch(FrameDimensionMismatch {
+        StackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch {
             idx: 5,
             expected,
             actual,
@@ -513,7 +509,6 @@ fn stages_charge_the_decode_the_normalization_and_the_combine() {
 #[test]
 fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
     use crate::combine::error::StackError;
-    use crate::combine::normalization::Normalization;
     use crate::ingest::ingest_config::IngestConfig;
 
     let dir = TempDir::new("lumos-frame-set");
@@ -550,11 +545,7 @@ fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
     let single_thread = WorkerPool::new("lumos-test", 1);
     for available_memory in [1 << 30, 1] {
         let ingest = IngestConfig::with_cache_dir(dir.join("cache"));
-        let config = StackConfig {
-            normalization: Normalization::None,
-            weighting: Weighting::Equal,
-            ..StackConfig::light()
-        };
+        let config = StackConfig::plain(StackConfig::light().combine);
         let memory = available_memory;
         let linear_set = |second: &Path| {
             single_thread.run(|| {

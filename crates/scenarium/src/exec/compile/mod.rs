@@ -60,7 +60,7 @@ use crate::data::const_value::ConstValue;
 use crate::decl::cache_mode::CacheMode;
 use crate::decl::func::FuncBehavior;
 use crate::exec::compile::compiled_graph::{
-    CompiledGraph, ExecBinding, ExecEvent, ExecInput, ExecNode,
+    CompiledGraph, ExecBinding, ExecEvent, ExecInput, ExecNode, InputNames,
 };
 use crate::exec::idx::{NodeIdx, OutputAddr};
 use crate::graph::binding::Binding;
@@ -233,6 +233,7 @@ impl Compiler {
             program_ids: Col::with_capacity(self.placed.len()),
             e_nodes: Col::with_capacity(self.placed.len()),
             inputs: Col::with_capacity(totals.inputs),
+            input_names: InputNames::default(),
             output_types: Col::with_capacity(totals.outputs),
             events: Col::with_capacity(totals.events),
             subscribers: Col::with_capacity(totals.subscribers),
@@ -272,7 +273,7 @@ impl Compiler {
                 .append(func.inputs().iter().map(|func_input| {
                     ExecInput {
                         required: func_input.required,
-                        fs_path: func_input.data_type.is_path(),
+                        data_type: func_input.data_type,
                         binding: self
                             .lower(
                                 source,
@@ -284,6 +285,10 @@ impl Compiler {
                             .into_binding(),
                     }
                 }));
+
+            for func_input in func.inputs() {
+                compiled.input_names.push(&func_input.name);
+            }
 
             let node_outputs = compiled
                 .output_types
@@ -459,7 +464,8 @@ impl Compiler {
     /// once. A subscription to a func's trigger triggers that node; one to an instance's is
     /// followed inside, to what each of the compound's `Inputs` nodes fires; one to the `Outputs`
     /// node's is followed out, to what the instance fires under its id, as a binding is followed
-    /// across boundaries ([`Self::lower`]). An event met twice is followed once.
+    /// across boundaries ([`Self::lower`]). A disabled instance passes none on. An event met twice
+    /// is followed once.
     fn collect_triggered(&mut self, source: Source<'_>, level: Level, event: EventPort) {
         let Self {
             triggered_ids: triggered,
@@ -489,6 +495,7 @@ impl Compiler {
                     NodeKind::Body { .. } => {
                         triggered.push(level.program_id(trigger.node_id));
                     }
+                    NodeKind::Instance { .. } if node.disabled => {}
                     NodeKind::Instance { compound, .. } => {
                         let inside = level.enter(trigger.node_id, GraphId::Compound(compound));
                         let definition = source
@@ -551,6 +558,10 @@ impl Compiler {
     /// binding on its `Outputs` node, or out of it, to the binding on the instance. A wire to a
     /// func's output lands on that output's position. The document holds no cycle, so the walk
     /// ends at a func's output, a constant or nothing.
+    ///
+    /// What a disabled instance hands on is nothing, a constant or a value passing through from
+    /// outside alike. A node inside it stays wired: the plan reads that it is disabled, which a
+    /// run of that node overrides.
     fn lower<'s>(
         &self,
         source: Source<'s>,
@@ -558,9 +569,11 @@ impl Compiler {
         binding: Option<&'s Binding>,
     ) -> Lowered<'s> {
         let mut binding = binding;
+        let mut disabled_in: Option<InstancePath> = None;
         loop {
             let source_port = match binding {
                 None => return Lowered::None,
+                Some(Binding::Const(_)) if disabled_in.is_some() => return Lowered::None,
                 Some(Binding::Const(value)) => return Lowered::Const(value),
                 Some(Binding::Wire(source_port)) => *source_port,
             };
@@ -571,6 +584,11 @@ impl Compiler {
                 .expect("an admitted wire's producer is in the graph");
             binding = match producer.kind {
                 NodeKind::Body { .. } => {
+                    let program_id = level.program_id(source_port.node_id);
+                    if disabled_in.is_some_and(|inside| !program_id.ids().starts_with(inside.ids()))
+                    {
+                        return Lowered::None;
+                    }
                     let port_idx = source
                         .graphs
                         .scope(source.library, level.graph)
@@ -579,12 +597,15 @@ impl Compiler {
                         .output_idx(source_port.port)
                         .expect("an admitted wire reads an output its producer declares");
                     return Lowered::Wire(OutputAddr {
-                        node_idx: self.idx(level.program_id(source_port.node_id)),
+                        node_idx: self.idx(program_id),
                         port_idx: u32::try_from(port_idx).expect("a func's outputs fit in u32"),
                     });
                 }
                 NodeKind::Instance { compound, .. } => {
                     level = level.enter(source_port.node_id, GraphId::Compound(compound));
+                    if producer.disabled && disabled_in.is_none() {
+                        disabled_in = Some(level.path);
+                    }
                     let outputs = self.outputs_nodes[&compound];
                     source
                         .graphs

@@ -11,11 +11,11 @@ use crate::gui::pane::graph_ui::node_ui::input_field::InputField;
 /// Which case a field is, and the constant one carries.
 fn label(field: InputField<'_>) -> String {
     match field {
-        InputField::Const(value) => format!("Const {}", value.value_text()),
+        InputField::Const(value) => format!("Const {value}"),
         InputField::Empty => "Empty".to_owned(),
         InputField::Wired(_) => "Wired".to_owned(),
         InputField::Unwired => "Unwired".to_owned(),
-        InputField::KeptConst(value) => format!("KeptConst {}", value.value_text()),
+        InputField::KeptConst(value) => format!("KeptConst {value}"),
         InputField::KeptWire => "KeptWire".to_owned(),
     }
 }

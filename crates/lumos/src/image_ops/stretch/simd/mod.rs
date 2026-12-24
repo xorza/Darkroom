@@ -129,11 +129,14 @@ impl VectorTone for MtfCurve {
 }
 
 impl VectorTone for AsinhCurve {
-    /// `clamp(asinh(v / β) / norm, 0, 1)`, a NaN sample to 0.
+    /// `clamp(asinh(v / β) / norm, 0, 1)`, a NaN sample to 0. `asinh` takes no negative sample; the
+    /// last `max` is for a subnormal `β`, whose infinite inverse makes `0 / β` a NaN.
     #[inline(always)]
     fn tone<S: Isa>(self, isa: S, v: S::F32) -> S::F32 {
-        let curved = isa.asinh_f32(v * isa.splat_f32(self.inv_beta)) * isa.splat_f32(self.inv_norm);
-        curved.max(isa.splat_f32(0.0)).min(isa.splat_f32(1.0))
+        let zero = isa.splat_f32(0.0);
+        let x = v.max(zero);
+        let curved = isa.asinh_f32(x * isa.splat_f32(self.inv_beta)) * isa.splat_f32(self.inv_norm);
+        curved.max(zero).min(isa.splat_f32(1.0))
     }
 }
 

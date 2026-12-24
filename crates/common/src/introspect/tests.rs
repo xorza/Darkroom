@@ -1,8 +1,8 @@
 use common_derive::{Introspect, IntrospectEnum};
 
 use crate::introspect::{
-    FieldKind, FieldValue, FloatKind, IntegerKind, IntegerValue, Introspect, IntrospectEnum,
-    IntrospectError, IntrospectFloat, IntrospectInteger,
+    FieldKind, FieldSpan, FieldValue, FloatKind, IntegerKind, IntegerValue, Introspect,
+    IntrospectEnum, IntrospectError, IntrospectFloat, IntrospectInteger,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -16,6 +16,7 @@ impl IntrospectEnum for Mode {
     const TYPE_ID: &'static str = "8254c974-43ba-4bd4-9521-6dd749aab5ea";
     const DISPLAY_NAME: &'static str = "Mode";
 
+    const ALL: &'static [Self] = &[Self::Fast, Self::Slow];
     const VARIANTS: &'static [&'static str] = &["fast", "slow"];
     const LABELS: &'static [&'static str] = &["Fast", "Slow"];
 
@@ -59,16 +60,14 @@ fn derived_introspect_enum_renders_and_parses_its_own_variant_names() {
     assert_eq!(Speed::DISPLAY_NAME, "Speed");
     assert_eq!(TempoChoice::DISPLAY_NAME, "Pace", "`name` sets it");
     assert_eq!(TempoChoice::VARIANTS, ["steady"]);
+    assert_eq!(Speed::ALL, [Speed::Fast, Speed::Slow, Speed::VeryFast]);
     assert_eq!(Speed::VARIANTS, ["fast", "slow", "very_fast"]);
     // Labels are the variant's words title-cased unless the variant names its own.
     assert_eq!(Speed::LABELS, ["Fast", "Slow (safe)", "Very Fast"]);
     assert_eq!(Speed::Slow.to_variant(), "slow");
     assert_eq!(Speed::VeryFast.to_variant(), "very_fast");
     // Every rendered name parses back to the variant it came from.
-    for (name, variant) in Speed::VARIANTS
-        .iter()
-        .zip([Speed::Fast, Speed::Slow, Speed::VeryFast])
-    {
+    for (name, &variant) in Speed::VARIANTS.iter().zip(Speed::ALL) {
         assert_eq!(Speed::from_variant(name), Some(variant));
     }
     assert_eq!(
@@ -82,11 +81,20 @@ fn derived_introspect_enum_renders_and_parses_its_own_variant_names() {
 #[derive(Debug, Clone, PartialEq, Introspect)]
 #[config(type_id = "ea74f1cf-8e8f-4940-a6b9-1cbf4ed60202", name = "KnobSet")]
 struct Knobs {
+    #[config(help = "Side of a tile.", min = 8)]
     tile_size: u32,
-    #[config(label = "Custom Label")]
+    #[config(
+        label = "Custom Label",
+        help = "The least kept.",
+        min = 0.0,
+        max = 10.0
+    )]
     threshold: f32,
+    #[config(help = "The speed.")]
     mode: Mode,
+    #[config(help = "On.")]
     enabled: bool,
+    #[config(help = "The most kept.", min = 1, max = 100)]
     limit: Option<u32>,
 }
 
@@ -105,7 +113,9 @@ impl Default for Knobs {
 #[derive(Debug, Clone, PartialEq, Introspect)]
 #[config(type_id = "0c155c3a-ee37-48a8-9ec3-3b27dea7a6c3")]
 struct OptionalDefaults {
+    #[config(help = "None at first.")]
     default_none: Option<u32>,
+    #[config(help = "Some at first.")]
     default_some: Option<u32>,
 }
 
@@ -121,10 +131,15 @@ impl Default for OptionalDefaults {
 #[derive(Debug, PartialEq, Introspect)]
 #[config(type_id = "782a6afe-249d-4090-907e-5a836aab2e51")]
 struct WideDefaults {
+    #[config(help = "The least i128.")]
     signed: i128,
+    #[config(help = "The greatest u128.")]
     unsigned: u128,
+    #[config(help = "The least isize.")]
     pointer_signed: isize,
+    #[config(help = "The greatest usize.")]
     pointer_unsigned: usize,
+    #[config(help = "The greatest f32.")]
     float: f32,
 }
 
@@ -143,24 +158,38 @@ impl Default for WideDefaults {
 #[derive(Debug, Default, Introspect)]
 #[config(type_id = "c0fd3b3b-20e5-44c8-847f-b1f531af635b")]
 struct NumericKinds {
+    #[config(help = "i8")]
     i8: i8,
+    #[config(help = "i16")]
     i16: i16,
+    #[config(help = "i32")]
     i32: i32,
+    #[config(help = "i64")]
     i64: i64,
+    #[config(help = "i128")]
     i128: i128,
+    #[config(help = "isize")]
     isize: isize,
+    #[config(help = "u8")]
     u8: u8,
+    #[config(help = "u16")]
     u16: u16,
+    #[config(help = "u32")]
     u32: u32,
+    #[config(help = "u64")]
     u64: u64,
+    #[config(help = "u128")]
     u128: u128,
+    #[config(help = "usize")]
     usize: usize,
+    #[config(help = "f32")]
     f32: f32,
+    #[config(help = "f64")]
     f64: f64,
 }
 
 #[test]
-fn fields_carry_labels_concrete_kinds_required_and_defaults() {
+fn fields_carry_labels_help_kinds_spans_required_and_defaults() {
     assert_eq!(
         Knobs::DISPLAY_NAME,
         "KnobSet",
@@ -191,12 +220,42 @@ fn fields_carry_labels_concrete_kinds_required_and_defaults() {
             type_id: Mode::TYPE_ID,
             display_name: "Mode",
             variants: &["fast", "slow"],
+            labels: &["Fast", "Slow"],
         }
     );
     assert_eq!(fields[3].kind, FieldKind::Bool);
     assert_eq!(
         fields[4].kind,
         FieldKind::Option(&FieldKind::Int(IntegerKind::U32))
+    );
+
+    let help: Vec<&str> = fields.iter().map(|f| f.help).collect();
+    assert_eq!(
+        help,
+        [
+            "Side of a tile.",
+            "The least kept.",
+            "The speed.",
+            "On.",
+            "The most kept."
+        ]
+    );
+    let spans: Vec<Option<FieldSpan>> = fields.iter().map(|f| f.span).collect();
+    assert_eq!(
+        spans,
+        [
+            Some(FieldSpan::Int { min: 8, max: None }),
+            Some(FieldSpan::Float {
+                min: 0.0,
+                max: Some(10.0)
+            }),
+            None,
+            None,
+            Some(FieldSpan::Int {
+                min: 1,
+                max: Some(100)
+            }),
+        ]
     );
 
     assert!(fields[..4].iter().all(|f| f.required));

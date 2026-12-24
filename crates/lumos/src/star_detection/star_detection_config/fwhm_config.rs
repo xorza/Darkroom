@@ -5,6 +5,10 @@ use crate::error::InvalidConfigField;
 use crate::star_detection::convolution::filter_kernels::{KernelShape, MatchedFilter};
 use crate::star_detection::convolution::{MAX_FWHM, MIN_FWHM};
 
+/// The most regions an estimate measures, the brightest: the median of 1000 widths errs by
+/// `1.25·σ/√1000`, 4 % of one star's scatter.
+pub(crate) const MEASURED_REGIONS_MAX: usize = 1000;
+
 /// Where the matched filter's FWHM comes from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FwhmMode {
@@ -32,7 +36,8 @@ impl FwhmMode {
 pub struct FwhmConfig {
     /// The matched filter's FWHM, or `None` to threshold the residual without one.
     pub mode: Option<FwhmMode>,
-    /// Minimum first-pass stars required to accept an estimate.
+    /// Minimum first-pass stars required to accept an estimate, 5 to 1000: the brightest 1000 are
+    /// measured.
     pub min_stars: usize,
     /// Multiplier applied to the detection threshold during the first pass.
     pub estimation_sigma_factor: f32,
@@ -77,8 +82,11 @@ impl FwhmConfig {
                 value > 0.0 && value <= f64::from(MAX_FWHM)
             })?;
         }
-        ConfigField::count("fwhm min_stars", self.min_stars)
-            .must_be("at least 5", self.min_stars >= 5)?;
+        ConfigField::count("fwhm min_stars", self.min_stars).must_be_against_count(
+            "at least 5 and at most the stars an estimate measures",
+            MEASURED_REGIONS_MAX,
+            (5..=MEASURED_REGIONS_MAX).contains(&self.min_stars),
+        )?;
         ConfigField::new("fwhm estimation_sigma_factor", self.estimation_sigma_factor)
             .finite_and("finite and at least 1", |value| value >= 1.0)?;
         ConfigField::new("psf_axis_ratio", self.psf_axis_ratio)

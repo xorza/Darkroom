@@ -7,20 +7,20 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::bench::{self, Kind, Scale};
-use common::{CancelToken, MappedFile, TempDir};
+use common::{MappedFile, TempDir};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
 
 use crate::bench::files::{Files, LIGHTS};
-use crate::bench::scene::{self, FRAME, Field};
-use crate::calibration::calibration_masters::CalibrationMasters;
+use crate::bench::scene::{FRAME, Field};
+use crate::calibration;
 use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
-use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::frame_store::run_scratch::RunScratch;
 use crate::frame_store::stored_image::StoredImage;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::linear_image::LinearImage;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::io::load_ctx::LoadCtx;
 use crate::pipeline::align_stack_config::AlignStackConfig;
@@ -28,9 +28,9 @@ use crate::pipeline::calibrated_lights::{CalibratedLights, LightGroup};
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::bench::Pair;
-use crate::registration::resample::source_image::{SourceImage, SourcePlane};
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
+use crate::registration::warp_transform::WarpTransform;
 
 pub(crate) fn integration(c: &mut Criterion) {
     prepare(c);
@@ -45,6 +45,9 @@ fn prepare(c: &mut Criterion) {
     let field = Field::Typical;
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let masters = OnceCell::new();
+    let masters = || masters.get_or_init(|| calibration::bench::session_masters(cfa_type));
+    let light = OnceCell::new();
+    let light = || light.get_or_init(|| field.light(FRAME, cfa_type));
     let mut group = Kind::Integration.group(c, "prepare", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
     for (variant, cosmic_ray) in [
@@ -52,19 +55,11 @@ fn prepare(c: &mut Criterion) {
         ("light_cosmic_rays/rggb", Some(CosmicRayConfig::default())),
     ] {
         group.bench_function(BenchmarkId::new(variant, field.name()), |b| {
-            let masters: &CalibrationMasters = masters.get_or_init(|| {
-                CalibrationMasters::from_images(
-                    scene::masters(FRAME, cfa_type),
-                    SigmaThreshold::DEFAULT,
-                    &CancelToken::never(),
-                )
-                .unwrap()
-            });
             let preparation = MosaicPreparation {
-                masters: iter::once((1, masters)).collect(),
+                masters: iter::once((1, masters())).collect(),
                 cosmic_ray: cosmic_ray.as_ref(),
             };
-            let light = field.light(FRAME, cfa_type);
+            let light = light();
             let ctx = LoadCtx::default();
             let mut detector = CosmicRayDetector::new();
             b.iter_batched(
@@ -90,48 +85,34 @@ fn prepare(c: &mut Criterion) {
 }
 
 /// A calibrated light parked on the spill tier between its detection and its registration, then
-/// warped straight from its maps into the warp's buffers, as a run that spills parks every light
+/// read back and warped into the warp's buffers, as a run that spills parks every light
 /// while it chooses the reference: every page of the light in the page cache, and, where the system
 /// can drop a file's pages, every page on the disk, as when the parked lights outgrow the memory.
 fn park(c: &mut Criterion) {
     let field = Field::Typical;
+    let parked = OnceCell::new();
+    let parked = || parked.get_or_init(|| Parked::of(field));
     let mut group = Kind::Integration.group(c, "park", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
-    for (variant, cold) in [("warp_from_map/warm", false), ("warp_from_map/cold", true)] {
+    for (variant, cold) in [("read_and_warp/warm", false), ("read_and_warp/cold", true)] {
         if cold && !MappedFile::EVICTS {
             continue;
         }
         group.bench_function(BenchmarkId::new(variant, field.name()), |b| {
-            let dir = TempDir::new("lumos-bench-park");
-            let scratch = RunScratch::create_evictable(dir.path()).unwrap();
-            let light = field.render(FRAME).image;
-            let parked = StoredImage::write(&light, light.flags(), &scratch).unwrap();
-            let source = SourceImage {
-                desc: parked.desc,
-                metadata: &light.metadata,
-                planes: parked
-                    .planes()
-                    .map(|pixels| SourcePlane {
-                        pixels,
-                        width: FRAME.width,
-                    })
-                    .collect(),
-                flags: light.flags(),
-                flat_gain: None,
-            };
-            let warp = Pair::typical().similarity_warp();
-            let mut buffers = WarpResult::new(parked.desc);
+            let Parked { light, warp, .. } = parked();
+            let mut buffers = WarpResult::new(light.desc);
             let scratch = WarpScratch::default();
             let mut warp_parked = || {
                 let job = Warp {
-                    transform: &warp,
+                    transform: warp,
                     params: WarpConfig::default(),
                 };
-                buffers.warp_into(&source, job, &scratch);
+                let image: LinearImage = light.to_image(());
+                buffers.warp_into(&image, job, &scratch);
             };
             if cold {
                 b.iter_batched(
-                    || assert!(parked.evict(), "the light's pages leave the page cache"),
+                    || assert!(light.evict(), "the light's pages leave the page cache"),
                     |()| warp_parked(),
                     BatchSize::PerIteration,
                 );
@@ -142,7 +123,30 @@ fn park(c: &mut Criterion) {
     }
 }
 
-/// The memory override the spilled run plans against: under the 3.5 GB that twelve demosaiced
+/// A light in a run's scratch, and the warp registration gives it.
+#[derive(Debug)]
+struct Parked {
+    light: StoredImage,
+    warp: WarpTransform,
+    _scratch: RunScratch,
+    _dir: TempDir,
+}
+
+impl Parked {
+    fn of(field: Field) -> Self {
+        let dir = TempDir::new("lumos-bench-park");
+        let scratch = RunScratch::create_evictable(dir.path()).unwrap();
+        let light = field.render(FRAME).image;
+        Self {
+            light: StoredImage::write(&light, light.flags(), &scratch).unwrap(),
+            warp: Pair::typical().similarity_warp(),
+            _scratch: scratch,
+            _dir: dir,
+        }
+    }
+}
+
+/// The memory override the spilled run plans against: under the 3.2 GiB that twelve demosaiced
 /// 24 MP lights alone hold, so the run spills them.
 const SPILLED_MACHINE_BYTES: u64 = 4 << 30;
 
@@ -154,6 +158,9 @@ fn end_to_end(c: &mut Criterion) {
     let field = Field::Typical;
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let masters = OnceCell::new();
+    let masters = || masters.get_or_init(|| calibration::bench::session_masters(cfa_type));
+    let files = OnceCell::new();
+    let files = || files.get_or_init(|| Files::raw_lights(field, cfa_type));
     // The slowest bench's iteration, `rggb/spilled`'s median on a mobile AMD CPU, x86-64-v3.
     let iteration = Duration::from_millis(18_340);
     let mut group = Kind::Integration.group(
@@ -170,15 +177,7 @@ fn end_to_end(c: &mut Criterion) {
         ("spilled", Some(SPILLED_MACHINE_BYTES)),
     ] {
         group.bench_function(BenchmarkId::new(format!("rggb/{tier}"), &set), |b| {
-            let masters: &CalibrationMasters = masters.get_or_init(|| {
-                CalibrationMasters::from_images(
-                    scene::masters(FRAME, cfa_type),
-                    SigmaThreshold::DEFAULT,
-                    &CancelToken::never(),
-                )
-                .unwrap()
-            });
-            let files = Files::raw_lights(field, cfa_type);
+            let (masters, files) = (masters(), files());
             let ingest = IngestConfig {
                 memory_override,
                 ..IngestConfig::with_cache_dir(files.dir().join("cache"))

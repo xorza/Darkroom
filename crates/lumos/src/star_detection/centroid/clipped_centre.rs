@@ -18,15 +18,16 @@ const REACH: usize = 64;
 /// The saturated pixels weigh alike, so the plateau's own unevenness, a flat's or the clip's noise,
 /// moves nothing, and the ramp below them places the edge between pixels.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ClippedCentre {
+pub(crate) struct ClippedCentre {
     pub(super) pos: DVec2,
 }
 
 impl ClippedCentre {
-    /// The position σ of every such centre: its largest median error over Gaussian and Moffat
-    /// stars clipped 1 to 12 px from their centre, which the shape of the profile makes, not the
-    /// noise.
-    pub(super) const SIGMA: f64 = 0.05;
+    /// The position σ of every such centre: the largest rms error over Gaussian stars of a FWHM of
+    /// 3 px or more, demosaiced and clipped out to 1 to 12 px from their centre, which the pixels
+    /// make, not the noise. A mono frame's stays within 0.05. Narrower ones err further, by up to
+    /// 0.1 at a FWHM of 2.5 px and 0.13 at 2 px.
+    pub(crate) const SIGMA: f64 = 0.07;
 
     /// The saturated pixel nearest `peak` among it and its eight neighbours, `None` for a star
     /// whose peak is not clipped. A detection's peak is a filtered plane's, a pixel off at most.

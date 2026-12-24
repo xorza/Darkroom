@@ -2,7 +2,7 @@
 //! preview node published. One [`RunState`] per [`App`], updated as worker reports arrive.
 //!
 //! **Two halves with different owners.** `nodes` and `previews` belong to the open document and die
-//! with it ([`RunState::clear`]). `compiled`, `activity` and `cache_ram` describe the *worker* and
+//! with it ([`RunState::clear`]). `compiled`, `activity` and `cache_ram_bytes` describe the *worker* and
 //! are written only by what it reports: an in-flight run still reports against the program the
 //! worker acknowledged. A document swap asks the worker to drop its program and cache, and the
 //! `Cleared` acknowledgement resets them. Of the first half, `previews` is swept per node once a
@@ -44,7 +44,7 @@ use scenarium::CompiledGraph;
 use scenarium::DynamicValue;
 use scenarium::LogLevel;
 use scenarium::NodeExecStatus;
-use scenarium::RamUsage;
+use scenarium::NodeStep;
 use scenarium::RunError;
 use scenarium::WorkerActivity;
 use scenarium::{InstancePath, ProgramId};
@@ -71,8 +71,12 @@ pub(crate) enum ExecStatus {
     Cached,
     /// Wall-clock run time in seconds.
     Executed(f64),
-    /// The instant the node started, for live elapsed-so-far.
-    Running(Instant),
+    /// Since the instant the node started, for live elapsed-so-far, and the last of its own steps
+    /// it reported.
+    Running {
+        since: Instant,
+        step: Option<NodeStep>,
+    },
     /// The input ports the run could not satisfy, by index on the node, including a port bound
     /// to a disabled or missing producer.
     MissingInputs(Vec<usize>),
@@ -90,7 +94,7 @@ impl ExecStatus {
             Self::None => 0,
             Self::Cached => 1,
             Self::Executed(_) => 2,
-            Self::Running(_) => 3,
+            Self::Running { .. } => 3,
             Self::MissingInputs(_) => 4,
             Self::Skipped => 5,
             Self::Errored(_) => 6,
@@ -104,7 +108,7 @@ pub(crate) struct NodeRunState {
     status: ExecStatus,
     logs: Vec<NodeLog>,
     /// RAM this node's cached output holds after the last run; zero unless it retains a value.
-    ram: RamUsage,
+    ram_bytes: usize,
 }
 
 impl NodeRunState {
@@ -112,15 +116,15 @@ impl NodeRunState {
         &self.status
     }
 
-    pub(crate) const fn ram(&self) -> RamUsage {
-        self.ram
+    pub(crate) const fn ram_bytes(&self) -> usize {
+        self.ram_bytes
     }
 }
 
 /// What the nodes inside one instance came to in the last run: the status that asks most for a look
 /// by [`ExecStatus::severity`], `Executed` carrying their total time and `Running` the earliest
-/// start, and the first node that failed. As a collapsed group's row sums its children in a
-/// profiler.
+/// start with its step, and the first node that failed. As a collapsed group's row sums its children
+/// in a profiler.
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct InstanceRunState {
     status: ExecStatus,
@@ -150,8 +154,10 @@ impl InstanceRunState {
             self.failed = Some(program_id);
         }
         match (&self.status, node) {
-            (ExecStatus::Running(open), ExecStatus::Running(at)) if at < open => {
-                self.status = ExecStatus::Running(*at);
+            (ExecStatus::Running { since: open, .. }, ExecStatus::Running { since, .. })
+                if since < open =>
+            {
+                self.status = node.clone();
             }
             _ if node.severity() > self.status.severity() => {
                 // An instance's missing inputs are its inner nodes', which name none of its own
@@ -210,7 +216,7 @@ pub(crate) struct RunState {
     /// RAM held by the worker's runtime cache, as of the last report that measured it: a completed
     /// run, or an install, the only measurement a program with nothing to run produces. Eviction
     /// clears it until the next run, as eviction has no reply.
-    cache_ram: RamUsage,
+    cache_ram_bytes: usize,
     published: HashMap<ProgramId, DynamicValue>,
     /// What the last completed run came to; `None` before one and after a [`Self::clear`].
     outcome: Option<RunOutcome>,
@@ -233,7 +239,7 @@ impl RunState {
             activity: WorkerActivity::default(),
             runs_ended: 0,
             reports: VecDeque::new(),
-            cache_ram: RamUsage::default(),
+            cache_ram_bytes: 0,
             published: HashMap::new(),
             outcome: None,
         }
@@ -266,37 +272,33 @@ impl RunState {
         self.runs_ended > runs_before && !self.activity.is_executing()
     }
 
-    pub(crate) const fn cache_ram(&self) -> RamUsage {
-        self.cache_ram
+    pub(crate) const fn cache_ram_bytes(&self) -> usize {
+        self.cache_ram_bytes
     }
 
-    /// Fold the worker's reports, take in the values preview nodes published, and sweep the store
-    /// against `document`.
+    /// Take in what the worker reported and the preview nodes published since the last frame, then
+    /// the preview store's upkeep: land the conversions that finished and sweep what `document` no
+    /// longer holds.
     ///
-    /// One entry point because the halves are ordered: the reports make `compiled` name the compile
-    /// the worker just acknowledged, and a published value taken in first is gated against the
-    /// *previous* compile and silently dropped.
+    /// The reports fold first, so `compiled` names the program a value taken with them is of; and a
+    /// value queues before the landing, so a conversion of an older publish of the same node finds
+    /// itself superseded.
     ///
     /// Runs from `App::sweep`, once a frame (every sweep is idempotent, while `record` runs *twice*
     /// on a frame carrying action input), before the session rebuilds its scene.
     pub(crate) fn sync(&mut self, feed: RunFeed<'_>, ui: &Ui, document: &Document) {
         let RunFeed { runtime, status } = feed;
-        self.drain_reports(runtime, status);
-        self.sync_previews(runtime, ui, document);
-    }
-
-    /// Fold everything `runtime`'s worker has posted since the last frame.
-    ///
-    /// A completed run reprojects per-node `ExecStatus` and logs; a failed run clears both and
-    /// surfaces in the status bar. Published values need a texture, so [`Self::sync_previews`]
-    /// takes them.
-    fn drain_reports(&mut self, runtime: &RuntimeHost, status: &mut StatusLog) {
         let mut reports = mem::take(&mut self.reports);
-        self.runs_ended += runtime.drain_worker(&mut reports);
+        self.runs_ended += runtime.drain(&mut reports, &mut self.published);
         self.apply_reports(&mut reports, status);
         self.reports = reports;
+        self.queue_published(document);
+        self.previews.land(ui);
+        self.previews.reconcile(document);
     }
 
+    /// Fold `reports` in order. A completed run reprojects per-node `ExecStatus` and logs; a failed
+    /// run clears both and surfaces in the status bar.
     fn apply_reports(&mut self, reports: &mut VecDeque<WorkerReport>, status: &mut StatusLog) {
         while let Some(report) = reports.pop_front() {
             self.apply_report(report, status);
@@ -324,16 +326,16 @@ impl RunState {
         match report {
             WorkerReport::Installed {
                 compiled,
-                cache_ram,
+                cache_ram_bytes,
             } => {
                 self.compiled = Some(compiled);
                 // An install releases what the dropped nodes held; its figure is measured
                 // afterwards and is the only correction when the new program has nothing to run.
-                self.cache_ram = cache_ram;
+                self.cache_ram_bytes = cache_ram_bytes;
             }
             WorkerReport::Cleared => {
                 self.compiled = None;
-                self.cache_ram = RamUsage::default();
+                self.cache_ram_bytes = 0;
                 self.clear();
             }
             WorkerReport::Error(error) => {
@@ -374,18 +376,45 @@ impl RunState {
     }
 
     /// Live progress: overwrite the node's status with the newest one, so `Running` is replaced by
-    /// the finish that follows.
+    /// the finish that follows. A step changes a running node alone: the work of a cancelled lambda
+    /// can report one after its node, its run or its program ended.
     fn apply_progress(&mut self, program_id: ProgramId, phase: RunPhase) {
+        let reported = match phase {
+            RunPhase::Working(step) => {
+                self.apply_step(program_id, step);
+                return;
+            }
+            RunPhase::Started { at } => ExecStatus::Running {
+                since: at,
+                step: None,
+            },
+            RunPhase::Succeeded { elapsed_secs } => ExecStatus::Executed(elapsed_secs),
+            RunPhase::Failed { .. } => ExecStatus::Errored(None),
+        };
         let compiled = self
             .compiled
             .as_ref()
             .expect("worker reported node progress before installing a compiled graph");
         assert_reported(compiled, program_id);
-        self.nodes.entry(program_id).or_default().status = match phase {
-            RunPhase::Started { at } => ExecStatus::Running(at),
-            RunPhase::Succeeded { elapsed_secs } => ExecStatus::Executed(elapsed_secs),
-            RunPhase::Failed { .. } => ExecStatus::Errored(None),
-        };
+        self.nodes.entry(program_id).or_default().status = reported;
+        self.mark_instances_stale(program_id);
+    }
+
+    fn apply_step(&mut self, program_id: ProgramId, reported: NodeStep) {
+        let installed = self
+            .compiled
+            .as_ref()
+            .is_some_and(|compiled| compiled.contains(program_id));
+        if installed
+            && let Some(node) = self.nodes.get_mut(&program_id)
+            && let ExecStatus::Running { step, .. } = &mut node.status
+        {
+            *step = Some(reported);
+            self.mark_instances_stale(program_id);
+        }
+    }
+
+    fn mark_instances_stale(&mut self, program_id: ProgramId) {
         let mut path = program_id.path();
         while !path.is_main() {
             if !self.stale_instances.contains(&path) {
@@ -419,12 +448,12 @@ impl RunState {
             .compiled
             .as_ref()
             .expect("worker reported results before installing a compiled graph");
-        self.cache_ram = update.cache_ram;
+        self.cache_ram_bytes = update.cache_ram_bytes;
         self.outcome = Some(RunOutcome::of(update));
         for node in self.nodes.values_mut() {
             node.status = ExecStatus::None;
             node.logs.clear();
-            node.ram = RamUsage::default();
+            node.ram_bytes = 0;
         }
         for node in &update.nodes {
             assert_reported(compiled, node.program_id);
@@ -447,8 +476,8 @@ impl RunState {
                 };
                 self.nodes.entry(program_id).or_default().status = status;
             }
-            if node.ram.total() > 0 {
-                self.nodes.entry(program_id).or_default().ram = node.ram;
+            if node.ram_bytes > 0 {
+                self.nodes.entry(program_id).or_default().ram_bytes = node.ram_bytes;
             }
         }
         for entry in &update.logs {
@@ -470,7 +499,7 @@ impl RunState {
     /// "empty": a node keeps its slot while it carries a status, a log line or retained RAM.
     fn drop_empty_nodes(&mut self) {
         self.nodes
-            .retain(|_, n| n.status != ExecStatus::None || !n.logs.is_empty() || n.ram.total() > 0);
+            .retain(|_, n| n.status != ExecStatus::None || !n.logs.is_empty() || n.ram_bytes > 0);
     }
 
     /// Project an eviction of `evicted`, the nodes [`RuntimeHost::evict_cache`] resolved it to: the
@@ -481,10 +510,10 @@ impl RunState {
     /// deduplicates values shared between nodes by pointer, so subtracting per-node figures would
     /// over-count. It reads as unknown (the status bar drops the clause) until the next run.
     pub(crate) fn clear_cache_projections(&mut self, evicted: &[ProgramId]) {
-        self.cache_ram = RamUsage::default();
+        self.cache_ram_bytes = 0;
         for program_id in evicted {
             if let Some(node) = self.nodes.get_mut(program_id) {
-                node.ram = RamUsage::default();
+                node.ram_bytes = 0;
             }
             // With its cache evicted a preview cannot be re-derived without a run; one outside the
             // cone is still cached and stays on screen.
@@ -493,14 +522,9 @@ impl RunState {
         self.drop_empty_nodes();
     }
 
-    /// The preview store's per-frame upkeep: queue what nodes published, land the conversions that
-    /// finished, then sweep what the document no longer holds.
-    ///
-    /// Ordered: a value published this frame queues before the landing, so a conversion of an older
-    /// publish of the same node finds itself superseded. A value whose program id belongs to an
-    /// earlier compile is dropped, as a preview only shows the current run's value.
-    fn sync_previews(&mut self, runtime: &RuntimeHost, ui: &Ui, document: &Document) {
-        runtime.drain_previews(&mut self.published);
+    /// Queue the conversion of each value taken in. One whose program id belongs to an earlier
+    /// compile is dropped, as a preview only shows the current run's value.
+    fn queue_published(&mut self, document: &Document) {
         #[expect(
             clippy::iter_over_hash_type,
             reason = "each preview lands under its own node, so the order changes nothing"
@@ -518,8 +542,6 @@ impl RunState {
                 self.previews.publish(program_id, value, stretch);
             }
         }
-        self.previews.land(ui);
-        self.previews.reconcile(document);
     }
 
     /// Drop the document-derived half: statuses, timings, logs and published values. The worker
@@ -538,14 +560,14 @@ impl RunState {
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
     #[cfg(test)]
-    use scenarium::{ProgramId, RamUsage};
+    use scenarium::ProgramId;
 
     use crate::gui::state::run_state::RunState;
     #[cfg(test)]
     use std::sync::Arc;
 
     #[cfg(test)]
-    use scenarium::{CompiledGraph, RunSummary, WorkerReport};
+    use scenarium::{CompiledGraph, RunPhase, RunSummary, WorkerReport};
 
     #[cfg(test)]
     use crate::core::status_log::StatusLog;
@@ -567,8 +589,21 @@ pub(crate) mod internals {
         }
 
         #[cfg(test)]
-        pub(crate) fn ram(&self, id: ProgramId) -> RamUsage {
-            self.node(id).map_or_default(NodeRunState::ram)
+        pub(crate) fn ram_bytes(&self, id: ProgramId) -> usize {
+            self.node(id).map_or_default(NodeRunState::ram_bytes)
+        }
+
+        /// Take in `phase` as the worker's report on `node`, of a program of that node alone.
+        #[cfg(test)]
+        pub(crate) fn progress(&mut self, node: ProgramId, phase: RunPhase) {
+            self.compiled = Some(Arc::new(CompiledGraph::bare([node])));
+            self.apply_report(
+                WorkerReport::Progress {
+                    program_id: node,
+                    phase,
+                },
+                &mut StatusLog::default(),
+            );
         }
 
         /// Take in `summary` as the worker's completed run of a program of exactly its rows' nodes.

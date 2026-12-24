@@ -4,9 +4,8 @@
 //! The sums are [`TapWindow`](crate::registration::resample::tap_window::TapWindow)'s for such a
 //! window; only the order of their additions differs.
 
-use crate::registration::resample::source_image::SourcePlane;
 use crate::registration::resample::source_pos::SourceAt;
-use crate::registration::resample::tap_window::{AxisSums, RowLanes, WindowWeights};
+use crate::registration::resample::tap_window::{AxisSums, RowLanes, SourcePlane, WindowWeights};
 use crate::registration::resample::warp_kernel::WarpKernel;
 use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
 use glam::USizeVec2;

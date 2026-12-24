@@ -1,5 +1,5 @@
 //! The final fit over two whole catalogues from RANSAC's hypothesis: a similarity, and a
-//! similarity with the SIP correction the precise and wide-field presets add.
+//! similarity with the default's SIP correction.
 
 use std::cell::OnceCell;
 

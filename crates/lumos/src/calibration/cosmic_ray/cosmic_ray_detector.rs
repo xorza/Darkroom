@@ -59,7 +59,7 @@ impl CosmicRayDetector {
     /// cores and pixels with no measurement are kept out of detection, the background and every
     /// in-paint's sources, as [`KeptOut`] says. Returns the number of pixels corrected, or an
     /// error with the frame untouched, for an X-Trans mosaic or when the parametric noise model
-    /// needs an ADC step the frame does not record.
+    /// needs an ADC step or a pedestal the frame does not record.
     pub(crate) fn reject(
         &mut self,
         image: &mut CfaImage,
@@ -146,10 +146,9 @@ impl CosmicRayDetector {
         }
         let count = found.count_ones();
         if count > 0 {
-            image.add_flags_where(
-                QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED),
-                |idx| found.get(idx),
-            );
+            let mut idxs = Vec::with_capacity(count);
+            found.for_each_set(|pos| idxs.push(size.idx_of(pos)));
+            image.mark_repaired(QualityFlags::COSMIC_RAY, &idxs);
         }
         Ok(count)
     }

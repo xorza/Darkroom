@@ -1,6 +1,5 @@
 //! [`NodeStatus`]: one node's whole result for one run, and its [`NodeExecStatus`].
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::error::RunError;
 use crate::identity::program_id::ProgramId;
 
@@ -16,8 +15,8 @@ pub enum NodeExecStatus {
     MissingInputs {
         ports: Vec<usize>,
     },
-    /// The lambda ran and failed, or the node never ran at all — an errored dependency, a func
-    /// with no implementation, or a cached output that no longer loads.
+    /// The lambda ran and failed, or the node never ran at all: an errored dependency, or a cached
+    /// output that no longer loads.
     Errored {
         error: RunError,
     },
@@ -29,5 +28,5 @@ pub enum NodeExecStatus {
 pub struct NodeStatus {
     pub program_id: ProgramId,
     pub status: Option<NodeExecStatus>,
-    pub ram: RamUsage,
+    pub ram_bytes: usize,
 }

@@ -18,13 +18,15 @@ use crate::star_detection::tests::Scenario;
 /// The estimate of the bare sky (no stars, no noise) differs from the truth only by what the
 /// tile mesh cannot follow: nothing on a plane (to 8ε of the largest value), and on a curved sky
 /// the smoothing of its curvature at the 64-px tile scale, pinned at its measured size (vignette
-/// 0.04995, nebula 0.2006).
+/// 0.05007, nebula 0.2009).
 ///
 /// Camera noise then moves the estimate from the bare sky's by the sampling scatter of each tile's
 /// sky: the Pearson mode `2.5·median − 1.5·mean` of N Gaussian samples of spread σ scatters by
 /// `√(6.25·π/2 + 2.25 − 7.5)·σ/√N` = 2.14σ/√N, with N = 1024 samples and σ the estimate's own map
 /// (which carries the sky's spread across each tile as well as the noise). Five of those bound the
-/// largest move.
+/// largest move between the outer tiles' centres. Past them the end cubics continue 31.5 px, which
+/// weighs the four tiles of a row by 1.592, −0.716, 0.149 and −0.025: a scatter of 1.75 tiles' an
+/// axis, 3.07 in a corner.
 ///
 /// The stars then move it once more, by what the clip about each tile's plane leaves of their
 /// wings, pinned at its measured size on each sky.
@@ -47,7 +49,7 @@ fn rendered_skies_are_recovered() {
             sky: BgField::Uniform { level: 0.15 },
             star_count: 30,
             model_error: None,
-            star_move: 0.000_165,
+            star_move: 0.000_336,
         },
         Case {
             name: "gradient",
@@ -58,7 +60,7 @@ fn rendered_skies_are_recovered() {
             }),
             star_count: 30,
             model_error: None,
-            star_move: 0.000_190,
+            star_move: 0.000_246,
         },
         Case {
             name: "vignette",
@@ -68,8 +70,8 @@ fn rendered_skies_are_recovered() {
                 falloff: 2.0,
             }),
             star_count: 30,
-            model_error: Some(0.049_95),
-            star_move: 0.000_421,
+            model_error: Some(0.050_07),
+            star_move: 0.000_659,
         },
         Case {
             name: "nebula",
@@ -82,8 +84,8 @@ fn rendered_skies_are_recovered() {
                 angle: 0.3,
             }),
             star_count: 40,
-            model_error: Some(0.2006),
-            star_move: 0.005_05,
+            model_error: Some(0.2009),
+            star_move: 0.001_363,
         },
     ];
     let config = BgConfig::default();
@@ -152,19 +154,30 @@ fn rendered_skies_are_recovered() {
 
         let mut spread = noisy.sky.noise.plane().into_vec();
         let sigma = statistics::median_mut(&mut spread);
-        let scatter_bound = 5.0 * 2.14 * sigma / 32.0;
-        let scatter = largest(
-            &mut noisy
-                .bg
-                .plane()
-                .iter()
-                .zip(bare.bg.plane().iter())
-                .map(|(a, b)| (a - b).abs()),
+        let tile_bound = 5.0 * 2.14 * sigma / 32.0;
+        let (moved, still) = (noisy.bg.plane(), bare.bg.plane());
+        let (mut inner, mut outer) = (0.0f32, 0.0f32);
+        for (idx, (a, b)) in moved.iter().zip(still.iter()).enumerate() {
+            let at = size.point_of(idx);
+            let between_centres =
+                (32..size.width - 32).contains(&at.x) && (32..size.height - 32).contains(&at.y);
+            let largest = if between_centres {
+                &mut inner
+            } else {
+                &mut outer
+            };
+            *largest = largest.max((a - b).abs());
+        }
+        assert!(
+            inner <= tile_bound,
+            "{}: noise moves the sky by {inner}, past {tile_bound}",
+            case.name
         );
         assert!(
-            scatter <= scatter_bound,
-            "{}: noise moves the sky by {scatter}, past {scatter_bound}",
-            case.name
+            outer <= 3.07 * tile_bound,
+            "{}: noise moves the sky by {outer} at the edges, past {}",
+            case.name,
+            3.07 * tile_bound
         );
 
         let star_move = largest(

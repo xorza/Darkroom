@@ -4,7 +4,7 @@ use crate::image::cfa::demosaic::tiled::TilePlace;
 use crate::image::cfa::demosaic::xtrans::markesteijn::*;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::XTRANS_PATTERN;
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use glam::USizeVec2;
 
 const PASSES: [MarkesteijnPasses; 2] = [MarkesteijnPasses::One, MarkesteijnPasses::Three];
@@ -176,7 +176,7 @@ fn margin_is_the_least_that_reads_only_computed_colors() {
     const POISON: f32 = 1000.0;
     const READ_REACH: usize = 4;
     let pattern = XTRANS_PATTERN;
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     for passes in PASSES {
         let mut least = 0;
         for phase in 0..3 {
@@ -187,7 +187,7 @@ fn margin_is_the_least_that_reads_only_computed_colors() {
                 size: extent,
             };
             let size = USize2::new(place.left + extent.width + 3, place.top + extent.height + 3);
-            let data = Buffer2::from_fn(size, |_| 0.1 + 0.8 * rng.next_f32());
+            let data = Buffer2::from_fn(size, |_| 0.1 + 0.8 * rng.unit_f32());
             let xtrans = MosaicView::new(&data, pattern);
             let hex = HexTable::new(pattern);
             let mut tile = Tile::new(passes.directions());
@@ -230,8 +230,8 @@ fn margin_is_the_least_that_reads_only_computed_colors() {
 #[test]
 fn markesteijn_inside_the_border_matches_a_larger_frame() {
     let large = USize2::new(152, 144);
-    let mut rng = TestRng::new(7);
-    let samples = Buffer2::from_fn(large, |_| 0.1 + 0.8 * rng.next_f32());
+    let mut rng = Rng::seeded(7);
+    let samples = Buffer2::from_fn(large, |_| 0.1 + 0.8 * rng.unit_f32());
     let rows = XTRANS_PATTERN.rows();
     for passes in PASSES {
         let whole = demosaic(

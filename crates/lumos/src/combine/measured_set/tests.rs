@@ -27,7 +27,6 @@ use crate::image::metadata::bg_split::BgSplit;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
-use crate::internals::test_rng::TestRng;
 use crate::memory::stage::{Stage, Units};
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
@@ -36,6 +35,7 @@ use crate::stack_product::StackProduct;
 use crate::stack_product::coverage::Coverage;
 use crate::stack_product::quality_planes::QualityPlanes;
 use crate::stack_product::weight_plane::WeightKind;
+use common::Rng;
 
 /// A request with the default survivor minimum, no weights and no noise.
 fn request(combine: Combine, planes: QualityPlanes) -> CombineRequest<'static> {
@@ -297,6 +297,27 @@ fn finish_product_full_coverage_frame_weights() {
     );
 }
 
+/// Full coverage is exactly 1 whatever the count of frames: 41 is the first whose rounded inverse
+/// times itself is not.
+#[test]
+fn full_coverage_reads_one_for_every_count_of_frames() {
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
+    let frames = (0..41)
+        .map(|idx| {
+            let image = LinearImage::from_interleaved(desc, vec![1.0; 2]);
+            let quality = if idx == 0 {
+                FrameQuality::from_coverage(Buffer2::new((2, 1), vec![1.0, 0.0]))
+            } else {
+                FrameQuality::None
+            };
+            stack_frame(image, quality)
+        })
+        .collect();
+    let product = combine(frames, &StackConfig::plain(Combine::Mean)).unwrap();
+    let coverage = product.coverage.as_ref().unwrap();
+    assert_eq!([coverage[0], coverage[1]], [1.0, 40.0 / 41.0]);
+}
+
 #[test]
 fn finish_product_partial_coverage() {
     // width-3 frames. px1 has support from f0, f1, and f3, while f2 is unsupported. px2 excludes
@@ -409,12 +430,7 @@ fn a_frames_null_pixels_are_excluded_from_the_stack_at_those_pixels_alone() {
         }
         StackFrame::from(image)
     };
-    let config = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
 
     let stacked = combine(
         vec![frame(1.0, Some(1)), frame(2.0, None), frame(3.0, None)],
@@ -492,12 +508,7 @@ fn a_frames_null_pixels_are_excluded_from_the_stack_at_those_pixels_alone() {
 #[test]
 fn coverage_decides_which_frames_reach_each_pixel() {
     let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
-    let config = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
     let covered = |value: f32, coverage: [f32; 2]| {
         with_noise(
             stack_frame(
@@ -609,12 +620,7 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
             image.into()
         })
         .collect();
-    let config = StackConfig {
-        combine: Combine::Mean,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
     let product = combine(frames, &config).unwrap();
     let pixels = product.image.channel(0).pixels();
     for (&pixel, expected) in pixels.iter().zip([0.475, 1.0, 0.45, 0.94, 2.0, 1.0, 0.25]) {
@@ -653,6 +659,57 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
     );
 }
 
+/// A stack's pixel is flagged for a bound its value is made of, not for one the reduction set aside.
+/// Of ten frames, 0.1 ± 0.001 clean and 1 where saturated:
+/// - one saturated: the clip cuts it and the median's two middles, the 5th and 6th, are clean;
+/// - five: the clip keeps all, and the 6th is a bound, so both are flagged; the median is
+///   (0.1 + 1)/2 to the clean ones' scatter;
+/// - six: the median's 5th is one too.
+#[test]
+fn a_bound_the_reduction_sets_aside_flags_nothing() {
+    let desc = PlanarDesc::new((1, 1), ChannelLayout::Mono);
+    for (method, saturated, value, flagged) in [
+        (Combine::sigma_clip(3.0), 1, 0.1, false),
+        (Combine::Median, 1, 0.1, false),
+        (Combine::Mean, 1, 0.19, true),
+        (Combine::Median, 5, 0.55, true),
+        (Combine::Median, 6, 1.0, true),
+    ] {
+        let frames: Vec<StackFrame> = (0..10)
+            .map(|frame| {
+                let bound = frame < saturated;
+                let sign = if frame % 2 == 0 { 1.0 } else { -1.0 };
+                let sample = if bound { 1.0 } else { 0.1 + 0.001 * sign };
+                let mut image = LinearImage::from_interleaved(desc, vec![sample]);
+                image.metadata.derived.set_saturation_flagged(true);
+                image.set_flags(PixelFlags::from_fn(desc.size(), |_| {
+                    if bound {
+                        QualityFlags::SATURATED
+                    } else {
+                        QualityFlags::default()
+                    }
+                }));
+                image.into()
+            })
+            .collect();
+        let config = StackConfig::plain(method);
+        let product = combine(frames, &config).unwrap();
+        let context = format!("{method:?} of {saturated}");
+        assert_close!(product.image.channel(0)[0], value, 1e-3);
+        assert_eq!(
+            product
+                .image
+                .flags()
+                .is_some_and(|flags| flags.at(0).intersects(QualityFlags::SATURATED)),
+            flagged,
+            "{context}"
+        );
+        if matches!(method, Combine::RejectedMean { .. }) {
+            assert_eq!(product.report.combine.rejected_high, 1, "{context}");
+        }
+    }
+}
+
 /// A sample mostly filled from around its pixel, at coverage 0.5, is left out while
 /// `min_survivors` (3) well supported ones remain: of five frames, four at 1 and it at 9, the mean
 /// is 1. Of three it stays, (1 + 1 + 9)/3 = 11/3. At [`PixelCoverage::WELL_SUPPORTED`] itself it
@@ -681,12 +738,7 @@ fn a_weakly_supported_sample_is_left_out_while_enough_others_remain() {
                 frame
             })
             .collect();
-        let config = StackConfig {
-            combine: Combine::Mean,
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        };
+        let config = StackConfig::plain(Combine::Mean);
         let product = combine(frames, &config).unwrap();
         let what = format!("{count} frames, one at {coverage}, {flags:?}");
         let pixel = product.image.channel(0).pixels()[0];
@@ -714,11 +766,7 @@ fn the_report_counts_the_rejected_samples_of_either_end() {
             with_noise(LinearImage::from_interleaved(desc, values).into(), 1.0)
         })
         .collect();
-    let config = StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(StackConfig::light().combine);
     let report = combine(frames, &config).unwrap().report.combine;
     assert_eq!((report.rejected_low, report.rejected_high), (1, 3));
 }
@@ -733,10 +781,10 @@ fn a_clip_that_knows_structure_keeps_a_stars_own_light() {
     const SIDE: usize = 32;
     let desc = PlanarDesc::new((SIDE, SIDE), ChannelLayout::Mono);
     let stacked = |structure: f32| {
-        let mut rng = TestRng::new(0x5EE1);
+        let mut rng = Rng::seeded(0x5EE1);
         let frames = (0..30)
             .map(|frame| {
-                let fwhm = 3.0 + 0.3 * f64::from(rng.next_gaussian_f32());
+                let fwhm = 3.0 + 0.3 * rng.standard_normal();
                 let variance = (fwhm / 2.354_82) * (fwhm / 2.354_82);
                 let mut pixels: Vec<f32> = (0..SIDE * SIDE)
                     .map(|idx| {
@@ -751,15 +799,10 @@ fn a_clip_that_knows_structure_keeps_a_stars_own_light() {
                 with_noise(LinearImage::from_interleaved(desc, pixels).into(), 1.0)
             })
             .collect();
-        let config = StackConfig {
-            combine: Combine::rejected(Rejection::SigmaClip(SigmaClipConfig {
-                structure,
-                ..SigmaClipConfig::DEFAULT
-            })),
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        };
+        let config = StackConfig::plain(Combine::rejected(Rejection::SigmaClip(SigmaClipConfig {
+            structure,
+            ..SigmaClipConfig::DEFAULT
+        })));
         let product = combine(frames, &config).unwrap();
         let pixels = product.image.channel(0).pixels();
         // The star itself is far fainter that far out.
@@ -800,12 +843,12 @@ fn a_trail_takes_its_faint_edges_with_it() {
         60.0 * profile(distance, 8.0)
     };
     let stacked = |light: &dyn Fn(usize, usize) -> f64, trails: Option<TrailGrowth>| {
-        let mut rng = TestRng::new(0x7A11);
+        let mut rng = Rng::seeded(0x7A11);
         let frames = (0..20)
             .map(|frame| {
                 let pixels = (0..WIDTH * HEIGHT)
                     .map(|idx| {
-                        let noise = 100.0 + rng.next_gaussian_f32();
+                        let noise = 100.0 + rng.standard_normal() as f32;
                         if frame == 7 {
                             noise + light(idx % WIDTH, idx / WIDTH) as f32
                         } else {
@@ -816,16 +859,11 @@ fn a_trail_takes_its_faint_edges_with_it() {
                 with_noise(LinearImage::from_interleaved(desc, pixels).into(), 1.0)
             })
             .collect();
-        let config = StackConfig {
-            combine: Combine::RejectedMean {
-                rejection: Rejection::sigma_clip(3.0),
-                small_n: None,
-                trails,
-            },
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        };
+        let config = StackConfig::plain(Combine::RejectedMean {
+            rejection: Rejection::sigma_clip(3.0),
+            small_n: None,
+            trails,
+        });
         combine(frames, &config).unwrap()
     };
     let growth = Some(TrailGrowth::DEFAULT);
@@ -919,12 +957,7 @@ fn a_core_saturated_in_every_frame_keeps_its_clipped_value() {
             ),
         ),
     ];
-    let config = StackConfig {
-        combine: Combine::Mean,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
     let product = combine(frames, &config).unwrap();
     let pixels = product.image.channel(0).pixels();
     let flags = product.image.flags().unwrap();
@@ -943,12 +976,7 @@ fn signed_uniform_warp_and_weighted_combine_preserve_dc() {
     let expected = -0.7;
     let source = LinearImage::from_interleaved(desc, vec![expected; desc.pixel_count()]);
     let transform = WarpTransform::from(Transform::translation(DVec2::new(-2.37, 1.43)));
-    let config = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
 
     for method in InterpolationMethod::ALL {
         let warped = WarpConfig::with_method(method).warp(&source, &transform);
@@ -982,11 +1010,8 @@ fn requested_planes_decide_what_the_combine_allocates() {
 
     // A mean asked for everything gets everything.
     let all = stack(StackConfig {
-        combine: Combine::Mean,
         quality: QualityPlanes::ALL,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
+        ..StackConfig::plain(Combine::Mean)
     });
     assert!(all.coverage.is_some());
     assert!(all.weight.is_some());
@@ -994,12 +1019,7 @@ fn requested_planes_decide_what_the_combine_allocates() {
     assert!(all.dispersion.is_some());
 
     // The default asks for the standard planes, which leave out the dispersion.
-    let standard = stack(StackConfig {
-        combine: Combine::Mean,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    });
+    let standard = stack(StackConfig::plain(Combine::Mean));
     assert!(standard.inverse_variance.is_some() && standard.dispersion.is_none());
 
     // A median is not a linear combination, so its variance plane is absent even when requested,
@@ -1024,11 +1044,8 @@ fn requested_planes_decide_what_the_combine_allocates() {
 
     // Image only: no ancillary plane survives, whatever the method would support.
     let bare = stack(StackConfig {
-        combine: Combine::Mean,
         quality: QualityPlanes::IMAGE_ONLY,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
+        ..StackConfig::plain(Combine::Mean)
     });
     assert!(bare.coverage.is_none());
     assert!(bare.weight.is_none());

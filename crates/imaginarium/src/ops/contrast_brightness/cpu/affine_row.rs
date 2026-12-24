@@ -88,7 +88,8 @@ struct Lanes<F: F32x8> {
     /// `max` in every lane: the integer kernels' round bound, an integer as the round takes it,
     /// which leaves an alpha lane's sample as it is.
     max: F,
-    /// The clamp's bounds, `∓∞` in an alpha lane. The integer kernels leave them be: the round
+    /// The clamp's bounds, `∓∞` in an alpha lane, `high` so positive in every lane, as
+    /// [`F32x8::min_positive`] asks. The integer kernels leave them be: the round
     /// saturates to `[0, max]`, which holds every bound's result.
     low: F,
     high: F,
@@ -128,7 +129,7 @@ impl<F: F32x8> Lanes<F> {
     /// reference's compare-selects, which keep a NaN.
     #[inline(always)]
     fn clamped(self, values: F) -> F {
-        self.low.max(values).min(self.high)
+        self.low.max(values).min_positive(self.high)
     }
 
     /// [`Self::affine`] of `values`, clamped to `[0, max]` and rounded, as an integer kernel stores

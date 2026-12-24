@@ -3,12 +3,14 @@
 use std::fmt;
 use std::path::Path;
 
-use common::FileIdentity;
+use common::{FileIdentity, fs};
 
 use crate::calibration::master_role::MasterRole;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::io::decoder::decode_version::DECODE_VERSION;
+use crate::io::error::{ImageError, WriteError};
+use crate::io::fits::cfa;
 
 /// The reference `master_snapshot` (`internals::characterization`) compares the master stack with:
 /// a bias, a dark and a flat with the bias taken from each frame, stacked from mosaic FITS frames.
@@ -25,7 +27,7 @@ const MASTER_REFERENCE: &[u8] = include_bytes!("../../snapshots/master.ron");
 /// stacked keys its old content, and the next build stacks the role again. It displays as 64 hex
 /// digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MasterKey([u8; 32]);
+pub struct MasterKey(blake3::Hash);
 
 impl MasterKey {
     /// The key of `role`'s master stacked by this lumos from `frames` under `ingest`, each frame
@@ -62,15 +64,34 @@ impl MasterKey {
         }
         count(&mut hasher, subtracted.len());
         for key in subtracted {
-            hasher.update(&key.0);
+            hasher.update(key.0.as_bytes());
         }
-        Some(Self(*hasher.finalize().as_bytes()))
+        Some(Self(hasher.finalize()))
+    }
+
+    /// The key [`Self::write_master`] wrote the master at `path` under, read from its primary
+    /// header alone; `None` for a FITS file that states none, or that another program wrote since.
+    pub fn of_file(path: impl AsRef<Path>) -> Result<Option<Self>, ImageError> {
+        let path = path.as_ref();
+        let stated = fs::open(path)
+            .map_err(|error| ImageError::new(path, error))
+            .and_then(|file| {
+                cfa::read_master_key(file).map_err(|error| ImageError::new(path, error))
+            })?;
+        Ok(stated
+            .and_then(|digits| blake3::Hash::from_hex(digits).ok())
+            .map(Self))
+    }
+
+    /// Write `master` to `path` as [`CfaImage::write_fits`] does, its header stating this key.
+    pub fn write_master(self, master: &CfaImage, path: impl AsRef<Path>) -> Result<(), WriteError> {
+        cfa::save_master(path.as_ref(), master, &self.to_string())
     }
 }
 
 impl fmt::Display for MasterKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+        fmt::Display::fmt(&self.0, f)
     }
 }
 
@@ -96,12 +117,18 @@ pub trait MasterCache: Sync + fmt::Debug {
 mod tests {
     use std::path::Path;
 
-    use common::{TempDir, fs};
+    use common::{CancelToken, TempDir, USize2, fs};
 
     use crate::calibration::master_cache::MasterKey;
     use crate::calibration::master_role::MasterRole;
+    use crate::image::cfa::cfa_type::CfaType;
     use crate::ingest::ingest_config::IngestConfig;
+    use crate::internals::cfa::constant_cfa;
+    use crate::internals::fits::{rewrite_fits, unsummed_fits};
+    use crate::io::decode_config::DecodeConfig;
     use crate::io::fits::fits_load_config::FitsChecksumPolicy;
+    use crate::io::fits::lumos_format::VERSION_KEYWORD;
+    use crate::io::load_ctx::LoadCtx;
 
     /// A key moves with each thing a master is stacked from: a frame rewritten to another length,
     /// the frames' order, a frame left out, the role, a decode option (a FITS checksum required),
@@ -135,5 +162,42 @@ mod tests {
         assert_eq!(base.to_string().len(), 64);
         let absent = dir.join("absent.fits");
         assert!(MasterKey::of(dark, &[&absent], &ingest, &[]).is_none());
+    }
+
+    /// A master states the key it was written under, one of another version of the format too, and
+    /// reads as the image it is. An image written under no key, a master another program wrote
+    /// since, and a card that holds no digest state none; what is no FITS file is an error.
+    #[test]
+    fn a_master_states_the_key_it_was_written_under() {
+        let dir = TempDir::new("lumos-master-of-file");
+        let path = dir.join("master.fits");
+        let key = MasterKey(blake3::hash(b"key"));
+        let master = constant_cfa(USize2::new(4, 4), 0.25, CfaType::Mono);
+        key.write_master(&master, &path).unwrap();
+        assert_eq!(MasterKey::of_file(&path).unwrap(), Some(key));
+        let read = LoadCtx::new(DecodeConfig::default(), CancelToken::never())
+            .cfa(&path)
+            .unwrap();
+        assert_eq!(read.data(), master.data());
+
+        let ours = fs::read(&path).unwrap();
+        rewrite_fits(&path, |_, header, _| {
+            header.set(VERSION_KEYWORD, 1).unwrap();
+            true
+        });
+        assert_eq!(MasterKey::of_file(&path).unwrap(), Some(key));
+
+        fs::write(&path, unsummed_fits(&ours, |_| {})).unwrap();
+        assert_eq!(MasterKey::of_file(&path).unwrap(), None);
+        fs::write(&path, &ours).unwrap();
+        rewrite_fits(&path, |_, header, _| {
+            header.set("LUMKEY", "abc").unwrap();
+            true
+        });
+        assert_eq!(MasterKey::of_file(&path).unwrap(), None);
+        master.write_fits(&path).unwrap();
+        assert_eq!(MasterKey::of_file(&path).unwrap(), None);
+        fs::write(&path, b"mine").unwrap();
+        MasterKey::of_file(&path).unwrap_err();
     }
 }

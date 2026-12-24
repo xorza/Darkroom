@@ -4,6 +4,7 @@
 pub(crate) mod bg_from_gain;
 pub(crate) mod binned_samples;
 pub(crate) mod ccd_noise;
+pub(crate) mod clipped_rms;
 pub(crate) mod mosaic_noise_measure;
 pub(crate) mod mosaic_sampling;
 pub(crate) mod mrs_noise;

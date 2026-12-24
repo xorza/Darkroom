@@ -38,6 +38,7 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::SAMPLES_PER_BLOCK;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::error::OpError;
 use crate::image_ops::stretch::simd::{
     AsinhOf, GhsBaseOf, GhsSlopeOf, ToneColorPreserve, TonePlane, VectorTone,
@@ -84,9 +85,6 @@ pub enum StretchMethod {
         shadow_sigmas: f32,
         target_bg: f32,
     },
-    /// Normalized arcsinh after `black_point`, with an explicit softening `β` (smaller = stronger
-    /// stretch).
-    Asinh { black_point: f32, beta: f32 },
     /// Generalized Hyperbolic Stretch after `black_point`. `d` is the stretch strength (0 =
     /// identity); `b` selects the curve family (`0` exponential, `b < 0` logarithmic-like with
     /// `b ≈ −1.4` ≈ asinh, `b > 0` hyperbolic); `sp` is the symmetry point (most contrast);
@@ -185,13 +183,8 @@ impl Stretch {
                 target_bg,
             } => {
                 ConfigField::new("shadow_sigmas", shadow_sigmas)
-                    .finite_and("finite and non-negative", |value| value >= 0.0)?;
+                    .finite_and("finite and positive", |value| value > 0.0)?;
                 ensure_target_bg(target_bg)
-            }
-            StretchMethod::Asinh { black_point, beta } => {
-                ensure_black_point(black_point)?;
-                ConfigField::new("asinh beta", beta)
-                    .finite_and("finite and positive", |value| value > 0.0)
             }
             StretchMethod::Ghs {
                 black_point,
@@ -247,7 +240,7 @@ fn apply_per_channel_image(image: &mut LinearImage, method: StretchMethod) -> Re
     for channel in 0..image.channel_count() {
         curves.push(Curve::of(method, || Bg::of_channel(image, channel))?);
     }
-    for (plane, curve) in image.planes_mut().zip(curves) {
+    for (plane, curve) in image.planes_mut(Edit::Rescales).zip(curves) {
         apply_curve_plane(plane.pixels_mut(), curve);
     }
     Ok(())
@@ -496,10 +489,6 @@ impl Curve {
                 shadow_sigmas,
                 target_bg,
             } => bg()?.auto_curve(curve, shadow_sigmas, target_bg)?,
-            StretchMethod::Asinh { black_point, beta } => Self {
-                black: BlackPoint::new(black_point),
-                tone: Tone::Asinh(AsinhCurve::new(beta)),
-            },
             StretchMethod::Ghs {
                 black_point,
                 d,
@@ -593,7 +582,7 @@ fn apply_tone_plane<T: VectorTone + Sync>(plane: &mut [f32], black: BlackPoint, 
 /// reduces to the curve on that plane.
 fn apply_color_preserving_image(image: &mut LinearImage, curve: Curve) {
     if !image.is_rgb() {
-        for plane in image.planes_mut() {
+        for plane in image.planes_mut(Edit::Rescales) {
             apply_curve_plane(plane.pixels_mut(), curve);
         }
         return;
@@ -614,7 +603,7 @@ fn apply_color_preserving_tone<T: VectorTone + Sync>(
     black: BlackPoint,
     curve: T,
 ) {
-    image.rgb_blocks_mut(|_, [red, green, blue]| {
+    image.rgb_blocks_mut(Edit::Rescales, |_, [red, green, blue]| {
         ToneColorPreserve {
             red,
             green,
@@ -670,7 +659,7 @@ mod internals {
     /// The scalar curve the kernels are held to: the kernels' `asinh`, then their scale and clamp.
     impl ToneCurve for AsinhCurve {
         fn eval(&self, x: f32) -> f32 {
-            unit(self.curved(x))
+            unit(self.curved(if x > 0.0 { x } else { 0.0 }))
         }
     }
 

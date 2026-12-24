@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 ///   the start, ComfyUI's and PixInsight's; the mode in the document, Dynamo's.
 /// - **A change runs the previews' cones alone.** A sink that is not a preview, a Save Image,
 ///   runs on Run alone, so moving a field writes no file. Refused: every sink, as Run does.
+/// - **A change replaces only the run an earlier change started.** Run, Run to Selected Node and a
+///   fired event go on to their end, as nothing would start them again. Refused: stopping whatever
+///   runs, by which moving a field during a Run left its Save Image unwritten.
 /// - **Only the previews the change reaches run.** A preview whose inputs fold to the digest it
 ///   last showed pulls nothing upstream, as TouchDesigner cooks a requested node only for a
 ///   reason ([cook](https://derivative.ca/UserGuide/Cook)). Refused: darkroom working out what

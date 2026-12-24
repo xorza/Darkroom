@@ -2,6 +2,8 @@
 //! the camera's white balance applied as the tiles read. The `flagged` case is a light whose
 //! defects are repaired and whose brightest photosites are clipped, as calibration leaves one.
 
+use std::cell::OnceCell;
+
 use common::bench::{self, Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};
 
@@ -45,42 +47,42 @@ pub(crate) fn atomic(c: &mut Criterion) {
     let mut group = Kind::Atomic.group(c, "image/demosaic/frame", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
     // RCD on a Bayer sensor (no pass count), and Markesteijn on an X-Trans one at both counts.
-    for (operation, cfa_type, passes, flagged) in [
+    for (cfa_type, flagged, operations) in [
         (
-            "rcd/rggb",
             CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
-            MarkesteijnPasses::One,
             Flagged::None,
+            &[("rcd/rggb", MarkesteijnPasses::One)][..],
         ),
         (
-            "rcd/rggb_flagged",
             CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
-            MarkesteijnPasses::One,
             Flagged::Typical,
+            &[("rcd/rggb_flagged", MarkesteijnPasses::One)],
         ),
         (
-            "markesteijn/xtrans_1pass",
             CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
-            MarkesteijnPasses::One,
             Flagged::None,
-        ),
-        (
-            "markesteijn/xtrans_3pass",
-            CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
-            MarkesteijnPasses::Three,
-            Flagged::None,
+            &[
+                ("markesteijn/xtrans_1pass", MarkesteijnPasses::One),
+                ("markesteijn/xtrans_3pass", MarkesteijnPasses::Three),
+            ],
         ),
     ] {
-        group.bench_function(BenchmarkId::new(operation, field.name()), |b| {
-            let mut mosaic = field.mosaic(FRAME, cfa_type);
-            if flagged == Flagged::Typical {
-                flag(&mut mosaic);
-            }
-            b.iter_batched(
-                || mosaic.clone(),
-                |mosaic| mosaic.demosaic_measured(passes),
-                bench::fresh_copies(size_of_val(mosaic.data().pixels())),
-            );
-        });
+        let mosaic = OnceCell::new();
+        for &(operation, passes) in operations {
+            group.bench_function(BenchmarkId::new(operation, field.name()), |b| {
+                let mosaic: &CfaImage = mosaic.get_or_init(|| {
+                    let mut mosaic = field.mosaic(FRAME, cfa_type);
+                    if flagged == Flagged::Typical {
+                        flag(&mut mosaic);
+                    }
+                    mosaic
+                });
+                b.iter_batched(
+                    || mosaic.clone(),
+                    |mosaic| mosaic.demosaic_measured(passes),
+                    bench::fresh_copies(size_of_val(mosaic.data().pixels())),
+                );
+            });
+        }
     }
 }

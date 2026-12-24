@@ -4,17 +4,20 @@
 //! file", holds the decision.
 
 use std::fs::File;
-use std::io::{self, Read as _, Write as _};
+use std::io::{Read as _, Write as _};
 use std::path::Path;
-
-use common::fs;
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::core::io::document::error::{DocumentLoadError, DocumentWriteError};
-use crate::core::io::document::resources::Bundled;
+use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::resources::bundle::BundledFiles;
 use crate::core::io::document::{MAX_DOCUMENT_BYTES, fits};
+
+/// How an archive holds an entry written into it.
+pub(super) const DEFLATED: SimpleFileOptions =
+    SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated);
 
 /// The one entry a zipped document holds.
 pub(super) const DOCUMENT_ENTRY: &str = "document.ron";
@@ -62,34 +65,25 @@ impl DocumentFormat {
         }
     }
 
-    /// Write `ron`, a document's text, to `file` in this format, with each of `resources` beside
-    /// it in an archive, which a plain text file holds none of.
+    /// Write `ron`, a document's text, to `file` in this format, with each of `files` beside it in
+    /// an archive, which a plain text file holds none of.
     pub(super) fn write(
         self,
         file: &mut File,
         ron: &[u8],
-        resources: &[Bundled],
+        files: BundledFiles,
+        progress: &JobProgress,
     ) -> Result<(), DocumentWriteError> {
         match self {
             Self::Ron => {
-                debug_assert!(resources.is_empty(), "plain text bundles no file");
+                debug_assert!(files.is_empty(), "plain text bundles no file");
                 Ok(file.write_all(ron)?)
             }
             Self::ZippedRon => {
-                let options =
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
                 let mut archive = ZipWriter::new(file);
-                archive.start_file(DOCUMENT_ENTRY, options)?;
+                archive.start_file(DOCUMENT_ENTRY, DEFLATED)?;
                 archive.write_all(ron)?;
-                for resource in resources {
-                    let resource_error = |source| DocumentWriteError::Resource {
-                        path: resource.source.clone(),
-                        source,
-                    };
-                    let mut source = fs::open(&resource.source).map_err(resource_error)?;
-                    archive.start_file(resource.name.as_str(), options)?;
-                    io::copy(&mut source, &mut archive).map_err(resource_error)?;
-                }
+                files.write_into(&mut archive, progress)?;
                 archive.finish()?;
                 Ok(())
             }

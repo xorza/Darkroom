@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
-use crate::core::edit::edit_facts::{EditFacts, Touched};
+use crate::core::document::graph_view::GraphView;
+use crate::core::document::touched::Touched;
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Direction, EntryEdit};
 
 /// A compound's whole entry, its definition and the side the editor keeps beside it, coming
@@ -52,8 +54,14 @@ impl SetCompound {
             document.insert_compound(self.id, self.compound.clone(), self.side.clone());
         } else {
             let (compound, side) = document.remove_compound(self.id);
+            // The camera is navigation, which moves and records no step.
+            let viewport = self.side.view.viewport;
+            let view = GraphView {
+                viewport,
+                ..side.view
+            };
             debug_assert_eq!(
-                (&compound, side.view == self.side.view),
+                (&compound, view == self.side.view),
                 (&self.compound, true),
                 "removal diverged from the step that recorded it"
             );

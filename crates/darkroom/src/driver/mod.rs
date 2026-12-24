@@ -8,15 +8,17 @@ mod backend;
 pub mod error;
 pub mod locator;
 mod offscreen;
+mod run_watch;
 pub mod shot;
 pub mod state;
 mod window_backend;
 pub mod window_link;
 
-use std::path::{self, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use std::{io, mem};
 
-use common::{LogRing, TempDir, env, fs};
+use common::{ErrorChain, LogRing, TempDir, env, fs};
 use glam::UVec2;
 use palantir::SystemScale;
 use serde::Serialize;
@@ -26,6 +28,7 @@ use crate::driver::action::Action;
 use crate::driver::backend::Backend;
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::offscreen::Offscreen;
+use crate::driver::run_watch::{RunCounts, RunWatch};
 use crate::driver::shot::{Region, Shot};
 use crate::driver::state::{Detail, State, UiList};
 use crate::driver::window_backend::WindowBackend;
@@ -36,9 +39,22 @@ use std::num::NonZeroU32;
 const SETTLE_FRAMES: NonZeroU32 = NonZeroU32::new(600).unwrap();
 /// Real time an action may wait for the app's background work, a preview's conversion, to land.
 const BACKGROUND_WAIT: Duration = Duration::from_secs(30);
+/// The longest a wait for a run goes without asking whether its caller still waits.
+const GIVE_UP_POLL: Duration = Duration::from_millis(100);
 /// The largest project folder a session copies into its directory, which sits in RAM on a tmpfs
-/// `/tmp`.
-pub const COPY_LIMIT: u64 = 256 * 1024 * 1024;
+/// `/tmp`: far over a project's own files, and reached early in a home or a downloads folder.
+pub const COPY_LIMIT: CopyLimit = CopyLimit {
+    bytes: 256 * 1024 * 1024,
+    entries: 20_000,
+};
+
+/// What a folder a session copies may hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyLimit {
+    pub bytes: u64,
+    /// Files and folders.
+    pub entries: usize,
+}
 
 /// Which display an offscreen driver renders through, chosen when it is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,9 +106,11 @@ pub struct Driver {
     /// The session's own directory, which is RAM on a tmpfs `/tmp`.
     session: TempDir,
     log: LogRing,
-    /// The runs the worker had ended when the last `act` or open began, which a run it starts
-    /// ends past.
-    runs_before: u64,
+    runs: RunWatch,
+    /// Project copies made, which numbers the next one's folder.
+    copies: u32,
+    /// The folders of copies the editor may still read; one, unless an open got no answer.
+    copied: Vec<PathBuf>,
     /// Shots taken, which numbers the next one's file.
     shots: u32,
 }
@@ -104,6 +122,15 @@ pub struct ActReport {
     pub selection: Vec<String>,
     pub dirty: bool,
     pub focus: Option<String>,
+    /// The queued dialog answers no dialog took, dropped as the actions ended.
+    pub unused_answers: usize,
+}
+
+/// A copy of a project in the session directory.
+#[derive(Debug)]
+struct Copied {
+    folder: PathBuf,
+    document: PathBuf,
 }
 
 impl Driver {
@@ -115,7 +142,8 @@ impl Driver {
         Self::over(Backend::Offscreen(Box::new(offscreen)), log)
     }
 
-    /// A driver of the editor in the desktop window `link` reaches, whose logs `log` keeps.
+    /// A driver of the editor in the desktop window `link` reaches, whose logs `log` keeps. A
+    /// window that starts hidden runs no frame yet, which each call says until it shows.
     pub fn window(link: WindowLink, log: LogRing) -> Result<Self, DriverError> {
         Self::over(Backend::Window(WindowBackend::new(link)), log)
     }
@@ -128,11 +156,16 @@ impl Driver {
             backend,
             session,
             log,
-            runs_before: 0,
+            // None: the run of a document the launch opened is one to wait for.
+            runs: RunWatch::new(RunCounts::default()),
+            copies: 0,
+            copied: Vec::new(),
             shots: 0,
         };
-        driver.backend.settle("the launch")?;
-        Ok(driver)
+        match driver.backend.settle("the launch") {
+            Ok(_) | Err(DriverError::WindowHidden) => Ok(driver),
+            Err(error) => Err(error),
+        }
     }
 
     /// The directory this session's copies and files live in, removed when the driver drops.
@@ -144,59 +177,120 @@ impl Driver {
     /// the editor as it was, as a person's Open does.
     pub fn open(&mut self, document: &Path, mode: OpenMode) -> Result<(), DriverError> {
         // Absolute, as a native dialog answers: memory holds every path absolute.
-        let document = path::absolute(document).map_err(|source| io_error(document, source))?;
-        let opened = match mode {
-            OpenMode::InPlace => document,
-            OpenMode::Copy => self.copy_project(&document)?,
-        };
-        self.reopen(Some(opened), "the open")
+        let document =
+            io_document::absolute_path(document).map_err(|source| io_error(document, source))?;
+        match mode {
+            OpenMode::InPlace => self.reopen(Some(&document), None, "the open"),
+            OpenMode::Copy => {
+                // An editor that answers nothing, as behind a native dialog, gets no copy made.
+                self.backend.read(|_, _| ())?;
+                let Copied { folder, document } = self.copy_project(&document)?;
+                self.reopen(Some(&document), Some(folder), "the open")
+            }
+        }
     }
 
     pub fn new_document(&mut self) -> Result<(), DriverError> {
-        self.reopen(None, "the new document")
+        self.reopen(None, None, "the new document")
     }
 
-    /// An offscreen editor that quit opens again as a new app; a window that quit has closed. The
-    /// open's run starts on the settle's first frame, so a [`Self::wait_run`] waits for it.
-    fn reopen(&mut self, document: Option<PathBuf>, step: &str) -> Result<(), DriverError> {
-        self.backend.open(document)?;
-        self.runs_before = self.backend.read(|app, _| app.run_state().runs_ended())?;
+    /// Open `document`, or a new one for none, in place of the open one, which is in `copied` when
+    /// it is a copy. A copy's folder goes only on a definite answer of the editor: the old one once
+    /// the new document is open, the new one once its open is refused. An open that got no answer
+    /// may still have happened, so both stay. The open's run starts on the settle's first frame,
+    /// past the counts the open answers with, so a [`Self::wait_run`] waits for it.
+    fn reopen(
+        &mut self,
+        document: Option<&Path>,
+        copied: Option<PathBuf>,
+        step: &str,
+    ) -> Result<(), DriverError> {
+        match self.backend.open(document.map(Path::to_path_buf)) {
+            Ok(counts) => {
+                self.runs = RunWatch::new(counts);
+                self.copied.extend(copied);
+                for folder in mem::take(&mut self.copied) {
+                    // An open in place may name the document of the open copy.
+                    if document.is_some_and(|path| holds(&folder, path)) {
+                        self.copied.push(folder);
+                    } else {
+                        remove_copy(&folder);
+                    }
+                }
+            }
+            Err(error) => {
+                if let Some(folder) = copied {
+                    if matches!(
+                        error,
+                        DriverError::NotOpened { .. } | DriverError::Unsaved { .. }
+                    ) {
+                        remove_copy(&folder);
+                    } else {
+                        self.copied.push(folder);
+                    }
+                }
+                return Err(error);
+            }
+        }
         self.backend.settle(step)?;
         Ok(())
     }
 
     /// Play `actions` in order, settling after each; the first that fails stops the rest. A run
-    /// any of them starts is one [`Self::wait_run`] waits for.
+    /// any of them starts is one [`Self::wait_run`] waits for, and a dialog answer no dialog took
+    /// goes as they end.
     pub fn act(&mut self, actions: &[Action]) -> Result<ActReport, ActFailure> {
         let failed = |ran| move |error| ActFailure { ran, error };
         self.backend.running().map_err(failed(0))?;
-        self.runs_before = self
+        let counts = self
             .backend
-            .read(|app, _| app.run_state().runs_ended())
+            .read(|app, _| RunCounts::of(app))
             .map_err(failed(0))?;
-        let mut frames = 0;
-        for (ran, action) in actions.iter().enumerate() {
-            frames += self.play(action).map_err(failed(ran))?;
-        }
-        // Not `Self::state`, whose report takes the log lines a later `state` call is owed.
+        self.runs.note(counts);
+        let played = actions
+            .iter()
+            .enumerate()
+            .try_fold(0, |frames, (ran, action)| {
+                self.play(action)
+                    .map(|played| frames + played)
+                    .map_err(failed(ran))
+            });
+        let unused = if actions
+            .iter()
+            .any(|action| matches!(action, Action::Answer(_)))
+        {
+            self.backend
+                .with_app(|app, _| app.dialogs_mut().drop_unanswered())
+        } else {
+            Ok(0)
+        };
+        // After a failed action the drop's own failure says nothing more: a native dialog opens
+        // only once no answer is queued, and a closed window has no dialogs.
+        let frames = played?;
+        let unused_answers = unused.map_err(failed(actions.len()))?;
+        // Not `Self::state`, which takes the log lines a later `state` call is owed.
         let state = self
             .backend
-            .read(|app, ui| State::of(app, ui, Detail::Concise, None, Vec::new()))
+            .read(|app, ui| State::of(app, ui, Detail::Concise, None))
             .map_err(failed(actions.len()))?;
         Ok(ActReport {
             frames,
             selection: state.active().selection.clone(),
             dirty: state.dirty,
             focus: state.focus,
+            unused_answers,
         })
     }
 
     /// The editor as its last frame shows it, keeping the nodes whose name contains `nodes`.
     pub fn state(&mut self, detail: Detail, nodes: Option<&str>) -> Result<State, DriverError> {
-        let log = self.log.drain();
         let nodes = nodes.map(str::to_owned);
-        self.backend
-            .read(move |app, ui| State::of(app, ui, detail, nodes.as_deref(), log))
+        let mut state = self
+            .backend
+            .read(move |app, ui| State::of(app, ui, detail, nodes.as_deref()))?;
+        // Past the read, as one that fails leaves the log for the next.
+        state.log = self.log.drain();
+        Ok(state)
     }
 
     /// The visible interactive widgets whose text contains `filter`, at most `limit`.
@@ -220,28 +314,46 @@ impl Driver {
         Ok(shot)
     }
 
-    /// Wait until a run asked for after the last `act` or open has ended and the editor settles,
-    /// its previews landed.
-    pub fn wait_run(&mut self, timeout: Duration) -> Result<(), DriverError> {
+    /// Wait until the run the last `act` or open that asked for one asked for has ended and the
+    /// editor settles, its previews landed: at once for a run that ended already, and
+    /// [`DriverError::NoRun`] with none asked for since the last wait that saw one end. It ends
+    /// within about a tenth of a second of `given_up` answering that the caller no longer waits.
+    ///
+    /// In On Change an edit cancels a run and asks for another, and a frame between the two reads
+    /// as ended, so a wait can return one run early.
+    pub fn wait_run(
+        &mut self,
+        timeout: Duration,
+        given_up: &dyn Fn() -> bool,
+    ) -> Result<(), DriverError> {
         self.backend.running()?;
-        let deadline = Instant::now() + timeout;
-        let before = self.runs_before;
+        let start = Instant::now();
+        self.backend.settle("the run")?;
+        self.runs
+            .note(self.backend.read(|app, _| RunCounts::of(app))?);
+        let Some(before) = self.runs.awaited() else {
+            return Err(DriverError::NoRun);
+        };
         loop {
-            self.backend.settle("the run")?;
+            if given_up() {
+                return Err(DriverError::GivenUp);
+            }
             let ended = self
                 .backend
                 .read(move |app, _| app.run_state().ended_since(before))?;
             if ended && !self.backend.wake_pending() {
+                self.runs.finish();
                 return Ok(());
             }
-            if Instant::now() > deadline {
+            let left = timeout.saturating_sub(start.elapsed());
+            if left.is_zero() {
                 return Err(DriverError::RunTimeout {
                     seconds: timeout.as_secs_f32(),
                 });
             }
             // The worker posts on real time and wakes the app when it does.
-            self.backend
-                .wait_wake(deadline.saturating_duration_since(Instant::now()));
+            self.backend.wait_wake(left.min(GIVE_UP_POLL));
+            self.backend.settle("the run")?;
         }
     }
 
@@ -265,9 +377,9 @@ impl Driver {
         }
     }
 
-    /// Copy the folder of `document` into the session directory, refusing one over
-    /// [`COPY_LIMIT`]; the copy of `document` is returned.
-    fn copy_project(&self, document: &Path) -> Result<PathBuf, DriverError> {
+    /// Copy the folder of `document` into a folder of its own in the session directory, refusing
+    /// one over [`COPY_LIMIT`]. A copy that fails leaves nothing behind.
+    fn copy_project(&mut self, document: &Path) -> Result<Copied, DriverError> {
         let folder = document
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty());
@@ -285,25 +397,23 @@ impl Driver {
                 paths,
             });
         }
-        let files = ProjectFiles::of(folder)?;
-        if files.bytes > COPY_LIMIT {
-            return Err(DriverError::FolderTooLarge {
-                folder: folder.to_path_buf(),
-                bytes: files.bytes,
-                limit: COPY_LIMIT,
-            });
+        let files = ProjectFiles::of(folder, COPY_LIMIT)?;
+        self.copies += 1;
+        let copy = self.session.join(format!("project-{}", self.copies));
+        if let Err(error) = files.copy(folder, &copy) {
+            remove_copy(&copy);
+            return Err(error);
         }
-        let copy = self.session.join("project");
-        if fs::exists(&copy) {
-            fs::remove_dir_all(&copy).map_err(|source| io_error(&copy, source))?;
-        }
-        files.copy(folder, &copy)?;
-        Ok(copy.join(name))
+        Ok(Copied {
+            document: copy.join(name),
+            folder: copy,
+        })
     }
 }
 
 /// What a project folder holds, by path relative to it: the folders to make and the files to
-/// copy with their bytes. A link to a file copies as the file it names.
+/// copy with their bytes. A link to a file copies as the file it names, and a link to nothing does
+/// not: the document cannot read through it either.
 #[derive(Debug, Default)]
 struct ProjectFiles {
     folders: Vec<PathBuf>,
@@ -312,8 +422,9 @@ struct ProjectFiles {
 }
 
 impl ProjectFiles {
-    /// Walk `root`, refusing a link to a folder, which could hold the folder itself.
-    fn of(root: &Path) -> Result<Self, DriverError> {
+    /// Walk `root` up to the first entry past `limit`, refusing a folder that holds one, and a link
+    /// to a folder, which could hold the folder itself.
+    fn of(root: &Path, limit: CopyLimit) -> Result<Self, DriverError> {
         let mut found = Self::default();
         let mut pending = vec![PathBuf::new()];
         while let Some(relative) = pending.pop() {
@@ -322,17 +433,33 @@ impl ProjectFiles {
                 let entry = entry.map_err(|source| io_error(&dir, source))?;
                 let path = entry.path();
                 let inner = relative.join(entry.file_name());
-                let link = fs::symlink_metadata(&path).map_err(|source| io_error(&path, source))?;
-                let metadata = fs::metadata(&path).map_err(|source| io_error(&path, source))?;
-                if metadata.is_dir() {
-                    if link.file_type().is_symlink() {
-                        return Err(DriverError::LinkedFolder { path });
+                let own = fs::entry_metadata(&entry).map_err(|source| io_error(&path, source))?;
+                let metadata = if own.is_symlink() {
+                    match fs::metadata(&path) {
+                        Ok(target) if target.is_dir() => {
+                            return Err(DriverError::LinkedFolder { path });
+                        }
+                        Ok(target) => target,
+                        Err(source) if source.kind() == io::ErrorKind::NotFound => continue,
+                        Err(source) => return Err(io_error(&path, source)),
                     }
+                } else {
+                    own
+                };
+                if metadata.is_dir() {
                     found.folders.push(inner.clone());
                     pending.push(inner);
                 } else {
                     found.bytes += metadata.len();
                     found.files.push(inner);
+                }
+                if found.bytes > limit.bytes
+                    || found.folders.len() + found.files.len() > limit.entries
+                {
+                    return Err(DriverError::FolderTooLarge {
+                        folder: root.to_path_buf(),
+                        limit,
+                    });
                 }
             }
         }
@@ -355,7 +482,25 @@ impl ProjectFiles {
     }
 }
 
-fn io_error(path: &Path, source: std::io::Error) -> DriverError {
+/// Whether `path` is in `folder`, by whatever name it is reached.
+fn holds(folder: &Path, path: &Path) -> bool {
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    real(path).starts_with(real(folder))
+}
+
+/// Remove the folder of a copy no document is open from. One that stays goes with the session
+/// directory.
+fn remove_copy(folder: &Path) {
+    if let Err(error) = fs::remove_dir_all(folder) {
+        tracing::warn!(
+            "darkroom: the project copy {} was not removed: {}",
+            folder.display(),
+            ErrorChain::new(&error)
+        );
+    }
+}
+
+fn io_error(path: &Path, source: io::Error) -> DriverError {
     DriverError::Io {
         path: path.to_path_buf(),
         source,

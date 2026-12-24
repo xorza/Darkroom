@@ -237,6 +237,42 @@ fn the_mean_leaves_fills_out() {
     ));
 }
 
+/// Half a frame no other reached, as a master of the union of its lights has, leaves the sky beside
+/// it as it is: a flat sky of 0.25 comes out 0.25, mono and color, and each fill 0. The bound is
+/// that of the smoothing: six scales of two passes, each of up to five roundings, on the logs and on
+/// their mask, 120ε/2 of |ln 0.25| = 1.386 on average, twice for the mean, at half the amount: 90ε
+/// or so, and 96ε allowed.
+#[test]
+fn a_flat_sky_beside_fills_stays_flat() {
+    let size = USize2::new(256, 64);
+    let is_fill = |idx: usize| idx % size.width < 128;
+    let plane: Vec<f32> = (0..size.pixel_count())
+        .map(|idx| if is_fill(idx) { 0.0 } else { 0.25 })
+        .collect();
+    let fills: Vec<usize> = (0..size.pixel_count())
+        .filter(|&idx| is_fill(idx))
+        .collect();
+    for mut image in [
+        mono_image(size, plane.clone()),
+        rgb_image(size, [plane.clone(), plane.clone(), plane]),
+    ] {
+        image.set_flags(PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &fills));
+        Hdr::default().apply(&mut image).unwrap();
+        for channel in 0..image.channel_count() {
+            for (idx, &value) in image.channel(channel).pixels().iter().enumerate() {
+                if is_fill(idx) {
+                    assert_eq!(value, 0.0, "channel {channel}, fill {idx}");
+                } else {
+                    assert!(
+                        (value - 0.25).abs() <= 96.0 * f32::EPSILON * 0.25,
+                        "channel {channel}, pixel {idx}: {value}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// On color the compression stays in display range on its own (the remap divides by a channel past
 /// white rather than clipping it), on a dome whose red runs twice its intensity.
 #[test]

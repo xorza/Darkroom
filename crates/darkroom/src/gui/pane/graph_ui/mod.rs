@@ -33,10 +33,11 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_bg::CanvasBg;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::Escape;
+use crate::gui::pane::graph_ui::canvas_input::{Escape, EscapeScope};
 use crate::gui::pane::graph_ui::draw::wire::{WireEmphasis, WirePass, WireSet};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
+use crate::gui::pane::graph_ui::gesture::new_node_ui::Purpose;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::TiePass;
 use crate::gui::pane::graph_ui::node_ui::{NodePass, NodeUi};
 use crate::gui::pane::graph_ui::pane_header::PaneHeader;
@@ -44,14 +45,15 @@ use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::cull_region::CullRegion;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout};
+use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::selection::Selection;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 
 /// The graph pane's UI state: cross-frame geometry, the `NodeUi`, the inspection panels and the
 /// in-flight gesture controllers.
 ///
-/// The document has one graph tab, so one pane and one instance: one pointer means one drag, one
-/// rubber band, one open popup, and fixed canvas widget ids.
+/// One per graph a tab shows; two can be on screen, so what one key or pointer does across panes is
+/// `MainWindow`'s.
 ///
 /// **Bare-canvas gesture arbitration.**
 /// [`CanvasGesture::classify`](canvas_input::CanvasGesture::classify) resolves once per frame, in
@@ -118,12 +120,24 @@ impl GraphUi {
         appearing
     }
 
-    pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
+    pub(crate) fn input(
+        &mut self,
+        ui: &mut Ui,
+        escape: EscapeScope,
+        stage: &mut Stage<'_, GraphCtx<'_>>,
+    ) {
         let graph_ctx = stage.ctx;
         self.open_pass(ui.record_frame_idx(), stage.out);
         // One classification for the whole frame; each controller applies it to its own state, and
         // one with nothing in flight does nothing.
-        let input = self.gestures.read_input(ui, graph_ctx.graph());
+        let input = self.gestures.read_input(ui, graph_ctx, escape);
+        let camera = self
+            .gestures
+            .camera
+            .input(ui, &mut stage.with(UnsettledCtx::new(graph_ctx, input)));
+        // The record draws through the camera this frame leaves, so every later controller reads
+        // the pointer through it.
+        let graph_ctx = graph_ctx.with_camera(camera.landed(ui.display()));
         let unsettled = UnsettledCtx::new(graph_ctx, input);
         self.gestures
             .before_geometry(ui, &mut stage.with(unsettled));
@@ -131,9 +145,8 @@ impl GraphUi {
         self.gestures.input(
             ui,
             &mut stage.with(CanvasCtx::new(unsettled, &self.geometry)),
+            &self.ties,
         );
-        // Esc deselects only when nothing was in flight; only the canvas knows whether Esc
-        // cancelled a gesture.
         if input.escape == Escape::Deselects && !graph_ctx.selected().is_empty() {
             stage
                 .out
@@ -147,10 +160,13 @@ impl GraphUi {
     /// Answers a palette or rename a command asked for; a framing is [`Self::finish_geometry`]'s.
     fn answer_ask(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         match self.ask {
-            Some(PaneAsk::AddNode) => self.gestures.new_node_ui.open_at_pointer(ui, graph_ctx),
+            Some(PaneAsk::AddNode) => {
+                self.gestures.new_node_ui.open(ui, graph_ctx, Purpose::Add);
+            }
             Some(PaneAsk::Replace(node_id)) => {
                 if graph_ctx.contains(node_id) {
-                    self.gestures.new_node_ui.open_replacing(ui, node_id);
+                    let purpose = Purpose::Replace(node_id);
+                    self.gestures.new_node_ui.open(ui, graph_ctx, purpose);
                 }
             }
             Some(PaneAsk::Rename(node_id)) => {
@@ -234,16 +250,16 @@ impl GraphUi {
 
     fn record_canvas(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
-        self.geometry.reposition(graph_ctx.view());
         let geometry = &self.geometry;
-        self.ties
-            .rebuild(graph_ctx.view(), |wire| Span::of(geometry, wire));
-        let geometry = &self.geometry;
+        self.ties.rebuild(graph_ctx.view(), |wire| {
+            Span::of(geometry, graph_ctx, wire, WireForm::of(graph_ctx, wire))
+        });
         let theme = graph_ctx.theme();
         let viewport = graph_ctx.camera();
         // The selection to paint: the live rubber-band preview while a band is in flight, else
         // the committed set. The preview stays out of the document, so no edit is recorded.
         let gestures = &mut self.gestures;
+        let held = gestures.held_item();
         let selected = gestures.selection_ui.preview().map_or_else(
             || Selection::Committed(graph_ctx.selected()),
             Selection::swept,
@@ -286,6 +302,7 @@ impl GraphUi {
                             selected,
                             cull,
                             detail: DetailLevel::at(viewport.zoom, theme.font.body),
+                            held,
                         };
                         gestures.selection_ui.record(ui, draw_ctx);
                         {
@@ -384,7 +401,13 @@ mod tests {
                     .node_world_rect(graph_ctx.node(node_id).unwrap())
                     .unwrap()
             });
-            let centers = ports.map(|port| h.graph_ui.geometry.ports.center(port).unwrap());
+            let centers = ports.map(|port| {
+                h.graph_ui
+                    .geometry
+                    .ports
+                    .center(graph_ctx.view(), port)
+                    .unwrap()
+            });
             (rects, centers)
         };
         h.prime(2);
@@ -444,9 +467,9 @@ mod tests {
         assert_eq!(probe.ui.rect(empty_hint::wid(GraphId::Main)), None);
     }
 
-    /// A frame's input stage: a body click selects, a right click opens the menu, a bare click
-    /// selects nothing, a bare right click opens the palette, and a click past an open menu closes
-    /// it.
+    /// A frame's input stage: a body click selects, as a click on the title does once, a right
+    /// click opens the menu, a bare click selects nothing, a bare right click opens the palette,
+    /// and a click past an open menu closes it.
     #[test]
     fn the_stage_acts_on_a_click_by_where_it_lands() {
         use glam::Vec2;
@@ -454,6 +477,7 @@ mod tests {
         use scenarium::NodeId;
 
         use crate::core::document::internals::DocumentFixture;
+        use crate::core::document::item_id::ItemId;
         use crate::gui::pane::graph_ui::internals::CanvasHarness;
 
         const BARE: Vec2 = Vec2::new(600.0, 600.0);
@@ -499,28 +523,16 @@ mod tests {
         assert!(h.graph_ui.gestures.new_node_ui.in_flight());
 
         let (mut h, node) = fresh();
-        click(
-            &mut h,
-            wid::rename(GraphId::Main, node),
-            PointerButton::Left,
+        let title = wid::rename(GraphId::Main, node);
+        let intents = click(&mut h, title, PointerButton::Left);
+        assert!(
+            matches!(
+                &*intents,
+                [GraphIntent::SetSelection { to }, GraphIntent::Raise { node_id }]
+                    if *to == [ItemId::Node(node)].into_iter().collect() && *node_id == node
+            ),
+            "{intents:?}"
         );
-
-        let (mut h, node) = fresh();
-        let from = h.node_center(node);
-        h.ui.press(from, PointerButton::Left);
-        h.frame();
-        h.ui.drag_to(from + Vec2::new(40.0, 0.0));
-        h.frame();
-        h.ui.release(PointerButton::Left);
-        h.frame();
-
-        let (mut h, _) = fresh();
-        h.ui.press(BARE, PointerButton::Left);
-        h.frame();
-        h.ui.drag_to(BARE + Vec2::new(40.0, 0.0));
-        h.frame();
-        h.ui.release(PointerButton::Left);
-        h.frame();
 
         let (mut h, node) = fresh();
         click(&mut h, wid::body(GraphId::Main, node), PointerButton::Right);

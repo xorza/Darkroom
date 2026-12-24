@@ -54,7 +54,7 @@ const KEPT_OUT_MASKS: usize = 2;
 /// The bytes a cosmic-ray pass over a `size` mosaic of `cfa_type` allocates beside the mosaic, at
 /// its peak, with `workers` at work on it: the detector's masks and scratch and the pass's own
 /// [`KEPT_OUT_MASKS`], or the [`KEPT_OUT_BUILD_MASKS`] before them where those are more. Left out
-/// are the lists of hits and the fixed sizes: the background mesh (about 20 KB a tile) and the
+/// are the lists of hits and the fixed sizes: the background mesh (about 20 KiB a tile) and the
 /// 256 KiB histogram the saturation level is ranked in.
 ///
 /// # Errors

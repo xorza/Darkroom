@@ -114,14 +114,9 @@ impl StarDetector {
 
         if !stars.is_empty() {
             let values = &mut resources.values;
-            // A clipped core's shape is no seeing's.
-            let mut median_shape = |shape: fn(&Star) -> f32| {
-                values.clear();
-                values.extend(stars.iter().filter(|s| !s.saturated).map(shape));
-                (!values.is_empty()).then(|| statistics::median_mut(values))
-            };
-            diagnostics.median_fwhm = median_shape(|star| star.fwhm);
-            diagnostics.median_eccentricity = median_shape(|star| star.eccentricity);
+            diagnostics.median_fwhm = median_fwhm(&stars, values);
+            diagnostics.median_eccentricity =
+                median_shape(&stars, values, |star| star.eccentricity);
             values.clear();
             values.extend(stars.iter().map(|s| s.snr));
             diagnostics.median_snr = Some(statistics::median_mut(values));
@@ -129,6 +124,19 @@ impl StarDetector {
 
         DetectionResult { stars, diagnostics }
     }
+}
+
+/// The median `shape` of the unsaturated `stars`, as a clipped core's shape is no seeing's; `None`
+/// where there is none.
+fn median_shape(stars: &[Star], values: &mut Vec<f32>, shape: fn(&Star) -> f32) -> Option<f32> {
+    values.clear();
+    values.extend(stars.iter().filter(|star| !star.saturated).map(shape));
+    (!values.is_empty()).then(|| statistics::median_mut(values))
+}
+
+/// [`median_shape`] of the FWHM, 0 for a star narrower than a pixel: a median of 0 is no width.
+fn median_fwhm(stars: &[Star], values: &mut Vec<f32>) -> Option<f32> {
+    median_shape(stars, values, |star| star.fwhm).filter(|&fwhm| fwhm > 0.0)
 }
 
 #[cfg(test)]

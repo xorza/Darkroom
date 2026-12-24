@@ -224,8 +224,41 @@ impl Preferences {
         })
     }
 
+    /// What the file can hold: everything but a path that is not Unicode, which text has no form
+    /// for. The session keeps such a path, so one never stops the rest from being saved. Refused: a
+    /// lossy or byte form, in a file a person edits.
+    fn storable(&self) -> Self {
+        let is_text = |path: &Path| {
+            let is_text = path.to_str().is_some();
+            if !is_text {
+                tracing::warn!(
+                    target: "darkroom::preferences",
+                    path = %path.display(),
+                    "a path that is not Unicode is not saved"
+                );
+            }
+            is_text
+        };
+        let mut kept = self.clone();
+        kept.recent.retain(is_text);
+        let Self {
+            document_path,
+            ml_models:
+                MlModelPaths {
+                    denoise,
+                    star_removal,
+                },
+            library_folder,
+            ..
+        } = &mut kept;
+        for path in [document_path, denoise, star_removal, library_folder] {
+            path.take_if(|path| !is_text(path));
+        }
+        kept
+    }
+
     fn save_to(&self, path: &Path) -> Result<(), PreferencesSaveError> {
-        let bytes = SerdeFormat::Ron.serialize(self)?;
+        let bytes = SerdeFormat::Ron.serialize(&self.storable())?;
         // A first run has no configuration directory, and publication needs it to place its
         // temporary file beside the target. Skipped for the bare-name fallback, whose parent is
         // empty.

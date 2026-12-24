@@ -11,10 +11,10 @@ const CACHE_BYTES: usize = 1 << 20;
 /// regressed on them lie on the line `μ + σ·z`.
 ///
 /// A cache of rows indexed by count: the scores of `n` are in row `n mod rows`, filled when a pixel
-/// with `n` samples finds another count there. Coverage changes the count only at the edges of a
-/// registered stack, and between neighbouring counts, which fall in neighbouring rows, so a row is
-/// seldom filled twice. Up to 362 frames every count has its own row. Above that the cache stays at
-/// [`CACHE_BYTES`] rather than a table of every count, which at 5000 frames is 100 MB per worker.
+/// with `n` samples finds another count there. The count varies between neighbouring pixels by the
+/// samples left out, a few either way, which fall in neighbouring rows, so a row is seldom filled
+/// twice. Up to 362 frames every count has its own row. Above that the cache stays at
+/// [`CACHE_BYTES`] rather than a table of every count, which at 5000 frames is 95 MiB per worker.
 /// A refilled row holds the same scores, so the cache size never changes a result.
 #[derive(Debug, Default)]
 pub(crate) struct NormalScores {

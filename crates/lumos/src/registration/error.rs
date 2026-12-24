@@ -75,7 +75,7 @@ impl Display for FailedModel {
 }
 
 /// Why one model's fit of a pair's matches failed: the cases a model's estimate and refinement end
-/// in, each also a [`RegistrationError`] when that model was the only one asked for.
+/// in.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ModelFailure {
     /// RANSAC found no transformation.
@@ -94,22 +94,6 @@ pub enum ModelFailure {
     /// Two unrelated fields could give as many pairs as close.
     #[error("the {pairs} matched pairs may be chance, which gives {expected:.1} on average")]
     ByChance { pairs: usize, expected: f64 },
-}
-
-impl From<ModelFailure> for RegistrationError {
-    fn from(failure: ModelFailure) -> Self {
-        match failure {
-            ModelFailure::RansacFailed(failure) => Self::RansacFailed(failure),
-            ModelFailure::TooFewInliers { found, required } => {
-                Self::TooFewInliers { found, required }
-            }
-            ModelFailure::TooFewSipPoints { found, required } => {
-                Self::TooFewSipPoints { found, required }
-            }
-            ModelFailure::DegenerateFit { model } => Self::DegenerateFit { model },
-            ModelFailure::ByChance { pairs, expected } => Self::ByChance { pairs, expected },
-        }
-    }
 }
 
 /// The failures on one line, so a dropped frame's error fits a single tracing field.
@@ -155,24 +139,11 @@ pub enum RegistrationError {
     /// Triangle matching paired fewer stars than the model's minimal sample.
     #[error("too few matching star patterns between images: found {found}, need {required}")]
     NoMatchingPatterns { found: usize, required: usize },
-    /// The fit, after match recovery, rests on fewer star pairs than
-    /// [`min_matches`](crate::RegistrationConfig) asks for.
-    #[error("too few inliers: found {found}, need {required}")]
-    TooFewInliers { found: usize, required: usize },
-    /// RANSAC found no transformation.
+    /// The one model asked for did not fit.
     #[error(transparent)]
-    RansacFailed(#[from] RansacFailure),
+    Model(#[from] ModelFailure),
     #[error("registration accuracy too low: {rms_error:.3} pixels (max: {max_allowed:.3})")]
     AccuracyTooLow { rms_error: f64, max_allowed: f64 },
-    /// Not enough matched points are available for a stable SIP fit.
-    #[error("too few points for a SIP fit: found {found}, need {required}")]
-    TooFewSipPoints { found: usize, required: usize },
-    /// The final fit's matched pairs do not determine the model.
-    #[error("the matched pairs do not determine a {model:?} transform")]
-    DegenerateFit { model: TransformType },
-    /// Two unrelated fields could give as many pairs as close.
-    #[error("the {pairs} matched pairs may be chance, which gives {expected:.1} on average")]
-    ByChance { pairs: usize, expected: f64 },
     /// Every model `Auto` tries failed, each with its own reason. Distinct from a single model's
     /// error because the models fail independently: a homography that cannot be estimated says
     /// nothing about whether Euclidean could. Only reachable when *no* model produced a fit.

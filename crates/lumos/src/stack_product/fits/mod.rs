@@ -13,9 +13,9 @@ use std::path::Path;
 
 use arrayvec::ArrayVec;
 use common::{Buffer2, fs};
+use fits_well::FitsReader;
 use fits_well::header::{Header, Keyword};
 use fits_well::io::StreamReader;
-use fits_well::{FitsReader, FitsWriter};
 
 use crate::error::Cancelled;
 use crate::image::flags::quality_flags::QualityFlags;
@@ -26,8 +26,7 @@ use crate::io::error::{ImageError, WriteError};
 use crate::io::fits::decode::selected_fits::{self, Checksum, SelectedFits};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::extension_claims::{ExtensionClaims, IMAGE_KEYWORD, PRIMARY};
-use crate::io::fits::flags_extension;
-use crate::io::fits::gain_extension;
+use crate::io::fits::frame_file;
 use crate::io::fits::linear::{self, LINEAR_FITS_FORMAT};
 use crate::io::fits::lumos_extension::{
     DescribedImage, LumosExtension, QUALITY_FORMAT, WeightUnits,
@@ -41,7 +40,7 @@ use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
 use common::USize2;
 
 /// Raised with each change of the layout, or of what a keyword states.
-const PRODUCT_VERSION: i64 = 10;
+const PRODUCT_VERSION: i64 = 11;
 /// The `UTYPE` astropy names an inverse-variance uncertainty by.
 const INVERSE_VARIANCE: &str = "InverseVariance";
 
@@ -90,8 +89,6 @@ pub(crate) fn write(product: &StackProduct, out: impl Write + Seek) -> Result<()
     if matches!(product.coverage, Some(Coverage::Full)) {
         primary.header.set(FULL_COVERAGE, true)?;
     }
-    let flags = flags_extension::encode(image.flags(), None, 1)?;
-    let gain = gain_extension::encode(image.flat_gain().map(|gain| &**gain), None)?;
     let described = DescribedImage {
         size: image.desc().size(),
         channels: image.channel_count(),
@@ -134,14 +131,7 @@ pub(crate) fn write(product: &StackProduct, out: impl Write + Seek) -> Result<()
     .into_iter()
     .filter_map(|(extension, map)| map.map(|map| map_hdu(extension, map, &described)))
     .collect::<Result<ArrayVec<_, 4>, _>>()?;
-    let mut writer = FitsWriter::new(out).with_checksums();
-    primary.write(&mut writer)?;
-    if let Some(flags) = &flags {
-        flags.write(&mut writer)?;
-    }
-    if let Some(gain) = &gain {
-        gain.write(&mut writer)?;
-    }
+    let mut writer = frame_file::write(&primary, image, out)?;
     if let Some(mask) = &mask {
         mask.write(&mut writer)?;
     }

@@ -9,12 +9,6 @@ use crate::identity::program_id::ProgramId;
 use crate::worker::protocol::WorkerMessage;
 
 #[derive(Debug)]
-pub(crate) enum GraphOp {
-    Clear,
-    Replace(Arc<CompiledGraph>),
-}
-
-#[derive(Debug)]
 pub(crate) enum LoopCommand {
     Start,
     Stop,
@@ -23,13 +17,15 @@ pub(crate) enum LoopCommand {
 /// One wake's messages reduced to what the worker will do, one slot per kind, so a burst of
 /// edits installs once.
 ///
-/// **The graph op is the batch's frame of reference.** Reducing to slots loses arrival order, so
-/// the apply order is a standing rule, stated by
-/// [`WorkerTask::apply_intent`](crate::worker::worker_task::WorkerTask): `graph_state` lands
-/// first, and every later stage is about the program it left installed.
+/// **The graph op, a clear and an install, is the batch's frame of reference.** Reducing to slots
+/// loses arrival order, so the apply order is a standing rule, stated by
+/// [`WorkerTask::apply_intent`](crate::worker::worker_task::WorkerTask): the clear lands first, the
+/// install next, and every later stage is about the program they left.
 #[derive(Debug, Default)]
 pub(crate) struct BatchIntent {
-    pub(crate) graph_state: Option<GraphOp>,
+    /// The program and all it cached go before `install` lands.
+    pub(crate) cleared: bool,
+    pub(crate) install: Option<Arc<CompiledGraph>>,
     pub(crate) disk_store: Option<DiskStore>,
     pub(crate) ram_headroom: Option<u64>,
     /// Whether this batch owes every installed node a blob — see
@@ -39,6 +35,8 @@ pub(crate) struct BatchIntent {
     /// What this batch's run messages ask for, coalesced, plus the events the running loop fired,
     /// which arrive outside any message.
     pub(crate) seeds: RunSeeds,
+    /// The nodes a refresh asks for, apart from `seeds`, as an edit takes a refresh back.
+    pub(crate) refresh: Vec<ProgramId>,
     pub(crate) evict_cache: Vec<ProgramId>,
     pub(crate) flush_cache: Vec<ProgramId>,
     /// What waits for this batch to commit, as a test's `Sync` does.
@@ -62,13 +60,18 @@ impl BatchIntent {
                 self.seeds
                     .program_ids
                     .retain(|&program_id| compiled.contains(program_id));
+                self.refresh
+                    .retain(|&program_id| compiled.contains(program_id));
                 self.seeds.events.clear();
-                self.graph_state = Some(GraphOp::Replace(compiled));
+                self.install = Some(compiled);
             }
             WorkerMessage::Clear => {
-                self.seeds.program_ids.clear();
-                self.seeds.events.clear();
-                self.graph_state = Some(GraphOp::Clear);
+                self.void_runs();
+                self.install = None;
+                self.cleared = true;
+                // A loop belongs to the program it was armed over, and an `Update` merged after
+                // this one would read as an edit of that program.
+                self.loop_request = Some(LoopCommand::Stop);
             }
             WorkerMessage::EvictCache { program_ids } => {
                 unique::extend(&mut self.evict_cache, program_ids);
@@ -82,6 +85,9 @@ impl BatchIntent {
             WorkerMessage::RunSinks => self.seeds.sinks = true,
             WorkerMessage::RunNodes { program_ids } => {
                 unique::extend(&mut self.seeds.program_ids, program_ids);
+            }
+            WorkerMessage::RefreshNodes { program_ids } => {
+                unique::extend(&mut self.refresh, program_ids);
             }
             #[cfg(test)]
             WorkerMessage::FireEvents { events } => {
@@ -116,28 +122,46 @@ impl BatchIntent {
     /// a store, a headroom, cache maintenance and a loop command are not runs.
     pub(crate) fn void_runs(&mut self) {
         self.seeds.clear();
+        self.void_refresh();
+    }
+
+    /// Forget the refresh alone, as an edit does.
+    pub(crate) fn void_refresh(&mut self) {
+        self.refresh.clear();
+    }
+
+    /// Whether an edit may take the batch's run away: it refreshes, and asks for no other run. A
+    /// fired event is another, as nothing would fire it again.
+    pub(crate) const fn is_refresh(&self) -> bool {
+        !self.refresh.is_empty()
+            && self.seeds.is_empty()
+            && !matches!(self.loop_request, Some(LoopCommand::Start))
     }
 
     /// Whether the batch asks the worker for nothing.
     pub(crate) fn is_empty(&self) -> bool {
         let Self {
-            graph_state,
+            cleared,
+            install,
             disk_store,
             ram_headroom,
             flush_all_caches,
             loop_request,
             seeds,
+            refresh,
             evict_cache,
             flush_cache,
             #[cfg(test)]
             syncs,
         } = self;
-        let empty = graph_state.is_none()
+        let empty = !cleared
+            && install.is_none()
             && disk_store.is_none()
             && ram_headroom.is_none()
             && !flush_all_caches
             && loop_request.is_none()
             && seeds.is_empty()
+            && refresh.is_empty()
             && evict_cache.is_empty()
             && flush_cache.is_empty();
         #[cfg(test)]
@@ -147,12 +171,13 @@ impl BatchIntent {
 
     /// Forget the batch, keeping the buffers.
     pub(crate) fn clear(&mut self) {
-        self.graph_state = None;
+        self.cleared = false;
+        self.install = None;
         self.disk_store = None;
         self.ram_headroom = None;
         self.flush_all_caches = false;
         self.loop_request = None;
-        self.seeds.clear();
+        self.void_runs();
         self.evict_cache.clear();
         self.flush_cache.clear();
         #[cfg(test)]

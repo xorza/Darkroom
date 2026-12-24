@@ -22,9 +22,9 @@ use std::rc::Rc;
 
 use glam::Vec2;
 use scenarium::{
-    BindRejection, Binding, Boundary, DetachedNode, DetachedNodeParts, GhostWiring,
-    Graph as CoreGraph, GraphId, InputPort, InputState, Library, Node, NodeId, NodeRemap,
-    Subscription, SubscriptionState, Wiring,
+    BindRejection, Binding, Boundary, DetachedNode, DetachedNodeParts, GhostBinding,
+    GhostSubscription, GhostWiring, Graph as CoreGraph, GraphId, InputPort, InputState, Library,
+    Node, NodeId, NodeRemap, Subscription, SubscriptionState, Wiring,
 };
 
 use crate::core::document::Document;
@@ -49,7 +49,7 @@ use crate::core::edit::step::set_input::SetInput;
 use crate::core::edit::step::set_node::{NodeEntry, SetNode};
 use crate::core::edit::step::set_node_name::SetNodeName;
 use crate::core::edit::step::set_node_property::{PropertyChange, SetNodeProperty};
-use crate::core::edit::step::set_positions::{Move, SetPositions};
+use crate::core::edit::step::set_poss::{Move, SetPoss};
 use crate::core::edit::step::set_selection::SetSelection;
 use crate::core::edit::step::set_subscription::SetSubscription;
 use crate::core::edit::step::set_ties::TiesDraft;
@@ -109,6 +109,13 @@ pub(crate) enum GraphIntent {
         input: InputPort,
         to: Option<Binding>,
     },
+    /// Put `to` on `input` as the graph can hold it: a live binding it does not admit is kept as a
+    /// ghost, and a ghost stays one. What a copy of nodes lands with, as it may join wiring its
+    /// new graph refuses.
+    KeepInput {
+        input: InputPort,
+        to: InputState,
+    },
     /// Replace the whole selection set; the undo layer captures the prior one.
     SetSelection {
         to: BTreeSet<ItemId>,
@@ -134,6 +141,12 @@ pub(crate) enum GraphIntent {
     SetSubscription {
         subscription: Subscription,
         to: bool,
+    },
+    /// [`Self::KeepInput`] for a subscription. One no node of its subscriber's kind could ever
+    /// hold makes nothing.
+    KeepSubscription {
+        subscription: Subscription,
+        to: SubscriptionState,
     },
     /// Gather `wires` into a new tie at `pos`, which turns itself: what a tie line across wires
     /// leaves.
@@ -282,11 +295,11 @@ impl GraphIntent {
             .into_intents(DUPLICATE_OFFSET)
     }
 
-    /// What Delete does to `view`'s selection: one removal per member, every node before every
-    /// tie, committed as one undo entry. A tie a node's removal took with it is stale by its turn
-    /// and gives no step.
-    pub(crate) fn remove_selection(view: &GraphView) -> impl Iterator<Item = Self> + '_ {
-        view.selected.iter().map(|&item| match item {
+    /// What Delete does to a selection, and Cut to what its clip took: one removal per member,
+    /// every node before every tie, committed as one undo entry. A tie a node's removal took with
+    /// it is stale by its turn and gives no step.
+    pub(crate) fn remove(items: &BTreeSet<ItemId>) -> impl Iterator<Item = Self> + '_ {
+        items.iter().map(|&item| match item {
             ItemId::Node(node_id) => Self::RemoveNode { node_id },
             ItemId::Tie(tie) => Self::RemoveTie { tie },
         })
@@ -403,16 +416,17 @@ impl GraphIntent {
                         pos: Change { from, to },
                     });
                 }
-                GraphStep::Positions(SetPositions { moves })
+                GraphStep::Poss(SetPoss { moves })
             }
             Self::RenameNode { node_id, to } => {
                 let Some(node) = validate::live_node(graph, node_id, Role::RenameNode)? else {
                     return Ok(None);
                 };
-                // An empty name, or the title an unnamed node already reads, leaves it reading its
+                // A blank name, or the title an unnamed node already reads, leaves it reading its
                 // declaration's.
+                let to = to.trim();
                 let to = (!to.is_empty() && (node.name.is_some() || to != scope.title(node)))
-                    .then_some(to);
+                    .then(|| to.to_owned());
                 GraphStep::NodeName(SetNodeName {
                     node_id,
                     name: Change {
@@ -457,38 +471,35 @@ impl GraphIntent {
                     // Clearing removes what the input holds, a ghost on a ghost node's input
                     // included. An input that loses a wire, live or ghost, holds the default its
                     // node declares, as `unwired::binding` gives.
-                    let lost_wire = match &from {
-                        InputState::Live(Binding::Wire(_)) => true,
-                        InputState::Ghost(ghost) => ghost.output().is_some(),
-                        InputState::Live(Binding::Const(_)) | InputState::Unbound => false,
-                    };
-                    let default = destination
-                        .filter(|_| lost_wire)
-                        .and_then(|node| scope.decl(node).ports().input(input.port))
-                        .and_then(|declared| declared.default_value.clone());
-                    InputState::from(default.map(Binding::Const))
+                    let default = from
+                        .output()
+                        .and_then(|_| unwired::binding(graph, scope, input));
+                    InputState::from(default)
                 };
                 if destination.is_none() && from == to {
                     return Ok(None);
                 }
-                let mut ties = TiesDraft::new(view);
-                // A wire that leaves its output leaves its ties, a ghost wire as a live one; a
-                // bind to the same output keeps them, as a restored ghost is the wire it was.
-                let wired = match &from {
-                    InputState::Live(Binding::Wire(output)) => Some(*output),
-                    InputState::Ghost(ghost) => ghost.output(),
-                    InputState::Live(Binding::Const(_)) | InputState::Unbound => None,
-                };
-                if let Some(output) = wired
-                    && !matches!(to, InputState::Live(Binding::Wire(source)) if source == output)
-                {
-                    ties.release([WireKey::Data(DataWire { output, input })]);
+                input_step(view, input, Change { from, to })
+            }
+            Self::KeepInput { input, to } => {
+                validate::non_nil_node(input.node_id, Role::KeepInputDestination)?;
+                let producer = to.output().map(|output| output.node_id);
+                if let Some(producer) = producer {
+                    validate::non_nil_node(producer, Role::KeepInputProducer)?;
                 }
-                GraphStep::Input(Box::new(SetInput {
-                    input,
-                    state: Change { from, to },
-                    ties: ties.finish(),
-                }))
+                if !graph.holds(input.node_id) || producer.is_some_and(|id| !graph.holds(id)) {
+                    return Ok(None);
+                }
+                let to = match to {
+                    InputState::Live(binding)
+                        if graph.admit_bind(scope, input, &binding).is_err() =>
+                    {
+                        InputState::Ghost(GhostBinding::from(binding))
+                    }
+                    to => to,
+                };
+                let from = graph.input_state(input);
+                input_step(view, input, Change { from, to })
             }
             Self::SetSelection { to } => {
                 // The rubber band snapshots identities at drag start, so an undo can remove one
@@ -544,7 +555,7 @@ impl GraphIntent {
                         let mut placed = node.clone();
                         placed.set_compound(to);
                         graphs
-                            .admit_nodes(graph_id, [&placed])
+                            .admit_replacement(graph_id, node_id, &placed)
                             .map_err(EditRefusal::Placement)?;
                         PropertyChange::Compound(Change { from, to })
                     }
@@ -583,16 +594,31 @@ impl GraphIntent {
                 } else {
                     SubscriptionState::Absent
                 };
-                let mut ties = TiesDraft::new(view);
-                // An edge that goes leaves its ties, a ghost of one as a live one.
-                if from != SubscriptionState::Absent && !subscribe {
-                    ties.release([WireKey::Event(subscription)]);
+                subscription_step(view, subscription, Change { from, to })
+            }
+            Self::KeepSubscription { subscription, to } => {
+                let Subscription { event, trigger } = subscription;
+                validate::non_nil_node(event.node_id, Role::KeepSubscriptionEmitter)?;
+                validate::non_nil_node(trigger.node_id, Role::KeepSubscriptionSubscriber)?;
+                let ends = [event.node_id, trigger.node_id];
+                if !ends.into_iter().all(|node_id| graph.holds(node_id))
+                    || graph.impossible(subscription).is_some()
+                {
+                    return Ok(None);
                 }
-                GraphStep::Subscription(SetSubscription {
-                    subscription,
-                    state: Change { from, to },
-                    ties: ties.finish(),
-                })
+                let admitted = || {
+                    ends.into_iter()
+                        .all(|node_id| graph.find(node_id).is_some())
+                        && graph.admit_subscription(scope, subscription).is_ok()
+                };
+                let to = match to {
+                    SubscriptionState::Live if !admitted() => {
+                        SubscriptionState::Ghost(GhostSubscription::default())
+                    }
+                    to => to,
+                };
+                let from = graph.subscription_state(subscription);
+                subscription_step(view, subscription, Change { from, to })
             }
             Self::TieWires { tie, pos, wires } => {
                 validate::non_nil_tie(tie, Role::TieWires)?;
@@ -674,8 +700,10 @@ impl GraphIntent {
             | Self::ReplaceNode { .. }
             | Self::RenameNode { .. }
             | Self::SetInput { .. }
+            | Self::KeepInput { .. }
             | Self::SetNodeProperty { .. }
-            | Self::SetSubscription { .. } => true,
+            | Self::SetSubscription { .. }
+            | Self::KeepSubscription { .. } => true,
             Self::MoveSelection { .. }
             | Self::SetSelection { .. }
             | Self::Raise { .. }
@@ -811,7 +839,7 @@ fn replace(
     }
     document
         .graphs
-        .admit_nodes(graph_id, [&with])
+        .admit_replacement(graph_id, node_id, &with)
         .map_err(EditRefusal::Placement)?;
     let record = graph.replaced(scope, node_id, with, &remap);
     let mut ties = TiesDraft::new(view);
@@ -832,6 +860,40 @@ fn replace(
     Ok(())
 }
 
+/// The step that makes `input` hold what `state` says. A wire that leaves its output leaves its
+/// ties, a ghost wire as a live one; one to the same output keeps them, as a restored ghost is
+/// the wire it was.
+fn input_step(view: &GraphView, input: InputPort, state: Change<InputState>) -> GraphStep {
+    let mut ties = TiesDraft::new(view);
+    if let Some(output) = state.from.output()
+        && state.to.output() != Some(output)
+    {
+        ties.release([WireKey::Data(DataWire { output, input })]);
+    }
+    GraphStep::Input(Box::new(SetInput {
+        input,
+        state,
+        ties: ties.finish(),
+    }))
+}
+
+/// [`input_step`] for a subscription.
+fn subscription_step(
+    view: &GraphView,
+    subscription: Subscription,
+    state: Change<SubscriptionState>,
+) -> GraphStep {
+    let mut ties = TiesDraft::new(view);
+    if state.from != SubscriptionState::Absent && state.to == SubscriptionState::Absent {
+        ties.release([WireKey::Event(subscription)]);
+    }
+    GraphStep::Subscription(SetSubscription {
+        subscription,
+        state,
+        ties: ties.finish(),
+    })
+}
+
 /// Put `tie` on each of `wires`' routes, at its crossed piece.
 fn insert_routes(
     graph: &CoreGraph,
@@ -850,7 +912,7 @@ fn insert_routes(
             return Err(MalformedIntent::TieAlreadyOnRoute { wire, tie });
         }
         if at > steps.len() {
-            return Err(MalformedIntent::RouteIndexOutOfRange {
+            return Err(MalformedIntent::RouteIdxOutOfRange {
                 wire,
                 at,
                 len: steps.len(),

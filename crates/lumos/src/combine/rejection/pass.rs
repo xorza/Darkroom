@@ -35,15 +35,12 @@ pub(crate) struct Proposal {
     pub(crate) centre: f32,
 }
 
-/// What a pass decides: one band for every sample, which keeps a run of the sorted window, a band
-/// for each sample in units of its own noise, which can keep any subset of it, or nothing more to
-/// test.
+/// What a pass decides: one band for every sample, which keeps a run of the sorted window, or a
+/// band for each sample in units of its own noise, which can keep any subset of it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Narrowing {
     Window(Proposal),
     PerSample(SampleBand),
-    /// Nothing left to test: the method ends with the samples it holds.
-    Settled,
 }
 
 /// A band about `centre` in units of each sample's own noise there.

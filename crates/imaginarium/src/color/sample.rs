@@ -30,6 +30,11 @@ pub(crate) trait Sample: Pod + Default + Debug + PartialEq + Send + Sync + 'stat
     /// A value already in this type's units, narrowed by the rounding rule; `f32` keeps it.
     fn from_f32(value: f32) -> Self;
 
+    /// This color, premultiplied by `alpha`, a value above zero, as it was before: `self ·
+    /// FULL_SCALE / alpha`, narrowed by the rounding rule from an `f64`, where the quotient of two
+    /// 16-bit integers lies on the right side of each tie.
+    fn over_alpha(self, alpha: Self) -> Self;
+
     fn pixel_sample(channels: Channels<Self>) -> PixelSample;
 
     /// The value in another storage type: `to_unit`, then `from_unit`. Between the integer
@@ -71,6 +76,11 @@ impl Sample for u8 {
         value.round_ties_even() as Self
     }
 
+    #[inline]
+    fn over_alpha(self, alpha: Self) -> Self {
+        (f64::from(self) * f64::from(Self::FULL_SCALE) / f64::from(alpha)).round_ties_even() as Self
+    }
+
     fn pixel_sample(channels: Channels<Self>) -> PixelSample {
         PixelSample::U8(channels)
     }
@@ -105,6 +115,11 @@ impl Sample for u16 {
         value.round_ties_even() as Self
     }
 
+    #[inline]
+    fn over_alpha(self, alpha: Self) -> Self {
+        (f64::from(self) * f64::from(Self::FULL_SCALE) / f64::from(alpha)).round_ties_even() as Self
+    }
+
     fn pixel_sample(channels: Channels<Self>) -> PixelSample {
         PixelSample::U16(channels)
     }
@@ -137,6 +152,11 @@ impl Sample for f32 {
     #[inline]
     fn from_f32(value: f32) -> Self {
         value
+    }
+
+    #[inline]
+    fn over_alpha(self, alpha: Self) -> Self {
+        self / alpha
     }
 
     fn pixel_sample(channels: Channels<Self>) -> PixelSample {

@@ -5,13 +5,9 @@ use std::time::Instant;
 use glam::DVec2;
 
 use crate::internals::real_data::{LightPair, first_and_last_lights};
-use crate::registration::distortion::sip::SipModel;
-use crate::registration::distortion::sip::sip_order::SipOrder;
-use crate::registration::point_normalization::centroid;
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::resample::warp_config::WarpConfig;
-use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detector::StarDetector;
 
@@ -55,21 +51,13 @@ fn register_two_lights() {
         result2.stars.len()
     );
 
-    // Image 2 to image 1 without SIP, as the baseline.
-    let reg_config = RegistrationConfig {
-        model: TransformModel::Plain(ModelChoice::Auto),
-        ..RegistrationConfig::default()
-    };
-
-    let result = Registrar::new(reg_config)
+    let result = Registrar::new(RegistrationConfig::default())
         .register(&result1.stars, &result2.stars)
         .expect("Registration should succeed");
 
-    let baseline_rms = result.rms_error_px();
-
     println!("Registration result:");
     println!("  Matched stars: {}", result.matches().len());
-    println!("  RMS error:     {baseline_rms:.4} pixels");
+    println!("  RMS error:     {:.4} pixels", result.rms_error_px());
 
     let t = result.warp().linear().translation_components();
     println!("  Translation:   ({:.2}, {:.2})", t.x, t.y);
@@ -88,58 +76,13 @@ fn register_two_lights() {
         result.warp().linear().local_geometry(DVec2::ZERO).stretch
     );
 
-    // SIP on the same inliers from the same RANSAC run, for a fair comparison. A match indexes
-    // the star slices `register` was handed.
-    let inlier_ref: Vec<DVec2> = result
-        .matches()
-        .iter()
-        .map(|star_match| result1.stars[star_match.idxs.reference].pos)
-        .collect();
-    let inlier_target: Vec<DVec2> = result
-        .matches()
-        .iter()
-        .map(|star_match| result2.stars[star_match.idxs.target].pos)
-        .collect();
-
-    let origin = centroid(&inlier_ref);
-    let sip = SipModel {
-        order: SipOrder::Four,
-        origin,
-    }
-    .fitted_under(&result.warp().linear(), &inlier_ref, &inlier_target);
-
-    let corrected_residuals =
-        sip.corrected_residuals(&inlier_ref, &inlier_target, &result.warp().linear());
-    let sip_rms = (corrected_residuals.iter().map(|r| r * r).sum::<f64>()
-        / corrected_residuals.len() as f64)
-        .sqrt();
-
-    let improvement = (baseline_rms - sip_rms) / baseline_rms * 100.0;
-
-    println!("\nSIP correction (order 4) on same inliers:");
-    println!("  Baseline RMS:      {baseline_rms:.4} pixels");
-    println!("  With SIP RMS:      {sip_rms:.4} pixels");
-    println!("  Improvement:       {improvement:.1}%");
-    println!(
-        "  Max SIP correction: {:.4} pixels",
-        sip.max_grid_correction(img1.size(), 50.0)
-    );
-
+    // The default model reads 1563 pairs at 0.3446 px.
     assert!(
-        sip_rms <= baseline_rms + 1e-10,
-        "SIP should not worsen RMS: baseline={baseline_rms:.4}, sip={sip_rms:.4}"
-    );
-
-    assert!(
-        result.matches().len() >= 5,
-        "Expected at least 5 inlier matches, got {}",
+        result.matches().len() > 1500,
+        "{} pairs",
         result.matches().len()
     );
-    assert!(
-        result.rms_error_px() < 1.5,
-        "Expected RMS error < 1.5 pixels, got {:.4}",
-        result.rms_error_px()
-    );
+    assert!(result.rms_error_px() < 0.36, "{} px", result.rms_error_px());
 
     let warp_start = Instant::now();
     let warped = WarpConfig::default().warp(&img2, result.warp()).image;

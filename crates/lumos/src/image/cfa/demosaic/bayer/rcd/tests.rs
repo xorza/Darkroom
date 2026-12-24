@@ -8,7 +8,7 @@ use crate::image::cfa::demosaic::bayer::rcd::{
 };
 use crate::image::cfa::demosaic::mosaic_view::MosaicView;
 use crate::image::cfa::demosaic::tiled::{OutputPlanes, TilePlace};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 use simd::Portable;
 use simd::{F32_LANES, F32x8, Isa};
@@ -236,8 +236,8 @@ fn rcd_matches_librtprocess_bit_for_bit() {
 #[test]
 fn a_tile_writes_nothing_that_reads_another_tiles_leftovers() {
     let size = USize2::new(TILE + 40, TILE + 30);
-    let mut rng = TestRng::new(11);
-    let data = Buffer2::from_fn(size, |_| 0.1 + 0.8 * rng.next_f32());
+    let mut rng = Rng::seeded(11);
+    let data = Buffer2::from_fn(size, |_| 0.1 + 0.8 * rng.unit_f32());
     for pattern in BayerPattern::ALL {
         for place in [
             TilePlace {
@@ -280,8 +280,8 @@ fn a_tile_writes_nothing_that_reads_another_tiles_leftovers() {
 fn a_balanced_demosaic_divides_the_balanced_one_by_the_gains() {
     let size = USize2::new(TILE + 40, TILE + 30);
     let gains = [2.13, 1.0, 1.71];
-    let mut rng = TestRng::new(5);
-    let data = Buffer2::from_fn(size, |_| 0.1 + 0.8 * rng.next_f32());
+    let mut rng = Rng::seeded(5);
+    let data = Buffer2::from_fn(size, |_| 0.1 + 0.8 * rng.unit_f32());
     for pattern in BayerPattern::ALL {
         let color = |idx: usize| pattern.color_at(size.point_of(idx)).idx();
         let balanced = Buffer2::new(

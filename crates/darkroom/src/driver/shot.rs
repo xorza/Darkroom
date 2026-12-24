@@ -9,7 +9,8 @@ use serde::Serialize;
 
 use crate::core::document::tab_ref::TabRef;
 use crate::driver::error::DriverError;
-use crate::driver::locator::{EditorTarget, Locator};
+use crate::driver::locator::{self, EditorTarget, Locator};
+use crate::driver::state;
 use crate::gui::app::App;
 use crate::gui::main_window::MainWindow;
 use crate::gui::main_window::dock_panes;
@@ -47,7 +48,7 @@ pub struct Shot {
     pub legend: Vec<LegendNode>,
 }
 
-/// Where one node shows in a [`Shot`].
+/// Where one node shows in a [`Shot`], a ghost node with no ports.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LegendNode {
     pub name: String,
@@ -71,16 +72,19 @@ impl Region {
             Self::Window => Ok(None),
             Self::Pane(name) => pane(app, ui, name).map(Some),
             Self::Node(node) => Ok(Some(
-                Locator::app(EditorTarget::Node(node.clone()))
+                Locator::app(EditorTarget::NodeFrame(node.clone()))
                     .find(app, ui)?
                     .rect
                     .inflated(NODE_MARGIN),
             )),
             Self::World(world) => {
+                // On or off the canvas: the picture is what of the rect shows.
                 let point = |at| {
-                    Locator::app(EditorTarget::World(at))
-                        .find(app, ui)
-                        .map(|found| found.point)
+                    locator::canvas_point(app, ui, at)
+                        .map(|point| point.at)
+                        .ok_or_else(|| LocateError::OffScreen {
+                            locator: format!("{self:?}"),
+                        })
                 };
                 let min = point(world.min)?;
                 let max = point(world.max())?;
@@ -219,39 +223,45 @@ impl Shot {
 /// `picture` texels that fits `screenshot`.
 fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Ui) -> Vec<LegendNode> {
     let place = |rect: Option<Rect>| {
-        let rect = rect.filter(|rect| !rect.is_paint_empty())?;
-        let placed = screenshot.place(rect, picture)?;
+        let placed = screenshot.place(locator::visible(rect)?, picture)?;
         Some([placed.min.x, placed.min.y, placed.size.w, placed.size.h])
     };
     let document = app.open_document().document();
     let (graphs, active) = (&document.graphs, document.active);
     let scope = graphs.scope(app.library(), active);
+    let graph = graphs.graph(active);
     let mut nodes = Vec::new();
-    for node in graphs.graph(active).iter() {
-        let Some(rect) = place(ui.response_for(wid::body(active, node.node_id)).rect) else {
+    for (node_id, title) in state::cards(graph, scope) {
+        let Some(rect) = place(ui.response_for(wid::body(active, node_id)).rect) else {
             continue;
         };
-        let decl = scope.decl(&node);
         let port = |port: PortRef, name: &str| {
             place(ui.response_for(wid::port_circle(active, port)).rect).map(|rect| LegendPort {
                 name: name.to_string(),
                 rect,
             })
         };
-        nodes.push(LegendNode {
-            name: scope.title(&node).to_owned(),
+        let mut node = LegendNode {
+            name: title.to_owned(),
             rect,
-            inputs: decl
-                .inputs()
-                .iter()
-                .filter_map(|input| port(PortRef::input(node.node_id, input.id), &input.name))
-                .collect(),
-            outputs: decl
-                .outputs()
-                .iter()
-                .filter_map(|output| port(PortRef::output(node.node_id, output.id), &output.name))
-                .collect(),
-        });
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        };
+        // A ghost node's ports take no wire.
+        if let Some(live) = graph.find(node_id) {
+            let decl = scope.decl(live);
+            node.inputs.extend(
+                decl.inputs()
+                    .iter()
+                    .filter_map(|input| port(PortRef::input(node_id, input.id), &input.name)),
+            );
+            node.outputs.extend(
+                decl.outputs()
+                    .iter()
+                    .filter_map(|output| port(PortRef::output(node_id, output.id), &output.name)),
+            );
+        }
+        nodes.push(node);
     }
     nodes
 }

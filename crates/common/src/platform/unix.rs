@@ -7,24 +7,30 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use memmap2::{Advice, Mmap};
 
 use crate::fs::PublicationMode;
 use crate::fs::file_identity::FileId;
-use crate::platform::{Observed, Stated};
+use crate::platform::{self, Observed, Stated};
 use crate::thread;
 
-/// Start `program` with `args` and leave it running: nothing reads its output, and a thread of
-/// its own waits for its exit, so the system reaps it rather than keep a zombie. `on_failure`
+/// Start `program` with `args` and leave it running: its streams are null, as this process's
+/// stdout may be a protocol, and a thread of its own waits for its exit, so the system reaps it rather than keep a zombie. `on_failure`
 /// hears a start that fails, here, or a nonzero exit, on that thread.
 pub(super) fn spawn_detached(
     program: &str,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     on_failure: impl FnOnce(io::Error) + Send + 'static,
 ) {
-    let mut child = match Command::new(program).args(args).spawn() {
+    let child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match child {
         Ok(child) => child,
         Err(error) => return on_failure(error),
     };
@@ -67,8 +73,25 @@ pub(super) fn replace(source: &Path, destination: &Path, _mode: PublicationMode)
     fs::rename(source, destination)
 }
 
+/// Passed over, as PostgreSQL's `fsync_fname` does
+/// ([source](https://github.com/postgres/postgres/blob/master/src/common/file_utils.c)): a folder
+/// this process may write and not read, and a file system that syncs no folder.
 pub(super) fn sync_parent(parent: &Path) -> io::Result<()> {
-    File::open(parent)?.sync_all()
+    let folder = match File::open(parent) {
+        Err(error) if error.raw_os_error() == Some(libc::EACCES) => return Ok(()),
+        opened => opened?,
+    };
+    match platform::sync(&folder) {
+        Err(error)
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::EBADF | libc::ENOTSUP)
+            ) =>
+        {
+            Ok(())
+        }
+        synced => synced,
+    }
 }
 
 pub(super) fn stated(metadata: &Metadata) -> Stated {
@@ -138,11 +161,15 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use std::io;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt as _;
     use std::sync::mpsc;
     use std::time::Duration;
+    use std::{env, io, thread};
 
+    use crate::fs::{PublicationMode, publish_bytes};
     use crate::platform::unix::spawn_detached;
+    use crate::{TempDir, process};
 
     /// What `on_failure` of a run of `program` hears; `None` if the reaper thread ends silent.
     fn failure_of(program: &str, args: &[&str]) -> Option<String> {
@@ -166,5 +193,46 @@ mod tests {
             Some("sh ended with exit status: 3")
         );
         assert!(failure_of("darkroom-no-such-program", &[]).is_some());
+    }
+
+    /// A child of this test starts a program that writes both its streams, and neither line
+    /// reaches the child's own.
+    #[test]
+    fn a_program_left_running_writes_nothing_here() {
+        const CHILD: &str = "DARKROOM_TEST_DETACHED";
+        if env::var_os(CHILD).is_some() {
+            assert_eq!(
+                failure_of("sh", &["-c", "echo leaked; echo leaked >&2"]),
+                None
+            );
+            return;
+        }
+        let name = thread::current().name().unwrap().to_owned();
+        let output = process::output(
+            env::current_exe().unwrap(),
+            ["--exact", &name, "--nocapture"],
+            [(CHILD, "1")],
+        )
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        for stream in [output.stdout, output.stderr] {
+            let text = String::from_utf8(stream).unwrap();
+            assert!(!text.contains("leaked"), "{text}");
+        }
+    }
+
+    /// A folder with mode `0o300` takes a new file and no open, so nothing can sync it.
+    #[test]
+    fn a_folder_that_cannot_be_opened_still_takes_a_durable_file() {
+        let dir = TempDir::new("common-publication-unsynced");
+        let folder = dir.join("write-only");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("state.bin");
+        fs::set_permissions(&folder, Permissions::from_mode(0o300)).unwrap();
+        let published = publish_bytes(&path, b"new", PublicationMode::Durable);
+        fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
+        published.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     }
 }

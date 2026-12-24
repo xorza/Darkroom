@@ -26,7 +26,11 @@ impl RecentDocuments {
     }
 
     pub(crate) fn forget(&mut self, path: &Path) {
-        self.paths.retain(|listed| listed != path);
+        self.retain(|listed| listed != path);
+    }
+
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&Path) -> bool) {
+        self.paths.retain(|listed| keep(listed));
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Path> {

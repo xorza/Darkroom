@@ -23,8 +23,9 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
 use palantir::Ui;
-use scenarium::{GraphId, GraphSet, Library};
+use scenarium::{GraphId, Library};
 
+use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::window_parts::WindowParts;
 
@@ -37,19 +38,16 @@ pub(crate) struct Session {
     /// Reset with the document: its gesture state and `NodeId`-keyed caches only mean anything
     /// against the graph they were built from.
     main_window: MainWindow,
+    /// What asks the person about the document, gone with it.
+    pub(super) dialog: Option<DocumentDialog>,
 }
 
 impl Session {
-    /// The graphs the runtime is compiled and run against: the one reach across this boundary
-    /// that is not a frame concern.
-    pub(crate) const fn graphs(&self) -> &GraphSet {
-        &self.open.document().graphs
-    }
-
     pub(crate) fn new(open: OpenDocument) -> Self {
         Self {
             open,
             main_window: MainWindow::default(),
+            dialog: None,
         }
     }
 

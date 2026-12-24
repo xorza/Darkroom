@@ -22,7 +22,7 @@ pub enum FilterMode {
     Bilinear,
 }
 
-/// A resample of an image through an affine transform.
+/// A resample of an image through an affine transform. Each step applies after those before it.
 #[derive(Debug, Clone, Copy)]
 pub struct AffineWarp {
     /// The transform from input pixels to output pixels.
@@ -51,31 +51,42 @@ impl AffineWarp {
         Self::default()
     }
 
-    #[must_use]
-    pub fn scale(mut self, scale: Vec2) -> Self {
-        self.transform *= Affine2::from_scale(scale);
+    fn then(mut self, step: Affine2) -> Self {
+        self.transform = step * self.transform;
         self
     }
 
-    /// Applies a rotation by `angle` radians.
-    #[must_use]
-    pub fn rotate(mut self, angle: f32) -> Self {
-        self.transform *= turn(angle);
-        self
+    fn then_around(self, step: Affine2, center: Vec2) -> Self {
+        self.translate(-center).then(step).translate(center)
     }
 
-    /// Applies a rotation by `angle` radians around `center`.
+    /// Applies a scale about the origin, the image's top-left corner.
     #[must_use]
-    pub fn rotate_around(mut self, angle: f32, center: Vec2) -> Self {
-        self.transform *=
-            Affine2::from_translation(center) * turn(angle) * Affine2::from_translation(-center);
-        self
+    pub fn scale(self, scale: Vec2) -> Self {
+        self.then(Affine2::from_scale(scale))
+    }
+
+    /// Applies a scale about `center`.
+    #[must_use]
+    pub fn scale_around(self, scale: Vec2, center: Vec2) -> Self {
+        self.then_around(Affine2::from_scale(scale), center)
+    }
+
+    /// Applies a rotation by `angle` radians about the origin, the image's top-left corner.
+    #[must_use]
+    pub fn rotate(self, angle: f32) -> Self {
+        self.then(turn(angle))
+    }
+
+    /// Applies a rotation by `angle` radians about `center`.
+    #[must_use]
+    pub fn rotate_around(self, angle: f32, center: Vec2) -> Self {
+        self.then_around(turn(angle), center)
     }
 
     #[must_use]
-    pub fn translate(mut self, translation: Vec2) -> Self {
-        self.transform *= Affine2::from_translation(translation);
-        self
+    pub fn translate(self, shift: Vec2) -> Self {
+        self.then(Affine2::from_translation(shift))
     }
 
     #[must_use]

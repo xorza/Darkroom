@@ -268,9 +268,18 @@ impl StampFit {
         if self.weights.is_none() {
             return Some(first);
         }
-        let variances = self.variances(model, grid, &first.params);
-        self.weights = Some(variances.iter().map(|variance| 1.0 / variance).collect());
-        Some(model.fit(self.data(grid), first.params).unwrap_or(first))
+        let from_model = self
+            .variances(model, grid, &first.params)
+            .iter()
+            .map(|variance| 1.0 / variance)
+            .collect();
+        let observed = self.weights.replace(from_model);
+        let second = model.fit(self.data(grid), first.params);
+        if second.is_none() {
+            // [`Self::pos_sigma`] reads the weights the fit it is given ran with.
+            self.weights = observed;
+        }
+        Some(second.unwrap_or(first))
     }
 
     /// Each pixel's variance with the star `model` at `params`.
@@ -336,5 +345,93 @@ impl StampFit {
 
     pub(super) fn to_image(&self, x0: f64, y0: f64) -> DVec2 {
         DVec2::new(x0, y0) + self.stamp.origin
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use common::Buffer2;
+    use glam::DVec2;
+
+    use crate::math::lm_controller::{LmFit, NormalEquations};
+    use crate::math::pixel_quadrature::PixelQuadrature;
+    use crate::star_detection::centroid::profile_problem::{FitData, LmModel};
+    use crate::star_detection::centroid::stamp::{FitInputs, StampFit, StampGrid};
+    use crate::star_detection::centroid::star_noise::StarNoise;
+
+    /// A model whose every pixel is 3, and whose first `converging` fits converge.
+    #[derive(Debug)]
+    struct Stub {
+        converging: Cell<usize>,
+    }
+
+    impl LmModel<1> for Stub {
+        fn quadrature(&self) -> &PixelQuadrature {
+            unreachable!()
+        }
+
+        fn integrate_at(&mut self, _: usize) {
+            unreachable!()
+        }
+
+        fn sufficient_order(&self, _: &[f64; 1]) -> usize {
+            unreachable!()
+        }
+
+        fn constrain(&self, _: &mut [f64; 1]) {
+            unreachable!()
+        }
+
+        fn batch_build_normal_equations(&self, _: FitData<'_>, _: &[f64; 1]) -> NormalEquations<1> {
+            unreachable!()
+        }
+
+        fn batch_compute_chi2(&self, _: FitData<'_>, _: &[f64; 1]) -> f64 {
+            unreachable!()
+        }
+
+        fn batch_evaluate(&self, _: FitData<'_>, _: &[f64; 1], out: &mut [f64]) {
+            out.fill(3.0);
+        }
+
+        fn fit(&self, _: FitData<'_>, initial: [f64; 1]) -> Option<LmFit<1>> {
+            let left = self.converging.get().checked_sub(1)?;
+            self.converging.set(left);
+            Some(LmFit {
+                params: [initial[0] + 1.0],
+                iterations: 1,
+                inverse_hessian: None,
+            })
+        }
+    }
+
+    /// The weights stand for the fit returned: of the pixels, `1/(σ² + 1/G)` = 1/(1 + 1/4) = 0.8 at
+    /// a signal of 1, where the second fit fails, and of the first fit's model, 1/(1 + 3/4) = 4/7,
+    /// where it converges.
+    #[test]
+    fn the_weights_are_those_the_returned_fit_ran_with() {
+        let grid = StampGrid::new(2);
+        let pixels = Buffer2::new_filled((9, 9), 1.0f32);
+        for (converging, param, weight) in [(1, 1.0, 0.8), (2, 2.0, 1.0 / 1.75)] {
+            let mut fit = StampFit::prepare::<1>(FitInputs {
+                pixels: &pixels,
+                pos: DVec2::splat(4.0),
+                grid: &grid,
+                bg: 0.0,
+                noise: StarNoise {
+                    bg_sigma: 1.0,
+                    electrons_per_unit: Some(4.0),
+                },
+            })
+            .unwrap();
+            let model = Stub {
+                converging: Cell::new(converging),
+            };
+            let result = fit.fit_at_order(&model, &grid, [0.0]).unwrap();
+            assert_eq!(result.params, [param]);
+            assert_eq!(fit.weights.unwrap().as_slice(), [weight; 25]);
+        }
     }
 }

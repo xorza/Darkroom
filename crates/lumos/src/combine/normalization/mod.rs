@@ -9,11 +9,11 @@
 //!
 //! `Normalization::Global` takes a frame's gain from the stars its registration matched
 //! ([`star_gain`]), or as the median ratio of the pixels bright in both where they are too few; and
-//! its background from what is left between the two ([`background_fit`]).
+//! its background from what is left between the two ([`bg_fit`]).
 //! `Normalization::Multiplicative` takes the ratio of medians.
 //! Each pair of frames is measured over the pixels the two share.
 
-mod background_fit;
+mod bg_fit;
 pub(crate) mod common_domain;
 pub(crate) mod fit_scratch;
 pub(crate) mod fit_side;

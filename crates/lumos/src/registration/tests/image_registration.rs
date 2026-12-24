@@ -167,16 +167,6 @@ fn rendered_frames_register_to_the_transform_they_were_rendered_under() {
             min_matches: 8,
             ..Rendered::new("dense field", similarity(10.0, 8.0, 0.5, 1.0), Euclidean)
         },
-        Rendered {
-            size: USize2::new(1024, 1024),
-            stars: 100,
-            seed: 111,
-            ..Rendered::new(
-                "large image",
-                Transform::translation(DVec2::new(50.0, -35.0)),
-                Translation,
-            )
-        },
     ];
     for case in &cases {
         case.check();

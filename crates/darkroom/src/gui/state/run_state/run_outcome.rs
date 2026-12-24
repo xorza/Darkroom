@@ -9,8 +9,8 @@ pub(crate) struct RunOutcome {
     pub(crate) ran_count: usize,
     /// Nodes served from a cache.
     pub(crate) cached_count: usize,
-    /// Nodes that failed on their own: the lambda failed, the node has no implementation, or
-    /// its cached output no longer loads. Not the nodes that failure stopped.
+    /// Nodes that failed on their own: the lambda failed, or the node's cached output no longer
+    /// loads. Not the nodes that failure stopped.
     pub(crate) failed_count: usize,
     /// Nodes that never ran because a node before them failed.
     pub(crate) skipped_count: usize,

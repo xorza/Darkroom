@@ -138,11 +138,10 @@ impl CalibrationMasters {
     /// Defect statistics, or `None` when no dark or flat supplied a defect map.
     pub fn defect_summary(&self) -> Option<DefectSummary> {
         let map = self.defect_map.as_ref()?;
-        let (_, master) = self
-            .masters()
-            .next()
+        let sensor = Sensor::shared(self.sensors())
+            .expect("the masters of a set are of one sensor")
             .expect("a defect map comes with the master it was detected on");
-        Some(map.summary(&master.cfa_type()))
+        Some(map.summary(&sensor.pattern()))
     }
 
     /// What the flat-dark was compared to the flat on, as a light's [`CalibrationOutcome::dark`]
@@ -237,10 +236,9 @@ impl CalibrationMasters {
     ) -> Result<Self, CalibrationError> {
         Cancelled::check(cancel)?;
         // Checked first: the work below combines masters by pixel index and asserts on one pair.
-        let size = Sensor::shared(images.iter().filter_map(|(role, master)| {
+        let sensor = Sensor::shared(images.iter().filter_map(|(role, master)| {
             Some((role.into(), Sensor::of_master(role, master.as_ref()?)))
-        }))?
-        .map(Sensor::size);
+        }))?;
         for (role, master) in images.iter() {
             if let Some(master) = master {
                 check_record(role, master)?;
@@ -257,7 +255,9 @@ impl CalibrationMasters {
             flat_dark,
         } = images;
         let flat_dark = flat_dark
-            .map(|flat_dark| subtraction::without_bias(flat_dark, bias.as_ref()))
+            .map(|flat_dark| {
+                subtraction::without_bias(MasterRole::FlatDark, flat_dark, bias.as_ref())
+            })
             .transpose()?;
         let subtracted_flat = flat
             .map(|mut flat| -> Result<CfaImage, CalibrationError> {
@@ -301,14 +301,14 @@ impl CalibrationMasters {
         // The dark lights are calibrated with, bias removed, so a pixel only the bias sets apart is
         // no hot pixel and the dark-scale fit sees no bias pattern.
         let dark = dark
-            .map(|dark| subtraction::without_bias(dark, bias.as_ref()))
+            .map(|dark| subtraction::without_bias(MasterRole::Dark, dark, bias.as_ref()))
             .transpose()?;
         // Hot pixels from the dark, cold pixels from the subtracted flat. Must precede the floor.
         let defect_map = if dark.is_some() || subtracted_flat.is_some() {
-            let mut map =
-                DefectMap::new(size.expect("a present master gives the set its dimensions"));
+            let sensor = sensor.expect("a present master gives the set its sensor");
+            let mut map = DefectMap::new(sensor.size());
             if let Some(dark) = dark.as_ref() {
-                map = map.detect_hot(dark, sigma_threshold, cancel)?;
+                map = map.detect_hot(dark, sensor.pattern(), sigma_threshold, cancel)?;
             }
             if let Some(flat) = subtracted_flat.as_ref() {
                 map = map.detect_cold(flat, cancel)?;
@@ -356,10 +356,10 @@ impl CalibrationMasters {
     ///
     /// # Errors
     ///
-    /// Returns [`CalibrationError`] when the light already lost a part to calibration, the light
-    /// or any stored master is missing CFA metadata, a master's pattern differs from the light,
-    /// the dark does not match it, or a flat would divide a light that holds an offset nothing
-    /// subtracts. Validation completes before the light is mutated.
+    /// Returns [`CalibrationError`] when the light already lost a part to calibration, a
+    /// master's pattern differs from the light, the dark does not match it, or a flat would divide
+    /// a light that holds an offset nothing subtracts. Validation completes before the light is
+    /// mutated.
     pub fn calibrate(&self, image: &mut CfaImage) -> Result<CalibrationOutcome, CalibrationError> {
         // The record comes from the file (`LUMCALB`, `LUMCALD`, `LUMCALF`): input to refuse, not
         // an invariant to assert.

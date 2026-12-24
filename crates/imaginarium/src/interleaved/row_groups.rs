@@ -1,6 +1,6 @@
 //! A kernel's step over one group of a row, and the row driven through it to its end, the
-//! last partial group included: [`GroupStep::run_row`] from one row into another, [`zip`]
-//! from two, [`in_place`], and [`fill`] from none.
+//! last partial group included: [`GroupStep::run_row`] from one row into another, [`in_place`],
+//! [`zip_in_place`] beside a second row, and [`fill`] from none.
 
 use simd::Isa;
 
@@ -45,39 +45,6 @@ where
     }
 }
 
-/// `step` over each group of `src` and `dst` into `out`, then once over the partial group left,
-/// as [`GroupStep::run_row`] takes it. `src`, `dst` and `out` are one length.
-#[inline(always)]
-pub(crate) fn zip<T: Copy + Default, const N: usize>(
-    src: &[T],
-    dst: &[T],
-    out: &mut [T],
-    mut step: impl FnMut(&[T; N], &[T; N], &mut [T; N]),
-) {
-    debug_assert!(
-        src.len() == dst.len() && dst.len() == out.len(),
-        "three rows of one length"
-    );
-    let (src_groups, _) = src.as_chunks::<N>();
-    let (dst_groups, _) = dst.as_chunks::<N>();
-    let (out_groups, rest) = out.as_chunks_mut::<N>();
-    for ((src, dst), out) in src_groups.iter().zip(dst_groups).zip(out_groups) {
-        step(src, dst, out);
-    }
-    if rest.is_empty() {
-        return;
-    }
-    let mut out = [T::default(); N];
-    if let (Some(src), Some(dst)) = (src.last_chunk::<N>(), dst.last_chunk::<N>()) {
-        step(src, dst, &mut out);
-        rest.copy_from_slice(&out[N - rest.len()..]);
-    } else {
-        let [src, dst] = [src, dst].map(padded::<T, N>);
-        step(&src, &dst, &mut out);
-        rest.copy_from_slice(&out[..rest.len()]);
-    }
-}
-
 /// `step` over each group of `row` in place, then once over the partial group left, padded with
 /// the default value in a scratch group of which only the row's part is copied back: a group
 /// overlapping the one before would step its overlap twice.
@@ -95,6 +62,27 @@ pub(crate) fn in_place<T: Copy + Default, const N: usize>(
     }
     let mut group = padded::<T, N>(rest);
     step(&mut group);
+    rest.copy_from_slice(&group[..rest.len()]);
+}
+
+/// [`in_place`] over `dst`, each group with the one of `src` beside it. The rows are one length.
+#[inline(always)]
+pub(crate) fn zip_in_place<T: Copy + Default, const N: usize>(
+    src: &[T],
+    dst: &mut [T],
+    mut step: impl FnMut(&[T; N], &mut [T; N]),
+) {
+    debug_assert_eq!(src.len(), dst.len(), "two rows of one length");
+    let (src_groups, src_rest) = src.as_chunks::<N>();
+    let (dst_groups, rest) = dst.as_chunks_mut::<N>();
+    for (src, dst) in src_groups.iter().zip(dst_groups) {
+        step(src, dst);
+    }
+    if rest.is_empty() {
+        return;
+    }
+    let mut group = padded::<T, N>(rest);
+    step(&padded(src_rest), &mut group);
     rest.copy_from_slice(&group[..rest.len()]);
 }
 

@@ -3,16 +3,22 @@ use std::time::Instant;
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
+use tokio::task;
 
 use crate::identity::program_id::ProgramId;
 
+use crate::exec::compile::compiled_graph::CompiledGraph;
+use crate::exec::program_event::ProgramEvent;
 use crate::exec::report::run_reporter::RunPhase;
 use crate::exec::report::run_reporter::RunReporter;
 use crate::identity::NodeId;
-use crate::worker::batch_intent::{BatchIntent, GraphOp, LoopCommand};
+use crate::worker::active_event_loop::ActiveEventLoop;
+use crate::worker::batch_intent::{BatchIntent, LoopCommand};
 use crate::worker::mailbox::{Mailbox, Taken};
 use crate::worker::protocol::{WorkerMessage, WorkerReport};
-use crate::worker::worker_task::{EventLoopTransition, ReportSink, WorkerRunReporter, WorkerTask};
+use crate::worker::worker_task::{
+    EventLoop, EventLoopTransition, ReportSink, WorkerRunReporter, WorkerTask,
+};
 
 fn task_over(mailbox: &Arc<Mailbox>) -> WorkerTask {
     WorkerTask::new(Arc::clone(mailbox), ReportSink::new(|_| {}))
@@ -34,7 +40,7 @@ async fn next_batch_takes_every_post_since_the_last_batch() {
     let mut task = task_over(&mailbox);
 
     assert_eq!(task.next_batch().await, Taken::Batch);
-    assert!(matches!(task.intent.graph_state, Some(GraphOp::Clear)));
+    assert!(task.intent.cleared);
     assert_eq!(task.intent.seeds.program_ids, [program_id]);
 
     mailbox.post([WorkerMessage::StopEventLoop]).unwrap();
@@ -45,10 +51,7 @@ async fn next_batch_takes_every_post_since_the_last_batch() {
         .unwrap();
     assert_eq!(task.next_batch().await, Taken::Batch);
     assert!(matches!(task.intent.loop_request, Some(LoopCommand::Stop)));
-    assert!(
-        task.intent.graph_state.is_none(),
-        "the first batch took the clear"
-    );
+    assert!(!task.intent.cleared, "the first batch took the clear");
     assert_eq!(task.intent.seeds.program_ids, [program_id]);
 
     mailbox.post([WorkerMessage::Clear]).unwrap();
@@ -82,73 +85,62 @@ async fn an_applied_batch_hands_its_buffers_back() {
     assert_eq!(task.intent.seeds.program_ids.as_ptr(), first);
 }
 
+/// A start rebuilds and a stop stops, whatever the loop is; with neither, an owed loop is rebuilt
+/// by any batch, a running one by an install alone, and one that is off by none.
 #[test]
 fn event_loop_transition_covers_commands_and_graph_replacement() {
-    let cases = [
-        (BatchIntent::default(), false, EventLoopTransition::Preserve),
-        (BatchIntent::default(), true, EventLoopTransition::Preserve),
-        (
-            BatchIntent {
-                loop_request: Some(LoopCommand::Start),
-                ..BatchIntent::default()
-            },
-            false,
-            EventLoopTransition::Rebuild,
-        ),
-        (
-            BatchIntent {
-                loop_request: Some(LoopCommand::Start),
-                ..BatchIntent::default()
-            },
-            true,
-            EventLoopTransition::Rebuild,
-        ),
-        (
-            BatchIntent {
-                loop_request: Some(LoopCommand::Stop),
-                ..BatchIntent::default()
-            },
-            false,
-            EventLoopTransition::Stop,
-        ),
-        (
-            BatchIntent {
-                loop_request: Some(LoopCommand::Stop),
-                ..BatchIntent::default()
-            },
-            true,
-            EventLoopTransition::Stop,
-        ),
-        (
-            BatchIntent {
-                graph_state: Some(GraphOp::Clear),
-                ..BatchIntent::default()
-            },
-            false,
-            EventLoopTransition::Preserve,
-        ),
-        (
-            BatchIntent {
-                graph_state: Some(GraphOp::Clear),
-                ..BatchIntent::default()
-            },
-            true,
-            EventLoopTransition::Rebuild,
-        ),
-        (
-            BatchIntent {
-                graph_state: Some(GraphOp::Clear),
-                loop_request: Some(LoopCommand::Stop),
-                ..BatchIntent::default()
-            },
-            true,
-            EventLoopTransition::Stop,
-        ),
-    ];
-
-    for (intent, active, expected) in cases {
-        assert_eq!(EventLoopTransition::for_intent(&intent, active), expected);
+    let compiled: Arc<CompiledGraph> = Arc::new(CompiledGraph::bare([]));
+    let states = || {
+        [
+            EventLoop::Off,
+            EventLoop::Owed,
+            EventLoop::Running(ActiveEventLoop::bare()),
+        ]
+    };
+    let (preserve, stop, rebuild) = (
+        EventLoopTransition::Preserve,
+        EventLoopTransition::Stop,
+        EventLoopTransition::Rebuild,
+    );
+    for (request, install, expected) in [
+        (None, false, [preserve, rebuild, preserve]),
+        (None, true, [preserve, rebuild, rebuild]),
+        (Some(WorkerMessage::StartEventLoop), false, [rebuild; 3]),
+        (Some(WorkerMessage::StopEventLoop), false, [stop; 3]),
+        (Some(WorkerMessage::StopEventLoop), true, [stop; 3]),
+    ] {
+        let label = format!("{request:?}, install {install}");
+        let mut intent = BatchIntent {
+            install: install.then(|| Arc::clone(&compiled)),
+            ..BatchIntent::default()
+        };
+        if let Some(request) = request {
+            intent.push(request);
+        }
+        let transitions =
+            states().map(|event_loop| EventLoopTransition::for_intent(&intent, &event_loop));
+        assert_eq!(transitions, expected, "{label}");
     }
+}
+
+/// A cancel that voids a fired event before its take still moves the epoch, which the event's
+/// source waits on to fire again.
+#[tokio::test]
+async fn a_take_a_cancel_left_empty_moves_the_epoch() {
+    let mailbox = Arc::new(Mailbox::default());
+    let mut task = task_over(&mailbox);
+    let epoch = task.epoch.subscribe();
+    mailbox.fire(ProgramEvent {
+        program_id: ProgramId::from(NodeId::from_u128(1)),
+        event_idx: 0,
+    });
+    mailbox.cancel();
+    tokio::select! {
+        biased;
+        taken = task.next_batch() => panic!("nothing is left to run: {taken:?}"),
+        () = task::yield_now() => {}
+    }
+    assert!(epoch.has_changed().unwrap());
 }
 
 /// Each reported event reaches the host the moment it happens, by value and in order.

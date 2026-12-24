@@ -6,7 +6,6 @@ use glam::DVec2;
 
 use crate::internals::synthetic::distortion::RadialField;
 use crate::internals::synthetic::transforms::{StarScatter, poss_to_stars};
-use crate::internals::test_rng::TestRng;
 use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::distortion::sip::{SipConfig, SipPolynomial};
 use crate::registration::registrar::Registrar;
@@ -18,6 +17,7 @@ use crate::registration::transform::{Transform, TransformType};
 use crate::registration::transform_model::{ModelChoice, TransformModel};
 use crate::registration::warp_transform::WarpTransform;
 use crate::star_detection::star::Star;
+use common::Rng;
 
 /// A shift with a cubic barrel field before it, `d·1e-8·|d|²` about (512, 512), 3 to 4 px at the
 /// corners, on 120 stars. With SIP of order 3 about the field's centre the warp is the field: GRIC
@@ -134,7 +134,7 @@ impl LensPair {
 
     fn exposures(&self) -> Exposures {
         let lens = self.lens();
-        let mut rng = TestRng::new(self.seed);
+        let mut rng = Rng::seeded(self.seed);
         let mut exposures = Exposures {
             reference: Vec::new(),
             target: Vec::new(),
@@ -147,16 +147,13 @@ impl LensPair {
                     .with_flux(1e4 / (idx + 1) as f32)
                     .with_fwhm(3.5)
             };
-            let sky = DVec2::new(rng.next_f64(), rng.next_f64()) * Self::FRAME;
+            let sky = DVec2::new(rng.unit_f64(), rng.unit_f64()) * Self::FRAME;
             let mut seen = 0;
             for (exposed, side) in [
                 (sky, &mut exposures.reference),
                 (sky + self.dither, &mut exposures.target),
             ] {
-                let error = DVec2::new(
-                    f64::from(rng.next_gaussian_f32()),
-                    f64::from(rng.next_gaussian_f32()),
-                );
+                let error = DVec2::new(rng.standard_normal(), rng.standard_normal());
                 let pos = lens.image(exposed) + Self::POS_SIGMA * error;
                 if pos.cmpge(DVec2::ZERO).all() && pos.cmple(Self::FRAME).all() {
                     side.push(star.with_pos(pos));

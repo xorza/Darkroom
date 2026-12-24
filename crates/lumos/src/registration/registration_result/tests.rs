@@ -1,7 +1,7 @@
 use glam::DVec2;
 
 use crate::registration::error::{
-    RansacFailure, RegistrationCatalog, RegistrationError, StarField,
+    ModelFailure, RansacFailure, RegistrationCatalog, RegistrationError, StarField,
 };
 use crate::registration::match_idxs::MatchIdxs;
 use crate::registration::registration_result::{RegistrationResult, StarMatch};
@@ -95,10 +95,10 @@ fn registration_error_messages_include_context() {
             "too few matching star patterns between images: found 3, need 8",
         ),
         (
-            RegistrationError::RansacFailed(RansacFailure {
+            RegistrationError::Model(ModelFailure::RansacFailed(RansacFailure {
                 iterations: 1000,
                 best_inlier_count: 0,
-            }),
+            })),
             "RANSAC found no inliers (iterations: 1000, best inlier count: 0)",
         ),
         (
@@ -109,10 +109,10 @@ fn registration_error_messages_include_context() {
             "registration accuracy too low: 5.123 pixels (max: 2.000)",
         ),
         (
-            RegistrationError::TooFewSipPoints {
+            RegistrationError::Model(ModelFailure::TooFewSipPoints {
                 found: 8,
                 required: 9,
-            },
+            }),
             "too few points for a SIP fit: found 8, need 9",
         ),
         // The two that interpolate a field's *fields* rather than the field itself, and so are
