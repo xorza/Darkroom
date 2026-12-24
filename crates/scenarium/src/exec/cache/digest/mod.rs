@@ -12,11 +12,16 @@
 //!
 //! **Trust boundary (what is not folded).** Violating one of these is a false hit, a stale value
 //! served:
-//! - **A func's id is the implementation contract.** The fold reads the func's
-//!   [`FuncRef`](crate::decl::func::func_signature::FuncRef), its id and port signature, never the
-//!   lambda. Give a changed implementation a new id; that also drops the node's persistent
-//!   `state`/`event_state` at the next install
-//!   ([`Executor::reconcile`](crate::exec::executor::Executor::reconcile)).
+//! - **A func's id and revision are the implementation contract.** The fold reads the func's
+//!   [`FuncRef`](crate::decl::func::func_signature::FuncRef), its id, revision and port signature,
+//!   never the lambda. A func whose result changes keeps its id and raises its
+//!   [`revision`](crate::FuncBuilder::revision), as Dagster's
+//!   [`code_version`](https://dagster.io/docs/guides/build/assets/asset-versioning-and-caching);
+//!   that also drops the node's persistent `state`/`event_state` at the next install
+//!   ([`Executor::reconcile`](crate::exec::executor::Executor::reconcile)). Refused: a fingerprint
+//!   of the whole build, which discards every kept value at each update, as
+//!   [ccache](https://ccache.dev/manual/latest.html) does for its compiler; a new id for each
+//!   change, as saved graphs bind to the id.
 //! - **`Pure` must be pure.** A `Pure` node that reads hidden state (context resources, time, RNG)
 //!   has a stable digest regardless; declare it `Impure` (no digest, never cached).
 //! - **`FsPath` identity is the file's [`FileIdentity`]**, or that of every file beneath a
@@ -37,7 +42,7 @@ use common::FileIdentity;
 use crate::data::const_value::ConstValue;
 
 /// Domain separator mixed into every node digest. Bump the suffix when the hashing scheme changes.
-pub(super) const DOMAIN: &[u8] = b"scenarium-cache-v8";
+pub(super) const DOMAIN: &[u8] = b"scenarium-cache-v9";
 
 /// 256-bit content digest. Cross-machine stable for a given binary. A newtype so an arbitrary byte
 /// array can't pose as a digest.

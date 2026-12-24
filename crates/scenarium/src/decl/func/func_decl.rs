@@ -16,6 +16,8 @@ use crate::identity::FuncId;
 #[derive(Clone, Debug)]
 pub(crate) struct FuncDecl {
     pub(crate) id: FuncId,
+    /// Raised when the same inputs give another result; keys cached values and node state.
+    pub(crate) revision: u32,
     pub(crate) name: String,
     pub(crate) category: String,
     pub(crate) sink: bool,

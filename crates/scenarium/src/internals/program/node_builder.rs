@@ -170,7 +170,7 @@ impl<'a> NodeBuilder<'a> {
                 .map(|(output, number)| Numbered::new(PortId::new(number), output))
                 .collect(),
         };
-        e_node.func_ref = FuncRef::new(func_id, FuncSignature::of(&ports, &[]));
+        e_node.func_ref = FuncRef::new(func_id, 0, FuncSignature::of(&ports, &[]));
         e_node.inputs = owner.program.inputs.append(inputs);
         e_node.outputs = owner
             .program

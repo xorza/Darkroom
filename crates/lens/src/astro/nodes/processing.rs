@@ -37,25 +37,33 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         },
         "Method",
         Stretch::apply,
-    ));
-    library.add(preset_func::<BgMode>(
-        NodeSpec {
-            id: EXTRACT_BG_FUNC_ID,
-            name: "Extract Background",
-            description: "Fits and removes a smooth sky-background gradient.",
-        },
-        "Mode",
-        ExtractBg::apply,
-    ));
-    library.add(preset_func::<ScnrProtection>(
-        NodeSpec {
-            id: SCNR_FUNC_ID,
-            name: "SCNR",
-            description: "Removes the residual green cast (SCNR).",
-        },
-        "Protection",
-        Scnr::apply,
-    ));
+    )
+    .build());
+    library.add(
+        preset_func::<BgMode>(
+            NodeSpec {
+                id: EXTRACT_BG_FUNC_ID,
+                name: "Extract Background",
+                description: "Fits and removes a smooth sky-background gradient.",
+            },
+            "Mode",
+            ExtractBg::apply,
+        )
+        .build(),
+    );
+    library.add(
+        preset_func::<ScnrProtection>(
+            NodeSpec {
+                id: SCNR_FUNC_ID,
+                name: "SCNR",
+                description: "Removes the residual green cast (SCNR).",
+            },
+            "Protection",
+            Scnr::apply,
+        )
+        .revision(1)
+        .build(),
+    );
     let denoise = fields_func::<Denoise>(
         library,
         NodeSpec {
@@ -120,7 +128,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
 type FrameOp<C> = fn(&C, &mut LinearImage) -> Result<(), OpError>;
 
 /// A node over `P`'s configs: the image, and `P`'s input named `name`, each config run by `op`.
-fn preset_func<P>(spec: NodeSpec, name: &str, op: FrameOp<P::Config>) -> Func
+fn preset_func<P>(spec: NodeSpec, name: &str, op: FrameOp<P::Config>) -> FuncBuilder
 where
     P: Preset,
     P::Config: Send + 'static,
@@ -137,7 +145,6 @@ where
         }),
     )
     .input(2, P::input(name))
-    .build()
 }
 
 /// A node over a `T` of a few plain knobs: the image, and `T`'s fields as inputs at the op's

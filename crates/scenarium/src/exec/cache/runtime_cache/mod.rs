@@ -382,8 +382,8 @@ impl RuntimeCache {
         self.slots[node_idx].set_stamp(stamp);
     }
 
-    /// A node's **content digest**, the one key it is cached under: its identity (func id + port
-    /// signature) plus its structural inputs. Computed producer-first, so a `Wire` producer is
+    /// A node's **content digest**, the one key it is cached under: its identity (func id,
+    /// revision and port signature) plus its structural inputs. Computed producer-first, so a `Wire` producer is
     /// already stamped.
     ///
     /// - An **`Impure`** node is [`Stamp::Unkeyed`]: it never caches, and neither does a node
@@ -414,6 +414,7 @@ impl RuntimeCache {
         hasher
             .write_bytes(DOMAIN)
             .write_pod(e_node.func_ref.id().as_u128())
+            .write_pod(e_node.func_ref.revision())
             .write_bytes(e_node.func_ref.signature().bytes());
 
         for input in &program.inputs[e_node.inputs] {

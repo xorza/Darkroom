@@ -365,6 +365,35 @@ async fn a_failed_write_is_retried_by_an_install_a_new_store_and_a_flush() {
     }
 }
 
+/// A func whose revision is raised computes something else under the same id and ports, so the blob
+/// of the revision before is not served; the same revision's is.
+#[tokio::test]
+async fn a_raised_revision_recomputes_what_disk_holds() {
+    let dir = TempDir::new("revision");
+    let calls = Calls::default();
+    let mut g = TestGraph::new();
+    g.add("make", |n| {
+        n.counted(7, &calls).cache(CacheMode {
+            ram: Keep::Never,
+            disk: true,
+        })
+    });
+    g.add("print", NodeSpec::records);
+    g.wire("make", "print");
+    let mut e = TestEngine::over(g).with_disk_store(dir.path());
+    e.run_sinks().await;
+    assert_eq!(calls.count(), 1);
+
+    let mut e = e.reopen();
+    e.run_sinks().await;
+    assert_eq!(calls.count(), 1);
+
+    e.graph.edit_func("make", |func| func.revision = 1);
+    let mut e = e.reopen();
+    e.run_sinks().await;
+    assert_eq!(calls.count(), 2);
+}
+
 /// A redefined output type can't serve a stale blob: `produce`'s func changes `Int -> Float` with
 /// the same id, but the output signature is folded into the content digest, so the node re-keys
 /// away from the Int blob and recomputes.

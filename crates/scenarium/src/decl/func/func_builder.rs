@@ -20,6 +20,15 @@ pub struct FuncBuilder {
 }
 
 impl FuncBuilder {
+    /// The revision of what the func computes, 0 unless set. A change that makes the same inputs
+    /// give another result raises it, which drops the values and node state of the revision before;
+    /// the func keeps its id.
+    #[must_use]
+    pub const fn revision(mut self, revision: u32) -> Self {
+        self.decl.revision = revision;
+        self
+    }
+
     #[must_use]
     pub fn category(mut self, category: impl Into<String>) -> Self {
         self.decl.category = category.into();

@@ -52,6 +52,7 @@ fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>) {
                 Ok(())
             }),
         )
+        .revision(1)
         .description("Denoises a stretched image with an ONNX model (DeepSNR).")
         .category("Astro")
         .pure()

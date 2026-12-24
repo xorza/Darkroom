@@ -54,11 +54,12 @@ pub struct Func {
 
 impl Func {
     /// Start a func declaration around its implementation. Defaults: `Impure`, non-sink,
-    /// [`CacheMode::AUTO`], no category, ports or events.
+    /// [`CacheMode::AUTO`], revision 0, no category, ports or events.
     pub fn builder(id: FuncId, name: impl Into<String>, lambda: FuncLambda) -> FuncBuilder {
         FuncBuilder {
             decl: FuncDecl {
                 id,
+                revision: 0,
                 name: name.into(),
                 category: String::new(),
                 sink: false,
@@ -75,6 +76,11 @@ impl Func {
 
     pub const fn id(&self) -> FuncId {
         self.decl.id
+    }
+
+    /// Which revision of what the func computes this is; see [`FuncBuilder::revision`].
+    pub const fn revision(&self) -> u32 {
+        self.decl.revision
     }
 
     pub fn name(&self) -> &str {
@@ -129,10 +135,9 @@ impl Func {
         &self.decl.lambda
     }
 
-    /// What a compiled node of this func runs: its id, and the signature its state and cached
-    /// values are keyed by.
+    /// What a compiled node of this func runs, which its state and cached values are keyed by.
     pub(crate) const fn func_ref(&self) -> FuncRef {
-        FuncRef::new(self.decl.id, self.signature)
+        FuncRef::new(self.decl.id, self.decl.revision, self.signature)
     }
 
     /// Whether this func recomputes every run: no content digest, so no cache mode is honored.

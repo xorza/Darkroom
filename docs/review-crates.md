@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 14 batches, 197 items
+- [Part 2: Plan](#part-2-plan): 13 batches, 196 items
 
 # Part 1: Proposal
 
@@ -2021,24 +2021,6 @@ Each item whose shape differs from its target, and why.
   writes and reads the relative paths too, so a path the load spells another way digests alike. The
   app lands the marks at once through `Session::apply_edits`: queued, as before, they outlived the
   frame's drain and the next frame's assert stopped a debug build.
-
-## Batch 8: Runs, events and the cache
-
-Files: `darkroom`: `core/runtime_host`, `core/status_log`, `core/worker_bridge`, `gui/app`; `scenarium`: `builtin/worker_events_library`, `decl/func`, `exec/cache`, `exec/compile`, `exec/executor`, `internals`, `library`, `worker`.
-
-SCE-1, SCE-2, SCE-7, DAS6 and DAS8 edit the same three functions of the worker and land as one change.
-
-- [ ] **SCA1: A disk blob outlives a change of its func's algorithm, as nothing in the key says the algorithm moved and the two written rules on func ids contradict each other.** *bug, wrong result*
-  - **Where:** crates/scenarium/src/exec/cache/digest/mod.rs:16-21 and :50 (`DOMAIN`); crates/scenarium/src/exec/cache/runtime_cache/mod.rs:414-419; crates/scenarium/src/decl/func/func_signature/mod.rs (`FuncRef`); crates/scenarium/src/decl/func/func_decl.rs; crates/scenarium/src/decl/func/func_builder.rs; crates/scenarium/src/decl/func/mod.rs:134; crates/scenarium/src/library/func_redirect.rs:12-13; AGENTS.md ("New ids come from"); test callers of `FuncRef::new`: crates/scenarium/src/internals/mod.rs:54, crates/scenarium/src/internals/program/node_builder.rs:173, crates/scenarium/src/exec/cache/digest/tests.rs:112
-  - **Defect:** `node_digest` folds `DOMAIN`, id and port signature only. `git show --stat 0eafa04a2` changes scnr.rs, ml_denoise.rs and the ML backend and no lens file; both nodes are `.pure()` under unchanged ids. f765a24f4, 40 minutes later, raised the image codec version, which masked that one case. `FuncRedirect` has no use outside scenarium. AGENTS.md says "A shipped id never changes"; digest/mod.rs says "Give a changed implementation a new id".
-  - **Who meets it:** any person with a node saved to disk who opens the project after an update that changed that node's (or an upstream node's) algorithm; no sign that the picture is old
-  - **Target:** the revision is a fact of its own in `FuncRef`, not mixed into `FuncSignature` (which stays what its doc says, a digest of the ports).
-    (Declared in the proposal.)
-    `node_digest` writes id, revision, signature; `DOMAIN` becomes `scenarium-cache-v9` and the pinned digest in digest/tests.rs is written anew. `NodeRuntime::reown` compares `FuncRef`, so node state follows with no change.
-    Documents: the trust-boundary bullet reads "a func's id and revision are the implementation contract: a func whose result changes keeps its id and raises its revision"; AGENTS.md's id rule gains the same clause; func_redirect.rs keeps its refusal, limited to "as the way to move a document's ports". ML Denoise and SCNR (the astro processing node holding the preset) start at revision 1.
-    Guard against forgetting: one lens test over every pure func `lens` registers, on a small fixed fixture through `FuncInvoker`, compares `(func id, revision, blake3 of the output bytes)` with a committed `crates/lens/snapshots/func_outputs.ron`; a moved hash under an unmoved revision fails with "raise the revision". lumos's characterization already demands the same bits on every system, so a hash is a sound comparison. The two ONNX funcs need a model file: they are named in the test as unguarded, with that reason, and a func in neither list fails the test. Do not reuse lumos's snapshots for this, as they cover neither SCNR nor the ML ops.
-    Tests: digest/tests.rs: same id and signature, revisions 0 and 1, digests differ, and so does the consumer's. Engine: disk-backed node, revision 0: calls 1; reopen over the same folder: calls 1; reopen at revision 1: calls 2.
-  - **Saved format:** documents none. Every existing cache blob misses once (`DOMAIN` v9) and is rewritten.
 
 ## Batch 9: The canvas and its gestures
 

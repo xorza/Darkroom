@@ -6,7 +6,11 @@
 mod astro;
 mod config_node;
 mod fs_watch;
+#[cfg(test)]
+mod func_outputs;
 mod image;
+#[cfg(test)]
+mod internals;
 mod node_spec;
 mod random;
 
