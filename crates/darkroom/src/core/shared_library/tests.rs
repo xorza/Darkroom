@@ -12,7 +12,7 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, NodePlacement};
 use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::document::sync_state::{LibraryDigest, SyncState, Synced};
+use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
 use crate::core::edit::bring_in::{Carried, Entered};
 use crate::core::edit::compound_intent::{CompoundIntent, Update};
 use crate::core::edit::document_queue::DocumentQueue;
@@ -104,17 +104,17 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
     assert_eq!(carried.len(), 1);
     assert_eq!(
         carried[0].library,
-        Some(LibraryDigest::of(&files[0].1.graphs, id)),
+        Some(DefinitionDigest::of(&files[0].1.graphs, id)),
         "a place remembers the digest it copied"
     );
 }
 
 /// A last share of compound `id` as `graphs` holds it, both sides equal.
 fn level(graphs: &GraphSet, id: CompoundId) -> Synced {
-    let library = LibraryDigest::of(graphs, id);
+    let digest = DefinitionDigest::of(graphs, id);
     Synced {
-        library,
-        local: library.whole,
+        library: digest,
+        local: digest,
     }
 }
 
@@ -171,12 +171,10 @@ fn an_update_takes_the_librarys_definition() {
     let DocumentFixture { document, library } = fixture;
     let before = document.clone();
     let mut open = OpenDocument::over(document);
-    let local_state = SyncState::of(
-        Some(synced),
-        open.document().graphs.digest(id),
-        entry.digest,
+    assert_eq!(
+        standing(open.document(), id, &shared),
+        SyncState::UpdateAvailable
     );
-    assert_eq!(local_state, SyncState::UpdateAvailable);
 
     let mut queue = DocumentQueue::default();
     queue.push_compound(CompoundIntent::Update(Box::new(Update {
@@ -497,11 +495,8 @@ fn share(dir: &TempDir, id: CompoundId, compound: Compound, library: &Library) -
 }
 
 fn standing(document: &Document, id: CompoundId, shared: &SharedLibrary) -> SyncState {
-    SyncState::of(
-        document.sides[&id].synced,
-        document.graphs.digest(id),
-        shared.entry(id).unwrap().digest,
-    )
+    let entry = shared.entry(id).unwrap();
+    SyncState::of(document, id, &shared.document(entry).graphs)
 }
 
 fn place(document: &mut Document, id: CompoundId, shared: &SharedLibrary, library: &Library) {
@@ -663,6 +658,92 @@ fn a_follower_survives_a_save_and_an_open() {
     );
 }
 
+/// Outer, which loses its output path as it enters and so never equals the library's, follows and
+/// places Inner. A publish of Inner alone leaves Outer in sync: a second place takes the one held, and
+/// the library's next change to Outer comes to it, Inner staying the one copy. Where both follow, a
+/// change to Inner comes to both, Inner first, so Outer finds it and brings in no second one.
+#[test]
+fn a_follower_goes_on_following_once_what_it_places_was_shared_alone() {
+    let dir = TempDir::new("darkroom-library-follow-nested");
+    let writer = path_func(FileMode::Save);
+    let mut library = Library::default();
+    library.add(writer.clone());
+    let path = dir.join("lib.darkroom");
+    // Outer's id is the lower, so an order by id would update it first.
+    let [outer, inner] = [1, 2].map(CompoundId::from_u128);
+    let base = Compound::new("Inner", Interface::default());
+    let leaf = |name: &str| {
+        let mut compound = base.clone();
+        compound.decl.name = name.to_owned();
+        compound
+    };
+    let mut nesting = Compound::new("Outer", Interface::default());
+    nesting.graph.add(Node::instance(inner));
+    let output = InputPort::new(nesting.graph.add(Node::from(&writer)), PortId::new(1));
+    nesting.graph.set_input_binding(
+        output,
+        Binding::Const(ConstValue::FsPath("/data/out.tif".to_owned())),
+    );
+    let write = |outer_name: &str, inner_name: &str| {
+        let mut outer_as = nesting.clone();
+        outer_as.decl.name = outer_name.to_owned();
+        let mut file = library_file(inner, leaf(inner_name), true);
+        insert_compound(&mut file, outer, outer_as);
+        file.sides.get_mut(&outer).unwrap().shared = true;
+        save(&file, &library, &path);
+        scan(dir.path())
+    };
+    let name = |document: &Document, id| {
+        let held = document.graphs.compound(id).unwrap();
+        held.decl.name.clone()
+    };
+    let first = write("Outer", "Inner");
+    let mut document = Document::default();
+    place(&mut document, outer, &first, &library);
+    document.sides.get_mut(&outer).unwrap().follows = true;
+
+    let mine = leaf("Inner, mine");
+    document.graphs.put_compound(inner, mine);
+    assert_eq!(standing(&document, outer, &first), SyncState::ChangedHere);
+    let Published { digests, .. } = publish(&document, inner, &first, &library).unwrap();
+    for (id, digest) in digests {
+        CompoundIntent::Synced {
+            id,
+            library: digest,
+        }
+        .commit(&mut document, &library, &mut Vec::new())
+        .unwrap();
+    }
+    let published = scan(dir.path());
+    assert_eq!(standing(&document, outer, &published), SyncState::InSync);
+    assert_eq!(follow(&mut document, &published, &library), 0);
+    // As a load does to the path of a file an archive bundles, so the held copy equals neither the
+    // library's nor what a place brings.
+    let untouched = document.untouched();
+    let held = document.graphs.graph_mut(GraphId::Compound(outer));
+    held.set_input_binding(
+        output,
+        Binding::Const(ConstValue::FsPath("/unpacked/out.tif".to_owned())),
+    );
+    document.settle(&untouched);
+    place(&mut document, outer, &published, &library);
+    assert_eq!(document.graphs.compounds().len(), 2);
+
+    let renamed = write("Outer 2", "Inner, mine");
+    assert_eq!(follow(&mut document, &renamed, &library), 1);
+    assert_eq!(name(&document, outer), "Outer 2");
+    assert_eq!(document.graphs.compounds().len(), 2);
+
+    document.sides.get_mut(&inner).unwrap().follows = true;
+    let both = write("Outer 2", "Inner 2");
+    assert_eq!(follow(&mut document, &both, &library), 2);
+    assert_eq!(name(&document, inner), "Inner 2");
+    assert_eq!(document.graphs.compounds().len(), 2);
+    for id in [outer, inner] {
+        assert_eq!(standing(&document, id, &both), SyncState::InSync);
+    }
+}
+
 /// An update is held to the bound an add is: a definition that would nest past it writes nothing
 /// and names why.
 #[test]
@@ -682,7 +763,7 @@ fn an_update_past_a_bound_is_refused_whole() {
     let _ = fixture.add_instance(ids[0]);
     let before = fixture.document.clone();
     let mut open = OpenDocument::over(fixture.document);
-    let digest = LibraryDigest::of(&before.graphs, ids[7]);
+    let digest = DefinitionDigest::of(&before.graphs, ids[7]);
     let update = {
         let mut compound = Compound::new("level 8, moved", Interface::default());
         compound.graph.add(Node::instance(ids[8]));
@@ -711,7 +792,7 @@ fn an_update_past_a_bound_is_refused_whole() {
     );
 }
 
-fn carry(id: CompoundId, compound: Compound, library: LibraryDigest) -> Carried {
+fn carry(id: CompoundId, compound: Compound, library: DefinitionDigest) -> Carried {
     Carried {
         id,
         view: GraphView::new(&compound.graph),
@@ -991,7 +1072,8 @@ fn a_publish_asks_about_each_nested_compound_it_overwrites() {
         .commit(&mut document, &library, &mut Vec::new())
         .unwrap();
     assert_eq!(standing(&document, inner, &moved), SyncState::InSync);
-    assert_eq!(standing(&document, outer, &moved), SyncState::ChangedInBoth);
+    assert_eq!(standing(&document, outer, &moved), SyncState::ChangedHere);
+    assert_eq!(standing(&document, outer, &both), SyncState::ChangedInBoth);
     assert!(overwritten(&document, &moved).is_empty());
     assert_eq!(overwritten(&document, &both), ["Outer 2"]);
 }
@@ -1048,7 +1130,7 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
         assert_eq!(
             digests,
             [outer, inner]
-                .map(|id| (id, LibraryDigest::of(&written.graphs, id)))
+                .map(|id| (id, DefinitionDigest::of(&written.graphs, id)))
                 .into(),
             "{name}"
         );
@@ -1063,11 +1145,7 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
             CompoundIntent::Synced { id, library }
                 .commit(&mut marked, &Library::default(), &mut Vec::new())
                 .unwrap();
-            let state = SyncState::of(
-                marked.sides[&id].synced,
-                marked.graphs.digest(id),
-                library.whole,
-            );
+            let state = SyncState::of(&marked, id, &written.graphs);
             assert_eq!(state, SyncState::InSync);
         }
         fs::remove_file(&path).unwrap();

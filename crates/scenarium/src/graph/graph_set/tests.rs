@@ -1488,6 +1488,12 @@ fn a_digest_names_the_definition_and_not_its_ids() {
     assert_eq!(one.digest(s(1)), two.digest(s(7)));
     assert_eq!(one.digest(s(2)), two.digest(s(8)));
 
+    assert_eq!(
+        one.digests(s(1)),
+        [(s(2), one.digest(s(2))), (s(1), one.digest(s(1)))]
+    );
+    assert_eq!(one.digests(s(3)), []);
+
     let mut renamed = build(s(1), s(2), false, "inner");
     renamed
         .graph_mut(GraphId::Compound(s(1)))

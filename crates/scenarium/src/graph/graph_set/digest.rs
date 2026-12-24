@@ -22,7 +22,6 @@ use serde::{Deserialize, Serialize};
 
 use common::SerdeFormat;
 
-use crate::graph::dfs;
 use crate::graph::graph_set::GraphSet;
 use crate::graph::node::{Node, NodeKind};
 use crate::identity::CompoundId;
@@ -37,21 +36,24 @@ impl GraphSet {
     /// # Panics
     /// If this set holds no compound `id`.
     pub fn digest(&self, id: CompoundId) -> CompoundDigest {
-        assert!(
-            self.compound(id).is_some(),
-            "a digested compound is in the set"
-        );
-        // Each compound after every one it places, so a compound placed many times is digested
-        // once.
-        let walk = dfs::back_edges([id], |owner, next| {
-            next.extend(self.placed_compounds(owner).map(|placed| ((), placed)));
-        });
-        let mut known = HashMap::with_capacity(walk.post_order.len());
-        for compound in walk.post_order {
-            let digest = self.digest_of(compound, &known);
-            known.insert(compound, digest);
-        }
-        known[&id]
+        let digests = self.digests(id);
+        let &(_, digest) = digests.last().expect("a digested compound is in the set");
+        digest
+    }
+
+    /// The digest of compound `id` and of each it places, in the order of
+    /// [`Self::placed_first`], in one walk; none if this set holds no compound `id`.
+    pub fn digests(&self, id: CompoundId) -> Vec<(CompoundId, CompoundDigest)> {
+        let placed = self.placed_first(id);
+        let mut known = HashMap::with_capacity(placed.len());
+        placed
+            .into_iter()
+            .map(|placed| {
+                let digest = self.digest_of(placed, &known);
+                known.insert(placed, digest);
+                (placed, digest)
+            })
+            .collect()
     }
 
     /// The digest of compound `id`'s definition apart from those of the compounds it places; see

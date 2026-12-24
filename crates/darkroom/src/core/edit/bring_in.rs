@@ -27,7 +27,7 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
-use crate::core::document::sync_state::{LibraryDigest, SyncState};
+use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::edit::compound_intent::NewCompound;
 
 /// A definition from another file, under the id that file held it under, with its view.
@@ -37,7 +37,7 @@ pub(crate) struct Carried {
     pub(crate) compound: Compound,
     pub(crate) view: GraphView,
     /// The digest of the library definition it is; `None` for one from a clip.
-    pub(crate) library: Option<LibraryDigest>,
+    pub(crate) library: Option<DefinitionDigest>,
     pub(crate) locked: bool,
 }
 
@@ -48,6 +48,8 @@ pub(crate) struct Entered {
     /// Each after those it places.
     definitions: Vec<Carried>,
     digests: HashMap<CompoundId, CompoundDigest>,
+    /// The definitions as their file held them, which a held copy's last share is read against.
+    theirs: GraphSet,
     type_names: TypeNames,
 }
 
@@ -60,6 +62,7 @@ impl Entered {
         for definition in &carried {
             set.insert_compound(definition.id, definition.compound.clone());
         }
+        let theirs = set.clone();
         for (graph, repairs) in set.reconcile(library, manifest).repairs {
             for repair in repairs {
                 tracing::info!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
@@ -86,6 +89,7 @@ impl Entered {
                 .map(|definition| (definition.id, set.digest(definition.id)))
                 .collect(),
             definitions: carried,
+            theirs,
             type_names: manifest.types().clone(),
         }
     }
@@ -107,6 +111,7 @@ impl Entered {
         let Self {
             definitions,
             digests,
+            theirs,
             type_names,
         } = self;
         let mut placed: HashSet<CompoundId> = roots.into_iter().collect();
@@ -120,7 +125,7 @@ impl Entered {
             }
             if document.graphs.compound(id).is_none() {
                 ids.insert(id, id);
-            } else if is_held(document, &definition, digests[&id]) {
+            } else if is_held(document, &definition, digests[&id], &theirs) {
                 continue;
             } else {
                 ids.insert(id, CompoundId::unique());
@@ -165,14 +170,16 @@ impl Entered {
 }
 
 /// Whether the compound `document` holds under `entering`'s id is that definition, of digest
-/// `entered`: equal to it, or a copy of the same library definition nobody edited since.
-fn is_held(document: &Document, entering: &Carried, entered: CompoundDigest) -> bool {
-    let held = document.graphs.digest(entering.id);
-    held == entered
-        || entering.library.is_some_and(|library| {
-            let synced = document.sides[&entering.id].synced;
-            SyncState::of(synced, held, library.whole) == SyncState::InSync
-        })
+/// `entered`: equal to it, or a copy in sync with the library definition it is, as `theirs` holds it.
+fn is_held(
+    document: &Document,
+    entering: &Carried,
+    entered: CompoundDigest,
+    theirs: &GraphSet,
+) -> bool {
+    document.graphs.digest(entering.id) == entered
+        || (entering.library.is_some()
+            && SyncState::of(document, entering.id, theirs) == SyncState::InSync)
 }
 
 /// What an [`Entered::bring_into`] adds, in an order whose insertions each hold, and the id each

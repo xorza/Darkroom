@@ -31,7 +31,7 @@ use thiserror::Error;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::load_report::LoadReport;
-use crate::core::document::sync_state::{LibraryDigest, SyncState, Synced};
+use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Loaded, Replace, SaveReport};
@@ -49,7 +49,7 @@ pub(crate) struct Publish<'a> {
 #[derive(Debug)]
 pub(crate) struct Published {
     /// Each compound written, `id` and what it places, with the digest the next scan reads for it.
-    pub(crate) digests: BTreeMap<CompoundId, LibraryDigest>,
+    pub(crate) digests: BTreeMap<CompoundId, DefinitionDigest>,
     pub(crate) report: SaveReport,
 }
 
@@ -90,15 +90,11 @@ pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Documen
         .into_iter()
         .filter_map(|placed| {
             let name = &scanned.graphs.compound(placed)?.decl.name;
-            let synced = document.sides[&placed].synced;
-            let local = document.graphs.digest(placed);
-            match SyncState::of(synced, local, scanned.graphs.digest(placed)) {
-                SyncState::InSync | SyncState::ChangedHere => return None,
-                SyncState::UpdateAvailable | SyncState::ChangedInBoth => {}
-            }
-            let itself =
-                synced.is_none_or(|synced| scanned.graphs.own_digest(placed) != synced.library.own);
-            itself.then(|| name.clone())
+            let itself = document.sides[&placed]
+                .synced
+                .is_none_or(|synced| scanned.graphs.own_digest(placed) != synced.library.own);
+            let changed = SyncState::of(document, placed, &scanned.graphs).changed_there();
+            (itself && changed).then(|| name.clone())
         })
         .collect()
 }
@@ -132,14 +128,14 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
 
     let mut next = file.clone();
     document::read_back(&mut next, path)?;
-    let digests: BTreeMap<CompoundId, LibraryDigest> = document
+    let digests: BTreeMap<CompoundId, DefinitionDigest> = document
         .graphs
         .placed_first(id)
         .into_iter()
-        .map(|placed| (placed, LibraryDigest::of(&next.graphs, placed)))
+        .map(|placed| (placed, DefinitionDigest::of(&next.graphs, placed)))
         .collect();
     for (&placed, &library) in &digests {
-        let local = file.graphs.digest(placed);
+        let local = DefinitionDigest::of(&file.graphs, placed);
         let side = file.sides.get_mut(&placed).expect("the merge gave it one");
         side.synced = Some(Synced { library, local });
     }

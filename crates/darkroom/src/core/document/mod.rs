@@ -84,6 +84,7 @@ use crate::core::document::graph_view::GraphView;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport};
+use crate::core::document::sync_state::{DefinitionDigest, UntouchedDigests};
 use crate::core::document::tab_ref::{TabHome, TabRef};
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
@@ -634,32 +635,47 @@ impl Document {
         }
     }
 
-    /// The compounds that are as they last synced with the library. Taken before a change of form
-    /// that is no edit, for [`Self::settle`] after it.
-    pub(crate) fn untouched(&self) -> Vec<CompoundId> {
-        self.sides
-            .iter()
-            .filter_map(|(&id, side)| Some((id, side.synced?)))
-            .filter(|&(id, synced)| {
-                self.graphs.compound(id).is_some() && self.graphs.digest(id) == synced.local
-            })
-            .map(|(id, _)| id)
-            .collect()
+    /// What is as it last synced with the library. Taken before a change of form that is no edit,
+    /// for [`Self::settle`] after it.
+    pub(crate) fn untouched(&self) -> UntouchedDigests {
+        let mut untouched = UntouchedDigests::default();
+        for (&id, side) in &self.sides {
+            let Some(synced) = side.synced else {
+                continue;
+            };
+            if self.graphs.compound(id).is_none() {
+                continue;
+            }
+            let now = DefinitionDigest::of(&self.graphs, id);
+            if now.whole == synced.local.whole {
+                untouched.whole.push(id);
+            }
+            if now.own == synced.local.own {
+                untouched.own.push(id);
+            }
+        }
+        untouched
     }
 
-    /// Take each of `ids` as it now stands for what it last synced.
-    pub(crate) fn settle(&mut self, ids: &[CompoundId]) {
-        for &id in ids {
-            let local = self.graphs.digest(id);
-            let side = self
-                .sides
-                .get_mut(&id)
-                .expect("an untouched compound has a side");
-            side.synced
-                .as_mut()
-                .expect("an untouched compound has synced")
-                .local = local;
+    /// Take each digest `untouched` names as it now stands for what its compound last synced.
+    pub(crate) fn settle(&mut self, untouched: &UntouchedDigests) {
+        for &id in &untouched.whole {
+            let whole = self.graphs.digest(id);
+            self.last_local(id).whole = whole;
         }
+        for &id in &untouched.own {
+            let own = self.graphs.own_digest(id);
+            self.last_local(id).own = own;
+        }
+    }
+
+    fn last_local(&mut self, id: CompoundId) -> &mut DefinitionDigest {
+        let side = self
+            .sides
+            .get_mut(&id)
+            .expect("an untouched compound has a side");
+        let synced = side.synced.as_mut();
+        &mut synced.expect("an untouched compound has synced").local
     }
 
     /// Check what [`Self::reconcile`] establishes that needs no library. A debug check: a

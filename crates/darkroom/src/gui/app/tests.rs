@@ -1277,7 +1277,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     use palantir::Harness;
     use scenarium::{DataType, GraphSet, InputDecl, InputPort, Numbered, PortId, Ports};
 
-    use crate::core::document::sync_state::{LibraryDigest, Synced};
+    use crate::core::document::sync_state::{DefinitionDigest, Synced};
 
     let dir = TempDir::new("darkroom-follow-on-open");
     let folder = dir.join("library");
@@ -1313,11 +1313,11 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     let following = |held: &Compound, amount: Option<i64>| {
         let mut document = Document::default();
         insert_compound(&mut document, compound, held.clone());
-        let synced = digest(&document.graphs);
+        let synced = DefinitionDigest::of(&document.graphs, compound);
         let side = document.sides.get_mut(&compound).unwrap();
         side.follows = true;
         side.synced = Some(Synced {
-            library: LibraryDigest::of(&document.graphs, compound),
+            library: synced,
             local: synced,
         });
         let node = document.graphs.main_mut().add(Node::instance(compound));
@@ -1394,8 +1394,8 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     assert_eq!(
         document.sides[&compound].synced,
         Some(Synced {
-            library: LibraryDigest::of(&document.graphs, compound),
-            local: digest(&document.graphs),
+            library: DefinitionDigest::of(&document.graphs, compound),
+            local: DefinitionDigest::of(&document.graphs, compound),
         })
     );
 }

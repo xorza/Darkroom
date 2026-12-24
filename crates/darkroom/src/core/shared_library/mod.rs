@@ -40,7 +40,7 @@ use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::graph_view::GraphView;
-use crate::core::document::sync_state::{LibraryDigest, SyncState};
+use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::compound_intent::Update;
 use crate::core::io::document;
@@ -223,16 +223,23 @@ impl SharedLibrary {
     }
 
     /// The update of each compound of `document` that follows the library and whose library copy
-    /// moved while it stayed as it last synced, in compound-id order: what a scan brings a
-    /// follower.
+    /// moved while it stayed as it last synced: what a scan brings a follower. Each comes after those
+    /// it places, so it finds them updated and brings in no second copy.
     pub(crate) fn follower_updates(&self, document: &Document) -> Vec<Update> {
-        document
-            .sides
-            .iter()
-            .filter(|(_, side)| side.follows)
-            .filter_map(|(&id, side)| {
+        let follows = |id: &CompoundId| document.sides[id].follows;
+        let mut followers = Vec::new();
+        for &id in document.sides.keys().filter(|&id| follows(id)) {
+            for placed in document.graphs.placed_first(id) {
+                if follows(&placed) && !followers.contains(&placed) {
+                    followers.push(placed);
+                }
+            }
+        }
+        followers
+            .into_iter()
+            .filter_map(|id| {
                 let entry = self.entry(id)?;
-                let state = SyncState::of(side.synced, document.graphs.digest(id), entry.digest);
+                let state = SyncState::of(document, id, &self.document(entry).graphs);
                 (state == SyncState::UpdateAvailable).then(|| self.update(entry))
             })
             .collect()
@@ -266,7 +273,7 @@ impl SharedLibrary {
                     id,
                     compound,
                     view,
-                    library: Some(LibraryDigest::of(&document.graphs, id)),
+                    library: Some(DefinitionDigest::of(&document.graphs, id)),
                     locked: side.is_some_and(|side| side.locked),
                 }
             })

@@ -39,7 +39,7 @@ use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
-use crate::core::document::sync_state::{LibraryDigest, SyncState};
+use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::compound_intent::CompoundIntent;
@@ -173,13 +173,10 @@ impl PaneHeader {
             return cache.state;
         }
         let document = graph_ctx.document();
-        let state = graph_ctx.shared().entry(compound).map(|entry| {
-            SyncState::of(
-                document.sides[&compound].synced,
-                document.graphs.digest(compound),
-                entry.digest,
-            )
-        });
+        let shared = graph_ctx.shared();
+        let state = shared
+            .entry(compound)
+            .map(|entry| SyncState::of(document, compound, &shared.document(entry).graphs));
         self.sync = Some(SyncCache {
             compound,
             content,
@@ -333,7 +330,7 @@ impl PaneHeader {
                         // read changed in both at the library's next change.
                         CompoundIntent::Synced {
                             id: compound,
-                            library: LibraryDigest::of(&shared.document(entry).graphs, compound),
+                            library: DefinitionDigest::of(&shared.document(entry).graphs, compound),
                         }
                     });
                 }
@@ -635,7 +632,7 @@ mod tests {
 
     use crate::core::document::Document;
     use crate::core::document::internals::{DocumentFixture, insert_compound};
-    use crate::core::document::sync_state::{LibraryDigest, Synced};
+    use crate::core::document::sync_state::{DefinitionDigest, Synced};
     use crate::gui::pane::graph_ui::pane_header::{Crumb, CrumbTarget, for_each_crumb};
     use crate::gui::theme::Theme;
 
@@ -951,8 +948,7 @@ mod tests {
         assert!(chip(&h, "publish").is_none(), "in sync");
         // Level by equality alone, as a pasted copy is, it starts to follow from the library's
         // definition of now, so the library's next change is an update to it.
-        let digest = document.graphs.digest(compound);
-        let library = LibraryDigest::of(&document.graphs, compound);
+        let digest = DefinitionDigest::of(&document.graphs, compound);
         let sides = &mut h.session.open.document_mut().sides;
         sides.get_mut(&compound).unwrap().synced = None;
         press(&mut h, "follow");
@@ -961,7 +957,7 @@ mod tests {
         assert_eq!(
             side.synced,
             Some(Synced {
-                library,
+                library: digest,
                 local: digest,
             })
         );

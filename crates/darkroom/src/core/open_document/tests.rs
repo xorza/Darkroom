@@ -865,7 +865,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
 fn the_sample_project_opens_clean() {
     use lens::MlModelPaths;
 
-    use crate::core::document::sync_state::{LibraryDigest, Synced};
+    use crate::core::document::sync_state::{DefinitionDigest, Synced};
     use crate::core::runtime_library::RuntimeLibrary;
     use crate::core::shared_library;
 
@@ -881,8 +881,8 @@ fn the_sample_project_opens_clean() {
         if let Some(synced) = side.synced {
             let theirs = shared.document(shared.entry(id).unwrap());
             let held = Synced {
-                library: LibraryDigest::of(&theirs.graphs, id),
-                local: open.document.graphs.digest(id),
+                library: DefinitionDigest::of(&theirs.graphs, id),
+                local: DefinitionDigest::of(&open.document.graphs, id),
             };
             assert_eq!(synced, held, "{id:?}");
             shares += 1;
