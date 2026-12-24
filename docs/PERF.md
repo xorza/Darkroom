@@ -1,6 +1,9 @@
-# simd operations: performance journal
+# Performance journal
 
-Target: the `simd` crate and the kernels built on it, in imaginarium (convert, blend,
+The hosts and the noise floors hold for every section. The numbers and ideas of the simd work come
+first, then the [baselines of 2026-12-24](#baselines-2026-12-24).
+
+Target of the simd work: the `simd` crate and the kernels built on it, in imaginarium (convert, blend,
 contrast_brightness, affine_warp) and lumos (sum, convolution, threshold mask, median filter,
 centroid, background mesh, demosaic, wavelet, stretch, warp). Branch `perf-simd` from
 `3e68f1aa1`, against `master` (`dbfb50926`).
@@ -91,3 +94,95 @@ Final, tip `94dbf4eee` against master, time ratio min / median / max per group:
   `crates/simd/AGENTS.md`. Spiked: Apple laptop in cache 0.816 of base, below master; full frame 0.953.
 - **lumos's kernels.** Profiled on x86 (convolution, median filter, threshold mask): inlined into
   their loops, no call left out of line, at parity with master on both hosts. No idea left.
+
+## Baselines, 2026-12-24
+
+At `b3b534f15`, on the Mac unless a line names another host, criterion's middle estimate. A spike is
+a prototype timed and taken back out.
+
+- **An editor frame over a graph of 1,000 nodes and 1,998 wires, 10 nodes in view**, on the CPU
+  (`integration/editor_frame/large_graph`): `cached` 0.59 ms and `pan` 0.67 ms, where the 1280 × 720
+  pipeline document takes 0.12 and 0.14 ms. Two spikes, ABBA:
+  - A glyph's center derived from its node's place and its offset, with nothing stored for a node out
+    of view and no rule yet for a ghost wire's ends: 0.24 ms less in both cases.
+  - The cull asked before a node's declaration is resolved: 0.04 ms less in both cases, alone or on
+    top of the first.
+- **Pack Resources over 100 files of 50 MiB**: 4.1 s, and 3.9 s with every copy there already, all in
+  one frame. The files were in the page cache, so a cold disk takes longer.
+- **A save of a `.darkroomz` that bundles 20 FITS files of 50 MiB**, 16-bit noise that deflates to
+  59 %: 10.9 s, and 10.8 and 10.7 s for the two saves after it with nothing changed.
+- **Detection and registration of the dataset's first and last X-Trans lights**
+  (`cargo real-data register_two_lights -- --nocapture`, the precise ground preset): 2,090 and 2,362
+  stars, 1,447 matched pairs, and a final fit of 0.3551 px rms, 0.3454 px with the SIP correction.
+- **The noise estimate's share of a detection**: 3.7 ms for one 4096 × 4096 plane
+  (`noise/frame/mrs_estimate`), 99.8 ms for `integration/detect/typical`, which is one channel and
+  measures none this way. On a 24 MP RGB frame, spiked, the three channels take 8.6 of a detection's
+  113 ms, 7.6 %.
+- **RCD of a 24 MP mosaic**: 85.7 ms with no flags, 108.2 ms with 0.1 % of its photosites repaired
+  defects and 24 clipped (`rcd/rggb_flagged`). The scan for an unrepaired photosite run in parallel,
+  spiked: four ABBA pairs, 0.951 to 0.981 of the time, 3.4 % less over all, so not taken: 5 % was set
+  for it.
+- **Labeling**, `detection/labeling/frame`: 0.512 ms typical, 1.67 ms dense.
+- **Warp**, `integration/warp/lanczos3`: mono 87.5 ms, RGB 166.5 ms, mono flagged 123.9 ms, RGB with
+  SIP 179.5 ms.
+- **The final fit of a similarity with SIP** over 3,000 stars: 4.67 ms.
+- **`min_positive` in the `f32` clamp of contrast and blend**, where a plain `min` stands: three ABBA
+  rounds, NEON in cache. Contrast 0.834 of the time for each layout; blend 0.875 to 0.898 for normal,
+  add, subtract and multiply, 0.911 to 0.914 for screen, 0.942 to 0.945 for overlay. In µs, before
+  and after: contrast RGBA 2.13 and 1.77, blend normal RGBA 2.83 and 2.49.
+- **Tests over 1 s**, two runs of `cargo gate-test`, all in `lumos`, in seconds:
+
+  | Test | First | Second |
+  |---|---|---|
+  | `linear_lights_drizzle_after_their_stack` | 3.84 | 4.02 |
+  | `calibrated_lights_on_disk_…_around_a_named_reference` | 2.99 | 2.69 |
+  | `mosaic_lights_drizzle_by_color_after_their_stack` | 2.67 | 3.59 |
+  | `stars_of_one_color_keep_their_flux` | 2.54 | 1.22 |
+  | `a_flagged_pixel_reads_what_its_neighbours_interpolate` | 2.48 | 2.28 |
+  | `every_pixel_follows_the_rules` | 2.17 | 2.28 |
+  | `rendered_frames_register_to_the_transform_…` | 2.05 | 1.31 |
+  | `unrelated_skies_do_not_register` | 1.23 | 1.29 |
+  | `calibrated_lights_on_disk_…_around_the_found_reference` | 1.21 | 1.02 |
+  | `ram_and_streaming_tiers_produce_identical_stacks` | 1.11 | 1.14 |
+
+- **A star's core clipped in the 3 sharpest of 10 frames**, drizzled at scale 2 with the light
+  preset. Flux of the core against the same frames unclipped, by the FWHM and by how the seeing
+  spreads evenly over the set:
+
+  | FWHM | ±5 % | ±15 % | ±25 % |
+  |---|---|---|---|
+  | 2 px | −0.12 % | −0.55 % | −2.91 % |
+  | 3 px | −0.07 % | −0.19 % | +0.30 % |
+  | 4 px | −0.03 % | −0.15 % | −0.02 % |
+  | 6 px | −0.03 % | −0.25 % | −0.66 % |
+
+  Two spikes: the saturation flag written after the clip, for a kept sample alone (a), and with it the
+  flag read off the one stack pixel under the frame's, not off all the blot's taps (b).
+  - Neither changes a number of the table, as the clip cuts none of these cores.
+  - A trail of 48 clipped, flagged pixels in one frame of ten: today none is left out and a cell is
+    off by 14.9; with (a) all 48 are, and the worst cell is off by 0.0017. (b) adds nothing.
+  - Three frames sharper than the other seven, which agree within 2 %, at 4 px: (a) again changes no
+    flux. (b) moves the core, without and with the rejection of outliers: by −0.14 and −0.16 % at
+    15 % sharper, −4.0 and −9.9 % at 30 %. With the rejection that is nearer to the unclipped
+    frames, +0.2 % where it was +11.1 %, as the rejection cuts most of those cores there too, 2,388
+    pixels of them: the flag keeps flux the rejection would lose.
+- **Ten X-Trans lights stacked with each detection preset**, in a test build. The master's stars are
+  found by one detector for all:
+
+  | Preset | Stars a light | Pairs | rms, px | Master's stars | Their FWHM, px | Time, s |
+  |---|---|---|---|---|---|---|
+  | Default | 4,833 | 3,842 | 0.3624 | 13,271 | 2.174 | 28.8 |
+  | Wide field | 4,832 | 3,843 | 0.3633 | 13,532 | 2.178 | 29.3 |
+  | High resolution | 2,856 | 2,242 | 0.3362 | 13,350 | 2.177 | 33.6 |
+  | Crowded field | 5,604 | 4,359 | 0.3660 | 13,605 | 2.178 | 36.2 |
+  | Precise ground | 2,451 | 1,965 | 0.3658 | 12,704 | 2.201 | 40.6 |
+
+- **The load of an uncompressed 12 MP, 12-bit DNG with LibRaw's pixel store zeroed**
+  (`LIBRAW_CALLOC_RAWSTORE`), alternating rounds of 150 to 200 loads, medians: Mac 43.2 to 43.6 ms as
+  it is and 43.2 to 43.9 ms zeroed; x86 63.2 to 63.8 ms and 64.4 to 65.1 ms, 2 % more.
+- **A folder watch that hears its own reads**: on Linux, a copy of the library scanner's loop over
+  `notify` 9.0.1, its files read and not parsed, on a folder of two documents nobody touched, starts
+  3,533 scans in 60 s, one a frame at 60 Hz, and reads 397 MB. Every event is an open.
+- **A sync on a network share, macOS**: on a WebDAV mount `F_FULLFSYNC` fails with `ENOTTY` (25) for a
+  file and for a folder, and plain `fsync` succeeds for both. No SMB share was measured, and no macOS
+  before 13.4 was at hand to start the packaged app on.

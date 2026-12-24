@@ -26,6 +26,9 @@
 //! - **`typing`**, CPU alone: a key and a Backspace in turn in a text const, which a record reads,
 //!   so each frame records twice.
 //!
+//! `cached` and `pan` run on a second document too, on the CPU: [`Scene::Large`], a graph of 1,000
+//! nodes with 10 of them on screen, which times what a frame pays for the nodes out of view.
+//!
 //! A scenario changes the editor as production does: the camera and the drag are one held
 //! gesture of edit intents through `Session::apply_edit`, whose relayout the frame takes.
 
@@ -47,9 +50,13 @@ use palantir::{
     App, ColorScheme, Harness, HarnessDepth, Key, PointerButton, RecordPass, Ui, WindowToken,
 };
 use palantir::{FramePaint, ImageDownsample, OffscreenHost};
-use scenarium::{DynamicValue, GraphId, NodeId, ProgramId};
+use scenarium::{
+    Binding, DynamicValue, Graph, GraphId, GraphSet, InputPort, Library, NodeId, OutputPort,
+    PortId, ProgramId,
+};
 
 use crate::core::document::Document;
+use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
@@ -89,6 +96,38 @@ const FULL_IMAGE_WAIT: Duration = Duration::from_secs(60);
 const BARE_CANVAS: Vec2 = Vec2::new(80.0, 20.0);
 const TEXT_CONST: &str = "frameNo_";
 const SETTLE_FRAMES: u32 = 4;
+/// The large graph's grid and the distance between two of its nodes: past a node's own size, so five columns and two rows of it fill the canvas.
+const LARGE_COLUMNS: usize = 40;
+const LARGE_ROWS: usize = 25;
+const LARGE_PITCH: Vec2 = Vec2::new(300.0, 340.0);
+/// How far inside the canvas's corner the camera puts the middle node.
+const LARGE_MARGIN: f32 = 20.0;
+
+/// The document a case opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scene {
+    /// `bench.darkroom`, every node of it near the camera.
+    Pipeline,
+    /// [`LARGE_COLUMNS`] by [`LARGE_ROWS`] blends, each of the node before it and the one above it,
+    /// the first row of the first node, with the camera on the middle of the grid.
+    Large,
+}
+
+impl Scene {
+    const fn scenarios(self) -> &'static [Scenario] {
+        match self {
+            Self::Pipeline => &Scenario::ALL,
+            Self::Large => &[Scenario::Cached, Scenario::Pan],
+        }
+    }
+
+    const fn group(self) -> &'static str {
+        match self {
+            Self::Pipeline => "editor_frame",
+            Self::Large => "editor_frame/large_graph",
+        }
+    }
+}
 
 /// What changes between two frames of a scenario.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,11 +180,16 @@ struct Editor {
     shared: SharedLibrary,
     preferences: Preferences,
     requests: Requests,
-    previews: Vec<ProgramId>,
     /// The camera the document was saved with, which the `pan` and `zoom` scenarios move from.
     camera: Viewport,
-    /// What the `drag` scenario moves, from where it starts.
-    dragged: Rc<[DragStart]>,
+    /// What [`Scene::Pipeline`] alone has.
+    pipeline: Option<Pipeline>,
+}
+
+/// What the scenarios of [`Scene::Pipeline`] change in it.
+#[derive(Debug)]
+struct Pipeline {
+    previews: Vec<ProgramId>,
     /// Whether a viewer's ask for a full image reaches the converter, as it does in production.
     /// Off once the viewer holds one: the `preview` scenario publishes faster than a conversion
     /// runs, so it times what the viewer shows until its next one lands.
@@ -153,53 +197,104 @@ struct Editor {
     /// The two images the `preview` scenario lands in turn, converted up front as the converter's
     /// thread does in production, so a frame times the landing alone.
     converted: [Card; 2],
+    /// What the `drag` scenario moves, from where it starts.
+    dragged: Rc<[DragStart]>,
 }
 
 impl Editor {
-    fn new() -> Self {
-        let runtime = RuntimeLibrary::new(&MlModelPaths::default());
-        let open = open_document(&runtime);
-        let document = open.document();
-        let previews = preview_nodes(document);
-        let camera = document.main_view.viewport;
-        let dragged = Rc::new([DragStart {
-            item: ItemId::Node(DRAGGED),
-            pos: document.main_view.node_placements[&DRAGGED].pos,
-        }]);
+    fn new(scene: Scene) -> Self {
+        let library = RuntimeLibrary::new(&MlModelPaths::default());
+        match scene {
+            Scene::Pipeline => Self::pipeline(library),
+            Scene::Large => {
+                let open = OpenDocument::over(large_graph(library.cur()));
+                Self::over(open, library)
+            }
+        }
+    }
 
-        let mut session = Session::new(open);
-        let mut requests = Requests::default();
+    fn pipeline(library: RuntimeLibrary) -> Self {
+        let open = open_document(&library);
+        let document = open.document();
+        let pipeline = Pipeline {
+            previews: preview_nodes(document),
+            converts_full: true,
+            converted: [0.2, 0.4]
+                .map(|level| preview_converter::internals::convert_here(stacked_frame(level))),
+            dragged: Rc::new([DragStart {
+                item: ItemId::Node(DRAGGED),
+                pos: document.main_view.node_placements[&DRAGGED].pos,
+            }]),
+        };
+        let mut editor = Self::over(open, library);
+        editor.pipeline = Some(pipeline);
         // The viewer follows the published node, as a press on its card makes it.
-        session.apply_edits(
+        editor.session.apply_edits(
             [DocumentRequest::ShowPreview(ProgramId::from(PUBLISHED))],
-            runtime.cur(),
-            &mut requests,
+            editor.library.cur(),
+            &mut editor.requests,
         );
+        editor
+    }
+
+    fn over(open: OpenDocument, library: RuntimeLibrary) -> Self {
+        let camera = open.document().main_view.viewport;
         Self {
-            session,
-            library: runtime,
+            session: Session::new(open),
+            library,
             theme: Theme::new(ColorScheme::Dark),
             run_state: RunState::new(wake::internals::noop()),
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
-            requests,
-            previews,
+            requests: Requests::default(),
             camera,
-            dragged,
-            converts_full: true,
-            converted: [0.2, 0.4]
-                .map(|level| preview_converter::internals::convert_here(stacked_frame(level))),
+            pipeline: None,
         }
     }
 
     /// Land an image on every preview node, as a finished run does.
     fn publish_previews(&mut self, ui: &Ui) {
-        for (idx, node) in self.previews.iter().enumerate() {
-            let card = self.converted[idx % 2].clone();
+        let Some(pipeline) = &self.pipeline else {
+            return;
+        };
+        for (idx, node) in pipeline.previews.iter().enumerate() {
+            let card = pipeline.converted[idx % 2].clone();
             self.run_state
                 .previews_mut()
                 .land_converted(ui, *node, card);
         }
+    }
+
+    fn converts_full(&self) -> bool {
+        self.pipeline
+            .as_ref()
+            .is_some_and(|pipeline| pipeline.converts_full)
+    }
+
+    /// Run `step` until the viewer holds its full image, then stop converting.
+    fn land_viewer(&mut self, mut step: impl FnMut(&mut Self)) {
+        let asked = Instant::now();
+        while !self
+            .run_state
+            .previews()
+            .full_landed(ProgramId::from(PUBLISHED))
+        {
+            assert!(
+                asked.elapsed() < FULL_IMAGE_WAIT,
+                "the viewer's image lands"
+            );
+            step(self);
+        }
+        self.pipeline
+            .as_mut()
+            .expect("the pipeline alone has a viewer")
+            .converts_full = false;
+        self.session
+            .main_window
+            .image_viewers
+            .get_mut(&ViewTarget::Active)
+            .expect("the viewer follows the published node")
+            .set_downsample(ImageDownsample::Single);
     }
 
     fn advance(&mut self, scenario: Scenario, ui: &Ui, n: u32) {
@@ -209,9 +304,10 @@ impl Editor {
         let intent = match scenario {
             Scenario::Cached | Scenario::Click | Scenario::Typing => return,
             // Its publishes would replace the image the viewer is waiting for.
-            Scenario::Preview if self.converts_full => return,
+            Scenario::Preview if self.converts_full() => return,
             Scenario::Preview => {
-                let card = self.converted[(n % 2) as usize].clone();
+                let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
+                let card = pipeline.converted[(n % 2) as usize].clone();
                 self.run_state
                     .previews_mut()
                     .land_converted(ui, ProgramId::from(PUBLISHED), card);
@@ -229,11 +325,14 @@ impl Editor {
                 }
                 GraphIntent::SetViewport { to }
             }
-            Scenario::Drag => GraphIntent::MoveSelection {
-                gesture,
-                members: Rc::clone(&self.dragged),
-                offset: Vec2::new(if n.is_multiple_of(2) { 1.0 } else { 0.0 }, 0.0),
-            },
+            Scenario::Drag => {
+                let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
+                GraphIntent::MoveSelection {
+                    gesture,
+                    members: Rc::clone(&pipeline.dragged),
+                    offset: Vec2::new(if n.is_multiple_of(2) { 1.0 } else { 0.0 }, 0.0),
+                }
+            }
         };
         self.session.apply_edit(
             GraphId::Main,
@@ -252,7 +351,7 @@ impl Editor {
             else {
                 panic!("a frame with no input raises only a viewer's ask: {command:?}");
             };
-            if self.converts_full {
+            if self.converts_full() {
                 self.run_state
                     .previews_mut()
                     .convert_full(program_id, max_dim);
@@ -321,6 +420,38 @@ fn open_document(library: &RuntimeLibrary) -> OpenDocument {
     open
 }
 
+/// [`Scene::Large`]'s document, laid out row by row.
+fn large_graph(library: &Library) -> Document {
+    let blend = library.by_name("Blend").expect("the library blends");
+    let mut graph = Graph::default();
+    let nodes: Vec<NodeId> = (0..LARGE_COLUMNS * LARGE_ROWS)
+        .map(|_| graph.add_func_node(blend))
+        .collect();
+    for (idx, &node) in nodes.iter().enumerate().skip(1) {
+        for (port, from) in [(1, idx - 1), (2, idx.saturating_sub(LARGE_COLUMNS))] {
+            graph.set_input_binding(
+                InputPort::new(node, PortId::new(port)),
+                Binding::Wire(OutputPort::new(nodes[from], PortId::new(1))),
+            );
+        }
+    }
+    let mut document = Document::from(GraphSet::from(graph));
+    let place = |idx: usize| {
+        LARGE_PITCH * Vec2::new((idx % LARGE_COLUMNS) as f32, (idx / LARGE_COLUMNS) as f32)
+    };
+    document.main_view.node_placements = nodes
+        .iter()
+        .enumerate()
+        .map(|(idx, &node)| {
+            let pos = place(idx);
+            (node, NodePlacement { pos, z: 0 })
+        })
+        .collect();
+    let middle = LARGE_ROWS / 2 * LARGE_COLUMNS + LARGE_COLUMNS / 2;
+    document.main_view.viewport.pan = Vec2::splat(LARGE_MARGIN) - place(middle);
+    document
+}
+
 fn preview_nodes(document: &Document) -> Vec<ProgramId> {
     document
         .graphs
@@ -373,6 +504,7 @@ fn play_input(scenario: Scenario, frontend: &mut Harness, n: u32) {
 /// One editor-frame case: the document in `scenario`, painted on `backend`.
 #[derive(Debug, Clone, Copy)]
 struct FrameCase {
+    scene: Scene,
     scenario: Scenario,
     backend: Backend,
 }
@@ -384,36 +516,25 @@ impl FrameCase {
     where
         F: FnMut(&mut Editor, u32) -> FramePaint,
     {
-        let Self { scenario, backend } = self;
+        let Self {
+            scene,
+            scenario,
+            backend,
+        } = self;
         group.bench_function(backend.case(scenario.label()), |b| {
             let mut frame = build();
-            let mut editor = Editor::new();
+            let mut editor = Editor::new(scene);
             let mut n = 0u32;
             let mut step = |editor: &mut Editor| {
                 let paint = frame(editor, n);
                 n = n.wrapping_add(1);
                 paint
             };
-            let asked = Instant::now();
-            while !editor
-                .run_state
-                .previews()
-                .full_landed(ProgramId::from(PUBLISHED))
-            {
-                assert!(
-                    asked.elapsed() < FULL_IMAGE_WAIT,
-                    "the viewer's image lands"
-                );
-                step(&mut editor);
+            if editor.pipeline.is_some() {
+                editor.land_viewer(|editor| {
+                    step(editor);
+                });
             }
-            editor.converts_full = false;
-            editor
-                .session
-                .main_window
-                .image_viewers
-                .get_mut(&ViewTarget::Active)
-                .expect("the viewer follows the published node")
-                .set_downsample(ImageDownsample::Single);
             for _ in 0..SETTLE_FRAMES {
                 step(&mut editor);
             }
@@ -433,15 +554,25 @@ impl FrameCase {
     }
 }
 
-/// `integration/editor_frame/<backend>/<scenario>`: one whole editor frame of the document.
+/// `integration/editor_frame/<backend>/<scenario>`: one whole editor frame of the document, and
+/// under `editor_frame/large_graph` one of the large graph.
 pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
-    let mut group = Kind::Integration.group(c, "editor_frame", Scale::Frame);
+    frames(c, backends, Scene::Pipeline);
+    frames(c, backends, Scene::Large);
+}
+
+fn frames(c: &mut Criterion, backends: &Backends, scene: Scene) {
+    let mut group = Kind::Integration.group(c, scene.group(), Scale::Frame);
     for backend in backends.all() {
-        for scenario in Scenario::ALL {
-            if scenario.plays_input() && backend != Backend::Cpu {
+        for &scenario in scene.scenarios() {
+            if backend != Backend::Cpu && (scene == Scene::Large || scenario.plays_input()) {
                 continue;
             }
-            let case = FrameCase { scenario, backend };
+            let case = FrameCase {
+                scene,
+                scenario,
+                backend,
+            };
             match backend {
                 Backend::Cpu => case.measure(&mut group, || {
                     let mut frontend = Harness::builder(BENCH_SURFACE)
@@ -500,11 +631,13 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use lens::MlModelPaths;
-    use scenarium::ProgramId;
+    use palantir::Harness;
+    use palantir::bench::scene::{BENCH_DPR, BENCH_SURFACE};
+    use scenarium::{Binding, GraphId, ProgramId};
 
     use crate::core::runtime_library::RuntimeLibrary;
     use crate::gui::app::session::bench::{
-        DOCUMENT, DRAGGED, PUBLISHED, open_document, preview_nodes,
+        DOCUMENT, DRAGGED, Editor, PUBLISHED, SETTLE_FRAMES, Scene, open_document, preview_nodes,
     };
 
     /// The document opens with nothing to repair, and still holds what the cases move: 4 preview
@@ -528,5 +661,35 @@ mod tests {
         for path in &paths {
             assert!(path.starts_with(folder), "{}", path.display());
         }
+    }
+
+    /// The large graph is 1,000 nodes and 2 · 999 wires, and the camera shows five columns and two
+    /// rows of them. The column left of them is recorded too, inside the cull's margin, with nothing
+    /// of it in view.
+    #[test]
+    fn the_large_graph_shows_ten_of_its_thousand_nodes() {
+        let mut editor = Editor::new(Scene::Large);
+        let mut frontend = Harness::builder(BENCH_SURFACE)
+            .system_scale(BENCH_DPR)
+            .build();
+        for _ in 0..SETTLE_FRAMES {
+            frontend.frame_app(&mut editor);
+        }
+
+        let graph = editor.session.open.document().graphs.main();
+        assert_eq!(graph.iter().count(), 1000);
+        let wires = graph
+            .wiring()
+            .bindings()
+            .filter(|(_, binding)| matches!(binding, Binding::Wire(_)))
+            .count();
+        assert_eq!(wires, 1998);
+        let geometry = editor.session.main_window.graph_panes[&GraphId::Main].geometry();
+        let shown = graph
+            .iter()
+            .filter_map(|node| geometry.node_screen_rect(node.node_id))
+            .filter(|rect| rect.size.w > 0.0)
+            .count();
+        assert_eq!(shown, 10);
     }
 }

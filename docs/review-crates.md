@@ -4,13 +4,14 @@ Every crate of the workspace, at `8769c877c`: about 310,000 lines, tests include
 read only where a crate depends on them. The review was reading and hand traces, with some arithmetic
 replayed in Python, and one run of the test suite for its timings: 2,899 passed, none failed, 10 are
 ignored, and eight tests take over 1 s, all in `lumos`. No bug below was reproduced in the running
-app. So an expected value is derived by hand, and what only a run can settle is the first batch of
-the plan.
+app. So an expected value is derived by hand, and what only a run could settle was
+batch 1, measured since: its numbers are in `docs/PERF.md`, "Baselines, 2026-12-24", and the items they
+decide say so.
 
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 21 batches, 291 items
+- [Part 2: Plan](#part-2-plan): 20 batches, 279 items
 
 # Part 1: Proposal
 
@@ -1998,48 +1999,6 @@ it. Whoever addresses an item deletes it.
   sample document is written anew once, with DED6, SCG-3 and XDU-6.
 - **A line number is where the code stood at `8769c877c`**; a batch before may have moved it.
 
-## Batch 1: Measure first
-
-Files: `docs/PERF.md`, and a test or bench where an item adds one.
-
-Each run settles a point that reading alone cannot. Run one bench at a time, with no build beside it. The results go to `docs/PERF.md`, and the item named is then done, changed or dropped.
-
-- [ ] **M1: A canvas of 1,000 nodes.** *measurement*
-  - **Run:** Add the document of 1,000 nodes and 2,000 wires to the session bench, 10 nodes on screen, with `cpu/pan` and `cpu/cached` as `integration` cases, and record both.
-  - **Decides:** DND6 and DND7 are dropped, but for the dead field, where they would save under 0.1 ms a frame.
-
-- [ ] **M2: Whole files in a frame.** *measurement*
-  - **Run:** Time the frame that runs Pack Resources on 100 files of 50 MiB, in a release build, and `document::save` of 1 GiB of FITS files, a first and a second time.
-  - **Decides:** A frame under 100 ms refutes DAS13. The saves are the "before" of DCO10.
-
-- [ ] **M3: Detection on X-Trans frames.** *measurement*
-  - **Run:** Run `cargo real-data` on the X-Trans set and keep the stars kept, the matched pairs and the rms of the final fit.
-  - **Decides:** LSA2 lands only with no loss in any of the three.
-
-- [ ] **M4: The noise estimate's share of a detection.** *measurement*
-  - **Run:** `cargo bench-all -- 'noise/frame/mrs_estimate'`, then `'integration/detect/typical'`.
-  - **Decides:** LSA7 lands where the first is about 10 % of the second or more.
-
-- [ ] **M5: The "before" of five lumos changes.** *measurement*
-  - **Run:** Record the RCD demosaic of a flagged mosaic (a new case, see LIM2), labeling, `integration/warp/lanczos3`, `registration/final_fit/similarity_sip`, and the wall time of each test over 1 s.
-  - **Decides:** LIM2 needs a gain of 5 %. LSB3 may cost 4 %. LRA-7 and LRA-12 must beat the 6 to 10 % of noise `docs/PERF.md` records. LRB-2 and LRA-3 only note theirs. Never run the `warp_pipeline` bench here: it can take all memory.
-
-- [ ] **M6: `min_positive` and Blend.** *measurement*
-  - **Run:** On aarch64: `cargo bench -p imaginarium --bench imaginarium --features internals -- 'atomic/(contrast_brightness|blend)/cpu/.*f32'`.
-  - **Decides:** SIM2 gives the op its callers back for a gain over 4 %, else deletes it. The same figures are the "before" of LEN12.
-
-- [ ] **M7: A star's core the clip kept in part.** *measurement*
-  - **Run:** Drizzle ten synthetic frames in which three hold a clipped core, and compare the core's flux with the unclipped one.
-  - **Decides:** Step 2 of LKA-1 lands where the flux holds to 0.1 %.
-
-- [ ] **M8: Two costs on real frames.** *measurement*
-  - **Run:** `cargo real-data`: one stack with each detection preset, and the load of one uncompressed RAW with the pixel store zeroed.
-  - **Decides:** The first is noted for LEN5. A load more than a few percent slower drops part (a) of LRS2.
-
-- [ ] **M9: What other systems answer.** *measurement*
-  - **Run:** Start the packaged app on a macOS from 11 to 13.3. Save to a network share on macOS and keep the error number. Point the library folder at a watched folder on Linux and count the scans in a minute.
-  - **Decides:** The first shows whether DAP-9 is a crash or only a wrong claim; the second, that COM1's three numbers are all; the third, the loop DCO2 ends. None holds up its fix.
-
 ## Batch 2: Edits that hold together
 
 Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/open_document`, `gui/app`, `gui/command`, `gui/frame`, `gui/pane`; `scenarium`: `decl/value_domain`, `graph`, `library`.
@@ -2304,7 +2263,7 @@ Files: `common`: `env.rs`, `fs`, `lib.rs`, `platform`; `common-derive`: `lib.rs`
 
 - [ ] **COM1: On a macOS share that refuses `F_FULLFSYNC` every durable save fails, and a folder that cannot be synced reports a failed save after the file is in place.** *bug, data loss*
   - **Where:** crates/common/src/fs/mod.rs:173; crates/common/src/platform/unix.rs:70-72; crates/common/src/platform/{mod,linux/mod,macos,windows}.rs (new `sync`)
-  - **Defect:** std 1.100.1 `sys/fs/unix.rs:1266-1273` is `fcntl(F_FULLFSYNC)` alone on Apple, no fallback. Go falls back to `fsync` on ENOTSUP, naming SMB mounts (https://github.com/golang/go/blob/master/src/internal/poll/fd_fsync_darwin.go). PostgreSQL ignores EACCES on the open and EBADF/EINVAL on a directory's fsync (`fsync_fname`, https://github.com/postgres/postgres/blob/master/src/common/file_utils.c). `commit` calls `sync_parent(parent)?` after `replace` succeeded. No share was mounted: the exact errno list beyond ENOTSUP is not measured.
+  - **Defect:** std 1.100.1 `sys/fs/unix.rs:1266-1273` is `fcntl(F_FULLFSYNC)` alone on Apple, no fallback. Go falls back to `fsync` on ENOTSUP, naming SMB mounts (https://github.com/golang/go/blob/master/src/internal/poll/fd_fsync_darwin.go). PostgreSQL ignores EACCES on the open and EBADF/EINVAL on a directory's fsync (`fsync_fname`, https://github.com/postgres/postgres/blob/master/src/common/file_utils.c). `commit` calls `sync_parent(parent)?` after `replace` succeeded. Measured: a WebDAV mount refuses `F_FULLFSYNC` with ENOTTY, for a file and for a folder, and takes plain `fsync` for both. SMB was not measured.
   - **Who meets it:** any person on a Mac who saves a project, a stack or an image to such a share (SMB is the reported case); a stack of hours fails at its last step
   - **Target:** one `sync` per OS behind `platform`, used by the file and by its folder.
     (Declared in the proposal.)
@@ -2328,7 +2287,7 @@ Files: `common`: `env.rs`, `fs`, `lib.rs`, `platform`; `common-derive`: `lib.rs`
 
 - [ ] **DCO2, XOW-2, DAS3, LEN3, LEN4, DCO17: No one owns what "this folder changed" means: the library scan hears its own reads and never stops on Linux, and each watcher dies with its folder.** *bug, wrong behavior*
   - **Where:** crates/common/src/fs/mod.rs:111-115; new crates/common/src/fs/folder_watch.rs and crates/common/src/lib.rs; crates/darkroom/src/core/shared_library/scanner.rs; crates/lens/src/fs_watch/{mod,tests}.rs; crates/{darkroom,lens}/Cargo.toml (`notify` goes); clippy.toml:215, 236 (reason: `common::FolderWatch`)
-  - **Defect:** The loop: notify 9.0.1 config.rs:268-274 defaults to `CORE | ACCESS_OPEN | ACCESS_CLOSE`; inotify.rs:80-81 asks for `OPEN` and reports it as `Access(Open)`; the scanner sets `changed` on every Ok. Windows subscribes to no access time and FSEvents reports no opens, so only Linux loops.
+  - **Defect:** The loop: notify 9.0.1 config.rs:268-274 defaults to `CORE | ACCESS_OPEN | ACCESS_CLOSE`; inotify.rs:80-81 asks for `OPEN` and reports it as `Access(Open)`; the scanner sets `changed` on every Ok. Windows subscribes to no access time and FSEvents reports no opens, so only Linux loops. Measured there: 3,533 scans in a minute over a folder nobody touched, one a frame.
     Lost events: all three back ends send `Other` + `Flag::Rescan` for lost events; `is_content_change(Other)` is false. notify's own mask lets `Other` through (`EventKindMask::matches`), so a mask alone, with no predicate, fixes both.
     A folder deleted and made again: inotify.rs:618-631, 802-840 and windows.rs `handle_event` drop the watch with the folder. A `FileId` alone does not tell the two folders apart: ext4 can hand a new folder the freed inode, so the creation time joins it. Rebuilding the state also replaces `signal`, while a manual run keeps the event loop (`EventLoopTransition::Preserve`), so the parked event future would wait on the old signal for good. And a subscriber that does not read the node's output never re-runs the node (schedule/mod.rs:312-330 seeds subscribers, not the emitter), so a check in the node's lambda alone does not heal it. The scanner has the same dead watch.
   - **Who meets it:** any person on Linux with a library folder set (endless scans, a thread, a read of every file and a frame each); any person whose watched folder is deleted and made again, unmounted or replugged (nothing fires until the path is edited or the app restarts); on Windows a bulk copy that overflows the buffer at its end
@@ -2457,10 +2416,10 @@ DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one 
 
 - [ ] **DCO10: Each save of an archive reads and deflates every bundled file again, on the UI thread.** *perf, cost*
   - **Where:** crates/darkroom/src/core/io/document/document_format.rs:84-92
-  - **Defect:** the loop deflates every bundled file at each save with no reuse; `save_document` runs in the frame. No timing was taken.
+  - **Defect:** the loop deflates every bundled file at each save with no reuse; `save_document` runs in the frame. Measured: a save of 1 GiB of FITS files holds the frame for 10.9 s, and one after it with nothing changed for 10.7 s.
   - **Who meets it:** any person who saves a `.darkroomz` that bundles large frames
   - **Target:** DCO1's raw copy. An entry in the archive being replaced, or in the one the file came from, is copied compressed; only a file new to both is deflated. The save itself stays on the frame: a save off the frame needs a dirty flag against a moving document and a quit that waits, on the path that must never lose work. Refused: `ZipWriter::new_append` into the live file, which is no atomic replace.
-    Test: a resource stored uncompressed in the replaced archive is still `CompressionMethod::Stored` after a save, which a deflate from disk would change. M2 times it for the journal.
+    Test: a resource stored uncompressed in the replaced archive is still `CompressionMethod::Stored` after a save, which a deflate from disk would change. Time the second save again for `docs/PERF.md`.
   - **Needs:** DCO1
 
 - [ ] **DCO5: A save overwrites what someone else wrote to the file since it was opened, without a word.** *bug, data loss*
@@ -2503,13 +2462,13 @@ DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one 
 
 - [ ] **DAS13: Pack Resources and a bundling Export copy whole files on the UI thread.** *io, cost*
   - **Where:** crates/darkroom/src/gui/app/mod.rs:424-453, :589-619, :1026; crates/darkroom/src/core/io/document/resources/pack/mod.rs:59; new crates/darkroom/src/core/io/document/file_job.rs
-  - **Defect:** both run from the frame's command path and read, hash and write every byte, with a file sync each. `App::is_busy` counts previews alone. The size reads of `ExportDialog::new` are one stat a path: leave them. No timing was taken; 100 files of 50 MiB are 5 GB read and 5 GB written, seconds on any disk.
+  - **Defect:** both run from the frame's command path and read, hash and write every byte, with a file sync each. `App::is_busy` counts previews alone. The size reads of `ExportDialog::new` are one stat a path: leave them. Measured: 100 files of 50 MiB hold the frame for 4.1 s, read from the page cache.
   - **Who meets it:** any person who packs or exports a project with many or large frames
   - **Target:** a background job, not a modal. No port is skipped because its value changed meanwhile: the job maps files to copies, and the edits are read off the document as it stands when the job lands. Split `pack` in three:
     (Declared in the proposal.)
     `Copies` is a `BTreeMap<String, String>` in a named struct. An export builds its document and manifest on the frame and hands them over owned. `App` holds `job: Option<FileJob>`, one at a time; a second command while it runs warns. The thread is `resource-job` and wakes the window through `Wake`; `is_busy` counts the job, so a driver settles on it. The status bar reads "Packing 12 of 100" or "Exporting 1 of 3"; the File row reads "Cancel Pack" while a pack runs. New and Open cancel a pack and leave an export. A quit cancels a pack and lets an export finish: `Drop` cancels or not by `kind`, then joins.
     Tests: `pack_resources_points_the_paths_at_the_copies_as_one_edit` frames until the app is idle, then holds its asserts. An input repointed while the job runs keeps its new path, and the others move as one undo entry. A cancelled token gives `PackError::Cancelled` and no temporary file.
-  - **Needs:** DCO12, DCO15; M2 (a frame under 100 ms refutes the need)
+  - **Needs:** DCO12, DCO15
 
 - [ ] **DCO9: A project opened by `darkroom ../p/a.darkroom` saves the files picked in its own folder as absolute paths.** *bug, wrong behavior*
   - **Where:** crates/darkroom/src/core/open_document/mod.rs:377; crates/darkroom/src/driver/mod.rs:147; crates/darkroom/src/gui/dialogs/mod.rs:265
@@ -2948,19 +2907,12 @@ Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`
 - [ ] **DND6, DND9: `CanvasGeometry` stores each port's center, derived from two values it can read, and keeps a `drag_started` nobody reads.** *perf, cost*
   - **Where:** crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/mod.rs:22-27, 103-110, 129-261; crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/port_layer.rs:22-32, 53-91, 107-127, 172-188; crates/darkroom/src/gui/pane/graph_ui/scene/tie_layout/mod.rs:102-116; the callers of `center`
   - **Defect:** `rebuild` writes `layout_center` and `reposition` writes it again after the drain. A culled node still pays an offset read, an insert, and the two again in `reposition`, per port. `drag_started` is read only in `PortLayer::record`, on the value just built.
-  - **Who meets it:** any person with a large graph, on every recorded frame; the time is not measured
-  - **Target:** bench first. Add to the session bench a synthetic document of 1,000 nodes and 2,000 wires, with `cpu/pan` and `cpu/cached` (10 nodes on screen) as `integration` cases. Then:
+  - **Who meets it:** any person with a large graph, on every recorded frame. Measured on 1,000 nodes, 10 of them in view: a prototype of the target, without its rule for a ghost wire's ends, took 0.24 ms off a frame of 0.59 ms (`cached`) and of 0.67 ms (`pan`)
+  - **Target:** time it with `integration/editor_frame/large_graph`, before and after.
     (Declared in the proposal.)
     `reposition`, `replay` and `replay_cached` go; `rebuild` skips a node with no body rect after its `has_unmeasured` check. Changed: how an end picks its layer. An offset outlives its port's declaration, so "live layer, else ghost layer" would put a ghost wire on a port that is gone. A live wire's ends read `ports`, `events` and `triggers` alone, as a committed wire joins two declared ports. A ghost wire's ends ask the node whether it declares the port (`NodeCtx::input` / `output` and the event and trigger forms) and read the live layer if so, else the ghost one. `Span::of` takes the `GraphCtx` and the `WireForm` for it. `started` becomes a local in `record`, the field goes, and the doc at canvas_geometry/mod.rs:22-27 is corrected.
-    Tests: keep `a_culled_nodes_ports_stay_anchored…` and `a_dragged_nodes_ports_follow_it…`. New: record a node, drop one of its ports from its declaration leaving a ghost wire, one frame: the ghost end is at the ghost dot's center, not at the old offset. If the bench shows under 0.1 ms saved, drop the change but for `drag_started`.
+    Tests: keep `a_culled_nodes_ports_stay_anchored…` and `a_dragged_nodes_ports_follow_it…`. New: record a node, drop one of its ports from its declaration leaving a ghost wire, one frame: the ghost end is at the ghost dot's center, not at the old offset. Refused, measured: the cull asked before a node's declaration is resolved, which saves 0.04 ms of the same frame.
   - **Needs:** DND8 (one place that resolves a wire's ends)
-
-- [ ] **DND7: The node sweep resolves every node's declaration and run state before it asks whether the node is on screen.** *perf, cost*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/mod.rs:81-100; crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/mod.rs:79-85 and the callers of `node_world_rect`
-  - **Defect:** `graph_ctx.node(id)` looks up the graph, the library and the run state; the cull reads the id and the position only.
-  - **Who meets it:** any person with a large graph, on every recorded frame; the time is not measured
-  - **Target:** `pub(crate) fn node_world_rect(&self, node_id: NodeId, pos: Vec2) -> Option<Rect>`. `draw_all` takes `pos` from `view().node_placements`, tests focus, `held` (DGE1) and the cull, probes the breaker for a culled one, and calls `graph_ctx.node` only for a node it draws. Measure with DND6's `cpu/cached` case, before and after. No new behavior test; the cull and breaker tests hold it.
-  - **Needs:** DND6 (its bench), DGE1
 
 - [ ] **DGE10: The const-only checks of the wire drag guard a state that cannot occur.** *dead*
   - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/wire_ui/mod.rs:137-143, 152-156, 257-259
@@ -3382,7 +3334,7 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Where:** crates/imaginarium/src/ops/contrast_brightness/cpu/affine_row.rs:131; crates/imaginarium/src/ops/blend/cpu/blend_row.rs:182; else the op itself: crates/simd/src/f32x8.rs:47, backend/neon/f32x8.rs:114, backend/neon/mod.rs:6, backend/portable/f32x8.rs:87, tests.rs:121
   - **Defect:** a search finds only the simd test calling it; docs/PERF.md records it as kept, contrast f32 0.83-0.84 and blend f32 0.89-0.94. Both bounds are positive or +∞ in every lane (`Clamp::high`), which is its contract.
   - **Who meets it:** any person who runs contrast or blend on an f32 image on aarch64
-  - **Target:** `self.low.max(values).min_positive(self.high)` at both sites, results bit-identical, held by the existing tier tests. Measure on aarch64: `cargo bench -p imaginarium --bench imaginarium --features internals -- 'atomic/(contrast_brightness|blend)/cpu/.*f32'`. If neither case gains more than 4 %, delete the op, its three impls and its test row instead, and correct docs/PERF.md. M6 says which.
+  - **Target:** `self.low.max(values).min_positive(self.high)` at both sites, results bit-identical, held by the existing tier tests. Measured on aarch64, three alternating rounds: 17 % off contrast and 6 to 13 % off blend, past the 4 % set for it, so the op stays and gets its callers back.
   - **Needs:** LEN12 (same blend row)
 
 - [ ] **SIM3: No test holds RCD's vector tiers to the scalar reference.** *test*
@@ -3459,7 +3411,7 @@ Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`:
 
 - [ ] **LEN5: Stack Lights starts on "Wide Field" detection, and lumos's own default cannot be picked.** *bug, wrong behavior*
   - **Where:** crates/lens/src/astro/config/stacking.rs:12-32; crates/lens/src/astro/config/preset/tests.rs (names list and `each_pick…`)
-  - **Defect:** crates/lens/src/astro/config/preset/mod.rs:28-42 defaults to `VARIANTS[0]` = `WideField`. crates/lumos/src/star_detection/star_detection_config/mod.rs:62-78: default is fallback FWHM 4.0, min area 5, min stars 10; `wide_field()` is 6.0, 7, 15, "wide stars, FWHM 5-8 px". Registration already lists `Default` first. The name also misleads: a wide-field lens gives small stars. The effect on a real stack is not measured (M8). The sample project holds no detection pick.
+  - **Defect:** crates/lens/src/astro/config/preset/mod.rs:28-42 defaults to `VARIANTS[0]` = `WideField`. crates/lumos/src/star_detection/star_detection_config/mod.rs:62-78: default is fallback FWHM 4.0, min area 5, min stars 10; `wide_field()` is 6.0, 7, 15, "wide stars, FWHM 5-8 px". Registration already lists `Default` first. The name also misleads: a wide-field lens gives small stars. On ten real lights with stars of 2.6 px the two are alike (4,833 and 4,832 stars a light, 0.3624 and 0.3633 px rms), so the pick changes little where the FWHM is estimated. The sample project holds no detection pick.
   - **Who meets it:** any person who adds Stack Lights and leaves Detection alone
   - **Target:** `enum DetectionPreset { Default, #[config(label = "Wide Stars")] WideField, HighResolution, CrowdedField, PreciseGround }`, `Default => StarDetectionConfig::default()`. Tests: names are `["default","wide_field","high_resolution","crowded_field","precise_ground"]`; the per-pick table gains the Default row; for every preset family, the default pick's config equals the config of the matching Build node with untouched knobs (this holds the rule for the next family).
   - **Saved format:** a new variant string `default`; saved `wide_field` keeps its meaning
@@ -3561,17 +3513,18 @@ LCA-1 first: LSA1, LSA3 and the drizzle read the flags it corrects.
   - **Where:** crates/lumos/src/combine/measured_set/chunk_gather.rs:73-79, :194-261; crates/lumos/src/combine/measured_set/chunk_reducer.rs (`reduce_row`, `screen_row`, `settle_row`, `write_gathered`); crates/lumos/src/combine/reducer/lane_reducer/mod.rs (`first`, `settle`, `reduce_lane`); crates/lumos/src/drizzle/outlier_mask.rs (`PixelTest::row`); crates/lumos/src/registration/resample/blot.rs (`BlotRows::flags`)
   - **Defect:** `write_gathered` runs on what was gathered, before the rejection is known to it, though `CombineOutput::flags` promises "`SATURATED` where a kept sample was". Nine clean at 0.1 and a clipped 1.0: the stack reads 0.1 but is flagged; `PixelTest::row` then returns `Kept` before comparing, and the drizzled cell reads (9 x 0.1 + 1)/10 = 0.19. The blot samples with Lanczos3, so a flagged stack pixel also shields every frame pixel within its 6 x 6 window.
   - **Who meets it:** any person who stacks frames where a cosmic ray, satellite or plane clips photosites in one frame; the pixel value goes wrong only when drizzling
-  - **Target:** Step 1, the combine.
+  - **Target:** in the combine alone.
     (Declared in the proposal.)
     `cut_high` is filled for lanes where `self.marks_cuts || bounded[lane]`; `QualityRows::mark_cuts` still does nothing without trails. `takes_median` is true for `Combine::Median` and for a small-count fallback to the median. For a mean, the pixel holds a bound when some gathered sample carries `SATURATED` and its bit in `cut_high` is clear. For a median, let `least` be the smallest bounded sample and `below` the count of samples under it: the value was made of a bound exactly when `below <= count / 2`, as every position up to `count / 2` must then be free of one (this covers the two middle samples of an even count). `write_gathered` keeps coverage and `NO_DATA`; the `SATURATED` bit is ORed in where the value is written: in `reduce_row`, in `screen_row` for the settled lanes, and in `settle_row`. Channel 0 still starts the byte. The tallies of kept and left-out flagged samples are unchanged. A bound that no mark names as cut keeps the flag, the safe side.
-    Step 2, the drizzle, with no threshold to set: `PixelTest` holds `stack_flags: Option<&PixelFlags>` and reads the stack pixel under the frame's pixel by the existing `nearest(stack.points(y)[x], self.stack_size)`, after the coverage return, for both flag tests. `BlotRows::flags` and its buffer go, the blot asks its resampler for no flags, and the flag assertions of blot.rs's tests go with them.
-    Tests: a second sweep in `flagged_samples_are_left_out_while_enough_clean_ones_remain`, ten frames, clean 0.1 +/- 0.001, saturated samples at 1.0: `Combine::sigma_clip(3.0)` with one saturated is unflagged, one rejected high, value within 0.001 of 0.1; `Combine::Median` with one is unflagged, with 5 (the upper middle is a bound) and with 6 flagged. The first sweep, a plain mean, keeps `[T, T, T, T, F, F, F]`, 14 left out and 25 kept. `a_satellite_trail_in_one_frame_is_rejected` (drizzle/tests/combine.rs:130) also with its 48 trail pixels flagged `SATURATED`: 48 masked and every cell within 0.005 of the sky. Before step 2 lands (M7): a core clipped in 3 of 10 frames under 15 % seeing scatter: its drizzled flux moves by at most 0.1 %.
+    The drizzle stays as it is: with the flag right, the mask leaves the hit out by itself. A prototype on the trail of the test below, its pixels flagged, left out none of 48 before and all 48 after, and the worst cell went from 14.9 off to 0.0017.
+    Refused, measured: the drizzle reading the flag of the one stack pixel under the frame's, in place of `BlotRows::flags`. It adds nothing on the trail, and where three frames of ten are 15 % sharper than the rest and clip a core, it takes 0.14 to 0.16 % more of the core's flux, past the 0.1 % set for it, and 4 to 10 % at 30 % sharper, as the rejection then cuts the cores of the sharper frames, clipped or not.
+    Tests: a second sweep in `flagged_samples_are_left_out_while_enough_clean_ones_remain`, ten frames, clean 0.1 +/- 0.001, saturated samples at 1.0: `Combine::sigma_clip(3.0)` with one saturated is unflagged, one rejected high, value within 0.001 of 0.1; `Combine::Median` with one is unflagged, with 5 (the upper middle is a bound) and with 6 flagged. The first sweep, a plain mean, keeps `[T, T, T, T, F, F, F]`, 14 left out and 25 kept. `a_satellite_trail_in_one_frame_is_rejected` (drizzle/tests/combine.rs:130) also with its 48 trail pixels flagged `SATURATED`: 48 masked and every cell within 0.005 of the sky.
 
 - [ ] **LSA2: The detection plane weighs channels by inverse variance alone, ignoring the photosites each color has, so a mosaic's faint stars lose about 5 % (Bayer) to 10 % (X-Trans) of SNR.** *bug, cost*
   - **Where:** crates/lumos/src/star_detection/star_detector/stages/prepared_frame/mod.rs:258 (`ChannelMix::of`), :355-391 (`inverse_variance_weights`)
   - **Defect:** `ChannelMix::noise_scale` already counts the variance over a star as `sum(w^2 sigma^2 / f)`, whose minimum at `sum(w) = 1` is `w ~ f / sigma^2`; the weights omit `f`. At equal sigma the variance ratio is 1.111 for Bayer and 1.2 for X-Trans (SNR 5.4 % and 9.5 %). Stars limited by their own photons lose at unequal sigma: 0.01-6 % of variance in the cases computed, up to 25 % at sigmas (2, 1, 2).
   - **Who meets it:** any person who detects on demosaiced color frames, for the faintest stars
-  - **Target:** `fn inverse_variance_weights(sigmas: [Option<f32>; 3], shares: [f32; 3]) -> [f32; 3]`, each weight `shares[c] * (least / sigma_c)^2` over their sum; where the present code splits equally (channels of sigma 0, or none informative) it splits by share. Tests: equal sigma, shares [0.25, 0.5, 0.25] give [0.25, 0.5, 0.25], gain factor 1.0 (now 0.9), correlation 1.0 (now 1.0541); sigmas (0.02, 0.01, 0.02) give [0.1, 0.8, 0.1], gain factor 1/1.36 = 0.735294, noise 0.0126491; shares [1, 1, 1] give today's weights. Update `detection_weights_are_inverse_variances` and `the_mix_scales_the_gain_and_the_correlation`. Land only if `cargo real-data` on the X-Trans set, against M3, shows no loss in stars kept, matched pairs and final-fit rms.
+  - **Target:** `fn inverse_variance_weights(sigmas: [Option<f32>; 3], shares: [f32; 3]) -> [f32; 3]`, each weight `shares[c] * (least / sigma_c)^2` over their sum; where the present code splits equally (channels of sigma 0, or none informative) it splits by share. Tests: equal sigma, shares [0.25, 0.5, 0.25] give [0.25, 0.5, 0.25], gain factor 1.0 (now 0.9), correlation 1.0 (now 1.0541); sigmas (0.02, 0.01, 0.02) give [0.1, 0.8, 0.1], gain factor 1/1.36 = 0.735294, noise 0.0126491; shares [1, 1, 1] give today's weights. Update `detection_weights_are_inverse_variances` and `the_mix_scales_the_gain_and_the_correlation`. Land only if `cargo real-data` on the X-Trans set, against `docs/PERF.md`, shows no loss in stars kept, matched pairs and final-fit rms.
 
 - [ ] **LSA4: The error of a star's local sky is counted as a mean's though the sky is a median, so a flux sigma reads 4-17 % low.** *bug, wrong result*
   - **Where:** crates/lumos/src/star_detection/centroid/star_noise.rs:~48-58 (`flux_variance`), crates/lumos/src/math/statistics/median_variance.rs:51-58, crates/lumos/src/star_detection/centroid/stamp_bg.rs:54-66
@@ -3660,13 +3613,6 @@ LCA-1 first: LSA1, LSA3 and the drizzle read the flags it corrects.
   - **Defect:** `NoiseRows`, `fill_mask_from`, `PlaneRows` and `fill_mask_plane` have one production implementation between them.
   - **Who meets it:** whoever changes the threshold
   - **Target:** the row loop moves into `fill_mask`, reading `noise.reader()`; those four go. A test helper runs the kernel on each row: `ProcessWords { pixels, noise: noise.row(y), threshold, words: mask.row_words_mut(y) }.dispatch()`. Existing assertions stay.
-
-- [ ] **LSA7: An RGB light's noise is measured at admission and again by the detector.** *perf, cost*
-  - **Where:** crates/lumos/src/pipeline/light_worker.rs (`admit_measured`, then `detect`), crates/lumos/src/star_detection/star_detector
-  - **Defect:** both run the same multiresolution estimator on each channel. No timing of it is in docs/PERF.md or docs/research, so the gain is unknown.
-  - **Who meets it:** any person who stacks RGB FITS or TIFF lights; mosaics do not measure twice
-  - **Target:** by M4. Above about 10 % of a detection, add `pub(crate) fn detect_measured(&mut self, image: &LinearImage, noise: Option<&FrameStats>) -> DetectionResult`, with `detect` calling it with `None`; `ChannelMix::of` takes the sigmas from `noise` when given and still finds each channel's least and greatest sample, as a constant channel must read `None` where a noiseless one reads 0. Test: `detect_measured` with the frame's own stats equals `detect`, a constant channel included. Below 10 %, drop it.
-  - **Needs:** LSA2 first, if both land (they change the same function)
 
 - [ ] **LSA8: `detection_plane` and `final_plane` each build the same `PlaneSpec`.** *dup*
   - **Where:** crates/lumos/src/star_detection/star_detector/stages/prepared_frame/mod.rs:148-192
@@ -3798,7 +3744,7 @@ LIO1, LIM1, LIO4, LIO10 and LIO11 share one raise of each format version.
     (Declared in the proposal.)
     It returns 1 unless `libraw_get_decoder_info` names `lossless_dng_load_raw()`, `sony_ljpeg_load_raw()` or `lossless_jpeg_load_raw()`. For the first two with `tile_length < INT_MAX` it visits `ceil(raw_width / tile_width) * ceil(raw_height / tile_length)` tiles, the offset of tile `i` being the 4-byte value at `data_offset + 4 * i` in the file's byte order; else the one stream at `data_offset`. At each it runs `ljpeg_start(&jh, 0)`, then `ljpeg_end(&jh)` whatever the answer; `info_only = 1` would miss a header with no Huffman table. The protected members are reached through member pointers named by a derived class (`struct Access : LibRaw { static constexpr auto start = &Access::ljpeg_start; ... }`), which needs no cast and no edit upstream. A C++ exception inside is caught and answers 0.
     Test: a synthetic two-tile lossless-JPEG DNG gives its samples; with the second tile's first two bytes zeroed it gives `CorruptData`.
-    Measure (a) with `cargo real-data` on one uncompressed RAW before and after; a store that large should come as fresh zero pages. (b) alone covers the wrong result, but not the soundness of the slice, so (a) stays unless the cost is past a few percent.
+    (a) stays beside (b), which covers the wrong result but not the soundness of the slice. Measured, the load of an uncompressed 12 MP DNG: no slower on a Mac, 2 % slower on Linux.
 
 - [ ] **LRS1: Every RAW file LibRaw delivers without a mosaic (linear DNG, sRAW, X3F) is refused by the pitch check, so the documented LibRaw fallback cannot be reached.** *bug, wrong behavior*
   - **Where:** crates/lumos/src/io/raw/unpacked_raw.rs:82-90 (check), 95 (`cfa_type`), 266-270 and 290-299 (the paths it masks)
@@ -3812,12 +3758,6 @@ LIO1, LIM1, LIO4, LIO10 and LIO11 share one raise of each format version.
   - **Defect:** `user_data` derives from `&raw const *hooks`, then `hooks` moves into `Self` and on through `open`'s `Result`; a move asserts the `Box` unique, which invalidates the pointer the callbacks use at 335 and 348.
   - **Who meets it:** latent: invalid under Stacked Borrows, no miscompile known
   - **Target:** `hooks: NonNull<Hooks>`, from `Box::into_raw` once `libraw_init` succeeded; `fn hooks(&self) -> &Hooks` is the one place that reads it; `Drop` closes the handle, then frees it with `Box::from_raw`. The SAFETY comments state that order. The tests of cancel and corrupt data cover it.
-
-- [ ] **LIM2: The demosaic scans the whole flag plane on one thread for each light.** *perf, cost*
-  - **Where:** crates/lumos/src/image/cfa/cfa_image.rs:221-245; crates/lumos/src/image/cfa/demosaic/bench.rs:16
-  - **Defect:** `flags.bytes().iter().any(unrepaired)` stops early only when an unrepaired photosite exists; in the normal case it reads every byte serially between two parallel stages. The bench's mosaics carry no flags, so it skips the branch.
-  - **Who meets it:** any stack of flagged mosaic lights, once a light; the share of the demosaic is not measured
-  - **Target:** first the bench: a flagged case of `image/demosaic/frame/rcd` with 0.1 % of photosites `DEFECT | REPAIRED` and a few `SATURATED`, kept whatever it shows. Then `par::chunks(flags.bytes(), 1 << 16).any(|chunk| chunk.iter().any(|&byte| unrepaired(byte)))`. Keep the change if the flagged case drops by 5 % or more, else leave the scan. The existing tests of unrepaired nulls hold the result.
 
 - [ ] **LIM3: `SourceProvenance::decoder` and `DecoderProvenance` have no caller.** *dead*
   - **Where:** crates/lumos/src/image/metadata/image_provenance.rs:30-45; crates/lumos/src/lib.rs:96
@@ -4157,9 +4097,9 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
     Test: `BlotScratch::heap_bytes(S, w) == S.pixel_count() + DilationScratch::heap_bytes(S, w)`, and the mask's price for two frame sizes differs only by its own rows and bit planes. `WarpScratch::heap_bytes` keeps its value. Exact byte counts in the drizzle's plan tests drop by the frame's pixel count.
   - **Needs:** one change with LRA-5; before LTI3, whose `park` bench reads it
 
-- [ ] **LRA-3, LRB-6, LTI5: Eight tests take over 1 s, because each repeats a setup or a whole pipeline run that proves nothing new.** *test, cost*
-  - **Where:** crates/lumos/src/registration/resample/frame_sampler/tests.rs:440, 592, 713; crates/lumos/src/registration/tests/image_registration.rs:167-179; crates/lumos/src/pipeline/tests/drizzled.rs:159, 218, 286; crates/lumos/src/pipeline/tests/mod.rs:919, 928, 938
-  - **Defect:** measured, seconds: `linear_lights_drizzle` 3.119, `mosaic_lights_drizzle` 2.784, `stars_of_one_color` 2.013, `calibrated_lights ... found` 1.970, `a_flagged_pixel` 1.900, `rendered_frames` 1.519, `every_pixel_follows` 1.455, `calibrated_lights ... named` 1.083; the next is 0.901. A pipeline run costs about 0.25 to 0.4 s in the harness, so a test holds three or four. All times after the change are estimates.
+- [ ] **LRA-3, LRB-6, LTI5: Ten tests take over 1 s, because each repeats a setup or a whole pipeline run that proves nothing new.** *test, cost*
+  - **Where:** crates/lumos/src/registration/resample/frame_sampler/tests.rs:440, 592, 713; crates/lumos/src/registration/tests/image_registration.rs:167-179; crates/lumos/src/pipeline/tests/drizzled.rs:159, 218, 286; crates/lumos/src/pipeline/tests/mod.rs:919, 928, 938, 1128; crates/lumos/src/registration/tests/robustness.rs:703
+  - **Defect:** measured, seconds: `linear_lights_drizzle` 3.119, `mosaic_lights_drizzle` 2.784, `stars_of_one_color` 2.013, `calibrated_lights ... found` 1.970, `a_flagged_pixel` 1.900, `rendered_frames` 1.519, `every_pixel_follows` 1.455, `calibrated_lights ... named` 1.083; the next is 0.901. Two later runs, in `docs/PERF.md`, put two more over 1 s: `unrelated_skies_do_not_register` (1.23 and 1.29) and `ram_and_streaming_tiers_produce_identical_stacks` (1.11 and 1.14). A pipeline run costs about 0.25 to 0.4 s in the harness, so a test holds three or four. All times after the change are estimates.
   - **Who meets it:** every `cargo gate-test`
   - **Target:** one plan, each step keeping what its test proves:
     1. `a_flagged_pixel_...`: `fn lanczos3_sample(image: &LinearImage, poss: &[DVec2], ringing: Ringing) -> Sampled`; the unflagged field is sampled once per field, before the loops. About 1226 phase tables become about 208, same assertions.
@@ -4169,6 +4109,8 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
     5. `mosaic_lights_drizzle_...`: two tests. `Auto`: the run without a drizzle, `spill`, `kept`. `Idx(3)`: the run without a drizzle, `ram`, `spill`. Three runs and one `drizzle_cfa_images` each.
     6. `assert_tiers_stack_as_held` takes its tiers as a table and no longer runs the spilled held case, which does not depend on `reference` and runs in both tests today. Three tests: found over `ram` and `spill`; found over `kept`, with the spilled held run and its `(parked, spilled) == (0, registered)` and `calibration == None` assertions; named over all three.
     7. `stars_of_one_color_keep_their_flux`: keep the 30 dithers, which give the phase coverage the 1 % bound rests on; the photon noise is common to both sides and cancels. Render the starless sky 5 times and reuse the five in turn, and take a frame of 112 x 112 with 20 stars.
+    8. `unrelated_skies_do_not_register`: one test for each registrar, every seed kept. Each meets refusals by chance on its own, 27 and 30 of the 40 pairs, so each keeps the assertion that some do.
+    9. `ram_and_streaming_tiers_...`: two tests over one fixture, in place of five runs in one. Found reference: `ram`, `streaming` and `kept`. Named reference: `ram` for the reference it finds, then both one-pass runs.
     Accept each on `cargo gate-test <name>`: one still over 1 s is split again by the same axis, never by dropping a case.
   - **Needs:** LTI6 and LTI1 land first, as they redraw the fixtures
 
