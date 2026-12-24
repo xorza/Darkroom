@@ -1,16 +1,27 @@
 //! The conflict prompt: the document's file is not the version this session read or wrote last.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use palantir::{Ui, WidgetId};
+use palantir::Ui;
 
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::app::discard_dialog::PendingTransition;
 use crate::gui::theme::Theme;
 
 /// A save that found another version of the file at `path`, and wrote nothing.
 #[derive(Debug)]
 pub(super) struct ConflictPrompt {
-    path: PathBuf,
+    pub(super) path: PathBuf,
+    /// What the save was for, which goes on once an answer saves the document.
+    pub(super) then: Option<Waiting>,
+}
+
+/// A transition a save clears the way for.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    pub(super) transition: PendingTransition,
+    /// Whether the transition, once it goes through, turns the unsaved-changes prompt off.
+    pub(super) dont_ask_again: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,14 +33,6 @@ pub(super) enum ConflictChoice {
 }
 
 impl ConflictPrompt {
-    pub(super) const fn new(path: PathBuf) -> Self {
-        Self { path }
-    }
-
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) -> Option<ConflictChoice> {
         let name = self
             .path
@@ -40,7 +43,7 @@ impl ConflictPrompt {
             "\u{201c}{name}\u{201d} changed on disk since it was opened"
         ));
         let button = |part, label, answer| DialogButton {
-            wid: button_wid(part),
+            part,
             label,
             answer,
         };
@@ -56,38 +59,5 @@ impl ConflictPrompt {
             ],
         }
         .show(ui, theme, |_| {}, |_| {})
-    }
-}
-
-fn button_wid(part: &'static str) -> WidgetId {
-    WidgetId::from_hash(("darkroom.conflict", part))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use glam::UVec2;
-    use palantir::{ColorScheme, Harness, Key};
-
-    use crate::gui::app::conflict_dialog::{ConflictChoice, ConflictPrompt};
-    use crate::gui::theme::Theme;
-
-    /// Return keeps both versions, and Esc writes nothing.
-    #[test]
-    fn return_saves_as_another_file_and_escape_cancels() {
-        let theme = Theme::new(ColorScheme::Dark);
-        let prompt = ConflictPrompt::new(PathBuf::from("/p/a.darkroom"));
-        for (key, choice) in [
-            (Key::Enter, ConflictChoice::SaveAs),
-            (Key::Escape, ConflictChoice::Cancel),
-        ] {
-            let mut h = Harness::new(UVec2::new(1200, 800));
-            for _ in 0..2 {
-                assert_eq!(h.frame_value(|ui| prompt.record(ui, &theme)), None);
-            }
-            h.key(key);
-            assert_eq!(h.frame_value(|ui| prompt.record(ui, &theme)), Some(choice));
-        }
     }
 }

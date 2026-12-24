@@ -3,20 +3,17 @@
 
 use std::collections::BTreeSet;
 
-use palantir::{
-    Checkbox, Configure, Panel, Scroll, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt,
-};
+use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
 use scenarium::{CompoundId, Library};
 
 use crate::core::document::Document;
 use crate::core::io::export::{ExportPath, export_paths};
-use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::format::bytes::Bytes;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
-/// The most a row list shows before it scrolls, in logical px.
-const LIST_MAX_HEIGHT: f32 = 320.0;
+const NAME: &str = "export";
 
 /// An export waiting on its dialog: the compound, the paths it holds, and which the person picked
 /// to bundle, none at first.
@@ -76,18 +73,18 @@ impl ExportDialog {
              ticked one travels in the file."
         };
         ConfirmDialog {
-            name: "export",
+            name: NAME,
             title,
             note,
             dismissed: ExportChoice::Cancel,
             buttons: &[
                 DialogButton {
-                    wid: WidgetId::from_hash("darkroom.export.cancel"),
+                    part: "cancel",
                     label: "Cancel",
                     answer: ExportChoice::Cancel,
                 },
                 DialogButton {
-                    wid: export_wid(),
+                    part: "export",
                     label: "Export\u{2026}",
                     answer: ExportChoice::Export,
                 },
@@ -97,17 +94,13 @@ impl ExportDialog {
             ui,
             theme,
             |ui| {
-                Scroll::vertical()
-                    .id(WidgetId::from_hash("darkroom.export.paths"))
-                    .size(SizeSpec::HUG)
-                    .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
-                    .show(ui, |ui| {
-                        for (idx, (path, picked)) in
-                            self.paths.iter().zip(&mut self.bundled).enumerate()
-                        {
-                            path_row(ui, theme, idx, path, picked);
-                        }
-                    });
+                scroll_list(ui, NAME, |ui| {
+                    for (idx, (path, picked)) in
+                        self.paths.iter().zip(&mut self.bundled).enumerate()
+                    {
+                        path_row(ui, theme, idx, path, picked);
+                    }
+                });
             },
             |_| {},
         )
@@ -147,10 +140,6 @@ fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &
         });
 }
 
-fn export_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.export.export")
-}
-
 fn bundle_wid(idx: usize) -> WidgetId {
     WidgetId::from_hash(("darkroom.export.bundle", idx))
 }
@@ -160,10 +149,10 @@ mod tests {
     use glam::UVec2;
     use palantir::ColorScheme;
     use palantir::Harness;
-    use palantir::Key;
 
     use crate::core::io::export::ExportPath;
-    use crate::gui::app::export_dialog::{ExportChoice, ExportDialog, bundle_wid, export_wid};
+    use crate::gui::app::confirm_dialog::part_wid;
+    use crate::gui::app::export_dialog::{ExportChoice, ExportDialog, NAME, bundle_wid};
     use crate::gui::theme::Theme;
     use scenarium::CompoundId;
 
@@ -197,41 +186,12 @@ mod tests {
         h.frame(|ui| {
             dialog.record(ui, &theme);
         });
-        h.click(export_wid());
+        h.click(part_wid(NAME, "export"));
         let choice = h.frame_value(|ui| dialog.record(ui, &theme));
         assert_eq!(choice, Some(ExportChoice::Export));
         assert_eq!(
             dialog.bundled().into_iter().collect::<Vec<_>>(),
             ["/b.fits"]
         );
-    }
-
-    /// Return answers Export, the last button, with nothing bundled, and Esc cancels.
-    #[test]
-    fn return_exports_and_escape_cancels() {
-        let theme = Theme::new(ColorScheme::Dark);
-        for (key, expected) in [
-            (Key::Enter, ExportChoice::Export),
-            (Key::Escape, ExportChoice::Cancel),
-        ] {
-            let mut dialog = ExportDialog {
-                compound: CompoundId::from_u128(1),
-                name: "Calibrate".to_string(),
-                paths: vec![ExportPath {
-                    path: "/a.fits".to_string(),
-                    size: Some(4),
-                    output: false,
-                }],
-                bundled: vec![false],
-            };
-            let mut h = Harness::new(UVec2::new(900, 700));
-            h.prime(2, |ui| {
-                assert_eq!(dialog.record(ui, &theme), None);
-            });
-            h.key(key);
-            let choice = h.frame_value(|ui| dialog.record(ui, &theme));
-            assert_eq!(choice, Some(expected));
-            assert!(dialog.bundled().is_empty());
-        }
     }
 }

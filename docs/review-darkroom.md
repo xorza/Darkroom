@@ -262,36 +262,7 @@ pub fn interface_defaults_mut(&mut self) -> impl Iterator<Item = &mut ConstValue
 
 ```rust
 // app/mod.rs
-pub(crate) struct App {
-    recovery: Option<Recovery>,                                 // taken when the session ends
-    recover: Option<RecoverPrompt>,                             // outlives the open document
-    // the other fields stay
-}
-enum CloseAnswer { Close, Keep }
-enum Transition { Done, Dropped }
 PendingTransition::Adopt(Box<open_document::Loaded>)                          // batch 14: an open whose job landed
-fn answer_close(&mut self) -> CloseAnswer;
-fn end_recovery(&mut self);
-fn perform(&mut self, transition: PendingTransition) -> Transition;
-
-// app/conflict_dialog.rs
-pub(super) struct ConflictPrompt { path: PathBuf, then: Option<Waiting> }
-/// What the save that met the conflict was for.
-struct Waiting { transition: PendingTransition, dont_ask_again: bool }
-
-// app/document_dialog.rs: `Recover` goes from `DocumentDialog`
-pub(super) enum DialogStep { Up(DocumentDialog), Answered(DialogAnswer) }
-pub(super) enum DialogAnswer {
-    Dismissed,
-    Discard { transition: PendingTransition, outcome: DiscardOutcome },
-    Overwrite(ConflictPrompt), SaveAs(ConflictPrompt), Export(ExportDialog), Replace(ReplacePlan),
-}
-pub(super) fn record(self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) -> DialogStep;
-// app/confirm_dialog.rs
-pub(super) struct DialogButton<T> { part: &'static str, label: &'static str, answer: T }
-pub(super) fn scroll_list(ui: &mut Ui, name: &'static str, rows: impl FnOnce(&mut Ui));
-// app/session/mod.rs
-pub(crate) fn open_pass(&mut self, ui: &mut Ui, stage: Stage<'_, AppCtx<'_>>);          // input, else settle
 
 // graph_ctx/node_ctx.rs
 pub(crate) enum PortLabel<'a> { Named(&'a str), Numbered(PortId) }
@@ -334,8 +305,6 @@ struct PanDrag { button: PointerButton, anchor: Vec2 }
 struct PreviewDisplay { node: NodeAddr, stretch: DisplayStretch, read_only: bool }
 ```
 
-- `App.recovery` is `None` from the moment the session ends, so no later line can write a copy.
-- `DialogStep` leaves one place that puts a dialog back.
 - `ReadAt` replaces a rule of call order: an answer in progress counts while its `at` is the frame's.
   `Search` holds its own, from the same two counters.
 - `TintScale` gains `ghost: f32`; `GHOST_INK` and `GHOST_TRIGGER_INK` go.
@@ -566,10 +535,6 @@ recovery
 Each goes into the document named once its batch lands: `crates/darkroom/AGENTS.md` where no other is
 named.
 
-- **A session ends by `quit` alone**, which takes the recovery out of the app. Refused: a flag beside
-  a recovery that can still write.
-- **An answer about the open document dies with it; the question about a crash does not**, so it is a
-  field of `App`.
 - **The active graph is one an open tab shows**, and only a pane's request moves it. Refused: any
   edit, as a pack or a library update edits graphs nobody looks at.
 - **A share holds the digest of each definition under it**, so no other share has to exist for it to
@@ -629,8 +594,6 @@ named.
   never throws on a load, logs the reason and leaves the app its default layout
   ([persistence](https://microsoft.github.io/microsoft-ui-reactor/main/reference/docking/persistence)).
   Cost: the next save writes the default over it. Refused: failing the decode.
-- **An answer to a conflict carries on what the save was for**, as a save that met none does. Refused:
-  dropping the quit or the open, which the person then asks for twice.
 - **A large image uploads in bands, a bounded number of bytes a frame**, as Bevy bounds what a frame
   sends to the GPU
   ([`RenderAssetBytesPerFrame`](https://docs.rs/bevy_render/0.18.1/bevy_render/render_asset/index.html)).
@@ -682,49 +645,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 3: how a session and a document end
-
-Files: `app/`, `core/io/document/file_job.rs`, `core/io/recovery/`.
-
-- [ ] **3.1** `app/mod.rs:424`: with the prompt off, the window's X removes the recovery copy and the same
-  frame writes it again, so the next launch offers work the person gave up. `answer_close` prompts or
-  calls `quit`, and `quit` calls `end_recovery`, which takes the `Recovery`. Test: dirty, a frame, 31 s
-  on, `answer_close`, a frame, drop: no copy.
-- [ ] **3.2** `app/discard_dialog.rs:31`: the close is vetoed where the dialog records, so a conflict raised
-  in that frame lets the window close on unsaved work. `read_input` calls `keep_open` on
-  `CloseAnswer::Keep`.
-- [ ] **3.3** `app/mod.rs:798`: Save As while a pack runs leaves the new document's inputs in the old
-  document's folder. A save that moves the path cancels the pack and says so. Test: extend
-  `pack_resources_points_the_paths_at_the_copies_as_one_edit`.
-- [ ] **3.4** `app/mod.rs:459`: "Don't ask again", then a cancelled file picker, turns the guard off with the
-  edits still open. `perform` answers `Transition`; the preference goes off on `Done` alone.
-- [ ] **3.5** `app/document_dialog.rs:21`: any other dialog replaces the question about a crashed session.
-  `App::recover`; it shows while no document dialog is up.
-- [ ] **3.6** `app/mod.rs:501,811`: Overwrite after a save that a quit or an open waits on drops the
-  quit or the open. `apply_discard_outcome` puts it in the conflict its save raised, as
-  `ConflictPrompt::then`; once Overwrite or Save As leaves the document clean it is performed, and a
-  ticked "Don't ask again" taken. A failed or cancelled save drops it. Test: extend
-  `app/tests.rs:150`'s conflict row by each of the three answers.
-- [ ] **3.7** `file_job.rs` `poll`: a cancelled pack leaves "wait for it to end" on the status bar.
-  `JobResult::Cancelled` clears the family.
-- [ ] **3.8** `app/*_dialog.rs`, `app/mod.rs:474`: five arms each put the dialog back, ids come in three
-  schemes, two files hold one list height. `DialogStep`, `DialogAnswer`, `DialogButton`, `scroll_list`.
-  After 3.1 to 3.6.
-- [ ] **3.9** `app/mod.rs:1065,1149,1183`, `app/session/{internals,bench}.rs`: "the first pass reads input"
-  is written three times, two of them in the harness and the bench. `Session::open_pass`.
-- [ ] **3.10** `app/mod.rs`, `App::new`: 28 lines word a preferences failure. `OpenFailure::report`.
-  `EditCommand` has one variant: `AppCommand::PickPath`.
-- [ ] **3.11** Tests: the Save answer whose save lands; Overwrite, Save As and Cancel by the dialog's own
-  buttons; Later, and the copy offered again; a restored document that still refuses to write over a newer
-  file; a failed recovery write that keeps the restored copy; an unusable recovery folder.
-- [ ] **3.12** `app/tests.rs:1477`, `core/io/recovery/tests.rs:17`: the first sleeps through a disk write and
-  passes if it never lands, the second spins with no bound. `recovery::internals::finish_write` joins it.
-- [ ] **3.13** `app/tests.rs`, dialog tests, `driver/tests.rs:1598`: one table for Return and Esc over
-  `DocumentDialog::record`; the prompt over an open menu tested once, in the app, with its Cancel click.
-- [ ] **3.14** The window's X has no test, as nothing outside palantir can press it. palantir's
-  `Harness::request_close`; then three rows: dirty, the prompt up and no `WindowCommand::Close`; dirty,
-  then Cancel, still open; clean with a recovery copy, closed and no copy left.
 
 ## Batch 4: numbers at the tool's border
 
@@ -1099,3 +1019,7 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
   `insertion_in_place`: nothing between the two halves can prune a view, and the lowering is an arm like
   the rest.
 - **2.17** `UndoHistory` keeps `max_bytes` as a field, so its tests can fill a small budget.
+- **3.1, 3.2** no `CloseAnswer`: the close button is always vetoed and asks what Quit asks, and a quit
+  closes the window itself, so one route closes it.
+- **3.5, 3.8** the recover prompt has a `RecoverStep` of its own, as it holds copies and not the document;
+  the document's answers are `DocumentAnswer`, since `gui::dialogs` holds a `DialogAnswer`.

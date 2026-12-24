@@ -70,6 +70,15 @@ desktop for an agent or a test.
 - **No CPU display in the product**: headless needs a GPU adapter, a software one included.
   Refused: a silent fallback, which passes tests that never ran.
 
+### The session
+
+- **A session ends by `App::quit` alone**, the window's close button too, and it takes the recovery
+  out of the app. Refused: a flag beside a recovery that can still write.
+- **An answer to a conflict carries on what the save was for**, as a save that met none does. Refused:
+  dropping the quit or the open, which the person then asks for twice.
+- **A dialog about the open document dies with it; the question about a crash does not**, so it is a
+  field of `App` and shows while no other is up.
+
 ### The document
 
 - **The document file** is RON text in `.darkroom`, or that text zipped in `.darkroomz`, as

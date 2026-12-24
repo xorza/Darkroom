@@ -4,13 +4,14 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use common::fs;
+use common::{ErrorChain, fs};
 
 use crate::core::io::preferences::error::{
     PreferencesLoadError, PreferencesParseError, PreferencesReadError, PreferencesSaveError,
     PreferencesSetAsideError,
 };
 use crate::core::io::preferences::{PREFERENCES_FILE, Preferences};
+use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::platform;
 
 /// The most backups of unparsable preferences files one folder holds; past it the file stays put.
@@ -51,6 +52,38 @@ pub(crate) enum OpenFailure {
     },
     /// The file could not be read, so the session runs on [`PreferencesStore::Memory`].
     Unreadable(PreferencesReadError),
+}
+
+impl OpenFailure {
+    /// Say on the status bar what failed, and what became of the file.
+    pub(crate) fn report(&self, status: &mut StatusLog) {
+        const FAMILY: StatusFamily = StatusFamily::Preferences;
+        match self {
+            Self::SetAside { failure, backup } => status.warn(
+                FAMILY,
+                format!(
+                    "{}; kept it as '{}' and started on the defaults",
+                    ErrorChain::new(failure),
+                    backup.display()
+                ),
+            ),
+            Self::Kept { failure, set_aside } => status.error(
+                FAMILY,
+                format!(
+                    "{}; {}; this session's settings are not saved",
+                    ErrorChain::new(failure),
+                    ErrorChain::new(set_aside)
+                ),
+            ),
+            Self::Unreadable(failure) => status.error(
+                FAMILY,
+                format!(
+                    "{}; this session's settings are not saved",
+                    ErrorChain::new(failure)
+                ),
+            ),
+        }
+    }
 }
 
 /// Where a [`PreferencesStore::save`] put the preferences.

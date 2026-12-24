@@ -11,7 +11,7 @@ use palantir::Ui;
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::app_command::{AppCommand, EditCommand, PathPick, PathPickTarget};
+use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, Field};
@@ -84,10 +84,10 @@ pub(crate) fn record(
             out.push_graph(graph, GraphIntent::set_input(port, Binding::Const(to)));
         }
         Some(ConstEdit::PickPath(path_type)) => {
-            out.push_app(AppCommand::Edit(EditCommand::PickPath(PathPick {
+            out.push_app(AppCommand::PickPath(PathPick {
                 target: PathPickTarget::Input { graph, port },
                 path_type,
-            })));
+            }));
         }
     }
 }

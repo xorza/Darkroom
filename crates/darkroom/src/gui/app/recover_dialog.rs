@@ -1,10 +1,12 @@
 //! The recover prompt: what a crashed session left unsaved, one copy at a time, the newest first.
 
-use palantir::{Ui, WidgetId};
+use palantir::Ui;
 
 use crate::core::io::recovery::LeftBehind;
-use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
 use crate::gui::theme::Theme;
+
+const NAME: &str = "recover";
 
 /// A copy not answered stays for the next launch.
 #[derive(Debug)]
@@ -16,8 +18,17 @@ pub(super) struct RecoverPrompt {
     refocus: bool,
 }
 
+/// A prompt after one frame of it.
+#[derive(Debug)]
+pub(super) enum RecoverStep {
+    Up(RecoverPrompt),
+    /// Nothing more is asked: what was not answered waits for the next launch.
+    Later,
+    Restore(LeftBehind),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RecoverChoice {
+enum RecoverChoice {
     Later,
     Discard,
     /// The default, which loses nothing.
@@ -35,12 +46,8 @@ impl RecoverPrompt {
         })
     }
 
-    pub(super) fn into_asked(self) -> LeftBehind {
-        self.asked
-    }
-
     /// Remove the copy asked about, and ask about the next.
-    pub(super) fn discard(mut self) -> Option<Self> {
+    fn discard(mut self) -> Option<Self> {
         self.asked.remove();
         Some(Self {
             asked: self.rest.pop()?,
@@ -49,7 +56,20 @@ impl RecoverPrompt {
         })
     }
 
-    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme) -> Option<RecoverChoice> {
+    /// Record the prompt over this frame. A Discard goes on to the next copy.
+    pub(super) fn record(mut self, ui: &mut Ui, theme: &Theme) -> RecoverStep {
+        match self.show(ui, theme) {
+            None => RecoverStep::Up(self),
+            Some(RecoverChoice::Later) => RecoverStep::Later,
+            Some(RecoverChoice::Discard) => self.discard().map_or(RecoverStep::Later, |next| {
+                ui.request_repaint();
+                RecoverStep::Up(next)
+            }),
+            Some(RecoverChoice::Restore) => RecoverStep::Restore(self.asked),
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, theme: &Theme) -> Option<RecoverChoice> {
         let title = match self.asked.file_name() {
             Some(name) => ui.fmt(format_args!(
                 "Darkroom closed with unsaved changes to \u{201c}{name}\u{201d}"
@@ -60,15 +80,15 @@ impl RecoverPrompt {
         };
         // The dialog never closed between the two, so it gives the focus to no button itself.
         if std::mem::take(&mut self.refocus) {
-            ui.set_focus(button_wid("restore"));
+            ui.set_focus(part_wid(NAME, "restore"));
         }
         let button = |part, label, answer| DialogButton {
-            wid: button_wid(part),
+            part,
             label,
             answer,
         };
         ConfirmDialog {
-            name: "recover",
+            name: NAME,
             title,
             note: "Restore opens them, still unsaved. Later asks again at the next start.",
             dismissed: RecoverChoice::Later,
@@ -80,8 +100,4 @@ impl RecoverPrompt {
         }
         .show(ui, theme, |_| {}, |_| {})
     }
-}
-
-pub(super) fn button_wid(part: &'static str) -> WidgetId {
-    WidgetId::from_hash(("darkroom.recover", part))
 }

@@ -16,7 +16,7 @@ use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, N
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
-use crate::gui::frame::app_command::{AppCommand, EditCommand, PathPick, PathPickTarget};
+use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
 use crate::gui::frame::requests::Requests;
 use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, Field};
 use crate::gui::path_type::PathType;
@@ -147,10 +147,7 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                             }
                             RowAsk::PickDefault { port, path_type } => {
                                 let target = PathPickTarget::InterfaceDefault { compound, port };
-                                out.push_app(AppCommand::Edit(EditCommand::PickPath(PathPick {
-                                    target,
-                                    path_type,
-                                })));
+                                out.push_app(AppCommand::PickPath(PathPick { target, path_type }));
                             }
                         }
                     }
@@ -493,7 +490,7 @@ mod tests {
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::edit::port_edit::InterfaceSide;
     use crate::gui::app::session::internals::SessionHarness;
-    use crate::gui::frame::app_command::{AppCommand, EditCommand, PathPick, PathPickTarget};
+    use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
     use crate::gui::pane::inspector;
     use crate::gui::pane::interface_card::{port_wid, shared_wid, trigger_wid};
     use crate::gui::path_type::PathType;
@@ -539,10 +536,10 @@ mod tests {
             let commands = h.frame();
             match commands[..] {
                 [
-                    AppCommand::Edit(EditCommand::PickPath(PathPick {
+                    AppCommand::PickPath(PathPick {
                         target,
                         path_type: PathType::Dir,
-                    })),
+                    }),
                 ] => target,
                 _ => panic!("{commands:?}"),
             }

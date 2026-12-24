@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use palantir::{Checkbox, Configure, Ui, WidgetId};
 
-use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
 use crate::gui::theme::Theme;
 
 const NAME: &str = "discard";
 
-/// The unsaved-changes prompt while it is up, and the transition it holds.
+/// The unsaved-changes prompt while it is up.
 #[derive(Debug)]
 pub(super) struct DiscardPrompt {
     pub(super) transition: PendingTransition,
@@ -18,7 +18,7 @@ pub(super) struct DiscardPrompt {
 
 impl DiscardPrompt {
     /// The prompt over this frame, naming the document `file_name` (`None` for one never saved),
-    /// and the answer given this frame. It keeps the window open against its close button.
+    /// and the answer given this frame.
     ///
     /// The footer checkbox follows Windows task dialogs.
     pub(super) fn record(
@@ -27,9 +27,6 @@ impl DiscardPrompt {
         theme: &Theme,
         file_name: Option<&str>,
     ) -> Option<DiscardOutcome> {
-        if ui.close_requested() {
-            ui.keep_open();
-        }
         let tail = self.transition.prompt_tail();
         let title = match file_name {
             Some(name) => ui.fmt(format_args!("Save changes to “{name}” before {tail}?")),
@@ -46,17 +43,17 @@ impl DiscardPrompt {
                 dismissed: DiscardChoice::Cancel,
                 buttons: &[
                     DialogButton {
-                        wid: discard_wid(),
+                        part: "discard",
                         label: "Don't Save",
                         answer: DiscardChoice::Discard,
                     },
                     DialogButton {
-                        wid: cancel_wid(),
+                        part: "cancel",
                         label: "Cancel",
                         answer: DiscardChoice::Cancel,
                     },
                     DialogButton {
-                        wid: save_wid(),
+                        part: "save",
                         label: "Save",
                         answer: DiscardChoice::Save,
                     },
@@ -119,32 +116,9 @@ pub(super) enum DiscardChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DiscardOutcome {
     pub(super) choice: DiscardChoice,
-    /// "Don't ask again" checkbox state, honored only once the transition goes through: a `Cancel`
-    /// or a cancelled `Save` leaves the preference untouched.
+    /// The "Don't ask again" checkbox, honored only once the transition goes through: a cancelled
+    /// save or file picker leaves the edits open, which the guard still protects.
     pub(super) dont_ask_again: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct DiscardResolution {
-    pub(super) proceed: bool,
-    pub(super) silence_prompt: bool,
-}
-
-impl DiscardOutcome {
-    /// Resolve the answer against whether the document is still dirty after any save it asked
-    /// for. A `Save` that was cancelled or failed neither proceeds nor silences: silencing would
-    /// disable the guard on the strength of a save that never happened.
-    pub(super) const fn resolve(self, still_dirty: bool) -> DiscardResolution {
-        let proceed = match self.choice {
-            DiscardChoice::Cancel => false,
-            DiscardChoice::Discard => true,
-            DiscardChoice::Save => !still_dirty,
-        };
-        DiscardResolution {
-            proceed,
-            silence_prompt: proceed && self.dont_ask_again,
-        }
-    }
 }
 
 /// The checkbox's row: a type of its own, so no other row a widget keeps at the checkbox's id can
@@ -153,19 +127,7 @@ impl DiscardOutcome {
 struct DontAskAgain(bool);
 
 fn dont_ask_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.dont_ask_again")
-}
-
-fn save_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.save")
-}
-
-fn discard_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.discard")
-}
-
-fn cancel_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.cancel")
+    part_wid(NAME, "dont_ask_again")
 }
 
 #[cfg(test)]
@@ -240,59 +202,5 @@ mod tests {
         // lose the document to.
         assert_eq!(PendingTransition::Quit.prompt_tail(), "quitting");
         assert_eq!(PendingTransition::New.prompt_tail(), "closing it");
-    }
-
-    fn answer(choice: DiscardChoice, dont_ask_again: bool) -> DiscardOutcome {
-        DiscardOutcome {
-            choice,
-            dont_ask_again,
-        }
-    }
-
-    fn resolution(proceed: bool, silence_prompt: bool) -> DiscardResolution {
-        DiscardResolution {
-            proceed,
-            silence_prompt,
-        }
-    }
-
-    #[test]
-    fn only_a_transition_that_goes_through_can_silence_the_prompt() {
-        // "Don't ask again" persists only once the transition goes through: persisted before the
-        // save, a cancelled Save As would leave the document dirty with the guard off.
-        assert_eq!(
-            answer(DiscardChoice::Save, true).resolve(true),
-            resolution(false, false),
-            "a cancelled or failed save abandons the transition and keeps the guard"
-        );
-        assert_eq!(
-            answer(DiscardChoice::Save, true).resolve(false),
-            resolution(true, true),
-            "a save that stuck proceeds and honors the checkbox"
-        );
-
-        // Discard never saves, so dirtiness can't change its answer.
-        for still_dirty in [true, false] {
-            assert_eq!(
-                answer(DiscardChoice::Discard, true).resolve(still_dirty),
-                resolution(true, true),
-                "discard proceeds regardless of dirtiness ({still_dirty})"
-            );
-        }
-
-        // A cancel neither proceeds nor touches the preference.
-        for dont_ask_again in [true, false] {
-            assert_eq!(
-                answer(DiscardChoice::Cancel, dont_ask_again).resolve(true),
-                resolution(false, false),
-                "a cancel with dont_ask_again={dont_ask_again} changes nothing"
-            );
-        }
-
-        // An unchecked box proceeds without disabling anything; the two effects are independent.
-        assert_eq!(
-            answer(DiscardChoice::Discard, false).resolve(false),
-            resolution(true, false)
-        );
     }
 }

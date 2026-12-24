@@ -4,12 +4,15 @@
 use std::fmt::{self, Debug, Formatter};
 
 use palantir::{
-    Button, Configure, InternedStr, Modal, OverlayClose, Panel, SizeSpec, Spacing, Text, TextWrap,
-    Ui, VAlign, WidgetId,
+    Button, Configure, InternedStr, Modal, OverlayClose, Panel, Scroll, SizeSpec, Spacing, Text,
+    TextWrap, Ui, VAlign, WidgetId,
 };
 
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
+
+/// The most a dialog's list shows before it scrolls, in logical px.
+const LIST_MAX_HEIGHT: f32 = 320.0;
 
 /// A dialog that asks one question. The message follows macOS alerts.
 pub(super) struct ConfirmDialog<'a, T> {
@@ -26,7 +29,8 @@ pub(super) struct ConfirmDialog<'a, T> {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct DialogButton<T> {
-    pub(super) wid: WidgetId,
+    /// Keys the button's id, by [`part_wid`].
+    pub(super) part: &'static str,
     pub(super) label: &'static str,
     pub(super) answer: T,
 }
@@ -59,7 +63,7 @@ impl<T: Copy> ConfirmDialog<'_, T> {
             dismissed,
             buttons,
         } = self;
-        let default = buttons.last().expect("a dialog has a button").wid;
+        let default = part_wid(name, buttons.last().expect("a dialog has a button").part);
         let inset = theme.space.xl;
         let measure = (title_measure(theme), f32::INFINITY);
         let mut answer = None;
@@ -100,8 +104,9 @@ impl<T: Copy> ConfirmDialog<'_, T> {
                         leading(ui);
                         support::hspacer(ui, "confirm_dialog_spacer");
                         for button in buttons {
-                            let mut shown = Button::new().id(button.wid).label(button.label);
-                            if button.wid == default {
+                            let wid = part_wid(name, button.part);
+                            let mut shown = Button::new().id(wid).label(button.label);
+                            if wid == default {
                                 shown = shown.style(&theme.primary_button);
                             }
                             if shown.show(ui).left.clicked() {
@@ -124,7 +129,17 @@ impl<T: Copy> ConfirmDialog<'_, T> {
     }
 }
 
-/// The id of `part` ("modal", "message", "footer", "title", "note") of the dialog `name`.
+/// A list under the note of the dialog `name`, which scrolls past [`LIST_MAX_HEIGHT`].
+pub(super) fn scroll_list(ui: &mut Ui, name: &'static str, rows: impl FnOnce(&mut Ui)) {
+    Scroll::vertical()
+        .id(part_wid(name, "list"))
+        .size(SizeSpec::HUG)
+        .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
+        .show(ui, rows);
+}
+
+/// The id of `part` of the dialog `name`: "modal", "message", "footer", "title", "note", "list", or
+/// a button's own.
 pub(super) fn part_wid(name: &'static str, part: &'static str) -> WidgetId {
     WidgetId::from_hash(("darkroom.dialog", name, part))
 }
@@ -155,14 +170,14 @@ mod tests {
 
     const NAME: &str = "test";
 
-    fn wid(part: &'static str) -> WidgetId {
-        WidgetId::from_hash(("test.confirm", part))
+    fn leading_wid() -> WidgetId {
+        WidgetId::from_hash("test.confirm.leading")
     }
 
     fn show(ui: &mut Ui, theme: &Theme, title: &str) -> Option<Answer> {
         let title = ui.intern(title);
         let button = |part, label, answer| DialogButton {
-            wid: wid(part),
+            part,
             label,
             answer,
         };
@@ -183,7 +198,7 @@ mod tests {
             |_| {},
             |ui| {
                 Checkbox::new(&mut false)
-                    .id(wid("leading"))
+                    .id(leading_wid())
                     .label("Don't ask again")
                     .show(ui);
             },
@@ -222,10 +237,10 @@ mod tests {
             part_wid(NAME, "footer"),
             part_wid(NAME, "title"),
             part_wid(NAME, "note"),
-            wid("leading"),
-            wid("discard"),
-            wid("cancel"),
-            wid("save"),
+            leading_wid(),
+            part_wid(NAME, "discard"),
+            part_wid(NAME, "cancel"),
+            part_wid(NAME, "save"),
         ]
         .map(rect);
         let inset = theme.space.xl;

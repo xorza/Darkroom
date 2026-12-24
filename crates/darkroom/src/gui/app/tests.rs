@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::mem;
 
-use glam::Vec2;
+use common::{TempDir, fs};
+use glam::{UVec2, Vec2};
+use palantir::{Harness, Key, WindowCommand};
 use scenarium::{
     Compound, DataType, Func, GraphId, InputPort, Interface, Node, NodeId, OutputPort,
 };
@@ -14,6 +16,58 @@ use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::recovery::internals::leave_behind;
+use crate::gui::app::confirm_dialog::part_wid;
+use crate::gui::dialogs::{DialogAnswer, DialogFallback};
+
+/// Write an empty document to `path`.
+fn save_empty(path: &Path) {
+    OpenDocument::default()
+        .save_to(
+            &Library::default(),
+            path,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
+        .unwrap();
+}
+
+/// A frame whether or not the window owes one.
+fn frame(ui: &mut Harness, app: &mut App) {
+    ui.ui_mut().request_repaint();
+    ui.frame_app(app);
+}
+
+/// Press button `part` of the dialog `name`, in frames of the app.
+fn press(ui: &mut Harness, app: &mut App, name: &'static str, part: &'static str) {
+    for _ in 0..2 {
+        frame(ui, app);
+    }
+    ui.click(part_wid(name, part));
+    frame(ui, app);
+}
+
+/// An app that keeps recovery copies in `folder`.
+fn launch_recovering(ui: &mut Harness, folder: &Path) -> App {
+    App::new(
+        ui.ui_mut(),
+        LaunchInputs {
+            preferences: PreferencesStore::Memory.open(),
+            document: None,
+            recovery: Some(folder.to_path_buf()),
+            dialogs: Dialogs::new(DialogFallback::Refuse),
+        },
+    )
+}
+
+/// The recovery copies in `folder`.
+fn copies(folder: &Path) -> usize {
+    fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "ron"))
+        .count()
+}
 
 /// A pick with a unit that is not Unicode is refused whole, naming that path, rather than
 /// pointing the node at a file that does not exist.
@@ -45,12 +99,7 @@ fn a_pick_that_is_not_unicode_is_refused_whole() {
 /// gone meanwhile changes nothing.
 #[test]
 fn a_picked_folder_becomes_the_interface_default() {
-    use common::TempDir;
-    use glam::UVec2;
-    use palantir::Harness;
     use scenarium::{InputDecl, Numbered, PortId, Ports};
-
-    use crate::gui::dialogs::DialogAnswer;
 
     // Absolute on every system, as a dialog answers.
     let dir = TempDir::new("darkroom-interface-default");
@@ -71,10 +120,10 @@ fn a_picked_folder_becomes_the_interface_default() {
     app.adopt_document(OpenDocument::over(document));
     for compound in [gone, held] {
         app.dialogs.queue(DialogAnswer::Path(picked.clone()));
-        app.run_command(AppCommand::Edit(EditCommand::PickPath(PathPick {
+        app.run_command(AppCommand::PickPath(PathPick {
             target: PathPickTarget::InterfaceDefault { compound, port },
             path_type: PathType::Dir,
-        })));
+        }));
         let document = app.session.open.document();
         let interface = &document.graphs.compound(held).unwrap().decl.interface;
         assert_eq!(
@@ -89,20 +138,9 @@ fn a_picked_folder_becomes_the_interface_default() {
 /// the document open, as Cancel does. Each answer takes the prompt down.
 #[test]
 fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
-    use common::{TempDir, fs};
-    use glam::UVec2;
-    use palantir::Harness;
-
     let dir = TempDir::new("darkroom-discard-prompt");
     let handed = dir.join("handed.darkroom");
-    OpenDocument::default()
-        .save_to(
-            &Library::default(),
-            &handed,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .unwrap();
+    save_empty(&handed);
     for (choice, opened) in [
         (DiscardChoice::Discard, true),
         (DiscardChoice::Save, false),
@@ -136,77 +174,210 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
         );
     }
 
-    // The save the prompt asked for fails, for a folder that is gone and for a file another
-    // program changed: the edits stay unsaved, the open they held back does not happen, and the
-    // failure or the question shows.
-    let changed = dir.join("changed.darkroom");
-    OpenDocument::default()
-        .save_to(
-            &Library::default(),
-            &changed,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .unwrap();
-    for (path, conflict) in [
-        (dir.join("gone").join("scene.darkroom"), false),
-        (changed, true),
+    // The save the prompt asked for fails, for a folder that is gone: the edits stay unsaved, the
+    // open they held back does not happen, and the failure shows.
+    let gone = dir.join("gone").join("scene.darkroom");
+    let mut ui = Harness::new(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.ui_mut());
+    app.session.open.set_path(gone.clone());
+    app.session.open.set_dirty(true);
+    app.open_document_at(handed);
+    press(&mut ui, &mut app, "discard", "save");
+    let failed = |app: &App| {
+        let line = &app.status.cur().expect("the failure shows").line;
+        assert!(line.starts_with("save failed: "), "{line}");
+        assert_eq!(app.session.open.path(), Some(gone.as_path()));
+        assert!(app.session.open.is_dirty());
+        assert!(app.session.dialog.is_none());
+    };
+    failed(&app);
+    app.save_document(&dir.join("gone2").join("b.darkroom"), Overwrite::Always);
+    failed(&app);
+}
+
+/// A Save the prompt asks for goes on with the open it held back once the document is saved, also
+/// where another program changed the file meanwhile: Overwrite and Save As save it and go on, and
+/// Cancel, or a Save As whose picker is cancelled, drops the open and leaves the edits. "Don't ask
+/// again" holds where the open went through.
+#[test]
+fn a_save_goes_on_with_what_it_was_for() {
+    let dir = TempDir::new("darkroom-save-then-open");
+    let next = dir.join("next.darkroom");
+    save_empty(&next);
+    // Whether the file changed, the conflict's answer, the picker's, and whether the open lands.
+    let cases = [
+        (false, None, None, true),
+        (true, Some("overwrite"), None, true),
+        (true, Some("save_as"), Some(true), true),
+        (true, Some("save_as"), Some(false), false),
+        (true, Some("cancel"), None, false),
+    ];
+    for (idx, (changed, answer, picked, lands)) in cases.into_iter().enumerate() {
+        let what = format!("{changed} {answer:?} {picked:?}");
+        let scene = dir.join(format!("scene{idx}.darkroom"));
+        let copy = dir.join(format!("copy{idx}.darkroom"));
+        save_empty(&scene);
+        let mut ui = Harness::new(UVec2::new(1200, 800));
+        let mut app = App::offscreen(ui.ui_mut());
+        app.open_document_at(scene.clone());
+        app.session.open.set_dirty(true);
+        if changed {
+            fs::write(&scene, b"theirs").unwrap();
+        }
+        app.open_document_at(next.clone());
+        frame(&mut ui, &mut app);
+        frame(&mut ui, &mut app);
+        ui.click(part_wid("discard", "dont_ask_again"));
+        frame(&mut ui, &mut app);
+        press(&mut ui, &mut app, "discard", "save");
+        assert_eq!(
+            matches!(app.session.dialog, Some(DocumentDialog::Conflict(_))),
+            changed,
+            "{what}"
+        );
+        if let Some(answer) = answer {
+            assert_eq!(fs::read(&scene).unwrap(), b"theirs", "{what}");
+            assert!(app.preferences.confirm_unsaved_changes, "{what}");
+            if let Some(picked) = picked {
+                app.dialogs.queue(if picked {
+                    DialogAnswer::Path(copy.clone())
+                } else {
+                    DialogAnswer::Cancel
+                });
+            }
+            press(&mut ui, &mut app, "conflict", answer);
+        }
+        assert!(app.session.dialog.is_none(), "{what}");
+        let open = if lands { &next } else { &scene };
+        assert_eq!(app.session.open.path(), Some(open.as_path()), "{what}");
+        assert_eq!(app.session.open.is_dirty(), !lands, "{what}");
+        assert_eq!(app.preferences.confirm_unsaved_changes, !lands, "{what}");
+        let overwritten = !changed || answer == Some("overwrite");
+        assert_eq!(
+            fs::read(&scene).unwrap() != b"theirs",
+            overwritten,
+            "{what}"
+        );
+        assert_eq!(fs::is_file(&copy), picked == Some(true), "{what}");
+    }
+}
+
+/// "Don't ask again" stands only for a transition that goes through: a picker cancelled after the
+/// prompt, or a file that does not load, leaves the edits open and the prompt on.
+#[test]
+fn a_dropped_transition_keeps_the_prompt_on() {
+    let dir = TempDir::new("darkroom-dropped-transition");
+    let next = dir.join("next.darkroom");
+    save_empty(&next);
+    let broken = dir.join("broken.darkroom");
+    fs::write(&broken, b"no document").unwrap();
+    for (picked, lands) in [
+        (DialogAnswer::Cancel, false),
+        (DialogAnswer::Path(broken), false),
+        (DialogAnswer::Path(next), true),
     ] {
         let mut ui = Harness::new(UVec2::new(800, 600));
         let mut app = App::offscreen(ui.ui_mut());
-        if conflict {
-            app.open_document_at(path.clone());
-            fs::write(&path, b"theirs").unwrap();
-        } else {
-            app.session.open.set_path(path.clone());
-        }
         app.session.open.set_dirty(true);
-        app.open_document_at(handed.clone());
-        let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
-            panic!("the prompt holds the open");
-        };
+        app.dialogs.queue(picked.clone());
         app.apply_discard_outcome(
-            prompt.transition,
+            PendingTransition::OpenPicked,
             DiscardOutcome {
-                choice: DiscardChoice::Save,
-                dont_ask_again: false,
+                choice: DiscardChoice::Discard,
+                dont_ask_again: true,
             },
         );
-        assert_eq!(app.session.open.path(), Some(path.as_path()));
-        assert!(app.session.open.is_dirty());
-        if conflict {
-            assert!(matches!(
-                app.session.dialog,
-                Some(DocumentDialog::Conflict(_))
-            ));
-            assert_eq!(fs::read(&path).unwrap(), b"theirs");
-            // Answered Overwrite.
-            app.save_document(&path, Overwrite::Always);
-            assert!(!app.session.open.is_dirty());
-            assert_ne!(fs::read(&path).unwrap(), b"theirs");
-        } else {
-            let failed = |app: &App| {
-                let line = &app.status.cur().expect("the failure shows").line;
-                assert!(line.starts_with("save failed: "), "{line}");
-                assert_eq!(app.session.open.path(), Some(path.as_path()));
-                assert!(app.session.open.is_dirty());
-            };
-            failed(&app);
-            app.save_document(&dir.join("gone2").join("b.darkroom"), Overwrite::Always);
-            failed(&app);
-        }
+        assert_eq!(app.session.open.is_dirty(), !lands, "{picked:?}");
+        assert_eq!(
+            app.preferences.confirm_unsaved_changes, !lands,
+            "{picked:?}"
+        );
+    }
+}
+
+/// The window's close button asks what a quit asks: with unsaved work the prompt comes up and the
+/// window stays, through a Cancel and through a save, answered in the frame of a second press,
+/// that finds the file changed. A clean document closes at once, and so does one the prompt is off
+/// for; neither leaves a recovery copy, whatever frame follows.
+#[test]
+fn the_close_button_quits_or_asks_and_ends_the_recovery() {
+    let dir = TempDir::new("darkroom-close-button");
+    let folder = dir.join("recovery");
+    let closes = |ui: &Harness| {
+        let closed = matches!(
+            ui.window_commands(),
+            [WindowCommand::Close(window)] if *window == MAIN_WINDOW
+        );
+        assert_eq!(closed, !ui.window_commands().is_empty());
+        closed
+    };
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&mut ui, &folder);
+    let scene = dir.join("scene.darkroom");
+    save_empty(&scene);
+    app.open_document_at(scene.clone());
+    app.session.open.set_dirty(true);
+    fs::write(&scene, b"theirs").unwrap();
+    ui.request_close();
+    ui.frame_app(&mut app);
+    assert!(!closes(&ui), "the prompt is up");
+    frame(&mut ui, &mut app);
+    assert!(ui.rect(part_wid("discard", "title")).is_some());
+    ui.key(Key::Escape);
+    ui.frame_app(&mut app);
+    assert!(app.session.dialog.is_none());
+    assert!(!closes(&ui), "cancelled");
+
+    ui.request_close();
+    ui.frame_app(&mut app);
+    frame(&mut ui, &mut app);
+    ui.request_close();
+    ui.key(Key::Enter);
+    ui.frame_app(&mut app);
+    assert!(
+        matches!(
+            &app.session.dialog,
+            Some(DocumentDialog::Conflict(ConflictPrompt {
+                then: Some(Waiting {
+                    transition: PendingTransition::Quit,
+                    ..
+                }),
+                ..
+            }))
+        ),
+        "{:?}",
+        app.session.dialog
+    );
+    assert!(!closes(&ui), "the conflict is up");
+    press(&mut ui, &mut app, "conflict", "overwrite");
+    assert!(closes(&ui), "saved, and the quit went on");
+    assert_eq!(copies(&folder), 0);
+    drop(app);
+
+    for dirty in [false, true] {
+        let mut ui = Harness::new(UVec2::new(1200, 800));
+        let mut app = launch_recovering(&mut ui, &folder);
+        app.preferences.confirm_unsaved_changes = false;
+        app.session.open.set_dirty(true);
+        frame(&mut ui, &mut app);
+        app.recovery.as_mut().unwrap().finish_write();
+        assert_eq!(copies(&folder), 1, "dirty {dirty}");
+        app.session.open.set_dirty(dirty);
+        app.session.open.touch_definition();
+        ui.advance(Duration::from_secs(31));
+        ui.request_close();
+        ui.frame_app(&mut app);
+        assert!(closes(&ui), "dirty {dirty}");
+        assert!(app.quit_flag().is_raised());
+        frame(&mut ui, &mut app);
+        drop(app);
+        assert_eq!(copies(&folder), 0, "dirty {dirty}");
     }
 }
 
 /// A launch owes one run for the document it opened, as a later open does.
 #[test]
 fn a_launch_owes_a_run_for_its_document() {
-    use common::TempDir;
-    use glam::UVec2;
-    use palantir::Harness;
-
-    use crate::core::io::preferences::preferences_store::PreferencesStore;
-    use crate::gui::dialogs::{DialogFallback, Dialogs};
     use crate::internals::fixture;
 
     let dir = TempDir::new("darkroom-launch-run");
@@ -231,8 +402,7 @@ fn a_launch_owes_a_run_for_its_document() {
 /// clone of it reads, and closes the window as its pass ends.
 #[test]
 fn a_capture_asks_frames_and_a_quit_closes_the_window() {
-    use glam::UVec2;
-    use palantir::{App as _, Harness, WindowCommand};
+    use palantir::App as _;
 
     use crate::gui::frame::app_command::ViewCommand;
 
@@ -269,20 +439,9 @@ fn a_capture_asks_frames_and_a_quit_closes_the_window() {
 /// told to discard them.
 #[test]
 fn a_driven_open_reports_its_load_and_keeps_unsaved_edits() {
-    use common::{TempDir, fs};
-    use glam::UVec2;
-    use palantir::Harness;
-
     let dir = TempDir::new("darkroom-driven-open");
     let document = dir.join("scene.darkroom");
-    OpenDocument::default()
-        .save_to(
-            &Library::default(),
-            &document,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .unwrap();
+    save_empty(&document);
     let mut ui = Harness::new(UVec2::new(800, 600));
     let mut app = App::offscreen(ui.ui_mut());
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
@@ -324,13 +483,6 @@ fn a_driven_open_reports_its_load_and_keeps_unsaved_edits() {
 /// is. The status line says which at launch, until a save of the preferences succeeds.
 #[test]
 fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
-    use common::{TempDir, fs};
-    use glam::UVec2;
-    use palantir::Harness;
-
-    use crate::gui::dialogs::DialogAnswer;
-    use crate::gui::dialogs::DialogFallback;
-
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum File {
         Valid,
@@ -340,14 +492,7 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
 
     let dir = TempDir::new("darkroom-scripted-open");
     let document = dir.join("scene.darkroom");
-    OpenDocument::default()
-        .save_to(
-            &Library::default(),
-            &document,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .unwrap();
+    save_empty(&document);
     let preferences_file = dir.join("darkroom.preferences.ron");
 
     // A file store over a valid file, a memory store, a file store over a file that does not
@@ -520,7 +665,6 @@ fn wires_anchored(app: &App) -> usize {
 /// the pass past it take the document from no rects to every wire anchored, in two records.
 #[test]
 fn a_cold_window_anchors_every_wire_in_its_first_frame() {
-    use glam::UVec2;
     use palantir::OffscreenHost;
     use palantir::internals::headless_test_gpu;
 
@@ -538,8 +682,7 @@ fn a_cold_window_anchors_every_wire_in_its_first_frame() {
 /// drag's latch and stop move a node, or a rubber band, once.
 #[test]
 fn the_input_stage_acts_once_over_a_frames_two_passes() {
-    use glam::{UVec2, Vec2};
-    use palantir::{Harness, Locator, PointerButton};
+    use palantir::{Locator, PointerButton};
 
     use crate::gui::pane::graph_ui::{canvas, wid};
 
@@ -587,7 +730,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
     );
     assert_eq!(selected(&counted), 1, "the right click selected");
     assert_eq!(ui.widgets(Some("Replace with")).len(), 1, "the menu shows");
-    ui.key(palantir::Key::Escape);
+    ui.key(Key::Escape);
     ui.frame_app(&mut counted);
     ui.frame_app(&mut counted);
 
@@ -643,12 +786,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
 /// failed write does not retry until the next change.
 #[test]
 fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
-    use common::{TempDir, fs};
-    use glam::UVec2;
-    use palantir::Harness;
-
     use crate::core::document::tab_ref::TabRef;
-    use crate::gui::dialogs::DialogFallback;
 
     let dir = TempDir::new("darkroom-preferences-saves");
     let file = dir.join("darkroom.preferences.ron");
@@ -663,10 +801,6 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
             dialogs: Dialogs::new(DialogFallback::Refuse),
         },
     );
-    let frame = |ui: &mut Harness, app: &mut App| {
-        ui.ui_mut().request_repaint();
-        ui.frame_app(app);
-    };
     frame(&mut ui, &mut app);
     assert!(!fs::exists(&file), "a launch writes nothing");
 
@@ -746,8 +880,7 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
 /// the second pass of its click: Zoom to 100% from zoom 2 ends at zoom 1, in that frame.
 #[test]
 fn a_framing_row_lands_in_its_clicks_second_pass() {
-    use glam::UVec2;
-    use palantir::{Harness, PointerButton};
+    use palantir::PointerButton;
 
     use crate::gui::command::Command;
     use crate::gui::pane::graph_ui::pane_header;
@@ -794,9 +927,6 @@ fn a_framing_row_lands_in_its_clicks_second_pass() {
 /// or the keyboard opened the menu, which leaves the focus on a row of its own.
 #[test]
 fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
-    use glam::UVec2;
-    use palantir::{Harness, Key};
-
     for by_keyboard in [false, true] {
         let mut ui = Harness::new(UVec2::new(800, 600));
         let mut counted = CountedPasses {
@@ -846,6 +976,13 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
             Some(widget(&ui, "Save")),
             "by keyboard {by_keyboard}: Return presses Save"
         );
+        ui.click(part_wid("discard", "cancel"));
+        ui.frame_app(&mut counted);
+        assert!(
+            counted.app.session.dialog.is_none(),
+            "by keyboard {by_keyboard}: the closed menu left nothing over the prompt"
+        );
+        assert!(counted.app.session.open.is_dirty());
     }
 }
 
@@ -856,9 +993,6 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
 /// before pass A, so its own frame shows them all.
 #[test]
 fn a_node_and_its_wires_appear_together_after_an_undo() {
-    use glam::UVec2;
-    use palantir::Harness;
-
     use scenarium::GraphId;
 
     use crate::gui::command::Command;
@@ -928,19 +1062,15 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
 
 /// File ▸ Pack Resources copies the file a Load Image node reads into the document's
 /// resources folder and points its path there, as one undo entry, once the copies are made: a
-/// second command until then is refused, and an input given another file meanwhile keeps it. New
-/// stops a pack, which then edits nothing. An untitled document has no folder, so the command only
+/// second command until then is refused, and an input given another file meanwhile keeps it. New,
+/// a cancel and a Save As each stop a pack, which then edits nothing. An untitled document has no folder, so the command only
 /// says so.
 #[test]
 fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
-    use common::{TempDir, fs};
-    use glam::UVec2;
-    use palantir::Harness;
     use scenarium::{ConstValue, InputPort, Node, PortId};
 
     use crate::core::document::Document;
     use crate::core::document::graph_view::NodePlacement;
-    use crate::gui::dialogs::DialogFallback;
 
     let mut ui = Harness::new(UVec2::new(800, 600));
     let mut app = App::new(
@@ -1044,6 +1174,33 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     app.run_command(AppCommand::Undo);
     assert_eq!(bound(&app), Binding::Const(ConstValue::FsPath(path)));
 
+    // A pack that was cancelled is still ending as another is asked for: the word of the refusal
+    // goes with it.
+    app.run_command(AppCommand::File(FileCommand::PackResources));
+    app.run_command(AppCommand::File(FileCommand::CancelPack));
+    app.run_command(AppCommand::File(FileCommand::PackResources));
+    assert!(app.status.cur().is_some());
+    settle(&mut app);
+    assert!(app.status.cur().is_none());
+
+    // The copies would lie beside the old file. A plain save moves nothing.
+    let unpacked = bound(&app);
+    app.run_command(AppCommand::File(FileCommand::PackResources));
+    app.run_command(AppCommand::File(FileCommand::Save));
+    assert_eq!(app.status.cur(), None);
+    app.dialogs
+        .queue(DialogAnswer::Path(dir.join("moved.darkroom")));
+    app.run_command(AppCommand::File(FileCommand::SaveAs));
+    settle(&mut app);
+    assert!(
+        app.status
+            .cur()
+            .is_some_and(|message| message.line.starts_with("the pack stopped")),
+        "{:?}",
+        app.status.cur()
+    );
+    assert_eq!(bound(&app), unpacked);
+
     app.run_command(AppCommand::File(FileCommand::PackResources));
     app.perform(PendingTransition::New);
     settle(&mut app);
@@ -1100,22 +1257,9 @@ fn preview_in_a_compound(library: &Library, compound: CompoundId) -> OpenDocumen
 /// edits puts the prompt in the export's place.
 #[test]
 fn a_dialog_goes_with_its_document() {
-    use common::TempDir;
-    use glam::UVec2;
-    use palantir::Harness;
-
-    use crate::gui::app::confirm_dialog;
-
     let dir = TempDir::new("darkroom-dialog-document");
     let next = dir.join("next.darkroom");
-    OpenDocument::default()
-        .save_to(
-            &Library::default(),
-            &next,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .unwrap();
+    save_empty(&next);
     let compound = CompoundId::from_u128(1);
     let mut ui = Harness::new(UVec2::new(1200, 800));
     let mut app = App::offscreen(ui.ui_mut());
@@ -1126,7 +1270,7 @@ fn a_dialog_goes_with_its_document() {
         let frame = |ui: &mut Harness, app: &mut App| {
             ui.ui_mut().request_repaint();
             ui.frame_app(app);
-            ui.rect(confirm_dialog::part_wid(dialog, "title")).is_some()
+            ui.rect(part_wid(dialog, "title")).is_some()
         };
         frame(&mut ui, &mut app);
         assert!(frame(&mut ui, &mut app), "{dialog} is up");
@@ -1157,9 +1301,6 @@ fn a_dialog_goes_with_its_document() {
 /// owed past its frame.
 #[test]
 fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
-    use glam::UVec2;
-    use palantir::{Harness, Key};
-
     let compound = CompoundId::from_u128(1);
     for locked in [true, false] {
         let mut ui = Harness::new(UVec2::new(1200, 800));
@@ -1211,8 +1352,6 @@ fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
 /// undo that names a graph no tab shows keeps its own past the next idle frame.
 #[test]
 fn a_warning_about_an_edit_stands_until_the_next_act() {
-    use glam::{UVec2, Vec2};
-    use palantir::Harness;
     use scenarium::Boundary;
 
     let compound = CompoundId::from_u128(1);
@@ -1272,9 +1411,6 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     use std::thread;
     use std::time::Instant;
 
-    use common::{TempDir, fs};
-    use glam::UVec2;
-    use palantir::Harness;
     use scenarium::{DataType, GraphSet, InputDecl, InputPort, Numbered, PortId, Ports};
 
     use crate::core::document::sync_state::{DefinitionDigest, Synced};
@@ -1401,46 +1537,14 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
 }
 
 /// Unsaved work a crashed session left is asked about at the next launch, over whatever document
-/// opens meanwhile. Restore opens it unsaved under its own path, and the old copy goes once this
-/// session's own holds the work; a quit leaves nothing. Discard asks about the next copy, with
-/// Return on Restore again.
+/// opens meanwhile and once each question about that document is answered. Restore opens it unsaved
+/// under its own path, and the old copy goes once this session's own holds the work; a quit leaves
+/// nothing. Discard asks about the next copy, with Return on Restore again, and Later leaves the
+/// copy for the launch after.
 #[test]
 fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
-    use std::time::Duration;
-
-    use common::{TempDir, fs};
-    use glam::UVec2;
-    use palantir::{Harness, Key};
-
-    use crate::core::io::recovery::Recovery;
-    use crate::core::io::recovery::internals::leave_behind;
-    use crate::gui::app::recover_dialog;
-    use crate::gui::dialogs::DialogFallback;
-
     let dir = TempDir::new("darkroom-recover");
     let folder = dir.join("recovery");
-    let copies = || {
-        fs::read_dir(&folder)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "ron"))
-            .count()
-    };
-    let launch = |ui: &mut Harness| {
-        App::new(
-            ui.ui_mut(),
-            LaunchInputs {
-                preferences: PreferencesStore::Memory.open(),
-                document: None,
-                recovery: Some(folder.clone()),
-                dialogs: Dialogs::new(DialogFallback::Refuse),
-            },
-        )
-    };
-    let frame = |ui: &mut Harness, app: &mut App| {
-        ui.ui_mut().request_repaint();
-        ui.frame_app(app);
-    };
     let path = dir.join("scene.darkroom");
     let mut lost = OpenDocument::new_document();
     lost.set_path(path.clone());
@@ -1452,64 +1556,121 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     leave_behind(&folder, &lost, Duration::from_secs(2000));
 
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch(&mut ui);
+    let mut app = launch_recovering(&mut ui, &folder);
     let title = |ui: &Harness, named: &str| !ui.widgets(Some(named)).is_empty();
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(title(&ui, "scene.darkroom"), "the newest first");
     let desktop = dir.join("desktop.darkroom");
-    OpenDocument::default()
-        .save_to(
-            &Library::default(),
-            &desktop,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .unwrap();
+    save_empty(&desktop);
+    app.session.open.set_dirty(true);
     app.open_document_at(desktop.clone());
+    frame(&mut ui, &mut app);
+    frame(&mut ui, &mut app);
+    assert!(!title(&ui, "scene.darkroom"), "the prompt in its place");
+    ui.click(part_wid("discard", "discard"));
+    frame(&mut ui, &mut app);
     assert_eq!(app.session.open.path(), Some(desktop.as_path()));
     frame(&mut ui, &mut app);
+    assert!(title(&ui, "scene.darkroom"), "asked again");
     ui.key(Key::Enter);
     frame(&mut ui, &mut app);
-    assert!(app.session.dialog.is_none());
+    assert!(!app.asks());
     assert_eq!(app.session.open.path(), Some(path.as_path()));
     assert_eq!(app.session.open.document(), lost.document());
     assert!(app.session.open.is_dirty());
-    // The write that started ends, and only then does the old copy go.
-    for _ in 0..1000 {
-        if copies() == 2 && !app.recovery.as_ref().unwrap().holds_restored() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-        frame(&mut ui, &mut app);
-    }
-    assert_eq!(copies(), 2, "this session's, and the one not answered");
+    let recovery = app.recovery.as_mut().unwrap();
+    assert!(recovery.holds_restored(), "until this session's is written");
+    recovery.finish_write();
+    assert!(!recovery.holds_restored());
+    assert_eq!(
+        copies(&folder),
+        2,
+        "this session's, and the one not answered"
+    );
     app.quit();
-    assert_eq!(copies(), 1);
+    assert_eq!(copies(&folder), 1);
     drop(app);
 
     leave_behind(&folder, &lost, Duration::from_secs(500));
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch(&mut ui);
+    let mut app = launch_recovering(&mut ui, &folder);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(title(&ui, "a new document"));
-    ui.click(recover_dialog::button_wid("discard"));
+    ui.click(part_wid("recover", "discard"));
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(title(&ui, "scene.darkroom"), "then the older");
-    assert_eq!(copies(), 1);
+    assert_eq!(copies(&folder), 1);
+    ui.click(part_wid("recover", "later"));
+    frame(&mut ui, &mut app);
+    assert!(!app.asks());
+    app.quit();
+    drop(app);
+    assert_eq!(copies(&folder), 1, "for the launch after");
+
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&mut ui, &folder);
+    frame(&mut ui, &mut app);
+    frame(&mut ui, &mut app);
+    assert!(title(&ui, "scene.darkroom"), "asked again");
     ui.key(Key::Enter);
     frame(&mut ui, &mut app);
     assert_eq!(app.session.open.path(), Some(path.as_path()));
     assert!(app.session.open.is_dirty());
-    app.drop_recovery();
+    app.end_recovery();
     drop(app);
-    assert_eq!(copies(), 0);
+    assert_eq!(copies(&folder), 0);
     drop(Recovery::open(&folder).unwrap());
     let names: Vec<_> = fs::read_dir(&folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(names, ["folder.lock"]);
+}
+
+/// A restored document still knows the version of the file it was read from: a save over a newer
+/// one asks first.
+#[test]
+fn a_restored_document_asks_before_it_writes_over_a_newer_file() {
+    let dir = TempDir::new("darkroom-recover-conflict");
+    let folder = dir.join("recovery");
+    let scene = dir.join("scene.darkroom");
+    save_empty(&scene);
+    let mut status = StatusLog::default();
+    let mut lost = OpenDocument::load_or_report(scene.clone(), &Library::default(), &mut status)
+        .unwrap()
+        .open;
+    lost.set_dirty(true);
+    leave_behind(&folder, &lost, Duration::from_secs(1000));
+    fs::write(&scene, b"newer").unwrap();
+
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&mut ui, &folder);
+    press(&mut ui, &mut app, "recover", "restore");
+    assert_eq!(app.session.open.path(), Some(scene.as_path()));
+    app.run_command(AppCommand::File(FileCommand::Save));
+    assert!(matches!(
+        app.session.dialog,
+        Some(DocumentDialog::Conflict(_))
+    ));
+    assert_eq!(fs::read(&scene).unwrap(), b"newer");
+}
+
+/// A recovery folder that cannot be made leaves the session without a copy, which edits and quits
+/// as any other.
+#[test]
+fn a_session_runs_with_no_recovery_folder() {
+    let dir = TempDir::new("darkroom-recover-nowhere");
+    let file = dir.join("file");
+    fs::write(&file, b"in the way").unwrap();
+    let mut ui = Harness::new(UVec2::new(800, 600));
+    let mut app = launch_recovering(&mut ui, &file.join("recovery"));
+    assert!(app.recovery.is_none());
+    assert!(!app.asks());
+    app.session.open.set_dirty(true);
+    frame(&mut ui, &mut app);
+    app.quit();
+    assert!(app.quit_flag().is_raised());
 }

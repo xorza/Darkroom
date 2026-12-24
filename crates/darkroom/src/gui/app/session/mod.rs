@@ -22,7 +22,7 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
-use palantir::Ui;
+use palantir::{RecordPass, Ui};
 use scenarium::{GraphId, Library};
 
 use crate::gui::app::document_dialog::DocumentDialog;
@@ -51,6 +51,15 @@ impl Session {
         }
     }
 
+    /// Open a pass, ahead of its [`Self::record`]: the frame's first reads its input, and any other
+    /// readies the panes alone.
+    pub(crate) fn open_pass(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
+        match ui.record_pass() {
+            RecordPass::First => self.input(ui, stage),
+            RecordPass::Warmup | RecordPass::Second => self.settle(ui, stage),
+        }
+    }
+
     /// The frame's input stage, once a frame ahead of the widgets: everything input means against
     /// the document, drained so the pass's record sees it settled. Leaves the app tier queued
     /// in the stage's requests for the shell, and owes what the stage stranded of the canvas's
@@ -66,7 +75,7 @@ impl Session {
     ///    input-derived graph mutations (drag, pan/zoom, wire commit). A canvas that just became
     ///    visible needs a relayout: it may never have recorded, and a dock op raises no geometry
     ///    signal of its own.
-    pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
+    fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
         debug_assert!(stage.out.is_empty(), "the last frame left requests behind");
         let library = stage.ctx.library();
         self.read_chords(ui, stage);
@@ -142,7 +151,7 @@ impl Session {
 
     /// Ready the panes for a pass with no input to read, ahead of its [`Self::record`]: the
     /// warmup, and a second pass, which reads the rects of the pass before it.
-    pub(crate) fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
+    fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
         let library = stage.ctx.library();
         self.main_window
             .settle(ui, &mut stage.with(DocCtx::new(stage.ctx, &self.open)));

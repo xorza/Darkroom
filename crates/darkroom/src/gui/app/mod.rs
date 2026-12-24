@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,9 +23,7 @@ use crate::core::io::document::error::DocumentSaveError;
 use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult};
 use crate::core::io::document::resources::{self, pack};
 use crate::core::io::export;
-use crate::core::io::preferences::preferences_store::{
-    OpenFailure, OpenedPreferences, PreferencesStore, Saved,
-};
+use crate::core::io::preferences::preferences_store::{OpenedPreferences, PreferencesStore, Saved};
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, WindowState};
 use crate::core::io::recovery::{LeftBehind, OpenedRecovery, Recovery};
@@ -36,23 +35,22 @@ use crate::core::shared_library::scanner::LibraryScanner;
 use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
 use crate::gui::MAIN_WINDOW;
-use crate::gui::app::conflict_dialog::{ConflictChoice, ConflictPrompt};
+use crate::gui::app::conflict_dialog::{ConflictPrompt, Waiting};
 use crate::gui::app::discard_dialog::{
     DiscardChoice, DiscardOutcome, DiscardPrompt, PendingTransition,
 };
-use crate::gui::app::document_dialog::DocumentDialog;
+use crate::gui::app::document_dialog::{DialogStep, DocumentAnswer, DocumentDialog};
 use crate::gui::app::error::DrivenOpenError;
 use crate::gui::app::error::NonUnicodePath;
-use crate::gui::app::export_dialog::{ExportChoice, ExportDialog};
+use crate::gui::app::export_dialog::ExportDialog;
 use crate::gui::app::quit_flag::QuitFlag;
-use crate::gui::app::recover_dialog::{RecoverChoice, RecoverPrompt};
-use crate::gui::app::replace_dialog::{ReplaceChoice, ReplaceDialog};
+use crate::gui::app::recover_dialog::{RecoverPrompt, RecoverStep};
+use crate::gui::app::replace_dialog::ReplaceDialog;
 use crate::gui::app::session::Session;
 use crate::gui::app::view_capture::{CaptureTarget, ViewCapture};
 use crate::gui::dialogs::{Dialogs, SavedFile};
 use crate::gui::frame::app_command::{
-    AppCommand, EditCommand, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand,
-    ViewCommand,
+    AppCommand, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand, ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::requests::Requests;
@@ -78,8 +76,8 @@ pub(crate) mod view_capture;
 
 /// The editor shell: it owns the open document and the runtime services evaluating it, and lends
 /// the document to the [`Session`] that authors each frame, plus preferences, dialogs, theme and
-/// exit policy. `record` runs once per pass: the first drains external queues and runs
-/// `Session::input`, the others `Session::settle`, and each runs `Session::record`.
+/// exit policy. `record` runs once per pass: the first drains external queues, and each runs
+/// `Session::open_pass` and `Session::record`.
 #[derive(Debug)]
 pub(crate) struct App {
     /// Replaced as a unit when a different file is opened, as neither outlives the other.
@@ -110,8 +108,11 @@ pub(crate) struct App {
     /// but could not be read or set aside, so the file stays as it is.
     preferences_store: PreferencesStore,
     /// The copy of the unsaved work; `None` in a driven session, and where its folder cannot be
-    /// used.
+    /// used. Taken as the session ends, so nothing writes one after.
     recovery: Option<Recovery>,
+    /// What crashed sessions left, asked about while no dialog of the document is up. Not the
+    /// document's: a person who opens their file from the desktop after a crash is still asked.
+    recover: Option<RecoverPrompt>,
     /// Where path picks are answered: native dialogs, or a driver script.
     dialogs: Dialogs,
     /// The image of the window a View command waits on; a second command replaces the first.
@@ -123,6 +124,13 @@ pub(crate) struct App {
     /// The frame's request queue, lent to [`Session::input`] and [`Session::record`] and drained of
     /// its app tier once the pass is over. A field only so the allocation is reused.
     requests: Requests,
+}
+
+/// Whether a transition went through: a cancelled picker and a file that does not load drop it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Transition {
+    Done,
+    Dropped,
 }
 
 /// What a driver's open does with unsaved edits, in place of the prompt a person answers.
@@ -174,31 +182,8 @@ impl App {
         // `preferences` is loaded in `run` before the window exists, so its saved geometry sizes
         // the window.
         let mut status = StatusLog::default();
-        match failure {
-            None => {}
-            Some(OpenFailure::SetAside { failure, backup }) => status.warn(
-                StatusFamily::Preferences,
-                format!(
-                    "{}; kept it as '{}' and started on the defaults",
-                    ErrorChain::new(&failure),
-                    backup.display()
-                ),
-            ),
-            Some(OpenFailure::Kept { failure, set_aside }) => status.error(
-                StatusFamily::Preferences,
-                format!(
-                    "{}; {}; this session's settings are not saved",
-                    ErrorChain::new(&failure),
-                    ErrorChain::new(&set_aside)
-                ),
-            ),
-            Some(OpenFailure::Unreadable(failure)) => status.error(
-                StatusFamily::Preferences,
-                format!(
-                    "{}; this session's settings are not saved",
-                    ErrorChain::new(&failure)
-                ),
-            ),
+        if let Some(failure) = &failure {
+            failure.report(&mut status);
         }
         let run_state = RunState::new(Arc::clone(&wake));
         let library_scan = LibraryScanner::new(Arc::clone(&wake));
@@ -228,12 +213,12 @@ impl App {
             preferences,
             preferences_store,
             recovery,
+            recover: RecoverPrompt::new(left),
             dialogs,
             capture: None,
             memory_sampler: MemorySampler::default(),
             requests: Requests::default(),
         };
-        app.session.dialog = RecoverPrompt::new(left).map(DocumentDialog::Recover);
         // The document the launch opened owes a run, as one a later open adopts does.
         app.requests.owe_run();
         // Onto the Ui before frame 1, so palantir's own widgets paint right, in the scheme the
@@ -328,7 +313,7 @@ impl App {
                     self.preferences.library_folder = Some(folder);
                 }
             }
-            AppCommand::Edit(EditCommand::PickPath(pick)) => self.pick_path(pick),
+            AppCommand::PickPath(pick) => self.pick_path(pick),
             AppCommand::View(ViewCommand::CopyImage) => {
                 self.capture = Some(ViewCapture::new(CaptureTarget::Clipboard));
             }
@@ -366,11 +351,10 @@ impl App {
     }
 
     /// Persist preferences (with the geometry [`Self::track_window_state`] mirrored) and close the
-    /// window as this pass ends, which ends the host. Every explicit quit routes through here; the
-    /// titlebar-X close saves in [`Self::handle_close_request`] instead.
+    /// window as this pass ends, which ends the host. Every way to quit ends here.
     fn quit(&mut self) {
         self.save_preferences();
-        self.drop_recovery();
+        self.end_recovery();
         self.quitting.raise();
     }
 
@@ -400,16 +384,31 @@ impl App {
         self.session.dialog = Some(DocumentDialog::Discard(DiscardPrompt { transition }));
     }
 
-    /// Run a transition the guard cleared. `OpenPicked` picks its file here, after the prompt.
-    fn perform(&mut self, transition: PendingTransition) {
+    /// Run a transition the guard cleared, and say whether it went through. `OpenPicked` picks its
+    /// file here, after the prompt.
+    fn perform(&mut self, transition: PendingTransition) -> Transition {
         match transition {
-            PendingTransition::Quit => self.quit(),
-            PendingTransition::New => self.new_document(),
-            PendingTransition::OpenPicked => self.load_picked_document(),
-            // A failed load reports itself on the status line.
-            PendingTransition::OpenAt(path) => {
-                let _ = self.load_document(&path);
+            PendingTransition::Quit => {
+                self.quit();
+                Transition::Done
             }
+            PendingTransition::New => {
+                self.new_document();
+                Transition::Done
+            }
+            PendingTransition::OpenPicked => self.load_picked_document(),
+            PendingTransition::OpenAt(path) => self.load_document(&path),
+        }
+    }
+
+    /// Run `waiting`'s transition, the way cleared by the person's answer.
+    fn carry_on(&mut self, waiting: Waiting) {
+        let Waiting {
+            transition,
+            dont_ask_again,
+        } = waiting;
+        if self.perform(transition) == Transition::Done && dont_ask_again {
+            self.preferences.confirm_unsaved_changes = false;
         }
     }
 
@@ -419,24 +418,19 @@ impl App {
         self.guard_discard(PendingTransition::OpenAt(path));
     }
 
-    /// The titlebar X. The window stays open only while the prompt is up
-    /// ([`DiscardPrompt::record`] calls `keep_open`); with nothing to protect, the close proceeds.
-    fn handle_close_request(&mut self, ui: &Ui) {
-        if !ui.close_requested() {
-            return;
-        }
-
-        self.save_preferences();
-        if self.needs_discard_confirmation() {
-            self.prompt_discard(PendingTransition::Quit);
-        } else {
-            self.drop_recovery();
+    /// The window's close button, which asks what File ▸ Quit does. The window never closes by
+    /// itself: a quit closes it, whichever way it was asked.
+    fn answer_close_request(&mut self, ui: &mut Ui) {
+        if ui.close_requested() {
+            ui.keep_open();
+            self.guard_discard(PendingTransition::Quit);
         }
     }
 
-    /// The unsaved work is saved or given up, so no launch offers it.
-    fn drop_recovery(&mut self) {
-        if let Some(recovery) = &mut self.recovery {
+    /// The session ends, its unsaved work saved or given up: no launch offers it, and no later
+    /// frame writes it.
+    fn end_recovery(&mut self) {
+        if let Some(mut recovery) = self.recovery.take() {
             recovery.remove();
         }
     }
@@ -453,95 +447,100 @@ impl App {
         report.report(&mut self.status);
     }
 
-    /// Apply the prompt's answer: run the save it asked for, then let [`DiscardOutcome::resolve`]
-    /// decide, against the dirty flag the save left, whether the transition goes through and
-    /// whether the guard stays on.
+    /// Apply the prompt's answer. The transition waits for the save it asked for: one that was
+    /// cancelled or failed drops it, and a conflict takes it along.
     fn apply_discard_outcome(&mut self, transition: PendingTransition, outcome: DiscardOutcome) {
-        if outcome.choice == DiscardChoice::Save {
-            self.save_cur();
-        }
-        let resolution = outcome.resolve(self.session.open.is_dirty());
-        if resolution.silence_prompt {
-            self.preferences.confirm_unsaved_changes = false;
-        }
-        if resolution.proceed {
-            self.perform(transition);
+        let DiscardOutcome {
+            choice,
+            dont_ask_again,
+        } = outcome;
+        let waiting = Waiting {
+            transition,
+            dont_ask_again,
+        };
+        match choice {
+            DiscardChoice::Cancel => {}
+            DiscardChoice::Discard => self.carry_on(waiting),
+            DiscardChoice::Save => {
+                self.save_cur();
+                if let Some(DocumentDialog::Conflict(conflict)) = &mut self.session.dialog {
+                    conflict.then = Some(waiting);
+                } else {
+                    self.carry_on_if_saved(Some(waiting));
+                }
+            }
         }
     }
 
-    /// The dialog over the document while one is up, and what its answer asks for. It leaves the
-    /// session before its answer acts, so one that replaces the document leaves none behind.
-    fn record_dialog(&mut self, ui: &mut Ui) {
-        let Some(dialog) = self.session.dialog.take() else {
-            return;
-        };
-        let theme = self.themes.shown(ui);
-        match dialog {
-            DocumentDialog::Discard(prompt) => {
-                let file_name = self
-                    .session
-                    .open
-                    .path()
-                    .and_then(|p| p.file_name())
-                    .and_then(|s| s.to_str());
-                match prompt.record(ui, theme, file_name) {
-                    None => {
-                        self.session.dialog = Some(DocumentDialog::Discard(prompt));
-                        return;
-                    }
-                    Some(outcome) => self.apply_discard_outcome(prompt.transition, outcome),
-                }
-            }
-            DocumentDialog::Conflict(prompt) => match prompt.record(ui, theme) {
-                None => {
-                    self.session.dialog = Some(DocumentDialog::Conflict(prompt));
-                    return;
-                }
-                Some(ConflictChoice::Cancel) => {}
-                Some(ConflictChoice::Overwrite) => {
-                    self.save_document(prompt.path(), Overwrite::Always);
-                }
-                Some(ConflictChoice::SaveAs) => self.save_document_as(),
-            },
-            DocumentDialog::Recover(mut prompt) => match prompt.record(ui, theme) {
-                None => {
-                    self.session.dialog = Some(DocumentDialog::Recover(prompt));
-                    return;
-                }
-                Some(RecoverChoice::Later) => {}
-                Some(RecoverChoice::Discard) => {
-                    self.session.dialog = prompt.discard().map(DocumentDialog::Recover);
-                }
-                Some(RecoverChoice::Restore) => self.restore(prompt.into_asked()),
-            },
-            DocumentDialog::Export(mut export) => match export.record(ui, theme) {
-                None => {
-                    self.session.dialog = Some(DocumentDialog::Export(export));
-                    return;
-                }
-                Some(ExportChoice::Cancel) => {}
-                Some(ExportChoice::Export) => self.export(&export),
-            },
-            DocumentDialog::Replace(replace) => match replace.record(ui, theme) {
-                None => {
-                    self.session.dialog = Some(DocumentDialog::Replace(replace));
-                    return;
-                }
-                Some(ReplaceChoice::Cancel) => {}
-                Some(ReplaceChoice::Replace) => {
-                    let plan = replace.into_plan();
-                    self.session.apply_edit(
-                        plan.graph,
-                        plan.intent(),
-                        self.runtime.library.cur(),
-                        &mut self.requests,
-                    );
-                }
-            },
+    /// What a save was for goes on once it left nothing unsaved.
+    fn carry_on_if_saved(&mut self, then: Option<Waiting>) {
+        if let Some(waiting) = then
+            && !self.session.open.is_dirty()
+        {
+            self.carry_on(waiting);
         }
-        // The answer raised another, as a save that found the file changed: it shows next frame.
-        if self.session.dialog.is_some() {
+    }
+
+    /// The dialog that is up, the document's ahead of the question about a crashed session, and
+    /// what its answer asks for. It leaves its place before the answer acts, so one that replaces
+    /// the document leaves none behind.
+    fn record_dialog(&mut self, ui: &mut Ui) {
+        if let Some(dialog) = self.session.dialog.take() {
+            let path = self.session.open.path();
+            let file_name = path.and_then(Path::file_name).and_then(OsStr::to_str);
+            match dialog.record(ui, self.themes.shown(ui), file_name) {
+                DialogStep::Up(dialog) => {
+                    self.session.dialog = Some(dialog);
+                    return;
+                }
+                DialogStep::Answered(answer) => self.apply_answer(answer),
+            }
+        } else if let Some(prompt) = self.recover.take() {
+            match prompt.record(ui, self.themes.shown(ui)) {
+                RecoverStep::Up(prompt) => {
+                    self.recover = Some(prompt);
+                    return;
+                }
+                RecoverStep::Later => {}
+                RecoverStep::Restore(left) => self.restore(left),
+            }
+        } else {
+            return;
+        }
+        // The answer raised another, as a save that found the file changed, or uncovered the
+        // question about a crash: it shows next frame.
+        if self.asks() {
             ui.request_repaint();
+        }
+    }
+
+    /// Whether a dialog is up.
+    const fn asks(&self) -> bool {
+        self.session.dialog.is_some() || self.recover.is_some()
+    }
+
+    fn apply_answer(&mut self, answer: DocumentAnswer) {
+        match answer {
+            DocumentAnswer::Dismissed => {}
+            DocumentAnswer::Discard {
+                transition,
+                outcome,
+            } => self.apply_discard_outcome(transition, outcome),
+            DocumentAnswer::Overwrite(ConflictPrompt { path, then }) => {
+                self.save_document(&path, Overwrite::Always);
+                self.carry_on_if_saved(then);
+            }
+            DocumentAnswer::SaveAs(ConflictPrompt { path: _, then }) => {
+                self.save_document_as();
+                self.carry_on_if_saved(then);
+            }
+            DocumentAnswer::Export(dialog) => self.export(&dialog),
+            DocumentAnswer::Replace(plan) => self.session.apply_edit(
+                plan.graph,
+                plan.intent(),
+                self.runtime.library.cur(),
+                &mut self.requests,
+            ),
         }
     }
 
@@ -598,6 +597,7 @@ impl App {
         };
         self.status.succeeded(StatusFamily::Job);
         match result {
+            JobResult::Cancelled => {}
             JobResult::Packed(Ok(copies)) => {
                 let library = self.runtime.library.cur();
                 let edits = pack::repointed(self.session.open.document(), library, &copies)
@@ -674,9 +674,10 @@ impl App {
     }
 
     /// Prompt for a project file and load it: the [`PendingTransition::OpenPicked`] body.
-    fn load_picked_document(&mut self) {
-        if let Some(path) = self.dialogs.project_open_path(self.session.open.path()) {
-            let _ = self.load_document(&path);
+    fn load_picked_document(&mut self) -> Transition {
+        match self.dialogs.project_open_path(self.session.open.path()) {
+            Some(path) => self.load_document(&path),
+            None => Transition::Dropped,
         }
     }
 
@@ -699,17 +700,12 @@ impl App {
     /// The worker's disk cache repoints to the new document's store, a status-bar failure about the
     /// replaced document is cleared, and the new document owes a run. Its followers update from
     /// the library last, as one undo entry of its own.
-    ///
-    /// A question about a crashed session's work stays up over the new document: a person who opens
-    /// their file from the desktop after a crash is still asked.
     fn adopt_document(&mut self, open: OpenDocument) {
-        self.drop_recovery();
-        let asked = self
-            .session
-            .dialog
-            .take_if(|dialog| matches!(dialog, DocumentDialog::Recover(_)));
+        // The unsaved work was saved or given up.
+        if let Some(recovery) = &mut self.recovery {
+            recovery.remove();
+        }
         self.replace_session(open);
-        self.session.dialog = asked;
     }
 
     fn replace_session(&mut self, open: OpenDocument) {
@@ -725,9 +721,9 @@ impl App {
         self.follow_library();
     }
 
-    /// Load `path` into a fresh editor, and say whether it loaded. A missing or corrupt file
+    /// Load `path` into a fresh editor. A missing or corrupt file
     /// leaves the open document intact and surfaces its reason in the status bar.
-    fn load_document(&mut self, path: &Path) -> bool {
+    fn load_document(&mut self, path: &Path) -> Transition {
         let Some(Loaded { open, report }) = OpenDocument::load_or_report(
             path.to_path_buf(),
             self.runtime.library.cur(),
@@ -735,11 +731,11 @@ impl App {
         ) else {
             // A document that does not open leaves the list, so File stops offering it.
             self.preferences.recent.forget(path);
-            return false;
+            return Transition::Dropped;
         };
         self.adopt_document(open);
         report.report(&mut self.status);
-        true
+        Transition::Done
     }
 
     /// Cmd+S: overwrite the current file in the format its extension names, else Save As. One that
@@ -787,8 +783,10 @@ impl App {
     }
 
     /// Write the document to `path` and adopt it as the save target. Save As moves the document, so
-    /// the worker's disk cache repoints to the new location's store; the old one stays.
+    /// the worker's disk cache repoints to the new location's store, the old one staying, and a pack
+    /// into the old location's folder stops.
     fn save_document(&mut self, path: &Path, overwrite: Overwrite) {
+        let from = self.session.open.path().map(Path::to_path_buf);
         match self.session.open.save_to(
             self.runtime.library.cur(),
             path,
@@ -799,12 +797,21 @@ impl App {
                 self.runtime.set_document_cache(self.session.open.path());
                 self.remember_document_path();
                 self.status.succeeded(StatusFamily::Document);
-                if let Some(line) = report.missing_line("saved") {
-                    self.status.warn(StatusFamily::Document, line);
+                let moved = from.as_deref() != self.session.open.path();
+                let stopped = (moved && self.jobs.cancel_pack()).then(|| {
+                    "the pack stopped, as the document moved: pack its resources again".to_owned()
+                });
+                let lines = [report.missing_line("saved"), stopped];
+                if lines.iter().any(Option::is_some) {
+                    let lines: Vec<String> = lines.into_iter().flatten().collect();
+                    self.status.warn(StatusFamily::Document, lines.join("; "));
                 }
             }
             Err(DocumentSaveError::ChangedOnDisk { path }) => {
-                self.session.dialog = Some(DocumentDialog::Conflict(ConflictPrompt::new(path)));
+                self.session.dialog = Some(DocumentDialog::Conflict(ConflictPrompt {
+                    path,
+                    then: None,
+                }));
             }
             Err(err) => self.status.error(
                 StatusFamily::Document,
@@ -1050,28 +1057,6 @@ impl App {
         }
     }
 
-    /// What this frame's input means, and what the host handed over with it.
-    fn read_input(&mut self, ui: &mut Ui) {
-        self.deliver_capture(ui);
-        self.handle_close_request(ui);
-
-        let ctx = AppCtx::new(
-            self.themes.shown(ui),
-            self.runtime.library.cur(),
-            &self.run_state,
-            self.library_scan.library(),
-            self.preferences.run_mode,
-            self.jobs.status(),
-        );
-        self.session.input(
-            ui,
-            &mut Stage {
-                ctx,
-                out: &mut self.requests,
-            },
-        );
-    }
-
     /// Hand the image that landed this frame to the capture that asked for it.
     fn deliver_capture(&mut self, ui: &Ui) {
         let Some(landed) = self.capture.as_ref().and_then(|capture| capture.landed(ui)) else {
@@ -1137,31 +1122,31 @@ impl palantir::App for App {
             self.run_commands();
         }
         if pass == RecordPass::First {
-            self.read_input(ui);
-        } else {
-            let ctx = AppCtx::new(
-                self.themes.shown(ui),
-                self.runtime.library.cur(),
-                &self.run_state,
-                self.library_scan.library(),
-                self.preferences.run_mode,
-                self.jobs.status(),
-            );
-            self.session.settle(
-                ui,
-                &mut Stage {
-                    ctx,
-                    out: &mut self.requests,
-                },
-            );
+            self.deliver_capture(ui);
+            self.answer_close_request(ui);
         }
+        let ctx = AppCtx::new(
+            self.themes.shown(ui),
+            self.runtime.library.cur(),
+            &self.run_state,
+            self.library_scan.library(),
+            self.preferences.run_mode,
+            self.jobs.status(),
+        );
+        self.session.open_pass(
+            ui,
+            &mut Stage {
+                ctx,
+                out: &mut self.requests,
+            },
+        );
 
         self.run_commands();
 
         // Ahead of the session, so a menu open when the dialog comes up closes before it
-        // records, with no second pass. A close request raises one in `read_input`, a file handed
-        // over between frames.
-        let asked = self.session.dialog.is_some();
+        // records, with no second pass. A close request raises one above, a file handed over between
+        // frames.
+        let asked = self.asks();
         if asked {
             self.record_dialog(ui);
             self.run_commands();
@@ -1217,7 +1202,7 @@ impl palantir::App for App {
             self.record_dialog(ui);
             self.run_commands();
         }
-        // Palantir runs frames until the image lands, and `read_input` hands it over.
+        // Palantir runs frames until the image lands, and `deliver_capture` hands it over.
         if let Some(capture) = &mut self.capture {
             capture.ask(ui);
         }
@@ -1278,7 +1263,7 @@ impl App {
         self.check_unsaved(unsaved)?;
         // Read from the load, not the open path: a failed load of the open document's own file
         // leaves that path open.
-        if self.load_document(path) {
+        if self.load_document(path) == Transition::Done {
             Ok(())
         } else {
             Err(DrivenOpenError::NotOpened {

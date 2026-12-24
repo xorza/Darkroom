@@ -386,12 +386,8 @@ impl App for Editor {
             ctx,
             out: &mut self.requests,
         };
-        if pass == RecordPass::First {
-            self.session.input(ui, &mut stage);
-            self.run_commands();
-        } else {
-            self.session.settle(ui, &mut stage);
-        }
+        self.session.open_pass(ui, &mut stage);
+        self.run_commands();
         let ctx = AppCtx::new(
             &self.theme,
             self.library.cur(),

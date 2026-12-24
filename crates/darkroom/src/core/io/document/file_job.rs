@@ -34,6 +34,8 @@ pub(crate) enum JobKind {
 
 #[derive(Debug)]
 pub(crate) enum JobResult {
+    /// A pack that was stopped, whatever it had done.
+    Cancelled,
     Packed(Result<Copies, PackError>),
     Exported(Result<SaveReport, DocumentSaveError>),
 }
@@ -186,22 +188,30 @@ impl FileJobs {
         });
     }
 
-    /// Stop a pack that runs, which then changes nothing; an export goes on.
-    pub(crate) fn cancel_pack(&self) {
-        if let Some(job) = &self.running
-            && job.kind == JobKind::Pack
-        {
+    /// Stop a pack that runs, which then changes nothing; an export goes on. Whether one ran that
+    /// nothing had stopped yet.
+    pub(crate) fn cancel_pack(&self) -> bool {
+        let Some(job) = &self.running else {
+            return false;
+        };
+        let stops = job.kind == JobKind::Pack && !job.progress.cancel.is_cancelled();
+        if stops {
             job.progress.cancel.cancel();
         }
+        stops
     }
 
-    /// The result of the job that ended, once; none of a cancelled one, even if it was done.
+    /// The result of the job that ended, once.
     pub(crate) fn poll(&mut self) -> Option<JobResult> {
         let job = self.running.as_mut()?;
         let result = job.landed()?;
         let cancelled = job.progress.cancel.is_cancelled();
         self.running = None;
-        (!cancelled).then_some(result)
+        Some(if cancelled {
+            JobResult::Cancelled
+        } else {
+            result
+        })
     }
 }
 
@@ -285,8 +295,8 @@ mod tests {
         }));
         let end = |jobs: &mut FileJobs| {
             loop {
-                let landed = jobs.poll();
-                if landed.is_some() || jobs.status().is_none() {
+                if let Some(landed) = jobs.poll() {
+                    assert_eq!(jobs.status(), None);
                     return landed;
                 }
                 wakes.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -303,16 +313,18 @@ mod tests {
 
         jobs.start_pack(BTreeSet::new(), dir.join("root"));
         assert_eq!(jobs.status().unwrap().kind, JobKind::Pack);
-        assert!(matches!(end(&mut jobs), Some(JobResult::Packed(Ok(_)))));
-        assert_eq!(jobs.status(), None);
+        assert!(matches!(end(&mut jobs), JobResult::Packed(Ok(_))));
+        assert!(jobs.poll().is_none(), "once");
+        assert!(!jobs.cancel_pack(), "none runs");
 
         jobs.start_pack(BTreeSet::new(), dir.join("root"));
-        jobs.cancel_pack();
-        assert!(end(&mut jobs).is_none());
+        assert!(jobs.cancel_pack());
+        assert!(!jobs.cancel_pack(), "stopped already");
+        assert!(matches!(end(&mut jobs), JobResult::Cancelled));
 
         export(&mut jobs, "a.darkroom");
-        jobs.cancel_pack();
-        assert!(matches!(end(&mut jobs), Some(JobResult::Exported(Ok(_)))));
+        assert!(!jobs.cancel_pack());
+        assert!(matches!(end(&mut jobs), JobResult::Exported(Ok(_))));
         assert!(fs::is_file(dir.join("a.darkroom")));
 
         let mut jobs = FileJobs::new(noop());

@@ -304,10 +304,9 @@ pub(crate) mod internals {
             &self.copy.file
         }
 
-        pub(super) fn is_writing(&self) -> bool {
-            self.writing
-                .as_ref()
-                .is_some_and(|writing| !writing.is_finished())
+        /// Wait for the write in flight, as a frame that finds it ended takes it in.
+        pub(crate) fn finish_write(&mut self) {
+            self.land();
         }
     }
 

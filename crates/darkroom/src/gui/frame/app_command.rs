@@ -38,8 +38,9 @@ pub(crate) enum AppCommand {
         node_id: NodeId,
         with: Box<Node>,
     },
-    /// Node edits raised via a dialog.
-    Edit(EditCommand),
+    /// Pick a path for a constant, in a blocking dialog filtered by the pick's path type; what it
+    /// answers lands as an ordinary undoable edit. Raised by a path editor's pick button.
+    PickPath(PathPick),
     /// An image of the window, and the full-resolution image a viewer draws.
     View(ViewCommand),
     /// Hand `ask` to `graph`'s pane, which answers it at its next pass. It names its graph, so a
@@ -131,14 +132,6 @@ impl MlModelKind {
             Self::StarRemoval => &mut paths.star_removal,
         }
     }
-}
-
-/// Edits that need a blocking dialog first; what it answers lands as an ordinary undoable edit.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum EditCommand {
-    /// Open a file dialog, filtered by the pick's path type. Raised by the pick button of a path's
-    /// inline editor.
-    PickPath(PathPick),
 }
 
 /// A click on a path editor's pick button: what to set and the path type that chooses the dialog
