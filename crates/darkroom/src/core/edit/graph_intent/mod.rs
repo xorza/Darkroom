@@ -49,7 +49,7 @@ use crate::core::edit::step::set_input::SetInput;
 use crate::core::edit::step::set_node::{NodeEntry, SetNode};
 use crate::core::edit::step::set_node_name::SetNodeName;
 use crate::core::edit::step::set_node_property::{PropertyChange, SetNodeProperty};
-use crate::core::edit::step::set_positions::{Move, SetPositions};
+use crate::core::edit::step::set_poss::{Move, SetPoss};
 use crate::core::edit::step::set_selection::SetSelection;
 use crate::core::edit::step::set_subscription::SetSubscription;
 use crate::core::edit::step::set_ties::TiesDraft;
@@ -416,7 +416,7 @@ impl GraphIntent {
                         pos: Change { from, to },
                     });
                 }
-                GraphStep::Positions(SetPositions { moves })
+                GraphStep::Poss(SetPoss { moves })
             }
             Self::RenameNode { node_id, to } => {
                 let Some(node) = validate::live_node(graph, node_id, Role::RenameNode)? else {
@@ -912,7 +912,7 @@ fn insert_routes(
             return Err(MalformedIntent::TieAlreadyOnRoute { wire, tie });
         }
         if at > steps.len() {
-            return Err(MalformedIntent::RouteIndexOutOfRange {
+            return Err(MalformedIntent::RouteIdxOutOfRange {
                 wire,
                 at,
                 len: steps.len(),

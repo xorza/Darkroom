@@ -7,7 +7,7 @@ use crate::error::Cancelled;
 use crate::frame::frame_plane::FramePlane;
 use crate::frame_store::error::FrameStoreError;
 use crate::image::cfa::cfa_type::CfaType;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::sample_domain::SampleDomain;
 use crate::io::error::ImageError;
@@ -26,7 +26,7 @@ pub(crate) enum FrameLoadError {
 #[derive(Debug, Error)]
 pub enum AdmissionError {
     #[error(transparent)]
-    DimensionMismatch(#[from] FrameDimensionMismatch),
+    FrameDesc(#[from] FrameDescMismatch),
 
     /// A frame already in the frame store does not match the geometry of its set.
     /// Reported as counts, not a [`PlanarDesc`](imaginarium::PlanarDesc), as a stored plane has no
@@ -129,9 +129,7 @@ impl AdmissionError {
     /// `inputs` into the caller's numbering.
     pub(crate) fn renumbered(self, inputs: &[usize]) -> Self {
         match self {
-            Self::DimensionMismatch(mismatch) => {
-                Self::DimensionMismatch(mismatch.renumbered(inputs))
-            }
+            Self::FrameDesc(mismatch) => Self::FrameDesc(mismatch.renumbered(inputs)),
             Self::StoredFrameChannels {
                 idx,
                 expected,

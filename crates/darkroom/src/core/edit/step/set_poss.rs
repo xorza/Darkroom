@@ -19,14 +19,14 @@ pub(crate) struct Move {
 
 /// A drag of one or more node bodies and ties in canvas-world coordinates, one undo entry.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct SetPositions {
+pub(crate) struct SetPoss {
     /// One entry per member that still had a placement when the step was built, in the drag's
     /// member order. A member whose item vanished mid-drag is dropped, so this can be shorter
     /// than the intent's members, and empty, which [`Reversible::is_noop`] filters out.
     pub(crate) moves: Vec<Move>,
 }
 
-impl SetPositions {
+impl SetPoss {
     /// Fold `next`, a later frame of the same drag, into this step: keep each member's `from` and
     /// adopt its latest `to`.
     ///
@@ -53,7 +53,7 @@ impl SetPositions {
     }
 }
 
-impl Reversible for SetPositions {
+impl Reversible for SetPoss {
     fn write(&self, document: &mut Document, graph: GraphId, dir: Direction) {
         let view = document.slot_mut(graph).view;
         for moved in &self.moves {

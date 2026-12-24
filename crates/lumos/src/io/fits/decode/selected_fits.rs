@@ -20,7 +20,7 @@ use crate::io::fits::CHUNK_BYTES;
 use crate::io::fits::cfa::{self, CFA_FITS_FORMAT};
 use crate::io::fits::decode::extension_chunks::ExtensionChunks;
 use crate::io::fits::decode::pixels::HduDecode;
-use crate::io::fits::decode::plan::{self, FitsDecodePlan, FitsHduDescription, HduRule};
+use crate::io::fits::decode::plan::{self, FitsDecodePlan, FitsHduDesc, HduRule};
 use crate::io::fits::decode::{DecodedFitsImage, selection};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::fits_load_config::{
@@ -151,11 +151,10 @@ impl SelectedFits {
             float_scale: ctx.decode.fits.float_scale,
             data_max: ctx.decode.fits.data_max,
         };
-        let plan = FitsHduDescription::of_image(&image, source_bytes).plan(
-            rule,
-            image.tiles(),
-            |regions| plan::reader_bytes(&image, regions),
-        )?;
+        let plan =
+            FitsHduDesc::of_image(&image, source_bytes).plan(rule, image.tiles(), |regions| {
+                plan::reader_bytes(&image, regions)
+            })?;
         let held_bytes = usize::try_from(image.view_bytes(std::iter::empty())?.kept)
             .expect("a tile index read fits the address space");
         let hdu = &reader.hdus()[selected.idx];

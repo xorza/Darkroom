@@ -12,7 +12,7 @@ use crate::combine::rejection::batch::{
     BatchClip, ClipScratch, ClipStart, Clipped, Screened, Settled,
 };
 use crate::combine::rejection::scratch_buffers::ScratchBuffers;
-use crate::combine::sample_lanes::{LANES, Lanes, PixelColumn, SampleLanes};
+use crate::combine::sample_lanes::{LANES, Lanes, PixelCol, SampleLanes};
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::small_n::Fallback;
 use crate::scratch_pool;
@@ -42,7 +42,7 @@ enum Reduction {
 /// The buffers a [`LaneReducer`] works in.
 #[derive(Debug, Default)]
 pub(crate) struct ReducerScratch {
-    column: PixelColumn,
+    col: PixelCol,
     clip: ClipScratch,
     pub(crate) buffers: ScratchBuffers,
     /// By frame, the pixels whose sample of it the last call cut above the band, a bit a lane: of
@@ -73,7 +73,7 @@ struct Routes {
 impl ReducerScratch {
     /// The bytes [`Self::fit`] holds for `frame_count` frames.
     pub(crate) const fn heap_bytes(frame_count: usize) -> usize {
-        PixelColumn::heap_bytes(frame_count)
+        PixelCol::heap_bytes(frame_count)
             .saturating_add(ClipScratch::heap_bytes(frame_count))
             .saturating_add(ScratchBuffers::heap_bytes(frame_count))
             .saturating_add(frame_count)
@@ -81,15 +81,15 @@ impl ReducerScratch {
 
     pub(crate) fn fit(&mut self, frame_count: usize) {
         let Self {
-            column,
+            col,
             clip,
             buffers,
             cut_high,
         } = self;
-        column.reserve(frame_count);
+        col.reserve(frame_count);
         clip.fit(frame_count);
         buffers.reserve(frame_count);
-        scratch_pool::fit_column(cut_high, frame_count);
+        scratch_pool::fit_col(cut_high, frame_count);
     }
 }
 
@@ -287,10 +287,8 @@ impl LaneReducer {
         tolerance_floor: f32,
         scratch: &mut ReducerScratch,
     ) -> CombinedSample {
-        let ReducerScratch {
-            column, buffers, ..
-        } = scratch;
-        mean.reduce(samples.pixel(lane, column), tolerance_floor, buffers)
+        let ReducerScratch { col, buffers, .. } = scratch;
+        mean.reduce(samples.pixel(lane, col), tolerance_floor, buffers)
     }
 
     /// Set in `cut_high` the samples of pixel `lane` that [`Self::reduce_lane`], whose sorted

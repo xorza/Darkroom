@@ -27,7 +27,7 @@ use crate::frame_store::decode_cache::DecodeCache;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::cfa::per_color::PerColor;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::derived_facts::Edit;
 use crate::ingest::error::AdmissionError;
@@ -310,7 +310,7 @@ fn mismatched_frame_dimensions_are_rejected_before_registration() {
         )
         .unwrap_err();
 
-    let AlignStackError::Admission(AdmissionError::DimensionMismatch(FrameDimensionMismatch {
+    let AlignStackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch {
         idx,
         expected,
         actual,
@@ -696,7 +696,7 @@ fn the_raw_front_end_checks_each_light_at_decode() {
     };
 
     let error = run(&paths, None);
-    let AlignStackError::Admission(AdmissionError::DimensionMismatch(FrameDimensionMismatch {
+    let AlignStackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch {
         idx,
         expected,
         actual,

@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 2 batches, 9 items
+- [Part 2: Plan](#part-2-plan): 0 batches, 0 items
 
 # Part 1: Proposal
 
@@ -2053,6 +2053,9 @@ Each item whose shape differs from its target, and why.
 - **LRA-3, LRB-6, LTI5:** as planned, with the mosaic and the linear tests each split by the reference the run takes. The bound holds for each test on its own, 0.57 s at the most; in the whole suite some still read over 1 s, as their parallel loops queue for the one rayon pool every test shares.
 - **LTI3, LTI4:** the rule covers an input the size of a frame or more; a smaller one the closure still builds per call, at microseconds. It also reached four benches the item did not name (the defect map, the normalization, the noise estimate, the plane median). Two accumulator cases went from 32.6 to 15.7 s of wall time at the same measured work; the end-to-end pipeline bench was not timed, as its memory is more than the machine it would run on may take.
 - **LTI14:** the constructor is `CaptureConditions::stating`, as `of` already reads an image's metadata.
+- **SCE-9:** the reads' file is `remaining_output_reads.rs`, after its type, as the naming rule asks.
+- **LCA-9:** `a_set_that_cannot_be_loaded_cannot_be_built` stays with the masters, as it calls `from_images` alone, and the test of the flats' subtraction moves with the master stack it drives. The bundle's test assembles its masters from parts, not by writing private fields, so the fields stay private.
+- **XDU-13:** the method and the locals that held a renamed value follow it, as `HduSpec::desc`.
 
 ## Declined
 
@@ -2062,83 +2065,6 @@ Each item left as the code was, and why.
   the 5 % set for it (`docs/PERF.md`, "Baselines, 2026-12-24").
 - **LRA-12.** The ringing floor's early return makes the Lanczos-3 warps 2 to 4 % slower
   (`docs/PERF.md`, "Ideas").
-
-## Batch 20: File moves alone
-
-Files: `darkroom`: `core/document`, `core/edit`, `gui/graph_ctx`, `gui/widgets`; `lumos`: `calibration/calibration_masters`, `combine`, `frame`, `internals/synthetic`, `registration/resample`, `star_detection`; `scenarium`: `exec/executor`.
-
-No line changes but its place and its imports; LKA-9 also adds one test case.
-
-- [ ] **XOW-7: Two single imports close the `document` <-> `edit` cycle and the only cycle among gui's top modules.** *move*
-  - **Where:** crates/darkroom/src/core/edit/edit_facts.rs:45-81, 122-163; crates/darkroom/src/core/document/mod.rs:90, 431; crates/darkroom/src/gui/widgets/format/ (20 files import it); crates/darkroom/src/gui/graph_ctx/node_ctx.rs:20
-  - **Defect:** counted over shipped code, doc links left out. With `format` out of `widgets`, gui runs one way: `state`, `theme`, `frame`, `graph_ctx`, `command`, `widgets`, `pane`, `main_window`, `app`; `chip.rs` -> `command` is then no cycle. `format` itself reads `gui::path_type` alone. `load_report` -> `io::RefusedEntry` stays, as the report names what the load refused.
-  - **Who meets it:** a reader of the code
-  - **Target:** `core/document/touched.rs` takes `Touched`, its `BitOr`, its `reaches` and `touched_folds_to_the_one_graph_or_several`; `gui/widgets/format/` becomes `gui/format/`. Paths alone change; two commits of their own.
-  - **Needs:** last, as it touches imports the others edit
-
-- [ ] **SCE-9: `ExecFrame`, one run's per-node half, sits inside executor/mod.rs beside `Executor`.** *move*
-  - **Where:** crates/scenarium/src/exec/executor/mod.rs:365-880 to crates/scenarium/src/exec/executor/exec_frame.rs
-  - **Defect:** 899 lines with two major types, against the rule of one major type a file, which `node_runtime.rs` beside it follows.
-  - **Who meets it:** whoever reads the run loop
-  - **Target:** `exec_frame.rs` takes `ExecFrame` and its impl, `pub(super)` where `Executor::run` calls it. `RemainingOutputReads` gets its own file, `remaining_reads.rs`, as `Executor` owns it and the frame borrows it. `NodeOutcome`, `MemoryProbe`, the requests and `missing_inputs` stay in mod.rs. A pure move, after SCE-6 and SCA4, which rewrite the same functions.
-  - **Needs:** SCE-6, SCA4
-
-- [ ] **LRA-13: `WarpExtent` and `WarpSizes` live in the module whose children import them back.** *move*
-  - **Where:** crates/lumos/src/registration/resample/mod.rs:81-131
-  - **Defect:** five children import it from their parent; the rule is one major type a file.
-  - **Who meets it:** readers of `resample`
-  - **Target:** `crates/lumos/src/registration/resample/warp_extent.rs` with both types as they are, `WarpExtent`'s three fields `pub(super)`. Import lines only.
-  - **Needs:** LRA-5 and LRA-6
-
-- [ ] **LCA-9: The tests of the build, the master stack, the bundle and the component sit in `calibration_masters/tests/mod.rs`.** *move*
-  - **Where:** crates/lumos/src/calibration/calibration_masters/tests/mod.rs (2681 lines): 573 and 1099-1424 (bundle), 628 (component), 1485 and 2444 (master stack), 2209, 2346 and 2390 (build)
-  - **Defect:** `master_build.rs` and `master_stack.rs` hold no test module, and the one test of `bundle/mod.rs` goes with LCA-8.
-  - **Who meets it:** whoever looks for the tests of those four files
-  - **Target:** `bundle/tests.rs`; `master_stack/{mod.rs, tests.rs}`; `master_build/{mod.rs, tests.rs}`; an inline module in `calibration_component.rs`. The build test takes its images from `masters.masters()`, not the private fields. A pure move, the last change of the set.
-  - **Needs:** LCA-3, LCA-5, LCA-6, LCA-8, LIO10
-
-- [ ] **LKA-9: The test of `FramePlane` sits in the file of `StackError`.** *move*
-  - **Where:** crates/lumos/src/combine/error.rs:219-251; crates/lumos/src/frame/frame_plane.rs
-  - **Defect:** `each_plane_carries_its_own_range_and_label` exercises only `FramePlane::accepts` and its `Display`; frame_plane.rs has no test module. The test leaves `PixelWeight` out.
-  - **Who meets it:** readers of the code
-  - **Target:** move it to a `#[cfg(test)] mod tests` at the end of frame/frame_plane.rs, and add `FramePlane::PixelWeight`: label "pixel weight map", accepts 0.0 and 2.0, refuses -0.1 and NaN.
-
-- [ ] **LTI11: `Star`'s test builder sits in the product file behind its own `expect(dead_code)`.** *move*
-  - **Where:** crates/lumos/src/star_detection/star.rs:56-137 to crates/lumos/src/internals/synthetic/stars.rs
-  - **Defect:** the rule allows one `expect(dead_code)`, on the fixture tree's root; the block reads no private, as every field of `Star` is `pub`.
-  - **Who meets it:** readers of `Star`
-  - **Target:** the `impl Star` block moves whole into a new crates/lumos/src/internals/synthetic/stars.rs (one `mod` line in synthetic/mod.rs), without the attribute. Inherent methods need no import, so no caller changes.
-
-## Batch 21: Renames alone
-
-Files: `darkroom`: `core/edit`, `gui/pane`; `lumos`: `bg_mesh/color_mesh`, `calibration`, `combine`, `frame`, `image`, `ingest`, `io/fits`, `noise`, `pipeline`, `scratch_pool`.
-
-No behavior changes.
-
-- [ ] **LSB7: `ColorMesh` names the two rows it interpolates between the wrong way round.** *rename*
-  - **Where:** crates/lumos/src/bg_mesh/color_mesh/mod.rs:86-89
-  - **Defect:** the figure is right; the names say upper for the lower row's value.
-  - **Who meets it:** whoever reads it
-  - **Target:** `let (top, bottom) = (..row.lower.., ..row.upper..); top + row.fraction * (bottom - top)`, keeping the two expressions as they are. No test.
-
-- [ ] **XDU-11: A log field named `budget_mb` holds MiB.** *rename*
-  - **Where:** crates/lumos/src/pipeline/align_stack_run.rs:145, 441; crates/lumos/src/combine/stored_set/loader/mod.rs:95
-  - **Defect:** each is `budget.usable() / (1024 * 1024)`; AGENTS.md "Names": bytes are KiB, MiB and GiB. No test or script reads the field.
-  - **Who meets it:** whoever reads the log of a stack: the figure is a MiB count under an MB name, 4.9 % apart
-  - **Target:** `budget_mib` at the three sites. No test: log text.
-  - **Needs:** land with XDU-12
-
-- [ ] **XDU-13: Type names that break the fixed short forms or use the refused "dimension".** *rename*
-  - **Where:** crates/lumos/src/image/error.rs:64; crates/lumos/src/combine/error.rs:70-71; crates/lumos/src/calibration/error.rs:107; crates/lumos/src/ingest/error.rs:29; crates/lumos/src/combine/normalization/background_fit.rs; crates/lumos/src/frame/frame_norm.rs; crates/lumos/src/combine/sample_lanes.rs; crates/lumos/src/scratch_pool/mod.rs:75; crates/lumos/src/noise/binned_samples.rs:52; crates/lumos/src/io/fits/decode/plan.rs:42; crates/darkroom/src/core/edit/step/set_positions.rs; crates/darkroom/src/core/edit/step/graph_step.rs:26; crates/darkroom/src/core/edit/error.rs:116; crates/darkroom/src/gui/pane/reference.rs:16; and their users, about 40 files
-  - **Defect:** `Direction` stays. `dir` is the short form of *directory*: commit a7030e27e, which wrote the rule, renames `directory`→`dir`, and the code has `PathType::Dir`, `TempDir`, `output_dir`. `enum Dir { Forward, Backward }` would read as a folder. The rest hold: ff0fc2e17 states background→bg and column→col "in every name, with their modules and files". Undo steps are bitcode in memory (undo_history/mod.rs), so no variant name is saved. `FitsHduDescription`, `COLUMN_MAX_WIDTH` and `fit_column` break the same rule.
-  - **Who meets it:** whoever reads or searches the names
-  - **Target:** each with the fields and methods declared in the same item, as half a rename leaves two words in one file:
-    - `FrameDimensionMismatch` → `FrameDescMismatch`; `AdmissionError::DimensionMismatch` → `FrameDesc`; `StackError::PlaneDimensionMismatch` → `PlaneSizeMismatch`, its text "{plane} size of frame {idx} does not match: expected {expected}, got {actual}"; `CalibrationError::DimensionMismatch` → `SizeMismatch`
-    - `BackgroundFit` → `BgFit`, `background_fit.rs` → `bg_fit.rs`, `FitScratch::background` → `bg_fit`; `BackgroundMatch` → `BgMatch`, the `background` fields of `SlotNorm` and `RowNorm` and `PointNorm::background` → `bg`
-    - `PixelColumn` → `PixelCol`, `SampleLanes::{columns, columns_mut}` → `{cols, cols_mut}`, `scratch_pool::fit_column` → `fit_col`; `SampleColumns` → `SampleCols`; `FitsHduDescription` → `FitsHduDesc`; `COLUMN_MAX_WIDTH` → `COL_MAX_WIDTH`
-    - `SetPositions` → `SetPoss`, `set_positions.rs` → `set_poss.rs`, `GraphStep::Positions` → `Poss`; `MalformedIntent::RouteIndexOutOfRange` → `RouteIdxOutOfRange`
-    Left: `Direction`, `DarkCurrent`, `BACKGROUND_WAIT` (background work, another meaning), `Index` impls. Tests only follow; the one that pins `PlaneDimensionMismatch`'s text, if any, takes the new one.
-  - **Needs:** land last in its files, after LKB's and LCA's changes to normalization and calibration, so it does not collide
 
 ## Looked at and refused
 

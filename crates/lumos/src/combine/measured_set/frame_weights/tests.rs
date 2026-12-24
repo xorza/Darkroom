@@ -329,11 +329,7 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
             );
         }
         assert_eq!(norms[2].slots[0].gain, 1.0);
-        assert!(
-            norms
-                .iter()
-                .all(|norm| norm.slots[0].background.mean() == 0.0)
-        );
+        assert!(norms.iter().all(|norm| norm.slots[0].bg.mean() == 0.0));
 
         // σ, its gain, square, inverse, the sum and the quotient: 7 f32 roundings, 4ε relative.
         let weights = FrameWeights::inverse_variance(measured.normalized()).unwrap();

@@ -250,7 +250,7 @@ fn a_bias_of_another_area_than_the_flat_darks_is_refused() {
         };
         assert_eq!(
             error,
-            CalibrationError::DimensionMismatch {
+            CalibrationError::SizeMismatch {
                 component: CalibrationComponent::Master(MasterRole::Bias),
                 expected: USize2::new(side, side),
                 master: USize2::new(bias_side, bias_side),

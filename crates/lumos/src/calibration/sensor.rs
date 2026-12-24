@@ -98,7 +98,7 @@ impl Sensor {
                 });
             }
             if sensor.size != self.size {
-                return Err(CalibrationError::DimensionMismatch {
+                return Err(CalibrationError::SizeMismatch {
                     component,
                     expected: self.size,
                     master: sensor.size,
@@ -152,7 +152,7 @@ mod tests {
                 master(MasterRole::Bias, &bias),
                 (CalibrationComponent::Defects, Sensor::of_defects(&defects)),
             ]),
-            Err(CalibrationError::DimensionMismatch {
+            Err(CalibrationError::SizeMismatch {
                 component: CalibrationComponent::Defects,
                 expected: USize2::new(2, 2),
                 master: USize2::new(2, 4),

@@ -47,8 +47,8 @@ impl Scratch for CombineScratch {
             row_norms,
         } = &mut self.gather;
         samples.fit(frame_count);
-        scratch_pool::fit_column(doubts, frame_count);
-        scratch_pool::fit_column(row_norms, MAX_SLOTS * frame_count);
+        scratch_pool::fit_col(doubts, frame_count);
+        scratch_pool::fit_col(row_norms, MAX_SLOTS * frame_count);
         self.reducer.fit(frame_count);
     }
 

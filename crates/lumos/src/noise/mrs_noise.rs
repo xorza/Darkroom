@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use crate::image::flat_gain::gain_bins::GainBins;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::math::wavelet;
-use crate::noise::binned_samples::{BinnedSamples, SampleColumns};
+use crate::noise::binned_samples::{BinnedSamples, SampleCols};
 use crate::noise::{K_SIGMA_RESPONSE, bg_from_gain};
 use common::{USize2, USizeRect2};
 use glam::USizeVec2;
@@ -167,7 +167,7 @@ impl Coefficients {
     }
 }
 
-impl SampleColumns for Coefficients {
+impl SampleCols for Coefficients {
     type Run<'a> = CoefficientRun<'a>;
 
     const BYTES: usize = size_of::<usize>() + 3 * size_of::<f64>();

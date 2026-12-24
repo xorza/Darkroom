@@ -4,7 +4,7 @@ use imaginarium::PlanarDesc;
 
 use crate::combine::frame_read::slots::Slots;
 use crate::combine::normalization::Normalization;
-use crate::combine::normalization::background_fit::BackgroundFit;
+use crate::combine::normalization::bg_fit::BgFit;
 use crate::combine::normalization::common_domain::CommonDomain;
 use crate::frame_store::stratified_samples::StratifiedSamples;
 use crate::math::statistics::radix_median::RadixMedian;
@@ -38,7 +38,7 @@ impl PlannedPair {
         let masks = mask * (1 + usize::from(slots.mosaic().is_some()));
         let medians = masks + RadixMedian::HISTOGRAM_BYTES;
         let samples = most_samples * (size_of::<usize>() + 3 * size_of::<f32>())
-            + BackgroundFit::heap_bytes(desc.size(), most_samples);
+            + BgFit::heap_bytes(desc.size(), most_samples);
         match normalization {
             Normalization::None => 0,
             Normalization::Multiplicative => medians,

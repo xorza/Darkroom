@@ -13,7 +13,7 @@ use crate::combine::normalization::fit_scratch::FitScratch;
 use crate::combine::normalization::fit_side::FitSide;
 use crate::combine::normalization::star_gain::StarGain;
 use crate::error::Cancelled;
-use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
+use crate::frame::frame_norm::{BgMatch, FrameNorm, GainSource, SlotNorm};
 use crate::frame_store::stratified_samples::StratifiedSamples;
 use crate::math::statistics::median_mad::MedianMad;
 
@@ -82,7 +82,7 @@ impl PairFit<'_> {
     /// with, and its samples are spread over the whole slot; otherwise both are measured over the
     /// pixels the two share. A global fit takes its gain from the stars where it has them, and puts
     /// the frame's background on the reference's by a
-    /// [`BackgroundFit`](super::background_fit::BackgroundFit), or by the two medians where the
+    /// [`BgFit`](super::bg_fit::BgFit), or by the two medians where the
     /// shared pixels are too few for one.
     ///
     /// # Errors
@@ -146,7 +146,7 @@ impl PairFit<'_> {
             frame,
             reference,
             work,
-            background,
+            bg_fit,
         } = scratch;
         let channel = self.slots.channel(slot);
         let mut median_of = |side: &FitSide<'_>| match domain {
@@ -188,14 +188,14 @@ impl PairFit<'_> {
                     .iter()
                     .zip(&*reference)
                     .map(|(&ours, &theirs)| theirs - gain * ours);
-                let background = match background.fit(self.desc.size(), idxs, differences, read) {
-                    Some(terms) => BackgroundMatch::Quadratic(terms),
-                    None => BackgroundMatch::Constant(
+                let bg = match bg_fit.fit(self.desc.size(), idxs, differences, read) {
+                    Some(terms) => BgMatch::Quadratic(terms),
+                    None => BgMatch::Constant(
                         median_of(self.reference)? - median_of(self.frame)? * gain,
                     ),
                 };
                 Ok(SlotEstimate {
-                    norm: SlotNorm { gain, background },
+                    norm: SlotNorm { gain, bg },
                     source,
                 })
             }

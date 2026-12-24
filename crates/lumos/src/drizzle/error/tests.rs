@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use crate::drizzle::error::*;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::io::error::LoadError;
 
 /// The shared failures read the same from a drizzle as from a stack.
@@ -13,7 +13,7 @@ fn shared_failures_report_through_the_stack_error() {
         DrizzleError::from(StackError::NoFrames).to_string(),
         "no frames provided"
     );
-    let mismatch = FrameDimensionMismatch::check(
+    let mismatch = FrameDescMismatch::check(
         2,
         PlanarDesc::new((100, 100), ChannelLayout::Rgb),
         PlanarDesc::new((200, 100), ChannelLayout::Rgb),

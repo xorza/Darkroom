@@ -175,7 +175,7 @@ fn shape_validation_rejects_zero_overflow_and_unsupported_cubes_without_panickin
             bitpix: Bitpix::F32,
             source_bytes: 0,
         }
-        .description()
+        .desc()
         .plan(rule(FitsCubeInterpretation::Reject), None, |_| Ok(0))
         .unwrap_err(),
     );
@@ -193,7 +193,7 @@ fn preflight_sizes_the_source_the_output_and_the_peak() {
         bitpix: Bitpix::F64,
         source_bytes: 241_920,
     }
-    .description()
+    .desc()
     .plan(rule(FitsCubeInterpretation::Rgb), None, |regions| {
         // A row of the three planes is 1 200 B of f32, so the 4 MiB chunk holds every row:
         // one chunk of all 100 rows, across all three planes.
@@ -232,7 +232,7 @@ fn preflight_sizes_the_source_the_output_and_the_peak() {
         bitpix: Bitpix::I16,
         source_bytes: 20_160,
     }
-    .description()
+    .desc()
     .plan(rule(FitsCubeInterpretation::Reject), None, |_| Ok(0))
     .unwrap();
     assert_eq!(mono.peak_bytes, 70_000);

@@ -358,8 +358,8 @@ fn drizzle_images_dimension_mismatch() {
     );
     assert!(matches!(
         result.unwrap_err(),
-        DrizzleError::Stack(StackError::Admission(AdmissionError::DimensionMismatch(
-            FrameDimensionMismatch { idx: 1, .. }
+        DrizzleError::Stack(StackError::Admission(AdmissionError::FrameDesc(
+            FrameDescMismatch { idx: 1, .. }
         )))
     ));
 }
@@ -753,7 +753,7 @@ fn a_drizzle_refuses_invalid_pixel_weights() {
     let error = refused(Buffer2::new_filled((3, 3), 1.0));
     assert!(matches!(
         error,
-        DrizzleError::Stack(StackError::PlaneDimensionMismatch {
+        DrizzleError::Stack(StackError::PlaneSizeMismatch {
             idx: 1,
             plane: FramePlane::PixelWeight,
             expected: USize2 {

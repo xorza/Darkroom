@@ -8,7 +8,7 @@ use crate::core::edit::step::set_input::SetInput;
 use crate::core::edit::step::set_node::SetNode;
 use crate::core::edit::step::set_node_name::SetNodeName;
 use crate::core::edit::step::set_node_property::SetNodeProperty;
-use crate::core::edit::step::set_positions::SetPositions;
+use crate::core::edit::step::set_poss::SetPoss;
 use crate::core::edit::step::set_selection::SetSelection;
 use crate::core::edit::step::set_subscription::SetSubscription;
 use crate::core::edit::step::set_ties::SetTies;
@@ -23,7 +23,7 @@ use crate::core::edit::step::set_ties::SetTies;
 pub(crate) enum GraphStep {
     /// Boxed: a whole detached node is several times the size of every other step.
     Node(Box<SetNode>),
-    Positions(SetPositions),
+    Poss(SetPoss),
     NodeName(SetNodeName),
     /// Boxed: each half holds a binding or a ghost of one, with the ports it kept.
     Input(Box<SetInput>),
@@ -40,7 +40,7 @@ impl GraphStep {
     pub(super) const fn absorbs(&self, next: &Self) -> bool {
         matches!(
             (self, next),
-            (Self::Positions(_), Self::Positions(_)) | (Self::Ties(_), Self::Ties(_))
+            (Self::Poss(_), Self::Poss(_)) | (Self::Ties(_), Self::Ties(_))
         )
     }
 
@@ -53,7 +53,7 @@ impl GraphStep {
     /// mismatch is the caller's bug.
     pub(super) fn absorb(&mut self, next: &Self) {
         match (self, next) {
-            (Self::Positions(open), Self::Positions(next)) => open.absorb(next),
+            (Self::Poss(open), Self::Poss(next)) => open.absorb(next),
             (Self::Ties(open), Self::Ties(next)) => open.absorb(next),
             (open, next) => panic!("a gesture cannot fold {next:?} into {open:?}"),
         }
@@ -64,7 +64,7 @@ impl GraphStep {
     pub(super) fn kind(&self) -> &dyn Reversible {
         match self {
             Self::Node(step) => step.as_ref(),
-            Self::Positions(step) => step,
+            Self::Poss(step) => step,
             Self::NodeName(step) => step,
             Self::Input(step) => step.as_ref(),
             Self::Selection(step) => step,

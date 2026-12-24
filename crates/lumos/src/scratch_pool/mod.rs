@@ -70,12 +70,12 @@ impl<T: Default + Clone + Send> Scratch for Buffer2<T> {
     }
 }
 
-/// `column` at `len` entries, its allocation exactly that when it grows, as a memory plan counts
+/// `col` at `len` entries, its allocation exactly that when it grows, as a memory plan counts
 /// it: `resize` would round a small count up, and hold twice what is counted where a run grows by
 /// a few, as the runs of a frame's rows do past its edge.
-pub(crate) fn fit_column<T: Clone + Default>(column: &mut Vec<T>, len: usize) {
-    column.reserve_exact(len.saturating_sub(column.len()));
-    column.resize(len, T::default());
+pub(crate) fn fit_col<T: Clone + Default>(col: &mut Vec<T>, len: usize) {
+    col.reserve_exact(len.saturating_sub(col.len()));
+    col.resize(len, T::default());
 }
 
 /// Values of one [`Scratch`] type at one shape, leased out and returned on drop.

@@ -1965,11 +1965,11 @@ fn selection_and_move_drop_members_whose_widget_is_gone() {
     .unwrap()
     .expect("a move with one live member commits");
     let UndoStep::Graph {
-        step: GraphStep::Positions(step),
+        step: GraphStep::Poss(step),
         ..
     } = &step
     else {
-        panic!("expected a SetPositions step, got {step:?}");
+        panic!("expected a SetPoss step, got {step:?}");
     };
     assert_eq!(step.moves.len(), 1, "only the surviving member is recorded");
     assert_eq!(step.moves[0].item, ItemId::Node(live));
@@ -2211,7 +2211,7 @@ fn tied() -> Tied {
     }
 }
 
-/// Each tie edit lands as one `SetTies` step, a tie's move as a `SetPositions`; a revert puts the
+/// Each tie edit lands as one `SetTies` step, a tie's move as a `SetPoss`; a revert puts the
 /// document back exactly. A tie edit dirties the document and leaves the node set and the
 /// geometry caches alone.
 #[test]
@@ -2549,7 +2549,7 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
         (
             "a piece past the route's end",
             tie_wires(fresh, vec![RouteInsert { wire: ab, at: 2 }]),
-            MalformedIntent::RouteIndexOutOfRange {
+            MalformedIntent::RouteIdxOutOfRange {
                 wire: ab,
                 at: 2,
                 len: 1,

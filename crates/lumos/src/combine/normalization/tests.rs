@@ -21,7 +21,7 @@ use crate::combine::stack_frame::internals::stack_frame;
 use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::CaptureConditions;
 use crate::frame::frame_facts::FrameFacts;
-use crate::frame::frame_norm::{BackgroundMatch, FrameNorm, GainSource, SlotNorm};
+use crate::frame::frame_norm::{BgMatch, FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_scratch::RunScratch;
@@ -168,7 +168,7 @@ fn norms(images: Vec<LinearImage>, normalization: Normalization) -> Vec<(f32, f3
 
 /// The gain and the offset of a norm that fitted no gradient.
 fn gain_and_offset(slot: SlotNorm) -> (f32, f32) {
-    let BackgroundMatch::Constant(offset) = slot.background else {
+    let BgMatch::Constant(offset) = slot.bg else {
         panic!("a gradient fitted: {slot:?}");
     };
     (slot.gain, offset)
@@ -883,7 +883,7 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
             resident[1..]
                 .iter()
                 .flat_map(|norm| &norm.slots)
-                .all(|slot| matches!(slot.background, BackgroundMatch::Quadratic(_))),
+                .all(|slot| matches!(slot.bg, BgMatch::Quadratic(_))),
             "{resident:?}"
         );
     };
@@ -1197,10 +1197,10 @@ fn a_gradient_between_two_frames_is_fitted() {
     // The two tie for the least noise, which the reference takes.
     assert_eq!(norms[0].slots[0], SlotNorm::IDENTITY);
     assert_eq!(norms[1].source, GainSource::Assumed);
-    let SlotNorm { gain, background } = norms[1].slots[0];
+    let SlotNorm { gain, bg } = norms[1].slots[0];
     assert_eq!(gain, 1.0);
-    let BackgroundMatch::Quadratic(terms) = background else {
-        panic!("{background:?}");
+    let BgMatch::Quadratic(terms) = bg else {
+        panic!("{bg:?}");
     };
     for (term, expected) in terms.into_iter().zip([0.0, -0.01, 0.02, 0.0, 0.0, 0.0]) {
         assert_close!(term, expected, 1e-6, "{terms:?}");

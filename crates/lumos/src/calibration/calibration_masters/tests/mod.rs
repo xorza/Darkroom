@@ -287,7 +287,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
 
         assert_eq!(
             masters.calibrate(&mut light),
-            Err(CalibrationError::DimensionMismatch {
+            Err(CalibrationError::SizeMismatch {
                 component: component.into(),
                 expected: USize2::new(2, 2),
                 master: USize2::new(4, 4),

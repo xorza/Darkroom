@@ -42,7 +42,7 @@ pub(super) struct HduRule<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct FitsHduDescription<'a> {
+pub(super) struct FitsHduDesc<'a> {
     header: &'a Header,
     image: FitsMetadata<'a>,
     source_bytes: u64,
@@ -61,7 +61,7 @@ pub(super) fn reader_bytes<R: Read + Seek>(
         .saturating_add(image.finish_bytes()))
 }
 
-impl<'a> FitsHduDescription<'a> {
+impl<'a> FitsHduDesc<'a> {
     pub(super) const fn of_image<R: Read + Seek>(
         image: &ImageReader<'a, StreamSource<R>>,
         source_bytes: u64,
@@ -289,10 +289,10 @@ pub(super) struct FitsDecodePlan {
     pub(super) sample_type: SampleType,
     pub(super) scaling: Scaling,
     /// How the stored samples reach the pipeline's `[0, 1]` domain. See
-    /// [`FitsHduDescription::sample_scale`].
+    /// [`FitsHduDesc::sample_scale`].
     pub(super) sample_scale: SampleScale,
     /// The level the header states a sample saturated at, in the file's sample units — see
-    /// [`FitsHduDescription::saturation`].
+    /// [`FitsHduDesc::saturation`].
     pub(super) saturation: Option<f64>,
     pub(super) source_bytes: u64,
     pub(super) decoded_bytes: u64,
@@ -482,7 +482,7 @@ pub(super) mod internals {
     use fits_well::header::Header;
     use fits_well::image::{Bitpix, Metadata as FitsMetadata, Scaling};
 
-    use crate::io::fits::decode::plan::FitsHduDescription;
+    use crate::io::fits::decode::plan::FitsHduDesc;
 
     /// An HDU whose image is `shape` unscaled samples of `bitpix`, its data unit `source_bytes` as
     /// stored.
@@ -495,8 +495,8 @@ pub(super) mod internals {
     }
 
     impl<'a> HduSpec<'a> {
-        pub(crate) fn description(self) -> FitsHduDescription<'a> {
-            FitsHduDescription {
+        pub(crate) fn desc(self) -> FitsHduDesc<'a> {
+            FitsHduDesc {
                 header: self.header,
                 image: FitsMetadata {
                     shape: self.shape,

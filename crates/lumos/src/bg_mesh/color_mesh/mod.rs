@@ -84,8 +84,8 @@ impl ColorMesh {
         let tiles = &self.colors[color];
         let row = self.y[y];
         let noise = |tx: usize| {
-            let (upper, lower) = (tiles[(tx, row.lower)].noise, tiles[(tx, row.upper)].noise);
-            upper + row.fraction * (lower - upper)
+            let (top, bottom) = (tiles[(tx, row.lower)].noise, tiles[(tx, row.upper)].noise);
+            top + row.fraction * (bottom - top)
         };
         let ends = [self.x.first(), self.x.last()].into_iter().flatten();
         let at_ends = ends.map(|x| noise(x.lower) + x.fraction * (noise(x.upper) - noise(x.lower)));

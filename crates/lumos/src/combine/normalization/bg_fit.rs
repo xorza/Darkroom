@@ -1,4 +1,4 @@
-//! [`BackgroundFit`]: the background between two frames, as a quadratic over the pixels they share,
+//! [`BgFit`]: the background between two frames, as a quadratic over the pixels they share,
 //! or as a plane where a quadratic would extrapolate.
 
 use std::array;
@@ -34,7 +34,7 @@ const PLANE_TERMS: usize = 3;
 /// Fits a quadratic, or a plane, to the differences of two frames' samples, and holds what the fits
 /// of one worker reuse. Six terms follow any gradient a sky has over one field and no nebula.
 #[derive(Debug, Default)]
-pub(crate) struct BackgroundFit {
+pub(crate) struct BgFit {
     sums: Vec<TileSum>,
     /// The differences, tile after tile, each tile's from `starts`.
     differences: Vec<f32>,
@@ -72,7 +72,7 @@ impl Tile {
     }
 }
 
-impl BackgroundFit {
+impl BgFit {
     /// The bytes a fit over `samples` samples of a `size` frame holds.
     pub(super) fn heap_bytes(size: USize2, samples: usize) -> usize {
         let tiles = TileGrid::of(size).count();
@@ -308,7 +308,7 @@ mod tests {
     use common::{USize2, USizeRect2};
     use glam::USizeVec2;
 
-    use crate::combine::normalization::background_fit::{BackgroundFit, TERMS};
+    use crate::combine::normalization::bg_fit::{BgFit, TERMS};
     use crate::internals::assertions::assert_close;
 
     /// The fit of `level`, a function of `u` and `v`, at the pixels of a `size` frame `keep` keeps,
@@ -339,7 +339,7 @@ mod tests {
             ) as f32
         });
         let read = USizeRect2::new(USizeVec2::ZERO, USizeVec2::new(cols, size.height));
-        BackgroundFit::default().fit(size, &idxs, differences, read)
+        BgFit::default().fit(size, &idxs, differences, read)
     }
 
     const SIZE: USize2 = USize2::new(512, 384);

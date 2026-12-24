@@ -434,7 +434,7 @@ fn cache_frame_dimension_mismatch() {
 
     assert!(matches!(
         result.unwrap_err(),
-        StackError::Admission(AdmissionError::DimensionMismatch(FrameDimensionMismatch {
+        StackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch {
             idx: 5,
             expected,
             actual,

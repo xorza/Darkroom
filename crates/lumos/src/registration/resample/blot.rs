@@ -157,10 +157,10 @@ impl BlotRows {
             .iter_mut()
             .chain([&mut self.coverage, &mut self.confidence])
         {
-            scratch_pool::fit_column(plane, pixels);
+            scratch_pool::fit_col(plane, pixels);
         }
-        scratch_pool::fit_column(&mut self.flags, pixels);
-        scratch_pool::fit_column(&mut self.points, pixels);
+        scratch_pool::fit_col(&mut self.flags, pixels);
+        scratch_pool::fit_col(&mut self.points, pixels);
         self.rows = rows;
         self.width = width;
     }

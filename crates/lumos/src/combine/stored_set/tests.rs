@@ -22,7 +22,7 @@ use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::FlatGain;
@@ -594,10 +594,7 @@ fn stack_images_dimension_errors() {
     );
     assert!(matches!(
         result.unwrap_err(),
-        StackError::Admission(AdmissionError::DimensionMismatch(FrameDimensionMismatch {
-            idx: 1,
-            ..
-        }))
+        StackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch { idx: 1, .. }))
     ));
 
     // Either plane of the pair is named for itself; the wrong-shaped one is the one reported.
@@ -631,7 +628,7 @@ fn stack_images_dimension_errors() {
         assert!(
             matches!(
                 error,
-                StackError::PlaneDimensionMismatch {
+                StackError::PlaneSizeMismatch {
                     idx: 0,
                     plane,
                     expected: USize2 { width: 4, height: 4 },

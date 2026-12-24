@@ -6,16 +6,16 @@ use glam::DVec2;
 
 use crate::image::metadata::sample_domain::DomainMap;
 
-/// How a slot of a frame maps onto the common scale: `gain·sample + background(pos)`.
+/// How a slot of a frame maps onto the common scale: `gain·sample + bg(pos)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SlotNorm {
     pub(crate) gain: f32,
-    pub(crate) background: BackgroundMatch,
+    pub(crate) bg: BgMatch,
 }
 
 /// What a norm adds to a scaled sample, so the frame's sky lies on the reference's.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum BackgroundMatch {
+pub(crate) enum BgMatch {
     Constant(f32),
     /// The coefficients of `1, u, v, u², uv, v²`, with `u` and `v` a pixel's centre in the frame's
     /// width and height, from −0.5 to 0.5: two skies of one night differ by a gradient that turns.
@@ -26,22 +26,22 @@ pub(crate) enum BackgroundMatch {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct RowNorm {
     gain: f32,
-    background: [f32; 3],
+    bg: [f32; 3],
 }
 
 impl RowNorm {
     #[inline(always)]
     pub(crate) const fn apply(&self, sample: f32, x: f32) -> f32 {
-        let [c0, c1, c2] = self.background;
+        let [c0, c1, c2] = self.bg;
         sample * self.gain + (c0 + x * (c1 + x * c2))
     }
 }
 
-/// A norm anywhere on the output: `gain·sample + background(pos)`.
+/// A norm anywhere on the output: `gain·sample + bg(pos)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PointNorm {
     pub(crate) gain: f32,
-    /// The coefficients of `1, u, v, u², uv, v²`, as [`BackgroundMatch::Quadratic`] has them.
+    /// The coefficients of `1, u, v, u², uv, v²`, as [`BgMatch::Quadratic`] has them.
     terms: [f64; 6],
     /// From pixels to `u` and `v`: `p·scale + first`.
     scale: DVec2,
@@ -52,18 +52,18 @@ impl PointNorm {
     /// `sample` of the frame at `pos` of the output, a pixel's centre at its indices.
     #[inline(always)]
     pub(crate) fn apply(&self, sample: f32, pos: DVec2) -> f32 {
-        sample * self.gain + self.background(pos)
+        sample * self.gain + self.bg(pos)
     }
 
     #[inline(always)]
-    pub(crate) fn background(&self, pos: DVec2) -> f32 {
+    pub(crate) fn bg(&self, pos: DVec2) -> f32 {
         let [level, du, dv, uu, uv, vv] = self.terms;
         let DVec2 { x: u, y: v } = pos * self.scale + self.first;
         (level + u * (du + uu * u) + v * (dv + uv * u + vv * v)) as f32
     }
 }
 
-impl BackgroundMatch {
+impl BgMatch {
     /// The coefficients by which every term is `convert`ed, `level` telling the constant one.
     fn map(self, mut convert: impl FnMut(f64, bool) -> f64) -> Self {
         let mut term = |value: f32, level: bool| convert(f64::from(value), level) as f32;
@@ -117,14 +117,14 @@ impl SlotNorm {
     pub(crate) const fn constant(gain: f32, offset: f32) -> Self {
         Self {
             gain,
-            background: BackgroundMatch::Constant(offset),
+            bg: BgMatch::Constant(offset),
         }
     }
 
     pub(crate) fn row(self, y: usize, size: USize2) -> RowNorm {
         RowNorm {
             gain: self.gain,
-            background: self.background.row(y, size),
+            bg: self.bg.row(y, size),
         }
     }
 
@@ -134,9 +134,9 @@ impl SlotNorm {
         let scale = extent.recip();
         PointNorm {
             gain: self.gain,
-            terms: match self.background {
-                BackgroundMatch::Constant(offset) => [f64::from(offset), 0.0, 0.0, 0.0, 0.0, 0.0],
-                BackgroundMatch::Quadratic(terms) => terms.map(f64::from),
+            terms: match self.bg {
+                BgMatch::Constant(offset) => [f64::from(offset), 0.0, 0.0, 0.0, 0.0, 0.0],
+                BgMatch::Quadratic(terms) => terms.map(f64::from),
             },
             scale,
             first: 0.5 * scale - 0.5,
@@ -148,10 +148,10 @@ impl SlotNorm {
     /// The mean alone, so a set keeps the sky its reference has, which was measured over the whole
     /// output, and not that of `base`, a fit that holds over what its frame shares with it.
     pub(crate) fn rebased(self, base: Self) -> Self {
-        let (gain, offset) = (f64::from(base.gain), base.background.mean());
+        let (gain, offset) = (f64::from(base.gain), base.bg.mean());
         Self {
             gain: (f64::from(self.gain) / gain) as f32,
-            background: self.background.map(|term, level| {
+            bg: self.bg.map(|term, level| {
                 if level {
                     (term - offset) / gain
                 } else {
@@ -165,7 +165,7 @@ impl SlotNorm {
     pub(crate) fn mapped(self, map: DomainMap) -> Self {
         Self {
             gain: (map.gain * f64::from(self.gain)) as f32,
-            background: self.background.map(|term, level| {
+            bg: self.bg.map(|term, level| {
                 if level {
                     map.gain * term + map.offset
                 } else {
@@ -213,7 +213,7 @@ mod tests {
     use common::USize2;
     use glam::DVec2;
 
-    use crate::frame::frame_norm::{BackgroundMatch, SlotNorm};
+    use crate::frame::frame_norm::{BgMatch, SlotNorm};
     use crate::image::metadata::sample_domain::DomainMap;
 
     /// A row's polynomial is the quadratic at the row's pixel centres. Over 4 × 2 pixels
@@ -226,7 +226,7 @@ mod tests {
         let size = USize2::new(4, 2);
         let norm = SlotNorm {
             gain: 2.0,
-            background: BackgroundMatch::Quadratic([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            bg: BgMatch::Quadratic([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
         };
         assert_eq!(norm.row(1, size).apply(0.0, 3.0), 3.90625);
         assert_eq!(norm.row(0, size).apply(0.0, 0.0), 0.90625);
@@ -252,7 +252,7 @@ mod tests {
     fn a_norm_moves_with_its_scale() {
         let quadratic = |gain, terms| SlotNorm {
             gain,
-            background: BackgroundMatch::Quadratic(terms),
+            bg: BgMatch::Quadratic(terms),
         };
         let norm = quadratic(6.0, [10.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
         let base = quadratic(2.0, [1.0, 9.0, 9.0, 12.0, 9.0, 24.0]);

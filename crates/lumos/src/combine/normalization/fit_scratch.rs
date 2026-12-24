@@ -1,6 +1,6 @@
 //! [`FitScratch`]: the buffers one worker's fits reuse from pair to pair.
 
-use crate::combine::normalization::background_fit::BackgroundFit;
+use crate::combine::normalization::bg_fit::BgFit;
 use crate::math::statistics::radix_median::RadixMedian;
 use crate::scratch_pool::Shapeless;
 
@@ -14,7 +14,7 @@ pub(crate) struct FitScratch {
     pub(super) frame: Vec<f32>,
     pub(super) reference: Vec<f32>,
     pub(super) work: Vec<f32>,
-    pub(super) background: BackgroundFit,
+    pub(super) bg_fit: BgFit,
 }
 
 impl Shapeless for FitScratch {}

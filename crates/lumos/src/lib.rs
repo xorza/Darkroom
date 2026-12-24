@@ -76,7 +76,7 @@ pub use image::cfa::mosaic::Mosaic;
 pub use image::cfa::mosaic_plane::MosaicPlane;
 pub use image::cfa::per_color::PerColor;
 pub use image::cfa::xtrans_pattern::XTransPattern;
-pub use image::error::{FrameDescError, FrameDimensionMismatch, XTransPatternError};
+pub use image::error::{FrameDescError, FrameDescMismatch, XTransPatternError};
 pub use image::flags::flag_counts::FlagCounts;
 pub use image::flags::pixel_flags::PixelFlags;
 pub use image::flags::quality_flags::QualityFlags;

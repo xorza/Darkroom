@@ -306,7 +306,7 @@ impl DrizzleRun<'_> {
 fn check_weights(idx: usize, weights: &Buffer2<f32>, size: USize2) -> Result<(), DrizzleError> {
     let plane = FramePlane::PixelWeight;
     if weights.size() != size {
-        return Err(StackError::PlaneDimensionMismatch {
+        return Err(StackError::PlaneSizeMismatch {
             idx,
             plane,
             expected: size,

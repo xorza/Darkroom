@@ -7,7 +7,7 @@ use thiserror::Error;
 use crate::error::{Cancelled, InvalidConfigField};
 use crate::frame::frame_plane::FramePlane;
 use crate::frame_store::error::FrameStoreError;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::ingest::error::{AdmissionError, FrameLoadError};
 use crate::io::error::{ImageError, LoadError};
 use common::USize2;
@@ -67,8 +67,8 @@ pub enum StackError {
     #[error(transparent)]
     ImageLoad(ImageError),
 
-    #[error("{plane} dimensions for frame {idx} do not match: expected {expected}, got {actual}")]
-    PlaneDimensionMismatch {
+    #[error("{plane} size of frame {idx} does not match: expected {expected}, got {actual}")]
+    PlaneSizeMismatch {
         idx: usize,
         plane: FramePlane,
         expected: USize2,
@@ -94,12 +94,12 @@ impl StackError {
             Self::NoNoiseToWeigh { idx } => Self::NoNoiseToWeigh { idx: inputs[idx] },
             Self::UnknownFwhm { idx } => Self::UnknownFwhm { idx: inputs[idx] },
             Self::UnknownGain { idx } => Self::UnknownGain { idx: inputs[idx] },
-            Self::PlaneDimensionMismatch {
+            Self::PlaneSizeMismatch {
                 idx,
                 plane,
                 expected,
                 actual,
-            } => Self::PlaneDimensionMismatch {
+            } => Self::PlaneSizeMismatch {
                 idx: inputs[idx],
                 plane,
                 expected,
@@ -115,9 +115,9 @@ impl StackError {
     }
 }
 
-impl From<FrameDimensionMismatch> for StackError {
-    fn from(mismatch: FrameDimensionMismatch) -> Self {
-        Self::Admission(AdmissionError::DimensionMismatch(mismatch))
+impl From<FrameDescMismatch> for StackError {
+    fn from(mismatch: FrameDescMismatch) -> Self {
+        Self::Admission(AdmissionError::FrameDesc(mismatch))
     }
 }
 
@@ -275,7 +275,7 @@ mod tests {
             "failed to write frame-store file '/tmp/cache/frame.bin': disk full"
         );
 
-        let mismatch = FrameDimensionMismatch::check(
+        let mismatch = FrameDescMismatch::check(
             5,
             PlanarDesc::new((100, 100), ChannelLayout::Rgb),
             PlanarDesc::new((200, 100), ChannelLayout::Rgb),

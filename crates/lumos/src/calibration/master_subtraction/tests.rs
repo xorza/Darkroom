@@ -159,7 +159,7 @@ fn each_frame_loses_what_the_subtractor_holds() {
     assert_unfit(
         subtraction.apply(5, &mut wide),
         5,
-        &CalibrationError::DimensionMismatch {
+        &CalibrationError::SizeMismatch {
             component: CalibrationComponent::Master(MasterRole::Bias),
             expected: USize2::new(4, 2),
             master: USize2::new(2, 2),

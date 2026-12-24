@@ -23,7 +23,7 @@ use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
 use crate::drizzle::error::DrizzleError;
 use crate::drizzle::registered_pass::RegisteredPass;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::linear_image::LinearImage;
 use crate::image::quality_map::QualityMap;

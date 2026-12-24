@@ -104,7 +104,7 @@ pub enum CalibrationError {
     /// A calibration master covers a different sensor area than the frame it lines up with: the
     /// rest of the bundle (at assembly) or the light (at calibration).
     #[error("{component} master is {master}, expected {expected}")]
-    DimensionMismatch {
+    SizeMismatch {
         component: CalibrationComponent,
         expected: USize2,
         master: USize2,

@@ -121,8 +121,8 @@ impl ClipScratch {
             residuals,
             ranked,
         } = self;
-        for column in [kept, ratios, work, residuals] {
-            scratch_pool::fit_column(column, frame_count);
+        for col in [kept, ratios, work, residuals] {
+            scratch_pool::fit_col(col, frame_count);
         }
         ranked.clear();
         ranked.reserve_exact(frame_count);

@@ -20,7 +20,7 @@ use crate::combine::stack_frame::StackFrame;
 use crate::error::Cancelled;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::frame_store::stored_frame::StoredFrame;
-use crate::image::error::FrameDimensionMismatch;
+use crate::image::error::FrameDescMismatch;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::sample_domain::SampleDomain;
 use crate::ingest::frame_check::FrameCheck;
@@ -126,11 +126,11 @@ impl StoredSet {
         // Width and height before the shared check, which a stored plane can only compare by
         // sample count: a 4×2 frame in a 2×4 set has the right count and the wrong shape.
         for (idx, frame) in frames.iter().enumerate() {
-            FrameDimensionMismatch::check(idx, desc, frame.image.desc())?;
+            FrameDescMismatch::check(idx, desc, frame.image.desc())?;
             for (kind, plane) in frame.quality.present() {
                 let actual = plane.size();
                 if actual != desc.size() {
-                    return Err(StackError::PlaneDimensionMismatch {
+                    return Err(StackError::PlaneSizeMismatch {
                         idx,
                         plane: kind,
                         expected: desc.size(),

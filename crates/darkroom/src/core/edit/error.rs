@@ -121,7 +121,7 @@ pub(crate) enum MalformedIntent {
     #[error("wire {wire:?} is not in the graph")]
     WireAbsent { wire: WireKey },
     #[error("piece {at} of wire {wire:?} is past its route of {len} tie(s)")]
-    RouteIndexOutOfRange {
+    RouteIdxOutOfRange {
         wire: WireKey,
         at: usize,
         len: usize,
