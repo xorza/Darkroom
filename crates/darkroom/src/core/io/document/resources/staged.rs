@@ -1,8 +1,9 @@
-//! [`Staged`]: the one way a file gets under its digest.
+//! [`Staged`]: the one way a file gets under its digest, for an unpack and a pack.
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use common::CancelToken;
 use common::fs::{self, AtomicFile, PublicationMode};
 
 use crate::core::io::document::resources::hashed_copy::{CopyError, HashedCopy, copy_hashed};
@@ -16,12 +17,34 @@ pub(super) struct Staged {
     pub(super) copy: HashedCopy,
 }
 
+/// A file read until `cancel` is set, and an error from then on.
+struct CancelRead<'a> {
+    source: &'a mut dyn Read,
+    cancel: &'a CancelToken,
+}
+
+impl Read for CancelRead<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            // Not `Interrupted`, which every reader tries again.
+            return Err(io::Error::other("cancelled"));
+        }
+        self.source.read(buffer)
+    }
+}
+
 impl Staged {
-    pub(super) fn read(source: &mut dyn Read, root: &Path) -> Result<Self, CopyError> {
+    /// Read `source` until it ends. A set `cancel` fails the read, which the caller tells from a
+    /// source that failed by the token.
+    pub(super) fn read(
+        source: &mut dyn Read,
+        root: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Self, CopyError> {
         fs::create_dir_all(root).map_err(CopyError::Write)?;
         let mut file = AtomicFile::new(root.join("resource"), PublicationMode::Durable)
             .map_err(CopyError::Write)?;
-        let copy = copy_hashed(source, &mut file)?;
+        let copy = copy_hashed(&mut CancelRead { source, cancel }, &mut file)?;
         Ok(Self { file, copy })
     }
 
@@ -49,17 +72,35 @@ impl Staged {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, Read};
     use std::path::Path;
 
-    use common::{TempDir, fs};
+    use common::{CancelToken, TempDir, fs};
 
     use crate::core::io::document::resources::hashed_copy::CopyError;
     use crate::core::io::document::resources::hashed_copy::internals::FailsAfter;
     use crate::core::io::document::resources::resource_name::ResourceName;
     use crate::core::io::document::resources::staged::Staged;
 
+    /// Gives one byte a read, and sets the token with the third.
+    struct CancelledAtThree<'a> {
+        given: usize,
+        cancel: &'a CancelToken,
+    }
+
+    impl Read for CancelledAtThree<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.given += 1;
+            if self.given == 3 {
+                self.cancel.cancel();
+            }
+            buffer[0] = b'x';
+            Ok(1)
+        }
+    }
+
     /// Two copies of one content, both read before either takes its name, end as one read-only
-    /// file, and a source that fails leaves nothing.
+    /// file, and a source that fails or is cancelled halfway leaves nothing.
     #[test]
     fn two_copies_of_one_content_are_one_file() {
         let dir = TempDir::new("darkroom-staged");
@@ -71,11 +112,23 @@ mod tests {
                 interrupted: false,
             },
             &root,
+            &CancelToken::new(),
         );
         assert!(matches!(failed, Err(CopyError::Read(_))));
         assert_eq!(entries(), 0);
 
-        let staged = [(); 2].map(|()| Staged::read(&mut &b"good"[..], &root).unwrap());
+        let cancel = CancelToken::new();
+        let mut endless = CancelledAtThree {
+            given: 0,
+            cancel: &cancel,
+        };
+        let cancelled = Staged::read(&mut endless, &root, &cancel);
+        assert!(matches!(cancelled, Err(CopyError::Read(_))));
+        assert_eq!(endless.given, 3, "the read after the cancel is not made");
+        assert_eq!(entries(), 0);
+
+        let cancel = CancelToken::new();
+        let staged = [(); 2].map(|()| Staged::read(&mut &b"good"[..], &root, &cancel).unwrap());
         assert_eq!(entries(), 2, "two temporaries");
         let name = ResourceName::new(&staged[0].copy.digest, Path::new("a.fits"));
         for staged in staged {

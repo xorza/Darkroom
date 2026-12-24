@@ -29,7 +29,7 @@ const fn ordinal(command: Command) -> usize {
         Command::SaveDocument => 2,
         Command::SaveDocumentAs => 3,
         Command::PackResources => 4,
-        Command::CancelPack => 5,
+        Command::CancelJob => 5,
         Command::Quit => 6,
         Command::Undo => 7,
         Command::Redo => 8,

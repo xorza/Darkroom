@@ -74,8 +74,8 @@ pub(crate) enum FileCommand {
     SaveAs,
     /// Copy each file the document reads into its resources folder and point the paths there.
     PackResources,
-    /// Stop the pack that runs, which then changes nothing.
-    CancelPack,
+    /// Stop the pack or the open that runs, which then changes nothing.
+    CancelJob,
 }
 
 /// What the window shows: an image of it as the next frame paints it, and the full-resolution

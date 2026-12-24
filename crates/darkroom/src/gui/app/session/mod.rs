@@ -26,6 +26,7 @@ use palantir::{RecordPass, Ui};
 use scenarium::{GraphId, Library};
 
 use crate::gui::app::document_dialog::DocumentDialog;
+use crate::gui::app::opening::Opening;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::window_parts::WindowParts;
 
@@ -40,6 +41,9 @@ pub(crate) struct Session {
     main_window: MainWindow,
     /// What asks the person about the document, gone with it.
     pub(super) dialog: Option<DocumentDialog>,
+    /// The open that waits for its archive to unpack, `Some` while its job runs. A document that
+    /// takes this one's place cancels the job.
+    pub(super) opening: Option<Opening>,
 }
 
 impl Session {
@@ -48,6 +52,7 @@ impl Session {
             open,
             main_window: MainWindow::default(),
             dialog: None,
+            opening: None,
         }
     }
 

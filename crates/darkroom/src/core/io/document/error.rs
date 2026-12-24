@@ -12,6 +12,8 @@ use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DocumentLoadError {
+    #[error("the open was cancelled")]
+    Cancelled,
     #[error(
         "{path} must use the .{RON_EXTENSION} or .{ZIPPED_EXTENSION} extension",
         path = .path.display()

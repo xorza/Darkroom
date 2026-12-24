@@ -36,7 +36,6 @@ use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport};
 use crate::core::open_document::load_report::LoadReport;
-use crate::core::status_log::{StatusFamily, StatusLog};
 use common::{ErrorChain, fs};
 use scenarium::{GraphId, Library, Manifest};
 use serde::{Deserialize, Serialize};
@@ -128,14 +127,6 @@ impl Default for OpenDocument {
             batch: Vec::new(),
         }
     }
-}
-
-/// What a launch opened, and whether the remembered document failed to load, so the caller
-/// forgets it and the next launch starts clean.
-#[derive(Debug)]
-pub(crate) struct Launched {
-    pub(crate) open: OpenDocument,
-    pub(crate) forgot_remembered: bool,
 }
 
 impl OpenDocument {
@@ -359,15 +350,26 @@ impl OpenDocument {
         self.revisions.get(&graph).copied().unwrap_or_default()
     }
 
-    /// Open the document at `path`, made consistent with `library` by [`ReadDocument::reconciled`]. A
-    /// load that changed something leaves the document dirty.
+    /// Open the document at `path`, the files an archive bundles unpacked beside it: a
+    /// [`document::load`] and [`Self::from_loaded`].
     pub(crate) fn load(path: PathBuf, library: &Library) -> Result<Loaded, DocumentLoadError> {
+        let loaded = document::load(&path)?;
+        Ok(Self::from_loaded(path, loaded, library))
+    }
+
+    /// Open what the file at `path` held, made consistent with `library` by
+    /// [`ReadDocument::reconciled`]. One that changed something leaves the document dirty.
+    pub(crate) fn from_loaded(
+        path: PathBuf,
+        loaded: document::Loaded,
+        library: &Library,
+    ) -> Loaded {
         let document::Loaded {
             document,
             manifest,
             refused,
             stamp,
-        } = document::load(&path)?;
+        } = loaded;
         let (document, reconciled) = document.reconciled(library, &manifest);
         let report = LoadReport {
             reconciled,
@@ -379,7 +381,7 @@ impl OpenDocument {
             dirty: !report.reconciled.repairs.is_empty(),
             ..Self::default()
         };
-        Ok(Loaded { open, report })
+        Loaded { open, report }
     }
 
     /// Open what a crashed session left unsaved, made consistent with `library` as a load is. It is
@@ -402,83 +404,6 @@ impl OpenDocument {
             ..Self::default()
         };
         Loaded { open, report }
-    }
-
-    /// The document a launching frontend opens: its `argument` when the command line named a
-    /// file, otherwise `remembered` when the preferences reopen it.
-    ///
-    /// A named file that fails to load degrades to an empty document rather than falling back to
-    /// the remembered one, which would read as the file having loaded. Either way the remembered
-    /// one stands: saving a command-line document is what makes it the remembered one. A failed
-    /// load is reported to `status`, and a failed remembered one is
-    /// [`Launched::forgot_remembered`].
-    pub(crate) fn open_at_launch(
-        argument: Option<PathBuf>,
-        remembered: Option<&Path>,
-        status: &mut StatusLog,
-        library: &Library,
-    ) -> Launched {
-        let (path, is_remembered) = match (argument, remembered) {
-            // Made absolute up front: a relative argument is against the shell's working
-            // directory, which the file dialogs' anchor and the worker's disk cache outlive. One
-            // that cannot be made absolute does not load, as memory holds every path absolute.
-            (Some(argument), _) => match document::absolute_path(&argument) {
-                Ok(path) => (path, false),
-                Err(error) => {
-                    status.error(
-                        StatusFamily::Document,
-                        format!(
-                            "load failed: {}: {}",
-                            argument.display(),
-                            ErrorChain::new(&error)
-                        ),
-                    );
-                    return Launched {
-                        open: Self::new_document(),
-                        forgot_remembered: false,
-                    };
-                }
-            },
-            (None, Some(remembered)) => (remembered.to_path_buf(), true),
-            (None, None) => {
-                return Launched {
-                    open: Self::new_document(),
-                    forgot_remembered: false,
-                };
-            }
-        };
-        match Self::load_or_report(path, library, status) {
-            Some(loaded) => {
-                loaded.report.report(status);
-                Launched {
-                    open: loaded.open,
-                    forgot_remembered: false,
-                }
-            }
-            None => Launched {
-                open: Self::new_document(),
-                forgot_remembered: is_remembered,
-            },
-        }
-    }
-
-    /// The document at `path`, or `None` with the failure reported to `status`. The caller
-    /// reports the load's changes, after anything that would clear the status line.
-    pub(crate) fn load_or_report(
-        path: PathBuf,
-        library: &Library,
-        status: &mut StatusLog,
-    ) -> Option<Loaded> {
-        match Self::load(path, library) {
-            Ok(loaded) => Some(loaded),
-            Err(error) => {
-                status.error(
-                    StatusFamily::Document,
-                    format!("load failed: {}", ErrorChain::new(&error)),
-                );
-                None
-            }
-        }
     }
 
     /// Write the document to `path` in the format its extension names, with `library`'s

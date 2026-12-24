@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use palantir::{Checkbox, Configure, Ui, WidgetId};
 
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
+use crate::gui::app::opening::Unpacked;
 use crate::gui::theme::Theme;
 
 const NAME: &str = "discard";
@@ -83,13 +84,15 @@ impl DiscardPrompt {
 ///
 /// [`Self::OpenPicked`] runs the file dialog after the prompt clears, so a cancelled prompt leaves
 /// no file chosen for nothing; [`Self::OpenAt`] holds a path handed in from outside the editor
-/// (Finder, via [`crate::platform`]), which is why this is not `Copy`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// (Finder, via [`crate::platform`]); [`Self::Adopt`] holds an archive that was unpacked while the
+/// open document took an edit.
+#[derive(Debug)]
 pub(super) enum PendingTransition {
     Quit,
     New,
     OpenPicked,
     OpenAt(PathBuf),
+    Adopt(Box<Unpacked>),
 }
 
 impl PendingTransition {
@@ -98,7 +101,7 @@ impl PendingTransition {
         match self {
             Self::Quit => "quitting",
             Self::New => "closing it",
-            Self::OpenPicked | Self::OpenAt(_) => "opening another document",
+            Self::OpenPicked | Self::OpenAt(_) | Self::Adopt(_) => "opening another document",
         }
     }
 }

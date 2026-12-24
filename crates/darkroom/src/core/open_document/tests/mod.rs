@@ -30,9 +30,8 @@ use crate::core::io::document;
 use crate::core::io::document::Replace;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::open_document::{EditSource, Launched, Loaded, OpenDocument, Overwrite};
+use crate::core::open_document::{EditSource, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
-use crate::core::status_log::StatusLog;
 use scenarium::{
     Binding, BindingRejection, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, DataType,
     DetachReason, EnumId, EventDecl, EventPort, Func, FuncId, GhostBinding, GhostSource, Graph,
@@ -75,124 +74,6 @@ fn a_new_document_opens_on_the_workspace() {
     assert_eq!(layout.groups().count(), 3);
     assert_eq!(layout.focused(), layout.find_tab(main).unwrap().group);
     assert!(!open.is_dirty(), "a layout is no edit");
-}
-
-/// A remembered document comes back as the open one; none remembered is an empty document; an
-/// unloadable one degrades to an empty document, is reported, and is forgotten.
-#[test]
-fn preferred_document_reopens_and_a_failed_load_forgets_the_path() {
-    let dir = TempDir::new("darkroom-open-document");
-    let path = dir.join("preferred.darkroom");
-    document::save(
-        &Document::default(),
-        &Library::default(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
-    let mut status = StatusLog::default();
-    let launch = |remembered: Option<&Path>, status: &mut StatusLog| {
-        let Launched {
-            open,
-            forgot_remembered,
-        } = OpenDocument::open_at_launch(None, remembered, status, &Library::default());
-        (open.path().map(Path::to_path_buf), forgot_remembered)
-    };
-
-    assert_eq!(
-        launch(Some(&path), &mut status),
-        (Some(path.clone()), false)
-    );
-    assert_eq!(launch(None, &mut status), (None, false));
-    assert_eq!(status.lines().count(), 0, "neither reports a failure");
-
-    assert_eq!(
-        launch(Some(Path::new("invalid.json")), &mut status),
-        (None, true)
-    );
-    assert_eq!(
-        status.lines().collect::<Vec<_>>(),
-        ["load failed: invalid.json must use the .darkroom or .darkroomz extension"]
-    );
-}
-
-/// A command-line document outranks the remembered one, which stands; an unloadable argument
-/// degrades to an empty document, not to the remembered one, which still stands.
-#[test]
-fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
-    let dir = TempDir::new("darkroom-open-document-argument");
-    let named = dir.join("named.darkroom");
-    document::save(
-        &Document::default(),
-        &Library::default(),
-        &named,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
-    // An unloadable remembered file: a named document wins over it untried.
-    let remembered = Path::new("remembered.darkroom");
-    let mut status = StatusLog::default();
-
-    // The `.` component proves the path went through `std::path::absolute`, the one thing that
-    // strips it. Compared as `OsStr`, since `Path`'s own `==` skips `.` components.
-    let argument = dir.join(".").join("named.darkroom");
-    assert_ne!(
-        argument.as_os_str(),
-        named.as_os_str(),
-        "the fixture has to differ before the load"
-    );
-    let Launched {
-        open,
-        forgot_remembered,
-    } = OpenDocument::open_at_launch(
-        Some(argument),
-        Some(remembered),
-        &mut status,
-        &Library::default(),
-    );
-    assert_eq!(open.path().map(Path::as_os_str), Some(named.as_os_str()));
-    assert!(!forgot_remembered);
-    assert_eq!(status.lines().count(), 0);
-
-    let missing = dir.join("missing.darkroom");
-    let Launched {
-        open,
-        forgot_remembered,
-    } = OpenDocument::open_at_launch(
-        Some(missing.clone()),
-        Some(remembered),
-        &mut status,
-        &Library::default(),
-    );
-    assert!(open.path().is_none());
-    assert!(!forgot_remembered, "the remembered one is not what failed");
-    // The tail is the OS's own wording for a missing file, so only the part we compose is pinned.
-    let lines = status.lines().collect::<Vec<_>>();
-    assert_eq!(lines.len(), 1, "one failure, not two: {lines:?}");
-    let prefix = format!("load failed: {}: ", missing.display());
-    assert!(lines[0].starts_with(&prefix), "got {:?}", lines[0]);
-
-    // An empty argument has no absolute form, so it does not load, and says so.
-    let mut status = StatusLog::default();
-    let Launched {
-        open,
-        forgot_remembered,
-    } = OpenDocument::open_at_launch(
-        Some(PathBuf::new()),
-        Some(remembered),
-        &mut status,
-        &Library::default(),
-    );
-    assert!(open.path().is_none() && !forgot_remembered);
-    let lines = status.lines().collect::<Vec<_>>();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].starts_with("load failed: : "),
-        "got {:?}",
-        lines[0]
-    );
 }
 
 /// A node names its func by id and its wiring names ports by id, so a func whose ports changed
@@ -1246,10 +1127,10 @@ fn a_save_asks_before_it_writes_over_another_version() {
     assert_eq!(fs::read(&path).unwrap(), ours);
 }
 
-/// A launch through `..` opens the file under its folder's own name, so a file picked in that
+/// A path through `..` opens the file under its folder's own name, so a file picked in that
 /// folder is saved relative to it; through a folder that is not there it opens nothing.
 #[test]
-fn a_launch_through_a_parent_folder_names_the_folder_itself() {
+fn a_path_through_a_parent_folder_names_the_folder_itself() {
     let dir = TempDir::new("darkroom-launch-parent");
     let path = dir.join("a.darkroom");
     let library = Library::default();
@@ -1257,22 +1138,17 @@ fn a_launch_through_a_parent_folder_names_the_folder_itself() {
         .save_to(&library, &path, SavedPaths::Relative, Overwrite::Always)
         .unwrap();
     let argument = dir.join("sub").join("..").join("a.darkroom");
-    let launch = || {
-        let mut status = StatusLog::default();
-        let launched =
-            OpenDocument::open_at_launch(Some(argument.clone()), None, &mut status, &library);
-        let failed = status
-            .cur()
-            .is_some_and(|message| message.line.starts_with("load failed: "));
-        assert_eq!(failed, launched.open.path().is_none());
-        launched.open.path().map(Path::to_path_buf)
+    let open = || {
+        let path = document::absolute_path(&argument).ok()?;
+        let loaded = OpenDocument::load(path, &library).ok()?;
+        loaded.open.path().map(Path::to_path_buf)
     };
     let climbs = |path: &Path| path.components().any(|part| part == Component::ParentDir);
     // Windows folds `..` as text, and then the folder that is not there is no matter.
-    assert!(!launch().is_some_and(|path| climbs(&path)));
+    assert!(!open().is_some_and(|path| climbs(&path)));
 
     fs::create_dir(dir.join("sub")).unwrap();
-    let opened = launch().expect("the document opened");
+    let opened = open().expect("the document opened");
     assert!(!climbs(&opened), "{}", opened.display());
     let base = opened.parent().unwrap();
     assert_eq!(

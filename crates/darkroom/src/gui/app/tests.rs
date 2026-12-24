@@ -18,6 +18,7 @@ use crate::core::document::item_id::ItemId;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::recovery::internals::leave_behind;
+use crate::core::runtime_library::RuntimeLibrary;
 use crate::gui::app::confirm_dialog::part_wid;
 use crate::gui::app::export_dialog::bundle_wid;
 use crate::gui::command::Command;
@@ -48,6 +49,57 @@ fn press(ui: &mut Harness, app: &mut App, name: &'static str, part: &'static str
     }
     ui.click(part_wid(name, part));
     frame(ui, app);
+}
+
+/// An app launched on `document`, as the command line names one, with `preferences` in memory.
+fn launch(ui: &mut Harness, preferences: Preferences, document: Option<PathBuf>) -> App {
+    let opened = PreferencesStore::Memory.open();
+    App::new(
+        ui.ui_mut(),
+        LaunchInputs {
+            preferences: OpenedPreferences {
+                preferences,
+                ..opened
+            },
+            document,
+            recovery: None,
+            dialogs: Dialogs::new(DialogFallback::Refuse),
+        },
+    )
+}
+
+/// Frames until no job runs, its landing among them.
+fn finish_job(ui: &mut Harness, app: &mut App) {
+    while app.jobs.status().is_some() {
+        assert!(ui.wait_for_wake(Duration::from_secs(10)));
+        frame(ui, app);
+    }
+}
+
+/// An archive in `dir` of a document of one Load Image node, which carries the file it reads,
+/// `tiff bytes`; the archive's path.
+fn archive_of_a_picture(dir: &Path) -> PathBuf {
+    let picture = dir.join("pic.tiff");
+    fs::write(&picture, b"tiff bytes").unwrap();
+    let picture = picture.to_str().unwrap().to_owned();
+    let library = RuntimeLibrary::stock();
+    let mut fixture = DocumentFixture::default();
+    let node_id = fixture.add(library.cur().by_name("Load Image").unwrap());
+    let mut document = fixture.document;
+    document.graphs.main_mut().set_input_binding(
+        InputPort::new(node_id, PortId::new(1)),
+        Binding::Const(ConstValue::FsPath(picture.clone())),
+    );
+    let archive = dir.join("scene.darkroomz");
+    document::save_bundling(
+        &document,
+        &document.graphs.manifest(library.cur()),
+        &archive,
+        &BTreeSet::from([picture]),
+        &JobProgress::default(),
+    )
+    .unwrap();
+    archive
 }
 
 /// An app that keeps recovery copies in `folder`.
@@ -386,18 +438,228 @@ fn a_launch_owes_a_run_for_its_document() {
     let dir = TempDir::new("darkroom-launch-run");
     let path = fixture::previews_beside_a_save(dir.path());
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::new(
-        ui.ui_mut(),
-        LaunchInputs {
-            preferences: PreferencesStore::Memory.open(),
-            document: Some(path.clone()),
-            recovery: None,
-            dialogs: Dialogs::new(DialogFallback::Refuse),
-        },
-    );
+    let mut app = launch(&mut ui, Preferences::default(), Some(path.clone()));
     assert_eq!(app.session.open.path(), Some(path.as_path()));
     assert!(app.requests.take_run(), "the launch owes a run");
     assert!(!app.requests.take_run(), "one run");
+}
+
+/// A launch opens the document its command line names, else the last one where the preferences
+/// reopen it, else a new one. A named file outranks the last document and leaves it the last one; a
+/// file that does not load says so once, opens nothing, not the last one either, and is no more
+/// offered, as the last document or among the recent ones. An archive with files to unpack opens
+/// once they are, and then as any other does.
+#[test]
+fn a_launch_opens_the_named_file_else_the_last_document() {
+    let dir = TempDir::new("darkroom-launch");
+    let plain = dir.join("plain.darkroom");
+    save_empty(&plain);
+    let [archive, last_archive] = ["named", "last"].map(|name| {
+        let folder = dir.join(name);
+        fs::create_dir(&folder).unwrap();
+        archive_of_a_picture(&folder)
+    });
+    let missing = dir.join("missing.darkroom");
+    let invalid = dir.join("invalid.json");
+    // Kept by a `.` component, which `Path`'s own `==` skips.
+    let dotted = dir.join(".").join("plain.darkroom");
+    assert_ne!(dotted.as_os_str(), plain.as_os_str());
+    let failed = |path: &Path| Some(format!("load failed: {}", path.display()));
+
+    // The argument, the last document and whether it is reopened; what opens, what stays the last
+    // document, and how the status line begins.
+    let cases = [
+        (None, None, true, None, None, None),
+        (None, Some(&plain), true, Some(&plain), Some(&plain), None),
+        (None, Some(&plain), false, None, Some(&plain), None),
+        (
+            None,
+            Some(&last_archive),
+            true,
+            Some(&last_archive),
+            Some(&last_archive),
+            None,
+        ),
+        (None, Some(&invalid), true, None, None, failed(&invalid)),
+        (
+            Some(&dotted),
+            Some(&missing),
+            true,
+            Some(&plain),
+            Some(&missing),
+            None,
+        ),
+        (
+            Some(&archive),
+            Some(&missing),
+            true,
+            Some(&archive),
+            Some(&missing),
+            None,
+        ),
+        (
+            Some(&missing),
+            Some(&plain),
+            true,
+            None,
+            Some(&plain),
+            failed(&missing),
+        ),
+    ];
+    for (argument, last, reopens, opened, still_last, line) in cases {
+        let case = format!("{argument:?} {last:?} {reopens}");
+        let mut preferences = Preferences {
+            document_path: last.cloned(),
+            load_last_document: reopens,
+            ..Preferences::default()
+        };
+        for path in [last, argument].into_iter().flatten() {
+            preferences.recent.note(path);
+        }
+        let mut ui = Harness::new(UVec2::new(800, 600));
+        let mut app = launch(&mut ui, preferences, argument.cloned());
+        let unpacks = opened.is_some_and(|path| path.extension() == archive.extension());
+        assert_eq!(app.session.opening.is_some(), unpacks, "{case}");
+        if unpacks {
+            assert_eq!(app.session.open.path(), None, "{case}");
+            assert_eq!(app.preferences.document_path.as_ref(), last, "{case}");
+        }
+        finish_job(&mut ui, &mut app);
+
+        let path = app.session.open.path().map(Path::as_os_str);
+        assert_eq!(path, opened.map(|path| path.as_os_str()), "{case}");
+        assert_eq!(app.preferences.document_path.as_ref(), still_last, "{case}");
+        let recent: Vec<_> = app.preferences.recent.iter().collect();
+        let tried = argument.or_else(|| last.filter(|_| reopens));
+        if let Some(opened) = opened {
+            assert_eq!(recent.first(), Some(&opened.as_path()), "{case}");
+        } else if let Some(tried) = tried {
+            assert!(!recent.contains(&tried.as_path()), "{case}");
+        }
+        let status = app.status.cur().map(|message| message.line.to_owned());
+        match (&status, line) {
+            (None, None) => {}
+            (Some(status), Some(line)) => assert!(status.starts_with(&line), "{case}: {status}"),
+            (status, line) => panic!("{case}: {status:?}, not {line:?}"),
+        }
+    }
+
+    // An empty argument has no absolute form, so it does not load, and says so.
+    let mut ui = Harness::new(UVec2::new(800, 600));
+    let last = Preferences {
+        document_path: Some(plain.clone()),
+        ..Preferences::default()
+    };
+    let app = launch(&mut ui, last, Some(PathBuf::new()));
+    assert_eq!(app.session.open.path(), None);
+    assert_eq!(app.preferences.document_path, Some(plain));
+    let line = app.status.cur().unwrap().line;
+    assert!(line.starts_with("load failed: : "), "{line}");
+}
+
+/// An archive with files to unpack opens beside the document it will replace, which stands and takes
+/// edits until the files are there. The edits a person gave up as they asked for the open go with no
+/// second question; one made since is asked about, and Cancel keeps it. "Don't ask again" holds once
+/// the archive is open. With its files there, the next open is done at once.
+#[test]
+fn an_archive_unpacks_beside_the_open_document() {
+    let dir = TempDir::new("darkroom-open-archive");
+    let archive = archive_of_a_picture(dir.path());
+    let resources = resources::folder(&archive);
+    // Whether the document takes an edit while the archive unpacks, the answer to the question it
+    // raises, and whether the archive opens.
+    for (edited, answer, opened) in [
+        (false, None, true),
+        (true, Some("discard"), true),
+        (true, Some("cancel"), false),
+    ] {
+        let mut ui = Harness::new(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.ui_mut());
+        app.session.open.set_dirty(true);
+        app.open_document_at(archive.clone());
+        let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
+            panic!("the unsaved edits are asked about");
+        };
+        app.apply_discard_outcome(
+            prompt.transition,
+            DiscardOutcome {
+                choice: DiscardChoice::Discard,
+                dont_ask_again: true,
+            },
+        );
+        assert!(app.session.opening.is_some());
+        assert_eq!(app.jobs.status().unwrap().kind, JobKind::Open);
+        assert_eq!(app.session.open.path(), None);
+        assert!(app.preferences.confirm_unsaved_changes);
+        if edited {
+            let load = Node::from(app.runtime.library.cur().by_name("Load Image").unwrap());
+            let add = GraphIntent::add_node(Vec2::ZERO, NodeId::unique(), load);
+            app.session.apply_edit(
+                GraphId::Main,
+                add,
+                app.runtime.library.cur(),
+                &mut app.requests,
+            );
+        }
+        finish_job(&mut ui, &mut app);
+        assert!(app.session.opening.is_none());
+        assert_eq!(app.session.dialog.is_some(), edited);
+        if let Some(answer) = answer {
+            assert_eq!(app.session.open.path(), None);
+            press(&mut ui, &mut app, "discard", answer);
+        }
+        let path = app.session.open.path();
+        assert_eq!(path, opened.then_some(archive.as_path()), "{answer:?}");
+        assert_eq!(app.session.open.is_dirty(), !opened);
+        assert_eq!(app.preferences.confirm_unsaved_changes, edited);
+        assert_eq!(app.status.cur(), None);
+
+        app.session.open.set_dirty(false);
+        app.open_document_at(archive.clone());
+        assert!(app.jobs.status().is_none(), "nothing is left to unpack");
+        assert_eq!(app.session.open.path(), Some(archive.as_path()));
+        fs::remove_dir_all(&resources).unwrap();
+    }
+}
+
+/// While an archive unpacks, another open that has files to unpack is refused with a word, and one
+/// that has none takes the document's place and stops the unpack. A cancel leaves the document as it
+/// was. Neither the stopped archive nor a part of a file is left behind.
+#[test]
+fn an_unpack_gives_way_to_a_cancel_and_to_another_document() {
+    let dir = TempDir::new("darkroom-open-archive-cancel");
+    let archive = archive_of_a_picture(dir.path());
+    let plain = dir.join("plain.darkroom");
+    save_empty(&plain);
+    let mut ui = Harness::new(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.ui_mut());
+    for stop in [
+        AppCommand::File(FileCommand::CancelJob),
+        AppCommand::OpenAt(plain.clone()),
+    ] {
+        fs::remove_dir_all(resources::folder(&archive)).ok();
+        let before = app.session.open.path().map(Path::to_path_buf);
+        app.run_command(AppCommand::OpenAt(archive.clone()));
+        app.run_command(AppCommand::OpenAt(archive.clone()));
+        let line = app.status.cur().unwrap().line;
+        assert!(line.starts_with("an archive is being unpacked"), "{line}");
+        assert_eq!(app.session.open.path(), before.as_deref());
+
+        let opens = matches!(stop, AppCommand::OpenAt(_));
+        app.run_command(stop);
+        finish_job(&mut ui, &mut app);
+        let expected = if opens { Some(plain.clone()) } else { before };
+        assert_eq!(app.session.open.path(), expected.as_deref());
+        assert!(app.session.opening.is_none());
+        assert!(app.session.dialog.is_none());
+        assert_eq!(app.status.cur(), None);
+        let whole = blake3::hash(b"tiff bytes").to_hex().to_string();
+        let left = fs::read_dir(resources::folder(&archive))
+            .into_iter()
+            .flatten()
+            .all(|entry| entry.unwrap().file_name() == whole.as_str());
+        assert!(left, "a temporary is left");
+    }
 }
 
 /// A view capture asks frames until its image lands, and the app reads as busy only while a
@@ -1180,7 +1442,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     // A pack that was cancelled is still ending as another is asked for: the word of the refusal
     // goes with it.
     app.run_command(AppCommand::File(FileCommand::PackResources));
-    app.run_command(AppCommand::File(FileCommand::CancelPack));
+    app.run_command(AppCommand::File(FileCommand::CancelJob));
     app.run_command(AppCommand::File(FileCommand::PackResources));
     assert!(app.status.cur().is_some());
     settle(&mut app);
@@ -1669,8 +1931,7 @@ fn a_restored_document_asks_before_it_writes_over_a_newer_file() {
     let folder = dir.join("recovery");
     let scene = dir.join("scene.darkroom");
     save_empty(&scene);
-    let mut status = StatusLog::default();
-    let mut lost = OpenDocument::load_or_report(scene.clone(), &Library::default(), &mut status)
+    let mut lost = OpenDocument::load(scene.clone(), &Library::default())
         .unwrap()
         .open;
     lost.set_dirty(true);

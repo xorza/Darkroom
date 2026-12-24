@@ -39,7 +39,6 @@ use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::keeps_boundary::keeps_boundary;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
-use crate::core::io::document::file_job::JobKind;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
@@ -56,7 +55,7 @@ pub(crate) enum Command {
     SaveDocument,
     SaveDocumentAs,
     PackResources,
-    CancelPack,
+    CancelJob,
     Quit,
     Undo,
     Redo,
@@ -147,7 +146,7 @@ impl Command {
         Self::SaveDocument,
         Self::SaveDocumentAs,
         Self::PackResources,
-        Self::CancelPack,
+        Self::CancelJob,
         Self::Quit,
         Self::Undo,
         Self::Redo,
@@ -207,7 +206,7 @@ impl Command {
             Self::SaveDocument => ("Save", Some(ctrl('S')), Window),
             Self::SaveDocumentAs => ("Save As\u{2026}", Some(ctrl_shift('S')), Window),
             Self::PackResources => ("Pack Resources", None, Window),
-            Self::CancelPack => ("Cancel Pack", None, Window),
+            Self::CancelJob => ("Cancel Pack or Open", None, Window),
             // Through the unsaved-changes prompt, as File ▸ Quit: palantir drops winit's default
             // macOS menu, so ⌘Q reaches the editor instead of ending it.
             Self::Quit => ("Quit", Some(ctrl('Q')), Window),
@@ -303,7 +302,7 @@ impl Command {
             | Self::SaveDocument
             | Self::SaveDocumentAs
             | Self::PackResources
-            | Self::CancelPack
+            | Self::CancelJob
             | Self::Quit
             | Self::Undo
             | Self::Redo
@@ -368,8 +367,8 @@ impl Command {
             | Self::SaveViewImage
             | Self::AddNode => Availability::Available,
             Self::PackResources => Availability::when(ctx.job().is_none()),
-            Self::CancelPack => {
-                Availability::when(ctx.job().is_some_and(|job| job.kind == JobKind::Pack))
+            Self::CancelJob => {
+                Availability::when(ctx.job().is_some_and(|job| job.kind.takes_cancel()))
             }
             Self::Undo => Availability::when(ctx.open().can_undo()),
             Self::Redo => Availability::when(ctx.open().can_redo()),
@@ -446,7 +445,7 @@ impl Command {
             Self::SaveDocument => out.push_app(AppCommand::File(FileCommand::Save)),
             Self::SaveDocumentAs => out.push_app(AppCommand::File(FileCommand::SaveAs)),
             Self::PackResources => out.push_app(AppCommand::File(FileCommand::PackResources)),
-            Self::CancelPack => out.push_app(AppCommand::File(FileCommand::CancelPack)),
+            Self::CancelJob => out.push_app(AppCommand::File(FileCommand::CancelJob)),
             Self::Quit => out.push_app(AppCommand::Quit),
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),

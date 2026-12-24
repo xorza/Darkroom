@@ -103,6 +103,13 @@ desktop for an agent or a test.
 - **Paths are absolute in memory and relative inside the document's folder in the file**, never
   with `..`. Refused: relative paths in memory, which an undo after Save As would point at
   another file ([Blender](https://docs.blender.org/manual/en/latest/files/blend/open_save.html)).
+- **An archive unpacks off the frame**, as a job beside the document it will replace, where something is
+  left to unpack; Kdenlive too extracts an archived project in a step of its own
+  ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
+  The open document takes edits meanwhile, and one made since the open was asked is asked about before
+  the archive takes its place. A driver's open stays on the frame, as its caller waits. Refused: one
+  frame as long as the disk takes; a job for each open, which makes a plain file's open two steps for
+  nothing.
 - **An interface input's path default is a path the document holds**, saved, packed, listed and
   stripped as a constant's is; a digital asset's file parameter takes one in Houdini too
   ([forum](https://www.sidefx.com/forum/topic/60869)). A collapse still sets none, as the port was

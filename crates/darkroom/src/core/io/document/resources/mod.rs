@@ -32,6 +32,8 @@
 //!   by the sizes its headers give, or none of it is written, so an archive of a few megabytes
 //!   cannot fill the disk of whoever opens it or lists its folder. Refused: a cap, as a real project
 //!   may hold hundreds of GiB.
+//! - **An unpack stops between two files and inside one**, on its job's cancel. What it unpacked
+//!   stays, as the next open takes it.
 //! - **An entry unpacks when a path that names it enters memory**: every one at the open of the
 //!   archive, and those a compound names when the library copies it in, by the unpacked file's
 //!   place in the library folder. Cost: sending that document on means exporting it with the
@@ -48,12 +50,14 @@ use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use common::{FileSystem, fs};
+use common::{CancelToken, FileSystem, fs};
 use thiserror::Error;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::core::document::Document;
+use crate::core::io::document::error::DocumentLoadError;
+use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::hashed_copy::CopyError;
 use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::staged::Staged;
@@ -122,16 +126,37 @@ impl RefusedEntry {
     }
 }
 
+/// Whether [`unpack`] has a file to write: `document` names an entry of `zip`, the archive at
+/// `archive`, that is not in the resources folder.
+pub(crate) fn needs_unpack(zip: &ZipArchive<File>, archive: &Path, document: &Document) -> bool {
+    let root = folder(archive);
+    root.to_str().is_some()
+        && still_packed(document, &root)
+            .iter()
+            .any(|name| zip.index_for_name(name.as_str()).is_some())
+}
+
+/// Each entry `document` names that is not unpacked in `root`.
+fn still_packed(document: &Document, root: &Path) -> BTreeSet<ResourceName> {
+    let mut named = BTreeSet::new();
+    document.for_each_path(|_, value| named.extend(ResourceName::parse(value)));
+    named.retain(|name| !fs::is_file(name.unpacked_in(root)));
+    named
+}
+
 /// Unpack each entry of `zip`, the archive at `archive`, that `document` names into the archive's
 /// resources folder, and put the absolute path of its place there in place of each name, unpacked
-/// or refused. An entry already unpacked is not written again. What it refused, each once.
+/// or refused. An entry already unpacked is not written again. What it refused, each once, or
+/// [`DocumentLoadError::Cancelled`] by `progress`.
 pub(crate) fn unpack(
     zip: &mut ZipArchive<File>,
     archive: &Path,
     document: &mut Document,
-) -> Vec<RefusedEntry> {
+    progress: &JobProgress,
+) -> Result<Vec<RefusedEntry>, DocumentLoadError> {
     let beside = archive.parent().unwrap_or(archive);
-    unpack_within(FileSystem::free_space(beside), zip, archive, document)
+    let free = FileSystem::free_space(beside);
+    unpack_within(free, zip, archive, document, progress)
 }
 
 /// [`unpack`] into a file system with `free` bytes left, `None` where it states no figure.
@@ -140,17 +165,16 @@ fn unpack_within(
     zip: &mut ZipArchive<File>,
     archive: &Path,
     document: &mut Document,
-) -> Vec<RefusedEntry> {
+    progress: &JobProgress,
+) -> Result<Vec<RefusedEntry>, DocumentLoadError> {
     let root = folder(archive);
     // A path in memory is text, so the names stay relative, and `saved_paths::resolve` refuses the
     // load for them.
     if root.to_str().is_none() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut named = BTreeSet::new();
-    document.for_each_path(|_, value| named.extend(ResourceName::parse(value)));
+    let named = still_packed(document, &root);
     document.map_paths(|value| Some(place(&ResourceName::parse(value)?, &root)));
-    named.retain(|name| !fs::is_file(name.unpacked_in(&root)));
     let size = named
         .iter()
         .filter_map(|name| Some(zip.by_name(name.as_str()).ok()?.size()))
@@ -159,17 +183,24 @@ fn unpack_within(
     if let Some(free) = free
         && size > free
     {
-        return vec![RefusedEntry::NoSpace {
+        return Ok(vec![RefusedEntry::NoSpace {
             path: root,
             count: named.len(),
             size,
             free,
-        }];
+        }]);
     }
-    named
-        .iter()
-        .filter_map(|name| unpack_entry(zip, &root, name).err())
-        .collect()
+    progress.begin(named.len());
+    let mut refused = Vec::new();
+    for name in &named {
+        let unpacked = unpack_entry(zip, &root, name, &progress.cancel);
+        if progress.cancel.is_cancelled() {
+            return Err(DocumentLoadError::Cancelled);
+        }
+        refused.extend(unpacked.err());
+        progress.advance();
+    }
+    Ok(refused)
 }
 
 /// Put each unpacked path of `document`, in any archive's resources folder, where a load of
@@ -191,11 +222,12 @@ fn place(name: &ResourceName, root: &Path) -> String {
         .expect("a Unicode folder joined with a Unicode name")
 }
 
-/// Unpack the entry `name` of `zip` into `root`.
+/// Unpack the entry `name` of `zip` into `root`. A set `cancel` reads as an entry that failed.
 fn unpack_entry(
     zip: &mut ZipArchive<File>,
     root: &Path,
     name: &ResourceName,
+    cancel: &CancelToken,
 ) -> Result<(), RefusedEntry> {
     let named = || name.to_string();
     let mut entry = zip.by_name(name.as_str()).map_err(|source| match source {
@@ -221,13 +253,15 @@ fn unpack_entry(
     };
     // One byte past the header's size, so an entry longer than it says is told apart.
     let staged =
-        Staged::read(&mut (&mut entry).take(size + 1), root).map_err(|error| match error {
-            CopyError::Read(source) => RefusedEntry::Read {
-                name: named(),
-                source: ZipError::Io(source),
+        Staged::read(&mut (&mut entry).take(size + 1), root, cancel).map_err(
+            |error| match error {
+                CopyError::Read(source) => RefusedEntry::Read {
+                    name: named(),
+                    source: ZipError::Io(source),
+                },
+                CopyError::Write(source) => write(source),
             },
-            CopyError::Write(source) => write(source),
-        })?;
+        )?;
     if staged.copy.len != size {
         return Err(RefusedEntry::WrongLength { name: named() });
     }

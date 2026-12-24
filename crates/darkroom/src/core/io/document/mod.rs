@@ -92,32 +92,51 @@ struct FileOwned {
     manifest: Manifest,
 }
 
-/// Decode the document at `path`, in either format, unpack the resources of an archive it names
-/// beside it, and make each path it holds absolute against its folder. What it holds is made
-/// consistent by [`ReadDocument::reconciled`], which the caller runs against its library.
+/// Read the document at `path` whole, the files an archive bundles unpacked beside it. What it holds
+/// is made consistent by [`ReadDocument::reconciled`], which the caller runs against its library.
 pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
-    let Decoded {
-        file: FileOwned {
-            mut document,
+    decode(path)?.into_loaded(path, &JobProgress::default())
+}
+
+impl Decoded {
+    /// Whether [`Self::into_loaded`] has a bundled file to write, which can take as long as the disk
+    /// does.
+    pub(crate) fn needs_unpack(&self, path: &Path) -> bool {
+        self.archive.as_ref().is_some_and(|archive| {
+            resources::needs_unpack(archive, path, &self.file.document.document)
+        })
+    }
+
+    /// The document of the file at `path`: the resources of an archive it names unpacked beside it,
+    /// as `progress` follows and can cancel, and each path it holds absolute against its folder.
+    pub(crate) fn into_loaded(
+        self,
+        path: &Path,
+        progress: &JobProgress,
+    ) -> Result<Loaded, DocumentLoadError> {
+        let Self {
+            file: FileOwned {
+                mut document,
+                manifest,
+            },
+            archive,
+            stamp,
+        } = self;
+        let ReadDocument { document: read, .. } = &mut document;
+        let untouched = read.untouched();
+        let refused = match archive {
+            Some(mut archive) => resources::unpack(&mut archive, path, read, progress)?,
+            None => Vec::new(),
+        };
+        saved_paths::resolve(read, path)?;
+        read.settle(&untouched);
+        Ok(Loaded {
+            document,
             manifest,
-        },
-        archive,
-        stamp,
-    } = decode(path)?;
-    let ReadDocument { document: read, .. } = &mut document;
-    let untouched = read.untouched();
-    let refused = match archive {
-        Some(mut archive) => resources::unpack(&mut archive, path, read),
-        None => Vec::new(),
-    };
-    saved_paths::resolve(read, path)?;
-    read.settle(&untouched);
-    Ok(Loaded {
-        document,
-        manifest,
-        refused,
-        stamp,
-    })
+            refused,
+            stamp,
+        })
+    }
 }
 
 /// Give `document` the paths a load of its save to `path` holds: relative in the file, and each
@@ -146,14 +165,15 @@ pub(crate) fn absolute_path(path: &Path) -> io::Result<PathBuf> {
 
 /// What a file holds, and the archive that held it, which a plain text file is not.
 #[derive(Debug)]
-struct Decoded {
+pub(crate) struct Decoded {
     file: FileOwned,
     archive: Option<ZipArchive<File>>,
     /// Read off the open file before its first byte.
     stamp: Option<FileStamp>,
 }
 
-fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
+/// Read the text of the file at `path`, in either format; the files an archive bundles stay in it.
+pub(crate) fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
     if DocumentFormat::of_path(path).is_none() {
         return Err(DocumentLoadError::InvalidExtension {
             path: path.to_path_buf(),

@@ -17,16 +17,17 @@ use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
 use crate::core::edit::replace_plan::ReplacePlan;
+use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
-use crate::core::io::document::error::DocumentSaveError;
-use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult};
+use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
+use crate::core::io::document::file_job::{FileJobs, JobKind, JobProgress, JobResult};
 use crate::core::io::document::resources::pack::Repointed;
 use crate::core::io::document::resources::{self, pack};
 use crate::core::io::export;
 use crate::core::io::preferences::preferences_store::{OpenedPreferences, PreferencesStore, Saved};
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, WindowState};
-use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
+use crate::core::open_document::{Loaded, OpenDocument, Overwrite};
 use crate::core::recovery::{LeftBehind, OpenedRecovery, Recovery};
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
@@ -43,6 +44,7 @@ use crate::gui::app::document_dialog::{DialogStep, DocumentAnswer, DocumentDialo
 use crate::gui::app::error::DrivenOpenError;
 use crate::gui::app::error::NonUnicodePath;
 use crate::gui::app::export_dialog::ExportDialog;
+use crate::gui::app::opening::{Opening, Remember, Unpacked};
 use crate::gui::app::quit_flag::QuitFlag;
 use crate::gui::app::recover_dialog::{RecoverPrompt, RecoverStep};
 use crate::gui::app::replace_dialog::ReplaceDialog;
@@ -67,6 +69,7 @@ mod discard_dialog;
 mod document_dialog;
 pub(crate) mod error;
 mod export_dialog;
+mod opening;
 pub(crate) mod quit_flag;
 mod recover_dialog;
 mod replace_dialog;
@@ -87,7 +90,7 @@ pub(crate) struct App {
     /// The last completed run's per-node state, keyed by `NodeId`: status, log lines, and the
     /// values previews and viewers read. `App` is its only writer; lent through [`AppCtx`].
     run_state: RunState,
-    /// The pack or export that runs off the frame.
+    /// The pack, export or unpack that runs off the frame.
     jobs: FileJobs,
     /// The library folder's shared compounds, scanned off the frame; lent through [`AppCtx`].
     library_scan: LibraryScanner,
@@ -133,6 +136,8 @@ pub(crate) struct App {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Transition {
     Done,
+    /// The open waits for its archive to unpack, as [`Session::opening`] says.
+    Started,
     Dropped,
 }
 
@@ -191,20 +196,10 @@ impl App {
         let run_state = RunState::new(Arc::clone(&wake));
         let library_scan = LibraryScanner::new(Arc::clone(&wake));
         let jobs = FileJobs::new(Arc::clone(&wake));
-        let mut runtime =
-            RuntimeHost::new(wake, &preferences.ml_models, preferences.memory_headroom);
-        let remembered = preferences
-            .document_path
-            .as_deref()
-            .filter(|_| preferences.load_last_document);
-        let Launched {
-            open,
-            forgot_remembered,
-        } = OpenDocument::open_at_launch(document, remembered, &mut status, runtime.library.cur());
-        runtime.set_document_cache(open.path());
+        let runtime = RuntimeHost::new(wake, &preferences.ml_models, preferences.memory_headroom);
         let (recovery, left) = open_recovery(recovery.as_deref());
         let mut app = Self {
-            session: Session::new(open),
+            session: Session::new(OpenDocument::new_document()),
             runtime,
             run_state,
             library_scan,
@@ -233,20 +228,40 @@ impl App {
             ..ui.preferences()
         });
         ui.set_user_scale(app.preferences.interface_size.user_scale());
-        // A document the launch opened is the newest of the recent ones, the command line's
-        // included.
-        if let Some(path) = app.session.open.path() {
-            app.preferences.recent.note(path);
-        }
-        // A remembered document that failed to load is forgotten, and that is
-        // persisted, so the next launch does not fail on it again.
-        if forgot_remembered {
-            if let Some(path) = app.preferences.document_path.take() {
-                app.preferences.recent.forget(&path);
-            }
-            app.sync_preferences();
-        }
+        app.open_at_launch(document);
         app
+    }
+
+    /// Open the file the command line named, its `argument`, else the last document where the
+    /// preferences reopen it.
+    ///
+    /// A named file that fails to load leaves the new document open rather than falling back to the
+    /// last one, which would read as the file having loaded.
+    fn open_at_launch(&mut self, argument: Option<PathBuf>) {
+        let Some(argument) = argument else {
+            if self.preferences.load_last_document
+                && let Some(last) = self.preferences.document_path.clone()
+            {
+                self.load_document(last, Remember::AsLast);
+            }
+            return;
+        };
+        // Made absolute up front: a relative argument is against the shell's working directory,
+        // which the file dialogs' anchor and the worker's disk cache outlive. One that cannot be
+        // made absolute does not load, as memory holds every path absolute.
+        match document::absolute_path(&argument) {
+            Ok(path) => {
+                self.load_document(path, Remember::AsRecent);
+            }
+            Err(error) => self.status.error(
+                StatusFamily::Document,
+                format!(
+                    "load failed: {}: {}",
+                    argument.display(),
+                    ErrorChain::new(&error)
+                ),
+            ),
+        }
     }
 
     /// Run every queued command, in order; one a command queues runs too. Popped one at a time,
@@ -279,7 +294,7 @@ impl App {
             AppCommand::File(FileCommand::Save) => self.save_cur(),
             AppCommand::File(FileCommand::SaveAs) => self.save_document_as(),
             AppCommand::File(FileCommand::PackResources) => self.pack_resources(),
-            AppCommand::File(FileCommand::CancelPack) => self.cancel_pack(),
+            AppCommand::File(FileCommand::CancelJob) => self.cancel_job(),
             // A run the person asks for is what they look at next, so a warning about an edit
             // makes room for its outcome.
             AppCommand::Run(run) => {
@@ -401,7 +416,18 @@ impl App {
                 Transition::Done
             }
             PendingTransition::OpenPicked => self.load_picked_document(),
-            PendingTransition::OpenAt(path) => self.load_document(&path),
+            PendingTransition::OpenAt(path) => self.load_document(path, Remember::AsLast),
+            PendingTransition::Adopt(unpacked) => {
+                let Unpacked {
+                    path,
+                    loaded,
+                    remember,
+                } = *unpacked;
+                // Consistent with the library as it is now, which may have moved under the prompt.
+                let library = self.runtime.library.cur();
+                self.adopt_loaded(OpenDocument::from_loaded(path, loaded, library), remember);
+                Transition::Done
+            }
         }
     }
 
@@ -411,8 +437,13 @@ impl App {
             transition,
             dont_ask_again,
         } = waiting;
-        if self.perform(transition) == Transition::Done && dont_ask_again {
-            self.preferences.confirm_unsaved_changes = false;
+        match self.perform(transition) {
+            Transition::Done if dont_ask_again => self.preferences.confirm_unsaved_changes = false,
+            Transition::Started => {
+                let opening = self.session.opening.as_mut();
+                opening.expect("a started open waits").dont_ask_again = dont_ask_again;
+            }
+            Transition::Done | Transition::Dropped => {}
         }
     }
 
@@ -448,6 +479,7 @@ impl App {
         let contents = recovery.restore(left);
         let Loaded { open, report } = OpenDocument::restored(contents, self.runtime.library.cur());
         self.replace_session(open);
+        self.remember_document_path();
         report.report(&mut self.status);
     }
 
@@ -583,14 +615,17 @@ impl App {
         let line = match job.kind {
             JobKind::Pack => "resources are being packed: wait for it to end, or cancel it",
             JobKind::Export => "an export is being written: wait for it to end",
+            JobKind::Open => "an archive is being unpacked: wait for it to end, or cancel it",
         };
         self.status.warn(StatusFamily::Job, line.to_owned());
         true
     }
 
-    /// Stop a pack that runs, and take down the word a command it refused left.
-    fn cancel_pack(&mut self) {
-        self.jobs.cancel_pack();
+    /// Stop a pack or an open that runs, and take down the word a command it refused left.
+    fn cancel_job(&mut self) {
+        for kind in [JobKind::Pack, JobKind::Open] {
+            self.jobs.cancel(kind);
+        }
         self.status.succeeded(StatusFamily::Job);
     }
 
@@ -601,7 +636,7 @@ impl App {
         };
         self.status.succeeded(StatusFamily::Job);
         match result {
-            JobResult::Cancelled => {}
+            JobResult::Cancelled => self.session.opening = None,
             JobResult::Packed(Ok(copies)) => {
                 let library = self.runtime.library.cur();
                 let edits = pack::repointed(self.session.open.document(), library, &copies)
@@ -631,6 +666,44 @@ impl App {
             JobResult::Exported(Err(error)) => self
                 .status
                 .error(StatusFamily::Job, ErrorChain::new(&error).to_string()),
+            JobResult::Opened { path, loaded } => self.land_open(path, loaded),
+        }
+    }
+
+    /// The archive at `path` is unpacked: open it in place of the document that stood meanwhile. The
+    /// guard asks again where that one took an edit since the open was asked, or a dialog of it is
+    /// up, as a save that found the file changed raises.
+    fn land_open(
+        &mut self,
+        path: PathBuf,
+        loaded: Result<Box<document::Loaded>, DocumentLoadError>,
+    ) {
+        let Opening {
+            remember,
+            content_revision,
+            dont_ask_again,
+        } = self
+            .session
+            .opening
+            .take()
+            .expect("a document that was replaced cancelled its open");
+        let loaded = match loaded {
+            Ok(loaded) => *loaded,
+            Err(error) => return self.open_failed(&path, &error),
+        };
+        let transition = PendingTransition::Adopt(Box::new(Unpacked {
+            path,
+            loaded,
+            remember,
+        }));
+        let given_up = content_revision == self.session.open.content_revision();
+        if given_up && self.session.dialog.is_none() {
+            self.carry_on(Waiting {
+                transition,
+                dont_ask_again,
+            });
+        } else {
+            self.guard_discard(transition);
         }
     }
 
@@ -688,7 +761,7 @@ impl App {
     /// Prompt for a project file and load it: the [`PendingTransition::OpenPicked`] body.
     fn load_picked_document(&mut self) -> Transition {
         match self.dialogs.project_open_path(self.session.open.path()) {
-            Some(path) => self.load_document(&path),
+            Some(path) => self.load_document(path, Remember::AsLast),
             None => Transition::Dropped,
         }
     }
@@ -696,6 +769,7 @@ impl App {
     /// Replace the document with an empty one, on the workspace a new document starts on.
     fn new_document(&mut self) {
         self.adopt_document(OpenDocument::new_document());
+        self.remember_document_path();
     }
 
     /// Swap in `open` and reset every piece of state derived from the document it replaces.
@@ -721,33 +795,77 @@ impl App {
     }
 
     fn replace_session(&mut self, open: OpenDocument) {
-        // Its copies are the old document's. An export is written from a document of its own.
-        self.cancel_pack();
+        // A pack's copies are the old document's, and an open was to take its place. An export is
+        // written from a document of its own.
+        self.cancel_job();
         self.run_state.clear();
         self.runtime.swap_document(open.path());
         // One assignment, so no window holds fresh panes over a stale graph's gesture state.
         self.session = Session::new(open);
         self.requests.owe_run();
-        self.remember_document_path();
         self.status.document_replaced();
         self.follow_library();
     }
 
-    /// Load `path` into a fresh editor. A missing or corrupt file
-    /// leaves the open document intact and surfaces its reason in the status bar.
-    fn load_document(&mut self, path: &Path) -> Transition {
-        let Some(Loaded { open, report }) = OpenDocument::load_or_report(
-            path.to_path_buf(),
-            self.runtime.library.cur(),
-            &mut self.status,
-        ) else {
-            // A document that does not open leaves the list, so File stops offering it.
-            self.preferences.recent.forget(path);
-            return Transition::Dropped;
+    /// Open the file at `path` in place of the open document, on this frame, or once its job is done
+    /// where an archive has files to unpack. One that does not load, or that waits for another job,
+    /// leaves the open document as it is and says so.
+    fn load_document(&mut self, path: PathBuf, remember: Remember) -> Transition {
+        let loaded = match document::decode(&path) {
+            Ok(decoded) if decoded.needs_unpack(&path) => {
+                if self.refused_by_job() {
+                    return Transition::Dropped;
+                }
+                self.status.succeeded(StatusFamily::Job);
+                self.session.opening = Some(Opening {
+                    remember,
+                    content_revision: self.session.open.content_revision(),
+                    dont_ask_again: false,
+                });
+                self.jobs.start_open(path, decoded);
+                return Transition::Started;
+            }
+            Ok(decoded) => decoded.into_loaded(&path, &JobProgress::default()),
+            Err(error) => Err(error),
         };
+        match loaded {
+            Ok(loaded) => {
+                let library = self.runtime.library.cur();
+                self.adopt_loaded(OpenDocument::from_loaded(path, loaded, library), remember);
+                Transition::Done
+            }
+            Err(error) => {
+                self.open_failed(&path, &error);
+                Transition::Dropped
+            }
+        }
+    }
+
+    /// Make `loaded` the open document, and say what the load changed.
+    fn adopt_loaded(&mut self, loaded: Loaded, remember: Remember) {
+        let Loaded { open, report } = loaded;
         self.adopt_document(open);
+        match remember {
+            Remember::AsLast => self.remember_document_path(),
+            Remember::AsRecent => self.note_recent(),
+        }
         report.report(&mut self.status);
-        Transition::Done
+    }
+
+    /// The file at `path` did not load, for `error`. It leaves the recent documents, so File stops
+    /// offering it, and is no longer the last one, so no launch fails on it again.
+    fn open_failed(&mut self, path: &Path, error: &DocumentLoadError) {
+        self.status.error(
+            StatusFamily::Document,
+            format!("load failed: {}", ErrorChain::new(error)),
+        );
+        self.preferences.recent.forget(path);
+        // The open document's own file is still where a save goes.
+        if self.session.open.path() != Some(path) {
+            self.preferences
+                .document_path
+                .take_if(|last| last.as_path() == path);
+        }
     }
 
     /// Cmd+S: overwrite the current file in the format its extension names, else Save As. One that
@@ -810,7 +928,7 @@ impl App {
                 self.remember_document_path();
                 self.status.succeeded(StatusFamily::Document);
                 let moved = from.as_deref() != self.session.open.path();
-                let stopped = (moved && self.jobs.cancel_pack()).then(|| {
+                let stopped = (moved && self.jobs.cancel(JobKind::Pack)).then(|| {
                     "the pack stopped, as the document moved: pack its resources again".to_owned()
                 });
                 let lines = [report.missing_line("saved"), stopped];
@@ -835,11 +953,14 @@ impl App {
     /// Mirror the open document's active path into the preferences after a successful transition,
     /// and put it first among the recent documents.
     fn remember_document_path(&mut self) {
-        let path = self.session.open.path();
-        if let Some(path) = path {
+        self.note_recent();
+        self.preferences.document_path = self.session.open.path().map(Path::to_path_buf);
+    }
+
+    fn note_recent(&mut self) {
+        if let Some(path) = self.session.open.path() {
             self.preferences.recent.note(path);
         }
-        self.preferences.document_path = path.map(Path::to_path_buf);
     }
 
     /// Carry a changed choice to what depends on it and persist it, once each pass past everything
@@ -1292,15 +1413,19 @@ impl App {
     ) -> Result<(), DrivenOpenError> {
         debug_assert!(path.is_absolute(), "{}", path.display());
         self.check_unsaved(unsaved)?;
-        // Read from the load, not the open path: a failed load of the open document's own file
-        // leaves that path open.
-        if self.load_document(path) == Transition::Done {
-            Ok(())
-        } else {
-            Err(DrivenOpenError::NotOpened {
-                path: path.to_path_buf(),
-                status: self.status.cur().map(|message| message.line.to_string()),
-            })
+        // On the frame, an archive's unpack included: the caller waits, and is owed whether it opened.
+        match OpenDocument::load(path.to_path_buf(), self.runtime.library.cur()) {
+            Ok(loaded) => {
+                self.adopt_loaded(loaded, Remember::AsLast);
+                Ok(())
+            }
+            Err(error) => {
+                self.open_failed(path, &error);
+                Err(DrivenOpenError::NotOpened {
+                    path: path.to_path_buf(),
+                    status: self.status.cur().map(|message| message.line.to_string()),
+                })
+            }
         }
     }
 

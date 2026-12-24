@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
-use common::{TempDir, fs};
+use common::{CancelToken, TempDir, fs};
 use glam::Vec2;
 use scenarium::{
     Binding, ConstValue, DataType, FileKindId, FileMode, FuncId, InputDecl, InputPort, Library,
@@ -14,11 +16,13 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::core::document::Document;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
-use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::internals::write_unchecked;
 use crate::core::io::document::resources::resource_name::ResourceName;
-use crate::core::io::document::resources::{RefusedEntry, folder, unpack, unpack_within};
+use crate::core::io::document::resources::{
+    RefusedEntry, folder, needs_unpack, unpack, unpack_within,
+};
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport, decode, load, save};
 
@@ -148,7 +152,13 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
     let unpacked = |name: &str| {
         let (DocumentFixture { mut document, .. }, port) = reading(name);
         let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
-        let refused = unpack(&mut opened, &archive, &mut document);
+        let refused = unpack(
+            &mut opened,
+            &archive,
+            &mut document,
+            &JobProgress::default(),
+        )
+        .unwrap();
         (path_of(&document, port), refused)
     };
     let place = |bytes: &[u8], file: &str| {
@@ -202,7 +212,14 @@ fn an_archive_larger_than_the_free_space_unpacks_nothing() {
     let unpacked = |free| {
         let mut document = fixture.document.clone();
         let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
-        let refused = unpack_within(free, &mut opened, &archive, &mut document);
+        let refused = unpack_within(
+            free,
+            &mut opened,
+            &archive,
+            &mut document,
+            &JobProgress::default(),
+        )
+        .unwrap();
         let mut named = Vec::new();
         document.for_each_path(|_, path| named.push(PathBuf::from(path)));
         assert_eq!(named, places);
@@ -220,6 +237,61 @@ fn an_archive_larger_than_the_free_space_unpacks_nothing() {
     fs::remove_dir_all(&root).unwrap();
     assert!(unpacked(None).is_empty(), "no figure is no limit");
     assert_eq!(fs::read(&places[1]).unwrap(), b"sixsix");
+}
+
+/// An unpack told to stop after its first file writes no other and leaves no temporary: the file
+/// that landed stays, so the next one writes the rest alone, and then nothing is left to unpack. An
+/// entry the archive lacks is none to unpack.
+#[test]
+fn an_unpack_stops_between_two_files_and_the_next_takes_up_from_there() {
+    let dir = TempDir::new("darkroom-resources-cancel");
+    let archive = dir.join("scene.darkroomz");
+    let [first, second, absent] = [b"first".as_slice(), b"second", b"absent"]
+        .map(|bytes| format!("resources/{}/a.fits", digest(bytes)));
+    archive_of_entries(&archive, &[(&first, b"first"), (&second, b"second")]);
+    let mut fixture = DocumentFixture::default();
+    let ghost = fixture.ghost_node_at(Vec2::ZERO);
+    fixture.bind_ghost_node(ghost, ConstValue::FsPaths(vec![first, second, absent]));
+    let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
+    let mut unpack = |progress: &JobProgress| {
+        let mut document = fixture.document.clone();
+        let refused = unpack(&mut opened, &archive, &mut document, progress);
+        let left = needs_unpack(&opened, &archive, &fixture.document);
+        let mut files: Vec<_> = fs::read_dir(folder(&archive))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort_unstable();
+        (refused, left, files)
+    };
+
+    // The wake comes with the count, then with each file that is done.
+    let cancel = Arc::new(OnceLock::<CancelToken>::new());
+    let wakes = AtomicUsize::new(0);
+    let progress = JobProgress::watched(Arc::new({
+        let cancel = Arc::clone(&cancel);
+        move || {
+            if wakes.fetch_add(1, Ordering::Relaxed) == 1 {
+                cancel.get().unwrap().cancel();
+            }
+        }
+    }));
+    cancel.set(progress.cancel.clone()).unwrap();
+    let mut both = [digest(b"first"), digest(b"second")];
+    both.sort_unstable();
+    let (refused, left, files) = unpack(&progress);
+    assert!(matches!(refused, Err(DocumentLoadError::Cancelled)));
+    assert!(left);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(both.contains(&files[0]));
+
+    let (refused, left, files) = unpack(&JobProgress::default());
+    assert!(matches!(
+        refused.unwrap().as_slice(),
+        [RefusedEntry::Missing { .. }]
+    ));
+    assert!(!left);
+    assert_eq!(files, both);
 }
 
 /// A file where the resources folder would go: nothing unpacks, yet a save keeps the bytes, in

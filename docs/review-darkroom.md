@@ -78,7 +78,6 @@ pub(crate) struct EditFacts {
 
 // open_document/mod.rs
 pub(crate) const fn definition_revision(&self) -> u64;
-pub(crate) fn from_loaded(path: PathBuf, loaded: document::Loaded, library: &Library) -> Loaded;   // batch 14
 ```
 
 - `MalformedIntent` keeps what no document could take: a nil id, a position that is not finite, a
@@ -87,34 +86,9 @@ pub(crate) fn from_loaded(path: PathBuf, loaded: document::Loaded, library: &Lib
 - `definition_revision` keys the pane header's standing and the palette's rows; `content_revision`
   keeps one reader, the recovery.
 
-### `core/shared_library/`, `core/io/`
-
-```rust
-// io/document/file_job.rs
-pub(crate) enum JobKind { Pack, Export, Open }                  // Open: batch 14
-pub(crate) enum JobResult {
-    Packed(Result<Copies, PackError>),
-    Exported(Result<SaveReport, DocumentSaveError>),
-    Opened { path: PathBuf, loaded: Result<document::Loaded, DocumentLoadError> },
-    Cancelled,
-}
-pub(crate) fn cancel_pack(&self) -> bool;                       // whether one ran; `cancel(kind)` from batch 14
-pub(crate) fn start_open(&mut self, path: PathBuf, decoded: Decoded);
-
-// io/document/mod.rs, batch 14
-pub(crate) fn decode(path: &Path) -> Result<Decoded, DocumentLoadError>;
-pub(crate) struct Decoded { file: FileOwned, archive: Option<ZipArchive<File>>, stamp: Option<FileStamp> }
-pub(crate) fn needs_unpack(&self, path: &Path) -> bool;         // a bundled file it names is not in the folder
-pub(crate) fn into_loaded(self, path: &Path, progress: &JobProgress) -> Result<Loaded, DocumentLoadError>;
-
-```
-
 ### `gui/`
 
 ```rust
-// app/mod.rs
-PendingTransition::Adopt(Box<open_document::Loaded>)                          // batch 14: an open whose job landed
-
 // graph_ctx/node_ctx.rs
 pub(crate) enum PortLabel<'a> { Named(&'a str), Numbered(PortId) }
 pub(crate) fn shown_input(self, port: PortId) -> PortLabel<'a>;     // and shown_output, shown_event
@@ -175,6 +149,7 @@ App
 │  │  │  ├─ owns Gestures ─ CameraGesture (pan and zoom scrub), Search
 │  │  │  └─ owns PaneHeader ─ LibraryActions
 │  │  └─ owns HashMap<ViewTarget, ImageViewer>
+│  ├─ owns Option<Opening>, `Some` while an open's job runs
 │  └─ owns Option<DocumentDialog>
 ├─ owns Option<RecoverPrompt>                              new
 ├─ owns RuntimeHost
@@ -220,7 +195,7 @@ App::record                                                one pass
 │  │  └─ PreviewStore::land, reconcile(&Document)          [I/O: GPU]
 │  ├─ land_job
 │  │  ├─ Packed → pack::repointed -> Vec<Repointed> → Session::apply_edits  (EditSource::App)
-│  │  └─ Opened → OpenDocument::from_loaded → guard_discard(Adopt)
+│  │  └─ Opened → guard_discard(Adopt), or straight on where nothing changed → OpenDocument::from_loaded
 │  └─ LibraryScanner::poll → follow_library → Session::apply_edits             (EditSource::App)
 ├─ first pass: read_input
 │  ├─ answer_close() -> CloseAnswer; Keep → ui.keep_open()
@@ -242,7 +217,7 @@ OpenDocument::commit(requests, &Library, EditSource) -> EditFacts
 
 save_document(path)                                        [I/O: durable]
 ├─ OpenDocument::save_to -> Result<SaveReport, DocumentSaveError>
-├─ the path moved → FileJobs::cancel_pack() -> bool, with a status line
+├─ the path moved → FileJobs::cancel(Pack) -> bool, with a status line
 └─ ChangedOnDisk → ConflictPrompt { path, then }; Overwrite, Save As → save_document, then perform(then)
 
 Clip::parse(&str) -> Option<Clip> → Clip::paste
@@ -272,11 +247,6 @@ named.
   diagnostic collections is cleared alone
   ([API](https://code.visualstudio.com/api/references/vscode-api)). Refused: one slot, where an
   unrelated success erased a failed save.
-- **An archive unpacks off the frame**, as a job beside the document it will replace, where something is
-  left to unpack; Kdenlive too extracts an archived project in a step of its own
-  ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
-  Refused: one frame as long as the disk takes; a job for each open, which makes a plain file's open
-  two steps for nothing.
 
 ## Looked at and kept
 
@@ -299,28 +269,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 14: opening an archive off the frame
-
-Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `core/open_document/`,
-`app/mod.rs`, `driver/`. After 3 and 5.
-
-- [ ] **14.1** `core/io/document/mod.rs:97`: a load decodes and unpacks in one call. `decode`,
-  `Decoded::needs_unpack` and `Decoded::into_loaded`, with `load` as the three in a row; the unpack
-  reports each entry to its `JobProgress` and stops on its cancel between two entries and inside one,
-  leaving no staged file. An entry already unpacked stays, as the next open takes it.
-- [ ] **14.2** `app/mod.rs:737`: the first open of a `.darkroomz` unpacks every file inside one frame, with no
-  progress and no cancel. `load_document` decodes, and where `needs_unpack` starts `JobKind::Open`,
-  refused with a word while another job runs. `land_job` makes the document of it by
-  `OpenDocument::from_loaded` against the library as it then is, and asks the guard again with
-  `PendingTransition::Adopt`, which costs that type its `Clone` and `Eq`. Tests: the old document
-  stands, and takes an edit, until the job lands; that edit raises the prompt; a cancel leaves the old
-  document and no staged file; a second open starts no job.
-- [ ] **14.3** `file_job.rs` `cancel_pack`: `cancel(kind)`, as the status bar's cancel and a replaced
-  document stop a pack or an open, and a Save As the pack alone. Quitting cancels an open too.
-- [ ] **14.4** `core/open_document/mod.rs` `open_at_launch`: a launch on an archive to unpack opens the
-  empty document and starts the job. The driver's open stays one call on the frame: its caller waits,
-  and is owed whether the project opened.
 
 ## Batch 15: scenarium
 
@@ -400,3 +348,12 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **13.10** the files are a type of their own, `ShotFiles`, which a test fills with no GPU.
 - **13.14** a build that does not run is refused on macOS too, not only a `DARKROOM_BIN`: the check is
   the version the bundle is stamped with, read before the bundle in place goes.
+- **14.1** `needs_unpack` is told of an entry the archive holds, so one that lacks an entry opens at once;
+  a cancelled load is `DocumentLoadError::Cancelled`, and `Staged` holds the read that a cancel stops,
+  which the pack had for itself.
+- **14.2** `Adopt` holds the file as read, `Unpacked`, and it is reconciled as it is adopted, so a prompt
+  that stands does not outdate it. Edits the person already gave up are not asked about twice: the
+  session's `Opening` keeps the revision they were given up at, and the "Don't ask again" of that answer.
+- **14.4** `App::open_at_launch` opens through the one route of every open, and `OpenDocument`'s with its
+  `Launched` is gone. So a named file that does not load leaves the recent documents too, and is
+  no longer the last one if it was.

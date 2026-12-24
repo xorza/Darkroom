@@ -14,7 +14,7 @@
 //!   where it is, and so does one a followed or locked compound reads, which takes no edit.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use common::{CancelToken, fs};
@@ -197,23 +197,6 @@ fn is_packable(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_RESOURCE_BYTES)
 }
 
-/// A file read until `cancel` is set, and an error from then on.
-#[derive(Debug)]
-struct CancelRead<'a, R> {
-    source: R,
-    cancel: &'a CancelToken,
-}
-
-impl<R: Read> Read for CancelRead<'_, R> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.cancel.is_cancelled() {
-            // Not `Interrupted`, which every reader tries again.
-            return Err(io::Error::other("cancelled"));
-        }
-        self.source.read(buffer)
-    }
-}
-
 /// Copy the file at `source` into `root` under `<digest>/<file name>`; the copy's path, or `None`
 /// for one that grew past [`MAX_RESOURCE_BYTES`] since it was measured, left where it is.
 fn copy_in(source: &Path, root: &Path, cancel: &CancelToken) -> Result<Option<String>, PackError> {
@@ -225,11 +208,8 @@ fn copy_in(source: &Path, root: &Path, cancel: &CancelToken) -> Result<Option<St
         path: root.to_path_buf(),
         source: error,
     };
-    let mut input = CancelRead {
-        source: fs::open(source).map_err(read)?.take(MAX_RESOURCE_BYTES + 1),
-        cancel,
-    };
-    let staged = Staged::read(&mut input, root).map_err(|error| match error {
+    let mut input = fs::open(source).map_err(read)?.take(MAX_RESOURCE_BYTES + 1);
+    let staged = Staged::read(&mut input, root, cancel).map_err(|error| match error {
         CopyError::Read(_) if cancel.is_cancelled() => PackError::Cancelled,
         CopyError::Read(source) => read(source),
         CopyError::Write(source) => write(source),

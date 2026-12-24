@@ -1,12 +1,14 @@
-//! [`FileJobs`]: a pack or an export, whose files are read, hashed and written off the frame.
+//! [`FileJobs`]: a pack, an export or the unpack of an archive that opens, whose files are read,
+//! hashed and written off the frame.
 //!
 //! - **One job at a time**, so its progress is one line and two jobs do not fight over one disk. A
 //!   command that would start another is refused with a word on the status bar.
 //! - **Only the files' bytes leave the frame.** A pack takes the paths to copy and hands back where
 //!   each copy lies; the edit is read off the document as it stands then. An export takes a
-//!   document of its own.
-//! - **A quit cancels a pack and waits for an export**: a pack left half done changed nothing, and
-//!   an export is the file the person asked for.
+//!   document of its own. An open takes the text the frame decoded and hands back the document,
+//!   which the frame reconciles with its library.
+//! - **A quit cancels a pack or an open and waits for an export**: either left half done changed
+//!   nothing, and an export is the file the person asked for.
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
@@ -21,23 +23,39 @@ use common::{CancelToken, ErrorChain, thread};
 use scenarium::Manifest;
 
 use crate::core::document::Document;
-use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::resources::pack::{self, Copies, PackError};
-use crate::core::io::document::{self, SaveReport};
+use crate::core::io::document::{self, Decoded, Loaded, SaveReport};
 use crate::core::wake::Wake;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JobKind {
     Pack,
     Export,
+    /// The unpack of an archive that opens.
+    Open,
+}
+
+impl JobKind {
+    /// Whether it stops when told to: an export is the file the person asked for.
+    pub(crate) const fn takes_cancel(self) -> bool {
+        match self {
+            Self::Pack | Self::Open => true,
+            Self::Export => false,
+        }
+    }
 }
 
 #[derive(Debug)]
 pub(crate) enum JobResult {
-    /// A pack that was stopped, whatever it had done.
+    /// A pack or an open that was stopped, whatever it had done.
     Cancelled,
     Packed(Result<Copies, PackError>),
     Exported(Result<SaveReport, DocumentSaveError>),
+    Opened {
+        path: PathBuf,
+        loaded: Result<Box<Loaded>, DocumentLoadError>,
+    },
 }
 
 /// How far a job came, which its thread writes and the frame reads. The default is that of a save
@@ -102,6 +120,7 @@ impl Display for JobStatus {
         f.write_str(match kind {
             JobKind::Pack => "Packing",
             JobKind::Export => "Exporting",
+            JobKind::Open => "Opening",
         })?;
         if count == 0 {
             f.write_str("\u{2026}")
@@ -163,6 +182,14 @@ impl FileJobs {
         });
     }
 
+    /// Unpack what the archive at `path`, read as `decoded`, still holds, and load its document.
+    pub(crate) fn start_open(&mut self, path: PathBuf, decoded: Decoded) {
+        self.start(JobKind::Open, move |progress| {
+            let loaded = decoded.into_loaded(&path, progress).map(Box::new);
+            JobResult::Opened { path, loaded }
+        });
+    }
+
     fn start(
         &mut self,
         kind: JobKind,
@@ -188,13 +215,17 @@ impl FileJobs {
         });
     }
 
-    /// Stop a pack that runs, which then changes nothing; an export goes on. Whether one ran that
-    /// nothing had stopped yet.
-    pub(crate) fn cancel_pack(&self) -> bool {
+    /// Stop the job of `kind` that runs, which then changes nothing. Whether one ran that nothing
+    /// had stopped yet.
+    ///
+    /// # Panics
+    /// On a kind that takes no cancel.
+    pub(crate) fn cancel(&self, kind: JobKind) -> bool {
+        assert!(kind.takes_cancel(), "{kind:?} takes no cancel");
         let Some(job) = &self.running else {
             return false;
         };
-        let stops = job.kind == JobKind::Pack && !job.progress.cancel.is_cancelled();
+        let stops = job.kind == kind && !job.progress.cancel.is_cancelled();
         if stops {
             job.progress.cancel.cancel();
         }
@@ -215,8 +246,8 @@ impl FileJobs {
     }
 }
 
-/// A job on its thread. Dropped, a pack is cancelled and an export left to finish, and the thread
-/// is joined.
+/// A job on its thread. Dropped, a pack and an open are cancelled and an export left to finish, and
+/// the thread is joined.
 #[derive(Debug)]
 struct FileJob {
     kind: JobKind,
@@ -244,7 +275,7 @@ impl FileJob {
 
 impl Drop for FileJob {
     fn drop(&mut self) {
-        if self.kind == JobKind::Pack {
+        if self.kind.takes_cancel() {
             self.progress.cancel.cancel();
         }
         if let Some(thread) = self.thread.take() {
@@ -272,6 +303,7 @@ mod tests {
     use scenarium::Manifest;
 
     use crate::core::document::Document;
+    use crate::core::io::document;
     use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult, JobStatus};
     use crate::core::wake::internals::noop;
 
@@ -282,12 +314,14 @@ mod tests {
         assert_eq!(line(JobKind::Pack, 11, 100), "Packing 12 of 100");
         assert_eq!(line(JobKind::Export, 0, 3), "Exporting 1 of 3");
         assert_eq!(line(JobKind::Export, 3, 3), "Exporting 3 of 3");
+        assert_eq!(line(JobKind::Open, 1, 3), "Opening 2 of 3");
     }
 
-    /// A job posts its result, then wakes the frame that takes it. A cancelled pack lands nothing,
-    /// an export takes no cancel, and one dropped as it runs is on disk when the drop returns.
+    /// A job posts its result, then wakes the frame that takes it. A cancelled pack or open lands
+    /// nothing, a cancel reaches the kind it names alone, and an export dropped as it runs is on disk
+    /// when the drop returns.
     #[test]
-    fn a_pack_is_cancelled_and_an_export_finishes() {
+    fn a_pack_and_an_open_are_cancelled_and_an_export_finishes() {
         let dir = TempDir::new("darkroom-file-job");
         let (post, wakes) = mpsc::channel();
         let mut jobs = FileJobs::new(Arc::new(move || {
@@ -315,17 +349,36 @@ mod tests {
         assert_eq!(jobs.status().unwrap().kind, JobKind::Pack);
         assert!(matches!(end(&mut jobs), JobResult::Packed(Ok(_))));
         assert!(jobs.poll().is_none(), "once");
-        assert!(!jobs.cancel_pack(), "none runs");
+        assert!(!jobs.cancel(JobKind::Pack), "none runs");
 
         jobs.start_pack(BTreeSet::new(), dir.join("root"));
-        assert!(jobs.cancel_pack());
-        assert!(!jobs.cancel_pack(), "stopped already");
+        assert!(!jobs.cancel(JobKind::Open), "a pack runs");
+        assert!(jobs.cancel(JobKind::Pack));
+        assert!(!jobs.cancel(JobKind::Pack), "stopped already");
         assert!(matches!(end(&mut jobs), JobResult::Cancelled));
 
         export(&mut jobs, "a.darkroom");
-        assert!(!jobs.cancel_pack());
+        for kind in [JobKind::Pack, JobKind::Open] {
+            assert!(!jobs.cancel(kind));
+        }
         assert!(matches!(end(&mut jobs), JobResult::Exported(Ok(_))));
-        assert!(fs::is_file(dir.join("a.darkroom")));
+        let exported = dir.join("a.darkroom");
+        assert!(fs::is_file(&exported));
+
+        for cancelled in [false, true] {
+            let decoded = document::decode(&exported).unwrap();
+            jobs.start_open(exported.clone(), decoded);
+            assert_eq!(jobs.status().unwrap().kind, JobKind::Open);
+            assert!(!cancelled || jobs.cancel(JobKind::Open));
+            match end(&mut jobs) {
+                JobResult::Opened { path, loaded } if !cancelled => {
+                    assert_eq!(path, exported);
+                    loaded.unwrap();
+                }
+                JobResult::Cancelled if cancelled => {}
+                other => panic!("{other:?}"),
+            }
+        }
 
         let mut jobs = FileJobs::new(noop());
         export(&mut jobs, "b.darkroom");
