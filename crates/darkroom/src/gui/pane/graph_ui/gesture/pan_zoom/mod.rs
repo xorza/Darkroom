@@ -52,7 +52,7 @@ const RUNG_SLACK: f32 = 1e-3;
 
 impl Framing {
     /// The `SetViewport` intent this framing implies, or `None` when there's nothing to frame: an
-    /// empty selection, no nodes to fit, a step past the ladder's end, or a viewport not yet
+    /// empty selection, nothing to fit, a step past the ladder's end, or a viewport not yet
     /// measured. The pane size comes from the outer canvas's `layout_rect`; node extents from the
     /// geometry's cross-frame size cache, position from `NodeCtx::pos`.
     pub(crate) fn intent(
@@ -68,12 +68,12 @@ impl Framing {
         let pane = Vec2::new(vp.w, vp.h);
         let to = match self {
             Self::Actual => actual_target(geometry, graph_ctx, pane),
-            Self::Fit => fit_target(node_bounds(geometry, graph_ctx, Bounded::All)?, pane),
+            Self::Fit => fit_target(item_bounds(geometry, graph_ctx, Bounded::All)?, pane),
             Self::Selection => {
                 if graph_ctx.selected().is_empty() {
                     return None;
                 }
-                fit_target(node_bounds(geometry, graph_ctx, Bounded::Selected)?, pane)
+                fit_target(item_bounds(geometry, graph_ctx, Bounded::Selected)?, pane)
             }
             Self::Step(step) => step_target(graph_ctx.view().viewport, step, pane)?,
         };
@@ -83,7 +83,7 @@ impl Framing {
 
 /// 1:1 zoom, centered on all content (world origin when the graph is empty).
 fn actual_target(geometry: &CanvasGeometry, graph_ctx: GraphCtx<'_>, pane: Vec2) -> Viewport {
-    let pan = match node_bounds(geometry, graph_ctx, Bounded::All) {
+    let pan = match item_bounds(geometry, graph_ctx, Bounded::All) {
         Some(b) => pane * 0.5 - b.center(),
         None => Vec2::ZERO,
     };
@@ -126,31 +126,36 @@ enum Bounded {
     Selected,
 }
 
-/// World-space (inner-canvas pre-transform) bounding box of the framed nodes. Each rect comes from
-/// [`CanvasGeometry::node_world_rect`], not live responses, as culled off-screen nodes record
-/// none and would drop out of the fit. A node that has never measured counts as a point at its
-/// position; the fold is manual min/max, as `Rect::union` treats a zero-size rect as identity and
-/// would discard that point. `None` when no node qualifies.
-fn node_bounds(
+/// World-space (inner-canvas pre-transform) bounding box of the framed nodes and ties. Each node's
+/// rect comes from [`CanvasGeometry::node_world_rect`], not live responses, as culled off-screen
+/// nodes record none and would drop out of the fit. A tie, and a node that has never measured,
+/// counts as a point at its position; the fold is manual min/max, as `Rect::union` treats a
+/// zero-size rect as identity and would discard that point. `None` when no item qualifies.
+fn item_bounds(
     geometry: &CanvasGeometry,
     graph_ctx: GraphCtx<'_>,
     bounded: Bounded,
 ) -> Option<Rect> {
-    let mut acc: Option<(Vec2, Vec2)> = None;
-    for n in graph_ctx.nodes() {
-        if bounded == Bounded::Selected && !graph_ctx.is_selected(ItemId::Node(n.node_id)) {
-            continue;
-        }
-        let rect = geometry.node_world_rect(n).unwrap_or(Rect {
-            min: n.pos,
-            size: Size::ZERO,
-        });
-        acc = Some(match acc {
-            Some((min, max)) => (min.min(rect.min), max.max(rect.max())),
-            None => (rect.min, rect.max()),
-        });
-    }
-    acc.map(|(min, max)| Rect::from_min_max(min, max))
+    let framed = |item| bounded == Bounded::All || graph_ctx.is_selected(item);
+    let point = |pos| Rect {
+        min: pos,
+        size: Size::ZERO,
+    };
+    let nodes = graph_ctx
+        .nodes()
+        .filter(|n| framed(ItemId::Node(n.node_id)))
+        .map(|n| geometry.node_world_rect(n).unwrap_or_else(|| point(n.pos)));
+    let ties = graph_ctx
+        .view()
+        .ties
+        .iter()
+        .filter(|(tie, _)| framed(ItemId::Tie(**tie)))
+        .map(|(_, placed)| point(placed.pos));
+    nodes
+        .chain(ties)
+        .map(|rect| (rect.min, rect.max()))
+        .reduce(|(min, max), (rect_min, rect_max)| (min.min(rect_min), max.max(rect_max)))
+        .map(|(min, max)| Rect::from_min_max(min, max))
 }
 
 /// Fit `bounds` (world coords) centered in a `viewport`-sized pane, leaving [`FIT_MARGIN`] on

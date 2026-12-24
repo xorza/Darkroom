@@ -3,19 +3,20 @@
 use std::mem;
 
 use palantir::{EditableLabel, Key, Modifiers, PointerAction, PointerButton, PointerEdge, Ui};
-use scenarium::{GraphId, Node, NodeId};
+use scenarium::{Node, NodeId};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::gui::frame::stage::Stage;
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, CanvasInput, Escape};
+use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, CanvasInput, Escape, EscapeScope};
 use crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi;
 use crate::gui::pane::graph_ui::gesture::group_drag::{self, GroupDrag};
-use crate::gui::pane::graph_ui::gesture::new_node_ui::NewNodeUi;
+use crate::gui::pane::graph_ui::gesture::new_node_ui::{NewNodeUi, Purpose};
 use crate::gui::pane::graph_ui::gesture::node_menu_ui::NodeMenuUi;
 use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture;
 use crate::gui::pane::graph_ui::gesture::preview_drag;
@@ -129,19 +130,23 @@ impl Gestures {
 
     /// What this frame's input means on the canvas, read once ahead of every controller. Esc
     /// cancels what is in flight whatever the modifiers: Ctrl still held from a spawn drag's chord
-    /// must not swallow the cancel. Deselect is plain Esc alone. Both read every frame, so each
-    /// stays watched.
-    pub(crate) fn read_input(&self, ui: &mut Ui, graph: GraphId) -> CanvasInput {
+    /// must not swallow the cancel. Deselect is plain Esc alone, with nothing in flight in any
+    /// pane, and in the active graph alone. Both read every frame, so each stays watched.
+    pub(crate) fn read_input(
+        &self,
+        ui: &mut Ui,
+        graph_ctx: GraphCtx<'_>,
+        scope: EscapeScope,
+    ) -> CanvasInput {
         let cancel = ui.key_pressed(Key::Escape);
         let plain = ui.shortcut_pressed(Key::Escape);
-        let escape = if self.in_flight() && cancel {
-            Escape::Cancels
-        } else if plain {
-            Escape::Deselects
-        } else {
-            Escape::Unpressed
+        let active = graph_ctx.graph() == graph_ctx.document().active;
+        let escape = match scope {
+            EscapeScope::Gestures if cancel && self.in_flight() => Escape::Cancels,
+            EscapeScope::Selection if plain && active => Escape::Deselects,
+            EscapeScope::Gestures | EscapeScope::Selection => Escape::Unpressed,
         };
-        let canvas = ui.response_for(canvas::outer_wid(graph));
+        let canvas = ui.response_for(canvas::outer_wid(graph_ctx.graph()));
         CanvasInput {
             gesture: CanvasGesture::classify(&canvas, ui.modifiers()),
             escape,
@@ -169,7 +174,13 @@ impl Gestures {
         self.selection_ui.input(ui, stage);
         self.breaker_ui.input(ui, stage);
         self.tie_ui.input(ui, stage);
-        self.new_node_ui.open(ui, stage.ctx, dropped);
+        let added = stage.ctx.gesture() == Some(CanvasGesture::NewNode);
+        if let Some(purpose) = dropped
+            .map(Purpose::Wire)
+            .or_else(|| added.then_some(Purpose::Add))
+        {
+            self.new_node_ui.open(ui, stage.ctx.graph_ctx(), purpose);
+        }
 
         let mut actions = mem::take(&mut self.actions);
         actions.clear();

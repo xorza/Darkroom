@@ -20,6 +20,7 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::GraphUi;
+use crate::gui::pane::graph_ui::canvas_input::EscapeScope;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::{canvas, wid};
 use crate::gui::port_ref::PortRef;
@@ -337,8 +338,10 @@ impl App for CanvasFrame<'_> {
         let ctx = self.ctx.graph_ctx_on(recorder.display());
         let out = if recorder.record_pass() == RecordPass::First {
             self.out = Requests::default();
+            let escape = EscapeScope::over([&self.graph_ui.gestures]);
             self.graph_ui.input(
                 recorder,
+                escape,
                 &mut Stage {
                     ctx,
                     out: &mut self.out,

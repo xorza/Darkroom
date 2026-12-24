@@ -20,14 +20,24 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
-use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShape};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{NodePalette, Opening};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRows;
 use crate::gui::port_ref::PortRef;
 use crate::gui::theme::Theme;
+
+/// What an open palette picks a node for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Purpose {
+    #[default]
+    Add,
+    /// A wire dropped on empty canvas, by the port it grew out of, which the rows land on a port of
+    /// their new node.
+    Wire(PortRef),
+    /// Replace with…: a pick raises the Replace dialog for this node instead of adding one.
+    Replace(NodeId),
+}
 
 /// Right-click or double-click on empty canvas → popup listing every `Func` the context's library
 /// holds plus the built-in specials: under their categories with no query, ranked by match with
@@ -38,16 +48,11 @@ pub(crate) struct NewNodeUi {
     menu: AnchoredMenu,
     /// Inner-canvas pre-transform position of the current open, so the node lands under the click.
     world_pos: Vec2,
-    /// Source port when a wire dropped on empty canvas opened the palette, which the rows land on
-    /// a port of their new node.
-    source: Option<PortRef>,
+    purpose: Purpose,
     /// The palette's search box, cleared on each open; filters and ranks the entries by name,
     /// category and description, case-insensitively.
     search: Search,
     opening: Opening,
-    /// The node a pick replaces, when Replace with… opened the palette: a pick raises the Replace
-    /// dialog instead of adding a node.
-    replacing: Option<NodeId>,
 }
 
 /// The palette's search text, its case-folded copy, and the rows it matched, together so the fold
@@ -75,42 +80,22 @@ impl Search {
 }
 
 impl NewNodeUi {
-    /// Closes the palette and drops the pending wire handoffs, keeping the buffers' allocation.
+    /// Closes the palette and drops what it was open for, keeping the buffers' allocation.
     pub(crate) fn reset(&mut self) {
         self.menu.reset();
-        self.source = None;
+        self.purpose = Purpose::Add;
         self.search.text.clear();
         self.search.folded.clear();
         self.opening = Opening::Standing;
-        self.replacing = None;
     }
 
     pub(crate) const fn in_flight(&self) -> bool {
         self.menu.is_open()
     }
 
-    /// Opens the palette from a bare RMB / double-click, or from a wire `dropped` on empty canvas;
-    /// either way under the pointer.
-    pub(crate) fn open(&mut self, ui: &Ui, ctx: CanvasCtx<'_>, dropped: Option<PortRef>) {
-        if dropped.is_none() && ctx.gesture() != Some(CanvasGesture::NewNode) {
-            return;
-        }
-        let resp = ui.response_for(canvas::outer_wid(ctx.graph_ctx().graph()));
-        let (Some(local), Some(rect)) = (resp.pointer_local, resp.rect) else {
-            return;
-        };
-        self.world_pos = ctx.graph_ctx().camera().to_world(local);
-        self.source = dropped;
-        self.replacing = None;
-        self.menu.open_at(rect.min + local);
-        // Fresh open: empty the filter, filter afresh and focus the search field.
-        self.search.text.clear();
-        self.opening = Opening::Fresh;
-    }
-
-    /// Opens the palette as Add Node asks: under the pointer, or at the pane's center when the
-    /// pointer is outside it, as a pick from the menu bar leaves it.
-    pub(crate) fn open_at_pointer(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>) {
+    /// Opens the palette for `purpose` under the pointer, or at the pane's center when the pointer
+    /// is outside it, as a pick from the menu bar leaves it, or nowhere, as a touch does.
+    pub(crate) fn open(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, purpose: Purpose) {
         let resp = ui.response_for(canvas::outer_wid(graph_ctx.graph()));
         let Some(rect) = resp.rect else {
             return;
@@ -121,21 +106,9 @@ impl NewNodeUi {
         };
         let local = resp.pointer_local.filter(inside).unwrap_or(size * 0.5);
         self.world_pos = graph_ctx.camera().to_world(local);
-        self.source = None;
-        self.replacing = None;
+        self.purpose = purpose;
         self.menu.open_at(rect.min + local);
-        self.search.text.clear();
-        self.opening = Opening::Fresh;
-    }
-
-    /// Opens the palette under the pointer to pick the node that replaces `node_id`.
-    pub(crate) fn open_replacing(&mut self, ui: &mut Ui, node_id: NodeId) {
-        let Some(pointer) = ui.pointer_pos() else {
-            return;
-        };
-        self.source = None;
-        self.replacing = Some(node_id);
-        self.menu.open_at(pointer);
+        // Fresh open: empty the filter, filter afresh and focus the search field.
         self.search.text.clear();
         self.opening = Opening::Fresh;
     }
@@ -166,17 +139,18 @@ impl NewNodeUi {
             id_salt: "new_node_popup",
             max_height: Some(max_height),
         };
-        let replacing = self.replacing;
-        let dropped = self
-            .source
-            .and_then(|source| DroppedEnd::of(graph_ctx, source));
+        let (replacing, dropped) = match self.purpose {
+            Purpose::Add => (false, None),
+            Purpose::Wire(source) => (false, DroppedEnd::of(graph_ctx, source)),
+            Purpose::Replace(_) => (true, None),
+        };
         let chosen = self.menu.show(ui, shape, |ui| {
             let palette = NodePalette {
                 graph_ctx,
                 pos,
                 scroll_cap,
                 opening,
-                replacing: replacing.is_some(),
+                replacing,
                 dropped,
             };
             palette.body(ui, search)
@@ -185,7 +159,7 @@ impl NewNodeUi {
         let Some(picked) = chosen else {
             return;
         };
-        if let Some(node_id) = self.replacing.take() {
+        if let Purpose::Replace(node_id) = self.purpose {
             let GraphIntent::AddNode { node, .. } = picked.add else {
                 unreachable!("a palette pick adds a node");
             };

@@ -7,7 +7,6 @@ use crate::core::edit::plan::Plan;
 use crate::core::edit::port_edit::{self, PortEdit};
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
@@ -139,14 +138,6 @@ impl WireUi {
     }
 }
 
-/// Whether `port` is a const-only input, one that rejects a wired binding, so a dragged wire never
-/// snaps to it or starts a bind from it.
-fn input_const_only(graph_ctx: GraphCtx<'_>, port: PortRef) -> bool {
-    port.input_port()
-        .and_then(|input| graph_ctx.node(input.node_id)?.input(input.port))
-        .is_some_and(InputCtx::const_only)
-}
-
 /// Port currently under the pointer that is a compatible target for `start`: opposite kind, a
 /// different node, type-compatible, and not cycle-forming. A geometry test against the cached
 /// port rect, as palantir suppresses `response.hovered` on every widget except the LMB-capture
@@ -154,11 +145,6 @@ fn input_const_only(graph_ctx: GraphCtx<'_>, port: PortRef) -> bool {
 fn scan_snap_target(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<PortRef> {
     let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
     let pointer = ui.pointer_pos()?;
-    // A drag that starts on a const-only input never snaps, so its release falls through to the
-    // set-const gesture.
-    if input_const_only(graph_ctx, start) {
-        return None;
-    }
     let candidates = graph_ctx
         .nodes()
         .filter(|n| n.node_id != start.node_id)
@@ -238,9 +224,6 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
         }
         PortKind::Input => {
             let input = decl.ports().input(start.port)?;
-            if input.const_only {
-                return None;
-            }
             let port = PortId::mint(|id| interface.ports().input(id).is_some());
             let mut exposed = port_edit::exposed_input(input.data_type, &[input]);
             // What the input held is the port's default, so each instance goes on as it ran. A path

@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 13 batches, 191 items
+- [Part 2: Plan](#part-2-plan): 13 batches, 185 items
 
 # Part 1: Proposal
 
@@ -2021,47 +2021,14 @@ Each item whose shape differs from its target, and why.
   writes and reads the relative paths too, so a path the load spells another way digests alike. The
   app lands the marks at once through `Session::apply_edits`: queued, as before, they outlived the
   frame's drain and the next frame's assert stopped a debug build.
+- **DGE10.** No assertion at the latch: an undo in the frame a drag starts can change the port's
+  declaration, and the edit gate answers for a const-only input either way, on a boundary node too.
+- **DGE11.** The title click is held to the one selection it makes, which the header raises, not to
+  nothing.
 
 ## Batch 9: The canvas and its gestures
 
 Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`.
-
-- [ ] **DGE4: With two graph panes in view, one Esc acts in both and can change the active graph.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/main_window/mod.rs:80-98; crates/darkroom/src/gui/pane/graph_ui/mod.rs:129-147; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs:122-145
-  - **Defect:** each pane's `read_input` reads the key and its own `in_flight` alone. crates/darkroom/src/core/open_document/mod.rs:259 sets `document.active` for each graph intent, so the last pane to clear its selection becomes active. core/document/mod.rs:27-32 states one active graph, the pane that last took input. The active graph can have no visible tab (a viewer focused in its group); then Esc deselects nothing, as no selection on screen is the active one.
-  - **Who meets it:** any person with a compound beside its parent who presses Esc
-  - **Target:** the window decides once.
-    ```rust
-    // gui/main_window/mod.rs, before the loop of `input`
-    let gesture_held = /* any graph in active_tabs whose pane exists and pane.gestures.in_flight() */;
-    // gu/gesture/gestures.rs
-    pub(crate) fn read_input(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, gesture_held: bool) -> CanvasInput;
-    ```
-    Pass the fact as `enum EscapeScope { Gestures, Selection }` rather than a bare bool: `Gestures` when one is held. `Escape::Cancels` when this pane is in flight; `Escape::Deselects` only under `Selection` and when `graph_ctx.graph() == graph_ctx.document().active`. Both keys are still read each frame. `CanvasHarness` passes its own pane's state.
-    Tests on the two-pane fixture of gui/app/session/tests.rs:431: (1) `shared` selected in both, left active, Esc: left's selection empty, right's `== {shared}`, `active == left`; (2) right selected, a node drag held in left, Esc: the node is at its start, right's selection kept, `active == left`.
-
-- [ ] **DGE7: Zoom to Selection ignores ties: with a tie alone selected it is enabled and does nothing.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/pan_zoom/mod.rs:71-77, 124-156
-  - **Defect:** `node_bounds` walks `graph_ctx.nodes()` alone and returns `None`, while gui/command/mod.rs:318 offers the command for any selected item. `fit_target` of a zero-size box gives zoom 1, centered.
-  - **Who meets it:** any person who selects a tie and frames the selection
-  - **Target:** rename to `item_bounds`, same signature; after the nodes fold each `(tie, placed)` of `view().ties` as a point at `placed.pos`, under `Bounded::Selected` only when `is_selected(ItemId::Tie(tie))`, and always under `Bounded::All`. `None` is left for an empty graph.
-    Test beside the cached-size one: node at (0, 0) of 150x80, tie at (1000, 500). Tie alone selected: min (1000, 500), size (0, 0). Both: (0, 0) to (1000, 500). `All`: the same as both.
-
-- [ ] **DGE8: The palette's three openers repeat each other, and Replace drops its ask when there is no pointer.** *dup, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/new_node_ui/mod.rs:90-139 and the fields `source`, `replacing`; crates/darkroom/src/gui/pane/graph_ui/mod.rs:148-164; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs (the `open` call)
-  - **Defect:** all three set the same five fields and place the popup by three rules. `open_replacing` returns on `pointer_pos() == None`, and `answer_ask` clears the ask after it. `source` and `replacing` can both be `Some` by type.
-  - **Who meets it:** a person who picks Replace by touch, or by keyboard with the pointer off the window; else maintenance
-  - **Target:** (Declared in the proposal.)
-    `pub(crate)` on `Purpose` as its callers need. Placement for all is today's `open_at_pointer`: under the pointer inside the pane, else the pane's center; `world_pos` the same point. The `CanvasGesture::NewNode` check moves up to `Gestures::input`, which calls `open` with `Wire(port)` for a dropped wire or `Add` for the gesture.
-    Test: pointer off the surface, `ask(PaneAsk::Replace(node))`, one frame: `new_node_ui.in_flight()`.
-
-- [ ] **DGE9: The palette's empty line and key hint are wrong for a dropped wire and for a replace.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/new_node_ui/node_palette.rs:276-280, 556-570
-  - **Defect:** `no_match` quotes the query whatever it is, so an empty one reads `No function matches “”. Try another word.` The hint says `add` in a replace.
-  - **Who meets it:** any person who drops a wire no function takes, or replaces a node; text only
-  - **Target:** `no_match` takes the dropped end beside the query. Empty query with a dropped wire: one line, `No function takes this wire.`, and no second line. Else as today. The hint reads `↵ replace · ↑↓ move` when the purpose is `Replace`.
-    Test: a library with no func that outputs a `String`, palette dropped from a `String` input: the recorded texts hold the wire line, none holds `“”`; opened with `Replace`, one text holds `replace`.
-  - **Needs:** DGE8 (reads `Purpose`)
 
 - [ ] **DND2: A node that comes into view at the title level shows a blank card until some later frame.** *bug, wrong behavior*
   - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/mod.rs:124-127, 155-159, 173, 206-210
@@ -2116,18 +2083,6 @@ Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`
     `reposition`, `replay` and `replay_cached` go; `rebuild` skips a node with no body rect after its `has_unmeasured` check. Changed: how an end picks its layer. An offset outlives its port's declaration, so "live layer, else ghost layer" would put a ghost wire on a port that is gone. A live wire's ends read `ports`, `events` and `triggers` alone, as a committed wire joins two declared ports. A ghost wire's ends ask the node whether it declares the port (`NodeCtx::input` / `output` and the event and trigger forms) and read the live layer if so, else the ghost one. `Span::of` takes the `GraphCtx` and the `WireForm` for it. `started` becomes a local in `record`, the field goes, and the doc at canvas_geometry/mod.rs:22-27 is corrected.
     Tests: keep `a_culled_nodes_ports_stay_anchored…` and `a_dragged_nodes_ports_follow_it…`. New: record a node, drop one of its ports from its declaration leaving a ghost wire, one frame: the ghost end is at the ghost dot's center, not at the old offset. Refused, measured: the cull asked before a node's declaration is resolved, which saves 0.04 ms of the same frame.
   - **Needs:** DND8 (one place that resolves a wire's ends)
-
-- [ ] **DGE10: The const-only checks of the wire drag guard a state that cannot occur.** *dead*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/wire_ui/mod.rs:137-143, 152-156, 257-259
-  - **Defect:** node_ui/port_row/mod.rs:281-284 records no circle for a const-only input, so it is in no `PortLayer` response and starts no drag. As a target it is held by `Graph::admit_bind`, which goes through `Library::admit_wire` (crates/scenarium/src/library/mod.rs:289). palette_rows/tests.rs:313 covers the palette's own check, which stays.
-  - **Who meets it:** none; readers of the code
-  - **Target:** delete `input_const_only`, its early return with the comment, and the `const_only` check in `exposed_on_boundary`. State the invariant once at the latch: `debug_assert!` that the port a drag started on is not a const-only input. No new test.
-
-- [ ] **DGE11: Three arms of the click test assert nothing.** *test*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/mod.rs:501-523
-  - **Defect:** the title click, body drag and band drag drop their intents. gesture/group_drag/tests.rs `a_body_drag_moves_the_node_by_the_pointers_travel` and gesture/selection_ui/tests.rs hold the two drags with exact values.
-  - **Who meets it:** none; a regression there would pass
-  - **Target:** the title click asserts its intents are empty (`act_on_node` acts on a left click only `if on_body`); say so in the test's doc. Delete the body-drag and band-drag arms.
 
 ## Batch 10: Inspector, viewer and interface card
 

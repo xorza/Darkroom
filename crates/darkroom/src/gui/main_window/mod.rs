@@ -27,6 +27,7 @@ use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::dock_panes::DockPanes;
 use crate::gui::pane::graph_ui::GraphUi;
+use crate::gui::pane::graph_ui::canvas_input::EscapeScope;
 use crate::gui::pane::image_viewer::ImageViewer;
 
 /// Smallest a dock pane can be squeezed on its split axis, in logical px.
@@ -79,21 +80,23 @@ impl MainWindow {
     /// has no cached geometry to draw its first frame from.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>) {
         let display = ui.display();
+        let layout = &stage.ctx.document().layout;
+        let shown = || layout.active_tabs().filter_map(TabRef::graph);
+        // Once for the window, ahead of the panes, so that one Esc acts once.
+        let escape = EscapeScope::over(
+            shown()
+                .filter_map(|graph| self.graph_panes.get(&graph))
+                .map(|pane| &pane.gestures),
+        );
         // Reached from `active_tabs`, so a pane is showing the graph by construction. No other
         // kind derives a document mutation from input: preferences edits go through their own
         // widgets, and a viewer only navigates its own texture.
-        for graph in stage
-            .ctx
-            .document()
-            .layout
-            .active_tabs()
-            .filter_map(TabRef::graph)
-        {
+        for graph in shown() {
             let ctx = GraphCtx::of(stage.ctx, graph, display);
             self.graph_panes
                 .entry(graph)
                 .or_default()
-                .input(ui, &mut stage.with(ctx));
+                .input(ui, escape, &mut stage.with(ctx));
         }
     }
 

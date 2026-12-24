@@ -426,15 +426,20 @@ fn each_edit_route_owes_what_it_strands() {
     assert!(owed_then_clear(&mut test), "a redo of a rename");
 }
 
-/// Two panes side by side on a compound and its copy, which holds the same node under the same
-/// id: a click on the node in one pane selects it in that graph alone, and makes it active.
-#[test]
-fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
+/// Two panes side by side on a compound and its copy, which holds the node `shared` under the same
+/// id.
+struct TwoPanes {
+    test: SessionHarness,
+    left: GraphId,
+    right: GraphId,
+    shared: NodeId,
+}
+
+fn two_panes() -> TwoPanes {
     use palantir::{DockDrop, SplitSide, SplitSize};
     use scenarium::{Compound, CompoundId, Interface};
 
     use crate::core::document::internals::insert_compound;
-    use crate::core::document::item_id::ItemId;
 
     let mut fixture = DocumentFixture::default();
     let [left, right] = [1, 2].map(CompoundId::from_u128);
@@ -466,17 +471,77 @@ fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
             "premise: {graph:?}'s pane shows the node"
         );
     }
+    TwoPanes {
+        test,
+        left: left_graph,
+        right: right_graph,
+        shared,
+    }
+}
 
-    test.ui.click(wid::body(left_graph, shared));
+/// A click on the node in one pane selects it in that graph alone, and makes it active.
+#[test]
+fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
+    let TwoPanes {
+        mut test,
+        left,
+        right,
+        shared,
+    } = two_panes();
+    test.ui.click(wid::body(left, shared));
     test.frame();
     test.drain();
     let document = test.session.open.document();
     assert_eq!(
-        document.view(left_graph).selected,
+        document.view(left).selected,
         [ItemId::Node(shared)].into_iter().collect()
     );
-    assert!(document.view(right_graph).selected.is_empty());
-    assert_eq!(document.active, left_graph);
+    assert!(document.view(right).selected.is_empty());
+    assert_eq!(document.active, left);
+}
+
+/// One Esc acts once across the panes in view: with nothing in flight it clears the active graph's
+/// selection alone, and with a drag held it ends the drag and clears none.
+#[test]
+fn an_esc_acts_in_one_pane() {
+    use palantir::{Key, PointerButton};
+
+    let esc = |drags: bool| {
+        let TwoPanes {
+            mut test,
+            left,
+            right,
+            shared,
+        } = two_panes();
+        for graph in [right, left] {
+            test.ui.click(wid::body(graph, shared));
+            test.frame();
+            test.drain();
+            test.ui.advance_past_double_click();
+        }
+        let place = |test: &SessionHarness| {
+            test.session.open.document().view(left).node_placements[&shared].pos
+        };
+        let start = place(&test);
+        if drags {
+            let footer = test.ui.rect(wid::footer(left, shared)).unwrap().center();
+            test.ui.press(footer, PointerButton::Left);
+            test.frame();
+            test.ui.drag_to(footer + Vec2::new(40.0, 0.0));
+            test.frame();
+            test.drain();
+            assert_eq!(place(&test), start + Vec2::new(40.0, 0.0));
+        }
+        test.ui.key(Key::Escape);
+        test.frame();
+        test.drain();
+        assert_eq!(place(&test), start);
+        let document = test.session.open.document();
+        assert_eq!(document.active, left);
+        [left, right].map(|graph| document.view(graph).selected.len())
+    };
+    assert_eq!(esc(false), [0, 1]);
+    assert_eq!(esc(true), [1, 1]);
 }
 
 /// A wire from a node's output dropped on the `Outputs` node of its compound's pane gives the

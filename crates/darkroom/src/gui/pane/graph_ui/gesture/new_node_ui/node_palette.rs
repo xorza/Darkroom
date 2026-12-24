@@ -272,6 +272,8 @@ impl NodePalette<'_> {
                 }
                 let hint = if search.rows.len() == 0 {
                     "esc close"
+                } else if self.replacing {
+                    "\u{21b5} replace \u{b7} \u{2191}\u{2193} move"
                 } else {
                     "\u{21b5} add \u{b7} \u{2191}\u{2193} move"
                 };
@@ -307,7 +309,7 @@ impl NodePalette<'_> {
                 .size((Sizing::fixed(LIST_WIDTH), Sizing::HUG))
                 .show(ui, |ui| {
                     if search.rows.len() == 0 {
-                        no_match(ui, theme, &search.text);
+                        no_match(ui, theme, &search.text, self.dropped);
                     }
                     // No query: one run a category under a caption. A query: one ranked run.
                     for (start, rows) in search.rows.runs() {
@@ -550,7 +552,9 @@ fn caption(ui: &mut Ui, theme: &Theme, category: &str) {
         .show(ui);
 }
 
-fn no_match(ui: &mut Ui, theme: &Theme, query: &str) {
+/// Why the palette lists no row: `query` matches none, or with no query, the `dropped` wire fits
+/// none.
+fn no_match(ui: &mut Ui, theme: &Theme, query: &str, dropped: Option<DroppedEnd<'_>>) {
     let body = support::body_text(ui, theme);
     let hint = support::muted_text(ui, theme, theme.font.caption);
     Panel::vstack()
@@ -559,6 +563,12 @@ fn no_match(ui: &mut Ui, theme: &Theme, query: &str) {
         .padding(Spacing::all(theme.space.sm))
         .gap(theme.space.xs)
         .show(ui, |ui| {
+            if query.is_empty() && dropped.is_some() {
+                Text::new("No function takes this wire.")
+                    .style(&body)
+                    .show(ui);
+                return;
+            }
             Text::new(fmt!(ui, "No function matches \u{201c}{query}\u{201d}."))
                 .style(&body)
                 .show(ui);
