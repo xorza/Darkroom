@@ -2,6 +2,7 @@
 //! polynomial over matched stars, and a quartic background over sampled tiles.
 
 use common::Libm;
+use std::cell::OnceCell;
 use std::hint::black_box;
 
 use common::bench::{self, Kind, Scale};
@@ -18,9 +19,11 @@ pub(crate) fn atomic(c: &mut Criterion) {
     let mut group = Kind::Atomic.group(c, "math/lstsq", Scale::Micros);
     group.throughput(Throughput::Elements(1));
     for (points, degree) in SHAPES {
-        let design = design(points, degree);
-        let shape = format!("{}x{}", design.nrows(), design.ncols());
+        let matrix = OnceCell::new();
+        let matrix = || matrix.get_or_init(|| design(points, degree));
+        let shape = format!("{points}x{}", (degree + 1) * (degree + 2) / 2);
         group.bench_function(BenchmarkId::new("factor", &shape), |b| {
+            let design = matrix();
             b.iter_batched(
                 || design.clone(),
                 |design| Lstsq::new(black_box(design)),
@@ -28,7 +31,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
             );
         });
         group.bench_function(BenchmarkId::new("solve", &shape), |b| {
-            let lstsq = Lstsq::new(design.clone());
+            let lstsq = Lstsq::new(matrix().clone());
             let rhs = DMatrix::from_iterator(
                 points,
                 2,

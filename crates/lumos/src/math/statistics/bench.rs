@@ -2,6 +2,7 @@
 //! background tile; and a whole plane's median, by radix over the 64-value runs normalization
 //! feeds it, and by selection.
 
+use std::cell::OnceCell;
 use std::hint::black_box;
 
 use common::bench::{self, Kind, Scale};
@@ -77,14 +78,16 @@ pub(crate) fn atomic(c: &mut Criterion) {
     }
     group.finish();
 
+    let plane = OnceCell::new();
+    let plane = || plane.get_or_init(|| fixture::sky(PLANE, 3));
     let mut group = Kind::Atomic.group(c, "math/statistics/frame", Scale::Millis);
     group.throughput(Throughput::Elements(PLANE as u64));
     group.bench_function(BenchmarkId::new("plane_median/radix", PLANE), |b| {
-        let plane = fixture::sky(PLANE, 3);
+        let plane = plane();
         let mut median = RadixMedian::default();
         b.iter(|| {
             let mut high = median.high_pass();
-            for word in black_box(&plane).chunks(64) {
+            for word in black_box(plane).chunks(64) {
                 high.add_all(word);
             }
             let mut low = high.finish();
@@ -97,11 +100,11 @@ pub(crate) fn atomic(c: &mut Criterion) {
     // The plane must keep its order, so selecting its median takes a copy of it: the copy is part
     // of what this way costs.
     group.bench_function(BenchmarkId::new("plane_median/selection", PLANE), |b| {
-        let plane = fixture::sky(PLANE, 3);
+        let plane = plane();
         let mut copy = Vec::with_capacity(PLANE);
         b.iter(|| {
             copy.clear();
-            copy.extend_from_slice(black_box(&plane));
+            copy.extend_from_slice(black_box(plane));
             statistics::median_mut(&mut copy)
         });
     });

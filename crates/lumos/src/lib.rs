@@ -250,4 +250,4 @@ pub use pipeline::reference::Reference;
 pub mod bench;
 
 #[cfg(feature = "internals")]
-mod internals;
+pub mod internals;

@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 4 batches, 37 items
+- [Part 2: Plan](#part-2-plan): 3 batches, 31 items
 
 # Part 1: Proposal
 
@@ -2051,6 +2051,8 @@ Each item whose shape differs from its target, and why.
   another field state their terms. The tests of the fit keep holding the correction, and the warp
   with it.
 - **LRA-3, LRB-6, LTI5:** as planned, with the mosaic and the linear tests each split by the reference the run takes. The bound holds for each test on its own, 0.57 s at the most; in the whole suite some still read over 1 s, as their parallel loops queue for the one rayon pool every test shares.
+- **LTI3, LTI4:** the rule covers an input the size of a frame or more; a smaller one the closure still builds per call, at microseconds. It also reached four benches the item did not name (the defect map, the normalization, the noise estimate, the plane median). Two accumulator cases went from 32.6 to 15.7 s of wall time at the same measured work; the end-to-end pipeline bench was not timed, as its memory is more than the machine it would run on may take.
+- **LTI14:** the constructor is `CaptureConditions::stating`, as `of` already reads an image's metadata.
 
 ## Declined
 
@@ -2060,47 +2062,6 @@ Each item left as the code was, and why.
   the 5 % set for it (`docs/PERF.md`, "Baselines, 2026-12-24").
 - **LRA-12.** The ringing floor's early return makes the Lanczos-3 warps 2 to 4 % slower
   (`docs/PERF.md`, "Ideas").
-
-## Batch 18: Registration and the warp
-
-Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.toml`, `bench`, `bit_buffer2`, `calibration`, `combine/rejection`, `combine/stack_config`, `drizzle`, `frame/capture_conditions`, `frame/frame_stats`, `frame_store`, `image/cfa`, `image_ops/ml`, `internals`, `io/fits`, `io/raw`, `lib.rs`, `math`, `pipeline`, `registration`, `scratch_pool`, `scripts/fetch-test-data.sh`, `stack_product/fits`, `star_detection/bg`, `star_detection/tests`, `tests/memory_budget`.
-
-- [ ] **LTI3, LTI4: Benches rebuild their input for every criterion sample, or build it even when the filter skips them.** *io, cost*
-  - **Where:** policy crates/lumos/src/bench/mod.rs:12-13. Files: crates/lumos/src/pipeline/bench.rs:181, crates/lumos/src/calibration/bench.rs:63, crates/lumos/src/combine/stack_config/bench.rs:24, crates/lumos/src/drizzle/bench.rs:86. Frames: crates/lumos/src/pipeline/bench.rs:67, 107; crates/lumos/src/drizzle/accumulator/bench.rs:104; crates/lumos/src/registration/resample/bench.rs:35, 46, 64; crates/lumos/src/star_detection/bg/bench.rs:17, labeling/bench.rs:16, star_detector/bench.rs:17; crates/lumos/src/calibration/bench.rs:43, cosmic_ray/bench.rs:26, prepared_flat/bench.rs:19; crates/lumos/src/io/fits/decode/bench.rs:24, 33, 42; crates/lumos/src/io/raw/bench.rs:39; crates/lumos/src/frame_store/bench.rs:30, 45; crates/lumos/src/frame/frame_stats/bench.rs:23-38; crates/lumos/src/image/cfa/demosaic/bench.rs:37. Eager: crates/lumos/src/bit_buffer2/bench.rs:23, crates/lumos/src/math/wavelet/bench.rs:34, crates/lumos/src/math/lstsq/bench.rs:21
-  - **Defect:** criterion 0.8.2 `src/routine.rs`: `bench` calls the closure once per sample and `warm_up` at least once; `Scale::Millis` and `Slow` take 10 samples (crates/common/src/bench.rs:45, 63). `keep_cache` is off in all four file benches, so sharing the files does not turn a decode into a cache hit: the measured work stays the same.
-  - **Who meets it:** whoever runs `cargo bench-all`: the end-to-end group renders and writes 12 lights of 24 MP at least 11 times a case, about 13 GB in all; the time saved is not measured
-  - **Target:** one `OnceCell` per distinct input, declared in the loop that goes over the fields (so one field's frames drop before the next's), filled in the `bench_function` closure; only what an iteration changes is built per call. The policy reads: "A bench builds its input once, in a `OnceCell` its `bench_function` closure fills: criterion calls the closure for every sample, and a filter that skips the bench skips the setup." The three eager benches take the same form. Measure the wall time of `'integration/pipeline/calibrate_align_stack'` and `'atomic/drizzle/accumulate'` before and after.
-  - **Needs:** LRA-5 for the `park` bench
-
-- [ ] **LTI9: Two memory-budget tests run each case twice, and one of them not in a fresh process.** *test, cost*
-  - **Where:** crates/lumos/tests/memory_budget/registered.rs:153-181, 189-217
-  - **Defect:** `common::internals::alone` starts a child that runs the whole test function, where each `alone` runs its body; the loop around it therefore runs both cases in both children.
-  - **Who meets it:** every `cargo gate-test`: four runs for two cases, 0.397 s and 0.430 s
-  - **Target:** `alone(|| for (label, budget, spilled) in [...] { ... })`, as `a_flat_divided_run_stays_within_its_budget` in the same file does. Same assertions.
-
-- [ ] **LTI7: `fetch-test-data.sh --force` deletes the dataset before it knows it can replace it.** *bug, data loss*
-  - **Where:** crates/lumos/scripts/fetch-test-data.sh:33-60
-  - **Defect:** read: `rm -rf "$DATASET"` runs before the search for a tool, the download and the unpack.
-  - **Who meets it:** a developer running `--force` with no 7-Zip, no network or a broken archive; an interrupted unpack is then taken as "already present"
-  - **Target:** in this order: find the 7-Zip binary; download to `.part` and rename; unpack into a new `$ROOT/.tmp/unpack.$$`, removed by `trap ... EXIT`; check that it holds `lumos_data/`; only then remove the old folder and `mv` the new one in. Check by hand: `--force` with a `PATH` that has no 7-Zip exits 1 and leaves the folder.
-
-- [ ] **LTI10: `usable_memory`, a reach-in for an integration test, is public in the bench module.** *structure*
-  - **Where:** crates/lumos/src/bench/mod.rs:28-32; crates/lumos/src/lib.rs:252; crates/lumos/tests/memory_budget/budget.rs:33
-  - **Defect:** its one caller is the integration test; the rule gives a crate one gated `pub mod internals` and one gated `pub mod bench`.
-  - **Who meets it:** readers of lumos's gated surface
-  - **Target:** `pub mod internals` in lib.rs, with `pub fn usable_memory(available: u64) -> u64` in it; everything else there stays `pub(crate)`. The test calls `lumos::internals::usable_memory`.
-
-- [ ] **LTI13: Debug images are written by two routes, one through a dev-dependency nothing else in the crate uses.** *dup*
-  - **Where:** crates/lumos/src/internals/visual/mod.rs:16, 113-232, 236-268; crates/lumos/src/star_detection/tests/real_data.rs:181-188; crates/lumos/Cargo.toml:45
-  - **Defect:** `mono_to_rgb`, `save_image` and `raster::write_image` (crates/lumos/src/io/raster.rs:157) already do what `to_mono` and `write_png` do; the two round differently, as `(v * 255.0) as u8` truncates. Nothing else in lumos names the `image` crate.
-  - **Who meets it:** whoever reads or adds a debug image
-  - **Target:** `save(pixels, name, tone)` is `save_image(mono_to_rgb(pixels, tone), name)`, with no route of its own. `save_mask` builds an `InterleavedImage` of `MONO_U8`, `labels_to_rgb` returns one of `RGB_U8`, and both go through `raster::write_image`; `save_rgb` goes, as its one caller calls `save_image`. Delete `to_mono`, `mask_to_mono` and `write_png`, and the `image` dev-dependency. The tone map tests assert `ToneMap::apply`'s f32 values, not truncated bytes.
-
-- [ ] **LTI14: `bits` and `conditions` are copied between test files.** *dup*
-  - **Where:** crates/lumos/src/stack_product/fits/tests.rs:146; crates/lumos/src/registration/resample/frame_sampler/tests.rs:562; crates/lumos/src/image_ops/ml/backend/tests.rs:286; crates/lumos/src/frame/capture_conditions/tests.rs:3; crates/lumos/src/calibration/dark_match/tests.rs:4
-  - **Defect:** the three equal `internals::assertions::bits` (crates/lumos/src/internals/assertions.rs:15); the two `conditions` are the same nine lines. The other `bits` in the crate take other types and stay.
-  - **Who meets it:** test readers; do it when one of the files is open
-  - **Target:** import `assertions::bits`; one `CaptureConditions::of(exposure_time: Option<f64>, ccd_temp: Option<f64>) -> Self` in a `#[cfg(test)] pub(crate) mod internals` at the end of capture_conditions.
 
 ## Batch 19: Error causes and texts
 

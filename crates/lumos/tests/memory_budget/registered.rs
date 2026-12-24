@@ -155,11 +155,11 @@ fn a_run_framed_around_its_lights_stays_within_its_budget() {
         framing: Framing::Union,
         ..AlignStackConfig::default()
     };
-    for (label, budget, spilled) in [
-        ("union, spilled", SPILLED, LIGHTS as u64),
-        ("union, resident", Budget::mib(48), 0),
-    ] {
-        alone(|| {
+    alone(|| {
+        for (label, budget, spilled) in [
+            ("union, spilled", SPILLED, LIGHTS as u64),
+            ("union, resident", Budget::mib(48), 0),
+        ] {
             let report = Mosaics {
                 label,
                 side: SIDE,
@@ -178,8 +178,8 @@ fn a_run_framed_around_its_lights_stays_within_its_budget() {
                     overcommit_bytes: 0,
                 }
             );
-        });
-    }
+        }
+    });
 }
 
 /// A run that drizzles its mosaics keeps each beside its light, on the disk where it spills, and
@@ -191,11 +191,11 @@ fn a_run_that_drizzles_stays_within_its_budget() {
         drizzle: Some(DrizzleConfig::default()),
         ..AlignStackConfig::default()
     };
-    for (label, budget, spilled) in [
-        ("drizzled, spilled", Budget::mib(9), LIGHTS as u64),
-        ("drizzled, resident", Budget::mib(48), 0),
-    ] {
-        alone(|| {
+    alone(|| {
+        for (label, budget, spilled) in [
+            ("drizzled, spilled", Budget::mib(9), LIGHTS as u64),
+            ("drizzled, resident", Budget::mib(48), 0),
+        ] {
             let report = Mosaics {
                 label,
                 side: SIDE,
@@ -214,8 +214,8 @@ fn a_run_that_drizzles_stays_within_its_budget() {
                     overcommit_bytes: 0,
                 }
             );
-        });
-    }
+        }
+    });
 }
 
 /// The cosmic-ray pass over each mosaic holds its masks and its scratch beside the mosaic: two

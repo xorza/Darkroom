@@ -2,6 +2,7 @@
 //! the combine reads it, copied out of its maps a chunk of rows at a time, from the page cache and,
 //! where the system can drop a file's pages, from the disk.
 
+use std::cell::OnceCell;
 use std::slice;
 
 use common::bench::{Kind, Scale};
@@ -23,11 +24,14 @@ const CHUNK_ROWS: usize = (1 << 30) / (2 * 30 * 12 * FRAME.width);
 
 pub(crate) fn atomic(c: &mut Criterion) {
     let field = Field::Typical;
+    let warped = OnceCell::new();
+    let warped = || warped.get_or_init(|| Warped::of(field));
+    let frame = OnceCell::new();
     let mut group = Kind::Atomic.group(c, "frame_store/spill/frame", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
     // Each write takes new files, whose disk space returns as the frame drops after it.
     group.bench_function(BenchmarkId::new("write", field.name()), |b| {
-        let warped = Warped::of(field);
+        let warped = warped();
         b.iter_batched(
             || warped.stats.clone(),
             |stats| warped.spill(stats),
@@ -42,9 +46,11 @@ pub(crate) fn atomic(c: &mut Criterion) {
             continue;
         }
         group.bench_function(BenchmarkId::new(variant, field.name()), |b| {
-            let warped = Warped::of(field);
-            let frame = warped.spill(warped.stats.clone());
-            let frames = slice::from_ref(&frame);
+            let frame: &StoredFrame = frame.get_or_init(|| {
+                let warped = warped();
+                warped.spill(warped.stats.clone())
+            });
+            let frames = slice::from_ref(frame);
             let mut copy = ChunkCopy::new(frames, CHUNK_ROWS * FRAME.width);
             let mut read = || {
                 for start in (0..FRAME.height).step_by(CHUNK_ROWS) {

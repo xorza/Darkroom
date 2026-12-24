@@ -4,7 +4,7 @@ use common::Buffer2;
 use imaginarium::PlanarImage;
 
 use crate::image_ops::ml::backend::*;
-use crate::internals::assertions::assert_close;
+use crate::internals::assertions::{assert_close, bits};
 use common::USize2;
 
 /// A plane whose every sample names its pixel and channel: `c/4 + (x + y·w)/(4·w·h)`, inside
@@ -263,12 +263,6 @@ fn a_band_blends_what_the_whole_frame_blended() {
         )
         .unwrap();
         for (c, expected) in expected.iter().enumerate() {
-            let bits = |plane: &[f32]| {
-                plane
-                    .iter()
-                    .map(|value| value.to_bits())
-                    .collect::<Vec<_>>()
-            };
             assert_eq!(
                 bits(in_place.channel(c).pixels()),
                 bits(expected),

@@ -185,7 +185,7 @@ fn inspect_pipeline_intermediates_rho_opiuchi() {
     let label_count = label_map.label_count();
     let labels_buf = Buffer2::new((width, height), label_map.labels());
     let labels_rgb = visual::labels_to_rgb(&labels_buf);
-    visual::save_rgb(&labels_rgb, &out("06_label_map"));
+    visual::save_image(labels_rgb, &out("06_label_map"));
     println!("Saved: 06_label_map ({label_count} components)");
     drop(mask);
 

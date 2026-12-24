@@ -1,6 +1,7 @@
 //! The noise estimators on whole frames, and the gain binning they share: a frame's samples
 //! binned one by one, then grouped and measured bin by bin.
 
+use std::cell::OnceCell;
 use std::hint::black_box;
 
 use common::Buffer2;
@@ -54,24 +55,28 @@ pub(crate) fn atomic(c: &mut Criterion) {
     });
     for side in SIDES {
         let size = USize2::new(side, side);
+        let plane = OnceCell::new();
+        let plane = || {
+            plane.get_or_init(|| Buffer2::new((side, side), fixture::sky(size.pixel_count(), 5)))
+        };
         group.throughput(Throughput::Elements(size.pixel_count() as u64));
         group.bench_function(BenchmarkId::new("mrs_estimate", side), |b| {
-            let plane = Buffer2::new((side, side), fixture::sky(size.pixel_count(), 5));
+            let plane = plane();
             b.iter(|| {
                 NoisePlane {
-                    samples: black_box(&plane),
+                    samples: black_box(plane),
                     excluded: |_| false,
                 }
                 .sigma()
             });
         });
         group.bench_function(BenchmarkId::new("mrs_estimate_split", side), |b| {
-            let plane = Buffer2::new((side, side), fixture::sky(size.pixel_count(), 5));
+            let plane = plane();
             let gains = vignette(size.pixel_count());
             let bins = GainBins::of(&mut gains.clone());
             b.iter(|| {
                 NoisePlane {
-                    samples: black_box(&plane),
+                    samples: black_box(plane),
                     excluded: |_| false,
                 }
                 .bg(Some(PixelGains {

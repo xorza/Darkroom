@@ -1536,7 +1536,6 @@ dependencies = [
  "criterion",
  "fits-well",
  "glam",
- "image",
  "imaginarium",
  "libraw",
  "nalgebra",

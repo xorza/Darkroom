@@ -1,6 +1,8 @@
 //! The decode of a raw buffer into normalized samples and flags: what a RAW load does past
 //! LibRaw's unpack.
 
+use std::cell::OnceCell;
+
 use common::bench::{Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};
 
@@ -29,11 +31,12 @@ const SATURATION: f64 = 16_000.0;
 
 pub(crate) fn atomic(c: &mut Criterion) {
     let field = Field::Typical;
+    let sensor = OnceCell::new();
     let mut group = Kind::Atomic.group(c, "io/raw/frame", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
     // The decode of the standard frame's RGGB light from its raw buffer, masked margins included.
     group.bench_function(BenchmarkId::new("decode/rggb", field.name()), |b| {
-        let sensor = RawSensor::of(field, FRAME);
+        let sensor: &RawSensor = sensor.get_or_init(|| RawSensor::of(field, FRAME));
         b.iter_with_large_drop(|| sensor.decode());
     });
 }

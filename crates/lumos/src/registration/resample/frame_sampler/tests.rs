@@ -9,6 +9,7 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
+use crate::internals::assertions::bits;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosOrder};
 use crate::registration::resample::cut_window::WindowScratch;
 use crate::registration::resample::flagged_sources::{FlagScratch, FlaggedSources, Validity};
@@ -572,7 +573,6 @@ fn every_tier_samples_to_portables_bits() {
             let reference = sample(IsaTier::portable(), &sampler, &poss);
             for tier in IsaTier::supported() {
                 let sampled = sample(tier, &sampler, &poss);
-                let bits = |values: &[f32]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
                 for (channel, expected) in sampled.channels.iter().zip(&reference.channels) {
                     assert_eq!(
                         bits(channel),

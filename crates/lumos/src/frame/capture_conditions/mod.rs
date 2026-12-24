@@ -204,4 +204,21 @@ impl CaptureConditions {
 }
 
 #[cfg(test)]
+pub(crate) mod internals {
+    use crate::frame::capture_conditions::{CaptureConditions, SensorSetting};
+
+    impl CaptureConditions {
+        /// The conditions of a frame that states this exposure and sensor temperature alone.
+        pub(crate) fn stating(exposure_time: Option<f64>, ccd_temp: Option<f64>) -> Self {
+            Self {
+                exposure_time,
+                ccd_temp,
+                camera_temp: None,
+                setting: SensorSetting::default(),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests;

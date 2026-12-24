@@ -3,6 +3,8 @@
 //! output is twice the frame's side, and Lanczos's the frame's own, the only scale it resamples
 //! at.
 
+use std::cell::OnceCell;
+
 use common::bench::{Kind, Scale};
 use criterion::{BenchmarkId, Criterion, Throughput};
 use glam::DVec2;
@@ -17,6 +19,7 @@ use crate::drizzle::deposit::Deposit;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
+use crate::image::linear_image::LinearImage;
 use crate::registration::bench::Pair;
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
@@ -95,13 +98,18 @@ impl Geometry {
 
 pub(crate) fn atomic(c: &mut Criterion) {
     let field = Field::Typical;
+    let image = OnceCell::new();
     let mut group = Kind::Atomic.group(c, "drizzle/accumulate/frame", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
-    for (kernel_name, sampling) in samplings() {
-        for geometry in GEOMETRIES {
+    for geometry in GEOMETRIES {
+        let frame = OnceCell::new();
+        for (kernel_name, sampling) in samplings() {
             let id = format!("{kernel_name}/{}", geometry.name());
             group.bench_function(BenchmarkId::new(id, field.name()), |b| {
-                let frame = DrizzleFrame::new(field.render(FRAME).image, geometry.warp());
+                let frame: &DrizzleFrame<LinearImage> = frame.get_or_init(|| {
+                    let image: &LinearImage = image.get_or_init(|| field.render(FRAME).image);
+                    DrizzleFrame::new(image.clone(), geometry.warp())
+                });
                 let deposit = Deposit::of(&frame.source);
                 let geometry = DrizzleGeometry::checked(
                     frame.source.desc(),
@@ -118,7 +126,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                     terms: &terms,
                     mask: None,
                 };
-                b.iter(|| drizzler.scatter(&frame, take, &mut sums));
+                b.iter(|| drizzler.scatter(frame, take, &mut sums));
             });
         }
     }

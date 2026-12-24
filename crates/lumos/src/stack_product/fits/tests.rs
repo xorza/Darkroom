@@ -18,6 +18,7 @@ use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin}
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::image::quality_map::QualityMap;
+use crate::internals::assertions::bits;
 use crate::internals::fits::{fits_refusal, rewrite_fits};
 use crate::io::fits::error::FitsRefusal;
 use crate::io::fits::lumos_extension::LumosExtension;
@@ -141,14 +142,6 @@ fn rgb_product() -> StackProduct {
             }),
         },
     }
-}
-
-fn bits(plane: &Buffer2<f32>) -> Vec<u32> {
-    plane
-        .pixels()
-        .iter()
-        .map(|sample| sample.to_bits())
-        .collect()
 }
 
 fn assert_map_eq(read: Option<&QualityMap>, written: Option<&QualityMap>, name: &str) {

@@ -25,6 +25,14 @@ pub(crate) mod synthetic;
 #[cfg(test)]
 pub(crate) mod visual;
 
+use crate::memory;
+
+/// The bytes of `available` a run plans to commit, as the pipeline computes it, for the memory
+/// budget's integration test.
+pub fn usable_memory(available: u64) -> u64 {
+    memory::usable(available)
+}
+
 /// The text of a caught panic's `&str` or `String` payload.
 #[cfg(test)]
 pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
