@@ -957,9 +957,10 @@ impl App {
     /// Run the previews' cones once a document opened or an edit changed what a run reads, in On
     /// Change. The refresh an earlier edit started stops first, so the last edit's is the one that
     /// finishes; a run the person asked for goes on, and the refresh waits behind it. The worker
-    /// tells the two apart, as the editor hears of a run only after it started.
+    /// tells the two apart, as the editor hears of a run only after it started. In Manual the run
+    /// stays owed, so turning Run on Change on shows what changed meanwhile.
     fn spend_run(&mut self) {
-        if !self.requests.take_run() || self.preferences.run_mode != RunMode::OnChange {
+        if self.preferences.run_mode != RunMode::OnChange || !self.requests.take_run() {
             return;
         }
         self.runtime.cancel_refresh();
@@ -1263,6 +1264,10 @@ impl App {
 
     pub(crate) const fn run_state(&self) -> &RunState {
         &self.run_state
+    }
+
+    pub(crate) const fn runs_asked(&self) -> u64 {
+        self.runtime.runs_asked()
     }
 
     pub(crate) const fn library(&self) -> &Library {

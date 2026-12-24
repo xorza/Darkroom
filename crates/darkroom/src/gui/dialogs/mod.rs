@@ -189,6 +189,14 @@ impl Dialogs {
         self.queued.push_back(answer);
     }
 
+    /// Drop the answers no dialog took; how many there were. One left queued would answer a later
+    /// dialog, the person's own included, with no prompt before a save over its path.
+    pub(crate) fn drop_unanswered(&mut self) -> usize {
+        let count = self.queued.len();
+        self.queued.clear();
+        count
+    }
+
     /// A project file to open, the picker starting beside `start`.
     pub(crate) fn project_open_path(&mut self, start: Option<&Path>) -> Option<PathBuf> {
         self.path("open a project", || pick_project_open_path(start))

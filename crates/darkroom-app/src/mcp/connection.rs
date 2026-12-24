@@ -226,10 +226,12 @@ impl Drop for Permit {
 
 impl Pending {
     /// Answer with what `work` makes, which does not run for a request cancelled before it, and is
-    /// dropped for one cancelled while it runs.
-    fn answer(self, work: impl FnOnce() -> Body) {
+    /// dropped for one cancelled while it runs. `work` is told what says whether its answer is
+    /// given up, by a cancel or by the server's end.
+    fn answer(self, work: impl FnOnce(&dyn Fn() -> bool) -> Body) {
         let Self { id, permit } = self;
-        let body = permit.0.is_wanted(&id).then(work);
+        let given_up = || !permit.0.is_wanted(&id);
+        let body = (!given_up()).then(|| work(&given_up));
         if permit.0.release(&id)
             && let Some(body) = body
         {
@@ -282,12 +284,12 @@ fn read(mut input: impl BufRead, unanswered: &Arc<Unanswered>, tasks: &Tasks) ->
         }
         let pending = Pending { id, permit };
         match protocol.step(&method, params) {
-            Step::Answer(body) => pending.answer(|| body),
+            Step::Answer(body) => pending.answer(|_| body),
             Step::Call { generation, job } => {
                 let posted = tasks.post(move |session| {
-                    pending.answer(|| Body::Tool {
+                    pending.answer(|given_up| Body::Tool {
                         generation,
-                        answer: session.run(job),
+                        answer: session.run(job, given_up),
                     });
                 });
                 if posted.is_err() {
@@ -399,14 +401,16 @@ mod tests {
         let [before, during] = cancelled;
         unanswered.cancel(&RequestId::Number(2));
         assert_eq!(unanswered.take(&RequestId::Number(2)), Taken::InFlight);
-        before.answer(|| panic!("a cancelled request does not run"));
-        during.answer(|| {
+        before.answer(|_| panic!("a cancelled request does not run"));
+        during.answer(|given_up| {
+            assert!(!given_up());
             unanswered.cancel(&RequestId::Number(3));
+            assert!(given_up());
             assert_eq!(unanswered.take(&RequestId::Number(3)), Taken::InFlight);
             body()
         });
         assert_eq!(free(), UNANSWERED_MAX - 1, "the dropped answers' places");
-        answered.answer(body);
+        answered.answer(|_| body());
         assert_eq!(free(), UNANSWERED_MAX - 1, "the answer is not written yet");
         let Ok(Outgoing::Answer { response, permit }) = answers.try_recv() else {
             panic!("the first request is answered");
@@ -419,8 +423,13 @@ mod tests {
             assert_eq!(unanswered.take(&RequestId::Number(id)), Taken::Yes);
         }
 
-        unanswered.close();
-        assert_eq!(unanswered.take(&RequestId::Number(4)), Taken::Ended);
+        pending(4).answer(|given_up| {
+            assert!(!given_up());
+            unanswered.close();
+            assert!(given_up(), "no one waits once the server ended");
+            body()
+        });
+        assert_eq!(unanswered.take(&RequestId::Number(5)), Taken::Ended);
         assert!(matches!(answers.try_recv(), Ok(Outgoing::End)));
     }
 }

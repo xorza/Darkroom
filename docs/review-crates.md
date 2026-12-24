@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 11 batches, 175 items
+- [Part 2: Plan](#part-2-plan): 11 batches, 164 items
 
 # Part 1: Proposal
 
@@ -2027,79 +2027,12 @@ Each item whose shape differs from its target, and why.
   nothing.
 - **DND4.** One test holds the second pass a resize takes, on the canvas; an image viewer's fit reads
   its size in the same pass and gets no test of its own.
+- **DAP-1:** after an open the folder the opened document is in stays, whatever opened it, as an open in place may name the open copy's own document; and no copy is made for an editor that answers nothing.
+- **DAP-8:** `RunCounts::of(&App)` in `driver/run_watch.rs` reads the counts, in place of `App::run_counts`, so the GUI does not import the driver; the launch counts from zero, as its document's run is one to wait for.
 
 ## Batch 11: The driver, the MCP server and the packages
 
 Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `AGENTS.md`, `core/io`, `core/runtime_host`, `driver`, `gui/app`, `gui/dialogs`; `darkroom-app`: `build.rs`, `mcp`, `packaging/linux`, `packaging/macos`; `scenarium`: `decl/value_domain`.
-
-- [ ] **DAP-1: A second `darkroom_open` with `copy` deletes the open copy's folder before the new project is known to open.** *bug, data loss*
-  - **Where:** crates/darkroom/src/driver/mod.rs:145-166, :270-302
-  - **Defect:** `copy_project` clears `<session>/project` (mod.rs:296-299) before `reopen`; `App::open_driven` can still refuse (gui/app/mod.rs:1051-1069), against tool.rs's "leaves the open document as it was". Own-path case: the file names are read, the folder is deleted, `files.copy` fails with NotFound. The originals are never touched. Removing the new folder on every `Err` would be wrong too: `reopen` also fails when the settle after a successful open fails (Hidden, Unsettled), and palantir's query "given up on never runs later, unless it had begun" (remote/mod.rs:158), so after `NoFrame` or `NativeDialog` the new project may be open.
-  - **Who meets it:** an agent that opens a second copy while the first has unsaved edits (window), or whose second project does not load, or that reopens the copy by its own path (`state.document`)
-  - **Target:** a folder a copy, removed only on a definite answer of the app.
-    (Declared in the proposal.)
-    `reopen` matches on `self.backend.open(document)` alone, before the settle: `Ok` removes every folder in `copied` and keeps the new one (an in-place open and a new document remove the last copy too); `Err(NotOpened | Unsaved)` removes the new folder; any other error keeps both. A removal that fails logs a warning and stays for the session directory's end, as the open itself succeeded. Then the settle.
-    Tests, extending `a_copied_session_leaves_the_source_alone`: open A as a copy; write B with the text `(`; open B as a copy → `NotOpened`, `state.document` is still A's copy, its bytes are unchanged, and `session_dir` holds one `project-*` folder; open A's copy by its own path with `Copy` → Ok, and one `project-*` folder is left; `new_document` → none.
-  - **Needs:** lands with DAP-21 (`Backend::open`'s result) and DAP-18 (`ProjectFiles::of`)
-
-- [ ] **DAP-18: The copy walks the whole folder before it can say the folder is too large.** *io, cost*
-  - **Where:** crates/darkroom/src/driver/mod.rs:39-41, :288-295, :314-340; crates/darkroom/src/driver/error.rs:64-73; tests.rs:474-490
-  - **Defect:** `ProjectFiles::of` has no bound; `fs::metadata` follows links, so a dangling one is NotFound.
-  - **Who meets it:** an agent that asks `copy` for a project saved in a home or downloads folder: every file below is read twice for its metadata, and the first dangling link ends the walk with an error that names neither limit nor way out
-  - **Target:** (Declared in the proposal.)
-    A link to nothing is skipped: the document cannot read through it either. Tests: the sparse filler gives `FolderTooLarge` with that limit; `ProjectFiles::of` on three empty files with `entries: 2` refuses and with 3 holds them; a dangling link beside the document copies and is absent from the copy.
-  - **Needs:** with DAP-1
-
-- [ ] **DAP-21: In the window, an open reads the run count one event after it opened.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/driver/mod.rs:161-166; backend.rs:109-115; window_backend.rs:92-98; offscreen.rs:138-151
-  - **Defect:** `backend.open` and `backend.read` are two queued events. An open asks its run in a frame (`owe_run`, spent in `App::record`), so counts read inside the open's own closure come before it.
-  - **Who meets it:** latent: a window under load, where two frames and a short run fit between two events; `wait_run` then waits its whole timeout for a run that is over
-  - **Target:** `pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<RunCounts, DriverError>` on `Backend` and both backends, `app.run_counts()` read in the closure that opened; `reopen` sets `self.runs = RunWatch::new(counts)`. No test of its own: offscreen has no gap, and `an_edit_runs_the_previews_on_change_and_nothing_in_manual` holds that an open's run is waited for.
-  - **Needs:** with DAP-1 and DAP-8
-
-- [ ] **DAP-7: `darkroom_wait_run` cannot be cancelled, outlives its client, and a huge timeout panics the session.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/driver/mod.rs:225-246; crates/darkroom-app/src/mcp/tool.rs:166-205, :245-255; connection.rs:229-241, :289-296; session_thread.rs:28-30, :84-90, :195; params.rs:84-88
-  - **Defect:** `cancel` only marks the id, read before the work and after it. `SessionThread::drop` posts `Stop` behind the running job and joins. `try_from_secs_f32` takes up to u64 seconds and `Instant + Duration` panics past i64.
-  - **Who meets it:** any agent that cancels a long wait or leaves during one; `timeout_s: 1e19` on Linux and macOS
-  - **Target:** (Declared in the proposal.)
-    The loop reads `given_up` first in each turn. `timeout_s` outside 0 to 3600, NaN included, is a tool error that names the range, and the schema doc states it.
-    Tests: driver: `ctrl+r`, `wait_run(30 s, &|| true)` → `GivenUp`, then `wait_run(30 s, &|| false)` → Ok; connection.rs's cancel test reads `given_up` false, cancels, reads true, and true after `close`; tests.rs: `timeout_s` of `1e19`, `-1` and `3601` are errors that name 3600, and `darkroom_state` still answers.
-  - **Needs:** with DAP-8 (same loop)
-
-- [ ] **DAP-8: Waiting for a run that already ended, or that nobody started, takes the whole timeout and then says the run did not finish.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/driver/mod.rs:90-91, :161-176, :225-246; error.rs:45-50; crates/darkroom/src/core/runtime_host/mod.rs:188-240, :323-329; crates/darkroom/src/driver/tests.rs:1274-1277
-  - **Defect:** `act` moves `runs_before` up whether or not it starts a run. An early end at `asked == ended + superseded` cannot work: run_state/mod.rs:204-207 says the worker merges a batch's run commands into one run, and a cancel voids posted runs with no report (mailbox/mod.rs `void_runs`). Counting asks only to tell which act asked is sound.
-  - **Who meets it:** any agent that runs, looks, clicks, then waits; or that waits after an edit in Manual or an open with no preview: 60 s, then a false report of a hang
-  - **Target:** keep the mark of the last act that asked for a run, not of the last act.
-    (Declared in the proposal.)
-    `act` notes the counts as it begins; `wait_run` settles, notes, and with `awaited == None` returns `DriverError::NoRun` at once: "no run was started since the last wait; start one in a darkroom_act, as with ctrl+r". Else it waits for `ended_since(awaited)`, and an Ok clears `awaited`; a timeout or a give-up keeps it. `RunTimeout` reads "no run ended within {seconds} s; darkroom_state says what runs". The answer no longer depends on whether a run ended before or after the next act.
-    Tests: `RunWatch` as a table (no ask → None; ask in act 1, act 2 asks nothing → act 1's mark; asks in both → act 2's); `an_edit_runs_the_previews_on_change_and_nothing_in_manual` ends in `NoRun`, with no real wait; run, let it end, hover in a second act, `wait_run` → Ok, a second `wait_run` → `NoRun`.
-    Left as it is: in On Change an edit cancels a run and asks another, and a frame between the two reads as ended and idle, so a wait can return one run early.
-  - **Needs:** with DAP-7 and DAP-21. XTE6 reads its answer
-
-- [ ] **DAS10: Turning Run on Change on leaves the edits made in Manual unrun.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/app/mod.rs:769-772
-  - **Defect:** `!self.requests.take_run() || mode != OnChange` spends the debt before it reads the mode. `run_mode.rs`: "A change shows by itself."
-  - **Who meets it:** any person who edits in Manual, or launches in it, then turns Run on Change on: the previews stay old until one more edit
-  - **Target:** `if self.preferences.run_mode != RunMode::OnChange || !self.requests.take_run() { return; }`. The debt stands through Manual and is spent on the frame the mode turns; a Run between costs one more run, served from cache. Test: XTE6's, continued: turn Run on Change on, `wait_run`, `Spare` reads `Executed` and `Shown` `Cached`.
-  - **Needs:** test with XTE6
-
-- [ ] **XTE6: The slowest darkroom test proves "nothing ran" by waiting half a second.** *test, cost*
-  - **Where:** crates/darkroom/src/driver/tests.rs:1259-1277
-  - **Defect:** a wrong run that reports after 500 ms passes. The delete's run dropped `Spare`'s status (`replace_results`, `drop_empty_nodes`), so after the undo it has none, and a status there can come only from a run the undo started.
-  - **Who meets it:** every run of the gate: 0.56 s of the crate's 0.94 s
-  - **Target:** no wait at all. DAP-8 counts the runs asked for, so after `ctrl+z` a `wait_run` answers `DriverError::NoRun` at once, and a run the undo asked for would make it wait and return Ok. The rows then read as today. Then DAS10's step: turn Run on Change on, `wait_run`: `Spare Executed`, `Shown Cached`.
-  - **Needs:** last step with DAS10
-
-- [ ] **DAP-3: An answer no dialog took stays queued, and a later dialog, the person's own included, takes it silently.** *bug, data loss*
-  - **Where:** crates/darkroom/src/gui/dialogs/mod.rs:155-157; crates/darkroom/src/driver/mod.rs:96-103, :170-192, :259-264; crates/darkroom-app/src/mcp/params.rs:131-132; crates/darkroom/AGENTS.md ("A dialog takes a queued answer")
-  - **Defect:** `queue` pushes, only an ask pops (dialogs/mod.rs:185, :227, :236), nothing clears. `save_as` skips `unconfirmed_target` for a queued answer. No test or doc queues an answer in one act for the next.
-  - **Who meets it:** `darkroom --mcp` with a window: an act that queues an answer and fails before its dialog opens; the person's next Save As writes over that path with no prompt
-  - **Target:** an answer lives for the act that queued it.
-    (Declared in the proposal.)
-    `Driver::act` runs it through `with_app` as the batch ends, on success and on failure, only when the batch holds an `Action::Answer` (a query asks the window for a frame). On the failure path its own error is dropped: `NativeDialog` means a native dialog opened, which happens only with the queue empty, and `WindowClosed` means the app is gone. Param doc: "The answer the next file dialog this act opens gets". AGENTS.md: "for the act that queued it".
-    Tests: `act([Answer(p), click(text "missing")])` fails at `ran: 1`, then `act([key("ctrl+o")])` logs "a dialog asked to open a project, and no queued answer was left"; `act([Answer(p)])` reports `unused_answers == 1`; a Save As that takes its answer reports 0.
-  - **Needs:** the log half of the test goes in XTE9's test
 
 - [ ] **DAP-4: With `--mcp` and a window, a session that does not start, or that panics, leaves the client waiting with no answer.** *bug, wrong behavior*
   - **Where:** crates/darkroom-app/src/mcp/mod.rs:63-91; connection.rs:62-92; session_thread.rs:77-82, :126-157, :192-236; crates/darkroom/src/driver/mod.rs:121-136; crates/darkroom/src/driver/window_backend.rs:38-42; crates/darkroom/AGENTS.md ("The process is the session")
@@ -2167,12 +2100,6 @@ Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `
   - **Who meets it:** `darkroom --mcp` with a window: a `darkroom_state` that fails while a native dialog or a busy thread holds it loses the warnings that say why
   - **Target:** `State::of(app, ui, detail, nodes)` sets `log: Vec::new()`; `Driver::state` reads, then `state.log = self.log.drain()`. `act`'s argument and its comment go. No test: the failure needs a window, and the order is one line.
 
-- [ ] **DAP-17: A quit editor can be launched again only by its own test, and the error advises it.** *dead*
-  - **Where:** crates/darkroom/src/driver/offscreen.rs:63, :138-151, :190-199; mod.rs:159-160; error.rs:22-26; tests.rs:1280-1352
-  - **Defect:** darkroom-app is `Driver`'s only user; a quit surfaces from `act` alone, and AGENTS.md says a quit ends the server. The window's backend has no such branch.
-  - **Who meets it:** no shipped caller: `tool::act` turns `DriverError::Quit` into `session.quit()`, which drops the driver
-  - **Target:** `Offscreen::open` starts with `self.running()?`; `launch` folds into `Offscreen::new`; the message ends at "and the session ended"; the docs lose the relaunch. `a_quit_ends_the_session` asserts that an open after the quit is `DriverError::Quit`; its discard check moves to a fresh driver in the same test.
-
 - [ ] **DAP-19: Nothing tests how a call's JSON becomes an action, nor `darkroom_wait_run` through the server.** *test*
   - **Where:** crates/darkroom-app/src/mcp/params.rs:223-344; crates/darkroom-app/src/mcp/tests.rs
   - **Defect:** tests.rs plays `hover`, `click` (node, screen, nth), `key`, a bad pinch and `lose_device`; the driver's tests build `Action` by hand. `Action`, `Locator` and `Region` derive `PartialEq`.
@@ -2237,18 +2164,6 @@ Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `
   - **Defect:** the source is deleted at :79, so without the refusal the read of it fails. The hand-written RON is right today (all seven fields, `min:3,max:Some(3)` empty by `min < max`), and any rename makes it fail for another reason. The doc's "input with no domain stated" is stale: `domain` has no `serde(default)`, so such an input is refused, not "of no domain".
   - **Who meets it:** latent: the gate would not see `BundleInPlainText` dropped
   - **Target:** `matches!(save_bundling(&document, &library, &plain, &bundle), Err(DocumentSaveError::BundleInPlainText { path }) if path == plain)`, before the source is removed. In value_domain, one loop over a Float input spanning 0 to 1 and an Int input spanning 3 to 4, each serialized, its max replaced by its min (`max:Some(1.0)` → `max:Some(0.0)`, `max:Some(4)` → `max:Some(3)`), the text checked to differ, the original to round-trip and the edit to be refused with `SpanError::Empty`'s text in the message. The doc drops the no-domain half.
-
-- [ ] **XTE9: The one test that reads the driver's log can still lose its line to another test thread.** *test*
-  - **Where:** crates/darkroom/src/driver/tests.rs:497-530
-  - **Defect:** read in tracing-core 0.1.37's callsite.rs: with one dispatcher registered, `Rebuilder::JustOne` asks the registering thread's own default, so a thread with none that hits the dialog's callsite first caches "never" for all. The rebuild helps only for callsites registered before it; one registered between it and the action still loses the line. dialogs/tests.rs hits the same callsite.
-  - **Who meets it:** a rare red gate
-  - **Target:** the body runs in `common::internals::alone::alone`, and the rebuild, its comment and the `callsite` import go. The doc says why: the log needs a process with no other thread's subscriber. It also takes DAP-3's log check. Cost: one child process.
-
-- [ ] **XTE10: Two palette tests share one body, and the first is named for a click it never makes.** *dup*
-  - **Where:** crates/darkroom/src/driver/tests.rs:274-335
-  - **Defect:** the bodies differ in the text, the keys and the expected name; the first presses Enter.
-  - **Who meets it:** a reader of the tests
-  - **Target:** `the_new_node_palette_adds_the_match_enter_lands_on` over `[("Convert", &["enter"][..], CONVERT), ("con", &["down", "down", "up", "enter"][..], "Concat")]`, a fresh open per row, each asserting `[BRIGHTNESS, added]`; both docs' facts kept.
 
 ## Batch 12: Image nodes, codecs and vector ops
 

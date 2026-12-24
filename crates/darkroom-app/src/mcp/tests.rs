@@ -176,7 +176,11 @@ fn run(
     let (answer, answered) = mpsc::channel();
     session
         .tasks()
-        .post(move |session| answer.send(session.run(Job::new(job))).unwrap())
+        .post(move |session| {
+            answer
+                .send(session.run(Job::new(|session, _| job(session)), &|| false))
+                .unwrap();
+        })
         .unwrap();
     answered
 }
@@ -353,6 +357,13 @@ fn an_opened_project_is_driven_through_the_tools() {
     ] {
         let message = client.call_error("darkroom_act", &json!({ "actions": [clear, bad] }));
         assert!(message.starts_with(why), "{message}");
+    }
+    for seconds in [1e19, -1.0, 3601.0] {
+        let message = client.call_error("darkroom_wait_run", &json!({ "timeout_s": seconds }));
+        assert!(
+            message.ends_with("; give a number of seconds from 0 to 3600"),
+            "{message}"
+        );
     }
     let kept = client.call_json("darkroom_state", &json!({}));
     assert_eq!(kept["graphs"][0]["selection"], json!([BRIGHTNESS]));

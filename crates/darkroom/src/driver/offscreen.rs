@@ -13,6 +13,7 @@ use palantir::{
 use crate::core::io::preferences::preferences_store::PreferencesStore;
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
+use crate::driver::run_watch::RunCounts;
 use crate::driver::{BACKGROUND_WAIT, DisplayKind, SETTLE_FRAMES, SessionConfig};
 use crate::gui::app::{App, LaunchInputs, UnsavedEdits};
 use crate::gui::dialogs::{DialogFallback, Dialogs};
@@ -57,7 +58,15 @@ impl Offscreen {
                 .depth(depth)
                 .build(),
         );
-        let app = launch(harness.ui_mut());
+        let app = App::new(
+            harness.ui_mut(),
+            LaunchInputs {
+                preferences: PreferencesStore::Memory.open(),
+                document: None,
+                recovery: None,
+                dialogs: Dialogs::new(DialogFallback::Refuse),
+            },
+        );
         Ok(Self {
             app,
             display: config.display,
@@ -119,15 +128,11 @@ impl Offscreen {
     /// Refuse to go on once the editor asked to quit, as File ▸ Quit and Ctrl+Q do: its window
     /// closes then.
     pub(crate) fn running(&self) -> Result<(), DriverError> {
-        if self.quit() {
+        if self.app.quit_flag().is_raised() {
             Err(DriverError::Quit)
         } else {
             Ok(())
         }
-    }
-
-    fn quit(&self) -> bool {
-        self.app.quit_flag().is_raised()
     }
 
     pub(crate) fn wake_pending(&self) -> bool {
@@ -139,17 +144,14 @@ impl Offscreen {
     }
 
     /// Open the absolute `document`, or a new document for none, in place of the open one, as the
-    /// window's open does but discarding unsaved edits, which only the driver made. An editor that
-    /// quit launches again first.
-    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<(), DriverError> {
-        if self.quit() {
-            self.app = launch(self.harness.ui_mut());
-        }
+    /// window's open does but discarding unsaved edits, which only the driver made.
+    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<RunCounts, DriverError> {
+        self.running()?;
         match document {
             Some(document) => self.app.open_driven(&document, UnsavedEdits::Discard)?,
             None => self.app.new_driven(UnsavedEdits::Discard)?,
         }
-        Ok(())
+        Ok(RunCounts::of(&self.app))
     }
 
     /// palantir's settle: frames until one asks no repaint, no screenshot is on its way back, no
@@ -179,18 +181,6 @@ fn open_gpu(display: DisplayKind, size: UVec2) -> Result<Option<Gpu>, DriverErro
     };
     check_window(size, gpu.max_texture_dimension().get())?;
     Ok(Some(gpu))
-}
-
-fn launch(ui: &mut Ui) -> App {
-    App::new(
-        ui,
-        LaunchInputs {
-            preferences: PreferencesStore::Memory.open(),
-            document: None,
-            recovery: None,
-            dialogs: Dialogs::new(DialogFallback::Refuse),
-        },
-    )
 }
 
 #[cfg(test)]

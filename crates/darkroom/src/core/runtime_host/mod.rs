@@ -41,6 +41,9 @@ pub(crate) struct RuntimeHost {
     allocatable_at_launch: u64,
     /// Long-lived so the lowering scratch is reused across compiles.
     compiler: Compiler,
+    /// The runs asked of the worker. Only grows, so a reader that noted it knows when one was
+    /// asked for after.
+    runs_asked: u64,
 }
 
 /// A disk-store root, and whether it was prepared with its `.gitignore`: done once per root, and
@@ -104,6 +107,7 @@ impl RuntimeHost {
             disk_backed: false,
             allocatable_at_launch: SystemMemory::available(),
             compiler: Compiler::default(),
+            runs_asked: 0,
         };
         // Memory-only until a document has a path; `set_document_cache` repoints the root.
         host.sync_worker_disk_store();
@@ -223,7 +227,7 @@ impl RuntimeHost {
     /// run below.
     pub(crate) fn run_once(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
         let RunProgram { compiled, unshown } = self.compile_for_run(document, shown);
-        self.dispatch(|worker| {
+        self.ask_run(|worker| {
             worker.install_for_run(compiled, unshown)?;
             worker.run_sinks()
         });
@@ -240,7 +244,7 @@ impl RuntimeHost {
         if seeds.is_empty() {
             return;
         }
-        self.dispatch(|worker| {
+        self.ask_run(|worker| {
             worker.install_for_run(compiled, unshown)?;
             worker.refresh_nodes(seeds)
         });
@@ -260,7 +264,7 @@ impl RuntimeHost {
         if !compiled.contains(program_id) {
             return Err(NoCompiledWork);
         }
-        self.dispatch(|worker| {
+        self.ask_run(|worker| {
             worker.install_for_run(compiled, unshown)?;
             worker.run_nodes([program_id])
         });
@@ -357,7 +361,7 @@ impl RuntimeHost {
         shown: impl Fn(ProgramId) -> bool,
     ) {
         let RunProgram { compiled, unshown } = self.compile_for_run(document, shown);
-        self.dispatch(|worker| {
+        self.ask_run(|worker| {
             worker.install_for_run(compiled, unshown)?;
             worker.start_event_loop()
         });
@@ -365,6 +369,16 @@ impl RuntimeHost {
 
     pub(crate) fn stop_event_loop(&self) {
         self.dispatch(WorkerBridge::stop_event_loop);
+    }
+
+    pub(crate) const fn runs_asked(&self) -> u64 {
+        self.runs_asked
+    }
+
+    /// [`Self::dispatch`] of `commands` that ask for a run.
+    fn ask_run(&mut self, commands: impl FnOnce(&WorkerBridge) -> Result<(), WorkerExited>) {
+        self.runs_asked += 1;
+        self.dispatch(commands);
     }
 
     /// Send a batch of worker commands. A send only fails once the worker task is gone, and the

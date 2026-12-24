@@ -59,8 +59,9 @@ desktop for an agent or a test.
 - **A driven session leaves the preferences file alone**: it starts on the defaults and keeps its
   changes in memory, so a test neither reads the person's settings nor writes them. Refused:
   reading the file, which makes two runs of one test differ by machine.
-- **A dialog takes a queued answer, else asks the person**, and headless refuses. Refused: every
-  dialog scripted under `--mcp`, which cancels the person's own.
+- **A dialog takes a queued answer, else asks the person**, and headless refuses. An answer lives
+  for the act that queued it. Refused: every dialog scripted under `--mcp`, which cancels the
+  person's own; an answer that waits for a later act, which the person's own dialog would take.
 - **A screenshot is product API**, the request View ▸ Copy View as Image makes. Refused: a
   test-only readback.
 - **A lost device is replaced offscreen too**, through the call the start made, so an agent sees

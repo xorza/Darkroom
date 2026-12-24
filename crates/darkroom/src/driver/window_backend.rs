@@ -8,6 +8,7 @@ use palantir::{AgentWindow, InspectedWidget, Remote, Ui};
 
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
+use crate::driver::run_watch::RunCounts;
 use crate::driver::window_link::WindowLink;
 use crate::gui::MAIN_WINDOW;
 use crate::gui::app::{App, UnsavedEdits};
@@ -88,11 +89,15 @@ impl WindowBackend {
     }
 
     /// Open `document` in the window, or a new document for none, as File ▸ Open and File ▸ New
-    /// do, refusing to discard unsaved edits.
-    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<(), DriverError> {
-        let opened = self.with_app(move |app, _| match &document {
-            Some(document) => app.open_driven(document, UnsavedEdits::Refuse),
-            None => app.new_driven(UnsavedEdits::Refuse),
+    /// do, refusing to discard unsaved edits. The counts are read where it opens, as the window
+    /// runs frames between two queries.
+    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<RunCounts, DriverError> {
+        let opened = self.with_app(move |app, _| {
+            match &document {
+                Some(document) => app.open_driven(document, UnsavedEdits::Refuse),
+                None => app.new_driven(UnsavedEdits::Refuse),
+            }
+            .map(|()| RunCounts::of(app))
         })?;
         Ok(opened?)
     }

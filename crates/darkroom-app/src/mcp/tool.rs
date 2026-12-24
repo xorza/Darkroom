@@ -18,8 +18,8 @@ use serde_json::{Map, Value};
 
 use crate::mcp::content::Content;
 use crate::mcp::params::{
-    ActParams, MAX_SIDE, OpenParams, RUN_TIMEOUT_S, ShotParams, StateParams, UI_LIMIT, UiParams,
-    WaitRunParams,
+    ActParams, MAX_SIDE, OpenParams, RUN_TIMEOUT_S, RUN_TIMEOUT_S_MAX, ShotParams, StateParams,
+    UI_LIMIT, UiParams, WaitRunParams,
 };
 use crate::mcp::session_thread::{Job, Session, ToolError};
 
@@ -100,7 +100,8 @@ impl Tool {
         pinches, key chords, typed text, the answers file dialogs take, and a GPU device loss, \
         \"lose_device\", to see the editor recover. The editor settles \
         after each action; the first that fails stops the rest, and one that quits the editor \
-        ends the session and the server. Name each place with a locator: \
+        ends the session and the server. An answer is for a dialog of the same call: one no dialog \
+        took is dropped and counted in unused_answers. Name each place with a locator: \
         node, header, port, text, world, screen, offset or nth. Answers with the selection, the \
         dirty flag and the focus, and with a shot when one is asked. Example: {\"actions\": \
         [{\"click\": {\"at\": {\"node\": \"Blur\"}}}, {\"drag\": {\"from\": {\"port\": {\"node\": \
@@ -124,9 +125,10 @@ impl Tool {
         costs fewer tokens. Example: {\"region\": {\"node\": \"Blur\"}, \"max_side\": 800}",
             ),
             Self::WaitRun => Cow::Borrowed(
-                "Wait until a run the last darkroom_act or darkroom_open started on the \
-        editor's worker finishes and the editor settles, for at most timeout_s seconds, 60 by \
-        default. An open runs the previews in Run on Change; else start the run in a \
+                "Wait until the run a darkroom_act or darkroom_open started last on the \
+        editor's worker has finished and the editor settles, for at most timeout_s seconds, 60 by \
+        default; a run that finished already answers at once, and with none started since the last \
+        wait the answer is an error that says so. An open runs the previews in Run on Change; else start the run in a \
         darkroom_act, as with the toolbar's run button, a node's run chip or ctrl+r. \
         Example: {\"timeout_s\": 120}",
             ),
@@ -149,19 +151,19 @@ impl Tool {
         Ok(match self {
             Self::Act => {
                 let params = ActParams::deserialize(arguments)?;
-                Job::new(|session| act(session, params))
+                Job::new(|session, _| act(session, params))
             }
             Self::Open => {
                 let params = OpenParams::deserialize(arguments)?;
-                Job::new(move |session| open(session, &params))
+                Job::new(move |session, _| open(session, &params))
             }
             Self::Shot => {
                 let params = ShotParams::deserialize(arguments)?;
-                Job::new(|session| shot(session.driver()?, params))
+                Job::new(|session, _| shot(session.driver()?, params))
             }
             Self::State => {
                 let params = StateParams::deserialize(arguments)?;
-                Job::new(move |session| {
+                Job::new(move |session, _| {
                     let state = session
                         .driver()?
                         .state(params.detail.into(), params.nodes.as_deref())?;
@@ -170,7 +172,7 @@ impl Tool {
             }
             Self::Ui => {
                 let params = UiParams::deserialize(arguments)?;
-                Job::new(move |session| {
+                Job::new(move |session, _| {
                     let limit = params.limit.unwrap_or(UI_LIMIT);
                     let ui = session.driver()?.ui(params.filter.as_deref(), limit)?;
                     Ok(vec![json(&ui)?])
@@ -178,7 +180,7 @@ impl Tool {
             }
             Self::WaitRun => {
                 let params = WaitRunParams::deserialize(arguments)?;
-                Job::new(move |session| wait_run(session, &params))
+                Job::new(move |session, given_up| wait_run(session, &params, given_up))
             }
         })
     }
@@ -242,15 +244,19 @@ fn act(session: &mut Session, params: ActParams) -> Result<Vec<Content>, ToolErr
     Ok(content)
 }
 
-fn wait_run(session: &mut Session, params: &WaitRunParams) -> Result<Vec<Content>, ToolError> {
+fn wait_run(
+    session: &mut Session,
+    params: &WaitRunParams,
+    given_up: &dyn Fn() -> bool,
+) -> Result<Vec<Content>, ToolError> {
     let seconds = params.timeout_s.unwrap_or(RUN_TIMEOUT_S);
-    let timeout = Duration::try_from_secs_f32(seconds).map_err(|_| {
-        ToolError(format!(
-            "timeout_s is {seconds}; give a number of seconds from 0"
-        ))
-    })?;
+    if !(0.0..=RUN_TIMEOUT_S_MAX).contains(&seconds) {
+        return Err(ToolError(format!(
+            "timeout_s is {seconds}; give a number of seconds from 0 to {RUN_TIMEOUT_S_MAX}"
+        )));
+    }
     let driver = session.driver()?;
-    driver.wait_run(timeout)?;
+    driver.wait_run(Duration::from_secs_f32(seconds), given_up)?;
     Ok(vec![json(&driver.state(Detail::Concise, None)?)?])
 }
 

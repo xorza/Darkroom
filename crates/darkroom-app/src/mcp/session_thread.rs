@@ -24,7 +24,8 @@ static PANICS: OnceLock<Mutex<HashMap<ThreadId, Option<String>>>> = OnceLock::ne
 
 pub(crate) struct Job(Box<RunJob>);
 
-type RunJob = dyn FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send;
+/// A call's work, on the session and on what tells whether its client still waits.
+type RunJob = dyn FnOnce(&mut Session, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError> + Send;
 
 /// The thread that owns the editor; the server hands it tasks in turn. The editor's types hold
 /// `Rc`s and a GPU device, so they never leave the thread they are made on.
@@ -78,7 +79,9 @@ pub(crate) struct ToolError(pub(crate) String);
 
 impl Job {
     pub(crate) fn new(
-        run: impl FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send + 'static,
+        run: impl FnOnce(&mut Session, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError>
+        + Send
+        + 'static,
     ) -> Self {
         Self(Box::new(run))
     }
@@ -191,9 +194,10 @@ fn run(tasks: &Receiver<Posted>, mut session: Session) {
 }
 
 impl Session {
-    /// Run `job` inside the panic edge: a panic is the call's answer and the session's end.
-    pub(crate) fn run(&mut self, job: Job) -> ToolAnswer {
-        match panic::catch_unwind(AssertUnwindSafe(|| job.0(self))) {
+    /// Run `job` inside the panic edge: a panic is the call's answer and the session's end. A long
+    /// job stops once `given_up` answers that no one waits for it.
+    pub(crate) fn run(&mut self, job: Job, given_up: &dyn Fn() -> bool) -> ToolAnswer {
+        match panic::catch_unwind(AssertUnwindSafe(|| job.0(self, given_up))) {
             Ok(Ok(content)) => ToolAnswer {
                 content,
                 is_error: false,

@@ -22,6 +22,8 @@ use serde::Deserialize;
 pub(crate) const MAX_SIDE: u32 = 1280;
 pub(crate) const UI_LIMIT: usize = 50;
 pub(crate) const RUN_TIMEOUT_S: f32 = 60.0;
+/// An hour, past any run an agent waits for in one call.
+pub(crate) const RUN_TIMEOUT_S_MAX: f32 = 3600.0;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct OpenParams {
@@ -83,7 +85,7 @@ pub(crate) struct ShotParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct WaitRunParams {
-    /// Seconds to wait for the run, 60 by default.
+    /// Seconds to wait for the run, from 0 to 3600, 60 by default.
     pub(crate) timeout_s: Option<f32>,
 }
 
@@ -132,7 +134,8 @@ pub(crate) enum ActionParam {
     Key(String),
     /// Type text into the focused field, committed whole as an input method commits it.
     Type(String),
-    /// The answer the next file dialog gets. Queue it before the action that opens the dialog.
+    /// The answer the next file dialog this act opens gets. Queue it before the action that opens
+    /// the dialog.
     Answer(AnswerParam),
     /// Lose the GPU device, as a GPU hang or a driver reset does, to see the editor recover: it
     /// paints whole on a new device before the next action. In the window, every window of the
