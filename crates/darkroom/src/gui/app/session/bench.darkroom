@@ -261,6 +261,10 @@
                             port: 3,
                         ), Const(Enum("RGB u8"))),
                         ((
+                            node_id: ("0d921c89-28c0-445f-a759-33f28164085e"),
+                            port: 4,
+                        ), Const(Int(85))),
+                        ((
                             node_id: ("12981187-f976-4192-8f54-bc3c4523544e"),
                             port: 1,
                         ), Const(FsPaths([
@@ -451,6 +455,10 @@
                             port: 3,
                         ), Const(Enum("RGB u8"))),
                         ((
+                            node_id: ("609d124e-47c7-43c1-adef-32db510ac421"),
+                            port: 4,
+                        ), Const(Int(85))),
+                        ((
                             node_id: ("7e110fc6-8391-48bc-b07b-c970827bcdd2"),
                             port: 1,
                         ), Wire((
@@ -520,6 +528,10 @@
                             node_id: ("f69f0aa7-6de4-4660-8dc5-1ec9f19d18de"),
                             port: 3,
                         ), Const(Enum("RGB u8"))),
+                        ((
+                            node_id: ("f69f0aa7-6de4-4660-8dc5-1ec9f19d18de"),
+                            port: 4,
+                        ), Const(Int(85))),
                         ((
                             node_id: ("f74c1e36-8888-4301-95b1-95e194e106c7"),
                             port: 1,

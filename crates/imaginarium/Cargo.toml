@@ -38,6 +38,7 @@ simd = { workspace = true }
 thiserror = { workspace = true, features = ["std"] }
 tiff = { workspace = true, features = ["deflate", "fax", "jpeg", "lzw"] }
 tokio = { workspace = true, optional = true, features = ["sync"] }
+zune-jpeg = { workspace = true, features = ["neon", "std", "x86"] }
 
 [dependencies.wgpu]
 features = ["metal", "std", "vulkan", "wgsl"]

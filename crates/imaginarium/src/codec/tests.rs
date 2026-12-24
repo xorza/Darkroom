@@ -1,8 +1,15 @@
-use std::io::Cursor;
+use std::io::{self, Cursor, Seek, SeekFrom, Write};
 
 use common::USize2;
-use tiff::encoder::{TiffEncoder, colortype};
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, ImageEncoder};
+use tiff::decoder::Decoder;
+use tiff::encoder::{Compression, DeflateLevel, TiffEncoder, colortype};
+use tiff::tags::{ExtraSamples, Tag};
 
+use crate::codec;
+use crate::codec::jpeg_quality::JpegQuality;
 use crate::codec::raster_format::RasterFormat;
 use crate::color::color_format::ColorFormat;
 use crate::error::{CodecError, TiffSampleType};
@@ -25,10 +32,14 @@ fn round_trip(
     image: &InterleavedImage,
     format: RasterFormat,
 ) -> Result<InterleavedImage, CodecError> {
-    let mut encoded = Cursor::new(Vec::new());
-    format.encode(image, &mut encoded)?;
-    encoded.set_position(0);
-    format.decode(encoded, u64::MAX)
+    format.decode(encoded(image, format)?, u64::MAX)
+}
+
+fn encoded(image: &InterleavedImage, format: RasterFormat) -> Result<Cursor<Vec<u8>>, CodecError> {
+    let mut file = Cursor::new(Vec::new());
+    format.encode(image, JpegQuality::default(), &mut file)?;
+    file.set_position(0);
+    Ok(file)
 }
 
 /// TIFF stores all nine formats; each one reads back byte for byte.
@@ -66,7 +77,7 @@ fn integer_formats_round_trip_through_png() {
 fn jpeg_refuses_what_it_cannot_store() {
     for format in ColorFormat::ALL {
         let image = create_test_image(format, USize2::new(8, 8), 0);
-        let result = RasterFormat::Jpeg.encode(&image, Cursor::new(Vec::new()));
+        let result = encoded(&image, RasterFormat::Jpeg);
         if format == ColorFormat::MONO_U8 || format == ColorFormat::RGB_U8 {
             result.unwrap();
         } else {
@@ -130,105 +141,129 @@ fn a_tiff_no_format_holds_is_refused() {
     );
 }
 
-/// An uncompressed little-endian TIFF of one strip a plane, written tag by tag: `planes`
-/// holds one strip for a chunky file and one per sample for a planar one, and `extra` is
-/// the `ExtraSamples` value of a pixel with one more sample than its photometric names.
-fn raw_tiff(
+/// An uncompressed TIFF of one strip a plane, written tag by tag.
+#[derive(Clone, Copy)]
+struct RawTiff<'a> {
+    big_endian: bool,
     size: [u32; 2],
-    bits: &[u16],
+    bits: &'a [u16],
     photometric: u16,
-    planes: &[&[u8]],
+    /// One strip for a chunky file and one per sample for a planar one.
+    planes: &'a [&'a [u8]],
+    /// The `ExtraSamples` value of a pixel with one more sample than its photometric names.
     extra: Option<u16>,
-) -> Cursor<Vec<u8>> {
-    let samples = u16::try_from(bits.len()).unwrap();
-    let planar = if planes.len() > 1 { 2 } else { 1 };
-    let mut entries: Vec<(u16, u16, Vec<u32>)> = vec![
-        (256, 4, vec![size[0]]),
-        (257, 4, vec![size[1]]),
-        (258, 3, bits.iter().map(|&bits| u32::from(bits)).collect()),
-        (259, 3, vec![1]),
-        (262, 3, vec![u32::from(photometric)]),
-        (273, 4, vec![0; planes.len()]),
-        (277, 3, vec![u32::from(samples)]),
-        (278, 4, vec![size[1]]),
-        (
-            279,
-            4,
-            planes.iter().map(|plane| plane.len() as u32).collect(),
-        ),
-        (284, 3, vec![planar]),
-    ];
-    if let Some(extra) = extra {
-        entries.push((338, 3, vec![u32::from(extra)]));
-    }
-    let ifd_len = 2 + 12 * entries.len() + 4;
-    let mut data_at = 8 + ifd_len;
-    // Values past four bytes go after the IFD, then the strips.
-    let width_of = |kind: u16| if kind == 3 { 2 } else { 4 };
-    let mut out_of_line = Vec::new();
-    let mut offsets = Vec::new();
-    for (_, kind, values) in &entries {
-        let len = width_of(*kind) * values.len();
-        offsets.push((len > 4).then(|| {
-            let at = data_at + out_of_line.len();
-            for &value in values {
-                if *kind == 3 {
-                    out_of_line.extend_from_slice(&u16::try_from(value).unwrap().to_le_bytes());
-                } else {
-                    out_of_line.extend_from_slice(&value.to_le_bytes());
-                }
-            }
-            at
-        }));
-    }
-    data_at += out_of_line.len();
-    let mut strip_at = data_at;
-    let strip_offsets: Vec<u32> = planes
-        .iter()
-        .map(|plane| {
-            let at = strip_at;
-            strip_at += plane.len();
-            u32::try_from(at).unwrap()
-        })
-        .collect();
-    entries[5].2 = strip_offsets;
-    // The strip offsets changed after their place was taken: write them again where they went.
-    if let Some(at) = offsets[5] {
-        let at = at - (8 + ifd_len);
-        for (k, &value) in entries[5].2.iter().enumerate() {
-            out_of_line[at + 4 * k..at + 4 * k + 4].copy_from_slice(&value.to_le_bytes());
+    orientation: Option<u16>,
+}
+
+/// One black-is-zero `u8` pixel.
+impl Default for RawTiff<'_> {
+    fn default() -> Self {
+        Self {
+            big_endian: false,
+            size: [1, 1],
+            bits: &[8],
+            photometric: 1,
+            planes: &[&[0]],
+            extra: None,
+            orientation: None,
         }
+    }
+}
+
+impl RawTiff<'_> {
+    fn file(self) -> Cursor<Vec<u8>> {
+        const SHORT: u16 = 3;
+        const LONG: u16 = 4;
+        let short = |value: u32| {
+            let value = u16::try_from(value).unwrap();
+            if self.big_endian {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        let long = |value: u32| {
+            if self.big_endian {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        let encoded = |kind: u16, values: &[u32]| -> Vec<u8> {
+            match kind {
+                SHORT => values.iter().flat_map(|&value| short(value)).collect(),
+                _ => values.iter().flat_map(|&value| long(value)).collect(),
+            }
+        };
+        let planar = if self.planes.len() > 1 { 2 } else { 1 };
+        let strip_lens = self.planes.iter().map(|plane| plane.len() as u32);
+        // The offsets of the strips are known once the entries' lengths are.
+        let mut entries: Vec<(u16, u16, Vec<u32>)> = vec![
+            (256, LONG, vec![self.size[0]]),
+            (257, LONG, vec![self.size[1]]),
+            (
+                258,
+                SHORT,
+                self.bits.iter().map(|&bits| bits.into()).collect(),
+            ),
+            (259, SHORT, vec![1]),
+            (262, SHORT, vec![self.photometric.into()]),
+            (273, LONG, vec![0; self.planes.len()]),
+        ];
+        entries.extend(
+            self.orientation
+                .map(|value| (274, SHORT, vec![value.into()])),
+        );
+        entries.extend([
+            (277, SHORT, vec![self.bits.len() as u32]),
+            (278, LONG, vec![self.size[1]]),
+            (279, LONG, strip_lens.collect()),
+            (284, SHORT, vec![planar]),
+        ]);
+        entries.extend(self.extra.map(|value| (338, SHORT, vec![value.into()])));
+
+        // Values past four bytes go after the directory, then the strips.
+        let data_at = 8 + 2 + 12 * entries.len() + 4;
+        let out_of_line_len: usize = entries
+            .iter()
+            .map(|(_, kind, values)| encoded(*kind, values).len())
+            .filter(|&len| len > 4)
+            .sum();
+        let mut strip_at = data_at + out_of_line_len;
+        let strips = entries.iter_mut().find(|(tag, ..)| *tag == 273).unwrap();
+        for (offset, plane) in strips.2.iter_mut().zip(self.planes) {
+            *offset = strip_at as u32;
+            strip_at += plane.len();
+        }
+
+        let mut file = if self.big_endian { b"MM\0*" } else { b"II*\0" }.to_vec();
+        file.extend(long(8));
+        file.extend(short(entries.len() as u32));
+        let mut out_of_line = Vec::new();
+        for (tag, kind, values) in &entries {
+            file.extend(short((*tag).into()));
+            file.extend(short((*kind).into()));
+            file.extend(long(values.len() as u32));
+            let mut value = encoded(*kind, values);
+            if value.len() > 4 {
+                file.extend(long((data_at + out_of_line.len()) as u32));
+                out_of_line.append(&mut value);
+            } else {
+                value.resize(4, 0);
+                file.append(&mut value);
+            }
+        }
+        file.extend([0; 4]);
+        file.append(&mut out_of_line);
+        for plane in self.planes {
+            file.extend_from_slice(plane);
+        }
+        Cursor::new(file)
     }
 
-    let mut file = b"II*\0".to_vec();
-    file.extend_from_slice(&8u32.to_le_bytes());
-    file.extend_from_slice(&u16::try_from(entries.len()).unwrap().to_le_bytes());
-    for ((tag, kind, values), offset) in entries.iter().zip(&offsets) {
-        file.extend_from_slice(&tag.to_le_bytes());
-        file.extend_from_slice(&kind.to_le_bytes());
-        file.extend_from_slice(&u32::try_from(values.len()).unwrap().to_le_bytes());
-        let mut field = [0u8; 4];
-        match offset {
-            Some(at) => field = u32::try_from(*at).unwrap().to_le_bytes(),
-            None => {
-                for (k, &value) in values.iter().enumerate() {
-                    if *kind == 3 {
-                        field[2 * k..2 * k + 2]
-                            .copy_from_slice(&u16::try_from(value).unwrap().to_le_bytes());
-                    } else {
-                        field = value.to_le_bytes();
-                    }
-                }
-            }
-        }
-        file.extend_from_slice(&field);
+    fn decode(self) -> Result<InterleavedImage, CodecError> {
+        RasterFormat::Tiff.decode(self.file(), u64::MAX)
     }
-    file.extend_from_slice(&0u32.to_le_bytes());
-    file.extend_from_slice(&out_of_line);
-    for plane in planes {
-        file.extend_from_slice(plane);
-    }
-    Cursor::new(file)
 }
 
 /// A TIFF whose samples are no format's is refused: a gray file of 12-bit samples, one of
@@ -237,76 +272,373 @@ fn raw_tiff(
 /// stated meaning reads, the decoder leaving that sample out.
 #[test]
 fn a_tiff_of_samples_no_format_lays_out_is_refused() {
-    let decode = |file| RasterFormat::Tiff.decode(file, u64::MAX).unwrap_err();
-    let twelve = decode(raw_tiff([2, 1], &[12], 1, &[&[0x12, 0x34, 0x56]], None));
+    let twelve = RawTiff {
+        size: [2, 1],
+        bits: &[12],
+        planes: &[&[0x12, 0x34, 0x56]],
+        ..RawTiff::default()
+    };
+    let twelve = twelve.decode().unwrap_err();
     assert!(matches!(twelve, CodecError::TiffBitDepth(12)), "{twelve}");
-    let one = decode(raw_tiff([10, 1], &[1], 1, &[&[0xAA, 0x80]], None));
+    let one = RawTiff {
+        size: [10, 1],
+        bits: &[1],
+        planes: &[&[0xAA, 0x80]],
+        ..RawTiff::default()
+    };
+    let one = one.decode().unwrap_err();
     assert!(matches!(one, CodecError::TiffBitDepth(1)), "{one}");
 
-    let planar = decode(raw_tiff(
-        [2, 1],
-        &[8, 8, 8],
-        2,
-        &[&[1, 2], &[3, 4], &[5, 6]],
-        None,
-    ));
+    let planar = RawTiff {
+        size: [2, 1],
+        bits: &[8; 3],
+        photometric: 2,
+        planes: &[&[1, 2], &[3, 4], &[5, 6]],
+        ..RawTiff::default()
+    };
+    let planar = planar.decode().unwrap_err();
     assert!(
         matches!(planar, CodecError::TiffLayout { desc, decoded: 2 } if desc.sample_count() == 6),
         "{planar}"
     );
-    let extra = RasterFormat::Tiff
-        .decode(
-            raw_tiff(
-                [2, 1],
-                &[8, 8, 8, 8],
-                2,
-                &[&[1, 2, 3, 4, 5, 6, 7, 8]],
-                Some(0),
-            ),
-            u64::MAX,
-        )
-        .unwrap();
+    let extra = RawTiff {
+        size: [2, 1],
+        bits: &[8; 4],
+        photometric: 2,
+        planes: &[&[1, 2, 3, 4, 5, 6, 7, 8]],
+        extra: Some(0),
+        ..RawTiff::default()
+    };
+    let extra = extra.decode().unwrap();
     assert_eq!(extra.desc().color_format(), ColorFormat::RGB_U8);
     assert_eq!(extra.bytes(), &[1, 2, 3, 5, 6, 7]);
 }
 
 /// A header stating more samples than the cap is refused before allocating, the cap one
-/// byte short: a 4 × 2 RGB `u8` TIFF states 24 bytes and a 4 × 2 gray PNG 8; each reads at
-/// the cap.
+/// byte short: a 4 × 2 RGB `u8` TIFF states 24 bytes, a 4 × 2 gray PNG or JPEG 8; each reads at
+/// the cap. A TIFF of 2³¹ × 2³¹ RGBA pixels states 2⁶⁴ bytes, past what the count holds.
 #[test]
 fn a_header_past_the_cap_is_refused() {
-    let tiff = || raw_tiff([4, 2], &[8, 8, 8], 2, &[&[7; 24]], None);
-    let refused = RasterFormat::Tiff.decode(tiff(), 23).unwrap_err();
-    assert!(
-        matches!(
-            refused,
-            CodecError::Oversized {
-                stated: 24,
-                max_bytes: 23
-            }
-        ),
-        "{refused}"
-    );
-    RasterFormat::Tiff.decode(tiff(), 24).unwrap();
+    let refused = |format: RasterFormat, file: Cursor<Vec<u8>>, max_bytes| match format
+        .decode(file, max_bytes)
+        .unwrap_err()
+    {
+        CodecError::Oversized { stated, max_bytes } => [stated, max_bytes],
+        error => panic!("{error}"),
+    };
+    let tiff = RawTiff {
+        size: [4, 2],
+        bits: &[8; 3],
+        photometric: 2,
+        planes: &[&[7; 24]],
+        ..RawTiff::default()
+    };
+    assert_eq!(refused(RasterFormat::Tiff, tiff.file(), 23), [24, 23]);
+    RasterFormat::Tiff.decode(tiff.file(), 24).unwrap();
 
     let gray = InterleavedImage::new_with_data(
         InterleavedDesc::new(USize2::new(4, 2), ColorFormat::MONO_U8),
         vec![9; 8],
     )
     .unwrap();
-    let mut png = Cursor::new(Vec::new());
-    RasterFormat::Png.encode(&gray, &mut png).unwrap();
-    let png = || Cursor::new(png.get_ref().clone());
-    let refused = RasterFormat::Png.decode(png(), 7).unwrap_err();
-    assert!(
-        matches!(
-            refused,
-            CodecError::Oversized {
-                stated: 8,
-                max_bytes: 7
-            }
-        ),
-        "{refused}"
+    for format in [RasterFormat::Png, RasterFormat::Jpeg] {
+        let file = encoded(&gray, format).unwrap();
+        assert_eq!(refused(format, file.clone(), 7), [8, 7]);
+        format.decode(file, 8).unwrap();
+    }
+
+    let past = RawTiff {
+        size: [1 << 31; 2],
+        bits: &[8; 4],
+        photometric: 2,
+        planes: &[&[0; 4]],
+        extra: Some(2),
+        ..RawTiff::default()
+    };
+    assert_eq!(
+        refused(RasterFormat::Tiff, past.file(), 1 << 30),
+        [u64::MAX, 1 << 30]
     );
-    RasterFormat::Png.decode(png(), 8).unwrap();
+}
+
+/// The bytes of an Exif block whose one entry is `orientation`.
+fn exif(orientation: u16) -> Vec<u8> {
+    let mut exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+    exif.extend(orientation.to_le_bytes());
+    exif.extend([0; 6]);
+    exif
+}
+
+/// The eight values of the TIFF orientation tag, each saying where the file's first row and column
+/// show, over a row of two pixels and a square of four; a value past them reads as the first, as
+/// no tag does. A PNG and a JPEG state it in their Exif block.
+#[test]
+fn an_image_is_turned_as_its_file_says() {
+    let decode = |orientation, size, pixels: &[u8]| {
+        let tiff = RawTiff {
+            size,
+            planes: &[pixels],
+            orientation,
+            ..RawTiff::default()
+        };
+        let image = tiff.decode().unwrap();
+        let USize2 { width, height } = image.desc().size();
+        ([width, height], image.into_bytes())
+    };
+    for (orientation, side, shown) in [
+        (None, [2, 1], [7, 9]),
+        (Some(1), [2, 1], [7, 9]),
+        (Some(2), [2, 1], [9, 7]),
+        (Some(3), [2, 1], [9, 7]),
+        (Some(4), [2, 1], [7, 9]),
+        (Some(6), [1, 2], [7, 9]),
+        (Some(8), [1, 2], [9, 7]),
+        (Some(9), [2, 1], [7, 9]),
+    ] {
+        assert_eq!(
+            decode(orientation, [2, 1], &[7, 9]),
+            (side, shown.to_vec()),
+            "{orientation:?}"
+        );
+    }
+    for (orientation, shown) in [
+        (2, [2, 1, 4, 3]),
+        (3, [4, 3, 2, 1]),
+        (4, [3, 4, 1, 2]),
+        (5, [1, 3, 2, 4]),
+        (6, [3, 1, 4, 2]),
+        (7, [4, 2, 3, 1]),
+        (8, [2, 4, 1, 3]),
+    ] {
+        assert_eq!(
+            decode(Some(orientation), [2, 2], &[1, 2, 3, 4]),
+            ([2, 2], shown.to_vec()),
+            "{orientation}"
+        );
+    }
+
+    let mut png = Cursor::new(Vec::new());
+    let mut encoder = PngEncoder::new(&mut png);
+    encoder.set_exif_metadata(exif(6)).unwrap();
+    encoder
+        .write_image(&[7, 9], 2, 1, ExtendedColorType::L8)
+        .unwrap();
+    png.set_position(0);
+    let shown = RasterFormat::Png.decode(png, u64::MAX).unwrap();
+    assert_eq!(shown.desc().size(), USize2::new(1, 2));
+    assert_eq!(shown.bytes(), [7, 9]);
+
+    let mut jpeg = Cursor::new(Vec::new());
+    let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, 100);
+    encoder.set_exif_metadata(exif(6)).unwrap();
+    encoder
+        .write_image(&[128; 24 * 8], 24, 8, ExtendedColorType::L8)
+        .unwrap();
+    jpeg.set_position(0);
+    let shown = RasterFormat::Jpeg.decode(jpeg, u64::MAX).unwrap();
+    assert_eq!(shown.desc().size(), USize2::new(8, 24));
+}
+
+/// Color a TIFF stores multiplied by its alpha is divided by it: 64 · 255 / 128 = 127.5, to the
+/// even 128, 32 · 255 / 128 = 63.75, to 64; 200 over an alpha of 100 saturates; no alpha leaves no
+/// color. Straight alpha, or a fourth sample with no tag, stays.
+#[test]
+fn premultiplied_color_is_read_as_straight() {
+    let read = |extra, pixel: [u8; 4]| {
+        let tiff = RawTiff {
+            bits: &[8; 4],
+            photometric: 2,
+            planes: &[&pixel],
+            extra,
+            ..RawTiff::default()
+        };
+        tiff.decode().unwrap().into_bytes()
+    };
+    for (stored, straight) in [
+        ([64, 32, 0, 128], [128, 64, 0, 128]),
+        ([200, 0, 0, 100], [255, 0, 0, 100]),
+        ([9, 9, 9, 0], [0, 0, 0, 0]),
+        ([5, 6, 7, 255], [5, 6, 7, 255]),
+    ] {
+        assert_eq!(read(Some(1), stored), straight, "{stored:?}");
+        assert_eq!(read(Some(2), stored), stored, "{stored:?}");
+        assert_eq!(read(None, stored), stored, "{stored:?}");
+    }
+
+    // 0.25 / 0.5 = 0.5, and past full scale an `f32` keeps its value: 1.5 / 0.5 = 3.
+    let mut file = Cursor::new(Vec::new());
+    let mut tiff = TiffEncoder::new(&mut file).unwrap();
+    let mut image = tiff.new_image::<colortype::RGBA32Float>(1, 1).unwrap();
+    image
+        .encoder()
+        .write_tag(Tag::ExtraSamples, &[ExtraSamples::AssociatedAlpha][..])
+        .unwrap();
+    image.write_data(&[0.25, 1.5, 0.0, 0.5]).unwrap();
+    file.set_position(0);
+    let straight = RasterFormat::Tiff.decode(file, u64::MAX).unwrap();
+    let samples: &[f32] = bytemuck::cast_slice(straight.bytes());
+    assert_eq!(samples, [0.5, 3.0, 0.0, 0.5]);
+}
+
+/// A big-endian 16-bit sample of bytes 1, 2 is 258, and a file whose zero is white reads with its
+/// zero black. LZW and Deflate give the samples of the plain file.
+#[test]
+fn a_tiff_reads_the_same_however_it_is_stored() {
+    let big = RawTiff {
+        big_endian: true,
+        bits: &[16],
+        planes: &[&[1, 2]],
+        ..RawTiff::default()
+    };
+    let big = big.decode().unwrap();
+    assert_eq!(big.desc().color_format(), ColorFormat::MONO_U16);
+    assert_eq!(big.bytes(), 258_u16.to_ne_bytes());
+    let white_is_zero = RawTiff {
+        size: [2, 1],
+        photometric: 0,
+        planes: &[&[0, 255]],
+        ..RawTiff::default()
+    };
+    assert_eq!(white_is_zero.decode().unwrap().bytes(), [255, 0]);
+
+    let image = create_test_image(ColorFormat::RGB_U16, USize2::new(17, 5), 3);
+    for (name, compression) in [
+        ("LZW", Compression::Lzw),
+        ("Deflate", Compression::Deflate(DeflateLevel::default())),
+    ] {
+        let mut file = Cursor::new(Vec::new());
+        TiffEncoder::new(&mut file)
+            .unwrap()
+            .with_compression(compression)
+            .write_image::<colortype::RGB16>(17, 5, bytemuck::cast_slice(image.bytes()))
+            .unwrap();
+        file.set_position(0);
+        let read = RasterFormat::Tiff.decode(file, u64::MAX).unwrap();
+        assert_eq!(read.bytes(), image.bytes(), "{name}");
+    }
+}
+
+/// A file cut to half its bytes is refused in each format, and does not read as a picture with a
+/// blank rest. A JPEG that lacks its end marker alone, the last two bytes, holds the whole
+/// picture and reads; cut further, it is refused as soon as a pixel would differ.
+#[test]
+fn a_cut_file_is_refused() {
+    let image = create_test_image(ColorFormat::RGB_U8, USize2::new(64, 64), 3);
+    for format in RasterFormat::ALL {
+        let whole = encoded(&image, format).unwrap().into_inner();
+        format
+            .decode(Cursor::new(whole.as_slice()), u64::MAX)
+            .unwrap();
+        let half = Cursor::new(&whole[..whole.len() / 2]);
+        assert!(format.decode(half, u64::MAX).is_err(), "{format}");
+    }
+    let jpeg = encoded(&image, RasterFormat::Jpeg).unwrap().into_inner();
+    let (rest, end) = jpeg.split_at(jpeg.len() - 2);
+    assert_eq!(end, [0xFF, 0xD9], "the end marker");
+    let read = |file: &[u8]| RasterFormat::Jpeg.decode(Cursor::new(file), u64::MAX);
+    let picture = read(&jpeg).unwrap();
+    assert_eq!(read(rest).unwrap().bytes(), picture.bytes());
+    for cut in 1..64 {
+        if let Ok(shown) = read(&rest[..rest.len() - cut]) {
+            assert_eq!(shown.bytes(), picture.bytes(), "{cut} bytes short");
+        }
+    }
+    assert!(read(&rest[..rest.len() - 4]).is_err());
+}
+
+/// The fourth sample of an RGBA file is stated to be straight alpha, and no other file states an
+/// extra sample.
+#[test]
+fn a_tiff_says_what_its_fourth_sample_is() {
+    for format in ColorFormat::ALL {
+        let image = create_test_image(format, USize2::new(2, 2), 3);
+        let mut decoder = Decoder::new(encoded(&image, RasterFormat::Tiff).unwrap()).unwrap();
+        let extra = decoder
+            .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
+            .unwrap();
+        assert_eq!(extra, format.has_alpha().then(|| vec![2]), "{format}");
+    }
+}
+
+/// 2³² − 1 − 2²⁰ = 4 293 918 719 bytes of samples are the most a classic TIFF takes; a BigTIFF
+/// reads back the same.
+#[test]
+fn a_tiff_past_32_bit_offsets_is_a_big_one() {
+    assert!(!codec::needs_big_tiff(4_293_918_719));
+    assert!(codec::needs_big_tiff(4_293_918_720));
+    let image = create_test_image(ColorFormat::RGBA_U16, USize2::new(2, 2), 3);
+    let mut file = Cursor::new(Vec::new());
+    codec::write_strips::<colortype::RGBA16, _, _>(
+        TiffEncoder::new_big(&mut file).unwrap(),
+        &image,
+    )
+    .unwrap();
+    assert_eq!(file.get_ref()[2], 43, "BigTIFF's version");
+    file.set_position(0);
+    let read = RasterFormat::Tiff.decode(file, u64::MAX).unwrap();
+    assert_eq!(read.desc(), image.desc());
+    assert_eq!(read.bytes(), image.bytes());
+}
+
+/// A JPEG's quantization table is its quality's: at 85 the one the encoder writes for 85, and not
+/// the one for 75. A PNG has no quality.
+#[test]
+fn a_quality_reaches_the_jpeg_alone() {
+    let image = create_test_image(ColorFormat::RGB_U8, USize2::new(16, 16), 3);
+    let save = |format: RasterFormat, quality| {
+        let mut file = Cursor::new(Vec::new());
+        format
+            .encode(&image, JpegQuality::new(quality), &mut file)
+            .unwrap();
+        file.into_inner()
+    };
+    // The 64 steps follow the marker, the segment's length and the table's index.
+    let first_table = |jpeg: &[u8]| -> Vec<u8> {
+        let marker = jpeg.windows(2).position(|pair| pair == [0xFF, 0xDB]);
+        jpeg[marker.unwrap() + 5..][..64].to_vec()
+    };
+    let of_encoder = |quality| {
+        let mut file = Vec::new();
+        JpegEncoder::new_with_quality(&mut file, quality)
+            .write_image(image.bytes(), 16, 16, ExtendedColorType::Rgb8)
+            .unwrap();
+        first_table(&file)
+    };
+    let at_85 = first_table(&save(RasterFormat::Jpeg, 85));
+    assert_eq!(at_85, of_encoder(85));
+    assert_ne!(at_85, of_encoder(75));
+    assert_eq!(save(RasterFormat::Png, 1), save(RasterFormat::Png, 100));
+}
+
+/// A file that takes no more than its first byte: the whole of a 1 × 1 PNG waits in the buffer, so
+/// the write that fails is the last, and it is the save's error.
+#[test]
+fn a_failed_last_write_fails_the_save() {
+    struct Full(Cursor<Vec<u8>>);
+    impl Write for Full {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.0.get_ref().is_empty() {
+                self.0.write(&bytes[..1])
+            } else {
+                Err(io::Error::from(io::ErrorKind::StorageFull))
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Seek for Full {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+    let image = create_test_image(ColorFormat::MONO_U8, USize2::new(1, 1), 3);
+    let mut full = Full(Cursor::new(Vec::new()));
+    let error = RasterFormat::Png
+        .encode(&image, JpegQuality::default(), &mut full)
+        .unwrap_err();
+    assert!(
+        matches!(&error, CodecError::Write(error) if error.kind() == io::ErrorKind::StorageFull),
+        "{error:?}"
+    );
 }

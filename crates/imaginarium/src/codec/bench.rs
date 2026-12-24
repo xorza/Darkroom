@@ -2,7 +2,7 @@
 //! format the file stores.
 
 use std::hint::black_box;
-use std::io::{BufReader, BufWriter, Cursor, Write};
+use std::io::{BufReader, Cursor};
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use criterion::{BenchmarkId, Criterion};
 
 use crate::bench::fixture::{self, Backend};
 use crate::bench::scene::{self, FRAME};
+use crate::codec::jpeg_quality::JpegQuality;
 use crate::codec::raster_format::RasterFormat;
 use crate::color::color_format::ColorFormat;
 use crate::error::CodecError;
@@ -69,9 +70,8 @@ pub(crate) fn integration(c: &mut Criterion) {
 }
 
 fn save(image: &InterleavedImage, path: &Path, file: RasterFormat) {
-    let mut out = BufWriter::new(fs::create(path).unwrap());
-    file.encode(image, &mut out).unwrap();
-    out.flush().unwrap();
+    file.encode(image, JpegQuality::default(), fs::create(path).unwrap())
+        .unwrap();
 }
 
 fn read(path: &Path, file: RasterFormat) -> InterleavedImage {
@@ -87,6 +87,7 @@ fn cases() -> Vec<(RasterFormat, ColorFormat)> {
         .filter(|&(file, format)| {
             match file.encode(
                 &scene::sky(format, USize2::new(1, 1), 0),
+                JpegQuality::default(),
                 Cursor::new(Vec::new()),
             ) {
                 Ok(()) => true,

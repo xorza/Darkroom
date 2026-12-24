@@ -16,6 +16,7 @@ pub use crate::color::luma::LUMA_WEIGHTS;
 pub use crate::color::pixel_sample::{Channels, PixelSample};
 pub use crate::error::{ByteLenError, CodecError, DescError, PlanesError, TiffSampleType};
 
+pub use crate::codec::jpeg_quality::{JpegQuality, JpegQualityError};
 pub use crate::codec::raster_format::{RasterFormat, SUPPORTED_EXTENSIONS};
 pub use crate::interleaved::interleaved_desc::InterleavedDesc;
 pub use crate::interleaved::interleaved_image::InterleavedImage;

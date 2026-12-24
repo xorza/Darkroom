@@ -7,7 +7,8 @@ use std::io::Cursor;
 use common::{CancelToken, TempDir, USize2, fs};
 use fits_well::image::SampleType;
 use imaginarium::{
-    ChannelLayout, ColorFormat, InterleavedDesc, InterleavedImage, PlanarDesc, RasterFormat,
+    ChannelLayout, ColorFormat, InterleavedDesc, InterleavedImage, JpegQuality, PlanarDesc,
+    RasterFormat,
 };
 
 use crate::image::flags::quality_flags::QualityFlags;
@@ -144,7 +145,9 @@ fn a_float_tiffs_nulls_follow_the_load_policy() {
 
 fn tiff(image: &InterleavedImage) -> Cursor<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
-    RasterFormat::Tiff.encode(image, &mut bytes).unwrap();
+    RasterFormat::Tiff
+        .encode(image, JpegQuality::default(), &mut bytes)
+        .unwrap();
     bytes.set_position(0);
     bytes
 }

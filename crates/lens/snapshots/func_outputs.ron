@@ -56,7 +56,7 @@
     ),
     ("a4d9bf87-9d98-44f1-a162-7483c298be3d"): (
         name: "Load Image",
-        revision: 0,
+        revision: 1,
         output: "05dec992b8c4d255e68d1365310b6ea2aefc2632a6e38367fc3be66c208ac84c",
     ),
     ("adf216fe-baa9-4abd-8c4a-bfb98bb60fbc"): (
@@ -111,7 +111,7 @@
     ),
     ("fbcc8899-efc3-40e0-a6fd-8743f86edbd3"): (
         name: "Load Astro Image",
-        revision: 0,
+        revision: 1,
         output: "3d6ce6117f98f08a6f2933a5d675b2542bb261339c259fbef4fa604d4ef31236",
     ),
 }

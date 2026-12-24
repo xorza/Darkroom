@@ -34,3 +34,15 @@ reads rasters through its codecs.
 - **Pixels alone.** `InterleavedImage` and `PlanarImage` hold samples; lumos
   wraps the planes with its metadata, flags and flat gain. Refused: an image
   with a metadata field, which would carry FITS keywords into the raster ops.
+- **A decoded image stands as its file says it is seen**: turned by the EXIF or TIFF orientation,
+  its alpha straight, so no caller reads a tag. Refused: handing the tag on, which each reader has
+  to know of and lumos's row order would contradict.
+- **A JPEG decodes through `zune-jpeg` itself, and a cut one is refused**, as
+  [Pillow](https://pillow.readthedocs.io/en/stable/reference/ImageFile.html) refuses it by
+  default; one that lacks its end marker alone holds the whole picture and reads. Refused:
+  `image`'s own decoder over the same crate, which fills the missing rows with gray and offers no
+  way to tell.
+- **A JPEG's quality is stated by who saves it**, and `JpegQuality::default()` is 85,
+  [GIMP's](https://docs.gimp.org/3.2/en/file-jpeg-export.html) default. Refused: a raster format
+  that carries its quality, as the quality is known before the path is and the format after.
+- **A BigTIFF is written only past what a classic TIFF holds**, 4 GiB, as fewer programs read one.

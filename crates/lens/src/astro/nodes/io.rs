@@ -65,6 +65,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         .description("Loads a FITS/RAW/standard astronomical image.")
         .category("Astro")
         .pure()
+        .revision(1)
         .input(
             1,
             InputDecl::required("Path", astro_image_path_type())

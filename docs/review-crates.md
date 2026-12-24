@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 10 batches, 147 items
+- [Part 2: Plan](#part-2-plan): 10 batches, 139 items
 
 # Part 1: Proposal
 
@@ -2049,37 +2049,6 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Decision:** one answer with SCA1: a raised `Func::revision` drops the stored results of the five funcs whose code changes here (LEN1, IMG2, IMG3, SCD-4, SIM1).
   - **Needs:** SCA1 (`revision`)
 
-- [ ] **IMG2: The EXIF and TIFF orientation of a file is ignored.** *bug, wrong result*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:65-166; crates/lumos/src/io/raster.rs:38-47 (`decoded_beside`)
-  - **Defect:** `DynamicImage::from_decoder` does not turn; `ImageDecoder::orientation()` answers for JPEG and PNG through `exif_metadata` (image 0.25.10 codecs/jpeg/decoder.rs, codecs/png.rs:185, metadata.rs:46), and nothing asks it. lumos stamps `RowOrder::TopDown` on every raster, true only of a turned one. The RAW path's `user_flip: 0` (unpacked_raw.rs:331) is about one sensor grid shared by calibration frames and does not cover rasters. Refused: turning only in `preview`; `linear` would then state a row order the pixels do not have.
-  - **Who meets it:** any person who loads a portrait photo from a phone or camera with Load Image or as an astro preview
-  - **Target:** in codec/mod.rs, private `fn oriented(image: InterleavedImage, orientation: Orientation) -> InterleavedImage`, shared by both loaders; a flip or half turn in place, a quarter turn into a second buffer. PNG/JPEG: `decoder.orientation()?` read before `from_decoder`. TIFF: `find_tag_unsigned::<u16>(Tag::Orientation)?`, then `Orientation::from_exif`; absent or out of 1..=8 is 1. Alpha is straightened (IMG3) before the turn. `decoded_beside` answers `desc.byte_len()` for one channel too, as a quarter turn holds two buffers.
-    Tests: a 2×1 `[A, B]` TIFF, tag 274: 1 = 2×1 `[A,B]`; 2 and 3 = `[B,A]`; 4 = `[A,B]`; 6 = 1×2 `[A,B]`; 8 = 1×2 `[B,A]`; 9 = as 1. A 2×2 `[1,2,3,4]`: 5 = `[1,3,2,4]`, 7 = `[4,2,3,1]`. One PNG with an `eXIf` orientation of 6.
-  - **Note:** The revision of the func goes up with this change (SCA1)
-  - **Needs:** IMG3 with it
-
-- [ ] **IMG3: A TIFF with premultiplied alpha is read as straight alpha, so its translucent pixels are too dark.** *bug, wrong result*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:126-166
-  - **Defect:** tiff 0.11.3 decoder/image.rs:413-425 gives `RGBA` for associated and unassociated alike, and the codec never reads tag 338. The crate's formats and blend are straight alpha.
-  - **Who meets it:** any person who loads a TIFF with associated alpha, a common export of compositing tools
-  - **Target:** private `fn straighten<T: Sample>(pixels: &mut [[T; 4]])`, run when `find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)?` starts with 1 and the color type is RGBA: each color is `color · FULL_SCALE / alpha` under the crate's rounding (ties to even, an integer saturates, `f32` keeps its value), and alpha 0 makes color 0.
-    Tests: 1×1 `[64,32,0,128]` with extra 1 = `[128,64,0,128]` (64·255/128 = 127.5, to even 128; 63.75 = 64); `[200,0,0,100]` = `[255,0,0,100]`; `[9,9,9,0]` = `[0,0,0,0]`; with extra 2 or none, unchanged.
-  - **Note:** The revision of the func goes up with this change (SCA1)
-
-- [ ] **IMG5: A JPEG cut short loads as a picture with a gray lower part and no error.** *bug, wrong result*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:65-125; crates/imaginarium/Cargo.toml
-  - **Defect:** image 0.25.10 codecs/jpeg/decoder.rs fixes `set_strict_mode(false)` with no way to change it; zune-jpeg 0.5.17 mcu.rs fills the missing rows with 128 at the end of the scan, and with incremental mode on returns `ExhaustedData`, other leniency unchanged.
-  - **Who meets it:** any person who loads a half-copied or half-downloaded JPEG
-  - **Target:** the workspace names `zune-jpeg = { version = "0.5.17", default-features = false }`, `imaginarium` with the features `neon`, `std` and `x86`, its defaults. JPEG alone decodes through `zune_jpeg::JpegDecoder` with `set_strict_mode(false).set_incremental_mode(true)`, output `Luma` for a one-channel file, else `RGB`; size from `decode_headers` passes `check_stated` before the decode; EXIF through `decoder.exif()` to `Orientation::from_exif_chunk`. New case `CodecError::Jpeg(#[from] zune_jpeg::errors::DecodeErrors)`. `image` keeps PNG decoding and both encoders.
-    Tests: a 64×64 RGB JPEG loads whole; cut to half its bytes it errors, baseline; the same for PNG and TIFF; the whole file without its last two bytes (no end marker) still loads. That last row is the one to watch in the first run.
-  - **Needs:** IMG2 (orientation source)
-
-- [ ] **IMG7: The byte count a TIFF header states can overflow and pass the size cap.** *bug, crash*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:148
-  - **Defect:** 2^31 × 2^31 RGBA u8 states 2^64 bytes, which wraps to 0. AGENTS.md asks for one behavior in every build.
-  - **Who meets it:** any person who opens a corrupt or hostile TIFF: a panic in a dev or MCP build; in a release build the cap is passed and the decoder's own overflow check refuses with an unrelated message
-  - **Target:** `let stated = (size.pixel_count() as u64).saturating_mul(channel_count.count() as u64 * u64::from(bits / 8));`. The pixel count of two `u32` sides cannot overflow. Test: `raw_tiff([1 << 31; 2], &[8; 4], 2, &[&[0; 4]], Some(2))` with a cap of 2^30 gives `Oversized { stated: u64::MAX, max_bytes: 1 << 30 }`.
-
 - [ ] **IMG8: Two shaders' end-of-buffer test wraps for an image within a few words of 4 GiB.** *bug, wrong result*
   - **Where:** crates/imaginarium/src/ops/blend/blend.wgsl (`if w * 4u >= params.byte_len`); crates/imaginarium/src/ops/contrast_brightness/contrast_brightness.wgsl (same line)
   - **Defect:** the dispatch rounds up to whole rows (gpu/compute_kernel.rs), so `w` passes 2^30 and `w * 4u` wraps to a small number. LEN12 rewrites that shader's bindings, so the two land together.
@@ -2115,53 +2084,6 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Defect:** `translate(0.5, 0)` on `[10,20,30,40]` samples -0.5, 0.5, 1.5, 2.5, which `round_ties_even` takes to 0, 0, 2, 2 = `[10,10,30,30]`. `(pos + 0.5).floor()` can itself round up for a position just under a half.
   - **Who meets it:** latent: only an example, tests and benches use `FilterMode::Nearest`; Transform is bilinear
   - **Target:** nearest takes the source point in pixel-area coordinates, before the 0.5 taken off for bilinear, and floors it, the rule of every GPU texture unit: `fn nearest<const N: usize>(self, point: Vec2)` reads `(point.x.floor() as i32, point.y.floor() as i32)`; the shader the same. The caller passes the unshifted point to nearest and `point - 0.5` to bilinear. Tests: `translate(0.5, 0)` keeps `[10,20,30,40]`; the 2× downscale of `[10,20,30,40]` is `[20,40]`, its test renamed to say that a tie takes the later pixel; the 2× upscale stays `[0,0,100,100]`.
-
-- [ ] **IMG4: An RGBA TIFF is written without saying what its fourth sample is.** *bug, wrong behavior*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:255-269 (`write_tiff`)
-  - **Defect:** tiff 0.11.3 encoder/mod.rs:718-732 writes 338 only through `extra_samples()`, which adds samples to the color type and so would make five.
-  - **Who meets it:** any person who saves RGBA to TIFF and opens it in a program that follows TIFF 6.0, where a fourth sample needs `ExtraSamples`
-  - **Target:** for the three RGBA formats, before `write_data`: `image.encoder().write_tag(Tag::ExtraSamples, &[ExtraSamples::UnassociatedAlpha][..])?`. Tests: tag 338 reads `[2]` for RGBA u8, u16 and f32 and is absent for the other six; all nine round trips keep their format.
-  - **Saved format:** TIFF files gain tag 338 when RGBA
-
-- [ ] **IMG10: A TIFF of more than 4 GiB is written almost to the end and then refused.** *bug, wrong behavior*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:255-269
-  - **Defect:** tiff 0.11.3 `TiffEncoder::new` is classic; the strip offset after 4 GiB and the directory offset go through `K::convert_offset` to `u32` and error (encoder/mod.rs:781, 541). `new_big` writes BigTIFF, which this crate's decoder reads. The old file survives, as Save publishes.
-  - **Who meets it:** any person who saves a very large mosaic: 20000×20000 RGB f32 is 4.8 GB, and no other format stores f32
-  - **Target:** `const fn needs_big_tiff(byte_len: usize) -> bool { byte_len > u32::MAX as usize - (1 << 20) }`, the 1 MiB left for the header, directory and strip tables; `write_tiff::<C>` picks `TiffEncoder::new` or `new_big` and calls `fn write_strips<C, W, K: TiffKind>(encoder: TiffEncoder<W, K>, image: &InterleavedImage)`. Tests: 4_293_918_719 is false, 4_293_918_720 true; a 2×2 image written through `new_big` reads back equal.
-  - **Saved format:** BigTIFF, for those files only
-  - **Needs:** IMG4 with it (same function)
-
-- [ ] **IMG9: A JPEG is always saved at quality 75, stated nowhere and out of reach.** *api, wrong behavior*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:53, 187-211; crates/imaginarium/src/codec/raster_format.rs:52-58; crates/lens/src/image/nodes/io.rs:45-54, 99-142; crates/lumos/src/io/raster.rs:157-167
-  - **Defect:** image 0.25.10 codecs/jpeg/encoder.rs:391-392, `JpegEncoder::new` is `new_with_quality(w, 75)`.
-  - **Who meets it:** any person who saves a JPEG with Save Image
-  - **Target:** (Declared in the proposal.)
-    `save_jpg` writes through `JpegEncoder::new_with_quality(out, quality.get()).write_image(..)`; `save_png` and `write_tiff` do not take the quality. Save Image gains `.input(4, InputDecl::required("Quality", DataType::Int).int_span(IntSpan::between(1, 100)).default(ConstValue::Int(85)))`, described "JPEG quality, 1 to 100: higher keeps more and writes a larger file. PNG and TIFF are lossless and do not read it.", and its lambda builds the quality with `JpegQuality::checked`, so a wired 0 or 101 fails the node with that error and writes no file. lumos's raster saver, the example and the bench pass `JpegQuality::default()`.
-    A placed Save Image takes the default at the next load, as any func that gains an input.
-    Tests: `JpegQuality::checked` of 0 and 101 is an error, of 1 and 100 is not; the first quantization table of a JPEG saved at 85 equals the one from `new_with_quality(.., 85)` and differs from that at 75; one PNG saved at 1 and at 100 has equal bytes; the node's default equals `JpegQuality::default()`; the node with a wired 0 fails and leaves the file that was there.
-  - **Saved format:** documents: Save Image has a fourth input. JPEG files are larger at the default than before.
-
-- [ ] **XDU-7: Saving an image file by its extension is written in lens and in lumos.** *dup*
-  - **Where:** crates/imaginarium/src/codec/raster_format.rs:52-58; crates/imaginarium/src/error/mod.rs:50; crates/lens/src/image/nodes/io.rs:4, 45-54; crates/lumos/src/io/raster.rs:4, 157-167; crates/imaginarium/examples/shared/mod.rs:28-35; crates/imaginarium/src/codec/bench.rs:71-75
-  - **Defect:** four copies of `BufWriter` + `encode` + `flush`, `BufWriter<W>` is `Seek` for a `Write + Seek` `W`, so the codecs' `&mut dyn WriteSeek` takes it. `CodecError` has no `io::Error` case: the encoders' write failures arrive inside `image::ImageError` and `tiff::TiffError`, so the flush needs one.
-  - **Who meets it:** whoever adds a third caller: a missed `flush` publishes a cut file as a success. Both callers of today flush
-  - **Target:** `encode` owns the buffering; callers pass the raw file:
-    ```rust
-    /// Encodes into `out` through a buffer of its own, flushed before it returns, so a write that
-    /// fails at the end is this call's error.
-    pub fn encode(self, image: &InterleavedImage, quality: JpegQuality, out: impl Write + Seek) -> Result<(), CodecError> {
-        let mut out = BufWriter::new(out);
-        codec::encode(image, self, quality, &mut out)?;
-        Ok(out.flush()?)
-    }
-    ```
-    ```rust
-    // imaginarium/src/error/mod.rs, CodecError
-    #[error("the encoded image does not write")]
-    Write(#[from] io::Error),
-    ```
-    Both savers become `fs::publish(path, fs::PublicationMode::Durable, |file| Ok(format.encode(image, quality, file)?))`; the example and the bench drop their `BufWriter`. A failed flush so reads as lens's `RasterFileError::Codec` and lumos's `WriteError::Raster`, no longer as their I/O case. The extension lookup stays in each: each names its own error.
-    Test in imaginarium/src/codec/tests.rs: a `Write + Seek` over a `Cursor` whose `write` errors once the sink holds 1 byte; a 1×1 `MONO_U8` PNG (under 100 bytes, so all of it sits in the buffer until the flush) makes `encode` return `Err(CodecError::Write(_))`, and the same image into a plain `Cursor` reads back equal.
 
 - [ ] **XDU-9: `PlanarDesc::checked` and `InterleavedDesc::checked` are one check written twice, and their `new`s differ.** *dup*
   - **Where:** crates/imaginarium/src/planar/planar_desc.rs:24-52; crates/imaginarium/src/interleaved/interleaved_desc.rs:20-52; crates/imaginarium/src/error/mod.rs:10-24

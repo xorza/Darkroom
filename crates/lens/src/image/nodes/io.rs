@@ -2,14 +2,15 @@
 
 use scenarium::FuncId;
 use scenarium::async_lambda;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::BufReader;
 use std::mem;
 use std::path::{Path, PathBuf};
 
 use common::{SystemMemory, fs, task};
-use imaginarium::{RasterFormat, SUPPORTED_EXTENSIONS};
+use imaginarium::{JpegQuality, RasterFormat, SUPPORTED_EXTENSIONS};
 use scenarium::{
-    ConstValue, DataType, DynamicValue, FileKind, FileKindId, FileMode, InvokeError, LibraryBuilder,
+    ConstValue, DataType, DynamicValue, FileKind, FileKindId, FileMode, IntSpan, InvokeError,
+    LibraryBuilder,
 };
 use scenarium::{Func, InputDecl, OutputDecl};
 
@@ -42,12 +43,14 @@ fn read(path: &Path) -> Result<imaginarium::InterleavedImage, RasterFileError> {
 
 /// `image` written to `path` in the format its extension names, published durably: a reader sees
 /// the old file or the new one.
-fn save(image: &imaginarium::InterleavedImage, path: &Path) -> Result<(), RasterFileError> {
+fn save(
+    image: &imaginarium::InterleavedImage,
+    quality: JpegQuality,
+    path: &Path,
+) -> Result<(), RasterFileError> {
     let format = raster_format(path)?;
     fs::publish(path, fs::PublicationMode::Durable, |file| {
-        let mut out = BufWriter::new(file);
-        format.encode(image, &mut out)?;
-        Ok::<_, RasterFileError>(out.flush()?)
+        Ok(format.encode(image, quality, file)?)
     })
 }
 
@@ -77,9 +80,10 @@ fn register_load(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .description("Loads an image from a file on disk.")
+        .description("Loads an image from a file on disk, turned the way the file says it is seen.")
         .category("Image")
         .pure()
+        .revision(1)
         .input(
             1,
             InputDecl::required("Path", image_file(FileMode::Open))
@@ -96,21 +100,23 @@ fn register_load(library: &mut LibraryBuilder) {
 fn register_save(library: &mut LibraryBuilder) {
     library.add(
         Func::builder(SAVE_IMAGE_FUNC_ID, "Save Image", async_lambda!(move |Invocation { inputs, .. }| {
-                    debug_assert_eq!(inputs.len(), 3);
+                    debug_assert_eq!(inputs.len(), 4);
                     let value = mem::take(&mut inputs[0]);
                     let path = PathBuf::from(
                         inputs[1]
                             .required_fs_path(),
                     );
                     let format = inputs[2].required_enum_as::<ConversionFormat>();
+                    let quality = JpegQuality::checked(inputs[3].required_i64())
+                        .map_err(InvokeError::external)?;
                     // Read where it lies: an interleaved image is not copied, a planar one is
                     // interleaved once.
                     task::run_blocking(move || {
                         let image = value.required_custom::<Image>();
                         let pixels = image.interleaved();
                         match format.target(pixels.desc().color_format()) {
-                            Some(target) => save(&pixels.convert_to(target), &path),
-                            None => save(&pixels, &path),
+                            Some(target) => save(&pixels.convert_to(target), quality, &path),
+                            None => save(&pixels, quality, &path),
                         }
                     })
                     .await
@@ -133,6 +139,15 @@ fn register_save(library: &mut LibraryBuilder) {
                     .default(ConstValue::Enum(AS_IS.to_string()))
                     .description(
                         "Convert to this color format before saving; \"As Is\" keeps the source format.",
+                    ),
+            )
+            .input(
+                4, InputDecl::required("Quality", DataType::Int)
+                    .int_span(IntSpan::between(1, 100))
+                    .default(ConstValue::Int(i64::from(JpegQuality::default().get())))
+                    .description(
+                        "JPEG quality, 1 to 100: higher keeps more and writes a larger file. PNG \
+                         and TIFF are lossless and do not read it.",
                     ),
             )
             .build(),

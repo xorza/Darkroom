@@ -1,7 +1,7 @@
 use common::{Buffer2, ErrorChain, SystemMemory, TempDir, USize2, fs};
 use scenarium::internals::func_invoker::FuncInvoker;
 
-use imaginarium::{ColorFormat, PlanarImage};
+use imaginarium::{ColorFormat, JpegQuality, PlanarImage};
 use scenarium::{ConstValue, DynamicValue};
 
 use crate::image::format::{AS_IS, CONVERSION_FORMAT_DATATYPE};
@@ -25,11 +25,13 @@ fn enum_defaults_are_exact() {
         .iter()
         .map(|input| input.name.as_str())
         .collect();
-    assert_eq!(names, ["Image", "Path", "Format"]);
+    assert_eq!(names, ["Image", "Path", "Format", "Quality"]);
     assert_eq!(
         save.inputs()[2].default_value,
         Some(ConstValue::Enum(AS_IS.to_string())),
     );
+    assert_eq!(save.inputs()[3].default_value, Some(ConstValue::Int(85)));
+    assert_eq!(JpegQuality::default().get(), 85);
 
     let blend = library.by_name("Blend").unwrap();
     assert_eq!(blend.inputs()[2].name, "Mode");
@@ -66,6 +68,7 @@ async fn load_and_save_round_trip_exact_pixels() {
                 DynamicValue::from_custom(Image::from(image)),
                 ConstValue::FsPath(path.display().to_string()).into(),
                 ConstValue::Enum(AS_IS.to_string()).into(),
+                ConstValue::Int(85).into(),
             ],
         )
         .await
@@ -94,6 +97,7 @@ async fn load_and_save_round_trip_exact_pixels() {
                 DynamicValue::from_custom(Image::from(planes)),
                 ConstValue::FsPath(converted.display().to_string()).into(),
                 ConstValue::Enum(ColorFormat::RGB_U8.to_string()).into(),
+                ConstValue::Int(85).into(),
             ],
         )
         .await
@@ -112,6 +116,28 @@ async fn load_and_save_round_trip_exact_pixels() {
         .into_owned();
     assert_eq!(cpu.desc(), desc);
     assert_eq!(cpu.bytes(), [0, 255, 51, 0, 255, 51]);
+
+    // A wired quality no JPEG has fails the node and leaves the file that was there.
+    let before = fs::read(&converted).unwrap();
+    for quality in [0, 101] {
+        let refused = invoker
+            .call(
+                library.by_name("Save Image").unwrap(),
+                [
+                    outputs[0].clone(),
+                    ConstValue::FsPath(converted.display().to_string()).into(),
+                    ConstValue::Enum(AS_IS.to_string()).into(),
+                    ConstValue::Int(quality).into(),
+                ],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            ErrorChain::new(&refused).to_string(),
+            format!("a JPEG quality is from 1 to 100, and this is {quality}")
+        );
+    }
+    assert_eq!(fs::read(&converted).unwrap(), before);
 }
 
 /// A TIFF whose header states 2³⁰ × 2³⁰ mono bytes, 2⁶⁰ of them, past the RAM of any machine, is

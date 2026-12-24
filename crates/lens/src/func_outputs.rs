@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use common::{Buffer2, Libm, Rng, SerdeFormat, TempDir, USize2, env, fs};
-use imaginarium::PlanarImage;
+use imaginarium::{JpegQuality, PlanarImage};
 use lumos::{CfaImage, CfaType, ImageMetadata};
 use scenarium::{ConstValue, DynamicValue, Func, FuncBehavior, FuncId, Library};
 use serde::{Deserialize, Serialize};
@@ -163,7 +163,7 @@ impl Fixture {
                 let file = self.dir.join("raster.png");
                 let mut encoded = Cursor::new(Vec::new());
                 imaginarium::RasterFormat::Png
-                    .encode(&image, &mut encoded)
+                    .encode(&image, JpegQuality::default(), &mut encoded)
                     .unwrap();
                 fs::write(&file, encoded.into_inner()).unwrap();
                 vec![path("raster.png").into()]

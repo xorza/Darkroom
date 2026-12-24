@@ -1,7 +1,8 @@
-use std::fmt;
+use std::{fmt, io};
 
 use common::USize2;
 use thiserror::Error;
+use zune_jpeg::errors::DecodeErrors;
 
 use crate::codec::raster_format::RasterFormat;
 use crate::color::color_format::{ColorFormat, SampleType};
@@ -50,8 +51,14 @@ pub enum PlanesError {
 pub enum CodecError {
     #[error("PNG or JPEG codec error")]
     Image(#[from] image::ImageError),
+    /// A JPEG that does not decode, one cut short included.
+    #[error("JPEG decoder error")]
+    Jpeg(#[from] DecodeErrors),
     #[error("TIFF codec error")]
     Tiff(#[from] tiff::TiffError),
+    /// The last of the encoded bytes; a write that fails earlier is in the codec's own error.
+    #[error("the encoded image does not write")]
+    Write(#[source] io::Error),
     #[error("unsupported color type {0:?}")]
     ImageColor(image::ColorType),
     #[error("unsupported TIFF color type {0:?}")]
