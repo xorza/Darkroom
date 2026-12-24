@@ -1,7 +1,9 @@
 use glam::Vec2;
 
 use crate::core::document::viewport::Viewport;
-use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture;
+use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::{
+    CameraGesture, Held, fold_zoom,
+};
 use crate::gui::widgets::pan_drag;
 use crate::gui::widgets::zoom_range::ZoomRange;
 
@@ -14,18 +16,18 @@ fn esc_puts_a_held_pan_back_where_it_latched() {
         pan: Vec2::new(130.0, 28.0),
         zoom: 2.0,
     };
-    assert!(camera.cancel_pan(now).is_none(), "nothing to cancel");
+    assert!(camera.cancel(now).is_none(), "nothing to cancel");
 
     let start = Vec2::new(100.0, 40.0);
-    camera.pan = Some(start);
+    camera.held = Some(Held::Pan(start));
     assert_eq!(
-        camera.cancel_pan(now),
+        camera.cancel(now),
         Some(Viewport {
             pan: start,
             zoom: 2.0
         })
     );
-    assert!(camera.pan.is_none(), "the pan is over");
+    assert!(camera.held.is_none(), "the pan is over");
 }
 
 /// A pan measures from its latch rather than integrating: start + the new total (130, 28), not the
@@ -54,16 +56,13 @@ fn a_pan_drag_measures_from_its_latch() {
 /// not an f32. Esc takes the drag's 101 px back and keeps the rest.
 #[test]
 fn a_scroll_during_a_pan_stays() {
-    let mut camera = CameraGesture {
-        pan: Some(Vec2::ZERO),
-    };
+    let mut anchor = Vec2::ZERO;
     let mut v = Viewport {
         pan: Vec2::ZERO,
         zoom: 1.0,
     };
     let mut fold = |delta: f32, scroll: &dyn Fn(&mut Viewport), want: Vec2| {
-        let anchor = camera.pan.as_mut().expect("the pan is held");
-        pan_drag::fold(anchor, Vec2::new(delta, 0.0), &mut v, scroll);
+        pan_drag::fold(&mut anchor, Vec2::new(delta, 0.0), &mut v, scroll);
         assert!((v.pan - want).abs().max_element() < 1e-4, "{v:?}");
     };
     let range = ZoomRange { min: 0.1, max: 5.0 };
@@ -72,7 +71,37 @@ fn a_scroll_during_a_pan_stays() {
     fold(101.0, &|_| {}, Vec2::new(81.0, -20.0));
     fold(101.0, &|v| v.pan.y += 40.0, Vec2::new(81.0, 20.0));
     fold(101.0, &|_| {}, Vec2::new(81.0, 20.0));
-    let back = camera.cancel_pan(v).unwrap();
+    let mut camera = CameraGesture {
+        held: Some(Held::Pan(anchor)),
+    };
+    let back = camera.cancel(v).unwrap();
     assert!((back.pan - Vec2::new(-20.0, 20.0)).abs().max_element() < 1e-4);
     assert_eq!(back.zoom, v.zoom);
+}
+
+/// What the wheel does during a held zoom drag stays. In an 800 × 600 pane, 200 px double the zoom
+/// from 1 at pan (0, 0) to 2 at (−400, −300). 40 px scrolled down put the pan at −260, and the drag
+/// goes on from there: the anchor is the camera at half that zoom about the center, pan
+/// 300 − (300 + 260) / 2 = 20. Esc leaves that one.
+#[test]
+fn a_scroll_during_a_zoom_drag_stays() {
+    let pane = Vec2::new(800.0, 600.0);
+    let at = |x: f32, y: f32, zoom: f32| Viewport {
+        pan: Vec2::new(x, y),
+        zoom,
+    };
+    let mut anchor = at(0.0, 0.0, 1.0);
+    let travel = Vec2::new(200.0, 0.0);
+    let doubled = fold_zoom(&mut anchor, travel, pane, |_| {});
+    assert_eq!(doubled, at(-400.0, -300.0, 2.0));
+    let scrolled = fold_zoom(&mut anchor, travel, pane, |v| v.pan.y += 40.0);
+    assert_eq!(scrolled, at(-400.0, -260.0, 2.0));
+    assert_eq!(anchor, at(0.0, 20.0, 1.0));
+    assert_eq!(fold_zoom(&mut anchor, travel, pane, |_| {}), scrolled);
+
+    let mut camera = CameraGesture {
+        held: Some(Held::Zoom(anchor)),
+    };
+    assert_eq!(camera.cancel(scrolled), Some(at(0.0, 20.0, 1.0)));
+    assert!(!camera.in_flight());
 }

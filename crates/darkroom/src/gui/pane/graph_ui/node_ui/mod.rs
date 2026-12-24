@@ -78,28 +78,28 @@ impl NodeUi {
         let mut order = mem::take(&mut self.paint_order);
         let graph_ctx = draw_ctx.graph_ctx();
         graph_ctx.paint_order(&mut order);
-        for item in &order {
-            let n = graph_ctx
-                .node(item.node_id)
-                .expect("the paint order lists the context's own placements");
-            let keeps_focus = ui.is_focus_within(wid::body(graph_ctx.graph(), n.node_id));
+        for &StackedNode { node_id, placement } in &order {
+            let keeps_focus = ui.is_focus_within(wid::body(graph_ctx.graph(), node_id));
             if keeps_focus {
-                focus_kept = Some(n.node_id);
+                focus_kept = Some(node_id);
             }
-            let world = draw_ctx.geometry().node_world_rect(n);
+            let world = draw_ctx.geometry().node_world_rect(node_id, placement.pos);
             if !draw_ctx.cull().keeps_node(world)
                 && !keeps_focus
-                && !draw_ctx.is_held(ItemId::Node(n.node_id))
-                && self.focus_kept_last != Some(n.node_id)
+                && !draw_ctx.is_held(ItemId::Node(node_id))
+                && self.focus_kept_last != Some(node_id)
             {
                 // A breaker that panned or zoomed mid-stroke still cuts what it crossed out of
                 // view: culled is unpainted, not unprobed.
                 if world.is_some_and(|rect| pass.probe.crosses_rect(rect)) {
-                    pass.probe.mark_broken_node(n.node_id);
+                    pass.probe.mark_broken_node(node_id);
                 }
                 continue;
             }
-            let node_ctx = n.with_hover(wid::hover(ui, graph_ctx.graph(), n.node_id));
+            let node_ctx = graph_ctx
+                .node(node_id)
+                .expect("the paint order lists the context's own placements")
+                .with_hover(wid::hover(ui, graph_ctx.graph(), node_id));
             self.draw_node(ui, node_ctx, pass);
         }
         self.paint_order = order;
@@ -122,7 +122,7 @@ impl NodeUi {
         // for deletion on release. The rect is the `node_world_rect` the cull and rubber band test,
         // so all three agree even when the document moved the node under a live gesture. A node
         // never recorded has no size, so the breaker can't catch it until next frame.
-        let world = draw_ctx.geometry().node_world_rect(node);
+        let world = draw_ctx.geometry().node_world_rect(node.node_id, node.pos);
         let broken = world.is_some_and(|rect| probe.crosses_rect(rect));
         if broken {
             probe.mark_broken_node(node.node_id);

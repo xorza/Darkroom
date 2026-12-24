@@ -173,6 +173,31 @@ fn a_line_across_a_tie_joins_it() {
     assert_eq!(*to, [ItemId::Tie(tie)].into_iter().collect());
 }
 
+/// A line joins the tie it crossed though the canvas panned it out of view before the release.
+#[test]
+fn a_line_joins_a_tie_that_scrolled_out_of_view() {
+    let Crossed { mut h, x, .. } = crossed(true);
+    let tie = *h.document().main_view.ties.keys().next().unwrap();
+    let center = Vec2::new(x, 250.0);
+    h.document_mut().main_view.ties.get_mut(&tie).unwrap().pos = center;
+    h.frame();
+    let at = h.screen(center);
+    h.ui.hold_modifiers(held(false, true));
+    h.ui.press(at - Vec2::new(150.0, 0.0), PointerButton::Right);
+    h.frame();
+    h.ui.drag_to(at + Vec2::new(150.0, 0.0));
+    h.frame();
+    h.document_mut().main_view.viewport.pan.x -= 700.0;
+    h.frame();
+    assert_eq!(h.ui.rect(wid::tie_body(GraphId::Main, tie)), None);
+    h.ui.release(PointerButton::Right);
+    let intents = h.frame();
+    assert!(
+        matches!(&*intents, [GraphIntent::JoinTie { tie: joined, .. }, _] if *joined == tie),
+        "{intents:?}"
+    );
+}
+
 /// A flick is one move in one frame: the line runs from the press, so it ties what it passed.
 #[test]
 fn a_flick_across_wires_ties_them() {

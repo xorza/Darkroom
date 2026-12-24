@@ -178,11 +178,14 @@ impl TiePass<'_, '_> {
             let axes = BandAxes::of(band);
             let item = ItemId::Tie(band.tie);
             let held = draw_ctx.is_held(item);
+            // Probed ahead of the cull, as a wire is: a line that pans the canvas under it still
+            // joins the tie it crossed out of view.
+            let crossed = self.line.cross_band(band.tie, axes.reach());
             if !held && !draw_ctx.cull().keeps_rect(axes.bounds(theme.stroke.fine)) {
                 continue;
             }
             let selected = draw_ctx.is_selected(item);
-            let ink = if self.line.cross_band(band.tie, axes.reach()) {
+            let ink = if crossed {
                 BandInk::Crossed
             } else if selected || ui.is_hover_within(wid::tie_body(graph, band.tie)) {
                 BandInk::Lit

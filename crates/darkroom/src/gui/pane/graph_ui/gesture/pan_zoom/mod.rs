@@ -1,5 +1,5 @@
 //! Canvas viewport gesture: middle-drag and scroll pan, command-scroll and pinch zoom-about-cursor
-//! within the canvas's [`ZoomRange`], and the camera commands' framings. The gesture emits
+//! within the canvas's [`ZoomRange`], a drag on the zoom control, and the camera commands' framings. The gesture emits
 //! `GraphIntent::SetViewport`, the one way the document's camera moves.
 
 pub(crate) mod camera_gesture;
@@ -107,7 +107,7 @@ fn step_target(from: Viewport, step: ZoomStep, pane: Vec2) -> Option<Viewport> {
 /// drag latched: right and up zoom in, left and down out, by `2^((x − y) / 200)` about the pane's
 /// center, held to the canvas's range. Measured from the latch, as a pan drag is, so a dropped
 /// frame cannot drift.
-pub(crate) fn scrub_target(anchor: Viewport, travel: Vec2, pane: Vec2) -> Viewport {
+fn scrub_target(anchor: Viewport, travel: Vec2, pane: Vec2) -> Viewport {
     let factor = ((travel.x - travel.y) / SCRUB_DOUBLING_PX).libm_exp2();
     let mut to = anchor;
     CANVAS_ZOOM.zoom_about(&mut to, pane * 0.5, factor);
@@ -138,7 +138,11 @@ fn item_bounds(
     let nodes = graph_ctx
         .nodes()
         .filter(|n| framed(ItemId::Node(n.node_id)))
-        .map(|n| geometry.node_world_rect(n).unwrap_or_else(|| point(n.pos)));
+        .map(|n| {
+            geometry
+                .node_world_rect(n.node_id, n.pos)
+                .unwrap_or_else(|| point(n.pos))
+        });
     let ties = graph_ctx
         .view()
         .ties

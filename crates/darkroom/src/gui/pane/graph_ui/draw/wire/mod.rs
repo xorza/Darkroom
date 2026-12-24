@@ -106,8 +106,8 @@ impl WirePass<'_, '_, '_> {
     /// in culling, emphasis, or alarm color.
     ///
     /// A wire the cull drops is still probed, as a stroke can pan or zoom its crossings out of
-    /// view; only its paint is skipped. The ends' `tint` is called only for a wire painted
-    /// unbroken.
+    /// view; only its paint is skipped, and with it what its paint alone reads: whether it is
+    /// hovered, and the ends' `tint`, called for a wire painted unbroken.
     fn draw_wire(
         &mut self,
         ui: &mut Ui,
@@ -116,7 +116,6 @@ impl WirePass<'_, '_, '_> {
     ) -> bool {
         let WireEnds {
             wire: key,
-            hover: endpoint,
             tint,
             form,
         } = ends;
@@ -137,7 +136,7 @@ impl WirePass<'_, '_, '_> {
         if !pieces.iter().any(|piece| cull.keeps_rect(piece.hull())) {
             return broken;
         }
-        let mark = match (broken, endpoint) {
+        let mark = match (broken, self.hover(ui, key)) {
             (true, _) => WireMark::Broken,
             (false, Hover::Over) => WireMark::EndpointHovered,
             (false, Hover::Rest) => WireMark::Plain,
@@ -183,6 +182,17 @@ impl WirePass<'_, '_, '_> {
 }
 
 impl WirePass<'_, '_, '_> {
+    /// Whether `wire` reads as hovered: an endpoint glyph or a tie on it is, or a tie's menu names
+    /// it.
+    fn hover(&self, ui: &Ui, wire: WireKey) -> Hover {
+        let graph_ctx = self.draw_ctx.graph_ctx();
+        Hover::from(
+            self.draw_ctx.geometry().wire_end_hovered(wire)
+                || self.lit == Some(wire)
+                || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), wire),
+        )
+    }
+
     /// Paints every committed data wire the cull keeps.
     pub(crate) fn draw_data_wires(&mut self, ui: &mut Ui) {
         let graph_ctx = self.draw_ctx.graph_ctx();
@@ -245,16 +255,10 @@ impl WirePass<'_, '_, '_> {
         let Some(Span { start, end }) = Span::of(geometry, graph_ctx, key, form) else {
             return;
         };
-        let hover = Hover::from(
-            geometry.wire_end_hovered(key)
-                || self.lit == Some(key)
-                || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), key),
-        );
         let untied = [Wire::new(start, end)];
         let pieces = self.ties.pieces(key).unwrap_or(&untied);
         let ends = WireEnds {
             wire: key,
-            hover,
             tint,
             form,
         };
@@ -329,12 +333,11 @@ fn shares(pieces: &[Wire]) -> impl ExactSizeIterator<Item = Range<f32>> + '_ {
     })
 }
 
-/// What a committed wire's ends bring to its paint: the wire they bound, whether an endpoint glyph
-/// or a tie on it is hovered, `tint`, and whether it is live or a ghost.
+/// What a committed wire's ends bring to its paint: the wire they bound, their colors, and whether
+/// it is live or a ghost.
 #[derive(Debug)]
 struct WireEnds<F> {
     wire: WireKey,
-    hover: Hover,
     tint: F,
     form: WireForm,
 }

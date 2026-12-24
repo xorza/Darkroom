@@ -13,33 +13,27 @@
 mod crumbs;
 mod library_actions;
 
-use common::FloatExt;
 use palantir::{
     Align, Button, ClipMode, Configure, CursorIcon, FontFamily, FontWeight, Menu, Panel, Sense,
     SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, Ui, VAlign, WidgetId, fmt,
 };
 use scenarium::GraphId;
 
-use crate::core::document::viewport::Viewport;
-use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::menu::{RUN_MENU, Unavailable, ZOOM_MENU};
 use crate::gui::command::{Command, menu};
 use crate::gui::format::percent::Percent;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas;
-use crate::gui::pane::graph_ui::gesture::pan_zoom;
 use crate::gui::pane::graph_ui::pane_header::library_actions::LibraryActions;
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::{pill, support};
 
-/// What the header keeps across frames: what it asks of the library, and a zoom drag's start.
+/// What the header keeps across frames: what it asks of the library.
 #[derive(Debug, Default)]
 pub(crate) struct PaneHeader {
     library: LibraryActions,
-    zoom_scrub: Option<Viewport>,
 }
 
 impl PaneHeader {
@@ -103,8 +97,7 @@ impl PaneHeader {
                             });
                         }
                         let zoom = Panel::hstack().id(zoom_pill_wid(graph));
-                        pill::dress(zoom, theme)
-                            .show(ui, |ui| zoom_control(ui, stage, &mut self.zoom_scrub));
+                        pill::dress(zoom, theme).show(ui, |ui| zoom_control(ui, stage));
                     });
             });
     }
@@ -156,10 +149,10 @@ fn run_controls(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
 }
 
 /// The zoom as a control: the camera's zoom in the monospace face, one width whatever its
-/// figures, which opens the camera's commands below itself on a click and zooms about the pane's
-/// center while dragged ([`pan_zoom::scrub_target`]), from the camera `scrub` holds since the
-/// drag latched. A drag ends without the click, so it opens no menu.
-fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, scrub: &mut Option<Viewport>) {
+/// figures, which opens the camera's commands below itself on a click. A drag on it is
+/// [`CameraGesture`](crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture)'s;
+/// it ends without the click, so it opens no menu.
+fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
     let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
     let (graph, theme) = (graph_ctx.graph(), graph_ctx.theme());
     let wid = zoom_control_wid(graph);
@@ -171,8 +164,7 @@ fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, scrub: &mut Op
         .probe_text(TextRun::new(WIDEST_ZOOM, style.font()))
         .size()
         .w;
-    let viewport = graph_ctx.view().viewport;
-    let zoom = Percent::new(viewport.zoom);
+    let zoom = Percent::new(graph_ctx.view().viewport.zoom);
     let control = Button::new()
         .id(wid)
         .label(fmt!(ui, "{zoom}"))
@@ -191,22 +183,7 @@ fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, scrub: &mut Op
         .focusable(false)
         .show(ui);
     support::tooltip_after(ui, &control, Some("Zoom — drag to zoom"));
-    match control.left.drag.delta() {
-        Some(travel) => {
-            let anchor = *scrub.get_or_insert(viewport);
-            if let Some(pane) = canvas::size(ui, graph) {
-                let to = pan_zoom::scrub_target(anchor, travel, pane);
-                // The camera gesture's test: the zoom-about-center algebra leaves last-bit noise.
-                if !(to.pan.approximately_eq(viewport.pan)
-                    && to.zoom.approximately_eq(viewport.zoom))
-                {
-                    out.push_graph(graph, GraphIntent::SetViewport { to });
-                }
-            }
-        }
-        None => *scrub = None,
-    }
-    if control.hovered() || scrub.is_some() {
+    if control.hovered() || control.left.drag.is_live() {
         ui.request_cursor(CursorIcon::Move);
     }
     Menu::below(&control).show(ui, |ui| {

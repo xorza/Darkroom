@@ -110,6 +110,56 @@ fn a_drag_on_the_zoom_control_zooms_and_holds_its_width() {
     assert_eq!(after.size, control.size);
 }
 
+/// Esc on a held zoom drag puts the camera back and ends the drag, though the button stays down,
+/// and leaves the selection, which it clears once nothing is held.
+#[test]
+fn esc_on_a_held_zoom_drag_ends_it_and_keeps_the_selection() {
+    use palantir::{Key, PointerButton};
+
+    use crate::core::document::item_id::ItemId;
+    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::pane::graph_ui::pane_header::zoom_control_wid;
+
+    let mut fixture = DocumentFixture::probes(1);
+    let node = *fixture
+        .document
+        .main_view
+        .node_placements
+        .keys()
+        .next()
+        .unwrap();
+    fixture
+        .document
+        .main_view
+        .selected
+        .insert(ItemId::Node(node));
+    let mut h = SessionHarness::new(fixture);
+    h.prime(2);
+    let start = h.session.open.document().main_view.viewport;
+    let view = |h: &SessionHarness| {
+        let view = &h.session.open.document().main_view;
+        (view.viewport, view.selected.contains(&ItemId::Node(node)))
+    };
+    let at = h.ui.rect(zoom_control_wid(GraphId::Main)).unwrap().center();
+    h.ui.press(at, PointerButton::Left);
+    h.frame();
+    h.ui.drag_to(at + Vec2::new(200.0, 0.0));
+    h.prime(2);
+    assert_eq!(view(&h).0.zoom, 2.0);
+
+    h.ui.key(Key::Escape);
+    h.prime(2);
+    assert_eq!(view(&h), (start, true));
+    h.ui.drag_to(at + Vec2::new(400.0, 0.0));
+    h.prime(2);
+    assert_eq!(view(&h), (start, true), "the drag is over");
+    h.ui.release(PointerButton::Left);
+    h.prime(2);
+    h.ui.key(Key::Escape);
+    h.prime(2);
+    assert_eq!(view(&h), (start, false));
+}
+
 /// A compound's band in a 500 px pane, its path, count of uses and actions wider than the
 /// pane, cuts the pane's name: the controls' pill narrows from its width in a 1400 px pane and
 /// ends at least a margin clear of the right side, whose actions keep their places, Lock as in

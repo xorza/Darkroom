@@ -28,6 +28,13 @@ impl ElevationScale {
         }
     }
 
+    /// How far a card's paint reaches past it, below its lower edge, where the resting shadow falls:
+    /// a Gaussian shows nothing past three of its σ. A status frame reaches less.
+    pub(crate) const fn card_reach(&self) -> f32 {
+        let Shadow { offset, blur, .. } = self.resting;
+        offset.y + 3.0 * blur
+    }
+
     /// The halo a card casts in `ink` in place of its resting shadow, centered so it reads as a
     /// frame around the card.
     pub(crate) const fn frame(&self, ink: RgbaF32) -> Shadow {

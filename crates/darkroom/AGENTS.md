@@ -128,6 +128,20 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 - **A route is stored, a strand's slot is derived** each frame by the barycenter heuristic
   (Sugiyama, Tagawa, Toda 1981), as strands cross after nodes move.
+- **A strand's order comes from its wire's ends, then sweeps that read what they wrote.** The layered
+  method too orders a rank against one already reordered, forward and then back (Gansner et al., "A
+  Technique for Drawing Directed Graphs", section 3,
+  [paper](https://www.graphviz.org/documentation/TSE93.pdf)). Ties have no ranks, as two wires may
+  pass two ties in opposite orders, so a sweep goes by the bands' order and reads both neighbors.
+  Refused: the ends alone, one neighbor a sweep, and an order from the neighbors' centers, each with
+  more crossings over random layouts; the median, better by that paper on large ranks and one more
+  rule for a band of a few strands.
+- **A band's direction is the mean axis of its strands**, each angle doubled, averaged and halved, the
+  standard mean of undirected lines (Mardia and Jupp, *Directional Statistics*;
+  [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)),
+  and it points as most of them run. Refused: the sum of the directions, which cancels for two opposite
+  wires; each turned to the first's way, which hangs on which is first and jumps as one passes a right
+  angle to it.
 - **The tie line is Shift+RMB-drag**, Ctrl+Shift+LMB on a trackpad, which has no right-button
   drag, the breaker's chord plus Shift, as Blender adds reroutes; it only ties, and Delete or the
   tie's menu removes one.

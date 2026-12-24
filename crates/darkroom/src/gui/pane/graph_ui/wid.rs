@@ -56,6 +56,17 @@ pub(super) fn of_event(tag: &'static str, graph: GraphId, event: EventPort) -> W
     ))
 }
 
+/// A trigger-keyed widget id: [`of_node`] keyed by the trigger as well.
+fn of_trigger(tag: &'static str, graph: GraphId, trigger: TriggerPort) -> WidgetId {
+    WidgetId::from_hash((
+        "darkroom.graph.node",
+        graph,
+        tag,
+        trigger.node_id,
+        trigger.trigger,
+    ))
+}
+
 /// The node's outer body panel, probed by the wire breaker and the geometry rebuild.
 pub(crate) fn body(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("body", graph, node_id)
@@ -107,19 +118,14 @@ pub(super) fn event_glyph(graph: GraphId, event: EventPort) -> WidgetId {
 /// A trigger's glyph, where a subscription lands: a node's own on its header, or an `Outputs`
 /// node's row, so `CanvasGeometry` and `SubscriptionUi` poll its geometry as a wire drop target.
 pub(super) fn trigger_glyph(graph: GraphId, trigger: TriggerPort) -> WidgetId {
-    WidgetId::from_hash(("trigger_glyph", graph, trigger.node_id, trigger.trigger))
+    of_trigger("trigger_glyph", graph, trigger)
 }
 
 /// A ghost trigger's glyph, where a ghost subscription ends on a trigger its node does not show:
 /// a node's own on its header, or an `Outputs` node's ghost row. An id space apart from
 /// [`trigger_glyph`], so no subscription drag starts on or snaps to it.
 pub(crate) fn ghost_trigger_glyph(graph: GraphId, trigger: TriggerPort) -> WidgetId {
-    WidgetId::from_hash((
-        "ghost_trigger_glyph",
-        graph,
-        trigger.node_id,
-        trigger.trigger,
-    ))
+    of_trigger("ghost_trigger_glyph", graph, trigger)
 }
 
 pub(crate) fn preview_image(graph: GraphId, node_id: NodeId) -> WidgetId {

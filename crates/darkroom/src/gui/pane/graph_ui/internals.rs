@@ -294,7 +294,7 @@ impl CanvasHarness {
             .graph_ctx()
             .node(node_id)
             .expect("the document still holds that node");
-        graph_ui.geometry().node_world_rect(node)
+        graph_ui.geometry().node_world_rect(node_id, node.pos)
     }
 }
 

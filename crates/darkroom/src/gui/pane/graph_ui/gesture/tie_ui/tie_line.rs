@@ -6,6 +6,7 @@ use crate::core::document::tie::TieId;
 use crate::core::document::wire_key::WireKey;
 use crate::gui::pane::graph_ui::draw::tie::band::BandAxes;
 use crate::gui::pane::graph_ui::gesture::segments;
+use crate::gui::pane::graph_ui::scene::tie_layout;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 
 /// A line shorter than this on screen, in logical px, crosses nothing: a press that barely moved,
@@ -64,13 +65,11 @@ impl TieLine {
     }
 
     /// The band a release would put, when the line crosses wires and no tie: at the mean of the
-    /// crossings, square to the mean of the crossed strands, each turned to run the first's way so
-    /// two strands that cross the line in opposite senses do not cancel.
+    /// crossings, turned to the crossed strands as [`TieLayout`](tie_layout::TieLayout) will turn it.
     pub(crate) fn preview(&self) -> Option<BandAxes> {
-        if !self.ties.is_empty() {
+        if !self.ties.is_empty() || self.wires.is_empty() {
             return None;
         }
-        let first = self.wires.first()?;
         let count = self.wires.len();
         let center = self
             .wires
@@ -78,18 +77,7 @@ impl TieLine {
             .map(|crossing| crossing.point)
             .sum::<Vec2>()
             / count as f32;
-        let dir = self
-            .wires
-            .iter()
-            .map(|crossing| {
-                if crossing.dir.dot(first.dir) < 0.0 {
-                    -crossing.dir
-                } else {
-                    crossing.dir
-                }
-            })
-            .sum::<Vec2>()
-            .normalize_or(first.dir);
+        let dir = tie_layout::strand_dir(self.wires.iter().map(|crossing| crossing.dir));
         Some(BandAxes::preview(
             center,
             dir,

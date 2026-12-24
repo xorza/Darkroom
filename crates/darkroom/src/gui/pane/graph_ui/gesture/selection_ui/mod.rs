@@ -115,7 +115,7 @@ impl SelectionUi {
         for n in graph_ctx.nodes() {
             // The cached-size world rect, so nodes the viewport cull skipped still sweep.
             // Never-measured nodes (first frame) can't be hit yet.
-            let Some(body) = ctx.geometry().node_world_rect(n) else {
+            let Some(body) = ctx.geometry().node_world_rect(n.node_id, n.pos) else {
                 continue;
             };
             if rect.intersects(body) {

@@ -293,11 +293,12 @@ impl GraphUi {
                     .size(SizeSpec::FILL)
                     .transform(TranslateScale::new(viewport.pan, viewport.zoom))
                     .show(ui, |ui| {
-                        let cull = CullRegion::from_size(
+                        let cull = CullRegion::new(
                             ui.response_for(canvas::outer_wid(graph_ctx.graph()))
                                 .layout_rect
                                 .map(|rect| rect.size),
                             &viewport,
+                            theme.elevation.card_reach(),
                         );
                         // Built outside the probe scope so both passes read the same refs.
                         let draw_ctx = DrawCtx {
@@ -400,10 +401,8 @@ mod tests {
         let geometry = |h: &CanvasHarness| {
             let graph_ctx = h.ctx.graph_ctx();
             let rects = [producer, consumer].map(|node_id| {
-                h.graph_ui
-                    .geometry
-                    .node_world_rect(graph_ctx.node(node_id).unwrap())
-                    .unwrap()
+                let pos = graph_ctx.node(node_id).unwrap().pos;
+                h.graph_ui.geometry.node_world_rect(node_id, pos).unwrap()
             });
             let centers = ports.map(|port| {
                 h.graph_ui

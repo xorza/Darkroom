@@ -118,20 +118,6 @@ PendingTransition::Adopt(Box<open_document::Loaded>)                          //
 // graph_ctx/node_ctx.rs
 pub(crate) enum PortLabel<'a> { Named(&'a str), Numbered(PortId) }
 pub(crate) fn shown_input(self, port: PortId) -> PortLabel<'a>;     // and shown_output, shown_event
-
-// pane/graph_ui/gesture/
-pub(crate) struct CameraGesture { held: Option<Held> }
-enum Held { Pan(Vec2), Scrub { anchor: Viewport } }
-const fn pointer_held(&self) -> bool;                               // Gestures
-struct Search { text: String, folded: String, rows: PaletteRows, focused: usize, at: ReadAt }
-struct Listed { row: PaletteRow, landing: Option<Landing>, rank: Rank }
-PaletteRow::Compound { id: CompoundId, used: bool }
-
-// pane/graph_ui/scene/tie_layout/
-fn strand_dir(runs: impl Iterator<Item = Vec2>) -> Option<Vec2>;    // the mean axis; `None` where they cancel
-// pane/graph_ui/draw/wire/mod.rs
-struct WireEnds<F, H> { .. }                                        // hover: H, H: FnOnce() -> Hover
-
 ```
 
 - `ReadAt` replaces a rule of call order: an answer in progress counts while its `at` is the frame's.
@@ -286,14 +272,8 @@ Clip::parse(&str) -> Option<Clip> → Clip::paste
 └─ Entered::parse (orders by GraphSet::placed_first) → bring_into → Fragment::remap -> Remapped → Plan::commit
 
 GraphUi::input
-├─ CameraGesture::input(outer, zoom control) -> Viewport
 ├─ Gestures::input: a latch only while !pointer_held()
 └─ finish_geometry: a framing is answered once the pane and its nodes are measured
-GraphUi::record
-├─ TieLayout::rebuild: strand_dir; order from the wires' ends, then sweeps in place
-├─ WirePass: probe, cull, then hover and paint
-├─ TiePass: cross_band, then the cull
-└─ PaneHeader::show → LibraryActions::sync(ReadAt)
 
 mcp-reader: Tool::job → params (Finite, ParamError) → Tasks::post
 mcp-session: Driver::act(actions, given_up) → each action → Backend::play
@@ -315,25 +295,11 @@ named.
   diagnostic collections is cleared alone
   ([API](https://code.visualstudio.com/api/references/vscode-api)). Refused: one slot, where an
   unrelated success erased a failed save.
-- **A strand's order comes from its wire's ends, then sweeps that read what they wrote.** The layered
-  method too orders a rank against one already reordered, forward and then back (Gansner et al., "A
-  Technique for Drawing Directed Graphs", section 3,
-  [paper](https://www.graphviz.org/documentation/TSE93.pdf)). Ties have no ranks, as two wires may pass
-  two ties in opposite orders, so a sweep goes by the bands' order and reads both neighbors. In a
-  simulation of 3,000 random layouts it was beaten in 9 % of them, the present rule in 11 %, one
-  neighbor a sweep in 18 %, the ends alone in 36 %; of parallel and fanned wires through three ties
-  it crosses none. Refused: those three; the median, better by that paper on large ranks and one more
-  rule for a band of a few strands. Extends "A route is stored, a strand's slot is derived".
 - **An archive unpacks off the frame**, as a job beside the document it will replace, where something is
   left to unpack; Kdenlive too extracts an archived project in a step of its own
   ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
   Refused: one frame as long as the disk takes; a job for each open, which makes a plain file's open
   two steps for nothing.
-- **A band's direction is the mean axis of its strands**, each angle doubled, averaged and halved, the
-  standard mean of undirected lines (Mardia and Jupp, *Directional Statistics*;
-  [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)).
-  Refused: the sum of the directions, which cancels for two opposite wires; each turned to the
-  first's way, which hangs on which is first and jumps as one passes a right angle to it.
 - **An act stops where its caller did**, between two actions, as MCP asks that a receiver of a
   cancellation stop processing
   ([cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)).
@@ -362,32 +328,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 12: the canvas
-
-Files: `graph_ui/{mod.rs,wid.rs,pane_header/,scene/,draw/,gesture/,node_ui/mod.rs}`. After 8a.
-
-- [ ] **12.1** `scene/tie_layout/mod.rs:260`: parallel wires through three or more ties cross in most layouts,
-  as each band reads the last pass of its neighbors. Pass 0 orders by the middle of the wire's ends; the
-  rest write in place, forward then back. `next_slots` goes. Test: two level wires, and a fan-out, through
-  three ties, in both key orders.
-- [ ] **12.2** `tie_layout/mod.rs:245`, `gesture/tie_ui/tie_line.rs:81`: a tie over wires that run opposite ways
-  turns up to 90° from its preview. `strand_dir` for both: the sum of `(x² - y², 2xy)` over the unit
-  runs, its angle halved. Test: chords (200, 0) and (-200, 10) give the axis of (200, 0) and
-  (200, -10); two at right angles give `None`; no order of the runs changes the answer.
-- [ ] **12.3** `gesture/tie_ui/tie_widget.rs:174`: a tie line forgets a tie that scrolled out of view.
-  `cross_band` before the cull.
-- [ ] **12.4** `pane_header.rs:535`, `gesture/pan_zoom/camera_gesture/`: Esc on a held zoom drag clears the
-  selection and the zoom goes on; a scroll in the drag is lost. `CameraGesture` holds the scrub. Test:
-  drag the zoom, Esc: zoom 1, the selection stands.
-- [ ] **12.5** `draw/wire/mod.rs:248`: the hover of 1,998 wires is looked up for the few in view. As a closure
-  after the cull it takes 7 % off a cached large-graph frame and 6 % off a pan **[ran]**.
-- [ ] **12.6** `node_ui/mod.rs:85`, `scene/canvas_geometry/mod.rs:128`, `gesture/wire_ui/mod.rs:145`: each node
-  is resolved before the cull drops it, 0.04 ms a frame by `docs/PERF.md`. Test the cull on the placement
-  first; `node_world_rect` takes an id and a position.
-- [ ] **12.7** `scene/cull_region/mod.rs:11`: the margin is 16 where a resting shadow reaches 33 below a node.
-  `keeps_node` takes its own, `offset.y + 3 * blur` of the theme.
-- [ ] **12.8** `wid.rs:110,118`: two ids lack `darkroom.<area>.<name>`. `of_trigger`, beside `of_port`.
 
 ## Batch 13: the driver and the MCP server
 
@@ -512,3 +452,7 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
   itself, whose digits past the decimals its rounding dropped.
 - **11.4** a session that changed nothing writes nothing, so a hand-edited file keeps its form, and the
   lock file that cannot be opened is its own case, `PreferencesSaveError::Lock`.
+- **12.2** `strand_dir` returns the direction with its fallback, so a band and its preview share both, and
+  turns the axis the way most strands run, so a band's head keeps its side as its wires turn past
+  vertical.
+- **12.4** `Held` is `Pan(Vec2)` or `Zoom(Viewport)`, each what Esc puts back; the last one pressed holds.
