@@ -913,8 +913,10 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
 }
 
 /// File ▸ Pack Resources copies the file a Load Image node reads into the document's
-/// resources folder and points its path there, as one undo entry; an untitled document has
-/// no folder, so the command only says so.
+/// resources folder and points its path there, as one undo entry, once the copies are made: a
+/// second command until then is refused, and an input given another file meanwhile keeps it. New
+/// stops a pack, which then edits nothing. An untitled document has no folder, so the command only
+/// says so.
 #[test]
 fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     use common::{TempDir, fs};
@@ -952,17 +954,20 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     let library = app.runtime.library.cur();
     let load = library.by_name("Load Image").unwrap();
     let mut scene = Document::default();
-    let node_id = scene.graphs.main_mut().add(Node::from(load));
-    scene
-        .main_view
-        .node_placements
-        .insert(node_id, NodePlacement::default());
-    let port = InputPort::new(node_id, PortId::new(1));
     let path = picture.to_str().unwrap().to_owned();
-    scene
-        .graphs
-        .main_mut()
-        .set_input_binding(port, Binding::Const(ConstValue::FsPath(path.clone())));
+    let [port, repointed] = [(); 2].map(|()| {
+        let node_id = scene.graphs.main_mut().add(Node::from(load));
+        scene
+            .main_view
+            .node_placements
+            .insert(node_id, NodePlacement::default());
+        let port = InputPort::new(node_id, PortId::new(1));
+        scene
+            .graphs
+            .main_mut()
+            .set_input_binding(port, Binding::Const(ConstValue::FsPath(path.clone())));
+        port
+    });
     let mut open = OpenDocument::over(scene);
     let document = dir.join("scene.darkroom");
     open.save_to(library, &document, SavedPaths::Relative, Overwrite::Always)
@@ -970,11 +975,42 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
 
     app.run_command(AppCommand::File(FileCommand::PackResources));
+    assert!(palantir::App::is_busy(&app));
+    assert!(app.status.cur().is_none());
+    app.run_command(AppCommand::File(FileCommand::PackResources));
+    assert!(
+        app.status
+            .cur()
+            .is_some_and(|message| message.line.contains("being packed")),
+        "{:?}",
+        app.status.cur()
+    );
+    let other = Binding::Const(ConstValue::FsPath("/other.tiff".to_owned()));
+    app.session.apply_edit(
+        GraphId::Main,
+        GraphIntent::SetInput {
+            input: repointed,
+            to: Some(other.clone()),
+        },
+        app.runtime.library.cur(),
+        &mut app.requests,
+    );
+    let mut settle = |app: &mut App| {
+        while {
+            ui.ui_mut().request_repaint();
+            ui.frame_app(app);
+            app.jobs.status().is_some()
+        } {
+            assert!(ui.wait_for_wake(Duration::from_secs(10)));
+        }
+    };
+    settle(&mut app);
+    assert!(app.status.cur().is_none(), "the refusal left with the job");
     let copy = dir
         .join("scene.darkroom-resources")
         .join(blake3::hash(b"tiff bytes").to_hex().as_str())
         .join("pic.tiff");
-    let bound = |app: &App| {
+    let bound_at = |app: &App, port| {
         app.session
             .open
             .document()
@@ -985,6 +1021,8 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
             .unwrap()
             .clone()
     };
+    let bound = |app: &App| bound_at(app, port);
+    assert_eq!(bound_at(&app, repointed), other);
     assert_eq!(
         bound(&app),
         Binding::Const(ConstValue::FsPath(copy.to_str().unwrap().to_owned()))
@@ -992,6 +1030,12 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     assert_eq!(fs::read(&copy).unwrap(), b"tiff bytes");
     app.run_command(AppCommand::Undo);
     assert_eq!(bound(&app), Binding::Const(ConstValue::FsPath(path)));
+
+    app.run_command(AppCommand::File(FileCommand::PackResources));
+    app.perform(PendingTransition::New);
+    settle(&mut app);
+    assert!(app.session.open.document().graphs.main().is_empty());
+    assert!(!app.session.open.can_undo());
 }
 
 /// Raise each dialog over the open document: the prompt, the export of `compound` and the replace

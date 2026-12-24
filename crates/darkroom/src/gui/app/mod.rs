@@ -18,7 +18,8 @@ use crate::core::edit::plan::Plan;
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentSaveError;
-use crate::core::io::document::resources;
+use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult};
+use crate::core::io::document::resources::{self, pack};
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace};
 use crate::core::io::export;
@@ -87,6 +88,8 @@ pub(crate) struct App {
     /// The last completed run's per-node state, keyed by `NodeId`: status, log lines, and the
     /// values previews and viewers read. `App` is its only writer; lent through [`AppCtx`].
     run_state: RunState,
+    /// The pack or export that runs off the frame.
+    jobs: FileJobs,
     /// The library folder's shared compounds, scanned off the frame; lent through [`AppCtx`].
     library_scan: LibraryScanner,
     /// The outcome log behind the status bar's sticky slot. On `App` rather than the runtime as
@@ -198,6 +201,7 @@ impl App {
         }
         let run_state = RunState::new(Arc::clone(&wake));
         let library_scan = LibraryScanner::new(Arc::clone(&wake));
+        let jobs = FileJobs::new(Arc::clone(&wake));
         let mut runtime =
             RuntimeHost::new(wake, &preferences.ml_models, preferences.memory_headroom);
         let remembered = preferences
@@ -215,6 +219,7 @@ impl App {
             runtime,
             run_state,
             library_scan,
+            jobs,
             status,
             themes: Themes::new(),
             quitting: QuitFlag::default(),
@@ -284,6 +289,7 @@ impl App {
             AppCommand::File(FileCommand::Save) => self.save_cur(),
             AppCommand::File(FileCommand::SaveAs) => self.save_document_as(),
             AppCommand::File(FileCommand::PackResources) => self.pack_resources(),
+            AppCommand::File(FileCommand::CancelPack) => self.cancel_pack(),
             // A run the person asks for is what they look at next, so a warning about an edit
             // makes room for its outcome.
             AppCommand::Run(run) => {
@@ -293,6 +299,9 @@ impl App {
             AppCommand::PickMlModel(kind) => self.pick_ml_model(kind),
             AppCommand::Publish { compound } => self.publish(compound),
             AppCommand::Export { compound } => {
+                if self.refused_by_job() {
+                    return;
+                }
                 self.session.dialog = Some(DocumentDialog::Export(ExportDialog::new(
                     self.session.open.document(),
                     compound,
@@ -549,6 +558,9 @@ impl App {
         let Some(path) = self.dialogs.save_path(kind, None) else {
             return;
         };
+        if self.refused_by_job() {
+            return;
+        }
         let library = self.runtime.library.cur();
         let document = export::exported(
             self.session.open.document(),
@@ -556,16 +568,61 @@ impl App {
             library,
             &bundled,
         );
-        match document::save_bundling(&document, library, &path, &bundled) {
-            Ok(report) => {
-                self.status.succeeded(StatusFamily::Document);
+        let manifest = document.graphs.manifest(library);
+        self.status.succeeded(StatusFamily::Job);
+        self.jobs.start_export(document, manifest, path, bundled);
+    }
+
+    /// Whether a job runs, which a command that would start one is refused for, and says so.
+    fn refused_by_job(&mut self) -> bool {
+        let Some(job) = self.jobs.status() else {
+            return false;
+        };
+        let line = match job.kind {
+            JobKind::Pack => "resources are being packed: wait for it to end, or cancel it",
+            JobKind::Export => "an export is being written: wait for it to end",
+        };
+        self.status.warn(StatusFamily::Job, line.to_owned());
+        true
+    }
+
+    /// Stop a pack that runs, and take down the word a command it refused left.
+    fn cancel_pack(&mut self) {
+        self.jobs.cancel_pack();
+        self.status.succeeded(StatusFamily::Job);
+    }
+
+    /// Take in the job that ended.
+    fn land_job(&mut self) {
+        let Some(result) = self.jobs.poll() else {
+            return;
+        };
+        self.status.succeeded(StatusFamily::Job);
+        match result {
+            JobResult::Packed(Ok(copies)) => {
+                let library = self.runtime.library.cur();
+                let edits = pack::repointed(self.session.open.document(), library, &copies)
+                    .into_iter()
+                    .map(|input| DocumentRequest::Graph {
+                        graph: input.graph,
+                        intent: GraphIntent::SetInput {
+                            input: input.port,
+                            to: Some(Binding::Const(input.value)),
+                        },
+                    });
+                self.session.apply_edits(edits, library, &mut self.requests);
+            }
+            JobResult::Packed(Err(error)) => self
+                .status
+                .error(StatusFamily::Job, ErrorChain::new(&error).to_string()),
+            JobResult::Exported(Ok(report)) => {
                 if let Some(line) = report.missing_line("exported") {
-                    self.status.warn(StatusFamily::Document, line);
+                    self.status.warn(StatusFamily::Job, line);
                 }
             }
-            Err(error) => self
+            JobResult::Exported(Err(error)) => self
                 .status
-                .error(StatusFamily::Document, ErrorChain::new(&error).to_string()),
+                .error(StatusFamily::Job, ErrorChain::new(&error).to_string()),
         }
     }
 
@@ -647,6 +704,8 @@ impl App {
     }
 
     fn replace_session(&mut self, open: OpenDocument) {
+        // Its copies are the old document's. An export is written from a document of its own.
+        self.cancel_pack();
         self.run_state.clear();
         self.runtime.clear_program();
         // One assignment, so no window holds fresh panes over a stale graph's gesture state.
@@ -696,8 +755,9 @@ impl App {
         }
     }
 
-    /// Copy each file the document reads into its resources folder, beside its file, and point
-    /// the paths there as one edit. An untitled document has no folder until it is saved.
+    /// Copy each file the document reads into its resources folder, beside its file, off the frame;
+    /// [`Self::land_job`] points the paths there as one edit. An untitled document has no folder
+    /// until it is saved.
     fn pack_resources(&mut self) {
         let Some(path) = self.session.open.path().map(Path::to_path_buf) else {
             self.status.warn(
@@ -706,28 +766,16 @@ impl App {
             );
             return;
         };
+        if self.refused_by_job() {
+            return;
+        }
+        let root = resources::folder(&path);
         let library = self.runtime.library.cur();
-        let packed = match resources::pack::pack(
-            self.session.open.document(),
-            library,
-            &resources::folder(&path),
-        ) {
-            Ok(packed) => packed,
-            Err(error) => {
-                self.status
-                    .error(StatusFamily::Document, ErrorChain::new(&error).to_string());
-                return;
-            }
-        };
-        let edits = packed.into_iter().map(|input| DocumentRequest::Graph {
-            graph: input.graph,
-            intent: GraphIntent::SetInput {
-                input: input.port,
-                to: Some(Binding::Const(input.value)),
-            },
-        });
-        self.session.apply_edits(edits, library, &mut self.requests);
-        self.status.succeeded(StatusFamily::Document);
+        let sources = pack::sources(self.session.open.document(), library, &root);
+        self.status.succeeded(StatusFamily::Job);
+        if !sources.is_empty() {
+            self.jobs.start_pack(sources, root);
+        }
     }
 
     /// Write the document to `path` and adopt it as the save target. Save As moves the document, so
@@ -923,6 +971,7 @@ impl App {
             self.session.open.document(),
         );
         self.session.reconcile_caches();
+        self.land_job();
         self.library_scan
             .follow(self.preferences.library_folder.as_deref());
         if self.library_scan.poll() {
@@ -982,6 +1031,7 @@ impl App {
             &self.run_state,
             self.library_scan.library(),
             self.preferences.run_mode,
+            self.jobs.status(),
         );
         self.session.input(
             ui,
@@ -1065,6 +1115,7 @@ impl palantir::App for App {
                 &self.run_state,
                 self.library_scan.library(),
                 self.preferences.run_mode,
+                self.jobs.status(),
             );
             self.session.settle(
                 ui,
@@ -1098,6 +1149,7 @@ impl palantir::App for App {
             &self.run_state,
             self.library_scan.library(),
             self.preferences.run_mode,
+            self.jobs.status(),
         );
         self.session.record(
             ui,
@@ -1156,9 +1208,10 @@ impl palantir::App for App {
         }
     }
 
-    /// A preview converts on its thread, which wakes the window when the result lands.
+    /// A preview converts on its thread and a job runs on its own, each of which wakes the window
+    /// when its result lands.
     fn is_busy(&self) -> bool {
-        self.run_state.previews().in_flight()
+        self.run_state.previews().in_flight() || self.jobs.status().is_some()
     }
 }
 

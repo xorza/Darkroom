@@ -25,6 +25,7 @@ use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, StackedNode};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
+use crate::core::io::document::file_job::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
@@ -71,6 +72,10 @@ impl<'a> GraphCtx<'a> {
 
     pub(crate) const fn run_mode(self) -> RunMode {
         self.doc.run_mode()
+    }
+
+    pub(crate) const fn job(self) -> Option<JobStatus> {
+        self.doc.job()
     }
 
     pub(crate) const fn graph(self) -> GraphId {

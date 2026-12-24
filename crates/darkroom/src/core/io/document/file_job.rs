@@ -1,0 +1,323 @@
+//! [`FileJobs`]: a pack or an export, whose files are read, hashed and written off the frame.
+//!
+//! - **One job at a time**, so its progress is one line and two jobs do not fight over one disk. A
+//!   command that would start another is refused with a word on the status bar.
+//! - **Only the files' bytes leave the frame.** A pack takes the paths to copy and hands back where
+//!   each copy lies; the edit is read off the document as it stands then. An export takes a
+//!   document of its own.
+//! - **A quit cancels a pack and waits for an export**: a pack left half done changed nothing, and
+//!   an export is the file the person asked for.
+
+use std::collections::BTreeSet;
+use std::fmt::{self, Display, Formatter};
+use std::panic;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread::JoinHandle;
+
+use common::{CancelToken, ErrorChain, thread};
+use scenarium::Manifest;
+
+use crate::core::document::Document;
+use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::document::resources::pack::{self, Copies, PackError};
+use crate::core::io::document::{self, SaveReport};
+use crate::core::wake::Wake;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JobKind {
+    Pack,
+    Export,
+}
+
+#[derive(Debug)]
+pub(crate) enum JobResult {
+    Packed(Result<Copies, PackError>),
+    Exported(Result<SaveReport, DocumentSaveError>),
+}
+
+/// How far a job came, which its thread writes and the frame reads. The default is that of a save
+/// on the frame, which nobody watches.
+#[derive(Default)]
+pub(crate) struct JobProgress {
+    pub(crate) cancel: CancelToken,
+    done: AtomicUsize,
+    count: AtomicUsize,
+    wake: Option<Wake>,
+}
+
+impl fmt::Debug for JobProgress {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JobProgress")
+            .field("cancel", &self.cancel)
+            .field("done", &self.done)
+            .field("count", &self.count)
+            .finish_non_exhaustive()
+    }
+}
+
+impl JobProgress {
+    pub(crate) fn watched(wake: Wake) -> Self {
+        Self {
+            cancel: CancelToken::new(),
+            wake: Some(wake),
+            ..Self::default()
+        }
+    }
+
+    /// The job has `count` files to go through, each of which ends in [`Self::advance`].
+    pub(crate) fn begin(&self, count: usize) {
+        self.count.store(count, Ordering::Relaxed);
+        self.wake();
+    }
+
+    pub(crate) fn advance(&self) {
+        self.done.fetch_add(1, Ordering::Relaxed);
+        self.wake();
+    }
+
+    fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+}
+
+/// What the status bar says of a job: `Packing 12 of 100`, the file it is at, and `Packing…` until
+/// it knows how many there are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct JobStatus {
+    pub(crate) kind: JobKind,
+    pub(crate) done: usize,
+    pub(crate) count: usize,
+}
+
+impl Display for JobStatus {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let Self { kind, done, count } = *self;
+        f.write_str(match kind {
+            JobKind::Pack => "Packing",
+            JobKind::Export => "Exporting",
+        })?;
+        if count == 0 {
+            f.write_str("\u{2026}")
+        } else {
+            write!(f, " {} of {count}", (done + 1).min(count))
+        }
+    }
+}
+
+/// The job that runs, if one does.
+pub(crate) struct FileJobs {
+    running: Option<FileJob>,
+    wake: Wake,
+}
+
+impl fmt::Debug for FileJobs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileJobs")
+            .field("running", &self.running)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FileJobs {
+    pub(crate) const fn new(wake: Wake) -> Self {
+        Self {
+            running: None,
+            wake,
+        }
+    }
+
+    pub(crate) fn status(&self) -> Option<JobStatus> {
+        self.running.as_ref().map(|job| JobStatus {
+            kind: job.kind,
+            done: job.progress.done.load(Ordering::Relaxed),
+            count: job.progress.count.load(Ordering::Relaxed),
+        })
+    }
+
+    /// Copy each of `sources` into the resources folder `root`.
+    pub(crate) fn start_pack(&mut self, sources: BTreeSet<String>, root: PathBuf) {
+        self.start(JobKind::Pack, move |progress| {
+            JobResult::Packed(pack::copy_all(&sources, &root, progress))
+        });
+    }
+
+    /// Write `document` to `path`, bundling each file of `bundled`.
+    pub(crate) fn start_export(
+        &mut self,
+        document: Document,
+        manifest: Manifest,
+        path: PathBuf,
+        bundled: BTreeSet<String>,
+    ) {
+        self.start(JobKind::Export, move |progress| {
+            JobResult::Exported(document::save_bundling(
+                &document, &manifest, &path, &bundled, progress,
+            ))
+        });
+    }
+
+    fn start(
+        &mut self,
+        kind: JobKind,
+        body: impl FnOnce(&JobProgress) -> JobResult + Send + 'static,
+    ) {
+        assert!(self.running.is_none(), "one job runs at a time");
+        let progress = Arc::new(JobProgress::watched(Arc::clone(&self.wake)));
+        let (post, landed) = mpsc::channel();
+        let thread = thread::spawn("resource-job", {
+            let progress = Arc::clone(&progress);
+            move || {
+                let result = body(&progress);
+                post.send(result)
+                    .expect("a job is joined before its receiver goes");
+                progress.wake();
+            }
+        });
+        self.running = Some(FileJob {
+            kind,
+            progress,
+            landed,
+            thread: Some(thread),
+        });
+    }
+
+    /// Stop a pack that runs, which then changes nothing; an export goes on.
+    pub(crate) fn cancel_pack(&self) {
+        if let Some(job) = &self.running
+            && job.kind == JobKind::Pack
+        {
+            job.progress.cancel.cancel();
+        }
+    }
+
+    /// The result of the job that ended, once; none of a cancelled one, even if it was done.
+    pub(crate) fn poll(&mut self) -> Option<JobResult> {
+        let job = self.running.as_mut()?;
+        let result = job.landed()?;
+        let cancelled = job.progress.cancel.is_cancelled();
+        self.running = None;
+        (!cancelled).then_some(result)
+    }
+}
+
+/// A job on its thread. Dropped, a pack is cancelled and an export left to finish, and the thread
+/// is joined.
+#[derive(Debug)]
+struct FileJob {
+    kind: JobKind,
+    progress: Arc<JobProgress>,
+    landed: Receiver<JobResult>,
+    /// Taken by the join alone.
+    thread: Option<JoinHandle<()>>,
+}
+
+impl FileJob {
+    fn landed(&mut self) -> Option<JobResult> {
+        match self.landed.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                let thread = self.thread.take().expect("a job that runs has its thread");
+                match thread.join() {
+                    Ok(()) => unreachable!("a job posts its result before it ends"),
+                    Err(panicked) => panic::resume_unwind(panicked),
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FileJob {
+    fn drop(&mut self) {
+        if self.kind == JobKind::Pack {
+            self.progress.cancel.cancel();
+        }
+        if let Some(thread) = self.thread.take() {
+            // The panic hook reported a panic there, and one here could abort.
+            thread.join().ok();
+        }
+        // A result `poll` took is not here any more: this is an export a quit waited for.
+        if let Ok(JobResult::Exported(Err(error))) = self.landed.try_recv() {
+            tracing::error!(
+                target: "darkroom::document",
+                "the export failed: {}", ErrorChain::new(&error)
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use common::{TempDir, fs};
+    use scenarium::Manifest;
+
+    use crate::core::document::Document;
+    use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult, JobStatus};
+    use crate::core::wake::internals::noop;
+
+    #[test]
+    fn a_status_names_the_file_the_job_is_at() {
+        let line = |kind, done, count| JobStatus { kind, done, count }.to_string();
+        assert_eq!(line(JobKind::Pack, 0, 0), "Packing\u{2026}");
+        assert_eq!(line(JobKind::Pack, 11, 100), "Packing 12 of 100");
+        assert_eq!(line(JobKind::Export, 0, 3), "Exporting 1 of 3");
+        assert_eq!(line(JobKind::Export, 3, 3), "Exporting 3 of 3");
+    }
+
+    /// A job posts its result, then wakes the frame that takes it. A cancelled pack lands nothing,
+    /// an export takes no cancel, and one dropped as it runs is on disk when the drop returns.
+    #[test]
+    fn a_pack_is_cancelled_and_an_export_finishes() {
+        let dir = TempDir::new("darkroom-file-job");
+        let (post, wakes) = mpsc::channel();
+        let mut jobs = FileJobs::new(Arc::new(move || {
+            post.send(()).ok();
+        }));
+        let end = |jobs: &mut FileJobs| {
+            loop {
+                let landed = jobs.poll();
+                if landed.is_some() || jobs.status().is_none() {
+                    return landed;
+                }
+                wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+        };
+        let export = |jobs: &mut FileJobs, name: &str| {
+            jobs.start_export(
+                Document::default(),
+                Manifest::default(),
+                dir.join(name),
+                BTreeSet::new(),
+            );
+        };
+
+        jobs.start_pack(BTreeSet::new(), dir.join("root"));
+        assert_eq!(jobs.status().unwrap().kind, JobKind::Pack);
+        assert!(matches!(end(&mut jobs), Some(JobResult::Packed(Ok(_)))));
+        assert_eq!(jobs.status(), None);
+
+        jobs.start_pack(BTreeSet::new(), dir.join("root"));
+        jobs.cancel_pack();
+        assert!(end(&mut jobs).is_none());
+
+        export(&mut jobs, "a.darkroom");
+        jobs.cancel_pack();
+        assert!(matches!(end(&mut jobs), Some(JobResult::Exported(Ok(_)))));
+        assert!(fs::is_file(dir.join("a.darkroom")));
+
+        let mut jobs = FileJobs::new(noop());
+        export(&mut jobs, "b.darkroom");
+        drop(jobs);
+        assert!(fs::is_file(dir.join("b.darkroom")));
+    }
+}

@@ -22,6 +22,8 @@ pub(crate) enum StatusFamily {
     View,
     /// Reading the library folder, and publishing to it.
     Library,
+    /// Packing resources and exporting a compound, off the frame.
+    Job,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

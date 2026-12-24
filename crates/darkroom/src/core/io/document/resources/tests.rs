@@ -4,8 +4,8 @@ use std::path::Path;
 
 use common::{TempDir, fs};
 use scenarium::{
-    Binding, ConstValue, DataType, FileKindId, FileMode, FuncId, InputDecl, InputPort, PortId,
-    internals,
+    Binding, ConstValue, DataType, FileKindId, FileMode, FuncId, InputDecl, InputPort, Library,
+    PortId, internals,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -14,11 +14,22 @@ use crate::core::document::Document;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
 use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::internals::write_unchecked;
 use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::{RefusedEntry, folder, unpack};
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{Replace, decode, load, save, save_bundling};
+use crate::core::io::document::{self, Replace, SaveReport, decode, load, save};
+
+fn save_bundling(
+    document: &Document,
+    library: &Library,
+    path: &Path,
+    extra: &BTreeSet<String>,
+) -> Result<SaveReport, DocumentSaveError> {
+    let manifest = document.graphs.manifest(library);
+    document::save_bundling(document, &manifest, path, extra, &JobProgress::default())
+}
 
 /// A document whose one node holds `path` on an input that reads a file; that input.
 fn reading(path: &str) -> (DocumentFixture, InputPort) {

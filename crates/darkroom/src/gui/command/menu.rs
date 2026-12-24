@@ -54,6 +54,7 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
             Row(C::SaveDocumentAs),
             Separator,
             Row(C::PackResources),
+            Row(C::CancelPack),
             Separator,
             Row(C::ShowPane(PaneKind::Preferences)),
             Separator,

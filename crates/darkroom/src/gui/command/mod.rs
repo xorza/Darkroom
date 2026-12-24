@@ -37,6 +37,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
+use crate::core::io::document::file_job::JobKind;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
 use crate::gui::frame::clip_commands;
@@ -53,6 +54,7 @@ pub(crate) enum Command {
     SaveDocument,
     SaveDocumentAs,
     PackResources,
+    CancelPack,
     Quit,
     Undo,
     Redo,
@@ -137,12 +139,13 @@ const CTRL_SHIFT: ShortcutMods = ShortcutMods::CTRL.union(ShortcutMods::SHIFT);
 impl Command {
     /// Every command, a pane's once a kind, in the enum's order: what the chord read and the
     /// reference walk.
-    pub(crate) const ALL: [Self; 45] = [
+    pub(crate) const ALL: [Self; 46] = [
         Self::NewDocument,
         Self::OpenDocument,
         Self::SaveDocument,
         Self::SaveDocumentAs,
         Self::PackResources,
+        Self::CancelPack,
         Self::Quit,
         Self::Undo,
         Self::Redo,
@@ -202,6 +205,7 @@ impl Command {
             Self::SaveDocument => ("Save", Some(ctrl('S')), Window),
             Self::SaveDocumentAs => ("Save As\u{2026}", Some(ctrl_shift('S')), Window),
             Self::PackResources => ("Pack Resources", None, Window),
+            Self::CancelPack => ("Cancel Pack", None, Window),
             // Through the unsaved-changes prompt, as File ▸ Quit: palantir drops winit's default
             // macOS menu, so ⌘Q reaches the editor instead of ending it.
             Self::Quit => ("Quit", Some(ctrl('Q')), Window),
@@ -297,6 +301,7 @@ impl Command {
             | Self::SaveDocument
             | Self::SaveDocumentAs
             | Self::PackResources
+            | Self::CancelPack
             | Self::Quit
             | Self::Undo
             | Self::Redo
@@ -349,7 +354,6 @@ impl Command {
             | Self::OpenDocument
             | Self::SaveDocument
             | Self::SaveDocumentAs
-            | Self::PackResources
             | Self::Quit
             // The clipboard is read on the raise, as holding a clip it does not fit is a
             // warning worth its words.
@@ -361,6 +365,10 @@ impl Command {
             | Self::CopyViewImage
             | Self::SaveViewImage
             | Self::AddNode => Availability::Available,
+            Self::PackResources => Availability::when(ctx.job().is_none()),
+            Self::CancelPack => {
+                Availability::when(ctx.job().is_some_and(|job| job.kind == JobKind::Pack))
+            }
             Self::Undo => Availability::when(ctx.open().can_undo()),
             Self::Redo => Availability::when(ctx.open().can_redo()),
             Self::Cut | Self::Copy | Self::Duplicate | Self::DuplicateWithWires => {
@@ -434,6 +442,7 @@ impl Command {
             Self::SaveDocument => out.push_app(AppCommand::File(FileCommand::Save)),
             Self::SaveDocumentAs => out.push_app(AppCommand::File(FileCommand::SaveAs)),
             Self::PackResources => out.push_app(AppCommand::File(FileCommand::PackResources)),
+            Self::CancelPack => out.push_app(AppCommand::File(FileCommand::CancelPack)),
             Self::Quit => out.push_app(AppCommand::Quit),
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),

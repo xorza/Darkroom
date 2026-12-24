@@ -1,6 +1,6 @@
 //! The window's bottom status bar: at the left the last failed action's message or warning
-//! (parked in the engine's `StatusLog` until a success of the same family clears it), else what
-//! the last run came to with a link to the node that failed; at the right the graph's node and
+//! (parked in the engine's `StatusLog` until a success of the same family clears it), else how far
+//! a pack or an export came, else what the last run came to with a link to the node that failed; at the right the graph's node and
 //! selection counts, then the memory readout: this process's resident footprint, plus the runtime
 //! cache's bytes under a `Cache` clause, shown only when the cache holds something. The graph's line is always there, so the bar is one line tall on every frame and a
 //! run landing does not resize the dock.
@@ -65,6 +65,9 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, status: Statu
                 };
                 let style = support::colored_text(ui, color, theme.font.body);
                 Text::new(message.line).style(&style).show(ui);
+            } else if let Some(job) = ctx.job() {
+                let style = support::muted_text(ui, theme, theme.font.body);
+                Text::new(fmt!(ui, "{job}")).style(&style).show(ui);
             } else if let Some(outcome) = ctx.run_state().outcome() {
                 run_line(ui, stage, outcome);
             } else if ui.response_for(canvas::outer_wid(ctx.active())).hovered() {

@@ -11,6 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::core::io::document::error::{DocumentLoadError, DocumentWriteError};
+use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::bundle::BundledFiles;
 use crate::core::io::document::{MAX_DOCUMENT_BYTES, fits};
 
@@ -71,6 +72,7 @@ impl DocumentFormat {
         file: &mut File,
         ron: &[u8],
         files: BundledFiles,
+        progress: &JobProgress,
     ) -> Result<(), DocumentWriteError> {
         match self {
             Self::Ron => {
@@ -81,7 +83,7 @@ impl DocumentFormat {
                 let mut archive = ZipWriter::new(file);
                 archive.start_file(DOCUMENT_ENTRY, DEFLATED)?;
                 archive.write_all(ron)?;
-                files.write_into(&mut archive)?;
+                files.write_into(&mut archive, progress)?;
                 archive.finish()?;
                 Ok(())
             }

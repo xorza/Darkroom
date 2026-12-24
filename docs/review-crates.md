@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 16 batches, 225 items
+- [Part 2: Plan](#part-2-plan): 15 batches, 224 items
 
 # Part 1: Proposal
 
@@ -2009,22 +2009,10 @@ Each item whose shape differs from its target, and why.
   after it came, which costs the same writes and leaves less unwritten. `Recovery::open` claims the
   copies left behind and its own under one folder lock, and a `LeftBehind` holds its loaded contents,
   as the prompt names the file. The prompt outlives a document opened from the desktop.
-
-## Batch 6: What a save keeps
-
-Files: `common`: `fs`; `darkroom`: `core/document`, `core/io`, `core/open_document`, `core/runtime_host`, `core/shared_library`, `driver`, `gui/app`, `gui/dialogs`.
-
-DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one rewrite.
-
-- [ ] **DAS13: Pack Resources and a bundling Export copy whole files on the UI thread.** *io, cost*
-  - **Where:** crates/darkroom/src/gui/app/mod.rs:424-453, :589-619, :1026; crates/darkroom/src/core/io/document/resources/pack/mod.rs:59; new crates/darkroom/src/core/io/document/file_job.rs
-  - **Defect:** both run from the frame's command path and read, hash and write every byte, with a file sync each. `App::is_busy` counts previews alone. The size reads of `ExportDialog::new` are one stat a path: leave them. Measured: 100 files of 50 MiB hold the frame for 4.1 s, read from the page cache.
-  - **Who meets it:** any person who packs or exports a project with many or large frames
-  - **Target:** a background job, not a modal. No port is skipped because its value changed meanwhile: the job maps files to copies, and the edits are read off the document as it stands when the job lands. Split `pack` in three:
-    (Declared in the proposal.)
-    `Copies` is a `BTreeMap<String, String>` in a named struct. An export builds its document and manifest on the frame and hands them over owned. `App` holds `job: Option<FileJob>`, one at a time; a second command while it runs warns. The thread is `resource-job` and wakes the window through `Wake`; `is_busy` counts the job, so a driver settles on it. The status bar reads "Packing 12 of 100" or "Exporting 1 of 3"; the File row reads "Cancel Pack" while a pack runs. New and Open cancel a pack and leave an export. A quit cancels a pack and lets an export finish: `Drop` cancels or not by `kind`, then joins.
-    Tests: `pack_resources_points_the_paths_at_the_copies_as_one_edit` frames until the app is idle, then holds its asserts. An input repointed while the job runs keeps its new path, and the others move as one undo entry. A cancelled token gives `PackError::Cancelled` and no temporary file.
-  - **Needs:** DCO12, DCO15
+- **DAS13.** Cancel Pack is a row of its own beside Pack Resources, greyed when no pack runs, as
+  Cancel Run stands beside Run. The job states its count once it knows it, as an export finds its
+  entries on the thread, and the bar names the file it is at. Each file's size is read off the
+  frame too, so `sources` touches no disk. `FileJobs` owns the one running job, not `App`.
 
 ## Batch 7: Compounds and the shared library
 

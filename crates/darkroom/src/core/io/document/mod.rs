@@ -8,6 +8,7 @@
 
 pub(crate) mod document_format;
 pub(crate) mod error;
+pub(crate) mod file_job;
 pub(crate) mod file_stamp;
 pub(crate) mod resources;
 pub(crate) mod saved_paths;
@@ -26,6 +27,7 @@ use zip::ZipArchive;
 use crate::core::document::Document;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError, DocumentWriteError};
+use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::resources::RefusedEntry;
 use crate::core::io::document::resources::bundle::{Bundle, BundledFiles, bundle};
@@ -248,27 +250,26 @@ pub(crate) fn save(
         paths,
         &BTreeSet::new(),
         replace,
+        &JobProgress::default(),
     )
 }
 
-/// [`save`] with its paths relative, bundling each file of `extra` too: what an export picked
-/// to carry. Only an archive bundles.
+/// [`save`] with its paths relative and the manifest the caller derived, bundling each file of
+/// `extra` too: what an export picked to carry. Only an archive bundles.
 pub(crate) fn save_bundling(
     document: &Document,
-    library: &Library,
+    manifest: &Manifest,
     path: &Path,
     extra: &BTreeSet<String>,
+    progress: &JobProgress,
 ) -> Result<SaveReport, DocumentSaveError> {
-    let manifest = document.graphs.manifest(library);
     write(
-        FileRef {
-            document,
-            manifest: &manifest,
-        },
+        FileRef { document, manifest },
         path,
         SavedPaths::Relative,
         extra,
         Replace::Any,
+        progress,
     )
 }
 
@@ -278,6 +279,7 @@ fn write(
     paths: SavedPaths,
     extra: &BTreeSet<String>,
     replace: Replace,
+    progress: &JobProgress,
 ) -> Result<SaveReport, DocumentSaveError> {
     let FileRef { document, manifest } = file;
     let Some(format) = DocumentFormat::of_path(path) else {
@@ -317,7 +319,7 @@ fn write(
     )?;
 
     fs::publish(path, fs::PublicationMode::Durable, |file| {
-        format.write(file, &encoded, files)?;
+        format.write(file, &encoded, files, progress)?;
         // Last, as an archive can take long to write.
         check_replaced(path, replace)
     })

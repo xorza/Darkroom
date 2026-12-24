@@ -221,6 +221,7 @@ mod tests {
                 &h.run_state,
                 &h.shared,
                 h.preferences.run_mode,
+                None,
             );
             let doc = DocCtx::new(app, &h.session.open);
             let ctx = GraphCtx::of(doc, GraphId::Main, display);
@@ -271,8 +272,8 @@ mod tests {
                 }
             }
         }
-        // File 7, Edit 11, View 10, Graph 13, Help 1.
-        assert_eq!(swept, 42, "every command row of the bar");
+        // File 8, Edit 11, View 10, Graph 13, Help 1.
+        assert_eq!(swept, 43, "every command row of the bar");
     }
 
     /// File lists each recent document by its file's name, newest first, and a pick asks the

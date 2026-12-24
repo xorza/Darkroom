@@ -20,6 +20,7 @@ use zip::{ZipArchive, ZipWriter};
 use crate::core::document::Document;
 use crate::core::io::document::document_format;
 use crate::core::io::document::error::{DocumentSaveError, DocumentWriteError};
+use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
 use crate::core::io::document::resources::hashed_copy::{CopyError, copy_hashed};
 use crate::core::io::document::resources::resource_name::{ResourceName, archive_of};
@@ -218,7 +219,9 @@ impl BundledFiles {
     pub(crate) fn write_into(
         mut self,
         archive: &mut ZipWriter<&mut File>,
+        progress: &JobProgress,
     ) -> Result<(), DocumentWriteError> {
+        progress.begin(self.entries.len());
         for (name, source) in self.entries {
             match source {
                 ResourceSource::Archived {
@@ -242,6 +245,7 @@ impl BundledFiles {
                     }
                 }
             }
+            progress.advance();
         }
         Ok(())
     }

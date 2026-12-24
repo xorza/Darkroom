@@ -58,6 +58,7 @@ impl App for SessionFrame<'_> {
             self.run_state,
             self.shared,
             self.preferences.run_mode,
+            None,
         );
         let mut stage = Stage {
             ctx,

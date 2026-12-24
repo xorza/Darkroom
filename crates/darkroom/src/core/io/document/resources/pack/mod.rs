@@ -1,4 +1,5 @@
-//! [`pack`]: Pack Resources, each file a document reads copied into its resources folder.
+//! Pack Resources: each file a document reads copied into its resources folder. [`sources`] and
+//! [`repointed`] read the document on the frame, and [`copy_all`] touches the files off it.
 //!
 //! - **Pack Resources copies each file the document reads into its resources folder** and points
 //!   the paths there, as one edit. The folder is the one an archive unpacks into, so a plain
@@ -12,18 +13,19 @@
 //!   [`MAX_RESOURCE_BYTES`], which no unpack would take, stays where it is, and so does one a
 //!   followed or locked compound reads, which takes no edit.
 
-use std::collections::BTreeMap;
-use std::io::{self, Read as _};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::slice;
 
-use common::fs;
+use common::{CancelToken, fs};
 use scenarium::{
     Binding, ConstValue, DataType, FileMode, Graph, GraphId, InputPort, Library, Scope,
 };
 use thiserror::Error;
 
 use crate::core::document::Document;
+use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
 use crate::core::io::document::resources::hashed_copy::CopyError;
 use crate::core::io::document::resources::resource_name::ResourceName;
@@ -37,9 +39,11 @@ pub(crate) struct PackedInput {
     pub(crate) value: ConstValue,
 }
 
-/// Why a pack stopped: a file it could not read, or a copy it could not write.
+/// Why a pack stopped.
 #[derive(Debug, Error)]
 pub(crate) enum PackError {
+    #[error("the pack was cancelled")]
+    Cancelled,
     #[error("could not read {path}", path = .path.display())]
     Read {
         path: PathBuf,
@@ -54,28 +58,55 @@ pub(crate) enum PackError {
     },
 }
 
-/// Copy each file `document`'s inputs read into `root`, its resources folder, under
-/// `<digest>/<file name>`, and the inputs whose constants then name the copies. A file already there,
-/// or one that is not there to read, is left as it is.
-pub(crate) fn pack(
+/// The path of each file a pack copied, and of its copy.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Copies(BTreeMap<String, String>);
+
+/// The path of each file `document`'s inputs read, less those that name a copy in `root`, its
+/// resources folder. One in another document's resources folder is among them, as that document's
+/// folder is a person's to delete.
+pub(crate) fn sources(document: &Document, library: &Library, root: &Path) -> BTreeSet<String> {
+    let is_packed = |path: &Path| {
+        ResourceName::of_unpacked(path).is_some_and(|name| name.unpacked_in(root) == path)
+    };
+    reading_inputs(document, library)
+        .into_iter()
+        .flat_map(|(_, _, value)| value.as_fs_paths().into_iter().flatten())
+        .filter(|path| !is_packed(Path::new(path)))
+        .cloned()
+        .collect()
+}
+
+/// Copy each of `sources` into `root` under `<digest>/<file name>`. One that is not a file there to
+/// read, or is past the size an unpack takes, is left as it is.
+pub(crate) fn copy_all(
+    sources: &BTreeSet<String>,
+    root: &Path,
+    progress: &JobProgress,
+) -> Result<Copies, PackError> {
+    progress.begin(sources.len());
+    let mut copies = Copies::default();
+    for source in sources {
+        let path = Path::new(source);
+        if is_packable(path)
+            && let Some(copy) = copy_in(path, root, &progress.cancel)?
+        {
+            copies.0.insert(source.clone(), copy);
+        }
+        progress.advance();
+    }
+    Ok(copies)
+}
+
+/// The inputs of `document`, as it stands now, whose constants name a file `copies` holds, each
+/// with the constant that names the copy.
+pub(crate) fn repointed(
     document: &Document,
     library: &Library,
-    root: &Path,
-) -> Result<Vec<PackedInput>, PackError> {
-    let reading = reading_inputs(document, library);
-    let mut copies: BTreeMap<String, String> = BTreeMap::new();
-    for (_, _, value) in &reading {
-        for path in value.as_fs_paths().into_iter().flatten() {
-            if copies.contains_key(path) || !packs(Path::new(path), root) {
-                continue;
-            }
-            if let Some(copy) = copy_in(Path::new(path), root)? {
-                copies.insert(path.clone(), copy);
-            }
-        }
-    }
+    copies: &Copies,
+) -> Vec<PackedInput> {
     let mut packed = Vec::new();
-    for (graph, port, value) in reading {
+    for (graph, port, value) in reading_inputs(document, library) {
         let mut moved = value.clone();
         let paths: &mut [String] = match &mut moved {
             ConstValue::FsPath(path) => slice::from_mut(path),
@@ -84,7 +115,7 @@ pub(crate) fn pack(
         };
         let mut changed = false;
         for path in paths {
-            if let Some(copy) = copies.get(path.as_str()) {
+            if let Some(copy) = copies.0.get(path.as_str()) {
                 path.clone_from(copy);
                 changed = true;
             }
@@ -97,7 +128,7 @@ pub(crate) fn pack(
             });
         }
     }
-    Ok(packed)
+    packed
 }
 
 /// Each live constant of `document` on an input that reads files, in graph order, outside a
@@ -143,19 +174,31 @@ fn reads_files(scope: Scope<'_>, graph: &Graph, port: InputPort) -> bool {
     )
 }
 
-/// Whether the file at `path` is one a pack copies into `root`: a regular file not there already,
-/// within the size an unpack takes. One in another document's resources folder is copied, as that
-/// document's folder is a person's to delete.
-fn packs(path: &Path, root: &Path) -> bool {
-    let packed = ResourceName::of_unpacked(path).is_some_and(|name| name.unpacked_in(root) == path);
-    !packed
-        && fs::metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_RESOURCE_BYTES)
+fn is_packable(path: &Path) -> bool {
+    fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_RESOURCE_BYTES)
+}
+
+/// A file read until `cancel` is set, and an error from then on.
+#[derive(Debug)]
+struct CancelRead<'a, R> {
+    source: R,
+    cancel: &'a CancelToken,
+}
+
+impl<R: Read> Read for CancelRead<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            // Not `Interrupted`, which every reader tries again.
+            return Err(io::Error::other("cancelled"));
+        }
+        self.source.read(buffer)
+    }
 }
 
 /// Copy the file at `source` into `root` under `<digest>/<file name>`; the copy's path, or `None`
 /// for one that grew past [`MAX_RESOURCE_BYTES`] since it was measured, left where it is.
-fn copy_in(source: &Path, root: &Path) -> Result<Option<String>, PackError> {
+fn copy_in(source: &Path, root: &Path, cancel: &CancelToken) -> Result<Option<String>, PackError> {
     let read = |error| PackError::Read {
         path: source.to_path_buf(),
         source: error,
@@ -164,14 +207,15 @@ fn copy_in(source: &Path, root: &Path) -> Result<Option<String>, PackError> {
         path: root.to_path_buf(),
         source: error,
     };
-    let input = fs::open(source).map_err(read)?;
-    let staged =
-        Staged::read(&mut input.take(MAX_RESOURCE_BYTES + 1), root).map_err(
-            |error| match error {
-                CopyError::Read(source) => read(source),
-                CopyError::Write(source) => write(source),
-            },
-        )?;
+    let mut input = CancelRead {
+        source: fs::open(source).map_err(read)?.take(MAX_RESOURCE_BYTES + 1),
+        cancel,
+    };
+    let staged = Staged::read(&mut input, root).map_err(|error| match error {
+        CopyError::Read(_) if cancel.is_cancelled() => PackError::Cancelled,
+        CopyError::Read(source) => read(source),
+        CopyError::Write(source) => write(source),
+    })?;
     if staged.copy.len > MAX_RESOURCE_BYTES {
         return Ok(None);
     }
