@@ -1506,6 +1506,10 @@ fn a_digest_names_the_definition_and_not_its_ids() {
         one.digest(s(1)),
         "a placed compound's change reaches the one that places it"
     );
+    // Over the placed compound's earlier digest it digests as it did, unless it changed itself.
+    let before = |_| one.digest(s(2));
+    assert_eq!(deeper.digest_over(s(1), before), one.digest(s(1)));
+    assert_eq!(renamed.digest_over(s(1), before), renamed.digest(s(1)));
 
     // Its events and its trigger are its interface, as its ports are.
     let evented = |events: &[&str], trigger: Option<&str>| {

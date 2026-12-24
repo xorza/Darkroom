@@ -20,10 +20,12 @@
 //!   somewhere, a chip acts, and the actions keep their places however long the path runs. A state
 //!   an action toggles shows as its chip's on state, as the event loop's does, and in words on the
 //!   path. Refused: text buttons beside the run chips, two looks of a control on one pill.
-//! - **Publish asks in the band**, naming the file it writes and, when the library changed too,
-//!   that it overwrites those changes: one click arms it, a second writes. Refused: a modal dialog
-//!   for one yes or no.
+//! - **Publish asks in the band**, naming the file it writes and each compound, the published one
+//!   or one it places, whose changes in the library it overwrites: one click arms it, a second
+//!   writes. The question goes with the document and the scan it was asked of, so a click never
+//!   answers one that changed under it. Refused: a modal dialog for one yes or no.
 
+use std::fmt;
 use std::path::Path;
 
 use common::FloatExt;
@@ -45,7 +47,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::run_mode::RunMode;
-use crate::core::shared_library::LibraryEntry;
+use crate::core::shared_library::{LibraryEntry, publish};
 use crate::gui::command::Command;
 use crate::gui::command::menu::{self, RUN_MENU, Unavailable, ZOOM_MENU};
 use crate::gui::format::percent::Percent;
@@ -123,30 +125,38 @@ pub(crate) fn for_each_crumb<'a>(
     });
 }
 
-/// What the header keeps across frames: its standing against the library, and whether a publish
-/// waits on its confirmation.
+/// What the header keeps across frames: its standing against the library, and a zoom drag's start.
 #[derive(Debug, Default)]
 pub(crate) struct PaneHeader {
     sync: Option<SyncCache>,
-    publish_asked: bool,
     zoom_scrub: Option<Viewport>,
 }
 
 /// A compound's standing against the library, as of a document content revision and a library
 /// scan: a digest walks the whole definition, so it is not worked out each frame.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct SyncCache {
     compound: CompoundId,
     content: u64,
     scan: u64,
     state: Option<SyncState>,
+    /// The compounds whose changes in the library a publish overwrites
+    /// ([`publish::overwritten`]), while one waits on its confirmation.
+    publish_asked: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Standing<'a> {
-    compound: CompoundId,
-    entry: &'a LibraryEntry,
-    state: SyncState,
+/// Names in one run of words, the first two and how many more.
+struct Names<'a>(&'a [String]);
+
+impl fmt::Display for Names<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            [] => Ok(()),
+            [only] => f.write_str(only),
+            [first, second] => write!(f, "{first} and {second}"),
+            [first, second, rest @ ..] => write!(f, "{first}, {second} and {} more", rest.len()),
+        }
+    }
 }
 
 impl PaneHeader {
@@ -157,7 +167,7 @@ impl PaneHeader {
             graph_ctx.open().content_revision(),
             graph_ctx.shared().generation(),
         );
-        if let Some(cache) = self.sync
+        if let Some(cache) = &self.sync
             && (cache.compound, cache.content, cache.scan) == (compound, content, scan)
         {
             return cache.state;
@@ -175,6 +185,7 @@ impl PaneHeader {
             content,
             scan,
             state,
+            publish_asked: None,
         });
         state
     }
@@ -293,18 +304,11 @@ impl PaneHeader {
                     plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
                     stage.out.push_plan(graph_ctx.graph(), plan);
                 }
-                if state == SyncState::UpdateAvailable {
-                    self.publish_asked = false;
-                } else {
-                    let standing = Standing {
-                        compound,
-                        entry,
-                        state,
-                    };
-                    self.publish(ui, stage, standing);
+                if state != SyncState::UpdateAvailable {
+                    self.publish(ui, stage, entry);
                 }
             }
-            _ => self.publish_asked = false,
+            _ => {}
         }
         let follows = side.follows;
         let can_follow = matches!(sync, Some(SyncState::InSync | SyncState::UpdateAvailable));
@@ -357,43 +361,45 @@ impl PaneHeader {
     }
 
     /// Publish, which a first click arms and a second confirms: armed, the chip shows its on state
-    /// beside the question, naming the library file and, when the library changed too, that the
-    /// write overwrites those changes, with a check and a cross that answer it.
-    fn publish(
-        &mut self,
-        ui: &mut Ui,
-        stage: &mut Stage<'_, GraphCtx<'_>>,
-        standing: Standing<'_>,
-    ) {
+    /// beside the question, naming the library file and each compound whose changes there the write
+    /// overwrites, with a check and a cross that answer it.
+    fn publish(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, entry: &LibraryEntry) {
         let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
-        let Standing {
-            compound,
-            entry,
-            state,
-        } = standing;
-        let publish_asked = &mut self.publish_asked;
+        let compound = entry.id;
+        let publish_asked = &mut self
+            .sync
+            .as_mut()
+            .expect("the standing was read this frame")
+            .publish_asked;
         let theme = graph_ctx.theme();
         if Chip::new(
             library_wid(compound, "publish"),
             "Publish \u{2014} write this definition into the library file",
         )
-        .selected(*publish_asked)
+        .selected(publish_asked.is_some())
         .show_icon(ui, theme, Icon::Publish)
         {
-            *publish_asked = !*publish_asked;
+            *publish_asked = publish_asked.is_none().then(|| {
+                let scanned = graph_ctx.shared().document(entry);
+                publish::overwritten(graph_ctx.document(), compound, scanned)
+            });
         }
-        if !*publish_asked {
+        let Some(overwritten) = publish_asked else {
             return;
-        }
+        };
         let path = graph_ctx.shared().path(entry);
         // Formatted into the frame's arena, so an armed Publish builds no `String` a frame.
         let file = Path::new(path.file_name().unwrap_or(path.as_os_str())).display();
-        let question = match state {
-            SyncState::ChangedInBoth => fmt!(ui, "overwrite the library's changes in {file}?"),
-            _ => fmt!(ui, "write it into {file}?"),
+        let question = if overwritten.is_empty() {
+            fmt!(ui, "write it into {file}?")
+        } else {
+            let names = Names(overwritten);
+            fmt!(ui, "overwrite the library's changes to {names} in {file}?")
         };
+        // Cut where the band runs short, so the answers beside it stay in reach.
         Text::new(question)
             .style(&support::muted_text(ui, theme, theme.font.body))
+            .text_wrap(TextWrap::Ellipsis)
             .padding(Spacing::xy(theme.space.xs, 0.0))
             .show(ui);
         if Chip::new(library_wid(compound, "publish_yes"), "Publish").show_icon(
@@ -402,14 +408,14 @@ impl PaneHeader {
             Icon::Check,
         ) {
             out.push_app(AppCommand::Publish { compound });
-            *publish_asked = false;
+            *publish_asked = None;
         }
         if Chip::new(library_wid(compound, "publish_no"), "Cancel").show_icon(
             ui,
             theme,
             Icon::Cross,
         ) {
-            *publish_asked = false;
+            *publish_asked = None;
         }
     }
 
@@ -920,8 +926,17 @@ mod tests {
 
         assert_eq!(published(&press(&mut h, "publish")), 0);
         assert!(chip(&h, "publish_yes").is_some(), "armed");
+        let question = "overwrite the library's changes to Adjust in library.darkroom?";
+        assert_eq!(h.ui.widgets(Some(question)).len(), 1);
         assert_eq!(published(&press(&mut h, "publish_no")), 0);
         assert!(chip(&h, "publish_yes").is_none(), "disarmed");
+        press(&mut h, "publish");
+        h.session.open.touch_content();
+        h.prime(2);
+        assert!(
+            chip(&h, "publish_yes").is_none(),
+            "asked of another content"
+        );
         press(&mut h, "publish");
         assert_eq!(published(&press(&mut h, "publish_yes")), 1);
         assert!(chip(&h, "publish_yes").is_none(), "answered");
@@ -985,6 +1000,20 @@ mod tests {
         assert_eq!(standing(&h), (true, true));
         assert!(h.undo());
         assert_eq!(standing(&h), (false, false), "one entry took both back");
+    }
+
+    /// Two names read whole, and past them the rest are counted.
+    #[test]
+    fn a_long_list_of_names_is_counted() {
+        for (count, words) in [
+            (1, "A"),
+            (2, "A and B"),
+            (3, "A, B and 1 more"),
+            (4, "A, B and 2 more"),
+        ] {
+            let names = ["A", "B", "C", "D"].map(str::to_owned);
+            assert_eq!(super::Names(&names[..count]).to_string(), words);
+        }
     }
 
     /// The path down to a compound two levels in names the main graph, the enclosing compound

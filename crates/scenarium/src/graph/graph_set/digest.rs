@@ -50,6 +50,24 @@ impl GraphSet {
         known[&id]
     }
 
+    /// The digest compound `id`'s definition has over the digests `placed` gives the compounds it
+    /// places, so a digest taken before one of those changed tells whether the definition itself
+    /// did.
+    ///
+    /// # Panics
+    /// If this set holds no compound `id`.
+    pub fn digest_over(
+        &self,
+        id: CompoundId,
+        placed: impl Fn(CompoundId) -> CompoundDigest,
+    ) -> CompoundDigest {
+        let known = self
+            .placed_compounds(id)
+            .map(|inner| (inner, placed(inner)))
+            .collect();
+        self.digest_of(id, &known)
+    }
+
     fn digest_of(
         &self,
         id: CompoundId,

@@ -1,10 +1,18 @@
 //! [`Publish`]: a document's definition written into the library file that holds it.
 //!
 //! - **The write merges into the file as it is now, and refuses a definition the person was not
-//!   asked about**: the file is read again, and a copy there that is not the one the scan listed
-//!   writes nothing. As git refuses a push whose expected ref moved
+//!   asked about**: the file is read again, and where it holds the compound, or one it places, in
+//!   another form than the scan read, nothing is written. As git refuses a push whose expected ref
+//!   moved
 //!   ([`--force-with-lease`](https://git-scm.com/docs/git-push#Documentation/git-push.txt---force-with-leaserefnameexpect)).
 //!   Refused: the scan's copy of the file, which undoes each change the scan has not seen.
+//! - **A publish writes each compound the published one places, and the question names every one
+//!   whose changes in the library it overwrites** ([`overwritten`]): the library holds what the
+//!   author saw work. Refused: keeping the library's newer copy of one the author left alone, as
+//!   Simulink propagates only the links with changes
+//!   ([`propagateHierarchy`](https://www.mathworks.com/help/simulink/ug/control-linked-block-status-programmatically.html)),
+//!   which publishes a definition nobody ran and can turn its wires into ghosts; no publish until
+//!   each is updated, which leaves no way to overwrite on purpose.
 //! - **Each definition is read against what its own file saw**: the file's against its manifest,
 //!   the document's not at all, as this library already reconciled it. Refused: the file's
 //!   manifest for both, by which an input the author cleared takes its default again.
@@ -23,17 +31,17 @@ use thiserror::Error;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::load_report::LoadReport;
-use crate::core::document::sync_state::Synced;
+use crate::core::document::sync_state::{SyncState, Synced};
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Loaded, Replace, SaveReport};
 
-/// A publish of `document`'s compound `id` into the library file at `path`, over the definition of
-/// digest `expected`, the one the person was asked about.
+/// A publish of `document`'s compound `id` into the library file at `path`, over the definitions
+/// `scanned` holds, that file as the scan read it and the person was asked about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Publish<'a> {
     pub(crate) path: &'a Path,
-    pub(crate) expected: CompoundDigest,
+    pub(crate) scanned: &'a Document,
     pub(crate) document: &'a Document,
     pub(crate) id: CompoundId,
 }
@@ -48,7 +56,7 @@ pub(crate) struct Published {
 /// Why a publish wrote nothing.
 #[derive(Debug, Error)]
 pub(crate) enum PublishError {
-    /// The file no longer holds the definition the person was asked about, or changed while the
+    /// The file no longer holds the definitions the person was asked about, or changed while the
     /// publish ran.
     #[error(
         "the library file {path} changed since it was read; look at it again",
@@ -72,18 +80,63 @@ impl From<DocumentSaveError> for PublishError {
     }
 }
 
+/// The names in `scanned`, a library file as the scan read it, of the compounds whose changes there
+/// a publish of `document`'s compound `id` overwrites: `id` first, then those it places. One whose
+/// digest moved by a compound it places alone is not named, as that one is.
+pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Document) -> Vec<String> {
+    let mut placed = document.graphs.placed_first(id);
+    placed.reverse();
+    placed
+        .into_iter()
+        .filter_map(|placed| {
+            let name = &scanned.graphs.compound(placed)?.decl.name;
+            let synced = document.sides[&placed].synced;
+            let local = document.graphs.digest(placed);
+            match SyncState::of(synced, local, scanned.graphs.digest(placed)) {
+                SyncState::InSync | SyncState::ChangedHere => return None,
+                SyncState::UpdateAvailable | SyncState::ChangedInBoth => {}
+            }
+            let itself = synced.is_none_or(|synced| {
+                let before = scanned
+                    .graphs
+                    .digest_over(placed, |inner| last_shared(document, inner, scanned));
+                before != synced.library
+            });
+            itself.then(|| name.clone())
+        })
+        .collect()
+}
+
+/// The library's digest of compound `id`, which `scanned` holds, at `document`'s last share of it,
+/// or its digest there now when `document` never shared it.
+fn last_shared(document: &Document, id: CompoundId, scanned: &Document) -> CompoundDigest {
+    document
+        .sides
+        .get(&id)
+        .and_then(|side| side.synced)
+        .map_or_else(|| scanned.graphs.digest(id), |synced| synced.library)
+}
+
 /// Reads the library file again, merges in the compound and each one it places, and writes the
 /// file whole.
 pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Published, PublishError> {
     let Publish {
         path,
-        expected,
+        scanned,
         document,
         id,
     } = publish;
+    assert!(
+        scanned.graphs.compound(id).is_some(),
+        "a publish goes into the file the scan read the compound from"
+    );
     let loaded = document::load(path)?;
-    let graphs = &loaded.document.graphs;
-    if graphs.compound(id).is_none() || graphs.digest(id) != expected {
+    let moved = document
+        .graphs
+        .placed_first(id)
+        .into_iter()
+        .any(|placed| held(&loaded.document, placed) != held(scanned, placed));
+    if moved {
         return Err(PublishError::Moved {
             path: path.to_path_buf(),
         });
@@ -158,6 +211,12 @@ fn merged(
     let manifest = file.graphs.manifest(library);
     log_repairs(&file.reconcile(library, &manifest));
     Ok(file)
+}
+
+/// The digest of compound `id` in `document`, or `None` when it holds none.
+fn held(document: &Document, id: CompoundId) -> Option<CompoundDigest> {
+    let graphs = &document.graphs;
+    graphs.compound(id).is_some().then(|| graphs.digest(id))
 }
 
 fn definition(document: &Document, id: CompoundId) -> CompoundRef<'_> {

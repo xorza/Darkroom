@@ -732,7 +732,7 @@ fn publish(
     publish::publish(
         Publish {
             path: shared.path(entry),
-            expected: entry.digest,
+            scanned: shared.document(entry),
             document,
             id,
         },
@@ -889,6 +889,97 @@ fn a_publish_merges_into_the_file_as_it_is_now() {
         "{error:?}"
     );
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+/// Outer comes to place Inner, a compound beside it in the library file, and is published over a
+/// file whose Inner changed. A scan that saw the change names Inner, under the library's name, as
+/// overwritten, and the publish writes the author's; one that did not is no answer, so nothing is
+/// written, nor where the file came to hold Inner at all. An Inner changed here alone overwrites
+/// nothing, and an Outer changed on both sides is named before it. Where the library's Outer places
+/// Inner too, its digest moves with Inner's, and it is named only once it changed itself.
+#[test]
+fn a_publish_asks_about_each_nested_compound_it_overwrites() {
+    let dir = TempDir::new("darkroom-library-publish-nested");
+    let library = Library::default();
+    let path = dir.join("lib.darkroom");
+    let [outer, inner] = [1, 2].map(CompoundId::from_u128);
+    let of = |name: &str| Compound::new(name, Interface::default());
+    let (base_outer, base_inner) = (of("Outer"), of("Inner"));
+    let renamed = |base: &Compound, name: &str| {
+        let mut compound = base.clone();
+        compound.decl.name = name.to_owned();
+        compound
+    };
+    let write = |outer_as: &Compound, inner_as: Option<&Compound>| {
+        let mut file = library_file(outer, outer_as.clone(), true);
+        if let Some(held) = inner_as {
+            insert_compound(&mut file, inner, held.clone());
+            file.sides.get_mut(&inner).unwrap().shared = true;
+        }
+        save(&file, &library, &path);
+        scan(dir.path())
+    };
+    let level = write(&base_outer, Some(&base_inner));
+    let mut document = Document::default();
+    for id in [inner, outer] {
+        place(&mut document, id, &level, &library);
+    }
+    let mut placing = base_outer.clone();
+    placing.graph.add(Node::instance(inner));
+    document.graphs.put_compound(outer, placing);
+    let overwritten = |document: &Document, shared: &SharedLibrary| {
+        let scanned = shared.document(shared.entry(outer).unwrap());
+        publish::overwritten(document, outer, scanned)
+    };
+    let written_inner = || {
+        let written = document::load(&path).unwrap().document;
+        written
+            .graphs
+            .compound(inner)
+            .map(|held| held.decl.name.clone())
+    };
+    assert_eq!(standing(&document, outer, &level), SyncState::ChangedHere);
+    assert!(overwritten(&document, &level).is_empty());
+    let mut changed_here = document.clone();
+    let mine = renamed(&base_inner, "Inner, mine");
+    changed_here.graphs.put_compound(inner, mine);
+    assert!(overwritten(&changed_here, &level).is_empty());
+
+    let newer = renamed(&base_inner, "Inner 2");
+    let moved = write(&base_outer, Some(&newer));
+    assert_eq!(standing(&document, outer, &moved), SyncState::ChangedHere);
+    assert_eq!(overwritten(&document, &moved), ["Inner 2"]);
+    assert_eq!(overwritten(&changed_here, &moved), ["Inner 2"]);
+    let refused = |shared: &SharedLibrary| {
+        let error = publish(&document, outer, shared, &library).unwrap_err();
+        matches!(&error, PublishError::Moved { path: moved } if *moved == path)
+    };
+    assert!(refused(&level));
+    assert_eq!(written_inner().as_deref(), Some("Inner 2"));
+    publish(&document, outer, &moved, &library).unwrap();
+    assert_eq!(written_inner().as_deref(), Some("Inner"));
+
+    let both = write(&renamed(&base_outer, "Outer 2"), Some(&newer));
+    assert_eq!(overwritten(&document, &both), ["Outer 2", "Inner 2"]);
+
+    let without = write(&base_outer, None);
+    assert!(overwritten(&document, &without).is_empty());
+    write(&base_outer, Some(&newer));
+    assert!(refused(&without));
+    assert_eq!(written_inner().as_deref(), Some("Inner 2"));
+
+    let mut nesting = base_outer;
+    nesting.graph.add(Node::instance(inner));
+    let level = write(&nesting, Some(&base_inner));
+    let mut document = Document::default();
+    place(&mut document, outer, &level, &library);
+    let mine = renamed(&nesting, "Outer, mine");
+    document.graphs.put_compound(outer, mine);
+    let moved = write(&nesting, Some(&newer));
+    assert_eq!(standing(&document, outer, &moved), SyncState::ChangedInBoth);
+    assert_eq!(overwritten(&document, &moved), ["Inner 2"]);
+    let both = write(&renamed(&nesting, "Outer 2"), Some(&newer));
+    assert_eq!(overwritten(&document, &both), ["Outer 2", "Inner 2"]);
 }
 
 /// The digest a publish answers for each compound it wrote is the one the next scan reads, so the

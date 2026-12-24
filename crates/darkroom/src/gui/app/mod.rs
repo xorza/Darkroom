@@ -879,7 +879,7 @@ impl App {
         let outcome = publish::publish(
             Publish {
                 path: library.path(entry),
-                expected: entry.digest,
+                scanned: library.document(entry),
                 document: self.session.open.document(),
                 id: compound,
             },
