@@ -3,7 +3,7 @@
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-use crate::gui::widgets::format;
+use crate::gui::format;
 
 /// A run time that renders on demand rather than into a `String`.
 ///

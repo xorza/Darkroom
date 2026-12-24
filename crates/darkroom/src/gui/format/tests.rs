@@ -1,10 +1,10 @@
 use glam::UVec2;
 
-use crate::gui::widgets::format;
-use crate::gui::widgets::format::bytes::Bytes;
-use crate::gui::widgets::format::elapsed::Elapsed;
-use crate::gui::widgets::format::percent::Percent;
-use crate::gui::widgets::format::pixel_size::PixelSize;
+use crate::gui::format;
+use crate::gui::format::bytes::Bytes;
+use crate::gui::format::elapsed::Elapsed;
+use crate::gui::format::percent::Percent;
+use crate::gui::format::pixel_size::PixelSize;
 
 /// Each unit switch on both sides, and the carry that shows a value rounding
 /// up to the next unit's 1 in that unit. The node header measures these

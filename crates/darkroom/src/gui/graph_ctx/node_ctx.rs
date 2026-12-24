@@ -8,6 +8,7 @@ use scenarium::{
 };
 
 use crate::core::preview_sink;
+use crate::gui::format;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -17,7 +18,6 @@ use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeRunState};
 use crate::gui::theme::Theme;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::theme::hover::Hover;
-use crate::gui::widgets::format;
 
 /// One placed item of the graph pane, a graph node or a ghost node: its authoring record, its
 /// position in the paint stack, and what it declares. The leaf of the context chain.

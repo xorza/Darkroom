@@ -5,9 +5,9 @@ use palantir::{
 };
 use scenarium::NodeStep;
 
+use crate::gui::format::elapsed::Elapsed;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
-use crate::gui::widgets::format::elapsed::Elapsed;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
 

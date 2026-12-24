@@ -3,8 +3,8 @@
 
 use palantir::{Modifiers, PointerButton, Response, ShortcutMods};
 
+use crate::gui::format::gesture_keys::GestureKeys;
 use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
-use crate::gui::widgets::format::gesture_keys::GestureKeys;
 
 /// What this frame's input means on the canvas, resolved once at the top of
 /// [`GraphUi::input`](crate::gui::pane::graph_ui::GraphUi::input) and read back by every controller

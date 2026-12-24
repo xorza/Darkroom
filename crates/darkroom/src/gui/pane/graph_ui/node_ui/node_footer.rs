@@ -4,6 +4,7 @@
 
 use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, Ui, VAlign, Visibility, fmt};
 
+use crate::gui::format::bytes::Bytes;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::card::LabeledValue;
@@ -11,7 +12,6 @@ use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
-use crate::gui::widgets::format::bytes::Bytes;
 use crate::gui::widgets::support;
 
 /// Draw the node's footer. The RAM shows only when non-zero.

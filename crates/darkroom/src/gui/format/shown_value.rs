@@ -5,8 +5,8 @@ use std::fmt::{Display, Formatter};
 
 use scenarium::{ConstValue, DataType};
 
+use crate::gui::format::path_preview::PathPreview;
 use crate::gui::path_type::PathType;
-use crate::gui::widgets::format::path_preview::PathPreview;
 
 /// What an input with nothing in it reads, on the node and in the inspector.
 pub(crate) const UNSET: &str = "\u{2014}";
@@ -64,7 +64,7 @@ pub(crate) fn write_untyped(value: &ConstValue, out: &mut impl fmt::Write) -> fm
 mod tests {
     use scenarium::{ConstValue, DataType, FileKindId, FileMode};
 
-    use crate::gui::widgets::format::shown_value::ShownValue;
+    use crate::gui::format::shown_value::ShownValue;
 
     /// Each kind as the node's field shows it: a float at three decimals, a path by its file
     /// name, several by their count, nothing as a dash; on an untyped input, as its text field

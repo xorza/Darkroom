@@ -2,7 +2,6 @@
 //! machinery more than one surface builds on. They hold no graph knowledge; a caller maps the
 //! returned event onto its own intent.
 pub(crate) mod chip;
-pub(crate) mod format;
 pub(crate) mod icon;
 pub(crate) mod icon_button;
 pub(crate) mod link;

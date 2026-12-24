@@ -49,7 +49,7 @@ impl Display for GestureKeys {
 mod tests {
     use palantir::{Key, Shortcut, ShortcutMods};
 
-    use crate::gui::widgets::format::gesture_keys::GestureKeys;
+    use crate::gui::format::gesture_keys::GestureKeys;
 
     /// No modifiers read as the pointer's part alone; with some, the keys are the host's label of
     /// a chord of them less its key, then the pointer's part, joined as the host joins a chord.

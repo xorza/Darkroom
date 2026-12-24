@@ -11,8 +11,8 @@ use scenarium::{CompoundId, Library};
 use crate::core::document::Document;
 use crate::core::io::export::{ExportPath, export_paths};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::format::bytes::Bytes;
 use crate::gui::theme::Theme;
-use crate::gui::widgets::format::bytes::Bytes;
 use crate::gui::widgets::support;
 
 /// The most a row list shows before it scrolls, in logical px.

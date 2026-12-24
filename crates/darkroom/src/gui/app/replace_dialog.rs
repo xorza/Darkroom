@@ -5,8 +5,8 @@ use palantir::{Configure, Panel, Scroll, SizeSpec, Text, TextWrap, Ui, VAlign, W
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::format;
 use crate::gui::theme::Theme;
-use crate::gui::widgets::format;
 use crate::gui::widgets::support;
 
 /// The most the port list shows before it scrolls, in logical px.

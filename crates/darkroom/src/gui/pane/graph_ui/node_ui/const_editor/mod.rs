@@ -24,10 +24,10 @@ use scenarium::{
     ConstValue, DataType, EnumVariant, FloatSpan, IntSpan, Library, ValueDomain, ValueVariant,
 };
 
+use crate::gui::format::path_preview::PathPreview;
+use crate::gui::format::shown_value::{self, FLOAT_DECIMALS, ShownValue, UNSET};
 use crate::gui::path_type::PathType;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
-use crate::gui::widgets::format::path_preview::PathPreview;
-use crate::gui::widgets::format::shown_value::{self, FLOAT_DECIMALS, ShownValue, UNSET};
 use crate::gui::widgets::support;
 
 /// One const editor: the field it records as and the literal it edits on a port of `data_type`.

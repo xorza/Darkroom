@@ -58,8 +58,8 @@ mod tests {
 
     use scenarium::{FileKindId, FileMode};
 
+    use crate::gui::format::path_preview::PathPreview;
     use crate::gui::path_type::PathType;
-    use crate::gui::widgets::format::path_preview::PathPreview;
 
     const FILE: PathType = PathType::File {
         kind: FileKindId::from_u128(1),
