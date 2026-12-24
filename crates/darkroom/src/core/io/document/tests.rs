@@ -4,7 +4,6 @@ use std::sync::Arc;
 use common::internals::with_unknown_field::{UNKNOWN_FIELD, WithUnknownField};
 use common::{DeserializeError, TempDir};
 use glam::Vec2;
-use lens::MlModelPaths;
 use palantir::{DockDrop, DockOperation, SplitSide, SplitSize};
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, DataType, EventPort, InputDecl, InputPort,
@@ -298,7 +297,7 @@ fn paths_document(
     ghost: &str,
     inner: &str,
 ) -> (DocumentFixture, [NodeId; 4]) {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let func = |name: &str| library.cur().by_name(name).unwrap().clone();
     let mut fixture = DocumentFixture::default();
     let load = fixture.add(&func("Load Image"));

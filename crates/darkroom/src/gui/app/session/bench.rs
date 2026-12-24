@@ -40,7 +40,6 @@ use std::time::{Duration, Instant};
 
 use criterion::Criterion;
 use glam::Vec2;
-use lens::MlModelPaths;
 use palantir::bench::backends::{Backend, Backends};
 use palantir::bench::case_group::CaseGroup;
 use palantir::bench::kind::{Kind, Scale};
@@ -203,7 +202,7 @@ struct Pipeline {
 
 impl Editor {
     fn new(scene: Scene) -> Self {
-        let library = RuntimeLibrary::new(&MlModelPaths::default());
+        let library = RuntimeLibrary::stock();
         match scene {
             Scene::Pipeline => Self::pipeline(library),
             Scene::Large => {
@@ -632,7 +631,6 @@ fn frames(c: &mut Criterion, backends: &Backends, scene: Scene) {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use lens::MlModelPaths;
     use palantir::Harness;
     use palantir::bench::scene::{BENCH_DPR, BENCH_SURFACE};
     use scenarium::{Binding, GraphId, ProgramId};
@@ -647,7 +645,7 @@ mod tests {
     /// stay inside its folder, so it names nothing of the machine it was saved on.
     #[test]
     fn the_document_opens_clean_and_holds_what_the_cases_move() {
-        let open = open_document(&RuntimeLibrary::new(&MlModelPaths::default()));
+        let open = open_document(&RuntimeLibrary::stock());
         let document = open.document();
 
         let previews = preview_nodes(document);

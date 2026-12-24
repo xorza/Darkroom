@@ -526,7 +526,6 @@ fn wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use lens::MlModelPaths;
     use scenarium::{GraphId, NodeDecl};
 
     use crate::core::document::internals::DocumentFixture;
@@ -565,7 +564,7 @@ mod tests {
     /// Each status in the report's words, a missing input by the name the declaration gives it.
     #[test]
     fn a_run_reads_in_the_reports_own_words() {
-        let library = RuntimeLibrary::new(&MlModelPaths::default());
+        let library = RuntimeLibrary::stock();
         let func = library.cur().by_name("Brightness / Contrast").unwrap();
         for (status, reported) in [
             (ExecStatus::None, NodeRun::NotRun),

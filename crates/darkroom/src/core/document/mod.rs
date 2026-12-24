@@ -582,12 +582,20 @@ impl Document {
         }
     }
 
-    /// Whether Run on Change runs `program_id`: a preview node the document holds, not disabled.
+    /// Whether Run on Change runs `program_id`: a live preview node the document holds.
     pub(crate) fn runs_preview(&self, program_id: ProgramId) -> bool {
         self.graphs
             .graph_at(program_id.path())
             .and_then(|graph| self.graphs.graph(graph).find(program_id.node_id()))
-            .is_some_and(|node| !node.disabled && node.func_id().is_some_and(preview_func::is_func))
+            .is_some_and(is_live_preview)
+    }
+
+    /// Whether any graph of the set holds a live preview node, placed or not: with none,
+    /// [`Self::runs_preview`] is false for every program node.
+    pub(crate) fn has_live_preview(&self) -> bool {
+        self.graphs
+            .graphs()
+            .any(|(_, graph)| graph.iter().any(|found| is_live_preview(&found)))
     }
 
     /// Make a decoded document consistent with itself and `library`, and report each change:
@@ -866,6 +874,11 @@ fn is_preview_node(graph: &CoreGraph, node_id: NodeId) -> bool {
         .find(node_id)
         .and_then(Node::func_id)
         .is_some_and(preview_func::is_func)
+}
+
+/// A preview node that is not disabled.
+fn is_live_preview(node: &Node) -> bool {
+    !node.disabled && node.func_id().is_some_and(preview_func::is_func)
 }
 
 /// The sidebar the editor opens beside the graphs: 450 logical px, kept as the window grows.

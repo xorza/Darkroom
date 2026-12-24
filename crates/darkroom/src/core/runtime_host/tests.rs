@@ -1,12 +1,12 @@
-use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use common::{TempDir, fs};
 use lens::MlModelPaths;
 use scenarium::{
-    CacheMode, Compound, CompoundId, ConstValue, GraphId, GraphSet, InstancePath, Interface, Keep,
-    Node, NodeAddr, NodeId, ProgramId,
+    Binding, CacheMode, Compound, CompoundId, ConstValue, GraphId, GraphSet, InputPort,
+    InstancePath, Interface, Keep, Node, NodeAddr, NodeId, ProgramId, WorkerReport,
 };
 
 use crate::core::document::Document;
@@ -15,6 +15,8 @@ use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::error::NoCompiledWork;
 use crate::core::runtime_host::{CacheRootChange, RuntimeHost};
 use crate::core::wake;
+use crate::core::worker_bridge::internals::HeldRun;
+use crate::core::worker_outbox::internals::reports_until;
 
 /// The default value seeded into `func`'s model-path input (index 1), read back through the
 /// published library.
@@ -29,11 +31,7 @@ fn ml_model_default(host: &RuntimeHost, func: &str) -> Option<ConstValue> {
 /// compound is evicted in every instance, as its cache mode is the authored node's.
 #[test]
 fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
-    let mut host = RuntimeHost::new(
-        wake::internals::noop(),
-        &MlModelPaths::default(),
-        MemoryHeadroom::default(),
-    );
+    let (mut host, woken) = host();
     let func = host
         .library
         .cur()
@@ -55,20 +53,36 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
     let graphs = &document.graphs;
     host.run_once(&document, |_| true);
     let main = |node_id| NodeAddr::new(GraphId::Main, node_id);
+    let evicted = |host: &mut RuntimeHost, addr| {
+        host.evict_cache(graphs, addr)?;
+        let evicted = |report: &WorkerReport| match report {
+            WorkerReport::Evicted { program_ids, .. } => Some(program_ids.clone()),
+            _ => None,
+        };
+        let reports = reports_until(
+            &woken,
+            |into| host.drain(into),
+            |report| evicted(report).is_some(),
+        );
+        Ok(reports.iter().find_map(evicted).unwrap())
+    };
     assert_eq!(
-        host.evict_cache(graphs, main(node)),
+        evicted(&mut host, main(node)),
         Ok(vec![ProgramId::from(node)])
     );
     let mut each_instance =
         instances.map(|instance| ProgramId::of(InstancePath::new(&[instance]), inside));
     each_instance.sort_unstable();
     assert_eq!(
-        host.evict_cache(graphs, NodeAddr::new(GraphId::Compound(compound), inside)),
+        evicted(
+            &mut host,
+            NodeAddr::new(GraphId::Compound(compound), inside)
+        ),
         Ok(each_instance.to_vec())
     );
     let gone = NodeId::unique();
     assert_eq!(
-        host.evict_cache(graphs, main(gone)),
+        evicted(&mut host, main(gone)),
         Err(NoCompiledWork),
         "a node the program has no work for reaches nothing"
     );
@@ -197,70 +211,114 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
 /// never runs, and the worker lets the program go.
 #[test]
 fn a_swap_ends_the_outgoing_documents_run() {
-    use std::sync::Arc;
-    use std::thread;
-    use std::time::Instant;
-
-    use scenarium::internals::calls::Calls;
-    use scenarium::internals::test_graph::TestGraph;
-    use scenarium::{Compiler, DataType, Invocation, InvokeError, WorkerReport};
-    use tokio::sync::mpsc;
-    use tokio::time;
-
-    let (entered, mut has_entered) = mpsc::unbounded_channel();
-    let calls = Calls::default();
-    let mut graph = TestGraph::new();
-    graph.add("held", |node| {
-        node.output(DataType::Int).lambda(scenarium::async_lambda!(
-            move |Invocation { ctx, .. }| { entered = entered.clone() } => {
-                let cancel = ctx.cancel_flag();
-                entered.send(()).unwrap();
-                while !cancel.is_cancelled() {
-                    time::sleep(Duration::from_millis(1)).await;
-                }
-                Err(InvokeError::Cancelled)
-            }
-        ))
-    });
-    graph.add("after", |node| {
-        let calls = calls.clone();
-        node.sink()
-            .input(DataType::Int)
-            .observes(move |_| calls.bump())
-    });
-    graph.wire("held", "after");
-    let mut host = RuntimeHost::new(
-        wake::internals::noop(),
-        &MlModelPaths::default(),
-        MemoryHeadroom::default(),
-    );
-    let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
-    host.worker.install(Arc::new(compiled)).unwrap();
-    host.worker.run_sinks().unwrap();
-    has_entered.blocking_recv().expect("the run starts");
+    let mut held = HeldRun::new();
+    let (mut host, woken) = host();
+    host.run_program(Arc::clone(&held.compiled));
+    held.wait_entered();
 
     host.swap_document(None);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut ended = Vec::new();
-    while ended.len() < 2 {
-        assert!(Instant::now() < deadline, "the run ends: {ended:?}");
-        let mut reports = VecDeque::new();
-        host.drain(&mut reports, &mut HashMap::new());
-        ended.extend(
-            reports.into_iter().filter(|report| {
-                matches!(report, WorkerReport::Completed(_) | WorkerReport::Cleared)
-            }),
-        );
-        thread::yield_now();
-    }
+    let reports = reports_until(
+        &woken,
+        |into| host.drain(into),
+        |report| matches!(report, WorkerReport::Cleared),
+    );
+    let ended: Vec<_> = reports
+        .iter()
+        .filter(|report| matches!(report, WorkerReport::Completed(_) | WorkerReport::Cleared))
+        .collect();
     assert!(
         matches!(
             ended.as_slice(),
             [WorkerReport::Completed(summary), WorkerReport::Cleared] if summary.cancelled
         ),
-        "{ended:?}"
+        "{reports:?}"
     );
-    assert_eq!(calls.count(), 0);
+    assert_eq!(held.after.count(), 0);
+}
+
+/// A compile alone makes no cache folder, as for the previews of a document that runs none, here
+/// one inside a compound placed nowhere, and for a node that is gone; and with no preview in it
+/// at all, nothing is asked. The first run sent makes it.
+#[test]
+fn a_document_that_runs_nothing_makes_no_cache_folder() {
+    let dir = TempDir::new("darkroom-runtime-host-idle");
+    let path = dir.join("idle.darkroom");
+    let (mut host, _woken) = host();
+    host.set_document_cache(Some(&path));
+    let mut document = Document::default();
+    let node = kept_on_disk(&host, &mut document);
+    let mut unplaced = Compound::new("unplaced", Interface::default());
+    let preview = host.library.cur().by_name("Preview").unwrap();
+    unplaced.graph.add_func_node(preview);
+    let mut with_preview = Document::from(document.graphs.clone());
+    with_preview
+        .graphs
+        .insert_compound(CompoundId::unique(), unplaced);
+    assert!(!document.has_live_preview());
+    assert!(with_preview.has_live_preview());
+
+    for document in [&document, &with_preview] {
+        host.run_previews(document, |_| true);
+        let gone = ProgramId::from(NodeId::unique());
+        assert_eq!(host.run_node(document, |_| true, gone), Err(NoCompiledWork));
+    }
+    assert_eq!(host.runs_asked(), 0);
+    assert!(!fs::exists(cache::root(&path)));
+
+    host.run_node(&document, |_| true, ProgramId::from(node))
+        .unwrap();
+    assert!(fs::is_dir(cache::root(&path)));
+}
+
+/// A document's first save writes the values it computed while it had nowhere to keep them: a run
+/// that finds one in RAM stores nothing, so the flush alone can leave the blob beside `.gitignore`.
+#[test]
+fn a_first_save_writes_the_values_computed_before_it() {
+    let dir = TempDir::new("darkroom-runtime-host-flush");
+    let path = dir.join("saved.darkroom");
+    let (mut host, woken) = host();
+    let mut document = Document::default();
+    let node = ProgramId::from(kept_on_disk(&host, &mut document));
+    let run = |host: &mut RuntimeHost| {
+        host.run_node(&document, |_| true, node).unwrap();
+        let asked = host.runs_asked();
+        reports_until(
+            &woken,
+            |into| host.drain(into),
+            |report| matches!(report, WorkerReport::Fence(over) if *over == asked),
+        );
+    };
+    run(&mut host);
+    host.set_document_cache(Some(&path));
+    // Its fence answers past the flush.
+    run(&mut host);
+    let kept = fs::read_dir(cache::root(&path)).unwrap().count();
+    assert_eq!(kept, 2, "the folder's .gitignore and the one blob");
+}
+
+/// A host of a test, and the wakes its worker sends.
+fn host() -> (RuntimeHost, Receiver<()>) {
+    let (wake, woken) = wake::internals::channel();
+    let host = RuntimeHost::new(wake, &MlModelPaths::default(), MemoryHeadroom::default());
+    (host, woken)
+}
+
+/// Add a node to `document` that computes a number and keeps it in RAM and on disk.
+fn kept_on_disk(host: &RuntimeHost, document: &mut Document) -> NodeId {
+    let add = host.library.cur().by_name("Add").expect("built-in present");
+    let graph = document.graphs.main_mut();
+    let node = graph.add_func_node(add);
+    for input in add.inputs() {
+        graph.set_input_binding(
+            InputPort::new(node, input.id),
+            Binding::from(ConstValue::Float(1.0)),
+        );
+    }
+    *graph.find_mut(node).unwrap().cache_mut().unwrap() = CacheMode {
+        ram: Keep::Always,
+        disk: true,
+    };
+    node
 }
 
 fn root_of(host: &RuntimeHost) -> Option<&Path> {

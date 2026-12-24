@@ -3,6 +3,7 @@
 //! editor harness", "One driver, two backends".
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use palantir::{AgentWindow, InspectedWidget, Remote, Ui};
 
@@ -106,5 +107,17 @@ impl WindowBackend {
         let settled = self.remote.settle();
         self.running()?;
         settled.map_err(|error| DriverError::played(step, error))
+    }
+
+    /// [`Self::settle`] for at most `limit` of real time; whether the window settled in it.
+    pub(crate) fn settle_within(
+        &mut self,
+        step: &str,
+        limit: Duration,
+    ) -> Result<bool, DriverError> {
+        self.running()?;
+        let settled = self.remote.settle_within(limit);
+        self.running()?;
+        DriverError::settled(step, settled)
     }
 }

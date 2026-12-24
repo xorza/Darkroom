@@ -3,72 +3,46 @@
 //!
 //! Declared here, not in `gui/`, because every frontend shares
 //! [`RuntimeLibrary`](crate::core::runtime_library::RuntimeLibrary): a document holding a preview
-//! node must still compile. The value crosses threads through [`PreviewSink`], which the closure
-//! captures at library-composition time.
+//! node must still compile. The value crosses threads through the [`WorkerOutbox`], which the
+//! closure captures at library-composition time.
 
-use common::MutexExt;
-use std::collections::HashMap;
 use std::mem;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use lens::{Choice, DisplayStretch};
 use scenarium::{
-    DataType, DynamicValue, Func, FuncId, InputDecl, Invocation, Library, LibraryBuilder, PortId,
-    ProgramId, async_lambda,
+    DataType, Func, FuncId, InputDecl, Invocation, Library, LibraryBuilder, PortId, async_lambda,
 };
+
+use crate::core::worker_outbox::WorkerOutbox;
 
 /// Stable `FuncId` for the preview node. Persisted in documents, so it must never change.
 const PREVIEW_FUNC_ID: FuncId = FuncId::literal("7d08e8c7-fd22-46d4-bb86-c0bd3c9e76fe");
-
-/// Where a preview node's value waits between the worker thread that produced it and the frame
-/// that draws it.
-///
-/// A map keyed by the publishing program node, not a queue: a preview shows the current value, so
-/// latest-wins bounds the sink at one value per preview however fast runs arrive, which matters
-/// for full-resolution images. A preview in a compound is one program node per instance.
-#[derive(Debug, Default)]
-pub(crate) struct PreviewSink {
-    latest: Mutex<HashMap<ProgramId, DynamicValue>>,
-}
-
-impl PreviewSink {
-    /// Worker side: publish `value` as `program_id`'s current one, dropping the previous.
-    fn publish(&self, program_id: ProgramId, value: DynamicValue) {
-        self.latest.lock_unpoisoned().insert(program_id, value);
-    }
-
-    /// GUI side: swap everything published since the last drain into the empty `buffer`. The maps
-    /// trade places, so a drain allocates nothing.
-    pub(crate) fn drain_into(&self, buffer: &mut HashMap<ProgramId, DynamicValue>) {
-        debug_assert!(buffer.is_empty(), "the last drain's values were not taken");
-        mem::swap(&mut *self.latest.lock_unpoisoned(), buffer);
-    }
-}
 
 const VALUE_PORT: PortId = PortId::new(1);
 
 /// The port of how a preview's picture maps an image to the screen.
 pub(crate) const DISPLAY_PORT: PortId = PortId::new(2);
 
-/// Register the preview func, bound to `sink`, and the enum type its Display port takes.
-pub(crate) fn register(library: &mut LibraryBuilder, sink: Arc<PreviewSink>) {
-    library.add(func(sink));
+/// Register the preview func, publishing into `outbox`, and the enum type its Display port takes.
+pub(crate) fn register(library: &mut LibraryBuilder, outbox: Arc<WorkerOutbox>) {
+    library.add(func(outbox));
     DisplayStretch::register(library);
 }
 
-/// The preview func, bound to the sink its lambda publishes into.
+/// The preview func, whose lambda publishes into `outbox`.
 ///
 /// `sink()` so an ambient run reaches it and refreshes a preview without a seed. `pure()`, so a
 /// run whose inputs fold to the digest it last published under skips it and pulls nothing
 /// upstream: an edit runs the previews it reaches alone.
-pub(crate) fn func(sink: Arc<PreviewSink>) -> Func {
+pub(crate) fn func(outbox: Arc<WorkerOutbox>) -> Func {
     Func::builder(
         PREVIEW_FUNC_ID,
         "Preview",
         async_lambda!(
-            move |Invocation { ctx, inputs, .. }| { sink = Arc::clone(&sink) } => {
+            move |Invocation { ctx, inputs, .. }| { outbox = Arc::clone(&outbox) } => {
                 // The only thing in the invocation that says *which* preview this is.
-                sink.publish(ctx.cur_program_id(), mem::take(&mut inputs[0]));
+                outbox.publish(ctx.cur_program_id(), mem::take(&mut inputs[0]));
                 Ok(())
             }
         ),

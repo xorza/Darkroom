@@ -11,7 +11,7 @@ use crate::exec::idx::NodeIdx;
 /// Needs the program's wires reversed, **derived per call, never kept**: eviction is a rare user
 /// action beside the runs that would carry a kept index. What persists is the storage:
 /// [`RuntimeCache`] owns one of these, so the second eviction refills the buffers instead of
-/// allocating. [`CompiledGraph::consumer_cone`] has nowhere to keep one and allocates per call.
+/// allocating.
 ///
 /// The reversed edges are one packed run per node rather than a `Vec` per node, a few flat
 /// allocations instead of one per node.

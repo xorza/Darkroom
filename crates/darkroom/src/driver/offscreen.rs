@@ -134,10 +134,6 @@ impl Offscreen {
         }
     }
 
-    pub(crate) fn wake_pending(&self) -> bool {
-        self.harness.has_pending_wake()
-    }
-
     pub(crate) fn wait_wake(&self, timeout: Duration) {
         self.harness.wait_for_wake(timeout);
     }
@@ -161,6 +157,17 @@ impl Offscreen {
         let settled = self.painting_session()?.settle();
         self.running()?;
         settled.map_err(|error| DriverError::played(step, error))
+    }
+
+    /// [`Self::settle`] for at most `limit` of real time; whether the editor settled in it.
+    pub(crate) fn settle_within(
+        &mut self,
+        step: &str,
+        limit: Duration,
+    ) -> Result<bool, DriverError> {
+        let settled = self.painting_session()?.settle_within(limit);
+        self.running()?;
+        DriverError::settled(step, settled)
     }
 }
 

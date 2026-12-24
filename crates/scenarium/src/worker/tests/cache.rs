@@ -9,10 +9,10 @@ use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::disk_store::error::PruneError;
 use crate::internals::test_graph::NodeSpec;
 
-/// Eviction is fire-and-forget: it happens inside the batch, before the
-/// acknowledgement, and reports nothing when it succeeds.
+/// An eviction answers with the nodes it reached, the one named and its readers, after the install
+/// of its batch; a node nothing reads is left out.
 #[tokio::test]
-async fn a_successful_eviction_reports_nothing() {
+async fn an_eviction_names_the_nodes_it_reached() {
     let mut w = TestWorker::over(TestGraph::sample());
     let compiled = w.graph.program();
     let get_a = w.id("get_a");
@@ -35,6 +35,17 @@ async fn a_successful_eviction_reports_nothing() {
         panic!("installation must be reported before cache eviction");
     };
     assert!(Arc::ptr_eq(&installed, &compiled));
+    let WorkerReport::Evicted {
+        program_ids,
+        cache_ram_bytes,
+    } = w.report().await
+    else {
+        panic!("the eviction answers");
+    };
+    let mut cone = ["get_a", "sum", "mult", "Print"].map(|name| w.id(name));
+    cone.sort_unstable();
+    assert_eq!(program_ids, cone);
+    assert_eq!(cache_ram_bytes, 0, "nothing ran");
     w.quiet();
 }
 
@@ -57,6 +68,10 @@ async fn an_eviction_failure_uses_the_general_worker_error_report() {
     .await;
 
     assert!(matches!(w.report().await, WorkerReport::Installed { .. }));
+    let WorkerReport::Evicted { program_ids, .. } = w.report().await else {
+        panic!("the eviction answers before its error");
+    };
+    assert!(!program_ids.contains(&blocked), "{program_ids:?}");
     let WorkerReport::Error(error) = w.report().await else {
         panic!("a cache deletion failure must use the general worker error report");
     };
@@ -361,9 +376,9 @@ async fn an_unpersistable_type_is_reported_only_when_the_flush_was_requested() {
 
 /// An install re-measures the cache it reconciled onto and the report carries the figure: a program
 /// that dropped a node releases its value there and then, and an empty program never runs to
-/// correct the host.
+/// correct the host. An eviction does the same for what it let go.
 #[tokio::test]
-async fn an_install_reports_the_cache_left_after_reconciling() {
+async fn an_install_and_an_eviction_report_the_cache_they_left() {
     use crate::data::data_type::custom_type::CustomType;
     use crate::internals::blob::{BLOB_TYPE, Blob};
 
@@ -402,6 +417,24 @@ async fn an_install_reports_the_cache_left_after_reconciling() {
         run.cache_ram_bytes, HEAVY_CPU,
         "the one Ram-cached node's value is the whole resident set"
     );
+
+    // An eviction measures after it let the value go; the next run computes it again.
+    let heavy = w.id("heavy");
+    w.settle([WorkerMessage::EvictCache {
+        program_ids: vec![heavy],
+    }])
+    .await;
+    let WorkerReport::Evicted {
+        program_ids,
+        cache_ram_bytes,
+    } = w.report().await
+    else {
+        panic!("the eviction answers");
+    };
+    assert_eq!(program_ids, [heavy]);
+    assert_eq!(cache_ram_bytes, 0);
+    w.send(TestWorker::sinks());
+    assert_eq!(w.run().await.cache_ram_bytes, HEAVY_CPU);
 
     // Install a program without that node: reconcile drops its slot, and the install says so, since
     // an empty program never runs.

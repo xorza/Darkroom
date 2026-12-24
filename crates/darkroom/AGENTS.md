@@ -79,6 +79,13 @@ desktop for an agent or a test.
 - **A dialog about the open document dies with it; the question about a crash does not**, so it is a
   field of `App` and shows while no other is up.
 
+### The worker
+
+- **The worker's word is one ordered stream**, `WorkerOutbox`: its reports and the values its previews
+  publish, under one lock, so what it lets go takes its value along, and it reports an eviction it
+  made. Refused: a store of values beside the reports, which a clear did not empty; the editor
+  predicting an eviction.
+
 ### The document
 
 - **The document file** is RON text in `.darkroom`, or that text zipped in `.darkroomz`, as

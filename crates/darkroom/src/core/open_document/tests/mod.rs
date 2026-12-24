@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use common::{TempDir, fs};
 use glam::Vec2;
-use lens::MlModelPaths;
 use palantir::{DockError, SplitSize};
 
 use crate::core::document::Document;
@@ -905,14 +904,12 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
 /// paths naming the inputs beside it.
 #[test]
 fn the_sample_project_opens_clean() {
-    use lens::MlModelPaths;
-
     use crate::core::document::sync_state::{DefinitionDigest, Synced};
     use crate::core::runtime_library::RuntimeLibrary;
     use crate::core::shared_library;
 
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample/sample.darkroom");
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let Loaded { open, report } = OpenDocument::load(sample.clone(), library.cur()).unwrap();
     assert!(report.is_empty(), "{report:?}");
     // Each compound it last shared with the library beside it both hold as they shared it: a change
@@ -948,7 +945,7 @@ fn the_sample_project_opens_clean() {
 fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
     let dir = TempDir::new("darkroom-open-foreign");
     let path = dir.join("scene.darkroom");
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let load_image = library.cur().by_name("Load Image").unwrap().clone();
     let mut fixture = DocumentFixture::default();
     let bound = [

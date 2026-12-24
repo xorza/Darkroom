@@ -15,7 +15,7 @@ use hashbrown::HashMap;
 use crate::data::dynamic_value::DynamicValue;
 use crate::decl::func::func_lambda::OutputDemand;
 use crate::exec::cache::disk_store::DiskStore;
-use crate::exec::cache::runtime_cache::error::CacheNodeFailure;
+use crate::exec::cache::runtime_cache::cache_eviction::CacheEviction;
 use crate::exec::engine::{ExecEngine, ExecuteRequest};
 use crate::exec::error::{ExecResult, RunError};
 use crate::exec::program_event::ProgramEvent;
@@ -170,12 +170,11 @@ impl TestEngine {
         self.engine.set_output_values(id, values);
     }
 
-    /// Drop these nodes and everything downstream from RAM and disk, handing
-    /// back whatever could not be removed.
+    /// Drop these nodes and everything downstream from RAM and disk.
     pub(crate) async fn evict<'n>(
         &mut self,
         names: impl IntoIterator<Item = &'n str>,
-    ) -> Vec<CacheNodeFailure> {
+    ) -> CacheEviction {
         let program_ids: Vec<ProgramId> = names.into_iter().map(|name| self.id(name)).collect();
         self.engine.evict_cache(program_ids).await
     }

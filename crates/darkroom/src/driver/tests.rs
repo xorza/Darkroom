@@ -1,19 +1,25 @@
 use palantir::ColorScheme;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::slice;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use std::{fmt, slice};
 
 use common::internals::alone::alone;
-use common::{LogRing, TempDir, fs};
+use common::{LogRing, MutexExt, TempDir, fs};
 use glam::{UVec2, Vec2};
 use palantir::Action as PalantirAction;
 use palantir::{
     Image, LocateError, PlayError, PointerButton, Rect, ShortcutMods, SystemScale, WheelDelta,
 };
-use scenarium::{Binding, ConstValue, GraphId, InputPort, InstancePath, NodeId, PortId, ProgramId};
+use scenarium::internals::test_graph::TestGraph;
+use scenarium::{
+    Binding, Compiler, ConstValue, CustomTypeId, CustomValue, DynamicValue, GraphId, InputPort,
+    InstancePath, NodeId, PortId, ProgramId, async_lambda,
+};
 use tracing::subscriber;
 
-use lens::{DisplayStretch, MlModelPaths};
+use lens::DisplayStretch;
 
 use crate::core::io::document as io_document;
 use crate::core::io::document::Replace;
@@ -1035,7 +1041,7 @@ fn a_save_writes_the_format_its_extension_names() {
     let path = dir.join("scene.darkroomz");
     io_document::save(
         &io_document::load(&fixture).unwrap().document.document,
-        RuntimeLibrary::new(&MlModelPaths::default()).cur(),
+        RuntimeLibrary::stock().cur(),
         &path,
         SavedPaths::Relative,
         Replace::Any,
@@ -1457,6 +1463,77 @@ fn a_wait_is_for_the_last_run_asked_for() {
         wait_run(&mut driver).unwrap();
         assert!(matches!(wait_run(&mut driver), Err(DriverError::NoRun)));
     }
+}
+
+/// A node that panics ends the worker and with it the run, so a wait for it panics with the node's
+/// own message at once, where no run would ever end.
+#[test]
+fn a_wait_fails_with_the_panic_of_a_node() {
+    let mut driver = driver();
+    let mut graph = TestGraph::new();
+    graph.add("boom", |node| {
+        node.sink()
+            .lambda(async_lambda!(|_| { panic!("node lambda failed") }))
+    });
+    let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
+    driver
+        .backend
+        .with_app(move |app, _| app.run_program(Arc::new(compiled)))
+        .unwrap();
+    let payload = panic::catch_unwind(AssertUnwindSafe(|| wait_run(&mut driver)))
+        .expect_err("the wait ends with the panic");
+    assert_eq!(payload.downcast_ref::<&str>(), Some(&"node lambda failed"));
+}
+
+/// While the editor works on past the run, here a preview whose value takes for ever to turn to
+/// text, a wait keeps its timeout and sees that its caller left; once the work ends it returns with
+/// the preview landed.
+#[test]
+fn a_wait_beside_long_work_keeps_its_timeout_and_its_caller() {
+    /// A value whose text waits for the test.
+    #[derive(Debug)]
+    struct SlowText(Mutex<mpsc::Receiver<()>>);
+
+    impl fmt::Display for SlowText {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            self.0.lock_unpoisoned().recv().ok();
+            f.write_str("slow")
+        }
+    }
+
+    impl CustomValue for SlowText {
+        fn custom_type_id(&self) -> CustomTypeId {
+            CustomTypeId::literal("24bb3e8a-54db-4789-8027-34f1b675f95f")
+        }
+    }
+
+    let mut driver = driver();
+    let dir = TempDir::new("darkroom-driver-long-work");
+    let path = fixture::previews_beside_a_save(dir.path());
+    driver.open(&path, OpenMode::InPlace).unwrap();
+    let shown = ProgramId::from(node_id(&driver, "Shown"));
+    let (release, released) = mpsc::channel();
+    let slow = DynamicValue::from_custom(SlowText(Mutex::new(released)));
+    driver
+        .backend
+        .with_app(move |app, _| {
+            let previews = app.run_state_mut().previews_mut();
+            previews.publish(shown, slow, DisplayStretch::Linear);
+        })
+        .unwrap();
+
+    let timeout = Duration::from_millis(20);
+    assert!(matches!(
+        driver.wait_run(timeout, &|| false),
+        Err(DriverError::RunTimeout { seconds }) if seconds == timeout.as_secs_f32()
+    ));
+    assert!(matches!(
+        driver.wait_run(Duration::from_secs(30), &|| true),
+        Err(DriverError::GivenUp)
+    ));
+    release.send(()).unwrap();
+    wait_run(&mut driver).unwrap();
+    assert!(!palantir::App::is_busy(driver.app()));
 }
 
 /// A preview deleted and brought back by an undo lost its picture, and the next run fills it, the

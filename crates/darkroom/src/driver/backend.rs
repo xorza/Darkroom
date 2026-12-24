@@ -79,15 +79,6 @@ impl Backend {
         }
     }
 
-    /// Whether a wake waits for the next frame: work the worker posted since the last settle.
-    /// The window runs that frame at once, so none waits there.
-    pub(crate) fn wake_pending(&self) -> bool {
-        match self {
-            Self::Offscreen(offscreen) => offscreen.wake_pending(),
-            Self::Window(_) => false,
-        }
-    }
-
     /// Sleep until background work may have posted a result, or `timeout` passes: offscreen,
     /// until the app's wake; the window's frames run themselves, so a moment of its real time.
     pub(crate) fn wait_wake(&self, timeout: Duration) {
@@ -110,6 +101,18 @@ impl Backend {
         match self {
             Self::Offscreen(offscreen) => offscreen.settle(step),
             Self::Window(window) => window.settle(step),
+        }
+    }
+
+    /// [`Self::settle`] for at most `limit` of real time; whether the editor settled in it.
+    pub(crate) fn settle_within(
+        &mut self,
+        step: &str,
+        limit: Duration,
+    ) -> Result<bool, DriverError> {
+        match self {
+            Self::Offscreen(offscreen) => offscreen.settle_within(step, limit),
+            Self::Window(window) => window.settle_within(step, limit),
         }
     }
 

@@ -375,7 +375,7 @@ mod tests {
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
     use crate::core::document::tie::TieId;
-    use crate::core::preview_func::{self, PreviewSink};
+    use crate::core::preview_func;
     use crate::gui::pane::graph_ui::internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::port_ref::PortRef;
@@ -396,9 +396,7 @@ mod tests {
 
     fn fixture() -> Held {
         let mut fixture = DocumentFixture::default();
-        fixture
-            .library
-            .add(preview_func::func(Arc::<PreviewSink>::default()));
+        fixture.library.add(preview_func::func(Arc::default()));
         let node = fixture.node_at(Vec2::new(40.0, 200.0));
         let to = fixture.node_at(Vec2::new(700.0, 200.0));
         let wire = fixture.wire(

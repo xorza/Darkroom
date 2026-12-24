@@ -27,7 +27,7 @@
 
 pub(crate) mod run_outcome;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 use std::ops::Bound;
 use std::sync::Arc;
@@ -39,6 +39,7 @@ use crate::core::document::Document;
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
+use crate::core::worker_outbox::Drained;
 use common::ErrorChain;
 use scenarium::CompiledGraph;
 use scenarium::DynamicValue;
@@ -210,19 +211,19 @@ pub(crate) struct RunState {
     activity: WorkerActivity,
     /// The runs asked for that are over, as [`RuntimeHost::runs_asked`] counts them.
     runs_over: u64,
-    reports: VecDeque<WorkerReport>,
+    /// What the last sync drained, empty between two.
+    drained: Drained,
     /// RAM held by the worker's runtime cache, as of the last report that measured it: a completed
-    /// run, or an install, the only measurement a program with nothing to run produces. Eviction
-    /// clears it until the next run, as eviction has no reply.
+    /// run, an eviction, or an install, the only measurement a program with nothing to run
+    /// produces.
     cache_ram_bytes: usize,
-    published: HashMap<ProgramId, DynamicValue>,
     /// What the last completed run came to; `None` before one and after a [`Self::clear`].
     outcome: Option<RunOutcome>,
 }
 
 #[derive(Debug)]
 pub(crate) struct RunFeed<'a> {
-    pub(crate) runtime: &'a RuntimeHost,
+    pub(crate) runtime: &'a mut RuntimeHost,
     pub(crate) status: &'a mut StatusLog,
 }
 
@@ -236,9 +237,8 @@ impl RunState {
             compiled: None,
             activity: WorkerActivity::default(),
             runs_over: 0,
-            reports: VecDeque::new(),
+            drained: Drained::default(),
             cache_ram_bytes: 0,
-            published: HashMap::new(),
             outcome: None,
         }
     }
@@ -279,19 +279,23 @@ impl RunState {
     /// on a frame carrying action input), before the session rebuilds its scene.
     pub(crate) fn sync(&mut self, feed: RunFeed<'_>, ui: &Ui, document: &Document) {
         let RunFeed { runtime, status } = feed;
-        let mut reports = mem::take(&mut self.reports);
-        runtime.drain(&mut reports, &mut self.published);
-        self.apply_reports(&mut reports, status);
-        self.reports = reports;
-        self.queue_published(document);
+        let mut drained = mem::take(&mut self.drained);
+        runtime.drain(&mut drained);
+        self.apply_reports(drained.reports.drain(..), status);
+        self.queue_published(drained.published.drain(), document);
+        self.drained = drained;
         self.previews.land(ui);
         self.previews.reconcile(document);
     }
 
     /// Fold `reports` in order. A completed run reprojects per-node `ExecStatus` and logs; a failed
     /// run clears both and surfaces in the status bar.
-    fn apply_reports(&mut self, reports: &mut VecDeque<WorkerReport>, status: &mut StatusLog) {
-        while let Some(report) = reports.pop_front() {
+    fn apply_reports(
+        &mut self,
+        reports: impl IntoIterator<Item = WorkerReport>,
+        status: &mut StatusLog,
+    ) {
+        for report in reports {
             self.apply_report(report, status);
         }
         for path in self.stale_instances.drain(..) {
@@ -329,6 +333,11 @@ impl RunState {
                 self.cache_ram_bytes = 0;
                 self.clear();
             }
+            WorkerReport::Evicted {
+                program_ids,
+                cache_ram_bytes,
+            } => self.apply_eviction(&program_ids, cache_ram_bytes),
+            WorkerReport::Ended => unreachable!("the drain panics with what ended the worker"),
             WorkerReport::Error(error) => {
                 let family = match &error {
                     WorkerError::Exec { .. } => {
@@ -498,15 +507,10 @@ impl RunState {
             .retain(|_, n| n.status != ExecStatus::None || !n.logs.is_empty() || n.ram_bytes > 0);
     }
 
-    /// Project an eviction of `evicted`, the nodes [`RuntimeHost::evict_cache`] resolved it to: the
-    /// seed's whole downstream cone, not just the node the user clicked.
-    ///
-    /// Successful eviction has no reply, so this drops what the worker is about to drop, and the
-    /// next completed run replaces it with measured truth. The global total cannot be projected: it
-    /// deduplicates values shared between nodes by pointer, so subtracting per-node figures would
-    /// over-count. It reads as unknown (the status bar drops the clause) until the next run.
-    pub(crate) fn clear_cache_projections(&mut self, evicted: &[ProgramId]) {
-        self.cache_ram_bytes = 0;
+    /// Drop what is shown of `evicted`, the nodes that hold nothing any more, the cache left at
+    /// `cache_ram_bytes`.
+    fn apply_eviction(&mut self, evicted: &[ProgramId], cache_ram_bytes: usize) {
+        self.cache_ram_bytes = cache_ram_bytes;
         for program_id in evicted {
             if let Some(node) = self.nodes.get_mut(program_id) {
                 node.ram_bytes = 0;
@@ -518,14 +522,15 @@ impl RunState {
         self.drop_empty_nodes();
     }
 
-    /// Queue the conversion of each value taken in. One whose program id belongs to an earlier
+    /// Queue the conversion of each `published` value. One whose program id belongs to an earlier
     /// compile is dropped, as a preview only shows the current run's value.
-    fn queue_published(&mut self, document: &Document) {
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "each preview lands under its own node, so the order changes nothing"
-        )]
-        for (program_id, value) in self.published.drain() {
+    fn queue_published(
+        &mut self,
+        published: impl Iterator<Item = (ProgramId, DynamicValue)>,
+        document: &Document,
+    ) {
+        // Each lands under its own node, so the order they come in changes nothing.
+        for (program_id, value) in published {
             // The borrow ends with the condition, so no clone of the compile is needed. A node the
             // document lost since the compile shows nothing, so its value converts for none.
             if self

@@ -58,29 +58,6 @@ fn the_cone_reaches_downstream_and_stops() {
     );
 }
 
-/// [`CompiledGraph::consumer_cone`] answers the same walk in the *id* space, ascending as the
-/// column is id-sorted.
-#[test]
-fn the_public_cone_answers_in_id_space() {
-    let f = fixture();
-    let mut expected = vec![f.id("source"), f.id("sink")];
-    expected.sort();
-
-    assert_eq!(f.program.consumer_cone([f.id("source")]), expected);
-    assert_eq!(
-        f.program
-            .consumer_cone([f.id("source"), ProgramId::from(NodeId::unique())]),
-        expected,
-        "an id the program never held contributes nothing"
-    );
-    assert!(
-        f.program
-            .consumer_cone([ProgramId::from(NodeId::unique())])
-            .is_empty()
-    );
-    assert!(f.program.consumer_cone(Vec::<ProgramId>::new()).is_empty());
-}
-
 /// The set is the visited mark: a seed named twice, or reachable from another, appears once.
 #[test]
 fn repeated_and_overlapping_seeds_are_visited_once() {

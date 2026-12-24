@@ -15,13 +15,10 @@ fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
     use palantir::{Modifiers, PointerButton};
 
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::core::preview_func::PreviewSink;
     use crate::gui::port_ref::PortRef;
 
     let mut fixture = DocumentFixture::probes(1);
-    fixture
-        .library
-        .add(preview_func::func(Arc::<PreviewSink>::default()));
+    fixture.library.add(preview_func::func(Arc::default()));
     let producer = fixture.node(0);
     let out_port = PortRef::output(producer, PortId::new(1));
 
@@ -72,17 +69,13 @@ fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
 /// chord's Ctrl still held as well as with it let go.
 #[test]
 fn esc_on_a_preview_spawn_takes_the_card_back() {
-    use palantir::{Key, Modifiers, PointerButton};
-
-    use crate::core::preview_func::PreviewSink;
     use crate::gui::port_ref::PortRef;
+    use palantir::{Key, Modifiers, PointerButton};
 
     let ctrl = Modifiers::CTRL;
     let spawn = |cancel: Option<Modifiers>| {
         let mut fixture = DocumentFixture::probes(1);
-        fixture
-            .library
-            .add(preview_func::func(Arc::<PreviewSink>::default()));
+        fixture.library.add(preview_func::func(Arc::default()));
         let out_port = PortRef::output(fixture.node(0), PortId::new(1));
         let mut h = CanvasHarness::new(fixture);
         h.prime(2);

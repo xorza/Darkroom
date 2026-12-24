@@ -103,9 +103,10 @@ async fn eviction_clears_only_the_output_cache() {
     let program = ram_program(1);
     install(&mut cache, &program, [slot]);
     let program_id = ProgramId::from(NodeId::from_u128(1));
-    let failures = cache.evict(&program, [program_id]).await;
+    let eviction = cache.evict(&program, [program_id]).await;
 
-    assert!(failures.is_empty());
+    assert_eq!(eviction.evicted, [program_id]);
+    assert!(eviction.failures.is_empty());
     assert!(cache.slots[node_idx].output_values().is_none());
     assert_eq!(
         cache.slots[node_idx].stamp().digest(),

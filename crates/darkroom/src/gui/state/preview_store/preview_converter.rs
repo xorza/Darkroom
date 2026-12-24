@@ -1,7 +1,7 @@
 //! [`PreviewConverter`]: the thread that turns published values into rasters.
 
 use std::iter;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use common::thread;
 
@@ -97,17 +97,47 @@ pub(crate) struct Thumbnail {
     pub(super) native_format: ColorFormat,
 }
 
+/// The converter thread's end of the results. It wakes the host for each, and for its own end, so
+/// the frame after a panic finds the channel closed ([`PreviewConverter::ready`]) and no wait for a
+/// conversion goes on.
+struct Outbox {
+    /// `None` once dropped: the channel closes before the last wake.
+    results: Option<Sender<Converted>>,
+    wake: Wake,
+}
+
+/// The store is gone, and with it everyone who would read a result.
+struct StoreGone;
+
+impl Outbox {
+    fn send(&self, converted: Converted) -> Result<(), StoreGone> {
+        let results = self.results.as_ref().expect("the drop alone takes it");
+        results.send(converted).map_err(|_| StoreGone)?;
+        (self.wake)();
+        Ok(())
+    }
+}
+
+impl Drop for Outbox {
+    fn drop(&mut self) {
+        self.results = None;
+        (self.wake)();
+    }
+}
+
 impl PreviewConverter {
     pub(super) fn new(wake: Wake) -> Self {
         let (jobs, inbox) = job_queue::queue();
-        let (outbox, results) = mpsc::channel();
+        let (sender, results) = mpsc::channel();
         thread::spawn("preview", move || {
+            let outbox = Outbox {
+                results: Some(sender),
+                wake,
+            };
             for job in inbox {
-                // The store is gone, and with it everyone who would read the result.
                 if outbox.send(job.run()).is_err() {
                     return;
                 }
-                wake();
             }
         });
         Self { jobs, results }
@@ -229,14 +259,58 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt;
+    use std::panic::{self, AssertUnwindSafe};
     use std::sync::mpsc;
+    use std::time::Duration;
 
-    use scenarium::{NodeId, ProgramId};
+    use lens::DisplayStretch;
+    use scenarium::{CustomTypeId, CustomValue, DynamicValue, NodeId, ProgramId};
 
+    use crate::core::wake;
     use crate::gui::state::preview_store::job_queue;
     use crate::gui::state::preview_store::preview_converter::{
-        Card, Converted, Outcome, PreviewConverter, Ticket,
+        Card, Converted, Job, Outcome, PreviewConverter, Ticket, Work,
     };
+
+    /// A conversion that panics wakes the host, which finds the thread gone: no wait for the picture
+    /// goes on.
+    #[test]
+    fn a_conversion_that_panics_wakes_the_host() {
+        /// A value with no text.
+        #[derive(Debug)]
+        struct NoText;
+
+        impl fmt::Display for NoText {
+            fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+                panic!("no text")
+            }
+        }
+
+        impl CustomValue for NoText {
+            fn custom_type_id(&self) -> CustomTypeId {
+                CustomTypeId::literal("9605ce8a-d38f-4f09-bcdf-3e08d09a001f")
+            }
+        }
+
+        let (wake, woken) = wake::internals::channel();
+        let converter = PreviewConverter::new(wake);
+        converter.jobs().send(Job {
+            program_id: ProgramId::from(NodeId::unique()),
+            ticket: Ticket::default(),
+            stretch: DisplayStretch::Linear,
+            work: Work::Thumbnail(DynamicValue::from_custom(NoText)),
+        });
+        woken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the thread's end wakes the host");
+        let ready = AssertUnwindSafe(|| converter.ready().count());
+        let payload = panic::catch_unwind(ready).expect_err("the thread is gone");
+        assert_eq!(
+            payload.downcast_ref::<&str>(),
+            Some(&"the preview converter thread panicked")
+        );
+    }
 
     /// A converter whose thread is gone hands out the result the thread sent first, then panics.
     #[test]

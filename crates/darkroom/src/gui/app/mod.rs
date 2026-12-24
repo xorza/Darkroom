@@ -950,12 +950,7 @@ impl App {
                 Ok(())
             }
             RunCommand::Node(program_id) => self.runtime.run_node(document, shown, program_id),
-            // An eviction projects its outcome onto exactly the nodes it reaches.
-            RunCommand::EvictCache(addr) => self
-                .runtime
-                .evict_cache(graphs, addr)
-                .map(|evicted| self.run_state.clear_cache_projections(&evicted)),
-            // A flush only gains the value a copy on disk, so no projection moves.
+            RunCommand::EvictCache(addr) => self.runtime.evict_cache(graphs, addr),
             RunCommand::FlushCache(addr) => self.runtime.flush_cache(graphs, addr),
             RunCommand::StartEvents => {
                 self.runtime.start_event_loop(document, shown);
@@ -1009,7 +1004,7 @@ impl App {
         // meanwhile, as geometry is reached through a `NodeCtx` that resolves only live nodes.
         self.run_state.sync(
             RunFeed {
-                runtime: &self.runtime,
+                runtime: &mut self.runtime,
                 status: &mut self.status,
             },
             ui,
@@ -1325,7 +1320,10 @@ impl App {
 
 #[cfg(test)]
 pub(crate) mod internals {
+    use std::sync::Arc;
+
     use palantir::Ui;
+    use scenarium::CompiledGraph;
 
     use crate::core::io::preferences::preferences_store::PreferencesStore;
     use crate::gui::app::{App, LaunchInputs};
@@ -1336,6 +1334,11 @@ pub(crate) mod internals {
         /// The run's state, for a test that asks what a viewer would: its full texture.
         pub(crate) const fn run_state_mut(&mut self) -> &mut RunState {
             &mut self.run_state
+        }
+
+        /// Ask for a run of the sinks of `compiled`, a program of a test's own funcs.
+        pub(crate) fn run_program(&mut self, compiled: Arc<CompiledGraph>) {
+            self.runtime.run_program(compiled);
         }
 
         /// An app on a new document, its preferences in memory and its dialogs refused, for a

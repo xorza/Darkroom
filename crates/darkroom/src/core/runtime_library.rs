@@ -7,7 +7,8 @@ use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_
 use scenarium::{Library as ScenariumLibrary, LibraryBuilder};
 use scenarium::{math_library, system_library, worker_events_library};
 
-use crate::core::preview_func::{self, PreviewSink};
+use crate::core::preview_func;
+use crate::core::worker_outbox::WorkerOutbox;
 
 #[derive(Debug)]
 pub(crate) struct RuntimeLibrary {
@@ -16,16 +17,15 @@ pub(crate) struct RuntimeLibrary {
     model_paths: MlModelPaths,
     /// Where the preview func's lambda publishes. Captured by every recomposed snapshot, so values
     /// in flight survive a rebuild.
-    pub(crate) previews: Arc<PreviewSink>,
+    outbox: Arc<WorkerOutbox>,
 }
 
 impl RuntimeLibrary {
-    pub(crate) fn new(model_paths: &MlModelPaths) -> Self {
-        let previews = Arc::new(PreviewSink::default());
+    pub(crate) fn new(model_paths: &MlModelPaths, outbox: Arc<WorkerOutbox>) -> Self {
         Self {
-            cur: compose(model_paths, &previews),
+            cur: compose(model_paths, &outbox),
             model_paths: model_paths.clone(),
-            previews,
+            outbox,
         }
     }
 
@@ -38,7 +38,7 @@ impl RuntimeLibrary {
     }
 
     fn recompose(&mut self) {
-        self.cur = compose(&self.model_paths, &self.previews);
+        self.cur = compose(&self.model_paths, &self.outbox);
     }
 
     pub(crate) const fn cur(&self) -> &ScenariumLibrary {
@@ -46,7 +46,7 @@ impl RuntimeLibrary {
     }
 }
 
-fn compose(model_paths: &MlModelPaths, previews: &Arc<PreviewSink>) -> ScenariumLibrary {
+fn compose(model_paths: &MlModelPaths, outbox: &Arc<WorkerOutbox>) -> ScenariumLibrary {
     // A model path binds into each new node as its default, and a document holds absolute paths,
     // so a relative one is taken against the working directory, where a run would have read it.
     let absolute = |path: &Option<PathBuf>| {
@@ -58,7 +58,7 @@ fn compose(model_paths: &MlModelPaths, previews: &Arc<PreviewSink>) -> Scenarium
         star_removal: absolute(&model_paths.star_removal),
     };
     let mut library = LibraryBuilder::default();
-    preview_func::register(&mut library, Arc::clone(previews));
+    preview_func::register(&mut library, Arc::clone(outbox));
     library.merge(math_library());
     library.merge(system_library());
     library.merge(worker_events_library());
@@ -67,6 +67,22 @@ fn compose(model_paths: &MlModelPaths, previews: &Arc<PreviewSink>) -> Scenarium
     library.merge(image_library());
     library.merge(astro_library(&model_paths));
     library.build()
+}
+
+#[cfg(feature = "internals")]
+pub(crate) mod internals {
+    use std::sync::Arc;
+
+    use lens::MlModelPaths;
+
+    use crate::core::runtime_library::RuntimeLibrary;
+
+    impl RuntimeLibrary {
+        /// The editor's library with no model set, whose previews nobody reads.
+        pub(crate) fn stock() -> Self {
+            Self::new(&MlModelPaths::default(), Arc::default())
+        }
+    }
 }
 
 #[cfg(test)]

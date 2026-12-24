@@ -20,6 +20,14 @@ pub enum WorkerReport {
     },
     /// The engine was emptied: no program, no cache, so no footprint is carried.
     Cleared,
+    /// The answer to [`WorkerMessage::EvictCache`].
+    Evicted {
+        /// The nodes that hold nothing any more: those named and what reads them, less each whose
+        /// blob would not go, which a [`WorkerError::CacheEviction`] names.
+        program_ids: Vec<ProgramId>,
+        /// What the runtime cache holds after it.
+        cache_ram_bytes: usize,
+    },
     Error(WorkerError),
     Activity(WorkerActivity),
     Progress {
@@ -31,6 +39,10 @@ pub enum WorkerReport {
     Completed(Arc<RunSummary>),
     /// The answer to [`WorkerMessage::Fence`].
     Fence(u64),
+    /// The worker's task is over, by [`Worker::exit`](crate::Worker::exit) or by a panic, which the
+    /// exit hands back: nothing asked for is answered any more. Only a step a lambda's own thread
+    /// still reports can follow it.
+    Ended,
 }
 
 #[derive(Debug)]
@@ -40,6 +52,8 @@ pub enum WorkerMessage {
     },
     /// Drop the program, all it cached and the runs asked for so far, and stop its event loop.
     Clear,
+    /// Drop what the cache holds of these nodes and of all that reads them, in RAM and on disk;
+    /// answered by [`WorkerReport::Evicted`].
     EvictCache {
         program_ids: Vec<ProgramId>,
     },

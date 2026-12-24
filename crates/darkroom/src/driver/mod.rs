@@ -311,8 +311,9 @@ impl Driver {
 
     /// Wait until each run asked for since the last open is over and the editor settles, its previews
     /// landed: at once for runs that ended already, and [`DriverError::NoRun`] with none asked for
-    /// since the last wait that saw them over. It ends within about a tenth of a second of
-    /// `given_up` answering that the caller no longer waits.
+    /// since the last wait that saw them over. It ends within about a tenth of a second of `timeout`,
+    /// or of `given_up` answering that the caller no longer waits, whatever the editor works on
+    /// meanwhile.
     pub fn wait_run(
         &mut self,
         timeout: Duration,
@@ -320,32 +321,41 @@ impl Driver {
     ) -> Result<(), DriverError> {
         self.backend.running()?;
         let start = Instant::now();
-        self.backend.settle("the run")?;
-        if self.backend.read(|app, _| app.runs_asked())? == self.runs_waited {
-            return Err(DriverError::NoRun);
-        }
+        let mut seen_over = false;
         loop {
+            let slice = || timeout.saturating_sub(start.elapsed()).min(GIVE_UP_POLL);
+            let settled = self.backend.settle_within("the run", slice())?;
+            if settled {
+                let (runs_asked, over) = self
+                    .backend
+                    .read(|app, _| (app.runs_asked(), app.runs_are_over()))?;
+                if runs_asked == self.runs_waited {
+                    return Err(DriverError::NoRun);
+                }
+                if over && seen_over {
+                    self.runs_waited = runs_asked;
+                    return Ok(());
+                }
+                seen_over = over;
+            }
             if given_up() {
                 return Err(DriverError::GivenUp);
             }
-            let over = self
-                .backend
-                .read(|app, _| app.runs_are_over().then(|| app.runs_asked()))?;
-            if let Some(runs_asked) = over
-                && !self.backend.wake_pending()
-            {
-                self.runs_waited = runs_asked;
-                return Ok(());
+            // The frame that took the end in took the last previews in too, which convert after
+            // it: a window ran it on its own, past the settle, so one more follows the end.
+            if settled && seen_over {
+                continue;
             }
-            let left = timeout.saturating_sub(start.elapsed());
+            let left = slice();
             if left.is_zero() {
                 return Err(DriverError::RunTimeout {
                     seconds: timeout.as_secs_f32(),
                 });
             }
-            // The worker posts on real time and wakes the app when it does.
-            self.backend.wait_wake(left.min(GIVE_UP_POLL));
-            self.backend.settle("the run")?;
+            if settled {
+                // The worker posts on real time and wakes the app when it does.
+                self.backend.wait_wake(left);
+            }
         }
     }
 

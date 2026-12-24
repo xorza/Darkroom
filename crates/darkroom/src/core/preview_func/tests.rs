@@ -1,6 +1,10 @@
 use super::*;
 use scenarium::internals::func_invoker::FuncInvoker;
-use scenarium::{AnyState, ConstValue, CtxManager, NodeId, SharedAnyState};
+use scenarium::{
+    AnyState, ConstValue, CtxManager, DynamicValue, NodeId, ProgramId, SharedAnyState,
+};
+
+use crate::core::worker_outbox::Drained;
 
 #[test]
 fn the_declaration_is_a_sink_that_produces_nothing() {
@@ -35,8 +39,8 @@ fn the_declaration_is_a_sink_that_produces_nothing() {
 /// replaces rather than accumulates, bounding full-resolution images.
 #[tokio::test]
 async fn invoking_publishes_the_latest_value_per_node() {
-    let sink = Arc::new(PreviewSink::default());
-    let func = func(Arc::clone(&sink));
+    let outbox = Arc::new(WorkerOutbox::default());
+    let func = func(Arc::clone(&outbox));
     let first = NodeId::from_u128(1);
 
     // Built by hand, not through `FuncInvoker`, which does not hand out the input slot read back
@@ -62,19 +66,18 @@ async fn invoking_publishes_the_latest_value_per_node() {
 
     invoke(7).await;
     invoke(8).await;
-    let mut drained = HashMap::new();
-    sink.drain_into(&mut drained);
-    assert_eq!(drained.len(), 1, "one entry per node, not per invoke");
+    let mut drained = Drained::default();
+    outbox.drain(&mut drained);
     assert_eq!(
-        drained[&ProgramId::from(first)].as_i64(),
+        drained.published.len(),
+        1,
+        "one entry per node, not per invoke"
+    );
+    assert_eq!(
+        drained.published[&ProgramId::from(first)].as_i64(),
         Some(8),
         "the later value wins"
     );
-
-    // The drained map's storage goes back to the sink with the next drain, which finds nothing.
-    drained.clear();
-    sink.drain_into(&mut drained);
-    assert!(drained.is_empty(), "a drain empties the sink");
 }
 
 /// An invoke with no attribution is an executor bug, so it trips scenarium's own invariant

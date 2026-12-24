@@ -1,12 +1,10 @@
 //! Projects for a driver to open, made in code: what a test of the driver or of a client of it
 //! starts from.
 
-use std::path::{Path, PathBuf};
-
-use lens::MlModelPaths;
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, InputPort, Interface, Node, NodeId, PortId,
 };
+use std::path::{Path, PathBuf};
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::io::document::saved_paths::SavedPaths;
@@ -20,7 +18,7 @@ use crate::core::runtime_library::RuntimeLibrary;
 ///
 /// When the library has no func of a name, or the save fails.
 pub fn project(dir: &Path, funcs: &[&str]) -> PathBuf {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let mut fixture = DocumentFixture::default();
     for name in funcs {
         fixture.add(
@@ -45,7 +43,7 @@ pub const NESTED_PREVIEW_VALUE: i64 = 7;
 ///
 /// When the save fails.
 pub fn nested_preview(dir: &Path) -> PathBuf {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let preview = library
         .cur()
         .by_name("Preview")
@@ -85,7 +83,7 @@ pub const SHOWN_PREVIEW_VALUE: i64 = 5;
 ///
 /// When the save fails.
 pub fn previews_beside_a_save(dir: &Path) -> PathBuf {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let func = |name| {
         library
             .cur()

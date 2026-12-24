@@ -59,7 +59,6 @@ Only what the target adds or changes. A type with no declaration here stays as i
 ```rust
 // mod.rs
 pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // a viewer shows it, its tab the group's visible one
-pub(crate) fn has_live_preview(&self) -> bool;                  // any enabled preview node in the set
 
 // wire_key.rs
 pub(crate) fn of_wiring(wiring: &Wiring) -> impl Iterator<Item = WireKey> + '_;
@@ -117,37 +116,6 @@ pub(crate) fn save(&self, base: &Preferences, session: &Preferences) -> Result<S
 PreferencesSaveError::{ Locked { path: PathBuf }, Reread(#[from] PreferencesLoadError) }           // beside its other cases
 ```
 
-### `core/worker_outbox/`, `core/worker_bridge/`, `crates/scenarium`
-
-```rust
-// core/worker_outbox/mod.rs, in place of ReportMailbox and PreviewSink
-pub(crate) struct WorkerOutbox { pending: Mutex<Pending> }
-struct Pending { reports: VecDeque<WorkerReport>, published: HashMap<ProgramId, DynamicValue> }
-#[derive(Debug, Default)]
-pub(crate) struct Drained { pub(crate) reports: VecDeque<WorkerReport>, pub(crate) published: HashMap<ProgramId, DynamicValue> }
-pub(crate) fn post(&self, report: WorkerReport);
-pub(crate) fn publish(&self, program_id: ProgramId, value: DynamicValue);
-pub(crate) fn drain(&self, into: &mut Drained);
-
-// core/worker_bridge/mod.rs, in place of install_for_run, run_sinks, run_nodes, refresh_nodes, start_event_loop
-pub(crate) enum RunAsk { Sinks, Nodes(Vec<ProgramId>), Refresh(Vec<ProgramId>), EventLoop }
-pub(crate) fn run(&self, compiled: Arc<CompiledGraph>, unshown: Vec<ProgramId>, ask: RunAsk) -> Result<(), WorkerExited>;
-
-// scenarium/src/worker/protocol.rs
-WorkerReport::Evicted { program_ids: Vec<ProgramId>, cache_ram_bytes: usize }
-WorkerReport::Ended
-// scenarium/src/exec/cache/runtime_cache
-pub(crate) struct CacheEviction { pub(crate) evicted: Vec<ProgramId>, pub(crate) failures: Vec<CacheNodeFailure> }
-// scenarium, accessors
-pub fn is_empty(&self) -> bool;                                 // CompiledGraph
-```
-
-- `WorkerOutbox`: all the worker says, in one order under one lock. `Cleared` empties `published` and
-  `Evicted` drops its nodes. Its bound is `ReportMailbox`'s, plus one value a preview; `Evicted`
-  answers a command, so it is structural there, and no later report merges across it.
-- `Evicted` is measured after the eviction and names what went, a node whose blob could not be removed
-  not among them.
-
 ### `gui/`
 
 ```rust
@@ -201,8 +169,6 @@ Drag::Cut                                                       // one-frame edg
 pub fn stream_image(&self, image: Image) -> Result<ImageHandle, ImageSizeError>;
 // host/harness/mod.rs
 pub fn request_close(&mut self) -> &mut Self;                   // the next frame reads `close_requested`
-// driver/agent_window.rs
-fn settle_within(&mut self, limit: Duration) -> Result<u32, PlayError>;     // `StillBusy` at `limit`
 ```
 
 - `stream_image` keeps the image until its last band lands and starts again on a new device, so an
@@ -295,8 +261,7 @@ AppCtx, DocCtx, GraphCtx, NodeCtx, DrawCtx: borrows of the above for one stage o
 | Handle | Held by | Verdict |
 |---|---|---|
 | `core/wake.rs` `Wake = Arc<dyn Fn()>` | worker callback, scan, jobs, converter | kept: threads whose lives overlap, none last by rule |
-| `core/runtime_library.rs` `Arc<PreviewSink>` and its `Mutex` | registry, preview lambda | replaced: `Arc<WorkerOutbox>`, which a lambda must own |
-| `core/worker_bridge` `Arc<ReportMailbox>` and its `Mutex` | bridge, worker callback | replaced: the same `Arc<WorkerOutbox>`; a merge needs the queue in place, which a channel does not give |
+| `core/worker_outbox` `Arc<WorkerOutbox>` and its `Mutex` | registry, preview lambda, bridge, worker callback | kept: a lambda must own its end, and a merge needs the queue in place, which a channel does not give |
 | `Arc<CompiledGraph>` in `RuntimeHost`, `RunState` | worker, editor | kept: immutable, large, read at once |
 | `Arc<RunSummary>` in `WorkerReport` | worker, editor | kept: the worker reuses its buffers once the editor drops it |
 | `file_job.rs` `Arc<JobProgress>`, two atomics, cancel token | job thread, frame | kept: progress one way, cancel the other |
@@ -319,8 +284,6 @@ AppCtx, DocCtx, GraphCtx, NodeCtx, DrawCtx: borrows of the above for one stage o
 App::record                                                one pass
 ├─ sweep
 │  ├─ RunState::sync(RunFeed, &Ui, &Document)
-│  │  ├─ RuntimeHost::drain(&mut Drained) -> u64           panics on Ended, as the worker died
-│  │  ├─ apply_report: Evicted → apply_eviction(&[ProgramId], usize)
 │  │  └─ PreviewStore::land, reconcile(&Document)          [I/O: GPU]; frees past FULL_BYTES_MAX
 │  ├─ land_job
 │  │  ├─ Packed → pack::repointed -> Vec<Repointed> → Session::apply_edits  (EditSource::App)
@@ -348,15 +311,6 @@ save_document(path)                                        [I/O: durable]
 ├─ OpenDocument::save_to -> Result<SaveReport, DocumentSaveError>
 ├─ the path moved → FileJobs::cancel_pack() -> bool, with a status line
 └─ ChangedOnDisk → ConflictPrompt { path, then }; Overwrite, Save As → save_document, then perform(then)
-
-RuntimeHost::{run_once, run_previews, run_node, start_event_loop}
-├─ run_previews: Document::has_live_preview() first
-├─ Compiler::compile -> Arc<CompiledGraph>                 no I/O
-└─ send_run(compiled, unshown, RunAsk)
-   ├─ prepare_root [I/O: once a root]
-   ├─ WorkerBridge::run → one Mailbox::post
-   └─ the post ends in `Fence(runs_asked)`
-RuntimeHost::{evict_cache, flush_cache} -> Result<(), NoCompiledWork>
 
 Clip::parse(&str) -> Option<Clip> → Clip::paste
 └─ Entered::parse (orders by GraphSet::placed_first) → bring_into → Fragment::remap -> Remapped → Plan::commit
@@ -394,8 +348,6 @@ named.
   diagnostic collections is cleared alone
   ([API](https://code.visualstudio.com/api/references/vscode-api)). Refused: one slot, where an
   unrelated success erased a failed save.
-- **The worker's word is one ordered stream**, and it reports an eviction it made. Refused: a store of
-  values beside the reports, which a `Cleared` did not empty; the editor predicting an eviction.
 - **A float shows the fewest decimals, three at least, that hold it within 0.5 %**, as Blender raises
   a field's precision so that 0.00001 does not read 0.00
   ([`calc_float_precision`](https://raw.githubusercontent.com/blender/blender/main/source/blender/editors/interface/interface_utils.cc)).
@@ -452,8 +404,7 @@ So that no one "fixes" them:
   geometry is rebuilt cannot read it.
 - The gesture controllers stay apart; their buffers outlive a gesture. One enum was considered.
 - `SubscriptionUi` beside `WireUi`, `BroughtIn::repoint` beside `Fragment::repoint`: alike, not the same.
-- `ReportMailbox`'s merge rules, the preview tickets kept as a span, the values drained before the
-  reports until batch 9 removes the need.
+- `WorkerOutbox`'s merge rules, the preview tickets kept as a span.
 - `FileJob` holds a channel and a join handle: the wake is sent from inside the thread.
 - The save on the frame, the recovery's clone, the whole folder read a scan: recorded decisions.
 - The `mcp` files import each other in a ring through one constant and one enum: one private unit.
@@ -475,37 +426,6 @@ Files: `core/document/sync_state.rs`, `core/shared_library/`, `core/edit/{bring_
   the watched folder may ask for the next scan, without end. First a test on the Windows lane: does a
   `WatchDepth::Folder` watch hear a file made in a subfolder? If so, a scan does not stage again an entry
   refused under the same file stamp. The test is `a_refused_entry_does_not_scan_the_folder_for_ever`.
-
-## Batch 9: the worker's word
-
-Files: `core/{worker_bridge,preview_sink,runtime_host,runtime_library}`, `gui/state/run_state/`,
-`driver/{mod,backend}.rs`, `crates/scenarium/src/{worker,exec}`. After 7.3.
-
-- [ ] **9.1** `worker_bridge/mod.rs:111`, `run_state/mod.rs:327`, `scenarium/src/worker/worker_task/mod.rs:199`:
-  after Clear cache the status bar keeps the size from before it, until the next run. The worker measures
-  after it evicts and posts `Evicted`; `clear_cache_projections` becomes `apply_eviction`; `evict_cache`
-  returns `Result<(), NoCompiledWork>`; `consumer_cone` goes. Test: run, evict, sync: both figures are 0.
-- [ ] **9.2** `preview_sink/mod.rs`, `run_state/mod.rs:527`: a value of the closed document can show in one
-  opened after it from the same file. `WorkerOutbox`. What lands before the `Cleared` goes with it, as
-  now. Test: `publish`, `Cleared`, `Installed`, drain: nothing published.
-- [ ] **9.3** `worker_bridge/mod.rs:89`: a run goes out as two or three posts, so with the event loop on it can
-  rebuild the loop twice and end two runs. `run(compiled, unshown, RunAsk)`, one post.
-- [ ] **9.5** `runtime_host/mod.rs:138`: opening a project creates its cache folder though nothing runs.
-  `compile` compiles; `send_run`, the evict and the flush prepare the root.
-- [ ] **9.6** `runtime_host/mod.rs:238`: in On Change each edit compiles the document though it holds no
-  preview: 1.0 ms at 1,000 nodes **[ran]**. `has_live_preview` first.
-- [ ] **9.7** `scenarium/src/worker/worker_task/mod.rs:117`: where a panic unwinds, a node that panics leaves a
-  run that never ends. `WorkerTask::drop` posts `Ended`, and `drain` panics on it; the converter's thread
-  holds a guard that wakes. Test: `wait_run` fails at once with the node's message.
-- [ ] **9.8** `driver/mod.rs:339`: beside a window `wait_run` can return before the previews landed. It settles
-  after it saw the end; `wake_pending` goes.
-- [ ] **9.9** `runtime_host/tests.rs:277`: the flush a first save owes is claimed and not checked. Run on a host
-  with no path, give it one, expect the blob.
-- [ ] **9.10** `worker_bridge/tests.rs:56,79,183`, `runtime_host/tests.rs:246`: tests spin on `yield_now`. One
-  wake over a channel and one `reports_until`; the "held, then after" graph once.
-- [ ] **9.11** `driver/mod.rs` `wait_run`: during a long pack it passes its timeout and does not see that its
-  caller left. palantir's `AgentWindow::settle_within`, called for `GIVE_UP_POLL` at most, `StillBusy`
-  read as not settled yet.
 
 ## Batch 10: node cards, previews and the viewer
 
@@ -710,3 +630,8 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
   published places among them.
 - **8.7** the library says it is outdated, `Listing::Outdated`, from the rescan until one started after it
   lands, so a follower and a publish wait for it as the header does.
+- **9.2** the outbox holds a `Drained` behind its lock, not a type of its own with the same two fields.
+- **9.3** `run` takes the count its fence answers with too.
+- **9.6** `CompiledGraph::is_empty` stays inside `scenarium`: with `has_live_preview` first, nothing asks it.
+- **9.7** the drain, and a command to a dead worker, resume the worker's own panic, so the message is the
+  node's.
