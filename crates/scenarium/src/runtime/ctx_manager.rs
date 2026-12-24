@@ -32,7 +32,7 @@ impl CtxManager {
     /// Outside a node invoke — on a hand-built manager, or after a run.
     pub const fn cur_program_id(&self) -> ProgramId {
         self.cur_program_id
-            .expect("current_node is only readable inside a lambda invoke")
+            .expect("cur_program_id is only readable inside a lambda invoke")
     }
 
     /// Emit a log line attributed to the node currently executing, mirrored to `tracing` so

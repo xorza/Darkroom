@@ -53,10 +53,16 @@ impl ConstValue {
         }
     }
 
+    /// A float's fraction is cut, 2.7 to 2 and -2.7 to -2; one with no integer, a NaN, an infinity
+    /// or one outside `i64`'s range, is `None`.
     pub fn as_i64(&self) -> Option<i64> {
+        /// 2⁶³, one past the largest `i64`, exact as a float where `i64::MAX` is not.
+        const PAST_MAX: f64 = -(i64::MIN as f64);
         match self {
             Self::Int(value) => Some(*value),
-            Self::Float(value) => Some(*value as i64),
+            Self::Float(value) => (-PAST_MAX..PAST_MAX)
+                .contains(value)
+                .then_some(*value as i64),
             Self::Bool(value) => Some(i64::from(*value)),
             _ => None,
         }
@@ -106,34 +112,19 @@ impl ConstValue {
             _ => None,
         }
     }
-
-    /// The literal's canonical text: unquoted and full-precision, the form an editor shows and
-    /// parses back, so no rounding shows a nonzero value as zero. A renderer rather than a
-    /// `String` so a per-frame reader writes into a buffer it already holds.
-    pub const fn value_text(&self) -> ValueText<'_> {
-        ValueText(self)
-    }
-
-    pub fn to_value_string(&self) -> String {
-        self.value_text().to_string()
-    }
 }
 
-/// [`ConstValue::value_text`]'s renderer.
-#[derive(Clone, Copy, Debug)]
-pub struct ValueText<'a>(&'a ConstValue);
-
-impl Display for ValueText<'_> {
+/// The literal's canonical text: unquoted and full-precision, the form an editor shows and parses
+/// back, so no rounding shows a nonzero value as zero.
+impl Display for ConstValue {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            ConstValue::Null => f.write_str("null"),
-            ConstValue::Float(value) => write!(f, "{value}"),
-            ConstValue::Int(value) => write!(f, "{value}"),
-            ConstValue::Bool(value) => write!(f, "{value}"),
-            ConstValue::String(value) | ConstValue::FsPath(value) | ConstValue::Enum(value) => {
-                f.write_str(value)
-            }
-            ConstValue::FsPaths(paths) => {
+        match self {
+            Self::Null => f.write_str("null"),
+            Self::Float(value) => write!(f, "{value}"),
+            Self::Int(value) => write!(f, "{value}"),
+            Self::Bool(value) => write!(f, "{value}"),
+            Self::String(value) | Self::FsPath(value) | Self::Enum(value) => f.write_str(value),
+            Self::FsPaths(paths) => {
                 if let Some((first, rest)) = paths.split_first() {
                     f.write_str(first)?;
                     for path in rest {
@@ -192,13 +183,26 @@ impl From<bool> for ConstValue {
 mod tests {
     use super::*;
 
-    use std::fmt::Write as _;
-
     #[test]
     fn coercions_cover_numeric_and_named_values() {
         assert_eq!(ConstValue::Int(3).as_f64(), Some(3.0));
         assert_eq!(ConstValue::Bool(true).as_f64(), Some(1.0));
-        assert_eq!(ConstValue::Float(2.7).as_i64(), Some(2));
+        let min = i64::MIN as f64;
+        for (value, integer) in [
+            (2.7, Some(2)),
+            (-2.7, Some(-2)),
+            (min, Some(i64::MIN)),
+            // The largest float under 2⁶³, 1024 below it.
+            (-min.next_up(), Some(9_223_372_036_854_774_784)),
+            (-min, None),
+            (min.next_down(), None),
+            (-1e300, None),
+            (f64::NAN, None),
+            (f64::INFINITY, None),
+            (f64::NEG_INFINITY, None),
+        ] {
+            assert_eq!(ConstValue::Float(value).as_i64(), integer, "{value:?}");
+        }
         assert_eq!(ConstValue::Float(0.0).as_bool(), Some(false));
         assert_eq!(ConstValue::Float(-0.0).as_bool(), Some(false));
         assert_eq!(ConstValue::Float(0.5).as_bool(), Some(true));
@@ -232,28 +236,22 @@ mod tests {
     }
 
     #[test]
-    fn value_string_and_display_have_distinct_formats() {
-        assert_eq!(ConstValue::Float(1.5).to_value_string(), "1.5");
-        assert_eq!(ConstValue::String("hi".into()).to_value_string(), "hi");
-        assert_eq!(
-            ConstValue::FsPath("a.fit".into()).to_value_string(),
-            "a.fit"
-        );
-        assert_eq!(
-            ConstValue::FsPaths(vec!["a.fit".into(), "b.fit".into()]).to_value_string(),
-            "a.fit\nb.fit"
-        );
-        assert_eq!(ConstValue::Null.to_value_string(), "null");
-        assert_eq!(ConstValue::Int(-7).to_value_string(), "-7");
-        assert_eq!(ConstValue::Bool(true).to_value_string(), "true");
-        assert_eq!(
-            ConstValue::Enum("Linear".into()).to_value_string(),
-            "Linear"
-        );
-        assert_eq!(ConstValue::FsPaths(Vec::new()).to_value_string(), "");
-        // The renderer writes into a buffer that already holds something.
-        let mut buf = String::from("> ");
-        write!(buf, "{}", ConstValue::Int(7).value_text()).unwrap();
-        assert_eq!(buf, "> 7");
+    fn a_literal_prints_its_canonical_text() {
+        for (value, text) in [
+            (ConstValue::Null, "null"),
+            (ConstValue::Float(1.5), "1.5"),
+            (ConstValue::Int(-7), "-7"),
+            (ConstValue::Bool(true), "true"),
+            (ConstValue::String("hi".into()), "hi"),
+            (ConstValue::Enum("linear".into()), "linear"),
+            (ConstValue::FsPath("a.fit".into()), "a.fit"),
+            (
+                ConstValue::FsPaths(vec!["a.fit".into(), "b.fit".into()]),
+                "a.fit\nb.fit",
+            ),
+            (ConstValue::FsPaths(Vec::new()), ""),
+        ] {
+            assert_eq!(value.to_string(), text, "{value:?}");
+        }
     }
 }

@@ -66,7 +66,7 @@ impl CacheMode {
     };
 
     /// Whether a current reproducible value is retained in RAM after its run and reused.
-    pub const fn caches_in_ram(self) -> bool {
+    pub(crate) const fn caches_in_ram(self) -> bool {
         !matches!(self.ram, Keep::Never)
     }
 

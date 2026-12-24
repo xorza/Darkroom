@@ -7,8 +7,6 @@ use std::sync::Arc;
 
 use super::*;
 use crate::async_lambda;
-use crate::data::const_value::ConstValue;
-use crate::data::data_type::DataType;
 use crate::decl::cache_mode::{CacheMode, Keep};
 use crate::decl::func::func_lambda::{FuncLambda, internals};
 use crate::exec::compile::compiled_graph::ExecBinding;
@@ -189,7 +187,7 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
     let mut prog = ProgramBuilder::default();
     let const_refused = prog
         .node()
-        .fs_path_input(bound_path(&foreign))
+        .typed_input(DataType::Dir, bound_path(&foreign))
         .lambda(refused())
         .add();
     let source = prog
@@ -207,7 +205,7 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
     let wire_refused = prog
         .node()
         .const_input(1)
-        .fs_path_input(source.out(0))
+        .typed_input(DataType::Dir, source.out(0))
         .outputs(1)
         .lambda(refused())
         .add();
@@ -218,7 +216,7 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
         .add();
     let mut accepted = Vec::new();
     for value in [absolute.as_str(), "a.fit", ""] {
-        let node = prog.node().fs_path_input(bound_path(value));
+        let node = prog.node().typed_input(DataType::Dir, bound_path(value));
         accepted.push(node.outputs(1).lambda(producer()).add());
     }
     // A foreign string in an input that does not name a file stays free, as for `source`.
@@ -234,11 +232,11 @@ async fn a_path_in_another_systems_form_fails_its_node_before_the_lambda_runs() 
     };
     assert_eq!(
         text(const_refused),
-        format!("input 0 names {foreign:?}, a path this system cannot read as written")
+        format!("\"in0\" names {foreign:?}, a path this system cannot read as written")
     );
     assert_eq!(
         text(wire_refused),
-        format!("input 1 names {foreign:?}, a path this system cannot read as written")
+        format!("\"in1\" names {foreign:?}, a path this system cannot read as written")
     );
     assert!(matches!(
         run.error(blocked),

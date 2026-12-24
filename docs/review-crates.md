@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 9 batches, 125 items
+- [Part 2: Plan](#part-2-plan): 9 batches, 120 items
 
 # Part 1: Proposal
 
@@ -2037,23 +2037,6 @@ Each item whose shape differs from its target, and why.
 
 Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`: `core/document`, `core/preview_sink`, `core/worker_bridge`, `gui/pane`, `gui/state`, `gui/widgets`; `imaginarium`: `Cargo.toml`, `lib.rs`, `ops`; `lens`: `astro/config`, `astro/nodes`, `choice.rs`, `config_node.rs`, `image`, `lib.rs`; `lumos`: `image_ops/ml`, `progress/`; `scenarium`: `Cargo.toml`, `builtin`, `data`, `decl`, `exec`, `internals/program`, `internals/test_graph`, `lib.rs`, `library`, `runtime`, `worker`.
 
-- [ ] **SCD-7: A NaN or an infinity on an Int input reads as 0 or as the largest integer.** *bug, wrong result*
-  - **Where:** crates/scenarium/src/data/const_value.rs:56-63; crates/scenarium/src/data/data_type/mod.rs:148-170; crates/scenarium/src/exec/compile/compiled_graph.rs:40-46; crates/scenarium/src/exec/compile/mod.rs:275; crates/scenarium/src/exec/executor/mod.rs:774-791; crates/scenarium/src/exec/cache/runtime_cache/mod.rs:459, 534; crates/scenarium/src/internals/program/node_builder.rs:82, 92, 107; crates/scenarium/src/exec/compile/tests/mod.rs:207
-  - **Defect:** `*value as i64` saturates. `as_i64` answering `None` alone is not enough: `DataType::accepts_const` admits any numeric scalar on an Int port, so an authored NaN would pass the gate and then panic in `required_i64`. A finite value past `i64` saturates just as quietly.
-  - **Who meets it:** any person who wires a computed float into an Int input: Divide(0, 0) into Stack Lights' Reference aligns to frame 0 with no word
-  - **Target:** (Declared in the proposal.)
-    `foreign_path_input` becomes `fn refused_input(&self, node_idx: NodeIdx) -> Option<RunError>`, one pass over the resolved inputs for both refusals.
-    Tests: NaN, +∞ and 1e300 wired into an Int input fail the node with `"<name>" must be an integer, got NaN` (`inf`, …) and the lambda does not run; 2.7 reads 2, -2.7 reads -2; an authored `Float(NaN)` on an Int port is refused by the gate.
-  - **Needs:** LEN10, SCD-6 (the port name)
-
-- [ ] **LEN10, SCD-6: A refused input is named by a 0-based index that the editor shows nowhere.** *api, wrong behavior*
-  - **Where:** crates/scenarium/src/exec/error.rs:22-46; crates/scenarium/src/exec/executor/mod.rs:643-646, 774-791; crates/scenarium/src/exec/compile/compiled_graph.rs:40-46; crates/scenarium/src/exec/compile/mod.rs:270-287; crates/scenarium/src/exec/executor/tests.rs:226-240
-  - **Defect:** crates/darkroom/src/gui/state/run_state/mod.rs:441-446 turns the error into text with only the program at hand, and an instance shows the message of a node inside it, so resolving the index against the drawn node names the wrong port for a failure inside a compound. The executor knows the node that failed, and logs, the MCP server and the editor all read its text.
-  - **Who meets it:** any person whose node refuses a value: Quality Limit, the 13th row, reads "input 12 must be a finite limit above 0"
-  - **Target:** (Declared in the proposal.)
-    `CompiledGraph` gains the input names beside `inputs`, as one text buffer and a span per input (`input_names: String`, `input_name_spans: IdxVec`-aligned with `inputs`), filled in the same compile loop; `fn input_name(&self, node: NodeIdx, idx: usize) -> &str`. The executor's `map_err` turns `InvokeError::InvalidInput { idx, expected, actual }` into `RunError::InvalidInput`. A lambda still names its input by index, and `InvokeError`'s own text stays, so the `FuncInvoker` tests (lens stacking.rs:566, 570, 664, 709) do not change. Output-index errors stay: they are a node author's bug.
-    Tests: a graph run of Blend with Alpha wired to 1.5 fails with `"Alpha" must be an alpha in [0, 1], got 1.5`; the same inside a compound shows that text on the instance; the foreign path text of executor/tests.rs reads the declared name.
-
 - [ ] **LEN8: The knobs of every Build … Config node have no description and no range.** *api, wrong behavior*
   - **Where:** crates/lens/src/config_node.rs:106-119 (`declare_fields`); crates/common/src/introspect/mod.rs (`FieldDesc`); crates/common-derive/src/lib.rs; every `#[derive(Introspect)]` config of crates/lens/src/astro/config
   - **Defect:** `declare_fields` sets label, type and default alone; `FieldDesc` holds nothing more. crates/scenarium/src/decl/value_domain/mod.rs:3-13 refuses "the range in a port's description, which no gate read", so a span belongs in the domain. Reusing Rust doc comments is refused: they hold rustdoc links and code names.
@@ -2095,12 +2078,6 @@ Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`:
     Tests: the three round-trip tests assert `VARIANTS` and `LABELS`: `["normal","add","subtract","multiply","screen","overlay"]` / `["Normal","Add","Subtract","Multiply","Screen","Overlay"]`; `["none","black","black_and_white"]` / `["None","Black","Black and White"]`; `["linear","auto"]` / `["Linear","Auto"]`. common's derive test adds `ALL`. lens nodes/tests.rs:38, 46, 176, 178 take "normal" and "black"; preview_sink/tests.rs:29 takes "linear".
   - **Saved format:** documents: the saved pick of Blend `Mode`, `Clamp` and Preview `Display` goes from "Normal", "Black", "Linear" to "normal", "black", "linear". Edit crates/darkroom/sample/sample.darkroom (16 lines) and crates/darkroom/src/gui/app/session/bench.darkroom (12 lines), every `Enum("Add" | "Black" | "Linear" | "Normal")`; the other literals there are of enums already derived, or `ConversionFormat`. A project saved before keeps the old pick as a ghost constant the load reports; its Blend and Brightness / Contrast nodes need the pick made again, and a Preview shows Linear
 
-- [ ] **SCD-10: Leftovers on scenarium's public surface.** *dead*
-  - **Where:** crates/scenarium/src/runtime/any_state.rs:52-59, 98-119; crates/scenarium/src/library/mod.rs:148, 157, 239; crates/scenarium/src/decl/cache_mode.rs:69; crates/scenarium/src/lib.rs:99; crates/scenarium/src/library/library_builder.rs:110, 128, 157; crates/scenarium/src/library/func_redirect.rs:14, 21; crates/scenarium/src/runtime/ctx_manager.rs:35; crates/scenarium/Cargo.toml:11
-  - **Defect:** a word search over every crate: the four are read inside scenarium only. Public docs link `MAX_REDIRECTS`: narrowed as is, `gate-doc` fails on a link to a private item.
-  - **Who meets it:** maintainers
-  - **Target:** `knows_type`, `registered_name`, `caches_in_ram` and `MAX_REDIRECTS` become `pub(crate)`, `has_type_default` private; the four public docs say "8 steps" in words; the panic text says `cur_program_id`; hashbrown's `serde` feature goes (a compile check settles it).
-
 - [ ] **LOP5: `OnnxModel` opens a path and carries a public stride no one sets.** *api*
   - **Where:** crates/lumos/src/image_ops/ml/backend/mod.rs:34-95, :145-165; crates/lumos/src/image_ops/ml/backend/tests.rs:121, :148-174, :323; crates/lumos/src/image_ops/ml/tests/real_data_ml_denoise.rs:35; crates/lumos/src/image_ops/ml/tests/real_data_star_removal.rs:23; crates/lens/src/astro/nodes/ml.rs:140-190
   - **Defect:** `load(path)` calls `fs::read`; `stride` is only ever `DEFAULT_STRIDE`. Two callers, both in lens. `MlError::Config` has one source, the stride check.
@@ -2118,18 +2095,6 @@ Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`:
     Order in the node: planes first, then `state.take()`, then the blocking op, which returns `(result, kept)` whatever the op's outcome, then `state.set(kept)`, then the result's `?`. A failed load leaves the slot empty.
     Tests: the existing reuse test; a `T` with a drop counter shows the stale model dropped before `load` is called; an op that fails keeps the model; `take::<u32>` on a held `String` is `None` and leaves it.
   - **Needs:** LOP5 (`ModelError`, and bytes in place of the path); SCD-10 (same file)
-
-- [ ] **SCD-8: A constant has three routes to its text, and `DynamicValue` two.** *dup*
-  - **Where:** crates/scenarium/src/data/const_value.rs:113-147, 236-256; crates/scenarium/src/data/dynamic_value.rs:228-259, 349-352; crates/scenarium/src/lib.rs:21; crates/scenarium/src/builtin/system_library.rs:23, 48, 77-78, 127; crates/scenarium/src/internals/test_graph/mod.rs:597; crates/darkroom/src/gui/widgets/format/shown_value.rs:59; crates/darkroom/src/gui/pane/inspector.rs:509; crates/darkroom/src/gui/pane/graph_ui/node_ui/port_row/mod.rs:810; crates/darkroom/src/gui/pane/graph_ui/node_ui/input_field/tests.rs:14, 18
-  - **Defect:** a search for the three names over all crates gives exactly these sites. The two `DynamicValue` routes differ only for `Unbound`, which the required inputs of Print, To String and Concat never hold.
-  - **Who meets it:** maintainers
-  - **Target:** `impl fmt::Display for ConstValue` with `ValueText`'s body; `ValueText`, its export, `value_text` and both `to_value_string` deleted; `DynamicValue`'s `Display` stays, `Unbound` as `-`. Callers write `{value}` or `.to_string()`. The tests become one table over `to_string()` with today's strings.
-
-- [ ] **SCD-9: `EventStateGuard` wraps a `MutexGuard` to forward `Deref` alone.** *structure*
-  - **Where:** crates/scenarium/src/runtime/shared_any_state.rs:13-41; crates/scenarium/src/lib.rs:104
-  - **Defect:** no other crate names it; its documented property, not `Send`, is `MutexGuard`'s.
-  - **Who meets it:** maintainers
-  - **Target:** `pub fn lock(&self) -> MutexGuard<'_, AnyState> { self.inner.lock_unpoisoned() }`, the doc kept; the type, two impls and the export deleted.
 
 - [ ] **XOW-5: Lumos counts its stacking progress, and nothing shows it.** *structure, wrong behavior*
   - **Where:** crates/lumos/src/progress/; shipped callers crates/lens/src/astro/nodes/stacking.rs:350 and crates/lens/src/astro/nodes/calibration/mod.rs

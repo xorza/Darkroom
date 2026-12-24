@@ -20,7 +20,7 @@ pub fn system_library() -> LibraryBuilder {
             "Print",
             async_lambda!(move |Invocation { ctx, inputs, .. }| {
                 assert_eq!(inputs.len(), 1);
-                ctx.info(inputs[0].to_value_string());
+                ctx.info(inputs[0].to_string());
                 Ok(())
             }),
         )
@@ -45,7 +45,7 @@ pub fn system_library() -> LibraryBuilder {
                 assert_eq!(inputs.len(), 1);
                 assert_eq!(outputs.len(), 1);
 
-                outputs[0] = inputs[0].to_value_string().into();
+                outputs[0] = inputs[0].to_string().into();
                 Ok(())
             }),
         )
@@ -74,8 +74,8 @@ pub fn system_library() -> LibraryBuilder {
                 assert_eq!(inputs.len(), 2);
                 assert_eq!(outputs.len(), 1);
 
-                let mut result = inputs[0].to_value_string();
-                result.push_str(&inputs[1].to_value_string());
+                let [a, b] = [&inputs[0], &inputs[1]];
+                let result = format!("{a}{b}");
 
                 outputs[0] = result.into();
                 Ok(())
@@ -124,7 +124,7 @@ mod tests {
 
     #[tokio::test]
     async fn concat_stringifies_each_side_then_joins_a_before_b() {
-        // Each side converts through `to_value_string` (unquoted, full precision) and the two
+        // Each side converts through its `Display` (unquoted, full precision) and the two
         // texts join with no separator, A first.
         assert_eq!(run_concat(42i64.into(), " items".into()).await, "42 items");
         assert_eq!(run_concat(1.5f64.into(), true.into()).await, "1.5true");

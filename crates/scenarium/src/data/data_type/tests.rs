@@ -142,6 +142,19 @@ fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
         );
     }
 
+    // A float with an integer may stand on an `Int` port, and one without may not.
+    for (value, takes) in [
+        (2.7, true),
+        (f64::NAN, false),
+        (f64::INFINITY, false),
+        (1e300, false),
+    ] {
+        let value = ConstValue::Float(value);
+        assert_eq!(authored(int, &value), takes, "{value}");
+        assert!(authored(DataType::Float, &value), "{value}");
+        assert!(authored(DataType::Bool, &value), "{value}");
+    }
+
     // Enums: membership is the registry's answer, so only the authored gate asks it.
     let enum_ty = DataType::Enum(mode);
     let unregistered = ConstValue::Enum("slothful".into());

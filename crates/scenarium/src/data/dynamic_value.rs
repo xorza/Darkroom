@@ -224,14 +224,6 @@ impl DynamicValue {
         )
     }
 
-    pub fn to_value_string(&self) -> String {
-        match self {
-            Self::Unbound => String::new(),
-            Self::Static(value) => value.to_value_string(),
-            Self::Custom(data) => data.to_string(),
-        }
-    }
-
     /// Add the RAM this value holds to `ram`, unless `ram` has met it.
     pub fn count_ram(&self, ram: &mut RamCounter) {
         if let Self::Custom(data) = self {
@@ -251,7 +243,7 @@ impl Display for DynamicValue {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unbound => write!(f, "-"),
-            Self::Static(value) => write!(f, "{}", value.value_text()),
+            Self::Static(value) => write!(f, "{value}"),
             Self::Custom(data) => write!(f, "{data}"),
         }
     }
@@ -345,12 +337,8 @@ mod tests {
         assert_eq!(value.as_f64(), Some(3.5));
         assert_eq!(DynamicValue::from(true).as_bool(), Some(true));
         assert_eq!(DynamicValue::Unbound.as_f64(), None);
-        assert_eq!(DynamicValue::Unbound.to_value_string(), "");
         assert!(matches!(DynamicValue::default(), DynamicValue::Unbound));
-        assert_eq!(
-            DynamicValue::from_custom(Tag("z")).to_value_string(),
-            "tag:z"
-        );
+        assert_eq!(DynamicValue::from_custom(Tag("z")).to_string(), "tag:z");
         // The owning reads take their kind and hand any other back whole.
         assert_eq!(
             DynamicValue::Static(ConstValue::String("s".into()))

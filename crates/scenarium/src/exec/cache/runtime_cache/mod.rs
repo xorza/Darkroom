@@ -455,7 +455,9 @@ impl RuntimeCache {
                         .write_pod(addr.port_idx);
                     // The external state behind the runtime value is part of the key, like the
                     // `Const` arm's fold.
-                    if input.fs_path && self.hash_bound_fs_path(&mut hasher, addr).is_none() {
+                    if input.data_type.is_path()
+                        && self.hash_bound_fs_path(&mut hasher, addr).is_none()
+                    {
                         deferred = true;
                     }
                 }
@@ -534,7 +536,8 @@ impl RuntimeCache {
                 ExecBinding::Const(value) => value.as_fs_paths(),
                 // Any resident value, not only a current one: digests are not stamped yet.
                 // Over-requesting costs one walk; under-requesting costs a node its pruning.
-                ExecBinding::Wire(address) if input.fs_path => self.slots[address.node_idx]
+                ExecBinding::Wire(address) if input.data_type.is_path() => self.slots
+                    [address.node_idx]
                     .output_values()
                     .and_then(|values| values.get(address.port_idx as usize))
                     .and_then(DynamicValue::as_fs_paths),

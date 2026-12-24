@@ -56,7 +56,7 @@ pub(crate) fn write_untyped(value: &ConstValue, out: &mut impl fmt::Write) -> fm
     match value {
         ConstValue::Null => Ok(()),
         ConstValue::Float(value) => write!(out, "{value:?}"),
-        other => write!(out, "{}", other.value_text()),
+        other => write!(out, "{other}"),
     }
 }
 

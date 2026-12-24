@@ -107,7 +107,7 @@ impl LibraryBuilder {
     }
 
     /// The library this composes, checked whole: every redirect from an unregistered func ends
-    /// at a registered one within [`MAX_REDIRECTS`], its chain composed once; every type a
+    /// at a registered one within 8 steps, its chain composed once; every type a
     /// func's port names is registered; every enum default a func declares is a variant of its
     /// enum.
     ///
@@ -125,7 +125,7 @@ impl LibraryBuilder {
     ///
     /// # Panics
     /// On the first redirect, in id order, from a registered func or whose chain loops, runs past
-    /// [`MAX_REDIRECTS`] or ends at no registered func.
+    /// 8 steps or ends at no registered func.
     pub(super) fn assemble(self) -> Library {
         let redirects = self
             .redirects
@@ -154,7 +154,7 @@ impl LibraryBuilder {
     /// chain.
     ///
     /// # Panics
-    /// If `from` is registered, or its chain loops, runs past [`MAX_REDIRECTS`] or ends at no
+    /// If `from` is registered, or its chain loops, runs past 8 steps or ends at no
     /// registered func.
     fn land(&self, from: FuncId) -> FuncRedirect {
         assert!(

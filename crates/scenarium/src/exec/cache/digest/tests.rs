@@ -339,7 +339,9 @@ fn bound_fs_path_folds_delivered_file_identity() {
     // port through an undeclared input (no fold).
     let mut p = ProgramBuilder::default();
     let producer = pure(&mut p, 10, 1).add();
-    let declared = pure(&mut p, 20, 1).fs_path_input(producer.out(0)).add();
+    let declared = pure(&mut p, 20, 1)
+        .typed_input(DataType::Dir, producer.out(0))
+        .add();
     let control = pure(&mut p, 20, 1).input(producer.out(0)).add();
 
     // Stamp the producer and install `value` as its delivered output (`None` leaves it empty).

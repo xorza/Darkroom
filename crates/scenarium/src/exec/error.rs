@@ -39,8 +39,20 @@ pub enum RunError {
     /// A path input holds a [`PathForm::Foreign`](crate::data::path_form::PathForm::Foreign) path,
     /// as a document saved on another system can. Refused before the lambda runs: this system
     /// would read it as something else, as Windows reads `/data/a.fit` on the current drive.
-    #[error("input {idx} names {path:?}, a path this system cannot read as written")]
-    ForeignPath { idx: usize, path: String },
+    #[error("\"{input}\" names {path:?}, a path this system cannot read as written")]
+    ForeignPath { input: String, path: String },
+    /// An integer input was wired a float with no integer: a NaN, an infinity, or one outside
+    /// `i64`'s range. Refused before the lambda runs, as any integer in its place is a guess.
+    #[error("\"{input}\" must be an integer, got {value:?}")]
+    NotAnInteger { input: String, value: f64 },
+    /// The lambda refused what an input holds
+    /// ([`InvokeError::InvalidInput`]), the input named as the editor shows it.
+    #[error("\"{input}\" must be {expected}, got {actual}")]
+    InvalidInput {
+        input: String,
+        expected: &'static str,
+        actual: String,
+    },
     #[error("cancelled before completing")]
     Cancelled,
 }

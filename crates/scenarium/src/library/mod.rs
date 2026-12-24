@@ -146,7 +146,7 @@ impl Library {
         }
     }
 
-    pub fn knows_type(&self, type_ref: TypeRef) -> bool {
+    pub(crate) fn knows_type(&self, type_ref: TypeRef) -> bool {
         match type_ref {
             TypeRef::FileKind(kind) => self.file_kinds.contains_key(&kind),
             TypeRef::Custom(id) => self.custom_types.contains_key(&id),
@@ -155,7 +155,7 @@ impl Library {
     }
 
     /// The name the library registers `type_ref` under.
-    pub fn registered_name(&self, type_ref: TypeRef) -> Option<&str> {
+    pub(crate) fn registered_name(&self, type_ref: TypeRef) -> Option<&str> {
         match type_ref {
             TypeRef::FileKind(kind) => self.file_kind(kind).map(FileKind::name),
             TypeRef::Custom(id) => self.custom_types.get(&id).map(CustomType::name),
@@ -229,7 +229,7 @@ impl Library {
 
     /// Whether [`Self::type_default`] is some, answered without building it, for a reader that
     /// asks every frame.
-    pub fn has_type_default(&self, data_type: DataType) -> bool {
+    fn has_type_default(&self, data_type: DataType) -> bool {
         match data_type {
             DataType::Enum(id) => self
                 .enum_type(id)

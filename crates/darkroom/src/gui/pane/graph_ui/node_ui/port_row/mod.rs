@@ -816,7 +816,7 @@ fn kept_value(ui: &mut Ui, theme: &Theme, value: &ConstValue) {
         color: color::wash(theme.port.label, GHOST_INK, theme.card.fill),
         ..ui.theme().text
     };
-    Text::new(fmt!(ui, "kept {}", value.value_text()))
+    Text::new(fmt!(ui, "kept {value}"))
         .style(&style)
         .text_wrap(TextWrap::Ellipsis)
         .show(ui);

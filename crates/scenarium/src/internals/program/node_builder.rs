@@ -15,7 +15,7 @@ use crate::internals;
 use crate::internals::program::{Placed, ProgramBuilder};
 
 /// One node under construction; [`add`](Self::add) packs its ports into the program's columns,
-/// contiguous as a compile leaves them.
+/// contiguous as a compile leaves them, each named `in` or `out` and its position.
 #[derive(Debug)]
 pub(crate) struct NodeBuilder<'a> {
     owner: &'a mut ProgramBuilder,
@@ -75,13 +75,9 @@ impl<'a> NodeBuilder<'a> {
         self
     }
 
-    /// An optional input reading `binding`.
+    /// An optional input of any type reading `binding`.
     pub(crate) fn input(self, binding: ExecBinding) -> Self {
-        self.push_input(ExecInput {
-            required: false,
-            fs_path: false,
-            binding,
-        })
+        self.typed_input(DataType::Any, binding)
     }
 
     /// A required input reading `binding` — [`ExecBinding::None`] for the
@@ -89,7 +85,7 @@ impl<'a> NodeBuilder<'a> {
     pub(crate) fn required(self, binding: ExecBinding) -> Self {
         self.push_input(ExecInput {
             required: true,
-            fs_path: false,
+            data_type: DataType::Any,
             binding,
         })
     }
@@ -99,12 +95,11 @@ impl<'a> NodeBuilder<'a> {
         self.input(ExecBinding::Const(value.into()))
     }
 
-    /// An input whose delivered value's filesystem referent folds into this node's digest, as the
-    /// compiler writes for a path-declared port.
-    pub(crate) fn fs_path_input(self, binding: ExecBinding) -> Self {
+    /// An optional input declared `data_type`, for what a run reads off the declaration.
+    pub(crate) fn typed_input(self, data_type: DataType, binding: ExecBinding) -> Self {
         self.push_input(ExecInput {
             required: false,
-            fs_path: true,
+            data_type,
             binding,
         })
     }
@@ -171,6 +166,9 @@ impl<'a> NodeBuilder<'a> {
                 .collect(),
         };
         e_node.func_ref = FuncRef::new(func_id, 0, FuncSignature::of(&ports, &[]));
+        for idx in 0..inputs.len() {
+            owner.program.input_names.push(&format!("in{idx}"));
+        }
         e_node.inputs = owner.program.inputs.append(inputs);
         e_node.outputs = owner
             .program

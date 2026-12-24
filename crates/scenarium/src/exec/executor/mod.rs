@@ -19,6 +19,8 @@ use tokio::task;
 use common::{CancelToken, ErrorChain, SystemMemory};
 
 use crate::containers::col::{Col, Idx};
+use crate::data::const_value::ConstValue;
+use crate::data::data_type::DataType;
 use crate::data::dynamic_value::DynamicValue;
 use crate::data::path_form::PathForm;
 use crate::decl::func::error::InvokeError;
@@ -615,7 +617,7 @@ impl ExecFrame<'_, '_> {
         self.reporter
             .progress(program_id, RunPhase::Started { at: invoke_start });
 
-        let result = if let Some(refusal) = self.foreign_path_input(node_idx) {
+        let result = if let Some(refusal) = self.refused_input(node_idx) {
             Err(refusal)
         } else {
             let node = &mut self.nodes[node_idx];
@@ -632,7 +634,16 @@ impl ExecFrame<'_, '_> {
                 .await
                 .map_err(|e| match e {
                     InvokeError::Cancelled => RunError::Cancelled,
-                    other => RunError::Invoke(other),
+                    InvokeError::InvalidInput {
+                        idx,
+                        expected,
+                        actual,
+                    } => RunError::InvalidInput {
+                        input: program.input_name(node_idx, idx).to_owned(),
+                        expected,
+                        actual,
+                    },
+                    external @ InvokeError::External(_) => RunError::Invoke(external),
                 })
         };
         let run_time = invoke_start.elapsed().as_secs_f64();
@@ -763,24 +774,37 @@ impl ExecFrame<'_, '_> {
         );
     }
 
-    /// The first path input of `node_idx` holding a [`PathForm::Foreign`] path, read from the
-    /// values [`Self::collect_inputs`] resolved.
-    fn foreign_path_input(&self, node_idx: NodeIdx) -> Option<RunError> {
+    /// The refusal of the first input of `node_idx` whose value its declared type cannot read,
+    /// among those [`Self::collect_inputs`] resolved: a path input holding a
+    /// [`PathForm::Foreign`] path, or an integer one a float with no integer.
+    fn refused_input(&self, node_idx: NodeIdx) -> Option<RunError> {
         let declared = &self.program.inputs[self.program[node_idx].inputs];
+        let name = |idx| self.program.input_name(node_idx, idx).to_owned();
         declared
             .iter()
             .zip(self.scratch.iter())
             .enumerate()
-            .filter(|(_, (input, _))| input.fs_path)
-            .find_map(|(idx, (_, value))| {
-                let path = value
-                    .as_fs_paths()?
-                    .iter()
-                    .find(|path| PathForm::of(path) == PathForm::Foreign)?;
-                Some(RunError::ForeignPath {
-                    idx,
-                    path: path.clone(),
-                })
+            .find_map(|(idx, (input, value))| match input.data_type {
+                DataType::Int => match value.as_static() {
+                    Some(&ConstValue::Float(float)) if value.as_i64().is_none() => {
+                        Some(RunError::NotAnInteger {
+                            input: name(idx),
+                            value: float,
+                        })
+                    }
+                    _ => None,
+                },
+                data_type if data_type.is_path() => {
+                    let path = value
+                        .as_fs_paths()?
+                        .iter()
+                        .find(|path| PathForm::of(path) == PathForm::Foreign)?;
+                    Some(RunError::ForeignPath {
+                        input: name(idx),
+                        path: path.clone(),
+                    })
+                }
+                _ => None,
             })
     }
 

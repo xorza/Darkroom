@@ -60,7 +60,7 @@ use crate::data::const_value::ConstValue;
 use crate::decl::cache_mode::CacheMode;
 use crate::decl::func::FuncBehavior;
 use crate::exec::compile::compiled_graph::{
-    CompiledGraph, ExecBinding, ExecEvent, ExecInput, ExecNode,
+    CompiledGraph, ExecBinding, ExecEvent, ExecInput, ExecNode, InputNames,
 };
 use crate::exec::idx::{NodeIdx, OutputAddr};
 use crate::graph::binding::Binding;
@@ -233,6 +233,7 @@ impl Compiler {
             program_ids: Col::with_capacity(self.placed.len()),
             e_nodes: Col::with_capacity(self.placed.len()),
             inputs: Col::with_capacity(totals.inputs),
+            input_names: InputNames::default(),
             output_types: Col::with_capacity(totals.outputs),
             events: Col::with_capacity(totals.events),
             subscribers: Col::with_capacity(totals.subscribers),
@@ -272,7 +273,7 @@ impl Compiler {
                 .append(func.inputs().iter().map(|func_input| {
                     ExecInput {
                         required: func_input.required,
-                        fs_path: func_input.data_type.is_path(),
+                        data_type: func_input.data_type,
                         binding: self
                             .lower(
                                 source,
@@ -284,6 +285,10 @@ impl Compiler {
                             .into_binding(),
                     }
                 }));
+
+            for func_input in func.inputs() {
+                compiled.input_names.push(&func_input.name);
+            }
 
             let node_outputs = compiled
                 .output_types

@@ -136,8 +136,9 @@ impl DataType {
     /// gates read, which differ in two arms:
     ///
     /// - **Scalars.** [`Strictness::Authored`] takes the whole coercion class, as permissive as
-    ///   the runtime read. [`Strictness::Declared`] demands the exact kind, so a `Bool` default on
-    ///   an `Int` port is caught at registration.
+    ///   the runtime read: every scalar but a float with no integer on an `Int` port.
+    ///   [`Strictness::Declared`] demands the exact kind, so a `Bool` default on an `Int` port is
+    ///   caught at registration.
     /// - **Enums.** A literal is a variant *name*; only a [`Library`](crate::Library) knows
     ///   whether it is registered, so the caller supplies `enum_variant`. Declaration time has no
     ///   registry yet and passes `|_, _| true`; `LibraryBuilder::build` checks defaults later.
@@ -154,6 +155,7 @@ impl DataType {
         match self {
             Self::Any => true,
             Self::Float | Self::Int | Self::Bool => match strictness {
+                Strictness::Authored if self == Self::Int => value.as_i64().is_some(),
                 Strictness::Authored => value.is_numeric_scalar(),
                 Strictness::Declared => matches!(
                     (self, value),

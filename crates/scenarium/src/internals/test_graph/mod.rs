@@ -594,7 +594,7 @@ impl NodeSpec {
     pub fn records(self) -> Self {
         self.sink().input(DataType::Any).lambda(async_lambda!(
             move |Invocation { ctx, inputs, .. }| {
-                ctx.info(inputs[0].to_value_string());
+                ctx.info(inputs[0].to_string());
                 Ok(())
             }
         ))

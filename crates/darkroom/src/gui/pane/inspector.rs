@@ -503,7 +503,7 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
             return;
         }
         InputField::KeptConst(value) => {
-            Text::new(fmt!(ui, "kept {}", value.value_text()))
+            Text::new(fmt!(ui, "kept {value}"))
                 .id(wid)
                 .style(&muted)
                 .text_wrap(TextWrap::Ellipsis)

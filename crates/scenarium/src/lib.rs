@@ -18,7 +18,7 @@ pub use builtin::system_library::system_library;
 pub use builtin::worker_events_library::{FRAME_EVENT_FUNC_ID, worker_events_library};
 pub use data::codec::CustomValueCodec;
 pub use data::codec::error::CodecError;
-pub use data::const_value::{ConstValue, ValueText};
+pub use data::const_value::ConstValue;
 pub use data::data_type::custom_type::{CustomType, CustomTypeId};
 pub use data::data_type::enum_type::{EnumId, EnumType};
 pub use data::data_type::file_kind::{FileKind, FileKindId};
@@ -95,12 +95,12 @@ pub use identity::{
     TriggerPort,
 };
 pub use library::Library;
-pub use library::func_redirect::{FuncRedirect, MAX_REDIRECTS};
+pub use library::func_redirect::FuncRedirect;
 pub use library::library_builder::LibraryBuilder;
 pub use runtime::any_state::AnyState;
 pub use runtime::ctx_manager::CtxManager;
 pub use runtime::log_entry::{LogEntry, LogLevel};
-pub use runtime::shared_any_state::{EventStateGuard, SharedAnyState};
+pub use runtime::shared_any_state::SharedAnyState;
 pub use worker::Worker;
 pub use worker::activity::WorkerActivity;
 pub use worker::error::{ExitError, WorkerError, WorkerExited};
