@@ -116,6 +116,66 @@ fn double_clicking_a_wired_input_port_circle_clears_its_binding() {
     );
 }
 
+/// A ghost port's whole row acts, its name as its dot: a right click opens the row's menu, not the
+/// node's, and a double click clears what the ghost holds.
+#[test]
+fn a_ghost_ports_name_acts_as_its_dot() {
+    use palantir::PointerButton;
+    use scenarium::{Binding, GhostBinding, InputPort, InputState};
+
+    use crate::core::document::internals::DocumentFixture;
+    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+
+    let held = |clicks: fn(&mut CanvasHarness, Vec2)| {
+        let mut fixture = DocumentFixture::probes(2);
+        let [a, b] = [0, 1].map(|i| fixture.node(i));
+        let input = InputPort::new(b, PortId::new(9));
+        let wire = Binding::wire(a, PortId::new(1));
+        fixture
+            .document
+            .graphs
+            .main_mut()
+            .set_input_state(input, InputState::Ghost(GhostBinding::from(wire)));
+        let mut h = CanvasHarness::new(fixture);
+        h.prime(2);
+        let row =
+            h.ui.widgets(Some("#9"))
+                .into_iter()
+                .find(|widget| widget.text == "#9")
+                .expect("the ghost's row takes the pointer");
+        let row = h.ui.rect(row.id).unwrap();
+        let name = Vec2::new(row.max().x - 4.0, row.center().y);
+        let dot = wid::ghost_port(GraphId::Main, input.into());
+        assert!(
+            !h.ui.rect(dot).unwrap().contains(name),
+            "the point is on the name"
+        );
+        clicks(&mut h, name);
+        let raised = h.frame();
+        (h, input, raised)
+    };
+
+    let (mut h, _, _) = held(|h, name| {
+        h.ui.press(name, PointerButton::Right);
+        h.frame();
+        h.ui.release(PointerButton::Right);
+    });
+    h.prime(2);
+    assert!(!h.graph_ui.gestures.node_menu.in_flight());
+    assert_eq!(h.ui.widgets(Some("Clear")).len(), 1);
+    assert_eq!(h.ui.widgets(Some("Move to a")).len(), 1);
+
+    let (_, input, raised) = held(|h, name| {
+        h.ui.click(name);
+        h.frame();
+        h.ui.click(name);
+    });
+    assert!(
+        matches!(&*raised, [GraphIntent::SetInput { input: cleared, to: None }] if *cleared == input),
+        "{raised:?}"
+    );
+}
+
 /// A ghost moves only to an input of its node that takes it: one that holds nothing and that
 /// admission passes, as the gate would. On a `probe` pair, `b`'s ghost port 9 holds a wire from
 /// `a`'s output 1, an `Int`: `b`'s free optional `Int` input 1 takes it; once bound it does not;

@@ -426,6 +426,31 @@ fn each_edit_route_owes_what_it_strands() {
     assert!(owed_then_clear(&mut test), "a redo of a rename");
 }
 
+/// A window resized in one step draws its panes for the new size in that frame: a node only the
+/// wider canvas shows is recorded, by a second pass, which a frame at an unchanged size does not
+/// take.
+#[test]
+fn a_resized_window_draws_for_its_new_size_at_once() {
+    use palantir::RecordPass;
+
+    let mut fixture = DocumentFixture::default();
+    fixture.node_at(Vec2::new(40.0, 40.0));
+    let far = fixture.node_at(Vec2::new(1000.0, 40.0));
+    let mut test = SessionHarness::new(fixture);
+    test.ui.resize(UVec2::new(600, 800));
+    test.prime(3);
+    let body = wid::body(GraphId::Main, far);
+    assert_eq!(test.ui.rect(body), None);
+    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+
+    test.ui.resize(UVec2::new(1400, 800));
+    test.frame();
+    assert!(test.ui.rect(body).is_some());
+    assert_eq!(test.ui.ui().record_pass(), RecordPass::Second);
+    test.frame();
+    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+}
+
 /// Two panes side by side on a compound and its copy, which holds the node `shared` under the same
 /// id.
 struct TwoPanes {

@@ -38,4 +38,12 @@ fn a_node_at_the_title_level_reads_its_title_alone() {
         h.ui.widgets(Some("Not run")).is_empty(),
         "no widget reads the hidden footer"
     );
+
+    // Out of view and back in one step, the title stands in the first frame that shows the node.
+    h.document_mut().main_view.viewport.pan.x = -6000.0;
+    h.prime(2);
+    assert_eq!(h.ui.rect(body), None);
+    h.document_mut().main_view.viewport.pan.x = 0.0;
+    h.frame();
+    assert_eq!(body_text(&h), "probe");
 }

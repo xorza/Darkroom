@@ -26,6 +26,7 @@ use crate::gui::pane::graph_ui::gesture::tie_ui::TieUi;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_menu_ui::TieMenuUi;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{self, TieWidgets};
 use crate::gui::pane::graph_ui::gesture::wire_ui::WireUi;
+use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 use crate::gui::pane::graph_ui::wid;
 
@@ -158,7 +159,13 @@ impl Gestures {
         self.tie_widgets.input(ui, stage);
     }
 
-    pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    /// `ties` is the layout the last record drew, whose targets this frame's presses landed on.
+    pub(crate) fn input(
+        &mut self,
+        ui: &mut Ui,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+        ties: &TieLayout,
+    ) {
         // Both port-drag claimants sit after the rebuild so they read this frame's drag edges and
         // centers; `preview_drag::modifier_held` keeps them disjoint.
         if !self.group_drag.in_flight()
@@ -186,23 +193,27 @@ impl Gestures {
         actions.clear();
         actions.extend(ui.pointer_actions());
         for &action in &actions {
-            self.act_on(ui, action, stage);
+            self.act_on(ui, action, stage, ties);
         }
         self.actions = actions;
     }
 
     /// Acts on `action` when it is the canvas's: a click on the bare canvas, and a click or a
     /// drag's latch on a node's handle, a tie or its knob.
-    fn act_on(&mut self, ui: &mut Ui, action: PointerAction, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    fn act_on(
+        &mut self,
+        ui: &mut Ui,
+        action: PointerAction,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+        ties: &TieLayout,
+    ) {
         let (graph, view) = (stage.ctx.graph_ctx().graph(), stage.ctx.graph_ctx().view());
         if action.id == canvas::outer_wid(graph) {
             deselect_on_click(action, stage);
             return;
         }
-        if let Some(&tie) = view
-            .ties
-            .keys()
-            .find(|&&tie| wid::tie_body(graph, tie) == action.id)
+        if let Some(tie) = tie_widget::pressed_tie(ties, graph, action.id)
+            && view.ties.contains_key(&tie)
         {
             self.act_on_tie(ui, tie, action, stage);
             return;
@@ -297,7 +308,7 @@ impl Gestures {
                     .extend_graph(stage.ctx.graph_ctx().graph(), opened);
             }
             (PointerEdge::DragStarted, PointerButton::Left) => {
-                let start = tie_widget::grab(graph_ctx, tie);
+                let start = tie_widget::grab(graph_ctx, tie, action.id);
                 self.group_drag.latch(start, graph_ctx, ui, stage.out);
             }
             _ => {}
@@ -405,7 +416,7 @@ mod tests {
             Case {
                 what: "tie",
                 modifiers: Modifiers::NONE,
-                handle: |held| wid::tie_body(GraphId::Main, held.tie),
+                handle: |held| wid::tie_tile(GraphId::Main, held.tie, 0),
                 in_flight: |h| h.graph_ui.gestures.group_drag.in_flight(),
             },
             Case {

@@ -122,10 +122,8 @@ impl NodeUi {
         // for deletion on release. The rect is the `node_world_rect` the cull and rubber band test,
         // so all three agree even when the document moved the node under a live gesture. A node
         // never recorded has no size, so the breaker can't catch it until next frame.
-        let broken = draw_ctx
-            .geometry()
-            .node_world_rect(node)
-            .is_some_and(|r| probe.crosses_rect(r));
+        let world = draw_ctx.geometry().node_world_rect(node);
+        let broken = world.is_some_and(|rect| probe.crosses_rect(rect));
         if broken {
             probe.mark_broken_node(node.node_id);
         }
@@ -153,7 +151,7 @@ impl NodeUi {
         // wire reads its port's rect, which only a layout gives. As egui's `sizing_pass` measures
         // a Ui it does not show, and React Flow draws an edge only once its nodes are measured.
         // Refused: painting the node without its wires for a frame.
-        let visibility = if draw_ctx.geometry().node_world_rect(node).is_some() {
+        let visibility = if world.is_some() {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -161,7 +159,8 @@ impl NodeUi {
 
         let row_tracks = &mut self.row_tracks;
         // At the title level the title stands over the laid-out rows, so the body is a stack of the
-        // two; its size is the rows' alone, which the title's box takes from last frame. The
+        // two; its size is the rows' alone, which the title's box takes from the last frame that
+        // measured the node, before a cull or not. The
         // minimum width sits on the rows, less the stroke the body pads with, not on the body: a
         // wider body would leave the header rule, footer band and output ports short of its right
         // edge.
@@ -170,8 +169,6 @@ impl NodeUi {
         } else {
             theme.card.min_width
         };
-        let rows = body.with("rows");
-        let rows_size = ui.response_for(rows).layout_rect.map(|rect| rect.size);
         Panel::zstack()
             .id(body)
             .visibility(visibility)
@@ -186,7 +183,7 @@ impl NodeUi {
             )
             .show(ui, |ui| {
                 Panel::vstack()
-                    .id(rows)
+                    .id_salt("rows")
                     .min_size((min_width - 2.0 * border_width, 0.0))
                     .size(SizeSpec::HUG)
                     .show(ui, |ui| {
@@ -205,9 +202,11 @@ impl NodeUi {
                         }
                     });
                 if draw_ctx.detail() == DetailLevel::Title
-                    && let Some(size) = rows_size
+                    && let Some(rect) = world
                 {
-                    standing_title(ui, node_ctx, size);
+                    let stroke = 2.0 * border_width;
+                    let rows = Size::new(rect.size.w - stroke, rect.size.h - stroke);
+                    standing_title(ui, node_ctx, rows);
                 }
             });
     }

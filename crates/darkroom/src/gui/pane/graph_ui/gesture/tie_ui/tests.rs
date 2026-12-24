@@ -285,6 +285,51 @@ fn a_tie_clicks_drags_and_sweeps_as_a_node_does() {
     );
 }
 
+/// A tie at a slant takes a press along its band alone. Ten strands turned to 45° reach 46.5 back
+/// and 55.5 on along (1, 1)/√2: the upright corner of that box, (39, −33) from the center, is
+/// (39 + 33)/√2 = 51 units off the band, and a drag from there sweeps; one from the center moves
+/// the tie.
+#[test]
+fn a_press_beside_a_slanted_tie_misses_it() {
+    use crate::core::document::tie::TieAngle;
+
+    let drag = |offset: Vec2| {
+        let mut fixture = DocumentFixture::default();
+        let from = fixture.node_at(Vec2::new(40.0, 250.0));
+        let wires: Vec<WireKey> = (0..5)
+            .flat_map(|row| {
+                let to = fixture.node_at(Vec2::new(900.0, 150.0 * row as f32));
+                [1, 2].map(|input| {
+                    fixture.wire(
+                        OutputPort::new(from, PortId::new(1)),
+                        InputPort::new(to, PortId::new(input)),
+                    )
+                })
+            })
+            .collect();
+        let center = Vec2::new(520.0, 350.0);
+        let tie = fixture.tie(center, wires);
+        fixture.document.main_view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(45.0);
+        let mut h = CanvasHarness::new(fixture);
+        h.prime(3);
+        let at = h.screen(center + offset);
+        h.ui.press(at, PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(at + Vec2::new(10.0, -10.0));
+        let intents = h.frame();
+        let moved = intents.iter().any(|intent| {
+            matches!(
+                intent,
+                GraphIntent::MoveSelection { members, .. }
+                    if members.iter().map(|m| m.item).eq([ItemId::Tie(tie)])
+            )
+        });
+        (moved, h.graph_ui.gestures.selection_ui.in_flight())
+    };
+    assert_eq!(drag(Vec2::ZERO), (true, false));
+    assert_eq!(drag(Vec2::new(39.0, -33.0)), (false, true));
+}
+
 /// A selected tie's knob turns the band to the pointer, each frame of the drag naming one undo
 /// gesture, and a double-click frees the angle.
 #[test]

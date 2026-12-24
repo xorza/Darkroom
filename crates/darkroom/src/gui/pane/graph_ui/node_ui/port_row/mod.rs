@@ -710,6 +710,12 @@ impl GhostRow<'_> {
             .grid_cell((grid_row(row), col))
             .align(align)
             .size(SizeSpec::HUG)
+            // A row with nothing to act on lets the press reach the body.
+            .sense(if held.is_some() {
+                Sense::CLICK
+            } else {
+                Sense::NONE
+            })
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| match side {
@@ -742,7 +748,7 @@ impl GhostRow<'_> {
         let Some(input) = port.port.input_port() else {
             return;
         };
-        if cell.inner.left.double_clicked() {
+        if cell.response.left.double_clicked() || cell.inner.left.double_clicked() {
             record
                 .stage
                 .out

@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 13 batches, 185 items
+- [Part 2: Plan](#part-2-plan): 13 batches, 181 items
 
 # Part 1: Proposal
 
@@ -2025,47 +2025,12 @@ Each item whose shape differs from its target, and why.
   declaration, and the edit gate answers for a const-only input either way, on a boundary node too.
 - **DGE11.** The title click is held to the one selection it makes, which the header raises, not to
   nothing.
+- **DND4.** One test holds the second pass a resize takes, on the canvas; an image viewer's fit reads
+  its size in the same pass and gets no test of its own.
 
 ## Batch 9: The canvas and its gestures
 
 Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`.
-
-- [ ] **DND2: A node that comes into view at the title level shows a blank card until some later frame.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/mod.rs:124-127, 155-159, 173, 206-210
-  - **Defect:** `rows_size` reads last frame's response, which a culled node has none of, and `has_unmeasured` is false as `node_sizes` outlives the cull. A `FILL` child of the hugging body was considered and does not serve: palantir's zstack reports a fill child's content at measure (layout/drivers/zstack/mod.rs), so a long title would widen the node.
-  - **Who meets it:** any person who uses Zoom to Fit or zooms out on a graph large enough to pass the title level
-  - **Target:** one lookup answers three questions in `draw_node`: `let world = draw_ctx.geometry().node_world_rect(node);` for `broken`, for `visibility`, and for the title. The title draws when `world` is `Some`, in a box of `Size::new(w - 2.0 * border_width, h - 2.0 * border_width)`. `rows_size` goes, and the `rows` id with it if nothing else reads it.
-    Test (node_ui/tests.rs): `probes(1)`, `prime(2)` at zoom 1; pan (-6000, 0), `prime(2)`; pan (0, 0) and zoom 0.25, exactly one `frame()`: the widget texts under the body hold `"probe"`.
-
-- [ ] **DND3: A ghost row's name takes no right-click or double-click, only its dot does.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/port_row/mod.rs:707-713, 744, 751
-  - **Defect:** the cell has no sense, and palantir/src/cascade/engine.rs:138 gives a hit row only to a node with a sense or focus, so `cell.response.right.clicked()` is never true and the press opens the node's menu. The declared input's cell senses `CLICK` (:270).
-  - **Who meets it:** any person who opens the row menu of a ghost port, the one way to move a ghost
-  - **Target:** on the cell `.sense(if held.is_some() { Sense::CLICK } else { Sense::NONE })`, so a row with no action still lets the press reach the body; and `if cell.response.left.double_clicked() || cell.inner.left.double_clicked()`.
-    Test with the `Held::WireFromA` fixture: right-click 30 px right of the ghost dot's center: `node_menu.in_flight()` is false and the menu lists `Clear` and one `Move to …`; a double-click there raises exactly `[SetInput { input, to: None }]`.
-
-- [ ] **DND4: After the window changes size in one step, every pane draws for the old size until another frame records.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/main_window/mod.rs:120 (`record`) and the struct; the readers it repairs are crates/darkroom/src/gui/pane/graph_ui/mod.rs:276-281, crates/darkroom/src/gui/pane/graph_ui/canvas_bg.rs:52-58, crates/darkroom/src/gui/pane/graph_ui/pane_header.rs:412-415 and the image viewer's `ViewerPane::size`
-  - **Defect:** palantir/src/ui/window_frames/mod.rs gives a second pass for an action, a requested relayout or an overlay cancel, and a resize is none. palantir/src/host/winit/mod.rs:367-378 asks one frame per changed `Resized`, so nothing follows a maximize. The viewer gets its size from last frame's content rect too (palantir dock_view.rs:476), so its fit, checker and hint are stale as well; a fix inside `GraphUi` would leave that.
-  - **Who meets it:** any person who maximizes, tiles or restores the window, or changes the interface scale
-  - **Target:** once per window. `MainWindow` gains `recorded_size: Option<Size>`, the logical size its last pass recorded at. At the top of `record`:
-    ```rust
-    // A pane reads its size off the last arranged pass, so a pass at a new window size draws for the
-    // old one: record again, as palantir's relayout is for.
-    let size = ui.display().logical_size();
-    if self.recorded_size.replace(size).is_some_and(|last| last != size) { stage.out.owe_relayout(); }
-    ```
-    The size, not the whole `Display`, whose refresh rate may vary without moving anything. Cost: two passes in each frame of a live resize. Refused: culling by the window surface, which leaves the dots, the header and the viewer stale.
-    Tests (`SessionHarness`): surface 600x800, a second node at world x = 1000, `prime(2)`; resize to 1400x800, one frame: `ui.rect(wid::body(main, second))` is `Some`. A viewer in fit after the same step has the view it has two frames later. A frame at an unchanged size owes no relayout.
-
-- [ ] **DND5: A slanted tie's press target is the upright box around it, up to about 3.5 times its area.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/draw/tie/band.rs:104-111; crates/darkroom/src/gui/pane/graph_ui/gesture/tie_ui/tie_widget.rs:172, 186-192, 211-231; crates/darkroom/src/gui/pane/graph_ui/wid.rs:133, 170-176; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs:180-186
-  - **Defect:** ten strands: reach 102 long, grow 10: 122x20 = 2440 upright, (102/√2 + 20)² = 92.1² = 8490 at 45°. A geometric check in `act_on` cannot repair it, as the press is already captured by the tie. `Ui::is_hover_within` and `Response::hovered` both read `Pointer::hovered`, so they agree during a held press.
-  - **Who meets it:** any person with a tie on a bundle that runs at a slant, who presses bare canvas beside it
-  - **Target:** (Declared in the proposal.)
-    `TiePass::record` records an unsensed `tie_body` panel at the tiles' bounding box, and the tiles inside it, each `Sense::CLICK | Sense::DRAG`. Hover is `ui.is_hover_within(tie_body)` in tie_widget.rs and `wid::lit_by_tie`. `act_on` finds the tie by any of its tiles and passes `action.id` as the handle. The tile count depends on the strand count alone, so an id holds while the band turns; it can change only when a wire joins or leaves. Coverage at 45° between two centers is 14.1 - 5 = 9.1 units off the axis, past the band's own half width; overreach is at most 10√2 = 14.1.
-    Tests: `hit_tiles` for ten strands has ceil(102 / 10) + 1 = 12 squares, first and last centered on the reach's ends. Ten strands pinned at 45°: a drag from a free corner of the old box starts the band selection and moves no tie; one from the center gives a `MoveSelection` of the tie.
-  - **Needs:** DGE1 (`held_by`)
 
 - [ ] **DND8: Four loops repeat one committed-wire body, and two of them find a wire's ends another way than the ties do.** *dup*
   - **Where:** crates/darkroom/src/gui/pane/graph_ui/draw/wire/mod.rs:189-330; crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/mod.rs

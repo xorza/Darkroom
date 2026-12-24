@@ -144,6 +144,7 @@ impl GraphUi {
         self.gestures.input(
             ui,
             &mut stage.with(CanvasCtx::new(unsettled, &self.geometry)),
+            &self.ties,
         );
         if input.escape == Escape::Deselects && !graph_ctx.selected().is_empty() {
             stage

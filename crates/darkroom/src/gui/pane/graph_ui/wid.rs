@@ -130,8 +130,14 @@ pub(super) fn inspect_button(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("inspect_button", graph, node_id)
 }
 
+/// The panel around a tie's press targets, its [`tie_tile`]s; it takes no press itself.
 pub(super) fn tie_body(graph: GraphId, tie: TieId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.tie", graph, "body", tie))
+}
+
+/// One of the squares a press takes a tie by, under its [`tie_body`].
+pub(super) fn tie_tile(graph: GraphId, tie: TieId, idx: usize) -> WidgetId {
+    tie_body(graph, tie).with(("tile", idx))
 }
 
 pub(super) fn tie_knob(graph: GraphId, tie: TieId) -> WidgetId {
@@ -171,7 +177,7 @@ pub(super) fn lit_by_tie(ui: &Ui, graph: GraphId, view: &GraphView, wire: WireKe
     view.routes.get(&wire).is_some_and(|route| {
         route
             .iter()
-            .any(|&tie| ui.response_for(tie_body(graph, tie)).hovered())
+            .any(|&tie| ui.is_hover_within(tie_body(graph, tie)))
     })
 }
 
