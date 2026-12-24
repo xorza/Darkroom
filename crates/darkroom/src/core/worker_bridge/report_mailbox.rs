@@ -8,11 +8,10 @@ use common::MutexExt;
 use scenarium::{RunPhase, WorkerError, WorkerReport};
 
 /// The reports since the last drain, each merged as it is posted: a report the
-/// [fold](crate::gui::state::run_state::RunState) would overwrite before a frame shows it goes,
-/// and the runs that ended in it are carried as a count. A hidden window drains nothing, so a
+/// [fold](crate::gui::state::run_state::RunState) would overwrite before a frame shows it goes. A hidden window drains nothing, so a
 /// queue that kept each report would grow for as long as an event loop runs. This one holds, back
-/// to the last structural report, at most one `Activity`, one `Completed`, one run error and the
-/// progress of the run after them, of each node's steps the last; a structural report answers a command or ends the event loop,
+/// to the last structural report, at most one `Activity`, one `Completed`, one run error, one
+/// `Fence` and the progress of the run after them, of each node's steps the last; a structural report answers a command or ends the event loop,
 /// so the commands bound their count. Refused: pausing the event loops while the window is
 /// hidden, as a browser stops `requestAnimationFrame`, which would stop a Watch Directory too; a
 /// `RunState` shared with the worker thread.
@@ -29,8 +28,6 @@ pub(crate) struct ReportMailbox {
 #[derive(Debug, Default)]
 struct Pending {
     reports: VecDeque<WorkerReport>,
-    /// The runs that ended in a `Completed` or a run error a later one superseded.
-    superseded_runs: u64,
     /// Every report posted, superseded or not.
     #[cfg(test)]
     posts: usize,
@@ -50,9 +47,6 @@ impl ReportMailbox {
         pending.reports.retain(|held| {
             let superseded = at >= since && supersedes(&report, held);
             at += 1;
-            if superseded && ends_a_run(held) {
-                pending.superseded_runs += 1;
-            }
             !superseded
         });
         pending.reports.push_back(report);
@@ -62,13 +56,10 @@ impl ReportMailbox {
         }
     }
 
-    /// Swap the reports since the last drain into the empty `reports`; the runs that ended in a
-    /// superseded report.
-    pub(crate) fn drain(&self, reports: &mut VecDeque<WorkerReport>) -> u64 {
+    /// Swap the reports since the last drain into the empty `reports`.
+    pub(crate) fn drain(&self, reports: &mut VecDeque<WorkerReport>) {
         debug_assert!(reports.is_empty(), "the last drain was folded whole");
-        let mut pending = self.pending.lock_unpoisoned();
-        mem::swap(reports, &mut pending.reports);
-        mem::take(&mut pending.superseded_runs)
+        mem::swap(reports, &mut self.pending.lock_unpoisoned().reports);
     }
 }
 
@@ -78,29 +69,23 @@ const fn is_structural(report: &WorkerReport) -> bool {
     match report {
         WorkerReport::Installed { .. } | WorkerReport::Cleared => true,
         WorkerReport::Error(error) => !matches!(error, WorkerError::Exec { .. }),
-        WorkerReport::Activity(_) | WorkerReport::Progress { .. } | WorkerReport::Completed(_) => {
-            false
-        }
+        WorkerReport::Activity(_)
+        | WorkerReport::Progress { .. }
+        | WorkerReport::Completed(_)
+        | WorkerReport::Fence(_) => false,
     }
 }
 
-const fn ends_a_run(report: &WorkerReport) -> bool {
-    matches!(
-        report,
-        WorkerReport::Completed(_) | WorkerReport::Error(WorkerError::Exec { .. })
-    )
-}
-
-/// Whether folding `new` after `old` leaves what folding `new` alone leaves, the run count aside:
-/// an `Activity` overwrites the activity; a `Completed` replaces every node's results, and with
+/// Whether folding `new` after `old` leaves what folding `new` alone leaves: an `Activity` overwrites the activity; a `Completed` replaces every node's results, and with
 /// them every `Progress`, the activity, and the summary and RAM of an earlier one; a run error
 /// clears the nodes, so a `Progress` and an earlier run error with them; a step replaces the step
-/// before it of the same node. Refused: a `Completed`
+/// before it of the same node; a fence answers for each before it. Refused: a `Completed`
 /// over a run error, which clears the previews a `Completed` keeps, and the other way round, as a
 /// run error keeps the RAM and activity a `Completed` sets.
 fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
     match new {
         WorkerReport::Activity(_) => matches!(old, WorkerReport::Activity(_)),
+        WorkerReport::Fence(_) => matches!(old, WorkerReport::Fence(_)),
         WorkerReport::Completed(_) => matches!(
             old,
             WorkerReport::Completed(_) | WorkerReport::Progress { .. } | WorkerReport::Activity(_)

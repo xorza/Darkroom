@@ -29,6 +29,8 @@ pub enum WorkerReport {
     /// A run completed. Reuses one allocation across runs while the host drops each summary
     /// before the next arrives.
     Completed(Arc<RunSummary>),
+    /// The answer to [`WorkerMessage::Fence`].
+    Fence(u64),
 }
 
 #[derive(Debug)]
@@ -87,6 +89,12 @@ pub enum WorkerMessage {
     },
     StartEventLoop,
     StopEventLoop,
+    /// Answer with [`WorkerReport::Fence`] once every message before it is done with: a run asked
+    /// for has ended, was cancelled or had nothing to run, which no count of ended runs tells, as
+    /// one batch runs what several messages ask for and a cancel takes a run back unreported. Of two
+    /// in one batch, the last alone is answered. As Wayland's
+    /// [`wl_display.sync`](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_display).
+    Fence(u64),
     /// Answer once every message before it has committed: a test's round trip.
     #[cfg(test)]
     #[expect(

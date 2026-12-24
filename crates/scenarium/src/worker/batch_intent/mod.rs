@@ -39,6 +39,8 @@ pub(crate) struct BatchIntent {
     pub(crate) refresh: Vec<ProgramId>,
     pub(crate) evict_cache: Vec<ProgramId>,
     pub(crate) flush_cache: Vec<ProgramId>,
+    /// The last fence, which a cancel leaves in.
+    pub(crate) fence: Option<u64>,
     /// What waits for this batch to commit, as a test's `Sync` does.
     #[cfg(test)]
     #[expect(
@@ -97,6 +99,7 @@ impl BatchIntent {
             }
             WorkerMessage::StartEventLoop => self.loop_request = Some(LoopCommand::Start),
             WorkerMessage::StopEventLoop => self.loop_request = Some(LoopCommand::Stop),
+            WorkerMessage::Fence(fence) => self.fence = Some(fence),
             #[cfg(test)]
             WorkerMessage::Sync { reply } => self.syncs.push(reply),
         }
@@ -151,6 +154,7 @@ impl BatchIntent {
             refresh,
             evict_cache,
             flush_cache,
+            fence,
             #[cfg(test)]
             syncs,
         } = self;
@@ -163,7 +167,8 @@ impl BatchIntent {
             && seeds.is_empty()
             && refresh.is_empty()
             && evict_cache.is_empty()
-            && flush_cache.is_empty();
+            && flush_cache.is_empty()
+            && fence.is_none();
         #[cfg(test)]
         let empty = empty && syncs.is_empty();
         empty
@@ -180,6 +185,7 @@ impl BatchIntent {
         self.void_runs();
         self.evict_cache.clear();
         self.flush_cache.clear();
+        self.fence = None;
         #[cfg(test)]
         self.syncs.clear();
     }

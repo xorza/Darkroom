@@ -13,7 +13,6 @@ use palantir::{
 use crate::core::io::preferences::preferences_store::PreferencesStore;
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
-use crate::driver::run_watch::RunCounts;
 use crate::driver::{BACKGROUND_WAIT, DisplayKind, SETTLE_FRAMES, SessionConfig};
 use crate::gui::app::{App, LaunchInputs, UnsavedEdits};
 use crate::gui::dialogs::{DialogFallback, Dialogs};
@@ -145,13 +144,13 @@ impl Offscreen {
 
     /// Open the absolute `document`, or a new document for none, in place of the open one, as the
     /// window's open does but discarding unsaved edits, which only the driver made.
-    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<RunCounts, DriverError> {
+    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<u64, DriverError> {
         self.running()?;
         match document {
             Some(document) => self.app.open_driven(&document, UnsavedEdits::Discard)?,
             None => self.app.new_driven(UnsavedEdits::Discard)?,
         }
-        Ok(RunCounts::of(&self.app))
+        Ok(self.app.runs_asked())
     }
 
     /// palantir's settle: frames until one asks no repaint, no screenshot is on its way back, no

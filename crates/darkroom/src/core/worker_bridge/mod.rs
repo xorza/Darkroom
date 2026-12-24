@@ -193,11 +193,15 @@ impl WorkerBridge {
         self.worker.send(WorkerMessage::StopEventLoop)
     }
 
+    /// Answer with [`WorkerReport::Fence`] once the runs asked for so far are over.
+    pub(crate) fn fence(&self, fence: u64) -> Result<(), WorkerExited> {
+        self.worker.send(WorkerMessage::Fence(fence))
+    }
+
     /// Swap everything the worker posted since the last frame into the empty `reports`, merged
-    /// ([`ReportMailbox`]); returns the count of runs that ended in a report a later one
-    /// superseded.
-    pub(crate) fn drain(&self, reports: &mut VecDeque<WorkerReport>) -> u64 {
-        self.reports.drain(reports)
+    /// ([`ReportMailbox`]).
+    pub(crate) fn drain(&self, reports: &mut VecDeque<WorkerReport>) {
+        self.reports.drain(reports);
     }
 }
 
@@ -250,7 +254,8 @@ impl Arrival {
             | WorkerReport::Cleared
             | WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
-            | WorkerReport::Completed(_) => None,
+            | WorkerReport::Completed(_)
+            | WorkerReport::Fence(_) => None,
         }
     }
 

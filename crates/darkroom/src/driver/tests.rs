@@ -1439,6 +1439,10 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
 fn a_wait_is_for_the_last_run_asked_for() {
     let mut driver = driver();
     assert!(matches!(wait_run(&mut driver), Err(DriverError::NoRun)));
+    // A run of a document with nothing to run is over as soon as it is asked for.
+    driver.act(&[key("ctrl+r")]).unwrap();
+    wait_run(&mut driver).unwrap();
+    assert!(matches!(wait_run(&mut driver), Err(DriverError::NoRun)));
     let dir = TempDir::new("darkroom-driver-wait");
     let path = fixture::previews_beside_a_save(dir.path());
     driver.open(&path, OpenMode::InPlace).unwrap();

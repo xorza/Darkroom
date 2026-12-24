@@ -92,11 +92,10 @@ fn a_settled_frame_records_without_allocating() {
         ui.ui_mut().request_repaint();
         ui.frame_app(app)
     };
-    let runs_before = app.run_state.runs_ended();
     let deadline = Instant::now() + RUN_WAIT;
     loop {
         full_frame(&mut ui, &mut app);
-        if app.run_state.ended_since(runs_before) && !app.is_busy() && !ui.has_pending_wake() {
+        if app.runs_are_over() && !app.is_busy() && !ui.has_pending_wake() {
             break;
         }
         assert!(
@@ -104,6 +103,7 @@ fn a_settled_frame_records_without_allocating() {
             "the document's run did not end and settle within {RUN_WAIT:?}"
         );
     }
+    assert_eq!(app.runs_asked(), 1, "the adopted document's own");
     for _ in 0..SETTLE_FRAMES {
         full_frame(&mut ui, &mut app);
     }

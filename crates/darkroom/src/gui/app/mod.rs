@@ -1257,6 +1257,11 @@ impl App {
         self.runtime.runs_asked()
     }
 
+    /// Whether each run asked for so far has ended, was cancelled or had nothing to run.
+    pub(crate) const fn runs_are_over(&self) -> bool {
+        self.run_state.runs_over() == self.runtime.runs_asked()
+    }
+
     pub(crate) const fn library(&self) -> &Library {
         self.runtime.library.cur()
     }

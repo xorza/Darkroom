@@ -336,7 +336,7 @@ fn a_step_supersedes_the_step_before_it_of_its_node() {
         mailbox.post(working(a, done));
     }
     let mut kept = VecDeque::new();
-    assert_eq!(mailbox.drain(&mut kept), 0, "no step ends a run");
+    mailbox.drain(&mut kept);
     let kept: Vec<_> = kept
         .into_iter()
         .map(|report| match report {
@@ -448,26 +448,16 @@ fn completed_snapshot_replaces_the_previous_run() {
 }
 
 /// A failed run leaves no results to show, so an execution error clears the last run's statuses. A
-/// flush that wrote nothing fails no run, so the last completed run's statuses stand. A completed
-/// run and a failed one each end a run; the flush ends none.
+/// flush that wrote nothing fails no run, so the last completed run's statuses stand.
 #[test]
 fn only_a_failed_run_clears_the_last_run_statuses() {
     let node = node_id(1);
     let mut rs = run_state([node]);
     let mut log = StatusLog::default();
-    assert!(!rs.ended_since(0), "no run has ended");
-    rs.apply_report(WorkerReport::Activity(WorkerActivity::Executing), &mut log);
-    assert!(!rs.ended_since(0), "the run executes");
     rs.apply_report(completed_status(&[(node, 1.0)], &[]), &mut log);
-    assert_eq!(rs.runs_ended(), 1);
-    assert!(rs.ended_since(0));
-    assert!(!rs.ended_since(1), "no run ended after the count read 1");
-    rs.apply_report(WorkerReport::Activity(WorkerActivity::Executing), &mut log);
-    assert!(!rs.ended_since(0), "a later run executes");
 
     rs.apply_report(flush_wrote_nothing(node), &mut log);
     assert_eq!(rs.status(node), ExecStatus::Executed(1.0));
-    assert_eq!(rs.runs_ended(), 1, "the flush ends no run");
 
     rs.apply_report(
         WorkerReport::Error(WorkerError::Exec {
@@ -476,7 +466,6 @@ fn only_a_failed_run_clears_the_last_run_statuses() {
         &mut log,
     );
     assert_eq!(rs.status(node), ExecStatus::None);
-    assert_eq!(rs.runs_ended(), 2);
 }
 
 /// A node a failure before it stopped reads as skipped, not failed, so the one node that failed
@@ -626,7 +615,7 @@ fn event_loop_stream([a, b]: [ProgramId; 2]) -> Vec<WorkerReport> {
 /// reports leaves. The whole stream keeps 8 of its 30 reports: on each side of the barrier, the
 /// last `Completed`, the error after it and the last `Activity`, with the `Installed` and the
 /// barrier: the run 3 `Completed` drops the run 1 one, the run 4 error the run 2 one, and the run 7
-/// error the run 5 one, which leaves 3 superseded runs.
+/// error the run 5 one.
 #[test]
 fn a_merged_report_stream_folds_as_the_whole_stream() {
     let nodes = [1, 2].map(node_id);
@@ -646,21 +635,14 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
         let mut merged = RunState::new(wake::internals::noop());
         let mut merged_log = StatusLog::default();
         let mut kept = VecDeque::new();
-        let superseded_runs = mailbox.drain(&mut kept);
+        mailbox.drain(&mut kept);
         if prefix_len == whole_len {
             assert_eq!(kept.len(), 8);
-            assert_eq!(superseded_runs, 3);
         }
-        merged.runs_ended += superseded_runs;
         for report in kept {
             merged.apply_report(report, &mut merged_log);
         }
 
-        assert_eq!(
-            merged.runs_ended(),
-            folded.runs_ended(),
-            "prefix {prefix_len}"
-        );
         assert_eq!(merged.nodes, folded.nodes, "prefix {prefix_len}");
         assert_eq!(merged.activity, folded.activity, "prefix {prefix_len}");
         assert_eq!(
@@ -673,15 +655,11 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
             format!("{:?}", folded_log.cur()),
             "prefix {prefix_len}"
         );
-        if prefix_len == whole_len {
-            assert_eq!(folded.runs_ended(), 7);
-        }
     }
 }
 
 /// A long event loop behind a hidden window keeps the install and the last run alone: 100 runs that
-/// each complete leave the `Installed`, the last `Completed` and the last `Activity`, and carry the
-/// other 99 runs as a count.
+/// each complete leave the `Installed`, the last `Completed` and the last `Activity`.
 #[test]
 fn a_long_event_loop_keeps_its_last_run_alone() {
     let [a, b] = [1, 2].map(node_id);
@@ -693,7 +671,7 @@ fn a_long_event_loop_keeps_its_last_run_alone() {
         }
     }
     let mut kept = VecDeque::new();
-    assert_eq!(mailbox.drain(&mut kept), 99);
+    mailbox.drain(&mut kept);
     assert!(matches!(
         kept.make_contiguous(),
         [
@@ -702,6 +680,28 @@ fn a_long_event_loop_keeps_its_last_run_alone() {
             WorkerReport::Activity(WorkerActivity::EventLoop),
         ]
     ));
+}
+
+/// A run is over by its fence, and by no run that ends: the one an earlier ask was cancelled in ends
+/// after it. A fence answers for each before it, so the last alone is kept.
+#[test]
+fn a_run_asked_for_is_over_by_its_fence_alone() {
+    let node = node_id(1);
+    let mut rs = run_state([node]);
+    let mut log = StatusLog::default();
+    let mailbox = ReportMailbox::default();
+    mailbox.post(WorkerReport::Fence(1));
+    mailbox.post(WorkerReport::Fence(2));
+    mailbox.post(completed_status(&[(node, 1.0)], &[]));
+    let mut kept = VecDeque::new();
+    mailbox.drain(&mut kept);
+    assert_eq!(kept.len(), 2);
+    for report in kept {
+        rs.apply_report(report, &mut log);
+    }
+    assert_eq!(rs.runs_over(), 2);
+    rs.apply_report(completed_status(&[(node, 1.0)], &[]), &mut log);
+    assert_eq!(rs.runs_over(), 2);
 }
 
 /// Each row folds into every instance its path lies inside, outermost first. Two instances of one

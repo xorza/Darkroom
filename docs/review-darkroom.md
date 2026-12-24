@@ -181,12 +181,12 @@ PreferencesSaveError::{ Locked { path: PathBuf }, Reread(#[from] PreferencesLoad
 ```rust
 // core/worker_outbox/mod.rs, in place of ReportMailbox and PreviewSink
 pub(crate) struct WorkerOutbox { pending: Mutex<Pending> }
-struct Pending { reports: VecDeque<WorkerReport>, published: HashMap<ProgramId, DynamicValue>, superseded_runs: u64 }
+struct Pending { reports: VecDeque<WorkerReport>, published: HashMap<ProgramId, DynamicValue> }
 #[derive(Debug, Default)]
 pub(crate) struct Drained { pub(crate) reports: VecDeque<WorkerReport>, pub(crate) published: HashMap<ProgramId, DynamicValue> }
 pub(crate) fn post(&self, report: WorkerReport);
 pub(crate) fn publish(&self, program_id: ProgramId, value: DynamicValue);
-pub(crate) fn drain(&self, into: &mut Drained) -> u64;          // the superseded runs
+pub(crate) fn drain(&self, into: &mut Drained);
 
 // core/worker_bridge/mod.rs, in place of install_for_run, run_sinks, run_nodes, refresh_nodes, start_event_loop
 pub(crate) enum RunAsk { Sinks, Nodes(Vec<ProgramId>), Refresh(Vec<ProgramId>), EventLoop }
@@ -424,7 +424,7 @@ RuntimeHost::{run_once, run_previews, run_node, start_event_loop}
 └─ send_run(compiled, unshown, RunAsk)
    ├─ prepare_root [I/O: once a root]
    ├─ WorkerBridge::run → one Mailbox::post
-   └─ runs_asked rises for a program that holds a node
+   └─ the post ends in `Fence(runs_asked)`
 RuntimeHost::{evict_cache, flush_cache} -> Result<(), NoCompiledWork>
 
 App::publish(CompoundId)
@@ -671,9 +671,6 @@ Files: `core/{worker_bridge,preview_sink,runtime_host,runtime_library}`, `gui/st
   now. Test: `publish`, `Cleared`, `Installed`, drain: nothing published.
 - [ ] **9.3** `worker_bridge/mod.rs:89`: a run goes out as two or three posts, so with the event loop on it can
   rebuild the loop twice and end two runs. `run(compiled, unshown, RunAsk)`, one post.
-- [ ] **9.4** `runtime_host/mod.rs:379`: Run on an empty document raises `runs_asked` for a run the worker never
-  makes, and `wait_run` waits its whole time. `send_run` counts a program that holds a node. Test: it
-  answers `NoRun`.
 - [ ] **9.5** `runtime_host/mod.rs:138`: opening a project creates its cache folder though nothing runs.
   `compile` compiles; `send_run`, the evict and the flush prepare the root.
 - [ ] **9.6** `runtime_host/mod.rs:238`: in On Change each edit compiles the document though it holds no
@@ -883,3 +880,6 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **5.7** `ReadDocument::reconciled` takes the value and gives the `Document` with its report, so no one
   reads a document before it is reconciled; `RecoveryFile` is generic over the document it writes and
   the `ReadDocument` it reads back.
+- **9.4** landed ahead of its batch, with the fix of a CI run on a slow machine: a run is over by a fence the
+  worker answers, not by a count of ended runs, which a cancelled one moved too. So a wait for a run of an
+  empty document ends at once; it answers that the run is over, as one was asked for, and not `NoRun`.

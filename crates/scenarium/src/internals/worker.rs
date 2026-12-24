@@ -166,6 +166,7 @@ impl TestWorker {
             WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
             | WorkerReport::Completed(_)
+            | WorkerReport::Fence(_)
             | WorkerReport::Error(_) => {}
         }
     }
@@ -194,6 +195,7 @@ impl TestWorker {
                 | WorkerReport::Cleared
                 | WorkerReport::Activity(_)
                 | WorkerReport::Progress { .. }
+                | WorkerReport::Fence(_)
                 | WorkerReport::Error(
                     WorkerError::CacheEviction { .. }
                     | WorkerError::CachePrune { .. }

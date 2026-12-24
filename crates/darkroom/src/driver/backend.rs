@@ -10,7 +10,6 @@ use palantir::{AgentWindow, InspectedWidget, Ui};
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
 use crate::driver::offscreen::Offscreen;
-use crate::driver::run_watch::RunCounts;
 use crate::driver::shot::{Capture, Region};
 use crate::driver::window_backend::WindowBackend;
 use crate::gui::app::App;
@@ -114,9 +113,9 @@ impl Backend {
         }
     }
 
-    /// Open `document`, or a new document for none, in place of the open one; the run counts as it
-    /// opened, before any frame that asks for its run.
-    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<RunCounts, DriverError> {
+    /// Open `document`, or a new document for none, in place of the open one; the runs asked
+    /// for before it, as a later frame asks for its own.
+    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<u64, DriverError> {
         match self {
             Self::Offscreen(offscreen) => offscreen.open(document),
             Self::Window(window) => window.open(document),

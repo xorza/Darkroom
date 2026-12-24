@@ -8,7 +8,6 @@ mod backend;
 pub mod error;
 pub mod locator;
 mod offscreen;
-mod run_watch;
 pub mod shot;
 pub mod state;
 mod window_backend;
@@ -28,7 +27,6 @@ use crate::driver::action::Action;
 use crate::driver::backend::Backend;
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::offscreen::Offscreen;
-use crate::driver::run_watch::{RunCounts, RunWatch};
 use crate::driver::shot::{Region, Shot};
 use crate::driver::state::{Detail, State, UiList};
 use crate::driver::window_backend::WindowBackend;
@@ -106,7 +104,9 @@ pub struct Driver {
     /// The session's own directory, which is RAM on a tmpfs `/tmp`.
     session: TempDir,
     log: LogRing,
-    runs: RunWatch,
+    /// The runs asked for that no wait is owed for: a wait saw them over, or the document they were
+    /// for is gone.
+    runs_waited: u64,
     /// Project copies made, which numbers the next one's folder.
     copies: u32,
     /// The folders of copies the editor may still read; one, unless an open got no answer.
@@ -156,8 +156,8 @@ impl Driver {
             backend,
             session,
             log,
-            // None: the run of a document the launch opened is one to wait for.
-            runs: RunWatch::new(RunCounts::default()),
+            // The run of a document the launch opened is one to wait for.
+            runs_waited: 0,
             copies: 0,
             copied: Vec::new(),
             shots: 0,
@@ -198,7 +198,7 @@ impl Driver {
     /// it is a copy. A copy's folder goes only on a definite answer of the editor: the old one once
     /// the new document is open, the new one once its open is refused. An open that got no answer
     /// may still have happened, so both stay. The open's run starts on the settle's first frame,
-    /// past the counts the open answers with, so a [`Self::wait_run`] waits for it.
+    /// past the count the open answers with, so a [`Self::wait_run`] waits for it.
     fn reopen(
         &mut self,
         document: Option<&Path>,
@@ -206,8 +206,8 @@ impl Driver {
         step: &str,
     ) -> Result<(), DriverError> {
         match self.backend.open(document.map(Path::to_path_buf)) {
-            Ok(counts) => {
-                self.runs = RunWatch::new(counts);
+            Ok(runs_asked) => {
+                self.runs_waited = runs_asked;
                 self.copied.extend(copied);
                 for folder in mem::take(&mut self.copied) {
                     // An open in place may name the document of the open copy.
@@ -242,11 +242,6 @@ impl Driver {
     pub fn act(&mut self, actions: &[Action]) -> Result<ActReport, ActFailure> {
         let failed = |ran| move |error| ActFailure { ran, error };
         self.backend.running().map_err(failed(0))?;
-        let counts = self
-            .backend
-            .read(|app, _| RunCounts::of(app))
-            .map_err(failed(0))?;
-        self.runs.note(counts);
         let played = actions
             .iter()
             .enumerate()
@@ -314,13 +309,10 @@ impl Driver {
         Ok(shot)
     }
 
-    /// Wait until the run the last `act` or open that asked for one asked for has ended and the
-    /// editor settles, its previews landed: at once for a run that ended already, and
-    /// [`DriverError::NoRun`] with none asked for since the last wait that saw one end. It ends
-    /// within about a tenth of a second of `given_up` answering that the caller no longer waits.
-    ///
-    /// In On Change an edit cancels a run and asks for another, and a frame between the two reads
-    /// as ended, so a wait can return one run early.
+    /// Wait until each run asked for since the last open is over and the editor settles, its previews
+    /// landed: at once for runs that ended already, and [`DriverError::NoRun`] with none asked for
+    /// since the last wait that saw them over. It ends within about a tenth of a second of
+    /// `given_up` answering that the caller no longer waits.
     pub fn wait_run(
         &mut self,
         timeout: Duration,
@@ -329,20 +321,20 @@ impl Driver {
         self.backend.running()?;
         let start = Instant::now();
         self.backend.settle("the run")?;
-        self.runs
-            .note(self.backend.read(|app, _| RunCounts::of(app))?);
-        let Some(before) = self.runs.awaited() else {
+        if self.backend.read(|app, _| app.runs_asked())? == self.runs_waited {
             return Err(DriverError::NoRun);
-        };
+        }
         loop {
             if given_up() {
                 return Err(DriverError::GivenUp);
             }
-            let ended = self
+            let over = self
                 .backend
-                .read(move |app, _| app.run_state().ended_since(before))?;
-            if ended && !self.backend.wake_pending() {
-                self.runs.finish();
+                .read(|app, _| app.runs_are_over().then(|| app.runs_asked()))?;
+            if let Some(runs_asked) = over
+                && !self.backend.wake_pending()
+            {
+                self.runs_waited = runs_asked;
                 return Ok(());
             }
             let left = timeout.saturating_sub(start.elapsed());

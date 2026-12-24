@@ -208,10 +208,8 @@ pub(crate) struct RunState {
     previews: PreviewStore,
     compiled: Option<Arc<CompiledGraph>>,
     activity: WorkerActivity,
-    /// The runs the worker reported ended, completed or failed. Only grows, so a reader that noted
-    /// it before asking for a run knows when one ended after. The worker merges one batch's run
-    /// commands into one run, so this counts runs, not requests.
-    runs_ended: u64,
+    /// The runs asked for that are over, as [`RuntimeHost::runs_asked`] counts them.
+    runs_over: u64,
     reports: VecDeque<WorkerReport>,
     /// RAM held by the worker's runtime cache, as of the last report that measured it: a completed
     /// run, or an install, the only measurement a program with nothing to run produces. Eviction
@@ -237,7 +235,7 @@ impl RunState {
             previews: PreviewStore::new(wake),
             compiled: None,
             activity: WorkerActivity::default(),
-            runs_ended: 0,
+            runs_over: 0,
             reports: VecDeque::new(),
             cache_ram_bytes: 0,
             published: HashMap::new(),
@@ -261,15 +259,8 @@ impl RunState {
         self.activity
     }
 
-    pub(crate) const fn runs_ended(&self) -> u64 {
-        self.runs_ended
-    }
-
-    /// Whether a run asked for after [`Self::runs_ended`] read `runs_before` has ended, and none
-    /// runs now. The count tells, not the activity alone: a run the worker has not taken yet reads
-    /// as no run executing.
-    pub(crate) const fn ended_since(&self, runs_before: u64) -> bool {
-        self.runs_ended > runs_before && !self.activity.is_executing()
+    pub(crate) const fn runs_over(&self) -> u64 {
+        self.runs_over
     }
 
     pub(crate) const fn cache_ram_bytes(&self) -> usize {
@@ -289,7 +280,7 @@ impl RunState {
     pub(crate) fn sync(&mut self, feed: RunFeed<'_>, ui: &Ui, document: &Document) {
         let RunFeed { runtime, status } = feed;
         let mut reports = mem::take(&mut self.reports);
-        self.runs_ended += runtime.drain(&mut reports, &mut self.published);
+        runtime.drain(&mut reports, &mut self.published);
         self.apply_reports(&mut reports, status);
         self.reports = reports;
         self.queue_published(document);
@@ -340,17 +331,16 @@ impl RunState {
             }
             WorkerReport::Error(error) => {
                 if matches!(&error, WorkerError::Exec { .. }) {
-                    self.runs_ended += 1;
                     self.clear();
                 }
                 status.park_error(StatusFamily::Run, ErrorChain::new(&error).to_string());
             }
             WorkerReport::Activity(activity) => self.activity = activity,
+            WorkerReport::Fence(runs_over) => self.runs_over = runs_over,
             WorkerReport::Progress { program_id, phase } => self.apply_progress(program_id, phase),
             WorkerReport::Completed(summary) => {
                 status.succeeded(StatusFamily::Run);
                 self.activity = summary.activity;
-                self.runs_ended += 1;
                 self.replace_results(&summary);
             }
         }

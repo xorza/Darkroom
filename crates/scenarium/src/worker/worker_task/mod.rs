@@ -240,6 +240,9 @@ impl WorkerTask {
             self.report_idle();
         }
 
+        if let Some(fence) = self.intent.fence.take() {
+            self.reports.publish(WorkerReport::Fence(fence));
+        }
         #[cfg(test)]
         for reply in self.intent.syncs.drain(..) {
             reply.send(()).ok();

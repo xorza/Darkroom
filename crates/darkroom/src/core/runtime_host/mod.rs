@@ -371,14 +371,19 @@ impl RuntimeHost {
         self.dispatch(WorkerBridge::stop_event_loop);
     }
 
+    /// How many runs were asked for; [`WorkerReport::Fence`] answers with this count once the last
+    /// of them is over.
     pub(crate) const fn runs_asked(&self) -> u64 {
         self.runs_asked
     }
 
-    /// [`Self::dispatch`] of `commands` that ask for a run.
+    /// [`Self::dispatch`] of `commands` that ask for a run, and of a fence that numbers the ask.
     fn ask_run(&mut self, commands: impl FnOnce(&WorkerBridge) -> Result<(), WorkerExited>) {
         self.runs_asked += 1;
-        self.dispatch(commands);
+        self.dispatch(|worker| {
+            commands(worker)?;
+            worker.fence(self.runs_asked)
+        });
     }
 
     /// Send a batch of worker commands. A send only fails once the worker task is gone, and the
@@ -394,15 +399,14 @@ impl RuntimeHost {
 
     /// Take the values previews published into `published`, then every report posted before them
     /// into the empty `reports`: a value's `Installed` is always among the reports taken with it or
-    /// before, so no value is read ahead of the program that made it. Returns the count of runs
-    /// that ended in a result a later one superseded ([`WorkerBridge::drain`]).
+    /// before, so no value is read ahead of the program that made it.
     pub(crate) fn drain(
         &self,
         reports: &mut VecDeque<WorkerReport>,
         published: &mut HashMap<ProgramId, DynamicValue>,
-    ) -> u64 {
+    ) {
         self.library.previews.drain_into(published);
-        self.worker.drain(reports)
+        self.worker.drain(reports);
     }
 }
 
