@@ -18,7 +18,8 @@ use crate::image::error::FrameDescError;
 use crate::memory::footprint::Footprint;
 use crate::memory::run_plan::MAX_STAGES;
 use crate::memory::stage::{Stage, Units};
-use crate::registration::resample::{WarpScratch, WarpSizes};
+use crate::registration::resample::WarpScratch;
+use crate::registration::resample::warp_extent::WarpSizes;
 use crate::star_detection::resources::DetectionResources;
 
 /// What a run of lights holds: how many there are, each one's demosaiced dimensions, the size of

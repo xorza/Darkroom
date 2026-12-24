@@ -14,7 +14,8 @@ use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::ingest::file_set::FilesPeek;
 use crate::memory::footprint::Footprint;
 use crate::memory::stage::{Stage, Units};
-use crate::registration::resample::{WarpScratch, WarpSizes};
+use crate::registration::resample::WarpScratch;
+use crate::registration::resample::warp_extent::WarpSizes;
 
 /// What a drizzle run of `frame_count` frames holds, which decides the tier it keeps them in: each
 /// frame warped for the registered stack, and beside it as it came, for its drizzle.

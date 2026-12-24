@@ -6,7 +6,7 @@ use glam::{DVec2, I64Vec2};
 
 use crate::math::dmat3::DMat3;
 use crate::registration::resample::source_pos::SourcePos;
-use crate::registration::resample::{WarpExtent, WarpSizes};
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::transform::TransformType;
 use crate::registration::warp_transform::WarpTransform;
 use crate::registration::warp_transform::inverse_warp::InverseWarp;

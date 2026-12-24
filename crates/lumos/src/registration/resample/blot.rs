@@ -9,11 +9,12 @@ use glam::DVec2;
 
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
+use crate::registration::resample::RowScratch;
 use crate::registration::resample::flagged_sources::{FlagScratch, FlaggedSources};
 use crate::registration::resample::frame_sampler::{FrameSampler, RowOutput, SampleMethod};
 use crate::registration::resample::source_pos::SourcePos;
 use crate::registration::resample::warp_config::WarpConfig;
-use crate::registration::resample::{RowScratch, WarpExtent, WarpSizes};
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::registration::warp_transform::inverse_warp::InverseWarp;
@@ -210,8 +211,9 @@ mod tests {
     use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosOrder};
     use crate::registration::distortion::sip::SipPolynomial;
     use crate::registration::distortion::sip::sip_order::SipOrder;
+    use crate::registration::resample::WarpScratch;
     use crate::registration::resample::blot::{Blot, BlotRows, BlotScratch};
-    use crate::registration::resample::{WarpScratch, WarpSizes};
+    use crate::registration::resample::warp_extent::WarpSizes;
     use crate::registration::transform::Transform;
     use crate::registration::warp_transform::WarpTransform;
 

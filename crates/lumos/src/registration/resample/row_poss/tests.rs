@@ -3,7 +3,7 @@ use glam::{DVec2, IVec2};
 use crate::internals::synthetic::distortion::RadialField;
 use crate::registration::resample::row_poss::RowPoss;
 use crate::registration::resample::source_pos::SourcePos;
-use crate::registration::resample::{WarpExtent, WarpSizes};
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;

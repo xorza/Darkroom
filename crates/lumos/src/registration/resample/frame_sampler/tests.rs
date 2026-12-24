@@ -19,9 +19,9 @@ use crate::registration::resample::frame_sampler::{
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
 use crate::registration::resample::tap_window::SourcePlane;
 use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::resample::warp_kernel::internals::bicubic_kernel;
 use crate::registration::resample::warp_kernel::{Filter, WarpKernel};
-use crate::registration::resample::{WarpExtent, WarpSizes};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use common::USize2;

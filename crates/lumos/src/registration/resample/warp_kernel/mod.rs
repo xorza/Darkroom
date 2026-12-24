@@ -8,7 +8,7 @@ use crate::math::grid;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosLut, LanczosOrder};
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
 use crate::registration::resample::warp_config::InterpolationMethod;
-use crate::registration::resample::{WarpExtent, WarpSizes};
+use crate::registration::resample::warp_extent::{WarpExtent, WarpSizes};
 use crate::registration::transform::TransformType;
 use crate::registration::transform::local_geometry::LocalGeometry;
 use crate::registration::warp_transform::WarpTransform;

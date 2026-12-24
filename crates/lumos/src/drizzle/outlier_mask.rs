@@ -17,8 +17,8 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
 use crate::image::linear_image::LinearImage;
 use crate::noise::ccd_noise::CcdNoise;
-use crate::registration::resample::WarpSizes;
 use crate::registration::resample::blot::{Blot, BlotRows, BlotScratch};
+use crate::registration::resample::warp_extent::WarpSizes;
 use crate::scratch_pool::ScratchPool;
 
 /// Rows a worker reads off the stack at once, with one more above and below for the steps to the

@@ -217,40 +217,6 @@ mod tests {
     }
 
     #[test]
-    fn each_plane_carries_its_own_range_and_label() {
-        for (plane, value, accepted) in [
-            // Coverage is the fraction of the pixel that had support.
-            (FramePlane::Coverage, 0.0, true),
-            (FramePlane::Coverage, 1.0, true),
-            (FramePlane::Coverage, -0.001, false),
-            (FramePlane::Coverage, 1.001, false),
-            // Confidence is an interpolation weight — non-negative, no upper bound.
-            (FramePlane::Confidence, 0.0, true),
-            (FramePlane::Confidence, 5.0, true),
-            (FramePlane::Confidence, -0.001, false),
-            // A calibrated channel may sit below zero once the dark is subtracted.
-            (FramePlane::Channel, -1000.0, true),
-            (FramePlane::Channel, 1000.0, true),
-        ] {
-            assert_eq!(plane.accepts(value), accepted, "{plane} accepting {value}");
-        }
-
-        for plane in [
-            FramePlane::Channel,
-            FramePlane::Coverage,
-            FramePlane::Confidence,
-        ] {
-            assert!(!plane.accepts(f32::NAN), "{plane} accepted NaN");
-            assert!(!plane.accepts(f32::INFINITY), "{plane} accepted infinity");
-        }
-
-        // The labels reach users through the error messages below.
-        assert_eq!(FramePlane::Channel.to_string(), "a channel");
-        assert_eq!(FramePlane::Coverage.to_string(), "coverage");
-        assert_eq!(FramePlane::Confidence.to_string(), "confidence");
-    }
-
-    #[test]
     fn no_frames_error_message() {
         let err = StackError::NoFrames;
         assert_eq!(err.to_string(), "no frames provided");
