@@ -62,6 +62,7 @@ fn a_definition_comes_and_goes_with_its_side_unless_placed() {
             id,
             compound: compound.clone(),
             side: side.clone(),
+            library: None,
             type_names: TypeNames::default(),
         })),
     )

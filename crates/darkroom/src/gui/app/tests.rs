@@ -1304,6 +1304,8 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     use palantir::Harness;
     use scenarium::{DataType, GraphSet, InputDecl, InputPort, Numbered, PortId, Ports};
 
+    use crate::core::document::sync_state::Synced;
+
     let dir = TempDir::new("darkroom-follow-on-open");
     let folder = dir.join("library");
     fs::create_dir(&folder).unwrap();
@@ -1340,7 +1342,11 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
         insert_compound(&mut document, compound, held.clone());
         let synced = digest(&document.graphs);
         let side = document.sides.get_mut(&compound).unwrap();
-        (side.synced, side.follows) = (Some(synced), true);
+        side.follows = true;
+        side.synced = Some(Synced {
+            library: synced,
+            local: synced,
+        });
         let node = document.graphs.main_mut().add(Node::instance(compound));
         document
             .main_view

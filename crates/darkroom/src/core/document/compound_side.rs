@@ -12,10 +12,11 @@
 //!   travels with the copy. No password: a document must hold the plain graph for any build to
 //!   run it, so a password would guard nothing.
 
-use scenarium::{CompoundDigest, Graph as CoreGraph, InstancePath};
+use scenarium::{Graph as CoreGraph, InstancePath};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::graph_view::GraphView;
+use crate::core::document::sync_state::Synced;
 
 /// What the editor keeps beside one compound: its view, the instance its pane shows it through,
 /// and its place in the library. Kept in the document beside the scenarium compound, as the view
@@ -29,10 +30,8 @@ pub(crate) struct CompoundSide {
     pub(crate) through: Option<InstancePath>,
     /// Whether the library lists this compound when the document is in the library folder.
     pub(crate) shared: bool,
-    /// The digest this copy last shared with the library, by a place, an update or a publish;
-    /// `None` for a compound made here. Read against the two current digests, it tells in sync,
-    /// update available, changed here and changed in both apart.
-    pub(crate) synced: Option<CompoundDigest>,
+    /// What this copy last shared with the library; `None` for a compound made here.
+    pub(crate) synced: Option<Synced>,
     pub(crate) follows: bool,
     pub(crate) locked: bool,
 }
@@ -41,7 +40,7 @@ pub(crate) struct CompoundSide {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SideMarks {
     pub(crate) shared: bool,
-    pub(crate) synced: Option<CompoundDigest>,
+    pub(crate) synced: Option<Synced>,
     pub(crate) follows: bool,
     pub(crate) locked: bool,
 }

@@ -15,7 +15,7 @@ use scenarium::{
 };
 
 use crate::core::document::Document;
-use crate::core::edit::bring_in::bring_in;
+use crate::core::edit::bring_in::Entered;
 use crate::core::edit::compound_intent::NewCompound;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::shared_library::{LibraryEntry, SharedLibrary};
@@ -125,12 +125,9 @@ impl<'a> PaletteEntry<'a> {
             PaletteEntry::Compound { id, .. } => alone(Node::instance(id)),
             PaletteEntry::Inputs => alone(Node::from(Boundary::Inputs)),
             PaletteEntry::Library { entry, shared } => {
-                let brought = bring_in(
-                    document,
-                    library,
-                    shared.carried(entry),
-                    shared.manifest(entry),
-                );
+                let entered =
+                    Entered::parse(shared.carried(entry), library, shared.manifest(entry));
+                let brought = entered.bring_into(document, [entry.id]);
                 let node = Node::instance(brought.id(entry.id));
                 Placed {
                     compounds: brought.compounds,

@@ -9,7 +9,7 @@
 //!   hold kept as a ghost node. Refused: queueing it unchecked, which turns another build's clip
 //!   into a crash; dropping the parts that do not fit, which pastes a graph its author never
 //!   wired.
-//! - **A pasted compound comes in by [`bring_in`]'s rules**: one equal to the definition the
+//! - **A pasted compound comes in by [`Entered`]'s rules**: one equal to the definition the
 //!   document holds under its id is that definition, and one that differs comes in under a fresh
 //!   id. Cost: a clip holds a constant's path as the document does.
 
@@ -27,7 +27,7 @@ use crate::core::clip::error::PasteError;
 use crate::core::document::Document;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::bring_in::{Carried, bring_in};
+use crate::core::edit::bring_in::{Carried, Entered};
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::fragment::Fragment;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
@@ -120,17 +120,23 @@ impl Clip {
         text
     }
 
-    /// The clip `text` holds, or `None` for text that is no clip.
+    /// The clip `text` holds, or `None` for text that is no clip, as one that names two compounds
+    /// alike or gives one no id.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
         }
         let body = text.strip_prefix(HEADER)?.strip_prefix('\n')?;
-        SerdeFormat::Ron.deserialize(body.as_bytes()).ok()
+        let clip: Self = SerdeFormat::Ron.deserialize(body.as_bytes()).ok()?;
+        let mut ids = BTreeSet::new();
+        clip.compounds
+            .iter()
+            .all(|compound| !compound.id.is_nil() && ids.insert(compound.id))
+            .then_some(clip)
     }
 
     /// Plan pasting this clip into `graph`, its nodes `offset` from where they were copied, under
-    /// fresh ids. Each compound it carries comes in by [`bring_in`]'s rules. A clip that does not
+    /// fresh ids. Each compound it carries comes in by [`Entered`]'s rules. A clip that does not
     /// fit the document is refused here, on a copy of the document: an edit the gate takes as
     /// malformed is the clip's fault, not a widget's bug, which panics. A copy per paste, a
     /// click's cost.
@@ -152,11 +158,12 @@ impl Clip {
                 id: clip.id,
                 compound: clip.compound,
                 view: clip.view,
-                synced: None,
+                library: None,
                 locked: false,
             })
             .collect();
-        let brought = bring_in(document, library, carried, &manifest);
+        let brought =
+            Entered::parse(carried, library, &manifest).bring_into(document, fragment.placed());
         fragment.repoint(|id| brought.id(id));
         let fragment = fragment.remap(|| NodeId::unique().as_u128());
         let mut plan = Plan::default();

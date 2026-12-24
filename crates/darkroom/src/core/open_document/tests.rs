@@ -874,7 +874,7 @@ fn the_sample_project_opens_clean() {
     // digest reads is saved into the sample with it.
     for (&id, side) in &open.document.sides {
         if let Some(synced) = side.synced {
-            assert_eq!(open.document.graphs.digest(id), synced, "{id:?}");
+            assert_eq!(open.document.graphs.digest(id), synced.local, "{id:?}");
         }
     }
     let mut paths = Vec::new();

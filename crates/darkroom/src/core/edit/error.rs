@@ -31,6 +31,9 @@ pub(crate) enum EditRefusal {
     /// itself, or one past a bound.
     #[error("the node was not added")]
     Placement(#[source] PlacementRejection),
+    /// An update whose definition the set refuses, as one that would nest past the bound.
+    #[error("the compound was not updated")]
+    Update(#[source] PlacementRejection),
     /// A removal of a compound's `Outputs` node or last `Inputs` node, or a second `Outputs`.
     #[error("a compound keeps one Outputs node and at least one Inputs node")]
     BoundaryNode,

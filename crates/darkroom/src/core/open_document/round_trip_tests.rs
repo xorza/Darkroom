@@ -216,7 +216,7 @@ impl Scene {
             id,
             compound,
             view,
-            synced: None,
+            library: Some(self.document().graphs.digest(id)),
             locked: false,
         };
         CompoundIntent::Update(Box::new(Update {
@@ -376,6 +376,7 @@ fn compound_rows(scene: &Scene) -> Vec<CompoundIntent> {
             id: CompoundId::from_u128(70),
             compound: new,
             side,
+            library: Some(document.graphs.digest(HELD)),
             type_names: TypeNames::default(),
         })),
         CompoundIntent::Remove { id: UNUSED },
@@ -394,7 +395,7 @@ fn compound_rows(scene: &Scene) -> Vec<CompoundIntent> {
         scene.update(),
         CompoundIntent::Synced {
             id: HELD,
-            digest: document.graphs.digest(HELD),
+            library: document.graphs.digest(HELD),
         },
         CompoundIntent::SetFollows {
             id: HELD,

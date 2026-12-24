@@ -1363,6 +1363,9 @@ fn a_ghost_node_of_a_missing_func_stays_one_until_the_library_holds_it() {
 /// inner node, a changed placed compound, or a ghost it keeps, changes it.
 #[test]
 fn a_digest_names_the_definition_and_not_its_ids() {
+    use crate::decl::ports::EventDecl;
+    use crate::graph::interface::EventPorts;
+
     let library = library();
     // A definition whose nodes, the boundary nodes among them, go in under fixed ids in `order`.
     let definition = |name: &str, order: &[(u128, Node)]| {
@@ -1427,6 +1430,36 @@ fn a_digest_names_the_definition_and_not_its_ids() {
         one.digest(s(1)),
         "a placed compound's change reaches the one that places it"
     );
+
+    // Its events and its trigger are its interface, as its ports are.
+    let evented = |events: &[&str], trigger: Option<&str>| {
+        let events = events
+            .iter()
+            .map(|name| Numbered::new(PortId::new(1), EventDecl::new(*name)))
+            .collect();
+        let interface = Interface::default()
+            .with_event_ports(EventPorts {
+                events,
+                trigger: trigger.map(EventDecl::new),
+            })
+            .unwrap();
+        let mut held = definition("evented", &[(1, Node::from(Boundary::Inputs))]);
+        held.decl.interface = interface;
+        let mut set = GraphSet::default();
+        set.insert_compound(s(1), held);
+        set.digest(s(1))
+    };
+    let digests = [
+        evented(&[], None),
+        evented(&["done"], None),
+        evented(&["ready"], None),
+        evented(&[], Some("go")),
+        evented(&[], Some("start")),
+    ];
+    assert_eq!(evented(&[], None), digests[0]);
+    for (at, digest) in digests.iter().enumerate() {
+        assert!(!digests[..at].contains(digest), "{at}");
+    }
 
     // What a graph keeps is part of its definition: a ghost node and a ghost on an input each
     // change the digest.

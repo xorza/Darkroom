@@ -26,8 +26,8 @@
 //!   Simulink's Restore Link and Push Link ([disable or break
 //!   links](https://www.mathworks.com/help/simulink/ug/disable-links-to-library-blocks.html)) and
 //!   Houdini's Match Current Definition and Save Node Type.
-//! - **A copy remembers the digest it last shared with the library** ([`SyncState`]). Refused:
-//!   version numbers, which order two copies and say nothing of a third made beside them.
+//! - **A copy tells an update from an edit of its own** by the digests of its last share
+//!   ([`SyncState`]).
 
 pub(crate) mod scanner;
 
@@ -40,6 +40,7 @@ use thiserror::Error;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
+use crate::core::document::sync_state::{SyncState, Synced};
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::compound_intent::Update;
 use crate::core::io::document;
@@ -265,7 +266,7 @@ impl SharedLibrary {
                     id,
                     compound,
                     view,
-                    synced: Some(document.graphs.digest(id)),
+                    library: Some(document.graphs.digest(id)),
                     locked: side.is_some_and(|side| side.locked),
                 }
             })
@@ -292,9 +293,13 @@ pub(crate) fn published(
             .compound(placed)
             .expect("a placed compound is held")
             .into();
+        let digest = document.graphs.digest(placed);
         let side = CompoundSide {
             through: None,
-            synced: Some(document.graphs.digest(placed)),
+            synced: Some(Synced {
+                library: digest,
+                local: digest,
+            }),
             shared: placed == id || file.sides.get(&placed).is_some_and(|held| held.shared),
             ..document.sides[&placed].clone()
         };
@@ -305,49 +310,6 @@ pub(crate) fn published(
         tracing::info!(target: "darkroom::library", "publishing: {repair}");
     }
     file
-}
-
-/// Where a copy of a library compound stands against the library, read off three digests: the
-/// one it last shared, its own and the library's. A two-way comparison cannot tell changed in
-/// both from either other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SyncState {
-    InSync,
-    /// The library changed since the copy last shared with it; the copy did not.
-    UpdateAvailable,
-    /// The copy changed since; the library did not.
-    ChangedHere,
-    ChangedInBoth,
-}
-
-impl SyncState {
-    /// Where a copy whose own digest is `local`, which last shared `synced` with a library
-    /// holding `library`, stands: in sync when the two definitions are equal, whatever the last
-    /// share. A copy that never shared, `synced` none, and differs reads changed in both.
-    pub(crate) fn of(
-        synced: Option<CompoundDigest>,
-        local: CompoundDigest,
-        library: CompoundDigest,
-    ) -> Self {
-        if local == library {
-            return Self::InSync;
-        }
-        match (synced == Some(local), synced == Some(library)) {
-            (true, _) => Self::UpdateAvailable,
-            (false, true) => Self::ChangedHere,
-            (false, false) => Self::ChangedInBoth,
-        }
-    }
-
-    /// The words the pane header shows it as.
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::InSync => "in sync with the library",
-            Self::UpdateAvailable => "update available",
-            Self::ChangedHere => "changed here",
-            Self::ChangedInBoth => "changed here and in the library",
-        }
-    }
 }
 
 #[cfg(test)]

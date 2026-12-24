@@ -230,6 +230,29 @@ fn a_clip_naming_a_func_this_library_lacks() {
         .expect("the paste leaves a valid document");
 }
 
+/// Text whose compounds repeat an id, or whose one has none, is no clip.
+#[test]
+fn a_clip_names_each_compound_once() {
+    let mut fixture = DocumentFixture::default();
+    let id = CompoundId::from_u128(1);
+    insert_compound(
+        &mut fixture.document,
+        id,
+        Compound::new("inner", Interface::default()),
+    );
+    let instance = fixture.add_instance(id);
+    let DocumentFixture { document, library } = fixture;
+    let selection = BTreeSet::from([ItemId::Node(instance)]);
+    let clip = || Clip::copy(&document, GraphId::Main, &library, &selection).unwrap();
+    assert!(Clip::parse(&clip().to_text()).is_some());
+    let mut twice = clip();
+    twice.compounds.extend(clip().compounds);
+    assert!(Clip::parse(&twice.to_text()).is_none());
+    let mut nil = clip();
+    nil.compounds[0].id = CompoundId::from_u128(0);
+    assert!(Clip::parse(&nil.to_text()).is_none());
+}
+
 /// A clip carries the ghosts between the nodes it holds, a wire and a subscription, and the text
 /// gives both back.
 #[test]

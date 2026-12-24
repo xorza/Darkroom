@@ -1,6 +1,7 @@
 //! [`GraphView`]: how the editor places, stacks and frames the graph.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use glam::Vec2;
 use scenarium::{Graph as CoreGraph, NodeId};
@@ -8,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::error::GraphViewValidationError;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::load_report::ViewRepair;
 use crate::core::document::route::Route;
-use crate::core::document::tie::{Tie, TieId};
+use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::WireKey;
 
@@ -110,6 +112,98 @@ impl GraphView {
             Some((top_z, top_id)) if (top_z, top_id) > (own, node_id) => top_z.saturating_add(1),
             _ => own,
         })
+    }
+
+    /// Make this view one of `held`, handing `push` each change: reset a bad viewport, drop stale
+    /// placements, reset non-finite positions, place unplaced nodes at the origin, repair the ties,
+    /// and drop stale selection entries. Afterwards [`Self::validate`] holds.
+    pub(crate) fn repair(&mut self, held: &CoreGraph, push: &mut impl FnMut(ViewRepair)) {
+        if !self.viewport.is_valid() {
+            self.viewport = Viewport::default();
+            push(ViewRepair::ViewportReset);
+        }
+        let placements = &mut self.node_placements;
+        placements.retain(|&node_id, _| {
+            let kept = held.holds(node_id);
+            if !kept {
+                push(ViewRepair::PlacementDropped { node_id });
+            }
+            kept
+        });
+        for (&node_id, placement) in placements.iter_mut() {
+            if !placement.pos.is_finite() {
+                placement.pos = Vec2::ZERO;
+                push(ViewRepair::PosReset { node_id });
+            }
+        }
+        let mut unplaced: Vec<NodeId> = held
+            .iter()
+            .map(|node| node.node_id)
+            .chain(held.ghost_nodes().map(|(node_id, _)| node_id))
+            .filter(|node_id| !placements.contains_key(node_id))
+            .collect();
+        unplaced.sort_unstable();
+        for node_id in unplaced {
+            placements.insert(node_id, NodePlacement::default());
+            push(ViewRepair::Placed { node_id });
+        }
+        self.repair_ties(held, push);
+        let mut selected = mem::take(&mut self.selected);
+        selected.retain(|&item| {
+            let kept = self.holds(item);
+            if !kept {
+                push(ViewRepair::SelectionDropped { item });
+            }
+            kept
+        });
+        self.selected = selected;
+    }
+
+    /// Drop each route to a wire the graph does not hold, each step to no tie or repeated, and each
+    /// empty route; then drop each tie no route names, reset non-finite ties to the origin, and
+    /// free each pinned angle outside `[0, 360)`.
+    fn repair_ties(&mut self, held: &CoreGraph, push: &mut impl FnMut(ViewRepair)) {
+        let Self { ties, routes, .. } = self;
+        routes.retain(|&wire, route| {
+            if !wire.is_held_by(held) {
+                push(ViewRepair::RouteDropped { wire });
+                return false;
+            }
+            let mut steps: Vec<TieId> = Vec::with_capacity(route.iter().len());
+            for &tie in route.iter() {
+                if !ties.contains_key(&tie) {
+                    push(ViewRepair::RouteStepDropped { wire, tie });
+                } else if steps.contains(&tie) {
+                    push(ViewRepair::RouteStepRepeated { wire, tie });
+                } else {
+                    steps.push(tie);
+                }
+            }
+            if steps.is_empty() {
+                push(ViewRepair::EmptyRouteDropped { wire });
+                return false;
+            }
+            if steps.len() != route.iter().len() {
+                *route = Route::new(steps);
+            }
+            true
+        });
+        let routed: BTreeSet<TieId> = routes.values().flatten().copied().collect();
+        ties.retain(|&tie, placed| {
+            if !routed.contains(&tie) {
+                push(ViewRepair::TieDropped { tie });
+                return false;
+            }
+            if !placed.pos.is_finite() {
+                placed.pos = Vec2::ZERO;
+                push(ViewRepair::TiePosReset { tie });
+            }
+            if !placed.angle.is_valid() {
+                placed.angle = TieAngle::Auto;
+                push(ViewRepair::TieAngleFreed { tie });
+            }
+            true
+        });
     }
 
     pub(super) fn validate(&self, graph: &CoreGraph) -> Result<(), GraphViewValidationError> {

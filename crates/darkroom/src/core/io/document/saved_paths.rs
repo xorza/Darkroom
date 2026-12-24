@@ -3,7 +3,6 @@
 //! moves or is copied whole and its files go with it. `crates/darkroom/AGENTS.md`, "Paths in a
 //! document", holds the decisions.
 
-use std::borrow::Cow;
 use std::path::{self, Component, Path, PathBuf};
 
 use scenarium::PathForm;
@@ -21,16 +20,12 @@ pub(crate) enum SavedPaths {
 }
 
 impl SavedPaths {
-    /// `document` as a save to `path` writes it: borrowed when no path changes.
-    pub(super) fn of<'a>(self, document: &'a Document, path: &Path) -> Cow<'a, Document> {
-        let folder = folder(path);
-        let relative = |value: &str| relative_to(value, &folder);
-        if self == Self::Absolute || !any_path(document, relative) {
-            return Cow::Borrowed(document);
+    /// Turn the paths of `document` into those a save to `path` writes.
+    pub(super) fn apply(self, document: &mut Document, path: &Path) {
+        if self == Self::Relative {
+            let folder = folder(path);
+            document.map_paths(|value| relative_to(value, &folder));
         }
-        let mut saved = document.clone();
-        saved.map_paths(relative);
-        Cow::Owned(saved)
     }
 }
 

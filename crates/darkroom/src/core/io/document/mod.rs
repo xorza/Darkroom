@@ -103,11 +103,13 @@ pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
         archive,
         stamp,
     } = decode(path)?;
+    let untouched = document.untouched();
     let refused = match archive {
         Some(mut archive) => resources::unpack(&mut archive, path, &mut document),
         None => Vec::new(),
     };
     saved_paths::resolve(&mut document, path)?;
+    document.settle(&untouched);
     Ok(Loaded {
         document,
         manifest,
@@ -294,7 +296,7 @@ fn write(
     );
 
     let Bundle {
-        document: bundled,
+        document: mut saved,
         files,
         missing,
     } = match format {
@@ -310,9 +312,11 @@ fn write(
             });
         }
     };
+    paths.apply(&mut saved, path);
+    saved.settle(&document.untouched());
     let encoded = encode_text(
         &FileRef {
-            document: paths.of(&bundled, path).as_ref(),
+            document: &saved,
             manifest,
         },
         path,

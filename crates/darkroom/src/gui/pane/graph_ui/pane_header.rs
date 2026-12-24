@@ -37,6 +37,7 @@ use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
+use crate::core::document::sync_state::SyncState;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::compound_intent::CompoundIntent;
@@ -44,7 +45,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::run_mode::RunMode;
-use crate::core::shared_library::{LibraryEntry, SyncState};
+use crate::core::shared_library::LibraryEntry;
 use crate::gui::command::Command;
 use crate::gui::command::menu::{self, RUN_MENU, Unavailable, ZOOM_MENU};
 use crate::gui::frame::app_command::AppCommand;
@@ -320,11 +321,17 @@ impl PaneHeader {
                 // A copy that starts to follow comes to the library's definition with it, as one
                 // edit: the next scan alone would bring it there, and none may come.
                 let mut plan = Plan::default();
-                if !follows
-                    && sync == Some(SyncState::UpdateAvailable)
-                    && let Some(entry) = entry
-                {
-                    plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
+                if !follows && let Some(entry) = entry {
+                    plan.compound(if sync == Some(SyncState::UpdateAvailable) {
+                        CompoundIntent::Update(Box::new(shared.update(entry)))
+                    } else {
+                        // Level by equality alone, as a copy pasted from another document, it would
+                        // read changed in both at the library's next change.
+                        CompoundIntent::Synced {
+                            id: compound,
+                            library: entry.digest,
+                        }
+                    });
                 }
                 plan.compound(CompoundIntent::SetFollows {
                     id: compound,
@@ -622,6 +629,7 @@ mod tests {
 
     use crate::core::document::Document;
     use crate::core::document::internals::{DocumentFixture, insert_compound};
+    use crate::core::document::sync_state::Synced;
     use crate::gui::pane::graph_ui::pane_header::{Crumb, CrumbTarget, for_each_crumb};
     use crate::gui::theme::Theme;
 
@@ -926,8 +934,21 @@ mod tests {
         );
         assert!(chip(&h, "update").is_none(), "in sync");
         assert!(chip(&h, "publish").is_none(), "in sync");
+        // Level by equality alone, as a pasted copy is, it starts to follow from the library's
+        // definition of now, so the library's next change is an update to it.
+        let digest = document.graphs.digest(compound);
+        let sides = &mut h.session.open.document_mut().sides;
+        sides.get_mut(&compound).unwrap().synced = None;
         press(&mut h, "follow");
-        assert!(h.session.open.document().sides[&compound].follows);
+        let side = &h.session.open.document().sides[&compound];
+        assert!(side.follows);
+        assert_eq!(
+            side.synced,
+            Some(Synced {
+                library: digest,
+                local: digest,
+            })
+        );
 
         // The library moves on, so Follow brings its definition with it, one entry to undo.
         press(&mut h, "follow");

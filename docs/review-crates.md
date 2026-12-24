@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 15 batches, 220 items
+- [Part 2: Plan](#part-2-plan): 15 batches, 215 items
 
 # Part 1: Proposal
 
@@ -1979,7 +1979,6 @@ No migration is written, as `AGENTS.md` says. All of it in one place:
 - **A recovery copy**: a new file, beside the preferences, that no other version has to read (DCO14).
 - **A kept master**: it lies in `masters/` and states its key; those kept beside the frames stay there, no
   longer read (LEN2).
-- **A clip**: its header states the new form (DED6).
 - **A bundled project**: entries carry a ZIP64 record; an older one still opens (DCO15).
 - **lumos's FITS files**: one raise of each format version, so masters, stacks and bundles written before
   are refused with a message and made again (LIO1, LIO4, LIO10, LIO11).
@@ -2013,68 +2012,14 @@ Each item whose shape differs from its target, and why.
   Cancel Run stands beside Run. The job states its count once it knows it, as an export finds its
   entries on the thread, and the bar names the file it is at. Each file's size is read off the
   frame too, so `sources` touches no disk. `FileJobs` owns the one running job, not `App`.
+- **DED6, DCO7.** `Entered::bring_into` takes the compounds the entering nodes will place too, and
+  leaves out a definition that only a held one places: a second place of one whose inner compound
+  the document holds in another form added a copy nothing placed. A clip that names a compound twice
+  or under no id is no clip, where it panicked. A clip's header stays, as its form did not change.
 
 ## Batch 7: Compounds and the shared library
 
 Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/shared_library`, `gui/app`, `gui/command`, `gui/frame`, `gui/pane`, `sample/sample.darkroom`; `scenarium`: `graph`, `library`.
-
-- [ ] **SCG-2, DED9: An Update from the library is not held to the nesting and size bounds, and the next compile panics.** *bug, crash*
-  - **Where:** crates/scenarium/src/graph/graph_set/mod.rs:343-412 (`admit_nodes`), 675-685 (`would_recurse`), 706-722 (`walk`, `shapes`); crates/darkroom/src/core/edit/compound_intent/mod.rs (`Update` arm); crates/darkroom/src/core/edit/error.rs:30; crates/darkroom/src/gui/app/mod.rs:837-860
-  - **Defect:** `admit_nodes` has three production callers (crates/darkroom/src/core/edit/graph_intent/mod.rs:336, 547, 814), none on the Update path. `replace_compound` checks the interface alone, and `Document::validate` has no bound. crates/scenarium/src/exec/compile/mod.rs:211 panics in every build, and release is `panic = "abort"` (Cargo.toml:200).
-    The question comes before any step, so it needs no rollback: `bring_into` only reads the document.
-  - **Who meets it:** any person whose document places a library compound near 8 levels or 2^16 nodes when the library's version grows; for a followed one a landing scan is enough, with no click
-  - **Target:** (Declared in the proposal.)
-    `admit` walks the union of held and incoming ids. A compound's children are those of its incoming graph, else its held one, less `removed`, plus `added` in the edited graph. A closing instance is `Recursive`. It then takes shapes in post order and asks `rejection` of `first`, the main graph, and the compounds in id order. `first` is the edited graph for the two node questions, which keeps today's order, and `Main` for definitions. `would_recurse` goes, as the walk answers it. `validate_with` and `reconcile` keep `walk` and `shapes`.
-    The `Update` arm: parse and bring into (no write); `admit_definitions` with each brought compound and the definition under `id`; on refusal return `EditRefusal::Update` with no step and no learned type name; else land as today.
-    `follow_library` counts the updates that landed, those whose `synced.library` is the entry's digest after the edits, and says "updated" only for a count above 0, so the refusal stays on the status bar.
-    Tests. scenarium: compounds 2..=8 chained, 8 holding a `src`, the main graph placing 2 (8 levels); `admit_definitions` of 8 placing a new 9 that holds a `src` is `Err(TooDeep { graph: Main, levels: 9 })`; with the main graph placing 3, `Ok(())`. A definition that places the compound holding it is `Err(Recursive)`. darkroom: the same as an `Update`: document unchanged, no step, `facts.refused == Some(Update(TooDeep { graph: Main, levels: 9 }))`.
-  - **Needs:** DED6 + DCO7 for `Entered` (or the same order over today's functions)
-
-- [ ] **DED7: A definition from a clip or a library file enters with a view nobody repaired.** *bug, crash*
-  - **Where:** crates/darkroom/src/core/edit/bring_in.rs:59-80; crates/darkroom/src/core/document/mod.rs:595-612, 772-860 (`repair_view`, `repair_ties`); crates/darkroom/src/core/document/graph_view.rs
-  - **Defect:** `Document::reconcile` repairs the graphs, then each view; `bring_in::reconcile` repairs the graphs alone. The set's reconcile can add a boundary node (`add_missing_boundaries`), which no carried view places, move ports by a redirect, and drop impossible ghosts. A scan loads with no reconcile by decision. `OpenDocument::land` checks views in debug only.
-  - **Who meets it:** latent: a hand-edited or damaged library file or clip, or the first func redirect a build ships, which moves a wire off its saved route
-  - **Target:** `repair_view` and `repair_ties` become `impl GraphView { pub(crate) fn repair(&mut self, held: &CoreGraph, push: &mut impl FnMut(ViewRepair)) }` in graph_view.rs, beside `validate`. `Document::reconcile` calls it for each graph, and `Entered::parse` for each definition after the set's reconcile, logging each repair at info as it logs graph repairs. Test: a carried definition whose view lacks one placement and holds a route to a wire its graph lacks enters with that node at `NodePlacement::default()`, no such route, and a document that validates.
-  - **Needs:** one function with DED6 + DCO7
-
-- [ ] **SCG-3: A compound's digest leaves out its events and its trigger.** *bug, wrong behavior*
-  - **Where:** crates/scenarium/src/graph/graph_set/digest.rs:68; crates/darkroom/sample/sample.darkroom:902
-  - **Defect:** `Interface::eq` and `InterfaceRepr` (crates/scenarium/src/graph/interface.rs) hold `ports` and `event_ports`; the digest writes `ports()` alone. `bring_in` and `SharedLibrary::add_file` read the digest as equality too.
-  - **Who meets it:** any person who renames, adds or removes an unwired event or the trigger of a shared compound: the pane says "in sync" and offers no Publish, and followers never get it
-  - **Target:** replace the line by `write(&encode(&compound.decl.interface));`. `Interface` serializes exactly its saved fields, so a field added later is covered without an edit here. Test, in `a_digest_names_the_definition_and_not_its_ids`: five definitions (base, an added event, that event renamed, a trigger, that trigger renamed) give five pairwise different digests; a second base equals the first.
-  - **Saved format:** every `synced` digest changes; the sample's two values are rewritten, or `the_sample_project_opens_clean` fails
-  - **Needs:** land with DED6 + DCO7, one rewrite of the sample
-
-- [ ] **DED6, DCO7: A copy nobody edited reads "changed here", so a follower silently stops following and a second place copies the definition again.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/shared_library/mod.rs:176-222, 268-290; crates/darkroom/src/core/edit/bring_in.rs:35-145; crates/darkroom/src/core/document/compound_side.rs:35, 44; crates/darkroom/src/core/edit/compound_intent/mod.rs (`Synced`, `NewCompound`, `Add`, `Update` arms); crates/darkroom/src/core/document/mod.rs (`reconcile`); crates/darkroom/src/core/io/document/mod.rs (`load`, `write`); crates/darkroom/src/core/io/document/saved_paths.rs:27; crates/darkroom/src/gui/pane/graph_ui/pane_header.rs:153-175, 313-333; crates/darkroom/src/core/clip/mod.rs:150; crates/darkroom/src/gui/pane/graph_ui/gesture/new_node_ui/node_palette.rs:128; crates/darkroom/sample/sample.darkroom:902
-  - **Defect:** `synced` is the library's digest and is compared with the local one, though entry (`strip_output_paths`, `take_path_defaults`, the reconcile's seeding and ghosting) and a reload (`resources::unpack`, `saved_paths::resolve`, `Document::reconcile` seeding a gained port) change bindings, which the digest covers. The header prints only "follows the library" for a follower (`side.follows` branch), so the stop is silent.
-    A pair of digests alone still breaks at the next load, when paths move or a func gained a port. A digest taken with its paths mapped does not cover the seeding, and moves on Save As into another folder.
-    Also, Follow is offered on `InSync`, which holds by equality with `synced: None` (a compound pasted from another document, clip/mod.rs `synced: None`). The next library change then reads `ChangedInBoth`, and that follower never updates either.
-  - **Who meets it:** any person who places a library compound that holds a save path, or follows one that reads a bundled file and reopens a `.darkroomz`, or follows one whose func gained a defaulted input in a later build
-  - **Target:** (Declared in the proposal.)
-    Rules:
-    1. `SyncState::of`: `local == library` is `InSync`. With `None`, `ChangedInBoth`. Else `(local == synced.local, library == synced.library)`: (true, true) `InSync`, (true, false) `UpdateAvailable`, (false, true) `ChangedHere`, (false, false) `ChangedInBoth`.
-    2. **A change of form that is no edit settles the copy.** Three places run `let ids = doc.untouched(); ..change..; doc.settle(&ids)`: `io::document::load` around unpack and resolve; `Document::reconcile` around its whole body; `io::document::write`, where the ids come from the document in memory and the settle runs on the copy it encodes. So a file holds the digest of the form it writes. `SavedPaths::of` becomes `apply(self, document: &mut Document, path: &Path)` on the copy `Bundle` owns (DCO1), which drops a second clone. The library's half stays the digest of the entry as loaded.
-    3. `Add` lands the insertion, then, when `library` is some, a `SetSide` step with `Synced { library, local: document.graphs.digest(id) }`. `Update` ends in the same step. The local digest is always taken from the document, as a nested definition may resolve to a held one of another digest.
-    4. `bring_into` takes the held definition for the incoming one when the held digest equals the entered digest, or when `library` is some and `SyncState::of(held.synced, held digest, library) == InSync`.
-    5. The header's Follow click queues what brings the copy level, then `SetFollows { follows: true }`: `Synced { id, library: entry.digest }` on `InSync`, `Update` on `UpdateAvailable`.
-    6. After a publish the library half is the digest the next scan will read (see DCO6).
-    `node_palette` and `Clip::paste` call `Entered::parse(..).bring_into(document)`; a clip passes `library: None`. `bring_in::reconcile` and the free `bring_in` go.
-    Tests:
-    - the table of `a_copys_standing_reads_off_three_digests` with pairs, plus: pair (L, M) with local M, library L is `InSync`; library L2 is `UpdateAvailable`; local X, library L is `ChangedHere`; local X, library L2 is `ChangedInBoth`; pair (L, M) with local L2 and library L2 is `InSync`.
-    - `Export`, a library compound with a Save input holding a constant and no default: after a place the state is `InSync`; a second place adds no compound (`compounds().len()` stays 1); a follower takes two library changes in a row.
-    - a follower whose definition reads `resources/<d>/f`, saved to `.darkroomz` and reopened: `InSync`, and `follower_updates` names it once the library moves.
-    - a follower saved against func F with input {1}, opened with F {1, 2 default 9}: input 2 holds 9 and the state is still `InSync`.
-    - a pasted copy equal to the library, followed: a library change gives `UpdateAvailable`.
-    - `the_sample_project_opens_clean` compares `synced.local`.
-  - **Saved format:** `synced` in a compound's side goes from `Some("<hex>")` to `Some((library: "<hex>", local: "<hex>"))`; an older file with a synced compound does not load. crates/darkroom/sample/sample.darkroom:902 is rewritten with the digests of SCG-3 in both fields
-  - **Needs:** SCG-3 (one rewrite of the sample's digest), DED7 (same function)
-
-- [ ] **DED10: Make Unique of a followed compound makes a read-only copy that follows nothing.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/edit/make_unique.rs:38-39
-  - **Defect:** the side is cloned whole but for `through`, so `follows`, `shared` and `synced` go under a fresh id no library entry has. `follower_updates` finds no entry, and `read_only` answers `Follows`. The header offers Make Unique wherever a compound has more than one use.
-  - **Who meets it:** any person who gives an instance of a followed compound a copy of its own, in order to edit it
-  - **Target:** `CompoundSide { view: held.view.clone(), through: None, shared: false, synced: None, follows: false, locked: held.locked }`, written out, so a new field asks the question again. The lock travels: its tooltip says "in every copy", and a place keeps it. Test: extend `make_unique_gives_the_picked_instance_a_copy_of_its_own` with an original marked shared, synced and following: the copy's marks are `SideMarks { shared: false, synced: None, follows: false, locked: false }`, an `AddNode` in it lands, and the original keeps its marks; a locked original gives a locked copy.
 
 - [ ] **SCG-5: A library update that adds an input leaves every existing instance without its default.** *bug, wrong result*
   - **Where:** crates/scenarium/src/graph/interface_change.rs:5-23 (decisions), 43-60, 124-291, 299-380; crates/darkroom/src/core/edit/step/set_interface.rs (`facts`)

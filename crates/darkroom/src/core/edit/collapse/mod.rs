@@ -282,6 +282,7 @@ pub(crate) fn collapse(
         id,
         compound,
         side,
+        library: None,
         type_names: TypeNames::default(),
     })));
     plan.graph(GraphId::Compound(id), inside_intents);

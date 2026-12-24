@@ -897,7 +897,7 @@ impl App {
                 }
                 self.requests.push_compound(CompoundIntent::Synced {
                     id: compound,
-                    digest,
+                    library: digest,
                 });
             }
             Err(error) => self
@@ -1014,10 +1014,12 @@ impl App {
     /// library's copy moved and this one is as it last synced, as one undo entry, and say so.
     fn follow_library(&mut self) {
         let graph = self.session.open.document().active;
-        let updates: Vec<DocumentRequest> = self
+        let updates = self
             .library_scan
             .library()
-            .follower_updates(self.session.open.document())
+            .follower_updates(self.session.open.document());
+        let ids: Vec<CompoundId> = updates.iter().map(|update| update.id).collect();
+        let updates: Vec<DocumentRequest> = updates
             .into_iter()
             .map(|update| {
                 let mut plan = Plan::default();
@@ -1028,13 +1030,27 @@ impl App {
         if updates.is_empty() {
             return;
         }
-        let count = updates.len();
         self.session
             .apply_edits(updates, self.runtime.library.cur(), &mut self.requests);
-        self.status.warn(
-            StatusFamily::Library,
-            format!("updated {count} followed compound(s) from the library"),
+        // One the document refused is named by the edit's own line.
+        let (library, sides) = (
+            self.library_scan.library(),
+            &self.session.open.document().sides,
         );
+        let count = ids
+            .iter()
+            .filter(|&&id| {
+                let synced = sides.get(&id).and_then(|side| side.synced);
+                let entry = library.entry(id);
+                synced.map(|synced| synced.library) == entry.map(|entry| entry.digest)
+            })
+            .count();
+        if count > 0 {
+            self.status.warn(
+                StatusFamily::Library,
+                format!("updated {count} followed compound(s) from the library"),
+            );
+        }
     }
 
     /// What this frame's input means, and what the host handed over with it.
