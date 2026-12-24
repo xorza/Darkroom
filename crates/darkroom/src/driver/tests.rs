@@ -1277,6 +1277,73 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     ));
 }
 
+/// A preview deleted and brought back by an undo lost its picture, and the next run fills it, the
+/// worker's kept value or not: in Manual a Run to Selected Node executes it, and a second one,
+/// which finds the picture there, serves it from the cache; in On Change, the document's only
+/// running preview, the undo alone brings it back.
+#[test]
+fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
+    let mut driver = driver();
+    let dir = TempDir::new("darkroom-driver-undone-preview");
+    let path = fixture::previews_beside_a_save(dir.path());
+    let wait = Duration::from_secs(30);
+    let card = |driver: &Driver| {
+        driver
+            .app()
+            .run_state()
+            .previews()
+            .get(ProgramId::from(node_id(driver, "Shown")))
+            .and_then(StoredContent::message)
+            .map(|message| message.to_string())
+    };
+    let row = |driver: &mut Driver| {
+        let state = driver.state(Detail::Detailed, None).unwrap();
+        let shown = state
+            .active()
+            .nodes
+            .iter()
+            .find(|node| node.name == "Shown");
+        let run = shown.and_then(|node| node.run.clone()).unwrap_or_default();
+        run.split('(').next().unwrap_or_default().to_owned()
+    };
+    let five = Some(fixture::SHOWN_PREVIEW_VALUE.to_string());
+
+    driver.open(&path, OpenMode::InPlace).unwrap();
+    driver.wait_run(wait).unwrap();
+    assert_eq!(card(&driver), five);
+    run_manually(&mut driver);
+    driver
+        .act(&[click(node("Shown")), key("delete"), key("ctrl+z")])
+        .unwrap();
+    assert_eq!(card(&driver), None, "the delete let it go");
+    for expected in ["Executed", "Cached"] {
+        driver
+            .act(&[
+                click(node("Shown")),
+                click(Locator::text("Graph")),
+                click(Locator::text("Run to Selected Node")),
+            ])
+            .unwrap();
+        driver.wait_run(wait).unwrap();
+        assert_eq!(row(&mut driver), expected);
+        assert_eq!(card(&driver), five, "{expected}");
+    }
+
+    driver
+        .act(&[
+            click(Locator::text("Graph")),
+            click(Locator::text("Run on Change")),
+            click(node("Spare")),
+            key("delete"),
+        ])
+        .unwrap();
+    driver.wait_run(wait).unwrap();
+    driver.act(&[click(node("Shown")), key("delete")]).unwrap();
+    driver.act(&[key("ctrl+z")]).unwrap();
+    driver.wait_run(wait).unwrap();
+    assert_eq!(card(&driver), five, "On Change");
+}
+
 /// A quit ends the session as it closes a window. With unsaved edits Ctrl+Q only asks, and
 /// Cancel keeps the session; Don't Save then quits, and every later call that runs a frame is
 /// refused, the action after it unplayed. A new open starts afresh, and with no person to own

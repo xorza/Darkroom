@@ -106,19 +106,19 @@ mod tests {
             let lights = ConstValue::FsPaths(vec!["light.fits".to_owned()]).into();
             DynamicValue::from_custom(LightSet::joined(Night::of_inputs(lights, masters), others))
         };
-        let cpu = |values: &[&DynamicValue]| {
+        let held = |values: &[&DynamicValue]| {
             let mut ram = RamCounter::default();
             for value in values {
                 value.count_ram(&mut ram);
             }
-            ram.usage().cpu
+            ram.usage()
         };
         let (first, second) = (masters(), masters());
         let two = joined(&first, &joined(&first, &DynamicValue::Unbound));
         let three = joined(&second, &two);
-        assert_eq!(cpu(&[&first]), 128);
-        assert_eq!(cpu(&[&two]), 128);
-        assert_eq!(cpu(&[&three]), 256);
-        assert_eq!(cpu(&[&first, &second, &two, &three]), 256);
+        assert_eq!(held(&[&first]), 128);
+        assert_eq!(held(&[&two]), 128);
+        assert_eq!(held(&[&three]), 256);
+        assert_eq!(held(&[&first, &second, &two, &three]), 256);
     }
 }

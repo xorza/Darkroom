@@ -23,7 +23,7 @@ fn completed_status(executed: &[(ProgramId, f64)], errored: &[ProgramId]) -> Wor
         .map(|&(node_id, elapsed_secs)| NodeStatus {
             program_id: node_id,
             status: Some(NodeExecStatus::Executed { elapsed_secs }),
-            ram: RamUsage::default(),
+            ram_bytes: 0,
         })
         .collect::<Vec<_>>();
     nodes.extend(errored.iter().map(|&node_id| NodeStatus {
@@ -31,7 +31,7 @@ fn completed_status(executed: &[(ProgramId, f64)], errored: &[ProgramId]) -> Wor
         status: Some(NodeExecStatus::Errored {
             error: RunError::Invoke(InvokeError::external(io::Error::other("test error"))),
         }),
-        ram: RamUsage::default(),
+        ram_bytes: 0,
     }));
     WorkerReport::Completed(Arc::new(RunSummary {
         executed_node_count: executed.len(),
@@ -55,7 +55,7 @@ fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else()
     let remaining_node = node_id(2);
     let mut state = run_state([evicted_node, remaining_node]);
     state.nodes.entry(evicted_node).or_default().status = ExecStatus::Cached;
-    state.nodes.entry(evicted_node).or_default().ram = RamUsage { cpu: 11, gpu: 0 };
+    state.nodes.entry(evicted_node).or_default().ram_bytes = 11;
     state
         .nodes
         .entry(remaining_node)
@@ -65,8 +65,8 @@ fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else()
             level: LogLevel::Info,
             message: "kept".into(),
         });
-    state.nodes.entry(remaining_node).or_default().ram = RamUsage { cpu: 13, gpu: 0 };
-    state.cache_ram = RamUsage { cpu: 24, gpu: 0 };
+    state.nodes.entry(remaining_node).or_default().ram_bytes = 13;
+    state.cache_ram_bytes = 24;
     state
         .previews
         .seed(evicted_node, StoredContent::Text("shown".into()));
@@ -78,11 +78,11 @@ fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else()
 
     // The global total deduplicates shared values, so it cannot be projected from per-node figures
     // and reads as unknown until the next run.
-    assert_eq!(state.cache_ram, RamUsage::default());
-    assert_eq!(state.ram(evicted_node), RamUsage::default());
+    assert_eq!(state.cache_ram_bytes, 0);
+    assert_eq!(state.ram_bytes(evicted_node), 0);
     assert_eq!(
-        state.ram(remaining_node),
-        RamUsage { cpu: 13, gpu: 0 },
+        state.ram_bytes(remaining_node),
+        13,
         "a node outside the cone still holds its value"
     );
     assert_eq!(state.status(evicted_node), ExecStatus::Cached);
@@ -117,7 +117,7 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
     state
         .previews
         .seed(node, StoredContent::Text("stale".into()));
-    state.cache_ram = RamUsage { cpu: 24, gpu: 0 };
+    state.cache_ram_bytes = 24;
     state.activity = WorkerActivity::Executing;
 
     state.clear();
@@ -137,7 +137,7 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
         "the acknowledged program is untouched"
     );
     assert!(state.activity.is_executing(), "the run is still in flight");
-    assert_eq!(state.cache_ram, RamUsage { cpu: 24, gpu: 0 });
+    assert_eq!(state.cache_ram_bytes, 24);
 
     state.apply_report(
         WorkerReport::Progress {
@@ -156,7 +156,7 @@ fn install_and_clear_reports_carry_the_cache_reading() {
     let node = node_id(1);
     let mut state = run_state([node]);
     let mut log = StatusLog::default();
-    state.cache_ram = RamUsage { cpu: 24, gpu: 8 };
+    state.cache_ram_bytes = 24;
     state.nodes.entry(node).or_default().status = ExecStatus::Cached;
     state
         .previews
@@ -167,11 +167,11 @@ fn install_and_clear_reports_carry_the_cache_reading() {
     state.apply_report(
         WorkerReport::Installed {
             compiled: Arc::clone(&replacement),
-            cache_ram: RamUsage::default(),
+            cache_ram_bytes: 0,
         },
         &mut log,
     );
-    assert_eq!(state.cache_ram, RamUsage::default());
+    assert_eq!(state.cache_ram_bytes, 0);
     assert!(
         state
             .compiled
@@ -188,15 +188,15 @@ fn install_and_clear_reports_carry_the_cache_reading() {
     state.apply_report(
         WorkerReport::Installed {
             compiled: replacement,
-            cache_ram: RamUsage { cpu: 7, gpu: 3 },
+            cache_ram_bytes: 7,
         },
         &mut log,
     );
-    assert_eq!(state.cache_ram, RamUsage { cpu: 7, gpu: 3 });
+    assert_eq!(state.cache_ram_bytes, 7);
 
     // A cleared worker holds no program and no cache, and the document half goes with them.
     state.apply_report(WorkerReport::Cleared, &mut log);
-    assert_eq!(state.cache_ram, RamUsage::default());
+    assert_eq!(state.cache_ram_bytes, 0);
     assert!(state.compiled.is_none());
     assert_eq!(state.status(node), ExecStatus::None);
     assert!(state.previews.is_empty());
@@ -287,7 +287,7 @@ fn completed_snapshot_replaces_the_previous_run() {
             nodes: vec![NodeStatus {
                 program_id: executed,
                 status: Some(NodeExecStatus::MissingInputs { ports: vec![1] }),
-                ram: RamUsage::default(),
+                ram_bytes: 0,
             }],
             ..RunSummary::default()
         })),
@@ -307,7 +307,7 @@ fn completed_snapshot_replaces_the_previous_run() {
                 .map(|(node_id, cpu)| NodeStatus {
                     program_id: node_id,
                     status: None,
-                    ram: RamUsage { cpu, gpu: 0 },
+                    ram_bytes: cpu,
                 })
                 .into(),
             logs: vec![LogEntry {
@@ -327,7 +327,7 @@ fn completed_snapshot_replaces_the_previous_run() {
         }]
     );
     assert!(rs.logs(executed).is_empty(), "a log names one node");
-    assert_eq!(rs.ram(holding), RamUsage { cpu: 7, gpu: 0 });
+    assert_eq!(rs.ram_bytes(holding), 7);
     assert_eq!(
         rs.nodes.keys().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([errored, holding]),
@@ -377,7 +377,7 @@ fn a_skipped_node_is_not_a_failure_and_the_outcome_names_the_cause() {
     let row = |node_id, status| NodeStatus {
         program_id: node_id,
         status: Some(status),
-        ram: RamUsage::default(),
+        ram_bytes: 0,
     };
     let invoke = || NodeExecStatus::Errored {
         error: RunError::Invoke(InvokeError::external(io::Error::other("boom"))),
@@ -433,7 +433,7 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
     let row = |node_id, status| NodeStatus {
         program_id: node_id,
         status: Some(status),
-        ram: RamUsage::default(),
+        ram_bytes: 0,
     };
     let outcome = RunOutcome::of(&RunSummary {
         nodes: vec![
@@ -491,7 +491,7 @@ fn flush_wrote_nothing(node: ProgramId) -> WorkerReport {
 fn installed(nodes: &[ProgramId]) -> WorkerReport {
     WorkerReport::Installed {
         compiled: Arc::new(CompiledGraph::bare(nodes.iter().copied())),
-        cache_ram: RamUsage { cpu: 7, gpu: 0 },
+        cache_ram_bytes: 7,
     }
 }
 
@@ -551,7 +551,10 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
         );
         assert_eq!(merged.nodes, folded.nodes, "prefix {prefix_len}");
         assert_eq!(merged.activity, folded.activity, "prefix {prefix_len}");
-        assert_eq!(merged.cache_ram, folded.cache_ram, "prefix {prefix_len}");
+        assert_eq!(
+            merged.cache_ram_bytes, folded.cache_ram_bytes,
+            "prefix {prefix_len}"
+        );
         assert_eq!(merged.outcome, folded.outcome, "prefix {prefix_len}");
         assert_eq!(
             format!("{:?}", merged_log.cur()),
@@ -733,5 +736,35 @@ fn an_instance_takes_the_status_that_asks_most_for_a_look() {
         // The first failure is the instance's: the last case fails at its first node.
         let failed = matches!(status, ExecStatus::Errored(_)).then(|| node_id(1));
         assert_eq!(instance.failed(), failed, "{nodes:?}");
+    }
+}
+
+/// A value taken with the `Installed` of its program converts, and one of a node that program
+/// lacks does not: the reports of a sync fold before its values.
+#[test]
+fn a_value_is_read_against_the_program_installed_with_it() {
+    use scenarium::DynamicValue;
+
+    use crate::core::document::internals::DocumentFixture;
+    use crate::core::runtime_library::RuntimeLibrary;
+
+    let runtime = RuntimeLibrary::new(&lens::MlModelPaths::default());
+    let mut fixture = DocumentFixture::default();
+    let [p, q] =
+        [(); 2].map(|()| ProgramId::from(fixture.add(runtime.cur().by_name("Preview").unwrap())));
+    for (installed, converts) in [(p, true), (q, false)] {
+        let mut state = RunState::new(wake::internals::noop());
+        assert!(state.compiled.is_none());
+        state.published.insert(p, DynamicValue::from(5_i64));
+        state.apply_reports(
+            &mut VecDeque::from([WorkerReport::Installed {
+                compiled: Arc::new(CompiledGraph::bare([installed])),
+                cache_ram_bytes: 0,
+            }]),
+            &mut StatusLog::default(),
+        );
+        state.queue_published(&fixture.document);
+        assert!(state.published.is_empty(), "taken either way");
+        assert_eq!(state.previews.holds(p), converts, "{installed:?}");
     }
 }

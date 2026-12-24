@@ -1,13 +1,8 @@
 //! The node body's footer: a strip under the ports with the last run's status at the left and the
-//! RAM and VRAM the cached output holds at the right, over a bar of their split; a failed node says
-//! why beside its cross. Recorded on every node, "Not run" before its first run, so a run's end
-//! changes no node's height.
+//! RAM the cached output holds at the right; a failed node says why beside its cross. Recorded on
+//! every node, "Not run" before its first run, so a run's end changes no node's height.
 
-use palantir::{
-    Block, Chrome, Configure, Corners, Panel, RgbaF32, Sense, SizeSpec, Sizing, Text, TextWrap, Ui,
-    VAlign, Visibility, fmt,
-};
-use scenarium::RamUsage;
+use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, Ui, VAlign, Visibility, fmt};
 
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::node_ui::card;
@@ -19,13 +14,10 @@ use crate::gui::theme::Theme;
 use crate::gui::widgets::format::bytes::Bytes;
 use crate::gui::widgets::support;
 
-const BAR_HEIGHT: f32 = 3.0;
-
-/// Draw the node's footer. `node.ram()` is mirrored from the run cache; each pool shows only
-/// when non-zero.
+/// Draw the node's footer. The RAM shows only when non-zero.
 pub(super) fn show(ui: &mut Ui, node_ctx: NodeCtx<'_>, words: Visibility) {
     let node = node_ctx;
-    let ram = node.ram();
+    let ram_bytes = node.ram_bytes();
     let status = node.exec_status();
     let theme = node_ctx.theme();
     Panel::vstack()
@@ -55,13 +47,10 @@ pub(super) fn show(ui: &mut Ui, node_ctx: NodeCtx<'_>, words: Visibility) {
                         }
                         _ => support::hspacer(ui, "node_footer_spacer"),
                     }
-                    for pool in Pool::held(theme, ram) {
-                        pool.meter(ui, theme);
+                    if ram_bytes > 0 {
+                        ram_meter(ui, theme, ram_bytes);
                     }
                 });
-            if ram.total() > 0 {
-                proportion_bar(ui, theme, ram);
-            }
         });
 }
 
@@ -104,70 +93,21 @@ fn error_line(ui: &mut Ui, theme: &Theme, culprit: Option<&str>, message: &str) 
     support::tooltip_after(ui, &line, Some(message));
 }
 
-/// One memory pool the node holds bytes in, and the hue it shows in.
-#[derive(Debug, Clone, Copy)]
-struct Pool {
-    label: &'static str,
-    hue: RgbaF32,
-    bytes: usize,
-}
-
-impl Pool {
-    /// The pools of `ram` that hold bytes: system RAM in the cache badge's hue, as a cache is what
-    /// holds it, and GPU memory in the accent the graph badge wears.
-    fn held(theme: &Theme, ram: RamUsage) -> impl Iterator<Item = Self> {
-        [
-            Self {
-                label: "RAM",
-                hue: theme.badge.cache,
-                bytes: ram.cpu,
-            },
-            Self {
-                label: "VRAM",
-                hue: theme.colors.accent,
-                bytes: ram.gpu,
-            },
-        ]
-        .into_iter()
-        .filter(|pool| pool.bytes > 0)
-    }
-
-    /// A colored dot, an uppercase micro-label and the byte figure; the label is muted.
-    fn meter(self, ui: &mut Ui, theme: &Theme) {
-        Panel::hstack()
-            .id_salt(("node_mem_meter", self.label))
-            .size(SizeSpec::HUG)
-            .gap(theme.space.xs)
-            .child_align(VAlign::Center)
-            .show(ui, |ui| {
-                support::dot_cell(ui, "node_mem_dot", theme, self.hue);
-                LabeledValue {
-                    label: self.label,
-                    value: Bytes::new(self.bytes as u64),
-                }
-                .show(ui, theme);
-            });
-    }
-
-    fn bar_segment(self, ui: &mut Ui) {
-        Block::new()
-            .id_salt(("node_mem_seg", self.label))
-            .size((Sizing::fill(self.bytes as f32), Sizing::FILL))
-            .chrome(Chrome::rounded(self.hue, Corners::all(BAR_HEIGHT * 0.5)))
-            .show(ui);
-    }
-}
-
-/// A thin two-tone bar encoding the CPU:GPU split, each segment weighted by its byte share. A
-/// single-pool footer reads as one full-width color.
-fn proportion_bar(ui: &mut Ui, theme: &Theme, ram: RamUsage) {
+/// What the node's cached output holds: a dot in the cache badge's hue, as a cache is what holds
+/// it, a muted label and the byte figure.
+fn ram_meter(ui: &mut Ui, theme: &Theme, bytes: usize) {
     Panel::hstack()
-        .id_salt("node_mem_bar")
-        .size((Sizing::FILL, Sizing::fixed(BAR_HEIGHT)))
+        .id_salt("node_mem_meter")
+        .size(SizeSpec::HUG)
+        .gap(theme.space.xs)
+        .child_align(VAlign::Center)
         .show(ui, |ui| {
-            for pool in Pool::held(theme, ram) {
-                pool.bar_segment(ui);
+            support::dot_cell(ui, "node_mem_dot", theme, theme.badge.cache);
+            LabeledValue {
+                label: "RAM",
+                value: Bytes::new(bytes as u64),
             }
+            .show(ui, theme);
         });
 }
 
@@ -188,8 +128,7 @@ mod tests {
         use std::io;
 
         use scenarium::{
-            GraphId, InvokeError, NodeExecStatus, NodeStatus, ProgramId, RamUsage, RunError,
-            RunSummary,
+            GraphId, InvokeError, NodeExecStatus, NodeStatus, ProgramId, RunError, RunSummary,
         };
 
         use crate::gui::pane::graph_ui::node_ui::card;
@@ -204,7 +143,7 @@ mod tests {
                         "no light frames\nprovided",
                     ))),
                 }),
-                ram: RamUsage::default(),
+                ram_bytes: 0,
             }],
             ..RunSummary::default()
         });
@@ -225,11 +164,11 @@ mod tests {
         assert!(!texts.iter().any(|text| text == "Failed"), "{texts:?}");
     }
 
-    /// A node that never ran says so in a footer, so its height is the one a run leaves it at:
-    /// the end of a run moves nothing on the canvas.
+    /// A node that never ran says so in a footer, so its height is the one a run leaves it at,
+    /// with a cached output or without: the end of a run moves nothing on the canvas.
     #[test]
     fn a_node_keeps_its_height_when_a_run_ends() {
-        use scenarium::{NodeExecStatus, NodeStatus, ProgramId, RamUsage, RunSummary};
+        use scenarium::{NodeExecStatus, NodeStatus, ProgramId, RunSummary};
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         let node_id = h.node(0);
@@ -243,21 +182,28 @@ mod tests {
                 .expect("the body recorded")
                 .size
                 .h;
-        h.ctx.run_state.complete(RunSummary {
-            nodes: vec![NodeStatus {
-                program_id: ProgramId::from(node_id),
-                status: Some(NodeExecStatus::Executed { elapsed_secs: 0.25 }),
-                ram: RamUsage::default(),
-            }],
-            ..RunSummary::default()
-        });
-        h.prime(2);
-        let after =
-            h.ui.rect(wid::body(GraphId::Main, node_id))
-                .expect("the body recorded")
-                .size
-                .h;
-        assert_eq!(before, after);
+        for ram_bytes in [0, 1024] {
+            h.ctx.run_state.complete(RunSummary {
+                nodes: vec![NodeStatus {
+                    program_id: ProgramId::from(node_id),
+                    status: Some(NodeExecStatus::Executed { elapsed_secs: 0.25 }),
+                    ram_bytes,
+                }],
+                ..RunSummary::default()
+            });
+            h.prime(2);
+            let after =
+                h.ui.rect(wid::body(GraphId::Main, node_id))
+                    .expect("the body recorded")
+                    .size
+                    .h;
+            assert_eq!(before, after, "{ram_bytes} bytes held");
+            assert_eq!(
+                h.ui.widgets(Some("RAM")).is_empty(),
+                ram_bytes == 0,
+                "{ram_bytes} bytes held"
+            );
+        }
     }
 
     /// A node whose rows are narrower than the card's minimum width takes that width, and its

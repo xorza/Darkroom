@@ -173,11 +173,11 @@ impl PreferencesForm<'_> {
             .grid_cell((row, 1))
             .align(VAlign::Center)
             .size(SizeSpec::FILL_W)
-            .min_size((ML_PATH_FIELD_MIN, 0.0))
+            .min_size((PATH_FIELD_MIN, 0.0))
             .placeholder("/path/to/library")
             .show(ui);
         if let Some(text) = response.committed_text {
-            *folder = (!text.is_empty()).then(|| PathBuf::from(text));
+            *folder = committed_path(text);
         }
         if Button::new()
             .id_salt("browse_library")
@@ -262,7 +262,7 @@ impl PreferencesForm<'_> {
                 .grid_cell((at, 1))
                 .align(VAlign::Center)
                 .size(SizeSpec::FILL_W)
-                .min_size((ML_PATH_FIELD_MIN, 0.0))
+                .min_size((PATH_FIELD_MIN, 0.0))
                 .placeholder("/path/to/model.onnx");
             if problem.is_some() {
                 edit = edit.style(&theme.field_error);
@@ -393,10 +393,10 @@ struct ModelRow {
     download_url: &'static str,
 }
 
-/// Floor of an ML-path field, which fills the leftover column width.
-const ML_PATH_FIELD_MIN: f32 = 280.0;
+/// Floor of a path field, which fills the leftover column width.
+const PATH_FIELD_MIN: f32 = 280.0;
 
-/// The model a commit of `text` sets: none for a blank text, as scenarium reads a blank path as
+/// The path a commit of `text` sets: none for a blank text, as scenarium reads a blank path as
 /// unset, else the path as typed, never trimmed, as a file name may start or end in a space.
 fn committed_path(text: String) -> Option<PathBuf> {
     (!text.trim().is_empty()).then(|| PathBuf::from(text))
@@ -516,6 +516,18 @@ mod tests {
 
     use common::{TempDir, TempFile, internals};
     use palantir::Harness;
+
+    /// A blank text unsets a path; any other is the path as typed, its spaces kept.
+    #[test]
+    fn a_blank_text_commits_no_path() {
+        for (text, path) in [("", None), ("  ", None), (" a", Some(" a"))] {
+            assert_eq!(
+                committed_path(text.to_owned()),
+                path.map(PathBuf::from),
+                "{text:?}"
+            );
+        }
+    }
 
     /// Each offered scheme wears its own icon and label.
     #[test]

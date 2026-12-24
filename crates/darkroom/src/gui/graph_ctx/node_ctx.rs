@@ -4,7 +4,7 @@ use glam::Vec2;
 use scenarium::{
     CacheMode, CompoundId, DetachReason, EventDecl, EventPort, Func, GhostNode, GhostSource,
     GhostWiring, GraphId, InputPort, Node, NodeAddr, NodeDecl, NodeId, NodeTriggers, Numbered,
-    PortId, ProgramId, RamUsage, SavedDecl, TriggerPort, Unresolved,
+    PortId, ProgramId, SavedDecl, TriggerPort, Unresolved,
 };
 
 use crate::core::preview_sink;
@@ -466,10 +466,10 @@ impl<'a> NodeCtx<'a> {
     }
 
     /// RAM this node's cached output holds, system and GPU; zero for a node that retains none.
-    pub(crate) fn ram(self) -> RamUsage {
+    pub(crate) const fn ram_bytes(self) -> usize {
         match self.run {
-            RunView::Node(node) => node.ram(),
-            RunView::None | RunView::Instance(_) => RamUsage::default(),
+            RunView::Node(node) => node.ram_bytes(),
+            RunView::None | RunView::Instance(_) => 0,
         }
     }
 

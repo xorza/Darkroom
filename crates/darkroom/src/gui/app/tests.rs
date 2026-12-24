@@ -1,8 +1,15 @@
+use std::collections::BTreeSet;
 use std::mem;
 
-use scenarium::GraphId;
+use scenarium::{Compound, GraphId, Interface, Node, NodeId};
 
 use super::*;
+use crate::core::document::Document;
+use crate::core::document::compound_side::ReadOnly;
+use crate::core::document::graph_view::NodePlacement;
+use crate::core::document::internals::insert_compound;
+use crate::core::document::item_id::ItemId;
+use crate::core::edit::error::EditRefusal;
 
 /// A pick with a unit that is not Unicode is refused whole, naming that path, rather than
 /// pointing the node at a file that does not exist.
@@ -40,7 +47,6 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
     use palantir::Harness;
 
     use crate::core::io::document::saved_paths::SavedPaths;
-    use crate::gui::app::discard_dialog::DiscardOutcome;
 
     let dir = TempDir::new("darkroom-discard-prompt");
     let handed = dir.join("handed.darkroom");
@@ -56,18 +62,19 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
         let mut app = App::offscreen(ui.ui_mut());
         app.session.open.set_dirty(true);
         app.open_document_at(handed.clone());
-        assert!(app.discard.is_up(), "{choice:?}: the prompt holds the open");
         assert_eq!(app.session.open.path(), None);
 
-        let answered = app
-            .discard
-            .answer(DiscardOutcome {
+        let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
+            panic!("{choice:?}: the prompt holds the open");
+        };
+        app.apply_discard_outcome(
+            prompt.transition,
+            DiscardOutcome {
                 choice,
                 dont_ask_again: false,
-            })
-            .unwrap();
-        app.apply_discard_outcome(answered);
-        assert!(!app.discard.is_up(), "{choice:?}: the answer takes it down");
+            },
+        );
+        assert!(app.session.dialog.is_none(), "{choice:?}");
         assert_eq!(
             (app.session.open.path(), app.session.open.is_dirty()),
             if opened {
@@ -905,4 +912,314 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     assert_eq!(fs::read(&copy).unwrap(), b"tiff bytes");
     app.run_command(AppCommand::Undo);
     assert_eq!(bound(&app), Binding::Const(ConstValue::FsPath(path)));
+}
+
+/// Raise each dialog over the open document: the prompt, the export of `compound` and the replace
+/// of the `Preview` it holds.
+fn raise(app: &mut App, dialog: &str, compound: CompoundId) {
+    match dialog {
+        "discard" => {
+            app.session.open.set_dirty(true);
+            app.run_command(AppCommand::File(FileCommand::New));
+        }
+        "export" => app.run_command(AppCommand::Export { compound }),
+        "replace" => {
+            let graph = GraphId::Compound(compound);
+            let node_id = preview_in(app, compound);
+            let with = Node::from(app.runtime.library.cur().by_name("Load Image").unwrap());
+            app.run_command(AppCommand::ProposeReplace {
+                graph,
+                node_id,
+                with: Box::new(with),
+            });
+        }
+        other => panic!("no dialog {other}"),
+    }
+}
+
+fn preview_in(app: &App, compound: CompoundId) -> NodeId {
+    let graphs = &app.session.open.document().graphs;
+    graphs
+        .graph(GraphId::Compound(compound))
+        .iter()
+        .find(|node| node.func_id().is_some())
+        .expect("the compound holds the preview")
+        .node_id
+}
+
+/// A document whose one compound, `Inner`, holds a `Preview` and sits in no tab.
+fn preview_in_a_compound(library: &Library, compound: CompoundId) -> OpenDocument {
+    let mut document = Document::default();
+    let mut inner = Compound::new("Inner", Interface::default());
+    inner
+        .graph
+        .add_func_node(library.by_name("Preview").unwrap());
+    insert_compound(&mut document, compound, inner);
+    OpenDocument::over(document)
+}
+
+/// A dialog goes with the document it asks about: a driver's open over each leaves none up, and
+/// the next frame shows none. A newer dialog replaces the one up: a file handed over with unsaved
+/// edits puts the prompt in the export's place.
+#[test]
+fn a_dialog_goes_with_its_document() {
+    use common::TempDir;
+    use glam::UVec2;
+    use palantir::Harness;
+
+    use crate::gui::app::confirm_dialog;
+
+    let dir = TempDir::new("darkroom-dialog-document");
+    let next = dir.join("next.darkroom");
+    OpenDocument::default()
+        .save_to(&Library::default(), &next, SavedPaths::Relative)
+        .unwrap();
+    let compound = CompoundId::from_u128(1);
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.ui_mut());
+    for dialog in ["discard", "export", "replace"] {
+        let open = preview_in_a_compound(app.runtime.library.cur(), compound);
+        app.adopt_document(open);
+        raise(&mut app, dialog, compound);
+        let frame = |ui: &mut Harness, app: &mut App| {
+            ui.ui_mut().request_repaint();
+            ui.frame_app(app);
+            ui.rect(confirm_dialog::part_wid(dialog, "title")).is_some()
+        };
+        frame(&mut ui, &mut app);
+        assert!(frame(&mut ui, &mut app), "{dialog} is up");
+        app.open_driven(&next, UnsavedEdits::Discard).unwrap();
+        assert!(app.session.dialog.is_none(), "{dialog}");
+        assert!(!frame(&mut ui, &mut app), "{dialog} is gone");
+    }
+
+    let open = preview_in_a_compound(app.runtime.library.cur(), compound);
+    app.adopt_document(open);
+    raise(&mut app, "export", compound);
+    app.session.open.set_dirty(true);
+    app.open_document_at(next.clone());
+    assert!(
+        matches!(
+            &app.session.dialog,
+            Some(DocumentDialog::Discard(DiscardPrompt {
+                transition: PendingTransition::OpenAt(path)
+            })) if *path == next
+        ),
+        "{:?}",
+        app.session.dialog
+    );
+}
+
+/// A Replace confirmed in a compound locked while its dialog was up is refused in the click's two
+/// passes, its reason on the status line; one that lands leaves neither a relayout nor a run
+/// owed past its frame.
+#[test]
+fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
+    use glam::UVec2;
+    use palantir::{Harness, Key};
+
+    let compound = CompoundId::from_u128(1);
+    for locked in [true, false] {
+        let mut ui = Harness::new(UVec2::new(1200, 800));
+        let mut counted = CountedPasses {
+            app: App::offscreen(ui.ui_mut()),
+            passes: 0,
+            undo_after_pass: false,
+        };
+        let open = preview_in_a_compound(counted.app.runtime.library.cur(), compound);
+        counted.app.adopt_document(open);
+        raise(&mut counted.app, "replace", compound);
+        for _ in 0..3 {
+            ui.ui_mut().request_repaint();
+            ui.frame_app(&mut counted);
+        }
+        let document = counted.app.session.open.document_mut();
+        document.sides.get_mut(&compound).unwrap().locked = locked;
+        ui.key(Key::Enter);
+        counted.passes = 0;
+        ui.frame_app(&mut counted);
+        assert_eq!(counted.passes, 2);
+        let app = &mut counted.app;
+        assert!(app.session.dialog.is_none(), "answered");
+        let refusal = EditRefusal::ReadOnly {
+            why: ReadOnly::Locked,
+        };
+        assert_eq!(
+            app.status.cur().map(|message| message.line.to_owned()),
+            locked.then(|| refusal.to_string())
+        );
+        let held = app
+            .session
+            .open
+            .document()
+            .graphs
+            .graph(GraphId::Compound(compound));
+        let load = app.runtime.library.cur().by_name("Load Image").unwrap();
+        assert_eq!(
+            held.iter().any(|node| node.func_id() == Some(load.id())),
+            !locked
+        );
+        assert!(!app.requests.owes_relayout());
+        assert!(!app.requests.take_run());
+    }
+}
+
+/// A warning about an edit stands until the next thing the person does: an edit that lands, a
+/// selection among them, or a run asked for. A refusal after a refusal keeps its line, and an
+/// undo that names a graph no tab shows keeps its own past the next idle frame.
+#[test]
+fn a_warning_about_an_edit_stands_until_the_next_act() {
+    use glam::{UVec2, Vec2};
+    use palantir::Harness;
+    use scenarium::Boundary;
+
+    let compound = CompoundId::from_u128(1);
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.ui_mut());
+    let open = preview_in_a_compound(app.runtime.library.cur(), compound);
+    app.adopt_document(open);
+    let edit = |app: &mut App, graph, intent| {
+        app.session
+            .apply_edit(graph, intent, app.runtime.library.cur(), &mut app.requests);
+        app.run_commands();
+        app.status.cur().map(|message| message.line.to_owned())
+    };
+    let add = || GraphIntent::add_node(Vec2::ZERO, NodeId::unique(), Node::from(Boundary::Inputs));
+    let inside = GraphId::Compound(compound);
+    let lock = |app: &mut App, locked| {
+        let document = app.session.open.document_mut();
+        document.sides.get_mut(&compound).unwrap().locked = locked;
+    };
+    let refused = Some(
+        EditRefusal::ReadOnly {
+            why: ReadOnly::Locked,
+        }
+        .to_string(),
+    );
+
+    lock(&mut app, true);
+    assert_eq!(edit(&mut app, inside, add()), refused);
+    assert_eq!(edit(&mut app, inside, add()), refused);
+    let select = GraphIntent::SetSelection {
+        to: BTreeSet::from([ItemId::Node(preview_in(&app, compound))]),
+    };
+    assert_eq!(edit(&mut app, inside, select), None, "a selection landed");
+
+    assert_eq!(edit(&mut app, inside, add()), refused);
+    app.run_command(AppCommand::Run(RunCommand::Once));
+    assert_eq!(app.status.cur(), None, "a run asked for");
+
+    lock(&mut app, false);
+    assert_eq!(edit(&mut app, inside, add()), None);
+    app.requests.push_app(AppCommand::Undo);
+    app.run_commands();
+    ui.ui_mut().request_repaint();
+    ui.frame_app(&mut app);
+    assert_eq!(
+        app.status.cur().map(|message| message.line),
+        Some("undid an edit in compound \"Inner\", which no tab shows")
+    );
+}
+
+/// A compound that follows the library takes the library's definition as the scan lands, the
+/// constant its new interface has no port for kept as a ghost, which the frame ends saying; and
+/// as a document opens after the scan, as one undo entry. A follower in sync leaves its document
+/// clean.
+#[test]
+fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
+    use std::thread;
+    use std::time::Instant;
+
+    use common::{TempDir, fs};
+    use glam::UVec2;
+    use palantir::Harness;
+    use scenarium::{DataType, GraphSet, InputDecl, InputPort, Numbered, PortId, Ports};
+
+    let dir = TempDir::new("darkroom-follow-on-open");
+    let folder = dir.join("library");
+    fs::create_dir(&folder).unwrap();
+    let compound = CompoundId::from_u128(1);
+    let input = PortId::new(1);
+    let ours = Compound::new(
+        "Denoise",
+        Interface::new(Ports {
+            inputs: vec![Numbered::new(
+                input,
+                InputDecl::optional("amount", DataType::Int),
+            )],
+            outputs: vec![],
+        }),
+    );
+    let theirs = Compound::new("Denoise", Interface::default());
+    let mut file = Document::default();
+    insert_compound(&mut file, compound, theirs.clone());
+    file.sides.get_mut(&compound).unwrap().shared = true;
+    let save = |document: Document, path: &Path| {
+        OpenDocument::over(document)
+            .save_to(&Library::default(), path, SavedPaths::Relative)
+            .unwrap();
+    };
+    save(file, &folder.join("lib.darkroom"));
+    let digest = |graphs: &GraphSet| graphs.digest(compound);
+    let following = |held: &Compound, amount: Option<i64>| {
+        let mut document = Document::default();
+        insert_compound(&mut document, compound, held.clone());
+        let synced = digest(&document.graphs);
+        let side = document.sides.get_mut(&compound).unwrap();
+        (side.synced, side.follows) = (Some(synced), true);
+        let node = document.graphs.main_mut().add(Node::instance(compound));
+        document
+            .main_view
+            .node_placements
+            .insert(node, NodePlacement::default());
+        if let Some(amount) = amount {
+            document.graphs.main_mut().set_input_binding(
+                InputPort::new(node, input),
+                Binding::Const(ConstValue::Int(amount)),
+            );
+        }
+        document
+    };
+    let line = |app: &App| app.status.cur().map(|message| message.line.to_owned());
+
+    let mut ui = Harness::new(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.ui_mut());
+    app.adopt_document(OpenDocument::over(following(&ours, Some(3))));
+    app.preferences.library_folder = Some(folder);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.library_scan.library().entries().is_empty() {
+        assert!(Instant::now() < deadline, "the scan lands");
+        thread::yield_now();
+        ui.ui_mut().request_repaint();
+        ui.frame_app(&mut app);
+    }
+    let library = app.library_scan.library().entry(compound).unwrap().digest;
+    assert_eq!(digest(&app.session.open.document().graphs), library);
+    assert_eq!(
+        line(&app).as_deref(),
+        Some("the update kept 1 binding(s) its ports no longer hold as ghosts")
+    );
+
+    let behind = following(&ours, None);
+    let synced = digest(&behind.graphs);
+    assert_ne!(synced, library);
+    save(behind, &dir.join("behind.darkroom"));
+    save(following(&theirs, None), &dir.join("level.darkroom"));
+    app.open_driven(&dir.join("behind.darkroom"), UnsavedEdits::Discard)
+        .unwrap();
+    assert_eq!(digest(&app.session.open.document().graphs), library);
+    assert_eq!(
+        line(&app).as_deref(),
+        Some("updated 1 followed compound(s) from the library")
+    );
+    app.run_command(AppCommand::Undo);
+    assert_eq!(
+        digest(&app.session.open.document().graphs),
+        synced,
+        "one entry"
+    );
+    assert!(!app.session.open.can_undo());
+    app.open_driven(&dir.join("level.darkroom"), UnsavedEdits::Discard)
+        .unwrap();
+    assert!(!app.session.open.is_dirty(), "in sync already");
 }

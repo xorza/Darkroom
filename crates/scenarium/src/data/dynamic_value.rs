@@ -11,7 +11,6 @@ use crate::data::const_value::ConstValue;
 use crate::data::data_type::custom_type::CustomTypeId;
 use crate::data::data_type::{DataType, Strictness};
 use crate::data::ram_counter::RamCounter;
-use crate::data::ram_usage::RamUsage;
 
 /// A value of a type the library registered, carried between nodes behind an `Arc`. `Any` as a
 /// supertrait upcasts it for a downcast (Rust 1.86's trait upcasting). Its type id is
@@ -241,7 +240,7 @@ impl DynamicValue {
     }
 
     /// The RAM this value holds, what it shares with others included.
-    pub fn ram_usage(&self) -> RamUsage {
+    pub fn ram_bytes(&self) -> usize {
         let mut ram = RamCounter::default();
         self.count_ram(&mut ram);
         ram.usage()

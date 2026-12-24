@@ -25,11 +25,6 @@ use crate::core::worker_bridge::report_mailbox::ReportMailbox;
 
 pub(crate) mod report_mailbox;
 
-/// How long quitting waits for the running node once it is cancelled. A lambda polls its cancel
-/// token between chunks, so a cancelled node returns within one; ten seconds is past a chunk and
-/// short of a person force-quitting.
-const QUIT_PATIENCE: Duration = Duration::from_secs(10);
-
 /// A node's lambda may hold the worker it runs on while it computes, so a second thread keeps the
 /// event sources, the timers and the quit's patience going. A run waits for each blocking body
 /// before the next, so one thread is the run's and the other an event source's. More would idle:
@@ -45,7 +40,10 @@ const WORKER_THREADS: BgThreads = BgThreads {
 pub(crate) struct WorkerBridge {
     worker: Worker,
     reports: Arc<ReportMailbox>,
-    runtime: BgRuntime,
+    /// Taken by the drop alone.
+    runtime: Option<BgRuntime>,
+    /// How long the drop waits for the running node once it is cancelled.
+    quit_patience: Duration,
 }
 
 impl Debug for WorkerBridge {
@@ -58,7 +56,7 @@ impl WorkerBridge {
     /// Spin up the worker on a fresh multi-thread runtime, memory-only until the host installs the
     /// disk-backed output cache via [`Self::set_disk_store`]. The callback runs on a worker
     /// thread: it posts the result into the mailbox and wakes the host.
-    pub(crate) fn new(wake: Wake) -> Self {
+    pub(crate) fn new(wake: Wake, quit_patience: Duration) -> Self {
         let runtime = BgRuntime::new("darkroom-worker", WORKER_THREADS);
         let reports = Arc::new(ReportMailbox::default());
         let posted = Arc::clone(&reports);
@@ -75,7 +73,8 @@ impl WorkerBridge {
         Self {
             worker,
             reports,
-            runtime,
+            runtime: Some(runtime),
+            quit_patience,
         }
     }
 
@@ -83,6 +82,22 @@ impl WorkerBridge {
     /// before processing reports from later commands.
     pub(crate) fn install(&self, compiled: Arc<CompiledGraph>) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::Update { compiled })
+    }
+
+    /// Install a program for a run and drop what the cache holds of `unshown`, so the run computes
+    /// them again. It stops no event loop.
+    pub(crate) fn install_for_run(
+        &self,
+        compiled: Arc<CompiledGraph>,
+        unshown: Vec<ProgramId>,
+    ) -> Result<(), WorkerExited> {
+        self.install(compiled)?;
+        if unshown.is_empty() {
+            return Ok(());
+        }
+        self.worker.send(WorkerMessage::EvictCache {
+            program_ids: unshown,
+        })
     }
 
     /// Drop the installed program and everything its cache holds, acknowledged with
@@ -177,10 +192,21 @@ impl WorkerBridge {
 
 /// A worker that panicked takes the editor down with its own panic, as the release build aborts
 /// on it anyway; resumed only when this thread is not already unwinding, which would abort.
+///
+/// A node still running when the patience ends is left behind: a runtime dropped the ordinary way
+/// waits for every blocking body, with no limit.
 impl Drop for WorkerBridge {
     fn drop(&mut self) {
-        match self.runtime.block_on(self.worker.exit(QUIT_PATIENCE)) {
+        let runtime = self.runtime.take().expect("the drop alone takes it");
+        match runtime.block_on(self.worker.exit(self.quit_patience)) {
             Ok(()) => {}
+            Err(error @ ExitError::TimedOut) => {
+                tracing::error!(
+                    error = %ErrorChain::new(&error),
+                    "quitting without the running node"
+                );
+                runtime.abandon();
+            }
             Err(ExitError::Panicked(error)) if !thread::panicking() => {
                 panic::resume_unwind(error.into_panic());
             }

@@ -7,6 +7,7 @@ use scenarium::{
     Node, NodeAddr, NodeId, ProgramId,
 };
 
+use crate::core::document::Document;
 use crate::core::io::cache;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::error::NoCompiledWork;
@@ -48,32 +49,40 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
         graphs.main_mut().insert(instance, placed);
     }
 
-    host.run_once(&graphs);
+    let document = Document {
+        graphs,
+        ..Document::default()
+    };
+    let graphs = &document.graphs;
+    host.run_once(&document, |_| true);
     let main = |node_id| NodeAddr::new(GraphId::Main, node_id);
     assert_eq!(
-        host.evict_cache(&graphs, main(node)),
+        host.evict_cache(graphs, main(node)),
         Ok(vec![ProgramId::from(node)])
     );
     let mut each_instance =
         instances.map(|instance| ProgramId::of(InstancePath::new(&[instance]), inside));
     each_instance.sort_unstable();
     assert_eq!(
-        host.evict_cache(&graphs, NodeAddr::new(GraphId::Compound(compound), inside)),
+        host.evict_cache(graphs, NodeAddr::new(GraphId::Compound(compound), inside)),
         Ok(each_instance.to_vec())
     );
     let gone = NodeId::unique();
     assert_eq!(
-        host.evict_cache(&graphs, main(gone)),
+        host.evict_cache(graphs, main(gone)),
         Err(NoCompiledWork),
         "a node the program has no work for reaches nothing"
     );
     assert_eq!(
-        host.run_node(&graphs, ProgramId::from(gone)),
+        host.run_node(&document, |_| true, ProgramId::from(gone)),
         Err(NoCompiledWork)
     );
-    assert_eq!(host.flush_cache(&graphs, main(gone)), Err(NoCompiledWork));
-    assert_eq!(host.run_node(&graphs, ProgramId::from(node)), Ok(()));
-    assert_eq!(host.run_node(&graphs, each_instance[1]), Ok(()));
+    assert_eq!(host.flush_cache(graphs, main(gone)), Err(NoCompiledWork));
+    assert_eq!(
+        host.run_node(&document, |_| true, ProgramId::from(node)),
+        Ok(())
+    );
+    assert_eq!(host.run_node(&document, |_| true, each_instance[1]), Ok(()));
 }
 
 #[test]
@@ -133,21 +142,21 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
         "opening a document writes nothing"
     );
 
-    let mut memory_only = GraphSet::default();
+    let mut document = Document::default();
     let func = host
         .library
         .cur()
         .by_name("ML Denoise")
         .expect("built-in present");
-    let node = memory_only.main_mut().add_func_node(func);
-    host.run_once(&memory_only);
+    let node = document.graphs.main_mut().add_func_node(func);
+    host.run_once(&document, |_| true);
     assert!(
         !fs::exists(&first_root),
         "a memory-only program writes nothing"
     );
 
-    let mut disk_backed = memory_only;
-    *disk_backed
+    *document
+        .graphs
         .main_mut()
         .find_mut(node)
         .unwrap()
@@ -156,7 +165,7 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
         ram: Keep::Never,
         disk: true,
     };
-    host.run_once(&disk_backed);
+    host.run_once(&document, |_| true);
     assert!(
         fs::is_file(first_root.join(".gitignore")),
         "a disk-backed program prepares the root before it can write"

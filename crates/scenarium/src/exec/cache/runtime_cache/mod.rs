@@ -29,7 +29,6 @@ use hashbrown::hash_map::Entry;
 use crate::containers::col::{Col, Idx};
 use crate::data::dynamic_value::DynamicValue;
 use crate::data::ram_counter::RamCounter;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::cache_mode::Keep;
 use crate::decl::func::FuncBehavior;
 use crate::decl::func::func_lambda::OutputDemand;
@@ -72,7 +71,7 @@ pub(crate) struct RuntimeCache {
     slot_ram: RamCounter,
     /// The per-node breakdown of the same walk, read through [`node_ram`](Self::node_ram): a node
     /// reports everything it holds, what other nodes hold too included.
-    node_ram: Col<NodeIdx, RamUsage>,
+    node_ram: Col<NodeIdx, usize>,
     /// The first node of a run under each digest, while [`mark_leaders`](Self::mark_leaders) walks
     /// it. Scratch. hashbrown's default hasher, not SipHash; refused: a pass-through hasher as
     /// rustc's
@@ -209,7 +208,7 @@ impl RuntimeCache {
     }
 
     /// The RAM `node_idx`'s slot holds now, what other slots share with it included.
-    pub(crate) fn held_ram(&mut self, node_idx: NodeIdx) -> RamUsage {
+    pub(crate) fn held_ram(&mut self, node_idx: NodeIdx) -> usize {
         self.slot_ram.restart();
         for value in self.slots[node_idx].output_values().into_iter().flatten() {
             value.count_ram(&mut self.slot_ram);
@@ -220,9 +219,9 @@ impl RuntimeCache {
     /// Measure the RAM held by resident values. Returns the total, which counts what several
     /// nodes share once, and leaves the per-node breakdown, which counts it for each, in
     /// [`node_ram`](Self::node_ram).
-    pub(crate) fn measure_resident_ram(&mut self) -> RamUsage {
+    pub(crate) fn measure_resident_ram(&mut self) -> usize {
         self.total_ram.restart();
-        self.node_ram.reset(self.slots.len(), RamUsage::default());
+        self.node_ram.reset(self.slots.len(), 0);
         for idx in 0..self.slots.len() {
             let node_idx = NodeIdx::from_idx(idx);
             self.node_ram[node_idx] = self.held_ram(node_idx);
@@ -235,12 +234,12 @@ impl RuntimeCache {
 
     /// The per-node breakdown the last [`measure_resident_ram`](Self::measure_resident_ram) left;
     /// empty until the first measurement.
-    pub(crate) const fn node_ram(&self) -> &Col<NodeIdx, RamUsage> {
+    pub(crate) const fn node_ram(&self) -> &Col<NodeIdx, usize> {
         &self.node_ram
     }
 
     /// Drop values kept while memory allows ([`Keep::Auto`]) until they held at least `deficit`
-    /// bytes of CPU memory: least recently used first, and among those used in one run the
+    /// bytes: least recently used first, and among those used in one run the
     /// largest first, so the fewest values go. As ComfyUI's default cache drops what it holds once
     /// free RAM falls under a headroom
     /// ([startup flags](https://docs.comfy.org/development/comfyui-server/startup-flags)) and Nuke's
@@ -260,7 +259,7 @@ impl RuntimeCache {
             if e_node.cache.ram != Keep::Auto || !droppable(node_idx, &self.slots[node_idx]) {
                 continue;
             }
-            let bytes = self.held_ram(node_idx).cpu;
+            let bytes = self.held_ram(node_idx);
             if bytes > 0 {
                 self.droppable.push(Droppable {
                     node_idx,

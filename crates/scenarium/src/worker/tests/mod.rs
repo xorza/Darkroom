@@ -9,7 +9,6 @@ use tokio::time::{Duration, timeout};
 use crate::async_lambda;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::cache_mode::CacheMode;
 use crate::decl::func::error::InvokeError;
 use crate::decl::func::event_lambda::EventLambda;

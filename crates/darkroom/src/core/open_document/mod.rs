@@ -52,6 +52,7 @@ impl StepSignals {
     fn fold(&mut self, step: &UndoStep) {
         self.dirtied |= step.dirties_document();
         self.facts |= step.facts();
+        self.facts.committed = true;
     }
 
     /// Fold what one request came to: the steps it `landed` and a refusal.

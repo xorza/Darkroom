@@ -161,10 +161,10 @@ impl WorkerTask {
                 self.engine.install(Arc::clone(&compiled));
                 // After the install: reconciling onto the new program releases the slots of the
                 // nodes it dropped.
-                let cache_ram = self.engine.resident_cache_ram();
+                let cache_ram_bytes = self.engine.resident_cache_ram();
                 self.reports.publish(WorkerReport::Installed {
                     compiled,
-                    cache_ram,
+                    cache_ram_bytes,
                 });
             }
             None => {}

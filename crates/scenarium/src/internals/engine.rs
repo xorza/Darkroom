@@ -13,7 +13,6 @@ use common::{CancelToken, fs};
 use hashbrown::HashMap;
 
 use crate::data::dynamic_value::DynamicValue;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::func::func_lambda::OutputDemand;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::runtime_cache::error::CacheNodeFailure;
@@ -325,7 +324,7 @@ pub(crate) struct RunOutcome {
     pub(crate) executed_node_count: usize,
     pub(crate) cancelled: bool,
     pub(crate) armed_events: Vec<ProgramEvent>,
-    pub(crate) cache_ram: RamUsage,
+    pub(crate) cache_ram_bytes: usize,
 }
 
 impl RunOutcome {
@@ -355,7 +354,7 @@ impl RunOutcome {
                 .iter()
                 .map(|trigger| trigger.event)
                 .collect(),
-            cache_ram: outcome.cache_ram,
+            cache_ram_bytes: outcome.cache_ram_bytes,
         }
     }
 
@@ -381,7 +380,7 @@ impl RunOutcome {
             executed_node_count: status.executed_node_count,
             cancelled: status.cancelled,
             armed_events: Vec::new(),
-            cache_ram: status.cache_ram,
+            cache_ram_bytes: status.cache_ram_bytes,
             rows: Rows::Published(status),
         };
         outcome.ran = outcome
@@ -413,7 +412,7 @@ impl RunOutcome {
     }
 
     pub(crate) fn holding_ram(&self) -> Vec<&str> {
-        sorted_names(self.named_rows(), |row| row.ram.total() > 0)
+        sorted_names(self.named_rows(), |row| row.ram_bytes > 0)
     }
 
     pub(crate) fn logs(&self) -> Vec<&str> {

@@ -11,7 +11,6 @@ use crate::data::data_type::custom_type::CustomType;
 use crate::data::data_type::custom_type::CustomTypeId;
 use crate::data::dynamic_value::{CustomValue, DynamicValue};
 use crate::data::ram_counter::RamCounter;
-use crate::data::ram_usage::RamUsage;
 use crate::internals::calls::Calls;
 use crate::library::Library;
 
@@ -40,10 +39,7 @@ impl CustomValue for Blob {
     }
 
     fn count_ram(&self, ram: &mut RamCounter) {
-        ram.add(RamUsage {
-            cpu: self.0.len(),
-            gpu: 0,
-        });
+        ram.add(self.0.len());
     }
 }
 

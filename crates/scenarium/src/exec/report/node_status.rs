@@ -1,6 +1,5 @@
 //! [`NodeStatus`]: one node's whole result for one run, and its [`NodeExecStatus`].
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::error::RunError;
 use crate::identity::program_id::ProgramId;
 
@@ -29,5 +28,5 @@ pub enum NodeExecStatus {
 pub struct NodeStatus {
     pub program_id: ProgramId,
     pub status: Option<NodeExecStatus>,
-    pub ram: RamUsage,
+    pub ram_bytes: usize,
 }

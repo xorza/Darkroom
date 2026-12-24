@@ -1,12 +1,10 @@
 //! The Replace dialog: where each port of a node would go in the node put in its place, and the
 //! replace it confirms.
 
-use palantir::{
-    Button, Configure, Modal, OverlayClose, Panel, Scroll, SizeSpec, Spacing, Text, TextWrap, Ui,
-    VAlign, WidgetId, fmt,
-};
+use palantir::{Configure, Panel, Scroll, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
+use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
 use crate::gui::theme::Theme;
 use crate::gui::widgets::format;
 use crate::gui::widgets::support;
@@ -21,7 +19,6 @@ pub(super) struct ReplaceDialog {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReplaceChoice {
-    Stay,
     Cancel,
     Replace,
 }
@@ -35,87 +32,54 @@ impl ReplaceDialog {
         self.plan
     }
 
-    /// Record the dialog over this frame; what its buttons came to.
-    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) -> ReplaceChoice {
-        let mut choice = ReplaceChoice::Stay;
-        let inset = theme.space.xl;
+    /// Record the dialog over this frame; the answer given in it.
+    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) -> Option<ReplaceChoice> {
         let plan = &self.plan;
         let title = ui.fmt(format_args!(
             "Replace \u{201c}{}\u{201d} with {}",
             format::node_name(&plan.from_name),
             plan.to_name
         ));
-        let resp = Modal::new()
-            .id(WidgetId::from_hash("darkroom.replace.modal"))
-            .padding(Spacing::ZERO)
-            .show(ui, |ui| {
-                Panel::vstack()
-                    .id_salt("replace_message")
-                    .size(SizeSpec::FILL_W)
-                    .padding(Spacing::all(inset))
-                    .gap(theme.space.sm)
+        let note = if plan.ports.is_empty() {
+            "The node saved no ports to move."
+        } else {
+            "Each port's wiring and value move to the port beside it; a port with none is kept as \
+             a ghost, to move by hand."
+        };
+        ConfirmDialog {
+            name: "replace",
+            title,
+            note,
+            dismissed: ReplaceChoice::Cancel,
+            buttons: &[
+                DialogButton {
+                    wid: WidgetId::from_hash("darkroom.replace.cancel"),
+                    label: "Cancel",
+                    answer: ReplaceChoice::Cancel,
+                },
+                DialogButton {
+                    wid: replace_wid(),
+                    label: "Replace",
+                    answer: ReplaceChoice::Replace,
+                },
+            ],
+        }
+        .show(
+            ui,
+            theme,
+            |ui| {
+                Scroll::vertical()
+                    .id(WidgetId::from_hash("darkroom.replace.ports"))
+                    .size(SizeSpec::HUG)
+                    .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
                     .show(ui, |ui| {
-                        Text::new(title)
-                            .style(&support::title_text(ui, theme))
-                            .text_wrap(TextWrap::Wrap)
-                            .show(ui);
-                        let note = if plan.ports.is_empty() {
-                            "The node saved no ports to move."
-                        } else {
-                            "Each port's wiring and value move to the port beside it; a port \
-                             with none is kept as a ghost, to move by hand."
-                        };
-                        Text::new(note)
-                            .style(&support::muted_text(ui, theme, theme.font.body))
-                            .text_wrap(TextWrap::Wrap)
-                            .show(ui);
-                        Scroll::vertical()
-                            .id(WidgetId::from_hash("darkroom.replace.ports"))
-                            .size(SizeSpec::HUG)
-                            .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
-                            .show(ui, |ui| {
-                                for (idx, port) in plan.ports.iter().enumerate() {
-                                    port_row(ui, theme, idx, port);
-                                }
-                            });
-                    });
-                Panel::hstack()
-                    .id_salt("replace_footer")
-                    .size(SizeSpec::FILL_W)
-                    .padding(Spacing::xy(inset, theme.space.lg))
-                    .gap(theme.space.sm)
-                    .child_align(VAlign::Center)
-                    .chrome(theme.footer_chrome(theme.float_inner_radius()))
-                    .show(ui, |ui| {
-                        support::hspacer(ui, "replace_spacer");
-                        if Button::new()
-                            .id(WidgetId::from_hash("darkroom.replace.cancel"))
-                            .label("Cancel")
-                            .show(ui)
-                            .left
-                            .clicked()
-                        {
-                            choice = ReplaceChoice::Cancel;
-                        }
-                        if Button::new()
-                            .id(replace_wid())
-                            .label("Replace")
-                            .style(&theme.primary_button)
-                            .show(ui)
-                            .left
-                            .clicked()
-                        {
-                            choice = ReplaceChoice::Replace;
+                        for (idx, port) in plan.ports.iter().enumerate() {
+                            port_row(ui, theme, idx, port);
                         }
                     });
-            });
-        if resp.close == Some(OverlayClose::Dismissed) {
-            choice = ReplaceChoice::Cancel;
-        }
-        if choice != ReplaceChoice::Stay {
-            ui.withdraw_input_scope(resp.id);
-        }
-        choice
+            },
+            |_| {},
+        )
     }
 }
 
@@ -159,6 +123,7 @@ mod tests {
     use glam::UVec2;
     use palantir::ColorScheme;
     use palantir::Harness;
+    use palantir::Key;
     use scenarium::{CompoundId, GraphId, Node, NodeId, NodeRemap};
 
     use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
@@ -196,19 +161,36 @@ mod tests {
         }
     }
 
-    /// The dialog stays up until a button: Replace reports the replace it confirms.
+    /// The dialog stays up until an answer: the Replace button and Return replace, Esc cancels.
     #[test]
-    fn the_replace_button_confirms_the_plan() {
+    fn the_replace_button_and_return_confirm_the_plan() {
+        #[derive(Clone, Copy)]
+        enum Press {
+            Button,
+            Key(Key),
+        }
+
         let dialog = replacing("Denoise");
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::new(UVec2::new(900, 700));
-        let choice = h.frame_value(|ui| dialog.record(ui, &theme));
-        assert_eq!(choice, ReplaceChoice::Stay);
-        h.prime(1, |ui| {
-            dialog.record(ui, &theme);
-        });
-        h.click(replace_wid());
-        let choice = h.frame_value(|ui| dialog.record(ui, &theme));
-        assert_eq!(choice, ReplaceChoice::Replace);
+        for (press, expected) in [
+            (Press::Button, ReplaceChoice::Replace),
+            (Press::Key(Key::Enter), ReplaceChoice::Replace),
+            (Press::Key(Key::Escape), ReplaceChoice::Cancel),
+        ] {
+            let mut h = Harness::new(UVec2::new(900, 700));
+            for _ in 0..2 {
+                assert_eq!(h.frame_value(|ui| dialog.record(ui, &theme)), None);
+            }
+            match press {
+                Press::Button => {
+                    h.click(replace_wid());
+                }
+                Press::Key(key) => {
+                    h.key(key);
+                }
+            }
+            let choice = h.frame_value(|ui| dialog.record(ui, &theme));
+            assert_eq!(choice, Some(expected));
+        }
     }
 }

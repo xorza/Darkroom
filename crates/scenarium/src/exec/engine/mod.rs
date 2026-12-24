@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use common::{CancelToken, is_debug};
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::disk_store::error::PruneError;
 use crate::exec::cache::runtime_cache::RuntimeCache;
@@ -94,7 +93,7 @@ impl ExecEngine {
 
     /// What the runtime cache's resident values hold right now. The worker reads it after an
     /// install, since reconciling onto a program that dropped nodes frees their values.
-    pub(crate) fn resident_cache_ram(&mut self) -> RamUsage {
+    pub(crate) fn resident_cache_ram(&mut self) -> usize {
         self.cache.measure_resident_ram()
     }
 
@@ -182,7 +181,7 @@ impl ExecEngine {
 
         // The resident set is final (post-eviction): total here, per-node left on the cache for
         // the reduction below.
-        outcome.cache_ram = self.cache.measure_resident_ram();
+        outcome.cache_ram_bytes = self.cache.measure_resident_ram();
 
         // Phase 4: reduce the run to one status row per node, last because a row carries the RAM
         // the steps above settled.

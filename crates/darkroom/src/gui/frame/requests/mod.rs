@@ -42,6 +42,8 @@ pub(crate) struct Requests {
     /// Whether a document opened or an edit changed what a run reads since the last spend; Run on
     /// Change runs for it once a frame however many edits landed.
     run_owed: bool,
+    /// Whether an edit landed whole since [`Self::take_edit_landed`] last asked.
+    edit_landed: bool,
 }
 
 impl Requests {
@@ -157,10 +159,17 @@ impl Requests {
     }
 
     /// Owe what the edit that reported `facts` strands: a relayout if it strands the geometry,
-    /// a run if it changed what a run reads.
+    /// a run if it changed what a run reads; and note that it landed.
     pub(crate) const fn owe_after(&mut self, facts: EditFacts) {
         self.relayout_owed |= facts.strands_geometry();
         self.run_owed |= facts.program;
+        self.edit_landed |= facts.committed && facts.refused.is_none();
+    }
+
+    /// Take whether an edit landed with nothing of its batch refused, which answers a warning
+    /// about an earlier one.
+    pub(crate) const fn take_edit_landed(&mut self) -> bool {
+        mem::replace(&mut self.edit_landed, false)
     }
 
     /// Owe a run for a document that opened, which On Change spends on its previews.

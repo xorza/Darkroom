@@ -33,7 +33,10 @@ use crate::core::shared_library::scanner::LibraryScanner;
 use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
 use crate::gui::MAIN_WINDOW;
-use crate::gui::app::discard_dialog::{Answered, DiscardChoice, DiscardGuard, PendingTransition};
+use crate::gui::app::discard_dialog::{
+    DiscardChoice, DiscardOutcome, DiscardPrompt, PendingTransition,
+};
+use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::app::error::DrivenOpenError;
 use crate::gui::app::error::NonUnicodePath;
 use crate::gui::app::export_dialog::{ExportChoice, ExportDialog};
@@ -54,7 +57,9 @@ use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
 use crate::gui::theme::themes::Themes;
 
+mod confirm_dialog;
 mod discard_dialog;
+mod document_dialog;
 pub(crate) mod error;
 mod export_dialog;
 pub(crate) mod quit_flag;
@@ -96,12 +101,6 @@ pub(crate) struct App {
     preferences_store: PreferencesStore,
     /// Where path picks are answered: native dialogs, or a driver script.
     dialogs: Dialogs,
-    /// The unsaved-changes prompt, and the transition it holds while it is up.
-    discard: DiscardGuard,
-    /// The export waiting on its dialog.
-    export: Option<ExportDialog>,
-    /// The replace waiting on its dialog.
-    replace: Option<ReplaceDialog>,
     /// The image of the window a View command waits on; a second command replaces the first.
     capture: Option<ViewCapture>,
     /// Throttled sampler behind the status bar's `MEM` clause. On `App` as it measures the process;
@@ -209,9 +208,6 @@ impl App {
             preferences,
             preferences_store,
             dialogs,
-            discard: DiscardGuard::default(),
-            export: None,
-            replace: None,
             capture: None,
             memory_sampler: MemorySampler::default(),
             requests: Requests::default(),
@@ -242,6 +238,21 @@ impl App {
         app
     }
 
+    /// Run every queued command, in order; one a command queues runs too. Popped one at a time,
+    /// as running one needs all of `self`. An edit that landed takes a warning about an earlier
+    /// one down, asked before each command, as an undo run here lands one and queues its own.
+    fn run_commands(&mut self) {
+        loop {
+            if self.requests.take_edit_landed() {
+                self.status.succeeded(StatusFamily::Edit);
+            }
+            let Some(command) = self.requests.pop_app() else {
+                break;
+            };
+            self.run_command(command);
+        }
+    }
+
     /// Run a command the frame raised, once the pass is over: each needs `&mut App`, a blocking
     /// dialog, or both. Only an edit can strand the canvas's cached geometry, and it owes that on
     /// the requests.
@@ -257,29 +268,34 @@ impl App {
             AppCommand::File(FileCommand::Save) => self.save_cur(),
             AppCommand::File(FileCommand::SaveAs) => self.save_document_as(),
             AppCommand::File(FileCommand::PackResources) => self.pack_resources(),
-            AppCommand::Run(run) => self.run(run),
+            // A run the person asks for is what they look at next, so a warning about an edit
+            // makes room for its outcome.
+            AppCommand::Run(run) => {
+                self.status.succeeded(StatusFamily::Edit);
+                self.run(run);
+            }
             AppCommand::PickMlModel(kind) => self.pick_ml_model(kind),
             AppCommand::Publish { compound } => self.publish(compound),
             AppCommand::Export { compound } => {
-                self.export = Some(ExportDialog::new(
+                self.session.dialog = Some(DocumentDialog::Export(ExportDialog::new(
                     self.session.open.document(),
                     compound,
                     self.runtime.library.cur(),
-                ));
+                )));
             }
             AppCommand::ProposeReplace {
                 graph,
                 node_id,
                 with,
             } => {
-                self.replace = ReplacePlan::propose(
+                self.session.dialog = ReplacePlan::propose(
                     self.session.open.document(),
                     graph,
                     self.runtime.library.cur(),
                     node_id,
                     *with,
                 )
-                .map(ReplaceDialog::new);
+                .map(|plan| DocumentDialog::Replace(ReplaceDialog::new(plan)));
             }
             AppCommand::PickLibraryFolder => {
                 if let Some(folder) = self.dialogs.dir() {
@@ -348,10 +364,15 @@ impl App {
     /// edits worth protecting. Every path that would discard the open document routes through here.
     fn guard_discard(&mut self, transition: PendingTransition) {
         if self.needs_discard_confirmation() {
-            self.discard.hold(transition);
+            self.prompt_discard(transition);
         } else {
             self.perform(transition);
         }
+    }
+
+    /// Ask about the unsaved edits before `transition`, in place of any dialog that is up.
+    fn prompt_discard(&mut self, transition: PendingTransition) {
+        self.session.dialog = Some(DocumentDialog::Discard(DiscardPrompt { transition }));
     }
 
     /// Run a transition the guard cleared. `OpenPicked` picks its file here, after the prompt.
@@ -374,7 +395,7 @@ impl App {
     }
 
     /// The titlebar X. The window stays open only while the prompt is up
-    /// ([`DiscardGuard::record`] calls `keep_open`); with nothing to protect, the close proceeds.
+    /// ([`DiscardPrompt::record`] calls `keep_open`); with nothing to protect, the close proceeds.
     fn handle_close_request(&mut self, ui: &Ui) {
         if !ui.close_requested() {
             return;
@@ -382,19 +403,14 @@ impl App {
 
         self.save_preferences();
         if self.needs_discard_confirmation() {
-            self.discard.hold(PendingTransition::Quit);
+            self.prompt_discard(PendingTransition::Quit);
         }
     }
 
-    /// Apply the prompt's answer: run the save it asked for, then let
-    /// [`DiscardOutcome::resolve`](crate::gui::app::discard_dialog::DiscardOutcome::resolve)
+    /// Apply the prompt's answer: run the save it asked for, then let [`DiscardOutcome::resolve`]
     /// decide, against the dirty flag the save left, whether the transition goes through and
     /// whether the guard stays on.
-    fn apply_discard_outcome(&mut self, answered: Answered) {
-        let Answered {
-            transition,
-            outcome,
-        } = answered;
+    fn apply_discard_outcome(&mut self, transition: PendingTransition, outcome: DiscardOutcome) {
         if outcome.choice == DiscardChoice::Save {
             self.save_cur();
         }
@@ -407,70 +423,71 @@ impl App {
         }
     }
 
-    fn record_discard_prompt(&mut self, ui: &mut Ui) {
-        let file_name = self
-            .session
-            .open
-            .path()
-            .and_then(|p| p.file_name())
-            .and_then(|s| s.to_str());
-        let theme = self.themes.shown(ui);
-        if let Some(answered) = self.discard.record(ui, theme, file_name) {
-            self.apply_discard_outcome(answered);
-        }
-    }
-
-    /// The export dialog while it is up, and the export it asked for: the file picked, then the
-    /// library document written, bundling what the person ticked.
-    fn record_export_dialog(&mut self, ui: &mut Ui) {
-        let Some(dialog) = &mut self.export else {
+    /// The dialog over the document while one is up, and what its answer asks for. It leaves the
+    /// session before its answer acts, so one that replaces the document leaves none behind.
+    fn record_dialog(&mut self, ui: &mut Ui) {
+        let Some(dialog) = self.session.dialog.take() else {
             return;
         };
-        match dialog.record(ui, self.themes.shown(ui)) {
-            ExportChoice::Stay => return,
-            ExportChoice::Cancel => {}
-            ExportChoice::Export => {
-                let bundled = dialog.bundled();
-                let compound = dialog.compound();
-                let kind = if bundled.is_empty() {
-                    SavedFile::project(DocumentFormat::Ron)
-                } else {
-                    SavedFile::ARCHIVE
-                };
-                if let Some(path) = self.dialogs.save_path(kind, None) {
-                    let library = self.runtime.library.cur();
-                    let document =
-                        export::exported(self.session.open.document(), compound, library, &bundled);
-                    match document::save_bundling(&document, library, &path, &bundled) {
-                        Ok(()) => self.status.succeeded(StatusFamily::Document),
-                        Err(error) => self
-                            .status
-                            .error(StatusFamily::Document, ErrorChain::new(&error).to_string()),
-                    }
+        let theme = self.themes.shown(ui);
+        match dialog {
+            DocumentDialog::Discard(prompt) => {
+                let file_name = self
+                    .session
+                    .open
+                    .path()
+                    .and_then(|p| p.file_name())
+                    .and_then(|s| s.to_str());
+                match prompt.record(ui, theme, file_name) {
+                    None => self.session.dialog = Some(DocumentDialog::Discard(prompt)),
+                    Some(outcome) => self.apply_discard_outcome(prompt.transition, outcome),
                 }
             }
+            DocumentDialog::Export(mut export) => match export.record(ui, theme) {
+                None => self.session.dialog = Some(DocumentDialog::Export(export)),
+                Some(ExportChoice::Cancel) => {}
+                Some(ExportChoice::Export) => self.export(&export),
+            },
+            DocumentDialog::Replace(replace) => match replace.record(ui, theme) {
+                None => self.session.dialog = Some(DocumentDialog::Replace(replace)),
+                Some(ReplaceChoice::Cancel) => {}
+                Some(ReplaceChoice::Replace) => {
+                    let plan = replace.into_plan();
+                    self.session.apply_edit(
+                        plan.graph,
+                        plan.intent(),
+                        self.runtime.library.cur(),
+                        &mut self.requests,
+                    );
+                }
+            },
         }
-        self.export = None;
     }
 
-    /// The Replace dialog while it is up, and the replace it confirmed.
-    fn record_replace_dialog(&mut self, ui: &mut Ui) {
-        let Some(dialog) = &self.replace else {
+    /// Pick the file of the export `dialog` confirmed, then write the library document,
+    /// bundling what the person ticked.
+    fn export(&mut self, dialog: &ExportDialog) {
+        let bundled = dialog.bundled();
+        let kind = if bundled.is_empty() {
+            SavedFile::project(DocumentFormat::Ron)
+        } else {
+            SavedFile::ARCHIVE
+        };
+        let Some(path) = self.dialogs.save_path(kind, None) else {
             return;
         };
-        let choice = dialog.record(ui, self.themes.shown(ui));
-        if choice == ReplaceChoice::Stay {
-            return;
-        }
-        let dialog = self.replace.take().expect("the dialog is up");
-        if choice == ReplaceChoice::Replace {
-            let plan = dialog.into_plan();
-            self.session.apply_edit(
-                plan.graph,
-                plan.intent(),
-                self.runtime.library.cur(),
-                &mut self.requests,
-            );
+        let library = self.runtime.library.cur();
+        let document = export::exported(
+            self.session.open.document(),
+            dialog.compound(),
+            library,
+            &bundled,
+        );
+        match document::save_bundling(&document, library, &path, &bundled) {
+            Ok(()) => self.status.succeeded(StatusFamily::Document),
+            Err(error) => self
+                .status
+                .error(StatusFamily::Document, ErrorChain::new(&error).to_string()),
         }
     }
 
@@ -532,11 +549,12 @@ impl App {
     /// previous session's statuses, logs and previews to nodes that have not run.
     /// [`RunState::clear`](crate::gui::state::run_state::RunState::clear) drops the
     /// document-derived half and leaves the worker-stream half (`compiled`, `activity`,
-    /// `cache_ram`), as an in-flight run still reports against the program the worker
+    /// `cache_ram_bytes`), as an in-flight run still reports against the program the worker
     /// acknowledged; the worker's `Cleared` acknowledgement resets that half.
     ///
     /// The worker's disk cache repoints to the new document's store, a status-bar failure about the
-    /// replaced document is cleared, and the new document owes a run.
+    /// replaced document is cleared, and the new document owes a run. Its followers update from
+    /// the library last, as one undo entry of its own.
     fn adopt_document(&mut self, open: OpenDocument) {
         self.run_state.clear();
         self.runtime.clear_program();
@@ -546,6 +564,7 @@ impl App {
         self.runtime.set_document_cache(self.session.open.path());
         self.remember_document_path();
         self.status.succeeded(StatusFamily::Document);
+        self.follow_library();
     }
 
     /// Load `path` into a fresh editor, and say whether it loaded. A missing or corrupt file
@@ -724,17 +743,19 @@ impl App {
     /// last run's failure; the ids were read frames ago, so a node may be gone, which the runtime
     /// answers as nothing to run.
     fn run(&mut self, command: RunCommand) {
-        let graphs = self.session.graphs();
+        let document = self.session.open.document();
+        let graphs = &document.graphs;
+        let shown = |program_id| self.run_state.previews().holds(program_id);
         let outcome = match command {
             RunCommand::Once => {
-                self.runtime.run_once(graphs);
+                self.runtime.run_once(document, shown);
                 Ok(())
             }
             RunCommand::Previews => {
-                self.runtime.run_previews(self.session.open.document());
+                self.runtime.run_previews(document, shown);
                 Ok(())
             }
-            RunCommand::Node(program_id) => self.runtime.run_node(graphs, program_id),
+            RunCommand::Node(program_id) => self.runtime.run_node(document, shown, program_id),
             // An eviction projects its outcome onto exactly the nodes it reaches.
             RunCommand::EvictCache(addr) => self
                 .runtime
@@ -743,7 +764,7 @@ impl App {
             // A flush only gains the value a copy on disk, so no projection moves.
             RunCommand::FlushCache(addr) => self.runtime.flush_cache(graphs, addr),
             RunCommand::StartEvents => {
-                self.runtime.start_event_loop(graphs);
+                self.runtime.start_event_loop(document, shown);
                 Ok(())
             }
             RunCommand::Cancel => {
@@ -833,7 +854,7 @@ impl App {
         }
     }
 
-    /// Update each compound that follows the library from the scan just landed, where the
+    /// Update each compound that follows the library from the library as last scanned, where the
     /// library's copy moved and this one is as it last synced, as one undo entry, and say so.
     fn follow_library(&mut self) {
         let graph = self.session.open.document().active;
@@ -879,9 +900,6 @@ impl App {
                 out: &mut self.requests,
             },
         );
-        while let Some(command) = self.requests.pop_app() {
-            self.run_command(command);
-        }
     }
 
     /// Hand the image that landed this frame to the capture that asked for it.
@@ -929,6 +947,7 @@ impl palantir::App for App {
         // again, which costs a lookup per entry.
         if pass != RecordPass::Second {
             self.sweep(ui);
+            self.run_commands();
         }
         if pass == RecordPass::First {
             self.read_input(ui);
@@ -949,12 +968,15 @@ impl palantir::App for App {
             );
         }
 
-        // Ahead of the session, so a menu open when the prompt comes up closes before it
-        // records, with no second pass. A close request raises it in `read_input`, a file handed
+        self.run_commands();
+
+        // Ahead of the session, so a menu open when the dialog comes up closes before it
+        // records, with no second pass. A close request raises one in `read_input`, a file handed
         // over between frames.
-        let prompted = self.discard.is_up();
-        if prompted {
-            self.record_discard_prompt(ui);
+        let asked = self.session.dialog.is_some();
+        if asked {
+            self.record_dialog(ui);
+            self.run_commands();
         }
         // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
         // timer ticks; a long node emits no progress events.
@@ -984,12 +1006,7 @@ impl palantir::App for App {
                 },
             },
         );
-        // Every command the frame raised, in order, so a chord and a click on one frame both land.
-        // Popped one at a time so the queue is not borrowed while a command runs, which lets
-        // `App::run_command` take all of `self`.
-        while let Some(command) = self.requests.pop_app() {
-            self.run_command(command);
-        }
+        self.run_commands();
         // The Preferences tab edits the size in place; palantir takes a new one from the next
         // frame, and only a new one, as each re-rasterizes every glyph.
         let interface = self.preferences.interface_size.user_scale();
@@ -1005,23 +1022,22 @@ impl palantir::App for App {
                 ..ui.preferences()
             });
         }
+        // A dialog the commands above raised records here, and a menu that recorded before it
+        // costs a second pass.
+        if !asked {
+            self.record_dialog(ui);
+            self.run_commands();
+        }
         // Palantir runs frames until the image lands, and `read_input` hands it over.
         if let Some(capture) = &mut self.capture {
             capture.ask(ui);
         }
-        // The app's one relayout request, past both tiers: everything that can strand
-        // `CanvasGeometry`'s cross-frame caches has owed by here.
+        // The app's one relayout request, past both tiers and the dialog: everything that can
+        // strand `CanvasGeometry`'s cross-frame caches has owed by here.
         self.requests.spend_relayout(ui);
         // Every edit of the frame has owed by here too, so one run answers them all.
         self.spend_run();
 
-        // A prompt the commands above raised records here, and a menu that recorded before it
-        // costs a second pass.
-        if !prompted {
-            self.record_discard_prompt(ui);
-        }
-        self.record_export_dialog(ui);
-        self.record_replace_dialog(ui);
         self.sync_preferences();
         if self.quitting.is_raised() {
             ui.close_window(MAIN_WINDOW);

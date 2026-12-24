@@ -12,7 +12,10 @@ use scenarium::{
 
 use crate::core::wake;
 use crate::core::wake::Wake;
-use crate::core::worker_bridge::{Arrival, QUIT_PATIENCE, WorkerBridge};
+use crate::core::worker_bridge::{Arrival, WorkerBridge};
+
+/// Past what any test's worker needs to end in.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 #[test]
 fn drop_waits_for_worker_idle_before_runtime_shutdown() {
@@ -23,7 +26,7 @@ fn drop_waits_for_worker_idle_before_runtime_shutdown() {
             wake_count.fetch_add(1, Ordering::SeqCst);
         })
     };
-    let bridge = WorkerBridge::new(wake);
+    let bridge = WorkerBridge::new(wake, PATIENCE);
 
     let mut library = system_library();
     library.merge(worker_events_library());
@@ -100,13 +103,15 @@ fn drop_waits_for_worker_idle_before_runtime_shutdown() {
 #[test]
 fn commands_report_a_dead_worker_instead_of_reading_as_queued() {
     // A send only fails once the worker task is gone, and then no report can ever arrive.
-    let mut bridge = WorkerBridge::new(wake::internals::noop());
+    let mut bridge = WorkerBridge::new(wake::internals::noop(), PATIENCE);
     assert!(bridge.run_sinks().is_ok(), "a live worker takes commands");
 
     // Stop the worker the way shutdown does, then keep issuing commands.
     bridge
         .runtime
-        .block_on(bridge.worker.exit(QUIT_PATIENCE))
+        .as_ref()
+        .expect("the bridge lives")
+        .block_on(bridge.worker.exit(PATIENCE))
         .expect("worker task joins cleanly");
 
     assert!(
@@ -172,7 +177,7 @@ fn dropping_the_bridge_resumes_the_worker_panic() {
     let wake: Wake = Arc::new(move || {
         let _alive = &alive;
     });
-    let bridge = WorkerBridge::new(wake);
+    let bridge = WorkerBridge::new(wake, PATIENCE);
     let mut graph = TestGraph::new();
     graph.add("boom", |node| {
         node.sink().lambda(scenarium::async_lambda!(|_| {
@@ -184,6 +189,8 @@ fn dropping_the_bridge_resumes_the_worker_panic() {
     bridge.run_sinks().unwrap();
     bridge
         .runtime
+        .as_ref()
+        .expect("the bridge lives")
         .block_on(async { timeout(Duration::from_secs(5), ended).await })
         .expect("the worker task did not end")
         .expect_err("the wake's sender closes unused");
@@ -191,4 +198,49 @@ fn dropping_the_bridge_resumes_the_worker_panic() {
     let payload = panic::catch_unwind(AssertUnwindSafe(move || drop(bridge)))
         .expect_err("the drop resumes the worker's panic");
     assert_eq!(payload.downcast_ref::<&str>(), Some(&"node lambda failed"));
+}
+
+/// A node that does not return holds the quit for its patience and no longer: the drop comes back
+/// while the blocking body still waits. The body then ends, so no thread outlives the test.
+#[test]
+fn a_quit_leaves_a_node_that_does_not_return() {
+    use std::sync::Mutex;
+    use std::sync::mpsc;
+
+    use common::{MutexExt, task};
+    use scenarium::internals::test_graph::TestGraph;
+
+    let (entered, has_entered) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let (returned, has_returned) = mpsc::channel();
+    let released = Arc::new(Mutex::new(released));
+    let bridge = WorkerBridge::new(wake::internals::noop(), Duration::from_millis(50));
+    let mut graph = TestGraph::new();
+    graph.add("stuck", |node| {
+        node.sink().lambda(scenarium::async_lambda!(
+            move |_| { entered = entered.clone(), returned = returned.clone(), released = Arc::clone(&released) } => {
+                task::run_blocking(move || {
+                    entered.send(()).unwrap();
+                    released.lock_unpoisoned().recv().unwrap();
+                    returned.send(()).unwrap();
+                })
+                .await
+                .unwrap();
+                Ok(())
+            }
+        ))
+    });
+    let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
+    bridge.install(Arc::new(compiled)).unwrap();
+    bridge.run_sinks().unwrap();
+    has_entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the node runs");
+
+    drop(bridge);
+    assert_eq!(has_returned.try_recv(), Err(mpsc::TryRecvError::Empty));
+    release.send(()).unwrap();
+    has_returned
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the body ends once released");
 }

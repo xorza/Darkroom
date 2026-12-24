@@ -21,7 +21,6 @@ use common::{CancelToken, ErrorChain, SystemMemory};
 use crate::containers::col::{Col, Idx};
 use crate::data::dynamic_value::DynamicValue;
 use crate::data::path_form::PathForm;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::func::error::InvokeError;
 use crate::decl::func::func_lambda::{Invocation, OutputDemand};
 use crate::exec::idx::{NodeIdx, OutputAddr, OutputIdx};
@@ -134,7 +133,7 @@ const PRESSURE_CHECKS_PER_HEADROOM: u64 = 8;
 pub(crate) struct CollectRequest<'a> {
     pub(crate) program: &'a CompiledGraph,
     pub(crate) schedule: &'a RunSchedule,
-    pub(crate) node_ram: &'a Col<NodeIdx, RamUsage>,
+    pub(crate) node_ram: &'a Col<NodeIdx, usize>,
 }
 
 #[derive(Default, Debug)]
@@ -317,14 +316,14 @@ impl Executor {
                 // can't give for a node it never reached.
                 NodeOutcome::Pending => missing_inputs(program, schedule, node_idx),
             };
-            let ram = node_ram[node_idx];
-            if status.is_none() && ram.total() == 0 {
+            let ram_bytes = node_ram[node_idx];
+            if status.is_none() && ram_bytes == 0 {
                 continue;
             }
             outcome.nodes.push(NodeStatus {
                 program_id: program.program_ids[node_idx],
                 status,
-                ram,
+                ram_bytes,
             });
         }
     }
@@ -376,7 +375,7 @@ struct ExecFrame<'a, 'r> {
 impl ExecFrame<'_, '_> {
     /// The CPU bytes `node_idx`'s slot holds now.
     fn held_bytes(&mut self, node_idx: NodeIdx) -> u64 {
-        u64::try_from(self.cache.held_ram(node_idx).cpu).expect("a size fits in u64")
+        u64::try_from(self.cache.held_ram(node_idx)).expect("a size fits in u64")
     }
 
     /// Reads the memory the process can still allocate and, while it is under `ram_headroom`,

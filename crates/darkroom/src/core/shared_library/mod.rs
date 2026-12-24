@@ -183,13 +183,18 @@ impl SharedLibrary {
             .filter_map(|(&id, side)| {
                 let entry = self.entry(id)?;
                 let state = SyncState::of(side.synced, document.graphs.digest(id), entry.digest);
-                (state == SyncState::UpdateAvailable).then(|| Update {
-                    id,
-                    carried: self.carried(entry),
-                    manifest: self.manifest(entry).clone(),
-                })
+                (state == SyncState::UpdateAvailable).then(|| self.update(entry))
             })
             .collect()
+    }
+
+    /// The update that brings a copy to `entry`'s definition.
+    pub(crate) fn update(&self, entry: &LibraryEntry) -> Update {
+        Update {
+            id: entry.id,
+            carried: self.carried(entry),
+            manifest: self.manifest(entry).clone(),
+        }
     }
 
     pub(crate) fn carried(&self, entry: &LibraryEntry) -> Vec<Carried> {

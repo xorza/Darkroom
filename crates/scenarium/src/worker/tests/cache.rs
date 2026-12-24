@@ -388,23 +388,18 @@ async fn an_install_reports_the_cache_left_after_reconciling() {
     // The first install lands on an empty cache; the run then fills it.
     let mut w = TestWorker::over(graph);
     w.send(w.update());
-    let WorkerReport::Installed { cache_ram, .. } = w.report().await else {
+    let WorkerReport::Installed {
+        cache_ram_bytes, ..
+    } = w.report().await
+    else {
         panic!("the fixture installs before it runs");
     };
-    assert_eq!(
-        cache_ram,
-        RamUsage::default(),
-        "a fresh worker reconciles onto nothing"
-    );
+    assert_eq!(cache_ram_bytes, 0, "a fresh worker reconciles onto nothing");
 
     w.send(TestWorker::sinks());
     let run = w.run().await;
     assert_eq!(
-        run.cache_ram,
-        RamUsage {
-            cpu: HEAVY_CPU,
-            gpu: 0
-        },
+        run.cache_ram_bytes, HEAVY_CPU,
         "the one Ram-cached node's value is the whole resident set"
     );
 
@@ -412,12 +407,14 @@ async fn an_install_reports_the_cache_left_after_reconciling() {
     // an empty program never runs.
     w.graph = TestGraph::new();
     w.send(w.update());
-    let WorkerReport::Installed { cache_ram, .. } = w.report().await else {
+    let WorkerReport::Installed {
+        cache_ram_bytes, ..
+    } = w.report().await
+    else {
         panic!("the replacement program installs");
     };
     assert_eq!(
-        cache_ram,
-        RamUsage::default(),
+        cache_ram_bytes, 0,
         "the dropped node's value left with its slot"
     );
 

@@ -8,44 +8,17 @@ use crate::core::status_log::StatusMessage;
 use crate::gui::app::session::internals::SessionHarness;
 use scenarium::ProgramId;
 
-/// The memory clause leads with the process and sums both cache pools; no footprint leaves no
+/// The memory clause leads with the process, then what the cache holds; no footprint leaves no
 /// clause, even with a populated cache.
 #[test]
-fn memory_label_leads_with_the_process_then_sums_both_cache_pools() {
+fn memory_label_leads_with_the_process_then_the_cache() {
     const MEM: u64 = 3 * 1024 * 1024;
-    let fields = |process, cache| {
-        MemoryLabel::resolve(process, cache).map(|label| (label.process, label.cached))
+    let fields = |process, cache_bytes| {
+        MemoryLabel::resolve(process, cache_bytes).map(|label| (label.process, label.cached))
     };
-    assert_eq!(fields(MEM, RamUsage::default()), Some((MEM, 0)));
-    assert_eq!(
-        fields(MEM, RamUsage { cpu: 1024, gpu: 0 }),
-        Some((MEM, 1024))
-    );
-    assert_eq!(
-        fields(MEM, RamUsage { cpu: 0, gpu: 2048 }),
-        Some((MEM, 2048))
-    );
-    // Both pools → one clause carrying the sum: 1024 + 2048 = 3072 B.
-    assert_eq!(
-        fields(
-            MEM,
-            RamUsage {
-                cpu: 1024,
-                gpu: 2048
-            }
-        ),
-        Some((MEM, 3072))
-    );
-    assert_eq!(
-        fields(
-            0,
-            RamUsage {
-                cpu: 1024,
-                gpu: 2048
-            }
-        ),
-        None
-    );
+    assert_eq!(fields(MEM, 0), Some((MEM, 0)));
+    assert_eq!(fields(MEM, 1024), Some((MEM, 1024)));
+    assert_eq!(fields(0, 1024), None);
 }
 
 /// The readout reserves each figure's widest value, so the line keeps its width as the memory
@@ -171,13 +144,108 @@ fn the_run_line_leads_with_the_worst_of_the_run() {
         }),
         "Run incomplete: 1 node missing an input."
     );
-    assert_eq!(
-        line(RunOutcome {
-            failed_count: 1,
+    // A cancelled run says what its ink says: a failure marks it, a missing input does not.
+    for (failed_count, missing_count, text, tone) in [
+        (0, 0, "Run cancelled.", RunTone::Plain),
+        (1, 0, "Run cancelled: 1 error.", RunTone::Failed),
+        (2, 1, "Run cancelled: 2 errors.", RunTone::Failed),
+        (0, 1, "Run cancelled.", RunTone::Plain),
+    ] {
+        let outcome = RunOutcome {
+            failed_count,
+            missing_count,
             cancelled: true,
             ..ran
-        }),
-        "Run cancelled."
+        };
+        assert_eq!((line(outcome).as_str(), RunTone::of(outcome)), (text, tone));
+    }
+    for (failed_count, missing_count, tone) in [
+        (0, 0, RunTone::Plain),
+        (1, 1, RunTone::Failed),
+        (0, 1, RunTone::Incomplete),
+    ] {
+        let outcome = RunOutcome {
+            failed_count,
+            missing_count,
+            ..ran
+        };
+        assert_eq!(RunTone::of(outcome), tone);
+    }
+}
+
+/// The Show link stands where the ink marks the run: a missing input links to its node, and no
+/// longer once the run was cancelled. With a compound's tab in front, a click brings the main
+/// graph's to the front, makes that graph active, selects the cause in it and frames its pane.
+#[test]
+fn the_run_lines_link_brings_the_main_graph_forward() {
+    use scenarium::{
+        Compound, CompoundId, InstancePath, Interface, NodeExecStatus, NodeStatus, RunSummary,
+    };
+
+    use crate::core::document::internals::insert_compound;
+    use crate::core::document::item_id::ItemId;
+    use crate::core::document::tab_ref::TabRef;
+
+    let mut fixture = DocumentFixture::probes(1);
+    let id = CompoundId::from_u128(1);
+    insert_compound(
+        &mut fixture.document,
+        id,
+        Compound::new("inner", Interface::default()),
+    );
+    let instance = fixture.add_instance(id);
+    let cause = fixture.node(0);
+    fixture
+        .document
+        .enter(id, Some(InstancePath::new(&[instance])));
+    let mut h = SessionHarness::new(fixture);
+    let missing = |cancelled| RunSummary {
+        cancelled,
+        nodes: vec![NodeStatus {
+            program_id: ProgramId::from(cause),
+            status: Some(NodeExecStatus::MissingInputs { ports: vec![0] }),
+            ram_bytes: 0,
+        }],
+        ..RunSummary::default()
+    };
+    h.run_state.complete(missing(true));
+    h.prime(2);
+    assert!(h.ui.rect(cause_link_wid()).is_none(), "cancelled");
+    h.run_state.complete(missing(false));
+    h.prime(2);
+    let document = h.session.open.document();
+    assert_eq!(document.active, GraphId::Compound(id));
+    let shown = |h: &SessionHarness, graph| {
+        let layout = &h.session.open.document().layout;
+        layout.active_tabs().any(|tab| tab == TabRef::Graph(graph))
+    };
+    assert!(
+        !shown(&h, GraphId::Main),
+        "one group, the compound in front"
+    );
+
+    h.ui.click(
+        h.ui.rect(cause_link_wid())
+            .expect("the link shows")
+            .center(),
+    );
+    let commands = h.frame();
+    assert!(
+        matches!(
+            commands[..],
+            [AppCommand::Pane {
+                graph: GraphId::Main,
+                ask: PaneAsk::Frame(Framing::Selection)
+            }]
+        ),
+        "{commands:?}"
+    );
+    assert!(shown(&h, GraphId::Main));
+    let document = h.session.open.document();
+    assert_eq!(document.active, GraphId::Main);
+    assert_eq!(
+        document.main_view.selected,
+        BTreeSet::from([ItemId::Node(cause)])
     );
 }
 
@@ -206,14 +274,14 @@ fn the_run_lines_link_selects_and_frames_the_cause() {
             NodeStatus {
                 program_id: ProgramId::from(ids[0]),
                 status: Some(NodeExecStatus::Executed { elapsed_secs: 0.5 }),
-                ram: RamUsage::default(),
+                ram_bytes: 0,
             },
             NodeStatus {
                 program_id: ProgramId::from(cause),
                 status: Some(NodeExecStatus::Errored {
                     error: RunError::Invoke(InvokeError::external(io::Error::other("boom"))),
                 }),
-                ram: RamUsage::default(),
+                ram_bytes: 0,
             },
         ],
         ..RunSummary::default()
@@ -288,7 +356,7 @@ fn the_run_lines_link_enters_the_compound_of_its_cause() {
             status: Some(NodeExecStatus::Errored {
                 error: RunError::Invoke(InvokeError::external(io::Error::other("boom"))),
             }),
-            ram: RamUsage::default(),
+            ram_bytes: 0,
         }],
         ..RunSummary::default()
     });

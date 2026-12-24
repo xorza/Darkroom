@@ -39,7 +39,7 @@ use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::viewport::Viewport;
-use crate::core::edit::compound_intent::{CompoundIntent, Update};
+use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
@@ -289,11 +289,7 @@ impl PaneHeader {
                 .show_icon(ui, theme, Icon::Update)
                 {
                     let mut plan = Plan::default();
-                    plan.compound(CompoundIntent::Update(Box::new(Update {
-                        id: compound,
-                        carried: shared.carried(entry),
-                        manifest: shared.manifest(entry).clone(),
-                    })));
+                    plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
                     stage.out.push_plan(graph_ctx.graph(), plan);
                 }
                 if state == SyncState::UpdateAvailable {
@@ -321,10 +317,20 @@ impl PaneHeader {
                 .selected(follows)
                 .show_icon(ui, theme, read_only_icon(ReadOnly::Follows))
             {
-                stage.out.push_compound(CompoundIntent::SetFollows {
+                // A copy that starts to follow comes to the library's definition with it, as one
+                // edit: the next scan alone would bring it there, and none may come.
+                let mut plan = Plan::default();
+                if !follows
+                    && sync == Some(SyncState::UpdateAvailable)
+                    && let Some(entry) = entry
+                {
+                    plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
+                }
+                plan.compound(CompoundIntent::SetFollows {
                     id: compound,
                     follows: !follows,
                 });
+                stage.out.push_plan(graph_ctx.graph(), plan);
             }
         }
         let tooltip = if side.locked {
@@ -920,6 +926,41 @@ mod tests {
         assert!(chip(&h, "publish").is_none(), "in sync");
         press(&mut h, "follow");
         assert!(h.session.open.document().sides[&compound].follows);
+
+        // The library moves on, so Follow brings its definition with it, one entry to undo.
+        press(&mut h, "follow");
+        let document = h.session.open.document().clone();
+        let mut library_file = DocumentFixture::default();
+        let moved = Compound::new("Adjust more", Interface::default());
+        insert_compound(&mut library_file.document, compound, moved);
+        let side = library_file.document.sides.get_mut(&compound).unwrap();
+        side.shared = true;
+        document::save(
+            &library_file.document,
+            &Library::default(),
+            &dir.join("library.darkroom"),
+            SavedPaths::Relative,
+        )
+        .unwrap();
+        // A header of its own, as a scan made here is no newer than the first.
+        let mut h = SessionHarness::new(DocumentFixture {
+            document,
+            library: Library::default(),
+        });
+        h.shared = scan(dir.path());
+        h.prime(2);
+        let standing = |h: &SessionHarness| {
+            let document = h.session.open.document();
+            (
+                document.sides[&compound].follows,
+                document.graphs.digest(compound) == h.shared.entry(compound).unwrap().digest,
+            )
+        };
+        assert_eq!(standing(&h), (false, false));
+        press(&mut h, "follow");
+        assert_eq!(standing(&h), (true, true));
+        assert!(h.undo());
+        assert_eq!(standing(&h), (false, false), "one entry took both back");
     }
 
     /// The path down to a compound two levels in names the main graph, the enclosing compound

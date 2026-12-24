@@ -23,13 +23,12 @@ async fn node_patches_stream_before_completion() {
         match w.report().await {
             WorkerReport::Installed {
                 compiled: program,
-                cache_ram,
+                cache_ram_bytes,
             } => {
                 assert!(!installed, "one update installed more than once");
                 assert!(Arc::ptr_eq(&program, &compiled));
                 assert_eq!(
-                    cache_ram,
-                    RamUsage::default(),
+                    cache_ram_bytes, 0,
                     "the first install of a fresh worker reconciles onto an empty cache"
                 );
                 installed = true;

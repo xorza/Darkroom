@@ -16,6 +16,8 @@ use crate::core::edit::error::EditRefusal;
 /// reorder or a selection changes none of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EditFacts {
+    /// A step landed.
+    pub(crate) committed: bool,
     pub(crate) node_set: bool,
     pub(crate) renamed: bool,
     pub(crate) binding_kind: bool,
@@ -69,6 +71,7 @@ impl BitOr for Touched {
 
 impl EditFacts {
     pub(crate) const NONE: Self = Self {
+        committed: false,
         node_set: false,
         renamed: false,
         binding_kind: false,
@@ -94,6 +97,7 @@ impl BitOr for EditFacts {
 
     fn bitor(self, rhs: Self) -> Self {
         Self {
+            committed: self.committed || rhs.committed,
             node_set: self.node_set || rhs.node_set,
             renamed: self.renamed || rhs.renamed,
             binding_kind: self.binding_kind || rhs.binding_kind,

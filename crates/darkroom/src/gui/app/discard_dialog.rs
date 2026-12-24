@@ -1,64 +1,82 @@
 //! The unsaved-changes guard: the transition that would replace or discard the open document,
-//! held while its prompt is up, and the prompt itself, whose answer `App` applies right after the
-//! dialog records.
+//! held while its prompt is up, whose answer `App` applies right after the dialog records.
 
 use std::path::PathBuf;
 
-use palantir::{
-    Button, Checkbox, Configure, Modal, OverlayClose, Panel, SizeSpec, Spacing, Text, TextWrap, Ui,
-    VAlign, WidgetId,
-};
+use palantir::{Checkbox, Configure, Ui, WidgetId};
 
+use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
 use crate::gui::theme::Theme;
-use crate::gui::widgets::support;
 
-/// The transition waiting on the unsaved-changes prompt, and so whether the prompt is up.
-#[derive(Debug, Default)]
-pub(super) struct DiscardGuard {
-    pending: Option<PendingTransition>,
-}
+const NAME: &str = "discard";
 
-/// An answer to the prompt and the transition it answers, taken off the guard.
+/// The unsaved-changes prompt while it is up, and the transition it holds.
 #[derive(Debug)]
-pub(super) struct Answered {
+pub(super) struct DiscardPrompt {
     pub(super) transition: PendingTransition,
-    pub(super) outcome: DiscardOutcome,
 }
 
-impl DiscardGuard {
-    pub(super) const fn is_up(&self) -> bool {
-        self.pending.is_some()
-    }
-
-    pub(super) fn hold(&mut self, transition: PendingTransition) {
-        self.pending = Some(transition);
-    }
-
-    /// The prompt over this frame while it is up, naming the document `file_name` (`None` for one
-    /// never saved), and the answer given this frame.
+impl DiscardPrompt {
+    /// The prompt over this frame, naming the document `file_name` (`None` for one never saved),
+    /// and the answer given this frame. It keeps the window open against its close button.
+    ///
+    /// The footer checkbox follows Windows task dialogs.
     pub(super) fn record(
-        &mut self,
+        &self,
         ui: &mut Ui,
         theme: &Theme,
         file_name: Option<&str>,
-    ) -> Option<Answered> {
-        let tail = self.pending.as_ref()?.prompt_tail();
+    ) -> Option<DiscardOutcome> {
         if ui.close_requested() {
             ui.keep_open();
         }
-        let outcome = show(ui, theme, file_name, tail);
-        self.answer(outcome)
-    }
-
-    /// The transition `outcome` answers, taken off the guard; `None` while no button is pressed.
-    pub(super) fn answer(&mut self, outcome: DiscardOutcome) -> Option<Answered> {
-        if outcome.choice == DiscardChoice::Stay {
-            return None;
-        }
-        let transition = self.pending.take()?;
-        Some(Answered {
-            transition,
-            outcome,
+        let tail = self.transition.prompt_tail();
+        let title = match file_name {
+            Some(name) => ui.fmt(format_args!("Save changes to “{name}” before {tail}?")),
+            None => ui.fmt(format_args!("Save changes before {tail}?")),
+        };
+        // The checkbox's own id keys its state, so the row is swept once the dialog closes and the
+        // next open starts unchecked.
+        let dont_ask_id = dont_ask_wid();
+        ui.with_state::<DontAskAgain, _>(dont_ask_id, |ui, DontAskAgain(dont_ask_again)| {
+            let choice = ConfirmDialog {
+                name: NAME,
+                title,
+                note: "Your changes will be lost if you don't save them.",
+                dismissed: DiscardChoice::Cancel,
+                buttons: &[
+                    DialogButton {
+                        wid: discard_wid(),
+                        label: "Don't Save",
+                        answer: DiscardChoice::Discard,
+                    },
+                    DialogButton {
+                        wid: cancel_wid(),
+                        label: "Cancel",
+                        answer: DiscardChoice::Cancel,
+                    },
+                    DialogButton {
+                        wid: save_wid(),
+                        label: "Save",
+                        answer: DiscardChoice::Save,
+                    },
+                ],
+            }
+            .show(
+                ui,
+                theme,
+                |_| {},
+                |ui| {
+                    Checkbox::new(&mut *dont_ask_again)
+                        .id(dont_ask_id)
+                        .label("Don't ask again")
+                        .show(ui);
+                },
+            )?;
+            Some(DiscardOutcome {
+                choice,
+                dont_ask_again: *dont_ask_again,
+            })
         })
     }
 }
@@ -90,8 +108,6 @@ impl PendingTransition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DiscardChoice {
-    /// No button pressed yet — keep the dialog up.
-    Stay,
     /// Keep editing (Cancel button, Esc, or backdrop click).
     Cancel,
     /// Go ahead without saving.
@@ -120,7 +136,7 @@ impl DiscardOutcome {
     /// disable the guard on the strength of a save that never happened.
     pub(super) const fn resolve(self, still_dirty: bool) -> DiscardResolution {
         let proceed = match self.choice {
-            DiscardChoice::Stay | DiscardChoice::Cancel => false,
+            DiscardChoice::Cancel => false,
             DiscardChoice::Discard => true,
             DiscardChoice::Save => !still_dirty,
         };
@@ -131,141 +147,13 @@ impl DiscardOutcome {
     }
 }
 
-/// Render the modal over the current frame. `file_name` names the document in the prompt (`None`
-/// for a never-saved one) and `tail` finishes the sentence for the guarded transition.
-///
-/// The message follows macOS alerts; the footer checkbox follows Windows task dialogs. Save is
-/// the default button, so Return activates it.
-fn show(ui: &mut Ui, theme: &Theme, file_name: Option<&str>, tail: &str) -> DiscardOutcome {
-    let title = match file_name {
-        Some(name) => ui.fmt(format_args!("Save changes to “{name}” before {tail}?")),
-        None => ui.fmt(format_args!("Save changes before {tail}?")),
-    };
-    let inset = theme.space.xl;
-
-    // The checkbox's own id keys its state, so the row is swept once the dialog closes and the
-    // next open starts unchecked.
-    let dont_ask_id = dont_ask_wid();
-    ui.with_state::<DontAskAgain, _>(dont_ask_id, |ui, DontAskAgain(dont_ask_again)| {
-        let mut choice = DiscardChoice::Stay;
-        // The bands seat flush inside the panel's border, which the layout insets them by; each
-        // pads its own content.
-        let resp = Modal::new()
-            .id(modal_wid())
-            .padding(Spacing::ZERO)
-            .show(ui, |ui| {
-                Panel::vstack()
-                    .id(message_wid())
-                    .size(SizeSpec::FILL_W)
-                    .max_size((title_measure(theme) + 2.0 * inset, f32::INFINITY))
-                    .padding(Spacing::all(inset))
-                    .gap(theme.space.sm)
-                    .show(ui, |ui| {
-                        Text::new(title)
-                            .id(title_wid())
-                            .style(&support::title_text(ui, theme))
-                            .text_wrap(TextWrap::Wrap)
-                            .show(ui);
-                        Text::new("Your changes will be lost if you don't save them.")
-                            .id(detail_wid())
-                            .style(&support::muted_text(ui, theme, theme.font.body))
-                            .text_wrap(TextWrap::Wrap)
-                            .show(ui);
-                    });
-                Panel::hstack()
-                    .id(footer_wid())
-                    .size(SizeSpec::FILL_W)
-                    .padding(Spacing::xy(inset, theme.space.lg))
-                    .gap(theme.space.sm)
-                    .child_align(VAlign::Center)
-                    .chrome(theme.footer_chrome(theme.float_inner_radius()))
-                    .show(ui, |ui| {
-                        Checkbox::new(dont_ask_again)
-                            .id(dont_ask_id)
-                            .label("Don't ask again")
-                            .show(ui);
-                        support::hspacer(ui, "discard_dialog_spacer");
-                        if Button::new()
-                            .id(discard_wid())
-                            .label("Don't Save")
-                            .show(ui)
-                            .left
-                            .clicked()
-                        {
-                            choice = DiscardChoice::Discard;
-                        }
-                        if Button::new()
-                            .id(cancel_wid())
-                            .label("Cancel")
-                            .show(ui)
-                            .left
-                            .clicked()
-                        {
-                            choice = DiscardChoice::Cancel;
-                        }
-                        if Button::new()
-                            .id(save_wid())
-                            .label("Save")
-                            .style(&theme.primary_button)
-                            .show(ui)
-                            .left
-                            .clicked()
-                        {
-                            choice = DiscardChoice::Save;
-                        }
-                    });
-            });
-        if resp.opened {
-            ui.set_focus(save_wid());
-        }
-        if resp.close == Some(OverlayClose::Dismissed) {
-            choice = DiscardChoice::Cancel;
-        }
-        // A button's choice ends the dialog, so its input goes back now, not a frame late.
-        if choice != DiscardChoice::Stay {
-            ui.withdraw_input_scope(resp.id);
-        }
-        DiscardOutcome {
-            choice,
-            dont_ask_again: *dont_ask_again,
-        }
-    })
-}
-
 /// The checkbox's row: a type of its own, so no other row a widget keeps at the checkbox's id can
 /// share it.
 #[derive(Default, Debug)]
 struct DontAskAgain(bool);
 
-/// The title's measure: about 60 characters at the title size, 30 of its ems, inside the 45 to
-/// 75 a line of reading text holds (Bringhurst, *The Elements of Typographic Style*, 2.1.2), so
-/// a long file name wraps rather than widening the dialog.
-fn title_measure(theme: &Theme) -> f32 {
-    30.0 * theme.font.title
-}
-
 fn dont_ask_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.discard_dialog.dont_ask_again")
-}
-
-fn modal_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.modal")
-}
-
-fn message_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.message")
-}
-
-fn footer_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.footer")
-}
-
-fn title_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.title")
-}
-
-fn detail_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.discard_dialog.detail")
 }
 
 fn save_wid() -> WidgetId {
@@ -282,29 +170,38 @@ fn cancel_wid() -> WidgetId {
 
 #[cfg(test)]
 mod tests {
-    use glam::{UVec2, Vec2};
+    use glam::UVec2;
     use palantir::ColorScheme;
     use palantir::Harness;
     use palantir::Key;
-    use palantir::{Chrome, Corners, Rect};
 
     use super::*;
 
-    /// The checkbox keeps its tick while the dialog is up; the next open starts unchecked.
+    /// The checkbox keeps its tick while the dialog is up and reads out with the answer; the next
+    /// open starts unchecked.
     #[test]
     fn the_checkbox_holds_while_the_dialog_is_up_and_resets_once_it_closes() {
         let theme = Theme::new(ColorScheme::Dark);
+        let prompt = DiscardPrompt {
+            transition: PendingTransition::Quit,
+        };
         let mut h = Harness::new(UVec2::new(800, 600));
-        let open =
-            |h: &mut Harness| h.frame_value(|ui| show(ui, &theme, None, "quitting").dont_ask_again);
-        h.prime(2, |ui| {
-            show(ui, &theme, None, "quitting");
-        });
-        assert!(!open(&mut h), "a fresh dialog starts unchecked");
-
+        let show = |h: &mut Harness| h.frame_value(|ui| prompt.record(ui, &theme, None));
+        let answered = |choice, dont_ask_again| {
+            Some(DiscardOutcome {
+                choice,
+                dont_ask_again,
+            })
+        };
+        for _ in 0..2 {
+            assert_eq!(show(&mut h), None);
+        }
         h.click(dont_ask_wid());
-        assert!(open(&mut h), "the click ticks the box");
-        assert!(open(&mut h), "the tick holds on the next frame");
+        for _ in 0..2 {
+            assert_eq!(show(&mut h), None, "the tick answers nothing");
+        }
+        h.key(Key::Escape);
+        assert_eq!(show(&mut h), answered(DiscardChoice::Cancel, true));
 
         h.frame(|ui| {
             assert_eq!(
@@ -320,115 +217,15 @@ mod tests {
                 "a frame without the dialog swept its row"
             );
         });
-        assert!(!open(&mut h), "the next open starts unchecked");
-    }
-
-    /// The message and the footer band under it seat flush inside the panel's 1 px hairline, the
-    /// footer rounded at the float radius less that hairline, 10 − 1 = 9. The detail line sits a
-    /// `sm` under the title, the checkbox starts the footer where the title starts the message,
-    /// one `xl` in, and the buttons end it one `xl` from the right, an `lg` under its top, in one
-    /// order, Don't Save, Cancel, then Save, which wears the accent, all centered on one line. A
-    /// long file name wraps the title inside its measure; Return picks Save.
-    #[test]
-    fn save_ends_the_footer_in_the_accent_and_return_picks_it() {
-        let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::new(UVec2::new(1200, 800));
-        let name = "a file name long enough to run well past the title's measure.darkroom";
-        let choice =
-            |h: &mut Harness| h.frame_value(|ui| show(ui, &theme, Some(name), "quitting").choice);
-        assert_eq!(choice(&mut h), DiscardChoice::Stay);
-        assert_eq!(choice(&mut h), DiscardChoice::Stay);
-        let rect = |wid: WidgetId| h.rect(wid).expect("recorded");
-        let [
-            panel,
-            message,
-            footer,
-            title,
-            detail,
-            dont_ask,
-            discard,
-            cancel,
-            save,
-        ] = [
-            modal_wid().with("panel"),
-            message_wid(),
-            footer_wid(),
-            title_wid(),
-            detail_wid(),
-            dont_ask_wid(),
-            discard_wid(),
-            cancel_wid(),
-            save_wid(),
-        ]
-        .map(rect);
-        let inset = theme.space.xl;
-
-        let edge = theme.stroke.hairline;
-        assert_eq!(edge, 1.0);
-        assert_eq!(theme.palantir.modal.panel.paint.border.width, edge);
-        assert_eq!(
-            message.min,
-            panel.min + Vec2::splat(edge),
-            "flush at the top"
-        );
-        assert_eq!(
-            footer.min.y,
-            message.max().y,
-            "the footer closes the message"
-        );
-        assert_eq!(footer.min.x, message.min.x);
-        assert_eq!(footer.size.w, message.size.w);
-        assert_eq!(
-            footer.max(),
-            panel.max() - Vec2::splat(edge),
-            "flush at the bottom"
-        );
-        assert_eq!(
-            theme.footer_chrome(theme.float_inner_radius()),
-            Chrome::rounded(theme.colors.surround_bg, Corners::new(0.0, 0.0, 9.0, 9.0))
-        );
-
-        assert_eq!(title.min, message.min + Vec2::splat(inset));
-        assert_eq!(detail.min.x, title.min.x);
-        assert_eq!(detail.min.y, title.max().y + theme.space.sm);
-        assert_eq!(message.max().y, detail.max().y + inset);
-        assert_eq!(
-            dont_ask.min.x, title.min.x,
-            "the footer's content lines up with the title"
-        );
-        assert!(dont_ask.max().x < discard.min.x);
-        assert!(discard.max().x < cancel.min.x);
-        assert!(cancel.max().x < save.min.x);
-        assert_eq!(save.max().x, footer.max().x - inset);
-        assert_eq!(save.min.y, footer.min.y + theme.space.lg);
-        assert_eq!(save.max().y, footer.max().y - theme.space.lg);
-        let mid = |r: Rect| r.min.y + r.size.h / 2.0;
-        for (slot, r) in [
-            ("checkbox", dont_ask),
-            ("don't save", discard),
-            ("cancel", cancel),
-        ] {
-            assert_eq!(mid(r), mid(save), "{slot} centers on the row");
+        for _ in 0..2 {
+            assert_eq!(show(&mut h), None);
         }
-
-        let measure = title_measure(&theme) + 2.0 * inset;
-        assert!(message.size.w <= measure, "{}", message.size.w);
-        let line = theme
-            .palantir
-            .text
-            .with_font_size(theme.font.title)
-            .line_height();
-        assert!(
-            title.size.h >= 2.0 * line,
-            "the title wraps: {}",
-            title.size.h
-        );
-        assert_eq!(
-            theme.primary_button.unselected.normal.chrome.paint.fill,
-            theme.colors.accent.into()
-        );
         h.key(Key::Enter);
-        assert_eq!(choice(&mut h), DiscardChoice::Save);
+        assert_eq!(
+            show(&mut h),
+            answered(DiscardChoice::Save, false),
+            "Return saves, and the next open starts unchecked"
+        );
     }
 
     /// A document Finder hands over is guarded exactly like one the user picked.
@@ -483,15 +280,13 @@ mod tests {
             );
         }
 
-        // Neither non-answer proceeds, and neither touches the preference.
-        for choice in [DiscardChoice::Cancel, DiscardChoice::Stay] {
-            for dont_ask_again in [true, false] {
-                assert_eq!(
-                    answer(choice, dont_ask_again).resolve(true),
-                    resolution(false, false),
-                    "{choice:?} with dont_ask_again={dont_ask_again} changes nothing"
-                );
-            }
+        // A cancel neither proceeds nor touches the preference.
+        for dont_ask_again in [true, false] {
+            assert_eq!(
+                answer(DiscardChoice::Cancel, dont_ask_again).resolve(true),
+                resolution(false, false),
+                "a cancel with dont_ask_again={dont_ask_again} changes nothing"
+            );
         }
 
         // An unchecked box proceeds without disabling anything; the two effects are independent.

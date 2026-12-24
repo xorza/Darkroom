@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use crate::worker::error::WorkerError;
 
-use crate::data::ram_usage::RamUsage;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::report::run_reporter::RunPhase;
@@ -17,7 +16,7 @@ pub enum WorkerReport {
         /// What the runtime cache holds once its slots are reconciled onto `compiled`. An install
         /// changes it too, which a host told only by completed runs would not see until another
         /// run.
-        cache_ram: RamUsage,
+        cache_ram_bytes: usize,
     },
     /// The engine was emptied: no program, no cache, so no footprint is carried.
     Cleared,

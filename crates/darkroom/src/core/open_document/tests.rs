@@ -484,6 +484,7 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     // Moving and selecting remeasure nothing; each step touches the main graph, and a camera
     // move, which records no step, touches none.
     let main = EditFacts {
+        committed: true,
         touched: Touched::Graph(GraphId::Main),
         ..EditFacts::NONE
     };

@@ -219,6 +219,11 @@ impl PreviewStore {
         self.entries.get(&program_id)
     }
 
+    /// Whether `program_id` has a value here, or one converting.
+    pub(crate) fn holds(&self, program_id: ProgramId) -> bool {
+        self.entries.contains_key(&program_id) || self.converting.contains_key(&program_id)
+    }
+
     /// Queue a preview node's published value for conversion under `stretch`, its node's Display.
     /// The card keeps what it shows until [`Self::land`] lands the result.
     ///
@@ -463,7 +468,7 @@ fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticke
                         native_size,
                         native_format,
                     },
-                    source_bytes: source.ram_usage().total(),
+                    source_bytes: source.ram_bytes(),
                     full: FullImage::Unasked,
                     source,
                     stretch,

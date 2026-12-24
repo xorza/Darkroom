@@ -2,20 +2,20 @@
 //! (parked in the engine's `StatusLog` until a success of the same family clears it), else what
 //! the last run came to with a link to the node that failed; at the right the graph's node and
 //! selection counts, then the memory readout: this process's resident footprint, plus the runtime
-//! cache's system and GPU bytes under one `Cache` clause, shown only when the cache holds
-//! something. The graph's line is always there, so the bar is one line tall on every frame and a
+//! cache's bytes under a `Cache` clause, shown only when the cache holds something. The graph's line is always there, so the bar is one line tall on every frame and a
 //! run landing does not resize the dock.
 //!
 //! - **The memory figures stand in cells**, each right-aligned in a box of its widest value's
 //!   width with a hairline before it, so no gap moves as a digit count changes.
 
 use palantir::{
-    Align, Chrome, Configure, Panel, PointerButton, Separator, SizeSpec, Sizing, Spacing, Text,
-    TextStyle, Ui, VAlign, WidgetId, fmt,
+    Align, Chrome, Configure, DockOperation, Panel, PointerButton, Separator, SizeSpec, Sizing,
+    Spacing, Text, TextStyle, Ui, VAlign, WidgetId, fmt,
 };
-use scenarium::{GraphId, RamUsage};
+use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::status_log::Severity;
 use crate::gui::frame::app_command::AppCommand;
@@ -46,7 +46,7 @@ pub(crate) fn wid() -> WidgetId {
 pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, status: StatusInputs<'_>) {
     let ctx = stage.ctx;
     let theme = ctx.theme();
-    let ram = MemoryLabel::resolve(status.process_memory, ctx.run_state().cache_ram());
+    let ram = MemoryLabel::resolve(status.process_memory, ctx.run_state().cache_ram_bytes());
     // A row's height, and its text at the inset of a menu title's on the band above.
     let inset = theme.surround_inset() + theme.space.md;
     Panel::hstack()
@@ -224,12 +224,10 @@ fn cell_wid(word: &'static str) -> WidgetId {
 fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome) {
     let ctx = stage.ctx;
     let theme = ctx.theme();
-    let color = if outcome.failed_count > 0 {
-        theme.status.error
-    } else if outcome.missing_count > 0 {
-        theme.status.warning
-    } else {
-        theme.ink.muted
+    let color = match RunTone::of(outcome) {
+        RunTone::Failed => theme.status.error,
+        RunTone::Incomplete => theme.status.warning,
+        RunTone::Plain => theme.ink.muted,
     };
     let style = support::colored_text(ui, color, theme.font.body);
     Text::new(fmt!(ui, "{}", RunLine(outcome)))
@@ -237,7 +235,10 @@ fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome)
         .show(ui);
     // The tally is a record of that run, so its cause may be gone from the graph since. The link
     // shows the cause in its own graph's pane, entered through the instance it ran in.
-    let Some(cause) = outcome.cause else {
+    let Some(cause) = outcome
+        .cause
+        .filter(|_| RunTone::of(outcome) != RunTone::Plain)
+    else {
         return;
     };
     let graphs = &ctx.document().graphs;
@@ -250,8 +251,12 @@ fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome)
     let name = format::node_name(graphs.scope(ctx.library(), graph).title(node));
     let text = fmt!(ui, "Show {name}");
     if Link::new(cause_link_wid(), text).show(ui, theme) {
-        if let GraphId::Compound(compound) = graph {
-            stage.out.push_enter(compound, Some(cause.path()));
+        match graph {
+            GraphId::Compound(compound) => stage.out.push_enter(compound, Some(cause.path())),
+            // Its tab is pinned, so there is one to bring to the front.
+            GraphId::Main => stage.out.push_view(DockOperation::ActivateTab {
+                tab: TabRef::Graph(GraphId::Main),
+            }),
         }
         stage.out.push_graph(
             graph,
@@ -270,6 +275,27 @@ fn cause_link_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.status_bar.cause")
 }
 
+/// How the run line reads: what its ink says and its words must say too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunTone {
+    Failed,
+    Incomplete,
+    Plain,
+}
+
+impl RunTone {
+    /// A cancelled run left inputs missing because it stopped, so only a failure marks it.
+    const fn of(outcome: RunOutcome) -> Self {
+        if outcome.failed_count > 0 {
+            Self::Failed
+        } else if outcome.missing_count > 0 && !outcome.cancelled {
+            Self::Incomplete
+        } else {
+            Self::Plain
+        }
+    }
+}
+
 /// The run line's text: the worst of the run first, then what else it counted.
 #[derive(Clone, Copy, Debug)]
 struct RunLine(RunOutcome);
@@ -286,7 +312,15 @@ impl Display for RunLine {
             ..
         } = self.0;
         if cancelled {
-            return f.write_str("Run cancelled.");
+            return if failed_count > 0 {
+                write!(
+                    f,
+                    "Run cancelled: {}.",
+                    Counted(failed_count, "error", "errors")
+                )
+            } else {
+                f.write_str("Run cancelled.")
+            };
         }
         if failed_count > 0 {
             write!(
@@ -353,16 +387,16 @@ impl Display for Counted {
 struct MemoryLabel {
     /// This process's resident footprint; never zero, as [`Self::resolve`] answers `None` to it.
     process: u64,
-    /// The runtime cache's two pools summed. Zero drops the clause.
+    /// What the runtime cache holds. Zero drops the clause.
     cached: u64,
 }
 
 impl MemoryLabel {
     /// `None` when no footprint is available, which leaves nothing worth a row.
-    fn resolve(process: u64, cache: RamUsage) -> Option<Self> {
-        (process != 0).then(|| Self {
+    fn resolve(process: u64, cache_bytes: usize) -> Option<Self> {
+        (process != 0).then_some(Self {
             process,
-            cached: cache.total() as u64,
+            cached: cache_bytes as u64,
         })
     }
 }

@@ -16,9 +16,7 @@ use imaginarium::{ChannelLayout, PixelSample, PlanarDesc, PlanarImage};
 use lumos::{
     FrameDescError, FrameGain, FrameParts, ImageMetadata, LinearImage, PixelFlags, frame_desc,
 };
-use scenarium::{
-    CustomTypeId, CustomValue, DataType, DynamicValue, InputDecl, RamCounter, RamUsage,
-};
+use scenarium::{CustomTypeId, CustomValue, DataType, DynamicValue, InputDecl, RamCounter};
 
 use crate::image::display_stretch::{DisplayStretch, DisplayStretchError};
 
@@ -194,18 +192,17 @@ impl CustomValue for Image {
     /// The samples, the flag plane and the flat gain, one other images hold too counted as shared;
     /// the same sum in either layout. Metadata is negligible.
     fn count_ram(&self, ram: &mut RamCounter) {
-        let cpu = |bytes| RamUsage { cpu: bytes, gpu: 0 };
         let samples = match &self.pixels {
             Pixels::Planar(planes) => planes.desc().byte_len(),
             Pixels::Interleaved(image) => image.bytes().len(),
         };
         let flags = self.flags.as_ref().map_or(0, |flags| flags.bytes().len());
-        ram.add(cpu(samples + flags));
+        ram.add(samples + flags);
         match &self.flat_gain {
             Some(FrameGain::Shared(gain)) => {
-                ram.share(gain, |gain, ram| ram.add(cpu(gain.ram_bytes())));
+                ram.share(gain, |gain, ram| ram.add(gain.ram_bytes()));
             }
-            Some(FrameGain::Own(gain)) => ram.add(cpu(gain.ram_bytes())),
+            Some(FrameGain::Own(gain)) => ram.add(gain.ram_bytes()),
             None => {}
         }
     }

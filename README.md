@@ -42,7 +42,7 @@ editor a person is looking at.
   ties; event subscriptions draw as wires of their own.
 - **Live async execution** — the graph runs on a background tokio worker. Each
   node shows its status (running, cached, executed, errored, skipped), its
-  elapsed time, and the RAM and VRAM its cached output holds.
+  elapsed time, and the RAM its cached output holds.
 - **Caching per node** — none, RAM, disk or both. The disk cache sits in a
   folder beside the project, so reproducible results reload across sessions
   instead of recomputing.

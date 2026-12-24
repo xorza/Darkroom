@@ -8,7 +8,6 @@ use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
 use crate::data::dynamic_value::DynamicValue;
 use crate::data::ram_counter::RamCounter;
-use crate::data::ram_usage::RamUsage;
 use crate::decl::cache_mode::{CacheMode, Keep};
 use crate::decl::func::FuncBehavior;
 use crate::decl::func::func_lambda::OutputDemand;
@@ -501,8 +500,8 @@ fn measure_resident_ram_reports_each_nodes_own_and_counts_what_is_shared_once() 
 
     #[derive(Debug)]
     struct Payload {
-        own: RamUsage,
-        part: Option<Arc<RamUsage>>,
+        own: usize,
+        part: Option<Arc<usize>>,
     }
     impl fmt::Display for Payload {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -522,17 +521,16 @@ fn measure_resident_ram_reports_each_nodes_own_and_counts_what_is_shared_once() 
     }
 
     let d = Digest([1u8; 32]);
-    let usage = |cpu, gpu| RamUsage { cpu, gpu };
-    let value = |own, part: Option<&Arc<RamUsage>>| {
+    let value = |own, part: Option<&Arc<usize>>| {
         DynamicValue::from_custom(Payload {
             own,
             part: part.cloned(),
         })
     };
     let slot = |values| resident_slot(Some(d), Some(d), values);
-    let shared = value(usage(100, 10), None);
-    let part = Arc::new(usage(40, 4));
-    let twice = value(usage(1, 0), Some(&part));
+    let shared = value(100, None);
+    let part = Arc::new(40);
+    let twice = value(1, Some(&part));
 
     let mut cache = RuntimeCache::default();
     install(
@@ -541,27 +539,21 @@ fn measure_resident_ram_reports_each_nodes_own_and_counts_what_is_shared_once() 
         [
             slot(vec![
                 shared.clone(),
-                value(usage(5, 0), None),
+                value(5, None),
                 DynamicValue::Static(ConstValue::Int(9)),
             ]),
             slot(vec![shared]),
             slot(vec![twice.clone(), twice]),
-            slot(vec![value(usage(2, 0), Some(&part))]),
+            slot(vec![value(2, Some(&part))]),
             RuntimeSlot::default(),
         ],
     );
 
-    let per_node = [
-        usage(105, 10),
-        usage(100, 10),
-        usage(41, 4),
-        usage(42, 4),
-        RamUsage::default(),
-    ];
-    assert_eq!(cache.measure_resident_ram(), usage(148, 14));
+    let per_node = [105, 100, 41, 42, 0];
+    assert_eq!(cache.measure_resident_ram(), 148);
     let capacity = cache.node_ram().capacity();
     // A second measurement counts from nothing again and refills the column in place.
-    assert_eq!(cache.measure_resident_ram(), usage(148, 14));
+    assert_eq!(cache.measure_resident_ram(), 148);
     assert_eq!(cache.node_ram().capacity(), capacity);
     assert_eq!(cache.node_ram().len(), per_node.len());
     for (idx, held) in per_node.into_iter().enumerate() {
@@ -594,10 +586,7 @@ fn relief_drops_the_least_recently_used_kept_values_largest_first() {
             CustomTypeId::from_u128(0x5124)
         }
         fn count_ram(&self, ram: &mut RamCounter) {
-            ram.add(RamUsage {
-                cpu: self.0,
-                gpu: 0,
-            });
+            ram.add(self.0);
         }
     }
 

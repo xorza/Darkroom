@@ -27,7 +27,6 @@ pub use data::data_type::{DataType, FileMode};
 pub use data::dynamic_value::{CustomValue, DynamicValue};
 pub use data::path_form::PathForm;
 pub use data::ram_counter::RamCounter;
-pub use data::ram_usage::RamUsage;
 pub use decl::cache_mode::{CacheMode, Keep};
 pub use decl::func::error::{FuncValidationError, InvokeError, InvokeResult};
 pub use decl::func::event_lambda::{EventFires, EventLambda};
