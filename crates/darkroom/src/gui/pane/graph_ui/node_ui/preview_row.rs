@@ -131,13 +131,13 @@ mod tests {
         use scenarium::ProgramId;
 
         use crate::core::document::internals::DocumentFixture;
-        use crate::core::preview_sink;
+        use crate::core::preview_func;
         use crate::gui::pane::graph_ui::internals::CanvasHarness;
         use crate::gui::pane::graph_ui::wid;
         use crate::gui::state::preview_store;
 
         let mut fixture = DocumentFixture::default();
-        let node = fixture.add(&preview_sink::func(Arc::default()));
+        let node = fixture.add(&preview_func::func(Arc::default()));
         let mut h = CanvasHarness::new(fixture);
         // The run projection `App` would have filled from a completed run:
         // without a value the card records `Sense::NONE` and swallows the click.

@@ -92,7 +92,7 @@ use crate::core::document::sync_state::{DefinitionDigest, OwnUntouched, Untouche
 use crate::core::document::tab_ref::{TabHome, TabRef};
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 
 /// The thing being edited: its graphs and ghost nodes, the editor's view of each, and the pane
 /// layout showing them.
@@ -571,7 +571,7 @@ impl Document {
             .graphs
             .graph_at(program_id.path())
             .expect("a stored preview's node is in the set");
-        let port = InputPort::new(program_id.node_id(), preview_sink::DISPLAY_PORT);
+        let port = InputPort::new(program_id.node_id(), preview_func::DISPLAY_PORT);
         match self.graphs.graph(graph).wiring().binding(port) {
             Some(Binding::Const(value)) => value
                 .as_enum()
@@ -587,7 +587,7 @@ impl Document {
         self.graphs
             .graph_at(program_id.path())
             .and_then(|graph| self.graphs.graph(graph).find(program_id.node_id()))
-            .is_some_and(|node| !node.disabled && node.func_id().is_some_and(preview_sink::is_func))
+            .is_some_and(|node| !node.disabled && node.func_id().is_some_and(preview_func::is_func))
     }
 
     /// Make a decoded document consistent with itself and `library`, and report each change:
@@ -865,7 +865,7 @@ fn is_preview_node(graph: &CoreGraph, node_id: NodeId) -> bool {
     graph
         .find(node_id)
         .and_then(Node::func_id)
-        .is_some_and(preview_sink::is_func)
+        .is_some_and(preview_func::is_func)
 }
 
 /// The sidebar the editor opens beside the graphs: 450 logical px, kept as the window grows.

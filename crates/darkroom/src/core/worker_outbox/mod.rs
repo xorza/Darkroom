@@ -113,7 +113,7 @@ fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
 pub(crate) mod internals {
     use common::MutexExt;
 
-    use crate::core::worker_bridge::report_mailbox::ReportMailbox;
+    use crate::core::worker_outbox::ReportMailbox;
 
     impl ReportMailbox {
         pub(crate) fn posts(&self) -> usize {

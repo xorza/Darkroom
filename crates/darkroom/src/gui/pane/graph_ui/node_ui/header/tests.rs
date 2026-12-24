@@ -12,7 +12,7 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
@@ -348,7 +348,7 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
 #[test]
 fn a_preview_node_shows_one_kind_mark_after_its_title() {
     let mut fixture = DocumentFixture::default();
-    let preview = fixture.add(&preview_sink::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func(Arc::default()));
     let mut h = CanvasHarness::sized(fixture, SURFACE);
     h.prime(2);
     let title =

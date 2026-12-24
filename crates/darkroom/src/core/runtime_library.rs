@@ -7,7 +7,7 @@ use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_
 use scenarium::{Library as ScenariumLibrary, LibraryBuilder};
 use scenarium::{math_library, system_library, worker_events_library};
 
-use crate::core::preview_sink::{self, PreviewSink};
+use crate::core::preview_func::{self, PreviewSink};
 
 #[derive(Debug)]
 pub(crate) struct RuntimeLibrary {
@@ -58,7 +58,7 @@ fn compose(model_paths: &MlModelPaths, previews: &Arc<PreviewSink>) -> Scenarium
         star_removal: absolute(&model_paths.star_removal),
     };
     let mut library = LibraryBuilder::default();
-    preview_sink::register(&mut library, Arc::clone(previews));
+    preview_func::register(&mut library, Arc::clone(previews));
     library.merge(math_library());
     library.merge(system_library());
     library.merge(worker_events_library());

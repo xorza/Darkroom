@@ -14,7 +14,7 @@ use scenarium::{Binding, InputPort};
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::ViewerBg;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::frame::requests::Requests;
 use crate::gui::pane::image_viewer::PreviewDisplay;
 use crate::gui::theme::Theme;
@@ -86,7 +86,7 @@ impl Controls<'_> {
             .selected(auto)
             .show_icon(ui, self.theme, Icon::Stretch)
         {
-            let port = InputPort::new(display.node.node_id, preview_sink::DISPLAY_PORT);
+            let port = InputPort::new(display.node.node_id, preview_func::DISPLAY_PORT);
             out.push_graph(
                 display.node.graph,
                 GraphIntent::set_input(port, Binding::Const(to.to_const())),

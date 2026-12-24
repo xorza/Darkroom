@@ -7,14 +7,14 @@ use lens::Choice;
 use scenarium::{Binding, ConstValue, InputPort, Node, NodeId, SpecialNode};
 
 use crate::core::document::internals::DocumentFixture;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::core::wake;
 
 /// A document holding one preview node of the main graph at `node`, so the same node's document can
 /// be built twice. No viewer tab: retention is the node's alone.
 fn document_with_preview(node: ProgramId) -> Document {
     let mut fixture = DocumentFixture::default();
-    let func = preview_sink::func(Arc::default());
+    let func = preview_func::func(Arc::default());
     fixture.library.add(func.clone());
     fixture
         .document
@@ -28,7 +28,7 @@ fn document_with_preview(node: ProgramId) -> Document {
 fn document_with_display(node: ProgramId, stretch: DisplayStretch) -> Document {
     let mut document = document_with_preview(node);
     document.graphs.main_mut().set_input_binding(
-        InputPort::new(node.node_id(), preview_sink::DISPLAY_PORT),
+        InputPort::new(node.node_id(), preview_func::DISPLAY_PORT),
         Binding::Const(stretch.to_const()),
     );
     document

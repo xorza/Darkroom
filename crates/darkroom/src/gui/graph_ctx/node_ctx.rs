@@ -7,7 +7,7 @@ use scenarium::{
     PortId, ProgramId, SavedDecl, TriggerPort, Unresolved,
 };
 
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::format;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger, PortLabel};
@@ -388,7 +388,7 @@ impl<'a> NodeCtx<'a> {
     /// A preview node: its body shows the value wired into it instead of output ports. A ghost
     /// node is never one.
     pub(crate) fn preview(self) -> bool {
-        !self.ghost() && self.node.func_id().is_some_and(preview_sink::is_func)
+        !self.ghost() && self.node.func_id().is_some_and(preview_func::is_func)
     }
 
     /// Whether the node has an output a cache can key. An impure func has no content digest and a

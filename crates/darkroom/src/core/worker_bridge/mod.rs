@@ -21,9 +21,7 @@ use scenarium::{ExitError, Worker, WorkerExited, WorkerMessage, WorkerReport};
 
 use crate::core::status_log;
 use crate::core::wake::Wake;
-use crate::core::worker_bridge::report_mailbox::ReportMailbox;
-
-pub(crate) mod report_mailbox;
+use crate::core::worker_outbox::ReportMailbox;
 
 /// A node's lambda may hold the worker it runs on while it computes, so a second thread keeps the
 /// event sources, the timers and the quit's patience going. A run waits for each blocking body

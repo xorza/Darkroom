@@ -37,7 +37,7 @@ fn type_label_names_a_path_by_its_kind_and_any_other_type_as_the_library_does() 
 fn add_preview_spawns_a_node_already_wired_to_the_port() {
     use scenarium::{InputPort, OutputPort};
 
-    let func = preview_sink::func(Arc::default());
+    let func = preview_func::func(Arc::default());
     let producer = NodeId::unique();
     let port = OutputPort::new(producer, PortId::new(3));
     let center = Vec2::new(100.0, 40.0);

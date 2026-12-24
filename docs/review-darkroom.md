@@ -379,15 +379,9 @@ serve_window: run_driven returns → Tasks::close → ServerEnd::WindowClosed �
 ## Target: module layout
 
 ```
-crates/darkroom/src/core/
-├─ preview_func/ from preview_sink/, the func and its ids alone
-└─ worker_outbox/ from worker_bridge/report_mailbox.rs
 crates/darkroom/src/gui/
 ├─ format/       + type_label.rs (from node_ui/port_row/)
 ```
-
-The order inside `core`, held by a test, takes `worker_outbox` beside `wake` and `preview_func` beside
-`worker_bridge`, in place of `preview_sink`.
 
 ## Decisions
 
@@ -486,13 +480,6 @@ Files: `core/document/sync_state.rs`, `core/shared_library/`, `core/edit/{bring_
 
 Files: `core/{worker_bridge,preview_sink,runtime_host,runtime_library}`, `gui/state/run_state/`,
 `driver/{mod,backend}.rs`, `crates/scenarium/src/{worker,exec}`. After 7.3.
-
-### 9a: moves, no change in behavior
-
-- [ ] `core/preview_sink/` → `core/preview_func/`; `core/worker_bridge/report_mailbox.rs` →
-  `core/worker_outbox/mod.rs`. The types keep their names until 9.2.
-
-### 9b
 
 - [ ] **9.1** `worker_bridge/mod.rs:111`, `run_state/mod.rs:327`, `scenarium/src/worker/worker_task/mod.rs:199`:
   after Clear cache the status bar keeps the size from before it, until the next run. The worker measures

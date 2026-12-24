@@ -2,7 +2,7 @@ use glam::Vec2;
 use scenarium::{Binding, GraphId, PortId};
 
 use crate::core::document::internals::DocumentFixture;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use std::sync::Arc;
@@ -15,13 +15,13 @@ fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
     use palantir::{Modifiers, PointerButton};
 
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::core::preview_sink::PreviewSink;
+    use crate::core::preview_func::PreviewSink;
     use crate::gui::port_ref::PortRef;
 
     let mut fixture = DocumentFixture::probes(1);
     fixture
         .library
-        .add(preview_sink::func(Arc::<PreviewSink>::default()));
+        .add(preview_func::func(Arc::<PreviewSink>::default()));
     let producer = fixture.node(0);
     let out_port = PortRef::output(producer, PortId::new(1));
 
@@ -52,7 +52,7 @@ fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
         unreachable!("filtered to AddNode");
     };
     assert!(
-        node.func_id().is_some_and(preview_sink::is_func),
+        node.func_id().is_some_and(preview_func::is_func),
         "the spawned node is a preview"
     );
     assert!(
@@ -74,7 +74,7 @@ fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
 fn esc_on_a_preview_spawn_takes_the_card_back() {
     use palantir::{Key, Modifiers, PointerButton};
 
-    use crate::core::preview_sink::PreviewSink;
+    use crate::core::preview_func::PreviewSink;
     use crate::gui::port_ref::PortRef;
 
     let ctrl = Modifiers::CTRL;
@@ -82,7 +82,7 @@ fn esc_on_a_preview_spawn_takes_the_card_back() {
         let mut fixture = DocumentFixture::probes(1);
         fixture
             .library
-            .add(preview_sink::func(Arc::<PreviewSink>::default()));
+            .add(preview_func::func(Arc::<PreviewSink>::default()));
         let out_port = PortRef::output(fixture.node(0), PortId::new(1));
         let mut h = CanvasHarness::new(fixture);
         h.prime(2);

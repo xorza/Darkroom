@@ -10,7 +10,7 @@ use scenarium::NodeId;
 use scenarium::NodeStatus;
 
 use crate::core::wake;
-use crate::core::worker_bridge::report_mailbox::ReportMailbox;
+use crate::core::worker_outbox::ReportMailbox;
 use crate::gui::state::preview_store::StoredContent;
 
 fn node_id(n: u128) -> ProgramId {

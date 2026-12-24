@@ -261,7 +261,7 @@ mod tests {
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::document::tab_ref::TabRef;
     use crate::core::document::view_target::ViewTarget;
-    use crate::core::preview_sink;
+    use crate::core::preview_func;
     use crate::gui::main_window::dock_panes::tab_label;
 
     /// Each tab names what it shows: the main graph's pane "Main", a compound's pane the
@@ -271,7 +271,7 @@ mod tests {
         let mut fixture = DocumentFixture::default();
         let id = CompoundId::from_u128(1);
         let mut compound = Compound::new("Denoise", Interface::default());
-        let mut preview = Node::from(&preview_sink::func(Arc::default()));
+        let mut preview = Node::from(&preview_func::func(Arc::default()));
         preview.name = Some("Shown".to_owned());
         let shown = compound.graph.add(preview);
         insert_compound(&mut fixture.document, id, compound);

@@ -21,8 +21,8 @@ fn no_module_of_core_imports_against_the_order() {
     ModuleOrder {
         within: "core",
         tiers: &[
-            &["preview_sink", "status_log", "wake"],
-            &["worker_bridge"],
+            &["status_log", "wake", "worker_outbox"],
+            &["preview_func", "worker_bridge"],
             &["document", "runtime_library"],
             &["edit", "io"],
             &["clip", "open_document", "runtime_host", "shared_library"],

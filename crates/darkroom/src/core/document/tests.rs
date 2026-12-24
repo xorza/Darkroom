@@ -17,7 +17,7 @@ use crate::core::document::wire_key::{DataWire, WireKey};
 #[test]
 fn node_liveness_is_one_rule_with_two_declared_narrowings() {
     let mut fixture = DocumentFixture::default();
-    let preview_func = preview_sink::func(Arc::default());
+    let preview_func = preview_func::func(Arc::default());
     fixture.library.add(preview_func.clone());
     let preview = fixture
         .document
@@ -74,7 +74,7 @@ fn node_liveness_is_one_rule_with_two_declared_narrowings() {
 #[test]
 fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
     let mut fixture = DocumentFixture::sample();
-    let node_id = fixture.add(&preview_sink::func(Arc::default()));
+    let node_id = fixture.add(&preview_func::func(Arc::default()));
     let mut document = fixture.document;
     let tabs = [
         TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id))),
@@ -106,7 +106,7 @@ fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
 #[test]
 fn the_active_preview_goes_with_its_node() {
     let mut fixture = DocumentFixture::sample();
-    let preview = fixture.add(&preview_sink::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func(Arc::default()));
     let plain = fixture.ghost_node_at(Vec2::ZERO);
     let mut document = fixture.document;
     let following = TabRef::Viewer(ViewTarget::Active);
@@ -551,7 +551,7 @@ fn reconcile_keeps_one_side_per_compound() {
 fn removing_an_instance_clears_what_showed_through_it() {
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
-    let preview_func = preview_sink::func(Arc::default());
+    let preview_func = preview_func::func(Arc::default());
     fixture.library.add(preview_func.clone());
     let mut compound = Compound::new("inner", Interface::default());
     let preview = compound.graph.add(Node::from(&preview_func));
@@ -829,8 +829,8 @@ fn run_on_change_runs_the_previews_that_are_not_disabled() {
         .next()
         .unwrap()
         .node_id;
-    let shown = fixture.add(&preview_sink::func(Arc::default()));
-    let off = fixture.add(&preview_sink::func(Arc::default()));
+    let shown = fixture.add(&preview_func::func(Arc::default()));
+    let off = fixture.add(&preview_func::func(Arc::default()));
     fixture
         .document
         .graphs

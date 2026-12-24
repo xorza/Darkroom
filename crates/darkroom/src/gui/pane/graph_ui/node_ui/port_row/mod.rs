@@ -21,7 +21,7 @@ use scenarium::{GraphSet, Library};
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
@@ -485,7 +485,7 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
     // "Add preview" spawns an ordinary preview node already wired to this output. Hidden when
     // the library has no preview func.
     Menu::for_id(menu_id).size(SizeSpec::HUG).show(ui, |ui| {
-        if let Some(func) = preview_sink::registered(node_ctx.graph_ctx.library())
+        if let Some(func) = preview_func::registered(node_ctx.graph_ctx.library())
             && MenuItem::new("Add preview").show(ui).clicked()
         {
             // Off the port once its center is known (after the first frame); otherwise at the

@@ -22,7 +22,7 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::core::runtime_library::RuntimeLibrary;
 
 /// A document round-trips in each format its extension names, and a load reads the form the
@@ -42,7 +42,7 @@ fn document_round_trips_in_either_format() {
     let event = fixture.subscribe(EventPort::new(a, PortId::new(1)), b);
     let first = fixture.tie(Vec2::new(80.0, 310.0), [data, event]);
     let second = fixture.tie(Vec2::new(140.0, 310.0), [data]);
-    let viewer = fixture.add(&preview_sink::func(Arc::default()));
+    let viewer = fixture.add(&preview_func::func(Arc::default()));
     let DocumentFixture {
         mut document,
         library,
