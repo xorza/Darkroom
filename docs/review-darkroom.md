@@ -5,7 +5,7 @@ every module; a disposable copy then ran the probes that could settle a finding.
 **[ran]** was seen to fail, or was timed, in a run. Every other one was traced through the code and
 not run. One item is marked **[unsettled]**.
 
-- [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what waits for you
+- [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions
 - [Part 2: Plan](#part-2-plan): the batches
 
 Paths are under `crates/darkroom/src/` unless they start with `crates/`, `palantir/`, `packaging/`
@@ -50,24 +50,6 @@ Ordered by what they cost a person who uses the editor.
     the old state where the method sweeps, and the band's direction is computed by two rules.
     (Batch 12)
 
-## What waits for you
-
-Each has a pick, and the plan is written for the pick. The batch named is the first that needs the
-answer.
-
-| # | Question | Pick | The other way |
-|---|---|---|---|
-| Q1 | Quit, Save, conflict, Overwrite: does the quit go on? A test pins that it does not. (3) | It goes on: the person asked for both. | Stay open, as now. |
-| Q2 | Can an interface input have a path default? (5) | Yes, treated as every other path. | Drop the picker for path types, as `exposed_input` already drops such a default. Smaller; loses a feature a test pins. |
-| Q3 | A pane layout that palantir refuses: repair or refuse the file? The two decisions disagree. (5) | Repair, reported: a layout must not keep a graph closed. | State the exception. |
-| Q4 | Two editors, one preferences file: the last to quit writes back all the other changed. (11) | Merge under a lock, by field. | Keep the last writer; document it. |
-| Q5 | A follower's update leaves the old inner compounds unused, one more per change. (8) | The update takes out those nobody edited. | Keep them, as "an unused compound stays". |
-| Q6 | Replace drops the ties of wires whose two ends stay. (2) | Keep them; a rewired one still drops. | Keep the present reading of "a rewire drops its route". |
-| Q7 | A viewed image's full texture (96 MB at 24 MP) stays until its node goes. (10) | Free it once no open viewer shows it. Going back converts again behind the thumbnail. | Keep the last few under a byte limit. |
-| Q8 | Opening a `.darkroomz` unpacks on the frame. (14) | A job with progress and cancel, when there is something to unpack. | Leave it; opening freezes for as long as the unpack takes. |
-| Q9 | How many shots does a driven session keep? (13) | 64. | Any number; none is unbounded. |
-| Q10 | Five palantir API additions. (15) | Go ahead. | Each item says what stays wrong without it. |
-
 ## Target: data structures
 
 Only what the target adds or changes. A type with no declaration here stays as it is.
@@ -85,7 +67,7 @@ pub(crate) const fn active(&self) -> GraphId;
 pub(crate) fn activate(&mut self, graph: GraphId);              // nothing where no tab holds `graph`
 fn settle_active(&mut self);                                    // else a visible graph tab's, else Main
 pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> Reconciled;
-pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // an open viewer tab shows it
+pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // a viewer shows it, its tab the group's visible one
 pub(crate) fn has_live_preview(&self) -> bool;                  // any enabled preview node in the set
 pub(crate) fn for_each_path(&self, visit: impl FnMut(PathHolder, &str));
 pub(crate) fn map_paths(&mut self, map: impl FnMut(&str) -> Option<String>);
@@ -106,10 +88,21 @@ pub(crate) fn of_input(scope: Scope<'_>, graph: &Graph, port: InputPort) -> Opti
 // reconciled.rs, with DocumentRepair, ViewRepair and ForeignPath moved in
 #[derive(Debug, Default)]
 pub(crate) struct Reconciled {
-    pub(crate) repairs: Vec<DocumentRepair>,        // gains LayoutReset (Q3)
+    pub(crate) repairs: Vec<DocumentRepair>,        // gains LayoutReset { error: DockError<TabRef> }, loses Eq
     pub(crate) foreign_paths: Vec<ForeignPath>,
     pub(crate) unknown_types: Vec<UnknownType>,
 }
+
+// read_document.rs, in place of layout_file.rs's `deserialize`; `Document` loses its `Deserialize`
+/// A document as a file gave it, before `reconcile`.
+#[derive(Debug, Deserialize)]
+#[serde(from = "SavedDocument")]
+pub(crate) struct ReadDocument { pub(crate) document: Document, refused_layout: Option<DockError<TabRef>> }
+/// `Document`'s fields, `layout` as the `DockLayout<TabRef>` the file holds.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedDocument { layout: DockLayout<TabRef>, .. }
+pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> Reconciled;   // then `document` is taken
 
 // sync_state.rs
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +151,9 @@ pub(crate) fn withdraw(&mut self, gesture: GestureId, document: &mut Document, o
 // edit/step/undo_step.rs
 pub(crate) fn land(self, document: &mut Document, steps: &mut Vec<UndoStep>);   // nothing for a no-op
 
+// edit/step/set_node.rs: `ties` is what a Replace's wires keep, the default for another insertion
+pub(crate) fn insertion_in_place(entry: &NodeEntry, record: DetachedNode, ties: SetTies) -> Self;
+
 // edit/fragment.rs
 pub(crate) struct Remapped { pub(crate) fragment: Fragment, pub(crate) nodes: HashMap<NodeId, NodeId> }
 pub(crate) fn remap(self, fresh: impl FnMut() -> u128) -> Remapped;
@@ -168,8 +164,16 @@ pub(crate) fn parse(text: &str) -> Option<Self>;
 
 // open_document/mod.rs
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditSource { Pane, App }
+pub(crate) enum EditSource { Pane, App }
+pub(crate) fn commit(&mut self, requests: impl IntoIterator<Item = DocumentRequest>, library: &Library, source: EditSource) -> EditFacts;
 pub(crate) const fn definition_revision(&self) -> u64;
+pub(crate) fn canonical_path(&self) -> Option<&Path>;
+pub(crate) fn from_loaded(path: PathBuf, loaded: document::Loaded, library: &Library) -> Loaded;   // batch 14
+/// The open document's file; `OpenDocument::on_disk` holds it.
+struct OpenFile {
+    at: OnDisk,                                                 // what a recovery copy holds
+    canonical: PathBuf,                                         // `at.path` with its links resolved
+}
 
 // open_document/load_report.rs
 #[derive(Debug, Default)]
@@ -177,10 +181,11 @@ pub(crate) struct LoadReport { pub(crate) reconciled: Reconciled, pub(crate) ref
 ```
 
 - `MalformedIntent` keeps what no document could take: a nil id, a position that is not finite, a
-  foreign seed, a self-subscription, an empty tie. `WireAbsent` and `RouteIdxOutOfRange` go.
+  foreign seed, a self-subscription, an empty tie. `WireAbsent`, `RouteIdxOutOfRange` and
+  `TieAlreadyOnRoute` go.
 - `Fragment::nodes` runs back to front, so its order is the stacking and the clip format stays.
 - `EditSource::Pane` makes the edited graph the active one; `App` (a landed job, a pick, a publish, a
-  follower) leaves it. `drain_requests` passes the first, `apply_edits` the second.
+  follower) leaves it. `drain_requests` passes the first; `Session::apply_edits`, through `commit`, the second.
 - `definition_revision` keys the pane header's standing and the palette's rows; `content_revision`
   keeps one reader, the recovery.
 - `UndoHistory`: `packed_bytes` is the sum of the entries, held to 16 MiB by `pop_front`.
@@ -195,6 +200,7 @@ pub(crate) struct LibraryEntry {
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Listing<'a> { Absent, OpenFile, One(&'a LibraryEntry), Several }
+struct LibraryFile { path: PathBuf, canonical: PathBuf, document: Document, manifest: Manifest }
 pub(crate) fn listing(&self, id: CompoundId, open: Option<&Path>) -> Listing<'_>;   // `open` canonical
 pub(crate) fn is_shared_through(&self, id: CompoundId, path: &Path) -> bool;
 // shared_library/publish.rs
@@ -214,7 +220,14 @@ pub(crate) enum JobResult {
     Opened { path: PathBuf, loaded: Result<document::Loaded, DocumentLoadError> },
     Cancelled,
 }
-pub(crate) fn cancel_pack(&self) -> bool;                       // whether one was running
+pub(crate) fn cancel_pack(&self) -> bool;                       // whether one ran; `cancel(kind)` from batch 14
+pub(crate) fn start_open(&mut self, path: PathBuf, decoded: Decoded);
+
+// io/document/mod.rs: `Loaded` and `FileOwned` hold a `ReadDocument`, as `RecoveryFile` does; batch 14
+pub(crate) fn decode(path: &Path) -> Result<Decoded, DocumentLoadError>;
+pub(crate) struct Decoded { file: FileOwned, archive: Option<ZipArchive<File>>, stamp: Option<FileStamp> }
+pub(crate) fn needs_unpack(&self, path: &Path) -> bool;         // a bundled file it names is not in the folder
+pub(crate) fn into_loaded(self, path: &Path, progress: &JobProgress) -> Result<Loaded, DocumentLoadError>;
 
 // io/document/resources/
 RefusedEntry::NoSpace { path: PathBuf, size: u64, free: u64 }
@@ -224,7 +237,8 @@ pub(crate) enum Repointed {                                     // pack: one `In
 }
 // io/preferences/
 pub(crate) fn merged(on_disk: &Preferences, base: &Preferences, session: &Preferences) -> Preferences;
-pub(crate) fn save(&self, base: &Preferences, session: &Preferences) -> Result<(), PreferencesError>;
+pub(crate) fn save(&self, base: &Preferences, session: &Preferences) -> Result<Saved, PreferencesSaveError>;
+PreferencesSaveError::{ Locked { path: PathBuf }, Reread(#[from] PreferencesLoadError) }           // beside its other cases
 ```
 
 - `Listing` splits what `entry`'s `None` stood for. Update, Publish and Follow are offered for `One`
@@ -259,7 +273,8 @@ pub fn interface_defaults_mut(&mut self) -> impl Iterator<Item = &mut ConstValue
 ```
 
 - `WorkerOutbox`: all the worker says, in one order under one lock. `Cleared` empties `published` and
-  `Evicted` drops its nodes. Its bound is `ReportMailbox`'s, plus one value a preview.
+  `Evicted` drops its nodes. Its bound is `ReportMailbox`'s, plus one value a preview; `Evicted`
+  answers a command, so it is structural there, and no later report merges across it.
 - `Evicted` is measured after the eviction and names what went, a node whose blob could not be removed
   not among them.
 
@@ -274,19 +289,22 @@ pub(crate) struct App {
 }
 enum CloseAnswer { Close, Keep }
 enum Transition { Done, Dropped }
+PendingTransition::Adopt(Box<open_document::Loaded>)                          // batch 14: an open whose job landed
 fn answer_close(&mut self) -> CloseAnswer;
 fn end_recovery(&mut self);
 fn perform(&mut self, transition: PendingTransition) -> Transition;
 
 // app/conflict_dialog.rs
-pub(super) struct ConflictPrompt { path: PathBuf, then: Option<PendingTransition> }     // Q1
+pub(super) struct ConflictPrompt { path: PathBuf, then: Option<Waiting> }
+/// What the save that met the conflict was for.
+struct Waiting { transition: PendingTransition, dont_ask_again: bool }
 
 // app/document_dialog.rs: `Recover` goes from `DocumentDialog`
 pub(super) enum DialogStep { Up(DocumentDialog), Answered(DialogAnswer) }
 pub(super) enum DialogAnswer {
     Dismissed,
     Discard { transition: PendingTransition, outcome: DiscardOutcome },
-    Overwrite(ConflictPrompt), SaveAs, Export(ExportDialog), Replace(ReplacePlan),
+    Overwrite(ConflictPrompt), SaveAs(ConflictPrompt), Export(ExportDialog), Replace(ReplacePlan),
 }
 pub(super) fn record(self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) -> DialogStep;
 // app/confirm_dialog.rs
@@ -322,9 +340,14 @@ struct Listed { row: PaletteRow, landing: Option<Landing>, rank: Rank }
 PaletteRow::Compound { id: CompoundId, used: bool }
 
 // pane/graph_ui/scene/tie_layout/
-fn strand_dir(runs: impl Iterator<Item = Vec2>) -> Option<Vec2>;    // each run turned to the first's sense
+fn strand_dir(runs: impl Iterator<Item = Vec2>) -> Option<Vec2>;    // the mean axis; `None` where they cancel
 // pane/graph_ui/draw/wire/mod.rs
 struct WireEnds<F, H> { .. }                                        // hover: H, H: FnOnce() -> Hover
+
+// state/preview_store/mod.rs
+/// What the full textures may hold together, those on screen aside.
+const FULL_BYTES_MAX: usize = 512 << 20;
+pub(crate) struct DrawablePreview { last_viewed: u64, .. }          // the store's count of syncs then
 
 // pane/image_viewer/mod.rs
 struct PanDrag { button: PointerButton, anchor: Vec2 }
@@ -336,6 +359,24 @@ struct PreviewDisplay { node: NodeAddr, stretch: DisplayStretch, read_only: bool
 - `ReadAt` replaces a rule of call order: an answer in progress counts while its `at` is the frame's.
   `Search` holds its own, from the same two counters.
 - `TintScale` gains `ghost: f32`; `GHOST_INK` and `GHOST_TRIGGER_INK` go.
+
+### `palantir`
+
+```rust
+// primitives/input/interaction/drag.rs
+Drag::Cut                                                       // one-frame edge: ended with no release
+// ui/mod.rs
+/// Upload `image` in bands of at most 8 MiB a frame; the handle is resident once the last one lands.
+pub fn stream_image(&self, image: Image) -> Result<ImageHandle, ImageSizeError>;
+// host/harness/mod.rs
+pub fn request_close(&mut self) -> &mut Self;                   // the next frame reads `close_requested`
+// driver/agent_window.rs
+fn settle_within(&mut self, limit: Duration) -> Result<u32, PlayError>;     // `StillBusy` at `limit`
+```
+
+- `stream_image` keeps the image until its last band lands and starts again on a new device, so an
+  upload always ends. One upload runs at a time and the rest wait, freed with their handles.
+- `FullImage` gains `Uploading(ImageHandle)` between `Converting` and `Resident`.
 
 ### `driver/` and `crates/darkroom-app/src/mcp/`
 
@@ -412,7 +453,7 @@ App
 │  └─ owns WorkerBridge ─ shared Arc<WorkerOutbox> ↔ the worker's callback
 ├─ owns RunState
 │  ├─ owns Drained, shared Arc<CompiledGraph>
-│  └─ owns PreviewStore ─ a full texture only for what `Document::viewed` names
+│  └─ owns PreviewStore ─ full textures of at most 512 MiB, or those on screen
 ├─ owns FileJobs ─ Option<FileJob> ─ thread resource-job (joined)
 ├─ owns LibraryScanner ─ SharedLibrary ─ thread library-scan
 ├─ owns Option<Recovery> ─ thread recovery-write (joined)
@@ -452,8 +493,10 @@ App::record                                                one pass
 │  ├─ RunState::sync(RunFeed, &Ui, &Document)
 │  │  ├─ RuntimeHost::drain(&mut Drained) -> u64           panics on Ended, as the worker died
 │  │  ├─ apply_report: Evicted → apply_eviction(&[ProgramId], usize)
-│  │  └─ PreviewStore::land, reconcile(&Document)          [I/O: GPU]; frees what no viewer shows
-│  ├─ land_job → pack::repointed -> Vec<Repointed> → Session::apply_edits      (EditSource::App)
+│  │  └─ PreviewStore::land, reconcile(&Document)          [I/O: GPU]; frees past FULL_BYTES_MAX
+│  ├─ land_job
+│  │  ├─ Packed → pack::repointed -> Vec<Repointed> → Session::apply_edits  (EditSource::App)
+│  │  └─ Opened → OpenDocument::from_loaded → guard_discard(Adopt)
 │  └─ LibraryScanner::poll → follow_library → Session::apply_edits             (EditSource::App)
 ├─ first pass: read_input
 │  ├─ answer_close() -> CloseAnswer; Keep → ui.keep_open()
@@ -476,7 +519,7 @@ OpenDocument::commit(requests, &Library, EditSource) -> EditFacts
 save_document(path)                                        [I/O: durable]
 ├─ OpenDocument::save_to -> Result<SaveReport, DocumentSaveError>
 ├─ the path moved → FileJobs::cancel_pack() -> bool, with a status line
-└─ ChangedOnDisk → ConflictPrompt { path, then }
+└─ ChangedOnDisk → ConflictPrompt { path, then }; Overwrite, Save As → save_document, then perform(then)
 
 RuntimeHost::{run_once, run_previews, run_node, start_event_loop}
 ├─ run_previews: Document::has_live_preview() first
@@ -515,7 +558,7 @@ serve_window: run_driven returns → Tasks::close → ServerEnd::WindowClosed �
 
 ```
 crates/darkroom/src/core/
-├─ document/     + free_name.rs (from edit/), path_holder.rs, path_use.rs, reconciled.rs
+├─ document/     + free_name.rs (from edit/), path_holder.rs, path_use.rs, read_document.rs, reconciled.rs
 │                − load_report.rs, pane_kind.rs
 ├─ open_document/ + load_report.rs
 ├─ recovery/     from io/recovery/
@@ -570,6 +613,12 @@ named.
 - **A share is with the copy the library lists.** A compound another file lists keeps its own share
   when a compound around it is published. Refused: recording every nested one, by which the author's
   own change read as an update.
+- **An update takes out the inner copies it leaves unused**, in its own undo entry, where nobody
+  edited, marked or opened them: the update brought them, and one undo brings them back. Blender
+  leaves data with no user out of a save
+  ([#61209](https://projects.blender.org/blender/blender/issues/61209)). Refused: keeping
+  them, one more for each change of the library; taking out each unused compound, as a person deletes
+  an instance and means to place it again.
 - **The document that is open is not its own library.** Refused: comparing it with its last scan.
 - **A definition two files hold is not published**: the error names both. Refused: writing the first,
   after which the library lists none; writing both, which can fail between them.
@@ -583,16 +632,59 @@ named.
   a field's precision so that 0.00001 does not read 0.00
   ([`calc_float_precision`](https://raw.githubusercontent.com/blender/blender/main/source/blender/editors/interface/interface_utils.cc)).
   Refused: a fixed count, by which 0.0004 read 0.000 and a scrub stored 0; significant digits alone,
-  which drop the zeros that line a column up. palantir's field stops at 15 decimals, so a value under
-  5e-16 still reads as zero.
+  which drop the zeros that line a column up; an exponent form past palantir's 15 decimals, so a value
+  under 5e-16 still reads as zero, which no input here is set to.
 - **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
   device. Refused: the texture's, which a device's limit changes.
-- **A strand's order comes from its wire's ends, then sweeps that read what they wrote.** Each sweep
-  of the layered method orders a rank against the preceding one, already reordered, forward and then
-  back (Gansner et al., "A Technique for Drawing Directed Graphs", section 3,
-  [paper](https://www.graphviz.org/documentation/TSE93.pdf)). Refused: all bands from the last pass,
-  which swap for ever; the median, better by that paper on large ranks and one more rule for a band of
-  a few strands. Extends "A route is stored, a strand's slot is derived".
+- **A strand's order comes from its wire's ends, then sweeps that read what they wrote.** The layered
+  method too orders a rank against one already reordered, forward and then back (Gansner et al., "A
+  Technique for Drawing Directed Graphs", section 3,
+  [paper](https://www.graphviz.org/documentation/TSE93.pdf)). Ties have no ranks, as two wires may pass
+  two ties in opposite orders, so a sweep goes by the bands' order and reads both neighbors. In a
+  simulation of 3,000 random layouts it was beaten in 9 % of them, the present rule in 11 %, one
+  neighbor a sweep in 18 %, the ends alone in 36 %; of parallel and fanned wires through three ties
+  it crosses none. Refused: those three; the median, better by that paper on large ranks and one more
+  rule for a band of a few strands. Extends "A route is stored, a strand's slot is derived".
+- **An interface input's path default is a path the document holds**, saved, packed, listed and
+  stripped as a constant's is; a digital asset's file parameter takes one in Houdini too
+  ([forum](https://www.sidefx.com/forum/topic/60869)). A collapse still sets none, as the port was
+  not authored for others. Refused: no default on a path port, by which each instance needs its path
+  set by hand.
+- **An archive unpacks off the frame**, as a job beside the document it will replace, where something is
+  left to unpack; Kdenlive too extracts an archived project in a step of its own
+  ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
+  Refused: one frame as long as the disk takes; a job for each open, which makes a plain file's open
+  two steps for nothing.
+- **A gesture that was cut off commits nothing it had only drawn**: palantir tells a release from a
+  press that lost its window, as the web tells `pointerup` from `pointercancel`
+  ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/pointercancel_event)). A value field
+  and a moved node keep where they got to, as each frame showed it. Refused: one edge for both, by
+  which a half-drawn cut deleted what lay under it. palantir's `AGENTS.md` holds its half.
+- **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and
+  those on screen kept: five at 24 MP, so two previews compared in one viewer flip at once. The
+  worker's cache drops its values by the same rule. Refused: freeing one as its viewer turns away,
+  which shows the thumbnail at each flip; keeping each until its node goes, which has no bound.
+- **A pane layout that does not load is reset and reported**, as each other inconsistency a load can
+  mend: how the panes were split must not keep a graph closed. Microsoft's Reactor docking likewise
+  never throws on a load, logs the reason and leaves the app its default layout
+  ([persistence](https://microsoft.github.io/microsoft-ui-reactor/main/reference/docking/persistence)).
+  Cost: the next save writes the default over it. Refused: failing the decode.
+- **Replace keeps the route of a wire it carries over**, under the new port's number where that
+  differs: the node keeps its id and its place, so the wire joins the same two ends. A wire is still
+  both of its ends, and one moved to another node or port by hand drops its route. Refused: dropping
+  each, by which every ribbon round a node is tied again after a Replace.
+- **An answer to a conflict carries on what the save was for**, as a save that met none does. Refused:
+  dropping the quit or the open, which the person then asks for twice.
+- **A large image uploads in bands, a bounded number of bytes a frame**, as Bevy bounds what a frame
+  sends to the GPU
+  ([`RenderAssetBytesPerFrame`](https://docs.rs/bevy_render/0.18.1/bevy_render/render_asset/index.html)).
+  Refused: one write, a frame of 32 ms at 61 MP; tiles drawn side by side, whose seams a linear
+  filter shows.
+- **A band's direction is the mean axis of its strands**, each angle doubled, averaged and halved, the
+  standard mean of undirected lines (Mardia and Jupp, *Directional Statistics*;
+  [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)).
+  Refused: the sum of the directions, which cancels for two opposite wires; each turned to the
+  first's way, which hangs on which is first and jumps as one passes a right angle to it.
 - **A bundled file's name is one every system takes**, checked as text and not by the running
   system's rules: the reserved characters, device names and trailing dot or space of
   [Naming Files](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). Refused: the
@@ -602,11 +694,13 @@ named.
 - **Two editors merge their preferences by field, under a lock**, as `QSettings` merges an INI file
   under an advisory lock ([docs](https://doc.qt.io/qt-6/qsettings.html)). Refused: following the file
   live, which changes a running editor under a person's hands; the last writer, which drops the
-  other's choices. (Q4)
+  other's choices.
 - **An act stops where its caller did**, between two actions, as MCP asks that a receiver of a
   cancellation stop processing
   ([cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)).
   Refused: cutting an action in half, which can leave a button held.
+- **A driven session keeps its last 64 shots.** Its answer carries the picture itself, so the file is a
+  copy an agent may read again soon. Refused: all of them, in a folder that is RAM on some systems.
 - **`ModuleOrder` holds the order inside `core` too**, by a folder it is given. Refused: trust, under
   which four modules came to import each other in a ring.
 
@@ -630,7 +724,8 @@ So that no one "fixes" them:
 
 Whoever addresses an item deletes it, and the batch with its last item. Each batch leaves the build and
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
-one is not obvious from the defect.
+one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
+gate and its `AGENTS.md` entry.
 
 ## Batch 1: what went away is stale
 
@@ -640,12 +735,15 @@ Files: `core/edit/{validate,error,edit_facts,document_request}.rs`, `core/edit/g
 
 - [ ] **1.1 [ran]** `graph_intent/mod.rs` `SetSubscription`, `SetInput`: an event wire released after an undo
   or a library update took its port panics (`UndeclaredEvent` is malformed). The four `Undeclared*`
-  rejections give `Ok(None)`; a self-subscription and a seed of `AddNode` stay malformed. Four rows of
+  rejections give `Ok(None)`; a self-subscription and a seed of `AddNode` stay malformed. So does an
+  `AddNode` or a `ReplaceNode` of a compound the set lost (`Unresolved::MissingCompound`), which a
+  Replace dialog can hold through a library update; a missing func stays malformed. Four rows of
   `ports_the_declaration_lacks_are_refused` change; add the drag of `subscription_ui.rs` over a
   compound whose interface loses the event.
 - [ ] **1.2 [ran]** `graph_intent/mod.rs` `insert_routes`: a tie line released in the frame its wire goes
-  panics (`WireAbsent`, `RouteIdxOutOfRange`). Skip a wire the graph lost, clamp `at` to its route, make
-  no step when none is left; both variants go, an empty list stays `EmptyTie`. Test: one held and one
+  panics (`WireAbsent`, `RouteIdxOutOfRange`). Skip a wire the graph lost or one already on the tie,
+  clamp `at` to its route, make no step when none is left; the two variants and `TieAlreadyOnRoute`
+  go, an empty list stays `EmptyTie`. Test: one held and one
   gone wire tie the held one.
 - [ ] **1.3 [ran]** `gesture/tie_ui/tie_menu_ui.rs` `release_label`: a right-click on a tie that holds a
   ghost wire panics, as on any project whose func is missing. `NodeCtx::shown_input`, `shown_output`,
@@ -678,6 +776,12 @@ Files: `core/edit/{validate,error,edit_facts,document_request}.rs`, `core/edit/g
   `ReplaceNode` of a boundary node, an unknown id and a nil one, which reports `Role::RemoveNode`;
   `NotRepointable`; `SetInterface`, a tie and a move in a read-only compound; `ports` in
   `each_shape_fact_strands_the_geometry`. Rows in the tables there.
+- [ ] **1.13** `gesture/button_stroke.rs:68`: switching application in mid-stroke makes the cut, with every wire
+  and node under the unfinished line. palantir's `Drag::Cut`, the edge `cut_gesture` and a vanished
+  widget leave in place of `Stopped`; the stroke answers `Idle` on it, and the wire, the band and the
+  tie line drop theirs as on Esc. A node drag keeps where it got to, and palantir's `Slider`,
+  `DragValue`, `Splitter` and tabs take it as `Stopped`. Test: hold the cutter over a wire, send
+  `SurfaceFocusLost`: no intent.
 
 ## Batch 2: clips, fragments and steps
 
@@ -700,8 +804,13 @@ Files: `core/clip/`, `core/edit/{fragment,bring_in,unwired,port_edit}.rs`, `core
   relies on its call order. `remap` returns `Remapped`; the `VecDeque` and the popped selection go.
 - [ ] **2.7** `collapse/mod.rs:136,176`: a collapse numbers its ports by random node id, so wires cross.
   Inputs sort by the topmost consumer's `(y, x)` and then its port's place, outputs by the source's.
-- [ ] **2.8** `graph_intent/mod.rs:845` `replace` (Q6): each tie on the node is dropped, wires whose ends
-  both stay included. A route moves to the mapped wire when the new record holds it, else it goes.
+- [ ] **2.8** `graph_intent/mod.rs:845` `replace`: each tie on the node is dropped, wires whose ends both
+  stay included. Each wire and ghost wire of `entry` is mapped through `remap`, its event ends
+  included. Where the new record holds the mapped wire, the insertion's ties give that wire the old
+  route; the removal still releases the old one, so undo is the two steps back. A mapped wire the
+  record holds as a ghost keeps its route too. Tests: a wire on the same port number, one on a
+  renumbered port and a subscription keep their route; a wire of a port with no match loses it; undo
+  and redo give each view back.
 - [ ] **2.9** `graph_intent/mod.rs:814`, `step/set_node.rs:184`: Replace closes a pinned inspector, as the
   removal prunes the views while the node is absent. One step swaps the node and prunes after. Test: the
   tab stands through the replace, its undo and its redo.
@@ -724,9 +833,7 @@ Files: `core/clip/`, `core/edit/{fragment,bring_in,unwired,port_edit}.rs`, `core
 - [ ] **2.17** `undo_history/mod.rs`: one flat buffer with a moving head saves no allocation, as each entry
   is encoded apart, and holds 1 MiB: three picks of 2,000 files evict all before them.
   `VecDeque<Vec<u8>>` under 16 MiB.
-- [ ] **2.18** `open_document/mod.rs:160`: `apply_edits` only renames `commit`. One of the two, with
-  batch 6's `EditSource`.
-- [ ] **2.19** `graph_intent/tests.rs:1251,1291,1360,1510`: three tests repeat
+- [ ] **2.18** `graph_intent/tests.rs:1251,1291,1360,1510`: three tests repeat
   `every_edit_undoes_and_redoes_the_whole_document`. Move their four own values into `graph_rows`, keep the
   no-op asserts, delete the rest; about 160 lines go.
 
@@ -748,8 +855,11 @@ Files: `app/`, `core/io/document/file_job.rs`, `core/io/recovery/`.
   edits still open. `perform` answers `Transition`; the preference goes off on `Done` alone.
 - [ ] **3.5** `app/document_dialog.rs:21`: any other dialog replaces the question about a crashed session.
   `App::recover`; it shows while no document dialog is up.
-- [ ] **3.6** `app/mod.rs:501,811` (Q1): Overwrite after a save that a quit or an open waits on drops the
-  quit or the open. `ConflictPrompt::then`, performed once the save left the document clean.
+- [ ] **3.6** `app/mod.rs:501,811`: Overwrite after a save that a quit or an open waits on drops the
+  quit or the open. `apply_discard_outcome` puts it in the conflict its save raised, as
+  `ConflictPrompt::then`; once Overwrite or Save As leaves the document clean it is performed, and a
+  ticked "Don't ask again" taken. A failed or cancelled save drops it. Test: extend
+  `app/tests.rs:150`'s conflict row by each of the three answers.
 - [ ] **3.7** `file_job.rs` `poll`: a cancelled pack leaves "wait for it to end" on the status bar.
   `JobResult::Cancelled` clears the family.
 - [ ] **3.8** `app/*_dialog.rs`, `app/mod.rs:474`: five arms each put the dialog back, ids come in three
@@ -766,6 +876,9 @@ Files: `app/`, `core/io/document/file_job.rs`, `core/io/recovery/`.
   passes if it never lands, the second spins with no bound. `recovery::internals::finish_write` joins it.
 - [ ] **3.13** `app/tests.rs`, dialog tests, `driver/tests.rs:1598`: one table for Return and Esc over
   `DocumentDialog::record`; the prompt over an open menu tested once, in the app, with its Cancel click.
+- [ ] **3.14** The window's X has no test, as nothing outside palantir can press it. palantir's
+  `Harness::request_close`; then three rows: dirty, the prompt up and no `WindowCommand::Close`; dirty,
+  then Cancel, still open; clean with a recovery copy, closed and no copy left.
 
 ## Batch 4: numbers at the tool's border
 
@@ -803,7 +916,7 @@ Files: `core/document/`, `core/edit/bring_in.rs`, `core/io/document/`, `core/io/
 
 ### 5b
 
-- [ ] **5.1** `core/document/mod.rs:752,764`, `core/io/export.rs:50,133` (Q2): a path default of an interface
+- [ ] **5.1** `core/document/mod.rs:752,764`, `core/io/export.rs:50,133`: a path default of an interface
   input is saved absolute, not bundled, and leaks into an export that says "It holds no path". Both walks
   visit the defaults, with `PathHolder`; the export lists and strips them; `ForeignPath` and
   `DocumentValidationError::RelativePath` name the holder. Tests: a default inside the folder reads
@@ -821,8 +934,12 @@ Files: `core/document/`, `core/edit/bring_in.rs`, `core/io/document/`, `core/io/
   `free_space` before the first write: `RefusedEntry::NoSpace`.
 - [ ] **5.6** `document_format.rs:119`: the check for several `document.ron` entries cannot see them.
   `has_duplicate_names` → `DuplicateEntries`; a missing one is `NoDocumentEntry`.
-- [ ] **5.7** `core/document/layout_file.rs` (Q3): a layout palantir refuses closes the whole document. The
-  decode holds the refusal until `reconcile`, which opens the default one: `DocumentRepair::LayoutReset`.
+- [ ] **5.7** `core/document/layout_file.rs`: a layout palantir refuses closes the whole document.
+  `ReadDocument` takes the place of `Document`'s `Deserialize`, in `FileOwned` and `RecoveryFile`; a
+  refused layout is the default one there, and `ReadDocument::reconcile` reports it as
+  `DocumentRepair::LayoutReset`, which leaves the document dirty as each repair does. The report line
+  gives palantir's reason. Text that is no layout at all still fails the decode. Tests: a split ratio
+  out of bounds opens the graph on one pane with that one repair; a round trip holds each field of `Document`.
 - [ ] **5.8** `core/document/load_report.rs:210` and two test names: the load says "in a row" of nodes it
   stacks at the origin. The text says so.
 - [ ] **5.9** `core/open_document/mod.rs:9`: the doc says a load drops refused wiring, which is kept as
@@ -836,12 +953,13 @@ Files: `core/document/mod.rs`, `core/open_document/mod.rs`, `app/mod.rs`, `graph
 `graph_ui/gesture/pan_zoom/`, the readers of `.active`.
 
 - [ ] **6.1** `open_document/mod.rs:242,275,285`: a finished pack makes a graph with no tab the active one, so
-  the graph chords stop and the status bar and inspector read another graph. `EditSource`; `follow_library`
-  drops its workaround. Test: pack a path in an untabbed compound; `active()` is Main and Select All is
-  available.
+  the graph chords stop and the status bar and inspector read another graph. `commit` takes an
+  `EditSource` and `apply_edits`, which only renames it, goes; `follow_library` drops its workaround. Test:
+  pack a path in an untabbed compound; `active()` is Main and Select All is available.
 - [ ] **6.2** `core/document/mod.rs` `apply_view`: closing the active compound's tab leaves it active.
   `settle_active` ends `apply_view`, `prune_views` and `reconcile`; `active` goes private; `validate` asks
-  for an open tab; `remove_compound` loses its reset. Test: tabs Main, Compound, Preferences.
+  for an open tab; `remove_compound` loses its reset. Tests: tabs Main, Compound, Preferences; a
+  layout reset under an active compound leaves Main active.
 - [ ] **6.3** `core/document/mod.rs` `enter`: the compound mark pressed in the Inspector opens the graph in the
   sidebar. A tab already open is shown; else it opens in the focused group if that holds a graph's tab,
   else in the main graph's.
@@ -891,13 +1009,18 @@ Files: `core/document/sync_state.rs`, `core/shared_library/`, `core/edit/{bring_
   `ChangedHere`.
 - [ ] **8.4** `shared_library/mod.rs:205`, `pane_header`, `app/mod.rs` `publish`: a library file open in the
   editor is compared with itself: "changed in the library" on each edit, and a Publish that makes the next
-  save conflict. `Listing::OpenFile`, over canonical paths taken at the scan and at the open or save.
+  save conflict. `Listing::OpenFile`: `LibraryFile::canonical`, taken at the scan, against
+  `OpenFile::canonical`, taken at the open, the save and the restore; a path that does not resolve
+  stands as it is.
 - [ ] **8.5** `shared_library/mod.rs:171`: publishing a compound two equal files hold leaves the library
   listing none, and followers stop in silence. `LibraryEntry::files`, `PublishError::HeldTwice`,
   `Listing::Several`.
-- [ ] **8.6** `compound_intent/mod.rs:225` (Q5): each update of a follower leaves the last inner copy unused.
-  The update takes out, in its own undo entry, each compound the old definition placed that no node places
-  and whose own digest is the one shared.
+- [ ] **8.6** `compound_intent/mod.rs:225`: each update of a follower leaves the last inner copy unused.
+  Its last steps take out, those placed first last, each compound the old definition placed, however
+  deep, that no node places now, whose own digest is the one the old share's `local.own` holds, that
+  is not shared, following or locked, and that no tab shows. Tests: two library changes of the inner
+  leave one inner copy; an edited one stays, as does one the main graph places; one undo brings all
+  back.
 - [ ] **8.7** `scanner.rs`, `app/mod.rs:1250`: a driver settles before a scan lands. `is_scanning` joins
   `is_busy`, and `rescan` wakes. The header shows no standing while the rescan of its own publish runs.
 - [ ] **8.8** `scanner.rs:113`: a panic of the scan reads as an empty library. It panics here, as
@@ -928,8 +1051,8 @@ Files: `core/{worker_bridge,preview_sink,runtime_host,runtime_library}`, `gui/st
   after it evicts and posts `Evicted`; `clear_cache_projections` becomes `apply_eviction`; `evict_cache`
   returns `Result<(), NoCompiledWork>`; `consumer_cone` goes. Test: run, evict, sync: both figures are 0.
 - [ ] **9.2** `preview_sink/mod.rs`, `run_state/mod.rs:527`: a value of the closed document can show in one
-  opened after it from the same file. `WorkerOutbox`. Test: `publish`, `Cleared`, `Installed`, drain:
-  nothing published.
+  opened after it from the same file. `WorkerOutbox`. What lands before the `Cleared` goes with it, as
+  now. Test: `publish`, `Cleared`, `Installed`, drain: nothing published.
 - [ ] **9.3** `worker_bridge/mod.rs:89`: a run goes out as two or three posts, so with the event loop on it can
   rebuild the loop twice and end two runs. `run(compiled, unshown, RunAsk)`, one post.
 - [ ] **9.4** `runtime_host/mod.rs:379`: Run on an empty document raises `runs_asked` for a run the worker never
@@ -948,6 +1071,9 @@ Files: `core/{worker_bridge,preview_sink,runtime_host,runtime_library}`, `gui/st
   with no path, give it one, expect the blob.
 - [ ] **9.10** `worker_bridge/tests.rs:56,79,183`, `runtime_host/tests.rs:246`: tests spin on `yield_now`. One
   wake over a channel and one `reports_until`; the "held, then after" graph once.
+- [ ] **9.11** `driver/mod.rs` `wait_run`: during a long pack it passes its timeout and does not see that its
+  caller left. palantir's `AgentWindow::settle_within`, called for `GIVE_UP_POLL` at most, `StillBusy`
+  read as not settled yet.
 
 ## Batch 10: node cards, previews and the viewer
 
@@ -973,8 +1099,11 @@ Files: `gui/format/`, `graph_ui/node_ui/`, `gui/graph_ctx/`, `gui/pane/{inspecto
 - [ ] **10.8** `image_viewer/mod.rs:647`: on an image over the texture limit every zoom figure is of the
   texture. `logical_size` from `native_size`. Test: texels 100 x 50 of 200 x 100 draw 200 x 100 at 1.
 - [ ] **10.9** `image_viewer/mod.rs:526`: a second drag button makes the image jump. `PanDrag`.
-- [ ] **10.10** `preview_store/mod.rs:296,337` (Q7): ten previews viewed in turn hold 960 MB at 24 MP.
-  `reconcile` returns a `Resident` image that is not `viewed` to `Unasked`; the viewer's doc then holds.
+- [ ] **10.10** `preview_store/mod.rs:296,337`: ten previews viewed in turn hold 960 MB at 24 MP. `reconcile`
+  notes each image `Document::viewed` names as last viewed now, then returns the full textures least
+  recently viewed to `Unasked` until they hold `FULL_BYTES_MAX`, those on screen aside, an upload
+  counted as its whole. The viewer's doc says so. Tests, with a bound of two images: of A, B, C viewed
+  in turn A goes, of A, B, A, C it is B; three on screen all stay.
 - [ ] **10.11** `preview_store/{mod.rs:317,job_queue.rs:51}`: conversions no one will show still run and hold
   their sources. `send` replaces a waiting job of the same node and kind; `Jobs::retain` on `remove`,
   `clear` and `reconcile`.
@@ -987,6 +1116,11 @@ Files: `gui/format/`, `graph_ui/node_ui/`, `gui/graph_ctx/`, `gui/pane/{inspecto
   blocks, a doc that names two of four users.
 - [ ] **10.17** `image_viewer/tests.rs`: one `ViewerFixture` for six literals; tests of Fit, 100 %, the pin,
   backdrop and sampling; in the interface card a rename, a move, a retype and a default.
+- [ ] **10.18 [ran]** `preview_store/mod.rs:522`: `load_image` holds the frame that lands a full raster, 12.6 ms
+  at 24 MP and 32 ms at 61 MP on a laptop GPU, once a run with a viewer open. palantir's
+  `Ui::stream_image`; `FullImage::Uploading`, over which the thumbnail stands, becomes `Resident` once
+  the handle is. Test: a raster of three bands is resident on the third frame, and after a device
+  loss in the second still becomes so.
 
 ## Batch 11: preferences
 
@@ -998,10 +1132,17 @@ Files: `gui/pane/preferences.rs`, `core/io/preferences/`, `app/mod.rs`.
   `Scroll::vertical()`, as the inspector.
 - [ ] **11.3** `preferences.rs:251`: picking a file that came back keeps "File not found". Browse clears
   `checked`.
-- [ ] **11.4** `core/io/preferences/mod.rs:260` (Q4): the last of two editors to quit writes back all the other
-  changed. `merged` under a `FileLock`: a field the session changed, else the file's; the recent documents
-  joined; the session's window. It destructures, so a new field has to choose. Test: B sets the library
-  folder, A only moves its window: the file holds both.
+- [ ] **11.4** `core/io/preferences/mod.rs:260`, `preferences_store.rs`: the last of two editors to quit
+  writes back all the other changed. `PreferencesStore::save(base, session)`: take `<file>.lock`, as the
+  file itself is replaced by each write; read the file; write `merged`; `base` is `App`'s
+  `saved_preferences`. A field takes the session's value where it differs from `base`, else the
+  file's; the window is the session's; the recent documents are the session's, then those of the file
+  that neither the session nor `base` lists, to the cap. A missing file takes the session whole. One
+  that does not read or parse, as a person edits it, is left alone: `PreferencesSaveError::Reread`. A
+  lock held for 200 ms gives `Locked`, so a stopped process cannot hold a frame. `merged`
+  destructures, so a new field has to choose. Tests: B sets the library folder, A only moves its
+  window: the file holds both; both set one field: the later save stands; a document A forgot stays
+  forgotten and one B opened stays listed; a file that does not parse keeps its bytes.
 
 ## Batch 12: the canvas
 
@@ -1012,8 +1153,9 @@ Files: `graph_ui/{mod.rs,wid.rs,pane_header/,scene/,draw/,gesture/,node_ui/mod.r
   rest write in place, forward then back. `next_slots` goes. Test: two level wires, and a fan-out, through
   three ties, in both key orders.
 - [ ] **12.2** `tie_layout/mod.rs:245`, `gesture/tie_ui/tie_line.rs:81`: a tie over wires that run opposite ways
-  turns up to 90° from its preview. `strand_dir` for both. Test: chords (200, 0) and (-200, 10):
-  `|dir.x| > 0.99`.
+  turns up to 90° from its preview. `strand_dir` for both: the sum of `(x² - y², 2xy)` over the unit
+  runs, its angle halved. Test: chords (200, 0) and (-200, 10) give the axis of (200, 0) and
+  (200, -10); two at right angles give `None`; no order of the runs changes the answer.
 - [ ] **12.3** `gesture/tie_ui/tie_widget.rs:174`: a tie line forgets a tie that scrolled out of view.
   `cross_band` before the cull.
 - [ ] **12.4** `pane_header.rs:535`, `gesture/pan_zoom/camera_gesture/`: Esc on a held zoom drag clears the
@@ -1053,7 +1195,8 @@ Files: `driver/`, `crates/darkroom-app/src/mcp/`, `crates/darkroom-app/Cargo.tom
   and hangs on a pipe. Files, folders; the rest is stepped over.
 - [ ] **13.9** `driver/mod.rs` `act`: an answer queued for a window that hangs can answer the person's own
   dialog later. When the drop's query fails, `run_on_main` drops it.
-- [ ] **13.10** `driver/mod.rs` `shot` (Q9): shots pile up in RAM on some systems. The last 64.
+- [ ] **13.10** `driver/mod.rs` `shot`: shots pile up in RAM on some systems. The last 64 stay, and the
+  tool's text says so.
 - [ ] **13.11** `mcp/protocol.rs:386,273`: a refusal with no id writes `"id": null`, which both schemas leave
   out; the newer asks for `serverInfo` in each result's `_meta`.
 - [ ] **13.12** `mcp/params.rs:22`, `tool.rs:116`: the defaults are written twice, once for the agent alone.
@@ -1065,31 +1208,33 @@ Files: `driver/`, `crates/darkroom-app/src/mcp/`, `crates/darkroom-app/Cargo.tom
 - [ ] **13.15** `driver/tests.rs`: one opening 18 times: `opened`, `header`, `port`. The `SessionConfig` of
   `mcp/tests.rs` once.
 
-## Batch 14: opening an archive off the frame (Q8)
+## Batch 14: opening an archive off the frame
 
 Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `core/open_document/`,
 `app/mod.rs`, `driver/`. After 3 and 5.
 
-- [ ] **14.1** `app/mod.rs:737`: the first open of a `.darkroomz` unpacks every file inside one frame, with no
-  progress and no cancel. `JobKind::Open` when an entry is not unpacked yet: the job decodes and unpacks,
-  `land_job` reconciles, asks the guard again and adopts. A launch opens the empty document first;
-  `open_driven` waits on `is_busy`. Tests: the old document stands until the job lands; a cancel leaves it
-  and no temporary.
+- [ ] **14.1** `core/io/document/mod.rs:97`: a load decodes and unpacks in one call. `decode`,
+  `Decoded::needs_unpack` and `Decoded::into_loaded`, with `load` as the three in a row; the unpack
+  reports each entry to its `JobProgress` and stops on its cancel between two entries and inside one,
+  leaving no staged file. An entry already unpacked stays, as the next open takes it.
+- [ ] **14.2** `app/mod.rs:737`: the first open of a `.darkroomz` unpacks every file inside one frame, with no
+  progress and no cancel. `load_document` decodes, and where `needs_unpack` starts `JobKind::Open`,
+  refused with a word while another job runs. `land_job` makes the document of it by
+  `OpenDocument::from_loaded` against the library as it then is, and asks the guard again with
+  `PendingTransition::Adopt`, which costs that type its `Clone` and `Eq`. Tests: the old document
+  stands, and takes an edit, until the job lands; that edit raises the prompt; a cancel leaves the old
+  document and no staged file; a second open starts no job.
+- [ ] **14.3** `file_job.rs` `cancel_pack`: `cancel(kind)`, as the status bar's cancel and a replaced
+  document stop a pack or an open, and a Save As the pack alone. Quitting cancels an open too.
+- [ ] **14.4** `core/open_document/mod.rs` `open_at_launch`: a launch on an archive to unpack opens the
+  empty document and starts the job. The driver's open stays one call on the frame: its caller waits,
+  and is owed whether the project opened.
 
-## Batch 15: palantir and scenarium
+## Batch 15: scenarium
 
 - [ ] **15.1 [ran]** `crates/scenarium/src/graph/wiring.rs:138`, `ghost_wiring.rs:258`: each node deleted
   rebuilds the whole wiring. Delete all at 1,000 nodes takes 119 ms and its redo 111; with
   `BTreeMap::extract_if` in `wiring.rs` alone 14 and 6.5. Both functions, no change in behavior.
-- [ ] **15.2** (Q10) palantir's `Harness::request_close`, then the test of the window's X: dirty, dirty and
-  cancelled, clean with a recovery copy. Without it 3.1 is held below the window alone.
-- [ ] **15.3** (Q10) palantir tells a release from a press cut off; `gesture/button_stroke.rs:68` drops the
-  stroke on the second. Without it, switching application in mid-stroke makes the cut.
-- [ ] **15.4** (Q10) palantir takes a large image in bands or from another thread. `load_image` holds the frame
-  12.6 ms at 24 MP and 32 ms at 61 MP on a laptop GPU **[ran]**, once a run with a viewer open.
-- [ ] **15.5** (Q10) a settle with a deadline, for `Driver::wait_run`, which a long pack holds past its timeout.
-  Until then its doc says so.
-- [ ] **15.6** (Q10) a number field that writes a value under 5e-16 in exponent form.
 
 ## Batch 16: fixtures
 
