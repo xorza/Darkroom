@@ -363,7 +363,10 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
 
     test.session.main_window.image_viewers.insert(
         ViewTarget::Node(ProgramId::from(node_id)),
-        ImageViewer::new(ProgramId::from(node_id)),
+        ImageViewer::new(
+            ViewTarget::Node(ProgramId::from(node_id)),
+            ProgramId::from(node_id),
+        ),
     );
     test.session
         .open
@@ -461,7 +464,6 @@ struct TwoPanes {
 }
 
 fn two_panes() -> TwoPanes {
-    use palantir::{DockDrop, SplitSide, SplitSize};
     use scenarium::{Compound, CompoundId, Interface};
 
     use crate::core::document::internals::insert_compound;
@@ -474,22 +476,13 @@ fn two_panes() -> TwoPanes {
         compound.graph.insert(shared, fixture.plain_node());
         insert_compound(&mut fixture.document, id, compound);
     }
-    let layout = &mut fixture.document.layout;
-    let group = layout.primary().id();
-    let [left_tab, right_tab] = [left, right].map(|id| TabRef::Graph(GraphId::Compound(id)));
-    layout.apply(DockOperation::OpenTab { tab: left_tab });
-    layout.apply(DockOperation::OpenTab { tab: right_tab });
-    layout.apply(DockOperation::MoveTab {
-        tab: right_tab,
-        to: DockDrop::Split {
-            group,
-            side: SplitSide::Right,
-            size: SplitSize::HALF,
-        },
-    });
-    let mut test = SessionHarness::new(fixture);
-    test.prime(2);
     let [left_graph, right_graph] = [left, right].map(GraphId::Compound);
+    let mut test = SessionHarness::new(
+        fixture
+            .with_tab(TabRef::Graph(left_graph))
+            .with_tab_beside(TabRef::Graph(right_graph)),
+    );
+    test.prime(2);
     for graph in [left_graph, right_graph] {
         assert!(
             test.ui.rect(wid::body(graph, shared)).is_some(),

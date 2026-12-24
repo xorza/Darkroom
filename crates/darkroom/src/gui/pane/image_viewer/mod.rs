@@ -61,6 +61,8 @@ use crate::gui::widgets::zoom_range::{self, ScrollFrame};
 /// One image-viewer tab's state: what it shows and how it's framed; never persisted.
 #[derive(Debug)]
 pub(crate) struct ImageViewer {
+    /// The tab it stands in, which keys its widgets.
+    target: ViewTarget,
     program_id: ProgramId,
     source_size: Option<UVec2>,
     /// Explicit viewport once the user pans/zooms; `None` is fit-to-pane, recomputed each frame.
@@ -196,8 +198,9 @@ struct Shown<'a> {
 }
 
 impl ImageViewer {
-    pub(crate) const fn new(program_id: ProgramId) -> Self {
+    pub(crate) const fn new(target: ViewTarget, program_id: ProgramId) -> Self {
         Self {
+            target,
             program_id,
             source_size: None,
             view: None,
@@ -270,7 +273,7 @@ impl ImageViewer {
 
         let fill = glyph::flat_fill(theme, preferences.bg).unwrap_or(theme.canvas.bg);
         Panel::zstack()
-            .id(pane_wid(self.program_id))
+            .id(pane_wid(self.target))
             .size(SizeSpec::FILL)
             .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
             .clip_rect()
@@ -310,9 +313,9 @@ impl ImageViewer {
                         PreviewMessage::Failure(_) => theme.status.error,
                         PreviewMessage::Text(_) => theme.ink.muted,
                     };
-                    let max_width = pane_view
-                        .size
-                        .map_or(f32::INFINITY, |pane| pane.x - 2.0 * theme.space.lg);
+                    let max_width = pane_view.size.map_or(f32::INFINITY, |pane| {
+                        (pane.x - 2.0 * theme.space.lg).max(0.0)
+                    });
                     Readout {
                         panel: Panel::hstack().id_salt("viewer_hint").align(Align::CENTER),
                         text: fmt!(ui, "{hint}").into(),
@@ -363,7 +366,7 @@ impl ImageViewer {
     ) {
         let margin = shown.pane.theme.space.sm;
         Panel::hstack()
-            .id(top_row_wid(self.program_id))
+            .id(top_row_wid(self.target))
             .size(SizeSpec::FILL_W)
             .padding(Spacing::new(margin, margin, margin, 0.0))
             .gap(margin)
@@ -385,7 +388,7 @@ impl ImageViewer {
         };
         let theme = shown.pane.theme;
         Readout {
-            panel: Panel::hstack().id(header_wid(self.program_id)),
+            panel: Panel::hstack().id(header_wid(self.target)),
             text: fmt!(ui, "{readout}").into(),
             ink: theme.ink.muted,
             max_width: f32::INFINITY,
@@ -407,7 +410,7 @@ impl ImageViewer {
         let margin = theme.space.sm;
         Readout {
             panel: Panel::hstack()
-                .id(probe_wid(self.program_id))
+                .id(probe_wid(self.target))
                 .align(Align::BOTTOM_LEFT)
                 .margin(Spacing::new(margin, 0.0, 0.0, margin)),
             text: fmt!(ui, "{probe}").into(),
@@ -420,7 +423,7 @@ impl ImageViewer {
     /// The source pixel under the pointer, through framing `v`, and its samples: `None` while
     /// the pointer is off the pane or off the image. Last frame's pointer, as every response is.
     fn probe(&self, ui: &Ui, shown: Shown<'_>, v: Viewport) -> Option<Probe> {
-        let pane = ui.response_for(pane_wid(self.program_id));
+        let pane = ui.response_for(pane_wid(self.target));
         if !pane.pointer_over {
             return None;
         }
@@ -453,7 +456,7 @@ impl ImageViewer {
     ) {
         let (theme, pane) = (shown.pane.theme, shown.pane.size);
         let controls = Controls {
-            program_id: self.program_id,
+            target: self.target,
             theme,
         };
         Panel::vstack()
@@ -512,7 +515,7 @@ impl ImageViewer {
         let Some(shown) = shown else {
             return;
         };
-        let resp = ui.response_for(pane_wid(self.program_id));
+        let resp = ui.response_for(pane_wid(self.target));
         let Some(pane) = pane else {
             return;
         };
@@ -647,21 +650,21 @@ fn logical_size(image: &DrawableImage, ui: &Ui) -> Vec2 {
     image.texels.as_vec2() / ui.display().scale_factor()
 }
 
-fn header_wid(program_id: ProgramId) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.header", program_id))
+fn header_wid(target: ViewTarget) -> WidgetId {
+    WidgetId::from_hash(("darkroom.image_viewer.header", target))
 }
 
-fn probe_wid(program_id: ProgramId) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.probe", program_id))
+fn probe_wid(target: ViewTarget) -> WidgetId {
+    WidgetId::from_hash(("darkroom.image_viewer.probe", target))
 }
 
-fn top_row_wid(program_id: ProgramId) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.top_row", program_id))
+fn top_row_wid(target: ViewTarget) -> WidgetId {
+    WidgetId::from_hash(("darkroom.image_viewer.top_row", target))
 }
 
-/// A viewer's pane id, keyed by node so two viewer tabs never share gesture responses.
-fn pane_wid(program_id: ProgramId) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.pane", program_id))
+/// A viewer's pane id, keyed by its tab's target, as two tabs can show one preview.
+fn pane_wid(target: ViewTarget) -> WidgetId {
+    WidgetId::from_hash(("darkroom.image_viewer.pane", target))
 }
 
 #[cfg(feature = "internals")]

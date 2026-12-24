@@ -9,8 +9,9 @@ use palantir::{
     Configure, ImageFilter, Panel, RgbaF32, Sizing, Spacing, Text, TextInput, TextWrap, Ui, VAlign,
     WidgetId,
 };
-use scenarium::{Binding, ConstValue, InputPort, ProgramId};
+use scenarium::{Binding, ConstValue, InputPort};
 
+use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::ViewerBg;
 use crate::core::preview_sink;
@@ -31,17 +32,17 @@ pub(super) const BACKDROPS: [(ViewerBg, &str, &str); 4] = [
     (ViewerBg::Checker, "bg_checker", "Checkerboard background"),
 ];
 
-/// One viewer's control panel as its widgets are stamped out: the node keying
-/// their ids, and the theme they paint with.
+/// One viewer's control panel as its widgets are stamped out: the tab's target keying their ids,
+/// and the theme they paint with.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Controls<'a> {
-    pub(super) program_id: ProgramId,
+    pub(super) target: ViewTarget,
     pub(super) theme: &'a Theme,
 }
 
 impl Controls<'_> {
     pub(super) fn wid(self, key: &'static str) -> WidgetId {
-        controls_wid(self.program_id, key)
+        controls_wid(self.target, key)
     }
 
     /// The nearest/bilinear magnification toggle: accent-filled while nearest is active.
@@ -95,9 +96,9 @@ impl Controls<'_> {
     }
 }
 
-/// [`Controls::wid`] for `program_id`'s panel, read without building one.
-pub(super) fn controls_wid(program_id: ProgramId, key: &'static str) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.controls", program_id, key))
+/// [`Controls::wid`] for `target`'s panel, read without building one.
+pub(super) fn controls_wid(target: ViewTarget, key: &'static str) -> WidgetId {
+    WidgetId::from_hash(("darkroom.image_viewer.controls", target, key))
 }
 
 /// A readout pill, the text sibling of the toolbar pills at their height: dresses `panel`

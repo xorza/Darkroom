@@ -147,10 +147,10 @@ impl DockTabs for DockPanes<'_> {
                 let viewer = self
                     .image_viewers
                     .entry(target)
-                    .or_insert_with(|| ImageViewer::new(program_id));
+                    .or_insert_with(|| ImageViewer::new(target, program_id));
                 // The following viewer starts over, at fit, on the next preview.
                 if viewer.program_id() != program_id {
-                    *viewer = ImageViewer::new(program_id);
+                    *viewer = ImageViewer::new(target, program_id);
                 }
                 // Viewer-toolbar edits go through the same in-place preferences path as the
                 // Preferences tab.

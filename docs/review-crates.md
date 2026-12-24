@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 12 batches, 179 items
+- [Part 2: Plan](#part-2-plan): 11 batches, 175 items
 
 # Part 1: Proposal
 
@@ -2027,38 +2027,6 @@ Each item whose shape differs from its target, and why.
   nothing.
 - **DND4.** One test holds the second pass a resize takes, on the canvas; an image viewer's fit reads
   its size in the same pass and gets no test of its own.
-
-## Batch 10: Inspector, viewer and interface card
-
-Files: `darkroom`: `gui/pane`.
-
-- [ ] **DPW1, DPW2: Inspector and interface-card widget ids name neither the tab nor the node, so two inspectors collide and a half-typed value commits onto another node.** *bug, wrong result*
-  - **Where:** crates/darkroom/src/gui/pane/inspector.rs:184, 205, 293-323, 489; crates/darkroom/src/gui/pane/interface_card.rs:147, 288, 403-422 and `InterfaceCard`
-  - **Defect:** `.id()` is global: palantir/src/scene/forest.rs:169 logs, outlines and re-ids the second widget. The ids are constants or a row index. A buffered field's draft lives under its widget id (palantir/src/widgets/text_edit/mod.rs:357-386), so after Duplicate selects the copy, the id stands for the copy's input. The interface card has the same leak between two compounds.
-  - **Who meets it:** any person who types in an inspector field and presses Ctrl+D then Enter; any person who splits a pinned inspector beside the Selection one
-  - **Target:** (Declared in the proposal.)
-    Every other id is `base.with("title")` and so on. A port is keyed by its side and `PortId`, never its row. The card's base is the inspector's base `.with(compound)`; its own parts derive from it. A field whose node leaves the tab drops its draft, as palantir gives a vanished field no blur; a click elsewhere still commits first.
-    Tests: a Selection and a pinned inspector split side by side, on an instance and on a func node: `ui.explicit_id_collision_count() == 0` (palantir's `internals`). Node A's Int input at 3: focus it, type 7, Ctrl+D, Enter: A is `Int(3)` and the copy is `Int(3)`. The tests that call the wid fns take the base.
-
-- [ ] **DPW3: The following viewer and a viewer pinned on the same preview share their widget ids.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/image_viewer/mod.rs:273, 366, 388, 410, 423, 515, 649-664; crates/darkroom/src/gui/pane/image_viewer/toolbar.rs:44, 99; `MainWindow::image_viewers`
-  - **Defect:** all five wid fns take `ProgramId`, and `ViewTarget::Active` and `ViewTarget::Node(p)` both show `p`. The map that owns the viewers is keyed by `ViewTarget`. The comment on `pane_wid` claims what the key does not give.
-  - **Who meets it:** any person who pins a viewer and splits it beside the following one: a drag or scroll over one moves both
-  - **Target:** `ImageViewer { target: ViewTarget, program_id: ProgramId, .. }`, `ImageViewer::new(target, program_id)`, and `Controls { target, .. }`; `header_wid`, `probe_wid`, `top_row_wid`, `pane_wid` and `controls_wid` take a `ViewTarget`. The comment on `pane_wid`: "Keyed by the tab's target, as two tabs can show one preview."
-    Test: `Active` and `Node(p)` split side by side: `explicit_id_collision_count() == 0`; a middle drag of (30, -20) over the first changes its `view` and the second's stays `None`.
-
-- [ ] **DPW8: The viewer's hint panics in a pane under 32 px wide.** *bug, crash*
-  - **Where:** crates/darkroom/src/gui/pane/image_viewer/mod.rs:313-315
-  - **Defect:** `space.lg` is 16, and `max_size` asserts an extent at or above 0 in release. Reachable by reading: crates/darkroom/src/lib.rs:61-70 sets no minimum window size, and `MIN_PANE` (main_window/mod.rs:33) holds a divider drag and fixed splits only, while palantir's `Ratio` tracks carry no floor. A 0.2 split falls under 32 px in a dock under 160 px. Not run.
-  - **Who meets it:** a person with an empty viewer in a narrow split who shrinks the window until that pane is under 32 px
-  - **Target:** `(pane.x - 2.0 * theme.space.lg).max(0.0)`. Test: an empty viewer recorded with `size: Some(Vec2::new(20.0, 200.0))` records its frame.
-
-- [ ] **DPW9: The interface card collects three vectors every frame.** *perf, cost*
-  - **Where:** crates/darkroom/src/gui/pane/interface_card.rs:95-135
-  - **Defect:** inputs, outputs and events are each collected per pass to fit one array, against the project's rule on hot-path allocation.
-  - **Who meets it:** any person with an interface card on screen; small, and not measured
-  - **Target:** a private `fn section<'a>(ui: &mut Ui, …, side: InterfaceSide, caption: &'static str, rows: impl ExactSizeIterator<Item = PortRow<'a>>) -> Option<PortEdit>`, called three times, the count from `rows.len()`. The card's existing tests hold it.
-  - **Needs:** DPW1 (same edit)
 
 ## Batch 11: The driver, the MCP server and the packages
 
