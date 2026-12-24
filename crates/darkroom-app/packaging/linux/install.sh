@@ -3,7 +3,7 @@
 # `.darkroom` and `.darkroomz` file associations. Run after `cargo build --release`; installs no
 # binary of its own. Re-runnable.
 #
-# System-wide:  PREFIX=/usr/local sudo crates/darkroom-app/packaging/linux/install.sh
+# System-wide:  sudo PREFIX=/usr/local crates/darkroom-app/packaging/linux/install.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -34,7 +34,21 @@ if [ -z "$BIN" ]; then
   BIN=darkroom
 fi
 
-echo "installing into $DATA (Exec=$BIN)"
+# A path takes the Exec key's three escapes: the quoting rule's, then the string value's, then the
+# field codes'. The key allows no `=` in it at all
+# (https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).
+# GIO looks the program up without undoing `%%`, so it drops an entry whose path holds a `%`; the
+# check at the end says so.
+EXEC=$BIN
+if [ "$BIN" != darkroom ]; then
+  case "$BIN" in
+    *=*) echo "error: a desktop entry cannot name a path with '=': $BIN" >&2; exit 1 ;;
+  esac
+  # shellcheck disable=SC2016 # the dollar and the backtick are the ones to escape
+  EXEC=\"$(printf '%s' "$BIN" | sed -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')\"
+fi
+
+echo "installing into $DATA (Exec=$EXEC)"
 for n in 16 24 32 48 64 128 256 512; do
   install -Dm644 "../../../darkroom/assets/icons/darkroom-$n.png" "$DATA/icons/hicolor/${n}x${n}/apps/$APP_ID.png"
   for mime in "${MIMES[@]}"; do
@@ -43,7 +57,7 @@ for n in 16 24 32 48 64 128 256 512; do
   done
 done
 install -Dm644 darkroom-mime.xml "$DATA/mime/packages/darkroom.xml"
-sed "s|^Exec=darkroom |Exec=$BIN |" "$APP_ID.desktop" |
+EXEC=$EXEC awk '/^Exec=darkroom /{ print "Exec=" ENVIRON["EXEC"] " %f"; next } { print }' "$APP_ID.desktop" |
   install -Dm644 /dev/stdin "$DATA/applications/$APP_ID.desktop"
 
 gtk-update-icon-cache -f -t "$DATA/icons/hicolor" 2>/dev/null || true
@@ -55,7 +69,7 @@ update-desktop-database "$DATA/applications" 2>/dev/null || true
 # `xdg-mime query default` only reads back the line just written; `gio mime` resolves the entry
 # as a file manager does.
 for mime in "${MIMES[@]}"; do
-  if command -v gio >/dev/null && ! gio mime "$mime" | grep -q "$APP_ID.desktop"; then
+  if command -v gio >/dev/null && ! grep -q "$APP_ID.desktop" <<<"$(gio mime "$mime")"; then
     echo "warning: $mime resolves to nothing — is $BIN reachable?" >&2
   else
     echo "done: $mime -> $APP_ID.desktop"

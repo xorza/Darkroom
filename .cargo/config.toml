@@ -3,6 +3,11 @@
 rustflags = ["-C", "target-cpu=x86-64-v3"]
 rustdocflags = ["-C", "target-cpu=x86-64-v3"]
 
+# The oldest macOS the app runs on, that of the prebuilt ONNX Runtime it links, so rustc and
+# LibRaw's C++ build for the same one. `Info.plist` states it too, and `bundle.sh` compares the two.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.4"
+
 # `--workspace` in each lane: `default-members` holds `darkroom-app` alone.
 [alias]
 # `build.warnings` denies cargo's own lints, as `unused_dependencies`, which clippy's `-D warnings`
