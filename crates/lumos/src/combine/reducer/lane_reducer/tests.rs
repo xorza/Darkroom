@@ -14,8 +14,8 @@ use crate::combine::sample_lanes::{LANES, Lanes, SampleLanes};
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stack_config::trail_growth::TrailGrowth;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
+use common::Rng;
 
 /// One pixel's samples, packed, as the scalar reducer takes them.
 #[derive(Debug, Clone, Default)]
@@ -56,12 +56,7 @@ enum Scene {
 
 /// `frames` frames at eight pixels, a share `present` of which cover each, with weights and
 /// noise of their own; the pixels beside, packed.
-fn scene(
-    scene: Scene,
-    frames: usize,
-    present: f32,
-    rng: &mut TestRng,
-) -> (SampleLanes, Vec<Pixel>) {
+fn scene(scene: Scene, frames: usize, present: f32, rng: &mut Rng) -> (SampleLanes, Vec<Pixel>) {
     let mut lanes = SampleLanes::default();
     lanes.fit(frames);
     lanes.counts = [0; LANES];
@@ -71,13 +66,13 @@ fn scene(
         for (lane, pixel) in pixels.iter_mut().enumerate() {
             let bg = sigma * sigma * (1.0 + 0.1 * lane as f32);
             let (sky, per_unit) = (0.25 * lane as f32, 0.125 * (idx % 3) as f32);
-            let noise = sigma * rng.next_gaussian_f32();
+            let noise = sigma * rng.standard_normal() as f32;
             let pick = |values: [f32; 4], at: f32| {
                 values[[0.25, 0.5, 0.75].iter().filter(|&&step| at >= step).count()]
             };
-            let draw = rng.next_f32();
+            let draw = rng.unit_f32();
             let hit = if draw < 0.125 {
-                40.0 * (rng.next_f32() - 0.5)
+                40.0 * (rng.unit_f32() - 0.5)
             } else {
                 0.0
             };
@@ -89,7 +84,7 @@ fn scene(
                     pick([f32::MIN_POSITIVE / 4.0, 0.0, f32::MAX / 4.0, -1e30], draw)
                 }
             };
-            if rng.next_f32() >= present {
+            if rng.unit_f32() >= present {
                 lanes.values[idx][lane] = f32::INFINITY;
                 continue;
             }
@@ -235,7 +230,7 @@ fn eight_pixels_reduce_as_each_does_alone() {
         (Rejection::trim(20.0), 1),
         (Rejection::gesd(), 3),
     ];
-    let mut rng = TestRng::new(0x01A9E5);
+    let mut rng = Rng::seeded(0x01A9E5);
     let mut scratch = ReducerScratch::default();
     let mut rejected = 0;
     for kind in [Scene::Noise, Scene::Coarse, Scene::Ties, Scene::Extremes] {

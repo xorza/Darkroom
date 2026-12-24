@@ -9,7 +9,7 @@ use common::Buffer2;
 use common::Libm;
 
 use crate::internals::synthetic::bgs::{Gradient, NebulaConfig, Vignette, add_uniform_bg};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 use glam::DVec2;
 
@@ -65,8 +65,8 @@ impl LogUniformFlux {
         }
     }
 
-    fn sample(self, rng: &mut TestRng) -> f32 {
-        (self.log_min + rng.next_f32() * (self.log_max - self.log_min)).libm_exp()
+    fn sample(self, rng: &mut Rng) -> f32 {
+        (self.log_min + rng.unit_f32() * (self.log_max - self.log_min)).libm_exp()
     }
 }
 
@@ -119,12 +119,12 @@ impl Scene {
             seed,
         } = scatter;
         let flux_dist = LogUniformFlux::new(flux);
-        let mut rng = TestRng::new(seed);
+        let mut rng = Rng::seeded(seed);
         let sources = match placement {
             Placement::Uniform { margin } => (0..count)
                 .map(|_| {
-                    let x = margin + rng.next_f64() * (size.width as f64 - 2.0 * margin);
-                    let y = margin + rng.next_f64() * (size.height as f64 - 2.0 * margin);
+                    let x = margin + rng.unit_f64() * (size.width as f64 - 2.0 * margin);
+                    let y = margin + rng.unit_f64() * (size.height as f64 - 2.0 * margin);
                     TrueSource {
                         pos: DVec2::new(x, y),
                         flux: flux_dist.sample(&mut rng),
@@ -142,8 +142,8 @@ impl Scene {
                     let pos = if i < core_count {
                         // Rejection-sample a central Gaussian back into bounds.
                         loop {
-                            let x = cx + f64::from(rng.next_gaussian_f32()) * core_sigma;
-                            let y = cy + f64::from(rng.next_gaussian_f32()) * core_sigma;
+                            let x = cx + rng.standard_normal() * core_sigma;
+                            let y = cy + rng.standard_normal() * core_sigma;
                             if x >= margin
                                 && x < size.width as f64 - margin
                                 && y >= margin
@@ -154,8 +154,8 @@ impl Scene {
                         }
                     } else {
                         DVec2::new(
-                            margin + rng.next_f64() * (size.width as f64 - 2.0 * margin),
-                            margin + rng.next_f64() * (size.height as f64 - 2.0 * margin),
+                            margin + rng.unit_f64() * (size.width as f64 - 2.0 * margin),
+                            margin + rng.unit_f64() * (size.height as f64 - 2.0 * margin),
                         )
                     };
                     sources.push(TrueSource {

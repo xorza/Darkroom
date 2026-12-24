@@ -73,9 +73,9 @@ impl Squares {
 mod tests {
     use std::f64::consts::SQRT_2;
 
-    use crate::internals::test_rng::TestRng;
     use crate::noise::K_SIGMA_RESPONSE;
     use crate::noise::clipped_rms::clipped_rms;
+    use common::Rng;
 
     /// Of values of one magnitude the clip takes none, so they read it over the response; no value
     /// and none but zeros read 0.
@@ -90,18 +90,24 @@ mod tests {
 
     /// The noise of samples rounded to whole steps is the noise before them and the rounding's,
     /// `√(σ² + 1/12)`, at every σ, and their differences hold √2 of it: a MAD of the integer
-    /// differences reads 1.048, 2.097 and 2.097 for the first three, from 21% under to 29% over.
-    /// Over 200 000 independent pairs the RMS has a standard error of `σ/√(2n)`, 0.16%, and the
-    /// rounding is uniform to better than 1e-3 from σ = 1 up. The bound is 0.6%.
+    /// differences reads 1.048, 2.097 and 2.097 for the first three, from 21% under to 29% over. The
+    /// clip falls between two whole steps, so it takes a little more or less of the tail than of a
+    /// normal's: each expected value is the clip's fixed point over the exact distribution of the
+    /// difference of two rounded normals, at most 0.51% under that truth. Over 200 000 independent
+    /// pairs the RMS has a standard error of `σ/√(2n)`, 0.16%; the bound is four.
     #[test]
     fn integer_noise_reads_what_it_is() {
-        let mut rng = TestRng::new(41);
-        for noise in [1.3f32, 1.6, 2.3, 3.5] {
-            let mut sample = || (1000.0 + noise * rng.next_gaussian_f32()).round();
+        let mut rng = Rng::seeded(41);
+        for (noise, expected) in [
+            (1.3f32, 1.331_29),
+            (1.6, 1.617_52),
+            (2.3, 2.313_24),
+            (3.5, 3.507_24),
+        ] {
+            let mut sample = || (1000.0 + noise * rng.standard_normal() as f32).round();
             let differences: Vec<f32> = (0..200_000).map(|_| sample() - sample()).collect();
-            let truth = f64::from(noise * noise + 1.0 / 12.0).sqrt();
             let read = clipped_rms(&differences) / SQRT_2;
-            assert!((read / truth - 1.0).abs() < 0.006, "{noise}: {read}");
+            assert!((read / expected - 1.0).abs() < 0.006_4, "{noise}: {read}");
         }
     }
 
@@ -110,8 +116,8 @@ mod tests {
     /// clip's tolerance.
     #[test]
     fn the_clip_drops_the_hits() {
-        let mut rng = TestRng::new(43);
-        let clean: Vec<f32> = (0..50_000).map(|_| rng.next_gaussian_f32()).collect();
+        let mut rng = Rng::seeded(43);
+        let clean: Vec<f32> = (0..50_000).map(|_| rng.standard_normal() as f32).collect();
         let mut hit = clean.clone();
         hit.extend([100.0; 500]);
         hit.extend([-100.0; 500]);

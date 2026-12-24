@@ -6,13 +6,13 @@
 use glam::Vec2;
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
-use crate::internals::test_rng::TestRng;
 use crate::star_detection::deblend::assignment::Assignment;
 use crate::star_detection::deblend::internals::{TestComponent, make_test_component};
 use crate::star_detection::deblend::local_maxima::*;
 use crate::star_detection::labeling::LabelMap;
 use crate::star_detection::labeling::component_data::ComponentData;
 use crate::star_detection::star_detection_config::extraction_config::{Deblend, ExtractionConfig};
+use common::Rng;
 use common::{USize2, USizeRect2};
 
 fn default_separation() -> usize {
@@ -478,8 +478,8 @@ fn voronoi_assignment_and_its_tie() {
 /// A full-box component of random values, quantized to 16 levels so neighbouring maxima often tie,
 /// and its label map: hundreds of local maxima, many equal in value and in distance.
 fn noise_component(size: USize2, seed: u64) -> TestComponent {
-    let mut rng = TestRng::new(seed);
-    let pixels = Buffer2::from_fn(size, |_| 0.1 + (rng.next_f32() * 16.0).floor() / 16.0);
+    let mut rng = Rng::seeded(seed);
+    let pixels = Buffer2::from_fn(size, |_| 0.1 + (rng.unit_f32() * 16.0).floor() / 16.0);
     let labels = LabelMap::from_raw(&Buffer2::new_filled(size, 1u32), 1);
     let data = ComponentData {
         bbox: USizeRect2::new(USizeVec2::ZERO, USizeVec2::new(size.width, size.height)),

@@ -8,8 +8,8 @@ use crate::image_ops::stretch::{Stretch, StretchMethod};
 use crate::internals::assertions::assert_close;
 use crate::internals::images::mono_image;
 use crate::internals::images::rgb_image;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
+use common::Rng;
 use glam::USizeVec2;
 
 fn fill(size: USize2, f: impl Fn(usize, usize) -> f32) -> Vec<f32> {
@@ -351,11 +351,11 @@ fn a_nebula_is_no_part_of_the_background() {
         let (dx, dy) = (x as f64 - 300.0, y as f64 - 250.0);
         20.0 * SIGMA * (-(dx * dx + dy * dy) / (2.0 * 90.0 * 90.0)).libm_exp()
     };
-    let mut rng = TestRng::new(11);
+    let mut rng = Rng::seeded(11);
     let before: Vec<f32> = (0..size.pixel_count())
         .map(|idx| {
             let (x, y) = (idx % size.width, idx / size.width);
-            (gradient(x, y) + nebula(x, y)) as f32 + SIGMA as f32 * rng.next_gaussian_f32()
+            (gradient(x, y) + nebula(x, y)) as f32 + SIGMA as f32 * rng.standard_normal() as f32
         })
         .collect();
     for (degree, bound) in [(2, 0.05), (3, 0.12)] {
@@ -533,7 +533,7 @@ fn rank_deficient_sample_grid_is_reported_without_mutating_the_image() {
 #[test]
 fn auto_stretches_hit_their_target_after_gradient_removal() {
     let size = USize2::new(129, 129);
-    let mut rng = TestRng::new(7);
+    let mut rng = Rng::seeded(7);
     let sky: Vec<f32> = fill(size, |x, y| {
         let star = if (x % 31, y % 29) == (15, 14) {
             0.6
@@ -543,7 +543,7 @@ fn auto_stretches_hit_their_target_after_gradient_removal() {
         0.08 + 0.0004 * x as f32 + 0.0003 * y as f32 + star
     })
     .into_iter()
-    .map(|v| v + 0.002 * rng.next_gaussian_f32())
+    .map(|v| v + 0.002 * rng.standard_normal() as f32)
     .collect();
     for stretch in [Stretch::auto_asinh(), Stretch::auto_stf()] {
         let mut img = mono_image(size, sky.clone());

@@ -515,7 +515,7 @@ mod tests {
         DilationScratch, DilationSpec, PixelFlags, Reach, dilate_bytes,
     };
     use crate::image::flags::quality_flags::QualityFlags;
-    use crate::internals::test_rng::TestRng;
+    use common::Rng;
     use common::USize2;
 
     /// A repair leaves a photosite its `DEFECT` and its `NO_DATA`, takes its bounds and marks it
@@ -653,7 +653,7 @@ mod tests {
     /// of any width; `NO_DATA` does not spread.
     #[test]
     fn dilation_matches_the_brute_force_window() {
-        let mut rng = TestRng::new(7);
+        let mut rng = Rng::seeded(7);
         for (width, height) in [(1usize, 1usize), (7, 5), (13, 17), (32, 3), (70, 9)] {
             let size = USize2::new(width, height);
             for reach in [1usize, 2, 3, 6, 40]

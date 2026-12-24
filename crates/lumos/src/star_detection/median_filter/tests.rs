@@ -2,9 +2,9 @@
 
 use common::Buffer2;
 
-use crate::internals::test_rng::TestRng;
 use crate::star_detection::median_filter::internals::apply_3x3;
 use crate::star_detection::median_filter::*;
+use common::Rng;
 use glam::USizeVec2;
 
 #[test]
@@ -493,8 +493,8 @@ fn matches_a_sorted_reference_everywhere() {
         (130, 67),
         (1031, 37),
     ] {
-        let mut rng = TestRng::new((width * 1000 + height) as u64);
-        let pixels = Buffer2::from_fn((width, height), |_| rng.next_f32());
+        let mut rng = Rng::seeded((width * 1000 + height) as u64);
+        let pixels = Buffer2::from_fn((width, height), |_| rng.unit_f32());
         let mut output = Buffer2::new_default((width, height));
         apply_3x3(&pixels, &mut output);
         for y in 0..height {

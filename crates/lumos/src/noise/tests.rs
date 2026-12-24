@@ -1,15 +1,15 @@
 use common::Buffer2;
 
 use crate::internals::assertions::assert_close;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics::median_mad::MedianMad;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use crate::noise::mrs_noise::{self, NoisePlane};
+use common::Rng;
 use common::USize2;
 
 fn white_noise(size: USize2, sigma: f32, seed: u64) -> Buffer2<f32> {
-    let mut rng = TestRng::new(seed);
-    Buffer2::from_fn(size, |_| sigma * rng.next_gaussian_f32())
+    let mut rng = Rng::seeded(seed);
+    Buffer2::from_fn(size, |_| sigma * rng.standard_normal() as f32)
 }
 
 /// White Gaussian noise of σ = 1 reads its σ. Two fresh frames of 10⁶ analysed pixels: each

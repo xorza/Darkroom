@@ -216,7 +216,8 @@ mod tests {
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
     use crate::internals::images::mono_image;
-    use crate::registration::distortion::sip::SipModel;
+    use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosOrder};
+    use crate::registration::distortion::sip::SipPolynomial;
     use crate::registration::distortion::sip::sip_order::SipOrder;
     use crate::registration::resample::blot::{Blot, BlotRows, BlotScratch};
     use crate::registration::transform::Transform;
@@ -281,23 +282,15 @@ mod tests {
         }
 
         let origin = DVec2::new(24.0, 20.0);
-        let grid: Vec<DVec2> = (0..SIZE.pixel_count())
-            .map(|idx| SIZE.point_of(idx).as_dvec2())
-            .collect();
-        let bent: Vec<DVec2> = grid
-            .iter()
-            .map(|&p| {
-                let d = p - origin;
-                p + DVec2::new(1e-3 * d.x * d.x, -1e-3 * d.x * d.y)
-            })
-            .collect();
-        let identity = Transform::identity();
-        let sip = SipModel {
-            order: SipOrder::Two,
+        let bent = SipPolynomial::of_terms(
             origin,
-        }
-        .fitted_under(&identity, &grid, &bent);
-        let warp = WarpTransform::with_sip(identity, sip);
+            SipOrder::Two,
+            &[
+                ((2, 0), DVec2::new(1e-3, 0.0)),
+                ((1, 1), DVec2::new(0.0, -1e-3)),
+            ],
+        );
+        let warp = WarpTransform::with_sip(Transform::identity(), bent);
         let blot = rows(&stack, &warp);
         let inverse = warp.inverse();
         for (x, y) in [(40, 8), (8, 32), (44, 12)] {
@@ -312,6 +305,64 @@ mod tests {
             let place = inverse.pos(DVec2::new(x as f64, y as f64)).unwrap();
             let read = f64::from(blot.channel(0, y)[x]);
             assert!((read - plane(place)).abs() < 0.1001, "({x}, {y}): {read}");
+        }
+    }
+
+    /// A frame turned a quarter against its stack: the warp takes reference (x, y) to frame
+    /// (40 − y, x), so frame (x, y) lies at reference (y, 40 − x), and on a stack of 30 × 24 whose
+    /// first pixel is reference (6, 4) at (y − 6, 36 − x): covered for y in 6..36 and x in 13..=36.
+    /// Taking the stack's origin off before the turn is undone would give (y − 4, 46 − x).
+    #[test]
+    fn a_turned_blot_starts_at_the_stacks_own_origin() {
+        let origin = IVec2::new(6, 4);
+        let plane = |p: DVec2| 10.0 + 2.0 * p.x + 3.0 * p.y;
+        let part = USize2::new(30, 24);
+        let ramp = Buffer2::from_fn(part, |at| plane((at.as_ivec2() + origin).as_dvec2()) as f32);
+        let quarter = Transform::affine([0.0, -1.0, 40.0, 1.0, 0.0, 0.0]);
+        let blot = rows(
+            &mono_image(part, ramp.into_vec()),
+            &WarpTransform::from(quarter).onto(origin),
+        );
+        for y in 0..SIZE.height {
+            for x in 0..SIZE.width {
+                let covered = (13..=36).contains(&x) && (6..36).contains(&y);
+                assert_eq!(blot.coverage(y)[x] > 0.0, covered, "({x}, {y})");
+                if covered {
+                    let place = DVec2::new(y as f64, 40.0 - x as f64);
+                    assert_eq!(blot.points(y)[x], place - origin.as_dvec2(), "({x}, {y})");
+                    assert_eq!(blot.channel(0, y)[x], plane(place) as f32, "({x}, {y})");
+                }
+            }
+        }
+    }
+
+    /// A frame whose pixels are twice a stack's reads it through a kernel stretched by 2, so a
+    /// stack whose columns run 2, 0, 2, 0 reads the 1.0029 that
+    /// `a_halved_nyquist_grating_does_not_alias` derives, where an unstretched one reads 2.
+    #[test]
+    fn a_blot_of_larger_pixels_does_not_alias() {
+        let stack = USize2::new(96, 80);
+        let grating = Buffer2::from_fn(stack, |at| if at.x % 2 == 0 { 2.0 } else { 0.0 });
+        let halving = WarpTransform::from(Transform::similarity(DVec2::ZERO, 0.0, 0.5));
+        let blot = rows(&mono_image(stack, grating.into_vec()), &halving);
+        let lut = LanczosOrder::Three.lut();
+        let entry = |distance: f32| f64::from(lut.at(distance * LANCZOS_LUT_RESOLUTION as f32));
+        let (alternating, total) = (-5i32..=5).fold((0.0, 0.0), |(alternating, total), t| {
+            let weight = entry(t.unsigned_abs() as f32 / 2.0);
+            let sign = if t % 2 == 0 { 1.0 } else { -1.0 };
+            (alternating + sign * weight, total + weight)
+        });
+        let expected = 1.0 + alternating / total;
+        let tolerance = 121.0 * f64::from(f32::EPSILON) * 2.0 * 2.0;
+        // The frame's pixels whose window, ±5 of the stack's about `2x`, lies in it.
+        for y in 3..=37 {
+            for x in 3..=45 {
+                let value = f64::from(blot.channel(0, y)[x]);
+                assert!(
+                    (value - expected).abs() <= tolerance,
+                    "({x}, {y}): {value} against {expected}"
+                );
+            }
         }
     }
 

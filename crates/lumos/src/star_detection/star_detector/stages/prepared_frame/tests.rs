@@ -13,12 +13,12 @@ use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
 use crate::internals::images::mono_image;
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
-use crate::internals::test_rng::TestRng;
 use crate::math::fwhm;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use crate::star_detection::centroid::clipped_centre::ClippedCentre;
 use crate::star_detection::star_detector::stages::detect::DetectionInput;
 use crate::star_detection::star_detector::stages::prepared_frame::*;
+use common::Rng;
 use common::USize2;
 use glam::{USizeVec2, Vec2};
 
@@ -206,7 +206,7 @@ fn a_demosaiced_frames_channel_noise_is_its_mosaics() {
 #[test]
 fn detection_weights_ignore_signal() {
     let size = 256;
-    let mut rng = TestRng::new(7);
+    let mut rng = Rng::seeded(7);
     let mut channel = |ramp: bool| -> Vec<f32> {
         (0..size * size)
             .map(|idx| {
@@ -215,7 +215,7 @@ fn detection_weights_ignore_signal() {
                 } else {
                     0.0
                 };
-                0.5 + gradient + 0.01 * rng.next_gaussian_f32()
+                0.5 + gradient + 0.01 * rng.standard_normal() as f32
             })
             .collect()
     };
@@ -357,11 +357,11 @@ fn a_clipped_star_of_a_mosaic_is_centred_on_what_clipped() {
                 SyntheticStar::new(truth + Vec2::new(9.0, 0.0), 0.3 * CLIP, profile)
                     .add_to(&mut plane);
             }
-            let mut rng = TestRng::new(u64::from(phase));
+            let mut rng = Rng::seeded(u64::from(phase));
             let pixels = plane
                 .pixels()
                 .iter()
-                .map(|light| light + 0.0005 * rng.next_gaussian_f32())
+                .map(|light| light + 0.0005 * rng.standard_normal() as f32)
                 .collect();
             let image = demosaiced(size, pixels, mosaic, CLIP);
             let frame = PreparedFrame::new(&image, &config, &mut resources);
@@ -403,9 +403,9 @@ fn a_clipped_star_of_a_mosaic_is_centred_on_what_clipped() {
 /// A demosaiced frame of pure noise as the demosaic correlates it: white noise of σ 0.01 on a sky
 /// of 0.1.
 fn demosaiced_noise(size: USize2, seed: u64) -> LinearImage {
-    let mut rng = TestRng::new(seed);
+    let mut rng = Rng::seeded(seed);
     let pixels = (0..size.pixel_count())
-        .map(|_| 0.1 + 0.01 * rng.next_gaussian_f32())
+        .map(|_| 0.1 + 0.01 * rng.standard_normal() as f32)
         .collect();
     demosaiced(
         size,
@@ -460,10 +460,10 @@ fn pixels_with_no_data_stay_out_of_the_sky_and_the_threshold() {
 
     let size = USize2::new(128, 128);
     let missing = |idx: usize| idx % size.width < 64 && idx / size.width < 64;
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     let pixels: Vec<f32> = (0..size.pixel_count())
         .map(|idx| {
-            let noise = 0.01 * rng.next_gaussian_f32();
+            let noise = 0.01 * rng.standard_normal() as f32;
             if missing(idx) { 0.1 } else { 0.1 + noise }
         })
         .collect();
@@ -609,13 +609,13 @@ fn a_demosaiced_stars_sigmas_match_their_scatter() {
         let (mut offsets, mut fluxes) = (Vec::new(), Vec::new());
         let (mut pos_variance, mut flux_variance) = (0.0, 0.0);
         for seed in 0..2 {
-            let mut rng = TestRng::new(seed);
+            let mut rng = Rng::seeded(seed);
             let pixels = clean
                 .pixels()
                 .iter()
                 .map(|&signal| {
                     let photons = electrons.map_or(0.0, |electrons| signal / electrons);
-                    0.1 + signal + (1e-4 + photons).sqrt() * rng.next_gaussian_f32()
+                    0.1 + signal + (1e-4 + photons).sqrt() * rng.standard_normal() as f32
                 })
                 .collect();
             let mosaic = Mosaic::Bayer(BayerPattern::Rggb);
@@ -683,8 +683,8 @@ fn only_stars_the_filter_may_keep_are_fitted() {
     use crate::star_detection::star_detection_config::measurement_config::CentroidMethod;
 
     let size = USize2::new(384, 384);
-    let mut rng = TestRng::new(9);
-    let mut pixels = Buffer2::from_fn(size, |_| 0.1 + 0.01 * rng.next_gaussian_f32());
+    let mut rng = Rng::seeded(9);
+    let mut pixels = Buffer2::from_fn(size, |_| 0.1 + 0.01 * rng.standard_normal() as f32);
     let mut regions = Vec::new();
     for idx in 0..100u8 {
         let centre = DVec2::new(
@@ -741,9 +741,9 @@ fn only_stars_the_filter_may_keep_are_fitted() {
 #[test]
 fn a_frames_quantization_floors_its_unfiltered_noise() {
     let size = USize2::new(128, 128);
-    let mut rng = TestRng::new(17);
+    let mut rng = Rng::seeded(17);
     let steps: Vec<f32> = (0..size.pixel_count())
-        .map(|_| (100.0 + 0.5 * rng.next_gaussian_f32()).round())
+        .map(|_| (100.0 + 0.5 * rng.standard_normal() as f32).round())
         .collect();
     let config = StarDetectionConfig::default();
     let medians = |quantization_sigma: Option<f32>| {

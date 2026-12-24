@@ -36,12 +36,12 @@ use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::assert_close;
-use crate::internals::test_rng::TestRng;
 use crate::noise::ccd_noise::CcdNoise;
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::stack_product::quality_planes::QualityPlanes;
+use common::Rng;
 
 fn stats(noise: &[f32], quantization_sigma: Option<f32>, electrons: Option<f32>) -> FrameStats {
     FrameStats {
@@ -353,9 +353,9 @@ fn confidence_scales_a_samples_noise_rather_than_its_weight() {
 #[test]
 fn registered_confidence_divides_the_noise_and_leaves_the_weight() {
     let desc = PlanarDesc::new((64, 48), ChannelLayout::Mono);
-    let mut rng = TestRng::new(0x1234_5678);
+    let mut rng = Rng::seeded(0x1234_5678);
     let pixels = (0..desc.pixel_count())
-        .map(|_| rng.next_f32() - 0.5)
+        .map(|_| rng.unit_f32() - 0.5)
         .collect();
     let source = LinearImage::from_interleaved(desc, pixels);
     let params = WarpConfig::with_method(InterpolationMethod::Bilinear);
@@ -434,12 +434,12 @@ fn dispersion_agrees_with_the_variance_where_the_model_holds() {
     const SIDE: usize = 64;
     const SIGMAS: [f32; 8] = [0.01, 0.02, 0.01, 0.03, 0.015, 0.02, 0.025, 0.01];
     let desc = PlanarDesc::new((SIDE, SIDE), ChannelLayout::Mono);
-    let mut rng = TestRng::new(17);
+    let mut rng = Rng::seeded(17);
     let pixels: Vec<Vec<f32>> = SIGMAS
         .iter()
         .map(|&sigma| {
             (0..SIDE * SIDE)
-                .map(|_| 0.5 + sigma * rng.next_gaussian_f32())
+                .map(|_| 0.5 + sigma * rng.standard_normal() as f32)
                 .collect()
         })
         .collect();

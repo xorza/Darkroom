@@ -216,7 +216,6 @@ mod tests {
     use common::{CancelToken, USize2};
     use glam::DVec2;
 
-    use crate::internals::test_rng::TestRng;
     use crate::pipeline::alignment::{Aligned, Alignment, LightStars};
     use crate::pipeline::anchor::Anchor;
     use crate::pipeline::error::AlignStackError;
@@ -225,15 +224,16 @@ mod tests {
     use crate::registration::registration_config::RegistrationConfig;
     use crate::registration::registration_result::RegistrationResult;
     use crate::star_detection::star::Star;
+    use common::Rng;
 
     /// The light `light` of the field `field`: its 40 stars over 1000 px, each light 3 px on from
     /// the one before.
     fn light(field: u64, light: usize) -> Vec<Star> {
-        let mut rng = TestRng::new(field);
+        let mut rng = Rng::seeded(field);
         let shift = DVec2::splat(3.0 * light as f64);
         (0..40)
             .map(|star| {
-                let pos = DVec2::new(rng.next_f64(), rng.next_f64()) * 1000.0;
+                let pos = DVec2::new(rng.unit_f64(), rng.unit_f64()) * 1000.0;
                 Star::at(pos + shift).with_flux(1000.0 - 10.0 * star as f32)
             })
             .collect()

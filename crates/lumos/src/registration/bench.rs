@@ -8,7 +8,6 @@ use glam::DVec2;
 
 use crate::bench::scene::{FRAME, Field};
 use crate::internals::synthetic::distortion::RadialField;
-use crate::internals::test_rng::TestRng;
 use crate::registration::distortion::sip::{SipConfig, SipModel};
 use crate::registration::final_fit::{FinalFit, FitModel};
 use crate::registration::prepared_pair::PreparedPair;
@@ -20,6 +19,7 @@ use crate::registration::transform::{Transform, TransformType};
 use crate::registration::warp_transform::WarpTransform;
 use crate::registration::{final_fit, kd_tree, ransac, triangle};
 use crate::star_detection::star::Star;
+use common::Rng;
 
 /// Two star catalogues registered, as `register` takes every light's against the reference's: the
 /// default configuration, whose `Auto` model fits every transform up to a homography and keeps the
@@ -79,12 +79,9 @@ impl Pair {
         // k · r³ is one pixel at the corner's r = |(3000, 2000)|.
         let lens = RadialField::new(centre, 1.0 / centre.length().libm_powi(3));
         let dither = Transform::similarity(DVec2::new(11.0, -7.0), 0.2_f64.to_radians(), 1.0);
-        let mut rng = TestRng::new(0x5E9);
+        let mut rng = Rng::seeded(0x5E9);
         let mut star = |pos: DVec2, flux: f32| {
-            let error = DVec2::new(
-                f64::from(rng.next_gaussian_f32()),
-                f64::from(rng.next_gaussian_f32()),
-            );
+            let error = DVec2::new(rng.standard_normal(), rng.standard_normal());
             Star {
                 pos_sigma: POS_SIGMA,
                 ..Star::at(pos + POS_SIGMA * error)

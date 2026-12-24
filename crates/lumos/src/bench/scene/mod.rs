@@ -19,8 +19,8 @@ use crate::internals::synthetic::bgs::{Gradient, Vignette};
 use crate::internals::synthetic::camera::{Camera, SensorDefects};
 use crate::internals::synthetic::observe::{Observation, SimFrame, render};
 use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
-use crate::internals::test_rng::TestRng;
 use crate::registration::transform::Transform;
+use common::Rng;
 use common::USize2;
 
 /// The standard frame: 6000 × 4000, an APS-C camera's 24 MP.
@@ -186,8 +186,8 @@ impl Field {
         camera.read_noise_e *= (STACKED_LIGHTS as f32).sqrt();
         camera.defects.hot.clear();
         let scene = self.scene(size);
-        let mut rng = TestRng::new(self.seed() ^ 0xC010);
-        let colors: Vec<f32> = scene.sources.iter().map(|_| rng.next_f32()).collect();
+        let mut rng = Rng::seeded(self.seed() ^ 0xC010);
+        let colors: Vec<f32> = scene.sources.iter().map(|_| rng.unit_f32()).collect();
         let planes = [1.2, 1.0, 0.8]
             .into_iter()
             .enumerate()
@@ -421,8 +421,8 @@ impl Sensor {
 
 /// The sensor's hot and dead pixels, the same on every frame of that `size`.
 fn defects(size: USize2) -> SensorDefects {
-    let mut rng = TestRng::new(SENSOR_SEED);
-    let pos = |rng: &mut TestRng| {
+    let mut rng = Rng::seeded(SENSOR_SEED);
+    let pos = |rng: &mut Rng| {
         let x = (rng.next_u64() % size.width as u64) as usize;
         let y = (rng.next_u64() % size.height as u64) as usize;
         (x, y)
@@ -433,7 +433,7 @@ fn defects(size: USize2) -> SensorDefects {
     let hot = (0..at_density(HOT_PIXELS, size))
         .map(|_| {
             let (x, y) = pos(&mut rng);
-            (x, y, 0.05 + 0.45 * rng.next_f32())
+            (x, y, 0.05 + 0.45 * rng.unit_f32())
         })
         .collect();
     SensorDefects { hot, dead }

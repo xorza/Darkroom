@@ -943,7 +943,7 @@ mod tests {
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::demosaic::bayer::rcd::tile::{Crop, STRIDE, Stages, Tile};
     use crate::image::cfa::demosaic::bayer::rcd::{INTERPOLATED_BORDER, TILE};
-    use crate::internals::test_rng::TestRng;
+    use common::Rng;
 
     /// The stages compute the same colors, bit for bit, on every Isa the CPU has, over a full crop
     /// and one cut short on both axes, whose rows end in a partial vector. The samples lie on both
@@ -956,8 +956,8 @@ mod tests {
             (BayerPattern::Rggb, TILE, TILE),
             (BayerPattern::Gbrg, TILE - 21, TILE - 13),
         ] {
-            let mut rng = TestRng::new(7);
-            let mut samples: Vec<f32> = (0..width * height).map(|_| rng.next_f32() - 0.5).collect();
+            let mut rng = Rng::seeded(7);
+            let mut samples: Vec<f32> = (0..width * height).map(|_| rng.unit_f32() - 0.5).collect();
             for (idx, special) in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0]
                 .into_iter()
                 .enumerate()

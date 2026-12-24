@@ -13,7 +13,7 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::ingest::error::AdmissionError;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::TempDir;
 use glam::{DVec2, USizeVec2};
 
@@ -165,15 +165,15 @@ fn the_light_preset_combines_a_cfa_drizzle() {
     let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let levels = [0.2f32, 0.5, 0.3];
     let sky = |c: usize, x: f64| levels[c] * (1.0 + x as f32 / 256.0);
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     let frames = (0..FRAMES)
         .map(|_| {
-            let shift = DVec2::new(rng.next_f64() * 2.0, rng.next_f64() * 2.0);
+            let shift = DVec2::new(rng.unit_f64() * 2.0, rng.unit_f64() * 2.0);
             let pixels = (0..size.pixel_count())
                 .map(|idx| {
                     let pos = USizeVec2::new(idx % size.width, idx / size.width);
                     let color = rggb.slot_at(pos);
-                    sky(color, pos.x as f64 + shift.x) + SIGMA * rng.next_gaussian_f32()
+                    sky(color, pos.x as f64 + shift.x) + SIGMA * rng.standard_normal() as f32
                 })
                 .collect();
             DrizzleFrame::new(

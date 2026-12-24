@@ -151,3 +151,26 @@ fn moffat_needs_a_wider_radius_than_a_gaussian_to_reach_the_same_floor() {
     let gaussian = StarProfile::gaussian(fwhm::to_sigma(4.0));
     assert!(moffat.radius() > gaussian.radius());
 }
+
+/// A star of σ 2 reaches 8 px from its centre: one farther off the 32 × 32 frame, past any of its
+/// edges, draws nothing, and one centred at x = 36 draws its columns 28 to 31 alone.
+#[test]
+fn a_star_off_the_frame_draws_what_reaches_it() {
+    let lit_cols = |centre: Vec2| {
+        let mut pixels = Buffer2::new_filled((32, 32), 0.0f32);
+        SyntheticStar::new(centre, 1.0, GAUSSIAN_2).add_to(&mut pixels);
+        let mut cols: Vec<usize> = pixels
+            .iter()
+            .enumerate()
+            .filter(|&(_, &value)| value != 0.0)
+            .map(|(idx, _)| idx % 32)
+            .collect();
+        cols.sort_unstable();
+        cols.dedup();
+        cols
+    };
+    for centre in [(60.0, 16.0), (-60.0, 16.0), (16.0, 60.0), (16.0, -60.0)] {
+        assert_eq!(lit_cols(centre.into()), [0; 0], "{centre:?}");
+    }
+    assert_eq!(lit_cols(Vec2::new(36.0, 16.0)), [28, 29, 30, 31]);
+}

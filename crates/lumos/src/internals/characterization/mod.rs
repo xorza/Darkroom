@@ -41,7 +41,6 @@ use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
 use crate::internals::characterization::snapshot::Snapshot;
 use crate::internals::synthetic::fixtures::star_field;
-use crate::internals::test_rng::TestRng;
 use crate::io::fits::cfa;
 use crate::io::load_ctx::LoadCtx;
 use crate::progress::progress_monitor::ProgressMonitor;
@@ -54,6 +53,7 @@ use crate::registration::warp_transform::WarpTransform;
 use crate::star_detection::star::Star;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detector::StarDetector;
+use common::Rng;
 use common::USize2;
 
 fn image_snapshot(snapshot: &mut Snapshot, name: &str, image: &LinearImage) {
@@ -152,9 +152,9 @@ fn decode_snapshot() {
 #[test]
 fn calibrate_snapshot() {
     let size = USize2::new(64, 64);
-    let mut rng = TestRng::new(0xCA1B);
+    let mut rng = Rng::seeded(0xCA1B);
     let bias: Vec<f32> = (0..size.pixel_count())
-        .map(|_| 0.02 + 0.002 * rng.next_f32())
+        .map(|_| 0.02 + 0.002 * rng.unit_f32())
         .collect();
     let dark: Vec<f32> = bias
         .iter()
@@ -225,10 +225,10 @@ fn master_snapshot() {
     let size = USize2::new(32, 32);
     let bayer = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let scratch = TempDir::new("lumos_master_snapshot");
-    let mut rng = TestRng::new(0x3A57);
+    let mut rng = Rng::seeded(0x3A57);
     let mut write = |name: String, level: &dyn Fn(usize) -> f32, sigma: f32| -> PathBuf {
         let pixels = (0..size.pixel_count())
-            .map(|i| level(i) + sigma * rng.next_gaussian_f32())
+            .map(|i| level(i) + sigma * rng.standard_normal() as f32)
             .collect();
         let path = scratch.join(name);
         cfa::save(&path, &make_cfa(size, pixels, bayer)).unwrap();

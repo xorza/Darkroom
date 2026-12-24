@@ -72,3 +72,30 @@ impl RadialField {
         RadialPairs { reference, target }
     }
 }
+
+#[cfg(test)]
+mod internals {
+    use glam::DVec2;
+
+    use crate::internals::synthetic::distortion::RadialField;
+    use crate::registration::distortion::sip::SipPolynomial;
+    use crate::registration::distortion::sip::sip_order::SipOrder;
+
+    impl RadialField {
+        /// The cubic field as the correction it is, `k·u·(u² + v²)` and `k·v·(u² + v²)`.
+        pub(crate) fn correction(&self) -> SipPolynomial {
+            assert_eq!(self.k4, 0.0, "order 3 holds the cubic term alone");
+            let (along_x, along_y) = (DVec2::new(self.k, 0.0), DVec2::new(0.0, self.k));
+            SipPolynomial::of_terms(
+                self.centre,
+                SipOrder::Three,
+                &[
+                    ((3, 0), along_x),
+                    ((1, 2), along_x),
+                    ((2, 1), along_y),
+                    ((0, 3), along_y),
+                ],
+            )
+        }
+    }
+}

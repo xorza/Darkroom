@@ -1,10 +1,10 @@
 use common::Libm;
 use glam::DVec2;
 
-use crate::internals::test_rng::TestRng;
 use crate::star_detection::duplicates::Duplicates;
 use crate::star_detection::roundness::Roundness;
 use crate::star_detection::star_detector::stages::filter::*;
+use common::Rng;
 
 fn remove_duplicate_stars(stars: &mut Vec<Star>, min_separation: f32) -> usize {
     Duplicates::default().remove(stars, min_separation)
@@ -472,11 +472,11 @@ fn zero_separation_removes_nothing() {
 /// The cell pass agrees star for star with the brute force on 500 random positions.
 #[test]
 fn remove_duplicate_stars_matches_the_brute_force() {
-    let mut rng = TestRng::new(12345);
+    let mut rng = Rng::seeded(12345);
     let base_stars: Vec<Star> = (0..500)
         .map(|i| {
-            let x = f64::from(rng.next_f32() * 1000.0);
-            let y = f64::from(rng.next_f32() * 1000.0);
+            let x = f64::from(rng.unit_f32() * 1000.0);
+            let y = f64::from(rng.unit_f32() * 1000.0);
             Star::at(DVec2::new(x, y)).with_flux(1000.0 - i as f32)
         })
         .collect();

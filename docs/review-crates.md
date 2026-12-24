@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 4 batches, 54 items
+- [Part 2: Plan](#part-2-plan): 4 batches, 47 items
 
 # Part 1: Proposal
 
@@ -2043,75 +2043,17 @@ Each item whose shape differs from its target, and why.
   that registers them: the same fit, and no star's gain in the figure.
 - **LOP3.** The Stretch node's Shadow Sigmas states its end in words, as the other settings above 0
   do: a span's end is a value the op takes.
+- **LTI1, LTI2.** The redrawn fixtures showed bounds that had held by the old generator's luck: each
+  is derived anew, three on a wider fixture (the shared floor on 3200 stars, the eight shared stars
+  over ten fields, the low-SNR field with brighter stars at a threshold of 2.5σ). The variance a
+  clipped stack states is held to the share it overstates by, 6.4 % for the dispersion at 2.5σ.
+- **LRB-3.** `RadialField::correction` gives the cubic field's own polynomial, and the fixtures of
+  another field state their terms. The tests of the fit keep holding the correction, and the warp
+  with it.
 
 ## Batch 18: Registration and the warp
 
 Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.toml`, `bench`, `bit_buffer2`, `calibration`, `combine/rejection`, `combine/stack_config`, `drizzle`, `frame/capture_conditions`, `frame/frame_stats`, `frame_store`, `image/cfa`, `image_ops/ml`, `internals`, `io/fits`, `io/raw`, `lib.rs`, `math`, `pipeline`, `registration`, `scratch_pool`, `scripts/fetch-test-data.sh`, `stack_product/fits`, `star_detection/bg`, `star_detection/tests`, `tests/memory_budget`.
-
-- [ ] **LRB-1: A fixed linear model under SIP panics on a light with one to three triangle matches.** *bug, crash*
-  - **Where:** crates/lumos/src/registration/model_search.rs:216; gate at crates/lumos/src/registration/prepared_pair.rs:107
-  - **Defect:** the gate asks for the model's own sample (1, 2, 2 or 3); `estimate_and_refine` then seeds from a homography, whose sample is 4, over the same matches. Development builds stop at the estimator's `debug_assert`; release reaches `rng.index(3..3)`, whose `assert!` (crates/common/src/rng.rs:83) panics, and the profile aborts. Traced, not run.
-  - **Who meets it:** library API only: `lens` offers `ModelChoice::Auto` alone (crates/lens/src/astro/config/stacking.rs:159-161)
-  - **Target:** in `estimate_and_refine`:
-    ```rust
-    if self.pairs.reference.len() >= TransformType::Homography.min_points()
-        && let Ok(fit) = self.estimate_and_refine(FitModel::Plain(TransformType::Homography))
-    { seed = fit.result.into_warp(); }
-    ```
-    Below four matches the linear hypothesis stays the seed, as when the homography fails today. Test in tests/robustness.rs beside `eight_shared_stars_of_twelve_register`: 20 stars, translation (30, -18), the matches cut to their first 3, fitted as `WithSip(Fixed(Translation), order Two)`: `Ok` with exactly 20 matches (order Two needs 9). Order Four: `TooFewSipPoints { found: 20, required: 36 }`. Sweep Translation, Euclidean, Similarity, Affine over 1, 2, 2, 3 matches at order Two: each `Ok` with 20.
-
-- [ ] **LTI6: `SyntheticStar::add_to` panics for a star past the right edge, and draws one far off the left into column 0.** *bug, maintenance*
-  - **Where:** crates/lumos/src/internals/synthetic/star_profiles/mod.rs:176-194
-  - **Defect:** with `cx - radius > width` the slice `[x_min..=x_max]` starts past the row and panics; far off the left or top both ends clamp to 0 and the loop evaluates column or row 0. `radius()` is `ceil(4 sigma)`, 8 at sigma 2 (line 126).
-  - **Who meets it:** tests and benches only; the seeds in use happen to avoid it, and LTI1 redraws them
-  - **Target:** half-open ranges in `i32`, empty off the frame: `let columns = (cx - radius).clamp(0, width)..(cx + radius + 1).clamp(0, width);`, rows likewise. Test on 32 x 32 with a Gaussian of sigma 2: a centre at x = 60, x = -60, y = 60 or y = -60 leaves every pixel 0.0; x = 36, y = 16 writes columns 28..=31 and no other.
-  - **Needs:** before LTI1
-
-- [ ] **LTI1, LTI2: Test noise comes from a raw LCG whose neighbouring seeds are correlated, and the unit normal is written five times.** *test*
-  - **Where:** crates/lumos/src/internals/test_rng.rs (delete; 61 files name it); crates/common/src/rng.rs (end of file); the copies at crates/lumos/src/bench/fixture.rs:14, crates/lumos/src/combine/rejection/tests.rs:92 and its comment at 1058-1059, crates/lumos/tests/memory_budget/star_field.rs:131, crates/imaginarium/src/bench/scene.rs:53-75
-  - **Defect:** a Python port over 30 000 pixels: 10 frames seeded `7 + i * 7919` give `n * var(median)` = 0.994 where the exact value for normals is 1.383; xoshiro gives 1.391. At n = 3: 1.24 against 1.33. The mean stays at 1.0, which is why nothing failed. imaginarium's bench holds the fifth copy. `common/internals` is on under lumos's and imaginarium's own `internals`.
-  - **Who meets it:** every lumos test and bench that stacks rendered frames: a median of 10 of them is too good by 28 %, so bounds on rejection, weighting and noise are held to the wrong noise
-  - **Target:** one source of draws, `common::Rng`, and one normal beside it, for tests and benches alone:
-    (Declared in the proposal.)
-    Delete `TestRng`: `new(s)` is `Rng::seeded(s)`, `next_f32` `unit_f32`, `next_f64` `unit_f64`, `next_gaussian_f32` `standard_normal() as f32`. Delete the four other copies, with imaginarium's `SplitMix`, and the "Not `TestRng`" comment.
-    Tests in rng.rs: seed 0's first three normals are -0.018964990606, -0.403721097051, 1.625110001276 to 1e-12; 100 000 draws have mean 0 +- 0.013 and variance 1 +- 0.018 (4 standard errors); 10 streams seeded `7 + i * 7919`, 30 000 medians: `10 * var` = 1.383 +- 0.045 (4 standard errors; the LCG gives 0.99).
-    Every seeded fixture redraws. A test that then fails is judged on its own bound: derive the bound, never pick another seed.
-  - **Needs:** LTI6 first; LTI12 with it
-
-- [ ] **LTI12: Three fixture tests hold assertions that cannot fail or bounds with no source.** *test*
-  - **Where:** crates/lumos/src/internals/simd_check/mod.rs:188; crates/lumos/src/internals/synthetic/artifacts.rs:101; crates/lumos/src/internals/synthetic/noise/tests.rs:48-49, 64-65, 80, 101, 117-118, 131
-  - **Defect:** `NaN != NaN` makes the first pass for the non-finite shape whatever the seed does; the second counts lit pixels without asking which; the third's bounds run from 6 to 60 standard errors.
-  - **Who meets it:** whoever changes a fixture
-  - **Target:** compare `bits(&shape.row(16, 0))` with `bits(&shape.row(16, 1))`. In artifacts, each returned position holds at least 0.5, and every other lit pixel is the left or right neighbour of one. In noise, each bound is 6 standard errors with its derivation, as the first two tests state theirs: shot noise mean 1.35e-4 (sigma 2.24e-5) and variance 1.35e-6 (2.2e-7); read noise mean 1e-5 (1.58e-6) and deviation 6.7e-6 (1.1e-6); dark mean 6e-6 (1e-6); at lambda 0.05 mean 3e-3 (5e-4); at lambda 30 mean 0.074 (0.0122) and variance 0.66 (0.095, plus the 1/12 that rounding a normal adds); the 4x signal's variance ratio 0.11 (0.018).
-  - **Needs:** with LTI1, which redraws the samples
-
-- [ ] **LRB-3: A second SIP solver exists for tests alone, and several SIP tests check it and not the one that ships.** *test*
-  - **Where:** crates/lumos/src/registration/distortion/sip/mod.rs:565-690 (delete); its callers: crates/lumos/src/registration/distortion/sip/tests/mod.rs:29, tests/reference.rs:23, 55, 84, tests/fitting.rs:55, 112; crates/lumos/src/registration/tests/real_data.rs:109, tests/warping.rs:327; crates/lumos/src/registration/warp_transform/tests.rs:44, inverse_warp/tests.rs:24; crates/lumos/src/registration/resample/row_poss/tests.rs:39, 101, resample/tests/mod.rs:359, resample/blot.rs:299; crates/lumos/src/drizzle/accumulator/input_map.rs:172, output_band.rs:513, 603; crates/lumos/src/drizzle/tests/accumulation.rs:250-268
-  - **Defect:** production fits only through `fit_with` (sip/mod.rs:140). `fitted_under` and `fit_under` reach `conformal` and `coupled`, a separate solve under a held transform.
-  - **Who meets it:** whoever changes `SipPolynomial::fit_with`: a loss of conditioning passes the tests that claim to hold it
-  - **Target:** fixtures that only want a known polynomial state it:
-    (Declared in the proposal.)
-    `of_terms` asserts each term is one of the order's, and uses `PointNormalization::new(origin, 1.0)`. Fields to restate: `k d|d|^2` at row_poss (1e-6, -2e-6), inverse_warp (1e-6), accumulation (2e-5), input_map (1e-6), warp_transform (1e-4); `(-0.05 dx^2, 0.004 dx dy)` and `(1e-4 dx^2, 0)` in output_band; `(-0.01 dx^2, 0)` in inverse_warp; `(-0.03 dx^2, 0)` in accumulation; `(1e-3 dx^2, -1e-3 dx dy)` in blot. resample/tests/mod.rs:359 bends by `p.x p.y` about another origin: make it `1e-3 dx dy` about (10, 7).
-    Tests of the fit (narrow strip, cubic field, linearity, origin) call `fit_with` and assert the warp `T(r + c(r))` with their present expected values; the origin test takes `LinearModel::Translation`, as a linear part would absorb the terms it looks for. Delete `sip_corrects_in_the_reference_frame_under_any_linear_part`, whose homography case `LinearModel` forbids, and add its half-turn Euclidean case to `each_linear_part_and_its_correction_fit_together`. real_data.rs registers once with the default model and asserts its RMS. Then delete `fitted_under`, `fit_under`, `conformal` and `coupled`.
-  - **Needs:** before LRA-1
-
-- [ ] **LRA-1, LRA-4: No test can catch a warp that drops its model: the SIP test compares `warp` with itself, and the round trips hold floors of 10 to 30 dB.** *test*
-  - **Where:** crates/lumos/src/registration/tests/warping.rs:19, 37, 67-195 (five round trips), 304 (SIP), 398 (Lanczos edge)
-  - **Defect:** crates/lumos/src/registration/resample/warp_config.rs:98-111 `warp_plane` calls `self.warp`, so both sides of the test at warping.rs:304 are one call. The round trips (warping.rs:105-195) pass on PSNR 10 to 30 dB or NCC 0.25, which a half-pixel error passes. The Lanczos edge test repeats what `every_pixel_follows_the_rules` holds against its oracle.
-  - **Who meets it:** whoever changes `WarpResult::warp_into`; no shipped wrong result
-  - **Target:** one exact test replaces all of them. In warping.rs, `a_warp_reads_a_plane_where_its_model_puts_it`:
-    source 64 x 64, the plane `f(x, y) = 10 + 2x + 3y` (largest 325), `InterpolationMethod::Bilinear`, `Ringing::Kept`, through the public `WarpConfig::warp`. Table of warps, each of local scale at most 1 so the kernel is not stretched: translation (5.25, -3.5); euclidean; similarity of scale 0.95; affine; homography `[0.95, 0.02, -0.5, -0.01, 0.94, 1.0, 1e-4, -2e-4]`; a SIP under the similarity of scale 0.95, its polynomial from LRB-3's `of_terms`.
-    At every output pixel `p` whose `q = warp.apply(p)` has `0 <= q <= 63` on both axes, expect `f(q)` within `2*16*f32::EPSILON*325 + 5*2^-25` = 1.24e-3 (the four-tap sum's rounding, and the fraction narrowed to f32 on slopes 2 and 3). Assert each case checks over 1000 pixels. For the SIP case assert too that `f(warp.apply(p))` and `f(linear.apply(p))` differ by over 0.1 at some checked pixel.
-    Delete the five `warp_*_roundtrip` tests, `Roundtrip`, `MethodThresholds`, `compute_ncc`, `do_warp`, `the_public_warp_samples_through_the_sip_correction` and `warp_renormalizes_lanczos_edges_and_emits_coverage`. Keep `interpolation_quality_ordering` with its helpers, the metadata test and the bilinear border test.
-  - **Needs:** LRB-3 (the polynomial's constructor)
-
-- [ ] **LRA-2: The blot is tested only where its composition order and its stretch cannot matter.** *test*
-  - **Where:** crates/lumos/src/registration/resample/blot.rs:245 (tests beside it); code under test 86-91
-  - **Defect:** every blot without SIP in the tests is a translation (blot.rs:249; the drizzle rejection fixture dithers by translations), which commutes with the origin shift and has scale 1. The SIP case goes through `warp.inverse()`, not the product.
-  - **Who meets it:** whoever changes `Blot::new`; the code is right today
-  - **Target:** two tests beside `a_blot_reads_the_stack_where_the_frame_lies`, on its 48 x 40 frame:
-    1. warp `Transform::affine([0.0, -1.0, 40.0, 1.0, 0.0, 0.0])` `.onto(IVec2::new(6, 4))`, stack 30 x 24 of the plane `10 + 2x + 3y` on the reference grid from (6, 4). Frame (x, y) is reference (y, 40 - x), so `points(y)[x] == (y - 6, 36 - x)`, covered exactly for `y` in 6..36 and `x` in 13..=36, with the value `plane(y, 40 - x) as f32` exactly. The swapped order would give (y - 4, 46 - x).
-    2. warp `Transform::similarity(DVec2::ZERO, 0.0, 0.5)`, a stack whose columns run 2, 0, 2, 0: a frame pixel whose stretched window lies inside the stack reads 1.0029, taken from the kernel table's own entries with the tolerance of `a_halved_nyquist_grating_does_not_alias` (frame_sampler/tests.rs:827). Unstretched it reads 2.
 
 - [ ] **LRA-5: `SourceImage` is a second form of `&LinearImage`, and the one bench that needs it measures a path no run takes.** *structure*
   - **Where:** crates/lumos/src/registration/resample/source_image.rs (delete); crates/lumos/src/registration/resample/mod.rs (`warp_into`); crates/lumos/src/registration/resample/frame_sampler/mod.rs (`new`); crates/lumos/src/registration/resample/blot.rs:83; crates/lumos/src/registration/resample/warp_config.rs:82; crates/lumos/src/registration/resample/bench.rs:142; crates/lumos/src/pipeline/master_grid.rs:69; crates/lumos/src/drizzle/drizzle_run.rs:274; crates/lumos/src/pipeline/bench.rs:96-145

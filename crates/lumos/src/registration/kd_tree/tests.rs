@@ -1,5 +1,5 @@
-use crate::internals::test_rng::TestRng;
 use crate::registration::kd_tree::*;
+use common::Rng;
 
 /// A tree holds every point at its original index whatever order it sorts them into, and has
 /// nothing to hold for an empty set.
@@ -361,18 +361,18 @@ fn radius_search_hand_cases() {
 /// coordinates keep ties apart, so the indices match too.
 #[test]
 fn queries_agree_with_a_brute_force_scan() {
-    let mut rng = TestRng::new(17);
+    let mut rng = Rng::seeded(17);
     for count in [300, 700] {
         let points: Vec<DVec2> = (0..count)
-            .map(|_| DVec2::new(rng.next_f64() * 1000.0, rng.next_f64() * 600.0))
+            .map(|_| DVec2::new(rng.unit_f64() * 1000.0, rng.unit_f64() * 600.0))
             .collect();
         let tree = KdTree::build(points.clone()).unwrap();
         let mut neighbours = Vec::new();
         let mut within = Vec::new();
         for _ in 0..60 {
             let query = DVec2::new(
-                rng.next_f64() * 1100.0 - 50.0,
-                rng.next_f64() * 700.0 - 50.0,
+                rng.unit_f64() * 1100.0 - 50.0,
+                rng.unit_f64() * 700.0 - 50.0,
             );
             let mut brute: Vec<(f64, usize)> = points
                 .iter()

@@ -16,9 +16,10 @@ use crate::frame::frame_plane::FramePlane;
 use crate::frame_store::decode_cache::DecodeCache;
 use crate::ingest::error::AdmissionError;
 use crate::internals::images::rgb_image;
+use crate::internals::synthetic::distortion::RadialField;
 use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::progress::progress_callback::ProgressCallback;
-use crate::registration::distortion::sip::SipModel;
+use crate::registration::distortion::sip::SipPolynomial;
 use crate::registration::distortion::sip::sip_order::SipOrder;
 
 /// At scale 2 and pixfrac 0.8 every cell holds a quarter of one drop (see
@@ -246,25 +247,10 @@ fn drizzle_stops_between_frames_when_cancelled() {
     assert!(drizzle_plain(frames, &DrizzleConfig::default()).is_ok());
 }
 
-/// A SIP fit of `field` about the centre of a `size` frame, on `transform`.
-fn sip_warp(size: USize2, transform: Transform, field: impl Fn(DVec2) -> DVec2) -> WarpTransform {
-    let center = DVec2::new(size.width as f64 / 2.0, size.height as f64 / 2.0);
-    let mut reference = Vec::new();
-    for y in (0..size.height).step_by(2) {
-        for x in (0..size.width).step_by(2) {
-            reference.push(DVec2::new(x as f64, y as f64));
-        }
-    }
-    let target: Vec<DVec2> = reference
-        .iter()
-        .map(|&r| transform.apply(r + field(r - center)))
-        .collect();
-    let sip = SipModel {
-        order: SipOrder::Three,
-        origin: center,
-    }
-    .fitted_under(&transform, &reference, &target);
-    WarpTransform::with_sip(transform, sip)
+/// `transform` under a barrel field of `2e-5·d·|d|²` about the centre of a `size` frame.
+fn barrel_warp(size: USize2, transform: Transform) -> WarpTransform {
+    let centre = DVec2::new(size.width as f64 / 2.0, size.height as f64 / 2.0);
+    WarpTransform::with_sip(transform, RadialField::new(centre, 2e-5).correction())
 }
 
 /// A frame registered with SIP drizzles through the warp's inverse: `drizzle_images` and the
@@ -274,10 +260,9 @@ fn sip_warp(size: USize2, transform: Transform, field: impl Fn(DVec2) -> DVec2) 
 #[test]
 fn a_sip_warp_drizzles_through_its_inverse() {
     let size = USize2::new(32, 32);
-    let warp = sip_warp(
+    let warp = barrel_warp(
         size,
         Transform::similarity(DVec2::new(0.7, -0.4), 0.02, 1.0),
-        |d| d * 2e-5 * d.length_squared(),
     );
     let config = kernel_config(Kernel::Square, 1.5, 0.7);
     let image = mono_image(
@@ -329,9 +314,12 @@ fn a_sip_warp_drizzles_through_its_inverse() {
 #[test]
 fn pixels_past_a_fold_are_counted_once_and_deposit_nothing() {
     let size = USize2::new(40, 24);
-    let warp = sip_warp(size, Transform::identity(), |d| {
-        DVec2::new(-0.03 * d.x * d.x, 0.0)
-    });
+    let folding = SipPolynomial::of_terms(
+        DVec2::new(20.0, 12.0),
+        SipOrder::Two,
+        &[((2, 0), DVec2::new(-0.03, 0.0))],
+    );
+    let warp = WarpTransform::with_sip(Transform::identity(), folding);
     let inverse = warp.inverse();
     let failing = (0..size.height)
         .flat_map(|y| (0..size.width).map(move |x| DVec2::new(x as f64, y as f64)))
@@ -645,10 +633,9 @@ fn band_count_does_not_change_the_result() {
         ),
         (
             "sip",
-            sip_warp(
+            barrel_warp(
                 desc.size(),
                 Transform::similarity(DVec2::new(0.7, -0.4), 0.3, 1.0),
-                |d| d * 2e-5 * d.length_squared(),
             ),
         ),
     ];

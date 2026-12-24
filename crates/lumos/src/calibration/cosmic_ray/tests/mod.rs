@@ -29,10 +29,10 @@ use crate::image::masked_plane::MaskedPlane;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::{XTRANS_PATTERN, cfa_from_plane};
 use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SkyNoise};
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
 use crate::math::statistics::median_mad::MedianMad;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
+use common::Rng;
 
 /// `image` cleaned by a detector of its own: what one frame of a run's first light meets.
 fn reject(image: &mut CfaImage, config: &CosmicRayConfig) -> Result<usize, CosmicRayError> {
@@ -90,9 +90,11 @@ fn removes_cosmic_rays_preserves_stars() {
 
     let mut img = cfa_from_plane(data, CfaType::Mono);
     let count = reject(&mut img, &CosmicRayConfig::default()).unwrap();
+    let hits: Vec<USizeVec2> = crs.iter().chain(&streak).copied().collect();
+    assert_only_grown(&img, &hits, 1, count);
     let out = img.data().pixels();
 
-    for &p in crs.iter().chain(&streak) {
+    for &p in &hits {
         assert!(
             out[size.idx_of(p)] < 0.2,
             "CR at ({},{}) not removed: {}",
@@ -110,10 +112,30 @@ fn removes_cosmic_rays_preserves_stars() {
             out[size.idx_of(p)]
         );
     }
-    // The 7 injected, and the two pixels the growth takes beside them: (13, 54) beside (12, 54),
-    // and (51, 49) diagonal to (50, 50), each inside its hit's box and clearing
-    // `growth_fraction · detection_sigma`. The growth tests no contrast, as astroscrappy's.
-    assert_eq!(count, 9);
+}
+
+/// The `count` pixels taken of `image` are the `hits`, and those the growth took beside one: `reach`
+/// px off it at most, the next pixel of its color. The growth tests no contrast, as astroscrappy's,
+/// so it is the noise there that says which it takes.
+fn assert_only_grown(image: &CfaImage, hits: &[USizeVec2], reach: usize, count: usize) {
+    let flags = image.flags().unwrap();
+    let taken: Vec<USizeVec2> = (0..image.size().pixel_count())
+        .map(|idx| image.size().point_of(idx))
+        .filter(|&at| flags.at_pos(at) != QualityFlags::default())
+        .collect();
+    assert_eq!(taken.len(), count);
+    for &at in &taken {
+        let repaired = QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED);
+        assert_eq!(flags.at_pos(at), repaired, "{at}");
+        let off = |hit: &USizeVec2| {
+            let (dx, dy) = (hit.x.abs_diff(at.x), hit.y.abs_diff(at.y));
+            dx.max(dy) <= reach && dx % reach == 0 && dy % reach == 0
+        };
+        assert!(hits.iter().any(off), "{at} is beside no hit");
+    }
+    for hit in hits {
+        assert!(taken.contains(hit), "{hit} was left");
+    }
 }
 
 #[test]
@@ -243,46 +265,31 @@ fn bayer_removes_cosmic_rays_preserves_star() {
         "star core gutted: {} (was {star})",
         out[size.idx_of(core)]
     );
-    // The four CRs, and three pixels the growth pass takes: (10, 10) beside (8, 8), (11, 10) beside
-    // (9, 12) and (35, 39) beside (37, 37), each a diagonal neighbour in its CR's phase plane,
-    // inside the 2×2 subsample block that lifts its significance past
-    // `growth_fraction · detection_sigma`. The noise is the local sky σ of each color, which the
-    // star does not inflate, so (8, 8) grows as the others do.
-    assert_eq!(count, 7);
-    // Every in-painted photosite is flagged at its mosaic position, and nothing else is.
-    let flags = img.flags().unwrap();
-    let repaired = QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED);
-    assert_eq!(flags.count(QualityFlags::COSMIC_RAY), 7);
-    assert_eq!(flags.count(QualityFlags::REPAIRED), 7);
-    for &p in crs.iter().chain(&[
-        USizeVec2::new(10, 10),
-        USizeVec2::new(11, 10),
-        USizeVec2::new(35, 39),
-    ]) {
-        assert_eq!(flags.at_pos(p), repaired, "({}, {})", p.x, p.y);
-    }
+    // The noise is the local sky σ of each color, which the star does not inflate. A photosite's
+    // neighbours in its color lie 2 px off.
+    assert_only_grown(&img, &crs, 2, count);
 }
 
 /// A field of 1681 stars, or of as many hits, 24 px apart on a sky of 0.05 with noise of 0.003, for
 /// the shares a pass takes: `light` gives each object's place, of a random phase, and its peak, 20σ
 /// to 280σ, to add it to the plane.
 fn object_field(seed: u64, mut light: impl FnMut(&mut Buffer2<f32>, Vec2, f32)) -> Buffer2<f32> {
-    let mut rng = TestRng::new(seed);
+    let mut rng = Rng::seeded(seed);
     let mut plane = Buffer2::new_filled((1024, 1024), 0.0f32);
     for grid_y in 1..42u8 {
         for grid_x in 1..42u8 {
             let place = Vec2::new(
-                f32::from(grid_x).mul_add(24.0, 2.0 * rng.next_f32()),
-                f32::from(grid_y).mul_add(24.0, 2.0 * rng.next_f32()),
+                f32::from(grid_x).mul_add(24.0, 2.0 * rng.unit_f32()),
+                f32::from(grid_y).mul_add(24.0, 2.0 * rng.unit_f32()),
             );
-            let peak = 0.06 * (0.85f32 / 0.06).libm_powf(rng.next_f32());
+            let peak = 0.06 * (0.85f32 / 0.06).libm_powf(rng.unit_f32());
             light(&mut plane, place, peak);
         }
     }
     for value in &mut plane {
         // The photons of the light above the sky, the sky's own being the noise's.
         let sigma = 0.003 * (1.0 + *value / 0.05).sqrt();
-        *value += sigma.mul_add(rng.next_gaussian_f32(), 0.05);
+        *value += sigma.mul_add(rng.standard_normal() as f32, 0.05);
     }
     plane
 }
@@ -450,7 +457,7 @@ fn the_detector_finds_what_the_whole_planes_do() {
         CfaType::Mono,
         CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
     ] {
-        let mut rng = TestRng::new(23);
+        let mut rng = Rng::seeded(23);
         let mut plane = Buffer2::from_fn(size, |at| {
             let light: f32 = stars
                 .iter()
@@ -460,7 +467,7 @@ fn the_detector_finds_what_the_whole_planes_do() {
                 })
                 .sum();
             let sky = 0.1 + 0.05 * cfa_type.slot_at(at) as f32;
-            (sky + light + 0.01 * rng.next_gaussian_f32()).min(1.0)
+            (sky + light + 0.01 * rng.standard_normal() as f32).min(1.0)
         });
         for ((x, y), side) in hits {
             for at_y in y..y + side {
@@ -608,9 +615,9 @@ fn a_stated_gain_needs_a_unit_on_the_frame() {
 #[test]
 fn a_faint_hit_on_a_gradient_is_caught() {
     let size = USize2::new(128, 128);
-    let mut rng = TestRng::new(0x6A);
+    let mut rng = Rng::seeded(0x6A);
     let mut pixels = Buffer2::from_fn((128, 128), |at| {
-        0.05 + 0.4 * at.x as f32 / 128.0 + 0.002 * rng.next_gaussian_f32()
+        0.05 + 0.4 * at.x as f32 / 128.0 + 0.002 * rng.standard_normal() as f32
     });
     let hit = USizeVec2::new(70, 70);
     pixels[size.idx_of(hit)] += 0.04;
@@ -634,7 +641,7 @@ fn a_faint_hit_on_a_gradient_is_caught() {
 /// both zeros and subnormals) among random ones.
 #[test]
 fn window_medians_match_the_sorted_window_to_the_bit() {
-    let mut rng = TestRng::new(31);
+    let mut rng = Rng::seeded(31);
     let special = [
         f32::NAN,
         -f32::NAN,
@@ -649,13 +656,13 @@ fn window_medians_match_the_sorted_window_to_the_bit() {
         let size = USize2::new(width, height);
         let data: Vec<f32> = (0..size.pixel_count())
             .map(|_| {
-                let pick = rng.next_f32();
+                let pick = rng.unit_f32();
                 if pick < 0.1 {
-                    special[(rng.next_f32() * special.len() as f32) as usize % special.len()]
+                    special[(rng.unit_f32() * special.len() as f32) as usize % special.len()]
                 } else if pick < 0.2 {
                     0.5
                 } else {
-                    rng.next_f32() - 0.5
+                    rng.unit_f32() - 0.5
                 }
             })
             .collect();
@@ -878,9 +885,9 @@ fn a_kept_detector_cleans_each_frame_as_a_fresh_one_does() {
 /// and against a noise of nothing every pixel a step up is a hit. The frame's stated quantization floors it, and none is.
 #[test]
 fn a_noise_the_steps_hide_makes_no_hits() {
-    let mut rng = TestRng::new(29);
+    let mut rng = Rng::seeded(29);
     let steps = Buffer2::from_fn((64, 64), |_| {
-        (100.0 + 0.25 * rng.next_gaussian_f32()).round()
+        (100.0 + 0.25 * rng.standard_normal() as f32).round()
     });
     let found = |quantization_sigma: Option<f32>| {
         let mut image = cfa_from_plane(steps.clone(), CfaType::Mono);

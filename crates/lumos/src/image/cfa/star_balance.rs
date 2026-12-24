@@ -183,8 +183,8 @@ mod tests {
     use crate::image::flags::pixel_flags::PixelFlags;
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-    use crate::internals::test_rng::TestRng;
     use crate::math::pixel_gaussian::PixelGaussian;
+    use common::Rng;
 
     const PATTERNS: [CfaType; 2] = [
         CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Grbg)),
@@ -205,7 +205,7 @@ mod tests {
     }
 
     impl Field {
-        fn new(per_side: usize, rng: &mut TestRng) -> Self {
+        fn new(per_side: usize, rng: &mut Rng) -> Self {
             let size = USize2::new(per_side * PITCH, per_side * PITCH);
             let gaussian = PixelGaussian {
                 sigma: 2.0 / 2.354_82,
@@ -215,9 +215,9 @@ mod tests {
             for corner in (0..per_side * per_side)
                 .map(|idx| USizeVec2::new(idx % per_side, idx / per_side) * PITCH)
             {
-                let mut place = || 8.5 + 6.0 * f64::from(rng.next_f32());
+                let mut place = || 8.5 + 6.0 * f64::from(rng.unit_f32());
                 let centre = DVec2::new(place(), place());
-                let peak = 0.02 + 0.48 * f64::from(rng.next_f32());
+                let peak = 0.02 + 0.48 * f64::from(rng.unit_f32());
                 stars.push((corner.as_dvec2() + centre, peak));
                 for y in 0..PITCH {
                     for x in 0..PITCH {
@@ -231,7 +231,7 @@ mod tests {
         }
 
         /// The field through `cfa_type`, whose colors respond by `response`.
-        fn seen(&self, cfa_type: CfaType, response: [f64; 3], rng: &mut TestRng) -> CfaImage {
+        fn seen(&self, cfa_type: CfaType, response: [f64; 3], rng: &mut Rng) -> CfaImage {
             let samples = self
                 .light
                 .iter()
@@ -239,7 +239,7 @@ mod tests {
                 .map(|(idx, light)| {
                     let pos = USizeVec2::new(idx % self.size.width, idx / self.size.width);
                     let response = response[cfa_type.slot_at(pos)];
-                    ((SKY + light) * response) as f32 + NOISE * rng.next_gaussian_f32()
+                    ((SKY + light) * response) as f32 + NOISE * rng.standard_normal() as f32
                 })
                 .collect();
             make_cfa(self.size, samples, cfa_type)
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn the_gains_undo_the_response() {
         for (cfa_type, off_max) in PATTERNS.into_iter().zip([0.02, 0.05]) {
-            let mut rng = TestRng::new(11);
+            let mut rng = Rng::seeded(11);
             let field = Field::new(30, &mut rng);
             let mosaic = field.seen(cfa_type, [0.5, 1.0, 0.7], &mut rng);
             let [red, green, blue] = StarBalance::measure(&mosaic).unwrap().gains();
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn a_star_keeps_its_red_and_blue_light() {
         for cfa_type in PATTERNS {
-            let mut rng = TestRng::new(12);
+            let mut rng = Rng::seeded(12);
             let field = Field::new(16, &mut rng);
             let mosaic = field.seen(cfa_type, [0.5, 1.0, 0.5], &mut rng);
             for channel in [0, 2] {
@@ -316,14 +316,14 @@ mod tests {
     #[test]
     fn hot_photosites_and_an_empty_sky_show_no_balance() {
         let cfa_type = PATTERNS[0];
-        let mut rng = TestRng::new(13);
+        let mut rng = Rng::seeded(13);
         let field = Field::new(30, &mut rng);
         let empty = Field {
             light: vec![0.0; field.light.len()],
             stars: Vec::new(),
             ..field
         };
-        let with_hits = |mut mosaic: CfaImage, rng: &mut TestRng| {
+        let with_hits = |mut mosaic: CfaImage, rng: &mut Rng| {
             for _ in 0..field.light.len() / 1000 {
                 let idx = rng.next_u64() as usize % field.light.len();
                 mosaic.data_mut()[idx] += 0.3;
@@ -364,7 +364,7 @@ mod tests {
     fn the_stated_balance_is_second_to_the_stars() {
         let cfa_type = PATTERNS[0];
         for (per_side, stated_matters) in [(10, false), (1, true)] {
-            let mut rng = TestRng::new(14);
+            let mut rng = Rng::seeded(14);
             let field = Field::new(per_side, &mut rng);
             let unstated = field.seen(cfa_type, [0.5, 1.0, 0.5], &mut rng);
             let mut stated = unstated.clone();

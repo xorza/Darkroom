@@ -14,7 +14,7 @@ use crate::image::metadata::bg_split::BgSplit;
 use crate::image::metadata::derived_facts::Edit;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::internals::images::mono_image;
-use crate::registration::distortion::sip::SipModel;
+use crate::registration::distortion::sip::SipPolynomial;
 use crate::registration::distortion::sip::sip_order::SipOrder;
 use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
@@ -350,20 +350,10 @@ fn an_origin_moves_the_output_by_whole_pixels() {
         _ => QualityFlags::default(),
     }));
     let similarity = Transform::similarity(DVec2::new(0.5, -1.25), 0.05, 0.95);
-    let bent: Vec<DVec2> = (0..size.pixel_count())
-        .map(|idx| size.point_of(idx).as_dvec2())
-        .collect();
-    let sip = SipModel {
-        order: SipOrder::Two,
-        origin: DVec2::new(10.0, 7.0),
-    }
-    .fitted_under(
-        &similarity,
-        &bent,
-        &bent
-            .iter()
-            .map(|&p| similarity.apply(p + DVec2::new(1e-3 * p.x * p.y, 0.0)))
-            .collect::<Vec<_>>(),
+    let sip = SipPolynomial::of_terms(
+        DVec2::new(10.0, 7.0),
+        SipOrder::Two,
+        &[((1, 1), DVec2::new(1e-3, 0.0))],
     );
     let transforms = [
         WarpTransform::from(similarity),

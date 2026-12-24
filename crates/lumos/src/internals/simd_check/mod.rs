@@ -9,7 +9,7 @@
 pub(crate) mod data_shape;
 
 use crate::internals::simd_check::data_shape::DataShape;
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use simd::IsaTier;
 
 /// The inputs every SIMD cross-check runs over. Adding one here covers every kernel at once.
@@ -107,8 +107,8 @@ pub(crate) const DATA_SHAPES: &[DataShape] = &[
     DataShape {
         name: "pseudo-random",
         fill: |w, s| {
-            let mut rng = TestRng::new(0x2545_F491_4F6C_DD1D ^ s as u64);
-            (0..w).map(|_| rng.next_f32()).collect()
+            let mut rng = Rng::seeded(0x2545_F491_4F6C_DD1D ^ s as u64);
+            (0..w).map(|_| rng.unit_f32()).collect()
         },
     },
 ];
@@ -173,6 +173,7 @@ pub(crate) fn assert_simd_matches_scalar(
 mod tests {
     use std::cell::Cell;
 
+    use crate::internals::assertions;
     use crate::internals::simd_check::{
         DATA_SHAPES, SWEEP_WIDTHS, ScalarSimd, assert_simd_matches_scalar,
     };
@@ -186,8 +187,8 @@ mod tests {
             }
             // Decorrelated rows are what the three-row kernels rely on.
             assert_ne!(
-                shape.row(16, 0),
-                shape.row(16, 1),
+                assertions::bits(&shape.row(16, 0)),
+                assertions::bits(&shape.row(16, 1)),
                 "{} ignores its seed",
                 shape.name
             );

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
-use crate::internals::test_rng::TestRng;
 use crate::star_detection::labeling::tests::{Mask, check};
+use common::Rng;
 use common::USize2;
 
 #[derive(Debug)]
@@ -12,8 +12,8 @@ struct RandomMaskCase {
 }
 
 fn random_mask(case: &RandomMaskCase, seed: u64) -> Mask {
-    let mut rng = TestRng::new(seed);
-    Mask::from_fn(case.size, |_| rng.next_f64() < case.density)
+    let mut rng = Rng::seeded(seed);
+    Mask::from_fn(case.size, |_| rng.unit_f64() < case.density)
 }
 
 /// Random masks across densities and sizes, each against the reference at every band count.

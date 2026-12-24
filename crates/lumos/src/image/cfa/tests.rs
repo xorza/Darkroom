@@ -19,10 +19,10 @@ use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::{ColorProvenance, DemosaicProvenance};
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::test_rng::TestRng;
 use crate::io::raw;
 use crate::math::pixel_gaussian::PixelGaussian;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -92,11 +92,11 @@ fn a_demosaiced_frame_keeps_its_mosaics_noise() {
     let size = USize2::new(64, 64);
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let (level, sigma) = ([0.125f32, 0.25, 0.375], [0.02f32, 0.01, 0.03]);
-    let mut rng = TestRng::new(7);
+    let mut rng = Rng::seeded(7);
     let pixels = (0..size.pixel_count())
         .map(|idx| {
             let color = cfa_type.slot_at(USizeVec2::new(idx % 64, idx / 64));
-            level[color] + sigma[color] * rng.next_gaussian_f32()
+            level[color] + sigma[color] * rng.standard_normal() as f32
         })
         .collect();
     let mut cfa = make_cfa(size, pixels, cfa_type);
@@ -292,9 +292,9 @@ fn the_demosaic_support_bounds_every_impulse_response() {
         let size = USize2::new(SIDE, SIDE);
         let mut reach = 0usize;
         for seed in 1..=6u64 {
-            let mut rng = TestRng::new(seed);
+            let mut rng = Rng::seeded(seed);
             let base: Vec<f32> = (0..size.pixel_count())
-                .map(|_| 0.2 + 0.3 * rng.next_f32())
+                .map(|_| 0.2 + 0.3 * rng.unit_f32())
                 .collect();
             let reference = make_cfa(size, base.clone(), cfa_type).demosaic_measured(passes);
             for (cx, cy) in [(30usize, 30usize), (31, 30), (31, 31), (33, 32)] {
@@ -400,13 +400,13 @@ fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
             MarkesteijnPasses::Three,
         ),
     ] {
-        let mut rng = TestRng::new(21);
+        let mut rng = Rng::seeded(21);
         let mut light = vec![0.01f64; size.pixel_count()];
         for star in 0..PER_SIDE * PER_SIDE {
             let corner = USizeVec2::new(star % PER_SIDE, star / PER_SIDE) * PITCH;
-            let mut place = || 21.0 + 6.0 * f64::from(rng.next_f32());
+            let mut place = || 21.0 + 6.0 * f64::from(rng.unit_f32());
             let centre = [place(), place()];
-            let peak = 1.3 + 2.7 * f64::from(rng.next_f32());
+            let peak = 1.3 + 2.7 * f64::from(rng.unit_f32());
             for y in 0..PITCH {
                 for x in 0..PITCH {
                     light[(corner.y + y) * size.width + corner.x + x] += peak
@@ -417,7 +417,7 @@ fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
         }
         let sigma = |idx: usize| ((light[idx] * FULL_WELL + 9.0).sqrt() / FULL_WELL) as f32;
         let whole: Vec<f32> = (0..light.len())
-            .map(|idx| light[idx] as f32 + sigma(idx) * rng.next_gaussian_f32())
+            .map(|idx| light[idx] as f32 + sigma(idx) * rng.standard_normal() as f32)
             .collect();
         let clipped: Vec<f32> = whole.iter().map(|sample| sample.min(1.0)).collect();
         // Flagged alike, so both take their balance and noise from the same photosites.
@@ -478,9 +478,9 @@ fn rcd_adds_no_noise_to_a_sky_at_zero() {
     let pattern = BayerPattern::Rggb;
     let cfa_type = CfaType::Mosaic(Mosaic::Bayer(pattern));
     let gains = [2.0f32, 1.0, 2.0];
-    let mut rng = TestRng::new(22);
+    let mut rng = Rng::seeded(22);
     let noise: Vec<f32> = (0..size.pixel_count())
-        .map(|_| SIGMA * rng.next_gaussian_f32())
+        .map(|_| SIGMA * rng.standard_normal() as f32)
         .collect();
     let sky_at = |balanced: f32| {
         let samples = noise

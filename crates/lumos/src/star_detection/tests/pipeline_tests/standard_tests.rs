@@ -21,7 +21,7 @@ fn pipeline_sparse_field() {
         label: "pipeline_sparse_field",
         frame: &frame,
         config: &synthetic_config(),
-        min_decided: 12,
+        min_decided: 15,
     }
     .check();
 }
@@ -68,7 +68,7 @@ fn pipeline_moffat_profile() {
         label: "pipeline_moffat_profile",
         frame: &frame,
         config: &synthetic_config(),
-        min_decided: 8,
+        min_decided: 11,
     }
     .check();
 }
@@ -88,7 +88,7 @@ fn pipeline_wider_psf() {
         label: "pipeline_wider_psf",
         frame: &frame,
         config: &synthetic_config(),
-        min_decided: 12,
+        min_decided: 15,
     }
     .check();
 }
@@ -109,7 +109,7 @@ fn pipeline_dynamic_range() {
         label: "pipeline_dynamic_range",
         frame: &frame,
         config: &synthetic_config(),
-        min_decided: 16,
+        min_decided: 15,
     }
     .check();
 }
@@ -131,7 +131,7 @@ fn pipeline_low_noise() {
         label: "pipeline_low_noise",
         frame: &frame,
         config: &synthetic_config(),
-        min_decided: 13,
+        min_decided: 15,
     }
     .check();
 }

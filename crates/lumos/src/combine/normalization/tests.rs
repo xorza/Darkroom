@@ -40,13 +40,13 @@ use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
 use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField};
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics;
 use crate::math::statistics::median_mad::MedianMad;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
+use common::Rng;
 
 /// Statistics with one `(median, mad)` per channel and nothing else stated.
 fn channel_stats(channels: &[(f32, f32)]) -> Admitted {
@@ -554,14 +554,14 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
 #[test]
 fn global_gains_are_recovered_from_a_star_field_and_one_blank_pixel_does_not_move_them() {
     let size = USize2::new(256, 256);
-    let mut rng = TestRng::new(0x9a17);
+    let mut rng = Rng::seeded(0x9a17);
     let stars: Vec<(Vec2, f32)> = (0..150)
         .map(|_| {
             let center = Vec2::new(
-                8.0 + rng.next_f32() * (size.width - 16) as f32,
-                8.0 + rng.next_f32() * (size.height - 16) as f32,
+                8.0 + rng.unit_f32() * (size.width - 16) as f32,
+                8.0 + rng.unit_f32() * (size.height - 16) as f32,
             );
-            (center, 0.02 + rng.next_f32() * 0.78)
+            (center, 0.02 + rng.unit_f32() * 0.78)
         })
         .collect();
     let sky = Sky {
@@ -683,12 +683,12 @@ fn equal_exposures_get_equal_gains() {
         norms[0].slots[0].gain / norms[1].slots[0].gain
     };
     for seed in 0..12 {
-        let mut rng = TestRng::new(1000 + seed);
+        let mut rng = Rng::seeded(1000 + seed);
         let stars: Vec<(Vec2, f32)> = (0..100)
             .map(|_| {
-                let mut at = || 8.0 + rng.next_f32() * 240.0;
+                let mut at = || 8.0 + rng.unit_f32() * 240.0;
                 let center = Vec2::new(at(), at());
-                (center, 0.02 + rng.next_f32() * 0.3)
+                (center, 0.02 + rng.unit_f32() * 0.3)
             })
             .collect();
         assert_close!(gain(&stars, seed), 1.0, 0.05, "seed {seed}");
@@ -836,13 +836,13 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
     let size = USize2::new(512, 600);
     let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let pixels = |frame: usize, channel: usize| -> Vec<f32> {
-        let mut rng = TestRng::new(frame as u64 * 3 + channel as u64);
+        let mut rng = Rng::seeded(frame as u64 * 3 + channel as u64);
         let gain = 1.0 + 0.25 * frame as f32;
         (0..size.pixel_count())
             .map(|idx| {
                 let level = 0.2 + 0.1 * channel as f32 + (idx % 512) as f32 / 5120.0;
                 let star = if idx % 97 == 0 { 0.4 } else { 0.0 };
-                (level + star) * gain + 0.01 * frame as f32 + 0.01 * (rng.next_f32() - 0.5)
+                (level + star) * gain + 0.01 * frame as f32 + 0.01 * (rng.unit_f32() - 0.5)
             })
             .collect()
     };
@@ -1106,14 +1106,14 @@ fn only_normalization_requires_common_coverage() {
 fn registered_global_normalization_uses_paired_signal_samples() {
     let size = USize2::new(128, 128);
     let desc = PlanarDesc::new((size.width, size.height), ChannelLayout::Mono);
-    let mut rng = TestRng::new(0x5ca1e);
+    let mut rng = Rng::seeded(0x5ca1e);
     let stars: Vec<(Vec2, f32)> = (0..60)
         .map(|_| {
             let center = Vec2::new(
-                8.0 + rng.next_f32() * (size.width - 16) as f32,
-                8.0 + rng.next_f32() * (size.height - 16) as f32,
+                8.0 + rng.unit_f32() * (size.width - 16) as f32,
+                8.0 + rng.unit_f32() * (size.height - 16) as f32,
             );
-            (center, 0.05 + rng.next_f32() * 0.7)
+            (center, 0.05 + rng.unit_f32() * 0.7)
         })
         .collect();
     let sky = Sky {

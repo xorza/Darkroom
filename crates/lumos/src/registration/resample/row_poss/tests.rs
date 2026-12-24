@@ -1,7 +1,6 @@
 use glam::{DVec2, IVec2};
 
-use crate::registration::distortion::sip::SipModel;
-use crate::registration::distortion::sip::sip_order::SipOrder;
+use crate::internals::synthetic::distortion::RadialField;
 use crate::registration::resample::row_poss::RowPoss;
 use crate::registration::resample::source_pos::SourcePos;
 use crate::registration::resample::{WarpExtent, WarpSizes};
@@ -19,24 +18,7 @@ fn a_row_is_what_apply_gives_pixel_by_pixel() {
     let source = USize2::new(300, 200);
     let center = DVec2::new(150.0, 100.0);
     let affine = Transform::similarity(DVec2::new(-12.5, 7.25), 0.03, 1.01);
-    let mut reference = Vec::new();
-    for y in (0..200).step_by(20) {
-        for x in (0..300).step_by(20) {
-            reference.push(DVec2::new(f64::from(x), f64::from(y)));
-        }
-    }
-    let target: Vec<DVec2> = reference
-        .iter()
-        .map(|&r| {
-            let d = r - center;
-            affine.apply(r + d * 1e-6 * d.length_squared())
-        })
-        .collect();
-    let sip = SipModel {
-        order: SipOrder::Three,
-        origin: center,
-    }
-    .fitted_under(&affine, &reference, &target);
+    let sip = RadialField::new(center, 1e-6).correction();
     let transforms = [
         WarpTransform::from(affine),
         WarpTransform::from(Transform::homography([
@@ -89,16 +71,7 @@ fn a_row_is_what_apply_gives_pixel_by_pixel() {
 fn a_correction_that_turns_back_samples_the_source_once() {
     let source = USize2::new(200, 200);
     let centre = DVec2::splat(100.0);
-    let grid: Vec<DVec2> = (0..=20)
-        .flat_map(|y| (0..=20).map(move |x| DVec2::new(f64::from(x), f64::from(y)) * 10.0))
-        .collect();
-    let bent = |p: DVec2| p - (p - centre) * 2e-6 * (p - centre).length_squared();
-    let target: Vec<DVec2> = grid.iter().map(|&p| bent(p)).collect();
-    let sip = SipModel {
-        order: SipOrder::Three,
-        origin: centre,
-    }
-    .fitted_under(&Transform::identity(), &grid, &target);
+    let sip = RadialField::new(centre, -2e-6).correction();
     let warp = WarpTransform::with_sip(Transform::identity(), sip).onto(IVec2::new(-700, 0));
     let sizes = WarpSizes {
         source,

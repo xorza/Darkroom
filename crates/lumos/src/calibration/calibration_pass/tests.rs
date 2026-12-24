@@ -9,7 +9,7 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::metadata::sample_domain::DomainMap;
 use crate::internals::cfa::make_cfa;
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 
 /// Each sample is `(L − B·g_b − o_b − D·g_d·k − o_d)/F`, rounded to f32 once: within half a unit
@@ -20,10 +20,10 @@ use common::USize2;
 #[test]
 fn a_light_is_its_f64_calibration_rounded_once() {
     let size = USize2::new(16, 8);
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     let mut plane = |base: f32, spread: f32| -> Vec<f32> {
         (0..size.pixel_count())
-            .map(|_| base + spread * rng.next_f32())
+            .map(|_| base + spread * rng.unit_f32())
             .collect()
     };
     let mut light_samples = plane(0.3, 0.5);
@@ -125,10 +125,10 @@ fn the_masters_share_is_their_noise_alone() {
     let size = USize2::new(512, 512);
     let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let share = |cfa: CfaType, dark_noise: [f32; 3], flat_noise: Option<f32>, pattern: f32| {
-        let mut rng = TestRng::new(8);
+        let mut rng = Rng::seeded(8);
         let (mut dark, mut flat, mut light) = (Vec::new(), Vec::new(), Vec::new());
         for idx in 0..size.pixel_count() {
-            let mut noise = |sigma: f32| sigma * rng.next_gaussian_f32();
+            let mut noise = |sigma: f32| sigma * rng.standard_normal() as f32;
             let offset = 0.01 + noise(pattern);
             let response = 1.0 + noise(5.0 * pattern);
             let off = if idx % 100 == 7 { 0.5 } else { 0.0 };

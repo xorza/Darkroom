@@ -555,153 +555,35 @@ fn evaluate_basis(uv: DVec2, terms: &[(usize, usize)], basis: &mut [f64]) {
 #[cfg(test)]
 pub(crate) mod internals {
     use super::*;
-    use crate::registration::transform::TransformType;
     use common::USize2;
 
-    /// A fit's u and v coefficients.
-    #[derive(Debug)]
-    struct Coefficients {
-        u: ArrayVec<f64, MAX_TERMS>,
-        v: ArrayVec<f64, MAX_TERMS>,
-    }
-
-    impl SipModel {
-        /// The correction this model fits under `transform` from `reference` onto `target`, every
-        /// pair weighed alike.
-        pub(crate) fn fitted_under(
-            self,
-            transform: &Transform,
-            reference: &[DVec2],
-            target: &[DVec2],
-        ) -> SipPolynomial {
-            let weights = vec![1.0; reference.len()];
-            let pairs = SipPairs {
-                reference,
-                target,
-                weights: &weights,
-            };
-            SipPolynomial::fit_under(transform, pairs, self).expect("a fixture's pairs fit")
-        }
-    }
-
-    impl SipSystem<'_> {
-        /// The u and v coefficients apart, on the reference-frame targets `J⁻¹·(t − T(r))` at
-        /// weights `w·|det J|`.
-        fn conformal(&self, transform: &Transform) -> Option<Coefficients> {
-            let k = self.order.term_count();
-            let n = self.pairs.reference.len();
-            let mut design = DMatrix::zeros(n, k);
-            let mut rhs = DMatrix::zeros(n, 2);
-            let mut basis = [0.0; MAX_TERMS];
-            for (row, ((&r, &t), &w)) in self
-                .pairs
-                .reference
-                .iter()
-                .zip(self.pairs.target)
-                .zip(self.pairs.weights)
-                .enumerate()
-            {
-                let jacobian = transform.jacobian(r);
-                let root = (w * jacobian.determinant().abs()).sqrt();
-                evaluate_basis(self.norm.normalize(r), self.order.terms(), &mut basis[..k]);
-                let target = self
-                    .norm
-                    .normalize_delta(jacobian.inverse() * (t - transform.apply(r)));
-                for (col, &value) in basis[..k].iter().enumerate() {
-                    design[(row, col)] = root * value;
-                }
-                rhs[(row, 0)] = root * target.x;
-                rhs[(row, 1)] = root * target.y;
-            }
-            let solution = Lstsq::new(design).solve(&rhs)?;
-            Some(Coefficients {
-                u: solution.column(0).iter().copied().collect(),
-                v: solution.column(1).iter().copied().collect(),
-            })
-        }
-
-        /// Both coefficient sets in one system: each pair's two rows are `√w·J` applied to the
-        /// correction's basis, against `√w·(t − T(r))`.
-        fn coupled(&self, transform: &Transform) -> Option<Coefficients> {
-            let k = self.order.term_count();
-            let n = self.pairs.reference.len();
-            let mut design = DMatrix::zeros(2 * n, 2 * k);
-            let mut rhs = DMatrix::zeros(2 * n, 1);
-            let mut basis = [0.0; MAX_TERMS];
-            for (i, ((&r, &t), &w)) in self
-                .pairs
-                .reference
-                .iter()
-                .zip(self.pairs.target)
-                .zip(self.pairs.weights)
-                .enumerate()
-            {
-                let root = w.sqrt();
-                evaluate_basis(self.norm.normalize(r), self.order.terms(), &mut basis[..k]);
-                let jacobian = transform.jacobian(r);
-                // Normalized correction is `scale` times smaller than in pixels: divide the
-                // residual by the scale instead of multiplying every column.
-                let residual = self.norm.normalize_delta(t - transform.apply(r));
-                for (col, &value) in basis[..k].iter().enumerate() {
-                    design[(2 * i, col)] = root * jacobian.x_axis.x * value;
-                    design[(2 * i, k + col)] = root * jacobian.y_axis.x * value;
-                    design[(2 * i + 1, col)] = root * jacobian.x_axis.y * value;
-                    design[(2 * i + 1, k + col)] = root * jacobian.y_axis.y * value;
-                }
-                rhs[(2 * i, 0)] = root * residual.x;
-                rhs[(2 * i + 1, 0)] = root * residual.y;
-            }
-            let solution = Lstsq::new(design).solve(&rhs)?;
-            Some(Coefficients {
-                u: (0..k).map(|i| solution[(i, 0)]).collect(),
-                v: (0..k).map(|i| solution[(k + i, 0)]).collect(),
-            })
-        }
-    }
-
     impl SipPolynomial {
-        /// The correction `sip` that `transform` warps the pairs best by: the weighted least
-        /// squares of `T(r) + J(r)·c(r) − t` in target pixels. Exact for an affine `T`, first order
-        /// for a homography. `None` when the pairs do not determine it.
-        ///
-        /// A conformal `T` has `JᵀJ = s²·I`, so the residual separates exactly into the reference
-        /// frame, `c − J⁻¹·(t − T(r))` at weight `w·s²`, and the u and v coefficients solve apart.
-        /// Any other `T` couples them through `J`.
-        pub(crate) fn fit_under(
-            transform: &Transform,
-            pairs: SipPairs<'_>,
-            sip: SipModel,
-        ) -> Option<Self> {
-            let system = SipSystem::new(pairs, sip);
-            let conformal = matches!(
-                transform.transform_type(),
-                TransformType::Translation | TransformType::Euclidean | TransformType::Similarity
-            );
-            let coefficients = if conformal {
-                system.conformal(transform)?
-            } else {
-                system.coupled(transform)?
-            };
-            Some(Self {
-                norm: system.norm,
-                order: system.order,
-                coeffs_u: coefficients.u,
-                coeffs_v: coefficients.v,
-            })
-        }
-
-        /// The corrected residual of each pair: `|T(r + c(r)) − t|`, in target pixels.
-        pub(crate) fn corrected_residuals(
-            &self,
-            ref_points: &[DVec2],
-            target_points: &[DVec2],
-            transform: &Transform,
-        ) -> Vec<f64> {
-            ref_points
-                .iter()
-                .zip(target_points)
-                .map(|(&r, &t)| (transform.apply(self.correct(r)) - t).length())
-                .collect()
+        /// The polynomial of `terms`, the coefficients in pixels of `uᵖ·vᵠ` by their `(p, q)`, about
+        /// `origin`.
+        pub(crate) fn of_terms(
+            origin: DVec2,
+            order: SipOrder,
+            terms: &[((usize, usize), DVec2)],
+        ) -> Self {
+            let held = order.terms();
+            for (term, _) in terms {
+                assert!(held.contains(term), "{order:?} holds no term {term:?}");
+            }
+            let coefficients = held.iter().map(|term| {
+                terms
+                    .iter()
+                    .find(|(stated, _)| stated == term)
+                    .map_or(DVec2::ZERO, |&(_, coefficient)| coefficient)
+            });
+            Self {
+                norm: PointNormalization::new(origin, 1.0),
+                order,
+                coeffs_u: coefficients
+                    .clone()
+                    .map(|coefficient| coefficient.x)
+                    .collect(),
+                coeffs_v: coefficients.map(|coefficient| coefficient.y).collect(),
+            }
         }
 
         /// The largest correction over a grid of `grid_spacing` across `size`, far edges included.

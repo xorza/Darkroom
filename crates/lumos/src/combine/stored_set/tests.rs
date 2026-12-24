@@ -38,12 +38,12 @@ use crate::ingest::frame_check::FrameCheck;
 use crate::ingest::set_facts::SetFacts;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::make_cfa;
-use crate::internals::test_rng::TestRng;
 use crate::memory::budget::Budget;
 use crate::memory::run_plan::RunPlan;
 use crate::memory::stage::{Stage, Units};
 use crate::progress::progress_callback::ProgressCallback;
 use crate::progress::progress_monitor::ProgressMonitor;
+use common::Rng;
 
 /// `frames` as an earlier stage stored them in RAM, the first the reference.
 fn of_stage(frames: Vec<StoredFrame>) -> Result<StoredSet, StackError> {
@@ -815,13 +815,13 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
             let label = format!("{channels} channels, {normalization:?}, {trails:?}");
             let desc = PlanarDesc::new((w, h), ChannelLayout::try_from(channels).unwrap());
             let make_frame = |f: usize| -> StackFrame {
-                let mut rng = TestRng::new(f as u64);
+                let mut rng = Rng::seeded(f as u64);
                 let planes = (0..channels).map(|channel| {
                     let mut px: Vec<f32> = (0..w * h)
                         .map(|_| {
                             0.2 + (f as f32) * 0.01
                                 + channel as f32 * 0.05
-                                + (rng.next_f32() - 0.5) * 0.02
+                                + (rng.unit_f32() - 0.5) * 0.02
                         })
                         .collect();
                     px[(f * 7 + channel) % (w * h)] = 0.95; // an outlier so rejection fires

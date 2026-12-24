@@ -14,7 +14,7 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::USize2;
 use glam::USizeVec2;
 
@@ -164,9 +164,9 @@ fn prepared_flat_is_bit_exact_for_bayer_and_xtrans_with_subtraction() {
 #[test]
 fn preparation_does_not_depend_on_the_thread_count() {
     let size = USize2::new(300, 260);
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     let pixels: Vec<f32> = (0..size.pixel_count())
-        .map(|_| 0.4 + 0.2 * rng.next_f32())
+        .map(|_| 0.4 + 0.2 * rng.unit_f32())
         .collect();
     for cfa_type in [
         CfaType::Mono,

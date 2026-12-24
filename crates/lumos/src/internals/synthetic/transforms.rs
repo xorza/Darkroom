@@ -1,8 +1,8 @@
 //! Random star fields for registration tests, and the noise, false detections and positions they
 //! are disturbed by.
 
-use crate::internals::test_rng::TestRng;
 use crate::star_detection::star::Star;
+use common::Rng;
 use glam::DVec2;
 
 /// Uniformly random stars over a square field, deterministic in `seed`.
@@ -41,11 +41,11 @@ impl StarScatter {
     }
 
     fn points(self, margin: f64) -> impl Iterator<Item = DVec2> {
-        let mut rng = TestRng::new(self.seed);
+        let mut rng = Rng::seeded(self.seed);
         let span = self.side - 2.0 * margin;
         (0..self.count).map(move |_| {
-            let x = margin + rng.next_f64() * span;
-            let y = margin + rng.next_f64() * span;
+            let x = margin + rng.unit_f64() * span;
+            let y = margin + rng.unit_f64() * span;
             DVec2::new(x, y)
         })
     }
@@ -64,13 +64,13 @@ pub(crate) fn poss_to_stars(poss: &[DVec2], fwhm: f32) -> Vec<Star> {
 }
 
 pub(crate) fn add_star_noise(stars: &[Star], noise_amplitude: f64, seed: u64) -> Vec<Star> {
-    let mut rng = TestRng::new(seed);
+    let mut rng = Rng::seeded(seed);
     stars
         .iter()
         .map(|s| {
             let noise = DVec2::new(
-                (rng.next_f64() * 2.0 - 1.0) * noise_amplitude,
-                (rng.next_f64() * 2.0 - 1.0) * noise_amplitude,
+                (rng.unit_f64() * 2.0 - 1.0) * noise_amplitude,
+                (rng.unit_f64() * 2.0 - 1.0) * noise_amplitude,
             );
             s.with_pos(s.pos + noise)
         })

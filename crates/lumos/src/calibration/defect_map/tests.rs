@@ -8,8 +8,8 @@ use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::internals::cfa::{XTRANS_PATTERN, cfa_from_plane, make_cfa};
-use crate::internals::test_rng::TestRng;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
+use common::Rng;
 use glam::USizeVec2;
 
 fn median_mad(mut samples: Vec<f32>) -> MedianMad {
@@ -840,7 +840,7 @@ fn the_lower_tail_constant_is_the_reciprocal_normal_percentile() {
 #[test]
 fn a_dense_warm_population_is_held_to_the_cap() {
     let size = USize2::new(64, 64);
-    let mut rng = TestRng::new(31);
+    let mut rng = Rng::seeded(31);
     let pixels: Vec<f32> = (0..size.pixel_count())
         .map(|idx| {
             let hot = if idx % 10 == 0 {
@@ -848,7 +848,7 @@ fn a_dense_warm_population_is_held_to_the_cap() {
             } else {
                 0.0
             };
-            0.01 + 0.001 * rng.next_gaussian_f32() + hot
+            0.01 + 0.001 * rng.standard_normal() as f32 + hot
         })
         .collect();
     let dark = make_cfa(size, pixels, CfaType::Mono);
@@ -1024,12 +1024,12 @@ fn dead_columns_and_blocks_are_found_whole() {
         CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
         CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
     ] {
-        let mut rng = TestRng::new(12);
+        let mut rng = Rng::seeded(12);
         let response = [0.6, 1.0, 0.8];
         let sound = Buffer2::from_fn(size, |at| {
             let [x, y] = [at.x, at.y].map(|coord| (coord as f32 - 95.5) / 95.5);
             let vignette = 0.5 - 0.15 * (x * x + y * y);
-            response[cfa.slot_at(at)] * vignette * (1.0 + 0.004 * rng.next_gaussian_f32())
+            response[cfa.slot_at(at)] * vignette * (1.0 + 0.004 * rng.standard_normal() as f32)
         });
         for &defect in &defects {
             let mut flat = sound.clone();

@@ -2,8 +2,8 @@ use super::*;
 use crate::bit_buffer2::BitBuffer2;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::mosaic::Mosaic;
-use crate::internals::test_rng::TestRng;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
+use common::Rng;
 use common::USize2;
 
 /// An RGGB mosaic of 128 × 128 with red at 1/8 + x/1024, green at 1/4 and blue at 3/8: each
@@ -95,9 +95,9 @@ fn a_mostly_masked_tile_takes_its_neighbours_sky() {
 fn a_noise_the_steps_hide_reads_the_floor() {
     let floor = QUANTIZATION_SIGMA_PER_STEP;
     let measured = |noise: f32, floor: f32| {
-        let mut rng = TestRng::new(3);
+        let mut rng = Rng::seeded(3);
         let pixels = Buffer2::from_fn((128, 128), |_| {
-            (100.0 + noise * rng.next_gaussian_f32()).round()
+            (100.0 + noise * rng.standard_normal() as f32).round()
         });
         ColorMesh::measure(MaskedPlane::from(&pixels), &CfaType::Mono, 64, floor)
             .at(0, USizeVec2::new(40, 70))
@@ -114,10 +114,10 @@ fn a_noise_the_steps_hide_reads_the_floor() {
 #[test]
 fn a_rows_noise_floor_is_its_least_noise() {
     for mirrored in [false, true] {
-        let mut rng = TestRng::new(3);
+        let mut rng = Rng::seeded(3);
         let pixels = Buffer2::from_fn((160, 96), |at| {
             let x = if mirrored { 159 - at.x } else { at.x };
-            (1.0 + (x + at.y) as f32 / 32.0) * rng.next_gaussian_f32()
+            (1.0 + (x + at.y) as f32 / 32.0) * rng.standard_normal() as f32
         });
         let mesh = ColorMesh::measure(MaskedPlane::from(&pixels), &CfaType::Mono, 32, 0.0);
         for y in 0..96 {

@@ -28,7 +28,6 @@ use crate::internals::cfa::make_cfa;
 use crate::internals::fits::{
     fits_bytes, fits_refusal, fits_transfer, load_cfa, load_linear, open_fits, rewritten_fits,
 };
-use crate::internals::test_rng::TestRng;
 use crate::io::decode_config::DecodeConfig;
 use crate::io::decoder::Peek;
 use crate::io::error::ScientificRefusal;
@@ -44,6 +43,7 @@ use crate::io::fits::fits_load_config::{
     FitsLoadConfig, UndeclaredCfa,
 };
 use crate::io::load_ctx::LoadCtx;
+use common::Rng;
 use common::USize2;
 
 fn load_ctx() -> LoadCtx {
@@ -750,9 +750,11 @@ fn a_header_only_image_extension_is_no_second_image() {
     reason = "every level lies many sigma above zero"
 )]
 fn noisy_u16(level: impl Fn(usize, usize) -> f32, sigma: f32) -> Vec<u8> {
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     let samples: Vec<u16> = (0..128 * 128)
-        .map(|idx| (level(idx % 128, idx / 128) + sigma * rng.next_gaussian_f32()).round() as u16)
+        .map(|idx| {
+            (level(idx % 128, idx / 128) + sigma * rng.standard_normal() as f32).round() as u16
+        })
         .collect();
     let image = Image::from_u16(vec![128, 128], &samples).unwrap();
     fits_bytes(image.view(), None)

@@ -75,7 +75,7 @@ mod tests {
     use glam::USizeVec2;
 
     use crate::bit_buffer2::BitBuffer2;
-    use crate::internals::test_rng::TestRng;
+    use common::Rng;
 
     /// `mask` dilated by the square of `radius`, clipped to the frame.
     fn grown(mask: &BitBuffer2, radius: usize) -> BitBuffer2 {
@@ -112,10 +112,10 @@ mod tests {
             (USize2::new(200, 90), 63, 0.0001),
             (USize2::new(3, 2), 8, 0.1),
         ] {
-            let mut rng = TestRng::new(5);
+            let mut rng = Rng::seeded(5);
             let mut clear = BitBuffer2::new_default(size);
             for idx in 0..size.pixel_count() {
-                clear.set(idx, rng.next_f32() < clear_share);
+                clear.set(idx, rng.unit_f32() < clear_share);
             }
             let mut mask = BitBuffer2::new_filled(size, true);
             for idx in 0..size.pixel_count() {

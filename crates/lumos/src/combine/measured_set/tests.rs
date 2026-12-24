@@ -27,7 +27,6 @@ use crate::image::metadata::bg_split::BgSplit;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
-use crate::internals::test_rng::TestRng;
 use crate::memory::stage::{Stage, Units};
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
@@ -36,6 +35,7 @@ use crate::stack_product::StackProduct;
 use crate::stack_product::coverage::Coverage;
 use crate::stack_product::quality_planes::QualityPlanes;
 use crate::stack_product::weight_plane::WeightKind;
+use common::Rng;
 
 /// A request with the default survivor minimum, no weights and no noise.
 fn request(combine: Combine, planes: QualityPlanes) -> CombineRequest<'static> {
@@ -781,10 +781,10 @@ fn a_clip_that_knows_structure_keeps_a_stars_own_light() {
     const SIDE: usize = 32;
     let desc = PlanarDesc::new((SIDE, SIDE), ChannelLayout::Mono);
     let stacked = |structure: f32| {
-        let mut rng = TestRng::new(0x5EE1);
+        let mut rng = Rng::seeded(0x5EE1);
         let frames = (0..30)
             .map(|frame| {
-                let fwhm = 3.0 + 0.3 * f64::from(rng.next_gaussian_f32());
+                let fwhm = 3.0 + 0.3 * rng.standard_normal();
                 let variance = (fwhm / 2.354_82) * (fwhm / 2.354_82);
                 let mut pixels: Vec<f32> = (0..SIDE * SIDE)
                     .map(|idx| {
@@ -843,12 +843,12 @@ fn a_trail_takes_its_faint_edges_with_it() {
         60.0 * profile(distance, 8.0)
     };
     let stacked = |light: &dyn Fn(usize, usize) -> f64, trails: Option<TrailGrowth>| {
-        let mut rng = TestRng::new(0x7A11);
+        let mut rng = Rng::seeded(0x7A11);
         let frames = (0..20)
             .map(|frame| {
                 let pixels = (0..WIDTH * HEIGHT)
                     .map(|idx| {
-                        let noise = 100.0 + rng.next_gaussian_f32();
+                        let noise = 100.0 + rng.standard_normal() as f32;
                         if frame == 7 {
                             noise + light(idx % WIDTH, idx / WIDTH) as f32
                         } else {

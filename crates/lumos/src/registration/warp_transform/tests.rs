@@ -18,30 +18,15 @@ fn warp_transform_new() {
 }
 
 /// A warp with SIP maps `p` to `T(p + c(p))`, bit for bit. The field `k·d·|d|²` about (50, 50) is a
-/// cubic, which an order-3 SIP represents exactly, so the fit recovers it to its solve's rounding,
-/// under 1e-9 px on 100 points, even at the corner outside the fitted grid, where `d` = (−50, −50)
-/// and the correction is `1e-4·(−50)·5000` = −25 px on each axis.
+/// cubic, which an order-3 SIP holds exactly: at the corner `d` = (−50, −50) and the correction is
+/// `1e-4·(−50)·5000` = −25 px on each axis.
 #[test]
 fn warp_transform_with_sip() {
-    use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};
-    use crate::registration::distortion::sip::SipModel;
-    use crate::registration::distortion::sip::sip_order::SipOrder;
+    use crate::internals::synthetic::distortion::RadialField;
 
     let transform = Transform::similarity(DVec2::new(3.0, -2.0), 0.02, 1.01);
-    let field = RadialField {
-        transform,
-        ..RadialField::new(DVec2::new(50.0, 50.0), 1e-4)
-    };
-    let RadialPairs { reference, target } = field.pairs(Grid {
-        start: 5,
-        step: 10,
-        extent: 95,
-    });
-    let sip = SipModel {
-        order: SipOrder::Three,
-        origin: field.centre,
-    }
-    .fitted_under(&transform, &reference, &target);
+    let field = RadialField::new(DVec2::new(50.0, 50.0), 1e-4);
+    let sip = field.correction();
 
     let wt = WarpTransform::with_sip(transform, sip.clone());
     assert!(wt.sip().is_some());

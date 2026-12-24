@@ -1,6 +1,6 @@
 use super::*;
-use crate::internals::test_rng::TestRng;
 use crate::math::statistics::CHI2_99_2DOF;
+use common::Rng;
 use std::num::NonZeroUsize;
 
 /// One estimation of `known`'s model: exact points under `known`, the listed indices moved far
@@ -383,16 +383,16 @@ fn local_optimization_grows_the_consensus() {
 /// order and the quarter holds only scattered pairs.
 #[test]
 fn confidence_weighted_sampling_finds_the_trusted_pairs_first() {
-    let mut rng = TestRng::new(7);
+    let mut rng = Rng::seeded(7);
     let truth = Transform::similarity(DVec2::new(12.0, -8.0), 0.03, 1.002);
     let mut ref_points = Vec::new();
     let mut target_points = Vec::new();
     for _ in 0..80 {
-        ref_points.push(DVec2::new(rng.next_f64() * 2000.0, rng.next_f64() * 2000.0));
-        target_points.push(DVec2::new(rng.next_f64() * 2000.0, rng.next_f64() * 2000.0));
+        ref_points.push(DVec2::new(rng.unit_f64() * 2000.0, rng.unit_f64() * 2000.0));
+        target_points.push(DVec2::new(rng.unit_f64() * 2000.0, rng.unit_f64() * 2000.0));
     }
     for _ in 0..20 {
-        let p = DVec2::new(rng.next_f64() * 2000.0, rng.next_f64() * 2000.0);
+        let p = DVec2::new(rng.unit_f64() * 2000.0, rng.unit_f64() * 2000.0);
         ref_points.push(p);
         target_points.push(truth.apply(p));
     }

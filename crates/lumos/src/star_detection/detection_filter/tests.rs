@@ -5,7 +5,6 @@ use crate::bg_mesh::mesh_spline::MeshSpline;
 use crate::bg_mesh::mesh_surface::MeshSurface;
 use crate::bg_mesh::mesh_workspace::{MedianFilter, MeshParams};
 use crate::bg_mesh::tile_stats::TileComponent;
-use crate::internals::test_rng::TestRng;
 use crate::scratch_pool::ScratchPool;
 use crate::star_detection::convolution::filter_kernels::FilterKernels;
 use crate::star_detection::convolution::filter_kernels::MatchedFilter;
@@ -13,12 +12,13 @@ use crate::star_detection::convolution::internals::matched_filter_fresh;
 use crate::star_detection::detection_filter::Prefilter;
 use crate::star_detection::detection_filter::{DetectionFilter, FilterSource};
 use crate::star_detection::median_filter::internals::apply_3x3;
+use common::Rng;
 
 /// A plane of noise around a slope, its sky the mesh of 16-px tiles measures on it.
 fn frame(size: USize2, seed: u64) -> (Buffer2<f32>, MeshSurface) {
-    let mut rng = TestRng::new(seed);
+    let mut rng = Rng::seeded(seed);
     let pixels = Buffer2::from_fn(size, |at| {
-        0.2 + 0.003 * at.x as f32 + 0.002 * at.y as f32 + 0.05 * rng.next_f32()
+        0.2 + 0.003 * at.x as f32 + 0.002 * at.y as f32 + 0.05 * rng.unit_f32()
     });
     let mesh = BgMesh::computed(
         &pixels,

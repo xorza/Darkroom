@@ -4,13 +4,13 @@ use glam::DVec2;
 use rayon::prelude::*;
 
 use crate::internals::synthetic::transforms::StarScatter;
-use crate::internals::test_rng::TestRng;
 use crate::registration::estimate::Pairs;
 use crate::registration::final_fit::fit_catalogs::{CAUCHY_TUNING, FitCatalogs};
 use crate::registration::final_fit::weighted_pairs::WeightedPairs;
 use crate::registration::final_fit::{FinalFit, FitModel};
 use crate::registration::transform::{Transform, TransformType};
 use crate::star_detection::star::Star;
+use common::Rng;
 
 fn rotation_about_centre(angle_deg: f64, offset: DVec2) -> Transform {
     Transform::translation(offset).compose(&Transform::rotation_around(
@@ -214,13 +214,9 @@ fn the_fit_reaches_the_cramer_rao_bound() {
 
     let fits: Vec<[f64; 4]> = par::into_iter(0..DRAWS)
         .map(|seed| {
-            let mut rng = TestRng::new(1000 + seed);
+            let mut rng = Rng::seeded(1000 + seed);
             let mut noisy = |p: DVec2, sigma: f64| {
-                p + sigma
-                    * DVec2::new(
-                        f64::from(rng.next_gaussian_f32()),
-                        f64::from(rng.next_gaussian_f32()),
-                    )
+                p + sigma * DVec2::new(rng.standard_normal(), rng.standard_normal())
             };
             let reference: Vec<Star> = poss
                 .iter()
@@ -279,14 +275,10 @@ fn the_homography_minimizes_the_reprojection_error() {
         seed: 5,
     }
     .poss();
-    let mut rng = TestRng::new(77);
+    let mut rng = Rng::seeded(77);
     let mut pairs = WeightedPairs::default();
     for &r in &reference {
-        let noise = 0.3
-            * DVec2::new(
-                f64::from(rng.next_gaussian_f32()),
-                f64::from(rng.next_gaussian_f32()),
-            );
+        let noise = 0.3 * DVec2::new(rng.standard_normal(), rng.standard_normal());
         pairs.push(r, truth.apply(r) + noise, 1.0);
     }
     let chi2 = |transform: &Transform| {
@@ -329,25 +321,23 @@ fn the_homography_minimizes_the_reprojection_error() {
 /// multiplied every variance by about 1.2 and gated out 12 of them; the excess variance keeps all
 /// 40, and the gate at χ²₀.₉₉₉(2) all 200, its tail 0.2 of a pair. The faint
 /// stars barely feel a floor a tenth of their σ, so the median that sets the excess is theirs and
-/// the excess is loose; with all 200 bright the floor dominates, and the excess reads 0.03² =
-/// 9e-4 px² to within the scatter of a median of 200 pairs, under 15%.
+/// the excess is loose; with every star bright the floor dominates, and the excess reads 0.03² =
+/// 9e-4 px². The squared residuals of `n` pairs, each of variance `σ²` = 2·0.01² + 0.03² = 1.1e-3 an
+/// axis, are exponential, their median over 2·ln 2 scattering by `σ²/(ln 2·√n)`: over 3200 pairs
+/// 3.1% of the floor, and the bound is four of them.
 #[test]
 fn a_floor_the_position_sigma_misses_keeps_the_bright_stars() {
-    let reference = StarScatter {
-        count: 200,
-        side: 2000.0,
-        seed: 7,
-    }
-    .poss();
     let truth = rotation_about_centre(0.5, DVec2::new(12.0, -7.0));
-    let fit = |bright: usize| {
-        let mut rng = TestRng::new(11);
-        let mut noise = |sigma: f64| {
-            DVec2::new(
-                f64::from(rng.next_gaussian_f32()) * sigma,
-                f64::from(rng.next_gaussian_f32()) * sigma,
-            )
-        };
+    let fit = |count: usize, bright: usize| {
+        let reference = StarScatter {
+            count,
+            side: 2000.0,
+            seed: 7,
+        }
+        .poss();
+        let mut rng = Rng::seeded(11);
+        let mut noise =
+            |sigma: f64| DVec2::new(rng.standard_normal() * sigma, rng.standard_normal() * sigma);
         let (mut reference_stars, mut target_stars) = (Vec::new(), Vec::new());
         for (idx, &pos) in reference.iter().enumerate() {
             let sigma = if idx < bright { 0.01 } else { 0.1 };
@@ -368,7 +358,7 @@ fn a_floor_the_position_sigma_misses_keeps_the_bright_stars() {
             )
             .unwrap()
     };
-    let mixed = fit(40);
+    let mixed = fit(200, 40);
     let kept_bright = mixed
         .result
         .matches()
@@ -377,9 +367,9 @@ fn a_floor_the_position_sigma_misses_keeps_the_bright_stars() {
         .count();
     assert_eq!((kept_bright, mixed.result.matches().len()), (40, 200));
     assert!(mixed.excess_variance > 0.0);
-    let bright = fit(200);
+    let bright = fit(3200, 3200);
     assert!(
-        (bright.excess_variance / 9e-4 - 1.0).abs() < 0.15,
+        (bright.excess_variance / 9e-4 - 1.0).abs() < 0.125,
         "{}",
         bright.excess_variance
     );

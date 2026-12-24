@@ -1,19 +1,11 @@
 //! The inputs the benches measure on: drawn from fixed seeds, so two runs time the same work.
 
-use common::Libm;
-use std::f32::consts::TAU;
-
 use common::Rng;
 
-/// `len` draws of a unit normal, by Box–Muller.
+/// `len` draws of a unit normal.
 pub(crate) fn gaussian(len: usize, seed: u64) -> Vec<f32> {
     let mut rng = Rng::seeded(seed);
-    (0..len)
-        .map(|_| {
-            let (u, v) = (1.0 - rng.unit_f32(), rng.unit_f32());
-            (-2.0 * u.libm_ln()).sqrt() * (TAU * v).libm_cos()
-        })
-        .collect()
+    (0..len).map(|_| rng.standard_normal() as f32).collect()
 }
 
 /// `len` samples of sky: 0.1 with white noise of σ 0.01, and one in fifty a star up to 1 above it.

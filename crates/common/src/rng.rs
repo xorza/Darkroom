@@ -97,6 +97,22 @@ impl Rng {
     }
 }
 
+#[cfg(feature = "internals")]
+pub(crate) mod internals {
+    use std::f64::consts::TAU;
+
+    use crate::libm_ext::Libm as _;
+    use crate::rng::Rng;
+
+    impl Rng {
+        /// A draw of a unit normal, by Box-Muller from two draws of [`Self::unit_f64`].
+        pub fn standard_normal(&mut self) -> f64 {
+            let (u, v) = (1.0 - self.unit_f64(), self.unit_f64());
+            (-2.0 * u.libm_ln()).sqrt() * (TAU * v).libm_cos()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::rng::Rng;
@@ -170,6 +186,49 @@ mod tests {
         assert_eq!(rng.index(9..10), 9);
         assert_ne!(Rng::seeded(1).next_u64(), Rng::seeded(2).next_u64());
         assert_ne!(Rng::from_entropy(), Rng::from_entropy());
+    }
+
+    /// The draws are Box-Muller's of the stream's unit values, computed apart; and over 100 000 of
+    /// them the mean and the variance are 0 and 1 to four standard errors, `4/√n` = 0.013 and
+    /// `4·√(2/n)` = 0.018.
+    #[test]
+    fn a_standard_normal_is_one() {
+        let mut rng = Rng::seeded(0);
+        for expected in [-0.018_964_990_606, -0.403_721_097_051, 1.625_110_001_276] {
+            let drawn = rng.standard_normal();
+            assert!((drawn - expected).abs() < 1e-12, "{drawn}");
+        }
+        let count = 100_000;
+        let mut rng = Rng::seeded(1);
+        let draws: Vec<f64> = (0..count).map(|_| rng.standard_normal()).collect();
+        let mean = draws.iter().sum::<f64>() / f64::from(count);
+        let variance =
+            draws.iter().map(|draw| (draw - mean).powi(2)).sum::<f64>() / f64::from(count);
+        assert!(mean.abs() < 0.013, "{mean}");
+        assert!((variance - 1.0).abs() < 0.018, "{variance}");
+    }
+
+    /// Streams of neighbouring seeds are independent: the median of ten normals, one of each
+    /// stream, has the variance order statistics give it, 0.1383, to four standard errors over
+    /// 30 000 medians, `4·√(2/30 000)` = 3.3 % of it. Streams that move together leave less.
+    #[test]
+    fn streams_of_neighbouring_seeds_are_independent() {
+        let mut streams: [Rng; 10] = std::array::from_fn(|idx| Rng::seeded(7 + idx as u64 * 7919));
+        let count = 30_000;
+        let medians: Vec<f64> = (0..count)
+            .map(|_| {
+                let mut draws = streams.each_mut().map(Rng::standard_normal);
+                draws.sort_unstable_by(f64::total_cmp);
+                f64::midpoint(draws[4], draws[5])
+            })
+            .collect();
+        let mean = medians.iter().sum::<f64>() / f64::from(count);
+        let variance = medians.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / f64::from(count);
+        assert!(
+            (10.0 * variance - 1.383).abs() < 0.045,
+            "{}",
+            10.0 * variance
+        );
     }
 
     #[test]

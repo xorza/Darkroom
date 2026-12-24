@@ -14,8 +14,8 @@ use crate::image::linear_image::LinearImage;
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::noise::{DarkCurrent, ReadNoise, apply_shot_noise};
 use crate::internals::synthetic::scene::Scene;
-use crate::internals::test_rng::TestRng;
 use crate::registration::transform::Transform;
+use common::Rng;
 
 /// Geometry + exposure parameters for one frame.
 #[derive(Debug, Clone)]
@@ -92,7 +92,7 @@ pub(crate) fn render(scene: &Scene, camera: &Camera, obs: &Observation) -> SimFr
     }
 
     let mut raw = clean.pixels().to_vec();
-    let mut rng = TestRng::new(obs.seed);
+    let mut rng = Rng::seeded(obs.seed);
 
     // A noiseless sensor skips every stochastic layer.
     if !camera.noiseless {

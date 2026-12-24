@@ -1,7 +1,6 @@
 use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};
 use crate::registration::distortion::sip::*;
 use crate::registration::transform::Transform;
-use crate::registration::warp_transform::WarpTransform;
 
 /// How far an exact fit may miss. Hartley-normalized monomials of a 1000 px grid keep the design's
 /// condition number in the thousands, and corrections up to 35 px round at 8e-15 px, so the fit is
@@ -18,15 +17,26 @@ fn rms(residuals: &[f64]) -> f64 {
     (residuals.iter().map(|r| r * r).sum::<f64>() / residuals.len() as f64).sqrt()
 }
 
-/// An order-`order` fit of `field` sampled on `grid`, under its own transform and centre, every
-/// pair weighed alike.
+/// The warp of `model` under `sip` fitted to `pairs`, each weighed alike.
+fn fit_alike(model: LinearModel, pairs: &RadialPairs, sip: SipModel) -> SipFit {
+    let RadialPairs { reference, target } = pairs;
+    let weights = vec![1.0; reference.len()];
+    let pairs = SipPairs {
+        reference,
+        target,
+        weights: &weights,
+    };
+    SipPolynomial::fit_with(model, pairs, sip).expect("a fixture's pairs fit")
+}
+
+/// The correction of an order-`order` fit of `field` sampled on `grid`, about its own centre and
+/// under a translation.
 fn fit_field(field: &RadialField, grid: Grid, order: SipOrder) -> SipPolynomial {
-    let RadialPairs { reference, target } = field.pairs(grid);
-    SipModel {
+    let sip = SipModel {
         order,
         origin: field.centre,
-    }
-    .fitted_under(&field.transform, &reference, &target)
+    };
+    fit_alike(LinearModel::Translation, &field.pairs(grid), sip).sip
 }
 
 mod basis;

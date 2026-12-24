@@ -22,7 +22,6 @@ pub(crate) mod real_data;
 #[cfg(test)]
 pub(crate) mod simd_check;
 pub(crate) mod synthetic;
-pub(crate) mod test_rng;
 #[cfg(test)]
 pub(crate) mod visual;
 

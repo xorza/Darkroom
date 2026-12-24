@@ -194,9 +194,9 @@ mod tests {
 
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::mosaic::Mosaic;
-    use crate::internals::test_rng::TestRng;
     use crate::math::statistics::subsample::MAX_STATISTIC_SAMPLES;
     use crate::noise::mosaic_sampling::{MosaicSampling, sigma};
+    use common::Rng;
     use common::USize2;
 
     /// One difference tells no spread.
@@ -218,10 +218,10 @@ mod tests {
         let size = USize2::new(512, 512);
         let rggb = Mosaic::Bayer(BayerPattern::Rggb);
         let sigmas = [0.01f32, 0.02, 0.03];
-        let mut rng = TestRng::new(9);
+        let mut rng = Rng::seeded(9);
         let mosaic = Buffer2::from_fn((512, 512), |at| {
             let color = rggb.slot_at(at);
-            0.2 + 0.3 * (at.x as f32 / 512.0) + sigmas[color] * rng.next_gaussian_f32()
+            0.2 + 0.3 * (at.x as f32 / 512.0) + sigmas[color] * rng.standard_normal() as f32
         });
         for per_color in [MAX_STATISTIC_SAMPLES, 43_690] {
             let sampling = MosaicSampling {

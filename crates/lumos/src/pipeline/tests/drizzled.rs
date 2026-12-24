@@ -10,9 +10,9 @@ use crate::internals::images::mono_image;
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::observe::{Observation, render};
 use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
-use crate::internals::test_rng::TestRng;
 use crate::stack_product::StackProduct;
 use crate::stack_product::quality_planes::QualityPlanes;
+use common::Rng;
 
 use super::*;
 
@@ -310,8 +310,8 @@ fn an_invalid_drizzle_is_refused_before_the_lights() {
 fn stars_of_one_color_keep_their_flux() {
     let scratch = TempDir::new("lumos_drizzled_red");
     let lights = MosaicLights::new(2.5);
-    let mut rng = TestRng::new(9);
-    let mut dither = || rng.next_f64() * 4.0 - 2.0;
+    let mut rng = Rng::seeded(9);
+    let mut dither = || rng.unit_f64() * 4.0 - 2.0;
     let dithers: Vec<DVec2> = (0..30).map(|_| DVec2::new(dither(), dither())).collect();
     let exposures: Vec<Vec<f32>> = dithers
         .iter()

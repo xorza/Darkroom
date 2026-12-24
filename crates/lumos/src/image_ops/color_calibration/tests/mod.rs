@@ -9,7 +9,7 @@ use crate::image_ops::color_calibration::scnr::*;
 use crate::image_ops::error::OpError;
 use crate::internals::assertions::{assert_close, assert_close_slice};
 use crate::internals::images::{mono_image, rgb_image};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use common::{Libm, USize2};
 
 /// Gains of (2, 1, 1.5) are kept as (1, 0.5, 0.75), over their greatest, so (0.1, 0.2, 0.2) comes
@@ -94,7 +94,7 @@ fn neutralize_equalizes_backgrounds_and_makes_image_neutral() {
 fn a_nebula_leaves_the_sky_its_color() {
     const SIGMA: f32 = 0.001;
     let size = USize2::new(900, 600);
-    let mut rng = TestRng::new(5);
+    let mut rng = Rng::seeded(5);
     for (peaks, bound) in [([10.0f64, 1.0, 2.0], 0.15), ([0.0; 3], 0.05)] {
         let planes = peaks.map(|peak| {
             (0..size.pixel_count())
@@ -102,7 +102,7 @@ fn a_nebula_leaves_the_sky_its_color() {
                     let dx = (idx % size.width) as f64 - 450.0;
                     let dy = (idx / size.width) as f64 - 300.0;
                     let nebula = peak * (-(dx * dx + dy * dy) / (2.0 * 135.0 * 135.0)).libm_exp();
-                    0.05 + SIGMA * (nebula as f32 + rng.next_gaussian_f32())
+                    0.05 + SIGMA * (nebula as f32 + rng.standard_normal() as f32)
                 })
                 .collect::<Vec<f32>>()
         });

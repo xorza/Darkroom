@@ -12,7 +12,7 @@ use crate::internals::cfa::make_cfa;
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::observe::{Observation, render};
 use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
-use crate::internals::test_rng::TestRng;
+use common::Rng;
 use glam::DVec2;
 
 const SIZE: USize2 = USize2::new(160, 160);
@@ -40,8 +40,8 @@ impl Lights {
             },
             BgField::Uniform { level: SKY },
         );
-        let mut rng = TestRng::new(9);
-        let mut dither = || rng.next_f64() * 4.0 - 2.0;
+        let mut rng = Rng::seeded(9);
+        let mut dither = || rng.unit_f64() * 4.0 - 2.0;
         let transforms: Vec<Transform> = (0..FRAMES)
             .map(|_| Transform::translation(DVec2::new(dither(), dither())))
             .collect();

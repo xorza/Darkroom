@@ -208,12 +208,15 @@ impl ModelSearch<'_> {
     }
 
     /// RANSAC's estimate of `model`'s transform, then the final fit of `model` over the full
-    /// catalogs. A SIP correction starts from the plain homography where one fits, and is raised to
-    /// its order one at a time.
+    /// catalogs. A SIP correction starts from the plain homography where the matches give one, and
+    /// is raised to its order one at a time.
     pub(super) fn estimate_and_refine(&self, model: FitModel) -> Result<FinalFit, ModelFailure> {
         let mut seed = WarpTransform::from(self.hypothesis(model.transform_type())?);
         if let FitModel::WithSip(linear, sip) = model {
-            if let Ok(fit) = self.estimate_and_refine(FitModel::Plain(TransformType::Homography)) {
+            if self.pairs.reference.len() >= TransformType::Homography.min_points()
+                && let Ok(fit) =
+                    self.estimate_and_refine(FitModel::Plain(TransformType::Homography))
+            {
                 seed = fit.result.into_warp();
             }
             for order in sip.order.up_to().filter(|&order| order < sip.order) {
