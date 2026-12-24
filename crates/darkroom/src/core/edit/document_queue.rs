@@ -84,7 +84,7 @@ impl DocumentQueue {
         self.requests.push(DocumentRequest::Compound(intent));
     }
 
-    /// Queue `plan`, whole or not at all, with `graph` made the active graph.
+    /// Queue `plan`, whole or not at all, raised in the pane of `graph`.
     pub(crate) fn push_plan(&mut self, graph: GraphId, plan: Plan) {
         self.requests.push(DocumentRequest::Plan { graph, plan });
     }

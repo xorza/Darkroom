@@ -60,6 +60,7 @@ pub(crate) enum DocumentRepair {
         compound: CompoundId,
         path: InstancePath,
     },
+    /// The active graph `graph` had no open tab, and another took its place.
     ActiveReset {
         graph: GraphId,
     },
@@ -149,7 +150,7 @@ impl Display for DocumentRepair {
                 )
             }
             Self::ActiveReset { graph } => {
-                write!(f, "made the main graph active: {graph:?} names no graph")
+                write!(f, "made another graph active: no open tab shows {graph:?}")
             }
             Self::ActivePreviewCleared { program_id } => {
                 write!(

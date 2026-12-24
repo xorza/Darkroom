@@ -260,8 +260,8 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
 
 /// The load repairs the view and the layout around the graph, in order, and reports each repair:
 /// a bad viewport resets, a placement for no node goes, a non-finite position and a missing
-/// placement go to the origin, an active graph the set lacks makes the main graph active, and a
-/// viewer on a node that is no preview node closes. A selected node that lacked a placement
+/// placement go to the origin, a viewer on a node that is no preview node closes, and an active
+/// graph the set lacks makes the main graph active. A selected node that lacked a placement
 /// stays selected, as it is placed first.
 #[test]
 fn reconcile_repairs_the_view_and_the_layout() {
@@ -305,8 +305,8 @@ fn reconcile_repairs_the_view_and_the_layout() {
         })
         .into_iter()
         .chain([
-            DocumentRepair::ActiveReset { graph: active },
             DocumentRepair::TabClosed { tab: viewer },
+            DocumentRepair::ActiveReset { graph: active },
         ])
         .collect::<Vec<_>>()
     );
@@ -624,6 +624,20 @@ fn entering_a_compound_opens_its_one_tab_through_its_instance() {
         document.sides[&id].through, None,
         "entered from no instance"
     );
+
+    // Entered from the sidebar, as by a press in the inspector, a graph opens beside the main one.
+    let inspector = TabRef::Inspector(InspectTarget::Selection);
+    document.show_tab(inspector);
+    let group = |document: &Document, tab| document.layout.find_tab(tab).unwrap().group;
+    let sidebar = group(&document, inspector);
+    document.apply_view(DockOperation::FocusGroup { group: sidebar });
+    document.enter(other, None);
+    let entered = GraphId::Compound(other);
+    let graphs = group(&document, TabRef::Graph(GraphId::Main));
+    assert_ne!(graphs, sidebar);
+    assert_eq!(group(&document, TabRef::Graph(entered)), graphs);
+    assert_eq!(document.layout.focused(), graphs);
+    assert_eq!(document.active, entered);
     document.validate().unwrap();
 }
 
@@ -673,7 +687,9 @@ fn an_undo_brings_its_graph_forward_or_names_it() {
     }
 }
 
-/// Picking a graph's tab makes that graph active; a tab that shows no graph leaves it as it was.
+/// Picking a graph's tab makes that graph active; a tab that shows no graph leaves it as it was,
+/// and one that comes to the front as the active graph's closes hands on to a graph on screen, else
+/// to the main one. A graph with no tab is never made active.
 #[test]
 fn the_active_graph_follows_the_focused_panes_tab() {
     let mut fixture = DocumentFixture::default();
@@ -699,6 +715,16 @@ fn the_active_graph_follows_the_focused_panes_tab() {
         tab: TabRef::Graph(GraphId::Main),
     });
     assert_eq!(document.active, GraphId::Main);
+
+    // Tabs in order: Main, the compound, Preferences, which takes the closed tab's place.
+    document.apply_view(DockOperation::ActivateTab { tab: pane });
+    assert_eq!(document.active, GraphId::Compound(id));
+    document.apply_view(DockOperation::CloseTab { tab: pane });
+    let shown: Vec<TabRef> = document.layout.active_tabs().collect();
+    assert_eq!(shown, [TabRef::Preferences]);
+    assert_eq!(document.active, GraphId::Main);
+    document.activate(GraphId::Compound(id));
+    assert_eq!(document.active, GraphId::Main, "no tab shows the compound");
 }
 
 /// The unused compounds are those no node places, then those only they place: `outer` places

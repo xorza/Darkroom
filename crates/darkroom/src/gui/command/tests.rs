@@ -248,7 +248,7 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
     insert_compound(&mut fixture.document, held, compound);
     let graph = GraphId::Compound(held);
     let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
-    h.session.open.document_mut().active = graph;
+    h.session.open.document_mut().activate(graph);
     // Not in a document a save takes, as no wire runs through it: what a command offers reads the
     // selection alone.
     let lone_tie = Tie {
@@ -340,7 +340,7 @@ fn a_boundary_node_alone_is_not_offered_to_copy() {
         let graph = GraphId::Compound(held);
         let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
         let document = h.session.open.document_mut();
-        document.active = graph;
+        document.activate(graph);
         document.sides.get_mut(&held).unwrap().view.selected = [ItemId::Node(inputs)].into();
         for command in [
             Command::Cut,

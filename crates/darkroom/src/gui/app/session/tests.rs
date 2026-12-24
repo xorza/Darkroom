@@ -515,7 +515,7 @@ fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
         [ItemId::Node(shared)].into_iter().collect()
     );
     assert!(document.view(right).selected.is_empty());
-    assert_eq!(document.active, left);
+    assert_eq!(document.active(), left);
 }
 
 /// One Esc acts once across the panes in view: with nothing in flight it clears the active graph's
@@ -555,7 +555,7 @@ fn an_esc_acts_in_one_pane() {
         test.drain();
         assert_eq!(place(&test), start);
         let document = test.session.open.document();
-        assert_eq!(document.active, left);
+        assert_eq!(document.active(), left);
         [left, right].map(|graph| document.view(graph).selected.len())
     };
     assert_eq!(esc(false), [0, 1]);

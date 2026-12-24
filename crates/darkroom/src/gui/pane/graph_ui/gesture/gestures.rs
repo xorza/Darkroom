@@ -167,7 +167,7 @@ impl Gestures {
     ) -> CanvasInput {
         let cancel = ui.key_pressed(Key::Escape);
         let plain = ui.shortcut_pressed(Key::Escape);
-        let active = graph_ctx.graph() == graph_ctx.document().active;
+        let active = graph_ctx.graph() == graph_ctx.document().active();
         let escape = match scope {
             EscapeScope::Gestures if cancel && self.in_flight() => Escape::Cancels,
             EscapeScope::Selection if plain && active => Escape::Deselects,

@@ -13,7 +13,7 @@
 
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::open_document::OpenDocument;
+use crate::core::open_document::{EditSource, OpenDocument};
 use crate::gui::command::{Availability, Command};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -112,7 +112,7 @@ impl Session {
         library: &Library,
         requests: &mut Requests,
     ) {
-        requests.land(self.open.apply_edits(edits, library));
+        requests.land(self.open.commit(edits, library, EditSource::App));
     }
 
     /// Take back the last edit. The graph it changed comes to the front, and the status bar names

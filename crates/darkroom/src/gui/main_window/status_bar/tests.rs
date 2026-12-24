@@ -1,11 +1,13 @@
-use glam::UVec2;
+use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
 use palantir::Harness;
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;
+use crate::core::document::viewport::Viewport;
 use crate::core::status_log::StatusMessage;
 use crate::gui::app::session::internals::SessionHarness;
+use crate::gui::pane::graph_ui::wid;
 use scenarium::ProgramId;
 
 /// The memory clause leads with the process, then what the cache holds; no footprint leaves no
@@ -214,7 +216,7 @@ fn the_run_lines_link_brings_the_main_graph_forward() {
     h.run_state.complete(missing(false));
     h.prime(2);
     let document = h.session.open.document();
-    assert_eq!(document.active, GraphId::Compound(id));
+    assert_eq!(document.active(), GraphId::Compound(id));
     let shown = |h: &SessionHarness, graph| {
         let layout = &h.session.open.document().layout;
         layout.active_tabs().any(|tab| tab == TabRef::Graph(graph))
@@ -242,7 +244,7 @@ fn the_run_lines_link_brings_the_main_graph_forward() {
     );
     assert!(shown(&h, GraphId::Main));
     let document = h.session.open.document();
-    assert_eq!(document.active, GraphId::Main);
+    assert_eq!(document.active(), GraphId::Main);
     assert_eq!(
         document.main_view.selected,
         BTreeSet::from([ItemId::Node(cause)])
@@ -330,7 +332,7 @@ fn the_run_lines_link_selects_and_frames_the_cause() {
 }
 
 /// A cause inside a compound is shown in that compound's pane: the link enters it through the
-/// instance the cause ran in, selects the cause there and frames that pane.
+/// instance the cause ran in, selects the cause there and frames that pane on it.
 #[test]
 fn the_run_lines_link_enters_the_compound_of_its_cause() {
     use scenarium::{
@@ -380,10 +382,29 @@ fn the_run_lines_link_enters_the_compound_of_its_cause() {
     );
     h.drain();
     let document = h.session.open.document();
-    assert_eq!(document.active, graph);
+    assert_eq!(document.active(), graph);
     assert_eq!(document.sides[&id].through, Some(path));
     assert_eq!(
         document.view(graph).selected,
         BTreeSet::from([ItemId::Node(inside)])
+    );
+
+    // The pane was not on screen, so the ask waits for its size and its nodes'.
+    h.session
+        .ask_pane(graph, PaneAsk::Frame(Framing::Selection));
+    for _ in 0..3 {
+        h.frame();
+        h.drain();
+    }
+    let pane = h.ui.rect(canvas::outer_wid(graph)).unwrap().size;
+    let node = h.ui.rect(wid::body(graph, inside)).unwrap().size;
+    let view = h.session.open.document().view(graph);
+    let at = view.node_placements[&inside].pos;
+    assert_eq!(
+        view.viewport,
+        Viewport {
+            pan: Vec2::new(pane.w, pane.h) * 0.5 - (at + Vec2::new(node.w, node.h) * 0.5),
+            zoom: 1.0,
+        }
     );
 }

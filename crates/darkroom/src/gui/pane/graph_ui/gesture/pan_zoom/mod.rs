@@ -8,14 +8,13 @@ use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
 
 use common::Libm;
 use glam::Vec2;
-use palantir::{Rect, Size, Ui};
+use palantir::{Rect, Size};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::framing::{Framing, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::widgets::zoom_range::ZoomRange;
 
@@ -52,20 +51,15 @@ const RUNG_SLACK: f32 = 1e-3;
 
 impl Framing {
     /// The `SetViewport` intent this framing implies, or `None` when there's nothing to frame: an
-    /// empty selection, nothing to fit, a step past the ladder's end, or a viewport not yet
-    /// measured. The pane size comes from the outer canvas's `layout_rect`; node extents from the
-    /// geometry's cross-frame size cache, position from `NodeCtx::pos`.
+    /// empty selection, nothing to fit, or a step past the ladder's end. `pane` is the size of the
+    /// canvas on screen; node extents come from the geometry's cross-frame size cache, positions
+    /// from `NodeCtx::pos`.
     pub(crate) fn intent(
         self,
-        ui: &Ui,
+        pane: Vec2,
         graph_ctx: GraphCtx<'_>,
         geometry: &CanvasGeometry,
     ) -> Option<GraphIntent> {
-        let vp = ui
-            .response_for(canvas::outer_wid(graph_ctx.graph()))
-            .layout_rect?
-            .size;
-        let pane = Vec2::new(vp.w, vp.h);
         let to = match self {
             Self::Actual => actual_target(geometry, graph_ctx, pane),
             Self::Fit => fit_target(item_bounds(geometry, graph_ctx, Bounded::All)?, pane),

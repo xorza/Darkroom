@@ -218,9 +218,13 @@ impl GraphUi {
         self.gestures
             .subscription_ui
             .bake_snap_hover(&mut self.geometry);
-        if let Some(PaneAsk::Frame(framing)) = self.ask {
+        // A pane just opened has no size yet, nor its nodes: the ask stays until it has both.
+        if let Some(PaneAsk::Frame(framing)) = self.ask
+            && !self.geometry.has_unmeasured()
+            && let Some(pane) = canvas::size(ui, stage.ctx.graph())
+        {
             self.ask = None;
-            let moved = framing.intent(ui, stage.ctx, &self.geometry);
+            let moved = framing.intent(pane, stage.ctx, &self.geometry);
             stage.out.extend_graph(stage.ctx.graph(), moved);
         }
     }

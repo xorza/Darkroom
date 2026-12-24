@@ -15,7 +15,6 @@ use scenarium::Library;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::plan::Plan;
 use crate::core::edit::port_edit::PortEdit;
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document::document_format::DocumentFormat;
@@ -1026,7 +1025,6 @@ impl App {
     /// Update each compound that follows the library from the library as last scanned, where the
     /// library's copy moved and this one is as it last synced, as one undo entry, and say so.
     fn follow_library(&mut self) {
-        let graph = self.session.open.document().active;
         let updates = self
             .library_scan
             .library()
@@ -1034,11 +1032,7 @@ impl App {
         let ids: Vec<CompoundId> = updates.iter().map(|update| update.id).collect();
         let updates: Vec<DocumentRequest> = updates
             .into_iter()
-            .map(|update| {
-                let mut plan = Plan::default();
-                plan.compound(CompoundIntent::Update(Box::new(update)));
-                DocumentRequest::Plan { graph, plan }
-            })
+            .map(|update| DocumentRequest::Compound(CompoundIntent::Update(Box::new(update))))
             .collect();
         if updates.is_empty() {
             return;

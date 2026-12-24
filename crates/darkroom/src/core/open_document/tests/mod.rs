@@ -22,6 +22,7 @@ use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -30,7 +31,7 @@ use crate::core::io::document;
 use crate::core::io::document::Replace;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
+use crate::core::open_document::{EditSource, Launched, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::status_log::StatusLog;
 use scenarium::{
@@ -995,10 +996,11 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
 }
 
 /// A file whose pane layout palantir refuses, one of a split past its bounds, opens with its graph
-/// on one pane, dirty, and says so; text that is no layout fails the load.
+/// on one pane, the main graph active, dirty, and says so; text that is no layout fails the load.
 #[test]
 fn a_layout_that_does_not_load_is_reset_and_reported() {
     let dir = TempDir::new("darkroom-open-layout");
+    let held = CompoundId::from_u128(1);
     let path = dir.join("scene.darkroom");
     let mut fixture = DocumentFixture::default();
     fixture.node_at(Vec2::new(10.0, 20.0));
@@ -1007,6 +1009,12 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
         library,
     } = fixture;
     document.layout = OpenDocument::new_document().document.layout;
+    insert_compound(
+        &mut document,
+        held,
+        Compound::new("held", Interface::default()),
+    );
+    document.enter(held, None);
     let (paths, replace) = (SavedPaths::Relative, Replace::Any);
     document::save(&document, &library, &path, paths, replace).unwrap();
     let text = fs::read_to_string(&path).unwrap();
@@ -1023,7 +1031,12 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
     };
     assert_eq!(
         report.reconciled.repairs,
-        [DocumentRepair::LayoutReset { error }]
+        [
+            DocumentRepair::LayoutReset { error },
+            DocumentRepair::ActiveReset {
+                graph: GraphId::Compound(held)
+            },
+        ]
     );
     assert_eq!(
         report.reconciled.repairs[0].to_string(),
@@ -1031,6 +1044,7 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
     );
     let tabs: Vec<TabRef> = open.document.layout.all_tabs().collect();
     assert_eq!(tabs, [TabRef::Graph(GraphId::Main)]);
+    assert_eq!(open.document.active(), GraphId::Main);
     assert_eq!(open.document.graphs, document.graphs);
     assert_eq!(open.document.main_view, document.main_view);
     assert!(open.is_dirty(), "a save keeps the reset");
@@ -1295,4 +1309,35 @@ fn a_launch_through_a_parent_folder_names_the_folder_itself() {
         .unwrap();
     let text = fs::read_to_string(&opened).unwrap();
     assert!(text.contains("\"x.fits\""), "{text}");
+}
+
+/// An edit raised in a pane makes its graph the active one; one the app raised, as a landed pack
+/// does, leaves it, and so does one of a graph no tab shows.
+#[test]
+fn an_edit_of_the_app_leaves_the_active_graph() {
+    let active = |source: EditSource, tabbed: bool| {
+        let mut fixture = DocumentFixture::default();
+        let id = CompoundId::from_u128(1);
+        let mut held = Compound::new("held", Interface::default());
+        let node_id = held.graph.add(fixture.plain_node());
+        insert_compound(&mut fixture.document, id, held);
+        let graph = GraphId::Compound(id);
+        let DocumentFixture {
+            mut document,
+            library,
+        } = fixture;
+        if tabbed {
+            document.enter(id, None);
+            document.activate(GraphId::Main);
+        }
+        let mut open = OpenDocument::over(document);
+        let to = "Renamed".to_owned();
+        let edit = DocumentRequest::edit(graph, GraphIntent::RenameNode { node_id, to });
+        let facts = open.commit([edit], &library, source);
+        assert_eq!(facts.touched, Touched::Graph(graph));
+        open.document.active() == graph
+    };
+    assert!(active(EditSource::Pane, true));
+    assert!(!active(EditSource::App, true));
+    assert!(!active(EditSource::Pane, false));
 }

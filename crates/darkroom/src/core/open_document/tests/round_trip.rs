@@ -245,7 +245,7 @@ fn without_navigation(document: &Document) -> Document {
         side.through = None;
     }
     document.layout = Document::default().layout;
-    document.active = GraphId::Main;
+    document.activate(GraphId::Main);
     document.active_preview = None;
     document
 }
@@ -560,7 +560,7 @@ fn a_plan_of_a_read_only_graph_leaves_the_document_as_it_was() {
             let side = document.sides.get_mut(&HELD).unwrap();
             side.locked = why == ReadOnly::Locked;
             side.follows = why == ReadOnly::Follows;
-            document.active = graph;
+            document.activate(graph);
             let before = document.clone();
             let facts = scene.drain(|queue| queue.push_plan(graph, plan));
             assert_eq!(

@@ -58,14 +58,6 @@ Only what the target adds or changes. A type with no declaration here stays as i
 
 ```rust
 // mod.rs
-pub(crate) struct Document {
-    /// A graph an open tab shows. Private: `activate` and `settle_active` alone write it.
-    active: GraphId,
-    // the other fields stay
-}
-pub(crate) const fn active(&self) -> GraphId;
-pub(crate) fn activate(&mut self, graph: GraphId);              // nothing where no tab holds `graph`
-fn settle_active(&mut self);                                    // else a visible graph tab's, else Main
 pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // a viewer shows it, its tab the group's visible one
 pub(crate) fn has_live_preview(&self) -> bool;                  // any enabled preview node in the set
 
@@ -85,8 +77,6 @@ pub(crate) fn of_wiring(wiring: &Wiring) -> impl Iterator<Item = WireKey> + '_;
 pub(crate) fn of_ghosts(ghosts: &GhostWiring) -> impl Iterator<Item = WireKey> + '_;
 ```
 
-- `Document`: the edited value. `active` names a graph with an open tab; `apply_view`,
-  `prune_views` and `reconcile` end in `settle_active`, and `validate` checks it.
 - `DefinitionDigest`: a share stands on its own, and asks nothing of the shares of the compounds it
   places. `own` always holds the definition's own id; `of(graphs, id)` is the only constructor.
 
@@ -105,9 +95,6 @@ pub(crate) struct EditFacts {
 }
 
 // open_document/mod.rs
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EditSource { Pane, App }
-pub(crate) fn commit(&mut self, requests: impl IntoIterator<Item = DocumentRequest>, library: &Library, source: EditSource) -> EditFacts;
 pub(crate) const fn definition_revision(&self) -> u64;
 pub(crate) fn canonical_path(&self) -> Option<&Path>;
 pub(crate) fn from_loaded(path: PathBuf, loaded: document::Loaded, library: &Library) -> Loaded;   // batch 14
@@ -122,8 +109,6 @@ struct OpenFile {
 - `MalformedIntent` keeps what no document could take: a nil id, a position that is not finite, a
   foreign seed, a self-subscription, an empty tie. `WireAbsent`, `RouteIdxOutOfRange` and
   `TieAlreadyOnRoute` go.
-- `EditSource::Pane` makes the edited graph the active one; `App` (a landed job, a pick, a publish, a
-  follower) leaves it. `drain_requests` passes the first; `Session::apply_edits`, through `commit`, the second.
 - `definition_revision` keys the pane header's standing and the palette's rows; `content_revision`
   keeps one reader, the recovery.
 
@@ -199,8 +184,6 @@ WorkerReport::Ended
 pub(crate) struct CacheEviction { pub(crate) evicted: Vec<ProgramId>, pub(crate) failures: Vec<CacheNodeFailure> }
 // scenarium, accessors
 pub fn is_empty(&self) -> bool;                                 // CompiledGraph
-pub fn defaults(&self) -> impl Iterator<Item = (PortId, &ConstValue)>;              // Interface
-pub fn interface_defaults_mut(&mut self) -> impl Iterator<Item = &mut ConstValue>;  // GraphSet
 ```
 
 - `WorkerOutbox`: all the worker says, in one order under one lock. `Cleared` empties `published` and
@@ -562,27 +545,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 6: the active graph and the panes
-
-Files: `core/document/mod.rs`, `core/open_document/mod.rs`, `app/mod.rs`, `graph_ui/mod.rs`,
-`graph_ui/gesture/pan_zoom/`, the readers of `.active`.
-
-- [ ] **6.1** `open_document/mod.rs:242,275,285`: a finished pack makes a graph with no tab the active one, so
-  the graph chords stop and the status bar and inspector read another graph. `commit` takes an
-  `EditSource` and `apply_edits`, which only renames it, goes; `follow_library` drops its workaround. Test:
-  pack a path in an untabbed compound; `active()` is Main and Select All is available.
-- [ ] **6.2** `core/document/mod.rs` `apply_view`: closing the active compound's tab leaves it active.
-  `settle_active` ends `apply_view`, `prune_views` and `reconcile`; `active` goes private; `validate` asks
-  for an open tab; `remove_compound` loses its reset. Tests: tabs Main, Compound, Preferences; a
-  layout reset under an active compound leaves Main active.
-- [ ] **6.3** `core/document/mod.rs` `enter`: the compound mark pressed in the Inspector opens the graph in the
-  sidebar. A tab already open is shown; else it opens in the focused group if that holds a graph's tab,
-  else in the main graph's.
-- [ ] **6.4** `graph_ui/mod.rs:221`, `pan_zoom/mod.rs:62`: "Show <node>" loses its framing for a pane not on
-  screen, as the ask is taken before the pane is measured. It stays until the canvas has a size and no node
-  is unmeasured; `Framing::intent` takes the size. Test: extend
-  `the_run_lines_link_enters_the_compound_of_its_cause` to the camera.
 
 ## Batch 7: the status bar
 

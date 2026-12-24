@@ -26,6 +26,13 @@ pub(super) fn inner_wid(graph: GraphId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.canvas.inner", graph))
 }
 
+/// The size of the canvas on screen; `None` until it first recorded.
+pub(super) fn size(ui: &Ui, graph: GraphId) -> Option<Vec2> {
+    ui.response_for(outer_wid(graph))
+        .layout_rect
+        .map(|rect| Vec2::new(rect.size.w, rect.size.h))
+}
+
 /// The pointer in canvas-world coords under `viewport`, or `None` off-surface.
 pub(crate) fn world_pointer(ui: &Ui, graph: GraphId, viewport: Viewport) -> Option<Vec2> {
     ui.response_for(outer_wid(graph))

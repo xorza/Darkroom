@@ -376,6 +376,7 @@ fn a_preview_node_shows_one_kind_mark_after_its_title() {
 #[test]
 fn a_node_and_its_pin_show_once_measured() {
     use crate::core::edit::document_request::DocumentRequest;
+    use crate::core::open_document::EditSource;
 
     let mut h = CanvasHarness::new(TestGraph::source_sink_loose());
     h.prime(2);
@@ -395,12 +396,13 @@ fn a_node_and_its_pin_show_once_measured() {
     };
     assert_eq!(listed(&h), [true, true], "a measured node shows");
 
-    let _removed = h.ctx.open.apply_edits(
+    let _removed = h.ctx.open.commit(
         [DocumentRequest::edit(
             GraphId::Main,
             GraphIntent::RemoveNode { node_id: sink },
         )],
         &h.ctx.library,
+        EditSource::App,
     );
     h.frame();
     h.graph_ui.retain_nodes(h.ctx.open.document().graphs.main());

@@ -278,7 +278,7 @@ impl Report<'_> {
                     .name
                     .clone(),
             },
-            active: document.active == id,
+            active: document.active() == id,
             omitted: matching.len().saturating_sub(NODE_LIMIT),
             nodes: matching
                 .into_iter()

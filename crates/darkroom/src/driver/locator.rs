@@ -49,7 +49,7 @@ pub enum Side {
 impl Locate<App> for EditorTarget {
     fn find_all(&self, app: &App, ui: &Ui, out: &mut Vec<Found>) -> Result<(), LocateMiss> {
         let document = app.open_document().document();
-        let graph = document.active;
+        let graph = document.active();
         let node = match self {
             Self::World(point) => {
                 let CanvasPoint { at, canvas } =
@@ -138,7 +138,7 @@ pub(crate) struct CanvasPoint {
 /// has no pane.
 pub(crate) fn canvas_point(app: &App, ui: &Ui, world: Vec2) -> Option<CanvasPoint> {
     let document = app.open_document().document();
-    let graph = document.active;
+    let graph = document.active();
     let canvas = ui.response_for(canvas::outer_wid(graph)).rect?;
     // The camera the canvas draws through, so a world point lands where it paints.
     let camera = document.view(graph).viewport.landed(ui.display());

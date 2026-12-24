@@ -50,7 +50,7 @@ impl<'a> DocCtx<'a> {
 
     /// The graph the window's commands act on.
     pub(crate) const fn active(self) -> GraphId {
-        self.document().active
+        self.document().active()
     }
 
     pub(crate) const fn theme(self) -> &'a Theme {

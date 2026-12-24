@@ -16,6 +16,7 @@ use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::open_document::EditSource;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
@@ -211,7 +212,10 @@ impl CanvasHarness {
     pub(crate) fn redefine(&mut self, id: CompoundId, to: Interface) {
         let to = Box::new(to);
         let edit = DocumentRequest::Compound(CompoundIntent::SetInterface { id, to });
-        let _facts = self.ctx.open.apply_edits([edit], &self.ctx.library);
+        let _facts = self
+            .ctx
+            .open
+            .commit([edit], &self.ctx.library, EditSource::App);
     }
 
     /// The clickable rows of the canvas menu open at `anchor`, top to bottom.

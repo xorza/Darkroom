@@ -10,7 +10,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 
 /// A request the document applies itself: an edit of one of its graphs, or of the pane
-/// arrangement. A request against a graph makes it the active one.
+/// arrangement.
 ///
 ///   - [`Graph`](Self::Graph): validated, applied, and recorded as an undo step, of the held
 ///     gesture `gesture` names if any; flips the unsaved flag.
@@ -44,7 +44,7 @@ pub(crate) enum DocumentRequest {
     View(DockOperation<TabRef>),
     Compound(CompoundIntent),
     Plan {
-        /// The graph made the active one.
+        /// The graph whose pane raised it.
         graph: GraphId,
         plan: Plan,
     },
@@ -63,6 +63,20 @@ impl DocumentRequest {
             graph,
             intent,
             gesture: None,
+        }
+    }
+
+    /// The graph whose pane raised it, for an edit.
+    pub(crate) const fn graph(&self) -> Option<GraphId> {
+        match self {
+            Self::Graph { graph, .. } | Self::Cancel { graph, .. } | Self::Plan { graph, .. } => {
+                Some(*graph)
+            }
+            Self::View(_)
+            | Self::Compound(_)
+            | Self::Enter { .. }
+            | Self::Show(_)
+            | Self::ShowPreview(_) => None,
         }
     }
 }

@@ -51,10 +51,7 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
         graphs.main_mut().insert(instance, placed);
     }
 
-    let document = Document {
-        graphs,
-        ..Document::default()
-    };
+    let document = Document::from(graphs);
     let graphs = &document.graphs;
     host.run_once(&document, |_| true);
     let main = |node_id| NodeAddr::new(GraphId::Main, node_id);

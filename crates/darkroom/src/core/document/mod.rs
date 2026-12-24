@@ -100,8 +100,8 @@ use crate::core::preview_sink;
 /// One read from a file is a [`ReadDocument`](read_document::ReadDocument) until it is made
 /// consistent, by [`Self::reconcile`] at load; every edit after keeps it so.
 ///
-/// The fields are public so a caller can borrow several at once; accessor methods would each
-/// borrow the whole `Document`.
+/// The fields but `active` are public so a caller can borrow several at once; accessor methods would
+/// each borrow the whole `Document`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Document {
     /// Each graph holds only nodes its scope resolves, and keeps the rest as ghost nodes.
@@ -113,9 +113,9 @@ pub(crate) struct Document {
     /// The pane arrangement. Mutated only through a `DockOperation`, none of which is undoable.
     #[serde(serialize_with = "read_document::serialize_layout")]
     pub(crate) layout: DockState<TabRef>,
-    /// The graph the window's commands act on. View state, not undoable; a request against a
-    /// graph makes it the active one.
-    pub(crate) active: GraphId,
+    /// The graph the window's commands act on, one an open tab shows. View state, not undoable.
+    /// [`Self::activate`] and [`Self::settle_active`] alone write it.
+    active: GraphId,
     /// The preview the following viewer shows, the one last pressed. View state, saved and not
     /// undoable; `None` until a press, and again once its path stops naming a preview.
     pub(crate) active_preview: Option<ProgramId>,
@@ -142,6 +142,29 @@ impl Default for Document {
 }
 
 impl Document {
+    pub(crate) const fn active(&self) -> GraphId {
+        self.active
+    }
+
+    /// Make `graph` the active one, where an open tab shows it.
+    pub(crate) fn activate(&mut self, graph: GraphId) {
+        if self.layout.find_tab(TabRef::Graph(graph)).is_some() {
+            self.active = graph;
+        }
+    }
+
+    /// Hand the active graph on where no open tab shows it any more: to a graph on screen, else to
+    /// the main graph, whose tab never closes.
+    fn settle_active(&mut self) {
+        if self.layout.find_tab(TabRef::Graph(self.active)).is_none() {
+            self.active = self
+                .layout
+                .active_tabs()
+                .find_map(TabRef::graph)
+                .unwrap_or(GraphId::Main);
+        }
+    }
+
     /// The view of `graph`.
     ///
     /// # Panics
@@ -193,13 +216,14 @@ impl Document {
 
     /// Apply a change of the pane arrangement, then make the graph the focused pane shows the
     /// active one, since a tab picked or a pane focused is input on that pane. A focused pane
-    /// that shows no graph leaves the active graph as it was.
+    /// that shows no graph leaves the active graph as it was, unless its tab closed.
     pub(crate) fn apply_view(&mut self, op: DockOperation<TabRef>) {
         self.layout.apply(op);
         let focused = self.layout.focused();
         if let Some(TabRef::Graph(graph)) = self.layout.group(focused).map(TabGroup::active_tab) {
-            self.active = graph;
+            self.activate(graph);
         }
+        self.settle_active();
     }
 
     /// Bring `tab` into view: where it is open, make it its group's visible tab; else open it in
@@ -316,8 +340,9 @@ impl Document {
     }
 
     /// Show `compound`'s pane through `through`, open or focus its tab, and make it the active
-    /// graph. Navigation: it records nothing. A compound the set no longer holds, or a path that
-    /// names no instance of it, enters nothing.
+    /// graph. A new tab joins the focused group where that holds a graph's, else the main graph's.
+    /// Navigation: it records nothing. A compound the set no longer holds, or a path that names no
+    /// instance of it, enters nothing.
     pub(crate) fn enter(&mut self, compound: CompoundId, through: Option<InstancePath>) {
         let graph = GraphId::Compound(compound);
         let Some(side) = self.sides.get_mut(&compound) else {
@@ -327,10 +352,17 @@ impl Document {
             return;
         }
         side.through = through;
-        self.layout.apply(DockOperation::OpenTab {
-            tab: TabRef::Graph(graph),
-        });
-        self.active = graph;
+        let tab = TabRef::Graph(graph);
+        let among_graphs = self
+            .layout
+            .group(self.layout.focused())
+            .is_some_and(|group| group.tabs().iter().any(|open| open.graph().is_some()));
+        if among_graphs || self.layout.find_tab(tab).is_some() {
+            self.layout.apply(DockOperation::OpenTab { tab });
+        } else {
+            self.open_in_group_of(tab, self.layout.pinned());
+        }
+        self.activate(graph);
     }
 
     /// Put `compound` into the document under `id`, with `side` beside it.
@@ -349,7 +381,7 @@ impl Document {
     }
 
     /// Take compound `id` and its side out, close each tab and clear each `through` that stopped
-    /// resolving, and hand the active graph to the main graph when it was `id`.
+    /// resolving.
     ///
     /// # Panics
     /// If the document holds no compound `id`, or a node places it.
@@ -359,9 +391,6 @@ impl Document {
             .remove_compound(id)
             .expect("a removed compound is in the set");
         let side = self.sides.remove(&id).expect("each compound has a side");
-        if self.active == GraphId::Compound(id) {
-            self.active = GraphId::Main;
-        }
         self.prune_views(&mut |_| {});
         (compound, side)
     }
@@ -435,7 +464,7 @@ impl Document {
             return Some(graph);
         }
         self.layout.apply(DockOperation::ActivateTab { tab });
-        self.active = graph;
+        self.activate(graph);
         None
     }
 
@@ -469,8 +498,8 @@ impl Document {
         slot.graph.detach_ghost_node(node_id)
     }
 
-    /// Clear each stale `through` and active preview, then close each tab the document stopped
-    /// holding, handing `pruned` each change.
+    /// Clear each stale `through` and active preview, close each tab the document stopped holding,
+    /// then hand on an active graph no tab shows, handing `pruned` each change.
     pub(crate) fn prune_views(&mut self, pruned: &mut impl FnMut(DocumentRepair)) {
         if let Some(program_id) = self.active_preview
             && !self.holds_preview_node(program_id)
@@ -499,6 +528,11 @@ impl Document {
         }
         for tab in stale {
             pruned(DocumentRepair::TabClosed { tab });
+        }
+        let prev = self.active;
+        self.settle_active();
+        if self.active != prev {
+            pruned(DocumentRepair::ActiveReset { graph: prev });
         }
     }
 
@@ -558,8 +592,7 @@ impl Document {
 
     /// Make a decoded document consistent with itself and `library`, and report each change:
     /// [`GraphSet::reconcile`] the graphs, give each compound a side and drop each side of none,
-    /// repair each view, clear each stale `through`, make the main graph active in place of a
-    /// graph the set lacks, and close each tab the document no longer holds. None of it is an edit,
+    /// repair each view, and [`Self::prune_views`]. None of it is an edit,
     /// so each copy of a library compound that was untouched stays so. Afterwards
     /// [`Self::validate`] holds, and the graphs compile.
     ///
@@ -582,7 +615,6 @@ impl Document {
             graphs,
             main_view,
             sides,
-            active,
             ..
         } = self;
         sides.retain(|&compound, _| {
@@ -606,10 +638,6 @@ impl Document {
         repair(GraphId::Main, main_view);
         for (&compound, side) in sides.iter_mut() {
             repair(GraphId::Compound(compound), &mut side.view);
-        }
-        if !holds_graph(graphs, *active) {
-            repairs.push(DocumentRepair::ActiveReset { graph: *active });
-            *active = GraphId::Main;
         }
         self.prune_views(&mut |repair| repairs.push(repair));
         self.settle(&untouched);
@@ -710,7 +738,7 @@ impl Document {
                 return Err(DocumentValidationError::StaleThrough { compound, path });
             }
         }
-        if !holds_graph(&self.graphs, self.active) {
+        if self.layout.find_tab(TabRef::Graph(self.active)).is_none() {
             return Err(DocumentValidationError::ActiveMissing { graph: self.active });
         }
         for tab in self.layout.all_tabs() {

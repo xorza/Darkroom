@@ -233,7 +233,7 @@ fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Ui) -> Vec<Le
         Some([placed.min.x, placed.min.y, placed.size.w, placed.size.h])
     };
     let document = app.open_document().document();
-    let (graphs, active) = (&document.graphs, document.active);
+    let (graphs, active) = (&document.graphs, document.active());
     let scope = graphs.scope(app.library(), active);
     let graph = graphs.graph(active);
     let mut nodes = Vec::new();

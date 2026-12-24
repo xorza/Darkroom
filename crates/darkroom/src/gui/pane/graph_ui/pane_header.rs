@@ -29,7 +29,6 @@ use std::fmt;
 use std::path::Path;
 
 use common::FloatExt;
-use glam::Vec2;
 use palantir::{
     Align, Button, ClipMode, Configure, CursorIcon, DockOperation, FontFamily, FontWeight, Menu,
     Panel, Sense, SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, Ui, VAlign,
@@ -563,9 +562,8 @@ fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, scrub: &mut Op
     match control.left.drag.delta() {
         Some(travel) => {
             let anchor = *scrub.get_or_insert(viewport);
-            if let Some(pane) = ui.response_for(canvas::outer_wid(graph)).layout_rect {
-                let to =
-                    pan_zoom::scrub_target(anchor, travel, Vec2::new(pane.size.w, pane.size.h));
+            if let Some(pane) = canvas::size(ui, graph) {
+                let to = pan_zoom::scrub_target(anchor, travel, pane);
                 // The camera gesture's test: the zoom-about-center algebra leaves last-bit noise.
                 if !(to.pan.approximately_eq(viewport.pan)
                     && to.zoom.approximately_eq(viewport.zoom))
@@ -839,7 +837,7 @@ mod tests {
         press(&mut h, super::make_unique_wid(compound));
         let document = h.session.open.document();
         assert_eq!(document.graphs.uses(compound).count(), 1);
-        let GraphId::Compound(copy) = document.active else {
+        let GraphId::Compound(copy) = document.active() else {
             panic!("the pane shows a compound");
         };
         assert_ne!(copy, compound, "the pane shows the copy");
@@ -1057,6 +1055,6 @@ mod tests {
                 here,
             ]
         );
-        assert_eq!(document.active, GraphId::Compound(inner));
+        assert_eq!(document.active(), GraphId::Compound(inner));
     }
 }

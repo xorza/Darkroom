@@ -69,7 +69,7 @@ pub(crate) enum DocumentValidationError {
     },
     #[error("open tab {tab:?} shows nothing the document holds")]
     MissingTab { tab: TabRef },
-    #[error("the active graph {graph:?} is no graph of the set")]
+    #[error("no open tab shows the active graph {graph:?}")]
     ActiveMissing { graph: GraphId },
     #[error("the active preview {program_id:?} names no preview node")]
     StaleActivePreview { program_id: ProgramId },

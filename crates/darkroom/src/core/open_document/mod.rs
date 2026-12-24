@@ -163,17 +163,6 @@ impl OpenDocument {
         self.history.can_redo()
     }
 
-    /// Apply `edits`, of any graphs, as one undo entry, for edits raised outside a frame's drain,
-    /// such as a file-picker result. No-ops are dropped.
-    #[must_use]
-    pub(crate) fn apply_edits(
-        &mut self,
-        edits: impl IntoIterator<Item = DocumentRequest>,
-        library: &Library,
-    ) -> EditFacts {
-        self.commit(edits, library)
-    }
-
     /// Take everything `requests` holds for this document and apply it. Called three times a
     /// frame (after the navigation scan, the input stage, and the record), so a request raised in
     /// one phase lands before the next reads the document.
@@ -187,7 +176,7 @@ impl OpenDocument {
         if requests.is_empty() {
             return EditFacts::NONE;
         }
-        self.commit(requests.drain(), library)
+        self.commit(requests.drain(), library, EditSource::Pane)
     }
 
     /// Apply `queued`: a graph edit is built, applied and recorded; a view op goes straight to the
@@ -199,6 +188,8 @@ impl OpenDocument {
     /// that gesture's entry, so a drag held for N frames is one Ctrl+Z; a cancel takes the
     /// gesture's open entry back whole, then applies where it began as an edit of its own.
     ///
+    /// Pane arrangement and entering are navigation whichever `source` raised them.
+    ///
     /// Returns the [`EditFacts`] the batch changed, for whoever holds the `Ui`; the dirtied flag
     /// is landed here.
     ///
@@ -207,21 +198,27 @@ impl OpenDocument {
     /// On a [`MalformedIntent`](crate::core::edit::error::MalformedIntent). Widgets read every
     /// identity they emit from the live document, so the worst they build is stale; a malformed
     /// intent is our own bug, and the steps before it would reach no history.
-    fn commit(
+    #[must_use]
+    pub(crate) fn commit(
         &mut self,
         queued: impl IntoIterator<Item = DocumentRequest>,
         library: &Library,
+        source: EditSource,
     ) -> EditFacts {
         debug_assert!(self.batch.is_empty(), "the last commit left steps behind");
         let mut run = BatchRun::default();
         for item in queued {
+            if source == EditSource::Pane
+                && let Some(graph) = item.graph()
+            {
+                self.document.activate(graph);
+            }
             match item {
                 DocumentRequest::Graph {
                     graph,
                     intent,
                     gesture,
                 } => {
-                    self.document.active = graph;
                     self.record(&mut run, gesture, |document, steps| {
                         intent.commit(document, graph, library, steps)
                     });
@@ -239,7 +236,6 @@ impl OpenDocument {
                         .withdraw(gesture, &mut self.document, &mut |step| {
                             run.signals.fold(step);
                         });
-                    self.document.active = graph;
                     self.record(&mut run, None, |document, steps| {
                         otherwise.commit(document, graph, library, steps)
                     });
@@ -259,8 +255,7 @@ impl OpenDocument {
                         intent.commit(document, library, steps)
                     });
                 }
-                DocumentRequest::Plan { graph, plan } => {
-                    self.document.active = graph;
+                DocumentRequest::Plan { plan, .. } => {
                     self.record(&mut run, None, |document, steps| {
                         plan.commit(document, library, steps)
                     });
@@ -509,6 +504,16 @@ impl OpenDocument {
         self.dirty = false;
         Ok(report)
     }
+}
+
+/// Who raised a batch of edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditSource {
+    /// Input on a pane, whose graph becomes the active one.
+    Pane,
+    /// The app, as a job landed, a file was picked or the library moved: the person did not turn to
+    /// the graph it writes, so the active one stays.
+    App,
 }
 
 /// The file of an open document: where it is, and the version this session read or wrote last.
