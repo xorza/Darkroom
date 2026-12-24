@@ -143,7 +143,7 @@ fn a_missing_frame_fails_the_stack_with_the_cache_on_or_off() {
             caching,
             sensor: SensorChoice::Auto,
         }
-        .build(&CancelToken::never())
+        .build(&CancelToken::never(), lumos::ProgressCallback::default())
         .unwrap_err()
     };
     for caching in [Caching::BesideFrames, Caching::Off] {

@@ -43,6 +43,7 @@ async fn node_patches_stream_before_completion() {
                 assert_eq!(program_id, print, "progress names the node");
                 match phase {
                     RunPhase::Started { .. } => started += 1,
+                    RunPhase::Working(step) => panic!("the node reports no step: {step:?}"),
                     RunPhase::Succeeded { .. } => node_finished += 1,
                     RunPhase::Failed { .. } => panic!("the node failed"),
                 }
@@ -121,6 +122,73 @@ async fn live_patches_reach_the_host_before_downstream_nodes_run() {
         3,
         "the first node's start and success, and the second's own start, must reach the host \
          before the second node's lambda runs"
+    );
+}
+
+/// A node's steps reach the host between its start and its finish, under the node's own id. One
+/// that a thread reports after the node ended still names that node, once the next one runs.
+#[tokio::test]
+async fn a_nodes_steps_are_reported_under_its_id() {
+    const fn step(done: usize) -> NodeStep {
+        NodeStep {
+            label: "Counting",
+            done,
+            total: 3,
+        }
+    }
+    let kept = Arc::new(Mutex::new(None));
+    let mut graph = TestGraph::new();
+    graph.add("first", |node| {
+        let kept = Arc::clone(&kept);
+        node.output(DataType::Int).lambda(async_lambda!(
+            move |Invocation { ctx, outputs, .. }| { kept = Arc::clone(&kept) } => {
+                let steps = ctx.steps();
+                steps.report(step(1));
+                steps.report(step(2));
+                *kept.lock_unpoisoned() = Some(steps);
+                outputs[0] = ConstValue::Int(1).into();
+                Ok(())
+            }
+        ))
+    });
+    graph.add("second", |node| {
+        let kept = Arc::clone(&kept);
+        node.sink().input(DataType::Int).lambda(
+            async_lambda!(move |_| { kept = Arc::clone(&kept) } => {
+                kept.lock_unpoisoned().take().unwrap().report(step(3));
+                Ok(())
+            }),
+        )
+    });
+    graph.wire("first", "second");
+    let mut w = TestWorker::over(graph);
+    w.settle([w.update(), TestWorker::sinks()]).await;
+    let (first, second) = (w.id("first"), w.id("second"));
+    let steps: Vec<_> = w
+        .drain()
+        .into_iter()
+        .filter_map(|report| match report {
+            WorkerReport::Progress { program_id, phase } => Some((
+                program_id,
+                match phase {
+                    RunPhase::Working(step) => Some(step),
+                    _ => None,
+                },
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            (first, None),
+            (first, Some(step(1))),
+            (first, Some(step(2))),
+            (first, None),
+            (second, None),
+            (first, Some(step(3))),
+            (second, None),
+        ]
     );
 }
 

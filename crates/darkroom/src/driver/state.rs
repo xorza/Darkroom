@@ -220,7 +220,7 @@ impl NodeRun {
             ExecStatus::None => Self::NotRun,
             ExecStatus::Cached => Self::Cached,
             &ExecStatus::Executed(seconds) => Self::Executed { seconds },
-            ExecStatus::Running(since) => Self::Running {
+            ExecStatus::Running { since, .. } => Self::Running {
                 seconds: since.elapsed().as_secs_f64(),
             },
             ExecStatus::MissingInputs(ports) => Self::MissingInputs {

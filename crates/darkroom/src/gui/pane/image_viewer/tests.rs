@@ -165,7 +165,13 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
     );
     for (status, hint) in [
         (ExecStatus::None, NOTHING_YET_HINT),
-        (ExecStatus::Running(std::time::Instant::now()), RUNNING_HINT),
+        (
+            ExecStatus::Running {
+                since: std::time::Instant::now(),
+                step: None,
+            },
+            RUNNING_HINT,
+        ),
         (ExecStatus::Executed(0.5), NO_IMAGE_YET_HINT),
         (ExecStatus::Cached, NO_IMAGE_YET_HINT),
         (ExecStatus::MissingInputs(vec![0]), MISSING_INPUT_HINT),

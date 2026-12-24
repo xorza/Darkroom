@@ -4,18 +4,23 @@ use std::fmt::Debug;
 use std::time::Instant;
 
 use crate::identity::program_id::ProgramId;
+use crate::runtime::node_step::NodeStep;
 
-/// Where one node's lambda is: started at `at`, or finished after `elapsed_secs` with or without
-/// its outputs. A cancelled lambda reports no finish.
+/// Where one node's lambda is: started at `at`, at a step of its own, or finished after
+/// `elapsed_secs` with or without its outputs. A cancelled lambda reports no finish, and the work it
+/// left behind may report a step after the node, the run or the program ended.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RunPhase {
     Started { at: Instant },
+    Working(NodeStep),
     Succeeded { elapsed_secs: f64 },
     Failed { elapsed_secs: f64 },
 }
 
 /// Where a run's live feedback goes: node progress before and after each lambda. The run loop
-/// calls it directly on its own thread, in event order, so a report is published as it occurs.
+/// calls it directly on its own thread, in event order, so a report is published as it occurs. A
+/// lambda's steps come from threads of its own, through the
+/// [`StepReporter`](crate::runtime::node_step::StepReporter).
 pub(crate) trait RunReporter: Send + Debug {
     fn progress(&mut self, program_id: ProgramId, phase: RunPhase);
 }

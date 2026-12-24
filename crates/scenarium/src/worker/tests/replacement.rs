@@ -1,6 +1,6 @@
 use super::*;
 use crate::internals::test_graph::NodeSpec;
-use common::{CondvarExt, MutexExt};
+use common::CondvarExt;
 
 /// An `Update` arriving mid-run is installed only after the running program
 /// reports — so the completion still describes the program that ran.

@@ -100,6 +100,7 @@ pub use library::library_builder::LibraryBuilder;
 pub use runtime::any_state::AnyState;
 pub use runtime::ctx_manager::CtxManager;
 pub use runtime::log_entry::{LogEntry, LogLevel};
+pub use runtime::node_step::{NodeStep, StepReporter};
 pub use runtime::shared_any_state::SharedAnyState;
 pub use worker::Worker;
 pub use worker::activity::WorkerActivity;

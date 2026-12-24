@@ -2,8 +2,9 @@
 //! nodes' invocation at the input boundary.
 
 use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 
-use common::TempDir;
+use common::{MutexExt, TempDir};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
     AutoStretch, BgMode, CFA_EXTENSIONS, ColorBalance, Denoise, DrizzleScale, ExtractBg, Hdr,
@@ -546,7 +547,9 @@ fn logs(node: &FuncInvoker) -> Vec<(LogLevel, &str)> {
 /// Three mono lights: a field of 12 stars, the same field 3 px right and 2 px down, and a
 /// blank. The run says the two are stacked, and one warning names the blank and why registration
 /// refused it; no masters are wired, so nothing is said of a calibration. The stack is of the
-/// lights' size, and the drizzled image, at the default scale, twice it a side.
+/// lights' size, and the drizzled image, at the default scale, twice it a side. The node counts each
+/// stage of it as its steps; a named reference takes each light through registration as it is
+/// prepared, so none is counted for it.
 #[tokio::test]
 async fn a_run_names_each_light_it_leaves_out() {
     let dir = TempDir::new("lens-stack-log");
@@ -561,7 +564,22 @@ async fn a_run_names_each_light_it_leaves_out() {
     inputs[0] = ConstValue::FsPaths(lights).into();
     inputs[5] = ConstValue::Int(0).into();
     let mut node = invoker();
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    node.ctx_mut().set_step_sink({
+        let steps = Arc::clone(&steps);
+        move |_, step| steps.lock_unpoisoned().push(step)
+    });
     let outputs = node.call(stack, inputs).await.unwrap();
+    let steps = steps.lock_unpoisoned();
+    let counts: Vec<_> = steps
+        .iter()
+        .filter(|step| step.label == "Preparing")
+        .map(|step| (step.done, step.total))
+        .collect();
+    assert_eq!(counts, [(1, 3), (2, 3), (3, 3)]);
+    let mut stages: Vec<_> = steps.iter().map(|step| step.label).collect();
+    stages.dedup();
+    assert_eq!(stages, ["Preparing", "Combining", "Drizzling"]);
     let side = |output: usize| {
         let image = outputs[output].as_custom::<Image>().unwrap();
         image.desc().width()

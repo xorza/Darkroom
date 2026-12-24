@@ -299,6 +299,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             "Stack Lights",
             async_lambda!(move |Invocation { ctx, inputs, demand, outputs, .. }| {
                 cancel = ctx.cancel_flag(),
+                progress = runtime::step_progress(ctx.steps()),
                 quality = quality(demand),
             } => {
                 debug_assert_eq!(inputs.len(), 14);
@@ -347,7 +348,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                             cosmic_ray: cosmic_ray.as_ref(),
                         },
                         &ingest,
-                        ProgressMonitor::from(cancel),
+                        ProgressMonitor::new(progress, cancel),
                     )
                     .map(|result| (result, lights))
                 })

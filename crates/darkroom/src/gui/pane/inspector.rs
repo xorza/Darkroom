@@ -882,7 +882,13 @@ mod tests {
             (ExecStatus::None, None),
             (ExecStatus::Cached, None),
             (ExecStatus::Executed(0.5), None),
-            (ExecStatus::Running(std::time::Instant::now()), None),
+            (
+                ExecStatus::Running {
+                    since: std::time::Instant::now(),
+                    step: None,
+                },
+                None,
+            ),
             (ExecStatus::MissingInputs(Vec::new()), None),
             (ExecStatus::Errored(None), None),
             (failed, Some("no light frames")),

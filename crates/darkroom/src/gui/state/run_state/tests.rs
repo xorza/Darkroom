@@ -202,6 +202,10 @@ fn install_and_clear_reports_carry_the_cache_reading() {
     assert!(state.previews.is_empty());
 }
 
+fn running(since: Instant) -> ExecStatus {
+    ExecStatus::Running { since, step: None }
+}
+
 /// Progress marks a node running, then executed or errored as its lambda finishes, and the
 /// worker's activity follows its own reports.
 #[test]
@@ -226,7 +230,7 @@ fn progress_marks_the_attributed_node_running_then_finished() {
     assert!(rs.activity.is_executing());
     let at = Instant::now();
     progress(&mut rs, succeeds, RunPhase::Started { at });
-    assert_eq!(rs.status(succeeds), ExecStatus::Running(at));
+    assert_eq!(rs.status(succeeds), running(at));
     progress(&mut rs, succeeds, RunPhase::Succeeded { elapsed_secs: 0.5 });
     assert_eq!(rs.status(succeeds), ExecStatus::Executed(0.5));
 
@@ -239,6 +243,114 @@ fn progress_marks_the_attributed_node_running_then_finished() {
     );
 
     assert_eq!(rs.status(node_id(99)), ExecStatus::None);
+}
+
+/// The `done`th of three steps of `node`.
+fn working(node: ProgramId, done: usize) -> WorkerReport {
+    WorkerReport::Progress {
+        program_id: node,
+        phase: RunPhase::Working(step(done)),
+    }
+}
+
+const fn step(done: usize) -> NodeStep {
+    NodeStep {
+        label: "Registering",
+        done,
+        total: 3,
+    }
+}
+
+/// A step shows on a running node, and on the instance around it, and leaves its start alone. One
+/// that comes with no start before it, after the finish, after the run, of a node the installed
+/// program does not hold, or once no program is installed changes nothing.
+#[test]
+fn a_step_changes_a_running_node_alone() {
+    let instance = NodeId::from_u128(7);
+    let inside = ProgramId::new(&[instance, NodeId::from_u128(1)]);
+    let idle = node_id(2);
+    let mut rs = run_state([inside, idle]);
+    let mut log = StatusLog::default();
+    let mut apply = |rs: &mut RunState, report| {
+        rs.apply_reports(&mut VecDeque::from([report]), &mut log);
+    };
+    let phase = |phase| WorkerReport::Progress {
+        program_id: inside,
+        phase,
+    };
+
+    apply(&mut rs, working(idle, 1));
+    assert_eq!(rs.status(idle), ExecStatus::None);
+
+    let since = Instant::now();
+    apply(&mut rs, phase(RunPhase::Started { at: since }));
+    assert_eq!(rs.status(inside), running(since));
+    for done in [1, 2] {
+        apply(&mut rs, working(inside, done));
+        let expected = ExecStatus::Running {
+            since,
+            step: Some(step(done)),
+        };
+        assert_eq!(rs.status(inside), expected);
+        let around = rs.instance(InstancePath::new(&[instance])).unwrap();
+        assert_eq!(*around.status(), expected);
+    }
+
+    apply(&mut rs, installed(&[idle]));
+    apply(&mut rs, working(inside, 3));
+    assert_eq!(
+        rs.status(inside),
+        ExecStatus::Running {
+            since,
+            step: Some(step(2))
+        },
+        "the program does not hold the node"
+    );
+
+    apply(&mut rs, installed(&[inside, idle]));
+    apply(&mut rs, phase(RunPhase::Succeeded { elapsed_secs: 0.5 }));
+    apply(&mut rs, working(inside, 3));
+    assert_eq!(rs.status(inside), ExecStatus::Executed(0.5));
+
+    apply(&mut rs, completed_status(&[], &[]));
+    apply(&mut rs, working(inside, 3));
+    assert_eq!(rs.status(inside), ExecStatus::None);
+
+    apply(&mut rs, WorkerReport::Cleared);
+    apply(&mut rs, working(inside, 3));
+    assert_eq!(rs.status(inside), ExecStatus::None);
+}
+
+/// The mailbox holds the last step of each node, in its place after the node's start, and keeps
+/// the start itself.
+#[test]
+fn a_step_supersedes_the_step_before_it_of_its_node() {
+    let [a, b] = [1, 2].map(node_id);
+    let mailbox = ReportMailbox::default();
+    mailbox.post(WorkerReport::Progress {
+        program_id: a,
+        phase: RunPhase::Started { at: Instant::now() },
+    });
+    mailbox.post(working(b, 1));
+    for done in [1, 2, 3] {
+        mailbox.post(working(a, done));
+    }
+    let mut kept = VecDeque::new();
+    assert_eq!(mailbox.drain(&mut kept), 0, "no step ends a run");
+    let kept: Vec<_> = kept
+        .into_iter()
+        .map(|report| match report {
+            WorkerReport::Progress { program_id, phase } => (
+                program_id,
+                match phase {
+                    RunPhase::Working(step) => Some(step),
+                    _ => None,
+                },
+            ),
+            other => panic!("only progress was posted: {other:?}"),
+        })
+        .collect();
+    assert_eq!(kept, [(a, None), (b, Some(step(1))), (a, Some(step(3)))]);
 }
 
 /// The completed snapshot is the authority: it clears the previous run before writing, so a node
@@ -665,7 +777,7 @@ fn each_row_folds_into_every_instance_above_it() {
         ]),
         &mut log,
     );
-    assert_eq!(instance(&state, &[i1]), ExecStatus::Running(at));
+    assert_eq!(instance(&state, &[i1]), running(at));
     assert_eq!(instance(&state, &[i1, n]), ExecStatus::Executed(0.5));
     assert!(matches!(
         instance(&state, &[i2]),
@@ -692,17 +804,13 @@ fn an_instance_takes_the_status_that_asks_most_for_a_look() {
         (
             vec![
                 ExecStatus::Executed(1.0),
-                ExecStatus::Running(late),
+                running(late),
                 ExecStatus::Executed(2.0),
             ],
-            ExecStatus::Running(late),
+            running(late),
             3.0,
         ),
-        (
-            vec![ExecStatus::Running(late), ExecStatus::Running(early)],
-            ExecStatus::Running(early),
-            0.0,
-        ),
+        (vec![running(late), running(early)], running(early), 0.0),
         (
             vec![
                 ExecStatus::Executed(1.0),

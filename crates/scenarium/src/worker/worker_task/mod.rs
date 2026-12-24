@@ -13,6 +13,7 @@ use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::run_reporter::RunPhase;
 use crate::exec::report::run_reporter::RunReporter;
 use crate::identity::program_id::ProgramId;
+use crate::runtime::node_step::StepSink;
 use crate::worker::active_event_loop::ActiveEventLoop;
 use crate::worker::activity::WorkerActivity;
 use crate::worker::batch_intent::{BatchIntent, LoopCommand};
@@ -79,12 +80,14 @@ enum FlushReporting {
     Sweep,
 }
 
-/// Where the worker's reports go: the host's callback, called in place on the worker task.
-pub(crate) struct ReportSink(Box<dyn Fn(WorkerReport) + Send + Sync>);
+/// Where the worker's reports go: the host's callback, called in place on the worker task, and for a
+/// node's steps on the thread that reports them. Shared, as such a thread can outlive the task.
+#[derive(Clone)]
+pub(crate) struct ReportSink(Arc<dyn Fn(WorkerReport) + Send + Sync>);
 
 impl ReportSink {
     pub(crate) fn new(callback: impl Fn(WorkerReport) + Send + Sync + 'static) -> Self {
-        Self(Box::new(callback))
+        Self(Arc::new(callback))
     }
 
     fn publish(&self, report: WorkerReport) {
@@ -119,10 +122,18 @@ impl Drop for WorkerTask {
 
 impl WorkerTask {
     pub(crate) fn new(mailbox: Arc<Mailbox>, reports: ReportSink) -> Self {
+        let mut engine = ExecEngine::default();
+        let steps = reports.clone();
+        engine.set_step_sink(StepSink::new(move |program_id, step| {
+            steps.publish(WorkerReport::Progress {
+                program_id,
+                phase: RunPhase::Working(step),
+            });
+        }));
         Self {
             mailbox,
             reports,
-            engine: ExecEngine::default(),
+            engine,
             summary: RunSummaryPublisher::default(),
             outcome: ExecOutcome::default(),
             intent: BatchIntent::default(),

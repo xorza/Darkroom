@@ -1,8 +1,8 @@
 //! Shared blocking-runtime adapters for astro node implementations.
 
 use common::{CancelToken, task};
-use lumos::{LinearImage, OpError};
-use scenarium::{DynamicValue, InvokeError, InvokeResult};
+use lumos::{LinearImage, OpError, ProgressCallback, StackingStage};
+use scenarium::{DynamicValue, InvokeError, InvokeResult, NodeStep, StepReporter};
 
 use crate::image::Image;
 use std::error;
@@ -38,6 +38,23 @@ where
         .await
         .map_err(|task::Shutdown| InvokeError::Cancelled)?
         .map_err(InvokeError::external)
+}
+
+/// A lumos run's progress as its node's steps, each under the name of its stage.
+pub(crate) fn step_progress(steps: StepReporter) -> ProgressCallback {
+    ProgressCallback::new(move |progress| {
+        steps.report(NodeStep {
+            label: match progress.stage {
+                StackingStage::Preparing => "Preparing",
+                StackingStage::Registering => "Registering",
+                StackingStage::Loading => "Loading",
+                StackingStage::Combining => "Combining",
+                StackingStage::Drizzling => "Drizzling",
+            },
+            done: progress.cur,
+            total: progress.total,
+        });
+    })
 }
 
 pub(crate) async fn run_cancellable<T, E, F>(cancel: CancelToken, op: F) -> InvokeResult<T>

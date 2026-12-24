@@ -596,7 +596,10 @@ fn only_a_status_that_asks_for_attention_frames_the_node() {
         (ExecStatus::Executed(0.5), None, s.success),
         (ExecStatus::Skipped, None, theme.ink.muted),
         (
-            ExecStatus::Running(std::time::Instant::now()),
+            ExecStatus::Running {
+                since: std::time::Instant::now(),
+                step: None,
+            },
             Some(s.busy),
             s.busy,
         ),

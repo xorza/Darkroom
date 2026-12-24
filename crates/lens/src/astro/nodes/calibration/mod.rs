@@ -7,8 +7,8 @@ use common::fs::{self, PublicationMode};
 use common::{CancelToken, ErrorChain};
 use lumos::{
     CalibrationMasters, CalibrationSet, CfaImage, DecodeConfig, LoadCtx, MasterBuildError,
-    MasterCache, MasterRole, MasterSlot, MastersConfig, ProgressMonitor, SigmaThreshold,
-    WriteError,
+    MasterCache, MasterRole, MasterSlot, MastersConfig, ProgressCallback, ProgressMonitor,
+    SigmaThreshold, WriteError,
 };
 use scenarium::{
     DataType, DynamicValue, FloatSpan, Func, FuncId, InputDecl, Invocation, InvokeError,
@@ -60,7 +60,11 @@ struct MastersRequest {
 }
 
 impl MastersRequest {
-    fn build(&self, cancel: &CancelToken) -> Result<CalibrationMasters, MasterBuildError> {
+    fn build(
+        &self,
+        cancel: &CancelToken,
+        progress: ProgressCallback,
+    ) -> Result<CalibrationMasters, MasterBuildError> {
         let cache = SourceDirCache { cancel };
         CalibrationMasters::build(
             CalibrationSet {
@@ -77,7 +81,7 @@ impl MastersRequest {
                 },
             },
             &self.sensor.ingest(),
-            ProgressMonitor::from(cancel.clone()),
+            ProgressMonitor::new(progress, cancel.clone()),
         )
     }
 }
@@ -117,6 +121,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             "Build Masters",
             async_lambda!(move |Invocation { ctx, inputs, outputs, .. }| {
                 cancel = ctx.cancel_flag(),
+                progress = runtime::step_progress(ctx.steps()),
             } => {
                 debug_assert_eq!(inputs.len(), 7);
                 debug_assert_eq!(outputs.len(), 1);
@@ -148,7 +153,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 };
 
                 let masters = runtime::run_cancellable(cancel, move |cancel| {
-                    request.build(&cancel)
+                    request.build(&cancel, progress)
                 })
                 .await?;
                 outputs[0] = DynamicValue::from_custom(Masters::from(masters));

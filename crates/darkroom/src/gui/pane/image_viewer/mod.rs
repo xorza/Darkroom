@@ -140,7 +140,7 @@ impl ShownSource {
             Self::NoImage(error) => Some(PreviewMessage::Failure(error)),
             Self::Nothing => Some(PreviewMessage::Text(match status {
                 ExecStatus::None => NOTHING_YET_HINT,
-                ExecStatus::Running(_) => RUNNING_HINT,
+                ExecStatus::Running { .. } => RUNNING_HINT,
                 ExecStatus::Executed(_) | ExecStatus::Cached => NO_IMAGE_YET_HINT,
                 ExecStatus::MissingInputs(_) => MISSING_INPUT_HINT,
                 ExecStatus::Skipped => STOPPED_BEFORE_HINT,

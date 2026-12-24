@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 9 batches, 113 items
+- [Part 2: Plan](#part-2-plan): 8 batches, 112 items
 
 # Part 1: Proposal
 
@@ -2032,19 +2032,6 @@ Each item whose shape differs from its target, and why.
 - **DAP-4:** `NotStarted` is a case of `Session`, not of `Ended`, so no server ends for a session that never was.
 - **XOW-4:** the worker's own panic is held by two tests that meet, the worker bridge's drop, which resumes the lambda's payload, and a table over `Ended::after_drop_panicked`, in place of one test that kills a worker through the server, which needed a door into the runtime host for it alone.
 - **XDU-10, SCG-10:** `Wiring::is_subscribed` stays public, as the canvas now asks it where a wire lies on another.
-
-## Batch 13: What nodes declare and report
-
-Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`: `core/document`, `core/preview_sink`, `core/worker_bridge`, `gui/pane`, `gui/state`, `gui/widgets`; `imaginarium`: `Cargo.toml`, `lib.rs`, `ops`; `lens`: `astro/config`, `astro/nodes`, `choice.rs`, `config_node.rs`, `image`, `lib.rs`; `lumos`: `image_ops/ml`, `progress/`; `scenarium`: `Cargo.toml`, `builtin`, `data`, `decl`, `exec`, `internals/program`, `internals/test_graph`, `lib.rs`, `library`, `runtime`, `worker`.
-
-- [ ] **XOW-5: Lumos counts its stacking progress, and nothing shows it.** *structure, wrong behavior*
-  - **Where:** crates/lumos/src/progress/; shipped callers crates/lens/src/astro/nodes/stacking.rs:350 and crates/lens/src/astro/nodes/calibration/mod.rs
-  - **Defect:** both callers pass `ProgressMonitor::from(cancel)`, whose callback is `None`; `ProgressCallback::new` appears in lumos's tests alone; `examples/full_pipeline.rs` runs unattended. No document plans or refuses it.
-  - **Who meets it:** any person who stacks: a run of minutes shows only its elapsed time
-  - **Target:** (Declared in the proposal.)
-    `ReportMailbox`: a `Working` supersedes the held `Working` of the same node, so a hidden window's queue does not grow by one a step. `RunState`: a `Working` changes a node only while its status is `Running`, so one from a cancelled lambda that still winds down does not bring it back; one of a node the installed program does not hold is dropped too, before `assert_reported`, as that thread outlives the install. The footer reads `Registering 12 / 80` beside the elapsed time.
-    lens: Stack Lights and Build Masters pass `ProgressMonitor::new(ProgressCallback::new(move |p| steps.report(..)), cancel)`, with a label for each `StackingStage`: Preparing, Registering, Loading, Combining, Drizzling.
-    Tests: the mailbox keeps the last of three `Working` of one node, and one each of two nodes; `Started` stays; a `Working` after `Succeeded`, one with no `Started` and one of a node no longer installed change nothing; the footer's text; a stack of 3 lights reports `Preparing 1/3, 2/3, 3/3` in order; a node run by the engine alone reports nowhere and does not fail.
 
 ## Batch 14: Flags and star detection
 

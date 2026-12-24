@@ -71,7 +71,8 @@ pub(crate) fn mono_text(ui: &Ui, px: f32) -> TextStyle {
 /// that changes while it is watched, so the line beside it holds still as its digit count
 /// changes. Measured on zeros, as every figure of the mono face advances alike.
 pub(crate) fn figure_width(ui: &mut Ui, style: &TextStyle, glyphs: u8) -> f32 {
-    const FIGURES: &str = "0000000000000000";
+    /// Two counts of 20 digits, the most a `usize` takes, and the ` / ` between them.
+    const FIGURES: &str = "0000000000000000000000000000000000000000000";
     let text = &FIGURES[..usize::from(glyphs)];
     ui.probe_text(TextRun::new(text, style.font())).size().w
 }

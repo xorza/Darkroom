@@ -44,6 +44,7 @@ use scenarium::CompiledGraph;
 use scenarium::DynamicValue;
 use scenarium::LogLevel;
 use scenarium::NodeExecStatus;
+use scenarium::NodeStep;
 use scenarium::RunError;
 use scenarium::WorkerActivity;
 use scenarium::{InstancePath, ProgramId};
@@ -70,8 +71,12 @@ pub(crate) enum ExecStatus {
     Cached,
     /// Wall-clock run time in seconds.
     Executed(f64),
-    /// The instant the node started, for live elapsed-so-far.
-    Running(Instant),
+    /// Since the instant the node started, for live elapsed-so-far, and the last of its own steps
+    /// it reported.
+    Running {
+        since: Instant,
+        step: Option<NodeStep>,
+    },
     /// The input ports the run could not satisfy, by index on the node, including a port bound
     /// to a disabled or missing producer.
     MissingInputs(Vec<usize>),
@@ -89,7 +94,7 @@ impl ExecStatus {
             Self::None => 0,
             Self::Cached => 1,
             Self::Executed(_) => 2,
-            Self::Running(_) => 3,
+            Self::Running { .. } => 3,
             Self::MissingInputs(_) => 4,
             Self::Skipped => 5,
             Self::Errored(_) => 6,
@@ -118,8 +123,8 @@ impl NodeRunState {
 
 /// What the nodes inside one instance came to in the last run: the status that asks most for a look
 /// by [`ExecStatus::severity`], `Executed` carrying their total time and `Running` the earliest
-/// start, and the first node that failed. As a collapsed group's row sums its children in a
-/// profiler.
+/// start with its step, and the first node that failed. As a collapsed group's row sums its children
+/// in a profiler.
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct InstanceRunState {
     status: ExecStatus,
@@ -149,8 +154,10 @@ impl InstanceRunState {
             self.failed = Some(program_id);
         }
         match (&self.status, node) {
-            (ExecStatus::Running(open), ExecStatus::Running(at)) if at < open => {
-                self.status = ExecStatus::Running(*at);
+            (ExecStatus::Running { since: open, .. }, ExecStatus::Running { since, .. })
+                if since < open =>
+            {
+                self.status = node.clone();
             }
             _ if node.severity() > self.status.severity() => {
                 // An instance's missing inputs are its inner nodes', which name none of its own
@@ -369,18 +376,45 @@ impl RunState {
     }
 
     /// Live progress: overwrite the node's status with the newest one, so `Running` is replaced by
-    /// the finish that follows.
+    /// the finish that follows. A step changes a running node alone: the work of a cancelled lambda
+    /// can report one after its node, its run or its program ended.
     fn apply_progress(&mut self, program_id: ProgramId, phase: RunPhase) {
+        let reported = match phase {
+            RunPhase::Working(step) => {
+                self.apply_step(program_id, step);
+                return;
+            }
+            RunPhase::Started { at } => ExecStatus::Running {
+                since: at,
+                step: None,
+            },
+            RunPhase::Succeeded { elapsed_secs } => ExecStatus::Executed(elapsed_secs),
+            RunPhase::Failed { .. } => ExecStatus::Errored(None),
+        };
         let compiled = self
             .compiled
             .as_ref()
             .expect("worker reported node progress before installing a compiled graph");
         assert_reported(compiled, program_id);
-        self.nodes.entry(program_id).or_default().status = match phase {
-            RunPhase::Started { at } => ExecStatus::Running(at),
-            RunPhase::Succeeded { elapsed_secs } => ExecStatus::Executed(elapsed_secs),
-            RunPhase::Failed { .. } => ExecStatus::Errored(None),
-        };
+        self.nodes.entry(program_id).or_default().status = reported;
+        self.mark_instances_stale(program_id);
+    }
+
+    fn apply_step(&mut self, program_id: ProgramId, reported: NodeStep) {
+        let installed = self
+            .compiled
+            .as_ref()
+            .is_some_and(|compiled| compiled.contains(program_id));
+        if installed
+            && let Some(node) = self.nodes.get_mut(&program_id)
+            && let ExecStatus::Running { step, .. } = &mut node.status
+        {
+            *step = Some(reported);
+            self.mark_instances_stale(program_id);
+        }
+    }
+
+    fn mark_instances_stale(&mut self, program_id: ProgramId) {
         let mut path = program_id.path();
         while !path.is_main() {
             if !self.stale_instances.contains(&path) {
@@ -533,7 +567,7 @@ pub(crate) mod internals {
     use std::sync::Arc;
 
     #[cfg(test)]
-    use scenarium::{CompiledGraph, RunSummary, WorkerReport};
+    use scenarium::{CompiledGraph, RunPhase, RunSummary, WorkerReport};
 
     #[cfg(test)]
     use crate::core::status_log::StatusLog;
@@ -557,6 +591,19 @@ pub(crate) mod internals {
         #[cfg(test)]
         pub(crate) fn ram_bytes(&self, id: ProgramId) -> usize {
             self.node(id).map_or_default(NodeRunState::ram_bytes)
+        }
+
+        /// Take in `phase` as the worker's report on `node`, of a program of that node alone.
+        #[cfg(test)]
+        pub(crate) fn progress(&mut self, node: ProgramId, phase: RunPhase) {
+            self.compiled = Some(Arc::new(CompiledGraph::bare([node])));
+            self.apply_report(
+                WorkerReport::Progress {
+                    program_id: node,
+                    phase,
+                },
+                &mut StatusLog::default(),
+            );
         }
 
         /// Take in `summary` as the worker's completed run of a program of exactly its rows' nodes.

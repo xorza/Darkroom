@@ -33,6 +33,7 @@ use crate::exec::report::node_status::{NodeExecStatus, NodeStatus};
 use crate::exec::report::run_reporter::{RunPhase, RunReporter};
 use crate::runtime::ctx_manager::CtxManager;
 use crate::runtime::log_entry::LogLevel;
+use crate::runtime::node_step::StepSink;
 
 use crate::exec::cache::disk_store::StorePolicy;
 use crate::exec::cache::disk_store::error::StoreResult;
@@ -186,6 +187,10 @@ impl Executor {
 
     pub(crate) fn clear(&mut self) {
         self.nodes.clear();
+    }
+
+    pub(crate) fn set_step_sink(&mut self, sink: StepSink) {
+        self.ctx_manager.step_sink = Some(sink);
     }
 
     /// Walks `schedule.process_order`, giving each node one turn ([`ExecFrame::run_node`]).

@@ -164,6 +164,55 @@ mod tests {
         assert!(!texts.iter().any(|text| text == "Failed"), "{texts:?}");
     }
 
+    /// A running node's footer names its step beside the time: `Registering 9 / 80`, then `12 / 80`,
+    /// at one width, as the count keeps the width of its last step. A node that reports none shows
+    /// the time alone.
+    #[test]
+    fn a_running_node_shows_its_step() {
+        use std::time::Instant;
+
+        use scenarium::{NodeStep, ProgramId, RunPhase};
+
+        let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+        let node_id = h.node(0);
+        let program_id = ProgramId::from(node_id);
+        // Under any content's width, so the footer sizes the node.
+        h.ctx.theme.card.min_width = 2.0 * h.ctx.theme.card.border_width;
+        let at = Instant::now();
+        h.ctx
+            .run_state
+            .progress(program_id, RunPhase::Started { at });
+        // The spinner's own wakes only paint, so each frame that is read is asked for.
+        let record = |h: &mut CanvasHarness| {
+            for _ in 0..2 {
+                h.ui.ui_mut().request_repaint();
+                h.prime(1);
+            }
+        };
+        record(&mut h);
+        let texts: Vec<String> = h.ui.widgets(None).into_iter().map(|w| w.text).collect();
+        assert!(
+            !texts.iter().any(|text| text.contains("Registering")),
+            "{texts:?}"
+        );
+        let mut widths = Vec::new();
+        for (done, count) in [(9, "Registering 9 / 80"), (12, "Registering 12 / 80")] {
+            h.ctx.run_state.progress(
+                program_id,
+                RunPhase::Working(NodeStep {
+                    label: "Registering",
+                    done,
+                    total: 80,
+                }),
+            );
+            record(&mut h);
+            let texts: Vec<String> = h.ui.widgets(None).into_iter().map(|w| w.text).collect();
+            assert!(texts.iter().any(|text| text.ends_with(count)), "{texts:?}");
+            widths.push(h.node_rect(node_id).size.w);
+        }
+        assert_eq!(widths[0], widths[1]);
+    }
+
     /// A node that never ran says so in a footer, so its height is the one a run leaves it at,
     /// with a cached output or without: the end of a run moves nothing on the canvas.
     #[test]

@@ -23,6 +23,7 @@ use crate::exec::schedule::RunSchedule;
 use crate::exec::schedule::planner::Planner;
 use crate::exec::seeds::RunSeeds;
 use crate::identity::program_id::ProgramId;
+use crate::runtime::node_step::StepSink;
 
 /// The run-side pipeline container. Compilation happens on the host
 /// ([`Compiler`](crate::exec::compile::Compiler)); the engine only receives ready
@@ -95,6 +96,11 @@ impl ExecEngine {
     /// install, since reconciling onto a program that dropped nodes frees their values.
     pub(crate) fn resident_cache_ram(&mut self) -> usize {
         self.cache.measure_resident_ram()
+    }
+
+    /// Send the steps each node reports to `sink`.
+    pub(crate) fn set_step_sink(&mut self, sink: StepSink) {
+        self.executor.set_step_sink(sink);
     }
 
     /// Attach `disk_store`, which owes a [`prune_store`](Self::prune_store).

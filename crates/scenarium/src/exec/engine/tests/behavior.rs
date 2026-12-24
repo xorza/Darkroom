@@ -87,6 +87,36 @@ async fn a_failing_node_finishes_as_a_failure() {
     assert!(progress.iter().all(|(name, _)| *name != "mult"));
 }
 
+/// An engine that no worker drives takes a node's steps and reports them nowhere.
+#[tokio::test]
+async fn a_step_is_dropped_where_no_worker_listens() {
+    use crate::exec::report::run_reporter::RunPhase;
+    use crate::runtime::node_step::NodeStep;
+
+    let mut graph = TestGraph::new();
+    graph.add("steps", |node| {
+        node.sink().lambda(async_lambda!(|Invocation { ctx, .. }| {
+            ctx.steps().report(NodeStep {
+                label: "Counting",
+                done: 1,
+                total: 1,
+            });
+            Ok(())
+        }))
+    });
+    let mut e = TestEngine::over(graph);
+    let ReportedRun { run, progress } = e.run_sinks_reporting().await;
+    assert_eq!(run.ran(), ["steps"]);
+    let phases: Vec<RunPhase> = progress.iter().map(|&(_, phase)| phase).collect();
+    assert!(
+        matches!(
+            phases.as_slice(),
+            [RunPhase::Started { .. }, RunPhase::Succeeded { .. }]
+        ),
+        "{phases:?}"
+    );
+}
+
 #[tokio::test]
 async fn execute_honors_cancel_flag_and_marks_cancelled() {
     let mut e = TestEngine::over(TestGraph::sample());
