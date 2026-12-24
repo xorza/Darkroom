@@ -5,6 +5,7 @@ use criterion::{BenchmarkId, Criterion, Throughput};
 
 use crate::bench::scene::{self, FRAME};
 use crate::calibration::calibration_set::CalibrationSet;
+use crate::calibration::master_role::MasterRole;
 use crate::calibration::prepared_flat::PreparedFlat;
 use crate::calibration::subtraction;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -18,7 +19,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("prepare/rggb", "masters"), |b| {
         let CalibrationSet { bias, flat, .. } = scene::masters(FRAME, cfa_type);
         let (bias, flat) = (bias.unwrap(), flat.unwrap());
-        let flat = subtraction::without_bias(flat, Some(&bias)).unwrap();
+        let flat = subtraction::without_bias(MasterRole::Flat, flat, Some(&bias)).unwrap();
         b.iter_batched(
             || flat.clone(),
             |flat| PreparedFlat::new(flat).unwrap(),

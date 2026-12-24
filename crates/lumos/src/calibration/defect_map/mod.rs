@@ -98,7 +98,7 @@ pub(crate) struct HotPixels {
 }
 
 impl HotPixels {
-    /// Every hot pixel of a master dark, before [`Self::capped`]: fit a robust broad per-color
+    /// Every hot pixel of a master dark of a `cfa_type` sensor, before [`Self::capped`]: fit a robust broad per-color
     /// background, then threshold the residual at `median + kσ` for its CFA color. Per-color keeps
     /// green (50% of Bayer data) from masking red/blue defects.
     ///
@@ -107,6 +107,7 @@ impl HotPixels {
     /// [`CalibrationError::Cancelled`] if cancellation is requested before detection completes.
     pub(crate) fn detect(
         image: &CfaImage,
+        cfa_type: CfaType,
         sigma_threshold: SigmaThreshold,
         cancel: &CancelToken,
     ) -> Result<Self, CalibrationError> {
@@ -114,7 +115,6 @@ impl HotPixels {
 
         let data = image.data();
         let size = data.size();
-        let cfa_type = image.cfa_type();
         let sigma_floor = residual_sigma_floor(image);
         let bg = ColorMesh::measure(
             MaskedPlane::from(data),
@@ -351,7 +351,8 @@ impl DefectMap {
     }
 
     /// Detect **hot** pixels from a master dark and store them. Calls are chainable with `?`, in
-    /// any order. The dark is the map's sensor size.
+    /// any order. The dark is the map's sensor size, and `cfa_type` that sensor's pattern, which the
+    /// dark's own files may not name.
     ///
     /// # Errors
     ///
@@ -359,12 +360,13 @@ impl DefectMap {
     pub(crate) fn detect_hot(
         mut self,
         dark: &CfaImage,
+        cfa_type: CfaType,
         sigma_threshold: SigmaThreshold,
         cancel: &CancelToken,
     ) -> Result<Self, CalibrationError> {
         self.assert_size(dark);
-        self.hot =
-            HotPixels::detect(dark, sigma_threshold, cancel)?.capped(&dark.cfa_type(), dark.size());
+        self.hot = HotPixels::detect(dark, cfa_type, sigma_threshold, cancel)?
+            .capped(&cfa_type, dark.size());
         self.index();
         Ok(self)
     }

@@ -70,7 +70,7 @@ impl MasterBuild<'_> {
             Some(master) => {
                 let bias = bias.as_ref().map(|bias| &bias.image);
                 Some(KeyedMaster {
-                    image: subtraction::without_bias(master.image, bias)?,
+                    image: subtraction::without_bias(master.role, master.image, bias)?,
                     ..master
                 })
             }

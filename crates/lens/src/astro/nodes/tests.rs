@@ -948,6 +948,40 @@ async fn build_masters_takes_each_role_from_its_own_input() {
     }
 }
 
+/// A master that cannot be kept is told to the node, once for the role, and the node still gives
+/// it: darks of two folders. In one folder it is kept in silence.
+#[tokio::test]
+async fn build_masters_warns_of_a_master_it_cannot_keep() {
+    let dir = TempDir::new("lens-build-uncached");
+    let library = library(&MlModelPaths::default());
+    let build = library.by_name("Build Masters").unwrap();
+    for folder in ["one", "two"] {
+        fs::create_dir(dir.join(folder)).unwrap();
+    }
+    let write = |name: &str, seed| write_calibration(&dir, name, 0.02, false, seed);
+    let darks = [
+        write("one/a.fits", 20),
+        write("one/b.fits", 21),
+        write("two/c.fits", 22),
+    ];
+    let apart = format!(
+        "a master is cached only when its frames share one folder, and '{}' and '{}' do not",
+        darks[0], darks[2]
+    );
+    for (frames, warned, kept) in [
+        (&darks[..], &[(LogLevel::Warn, apart.as_str())][..], false),
+        (&darks[..2], &[], true),
+    ] {
+        let mut inputs = default_inputs(build);
+        inputs[0] = ConstValue::FsPaths(frames.to_vec()).into();
+        let mut node = invoker();
+        let outputs = node.call(build, inputs).await.unwrap();
+        assert!(outputs[0].as_custom::<Masters>().is_some());
+        assert_eq!(logs(&node), warned);
+        assert_eq!(fs::exists(dir.join("one/masters/master_dark.fits")), kept);
+    }
+}
+
 /// The masters wired to the stack calibrate its lights, and the run says what of the calibration it
 /// could not check. An output nothing reads is not made.
 #[tokio::test]

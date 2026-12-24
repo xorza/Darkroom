@@ -178,8 +178,8 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   light is recorded, not refused. Refused: recording a stated difference and calibrating anyway.
 - **Dark current changes 12 % a degree**, doubling every 5.5–6.3 °C (Widenhorn et al., Proc. SPIE
   4669, 2002). A dark-scale fit replaces the exposure ratio where its relative standard error is
-  below that ratio's uncertainty — `12 % · max(|ΔT|, 1 °C)` where a temperature compared, a third
-  where none did — as PixInsight accepts its scale on a noise criterion
+  below that ratio's uncertainty — `12 % · max(|ΔT|, 1 °C)` where a temperature and the exposure
+  compared, a third where either did not — as PixInsight accepts its scale on a noise criterion
   ([master frames](https://pixinsight.com/tutorials/master-frames/)). That error is the sandwich
   form ([White 1980](https://www.jstor.org/stable/1912934)), as a hot pixel's shot noise grows with
   the excess the fit weighs it by. Refused: a pixel count as the gate; one σ from the residuals'
@@ -199,8 +199,13 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   of the decode and of the master stack, the decode options, the role, each frame's name and
   identity, and the subtracted masters' keys, read before the stack. Refused: an FNV-1a digest of
   the settings within it, a second hash; FNV-1a stays where a `const` needs a digest. The cache is
-  a `&dyn MasterCache` that never fails a build — a miss on load, a warning on store — as Siril's
+  a `&dyn MasterCache` that never fails a build — a miss on load, a report on store — as Siril's
   and PixInsight's process containers keep masters by their inputs.
+- **A kept master states its own key**, in its header, so one file holds the master and what it was
+  stacked from, and a cache tells its own files from a person's, which it never replaces. The key
+  counts while lumos's record of the file does. Refused: a marker beside the master, two files a
+  crash can part, whose absence says nothing of whose the master is; the file's identity kept
+  elsewhere, which a copy to another disk loses.
 - **An empty role is decided once**, in `MasterBuild`, and `MasterStack` always returns a master
   ([push ifs up](https://matklad.github.io/2023/11/15/push-ifs-up-and-fors-down.html)).
 - **The cosmic-ray pass is an option of the calibrated lights**, so linear lights cannot ask for

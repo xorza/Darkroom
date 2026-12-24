@@ -3,7 +3,7 @@
 use arrayvec::ArrayVec;
 
 use crate::calibration::calibration_pass::Saturation;
-use crate::calibration::error::SubtractionError;
+use crate::calibration::error::{CalibrationError, SubtractionError};
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::sensor::Sensor;
 use crate::calibration::subtraction::{self, Subtraction};
@@ -71,38 +71,30 @@ impl FrameStep<CfaImage> for MasterSubtraction<'_> {
 
     /// Check every subtractor against frame `idx`, then remove them all in one pass.
     fn apply(&self, idx: usize, frame: &mut CfaImage) -> Result<(), SubtractionError> {
-        for subtractor in &self.subtractors {
-            let master = subtractor.master;
-            if let Some(pattern) = Sensor::of_master(subtractor.role, master).cfa_type()
-                && pattern != frame.cfa_type()
-            {
-                return Err(SubtractionError::SubtractorPattern {
-                    idx,
-                    frame: frame.cfa_type(),
-                    subtractor: pattern,
-                });
-            }
-            if master.size() != frame.size() {
-                return Err(SubtractionError::SubtractorShape {
-                    idx,
-                    frame: frame.size(),
-                    subtractor: master.size(),
-                });
-            }
-            if frame
-                .metadata
-                .derived
-                .calibration()
-                .overlaps(subtractor.removes())
-            {
-                return Err(SubtractionError::SubtractedTwice {
-                    idx,
-                    subtractor: subtractor.role,
-                });
-            }
+        let unfit = |source: CalibrationError| SubtractionError::Unfit {
+            idx,
+            source: Box::new(source),
+        };
+        Sensor::of(frame)
+            .admit(
+                self.subtractors.iter().map(|&Subtractor { role, master }| {
+                    (role.into(), Sensor::of_master(role, master))
+                }),
+            )
+            .map_err(unfit)?;
+        let lost = frame.metadata.derived.calibration();
+        if let Some(twice) = self
+            .subtractors
+            .iter()
+            .find(|subtractor| lost.overlaps(subtractor.removes()))
+        {
+            return Err(SubtractionError::SubtractedTwice {
+                idx,
+                subtractor: twice.role,
+            });
         }
         Subtraction::resolve(frame, self.subtractors.iter().copied())
-            .map_err(|fault| SubtractionError::of_frame(idx, fault))?
+            .map_err(unfit)?
             .apply(frame, self.imposed.as_ref(), Saturation::Detect);
         Ok(())
     }

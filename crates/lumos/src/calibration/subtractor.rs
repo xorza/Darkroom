@@ -1,7 +1,7 @@
 //! [`Subtractor`]: a master in its role, and how its removal from a frame is recorded.
 
 use crate::calibration::dark_match::DarkMatch;
-use crate::calibration::error::SubtractionFault;
+use crate::calibration::error::CalibrationError;
 use crate::calibration::master_role::MasterRole;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::metadata::calibration_state::CalibrationState;
@@ -32,14 +32,14 @@ impl Subtractor<'_> {
     pub(super) fn map_into(
         self,
         frame: Option<&SampleDomain>,
-    ) -> Result<DomainMap, SubtractionFault> {
+    ) -> Result<DomainMap, CalibrationError> {
         let (Some(frame), Some(master)) = (frame, self.master.metadata.derived.domain()) else {
             return Ok(DomainMap::IDENTITY);
         };
         master
             .conversion_to(frame)
-            .ok_or_else(|| SubtractionFault::Domain {
-                role: self.role,
+            .ok_or_else(|| CalibrationError::SampleDomainMismatch {
+                component: self.role,
                 frame: frame.clone(),
                 master: master.clone(),
             })

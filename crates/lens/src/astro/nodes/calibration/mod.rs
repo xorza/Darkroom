@@ -1,14 +1,14 @@
 //! Calibration-master node and source-aware on-disk master cache.
 
-use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use common::fs::{self, PublicationMode};
-use common::{CancelToken, ErrorChain};
+use common::{CancelToken, ErrorChain, MutexExt, fs};
 use lumos::{
     CalibrationMasters, CalibrationSet, CfaImage, DecodeConfig, LoadCtx, MasterBuildError,
-    MasterCache, MasterRole, MasterSlot, MastersConfig, ProgressCallback, ProgressMonitor,
-    SigmaThreshold, WriteError,
+    MasterCache, MasterKey, MasterRole, MasterSlot, MastersConfig, ProgressCallback,
+    ProgressMonitor, SigmaThreshold, WriteError,
 };
 use scenarium::{
     DataType, DynamicValue, FloatSpan, Func, FuncId, InputDecl, Invocation, InvokeError,
@@ -24,7 +24,8 @@ use crate::choice::Choice;
 
 const BUILD_MASTERS_FUNC_ID: FuncId = FuncId::literal("f2f6f1ff-5b10-409c-900f-d6b48750a529");
 
-/// Why a master could not be kept next to its frames, which the build reports and carries on.
+/// Why a master could not be kept in its frames' `masters` folder, which the node reports and
+/// carries on.
 #[derive(Debug, thiserror::Error)]
 enum CacheError {
     #[error("failed to write cached calibration master '{path}'", path = .path.display())]
@@ -33,21 +34,25 @@ enum CacheError {
         #[source]
         source: WriteError,
     },
-    #[error("failed to update calibration cache '{path}'", path = .path.display())]
-    Write {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-    #[error("calibration cache requires one source directory, but '{first}' and '{other}' differ")]
+    #[error(
+        "a master is cached only when its frames share one folder, and '{first}' and '{other}' do not",
+        first = .first.display(), other = .other.display()
+    )]
     SourceDirs { first: PathBuf, other: PathBuf },
+    /// The file there states no master's key, so replacing it would lose somebody's own.
+    #[error(
+        "'{path}' is not a master this app kept, so the new one is not cached",
+        path = .path.display()
+    )]
+    NotOurs { path: PathBuf },
 }
 
-/// Whether Build Masters keeps each master beside its frames, to reuse while they are unchanged.
+/// Whether Build Masters keeps each master in its frames' `masters` folder, to reuse while they are
+/// unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Caching {
     Off,
-    BesideFrames,
+    MastersFolder,
 }
 
 /// What Build Masters stacks: the frames of each role, none for a role left unwired, the defect
@@ -61,14 +66,21 @@ struct MastersRequest {
     full_scale: FullScale,
 }
 
+/// The masters, and why any of them could not be kept: at most one failure a role.
+#[derive(Debug)]
+struct BuiltMasters {
+    masters: CalibrationMasters,
+    cache_failures: Vec<CacheError>,
+}
+
 impl MastersRequest {
     fn build(
         &self,
         cancel: &CancelToken,
         progress: ProgressCallback,
-    ) -> Result<CalibrationMasters, MasterBuildError> {
-        let cache = SourceDirCache { cancel };
-        CalibrationMasters::build(
+    ) -> Result<BuiltMasters, MasterBuildError> {
+        let mut cache = MastersFolder::new(cancel);
+        let masters = CalibrationMasters::build(
             CalibrationSet {
                 dark: self.frames.dark.as_slice(),
                 flat: self.frames.flat.as_slice(),
@@ -79,40 +91,16 @@ impl MastersRequest {
                 hot_sigma: self.sigma,
                 cache: match self.caching {
                     Caching::Off => None,
-                    Caching::BesideFrames => Some(&cache),
+                    Caching::MastersFolder => Some(&cache),
                 },
             },
             &self.sensor.ingest(self.full_scale),
             ProgressMonitor::new(progress, cancel.clone()),
-        )
-    }
-}
-
-#[derive(Debug)]
-struct RoleCachePaths {
-    master: PathBuf,
-    marker: PathBuf,
-}
-
-impl RoleCachePaths {
-    /// The master named `master_file` in the one directory `frames` share, and its marker beside
-    /// it.
-    fn beside(frames: &[&Path], master_file: &str) -> Result<Self, CacheError> {
-        let first = frames.first().expect("empty frame sets are not cached");
-        let dir = first.parent().unwrap_or_else(|| Path::new(""));
-        if let Some(other) = frames
-            .iter()
-            .skip(1)
-            .find(|path| path.parent().unwrap_or_else(|| Path::new("")) != dir)
-        {
-            return Err(CacheError::SourceDirs {
-                first: first.to_path_buf(),
-                other: other.to_path_buf(),
-            });
-        }
-        let master = dir.join(master_file);
-        let marker = cache_marker_path(&master);
-        Ok(Self { master, marker })
+        )?;
+        Ok(BuiltMasters {
+            masters,
+            cache_failures: mem::take(cache.failures.get_mut_unpoisoned()),
+        })
     }
 }
 
@@ -147,7 +135,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                         })?
                     },
                     caching: if inputs[5].required_bool() {
-                        Caching::BesideFrames
+                        Caching::MastersFolder
                     } else {
                         Caching::Off
                     },
@@ -155,19 +143,23 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                     full_scale: FullScale::of(7, &inputs[7])?,
                 };
 
-                let masters = runtime::run_cancellable(cancel, move |cancel| {
+                let built = runtime::run_cancellable(cancel, move |cancel| {
                     request.build(&cancel, progress)
                 })
                 .await?;
-                outputs[0] = DynamicValue::from_custom(Masters::from(masters));
+                for failure in &built.cache_failures {
+                    ctx.warn(ErrorChain::new(failure).to_string());
+                }
+                outputs[0] = DynamicValue::from_custom(Masters::from(built.masters));
                 Ok(())
             }),
         )
         .revision(2)
         .description(
             "Stacks selected FITS or camera-RAW calibration frames (darks/flats/bias/flat-darks) \
-                 into calibration masters. With `cache` on, each master is written next to its \
-                 same-directory source frames and reused while that selection is unchanged.",
+                 into calibration masters. With `cache` on, each master is kept in a `masters` \
+                 folder beside its frames, which must share one folder, and reused while that \
+                 selection is unchanged.",
         )
         .category("Astro")
         .pure()
@@ -188,7 +180,9 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         .input(
             6,
             InputDecl::required("Cache", DataType::Bool)
-                .description("Write each master next to its frames and reuse it next run.")
+                .description(
+                    "Keep each master in a `masters` folder beside its frames and reuse it next run.",
+                )
                 .default(true),
         )
         .input(7, SensorChoice::input(SensorChoice::DESCRIPTION))
@@ -207,103 +201,89 @@ fn frames_input(name: &str, what: &str) -> InputDecl {
         .description(format!("FITS or camera-RAW {what} to stack."))
 }
 
-/// Each master kept next to its frames, which must share one directory, beside a marker that
-/// holds the [`MasterKey`](lumos::MasterKey) lumos keyed it by: its frames, the masters subtracted
-/// from them, and how lumos stacks it, so a flat cached before its bias changed, or by an older
-/// lumos, is stacked again. A frame set that spans directories is not cached, and the build says
-/// so and carries on.
+/// Each master kept in the `masters` folder of the one folder its frames share, its header stating
+/// the [`MasterKey`] lumos keyed it by: its frames, the masters subtracted from them, and how lumos
+/// stacks it, so a flat kept before its bias changed, or by an older lumos, is stacked again. A file
+/// there that states no key is somebody's own: it is neither read nor replaced. A frame set that
+/// spans folders is not kept.
 #[derive(Debug)]
-struct SourceDirCache<'a> {
+struct MastersFolder<'a> {
     cancel: &'a CancelToken,
+    failures: Mutex<Vec<CacheError>>,
 }
 
-impl SourceDirCache<'_> {
-    /// The paths `slot`'s master is kept at.
-    fn paths(slot: &MasterSlot<'_>) -> Result<RoleCachePaths, CacheError> {
-        let file = match slot.role {
-            MasterRole::Dark => "master_dark.fits",
-            MasterRole::Flat => "master_flat.fits",
-            MasterRole::Bias => "master_bias.fits",
-            MasterRole::FlatDark => "master_flat_dark.fits",
-        };
-        RoleCachePaths::beside(slot.frames, file)
-    }
-
-    /// The marker goes first, so a store that fails before its own marker is written leaves the
-    /// master unmarked, never under the key of the master it replaced.
-    fn try_store(slot: &MasterSlot<'_>, master: &CfaImage) -> Result<(), CacheError> {
-        let paths = Self::paths(slot)?;
-        match fs::remove_file(&paths.marker) {
-            Err(source) if source.kind() != io::ErrorKind::NotFound => {
-                return Err(CacheError::Write {
-                    path: paths.marker,
-                    source,
-                });
-            }
-            _ => {}
+impl<'a> MastersFolder<'a> {
+    const fn new(cancel: &'a CancelToken) -> Self {
+        Self {
+            cancel,
+            failures: Mutex::new(Vec::new()),
         }
-        master
-            .write_fits(&paths.master)
-            .map_err(|source| CacheError::WriteMaster {
-                path: paths.master.clone(),
-                source,
-            })?;
-        fs::publish_bytes(
-            &paths.marker,
-            slot.key.to_string().as_bytes(),
-            PublicationMode::Cache,
-        )
-        .map_err(|source| CacheError::Write {
-            path: paths.marker,
-            source,
-        })
+    }
+
+    fn keep(slot: &MasterSlot<'_>, master: &CfaImage) -> Result<(), CacheError> {
+        let path = master_path(slot)?;
+        if fs::exists(&path) && !matches!(MasterKey::of_file(&path), Ok(Some(_))) {
+            return Err(CacheError::NotOurs { path });
+        }
+        let folder = path.parent().expect("a master lies in the masters folder");
+        fs::create_dir_all(folder)
+            .map_err(WriteError::from)
+            .and_then(|()| slot.key.write_master(master, &path))
+            .map_err(|source| CacheError::WriteMaster { path, source })
     }
 }
 
-impl MasterCache for SourceDirCache<'_> {
+impl MasterCache for MastersFolder<'_> {
+    /// A slot of no path is a miss, which [`Self::store`] then reports.
     fn load(&self, slot: &MasterSlot<'_>) -> Option<CfaImage> {
-        let paths = Self::paths(slot)
-            .map_err(|error| {
-                tracing::warn!(
-                    error = %ErrorChain::new(&error),
-                    "calibration master not cached"
-                );
-            })
-            .ok()?;
-        let marked =
-            fs::read_to_string(&paths.marker).is_ok_and(|marker| marker == slot.key.to_string());
-        if !(marked && fs::is_file(&paths.master)) {
+        let path = master_path(slot).ok()?;
+        if MasterKey::of_file(&path).ok()?? != slot.key {
             return None;
         }
-        let ctx = LoadCtx::new(DecodeConfig::default(), self.cancel.clone());
-        ctx.cfa(&paths.master)
+        LoadCtx::new(DecodeConfig::default(), self.cancel.clone())
+            .cfa(&path)
             .map_err(|error| {
                 tracing::warn!(
-                    path = %paths.master.display(),
+                    path = %path.display(),
                     error = %ErrorChain::new(&error),
-                    "failed to load calibration master cache; rebuilding from source frames"
+                    "a kept calibration master does not read; it is stacked again"
                 );
             })
             .ok()
     }
 
     fn store(&self, slot: &MasterSlot<'_>, master: &CfaImage) {
-        if let Err(error) = Self::try_store(slot, master) {
-            tracing::warn!(
-                error = %ErrorChain::new(&error),
-                "failed to keep a calibration master; the build uses it as stacked"
-            );
+        if let Err(error) = Self::keep(slot, master) {
+            self.failures.lock_unpoisoned().push(error);
         }
     }
 }
 
-fn cache_marker_path(cache_path: &Path) -> PathBuf {
-    let mut name = cache_path
-        .file_name()
-        .expect("master cache path has a file name")
-        .to_os_string();
-    name.push(".source");
-    cache_path.with_file_name(name)
+/// The file `slot`'s master is kept in, in the `masters` folder of the one folder its frames share.
+fn master_path(slot: &MasterSlot<'_>) -> Result<PathBuf, CacheError> {
+    let folder = |frame: &Path| {
+        frame
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_path_buf()
+    };
+    let (first, rest) = slot
+        .frames
+        .split_first()
+        .expect("a role with no frames has no slot");
+    let shared = folder(first);
+    if let Some(other) = rest.iter().find(|frame| folder(frame) != shared) {
+        return Err(CacheError::SourceDirs {
+            first: first.to_path_buf(),
+            other: other.to_path_buf(),
+        });
+    }
+    Ok(shared.join("masters").join(match slot.role {
+        MasterRole::Dark => "master_dark.fits",
+        MasterRole::Flat => "master_flat.fits",
+        MasterRole::Bias => "master_bias.fits",
+        MasterRole::FlatDark => "master_flat_dark.fits",
+    }))
 }
 
 #[cfg(test)]

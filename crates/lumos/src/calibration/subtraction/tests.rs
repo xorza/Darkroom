@@ -1,5 +1,5 @@
 use crate::calibration::calibration_pass::Saturation;
-use crate::calibration::error::{MasterMismatch, SubtractionFault};
+use crate::calibration::error::{CalibrationError, MasterMismatch};
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::subtraction::{self, Subtraction};
 use crate::calibration::subtractor::Subtractor;
@@ -147,8 +147,8 @@ fn a_master_that_does_not_fit_the_frame_is_refused_with_its_role() {
     assert!(
         matches!(
             error,
-            SubtractionFault::Conditions {
-                role: MasterRole::Dark,
+            CalibrationError::MasterMismatch {
+                component: MasterRole::Dark,
                 source: MasterMismatch::Exposure {
                     frame: 2.0,
                     dark: 1.0
@@ -179,8 +179,8 @@ fn a_master_that_does_not_fit_the_frame_is_refused_with_its_role() {
     assert!(
         matches!(
             error,
-            SubtractionFault::Domain {
-                role: MasterRole::Bias,
+            CalibrationError::SampleDomainMismatch {
+                component: MasterRole::Bias,
                 ..
             }
         ),

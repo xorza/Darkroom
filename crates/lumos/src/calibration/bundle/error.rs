@@ -1,6 +1,5 @@
 //! Why a calibration bundle could not be written or read.
 
-use common::USize2;
 use std::io;
 
 use crate::calibration::error::CalibrationError;
@@ -15,12 +14,6 @@ use crate::io::fits::error::FitsLoadError;
 pub enum BundleError {
     #[error("calibration-master bundle")]
     Write(#[from] WriteError),
-    /// A defect's pixel index past the FITS signed 64-bit range.
-    #[error("defect index {idx} exceeds the FITS signed 64-bit range")]
-    DefectIdxOutOfRange { idx: usize },
-    /// A defect map's sensor extent past the FITS signed 64-bit range.
-    #[error("defect map of {size} exceeds the FITS signed 64-bit range")]
-    DefectExtentOutOfRange { size: USize2 },
     #[error("calibration-master bundle")]
     Io(#[from] io::Error),
     /// The file is not well-formed FITS, or a header value has the wrong type.

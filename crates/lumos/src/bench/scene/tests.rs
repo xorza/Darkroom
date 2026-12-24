@@ -120,7 +120,12 @@ fn the_masters_find_the_sensors_defects() {
         *flat -= bias;
     }
     let map = DefectMap::new(SMALL)
-        .detect_hot(&dark, SigmaThreshold::DEFAULT, &CancelToken::never())
+        .detect_hot(
+            &dark,
+            dark.cfa_type(),
+            SigmaThreshold::DEFAULT,
+            &CancelToken::never(),
+        )
         .unwrap()
         .detect_cold(&flat, &CancelToken::never())
         .unwrap();

@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 6 batches, 80 items
+- [Part 2: Plan](#part-2-plan): 5 batches, 73 items
 
 # Part 1: Proposal
 
@@ -2034,82 +2034,11 @@ Each item whose shape differs from its target, and why.
 - **XDU-10, SCG-10:** `Wiring::is_subscribed` stays public, as the canvas now asks it where a wire lies on another.
 - **LSA1**: `ClippedCentre::SIGMA` is 0.07 and holds from a FWHM of 3 px, not 0.05: demosaiced stars reach 0.068 there, 0.095 at 2.5 px and 0.13 at 2 px. A mono frame's stay within 0.05, as the kept test says.
 - **LKA-1**: `mean_holds_bound` and `median_holds_bound` are methods of `GatherScratch`, which holds the samples and their flags, not of `ChunkGather`, which they would not read.
-
-## Batch 16: Calibration and the kept masters
-
-Files: `lens`: `astro/nodes`; `lumos`: `AGENTS.md`, `calibration`, `image/cfa`, `io/fits`.
-
-- [ ] **LEN2: Build Masters overwrites a user's own `master_dark.fits` and takes any file under that name for its own.** *bug, data loss*
-  - **Where:** crates/lens/src/astro/nodes/calibration/mod.rs:85-111, 194-300; crates/lumos/src/calibration/master_cache.rs; crates/lumos/src/image/cfa/cfa_image.rs:47; crates/lumos/src/io/fits/cfa/mod.rs:49-75
-  - **Defect:** `try_store` treats a missing marker as success and calls `write_fits`, a replace. `load` compares the marker with the key and never asks what the FITS file is. A person's own `master_dark.fits` beside the frames is so read, found to have no marker, and replaced.
-  - **Who meets it:** any person with a `master_dark.fits` (or `_flat`, `_bias`, `_flat_dark`) of another program beside the raw frames; `Cache` is on by default
-  - **Target:** the master file states its own key, and the marker file goes. One file, so no crash window between two; it survives a copy to another disk, where a stored `FileIdentity` would make our own master look foreign; another program's file states none.
-    (Declared in the proposal.)
-    `CfaFitsHduMetadata` gains `master_key: Option<MasterKey>`. `load`: `of_file` is `Ok(Some(key))` equal to the slot's, else None; then `ctx.cfa`. `store`: no file there, or one whose `of_file` is `Ok(Some(_))`, is written; anything else there (no key, not FITS, a directory) is `NotOurs`: "'<path>' is not a master this app kept, so the new one is not cached". No format version change: the keyword is optional. `master_path` is `<the frames' folder>/masters/<file name>`, the folder made by the first store; `Caching::BesideFrames` becomes `Caching::MastersFolder`, and the node's description names the folder.
-    Tests: a folder with `master_dark.fits` = `b"mine"`: after `store` it holds exactly `b"mine"`, `load` is None, and the error is `NotOurs`; the same for a FITS image written by `write_fits`; a store under key A then B replaces ours, `load(A)` None, `load(B)` the pixels; no `.source` file is made. lumos: `of_file` of `write_master_fits(key)` is Some(key), of `write_fits` None.
-  - **Saved format:** a kept master gains the `LUMKEY` card; `.source` files are no longer written or read. Masters kept before lie beside the frames, where nothing looks any more: they stay there and are stacked once more.
-  - **Needs:** LIO1 (a master edited in another program keeps the card, and its void record says so); LEN9 carries `NotOurs` to the node
-
-- [ ] **LEN9: A master that cannot be kept is told to the log alone, twice for darks in two folders.** *bug, wrong behavior*
-  - **Where:** crates/lens/src/astro/nodes/calibration/mod.rs:60-83, 163-167, 254-291
-  - **Defect:** both paths are `tracing::warn!`. `ctx.warn` is how stacking.rs:359-366 tells the node, and it mirrors to tracing itself (ctx_manager.rs:49-70).
-  - **Who meets it:** any person whose frames of one role lie in two folders or on a read-only disk: each session stacks again and the node says nothing
-  - **Target:** (Declared in the proposal.)
-    `store` alone pushes; `load` treats a slot with no path as a miss, in silence, as `store` follows. A kept master that does not decode stays a `tracing::warn!`: it is stacked again and replaced. The lambda calls `ctx.warn(ErrorChain::new(&error).to_string())` for each. At most four, one a role.
-    Tests: a cache given darks of two folders, `load` then `store`: exactly one failure, `SourceDirs`; the node run on such a set logs exactly one Warn, with that text.
-  - **Needs:** LEN2 (same types)
-
-- [ ] **LCA-3: `CalibrationMasters::build` panics when the bias covers a smaller area than the flat-darks.** *bug, crash*
-  - **Where:** crates/lumos/src/calibration/subtraction/mod.rs:153-171; crates/lumos/src/calibration/master_build.rs:69-78; crates/lumos/src/calibration/calibration_masters/mod.rs:260,304
-  - **Defect:** `without_bias` resolves settings and domains, never sizes. `from_images` runs `Sensor::shared` first and `build` does not. The flat's stack is safe, as `MasterSubtraction::apply` checks each frame's pattern and size.
-  - **Who meets it:** any person who picks bias frames of another crop than the flat-darks in Build Masters
-  - **Target:** the check belongs to the operation: `pub(super) fn without_bias(role: MasterRole, master: CfaImage, bias: Option<&CfaImage>) -> Result<CfaImage, CalibrationError>`, whose first step once a bias is to be taken is
-    ```rust
-    Sensor::of_master(role, &master)
-        .admit([(MasterRole::Bias.into(), Sensor::of_master(MasterRole::Bias, bias))])?;
-    ```
-    `from_images` keeps its earlier check, which covers the flat and the defect map too. The two benches and the tests pass the role.
-    Test: `CalibrationMasters::build` on bias files of 4x4 and flat-dark and flat files of 8x8, mono, no cache, gives `MasterBuildError::Calibration(CalibrationError::DimensionMismatch { component: Master(Bias), expected: 8x8, master: 4x4 })`; the reverse sizes give the same error with the sizes swapped.
-
-- [ ] **LCA-4: A dark whose exposure was never compared is trusted to 12 %, so a good fit loses to a guessed factor of 1.** *bug, wrong result*
-  - **Where:** crates/lumos/src/calibration/dark_scale.rs:24,57-74; crates/lumos/AGENTS.md:170
-  - **Defect:** `DarkMatch::new` returns `scale: None`, so a factor of 1, when either exposure is missing, with `exposure_compared: false` (`dark_match/mod.rs:74-83`). `ExposureRatio::of` reads the temperature alone. `AGENTS.md:170` gives a third "where none was compared", of the temperature only.
-  - **Who meets it:** a person whose lights or darks state no exposure but do state a temperature
-  - **Target:** in `ExposureRatio::of`:
-    ```rust
-    let relative_error = if comparison.exposure_compared && comparison.temperature.is_some() {
-        let degrees = comparison.temperature_difference
-            .map_or(0.0, |difference| (difference.frame - difference.dark).abs());
-        DARK_CURRENT_PER_DEGREE * degrees.max(TEMPERATURE_TOLERANCE)
-    } else {
-        UNCOMPARED_RATIO_ERROR
-    };
-    ```
-    The docs of the function and the constant, and the `AGENTS.md` line, read "a third where the temperature or the exposure was not compared". Test: a row of `the_ratio_s_error_follows_the_temperature_difference` with `exposure_compared: false`, the sensor's temperature compared and no difference, gives `1.0 / 3.0` (0.12 today).
-
-- [ ] **LCA-6: A color camera's dark that names no pattern is searched, capped and summed as mono though the set knows the pattern.** *bug, wrong result*
-  - **Where:** crates/lumos/src/calibration/calibration_masters/mod.rs:139-146,240-243,307-316; crates/lumos/src/calibration/defect_map/mod.rs:108-128,357-370
-  - **Defect:** `Sensor::shared` returns the first pattern stated and `from_images` keeps its size alone. `HotPixels::detect` and `capped` take the dark's own `cfa_type()`, `Mono` here, and `defect_summary` takes the first master's, again the dark's. The repair uses the light's lattice, so it is right.
-  - **Who meets it:** a person whose capture program drops `BAYERPAT` from darks but keeps it in flats, a set lumos accepts on purpose
-  - **Target:** `from_images` keeps the shared `Sensor` and passes `sensor.cfa_type().unwrap_or(CfaType::Mono)` down:
-    (Declared in the proposal.)
-    `defect_summary` counts by the pattern of `Sensor::shared(self.sensors())`, whose masters `assemble` already found to be of one sensor, so detection, cap and summary read one pattern, after a bundle load too.
-    Test: a 64x64 dark at 0.01, mono with `mark_pattern_inferred`, one pixel of 0.5 at (1, 0), beside an RGGB flat at 0.5: `defect_summary().colors` is per color with hot counts `[0, 1, 0]`; without the flat it is mono with 1.
-
-- [ ] **LCA-5: The per-frame subtraction errors do not say which master failed, and restate `CalibrationError`'s cases.** *api, wrong behavior*
-  - **Where:** crates/lumos/src/calibration/error.rs:128-180,246-316; crates/lumos/src/calibration/master_subtraction/mod.rs:70-108; crates/lumos/src/calibration/subtraction/mod.rs:58-98; crates/lumos/src/calibration/subtractor.rs:26-48
-  - **Defect:** `SubtractionError::of_frame` receives the role and drops it. The four refusals exist in `CalibrationError` with the role, and `SubtractionFault` exists only to fan one refusal out to two enums. No code outside lumos matches these cases.
-  - **Who meets it:** a person whose flat-dark or bias does not fit a flat: the message says "the subtracted master" and names neither
-  - **Target:** `Subtraction::resolve` and `Subtractor::map_into` return `CalibrationError`; `SubtractionFault`, its `From` and `of_frame` go. `SubtractionError` keeps `OverCalibratedSubtractor`, `SubtractorForRole` and `SubtractedTwice`; `SubtractorShape`, `SubtractorPattern`, `SubtractorDomain` and `SubtractorConditions` become one:
-    (Declared in the proposal.)
-    `MasterSubtraction::apply` is `Sensor::of(frame).admit(..)` over the subtractors' `(role.into(), Sensor::of_master(role, master))`, the overlap check, then `resolve(..)?.apply(..)`, both refusals mapped to `Unfit`.
-    Tests: in `master_subtraction/tests.rs`, line 80 expects `Unfit { idx: 3, source: MasterMismatch { component: FlatDark, source: Exposure { frame: 2.0, dark: 1.0 } } }`, line 124 `CfaPatternMismatch { component: Bias, expected: rggb, master: Mono }` at 4, line 148 `DimensionMismatch { component: Master(Bias), expected: 4x2, master: 2x2 }` at 5; the two of `subtraction/tests.rs` name the `CalibrationError` cases.
-
-- [ ] **LCA-8: Two bundle errors and one conversion can never happen.** *dead*
-  - **Where:** crates/lumos/src/calibration/bundle/error.rs:18-23; crates/lumos/src/calibration/bundle/mod.rs:59-66,325-366,384-404; crates/lumos/src/calibration/error.rs:236-242
-  - **Defect:** a map is made from a `CfaImage`, whose sides `MAX_SIDE` holds to 2^30, so an index is under 2^60. The one test builds a map of width 2^63 and height 0. Every `?` in `master_build.rs` converts a `MasterStackError`, a `CalibrationError` or a `Cancelled`.
-  - **Who meets it:** nobody
-  - **Target:** `i64::try_from(..).expect("a frame's side is at most 2^30")` at the three conversions; both variants, the test and `From<StackError> for MasterBuildError` go. `encode_defect_map(map: &DefectMap) -> Result<EncodedDefectMap, WriteError>` is called inside `write`, so `save` hands no encoded map across; a failed write publishes no file, as `fs::publish` holds.
+- **LEN2, LEN9.** The writer is `MasterKey::write_master` in `calibration`, not a method of
+  `CfaImage`: `image` and `io` lie under `calibration` in lumos's layers, and the key is
+  calibration's. A kept master is written durably, as a torn file states no key and would be taken
+  for somebody's own. `MastersFolder` is the name of what the plan called `SourceDirCache`, after
+  the folder it holds.
 
 ## Batch 17: Combine, drizzle and image ops
 

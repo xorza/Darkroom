@@ -58,20 +58,14 @@ struct BundleIdxs {
     defects: Option<usize>,
 }
 
-/// The defect map is encoded first, so a map the format cannot state writes no file.
 pub(crate) fn save(path: &Path, masters: &CalibrationMasters) -> Result<(), BundleError> {
-    let defects = masters.defect_map().map(encode_defect_map).transpose()?;
     fs::publish(path, fs::PublicationMode::Durable, |file| {
-        write(masters, defects.as_ref(), file)
+        write(masters, file)
     })?;
     Ok(())
 }
 
-fn write(
-    masters: &CalibrationMasters,
-    defects: Option<&EncodedDefectMap>,
-    out: impl Write + Seek,
-) -> Result<(), WriteError> {
+fn write(masters: &CalibrationMasters, out: impl Write + Seek) -> Result<(), WriteError> {
     let mut writer = FitsWriter::new(out).with_checksums();
     writer.write_empty_primary(Some(&bundle_primary_header()?))?;
 
@@ -85,6 +79,7 @@ fn write(
                 extname: Some(role.extname()),
                 image_type: Some(&image_type),
                 prepared: role.prepared(),
+                master_key: None,
             },
         )?
         .write(&mut writer)?;
@@ -96,7 +91,8 @@ fn write(
         }
     }
 
-    if let Some(encoded) = defects {
+    if let Some(map) = masters.defect_map() {
+        let encoded = encode_defect_map(map)?;
         writer.write_table(&encoded.table, Some(&encoded.header))?;
     }
     Ok(())
@@ -326,7 +322,8 @@ struct EncodedDefectMap {
     header: Header,
 }
 
-fn encode_defect_map(map: &DefectMap) -> Result<EncodedDefectMap, BundleError> {
+fn encode_defect_map(map: &DefectMap) -> Result<EncodedDefectMap, WriteError> {
+    let integer = |value: usize| i64::try_from(value).expect("a frame's side is at most 2^30");
     let (hot, cold) = (map.hot(), map.cold_idxs());
     let rows = hot.idxs.len() + cold.len();
     let mut kinds = Vec::with_capacity(rows);
@@ -344,8 +341,8 @@ fn encode_defect_map(map: &DefectMap) -> Result<EncodedDefectMap, BundleError> {
         .idxs
         .iter()
         .chain(cold)
-        .map(|&idx| i64::try_from(idx).map_err(|_| BundleError::DefectIdxOutOfRange { idx }))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|&idx| integer(idx))
+        .collect();
     let table = TableBuilder::with_columns(
         kinds.len(),
         [
@@ -359,10 +356,9 @@ fn encode_defect_map(map: &DefectMap) -> Result<EncodedDefectMap, BundleError> {
     header.set("EXTNAME", CalibrationComponent::Defects.extname())?;
     DEFECT_FORMAT.stamp(&mut header)?;
     let size = map.size();
-    let (Ok(width), Ok(height)) = (i64::try_from(size.width), i64::try_from(size.height)) else {
-        return Err(BundleError::DefectExtentOutOfRange { size });
-    };
-    header.set("LUMWID", width)?.set("LUMHEI", height)?;
+    header
+        .set("LUMWID", integer(size.width))?
+        .set("LUMHEI", integer(size.height))?;
     Ok(EncodedDefectMap { table, header })
 }
 
@@ -381,24 +377,4 @@ fn read_defect_size(header: &Header) -> Result<Option<USize2>, BundleError> {
     Ok(width
         .checked_mul(height)
         .map(|_| USize2::new(width, height)))
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::calibration::bundle::encode_defect_map;
-    use crate::calibration::bundle::error::BundleError;
-    use crate::calibration::defect_map::DefectMap;
-    use common::USize2;
-
-    /// A sensor extent past `i64::MAX` is refused with both edges, not written as a wrapped
-    /// `LUMWID`; a zero height keeps the map's mask empty.
-    #[test]
-    fn a_defect_extent_past_the_fits_range_is_refused() {
-        let width = usize::try_from(i64::MAX).unwrap() + 1;
-        let map = DefectMap::new(USize2::new(width, 0));
-        assert!(matches!(
-            encode_defect_map(&map),
-            Err(BundleError::DefectExtentOutOfRange { size }) if size == USize2::new(width, 0)
-        ));
-    }
 }

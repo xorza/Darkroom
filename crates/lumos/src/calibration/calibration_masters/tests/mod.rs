@@ -155,6 +155,31 @@ fn a_bundle_spanning_two_patterns_is_refused() {
     ));
 }
 
+/// A dark whose files name no pattern takes the one its flat names: its hot pixel at (1, 0) is a
+/// green one of an RGGB sensor. Alone it is of a mono one.
+#[test]
+fn a_patternless_dark_is_searched_by_the_pattern_of_its_set() {
+    let size = USize2::new(64, 64);
+    let mut dark = constant_cfa(size, 0.01, CfaType::Mono);
+    dark.data_mut()[(1, 0)] = 0.5;
+    dark.metadata.derived.mark_pattern_inferred();
+    let flat = constant_cfa(
+        size,
+        0.5,
+        CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
+    );
+    for (flat, hot) in [(Some(flat), &[0, 1, 0][..]), (None, &[1])] {
+        let masters = bundle(CalibrationSet {
+            dark: Some(dark.clone()),
+            flat,
+            ..Default::default()
+        });
+        let colors = masters.defect_summary().unwrap().colors;
+        let found: Vec<usize> = colors.as_slice().iter().map(|color| color.hot).collect();
+        assert_eq!(found, hot);
+    }
+}
+
 /// What a calibration states of patterns nobody named: a light taken as mono, and a mosaic light
 /// whose bias or dark is of such files, which takes the light's pattern. A mono light has no
 /// pattern to give, and masters that name theirs are neither.
@@ -1017,7 +1042,12 @@ fn defect_detection_zero_median_no_false_positives() {
     );
 
     let defect_map = DefectMap::new(dark.size())
-        .detect_hot(&dark, SigmaThreshold::new(5.0), &CancelToken::never())
+        .detect_hot(
+            &dark,
+            dark.cfa_type(),
+            SigmaThreshold::new(5.0),
+            &CancelToken::never(),
+        )
         .unwrap();
 
     assert_eq!(defect_map.hot().idxs, [50]);
@@ -1471,17 +1501,17 @@ fn ram_bytes_sums_present_frames_and_defects() {
     let masters = CalibrationMasters {
         additive: Additive::Thermal(dark),
         flat: Some(
-            PreparedFlat::checked_divisor(constant_cfa(USize2::new(4, 4), 1.0, CfaType::Mono))
+            PreparedFlat::checked_divisor(constant_cfa(USize2::new(10, 8), 1.0, CfaType::Mono))
                 .unwrap(),
         ),
         defect_map: Some(defects),
         imposed: None,
     };
-    // 320 (dark: 80·4) + 64 (flat: 16·4) + the flat's gain, a node at pixels 0 and 4 of each
-    // 4-pixel axis, 2 × 2 nodes of 4 B, 16 + the defects' 40 + 128.
+    // 320 each of the dark and the flat + the flat's gain, a node each 4 px and one past the end:
+    // ⌈9/4⌉ + 1 by ⌈7/4⌉ + 1, 4 × 3 nodes of 4 B + the defects' lists and mask.
     assert_eq!(
         masters.ram_bytes(),
-        10 * 8 * 4 + 4 * 4 * 4 + 2 * 2 * 4 + list_bytes + mask_bytes
+        2 * (10 * 8 * 4) + 4 * 3 * 4 + list_bytes + mask_bytes
     );
     // Three of the 80 pixels of a mono sensor: 3.75%.
     let summary = masters.defect_summary().unwrap();
@@ -2208,7 +2238,7 @@ fn flats_are_calibrated_before_they_are_combined() {
         }
         .run(ProgressMonitor::unattended())
         .unwrap();
-        let late = subtraction::without_bias(late, Some(&bias)).unwrap();
+        let late = subtraction::without_bias(MasterRole::Flat, late, Some(&bias)).unwrap();
         let ratio = corner_over_centre(&late);
         assert!(
             (ratio - 0.4853).abs() < 1e-4,
@@ -2405,6 +2435,48 @@ fn a_cancel_inside_a_stack_is_the_builds_cancel() {
     )
     .unwrap_err();
     assert!(matches!(error, MasterBuildError::Cancelled), "{error:?}");
+}
+
+/// Frames of another area than the flat-darks' and the flats' are refused as a set of masters is,
+/// not read past the end of the smaller: a 4 × 4 bias against 8 × 8, and the other way round.
+#[test]
+fn a_bias_of_another_area_than_the_flat_darks_is_refused() {
+    let dir = TempDir::new("lumos-master-build-areas");
+    let write = |name: String, side: usize, level: f32| {
+        let path = dir.join(name);
+        constant_cfa(USize2::new(side, side), level, CfaType::Mono)
+            .write_fits(&path)
+            .unwrap();
+        path
+    };
+    for (bias_side, side) in [(4, 8), (8, 4)] {
+        let frames = |role: &str, side, level| {
+            [0, 1].map(|idx| write(format!("{role}{side}_{idx}.fits"), side, level))
+        };
+        let error = CalibrationMasters::build(
+            CalibrationSet {
+                dark: &[],
+                flat: frames("flat", side, 0.5).as_slice(),
+                bias: frames("bias", bias_side, 0.01).as_slice(),
+                flat_dark: frames("flat_dark", side, 0.02).as_slice(),
+            },
+            &MastersConfig::default(),
+            &IngestConfig::with_cache_dir(dir.join("cache")),
+            ProgressMonitor::unattended(),
+        )
+        .unwrap_err();
+        let MasterBuildError::Calibration(error) = error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(
+            error,
+            CalibrationError::DimensionMismatch {
+                component: CalibrationComponent::Master(MasterRole::Bias),
+                expected: USize2::new(side, side),
+                master: USize2::new(bias_side, bias_side),
+            }
+        );
+    }
 }
 
 /// Flat-darks with no flat are refused before any frame is read: the paths name no files. A set

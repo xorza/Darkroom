@@ -3,6 +3,7 @@ use common::WorkerPool;
 use crate::calibration::calibration_masters::additive::Additive;
 use crate::calibration::calibration_masters::{CalibrationMasters, MasterParts};
 use crate::calibration::error::CalibrationError;
+use crate::calibration::master_role::MasterRole;
 use crate::calibration::prepared_flat::{MIN_NORMALIZED_FLAT, PreparedFlat};
 use crate::calibration::subtraction;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -18,7 +19,7 @@ use common::USize2;
 use glam::USizeVec2;
 
 fn prepare(flat: CfaImage, bias: Option<&CfaImage>) -> PreparedFlat {
-    PreparedFlat::new(subtraction::without_bias(flat, bias).unwrap()).unwrap()
+    PreparedFlat::new(subtraction::without_bias(MasterRole::Flat, flat, bias).unwrap()).unwrap()
 }
 
 /// Calibrate `light` by `prepared` alone, its saturation taken as flagged.

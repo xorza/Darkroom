@@ -41,8 +41,9 @@ impl Sensor {
         }
     }
 
-    pub(super) const fn cfa_type(self) -> Option<CfaType> {
-        self.cfa_type
+    /// The pattern its photosites are told apart by: the one stated, else mono.
+    pub(crate) fn pattern(self) -> CfaType {
+        self.cfa_type.unwrap_or(CfaType::Mono)
     }
 
     pub(super) const fn of_defects(map: &DefectMap) -> Self {

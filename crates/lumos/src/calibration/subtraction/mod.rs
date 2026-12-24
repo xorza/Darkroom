@@ -5,9 +5,10 @@ use arrayvec::ArrayVec;
 
 use crate::calibration::calibration_pass::{CalibrationPass, Saturation, Subtracted};
 use crate::calibration::dark_match::{DarkBias, DarkMatch};
-use crate::calibration::error::{CalibrationError, SubtractionFault};
+use crate::calibration::error::CalibrationError;
 use crate::calibration::imposed_flags;
 use crate::calibration::master_role::MasterRole;
+use crate::calibration::sensor::Sensor;
 use crate::calibration::subtractor::Subtractor;
 use crate::frame::capture_conditions::{CaptureConditions, SensorSetting, SettingsCompared};
 use crate::image::cfa::cfa_image::CfaImage;
@@ -57,13 +58,13 @@ impl<'a> Subtraction<'a> {
     ///
     /// # Errors
     ///
-    /// A [`SubtractionFault`]: a master was read at another sensor setting than the frame, one that
+    /// A [`CalibrationError`] that names the master's role: it was read at another sensor setting than the frame, one that
     /// holds dark signal was taken at another exposure it cannot be scaled from, or a master's
     /// domain cannot be expressed in the frame's.
     pub(crate) fn resolve(
         frame: &CfaImage,
         subtractors: impl IntoIterator<Item = Subtractor<'a>>,
-    ) -> Result<Self, SubtractionFault> {
+    ) -> Result<Self, CalibrationError> {
         let conditions = CaptureConditions::of(&frame.metadata);
         let mut domain = frame.metadata.derived.domain().cloned();
         let mut terms = ArrayVec::new();
@@ -74,8 +75,8 @@ impl<'a> Subtraction<'a> {
             let compared = conditions
                 .setting
                 .compare(SensorSetting::of(&master.metadata))
-                .map_err(|source| SubtractionFault::Conditions {
-                    role: subtractor.role,
+                .map_err(|source| CalibrationError::MasterMismatch {
+                    component: subtractor.role,
                     source: source.into(),
                 })?;
             if compared == SettingsCompared::Partly {
@@ -91,8 +92,8 @@ impl<'a> Subtraction<'a> {
                     )
                 })
                 .transpose()
-                .map_err(|source| SubtractionFault::Conditions {
-                    role: subtractor.role,
+                .map_err(|source| CalibrationError::MasterMismatch {
+                    component: subtractor.role,
                     source,
                 })?;
             let map = subtractor.map_into(domain.as_ref())?;
@@ -149,14 +150,23 @@ impl<'a> Subtraction<'a> {
     }
 }
 
-/// `master` without `bias`, when there is one and the master still holds it.
+/// `master`, in its `role`, without `bias`, when there is one and the master still holds it.
+///
+/// # Errors
+///
+/// The bias is of another sensor than the master, or [`Subtraction::resolve`] refuses it.
 pub(super) fn without_bias(
+    role: MasterRole,
     mut master: CfaImage,
     bias: Option<&CfaImage>,
 ) -> Result<CfaImage, CalibrationError> {
     if let Some(bias) = bias
         && !master.metadata.derived.calibration().bias
     {
+        Sensor::of_master(role, &master).admit([(
+            MasterRole::Bias.into(),
+            Sensor::of_master(MasterRole::Bias, bias),
+        )])?;
         let subtractors = [Subtractor {
             role: MasterRole::Bias,
             master: bias,

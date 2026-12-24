@@ -129,34 +129,6 @@ pub enum MasterMismatch {
 /// master itself, or frame `idx`.
 #[derive(Debug, thiserror::Error)]
 pub enum SubtractionError {
-    /// The master covers another sensor area than frame `idx`.
-    #[error("frame {idx} is {frame} on its sensor, but the master it subtracts is {subtractor}")]
-    SubtractorShape {
-        idx: usize,
-        frame: USize2,
-        subtractor: USize2,
-    },
-
-    /// The master is of another sensor pattern than frame `idx`.
-    #[error(
-        "frame {idx} has CFA pattern {frame:?}, but the master it subtracts has {subtractor:?}"
-    )]
-    SubtractorPattern {
-        idx: usize,
-        frame: CfaType,
-        subtractor: CfaType,
-    },
-
-    /// The master cannot be expressed in frame `idx`'s domain.
-    #[error(
-        "frame {idx} was decoded into sample domain {frame}, which the subtracted master's {subtractor} cannot be converted to"
-    )]
-    SubtractorDomain {
-        idx: usize,
-        frame: Box<SampleDomain>,
-        subtractor: Box<SampleDomain>,
-    },
-
     /// The master lost, when stacked, everything its role holds or more than its role may lose.
     #[error("the {subtractor} master is calibrated past anything it could subtract")]
     OverCalibratedSubtractor { subtractor: MasterRole },
@@ -174,9 +146,14 @@ pub enum SubtractionError {
     #[error("frame {idx} already lost part of what the {subtractor} master holds")]
     SubtractedTwice { idx: usize, subtractor: MasterRole },
 
-    /// The master was taken under other conditions than frame `idx`.
-    #[error("frame {idx} cannot take the subtracted master")]
-    SubtractorConditions { idx: usize, source: MasterMismatch },
+    /// The master does not fit frame `idx`: another sensor, other conditions, or a domain the
+    /// frame's cannot take.
+    #[error("frame {idx} cannot take a subtracted master")]
+    Unfit {
+        idx: usize,
+        #[source]
+        source: Box<CalibrationError>,
+    },
 }
 
 /// Why one role's master could not be stacked: the stack, the subtracted master, or the
@@ -234,13 +211,6 @@ impl From<MasterStackError> for MasterBuildError {
     }
 }
 
-/// A role's stack that fails before its master's own checks.
-impl From<StackError> for MasterBuildError {
-    fn from(error: StackError) -> Self {
-        MasterStackError::Stack(error).into()
-    }
-}
-
 impl From<Cancelled> for MasterBuildError {
     fn from(Cancelled: Cancelled) -> Self {
         Self::Cancelled
@@ -259,58 +229,6 @@ impl From<CalibrationError> for MasterBuildError {
         match error {
             CalibrationError::Cancelled => Self::Cancelled,
             error => Self::Calibration(error),
-        }
-    }
-}
-
-/// Why an additive master cannot be taken from a frame, as each caller's error names it.
-#[derive(Debug)]
-pub(crate) enum SubtractionFault {
-    /// The master was taken under other conditions than the frame.
-    Conditions {
-        role: MasterRole,
-        source: MasterMismatch,
-    },
-    /// The master's domain cannot be expressed in the frame's.
-    Domain {
-        role: MasterRole,
-        frame: SampleDomain,
-        master: SampleDomain,
-    },
-}
-
-impl From<SubtractionFault> for CalibrationError {
-    fn from(fault: SubtractionFault) -> Self {
-        match fault {
-            SubtractionFault::Conditions { role, source } => Self::MasterMismatch {
-                component: role,
-                source,
-            },
-            SubtractionFault::Domain {
-                role,
-                frame,
-                master,
-            } => Self::SampleDomainMismatch {
-                component: role,
-                frame,
-                master,
-            },
-        }
-    }
-}
-
-impl SubtractionError {
-    /// The `fault` of taking a master from frame `idx` of a calibration stack.
-    pub(super) fn of_frame(idx: usize, fault: SubtractionFault) -> Self {
-        match fault {
-            SubtractionFault::Conditions { source, .. } => {
-                Self::SubtractorConditions { idx, source }
-            }
-            SubtractionFault::Domain { frame, master, .. } => Self::SubtractorDomain {
-                idx,
-                frame: Box::new(frame),
-                subtractor: Box::new(master),
-            },
         }
     }
 }

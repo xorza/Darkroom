@@ -19,8 +19,8 @@ use crate::math::statistics::median_mad::MedianMad;
 /// `n` residuals is itself off by about `1.17/√n` (its asymptotic efficiency, 37%), a quarter at
 /// 20. The gate on the fit is its precision; this keeps the precision a measurement.
 const MIN_FIT_PIXELS: usize = 20;
-/// The exposure ratio's relative error where no temperature was compared: a dark of an unknown
-/// temperature can be off by any factor, and a fit known to a third beats a guess.
+/// The exposure ratio's relative error where the temperature or the exposure was not compared: a
+/// dark of an unknown one can be off by any factor, and a fit known to a third beats a guess.
 const UNCOMPARED_RATIO_ERROR: f64 = 1.0 / 3.0;
 /// The clip, in σ of the residuals' MAD about their median.
 const FIT_CLIP_SIGMAS: f64 = 3.0;
@@ -55,17 +55,18 @@ pub(crate) struct ExposureRatio {
 
 impl ExposureRatio {
     /// The ratio `matched` gives the dark: its factor, and an error of `12% · max(|ΔT|, 1 °C)`
-    /// where a temperature was compared (the dark current's change over the difference or over the
-    /// tolerance that counted the two as one), and of a third where none was.
+    /// where the exposure and a temperature were compared (the dark current's change over the
+    /// difference or over the tolerance that counted the two as one), and of a third where the
+    /// temperature or the exposure was not compared.
     pub(crate) fn of(matched: DarkMatch) -> Self {
         let comparison = matched.comparison;
-        let relative_error = match (comparison.temperature, comparison.temperature_difference) {
-            (None, _) => UNCOMPARED_RATIO_ERROR,
-            (Some(_), difference) => {
-                let degrees =
-                    difference.map_or(0.0, |difference| (difference.frame - difference.dark).abs());
-                DARK_CURRENT_PER_DEGREE * degrees.max(TEMPERATURE_TOLERANCE)
-            }
+        let relative_error = if comparison.exposure_compared && comparison.temperature.is_some() {
+            let degrees = comparison
+                .temperature_difference
+                .map_or(0.0, |difference| (difference.frame - difference.dark).abs());
+            DARK_CURRENT_PER_DEGREE * degrees.max(TEMPERATURE_TOLERANCE)
+        } else {
+            UNCOMPARED_RATIO_ERROR
         };
         Self {
             factor: matched.factor(),
@@ -274,10 +275,10 @@ mod tests {
     /// the 1 °C tolerance: 12% within it, 36% for 3 °C apart; a third with no temperature compared.
     #[test]
     fn the_ratio_s_error_follows_the_temperature_difference() {
-        let matched = |temperature, temperature_difference| DarkMatch {
+        let matched = |exposure_compared, temperature, temperature_difference| DarkMatch {
             scale: Some(2.5),
             comparison: DarkComparison {
-                exposure_compared: true,
+                exposure_compared,
                 temperature,
                 temperature_difference,
             },
@@ -289,9 +290,10 @@ mod tests {
             dark: -10.0,
         });
         for (matched, relative_error) in [
-            (matched(sensor, None), 0.12),
-            (matched(sensor, apart), 0.12 * 3.0),
-            (matched(None, None), 1.0 / 3.0),
+            (matched(true, sensor, None), 0.12),
+            (matched(true, sensor, apart), 0.12 * 3.0),
+            (matched(true, None, None), 1.0 / 3.0),
+            (matched(false, sensor, None), 1.0 / 3.0),
         ] {
             assert_eq!(
                 ExposureRatio::of(matched),
