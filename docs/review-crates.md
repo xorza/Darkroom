@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 19 batches, 265 items
+- [Part 2: Plan](#part-2-plan): 18 batches, 264 items
 
 # Part 1: Proposal
 
@@ -1998,18 +1998,6 @@ it. Whoever addresses an item deletes it.
 - **A decision an item makes goes to the `AGENTS.md` of its crate in the same commit**, and the
   sample document is written anew once, with DED6, SCG-3 and XDU-6.
 - **A line number is where the code stood at `8769c877c`**; a batch before may have moved it.
-
-## Batch 3: One move ahead of the app
-
-Files: `darkroom`: `gui/app`.
-
-A move alone, so that the next batch reads as a diff.
-
-- [ ] **DAS16: `gui/app/mod.rs` holds 910 lines of tests inline.** *move*
-  - **Where:** crates/darkroom/src/gui/app/mod.rs:1124-2033
-  - **Defect:** 2,033 lines, 45 % tests; `session`, `run_state`, `preview_store`, `requests` and `status_bar` keep theirs in `tests.rs`.
-  - **Who meets it:** a reader of the code
-  - **Target:** `gui/app/tests.rs` under `#[cfg(test)] mod tests;`, first and in a change of its own, as DAS2, DAS5, DAS8 and DAS11 all add tests there. `mod internals` stays.
 
 ## Batch 4: The open document, its dialogs and its commands
 
