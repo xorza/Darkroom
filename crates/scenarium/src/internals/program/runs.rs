@@ -134,6 +134,8 @@ impl<'a> Runs<'a> {
         let program = &owner.program;
         if *resolve {
             resolve::sweep(program, schedule, cache).await;
+        } else {
+            cache.stamp_digests(program, schedule);
         }
         executor
             .run(

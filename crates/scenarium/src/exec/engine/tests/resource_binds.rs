@@ -288,6 +288,54 @@ async fn wired_path_rekeys_loader_on_file_change() {
     );
 }
 
+/// A cancelled run leaves the values whose key it did not work out: a file it did not get to
+/// identify, or a path its producer did not deliver, says nothing about the value. The next run
+/// serves them.
+#[tokio::test]
+async fn a_cancelled_run_keeps_values_whose_key_waits_on_a_path() {
+    let data = TempFile::new("cancelled");
+    fs::write(data.path(), "v1").unwrap();
+    let path = data.to_str();
+
+    let const_path = |observed: &Observed| {
+        let mut g = TestGraph::new();
+        g.add("load_text", |n| {
+            loader(observed.clone())(n).cache(CacheMode::ALWAYS)
+        });
+        g.add("capture", capture(observed.clone()));
+        g.constant("load_text", 0, ConstValue::FsPath(path.clone()));
+        g.wire("load_text", "capture");
+        g
+    };
+    let wired_path = |observed: &Observed| {
+        let mut g = path_graph(&path, CacheMode::ALWAYS, observed.clone());
+        g.cache("make_path", CacheMode::NEVER);
+        g
+    };
+    let [of_const, of_wired] = [(); 2].map(|()| Observed::default());
+    for (label, graph, observed) in [
+        ("const", const_path(&of_const), &of_const),
+        ("wired", wired_path(&of_wired), &of_wired),
+    ] {
+        let mut e = TestEngine::over(graph);
+        e.run_sinks().await;
+        assert_eq!(observed.loads(), 1, "{label}");
+
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let run = e.run_cancellable(RunSeeds::sinks(), cancel).await;
+        assert!(run.cancelled, "{label}");
+        assert!(run.ran().is_empty(), "{label}: {:?}", run.ran());
+        assert!(e.holds_output("load_text"), "{label}");
+        e.reinstall();
+        assert!(e.holds_output("load_text"), "{label}");
+
+        let run = e.run_sinks().await;
+        assert_eq!(observed.loads(), 1, "{label}");
+        assert!(run.cached().contains(&"load_text"), "{label}");
+    }
+}
+
 /// Memory pressure keeps the value of a node a re-stamp may still serve: `make_path`, kept never,
 /// recomputes, so `load_blob` reaches its turn with no digest; `grower`, walked first, makes 64
 /// bytes and relieves memory with none left; and `load_blob`, kept while memory allows, is served
@@ -348,6 +396,65 @@ async fn memory_pressure_keeps_a_value_a_restamp_may_serve() {
     assert_eq!(run.ran(), ["grower", "make_path", "capture"]);
     assert_eq!(run.cached(), ["load_blob"]);
     assert_eq!(loads.count(), 1);
+}
+
+/// A path output its producer skipped is not there yet, not a value of another type: `size_only`
+/// runs `probe` for its number alone, and the loader on its path output still keys on the file,
+/// which a reopen after an edit shows.
+#[tokio::test]
+async fn a_skipped_path_output_keys_its_reader_on_the_file() {
+    let dir = TempDir::new("skipped-path");
+    let data = TempFile::new("skipped-path-data");
+    fs::write(data.path(), "v1").unwrap();
+    let observed = Observed::default();
+    let mut g = TestGraph::new();
+    let path = data.to_str();
+    g.add("probe", |n| {
+        n.pure()
+            .cache(CacheMode::ALWAYS)
+            .output(DataType::Int)
+            .output(file_path())
+            .lambda(async_lambda!(
+                move |Invocation { demand, outputs, .. }| { path = path.clone() } => {
+                    if !demand[0].is_skip() {
+                        outputs[0] = ConstValue::Int(1).into();
+                    }
+                    if !demand[1].is_skip() {
+                        outputs[1] = ConstValue::FsPath(path).into();
+                    }
+                    Ok(())
+                }
+            ))
+    });
+    g.add("size_only", |n| {
+        n.pure()
+            .input(DataType::Int)
+            .output(DataType::Int)
+            .compute(|_| 1.into())
+    });
+    g.add("load_text", |n| {
+        loader(observed.clone())(n).cache(CacheMode {
+            ram: Keep::Never,
+            disk: true,
+        })
+    });
+    g.add("capture", capture(observed.clone()));
+    g.wire("probe", "size_only");
+    g.wire(("probe", 1), "load_text");
+    g.wire("load_text", "capture");
+    let mut e = TestEngine::over(g).with_disk_store(dir.path());
+
+    e.run_nodes(["size_only"]).await;
+    e.run_sinks().await;
+    assert_eq!(observed.loads(), 1);
+    assert_eq!(observed.captured(), "v1");
+
+    fs::write(data.path(), "v2-longer").unwrap();
+    let mut e = e.reopen();
+    e.run_nodes(["size_only"]).await;
+    e.run_sinks().await;
+    assert_eq!(observed.loads(), 2);
+    assert_eq!(observed.captured(), "v2-longer");
 }
 
 /// Disk persistence across a reopen with a wired path: the loader's blob is keyed under the

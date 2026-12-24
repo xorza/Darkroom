@@ -296,13 +296,8 @@ impl Executor {
                     outcome.executed_node_count += 1;
                     Some(NodeExecStatus::Executed { elapsed_secs: secs })
                 }
-                // A cancelled node has neither a run nor a failure of its own. `Skipped` is here
-                // too: a cancel can land before the invoke, on the path walk that would have keyed
-                // it.
+                // A cancelled node has neither a run nor a failure of its own.
                 NodeOutcome::Failed {
-                    error: RunError::Cancelled,
-                }
-                | NodeOutcome::Skipped {
                     error: RunError::Cancelled,
                 }
                 | NodeOutcome::Cut { cached: false } => None,
@@ -499,19 +494,7 @@ impl ExecFrame<'_, '_> {
                 self.complete_planned_read(address);
                 continue;
             }
-            let output_idx = program.output_idx(address);
-            let read = if self.remaining_reads.is_last(output_idx)
-                && !program[leader].cache.caches_in_ram()
-            {
-                OutputRead::Take
-            } else {
-                OutputRead::Clone
-            };
-            let value = self
-                .cache
-                .read_output_port(program, address, read)
-                .expect("a twin's leader is resident when the twin is reached");
-            self.complete_planned_read(address);
+            let value = self.read_planned(address);
             self.scratch.push(value);
         }
         if failed {
@@ -543,9 +526,10 @@ impl ExecFrame<'_, '_> {
     /// re-stamped now, as its producers have settled, and served from cache on a hit. An unkeyed
     /// node, of an impure cone, is not stamped again.
     ///
-    /// `true`: nothing was improvable, the new digest still missed, or a declared path would not
-    /// stamp, in which case the node runs uncached with a warning against its name. `false`: the
-    /// turn is settled, served from cache or stopped by a cancel; the outcome says which.
+    /// `true`: nothing was improvable, the new digest still missed, the node is an event source,
+    /// which always runs, or a declared path would not stamp, in which case the node runs uncached
+    /// with a warning against its name. `false`: the turn is settled, served from cache or stopped
+    /// by a cancel, which leaves the node as one never reached.
     ///
     /// Loading before retiring this node's input reads lets a failed load fall through to a
     /// normal invoke, unlike [`serve_reuse`](Self::serve_reuse).
@@ -554,22 +538,22 @@ impl ExecFrame<'_, '_> {
             return true;
         }
         let program = self.program;
-        let hydrated = self
+        let restamped = self
             .cache
-            .restamp_and_hydrate(Restamp {
+            .restamp(Restamp {
                 program,
                 schedule: self.schedule,
                 node_idx,
-                demand,
                 cancel: self.ctx.cancel.clone(),
             })
             .await;
-        match hydrated {
-            // Invoking would begin work the cancel exists to stop.
+        match restamped {
+            Ok(()) => {}
+            // Invoking would begin work the cancel exists to stop. The value an earlier run left
+            // stays: its key is still not known.
             Err(StampError::Cancelled) => {
                 self.abandon_input_reads(node_idx);
-                self.mark_skipped(node_idx, RunError::Cancelled);
-                false
+                return false;
             }
             // A path that would not read denies this node a cache key, not the ability to run: its
             // digest stays `None`, so it runs uncached. Only the lambda knows what the path was
@@ -584,10 +568,17 @@ impl ExecFrame<'_, '_> {
                         ErrorChain::new(&error)
                     ),
                 );
-                true
+                return true;
             }
-            Ok(ReuseOutcome::Missed) => true,
-            Ok(ReuseOutcome::Served) => {
+        }
+        // As the sweep's verdict: its events are armed by its lambda. Its value is stored under
+        // the key it now has.
+        if self.schedule.root_flags(node_idx).is_event_source() {
+            return true;
+        }
+        match self.cache.hydrate_reuse(program, node_idx, demand).await {
+            ReuseOutcome::Missed => true,
+            ReuseOutcome::Served => {
                 // It came in as `Run`, so the sweep counted it as a reader of each producer;
                 // handing those reads back frees a value once its last real reader is gone. A
                 // `Reuse` node never owned them.
@@ -701,11 +692,15 @@ impl ExecFrame<'_, '_> {
             return;
         }
 
-        if self.schedule.root_flags(node_idx).is_event_source() {
+        let policy = if self.schedule.root_flags(node_idx).is_event_source() {
             self.collect_armed_events(node_idx);
-        }
-        // The preceding reuse miss proves no blob can cover this result.
-        self.store(node_idx, StorePolicy::KnownMiss).await;
+            // It ran whatever its cache held, so a blob of more outputs may be there.
+            StorePolicy::PreserveCovering
+        } else {
+            // The preceding reuse miss proves no blob can cover this result.
+            StorePolicy::KnownMiss
+        };
+        self.store(node_idx, policy).await;
         self.release_drained_outputs(node_idx);
     }
 
@@ -802,25 +797,35 @@ impl ExecFrame<'_, '_> {
                     )
                 }
                 Delivery::Const(value) => value.into(),
-                Delivery::Wire(address) => {
-                    let output_idx = self.program.output_idx(address);
-                    let read = if self.remaining_reads.is_last(output_idx)
-                        && !self.program[address.node_idx].cache.caches_in_ram()
-                    {
-                        OutputRead::Take
-                    } else {
-                        OutputRead::Clone
-                    };
-                    let value = self
-                        .cache
-                        .read_output_port(self.program, address, read)
-                        .expect("a resolved producer output must be resident when consumed");
-                    self.complete_planned_read(address);
-                    value
-                }
+                Delivery::Wire(address) => self.read_planned(address),
             };
             self.scratch.push(value);
         }
+    }
+
+    /// Whether `node_idx` keeps its value past its last reader: its mode keeps RAM, and its key can
+    /// make the value a hit. Asked of a node already reached, whose stamp is final: one still
+    /// [`Stamp::Deferred`] ran uncached.
+    fn retains(&self, node_idx: NodeIdx) -> bool {
+        self.program[node_idx].cache.caches_in_ram()
+            && matches!(self.cache[node_idx].stamp(), Stamp::Keyed(_))
+    }
+
+    /// Reads `address` as one planned reader and completes the read. The last one takes the value
+    /// itself, unless its node [`retains`](Self::retains) it.
+    fn read_planned(&mut self, address: OutputAddr) -> DynamicValue {
+        let output_idx = self.program.output_idx(address);
+        let read = if self.remaining_reads.is_last(output_idx) && !self.retains(address.node_idx) {
+            OutputRead::Take
+        } else {
+            OutputRead::Clone
+        };
+        let value = self
+            .cache
+            .read_output_port(self.program, address, read)
+            .expect("a producer's output is resident until its last planned read");
+        self.complete_planned_read(address);
+        value
     }
 
     /// Abandons every bound-input read owned by a consumer that will not invoke, so producer
@@ -853,17 +858,19 @@ impl ExecFrame<'_, '_> {
     }
 
     fn release_drained_outputs(&mut self, node_idx: NodeIdx) {
-        if !self.program[node_idx].cache.caches_in_ram()
-            && self.remaining_reads.node_drained(self.program, node_idx)
-        {
+        if !self.retains(node_idx) && self.remaining_reads.node_drained(self.program, node_idx) {
             self.cache.slot_mut(node_idx).clear_output();
         }
     }
 
     /// Completes one read and releases its producer port or slot when no planned reader remains.
+    ///
+    /// A producer a cancel left unreached holds an earlier run's value, which the engine's release
+    /// at the end of the run judges.
     fn complete_planned_read(&mut self, address: OutputAddr) {
         let output_idx = self.program.output_idx(address);
         if !self.remaining_reads.consume(output_idx)
+            || matches!(self.node_outcomes[address.node_idx], NodeOutcome::Pending)
             || self.cache[address.node_idx].output_values().is_none()
         {
             return;
@@ -873,7 +880,7 @@ impl ExecFrame<'_, '_> {
             .node_drained(self.program, address.node_idx)
         {
             self.release_drained_outputs(address.node_idx);
-        } else if !self.program[address.node_idx].cache.caches_in_ram() {
+        } else if !self.retains(address.node_idx) {
             self.cache
                 .slot_mut(address.node_idx)
                 .clear_output_port(address.port_idx);

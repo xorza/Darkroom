@@ -242,6 +242,23 @@ impl RuntimeSlot {
         (*produced_under == Some(digest)).then_some(snapshot)
     }
 
+    /// Whether the resident value can still be a hit: made under the node's key, or, while that
+    /// key waits on a path, under some key. A value made under none never is.
+    pub(crate) fn may_hit(&self) -> bool {
+        let ValueState::Resident {
+            produced_under: Some(produced_under),
+            ..
+        } = &self.value
+        else {
+            return false;
+        };
+        match self.stamp {
+            Stamp::Keyed(digest) => digest == *produced_under,
+            Stamp::Deferred => true,
+            Stamp::Unkeyed => false,
+        }
+    }
+
     /// Prepare the slot for a lambda invocation and hand back the output buffer the lambda writes,
     /// one entry per entry of `demand`. A resident buffer is reused **in place**: every demanded
     /// output is cleared to `Unbound`, and so is every other one unless the value was produced

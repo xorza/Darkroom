@@ -449,6 +449,11 @@ fn bound_fs_path_folds_delivered_file_identity() {
         Stamp::Deferred,
         "an unreadable reference value defers the key"
     );
+    assert_eq!(
+        digests_with(Some(DynamicValue::Unbound)).typed,
+        Stamp::Deferred,
+        "and so does an output its producer skipped"
+    );
     assert!(
         matches!(plain_unread, Stamp::Keyed(_)),
         "the undeclared consumer never reads the value, so it still folds"

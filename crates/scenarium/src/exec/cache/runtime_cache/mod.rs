@@ -119,14 +119,13 @@ pub(crate) enum ReuseOutcome {
 }
 
 /// One node reached by the run loop with no digest yet, for
-/// [`restamp_and_hydrate`](RuntimeCache::restamp_and_hydrate).
+/// [`restamp`](RuntimeCache::restamp).
 #[derive(Debug)]
 pub(crate) struct Restamp<'a> {
     pub(crate) program: &'a CompiledGraph,
     /// Decides what each input delivers.
     pub(crate) schedule: &'a RunSchedule,
     pub(crate) node_idx: NodeIdx,
-    pub(crate) demand: &'a [OutputDemand],
     pub(crate) cancel: CancelToken,
 }
 
@@ -469,14 +468,18 @@ impl RuntimeCache {
     }
 
     /// Fold the referent identity behind a **Bind-delivered** resource input, read off the
-    /// producer's resident slot. An unreadable value (producer not resident) is `None`, deferring
-    /// the key. A mis-typed delivered value folds a distinct marker instead.
+    /// producer's resident slot. A value not there yet (a producer not resident, or an output it
+    /// skipped) is `None`, deferring the key. A mis-typed delivered value folds a distinct marker
+    /// instead.
     fn hash_bound_fs_path(&self, hasher: &mut DigestHasher, addr: OutputAddr) -> Option<()> {
         // The current snapshot, so a value produced under an older digest cannot deliver here.
         let delivered = self.slots[addr.node_idx]
             .cur_snapshot()?
             .values()
             .get(addr.port_idx as usize)?;
+        if matches!(delivered, DynamicValue::Unbound) {
+            return None;
+        }
         match delivered.as_fs_paths() {
             Some(paths) => {
                 hasher.write_input_tag(InputTag::BoundPaths);
@@ -494,7 +497,7 @@ impl RuntimeCache {
     /// that fold them are stamped.
     ///
     /// A prefetch, not a decision: a path that fails to stamp leaves its node's digest `None`, and
-    /// [`Self::restamp_and_hydrate`] re-stamps it at its turn, where the failure belongs to one
+    /// [`Self::restamp`] re-stamps it at its turn, where the failure belongs to one
     /// node.
     pub(crate) async fn prepare(
         &mut self,
@@ -543,26 +546,19 @@ impl RuntimeCache {
         }
     }
 
-    /// Identify one node's paths, stamp the digest they complete, and hydrate its value if that
-    /// digest hits: the late second chance at reuse for a node whose digest the pre-run pass could
-    /// not fold because a wired path had no value yet.
-    ///
-    /// Returns what [`Self::hydrate_reuse`] does. A stamping failure is that node's alone: the
-    /// caller fails it and the errored-upstream cascade takes its dependents.
-    pub(crate) async fn restamp_and_hydrate(
-        &mut self,
-        restamp: Restamp<'_>,
-    ) -> Result<ReuseOutcome, StampError> {
+    /// Identify one node's paths and stamp the digest they complete, for a node whose digest the
+    /// pre-run pass could not fold because a wired path had no value yet. A failure is that node's
+    /// alone, and leaves it without a key.
+    pub(crate) async fn restamp(&mut self, restamp: Restamp<'_>) -> Result<(), StampError> {
         let Restamp {
             program,
             schedule,
             node_idx,
-            demand,
             cancel,
         } = restamp;
         self.identify(program, iter::once(node_idx), cancel).await?;
         self.stamp_digest(program, schedule, node_idx);
-        Ok(self.hydrate_reuse(program, node_idx, demand).await)
+        Ok(())
     }
 
     /// The blob a disk-backed node with a digest reads and writes.
@@ -785,7 +781,7 @@ impl RuntimeCache {
             let retained = resident_len == e_node.outputs.len()
                 && e_node.cache.caches_in_ram()
                 && e_node.behavior == FuncBehavior::Pure
-                && self.is_resident_cur(node_idx);
+                && self.slots[node_idx].may_hit();
             if !retained {
                 self.slots[node_idx].clear_output();
             }

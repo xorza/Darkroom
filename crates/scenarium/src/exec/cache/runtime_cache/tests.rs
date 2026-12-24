@@ -35,15 +35,15 @@ fn make_resident(slot: &mut RuntimeSlot, digest: Digest) {
     slot.load_output(OutputSnapshot::new(out()), Some(digest));
 }
 
-/// A slot holding `values`, keyed by `stamped` and produced under `produced_under`, the two
-/// digests every residency test varies independently.
+/// A slot holding `values`, stamped `stamp` and produced under `produced_under`, the two every
+/// residency test varies independently.
 fn resident_slot(
-    stamped: Option<Digest>,
+    stamp: Stamp,
     produced_under: Option<Digest>,
     values: Vec<DynamicValue>,
 ) -> RuntimeSlot {
     let mut slot = RuntimeSlot::default();
-    slot.set_stamp(keyed(stamped));
+    slot.set_stamp(stamp);
     slot.load_output(OutputSnapshot::new(values), produced_under);
     slot
 }
@@ -96,7 +96,7 @@ fn reinstall(cache: &mut RuntimeCache, prev: &CompiledGraph, next: CompiledGraph
 #[tokio::test]
 async fn eviction_clears_only_the_output_cache() {
     let digest = Digest([7u8; 32]);
-    let slot = resident_slot(Some(digest), Some(digest), out());
+    let slot = resident_slot(Stamp::Keyed(digest), Some(digest), out());
 
     let mut cache = RuntimeCache::default();
     let node_idx = NodeIdx::from_idx(0);
@@ -132,13 +132,13 @@ fn is_hit_requires_current_digest_values_and_matching_node_digest() {
         &ram_program(4),
         [
             // 0: impure cone (no current digest): never hits, even holding values.
-            resident_slot(None, Some(d), out()),
+            resident_slot(Stamp::Unkeyed, Some(d), out()),
             // 1: a current digest but no values.
             keyed_slot(Some(d)),
             // 2: values produced under a different digest (stale).
-            resident_slot(Some(d), Some(other), out()),
+            resident_slot(Stamp::Keyed(d), Some(other), out()),
             // 3: values produced under the current digest: the only hit.
-            resident_slot(Some(d), Some(d), out()),
+            resident_slot(Stamp::Keyed(d), Some(d), out()),
         ],
     );
 
@@ -169,7 +169,7 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
             "current Ram",
             CacheMode::ALWAYS,
             FuncBehavior::Pure,
-            Some(cur),
+            Stamp::Keyed(cur),
             Some(cur),
             true,
         ),
@@ -180,7 +180,7 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
                 disk: true,
             },
             FuncBehavior::Pure,
-            Some(cur),
+            Stamp::Keyed(cur),
             Some(cur),
             true,
         ),
@@ -188,7 +188,7 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
             "impure Ram",
             CacheMode::ALWAYS,
             FuncBehavior::Impure,
-            None,
+            Stamp::Unkeyed,
             None,
             false,
         ),
@@ -196,7 +196,7 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
             "newly impure Ram",
             CacheMode::ALWAYS,
             FuncBehavior::Impure,
-            Some(cur),
+            Stamp::Keyed(cur),
             Some(cur),
             false,
         ),
@@ -207,7 +207,7 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
                 disk: true,
             },
             FuncBehavior::Pure,
-            Some(cur),
+            Stamp::Keyed(cur),
             Some(superseded),
             false,
         ),
@@ -215,7 +215,7 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
             "current None",
             CacheMode::NEVER,
             FuncBehavior::Pure,
-            Some(cur),
+            Stamp::Keyed(cur),
             Some(cur),
             false,
         ),
@@ -226,8 +226,24 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
                 disk: true,
             },
             FuncBehavior::Pure,
+            Stamp::Keyed(cur),
             Some(cur),
+            false,
+        ),
+        (
+            "keyed by a path not identified yet",
+            CacheMode::ALWAYS,
+            FuncBehavior::Pure,
+            Stamp::Deferred,
             Some(cur),
+            true,
+        ),
+        (
+            "ran uncached",
+            CacheMode::ALWAYS,
+            FuncBehavior::Pure,
+            Stamp::Deferred,
+            None,
             false,
         ),
     ];
@@ -236,9 +252,8 @@ fn releases_every_resident_value_that_cannot_be_a_future_ram_hit() {
     install(
         &mut cache,
         &program,
-        cases.map(|(_, _, _, stamped, produced_under, _)| {
-            resident_slot(stamped, produced_under, out())
-        }),
+        cases
+            .map(|(_, _, _, stamp, produced_under, _)| resident_slot(stamp, produced_under, out())),
     );
 
     cache.release_dead_outputs(&program);
@@ -461,7 +476,11 @@ fn debug_assertions_reject_invalid_cache_arities_and_ports() {
     install(
         &mut cache,
         &program,
-        [resident_slot(None, None, vec![DynamicValue::Unbound])],
+        [resident_slot(
+            Stamp::Unkeyed,
+            None,
+            vec![DynamicValue::Unbound],
+        )],
     );
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
@@ -527,7 +546,7 @@ fn measure_resident_ram_reports_each_nodes_own_and_counts_what_is_shared_once() 
             part: part.cloned(),
         })
     };
-    let slot = |values| resident_slot(Some(d), Some(d), values);
+    let slot = |values| resident_slot(Stamp::Keyed(d), Some(d), values);
     let shared = value(100, None);
     let part = Arc::new(40);
     let twice = value(1, Some(&part));
@@ -593,7 +612,7 @@ fn relief_drops_the_least_recently_used_kept_values_largest_first() {
     let d = Digest([2u8; 32]);
     let held = |bytes: usize, used_in: u64| {
         let mut slot = resident_slot(
-            Some(d),
+            Stamp::Keyed(d),
             Some(d),
             vec![DynamicValue::Custom(Arc::new(Payload(bytes)))],
         );

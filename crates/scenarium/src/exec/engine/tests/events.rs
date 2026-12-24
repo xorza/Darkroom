@@ -78,6 +78,62 @@ async fn bootstrap_prepares_events_and_bypasses_source_cache() {
     }
 }
 
+/// So does a source whose key waits on a wired path, stamped only at its turn, when its value of the
+/// run before is a hit; and its blob keeps the output a bootstrap skips, so a reader of it is
+/// served.
+#[tokio::test]
+async fn a_source_keyed_at_its_turn_arms_its_events() {
+    use common::{TempDir, TempFile, fs};
+
+    use crate::data::data_type::FileMode;
+    use crate::data::data_type::file_kind::FileKindId;
+    use crate::decl::cache_mode::Keep;
+
+    let store = TempDir::new("late-source-store");
+    let data = TempFile::new("late-source");
+    fs::write(data.path(), "x").unwrap();
+    let path = data.to_str();
+    let file = DataType::File {
+        kind: FileKindId::from_u128(1),
+        mode: FileMode::Open,
+    };
+    for cache in [
+        CacheMode::ALWAYS,
+        CacheMode {
+            ram: Keep::Never,
+            disk: true,
+        },
+    ] {
+        let calls = Calls::default();
+        let mut g = TestGraph::new();
+        g.add("make_path", |n| {
+            let path = path.clone();
+            n.pure()
+                .output(file)
+                .compute(move |_| ConstValue::FsPath(path.clone()))
+        });
+        g.add("emit", |n| {
+            emitter(&calls)(n.pure().cache(cache).input(file))
+        });
+        g.add("recv", NodeSpec::records);
+        g.wire("make_path", "emit");
+        g.wire("emit", "recv");
+        g.subscribe("emit", 0, "recv");
+        let mut e = TestEngine::over(g).with_disk_store(store.path());
+
+        let tick = e.graph.event("emit", 0);
+        e.run_sinks().await;
+        assert_eq!(calls.count(), 1);
+        for expected in [2, 3] {
+            let run = e.run_event_sources().await;
+            assert_eq!(calls.count(), expected, "{cache:?}");
+            assert_eq!(run.armed_events, [tick], "{cache:?}");
+        }
+        e.run_sinks().await;
+        assert_eq!(calls.count(), 3, "{cache:?}: the output is still served");
+    }
+}
+
 #[tokio::test]
 async fn bootstrap_prepares_no_events_without_subscribers() {
     let EventPair { mut g, .. } = event_pair();

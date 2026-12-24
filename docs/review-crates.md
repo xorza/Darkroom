@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 14 batches, 204 items
+- [Part 2: Plan](#part-2-plan): 14 batches, 199 items
 
 # Part 1: Proposal
 
@@ -2046,57 +2046,6 @@ SCE-1, SCE-2, SCE-7, DAS6 and DAS8 edit the same three functions of the worker a
     Guard against forgetting: one lens test over every pure func `lens` registers, on a small fixed fixture through `FuncInvoker`, compares `(func id, revision, blake3 of the output bytes)` with a committed `crates/lens/snapshots/func_outputs.ron`; a moved hash under an unmoved revision fails with "raise the revision". lumos's characterization already demands the same bits on every system, so a hash is a sound comparison. The two ONNX funcs need a model file: they are named in the test as unguarded, with that reason, and a func in neither list fails the test. Do not reuse lumos's snapshots for this, as they cover neither SCNR nor the ML ops.
     Tests: digest/tests.rs: same id and signature, revisions 0 and 1, digests differ, and so does the consumer's. Engine: disk-backed node, revision 0: calls 1; reopen over the same folder: calls 1; reopen at revision 1: calls 2.
   - **Saved format:** documents none. Every existing cache blob misses once (`DOMAIN` v9) and is rewritten.
-
-- [ ] **SCA3, SCE-4: A reader of a wired path is keyed as "handed a non-path" when its producer is resident but that output was skipped, so its key holds no file identity.** *bug, wrong result*
-  - **Where:** crates/scenarium/src/exec/cache/runtime_cache/mod.rs:475-492 (`hash_bound_fs_path`)
-  - **Defect:** `DynamicValue::as_fs_paths` answers `None` for `Unbound` (data/dynamic_value.rs:92), which falls to `BoundMistyped`, so the node is `Keyed` and `needs_invoke` never stamps it again. No loop or stuck node from the fix: at the node's turn the port is demanded, so the producer delivered it, or failed and cleared its slot, which skips the reader.
-  - **Who meets it:** latent: no shipped pure func has a path output (Watch Directory is impure); a library author's would serve an edited file's old content after a reopen
-  - **Target:** in `hash_bound_fs_path`, after `delivered` is read: `if matches!(delivered, DynamicValue::Unbound) { return None; }`, and its doc says "a producer not resident, or an output it skipped". A delivered non-path keeps the marker.
-    Tests: digest/tests.rs `bound_fs_path_folds_delivered_file_identity`: `digests_with(Some(DynamicValue::Unbound)).typed == Stamp::Deferred`. engine/tests/resource_binds.rs: pure producer `P` (outputs number, path; `ALWAYS`), `A` a sink on port 0, `C` the file loader on port 1 saved to disk, then `capture`. Run `A`, run sinks: loads 1; write `v2-longer`; reopen; run `A`, run sinks: loads 2, captured `v2-longer`. Today loads stays 1 and the text is `v1`.
-
-- [ ] **SCA5: Editing the file behind a symlink inside a stamped folder does not move the folder's identity.** *bug, wrong result*
-  - **Where:** crates/scenarium/src/exec/cache/stamp_job/mod.rs:166-215 (`collect_files` and its doc)
-  - **Defect:** `fs::entry_metadata` is the link's own metadata. The stated reason for not following, that the walk ends, holds for links to folders only. stamp_job/tests.rs has no symlink case at all.
-  - **Who meets it:** latent: the only shipped folder input is Watch Directory's, which is impure; a pure func taking a folder of linked frames would be served stale
-  - **Target:** in `collect_files`, for an entry whose `file_type().is_symlink()`: `fs::metadata(entry.path())`; if it is `Ok` and not a folder, that metadata makes the identity; in every other case (a folder, a dangling or looping link, a target that will not read) the link's own metadata does, as now. An unreadable target needs no error: once it reads, the identity changes. The doc becomes "a link to a file is that file; a link to a folder is a leaf". No walk enters a link.
-    Test in stamp_job/tests.rs, skipped where `fs::symlink` fails (Windows without Developer Mode): folder with `a` linked to a file outside it; 1 byte, stamp; 3 bytes, stamp; digests differ; unchanged, equal; add a link to the folder itself: the walk ends; delete the target: it still stamps.
-
-- [ ] **SCA4, SCE-5: An event source whose key waits on a wired path can be served from cache at its turn, so its events are never armed.** *bug, wrong behavior*
-  - **Where:** crates/scenarium/src/exec/executor/mod.rs:553-606 (`needs_invoke`); crates/scenarium/src/exec/cache/runtime_cache/mod.rs:120-133 (`Restamp`), :545-570 (`restamp_and_hydrate`)
-  - **Defect:** the sweep guards reuse with `!flags.is_event_source()`; `needs_invoke` has no such guard, and `collect_armed_events` runs only in `invoke_node`. `RootFlags::EVENT_SOURCE` states the rule broken: "must execute ... so it bypasses cache reuse".
-  - **Who meets it:** latent: both shipped event funcs (Watch Directory, Frame Event) are impure; a pure event source with a wired path input is needed
-  - **Target:** `restamp_and_hydrate` becomes `pub(crate) async fn restamp(&mut self, restamp: Restamp<'_>) -> Result<(), StampError>` (identify, then `stamp_digest`), and `Restamp` loses `demand`. `needs_invoke` calls it, handles its two errors as now, then returns `true` if `self.schedule.root_flags(node_idx).is_event_source()`, then calls the existing `hydrate_reuse` for the `Served` and `Missed` arms. The stamp comes first, so the value is stored under its key.
-    Test: `bootstrap_prepares_events_and_bypasses_source_cache` gains a second graph, `emit` with a path input wired from a pure `make_path` kept `NEVER`: two bootstraps give calls 1 then 2 and `armed_events == [tick]` both times. Today the second gives calls 1 and no event.
-
-- [ ] **SCE-6: Values that no later run can reuse are held to the end of the run: every output at or below an impure node.** *ram, cost*
-  - **Where:** crates/scenarium/src/exec/executor/mod.rs: `serve_twin`, `collect_inputs`, `release_drained_outputs`, `complete_planned_read`; crates/scenarium/src/internals/program/runs.rs (`go`); crates/scenarium/src/exec/executor/tests.rs
-  - **Defect:** all four sites test `cache.caches_in_ram()` alone, true for the default `AUTO`. An `Unkeyed` value is never current, so `release_dead_outputs` drops it right after the run and nothing outside sees it; previews keep their own handle. `Image::take_interleaved` and `take_planar` (lens/src/image/mod.rs:60-75) copy when a second holder exists. `relieve` orders by last run used, so under pressure it drops good values of earlier runs before these. Six 24 MP RGBA f32 images are 2.3 GB (24e6 x 16 B x 6) against 0.77 GB for two.
-  - **Who meets it:** any person with a graph fed by Watch Directory, Frame Event or Random: a chain of N image nodes in the default cache mode holds N images where 2 are live, and each step copies pixels it could have taken
-  - **Target:** one answer on the frame, used by all four sites:
-    (Declared in the proposal.)
-    `read_planned` replaces the two copies of the last-read block. It is `Keyed`, not `RuntimeSlot::may_hit` (SCA2): after its turn a node still `Deferred` ran uncached, so its value is stored under no key.
-    Tests: `chain_peak` with an impure head and four `ALWAYS` relays: peak 2 (today one per stage); the all-pure `ALWAYS` row stays 4. `probe_run` below an impure relay kept `ALWAYS`: `unique_reads == [true]`, `live_after == 0`. `Runs::go` stamps its nodes when not `resolved()`, and the executor tests that read a kept value after the run (`runs_in_order_...`, `upstream_error_...`, `an_invoke_lets_its_inputs_go_...`, `unbound_output_...`, `ram_retention_...`) mark those nodes `.pure()`; the last gains an impure `ALWAYS` row that is released.
-
-- [ ] **SCA2: A cancelled run drops valid kept values whose key was not worked out yet, and everything downstream of them.** *bug, cost*
-  - **Where:** crates/scenarium/src/exec/cache/runtime_cache/mod.rs:774-795 (`release_dead_outputs`); crates/scenarium/src/exec/cache/runtime_slot.rs (new method beside `cur_snapshot`)
-  - **Defect:** `begin_run` empties the memo; a cancelled walk leaves paths unidentified; `sweep` stamps those nodes and their consumers `Deferred`; `Executor::run` breaks at the first node; `release_dead_outputs` keeps only `is_resident_cur`, which is false for `Deferred`. Skipping the sweep when the path pass was cancelled would miss the same loss after a finished pass: a node whose path comes over a wire from a producer kept `Never` is `Deferred` until its own turn, so any cancel before that turn drops it. The cause is one line: "key not known yet" is treated as "superseded", against the function's own doc ("values that cannot be a future RAM hit").
-  - **Who meets it:** any person in Run On Change (each edit cancels the run in flight) or pressing Cancel Run, with Stack Lights or another file-reading node held in RAM, when the cancel lands between the batch take and the end of the `stat` pass; the stack is computed again from the start
-  - **Target:** no `PathPass`, no new exit from `execute`. One rule in the slot:
-    ```rust
-    // exec/cache/runtime_slot.rs
-    /// Whether the resident value can still be a hit: made under the node's key, or, while that key
-    /// waits on a path, under some key. A value made under none never is.
-    pub(crate) fn may_hit(&self) -> bool {
-        let ValueState::Resident { produced_under: Some(produced), .. } = &self.value else { return false };
-        match self.stamp {
-            Stamp::Keyed(digest) => digest == *produced,
-            Stamp::Deferred => true,
-            Stamp::Unkeyed => false,
-        }
-    }
-    ```
-    `release_dead_outputs` uses `self.slots[node_idx].may_hit()` in place of `is_resident_cur`; its length, mode and behavior checks stay. `cur_snapshot` and every reuse check are unchanged, so a value is served only once its key is known. A node that ran uncached has `produced_under == None` and is still dropped; a failed or cancelled invoke clears its slot as now. Cost: a superseded value of a cancelled run stays until the next run settles its key.
-    Tests: two rows in `releases_every_resident_value_that_cannot_be_a_future_ram_hit` (its `resident_slot` takes a `Stamp`): Deferred with `produced_under Some(cur)` stays, Deferred with `None` goes. In engine/tests/resource_binds.rs, a two-row table, (i) const `FsPath` loader kept `ALWAYS` into `capture`, (ii) `path_graph` with `make_path` set to `NEVER`, the rest `ALWAYS`: run, loads 1; run with a pre-cancelled token: `cancelled`, `ran()` empty, `holds_output("load_text")`; `reinstall()`, still held; run: loads still 1 and `load_text` in `cached()`. Today `holds_output` is false and loads becomes 2.
 
 - [ ] **SCD-5: The FPS event runs slow, as each fire starts its period at the late wake-up.** *bug, wrong behavior*
   - **Where:** crates/scenarium/src/builtin/worker_events_library/mod.rs:46-101
