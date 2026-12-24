@@ -2,7 +2,7 @@
 
 /// How strongly an ink washes over the ground under it, composited by
 /// [`color::wash`](crate::gui::theme::color::wash): three strengths the eye tells apart, so a
-/// tinted surface reads at one of them wherever it sits.
+/// tinted surface reads at one of them wherever it sits, and the one a ghost's ink keeps.
 #[derive(Clone, Debug)]
 pub(crate) struct TintScale {
     /// A callout's ground: the body ink stays the loudest thing on it.
@@ -11,6 +11,8 @@ pub(crate) struct TintScale {
     pub(crate) soft: f32,
     /// An "on" button under the pointer, a step over [`Self::soft`].
     pub(crate) strong: f32,
+    /// What a ghost's ink keeps over its ground: it reads as kept, under what is live.
+    pub(crate) ghost: f32,
 }
 
 impl TintScale {
@@ -18,5 +20,6 @@ impl TintScale {
         faint: 0.10,
         soft: 0.14,
         strong: 0.26,
+        ghost: 0.55,
     };
 }

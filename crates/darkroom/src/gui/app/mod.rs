@@ -1325,13 +1325,19 @@ pub(crate) mod internals {
     use palantir::Ui;
     use scenarium::CompiledGraph;
 
+    use crate::core::document::Document;
     use crate::core::io::preferences::preferences_store::PreferencesStore;
     use crate::gui::app::{App, LaunchInputs};
     use crate::gui::dialogs::{DialogFallback, Dialogs};
     use crate::gui::state::run_state::RunState;
 
     impl App {
-        /// The run's state, for a test that asks what a viewer would: its full texture.
+        /// The open document, to edit between frames.
+        pub(crate) fn document_mut(&mut self) -> &mut Document {
+            self.session.open.document_mut()
+        }
+
+        /// The run's state, for a test that publishes a value as a run does.
         pub(crate) const fn run_state_mut(&mut self) -> &mut RunState {
             &mut self.run_state
         }

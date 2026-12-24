@@ -16,6 +16,7 @@
 
 use std::fmt::{self as std_fmt, Display, Formatter};
 
+use common::Libm;
 use palantir::{
     Align, Button, Checkbox, ComboBox, Configure, DragValue, Panel, SizeSpec, Text, TextEdit,
     TextInput, TextWrap, Ui, VAlign, WidgetId, fmt,
@@ -25,7 +26,7 @@ use scenarium::{
 };
 
 use crate::gui::format::path_preview::PathPreview;
-use crate::gui::format::shown_value::{self, FLOAT_DECIMALS, ShownValue, UNSET};
+use crate::gui::format::shown_value::{ShownValue, UNSET, float_decimals};
 use crate::gui::path_type::PathType;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::widgets::support;
@@ -105,7 +106,7 @@ impl ConstEditor<'_> {
         // A type the library does not register (kept as written by a compound's interface) has no
         // editor; its constant shows as written.
         if !library.knows(data_type) {
-            field.read_only(ui, ShownValue { value, data_type });
+            field.read_only(ui, ShownValue(value));
             return None;
         }
         // The widget follows the declared port type, not the stored literal's kind: the next commit
@@ -152,15 +153,18 @@ impl ConstEditor<'_> {
             DataType::Dir | DataType::File { .. } => {
                 let path_type = PathType::of(data_type).expect("a directory or a file is a path");
                 let preview = match value {
-                    ConstValue::FsPath(path) => PathPreview::single(path, path_type),
+                    ConstValue::FsPath(path) => PathPreview::single(path),
                     ConstValue::FsPaths(paths) => PathPreview::multi(paths),
                     _ => return field.unset(ui, value),
                 };
-                let label = fmt!(ui, "{preview}");
+                let label: TextInput<'_> = match &preview {
+                    Some(preview) => fmt!(ui, "{preview}").into(),
+                    None => path_type.prompt().into(),
+                };
                 // A file name cut in the middle keeps its extension, which tells one model or
                 // frame from the next; the whole path is the tooltip.
                 let tooltip = match (&preview, value) {
-                    (PathPreview::Name(_), ConstValue::FsPath(path)) => Some(path.as_str()),
+                    (Some(PathPreview::Name(_)), ConstValue::FsPath(path)) => Some(path.as_str()),
                     _ => None,
                 };
                 let button = Button::new()
@@ -319,8 +323,8 @@ impl Field<'_> {
     fn float(self, ui: &mut Ui, cur: f64, span: Option<FloatSpan>) -> Option<ConstValue> {
         let mut draft = cur;
         let mut value = DragValue::new(&mut draft)
-            .speed(float_speed(cur))
-            .decimals(FLOAT_DECIMALS)
+            .speed(float_speed(cur, span))
+            .decimals(float_decimals(cur))
             .style(&self.theme.number)
             .text_align(Align::LEFT)
             .range_fill(true)
@@ -355,7 +359,11 @@ struct AnyText<'a>(&'a ConstValue);
 
 impl Display for AnyText<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std_fmt::Result {
-        shown_value::write_untyped(self.0, f)
+        match self.0 {
+            ConstValue::Null => Ok(()),
+            ConstValue::Float(value) => write!(f, "{value:?}"),
+            other => write!(f, "{other}"),
+        }
     }
 }
 
@@ -389,10 +397,19 @@ fn parse_any(text: &str) -> ConstValue {
     ConstValue::String(text.to_owned())
 }
 
-/// Drag speed for a float: ≈1% of the value's magnitude per logical pixel (floored at a unit's
-/// worth). Sampled by `DragValue` at drag start, so it stays fixed for the duration of a drag.
-fn float_speed(v: f64) -> f64 {
-    v.abs().max(1.0) * 0.01
+/// Drag speed for a float: 1 % of the value's magnitude per logical pixel, and at least 1 % of a
+/// finite `span`, else a unit of the value's last shown decimal. Sampled by `DragValue` at drag
+/// start, so it stays fixed for the duration of a drag.
+fn float_speed(v: f64, span: Option<FloatSpan>) -> f64 {
+    let across = span
+        .and_then(|span| Some(span.max()? * 0.01 - span.min() * 0.01))
+        // A span a few subnormals wide.
+        .filter(|&across| across > 0.0);
+    let floor = across.unwrap_or_else(|| {
+        let decimals = i32::try_from(float_decimals(v)).expect("at most 15");
+        1.0 / 10_f64.libm_powi(decimals)
+    });
+    (v.abs() * 0.01).max(floor)
 }
 
 /// Drag speed for an integer: same magnitude-relative scaling, floored at

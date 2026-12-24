@@ -1,4 +1,4 @@
-//! Viewer camera algebra: texture texels → logical px → the pane-local rect painted by a
+//! Viewer camera algebra: source pixels → logical px → the pane-local rect painted by a
 //! [`Viewport`], plus fit and zoom-about-center framing.
 //!
 //! [`ZoomRange`] folds pan and zoom for both the viewer and graph canvas. These functions depend

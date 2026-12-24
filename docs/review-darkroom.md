@@ -57,9 +57,6 @@ Only what the target adds or changes. A type with no declaration here stays as i
 ### `core/document/`
 
 ```rust
-// mod.rs
-pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // a viewer shows it, its tab the group's visible one
-
 // wire_key.rs
 pub(crate) fn of_wiring(wiring: &Wiring) -> impl Iterator<Item = WireKey> + '_;
 pub(crate) fn of_ghosts(ghosts: &GhostWiring) -> impl Iterator<Item = WireKey> + '_;
@@ -125,12 +122,6 @@ PendingTransition::Adopt(Box<open_document::Loaded>)                          //
 // graph_ctx/node_ctx.rs
 pub(crate) enum PortLabel<'a> { Named(&'a str), Numbered(PortId) }
 pub(crate) fn shown_input(self, port: PortId) -> PortLabel<'a>;     // and shown_output, shown_event
-pub(crate) fn read_only(self) -> bool;
-
-// format/shown_value.rs, format/type_label.rs
-pub(crate) fn float_decimals(value: f64) -> usize;
-pub(crate) struct ShownValue<'a>(pub(crate) &'a ConstValue);        // by the value's own kind
-pub(crate) struct TypeLabel<'a> { .. }                              // moved from port_row
 
 // pane/graph_ui/gesture/
 pub(crate) struct CameraGesture { held: Option<Held> }
@@ -145,35 +136,19 @@ fn strand_dir(runs: impl Iterator<Item = Vec2>) -> Option<Vec2>;    // the mean 
 // pane/graph_ui/draw/wire/mod.rs
 struct WireEnds<F, H> { .. }                                        // hover: H, H: FnOnce() -> Hover
 
-// state/preview_store/mod.rs
-/// What the full textures may hold together, those on screen aside.
-const FULL_BYTES_MAX: usize = 512 << 20;
-pub(crate) struct DrawablePreview { last_viewed: u64, .. }          // the store's count of syncs then
-
-// pane/image_viewer/mod.rs
-struct PanDrag { button: PointerButton, anchor: Vec2 }
-struct PreviewDisplay { node: NodeAddr, stretch: DisplayStretch, read_only: bool }
 ```
 
 - `ReadAt` replaces a rule of call order: an answer in progress counts while its `at` is the frame's.
   `Search` holds its own, from the same two counters.
-- `TintScale` gains `ghost: f32`; `GHOST_INK` and `GHOST_TRIGGER_INK` go.
 
 ### `palantir`
 
 ```rust
 // primitives/input/interaction/drag.rs
 Drag::Cut                                                       // one-frame edge: ended with no release
-// ui/mod.rs
-/// Upload `image` in bands of at most 8 MiB a frame; the handle is resident once the last one lands.
-pub fn stream_image(&self, image: Image) -> Result<ImageHandle, ImageSizeError>;
 // host/harness/mod.rs
 pub fn request_close(&mut self) -> &mut Self;                   // the next frame reads `close_requested`
 ```
-
-- `stream_image` keeps the image until its last band lands and starts again on a new device, so an
-  upload always ends. One upload runs at a time and the rest wait, freed with their handles.
-- `FullImage` gains `Uploading(ImageHandle)` between `Converting` and `Resident`.
 
 ### `driver/` and `crates/darkroom-app/src/mcp/`
 
@@ -270,7 +245,6 @@ AppCtx, DocCtx, GraphCtx, NodeCtx, DrawCtx: borrows of the above for one stage o
 | `quit_flag.rs` `Arc<AtomicBool>` | app, driver | kept: read after the app is gone |
 | `dialogs/mod.rs` `Arc<AtomicBool>` | dialogs, driver | kept: read while the main thread is blocked |
 | `job_queue.rs` `Arc<Shared>`, `Mutex`, `Condvar` | store, converter | kept: a waiting job is replaced in place |
-| `preview_store/error.rs` `Arc<DisplayStretchError>` | the store, one draw | replaced: a borrow from the store |
 | `DynamicValue`'s `Arc`, in the previews | cache, store, converter | kept: hundreds of MB, immutable |
 | palantir's `ImageHandle` | store, viewer, paint list | kept: palantir's design, the paint outlives the call |
 | `macos/open_files.rs` thread-local `RefCell` | the Objective-C method | kept: a callback with no user data |
@@ -284,7 +258,7 @@ AppCtx, DocCtx, GraphCtx, NodeCtx, DrawCtx: borrows of the above for one stage o
 App::record                                                one pass
 ├─ sweep
 │  ├─ RunState::sync(RunFeed, &Ui, &Document)
-│  │  └─ PreviewStore::land, reconcile(&Document)          [I/O: GPU]; frees past FULL_BYTES_MAX
+│  │  └─ PreviewStore::land, reconcile(&Document)          [I/O: GPU]
 │  ├─ land_job
 │  │  ├─ Packed → pack::repointed -> Vec<Repointed> → Session::apply_edits  (EditSource::App)
 │  │  └─ Opened → OpenDocument::from_loaded → guard_discard(Adopt)
@@ -332,10 +306,7 @@ serve_window: run_driven returns → Tasks::close → ServerEnd::WindowClosed �
 
 ## Target: module layout
 
-```
-crates/darkroom/src/gui/
-├─ format/       + type_label.rs (from node_ui/port_row/)
-```
+No file moves any more.
 
 ## Decisions
 
@@ -348,14 +319,6 @@ named.
   diagnostic collections is cleared alone
   ([API](https://code.visualstudio.com/api/references/vscode-api)). Refused: one slot, where an
   unrelated success erased a failed save.
-- **A float shows the fewest decimals, three at least, that hold it within 0.5 %**, as Blender raises
-  a field's precision so that 0.00001 does not read 0.00
-  ([`calc_float_precision`](https://raw.githubusercontent.com/blender/blender/main/source/blender/editors/interface/interface_utils.cc)).
-  Refused: a fixed count, by which 0.0004 read 0.000 and a scrub stored 0; significant digits alone,
-  which drop the zeros that line a column up; an exponent form past palantir's 15 decimals, so a value
-  under 5e-16 still reads as zero, which no input here is set to.
-- **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
-  device. Refused: the texture's, which a device's limit changes.
 - **A strand's order comes from its wire's ends, then sweeps that read what they wrote.** The layered
   method too orders a rank against one already reordered, forward and then back (Gansner et al., "A
   Technique for Drawing Directed Graphs", section 3,
@@ -370,15 +333,6 @@ named.
   ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
   Refused: one frame as long as the disk takes; a job for each open, which makes a plain file's open
   two steps for nothing.
-- **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and
-  those on screen kept: five at 24 MP, so two previews compared in one viewer flip at once. The
-  worker's cache drops its values by the same rule. Refused: freeing one as its viewer turns away,
-  which shows the thumbnail at each flip; keeping each until its node goes, which has no bound.
-- **A large image uploads in bands, a bounded number of bytes a frame**, as Bevy bounds what a frame
-  sends to the GPU
-  ([`RenderAssetBytesPerFrame`](https://docs.rs/bevy_render/0.18.1/bevy_render/render_asset/index.html)).
-  Refused: one write, a frame of 32 ms at 61 MP; tiles drawn side by side, whose seams a linear
-  filter shows.
 - **A band's direction is the mean axis of its strands**, each angle doubled, averaged and halved, the
   standard mean of undirected lines (Mardia and Jupp, *Directional Statistics*;
   [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)).
@@ -416,53 +370,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 10: node cards, previews and the viewer
-
-Files: `gui/format/`, `graph_ui/node_ui/`, `gui/graph_ctx/`, `gui/pane/{inspector.rs,image_viewer/}`,
-`gui/state/preview_store/`, `gui/theme/tint_scale.rs`, `gui/command/mod.rs`.
-
-- [ ] **10.1** `format/shown_value.rs:16`, `const_editor/mod.rs:319`: 0.0004 reads 0.000, and a scrub or an
-  arrow stores 0. `float_decimals` of the document's value; the scrub's speed has 1 % of a finite span as
-  its floor, else the value's last decimal. Test: 0 → 3, 0.15 → 3, 0.005 → 3, 0.0015 → 4, 0.0004 → 4; a
-  scrub out and back makes no edit.
-- [ ] **10.2** `port_row/mod.rs:812`, `inspector.rs:505`, `const_editor/mod.rs:107`: a kept constant is written
-  by a second formatter (`kept 0.30000001192092896`), while most arms of `ShownValue` run in tests alone.
-  `ShownValue(&ConstValue)`, by the value's kind, for the three; an empty path reads `UNSET`.
-- [ ] **10.3** `node_ui/mod.rs:196`: a preview never says it was skipped or failed, nor counts its ghosts.
-  Every node has the footer; a preview's ends in its image facts.
-- [ ] **10.4** `header/mod.rs:229`, `port_row/mod.rs:312,333,472,749`: in a read-only compound the title, menus
-  and clears offer edits the gate refuses. `NodeCtx::read_only`; Run, Inspect and Clear cache stay.
-- [ ] **10.5** `image_viewer/toolbar.rs:73`: the viewer's Display chip does the same.
-  `PreviewDisplay::read_only`.
-- [ ] **10.6** `port_row/mod.rs:823`, `inspector.rs:198,218`: a save path reads `Image · save path (png)` on the
-  card and `Image` in the inspector. `TypeLabel` in `format/`, for both.
-- [ ] **10.7** `header/mod.rs:84`, `port_row/mod.rs:809`: one ghost strength, two constants. `TintScale::ghost`.
-- [ ] **10.8** `image_viewer/mod.rs:647`: on an image over the texture limit every zoom figure is of the
-  texture. `logical_size` from `native_size`. Test: texels 100 x 50 of 200 x 100 draw 200 x 100 at 1.
-- [ ] **10.9** `image_viewer/mod.rs:526`: a second drag button makes the image jump. `PanDrag`.
-- [ ] **10.10** `preview_store/mod.rs:296,337`: ten previews viewed in turn hold 960 MB at 24 MP. `reconcile`
-  notes each image `Document::viewed` names as last viewed now, then returns the full textures least
-  recently viewed to `Unasked` until they hold `FULL_BYTES_MAX`, those on screen aside, an upload
-  counted as its whole. The viewer's doc says so. Tests, with a bound of two images: of A, B, C viewed
-  in turn A goes, of A, B, A, C it is B; three on screen all stay.
-- [ ] **10.11** `preview_store/{mod.rs:317,job_queue.rs:51}`: conversions no one will show still run and hold
-  their sources. `send` replaces a waiting job of the same node and kind; `Jobs::retain` on `remove`,
-  `clear` and `reconcile`.
-- [ ] **10.12** `preview_store/error.rs:26`: an `Arc` lets one draw clone an error it can borrow.
-- [ ] **10.13** `format/percent.rs:28`: 9.96 % prints `10.0%`. The decimals follow the printed value.
-- [ ] **10.14** `command/mod.rs`, `ExportCompound`: offered while a job runs, then refused. It asks
-  `ctx.job().is_none()`, as Pack Resources does.
-- [ ] **10.15** `graph_ctx/mod.rs:8`: the doc promises O(1); the ghost accessors scan. It says so.
-- [ ] **10.16** `image_viewer/{mod.rs:119,toolbar.rs:43,105}`: a comment over the wrong arm, two adjacent `impl`
-  blocks, a doc that names two of four users.
-- [ ] **10.17** `image_viewer/tests.rs`: one `ViewerFixture` for six literals; tests of Fit, 100 %, the pin,
-  backdrop and sampling; in the interface card a rename, a move, a retype and a default.
-- [ ] **10.18 [ran]** `preview_store/mod.rs:522`: `load_image` holds the frame that lands a full raster, 12.6 ms
-  at 24 MP and 32 ms at 61 MP on a laptop GPU, once a run with a viewer open. palantir's
-  `Ui::stream_image`; `FullImage::Uploading`, over which the thumbnail stands, becomes `Resident` once
-  the handle is. Test: a raster of three bands is resident on the third frame, and after a device
-  loss in the second still becomes so.
 
 ## Batch 11: preferences
 
@@ -628,3 +535,8 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **8.10** The Windows lane said yes: a file made in a subfolder is heard as a write of the subfolder.
   The watch drops a folder's own write for every caller, where the target kept the refusals of a scan:
   the scan's was one hearer of a difference between systems.
+- **10.3** the image facts keep their line with no image, so a value that comes or goes moves no wire.
+- **10.4, 10.5** `IconButton` and `Chip` gained a disabled look, the theme's disabled ink, as neither had one.
+- **10.9** `pan_drag::fold` takes the held drag's anchor and travel, and each camera ends its own drag.
+- **10.1** the zero-travel half of the test is palantir's: a scrub back to its start stores the anchor
+  itself, whose digits past the decimals its rounding dropped.

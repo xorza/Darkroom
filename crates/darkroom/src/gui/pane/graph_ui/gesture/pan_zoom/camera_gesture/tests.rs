@@ -28,32 +28,24 @@ fn esc_puts_a_held_pan_back_where_it_latched() {
     assert!(camera.pan.is_none(), "the pan is over");
 }
 
-/// A pan's edges: an unlatched camera ignores a delta, a latched one measures from the latch
-/// rather than integrating, and a `None` delta is the release that ends it.
+/// A pan measures from its latch rather than integrating: start + the new total (130, 28), not the
+/// last frame's result plus the new delta (140, 23).
 #[test]
-fn a_pan_drag_measures_from_its_latch_and_releases_once() {
-    let mut camera = CameraGesture::default();
-    let at = |pan| Viewport { pan, zoom: 1.0 };
-    let mut v = at(Vec2::ZERO);
-    let still = |_: &mut Viewport| {};
-    pan_drag::fold(&mut camera.pan, Some(Vec2::new(99.0, 99.0)), &mut v, still);
-    assert_eq!(v, at(Vec2::ZERO), "an idle camera cannot pan");
-
+fn a_pan_drag_measures_from_its_latch() {
     let start = Vec2::new(100.0, 40.0);
-    camera.pan = Some(start);
-    v = at(start);
-    pan_drag::fold(&mut camera.pan, Some(Vec2::new(10.0, -5.0)), &mut v, still);
-    assert_eq!(v, at(Vec2::new(110.0, 35.0)), "start + delta");
-    // Measured from the latch: start + the new total (130, 28), not the last frame's result
-    // plus the new delta (140, 23) that integrating would give.
-    pan_drag::fold(&mut camera.pan, Some(Vec2::new(30.0, -12.0)), &mut v, still);
-    let total = at(Vec2::new(130.0, 28.0));
-    assert_eq!(v, total, "start + total, not integrated");
-
-    pan_drag::fold(&mut camera.pan, None, &mut v, still);
-    assert!(camera.pan.is_none(), "a None delta ends the pan");
-    pan_drag::fold(&mut camera.pan, Some(Vec2::new(5.0, 5.0)), &mut v, still);
-    assert_eq!(v, total, "a released anchor drives nothing");
+    let mut anchor = start;
+    let mut v = Viewport {
+        pan: start,
+        zoom: 1.0,
+    };
+    for (delta, pan) in [
+        (Vec2::new(10.0, -5.0), Vec2::new(110.0, 35.0)),
+        (Vec2::new(30.0, -12.0), Vec2::new(130.0, 28.0)),
+    ] {
+        pan_drag::fold(&mut anchor, delta, &mut v, |_| {});
+        assert_eq!(v, Viewport { pan, zoom: 1.0 });
+        assert_eq!(anchor, start);
+    }
 }
 
 /// What the wheel does during a held pan stays: the next frame pans on from it. A drag of 100 px
@@ -70,8 +62,8 @@ fn a_scroll_during_a_pan_stays() {
         zoom: 1.0,
     };
     let mut fold = |delta: f32, scroll: &dyn Fn(&mut Viewport), want: Vec2| {
-        let delta = Some(Vec2::new(delta, 0.0));
-        pan_drag::fold(&mut camera.pan, delta, &mut v, scroll);
+        let anchor = camera.pan.as_mut().expect("the pan is held");
+        pan_drag::fold(anchor, Vec2::new(delta, 0.0), &mut v, scroll);
         assert!((v.pan - want).abs().max_element() < 1e-4, "{v:?}");
     };
     let range = ZoomRange { min: 0.1, max: 5.0 };

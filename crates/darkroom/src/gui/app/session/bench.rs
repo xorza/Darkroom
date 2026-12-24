@@ -75,7 +75,7 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
 use crate::gui::pane::graph_ui::canvas;
-use crate::gui::state::preview_store::preview_converter::{self, Card};
+use crate::gui::state::preview_store::preview_converter::internals::ConvertedImage;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 
@@ -195,7 +195,7 @@ struct Pipeline {
     converts_full: bool,
     /// The two images the `preview` scenario lands in turn, converted up front as the converter's
     /// thread does in production, so a frame times the landing alone.
-    converted: [Card; 2],
+    converted: [ConvertedImage; 2],
     /// What the `drag` scenario moves, from where it starts.
     dragged: Rc<[DragStart]>,
 }
@@ -218,8 +218,7 @@ impl Editor {
         let pipeline = Pipeline {
             previews: preview_nodes(document),
             converts_full: true,
-            converted: [0.2, 0.4]
-                .map(|level| preview_converter::internals::convert_here(stacked_frame(level))),
+            converted: [0.2, 0.4].map(|level| ConvertedImage::of(stacked_frame(level))),
             dragged: Rc::new([DragStart {
                 item: ItemId::Node(DRAGGED),
                 pos: document.main_view.node_placements[&DRAGGED].pos,
@@ -257,7 +256,7 @@ impl Editor {
             return;
         };
         for (idx, node) in pipeline.previews.iter().enumerate() {
-            let card = pipeline.converted[idx % 2].clone();
+            let card = pipeline.converted[idx % 2].card();
             self.run_state
                 .previews_mut()
                 .land_converted(ui, *node, card);
@@ -307,7 +306,7 @@ impl Editor {
             Scenario::Preview if self.converts_full() => return,
             Scenario::Preview => {
                 let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
-                let card = pipeline.converted[(n % 2) as usize].clone();
+                let card = pipeline.converted[(n % 2) as usize].card();
                 self.run_state
                     .previews_mut()
                     .land_converted(ui, ProgramId::from(PUBLISHED), card);

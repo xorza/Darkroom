@@ -478,6 +478,7 @@ fn trigger_wid(card: WidgetId, part: &'static str) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use palantir::{Key, Shortcut, ShortcutMods};
     use scenarium::{
         Binding, Compound, CompoundId, ConstValue, DataType, EventDecl, GraphId, InputDecl,
         InputPort, Interface, NodeAddr, Numbered, PortId, Ports,
@@ -555,6 +556,84 @@ mod tests {
                 port: input
             }
         );
+    }
+
+    /// Each control of an input's row makes its one edit of the interface: the name typed and
+    /// entered, a type picked from the list, a move past the neighbor below and back, a default set
+    /// from the type's own, typed and cleared.
+    #[test]
+    fn each_control_of_a_port_makes_its_edit() {
+        let mut fixture = DocumentFixture::default();
+        let id = CompoundId::from_u128(1);
+        let (a, b) = (PortId::new(1), PortId::new(2));
+        let interface = Interface::new(Ports {
+            inputs: [(a, "a"), (b, "b")]
+                .map(|(id, name)| Numbered::new(id, InputDecl::optional(name, DataType::Int)))
+                .into(),
+            outputs: vec![],
+        });
+        insert_compound(&mut fixture.document, id, Compound::new("inner", interface));
+        let instance = fixture.add_instance(id);
+        let node = NodeAddr::new(GraphId::Main, instance);
+        let target = InspectTarget::Node {
+            addr: node,
+            through: None,
+        };
+        let card = inspector::inspector_wid(target, node).with(id);
+        let mut h = SessionHarness::new(fixture.with_tab(TabRef::Inspector(target)));
+        h.prime(3);
+        let part = |part| port_wid(card, InterfaceSide::Inputs, a, part);
+        let inputs = |h: &SessionHarness| -> Vec<Numbered<InputDecl>> {
+            let graphs = &h.session.open.document().graphs;
+            let interface = &graphs.compound(id).unwrap().decl.interface;
+            interface.inputs().to_vec()
+        };
+        let mut expected = inputs(&h);
+        let settle = |h: &mut SessionHarness| {
+            h.frame();
+            h.drain();
+            h.prime(2);
+        };
+        let retyped = |h: &mut SessionHarness, field, text: &str| {
+            h.ui.click(field);
+            settle(h);
+            h.ui.key(Shortcut::new(ShortcutMods::CTRL, Key::Char('a')));
+            h.ui.type_text(text);
+            h.ui.key(Key::Enter);
+            settle(h);
+        };
+
+        retyped(&mut h, part("name"), "gain");
+        expected[0].name = "gain".to_owned();
+        assert_eq!(inputs(&h), expected);
+
+        h.ui.click(part("later"));
+        settle(&mut h);
+        expected.swap(0, 1);
+        assert_eq!(inputs(&h), expected);
+        assert_eq!(h.ui.rect(part("later")), None, "last, it has nowhere to go");
+        h.ui.click(part("earlier"));
+        settle(&mut h);
+        expected.swap(0, 1);
+        assert_eq!(inputs(&h), expected);
+
+        h.ui.click(part("set_default"));
+        settle(&mut h);
+        expected[0].default_value = Some(ConstValue::Int(0));
+        assert_eq!(inputs(&h), expected);
+        h.ui.click(part("clear_default"));
+        settle(&mut h);
+        expected[0].default_value = None;
+        assert_eq!(inputs(&h), expected);
+
+        h.ui.click(part("type"));
+        settle(&mut h);
+        let row = h.ui.widgets(Some("Boolean"));
+        assert_eq!(row.len(), 1, "the open list: {row:?}");
+        h.ui.click(row[0].id);
+        settle(&mut h);
+        expected[0].data_type = DataType::Bool;
+        assert_eq!(inputs(&h), expected);
     }
 
     /// An instance's inspector shows its compound's ports, and a click on a port's removal takes it

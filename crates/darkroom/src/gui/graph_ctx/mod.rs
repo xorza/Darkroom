@@ -6,7 +6,8 @@
 //! widget cannot read anything a frame behind.
 //!
 //! No accessor may walk the graph: each is a field read, a hash lookup or a slice index, so a
-//! per-widget call is O(1).
+//! per-widget call is O(1). The ghost accessors alone scan, the ghosts that touch the node, which
+//! are few and of a broken document.
 
 pub(crate) mod ghost_port;
 pub(crate) mod input_ctx;

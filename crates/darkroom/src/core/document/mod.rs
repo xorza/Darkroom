@@ -556,6 +556,17 @@ impl Document {
         }
     }
 
+    /// Whether a viewer on screen shows `program_id`, its tab its group's visible one.
+    pub(crate) fn viewed(&self, program_id: ProgramId) -> bool {
+        self.layout.active_tabs().any(|tab| match tab {
+            TabRef::Viewer(ViewTarget::Node(shown)) => shown == program_id,
+            TabRef::Viewer(ViewTarget::Active) => self.active_preview == Some(program_id),
+            TabRef::Preferences | TabRef::Reference | TabRef::Graph(_) | TabRef::Inspector(_) => {
+                false
+            }
+        })
+    }
+
     /// Whether `program_id` names a preview node the document holds. Stricter than a graph's
     /// [`Graph::holds`](scenarium::Graph::holds): the preview store holds textures up to 8192²
     /// RGBA8, so a value whose key is not a live preview node releases at the next sweep.

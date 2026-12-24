@@ -1,13 +1,14 @@
-//! [`Jobs`]: the preview converter's queue, which holds at most one waiting card conversion a
-//! node, so a node that publishes faster than its values convert holds two values, the one
+//! [`Jobs`]: the preview converter's queue, which holds at most one waiting conversion of each
+//! kind a node, so a node that publishes faster than its values convert holds two values, the one
 //! converting and the newest.
 
 use common::{CondvarExt, MutexExt};
 use std::collections::VecDeque;
 use std::fmt;
+use std::mem;
 use std::sync::{Arc, Condvar, Mutex};
 
-use crate::gui::state::preview_store::preview_converter::{Job, Work};
+use crate::gui::state::preview_store::preview_converter::Job;
 
 /// Where the store queues jobs. The converter thread's [`Inbox`] ends once it is dropped.
 pub(super) struct Jobs(Arc<Shared>);
@@ -42,8 +43,8 @@ pub(super) fn queue() -> (Jobs, Inbox) {
 }
 
 impl Jobs {
-    /// Queue `job`. A card conversion replaces the one of its node still waiting, where it waits,
-    /// and the replaced value is dropped unconverted.
+    /// Queue `job`. It replaces the one of its node and kind still waiting, where it waits, and the
+    /// replaced value is dropped unconverted.
     ///
     /// # Panics
     ///
@@ -51,18 +52,20 @@ impl Jobs {
     pub(super) fn send(&self, job: Job) {
         let mut queue = self.0.queue.lock_unpoisoned();
         assert!(queue.inbox, "the preview converter thread panicked");
-        let waiting = if matches!(job.work, Work::Thumbnail(_)) {
-            queue.jobs.iter_mut().find(|waiting| {
-                waiting.program_id == job.program_id && matches!(waiting.work, Work::Thumbnail(_))
-            })
-        } else {
-            None
-        };
+        let waiting = queue.jobs.iter_mut().find(|waiting| {
+            waiting.program_id == job.program_id
+                && mem::discriminant(&waiting.work) == mem::discriminant(&job.work)
+        });
         match waiting {
             Some(waiting) => *waiting = job,
             None => queue.jobs.push_back(job),
         }
         self.0.ready.notify_one();
+    }
+
+    /// Drop the waiting jobs `keep` refuses, unconverted.
+    pub(super) fn retain(&self, keep: impl FnMut(&Job) -> bool) {
+        self.0.queue.lock_unpoisoned().jobs.retain(keep);
     }
 }
 
@@ -131,34 +134,31 @@ mod tests {
         }
     }
 
-    /// A node's second card conversion replaces its first where it waits, and another node's and a
-    /// full raster's queue behind it; the inbox hands them out in that order and ends once the
-    /// sender is dropped and nothing waits.
+    /// A node's second conversion of a kind replaces its first where it waits, and one of the other
+    /// kind or of another node queues behind it; a job `retain` refuses is gone. The inbox hands
+    /// the rest out in that order and ends once the sender is dropped and nothing waits.
     #[test]
-    fn a_newer_card_replaces_the_one_waiting_and_the_inbox_ends_with_its_sender() {
-        let (a, b) = (
-            ProgramId::from(NodeId::unique()),
-            ProgramId::from(NodeId::unique()),
-        );
-        let tickets: Vec<Ticket> = (0..4)
+    fn a_newer_job_replaces_the_one_waiting_and_the_inbox_ends_with_its_sender() {
+        let [a, b, gone] = [(); 3].map(|()| ProgramId::from(NodeId::unique()));
+        let tickets: Vec<Ticket> = (0..6)
             .scan(Ticket::default(), |ticket, _| {
                 *ticket = ticket.next();
                 Some(*ticket)
             })
             .collect();
         let thumbnail = |value: i64| Work::Thumbnail(DynamicValue::from(value));
+        let full = |value: i64| Work::Full {
+            source: DynamicValue::from(value),
+            texels: UVec2::ONE,
+        };
         let (jobs, inbox) = queue();
         jobs.send(job(a, tickets[0], thumbnail(1)));
         jobs.send(job(b, tickets[1], thumbnail(2)));
-        jobs.send(job(
-            a,
-            tickets[2],
-            Work::Full {
-                source: DynamicValue::from(3_i64),
-                texels: UVec2::ONE,
-            },
-        ));
+        jobs.send(job(a, tickets[2], full(3)));
         jobs.send(job(a, tickets[3], thumbnail(4)));
+        jobs.send(job(gone, tickets[4], thumbnail(5)));
+        jobs.send(job(a, tickets[5], full(6)));
+        jobs.retain(|job| job.program_id != gone);
         drop(jobs);
 
         let order: Vec<(ProgramId, Ticket, String)> = inbox
@@ -175,7 +175,7 @@ mod tests {
             [
                 (a, tickets[3], "card 4".to_string()),
                 (b, tickets[1], "card 2".to_string()),
-                (a, tickets[2], "full 3".to_string()),
+                (a, tickets[5], "full 6".to_string()),
             ]
         );
     }

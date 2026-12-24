@@ -1,6 +1,7 @@
 //! The node body's footer: a strip under the ports with the last run's status at the left and the
-//! RAM the cached output holds at the right; a failed node says why beside its cross. Recorded on
-//! every node, "Not run" before its first run, so a run's end changes no node's height.
+//! RAM the cached output holds at the right; a failed node says why beside its cross, and a
+//! preview, which has no output, ends in the facts of its image. Recorded on every node, "Not run"
+//! before its first run, so a run's end changes no node's height.
 
 use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, Ui, VAlign, Visibility, fmt};
 
@@ -8,6 +9,7 @@ use crate::gui::format::bytes::Bytes;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::card::LabeledValue;
+use crate::gui::pane::graph_ui::node_ui::preview_row;
 use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::run_state::ExecStatus;
@@ -51,6 +53,9 @@ pub(super) fn show(ui: &mut Ui, node_ctx: NodeCtx<'_>, words: Visibility) {
                         ram_meter(ui, theme, ram_bytes);
                     }
                 });
+            if node.preview() {
+                preview_row::image_facts(ui, node);
+            }
         });
 }
 

@@ -945,9 +945,8 @@ fn a_lost_device_is_replaced_and_the_editor_paints_as_before() {
 
 /// A lost device takes every preview's textures, and the store makes them again from the sources
 /// it keeps: after the loss settles, each preview's thumbnail is resident on the new device at its
-/// source's size, and a full texture a viewer had comes back unasked, so the viewer asks again at
-/// the new device's limit and it lands there. Each image publishes its source once, not once a
-/// frame until its card lands.
+/// source's size, and the viewer on screen asks for its full texture again, which lands there too.
+/// Each image publishes its source once, not once a frame until its card lands.
 #[test]
 fn a_lost_device_takes_the_previews_and_they_convert_again() {
     let mut driver = small(DisplayKind::IsolatedTestGpu);
@@ -959,14 +958,6 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
     let nodes = ["Preview Adjusted", "Preview Astro", "Preview Blend"]
         .map(|name| ProgramId::from(node_id(&driver, name)));
     let adjusted = nodes[0];
-    let ask_full = |driver: &mut Driver| {
-        driver.offscreen().with_app(|app, ui| {
-            app.run_state_mut()
-                .previews_mut()
-                .convert_full(adjusted, ui.max_image_dimension());
-        });
-        driver.offscreen().settle("the full texture").unwrap();
-    };
     // Each preview: its thumbnail resident, its full texture landed, its source's size.
     let shown = |driver: &Driver| {
         nodes.map(|node| {
@@ -987,15 +978,17 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
     let lena = UVec2::new(895, 551);
     let astro = UVec2::new(100, 100);
 
-    ask_full(&mut driver);
-    assert_eq!(
-        shown(&driver),
-        [
-            (true, true, lena),
-            (true, false, astro),
-            (true, false, lena)
-        ]
-    );
+    let expected = [
+        (true, true, lena),
+        (true, false, astro),
+        (true, false, lena),
+    ];
+
+    driver
+        .offscreen()
+        .with_app(|app, _| app.document_mut().show_preview(adjusted));
+    driver.offscreen().settle("the viewer").unwrap();
+    assert_eq!(shown(&driver), expected);
 
     let publishes = |driver: &Driver| driver.app().run_state().previews().publishes();
     let before = publishes(&driver);
@@ -1008,25 +1001,7 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
         images,
         "each image publishes once, however many frames its conversion takes"
     );
-    assert_eq!(
-        shown(&driver),
-        [
-            (true, false, lena),
-            (true, false, astro),
-            (true, false, lena)
-        ],
-        "every thumbnail converts again, and the full texture waits for its viewer"
-    );
-
-    ask_full(&mut driver);
-    assert_eq!(
-        shown(&driver),
-        [
-            (true, true, lena),
-            (true, false, astro),
-            (true, false, lena)
-        ]
-    );
+    assert_eq!(shown(&driver), expected, "every texture comes back");
 }
 
 /// The extension names the format: a `.darkroomz` project saves zipped, and Save As to a bare

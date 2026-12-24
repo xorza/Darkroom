@@ -1,7 +1,7 @@
 //! [`IconButton`]: the small bare button and the read-only mark a node's header carries.
 
 use palantir::{
-    Brush, Button, ButtonTheme, Chrome, Configure, Corners, Rect, RgbaF32, Sense,
+    Brush, Button, ButtonTheme, Chrome, Configure, Corners, Rect, RgbaF32, Sense, StatefulLook,
     TextStyleOverrides, Ui, WidgetId, WidgetLook,
 };
 
@@ -19,8 +19,9 @@ enum Kind {
 
 /// One icon in the control icon box with a tooltip. A control is a bare button: no fill at rest,
 /// the hover fill under the pointer, and a tint of its color while [selected](Self::selected). Its
-/// ink is the muted ink at rest and `color` while on or under the pointer; the hover fill is the
-/// one a toolbar chip lifts to. Builder chain ending in [`show`](Self::show), like a palantir
+/// ink is the muted ink at rest, `color` while on or under the pointer, and the disabled ink while
+/// it [answers nothing](Self::disabled); the hover fill is the one a toolbar chip lifts to. Builder
+/// chain ending in [`show`](Self::show), like a palantir
 /// widget.
 #[derive(Debug)]
 pub(crate) struct IconButton {
@@ -30,6 +31,7 @@ pub(crate) struct IconButton {
     tooltip: &'static str,
     kind: Kind,
     selected: bool,
+    disabled: bool,
 }
 
 impl IconButton {
@@ -46,6 +48,7 @@ impl IconButton {
             tooltip,
             kind: Kind::Press,
             selected: false,
+            disabled: false,
         }
     }
 
@@ -62,11 +65,17 @@ impl IconButton {
             tooltip,
             kind: Kind::Mark,
             selected: false,
+            disabled: false,
         }
     }
 
     pub(crate) const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub(crate) const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -79,6 +88,7 @@ impl IconButton {
             tooltip,
             kind,
             selected,
+            disabled,
         } = self;
         let control = theme.icon.control;
         let (inset, side) = (control.inset, control.icon);
@@ -93,6 +103,7 @@ impl IconButton {
             .focusable(false)
             .style(&style)
             .selected(selected)
+            .disabled(disabled)
             .show_with(ui, |ui, text| {
                 icon.draw(ui, Rect::new(inset, inset, side, side), text.color);
             });
@@ -122,9 +133,17 @@ fn press_style(theme: &Theme, color: RgbaF32) -> ButtonTheme {
     let lit = look(theme, Some(theme.card.lift), color);
     let on = look(theme, Some(theme.on_fill(color, false)), color);
     let on_lit = look(theme, Some(theme.on_fill(color, true)), color);
+    let off = look(theme, None, theme.ink.disabled);
+    let on_off = look(theme, Some(theme.on_fill(color, false)), theme.ink.disabled);
     support::flush_button(
-        support::hover_looks(rest, lit),
-        support::hover_looks(on, on_lit),
+        StatefulLook {
+            disabled: off,
+            ..support::hover_looks(rest, lit)
+        },
+        StatefulLook {
+            disabled: on_off,
+            ..support::hover_looks(on, on_lit)
+        },
     )
 }
 

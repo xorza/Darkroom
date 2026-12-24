@@ -72,7 +72,7 @@ pub(super) enum Outcome {
     Full(Result<Raster, DrawablePreviewError>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) enum Card {
     Text(String),
     /// An image: its thumbnail, and the source a viewer's full raster is later converted from.
@@ -227,7 +227,7 @@ pub(crate) mod internals {
     use lens::DisplayStretch;
     use scenarium::DynamicValue;
 
-    use crate::gui::state::preview_store::preview_converter::{Card, card};
+    use crate::gui::state::preview_store::preview_converter::{Card, Thumbnail, card};
     #[cfg(test)]
     use crate::gui::state::preview_store::preview_converter::{
         Converted, PreviewConverter, Ticket,
@@ -250,10 +250,32 @@ pub(crate) mod internals {
         }
     }
 
-    /// `value`'s card, converted linearly on the calling thread, for a bench that times the landing
-    /// alone.
-    pub(crate) fn convert_here(value: DynamicValue) -> Card {
-        card(value, DisplayStretch::Linear)
+    /// An image converted linearly on the calling thread, whose card a bench that times the landing
+    /// alone lands again and again.
+    #[derive(Debug)]
+    pub(crate) struct ConvertedImage {
+        thumbnail: Thumbnail,
+        source: DynamicValue,
+    }
+
+    impl ConvertedImage {
+        pub(crate) fn of(value: DynamicValue) -> Self {
+            let Card::Image {
+                thumbnail, source, ..
+            } = card(value, DisplayStretch::Linear)
+            else {
+                panic!("the value is an image");
+            };
+            Self { thumbnail, source }
+        }
+
+        pub(crate) fn card(&self) -> Card {
+            Card::Image {
+                thumbnail: self.thumbnail.clone(),
+                source: self.source.clone(),
+                stretch: DisplayStretch::Linear,
+            }
+        }
     }
 }
 

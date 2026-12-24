@@ -67,9 +67,15 @@ impl CameraGesture {
         if ctx.input().gesture == Some(CanvasGesture::Pan) {
             self.pan = Some(viewport.pan);
         }
-        pan_drag::fold(&mut self.pan, resp.middle.drag.delta(), &mut v, |v| {
+        let scroll = |v: &mut Viewport| {
             pan_zoom::CANVAS_ZOOM.fold_scroll(v, ScrollFrame::of(ui, &resp));
-        });
+        };
+        if let (Some(anchor), Some(delta)) = (&mut self.pan, resp.middle.drag.delta()) {
+            pan_drag::fold(anchor, delta, &mut v, scroll);
+        } else {
+            self.pan = None;
+            scroll(&mut v);
+        }
         // Exact float `!=` would emit on the last-bit noise the zoom-about-cursor algebra leaves;
         // `approximately_eq` reads at the pan's own magnitude rather than a fixed epsilon a
         // four-digit pan would swamp.

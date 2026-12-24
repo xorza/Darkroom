@@ -6,10 +6,11 @@
 //! keeps only navigation state.
 //!
 //! The store converts the full RGBA8 texture on demand, when a viewer first asks for it while
-//! recording; the image gives its source up to the conversion. A pane records only while its tab is
-//! visible, so a viewer behind another holds no full texture until activated; one activated
-//! mid-record frames itself at full size in that pass, the thumbnail standing in until the
-//! conversion lands.
+//! recording. A pane records only while its tab is visible, so a viewer behind another asks for
+//! none until activated; one activated mid-record frames itself at full size in that pass, the
+//! thumbnail standing in until the texture lands. The store keeps the textures last viewed, up to
+//! 512 MiB with those on screen, so two previews compared in one viewer flip at once; an older one
+//! converts again when it is viewed again.
 //!
 //! This file is [`ImageViewer`]: the state one viewer tab keeps across frames, and the record pass.
 //!
@@ -29,7 +30,7 @@ use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
 use palantir::{
     Align, Chrome, Configure, Fit, ImageDownsample, ImageFilter, ImageHandle, ImagePaint, Panel,
-    Sense, Shape, SizeSpec, Spacing, Ui, WidgetId, fmt,
+    PointerButton, Sense, Shape, SizeSpec, Spacing, Ui, WidgetId, fmt,
 };
 
 use crate::core::document::Document;
@@ -67,16 +68,23 @@ pub(crate) struct ImageViewer {
     source_size: Option<UVec2>,
     /// Explicit viewport once the user pans/zooms; `None` is fit-to-pane, recomputed each frame.
     /// The image's top-left offset in pane-local logical px plus the zoom (physical display px per
-    /// texture texel).
+    /// source pixel).
     view: Option<Viewport>,
-    /// Pan-drag bookkeeping: the viewport pan at drag start.
-    pan_anchor: Option<Vec2>,
+    pan: Option<PanDrag>,
     /// Lazily registered checkerboard tile for the `Checker` backdrop. The backdrop choice and
     /// magnification filter live in [`ViewerPreferences`], shared by every viewer tab.
     checker: Option<ImageHandle>,
     /// How the shown image shrinks: area averaging keeps its source brightness. The editor bench
     /// alone sets another.
     downsample: ImageDownsample,
+}
+
+/// The drag that pans: the button that holds it, and the pan where it latched. One at a time, so a
+/// second button pressed meanwhile moves nothing.
+#[derive(Debug)]
+struct PanDrag {
+    button: PointerButton,
+    anchor: Vec2,
 }
 
 /// Drawn when a viewer's node has published nothing yet and no run has said why. An invitation, not
@@ -100,30 +108,30 @@ const NO_IMAGE_YET_HINT: &str = "The last run has published no image yet.";
 /// published yet. Three states, so not a `Result`: "no value yet" is neither a texture nor a
 /// failure.
 #[derive(Clone, Debug)]
-enum ShownSource {
+enum ShownSource<'a> {
     Nothing,
     Image(FullView),
     /// Why this value has no picture: the reason, not its wording. A good non-image value is
     /// [`DrawablePreviewError::NotAnImage`].
-    NoImage(DrawablePreviewError),
+    NoImage(&'a DrawablePreviewError),
 }
 
-impl ShownSource {
-    fn resolve(source: Option<&StoredContent>, ui: &Ui) -> Self {
+impl<'a> ShownSource<'a> {
+    fn resolve(source: Option<&'a StoredContent>, ui: &Ui) -> Self {
         match source {
             None => Self::Nothing,
             Some(StoredContent::Image(image)) => match image.full(ui) {
                 Ok(view) => Self::Image(view),
                 Err(error) => Self::NoImage(error),
             },
-            // A non-image value is `NotAnImage`: the preview card renders it, not a viewer tab.
             Some(content @ (StoredContent::Error(_) | StoredContent::Unstretched(_))) => {
                 let Some(PreviewMessage::Failure(error)) = content.message() else {
                     unreachable!("a failed value reads as its failure")
                 };
-                Self::NoImage(error.clone())
+                Self::NoImage(error)
             }
-            Some(StoredContent::Text(_)) => Self::NoImage(DrawablePreviewError::NotAnImage),
+            // The preview card shows a non-image value, not a viewer.
+            Some(StoredContent::Text(_)) => Self::NoImage(&DrawablePreviewError::NotAnImage),
         }
     }
 
@@ -168,6 +176,8 @@ pub(crate) struct ViewerPane<'a> {
 pub(crate) struct PreviewDisplay {
     pub(crate) node: NodeAddr,
     pub(crate) stretch: DisplayStretch,
+    /// Whether the node's graph takes no edit, so the stretch is not to be set.
+    pub(crate) read_only: bool,
 }
 
 impl PreviewDisplay {
@@ -179,6 +189,7 @@ impl PreviewDisplay {
         Self {
             node: NodeAddr::new(graph, program_id.node_id()),
             stretch: document.preview_stretch(program_id),
+            read_only: document.read_only(graph).is_some(),
         }
     }
 }
@@ -204,7 +215,7 @@ impl ImageViewer {
             program_id,
             source_size: None,
             view: None,
-            pan_anchor: None,
+            pan: None,
             checker: None,
             downsample: ImageDownsample::Mean,
         }
@@ -216,7 +227,7 @@ impl ImageViewer {
 
     const fn reset_framing(&mut self) {
         self.view = None;
-        self.pan_anchor = None;
+        self.pan = None;
     }
 
     /// The framing to draw with: the explicit viewport, else the recomputed fit; the single source
@@ -268,7 +279,7 @@ impl ImageViewer {
                 max_dim: ui.max_image_dimension(),
             }));
         }
-        self.sync_source(source.image().map(|view| view.image().texels));
+        self.sync_source(source.image().map(|view| view.image().native_size));
         self.apply_gestures(ui, source.image().map(FullView::image), pane);
 
         let fill = glyph::flat_fill(theme, preferences.bg).unwrap_or(theme.canvas.bg);
@@ -523,28 +534,39 @@ impl ImageViewer {
             self.reset_framing();
             return;
         }
-        let adjusting =
-            resp.left.drag.started() || resp.middle.drag.started() || zoom_range::scrolled(&resp);
-        if self.view.is_none() && !adjusting {
+        let started = [PointerButton::Left, PointerButton::Middle]
+            .into_iter()
+            .find(|&button| resp.button(button).drag.started());
+        if self.view.is_none() && started.is_none() && !zoom_range::scrolled(&resp) {
             return;
         }
         let Some(mut v) = self.effective_view(ui, shown, Some(pane)) else {
             return;
         };
 
-        if resp.left.drag.started() || resp.middle.drag.started() {
-            self.pan_anchor = Some(v.pan);
+        if self.pan.is_none() {
+            self.pan = started.map(|button| PanDrag {
+                button,
+                anchor: v.pan,
+            });
         }
-        let drag = resp.left.drag.delta().or_else(|| resp.middle.drag.delta());
-        pan_drag::fold(&mut self.pan_anchor, drag, &mut v, |v| {
+        let scroll = |v: &mut Viewport| {
             VIEWER_ZOOM.fold_scroll(v, ScrollFrame::of(ui, &resp));
-        });
+        };
+        if let Some(pan) = &mut self.pan
+            && let Some(delta) = resp.button(pan.button).drag.delta()
+        {
+            pan_drag::fold(&mut pan.anchor, delta, &mut v, scroll);
+        } else {
+            self.pan = None;
+            scroll(&mut v);
+        }
         self.view = Some(v);
     }
 }
 
 /// The viewer's top-left readout: source node, native dimensions and pixel format, then whether the
-/// texture is capped below the source, whether the full texture is still converting, and the zoom.
+/// texture is capped below the source, whether the full texture is still on its way, and the zoom.
 ///
 /// Rendered on demand: `fmt!` puts the finished line into the record pass's text arena every frame.
 #[derive(Debug)]
@@ -592,7 +614,7 @@ impl Display for HeaderReadout<'_> {
         if texels != native_size {
             f.write_str(" · downscaled view")?;
         }
-        if matches!(self.shown, FullView::Converting(_) | FullView::Unasked(_)) {
+        if matches!(self.shown, FullView::Coming(_) | FullView::Unasked(_)) {
             f.write_str(" · preparing full resolution")?;
         }
         if let Some(zoom) = self.zoom {
@@ -644,10 +666,11 @@ pub(crate) fn node_label<'a>(
     format::node_name(document.graphs.scope(library, graph).title(node))
 }
 
-/// A texture's 1:1 logical footprint on the current display (one texel per physical pixel),
-/// the space every viewport in this module is expressed in.
+/// An image's 1:1 logical footprint on the current display (one source pixel per physical pixel),
+/// the space every viewport in this module is expressed in: the source's, so a texture capped below
+/// it reads the source's zoom.
 fn logical_size(image: &DrawableImage, ui: &Ui) -> Vec2 {
-    image.texels.as_vec2() / ui.display().scale_factor()
+    image.native_size.as_vec2() / ui.display().scale_factor()
 }
 
 fn header_wid(target: ViewTarget) -> WidgetId {

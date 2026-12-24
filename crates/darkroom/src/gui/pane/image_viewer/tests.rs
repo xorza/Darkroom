@@ -1,13 +1,12 @@
 use super::*;
 use common::USize2;
 use palantir::ColorScheme;
-use std::cell::Cell;
 use std::sync::Arc;
 
 use imaginarium::{Channels, ColorFormat};
 use lens::Choice;
 use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
-use palantir::{Harness, OffscreenHost, PointerButton};
+use palantir::{FrameReport, Harness, Image, OffscreenHost};
 use scenarium::{Binding, GraphId, InputPort, NodeId};
 
 use crate::core::document::internals::DocumentFixture;
@@ -95,18 +94,103 @@ fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
         "img · 8192 × 4096 · RGBA u8 · downscaled view · 50%"
     );
 
-    let converting = FullView::Converting(shown(UVec2::new(8192, 4096)));
+    let converting = FullView::Coming(shown(UVec2::new(8192, 4096)));
     assert_eq!(
         line(&converting, Some(0.5)),
         "img · 8192 × 4096 · RGBA u8 · downscaled view · preparing full resolution · 50%"
     );
 }
 
-/// A main-graph preview `node`'s Display at its default.
-fn linear(node: ProgramId) -> PreviewDisplay {
-    PreviewDisplay {
-        node: NodeAddr::new(GraphId::Main, node.node_id()),
-        stretch: DisplayStretch::Linear,
+/// What a viewer's pane shows: the image of one preview node of the main graph, its Display linear.
+#[derive(Debug)]
+struct PaneInputs {
+    node: ProgramId,
+    store: PreviewStore,
+    theme: Theme,
+    size: Vec2,
+    pinnable: bool,
+    display: PreviewDisplay,
+}
+
+impl PaneInputs {
+    fn pane(&self) -> ViewerPane<'_> {
+        ViewerPane {
+            theme: &self.theme,
+            title: "img",
+            previews: &self.store,
+            status: &ExecStatus::None,
+            size: Some(self.size),
+            pinnable: self.pinnable,
+            display: self.display,
+        }
+    }
+}
+
+/// A viewer's pane filling a surface, over a deviceless harness, which caps no texture.
+#[derive(Debug)]
+struct ViewerFixture {
+    h: Harness,
+    inputs: PaneInputs,
+    preferences: ViewerPreferences,
+    /// What the frames asked for.
+    out: Requests,
+}
+
+impl ViewerFixture {
+    /// A pane as large as its `surface`, its node's card holding an `image`-sized RGB source.
+    fn new(surface: UVec2, image: USize2) -> Self {
+        let fixture = Self::empty(surface);
+        let mut inputs = fixture.inputs;
+        inputs.store.publish(
+            inputs.node,
+            preview_store::internals::image_value(image, ColorFormat::RGB_U8),
+            DisplayStretch::Linear,
+        );
+        inputs.store.settle(fixture.h.ui());
+        Self { inputs, ..fixture }
+    }
+
+    /// [`Self::new`], its node having published nothing.
+    fn empty(surface: UVec2) -> Self {
+        let mut fixture = DocumentFixture::default();
+        let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+        Self {
+            h: Harness::builder(surface).mono().build(),
+            inputs: PaneInputs {
+                node,
+                store: PreviewStore::new(wake::internals::noop()),
+                theme: Theme::new(ColorScheme::Dark),
+                size: surface.as_vec2(),
+                pinnable: false,
+                display: PreviewDisplay {
+                    node: NodeAddr::new(GraphId::Main, node.node_id()),
+                    stretch: DisplayStretch::Linear,
+                    read_only: false,
+                },
+            },
+            preferences: ViewerPreferences::default(),
+            out: Requests::default(),
+        }
+    }
+
+    fn viewer(&self) -> ImageViewer {
+        ImageViewer::new(ViewTarget::Active, self.inputs.node)
+    }
+
+    fn frame(&mut self, viewer: &mut ImageViewer) -> FrameReport {
+        let Self {
+            h,
+            inputs,
+            preferences,
+            out,
+        } = self;
+        h.frame(|ui| viewer.show(ui, inputs.pane(), ViewerWrites { preferences, out }))
+    }
+
+    /// Click the control `key` of the following viewer's panel, and show the frame that hears it.
+    fn click(&mut self, viewer: &mut ImageViewer, key: &'static str) {
+        self.h.click(toolbar::controls_wid(ViewTarget::Active, key));
+        self.frame(viewer);
     }
 }
 
@@ -227,49 +311,20 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
 /// pass old, and a tab switch destroys it, so the dock measures the content area instead.
 #[test]
 fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
-    let mut h = Harness::builder(UVec2::ONE).mono().build();
-    let mut fixture = DocumentFixture::default();
-    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
-    let mut store = PreviewStore::new(wake::internals::noop());
-    // 512×256: a 256×128 thumbnail, and a deviceless harness caps the full
-    // texture at nothing, so it keeps the source's own size.
-    store.publish(
-        node,
-        preview_store::internals::image_value(USize2::new(512, 256), ColorFormat::RGB_U8),
-        DisplayStretch::Linear,
-    );
-    store.settle(h.ui());
-
-    let theme = Theme::new(ColorScheme::Dark);
-    let mut preferences = ViewerPreferences::default();
-    let mut viewer = ImageViewer::new(ViewTarget::Active, node);
-    let pane = Some(Vec2::new(800.0, 600.0));
+    // 512×256: a 256×128 thumbnail, and a full texture of the source's own size.
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
+    let mut viewer = f.viewer();
     // The record closure runs once per pass, so counting it says the frame settled in one;
     // `FrameReport` doesn't name the pass structure.
-    let passes = Cell::new(0u32);
-    let mut frame = |h: &mut Harness, viewer: &mut ImageViewer, store: &PreviewStore| {
-        h.frame(|ui| {
-            passes.set(passes.get() + 1);
-            let view = ViewerPane {
-                theme: &theme,
-                title: "img",
-                previews: store,
-                status: &ExecStatus::None,
-                size: pane,
-                pinnable: false,
-                display: linear(node),
-            };
-            viewer.show(
-                ui,
-                view,
-                ViewerWrites {
-                    preferences: &mut preferences,
-                    out: &mut Requests::default(),
-                },
-            );
-        })
-    };
-    let first = frame(&mut h, &mut viewer, &store);
+    let mut passes = 0;
+    let first = f.h.frame(|ui| {
+        passes += 1;
+        let writes = ViewerWrites {
+            preferences: &mut f.preferences,
+            out: &mut f.out,
+        };
+        viewer.show(ui, f.inputs.pane(), writes);
+    });
 
     assert_eq!(
         viewer.source_size,
@@ -281,19 +336,15 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
         !first.repaint_requested,
         "a viewer handed its pane owes the host nothing"
     );
-    assert_eq!(
-        passes.get(),
-        1,
-        "and needs no second pass to settle its framing"
-    );
+    assert_eq!(passes, 1, "and needs no second pass to settle its framing");
 
     let framing = Viewport {
         pan: Vec2::new(10.0, 20.0),
         zoom: 2.0,
     };
     viewer.view = Some(framing);
-    store.settle(h.ui());
-    frame(&mut h, &mut viewer, &store);
+    f.inputs.store.settle(f.h.ui());
+    f.frame(&mut viewer);
     assert_eq!(viewer.source_size, Some(UVec2::new(512, 256)));
     assert_eq!(
         viewer.view,
@@ -308,72 +359,31 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
 /// 800 × 400, centered at pan (0, (600 − 400) / 2) = (0, 100).
 #[test]
 fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
-    // A surface the pane's size, which the pane fills as its tab's content does.
-    let mut h = Harness::builder(UVec2::new(800, 600)).mono().build();
-    let mut fixture = DocumentFixture::default();
-    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
-    let mut store = PreviewStore::new(wake::internals::noop());
-    store.publish(
-        node,
-        preview_store::internals::image_value(USize2::new(512, 256), ColorFormat::RGB_U8),
-        DisplayStretch::Linear,
-    );
-    store.settle(h.ui());
-    let theme = Theme::new(ColorScheme::Dark);
-    let mut preferences = ViewerPreferences::default();
-    let mut viewer = ImageViewer::new(ViewTarget::Active, node);
-    let mut frame = |h: &mut Harness, viewer: &mut ImageViewer| {
-        h.frame(|ui| {
-            let view = ViewerPane {
-                theme: &theme,
-                title: "img",
-                previews: &store,
-                status: &ExecStatus::None,
-                size: Some(Vec2::new(800.0, 600.0)),
-                pinnable: false,
-                display: linear(node),
-            };
-            viewer.show(
-                ui,
-                view,
-                ViewerWrites {
-                    preferences: &mut preferences,
-                    out: &mut Requests::default(),
-                },
-            );
-        });
-    };
-    frame(&mut h, &mut viewer);
-    frame(&mut h, &mut viewer);
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
+    let mut viewer = f.viewer();
+    f.frame(&mut viewer);
+    f.frame(&mut viewer);
     assert_eq!(viewer.view, None, "at fit, no framing of its own");
     // The readout pill stands as tall as the control pill beside it: an 18 px icon in a 30 px
     // chip, and 4 px of the pill's padding above and below, 38.
     let controls = toolbar::controls_wid(ViewTarget::Active, "pill_framing");
     let [header, pill] =
-        [header_wid(ViewTarget::Active), controls].map(|wid| h.rect(wid).expect("recorded"));
+        [header_wid(ViewTarget::Active), controls].map(|wid| f.h.rect(wid).expect("recorded"));
     assert_eq!(header.size.h, 38.0);
     assert_eq!((header.min.y, header.size.h), (pill.min.y, pill.size.h));
 
-    let grab = h
-        .rect(pane_wid(ViewTarget::Active))
-        .expect("the widget shows")
-        .center();
+    let grab =
+        f.h.rect(pane_wid(ViewTarget::Active))
+            .expect("the widget shows")
+            .center();
     // The pane's center is over the source's center pixel, (400 − 0) / 800 · 512 = 256 and
     // (300 − 100) / 400 · 256 = 128, which the zeroed source holds as 0 in each channel.
-    h.hover(grab);
-    frame(&mut h, &mut viewer);
+    f.h.hover(grab);
+    f.frame(&mut viewer);
     let mut probe = None;
-    h.frame(|ui| {
-        let pane = ViewerPane {
-            theme: &theme,
-            title: "img",
-            previews: &store,
-            status: &ExecStatus::None,
-            size: Some(Vec2::new(800.0, 600.0)),
-            pinnable: false,
-            display: linear(node),
-        };
-        let source = ShownSource::resolve(store.get(node), ui);
+    f.h.frame(|ui| {
+        let pane = f.inputs.pane();
+        let source = ShownSource::resolve(pane.previews.get(f.inputs.node), ui);
         let view = source.image().expect("an image is stored");
         let framing = viewer
             .effective_view(ui, view.image(), pane.size)
@@ -389,31 +399,45 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
     );
     // Frames that show the pane again, so the press below lands on it: the second reads the
     // pane's pointer from the first, and shows the probe's pill.
-    frame(&mut h, &mut viewer);
-    frame(&mut h, &mut viewer);
+    f.frame(&mut viewer);
+    f.frame(&mut viewer);
     assert!(
-        h.rect(probe_wid(ViewTarget::Active)).is_some(),
+        f.h.rect(probe_wid(ViewTarget::Active)).is_some(),
         "the probe's pill shows"
     );
 
-    h.press(grab, PointerButton::Left);
-    frame(&mut h, &mut viewer);
-    h.drag_to(grab + Vec2::new(30.0, -20.0));
-    frame(&mut h, &mut viewer);
+    f.h.press(grab, PointerButton::Left);
+    f.frame(&mut viewer);
+    f.h.drag_to(grab + Vec2::new(30.0, -20.0));
+    f.frame(&mut viewer);
+    let dragged = Some(Viewport {
+        pan: Vec2::new(30.0, 80.0),
+        zoom: 1.5625,
+    });
+    assert_eq!(viewer.view, dragged);
+    // A second button pressed and let go meanwhile moves nothing, and the first pans on: another
+    // (10, 0) from its own press.
+    f.h.press(grab + Vec2::new(30.0, -20.0), PointerButton::Middle);
+    f.frame(&mut viewer);
+    assert_eq!(viewer.view, dragged);
+    f.h.drag_to(grab + Vec2::new(40.0, -20.0));
+    f.frame(&mut viewer);
+    f.h.release(PointerButton::Middle);
+    f.frame(&mut viewer);
     assert_eq!(
         viewer.view,
         Some(Viewport {
-            pan: Vec2::new(30.0, 80.0),
+            pan: Vec2::new(40.0, 80.0),
             zoom: 1.5625,
         })
     );
-    h.release(PointerButton::Left);
-    frame(&mut h, &mut viewer);
+    f.h.release(PointerButton::Left);
+    f.frame(&mut viewer);
 
-    h.advance_past_double_click();
+    f.h.advance_past_double_click();
     for _ in 0..2 {
-        h.click(grab);
-        frame(&mut h, &mut viewer);
+        f.h.click(grab);
+        f.frame(&mut viewer);
     }
     assert_eq!(viewer.view, None, "fitting again");
 }
@@ -423,17 +447,11 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
 /// 400 / 512 = 0.78125, 400 × 200 at pan (0, (600 − 200) / 2) = (0, 200).
 #[test]
 fn two_viewers_of_one_preview_move_apart() {
-    let mut h = Harness::builder(UVec2::new(800, 600)).mono().build();
-    let mut fixture = DocumentFixture::default();
-    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
-    let mut store = PreviewStore::new(wake::internals::noop());
-    store.publish(
-        node,
-        preview_store::internals::image_value(USize2::new(512, 256), ColorFormat::RGB_U8),
-        DisplayStretch::Linear,
-    );
-    store.settle(h.ui());
-    let theme = Theme::new(ColorScheme::Dark);
+    let ViewerFixture {
+        mut h, mut inputs, ..
+    } = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
+    inputs.size.x = 400.0;
+    let node = inputs.node;
     let targets = [ViewTarget::Active, ViewTarget::Node(node)];
     let mut viewers = targets.map(|target| ImageViewer::new(target, node));
     let frame = |h: &mut Harness, viewers: &mut [ImageViewer; 2]| {
@@ -443,15 +461,6 @@ fn two_viewers_of_one_preview_move_apart() {
                 .size(SizeSpec::FILL)
                 .show(ui, |ui| {
                     for (idx, viewer) in viewers.iter_mut().enumerate() {
-                        let pane = ViewerPane {
-                            theme: &theme,
-                            title: "img",
-                            previews: &store,
-                            status: &ExecStatus::None,
-                            size: Some(Vec2::new(400.0, 600.0)),
-                            pinnable: false,
-                            display: linear(node),
-                        };
                         let writes = ViewerWrites {
                             preferences: &mut ViewerPreferences::default(),
                             out: &mut Requests::default(),
@@ -459,7 +468,7 @@ fn two_viewers_of_one_preview_move_apart() {
                         Panel::zstack()
                             .id_salt(idx)
                             .size(SizeSpec::FILL)
-                            .show(ui, |ui| viewer.show(ui, pane, writes));
+                            .show(ui, |ui| viewer.show(ui, inputs.pane(), writes));
                     }
                 });
         });
@@ -492,88 +501,108 @@ fn two_viewers_of_one_preview_move_apart() {
 /// nothing.
 #[test]
 fn an_empty_viewer_draws_in_a_pane_narrower_than_its_margins() {
-    let mut h = Harness::builder(UVec2::new(20, 200)).mono().build();
-    let theme = Theme::new(ColorScheme::Dark);
-    assert!(2.0 * theme.space.lg > 20.0, "premise");
-    let node = viewer_node();
-    let store = PreviewStore::new(wake::internals::noop());
-    let mut viewer = ImageViewer::new(ViewTarget::Active, node);
-    h.frame(|ui| {
-        let pane = ViewerPane {
-            theme: &theme,
-            title: "img",
-            previews: &store,
-            status: &ExecStatus::None,
-            size: Some(Vec2::new(20.0, 200.0)),
-            pinnable: false,
-            display: linear(node),
-        };
-        let writes = ViewerWrites {
-            preferences: &mut ViewerPreferences::default(),
-            out: &mut Requests::default(),
-        };
-        viewer.show(ui, pane, writes);
-    });
-    assert!(h.rect(pane_wid(ViewTarget::Active)).is_some());
+    let mut f = ViewerFixture::empty(UVec2::new(20, 200));
+    assert!(2.0 * f.inputs.theme.space.lg > 20.0, "premise");
+    let mut viewer = f.viewer();
+    f.frame(&mut viewer);
+    assert!(f.h.rect(pane_wid(ViewTarget::Active)).is_some());
+}
+
+/// The panel's controls over a 512 × 256 image in an 800 × 600 pane: 100 % shows one source pixel
+/// a display pixel about the pane's center, where the fit had it, so (400 − 256, 300 − 128); Fit
+/// goes back to following the pane. A backdrop and the sampling toggle write the preferences. The
+/// pin, which the following viewer alone shows, asks for the preview's own tab.
+#[test]
+fn each_control_sets_what_it_says() {
+    use crate::core::edit::document_request::DocumentRequest;
+
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
+    let mut viewer = f.viewer();
+    f.frame(&mut viewer);
+    f.frame(&mut viewer);
+    let pin = toolbar::controls_wid(ViewTarget::Active, "pin");
+    assert_eq!(f.h.rect(pin), None, "nothing to pin");
+
+    f.click(&mut viewer, "100");
+    assert_eq!(
+        viewer.view,
+        Some(Viewport {
+            pan: Vec2::new(144.0, 172.0),
+            zoom: 1.0,
+        })
+    );
+    f.click(&mut viewer, "fit");
+    assert_eq!(viewer.view, None);
+
+    let mut expected = ViewerPreferences::default();
+    assert_eq!(expected.bg, ViewerBg::Theme, "premise");
+    for (key, bg) in [
+        ("bg_black", ViewerBg::Black),
+        ("bg_white", ViewerBg::White),
+        ("bg_checker", ViewerBg::Checker),
+        ("bg_theme", ViewerBg::Theme),
+    ] {
+        f.click(&mut viewer, key);
+        expected.bg = bg;
+        assert_eq!(f.preferences, expected, "{key}");
+    }
+    for mag_filter in [ImageFilter::Linear, ImageFilter::Nearest] {
+        f.click(&mut viewer, "filter");
+        expected.mag_filter = mag_filter;
+        assert_eq!(f.preferences, expected);
+    }
+
+    f.inputs.pinnable = true;
+    f.frame(&mut viewer);
+    f.frame(&mut viewer);
+    f.click(&mut viewer, "pin");
+    let asked: Vec<_> = f.out.document().drain().collect();
+    assert!(
+        matches!(asked[..], [DocumentRequest::Show(TabRef::Viewer(ViewTarget::Node(shown)))] if shown == f.inputs.node),
+        "{asked:?}"
+    );
+}
+
+/// A texture capped below its source draws where the source would: 100 % is one source pixel a
+/// display pixel, so a 200 × 100 source cut to 100 × 50 texels draws 200 × 100.
+#[test]
+fn a_capped_texture_draws_at_its_sources_size() {
+    let h = Harness::builder(UVec2::new(800, 600)).mono().build();
+    let image = DrawableImage {
+        handle: h
+            .ui()
+            .load_image(&Image::blank(UVec2::new(100, 50)))
+            .expect("fits every GPU"),
+        texels: UVec2::new(100, 50),
+        native_size: UVec2::new(200, 100),
+        native_format: ColorFormat::RGB_U8,
+    };
+    assert_eq!(logical_size(&image, h.ui()), Vec2::new(200.0, 100.0));
 }
 
 /// The stretch toggle sets the shown preview's Display, one graph edit on the node's graph: Auto
-/// from Linear, and Linear from Auto, the chip on while the preview shows through Auto.
+/// from Linear, and Linear from Auto; in a graph that takes no edit it asks for none.
 #[test]
 fn the_stretch_toggle_sets_the_previews_display() {
     use crate::core::edit::document_request::DocumentRequest;
     use crate::core::edit::graph_intent::GraphIntent;
 
-    let mut h = Harness::builder(UVec2::new(800, 600)).mono().build();
-    let mut fixture = DocumentFixture::default();
-    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
-    let mut store = PreviewStore::new(wake::internals::noop());
-    store.publish(
-        node,
-        preview_store::internals::image_value(USize2::new(64, 32), ColorFormat::RGB_U8),
-        DisplayStretch::Linear,
-    );
-    store.settle(h.ui());
-    let theme = Theme::new(ColorScheme::Dark);
-    let mut preferences = ViewerPreferences::default();
-    let mut viewer = ImageViewer::new(ViewTarget::Active, node);
-    let mut toggle = |h: &mut Harness, stretch: DisplayStretch| {
-        let mut out = Requests::default();
-        let mut frame = |h: &mut Harness, out: &mut Requests| {
-            h.frame(|ui| {
-                let pane = ViewerPane {
-                    theme: &theme,
-                    title: "img",
-                    previews: &store,
-                    status: &ExecStatus::None,
-                    size: Some(Vec2::new(800.0, 600.0)),
-                    pinnable: false,
-                    display: PreviewDisplay {
-                        node: NodeAddr::new(GraphId::Main, node.node_id()),
-                        stretch,
-                    },
-                };
-                viewer.show(
-                    ui,
-                    pane,
-                    ViewerWrites {
-                        preferences: &mut preferences,
-                        out,
-                    },
-                );
-            });
-        };
-        frame(h, &mut Requests::default());
-        frame(h, &mut Requests::default());
-        h.click(toolbar::controls_wid(ViewTarget::Active, "stretch"));
-        frame(h, &mut out);
-        out.document().drain().collect::<Vec<_>>()
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(64, 32));
+    let node = f.inputs.node;
+    let mut viewer = f.viewer();
+    let mut toggle = |stretch: DisplayStretch, read_only: bool| {
+        f.inputs.display.stretch = stretch;
+        f.inputs.display.read_only = read_only;
+        f.frame(&mut viewer);
+        f.frame(&mut viewer);
+        f.click(&mut viewer, "stretch");
+        f.out.document().drain().collect::<Vec<_>>()
     };
     for (from, to) in [
         (DisplayStretch::Linear, DisplayStretch::Auto),
         (DisplayStretch::Auto, DisplayStretch::Linear),
     ] {
-        let requests = toggle(&mut h, from);
+        let requests = toggle(from, false);
         let [DocumentRequest::Graph { graph, intent, .. }] = requests.as_slice() else {
             panic!("{from:?}: one graph edit, not {requests:?}");
         };
@@ -586,5 +615,7 @@ fn the_stretch_toggle_sets_the_previews_display() {
             InputPort::new(node.node_id(), preview_func::DISPLAY_PORT)
         );
         assert_eq!(*binding, Some(Binding::Const(to.to_const())));
+        let refused = toggle(from, true);
+        assert!(refused.is_empty(), "read-only: {refused:?}");
     }
 }

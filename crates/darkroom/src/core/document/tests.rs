@@ -101,6 +101,32 @@ fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
     document.validate().expect("no tab names the removed node");
 }
 
+/// A preview is viewed where a visible tab shows it: the following viewer while it is the active
+/// one, or a pinned one; a viewer behind another tab, or pinned on another preview, views nothing.
+#[test]
+fn a_preview_is_viewed_by_the_visible_viewers_alone() {
+    let mut fixture = DocumentFixture::default();
+    let func = preview_func::func(Arc::default());
+    let [a, b] = [(); 2].map(|()| ProgramId::from(fixture.add(&func)));
+    let viewed = |document: &Document| [a, b].map(|id| document.viewed(id));
+    assert_eq!(viewed(&fixture.document), [false, false]);
+    let [following, pinned] = [ViewTarget::Active, ViewTarget::Node(b)].map(TabRef::Viewer);
+
+    let mut document = fixture.with_tab(following).document;
+    assert_eq!(viewed(&document), [false, false], "no active preview");
+    document.active_preview = Some(a);
+    assert_eq!(viewed(&document), [true, false]);
+    let mut document = DocumentFixture {
+        document,
+        ..DocumentFixture::default()
+    }
+    .with_tab(pinned)
+    .document;
+    assert_eq!(viewed(&document), [false, true], "the pinned one covers it");
+    document.active_preview = Some(b);
+    assert_eq!(viewed(&document), [false, true]);
+}
+
 /// Removing the active preview's node clears it, and the viewer that follows it stays, asking for
 /// one; a reconcile clears an active preview that names no preview node and reports it.
 #[test]

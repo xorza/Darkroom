@@ -418,7 +418,9 @@ impl Command {
                 }
                 None => Availability::Unavailable,
             },
-            Self::ExportCompound => Availability::when(exported(ctx).is_some()),
+            Self::ExportCompound => {
+                Availability::when(exported(ctx).is_some() && ctx.job().is_none())
+            }
             Self::SelectGhosts | Self::RemoveGhosts => {
                 let held = ctx.body();
                 Availability::when(

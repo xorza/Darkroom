@@ -4,10 +4,6 @@
 //! by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. The sensing glyph each cell terminates a
 //! wire on is the shared [`PortGlyph`] widget's.
 
-use std::fmt;
-use std::fmt::Display;
-use std::fmt::Formatter;
-
 use glam::Vec2;
 use palantir::{
     Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Sense, SizeSpec, Spacing, Text,
@@ -17,11 +13,12 @@ use scenarium::Binding;
 use scenarium::NodeId;
 use scenarium::{ConstValue, DataType};
 use scenarium::{GhostBinding, GhostSource, InputState};
-use scenarium::{GraphSet, Library};
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::core::preview_func;
+use crate::gui::format::shown_value::ShownValue;
+use crate::gui::format::type_label::TypeLabel;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
@@ -31,7 +28,6 @@ use crate::gui::pane::graph_ui::node_ui::const_editor::Field;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::path_type::PathType;
 use crate::gui::port_ref::PortKind;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
@@ -309,7 +305,10 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
     // Adding or removing a `Const` resizes the node. The intent drains at the end of this pass and
     // a double-click earns a second pass, so the body re-arranges at its settled size with wires
     // re-anchored before the frame paints.
-    if cell.response.left.double_clicked() || glyph.is_some_and(|glyph| glyph.left.double_clicked())
+    let read_only = node_ctx.read_only();
+    if !read_only
+        && (cell.response.left.double_clicked()
+            || glyph.is_some_and(|glyph| glyph.left.double_clicked()))
     {
         match input.binding() {
             None if input.ghost().is_some() => record.stage.out.push_graph(
@@ -334,7 +333,7 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
         let default = input.default();
         let can_set = !matches!(input.binding(), Some(Binding::Const(_))) && default.is_some();
         if MenuItem::new("Set constant")
-            .disabled(!can_set)
+            .disabled(read_only || !can_set)
             .show(ui)
             .left
             .clicked()
@@ -354,7 +353,7 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
                 .admit_ghost(graph_ctx.scope(), input.port())
                 .is_ok();
             if MenuItem::new("Restore")
-                .disabled(!restorable)
+                .disabled(read_only || !restorable)
                 .show(ui)
                 .left
                 .clicked()
@@ -366,7 +365,7 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
             }
         }
         if MenuItem::new("Clear binding")
-            .disabled(input.binding().is_none() && input.ghost().is_none())
+            .disabled(read_only || (input.binding().is_none() && input.ghost().is_none()))
             .show(ui)
             .left
             .clicked()
@@ -421,7 +420,7 @@ fn value_column<R>(
         .visibility(words)
         .grid_cell((grid_row(input.idx()), COL_VALUE))
         .size(SizeSpec::FILL)
-        .disabled(input.read_only())
+        .disabled(input.node().read_only())
         .child_align(VAlign::Center)
         .show(ui, body)
         .inner
@@ -469,7 +468,8 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
     let menu_id = cell.response.id;
     // An output may feed many inputs, so a double-click on its circle clears each consumer; like
     // the input side, the second pass re-arranges every node that lost a wire.
-    if glyph.left.double_clicked() {
+    let read_only = node_ctx.read_only();
+    if !read_only && glyph.left.double_clicked() {
         record.stage.out.extend_graph(
             record.node.graph_ctx.graph(),
             node_ctx
@@ -486,7 +486,10 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
     // the library has no preview func.
     Menu::for_id(menu_id).size(SizeSpec::HUG).show(ui, |ui| {
         if let Some(func) = preview_func::registered(node_ctx.graph_ctx.library())
-            && MenuItem::new("Add preview").show(ui).clicked()
+            && MenuItem::new("Add preview")
+                .disabled(read_only)
+                .show(ui)
+                .clicked()
         {
             // Off the port once its center is known (after the first frame); otherwise at the
             // origin.
@@ -623,7 +626,7 @@ impl GhostRow<'_> {
         let graph = graph_ctx.graph();
         let geometry = draw_ctx.geometry();
         let words = draw_ctx.words();
-        let ink = color::wash(theme.port.label, GHOST_INK, theme.card.fill);
+        let ink = color::wash(theme.port.label, theme.tint.ghost, theme.card.fill);
         let (side, wid, hovered, port_label, number, data_type, held) = match ghost {
             GhostRowPort::Data(port) => (
                 port.port.kind,
@@ -745,7 +748,8 @@ impl GhostRow<'_> {
         let Some(input) = port.port.input_port() else {
             return;
         };
-        if cell.response.left.double_clicked() || cell.inner.left.double_clicked() {
+        let read_only = node_ctx.read_only();
+        if !read_only && (cell.response.left.double_clicked() || cell.inner.left.double_clicked()) {
             record
                 .stage
                 .out
@@ -761,6 +765,7 @@ impl GhostRow<'_> {
             for target in rehome_targets(node_ctx, held) {
                 let binding = held.binding();
                 if MenuItem::new(fmt!(ui, "Move to {}", target.name()))
+                    .disabled(read_only)
                     .show(ui)
                     .left
                     .clicked()
@@ -776,7 +781,12 @@ impl GhostRow<'_> {
                     record.stage.out.push_plan(graph, plan);
                 }
             }
-            if MenuItem::new("Clear").show(ui).left.clicked() {
+            if MenuItem::new("Clear")
+                .disabled(read_only)
+                .show(ui)
+                .left
+                .clicked()
+            {
                 record
                     .stage
                     .out
@@ -803,39 +813,16 @@ fn rehome_targets<'a>(
     })
 }
 
-/// How far a ghost row's ink pulls from the label ink toward the card: it reads as kept, under
-/// the declared rows.
-const GHOST_INK: f32 = 0.55;
-
 /// A ghost constant as its row shows it, dimmed: what was set, which nothing reads now.
 fn kept_value(ui: &mut Ui, theme: &Theme, value: &ConstValue) {
     let style = TextStyle {
-        color: color::wash(theme.port.label, GHOST_INK, theme.card.fill),
+        color: color::wash(theme.port.label, theme.tint.ghost, theme.card.fill),
         ..ui.theme().text
     };
-    Text::new(fmt!(ui, "kept {value}"))
+    Text::new(fmt!(ui, "kept {}", ShownValue(value)))
         .style(&style)
         .text_wrap(TextWrap::Ellipsis)
         .show(ui);
-}
-
-/// Human-readable type for a port tooltip: a path's kind, mode and extensions
-/// ([`PathType::label`]), and the set's name for everything else ([`GraphSet::type_name`]). Renders
-/// on demand, as [`PortTooltip::intern`] feeds it straight to `fmt!`.
-#[derive(Debug)]
-struct TypeLabel<'a> {
-    graphs: &'a GraphSet,
-    library: &'a Library,
-    data_type: DataType,
-}
-
-impl Display for TypeLabel<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match PathType::of(self.data_type) {
-            Some(path_type) => path_type.label(self.graphs, self.library).fmt(f),
-            None => f.write_str(self.graphs.type_name(self.library, self.data_type)),
-        }
-    }
 }
 
 #[cfg(test)]

@@ -1,42 +1,37 @@
-//! [`PathPreview`]: what a path input reads, on a node's pick button and in the inspector.
+//! [`PathPreview`]: what a chosen path reads, on a node's pick button and in the inspector.
 
 use std::borrow::Cow;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::path::Path;
 
-use crate::gui::path_type::PathType;
-
-/// What a path input's pick button reads: its path type's call to action while nothing is chosen, a
-/// single chosen path's own file name, or how many files a multi-pick holds. Rendered on demand:
-/// the label goes straight into the record pass's text arena.
+/// A path constant where one is chosen: a single path's own file name, or how many files a
+/// multi-pick holds. Rendered on demand: the label goes straight into the record pass's text arena.
 #[derive(Debug)]
 pub(crate) enum PathPreview<'a> {
-    Prompt(&'static str),
     Name(Cow<'a, str>),
-    /// How many non-empty paths a multi-pick holds. Never zero, which reads as a
-    /// [`Prompt`](Self::Prompt).
+    /// How many non-empty paths a multi-pick holds, never zero.
     Count(usize),
 }
 
 impl<'a> PathPreview<'a> {
-    pub(crate) fn single(path: &'a str, path_type: PathType) -> Self {
-        if path.is_empty() {
-            return Self::Prompt(path_type.prompt());
-        }
-        Self::Name(
-            Path::new(path)
-                .file_name()
-                .map_or(Cow::Borrowed(path), |name| name.to_string_lossy()),
-        )
+    /// `None` for an empty path, which chooses nothing.
+    pub(crate) fn single(path: &'a str) -> Option<Self> {
+        (!path.is_empty()).then(|| {
+            Self::Name(
+                Path::new(path)
+                    .file_name()
+                    .map_or(Cow::Borrowed(path), |name| name.to_string_lossy()),
+            )
+        })
     }
 
     /// The label for a multi-path literal: a count, since no one file name stands for the
-    /// selection.
-    pub(crate) fn multi(paths: &[String]) -> Self {
+    /// selection; `None` where none is chosen.
+    pub(crate) fn multi(paths: &[String]) -> Option<Self> {
         match paths.iter().filter(|path| !path.is_empty()).count() {
-            0 => Self::Prompt("Choose files…"),
-            count => Self::Count(count),
+            0 => None,
+            count => Some(Self::Count(count)),
         }
     }
 }
@@ -44,7 +39,6 @@ impl<'a> PathPreview<'a> {
 impl Display for PathPreview<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Prompt(prompt) => f.write_str(prompt),
             Self::Name(name) => f.write_str(name),
             Self::Count(1) => f.write_str("1 file"),
             Self::Count(count) => write!(f, "{count} files"),
@@ -56,41 +50,30 @@ impl Display for PathPreview<'_> {
 mod tests {
     use std::borrow::Cow;
 
-    use scenarium::{FileKindId, FileMode};
-
     use crate::gui::format::path_preview::PathPreview;
-    use crate::gui::path_type::PathType;
-
-    const FILE: PathType = PathType::File {
-        kind: FileKindId::from_u128(1),
-        mode: FileMode::Open,
-    };
-    const SAVE: PathType = PathType::File {
-        kind: FileKindId::from_u128(1),
-        mode: FileMode::Save,
-    };
 
     #[test]
-    fn path_previews_distinguish_single_modes_and_multi_selections() {
-        let single = |path, path_type| PathPreview::single(path, path_type).to_string();
-        let multi = |paths: &[String]| PathPreview::multi(paths).to_string();
+    fn a_path_reads_its_file_name_and_several_their_count() {
+        let single = |path| PathPreview::single(path).map(|preview| preview.to_string());
+        let multi = |paths: &[String]| PathPreview::multi(paths).map(|preview| preview.to_string());
 
-        assert_eq!(single("", FILE), "Choose file…");
-        assert_eq!(single("", SAVE), "Choose save path…");
-        assert_eq!(single("", PathType::Dir), "Choose directory…");
-        assert_eq!(single("frames/light-01.raf", FILE), "light-01.raf");
+        assert_eq!(single(""), None);
+        assert_eq!(single("frames/light-01.raf").unwrap(), "light-01.raf");
         // The name is a slice of the path it came from, not a rebuild, which keeps a per-frame
         // label off the heap.
         assert!(matches!(
-            PathPreview::single("frames/light-01.raf", FILE),
-            PathPreview::Name(Cow::Borrowed("light-01.raf"))
+            PathPreview::single("frames/light-01.raf"),
+            Some(PathPreview::Name(Cow::Borrowed("light-01.raf")))
         ));
 
-        assert_eq!(multi(&[]), "Choose files…");
-        assert_eq!(multi(&[String::new()]), "Choose files…");
-        assert_eq!(multi(&["frames/light-01.raf".to_string()]), "1 file");
+        assert_eq!(multi(&[]), None);
+        assert_eq!(multi(&[String::new()]), None);
         assert_eq!(
-            multi(&["a.raf".to_string(), "b.raf".to_string()]),
+            multi(&["frames/light-01.raf".to_string()]).unwrap(),
+            "1 file"
+        );
+        assert_eq!(
+            multi(&["a.raf".to_string(), "b.raf".to_string()]).unwrap(),
             "2 files"
         );
     }

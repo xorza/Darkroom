@@ -11,6 +11,7 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::io::document::file_job::{JobKind, JobStatus};
 use crate::gui::app::session::internals::SessionHarness;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command, Scope};
@@ -118,6 +119,15 @@ fn select(h: &mut SessionHarness, node_id: NodeId) {
 }
 
 fn availability(h: &mut SessionHarness, command: Command) -> Availability {
+    availability_during(h, command, None)
+}
+
+/// [`availability`] while the shell's file job stands at `job`.
+fn availability_during(
+    h: &mut SessionHarness,
+    command: Command,
+    job: Option<JobStatus>,
+) -> Availability {
     let display = h.ui.ui_mut().display();
     let app = AppCtx::new(
         &h.theme,
@@ -125,7 +135,7 @@ fn availability(h: &mut SessionHarness, command: Command) -> Availability {
         &h.run_state,
         &h.shared,
         h.preferences.run_mode,
-        None,
+        job,
     );
     let doc = DocCtx::new(app, &h.session.open);
     command.availability(GraphCtx::of(doc, doc.active(), display))
@@ -304,6 +314,36 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
         );
         assert_eq!(availability(&mut h, Command::Cut), offered);
     }
+}
+
+/// Export Compound writes a file, so it waits while another file job runs, as a save does; with no
+/// compound to export it is not offered at all.
+#[test]
+fn an_export_waits_for_the_file_job() {
+    let held = CompoundId::from_u128(1);
+    let mut fixture = DocumentFixture::default();
+    insert_compound(
+        &mut fixture.document,
+        held,
+        Compound::new("Held", Interface::default()),
+    );
+    let graph = GraphId::Compound(held);
+    let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
+    h.session.open.document_mut().activate(graph);
+    let packing = JobStatus {
+        kind: JobKind::Pack,
+        done: 1,
+        count: 3,
+    };
+    let export = Command::ExportCompound;
+    for (job, expected) in [
+        (None, Availability::Available),
+        (Some(packing), Availability::Unavailable),
+    ] {
+        assert_eq!(availability_during(&mut h, export, job), expected);
+    }
+    h.session.open.document_mut().activate(GraphId::Main);
+    assert_eq!(availability(&mut h, export), Availability::Unavailable);
 }
 
 /// Cut removes what its clip took and no more: a selected ghost node, which a copy skips, stays.

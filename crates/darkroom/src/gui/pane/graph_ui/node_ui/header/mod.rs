@@ -61,7 +61,7 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     } else if node.ghost_triggered() {
         (
             wid::ghost_trigger_glyph(graph, own),
-            color::wash(theme.port.event, GHOST_TRIGGER_INK, theme.canvas.bg),
+            color::wash(theme.port.event, theme.tint.ghost, theme.canvas.bg),
             geometry.ghost_triggers.is_hovered(own),
             node.tooltips().then_some(
                 "A subscription kept as a ghost ends here: this node no longer has a trigger",
@@ -79,9 +79,6 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     .tooltip(tooltip)
     .show(ui, theme);
 }
-
-/// The event ink a ghost trigger keeps over the canvas: dimmed, not live.
-const GHOST_TRIGGER_INK: f32 = 0.55;
 
 /// The header row: the node's own trigger, the run button, the title and its kind or compound mark,
 /// then, pinned right by a `FILL` spacer, the disable, cache and inspect buttons.
@@ -236,6 +233,7 @@ fn disable_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
         "Disable — exclude this sink from graph runs",
     )
     .selected(node.disabled())
+    .disabled(node.read_only())
     .show(ui, theme)
     {
         record.stage.out.push_graph(
@@ -267,6 +265,7 @@ fn cache_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     .selected(cache != CacheMode::AUTO)
     .show(ui, theme);
     let trigger = ui.response_for(wid);
+    let read_only = node.read_only();
     let graph = record.node.graph_ctx.graph();
     let set = |out: &mut Requests, to: CacheMode| {
         out.push_graph(
@@ -281,6 +280,7 @@ fn cache_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
         for (keep, label) in KEEP_ROWS {
             if MenuItem::new(label)
                 .selected(cache.ram == keep)
+                .disabled(read_only)
                 .show(ui)
                 .clicked()
                 && cache.ram != keep
@@ -291,6 +291,7 @@ fn cache_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
         MenuSeparator::new().show(ui);
         if MenuItem::new("Save to disk")
             .checked(cache.disk)
+            .disabled(read_only)
             .show(ui)
             .clicked()
         {
@@ -335,7 +336,8 @@ fn cache_button_wid(graph: GraphId, node_id: NodeId) -> WidgetId {
 
 /// The node title, an inline-renamable label. Double-click swaps it for a `TextEdit`; commit emits
 /// [`GraphIntent::RenameNode`]; a single click selects (the label would otherwise swallow the
-/// body's click). A ghost node's title is read-only: its record is a frozen snapshot.
+/// body's click). Read-only on a ghost node, whose record is a frozen snapshot, and in a compound
+/// that takes no edit.
 fn title(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     let node = record.node;
     let mode = ClickMode::with_shift(ui.modifiers().contains(Modifiers::SHIFT));
@@ -344,7 +346,7 @@ fn title(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
         .style(&node.theme().flat_text_edit)
         .bold()
         .max_chars(format::NAME_MAX_CHARS)
-        .editable(!node.ghost())
+        .editable(!node.ghost() && !node.read_only())
         .min_size((NODE_NAME_MIN_WIDTH, 0.0))
         .show(ui);
     if let Some(to) = title.committed_text {

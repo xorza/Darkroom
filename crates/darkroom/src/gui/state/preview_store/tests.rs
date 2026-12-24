@@ -1,12 +1,18 @@
+use std::mem;
+use std::sync::Arc;
+
 use imaginarium::InterleavedImage;
 
 use super::*;
-use palantir::Harness;
+use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
+use palantir::{App, Harness, OffscreenHost, WindowToken};
 
 use lens::Choice;
 use scenarium::{Binding, ConstValue, InputPort, Node, NodeId, SpecialNode};
 
 use crate::core::document::internals::DocumentFixture;
+use crate::core::document::tab_ref::TabRef;
+use crate::core::document::view_target::ViewTarget;
 use crate::core::preview_func;
 use crate::core::wake;
 
@@ -169,8 +175,7 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     let StoredContent::Image(image) = &store.entries[&node] else {
         panic!("the image stays the same entry");
     };
-    let FullView::Converting(stand_in) = image.full(arena.ui()).expect("a valid image converts")
-    else {
+    let FullView::Coming(stand_in) = image.full(arena.ui()).expect("a valid image converts") else {
         panic!("the ask queues the conversion");
     };
     assert_eq!(stand_in.handle.size(), UVec2::new(256, 128));
@@ -357,4 +362,212 @@ fn a_moved_display_converts_the_image_again_once() {
     store.reconcile(&document_with_display(node, DisplayStretch::Linear));
     store.settle(arena.ui());
     assert_eq!(stretch_of(&store), Ok(DisplayStretch::Linear));
+}
+
+/// Previews of one document, each 64 × 32 with its full texture asked for and landed when shown
+/// alone: 64 · 32 · 4 = 8192 bytes.
+#[derive(Debug)]
+struct ShownPreviews {
+    arena: Harness,
+    store: PreviewStore,
+    document: Document,
+    nodes: [ProgramId; 4],
+}
+
+impl ShownPreviews {
+    const FULL_BYTES: usize = 64 * 32 * 4;
+
+    fn new() -> Self {
+        let mut fixture = DocumentFixture::default();
+        let func = preview_func::func(Arc::default());
+        let mut nodes = [(); 4].map(|()| ProgramId::from(fixture.add(&func)));
+        // The order the store takes previews viewed at one sync in.
+        nodes.sort();
+        let arena = Harness::builder(UVec2::ONE).mono().build();
+        let mut store = PreviewStore::new(wake::internals::noop());
+        for node in nodes {
+            let value = internals::image_value(USize2::new(64, 32), ColorFormat::RGB_U8);
+            store.publish(node, value, DisplayStretch::Linear);
+        }
+        store.settle(arena.ui());
+        Self {
+            arena,
+            store,
+            document: fixture
+                .with_tab(TabRef::Viewer(ViewTarget::Active))
+                .document,
+            nodes,
+        }
+    }
+
+    /// Show preview `idx` in the one viewer, and hold the full textures to `bytes_max`.
+    fn show(&mut self, idx: usize, bytes_max: usize) {
+        self.document.active_preview = Some(self.nodes[idx]);
+        self.sync(bytes_max);
+        self.store.convert_full(self.nodes[idx], None);
+        self.store.settle(self.arena.ui());
+        self.sync(bytes_max);
+    }
+
+    fn sync(&mut self, bytes_max: usize) {
+        self.store.reconcile(&self.document);
+        self.store.free_full(bytes_max);
+    }
+
+    fn resident(&self) -> [bool; 4] {
+        self.nodes.map(|node| {
+            let image = self.store.entries[&node].image();
+            image.expect("each node shows an image").is_full_resident()
+        })
+    }
+}
+
+/// The full textures last viewed stay within the bound, so a viewer flips between two previews with
+/// no conversion; past it the least recently viewed goes. One byte under two textures holds one.
+#[test]
+fn the_full_textures_viewed_last_stay_within_the_bound() {
+    let two = 2 * ShownPreviews::FULL_BYTES;
+    for (shown, bytes_max, resident) in [
+        (&[0, 1][..], two, [true, true, false, false]),
+        (&[0, 1], two - 1, [false, true, false, false]),
+        (&[0, 1, 2], two, [false, true, true, false]),
+        (&[0, 1, 0, 2], two, [true, false, true, false]),
+    ] {
+        let mut previews = ShownPreviews::new();
+        for &idx in shown {
+            previews.show(idx, bytes_max);
+        }
+        assert_eq!(previews.resident(), resident, "{shown:?} in {bytes_max}");
+    }
+
+    // Three on screen all stay past the bound, and go once they are behind.
+    let mut previews = ShownPreviews::new();
+    let mut fixture = DocumentFixture {
+        document: mem::take(&mut previews.document),
+        ..DocumentFixture::default()
+    };
+    for node in &previews.nodes[..3] {
+        fixture = fixture.with_tab_beside(TabRef::Viewer(ViewTarget::Node(*node)));
+    }
+    previews.document = fixture.document;
+    for node in &previews.nodes[..3] {
+        previews.store.convert_full(*node, None);
+    }
+    previews.store.settle(previews.arena.ui());
+    previews.sync(two);
+    assert_eq!(previews.resident(), [true, true, true, false]);
+    previews.document.layout = Document::default().layout;
+    previews.sync(two);
+    assert_eq!(previews.resident(), [false, true, true, false]);
+}
+
+/// A full raster that converts for a viewer closed meanwhile is dropped where it waits, and one
+/// already converted lands nowhere once its texture was let go; the image converts again when it is
+/// viewed again. A removed value takes its waiting conversion with it.
+#[test]
+fn a_conversion_no_viewer_waits_for_is_dropped() {
+    let mut previews = ShownPreviews::new();
+    let node = previews.nodes[0];
+    let full = |previews: &ShownPreviews| match &previews.store.entries[&node] {
+        StoredContent::Image(image) => match image.full {
+            FullImage::Unasked => "unasked",
+            FullImage::Converting { .. } => "converting",
+            FullImage::Uploading(_) => "uploading",
+            FullImage::Resident(_) => "resident",
+            FullImage::Failed(_) => "failed",
+        },
+        other => panic!("{other:?} is no image"),
+    };
+    previews.document.active_preview = Some(node);
+    previews.store.reconcile(&previews.document);
+    previews.store.convert_full(node, None);
+    let converted = previews.store.next_converted();
+    previews.store.reconcile(&previews.document);
+    assert_eq!(full(&previews), "converting", "still viewed");
+
+    previews.document.active_preview = None;
+    previews.sync(0);
+    assert_eq!(full(&previews), "unasked", "its texture was let go");
+    previews.store.land_one(previews.arena.ui(), converted);
+    assert_eq!(full(&previews), "unasked", "so its raster lands nowhere");
+
+    previews.show(0, usize::MAX);
+    assert_eq!(
+        full(&previews),
+        "resident",
+        "viewed again, it converts again"
+    );
+}
+
+/// Lands what converted and uploaded, as `App` does once a frame, and asks for `node`'s full
+/// texture, as the viewer that shows it does.
+#[derive(Debug)]
+struct StoreApp<'a> {
+    store: &'a mut PreviewStore,
+    node: ProgramId,
+    converted: Option<Converted>,
+}
+
+impl App for StoreApp<'_> {
+    fn record(&mut self, _: WindowToken, ui: &mut Ui) {
+        if let Some(converted) = self.converted.take() {
+            self.store.land_one(ui, converted);
+        }
+        self.store.land(ui);
+        self.store.convert_full(self.node, ui.max_image_dimension());
+    }
+}
+
+/// A full texture uploads a share a frame, the thumbnail standing over it at its size, and is the
+/// image's once whole: 2048 × 2560 RGBA8 is 20 MiB, so at 8 MiB a frame it lands in the third. With
+/// the device lost after the first, the second frame converts the card again, the third lands it
+/// and asks for the full texture, and that takes the next three.
+#[test]
+fn a_full_texture_uploads_over_several_frames_and_survives_a_lost_device() {
+    let size = USize2::new(2048, 2560);
+    for loss in [false, true] {
+        let node = ProgramId::from(NodeId::unique());
+        let first = isolated_headless_test_gpu();
+        let mut host = OffscreenHost::builder(first.handles()).build();
+        let mut target = first.target("darkroom.test.preview_store.full", UVec2::splat(8));
+        let mut store = PreviewStore::new(wake::internals::noop());
+        store.publish(
+            node,
+            internals::image_value(size, ColorFormat::RGB_U8),
+            DisplayStretch::Linear,
+        );
+        store.settle(host.ui());
+        store.convert_full(node, None);
+
+        let mut frames = Vec::new();
+        for frame in 0..6 {
+            if loss && frame == 1 {
+                first.lose();
+                let second = headless_test_gpu();
+                host.recover(second.handles());
+                target = second.target("darkroom.test.preview_store.full", UVec2::splat(8));
+            }
+            // Each conversion ends before the next frame, so the frames count uploads alone.
+            let converts = !store.converting.is_empty()
+                || matches!(
+                    store.entries[&node].image().unwrap().full,
+                    FullImage::Converting { .. }
+                );
+            let mut app = StoreApp {
+                converted: converts.then(|| store.next_converted()),
+                store: &mut store,
+                node,
+            };
+            host.frame(target.as_target(), &mut app);
+            let image = store.entries[&node].image().expect("the image stays");
+            let view = image.full(host.ui()).expect("it fits");
+            assert_eq!(view.image().texels, UVec2::new(2048, 2560));
+            let ready = matches!(view, FullView::Ready(_));
+            assert_eq!(store.in_flight(), !ready, "loss {loss}, frame {frame}");
+            frames.push(ready);
+        }
+        let landing = if loss { 5 } else { 2 };
+        let expected: Vec<bool> = (0..6).map(|frame| frame >= landing).collect();
+        assert_eq!(frames, expected, "loss {loss}");
+    }
 }

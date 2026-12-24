@@ -193,13 +193,10 @@ impl NodeUi {
                         };
                         header::show(ui, &mut record);
                         port_row::show(ui, &mut record, row_tracks);
-                        // A preview has no output and so no cached value for the footer to report;
-                        // its value takes that slot.
                         if node.preview() {
                             preview_row::show(ui, &mut record);
-                        } else {
-                            node_footer::show(ui, node_ctx, draw_ctx.words());
                         }
+                        node_footer::show(ui, node_ctx, draw_ctx.words());
                     });
                 if draw_ctx.detail() == DetailLevel::Title
                     && let Some(rect) = world

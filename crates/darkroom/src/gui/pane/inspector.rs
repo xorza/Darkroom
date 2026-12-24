@@ -25,7 +25,8 @@ use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::gui::format;
-use crate::gui::format::shown_value::UNSET;
+use crate::gui::format::shown_value::{ShownValue, UNSET};
+use crate::gui::format::type_label::TypeLabel;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
@@ -175,6 +176,11 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
     }
 
     let (library, graphs) = (node.graph_ctx.library(), &node.graph_ctx.document().graphs);
+    let type_label = |data_type| TypeLabel {
+        graphs,
+        library,
+        data_type,
+    };
     let inputs = node.inputs();
     if inputs.len() > 0 {
         let out = &mut *stage.out;
@@ -195,7 +201,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
                         } else {
                             PortDot::of(node.graph_ctx, input.data_type())
                         },
-                        type_name: graphs.type_name(library, input.data_type()),
+                        type_label: type_label(input.data_type()),
                     }
                     .show(ui, theme, |ui| {
                         input_value(ui, out, input, wid.with("value"));
@@ -215,15 +221,15 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
             |ui| {
                 for output in outputs {
                     let wid = port_wid(base, PortRef::from(output.port()));
-                    let type_name = graphs.type_name(library, output.data_type());
+                    let type_label = type_label(output.data_type());
                     InspectedPort {
                         wid,
                         name: output.name(),
                         dot: PortDot::of(node.graph_ctx, output.data_type()),
-                        type_name,
+                        type_label,
                     }
                     .show(ui, theme, |ui| {
-                        Text::new(type_name)
+                        Text::new(fmt!(ui, "{type_label}"))
                             .id(wid.with("value"))
                             .style(&support::muted_text(ui, theme, theme.font.caption))
                             .text_wrap(TextWrap::EllipsisMiddle)
@@ -441,7 +447,7 @@ struct InspectedPort<'a> {
     wid: WidgetId,
     name: &'a str,
     dot: PortDot,
-    type_name: &'a str,
+    type_label: TypeLabel<'a>,
 }
 
 impl InspectedPort<'_> {
@@ -450,7 +456,7 @@ impl InspectedPort<'_> {
             wid,
             name,
             dot,
-            type_name,
+            type_label,
         } = self;
         Panel::hstack()
             .id(wid)
@@ -468,7 +474,7 @@ impl InspectedPort<'_> {
                     .size(SizeSpec::FILL_W)
                     .sense(Sense::HOVER)
                     .show(ui);
-                let shown_type = fmt!(ui, "{type_name}");
+                let shown_type = fmt!(ui, "{type_label}");
                 support::tooltip_after(ui, &name, Some(shown_type));
                 value(ui);
             });
@@ -503,7 +509,7 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
             return;
         }
         InputField::KeptConst(value) => {
-            Text::new(fmt!(ui, "kept {value}"))
+            Text::new(fmt!(ui, "kept {}", ShownValue(value)))
                 .id(wid)
                 .style(&muted)
                 .text_wrap(TextWrap::Ellipsis)
@@ -518,7 +524,7 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
     Panel::hstack()
         .id(wid)
         .size((Sizing::HUG, Sizing::FILL))
-        .disabled(input.read_only())
+        .disabled(input.node().read_only())
         .child_align(VAlign::Center)
         .show(ui, |ui| input_field::record(ui, out, input, value, field));
 }

@@ -169,10 +169,10 @@ run. Refused: a pass-through node, which changes the graph for layout.
   a small graph while its compound takes edits, a padlock while its author locked it, a chain
   while it follows the library, and a press opens the compound. The card stays a node's, as a lock
   guards only what lies inside, and the instance's wiring and constants live in the graph that
-  holds it; inside a read-only compound its constants and its interface's ports show disabled,
-  each editor's face kept. Its menu offers Open, Expand, Make Unique, Make Local while it follows
-  the library, and Lock or Unlock. As Blender's group node, entered from the
-  icon in its header ([issue](https://projects.blender.org/blender/blender/issues/117530)), and
+  holds it; inside a read-only compound its constants, its interface's ports and each control that
+  edits a node show disabled, each editor's face kept. Its menu offers Open, Expand, Make Unique,
+  Make Local while it follows the library, and Lock or Unlock. As Blender's group node, entered
+  from the icon in its header ([issue](https://projects.blender.org/blender/blender/issues/117530)), and
   Houdini's badge of a locked or unlocked asset
   ([editing assets](https://www.sidefx.com/docs/houdini/assets/edit.html)). Refused: a dimmed
   card for a locked compound, which says its instance takes no edit when it does; a lock badge
@@ -206,6 +206,22 @@ run. Refused: a pass-through node, which changes the graph for layout.
   preview's picture do the reading at a distance. Refused: Blender's header wash by category
   ([ThemeNodeEditor](https://docs.blender.org/api/current/bpy.types.ThemeNodeEditor.html)), a third
   use of seven hues; a color a person gives a node, which belongs with visual node groups.
+- **A float shows the fewest decimals, three at least, that hold it within 0.5 %**, as Blender raises
+  a field's precision so that 0.00001 does not read 0.00
+  ([`calc_float_precision`](https://raw.githubusercontent.com/blender/blender/main/source/blender/editors/interface/interface_utils.cc)).
+  Refused: a fixed count, by which 0.0004 read 0.000 and a scrub stored 0; significant digits alone,
+  which drop the zeros that line a column up; an exponent form past palantir's 15 decimals.
+- **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
+  device. Refused: the texture's, which a device's limit changes.
+- **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and
+  those on screen kept: five at 24 MP, so two previews compared in one viewer flip at once. The
+  worker's cache drops its values by the same rule. Refused: freeing one as its viewer turns away,
+  which shows the thumbnail at each flip; keeping each until its node goes, which has no bound.
+- **A full texture uploads a bounded number of bytes a frame**, through palantir's `stream_image`, the
+  thumbnail over it until it is whole, as Bevy bounds what a frame sends to the GPU
+  ([`RenderAssetBytesPerFrame`](https://docs.rs/bevy_render/0.18.1/bevy_render/render_asset/index.html)).
+  Refused: one write, which holds the frame it lands in; tiles drawn side by side, whose seams a
+  linear filter shows.
 - **A good run is quiet, and one cause gets one red frame**: a node a failure skipped says so in
   its footer.
 - **Undo reads "Undo"**, as commands reach the history as batches of intents. Refused: a step name

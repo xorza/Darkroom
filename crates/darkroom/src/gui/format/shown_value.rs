@@ -3,115 +3,112 @@
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-use scenarium::{ConstValue, DataType};
+use scenarium::ConstValue;
 
 use crate::gui::format::path_preview::PathPreview;
-use crate::gui::path_type::PathType;
 
 /// What an input with nothing in it reads, on the node and in the inspector.
 pub(crate) const UNSET: &str = "\u{2014}";
 
-/// The decimals a float shows: the node's field writes them and the inspector reads them, so
-/// one value never shows two ways.
-pub(crate) const FLOAT_DECIMALS: usize = 3;
-
-/// A constant of an input of `data_type`, as the node's field shows it: a float at
-/// [`FLOAT_DECIMALS`], a path by its file name, several by their count, nothing as [`UNSET`];
-/// on an untyped (`Any`) input, as its text field does, [`write_untyped`]. Rendered on demand,
-/// so a per-frame label builds no `String`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ShownValue<'a> {
-    pub(crate) value: &'a ConstValue,
-    pub(crate) data_type: DataType,
+/// The decimals a float shows, the node's field as every other reader, so one value never shows two
+/// ways: the fewest, from 3, that print it within 0.5 %, which three significant digits always do,
+/// so a small value does not read 0. At most 15, the most a palantir field shows.
+pub(crate) fn float_decimals(value: f64) -> usize {
+    const LEAST: usize = 3;
+    const MOST: usize = 15;
+    let mut scale = 1000.0;
+    let mut decimals = LEAST;
+    // From 1 up, three decimals are always that close, and no product overflows below.
+    while value.abs() < 1.0 && decimals < MOST {
+        let printed = (value * scale).round() / scale;
+        if (printed - value).abs() <= 0.005 * value.abs() {
+            break;
+        }
+        scale *= 10.0;
+        decimals += 1;
+    }
+    decimals
 }
+
+/// A constant by its own kind: a float at [`float_decimals`], a path by its file name, several by
+/// their count, nothing as [`UNSET`]. Rendered on demand, so a per-frame label builds no `String`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ShownValue<'a>(pub(crate) &'a ConstValue);
 
 impl Display for ShownValue<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        if self.data_type == DataType::Any {
-            return match self.value {
-                ConstValue::Null => f.write_str(UNSET),
-                value => write_untyped(value, f),
-            };
-        }
-        match self.value {
-            ConstValue::Null => f.write_str(UNSET),
-            ConstValue::Float(value) => write!(f, "{value:.FLOAT_DECIMALS$}"),
-            ConstValue::Int(value) => write!(f, "{value}"),
-            ConstValue::Bool(value) => write!(f, "{value}"),
-            ConstValue::String(value) | ConstValue::Enum(value) => f.write_str(value),
-            ConstValue::FsPath(path) => {
-                let path_type = PathType::of(self.data_type)
-                    .expect("a path literal is admitted only on a path or an untyped port");
-                PathPreview::single(path, path_type).fmt(f)
+        let path = match self.0 {
+            ConstValue::Null => return f.write_str(UNSET),
+            ConstValue::Float(value) => {
+                return write!(f, "{value:.0$}", float_decimals(*value));
             }
-            ConstValue::FsPaths(paths) => PathPreview::multi(paths).fmt(f),
+            ConstValue::Int(value) => return write!(f, "{value}"),
+            ConstValue::Bool(value) => return write!(f, "{value}"),
+            ConstValue::String(value) | ConstValue::Enum(value) => return f.write_str(value),
+            ConstValue::FsPath(path) => PathPreview::single(path),
+            ConstValue::FsPaths(paths) => PathPreview::multi(paths),
+        };
+        match path {
+            Some(path) => path.fmt(f),
+            None => f.write_str(UNSET),
         }
-    }
-}
-
-/// An untyped input's constant as its text field shows it and parses back: a float with its
-/// `.0` (`{:?}`), as `{}` prints `1` for a whole one, which reads to a user as an integer; any
-/// other kind as its own text; nothing blank.
-pub(crate) fn write_untyped(value: &ConstValue, out: &mut impl fmt::Write) -> fmt::Result {
-    match value {
-        ConstValue::Null => Ok(()),
-        ConstValue::Float(value) => write!(out, "{value:?}"),
-        other => write!(out, "{other}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use scenarium::{ConstValue, DataType, FileKindId, FileMode};
+    use scenarium::ConstValue;
 
-    use crate::gui::format::shown_value::ShownValue;
+    use crate::gui::format::shown_value::{ShownValue, float_decimals};
 
-    /// Each kind as the node's field shows it: a float at three decimals, a path by its file
-    /// name, several by their count, nothing as a dash; on an untyped input, as its text field
-    /// writes it, a whole float keeping its `.0` and a path whole.
+    /// Each kind as itself: a float at its decimals, a path by its file name, several by their
+    /// count, nothing and an empty path as a dash.
     #[test]
-    fn each_constant_reads_as_the_node_shows_it() {
-        let file = |mode| DataType::File {
-            kind: FileKindId::from_u128(1),
-            mode,
-        };
-        let cases: [(ConstValue, DataType, &str); 12] = [
-            (ConstValue::Float(5.0), DataType::Float, "5.000"),
-            (ConstValue::Float(0.15), DataType::Float, "0.150"),
-            (ConstValue::Int(-3), DataType::Int, "-3"),
-            (ConstValue::Bool(true), DataType::Bool, "true"),
-            (ConstValue::String("a b".into()), DataType::String, "a b"),
-            (
-                ConstValue::FsPath("frames/light-01.raf".into()),
-                file(FileMode::Open),
-                "light-01.raf",
-            ),
+    fn each_constant_reads_by_its_kind() {
+        let path = |path: &str| ConstValue::FsPath(path.into());
+        let cases = [
+            (ConstValue::Float(5.0), "5.000"),
+            (ConstValue::Float(0.15), "0.150"),
+            (ConstValue::Float(0.000_4), "0.0004"),
+            // The nearest f32 to 0.3, as an f64.
+            (ConstValue::Float(f64::from(0.3_f32)), "0.300"),
+            (ConstValue::Int(-3), "-3"),
+            (ConstValue::Bool(true), "true"),
+            (ConstValue::String("a b".into()), "a b"),
+            (ConstValue::Enum("Bicubic".into()), "Bicubic"),
+            (path("frames/light-01.raf"), "light-01.raf"),
+            (path(""), "\u{2014}"),
             (
                 ConstValue::FsPaths(vec!["a.raf".into(), "b.raf".into()]),
-                file(FileMode::OpenMany),
                 "2 files",
             ),
-            (
-                ConstValue::FsPath(String::new()),
-                DataType::Dir,
-                "Choose directory…",
-            ),
-            (ConstValue::Null, DataType::Float, "\u{2014}"),
-            (ConstValue::Float(1.0), DataType::Any, "1.0"),
-            (
-                ConstValue::FsPath("frames/a.raf".into()),
-                DataType::Any,
-                "frames/a.raf",
-            ),
-            (ConstValue::Null, DataType::Any, "\u{2014}"),
+            (ConstValue::FsPaths(vec![]), "\u{2014}"),
+            (ConstValue::Null, "\u{2014}"),
         ];
-        for (value, data_type, shown) in cases {
-            let text = ShownValue {
-                value: &value,
-                data_type,
-            }
-            .to_string();
-            assert_eq!(text, shown, "{value:?}");
+        for (value, shown) in cases {
+            assert_eq!(ShownValue(&value).to_string(), shown, "{value:?}");
+        }
+    }
+
+    /// Three decimals, and one more for each a small value needs: 0.1234 at three reads 0.123, 0.3 %
+    /// off, where 0.0995 reads 0.100 (0.503 %) and 0.0015 reads 0.002, a third off.
+    #[test]
+    fn a_small_float_takes_the_decimals_it_needs() {
+        for (value, decimals) in [
+            (0.0, 3),
+            (0.15, 3),
+            (0.005, 3),
+            (0.1234, 3),
+            (0.0995, 4),
+            (0.0015, 4),
+            (0.000_4, 4),
+            (-0.000_4, 4),
+            (0.000_012_3, 7),
+            (1e-20, 15),
+            (1234.5, 3),
+            (f64::MAX, 3),
+        ] {
+            assert_eq!(float_decimals(value), decimals, "{value}");
         }
     }
 }

@@ -351,6 +351,13 @@ impl<'a> NodeCtx<'a> {
         wiring.count_touching(self.node_id)
     }
 
+    /// Whether the node takes no edit: its graph is a compound that is locked or follows the
+    /// library, whose every edit the gate refuses.
+    pub(crate) fn read_only(self) -> bool {
+        let graph_ctx = self.graph_ctx;
+        graph_ctx.document().read_only(graph_ctx.graph()).is_some()
+    }
+
     /// Excluded from execution (`Node::disabled`).
     pub(crate) const fn disabled(self) -> bool {
         self.node.disabled
