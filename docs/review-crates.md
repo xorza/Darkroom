@@ -9,7 +9,7 @@ the plan.
 
 Item names such as `DED1` are the plan's, and each has one entry there.
 
-- [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what waits for you
+- [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
 - [Part 2: Plan](#part-2-plan): 21 batches, 291 items
 
 # Part 1: Proposal
@@ -172,7 +172,7 @@ impl DiscardPrompt {
 #[derive(Debug)]
 pub(super) struct ConflictPrompt { path: PathBuf }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ConflictChoice { Cancel, SaveAs, Overwrite }
+pub(super) enum ConflictChoice { Cancel, Overwrite, SaveAs }   // in the order shown: Save As is the default
 impl ConflictPrompt { pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) -> Option<ConflictChoice>; }
 // gui/app/session/mod.rs
 pub(crate) struct Session {
@@ -182,7 +182,7 @@ pub(crate) struct Session {
 }
 ```
 
-**XDU-8.** The last button confirms and holds the focus, so Return means the same in each dialog.
+**XDU-8.** The last button is the default and holds the focus, so Return means the same in each dialog.
 
 ```rust
 // gui/app/confirm_dialog.rs
@@ -194,8 +194,8 @@ pub(super) struct ConfirmDialog<'a, T> {
     pub(super) note: &'a str,
     /// What Esc and a press outside answer.
     pub(super) dismissed: T,
-    /// Left to right; the last confirms: it wears the accent and holds focus on opening, so
-    /// Return answers it.
+    /// Left to right; the last is the default: it wears the accent and holds focus on opening, so
+    /// Return answers it. Never one that destroys what the person did not ask to lose.
     pub(super) buttons: &'a [DialogButton<T>],
 }
 pub(super) struct DialogButton<T> { pub(super) wid: WidgetId, pub(super) label: &'static str, pub(super) answer: T }
@@ -250,44 +250,50 @@ pub(crate) struct WorkerBridge {
 pub(crate) fn new(wake: Wake, quit_patience: Duration) -> Self; // RuntimeHost passes QUIT_PATIENCE
 ```
 
-**DCO14.** One file a session, named by the lock it holds, so no session writes or offers another live one's.
+**DCO14.** One file a session, named by the lock it holds, so no session writes or offers what another has.
 
 ```rust
 // core/io/recovery/mod.rs
-/// Where a session keeps its recovery copy; a driven session neither reads nor writes a person's files.
-#[derive(Debug)]
-pub(crate) enum RecoveryStore { Dir(PathBuf), Memory }
-/// One session's own file, `<id>.ron`, held by a lock on `<id>.lock` for the session's life.
+/// This session's recovery copy, `<id>.ron`, its own while it holds the lock on `<id>.lock`.
 #[derive(Debug)]
 pub(crate) struct Recovery {
-    store: RecoveryStore,
-    lock: Option<FileLock>,                      // common::fs, over std's File::try_lock
+    file: PathBuf,
+    lock: FileLock,                              // common::fs, over std's File::try_lock
     /// The content revision last written, and when.
     written: Option<(u64, Instant)>,
     /// At most one write in flight, on the thread `recovery-write`.
     writing: Option<JoinHandle<Result<(), DocumentSaveError>>>,
-}
-/// What a crashed session left: a file whose lock is free.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RecoveryFile {
-    pub(crate) path: Option<PathBuf>,            // left out when it is not Unicode
-    pub(crate) stamp: Option<FileStamp>,         // so DCO5 guards the first save after a restore
-    pub(crate) manifest: Manifest,
-    pub(crate) document: Document,               // its paths absolute
+    /// The copy this session restored, removed once its own first copy is on disk.
+    restored: Option<LeftBehind>,
 }
 impl Recovery {
-    /// The newest 10 left by crashed sessions, newest first; older ones are removed.
-    pub(crate) fn left_behind(&self) -> Vec<PathBuf>;
-    /// Writes when the document is dirty, changed since the last write, and that is 30 s ago; the
-    /// time until the next write is due, for `Ui::request_repaint_after`.
+    pub(crate) fn new(folder: &Path) -> io::Result<Self>;
+    /// Writes when the document is dirty, changed since the last write, and that is 30 s ago, or at
+    /// once over a restored copy; the time until the next is due, for `Ui::request_repaint_after`.
     pub(crate) fn tick(&mut self, open: &OpenDocument, library: &Library, now: Instant) -> Option<Duration>;
     /// After a save, a discard, a replaced document and a clean quit.
     pub(crate) fn remove(&mut self);
 }
+// core/io/recovery/left_behind.rs
+/// A crashed session's copy, held by its lock, so two launches at once do not offer the same one.
+#[derive(Debug)]
+pub(crate) struct LeftBehind { file: PathBuf, lock: FileLock }
+impl LeftBehind {
+    /// Each copy in `folder` whose lock is free, newest first, at most 10; older ones are removed.
+    pub(crate) fn claim_all(folder: &Path) -> Vec<Self>;
+    pub(crate) fn load(&self) -> Result<RecoveryFile, DocumentLoadError>;
+    pub(crate) fn remove(self);
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoveryFile {
+    pub(crate) on_disk: Option<OnDisk>,          // DCO5's, so it guards the first save after a restore; None when the path is not Unicode
+    pub(crate) manifest: Manifest,
+    pub(crate) document: Document,               // its paths absolute
+}
 // gui/app/recover_dialog.rs
 #[derive(Debug)]
-pub(super) struct RecoverPrompt { left: Vec<PathBuf> }
+pub(super) struct RecoverPrompt { left: Vec<LeftBehind> }   // asks about the first
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RecoverChoice { Later, Discard, Restore }
 impl RecoverPrompt { pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) -> Option<RecoverChoice>; }
@@ -636,7 +642,7 @@ pub(crate) fn swap_document(&mut self, path: Option<&Path>) {
     self.dispatch(WorkerBridge::clear);
     self.set_document_cache(path);
 }
-// scenarium worker/batch_intent/mod.rs, in place of `graph_op: Option<GraphOp>`
+// scenarium worker/batch_intent/mod.rs, in place of `graph_state: Option<GraphOp>`
 /// The program and all it cached go before `install` lands.
 pub(crate) cleared: bool,
 pub(crate) install: Option<Arc<CompiledGraph>>,
@@ -841,7 +847,7 @@ pub(crate) struct CanvasPoint { pub(crate) at: Vec2, pub(crate) canvas: Rect }
 fn reaches(widgets: &[InspectedWidget], at: Vec2, own: &[WidgetId]) -> bool
 ```
 
-**DAP-7.** A wait asks four times a tenth-second beat at least whether its caller is still there, and is bounded at an hour.
+**DAP-7.** A wait asks at least every tenth of a second whether its caller is still there, and is bounded at an hour.
 
 ```rust
 // darkroom driver
@@ -1019,15 +1025,13 @@ pub enum Clamp { None, Black, #[config(label = "Black and White")] BlackAndWhite
 pub trait Choice: IntrospectEnum + Default {
     const ID: EnumId = EnumId::literal(Self::TYPE_ID);
     const DATA_TYPE: DataType = DataType::Enum(Self::ID);
-    fn register(library: &mut LibraryBuilder);              // as today
-    /// `decl` offering the picks, at the default one.
-    fn offered(decl: InputDecl) -> InputDecl { decl.variants(value_variants::<Self>()).default(..) }
-    /// A required input named as the enum is.
-    fn input(description: &str) -> InputDecl;               // through `offered`
+    fn register(library: &mut LibraryBuilder);              // name and label pairs (LEN6)
+    /// The pick a new node starts on.
+    fn default_const() -> ConstValue;
+    /// A required input named as the enum is, at the default pick. Its labels are the enum type's (LEN6).
+    fn input(description: &str) -> InputDecl;
     fn of(value: &DynamicValue) -> Self;                    // as today
 }
-/// The picks of `T`, each under its label; `Preset::input` calls it too.
-pub(crate) fn value_variants<T: IntrospectEnum>() -> Vec<ValueVariant>;
 ```
 
 **LEN11.** The model has one owner at a time: the node's state, then the running op, then the state again.
@@ -1069,16 +1073,23 @@ enum ModelError {
 
 ```rust
 // scenarium: runtime/node_step.rs
+/// How far the running node is, in steps of its own; `done <= total`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeStep { pub label: &'static str, pub done: usize, pub total: usize }
-RunPhase::Working(NodeStep)
-// runtime/ctx_manager.rs
-/// Reports the steps of the node now running, from any thread.
+/// Reports the steps of one node, from any thread; nowhere where the engine runs without a worker.
 #[derive(Clone)]
-pub struct StepReporter { /* the ReportSink's Arc<dyn Fn(WorkerReport)>, and the node's ProgramId */ }
-impl CtxManager { pub fn steps(&self) -> StepReporter; }
+pub struct StepReporter { program_id: ProgramId, sink: Option<StepSink> }
+pub(crate) type StepSink = Arc<dyn Fn(ProgramId, NodeStep) + Send + Sync>;
 impl StepReporter { pub fn report(&self, step: NodeStep); }
-// darkroom: ExecStatus
+// runtime/ctx_manager.rs
+pub struct CtxManager { /* as today, and */ pub(crate) step_sink: Option<StepSink> }
+impl CtxManager { /* panics outside an invoke, as cur_program_id */ pub fn steps(&self) -> StepReporter; }
+// exec/report/run_reporter.rs, one more case
+RunPhase::Working(NodeStep)
+// worker/worker_task/mod.rs: WorkerTask::new sets the engine's step sink to one that publishes Working
+#[derive(Clone)]
+pub(crate) struct ReportSink(Arc<dyn Fn(WorkerReport) + Send + Sync>);
+// darkroom: gui/state/run_state, in ExecStatus
 Running { since: Instant, step: Option<NodeStep> }
 ```
 
@@ -1258,6 +1269,27 @@ pub(crate) fn detect_hot(self, dark: &CfaImage, cfa_type: CfaType, sigma_thresho
 pub(crate) fn detect(image: &CfaImage, cfa_type: CfaType, sigma_threshold: SigmaThreshold, cancel: &CancelToken) -> Result<HotPixels, CalibrationError>
 ```
 
+**IMG9.** A quality out of range cannot be built, and one place states the default.
+
+```rust
+// imaginarium/src/codec/jpeg_quality.rs
+/// How much of a picture a JPEG keeps: 1, the least, to 100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JpegQuality(u8);
+impl JpegQuality {
+    pub fn checked(quality: i64) -> Result<Self, JpegQualityError>;
+    pub fn new(quality: i64) -> Self;            // panics where checked refuses
+    pub const fn get(self) -> u8;
+}
+impl Default for JpegQuality { /* 85 */ }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a JPEG quality is from 1 to 100, and this is {quality}")]
+pub struct JpegQualityError { pub quality: i64 }
+// codec/raster_format.rs
+/// `quality` is read for a JPEG alone.
+pub fn encode(self, image: &InterleavedImage, quality: JpegQuality, out: impl Write + Seek) -> Result<(), CodecError>;
+```
+
 ### Combine and image ops
 
 **LKA-2.** The set answers which domain it is in; no stage looks for one.
@@ -1332,6 +1364,27 @@ impl Surface {
     fn mean_beside(&self, fills: &BitBuffer2) -> f64;
     fn remove(&self, plane: &mut Buffer2<f32>, fills: Option<&BitBuffer2>, remove: impl Fn(f32, f32) -> f32 + Sync);
 }
+```
+
+**LOP7.** The one stretch set by hand, its parameters named by what they do.
+
+```rust
+// lens/src/astro/config/processing.rs
+#[derive(Debug, Clone, Introspect)]
+#[config(type_id = "f20b71b9-625e-4252-a7a0-2d35a1174ef3", name = "Hyperbolic Stretch")]
+pub(crate) struct HyperbolicStretchKnobs {       // default, range
+    strength: f32,                               // 0.0,  0..=10
+    local_intensity: f32,                        // 0.0, -5..=15
+    symmetry_point: f32,                         // 0.0,  0..=1
+    shadow_protection: f32,                      // 0.0,  0..=1, at most the symmetry point: checked by lumos
+    highlight_protection: f32,                   // 1.0,  0..=1, at least the symmetry point: checked by lumos
+    black_point: f32,                            // 0.0,  0..=1, 1 itself refused by lumos
+    color: ColorMode,                            // ColorPreserving, as Stretch::default
+}
+impl From<&HyperbolicStretchKnobs> for Stretch   // StretchMethod::Ghs
+// lens/src/astro/nodes/processing.rs: HYPERBOLIC_STRETCH_FUNC_ID = "0123d4af-6eeb-403c-b052-b2f3b65b46ce"
+// lumos
+pub enum StretchMethod { Auto { .. }, Ghs { .. } }   // Asinh gone
 ```
 
 ### Registration and fixtures
@@ -1483,12 +1536,12 @@ App                                        the frame thread owns it whole
 ├─ owns RunState { PreviewStore, shared Arc<CompiledGraph> → the worker, reports }
 ├─ owns LibraryScanner { Option<Followed { folder, FolderWatch, Receiver<Landed> (bound: one scan) }> } (new)
 ├─ owns job: Option<FileJob> (new)         channel Receiver<JobResult> (one result); joined on drop
-├─ owns recovery: Recovery (new)           at most one write in flight
+├─ owns recovery: Option<Recovery> (new)   at most one write in flight; None in a driven session
 └─ owns Requests { DocumentQueue, VecDeque<AppCommand> }, StatusLog, Preferences, Dialogs, Themes
 
 WorkerTask                                 a task on `darkroom-worker`, two threads
 ├─ shared Arc<Mailbox> { Mutex<Pending { BatchIntent { cleared, install, refresh (new) }, refreshing (new) }>, Notify }
-├─ owns ReportSink                         an Arc<dyn Fn> once a node reports steps (Q7)
+├─ owns ReportSink                         shared Arc<dyn Fn>, with the StepReporter of the running node
 ├─ owns ExecEngine
 │  ├─ shared Arc<CompiledGraph> with the host
 │  ├─ owns RuntimeCache { a RuntimeSlot a node, DiskStore, PathIdentities }
@@ -1537,7 +1590,7 @@ What crosses a thread: owned values alone, but for the shared cases below. `File
 | `library-scan` | `LibraryScanner`, one at a time | after its one result |
 | `folder-watch` (new), and notify's own | `FolderWatch` | when the watch drops |
 | `resource-job` (new) | `FileJob` | joined on drop |
-| `recovery-write` (new, Q1) | `Recovery`, one at a time | joined on drop |
+| `recovery-write` (new) | `Recovery`, one at a time | joined on drop |
 | `mcp-server`, `mcp-reader`, `mcp-writer`, `mcp-session` | `darkroom-app` | as now: the session and the writer are joined |
 | `slot-<idx>`, `lumos-prefetch`, `lumos-reader` | a scoped call | with the call |
 
@@ -1588,7 +1641,7 @@ change, and the watch flags get one home.
 | `Arc<FlatGain>`: `shared_gains.rs:13`, `frame_gain.rs:13`, `stored_gain.rs:22`, `prepared_flat/mod.rs:32`; `flat_gain/mod.rs:46`, `OnceLock` | each frame under one flat | Kept: one plane for many frames, and its digest once |
 | `lumos/src/ingest/file_set.rs:39`, `:56`, `ingest/frame_intake.rs:42`, `frame_store/run_scratch.rs:23` | parallel loads | Kept: a cell a frame |
 | `lumos/src/frame_store/decode_cache/mod.rs:56`, `Mutex<Vec<GainKey>>` | parallel decodes | Kept: held over one gain's write, which takes no other lock |
-| `lumos/src/progress/progress_callback/mod.rs:13`, `Arc<dyn Fn>`, `stage_counter/mod.rs:20` | the caller, each run | Kept if stacking shows its progress, else deleted (Q7) |
+| `lumos/src/progress/progress_callback/mod.rs:13`, `Arc<dyn Fn>`, `stage_counter/mod.rs:20` | the caller, each run | Kept: called from the threads of a stack |
 | `lumos/src/math/lanczos/lanczos_lut.rs:30`, `math/pixel_quadrature/mod.rs:153`, static `OnceLock` | the process | Kept: tables of constants |
 | `lens/src/config_node.rs:65`, `Arc<[FieldKind]>` | a lambda, each run of it | Kept: the future is `'static` |
 | `libraw/src/libraw.rs:43`, `AtomicBool` | LibRaw's threads | Kept: a C callback; its place in memory is fixed by LRS3 |
@@ -1707,20 +1760,23 @@ What moves or is new; every other file keeps what it holds. Paths are under each
 | `common` | `fs/folder_watch.rs` (new) | `FolderWatch`, `WatchDepth`, `FolderWatchError`, private `Keeper`, `Armed`, `FolderId`; `fs::watcher` goes |
 | | `platform/{mod,unix,macos,windows}.rs`, `platform/linux/mod.rs` | `sync`, `sync_parent`, each system's own |
 | `scenarium` | `graph/graph_set/set_edit.rs` (new) | `SetEdit`, `NodeEdit` |
+| | `runtime/node_step.rs` (new) | `NodeStep`, `StepReporter`, `StepSink` |
 | | `exec/executor/exec_frame.rs`, `exec/executor/remaining_reads.rs` (new, a move) | `ExecFrame`; `RemainingOutputReads` |
-| `imaginarium` | `error/mod.rs` | `DescError::check_size`, `CodecError::Write` |
+| `imaginarium` | `error/mod.rs` | `DescError::check_size`, `CodecError::Write`, `CodecError::Jpeg` |
+| | `codec/jpeg_quality.rs` (new) | `JpegQuality`, `JpegQualityError` |
 | `lumos` | `bit_buffer2/erosion.rs` (new) | `BitBuffer2::erode_square` |
 | | `io/header_text.rs`, `io/fits/metadata/demosaic_keywords.rs` (new) | `header_text`; `DemosaicRecord` |
 | | `registration/resample/warp_extent.rs` (new, a move) | `WarpExtent`, `WarpSizes` |
 | | `calibration/calibration_masters/{bundle,master_stack,master_build}/tests.rs` (a move) | the tests of each |
 | | `internals/synthetic/stars.rs` (new, a move) | the test builder of `Star` |
-| `lens` | `choice.rs` (from `astro/config/`) | `Choice`, `value_variants` |
+| `lens` | `choice.rs` (from `astro/config/`) | `Choice` |
 | `darkroom` | `core/document/sync_state.rs` (new) | `Synced`, `SyncState` |
 | | `core/document/touched.rs` (new, a move) | `Touched`, out of `core/edit` |
 | | `core/edit/plan.rs` (new) | `Plan`, `PlannedEdit` |
 | | `core/io/document/file_stamp.rs`, `file_job.rs` (new) | `FileStamp`; `FileJob`, `JobProgress`, `JobResult` |
 | | `core/io/document/resources/{resource_name,hashed_copy,staged,bundle}.rs` (new) | one type each, out of `resources/mod.rs` |
-| | `core/io/recovery/mod.rs` (new) | `Recovery`, `RecoveryStore`, `RecoveryFile` |
+| | `core/io/recovery/mod.rs` (new) | `Recovery`, `RecoveryFile` |
+| | `core/io/recovery/left_behind.rs` (new) | `LeftBehind` |
 | | `core/shared_library/publish.rs` (new) | `Publish`, `PublishError` |
 | | `gui/app/{document_dialog,confirm_dialog,conflict_dialog,recover_dialog}.rs` (new) | the dialogs of one document and their shared frame |
 | | `gui/app/tests.rs` (a move) | the tests of `App` |
@@ -1747,7 +1803,7 @@ rest, a parent and its children or a type and its satellites, stay.
 
 ## Decisions
 
-Each choice, what was refused and why. The ones that wait for an answer follow in the next section.
+Each choice, what was refused and why.
 
 ### Documents and edits
 
@@ -1766,6 +1822,11 @@ Each choice, what was refused and why. The ones that wait for an answer follow i
   and Vim asks as well ([editing](https://vimhelp.org/editing.txt.html)). Refused: the whole
   `FileIdentity`, whose change time moves with a tag or a permission; the content's hash, a read of the
   whole file at each save. (DCO5)
+- **A dialog's default button is its last, and never destroys what the person did not ask to lose.** So a
+  conflict defaults to Save As, which keeps both versions. The default stands on the trailing side and
+  Cancel on the leading one, as Apple's
+  [guidelines](https://developer.apple.com/design/human-interface-guidelines/alerts) have it. Refused:
+  Overwrite as the default, one Return from losing the other version. (XDU-8, DCO5)
 - **An archive's entries are copied as they lie, compressed.** Refused: a save on another thread;
   appending to the live file, which is no atomic replace. (DCO10)
 - **A copy of a definition remembers two digests, the library's and its own.** Refused: one digest,
@@ -1774,6 +1835,15 @@ Each choice, what was refused and why. The ones that wait for an answer follow i
   "Removing *any* extension may remove part of the user defined name"
   ([`do_ensure_image_extension`](https://github.com/blender/blender/blob/main/source/blender/blenkernel/intern/image_format.cc)).
   (DPW5)
+- **An instance takes the default of an input its interface gains**, at a person's edit and at a library
+  update alike, so exposing an input changes no result and a value already set stays. Blender builds a
+  socket a group gains on each placed node, with its declared default
+  ([`refresh_node_socket`](https://github.com/blender/blender/blob/main/source/blender/nodes/intern/node_socket.cc)).
+  Refused: at an update alone, which leaves the same hole in a person's own edit; never. (SCG-5)
+- **Each pick is declared by the one derive, and saved under its `snake_case` name.** Three picks change
+  their saved name with it, in the same release as the other changes of the document, and no migration is
+  written. Refused: an attribute that keeps the three old names, a second spelling for good; the lists
+  written by hand, where a variant can be missed. (XDU-6)
 
 ### Files and folders
 
@@ -1793,6 +1863,11 @@ Each choice, what was refused and why. The ones that wait for an answer follow i
 - **Windows plans a run on what the process can still commit**, the least of the free memory and
   [`ullAvailPageFile`](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex).
   (COM3)
+- **Unsaved work has a recovery copy, beside the preferences, offered at the next start.** The project
+  file changes at a save alone. [Blender](https://docs.blender.org/manual/en/4.2/troubleshooting/recover.html)
+  and [Krita](https://docs.krita.org/en/user_manual/autosave.html) keep one too; Blender writes every two
+  minutes, and here it is at most every 30 s, as a graph is small and written off the frame. Refused:
+  saving the project as it is edited, which takes the meaning from Save; nothing. (DCO14)
 
 ### Runs
 
@@ -1805,6 +1880,22 @@ Each choice, what was refused and why. The ones that wait for an answer follow i
   Refused: catching up in a burst. (SCD-5)
 - **Quitting abandons the worker's runtime after its patience.** Refused: joining a node that does not
   return; ending the process on the spot, while the GPU device and the store are being closed. (XOW-1)
+- **A node's key holds a revision its developer raises**, as Dagster's
+  [`code_version`](https://dagster.io/docs/guides/build/assets/asset-versioning-and-caching), and a test
+  over the output of each cached node fails where the output moved and the revision did not. The two nodes
+  that need a model file are named there as unguarded. Refused: a fingerprint of the whole build, which
+  discards every saved stack at each update, as [ccache](https://ccache.dev/manual/latest.html) does for
+  its compiler; a new id for each change, against the rule that a shipped id stays. (SCA1)
+- **An edit replaces the refresh of the previews and never a run a person asked for.** That run ends on the
+  graph it started on, and the refresh follows, as ComfyUI's run on change waits for its queue
+  ([source](https://github.com/Comfy-Org/ComfyUI_frontend/blob/main/src/platform/queue/runtime/legacyAutoQueue.ts)).
+  Refused: stopping it and starting it again on the new graph, which loses the node in progress at each
+  edit. (DAS6)
+- **A long node reports its steps, and its footer shows the last.** The report names the node it is of and is
+  dropped once that node no longer runs. ComfyUI's
+  [`progress`](https://docs.comfy.org/development/comfyui-server/comms_messages) message carries the same: a
+  node, a value and a maximum. Refused: deleting lumos's count, which leaves a stack of many minutes a bare
+  timer; a time to the end, which no stage can state, as its steps are not equally long. (XOW-5)
 
 ### The editor and its driver
 
@@ -1819,6 +1910,10 @@ Each choice, what was refused and why. The ones that wait for an answer follow i
   spelling reads as success. (DAP-2)
 - **The packages state the oldest macOS their parts run on**, through one value that cargo reads
   ([`[env]`](https://doc.rust-lang.org/cargo/reference/config.html#env)). (DAP-9)
+- **A session that died beside a window answers each call with the reason**, and the window and its unsaved
+  work stay. Refused: closing the output, which the
+  [protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) allows but which tells
+  the client no reason; ending the process, and the person's work with it. (DAP-4)
 
 ### Images and lumos
 
@@ -1840,37 +1935,49 @@ Each choice, what was refused and why. The ones that wait for an answer follow i
   (LIO1)
 - **A kept master states its own key in its header.** Refused: a second file beside it, which a crash
   can part from it; the identity of the file, which a copy to another disk changes. (LEN2)
+- **`CfaImage::green_proxy` goes.** Only tests call it, and no document keeps it. Refused: keeping it for a
+  library user the project does not have, a path no pipeline result holds. (LIM4)
 - **Every error names its cause in `source` alone**, the rule `AGENTS.md` already states. A type that
   serves as a cause implements `Error`. (XDU-4)
-
-## Waits for you
-
-Each of these changes what a person sees, a file, or the dependencies. The pick is what the plan is
-written for; another answer changes only the items named.
-
-| | Question | Pick, and what it costs | The other ways | Items |
-|---|---|---|---|---|
-| Q1 | Should the editor keep a copy of unsaved work for after a crash? Today a crash loses all since the last save. | Yes: a recovery file beside the preferences, written at most every 30 s, and a question at the next start. A module, a thread and a dialog. [Blender](https://docs.blender.org/manual/en/4.2/troubleshooting/recover.html) and [Krita](https://docs.krita.org/en/user_manual/autosave.html) do so. | Save the project itself as it is edited, which takes the meaning from Save; nothing. | DCO14 |
-| Q2 | How does the cache on disk learn that a node's algorithm changed? Old results are served today. | A revision number a developer raises, held by a test over the output of every pure node, as Dagster's [`code_version`](https://dagster.io/docs/guides/build/assets/asset-versioning-and-caching). Two nodes that need a model file stay unguarded. | A fingerprint of the whole build, which discards every saved stack at each update, as [ccache](https://ccache.dev/manual/latest.html) for its compiler; a new id for each change, against the rule that a shipped id stays. | SCA1, LEN1, IMG2, IMG3, SCD-4, SIM1 |
-| Q3 | An interface gains an input with a default. Do the instances already placed take it? `AGENTS.md` says an interface edit changes other graphs only by what it refuses. | Yes, at every interface edit, so exposing an input changes no result. The sentence in `AGENTS.md` changes. | At a library update alone; never. | SCG-5 |
-| Q4 | Where do the masters go that Build Masters keeps? Beside the frames, "select all" feeds a master into its own stack. | A `masters/` folder inside the frames' folder, as Siril's scripts have. Masters kept so far are stacked once more, and the old files stay where they are. | Beside the frames, as now; a hidden folder. In each case a file that is not ours is never written over. | LEN2 |
-| Q5 | With a window and `--mcp`, what does a session do after it died? | It stays, and answers each call with the reason. | Close its output, as the protocol lets it ([lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)); end the process, and the person's work with it. | DAP-4 |
-| Q6 | May an edit stop a run the person pressed Run for? | No. It ends on the graph as it was, then the previews refresh, as ComfyUI's run on change waits for its queue ([a copy of its source](https://huggingface.co/spaces/visionMaze/Magic-Me/blob/main/web/scripts/ui.js)). | Stop it and start it again on the new graph. | DAS6 |
-| Q7 | lumos counts its progress, and nothing shows it. | Show it on the node: "Registering 12 / 80". About 8 files. | Delete it: about 15 files, and the wait stays a bare timer. | XOW-5 |
-| Q8 | The generalized hyperbolic stretch has no node, and no document says why it is kept. | A node for it, with the parameters [Siril](https://siril.readthedocs.io/en/stable/processing/stretching.html) offers. | Keep it for library users, and say so; delete it. | LOP7, LOP4 |
-| Q9 | A FITS file of floats that does not state its full scale cannot be opened. | An optional `Full Scale` input on the loading nodes; the error names it. | Let the preview guess 65,535; divide whatever passes 10. | LIO6 |
-| Q10 | `CfaImage::green_proxy` is used by tests alone. | Delete it. | Keep it for library users, with its reason in `AGENTS.md`. | LIM4 |
-| Q11 | A JPEG that was cut short loads with a gray lower part. The decoder that can tell is `zune-jpeg`, in the lock file already. May `imaginarium` name it as a dependency? | Yes: a cut file is refused, as [Pillow](https://pillow.readthedocs.io/en/stable/reference/ImageFile.html) does by default. | Leave it, and say so in the doc of the decoder. | IMG5 |
-| Q12 | At which quality is a JPEG saved? It is 75, stated nowhere. | 85, [GIMP's](https://docs.gimp.org/3.2/en/file-jpeg-export.html) default. | 75, as [Pillow](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html); a `Quality` input. | IMG9 |
-| Q13 | One way to declare a pick changes three saved names, as `Normal` to `normal`. A project saved before opens with those picks reported: Blend and Brightness / Contrast need theirs made again, and a Preview shows Linear. | Take it, in the same release as the other changes of the document. | Leave the three written by hand. | XDU-6 |
+- **A kept master lies in a `masters` folder inside the folder of its frames**, where "select all" does not
+  reach it and it travels with them. Refused: beside the folders of frames, as Siril's scripts lay it out
+  ([script](https://gitlab.com/free-astro/siril/-/blob/master/scripts/OSC_Preprocessing.ssf)), where darks
+  of two exposures under one parent replace each other's master; a hidden folder, whose files are hard to
+  find and to delete; beside the frames, as before. (LEN2)
+- **The generalized hyperbolic stretch is a node of its own, "Hyperbolic Stretch"**, with the parameters and
+  defaults of [Siril's `ghs`](https://siril.readthedocs.io/en/stable/processing/stretching.html). A new one
+  has a strength of 0 and leaves the image as it is, as no strength fits every image. Refused: a method of
+  Auto Stretch, whose inputs would then mean nothing for half its picks; the curve kept with no node;
+  deleting it. (LOP7)
+- **A float FITS that does not state its full scale is refused until a person states it**, in an optional
+  `Full Scale` input that the message names. Refused: dividing what passes 10 by 65,535, as Siril does, which
+  reads a 14-bit or a 32-bit scale wrong with no word; a guess in the preview alone, which leaves a master
+  and a stack with no answer. (LIO6)
+- **A JPEG decodes through `zune-jpeg` itself, and a cut one is refused**, as
+  [Pillow](https://pillow.readthedocs.io/en/stable/reference/ImageFile.html) refuses it by default. The
+  crate is the decoder `image` uses already, so nothing new is compiled. Refused: `image`'s own decoder,
+  which fills the missing rows with gray and offers no way to tell. (IMG5)
+- **Save Image takes the JPEG quality as an input**, a whole number from 1 to 100 that starts at 85,
+  [GIMP's](https://docs.gimp.org/3.2/en/file-jpeg-export.html) default. It says that a PNG and a TIFF, which
+  are lossless, do not read it. A caller with no person to ask takes the same 85. Refused: a fixed quality,
+  85 or [Pillow's](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html) 75, which
+  nobody can change; a raster format that carries its quality, as the quality is known before the path is and
+  the format after. (IMG9)
 
 ### What saved files go through
 
-No migration is written, as `AGENTS.md` says. For a decision, all of it in one place:
+No migration is written, as `AGENTS.md` says. All of it in one place:
 
 - **A project**: a compound's `synced` becomes a pair and its digest covers events and the trigger, so a
   project with a shared compound saved before does not open until that field is written anew (DED6,
-  SCG-3). The detection preset gains `default` (LEN5). XDU-6 as above.
+  SCG-3). The detection preset gains `default` (LEN5). The picks of Blend, Brightness /
+  Contrast and Preview are saved in lower case (XDU-6): an older project opens and reports them, the first
+  two need theirs made again, and a Preview shows Linear.
+  Save Image gains Quality (IMG9), and the three loading nodes an optional Full Scale (LIO6): a project saved
+  before opens, with the default of the first.
+- **A recovery copy**: a new file, beside the preferences, that no other version has to read (DCO14).
+- **A kept master**: it lies in `masters/` and states its key; those kept beside the frames stay there, no
+  longer read (LEN2).
 - **A clip**: its header states the new form (DED6).
 - **A bundled project**: entries carry a ZIP64 record; an older one still opens (DCO15).
 - **lumos's FITS files**: one raise of each format version, so masters, stacks and bundles written before
@@ -1888,7 +1995,7 @@ it. Whoever addresses an item deletes it.
 - **A test that states numbers states hand-derived ones.** Where the first run disagrees, the number
   is derived again and not pasted from the output.
 - **A decision an item makes goes to the `AGENTS.md` of its crate in the same commit**, and the
-  sample document is written anew once, with DED6 and SCG-3 (and XDU-6 if it is taken).
+  sample document is written anew once, with DED6, SCG-3 and XDU-6.
 - **A line number is where the code stood at `8769c877c`**; a batch before may have moved it.
 
 ## Batch 1: Measure first
@@ -2036,7 +2143,7 @@ The panics a person can reach with a menu command are here.
   - **Needs:** SCG-1
 
 - [ ] **DED12: Two rules make a free name, and the compound one counts the compound being renamed and stacks numbers.** *dup, wrong behavior*
-  - **Where:** crates/darkroom/src/core/document/mod.rs:386-401; crates/darkroom/src/core/edit/graph_intent/node_name/mod.rs:9-33; crates/darkroom/src/core/edit/compound_intent/mod.rs:172; crates/darkroom/src/core/edit/make_unique.rs:37; crates/darkroom/src/core/edit/collapse/mod.rs:211
+  - **Where:** crates/darkroom/src/core/document/mod.rs:386-401; crates/darkroom/src/core/edit/graph_intent/node_name/mod.rs:9-31; crates/darkroom/src/core/edit/compound_intent/mod.rs:172; crates/darkroom/src/core/edit/make_unique.rs:37; crates/darkroom/src/core/edit/collapse/mod.rs:211
   - **Defect:** `free_compound_name` has no `except` and takes no trailing number off, so Make Unique of "Denoise 2" gives "Denoise 2 2"; `node_name::free` strips it and its doc gives the reason.
   - **Who meets it:** any person who renames "Denoise 2" to "Denoise" beside another "Denoise", or makes unique an instance of "Denoise 2"
   - **Target:** `crates/darkroom/src/core/edit/free_name.rs`, with the doc and the strip rule of `node_name::free`: `pub(crate) fn free_name(wanted: &str, held_count: usize, taken: impl Fn(&str) -> bool) -> String`. `node_name::free` and `Document::free_compound_name(&self, wanted: &str, except: Option<CompoundId>) -> String` only build `taken` and call it; Rename passes `Some(id)`.
@@ -2244,7 +2351,7 @@ Files: `common`: `env.rs`, `fs`, `lib.rs`, `platform`; `common-derive`: `lib.rs`
 
 - [ ] **XOW-8: A folder written more often than the debounce never fires Watch Directory, and nothing says so.** *docs, wrong behavior*
   - **Where:** crates/lens/src/fs_watch/mod.rs (the "Debounce (ms)" input's description)
-  - **Defect:** this is what a trailing quiet window means, and the input is described as one. The proposed cap harms the common case: a copy of frames that takes 40 s would fire at 10 s, 20 s and 30 s on half-written files, where it now fires once, when the copy ends. webpack's watchpack resets its timer on each change with no cap (https://github.com/webpack/watchpack/blob/main/lib/index.js), and lodash's `maxWait` is off unless asked for. The person has the way out: a smaller value, or 0.
+  - **Defect:** this is what a trailing quiet window means, and the input is described as one. A cap on the wait would harm the common case: a copy of frames that takes 40 s would fire at 10 s, 20 s and 30 s on half-written files, where it now fires once, when the copy ends. webpack's watchpack resets its timer on each change with no cap (https://github.com/webpack/watchpack/blob/main/lib/index.js), and lodash's `maxWait` is off unless asked for. The person has the way out: a smaller value, or 0.
   - **Who meets it:** a person who watches a folder with a file written at least once a second, at the default 1000 ms
   - **Target:** no cap. The description reads: "Quiet window after a change before firing, collapsing a burst into one event. A folder written more often than this never falls quiet and never fires: lower it there. 0 disables debouncing."
 
@@ -2263,7 +2370,7 @@ Files: `common`: `env.rs`, `fs`, `lib.rs`, `platform`; `common-derive`: `lib.rs`
 
 - [ ] **COM6: MacOS does have a tmpfs, and a scratch folder on one is taken for a disk.** *bug, cost*
   - **Where:** crates/common/src/platform/macos.rs:136-139; crates/common/src/platform/mod.rs:204-215 (doc and `expect`)
-  - **Defect:** `/sbin/mount_tmpfs` is part of the system (checked). The code's stated reason, "macOS has no tmpfs", is false, and the doc in mod.rs repeats it. Lowest priority of this file; kept because it is a dozen lines and the reason in the code is wrong.
+  - **Defect:** `/sbin/mount_tmpfs` is part of the system. The code's stated reason, "macOS has no tmpfs", is false, and the doc in mod.rs repeats it.
   - **Who meets it:** rare: a person who mounted a tmpfs as root and put the cache or scratch folder on it; the run then fills RAM where Linux refuses
   - **Target:** `memory_backed(path)`: `libc::statfs` on the path as a `CString` (None when it fails), then `fn memory_backed_type(name: &CStr) -> Option<String>`, `Some("tmpfs")` for `tmpfs`, else None. Docs: "`None` on a disk, on a RAM disk made as a disk image, and on Windows, which lists none". The `missing_const_for_fn` expectation becomes `cfg_attr(windows, ...)`. Test: `tmpfs` -> Some("tmpfs"), `apfs` and `smbfs` -> None.
 
@@ -2275,7 +2382,7 @@ Files: `common`: `env.rs`, `fs`, `lib.rs`, `platform`; `common-derive`: `lib.rs`
 
 - [ ] **COM10: Common-derive splits an identifier into words by two rules written twice.** *dup*
   - **Where:** crates/common-derive/src/lib.rs:182-197; crates/common-derive/src/type_identity/mod.rs:84-101
-  - **Defect:** the rules differ only after `_` and on non-ASCII. `json_schema.rs:94` is serde's own rule and stays apart. Small: worth doing only with other work in the crate.
+  - **Defect:** the rules differ only after `_` and on non-ASCII. `json_schema.rs:94` is serde's own rule and stays apart.
   - **Who meets it:** library authors only; the two rules agree on every ASCII PascalCase name, so no output is wrong today
   - **Target:** new `crates/common-derive/src/words.rs`: `pub(crate) fn words(ident: &str) -> Vec<&str>`, a word starting at an uppercase letter after a lowercase letter or a digit, or after an uppercase one when a lowercase follows. `snake_case` = words lowercased, joined by `_`; `type_label` = words joined by a space. Table test, both columns: `AutoStf` -> `auto_stf` / `Auto Stf`; `HTTPServer` -> `http_server` / `HTTP Server`; `Rgb8Bit` -> `rgb8_bit` / `Rgb8 Bit`; `A` -> `a` / `A`.
 
@@ -2362,7 +2469,7 @@ DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one 
   - **Who meets it:** any person with one project or library file open in two windows, beside an agent's session, or in a synced or git folder
   - **Target:** compare length and modification time alone, not `FileIdentity`. Its change time moves on a metadata change (a Finder tag, a chmod, a sync client's attribute), and some network mounts give new file ids, so each would ask for nothing. VS Code compares the same two (`etag`, https://github.com/microsoft/vscode/blob/main/src/vs/platform/files/common/files.ts). Cost, stated in the doc comment: a replacement of equal length and time goes unseen.
     (Declared in the proposal.)
-    The compare runs at the end of the `fs::publish` closure, after a long archive write and just before the rename; a missing file is no conflict. Cmd+S passes `IfUnchanged`. Save As passes `Always`, as its dialog asked about the replace. On `ChangedOnDisk` the app raises `DocumentDialog::Conflict(ConflictPrompt)` (DAS2), in `gui/app/conflict_dialog.rs`: "“a.darkroom” changed on disk since it was opened", with Cancel, Save As… and Overwrite, the last on the right. A Save answered in the discard prompt that meets the conflict leaves the document dirty, so the quit or open stops and this modal shows.
+    The compare runs at the end of the `fs::publish` closure, after a long archive write and just before the rename; a missing file is no conflict. Cmd+S passes `IfUnchanged`. Save As passes `Always`, as its dialog asked about the replace. On `ChangedOnDisk` the app raises `DocumentDialog::Conflict(ConflictPrompt)` (DAS2), in `gui/app/conflict_dialog.rs`: "“a.darkroom” changed on disk since it was opened", with Cancel, Overwrite and Save As…, the last the default: Return must not destroy the other version. A Save answered in the discard prompt that meets the conflict leaves the document dirty, so the quit or open stops and this modal shows.
     Tests: load, write other bytes of another length, save with `IfUnchanged`: `ChangedOnDisk`, the other bytes still there, `is_dirty()` true; `Always` writes ours; two saves in a row meet no conflict; a deleted file saves.
   - **Note:** Vim (https://vimhelp.org/editing.txt.html), VS Code and gedit all ask
   - **Needs:** DAS2 and XDU-8 (the dialog)
@@ -2371,16 +2478,15 @@ DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one 
   - **Where:** Cargo.toml:200; crates/darkroom/src/core/runtime_host/mod.rs:342; new crates/darkroom/src/core/io/recovery/mod.rs; crates/darkroom/src/gui/app/mod.rs
   - **Defect:** `panic = "abort"` in release; no autosave, journal or recovery in the crate, docs/TODO.md or docs/ISSUES.md.
   - **Who meets it:** any person whose release build aborts on a panic, faults in a native library or is killed for memory while edits are unsaved
-  - **Target:** if taken:
-    - `enum RecoveryStore { Dir(PathBuf), Memory }`, as `PreferencesStore`: `platform::config_dir()/recovery`, and `Memory` for a driven session, which neither reads nor writes a person's files.
+  - **Target:** (Declared in the proposal.)
+    - `App` holds `recovery: Option<Recovery>`, over `platform::config_dir()/recovery`. `None` in a driven session, which neither reads nor writes a person's files, and where the folder is not there and cannot be made, which is logged.
     - A session owns `<id>.ron` and holds a lock on `<id>.lock` (std `File::try_lock`, behind `common::fs`) for its life, so a file whose lock is free is a crashed session's.
-    - The file is `RecoveryFile { path: Option<PathBuf>, stamp: Option<FileStamp>, document, manifest }`, paths absolute, a non-Unicode `path` left out.
     - One rule: while the document is dirty and `content_revision` differs from the one written, write at most every 30 s, the document cloned on the frame, encoded and published on a thread named `recovery-write`; `Ui::request_repaint_after` wakes an idle window for it. One file a session, one write in flight.
     - A save, a discard, a document replaced and a clean quit remove it.
-    - At launch, newest first, `DocumentDialog::Recover(RecoverPrompt)` (DAS2): "Darkroom closed with unsaved changes to “x”", Discard or Restore; Esc keeps it for the next launch. Restore opens it dirty with its path and stamp, so DCO5 guards the first save. The 10 newest are kept.
-    - Tests: written at 30 s on the stepped clock and not at 29; no second write with no edit; gone after a save; a held lock is not offered; restore gives an equal document, dirty, with its path.
+    - At launch, `DocumentDialog::Recover(RecoverPrompt)` (DAS2) over what `LeftBehind::claim_all` took: "Darkroom closed with unsaved changes to “x”", with Later, Discard and Restore, the last the default. Discard removes that copy and asks about the next. Restore opens it dirty, with its path and stamp, and hands the copy to `Recovery::restored`, so it goes only when this session's own copy is on disk. Later, Esc and Restore keep the rest for the next launch.
+    - A copy that does not load is logged and left where it is.
+    - Tests: written at 30 s on the stepped clock and not at 29; no second write with no edit; gone after a save; a copy whose lock is held is not offered, nor one a second launch has claimed; restore gives an equal document, dirty, with its path, and the old copy stands until the new one is written; of 11 copies the oldest goes.
   - **Saved format:** a new recovery file; documents unchanged
-  - **Decision:** Q1 in [Waits for you](#waits-for-you).
   - **Needs:** DCO5 for the stamp, DAS2 and XDU-8 for the dialog
 
 - [ ] **DPW5: A save name with a dot loses what follows the dot.** *bug, wrong result*
@@ -2447,7 +2553,7 @@ Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/s
     Tests: scenarium, enum E of ["New"], an input with default `Enum("Old")`: after the reconcile no default, and the report of that compound is exactly that repair; default "New": no repair; E unregistered: the default stays. darkroom: enums A ["x"] and B ["y"], an input of A with default "x" retyped to B has no default; A ["x"] to B ["x", "y"] keeps it.
 
 - [ ] **DPW4: The path button of an interface input's default does nothing.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/const_editor/mod.rs; crates/darkroom/src/gui/pane/graph_ui/node_ui/input_field/mod.rs:60-105; crates/darkroom/src/gui/pane/interface_card.rs:352-393; crates/darkroom/src/gui/frame/app_command.rs:136-152; crates/darkroom/src/gui/app/mod.rs:476-512
+  - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/const_editor/mod.rs; crates/darkroom/src/gui/pane/graph_ui/node_ui/input_field/mod.rs:60-105; crates/darkroom/src/gui/pane/interface_card.rs:352-393; crates/darkroom/src/gui/frame/app_command.rs:136-151; crates/darkroom/src/gui/app/mod.rs:476-512
   - **Defect:** the editor draws the button and returns `None` for its click; the node's own field polls the button's id from outside to raise the dialog, and the card has no such poll.
   - **Who meets it:** any person who sets a default on a compound's directory or file input: "set" gives an empty path and the button is dead
   - **Target:** the editor answers its own click, so no host can miss it.
@@ -2472,7 +2578,7 @@ Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/s
   - **Defect:** both call `admit_nodes(graph_id, [&with])` with the old node still in the graph. The recursion half is right either way.
   - **Who meets it:** a person who replaces, or makes unique, an instance that expands into more than half of 2^16 nodes; rare
   - **Target:** both call `graphs.admit_replacement(graph_id, node_id, &with)` (SCG-2 + DED9), an edit with `removed: Some(node_id)`. Test on the 2^16 fixture: the main graph at exactly `MAX_NODES` with instance `n(1)`; `admit_replacement(Main, n(1), &instance of an equal compound)` is `Ok(())`, while `admit_nodes(Main, [&the same])` is `Err(TooLarge { .. })`.
-  - **Needs:** SCG-2 + DED9; not worth doing alone
+  - **Needs:** SCG-2 + DED9
 
 - [ ] **SCG-7: The expansion bound counts func nodes only, so instances of func-less compounds expand without limit.** *bug, crash*
   - **Where:** crates/scenarium/src/graph/graph_set/program_shape.rs:14-53; crates/scenarium/src/graph/graph_set/mod.rs:17-22 (decision text); crates/scenarium/src/graph/error.rs:58, 178
@@ -2538,7 +2644,6 @@ Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/s
     For each node of a graph that places `id`: an input of the new interface the old one lacks, `Unbound` and with a default, gives `{ None, Some(default) }`. A refused constant equal to the old port's default goes here and not into `refused`: `{ Some(old), the port's new default if the interface still has it }`. `write_interface` asserts one side and writes the other, `InputState::Live(Const)` or `Unbound`. `is_empty` and serde (`serialize_pairs`) take the new map in; `SetInterface::facts` sets `binding_kind` when any graph has one; the dropped and ghosted counts leave it out. A kept ghost on a returning port stays, as the input is not `Unbound`.
     The first decision gains: "and the defaults of the ports it gains or takes". The third (SCG-9) reads "The plan reads the graphs under a copy of the declarations".
     Test: interface {1: default 5} to {2: default 0.5}, instance A holding 5 on 1, B holding 7. With `Ghost`: A has nothing on 1 and 0.5 on 2; B has a ghost 7 on 1 and 0.5 on 2. With `Drop`: B has nothing on 1 and 0.5 on 2. `ChangeSide::Before` gives back an equal set under both.
-  - **Decision:** Q3 in [Waits for you](#waits-for-you).
 
 - [ ] **DED4, SCD-3: Exposing or collapsing an input loses its default, picker, span and need, and Expand then panics on a constant the inner input refuses.** *bug, crash*
   - **Where:** crates/darkroom/src/core/edit/port_edit.rs:69-75, 91-96, 160-173; crates/darkroom/src/gui/pane/graph_ui/gesture/wire_ui/mod.rs:237-279; crates/darkroom/src/core/edit/collapse/mod.rs:165-200, 296-392; crates/darkroom/src/gui/pane/interface_card.rs:95-110, 350-397; crates/darkroom/src/gui/command/mod.rs:463-469
@@ -2625,7 +2730,6 @@ SCE-1, SCE-2, SCE-7, DAS6 and DAS8 edit the same three functions of the worker a
     (Declared in the proposal.)
     `Mailbox::cancel_refresh` locks, calls `void_refresh`, and cancels the token when `refreshing`. `void_runs` also clears `refresh`, so Cancel Run voids both. The worker merges `refresh` into `seeds.program_ids` as it applies the batch. A batch holding a fired event is no refresh, so an edit no longer stops a run a Watch Directory fired, which nothing would fire again. In darkroom: `WorkerBridge::{refresh_nodes, cancel_refresh}`, `RuntimeHost::cancel_refresh`; `run_previews` sends `RefreshNodes`; `spend_run` calls `self.runtime.cancel_refresh()` in place of `RunCommand::Cancel`.
     Tests, mailbox (post, take, `cancel_refresh`, then the token): `RefreshNodes` cancelled; `RunSinks` not; `RunSinks` and `RefreshNodes` not; a fired event and `RefreshNodes` not. Pending `RunSinks` and `RefreshNodes`, `cancel_refresh`, take: `seeds.sinks` true, `refresh` empty. Pending `RefreshNodes` alone, `cancel_refresh`, take: `Nothing`. Worker: a sink that waits on a gate and a second sink reading it; `RunSinks`, entered, `cancel_refresh`, `[Update, RefreshNodes([p])]`, release: the first `Completed` has `cancelled == false` and the second sink's count is 1, the next run executes `p`.
-  - **Decision:** Q6 in [Waits for you](#waits-for-you).
   - **Needs:** with SCE-1, as a refresh that rebuilds the event loop can still be cancelled mid-bootstrap
 
 - [ ] **XTE3: Nothing tests that Cancel Run stops a run from the editor.** *test*
@@ -2653,7 +2757,6 @@ SCE-1, SCE-2, SCE-7, DAS6 and DAS8 edit the same three functions of the worker a
     Guard against forgetting: one lens test over every pure func `lens` registers, on a small fixed fixture through `FuncInvoker`, compares `(func id, revision, blake3 of the output bytes)` with a committed `crates/lens/snapshots/func_outputs.ron`; a moved hash under an unmoved revision fails with "raise the revision". lumos's characterization already demands the same bits on every system, so a hash is a sound comparison. The two ONNX funcs need a model file: they are named in the test as unguarded, with that reason, and a func in neither list fails the test. Do not reuse lumos's snapshots for this, as they cover neither SCNR nor the ML ops.
     Tests: digest/tests.rs: same id and signature, revisions 0 and 1, digests differ, and so does the consumer's. Engine: disk-backed node, revision 0: calls 1; reopen over the same folder: calls 1; reopen at revision 1: calls 2.
   - **Saved format:** documents none. Every existing cache blob misses once (`DOMAIN` v9) and is rewritten.
-  - **Decision:** Q2 in [Waits for you](#waits-for-you).
 
 - [ ] **SCA3, SCE-4: A reader of a wired path is keyed as "handed a non-path" when its producer is resident but that output was skipped, so its key holds no file identity.** *bug, wrong result*
   - **Where:** crates/scenarium/src/exec/cache/runtime_cache/mod.rs:475-492 (`hash_bound_fs_path`)
@@ -2730,7 +2833,7 @@ Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`
   - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/group_drag/mod.rs:49-52, 78-87, 97-136; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs:139-143; crates/darkroom/src/gui/pane/graph_ui/gesture/pan_zoom/camera_gesture/mod.rs:48-79; crates/darkroom/src/gui/graph_ctx/mod.rs:55-107; crates/darkroom/src/gui/pane/graph_ui/mod.rs:129-147
   - **Defect:** palantir/src/input/capture.rs `delta = transform.inverse_vector(press.travel)`: screen travel over the zoom of now, blind to a pan. Grab at (40, 40), drag (50, 0), pan 100 px: offset stays (50, 0). The camera's `SetViewport` drains after the input stage, so every gesture also reads the camera one frame behind the record. The comment at group_drag/mod.rs:128 is wrong: travel is kept when the pointer leaves the surface, and `None` is the release alone.
   - **Who meets it:** any person who scrolls the canvas while dragging a node, the one way to carry it further than the window
-  - **Target:** changed in how the camera travels: `GraphCtx` already carries the camera, so replace it there and no reader changes.
+  - **Target:** `GraphCtx` already carries the camera, so it is replaced there and no reader changes.
     (Declared in the proposal.)
     `GraphUi::input` runs the camera first, then composes `graph_ctx.with_camera(v.landed(ui.display()))` and builds the `UnsettledCtx` for all later controllers from it (group drag, knob, band, strokes, palette). `view().viewport` stays the stored one. `latch` takes the `GraphCtx`: `pressed_at = camera.to_world(pointer_local) - delta`, with `pointer_local` of the outer canvas. Each frame: handle's delta `None` ends the drag; else, with a pointer, `offset = camera.to_world(pointer_local) - pressed_at`; without a pointer push nothing. React Flow measures so ([XYDrag](https://github.com/xyflow/xyflow/blob/main/packages/system/src/xydrag/XYDrag.ts)). Correct the comment.
     Tests: grab at a whole-pixel point, drag (50, 0), then a scroll that pans the camera by (0, -100): that same frame's `MoveSelection.offset == (50, 100)`. Drag (50, 0) at zoom 1, then zoom to 2 about the pointer with it still: the offset stays (50, 0) (today (25, 0)); 50 px more travel to the right makes it (75, 0). Existing exact tests hold with a still camera; press them on whole pixels, as the subtraction now runs in world units.
@@ -2843,7 +2946,7 @@ Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`
     `draw_committed` resolves `Span::of`, ORs `wire_end_hovered`, `lit` and `wid::lit_by_tie`, takes `ties.pieces(key)` or the one straight piece, calls `draw_wire`, and marks `mark_broken_input` for a data key or `mark_broken_subscription` for an event key. The four loops become a key and a tint each, in today's order: ghosts, data, events. draw/wire/tests.rs and the breaker tests hold the behavior.
 
 - [ ] **DND6, DND9: `CanvasGeometry` stores each port's center, derived from two values it can read, and keeps a `drag_started` nobody reads.** *perf, cost*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/mod.rs:22-27, 103-110, 129-275; crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/port_layer.rs:22-32, 53-91, 107-127, 172-190; crates/darkroom/src/gui/pane/graph_ui/scene/tie_layout/mod.rs:102-116; the callers of `center`
+  - **Where:** crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/mod.rs:22-27, 103-110, 129-261; crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/port_layer.rs:22-32, 53-91, 107-127, 172-188; crates/darkroom/src/gui/pane/graph_ui/scene/tie_layout/mod.rs:102-116; the callers of `center`
   - **Defect:** `rebuild` writes `layout_center` and `reposition` writes it again after the drain. A culled node still pays an offset read, an insert, and the two again in `reposition`, per port. `drag_started` is read only in `PortLayer::record`, on the value just built.
   - **Who meets it:** any person with a large graph, on every recorded frame; the time is not measured
   - **Target:** bench first. Add to the session bench a synthetic document of 1,000 nodes and 2,000 wires, with `cpu/pan` and `cpu/cached` (10 nodes on screen) as `integration` cases. Then:
@@ -2901,7 +3004,7 @@ Files: `darkroom`: `gui/pane`.
   - **Defect:** inputs, outputs and events are each collected per pass to fit one array, against the project's rule on hot-path allocation.
   - **Who meets it:** any person with an interface card on screen; small, and not measured
   - **Target:** a private `fn section<'a>(ui: &mut Ui, …, side: InterfaceSide, caption: &'static str, rows: impl ExactSizeIterator<Item = PortRow<'a>>) -> Option<PortEdit>`, called three times, the count from `rows.len()`. The card's existing tests hold it.
-  - **Needs:** DPW1 (same edit; not worth a change alone)
+  - **Needs:** DPW1 (same edit)
 
 ## Batch 11: The driver, the MCP server and the packages
 
@@ -2986,7 +3089,6 @@ Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `
     3. `enum ServeUntil { SessionOrClient, Client }`, a parameter of `Connection::serve`; `serve_window` passes `Client`, whose wait on `receiver` skips `ServerEnd::Session(_)`. The window's end still ends the process.
     The texts lose "the server is ending" and "the server ends with it": the cause alone is true in both modes. Fix `with_app`'s doc.
     Tests over pipes: `ServeUntil::Client`, a job that panics "boom", then `darkroom_state` is `isError` and starts "the session ended when the editor panicked: boom", a second call too, and closing the input ends the server with `ClientLeft`; a `not_started` session answers `tools/list` with six tools and a call with its reason. The pinned strings of tests.rs change.
-  - **Decision:** Q5 in [Waits for you](#waits-for-you).
 
 - [ ] **XOW-4: The MCP server's panic answer loses the worker's own panic, and its process-wide map is not needed.** *ownership, wrong behavior*
   - **Where:** crates/darkroom-app/src/mcp/session_thread.rs:21-23, 113, 176-195, 228-326
@@ -3098,7 +3200,7 @@ Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `
 
 - [ ] **DAP-20: Build.rs's `git status` may write and lock the index it watches.** *io, cost*
   - **Where:** crates/darkroom-app/build.rs:59
-  - **Defect:** narrower than claimed: git writes the index only when a refresh changed a cached stat, which an edit that leaves the file modified does not. git's manual names this very case and the flag ([background refresh](https://git-scm.com/docs/git-status#_background_refresh)).
+  - **Defect:** git writes the index only when a refresh changed a cached stat, which an edit that leaves the file modified does not. git's manual names this very case and the flag ([background refresh](https://git-scm.com/docs/git-status#_background_refresh)).
   - **Who meets it:** a build during a commit in another shell can make the commit fail on `index.lock`; a build after a file's time changed with its content the same reruns the script and relinks once
   - **Target:** `git(&["--no-optional-locks", "status", "--porcelain"])`.
 
@@ -3128,7 +3230,7 @@ Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `
 
 ## Batch 12: Image nodes, codecs and vector ops
 
-Files: `common`: `fs`, `libm_ext.rs`; `imaginarium`: `Cargo.toml`, `codec`, `error`, `examples`, `gpu`, `interleaved`, `internals`, `ops/affine_warp`, `ops/blend`, `ops/contrast_brightness`, `planar`; `lens`: `astro/nodes`, `image/nodes`; `lumos`: `image/cfa`, `image_ops/stretch`, `io`; `scenarium`: `builtin`, `graph`, `internals`, `runtime`; `simd`: `f32x8.rs`, `math.rs`, `tests.rs`.
+Files: `Cargo.toml`; `common`: `fs`, `libm_ext.rs`; `imaginarium`: `Cargo.toml`, `codec`, `error`, `examples`, `gpu`, `interleaved`, `internals`, `ops/affine_warp`, `ops/blend`, `ops/contrast_brightness`, `planar`; `lens`: `astro/nodes`, `image/nodes`; `lumos`: `image/cfa`, `image_ops/stretch`, `io`; `scenarium`: `builtin`, `graph`, `internals`, `runtime`; `simd`: `f32x8.rs`, `math.rs`, `tests.rs`.
 
 The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) each raise their revision (SCA1).
 
@@ -3140,7 +3242,7 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
     Node: `AffineWarp::new().scale_around(scale, center).rotate_around(angle, center).translate(shift)`. Scale X/Y port texts end "about the image center"; Translate texts say "after the scale and rotation". This is the order of CSS (matrix = origin, translate, rotate, scale, minus origin: https://drafts.csswg.org/css-transforms-2/#ctm) and the pivot the Rotation port already names.
     The refusal names the port at fault: the first non-finite input's index; else the zero scale's index (1 or 2); else 1. The existing four refusal rows then expect 1, 2, 3, 5.
     Tests. imaginarium: point (50,50), `rotate(π/2)` about (50,50) then `translate(10,0)` maps to (60,50). Node, mono 3×3 `10,20,…,90` row by row, bilinear: rotation π/2 + Translate X 1 = `[0,70,40, 0,80,50, 0,90,60]`; rotation π/2 + Translate Y 1 = `[0,0,0, 70,40,10, 80,50,20]`; scale 1/3 on both = the middle pixel 50, the rest 0; scale 2 on both + Translate X 1 = `[25,30,35, 40,45,50, 55,60,65]`. Compare rotation rows within 1e-4 on `f32` (sin/cos of π/2 are not exact); integer formats exactly.
-  - **Decision:** Q2: one answer with SCA1: a raised `Func::revision` drops the stored results of the five funcs whose code changes here (LEN1, IMG2, IMG3, SCD-4, SIM1).
+  - **Decision:** one answer with SCA1: a raised `Func::revision` drops the stored results of the five funcs whose code changes here (LEN1, IMG2, IMG3, SCD-4, SIM1).
   - **Needs:** SCA1 (`revision`)
 
 - [ ] **IMG2: The EXIF and TIFF orientation of a file is ignored.** *bug, wrong result*
@@ -3164,9 +3266,8 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Where:** crates/imaginarium/src/codec/mod.rs:65-125; crates/imaginarium/Cargo.toml
   - **Defect:** image 0.25.10 codecs/jpeg/decoder.rs fixes `set_strict_mode(false)` with no way to change it; zune-jpeg 0.5.17 mcu.rs fills the missing rows with 128 at the end of the scan, and with incremental mode on returns `ExhaustedData`, other leniency unchanged.
   - **Who meets it:** any person who loads a half-copied or half-downloaded JPEG
-  - **Target:** under option (a): JPEG alone decodes through `zune_jpeg::JpegDecoder` with `set_strict_mode(false).set_incremental_mode(true)`, output `Luma` for a one-channel file, else `RGB`; size from `decode_headers` passes `check_stated` before the decode; EXIF through `decoder.exif()` to `Orientation::from_exif_chunk`. New case `CodecError::Jpeg(#[from] zune_jpeg::errors::DecodeErrors)`. `image` keeps PNG decoding and both encoders.
+  - **Target:** the workspace names `zune-jpeg = { version = "0.5.17", default-features = false }`, `imaginarium` with the features `neon`, `std` and `x86`, its defaults. JPEG alone decodes through `zune_jpeg::JpegDecoder` with `set_strict_mode(false).set_incremental_mode(true)`, output `Luma` for a one-channel file, else `RGB`; size from `decode_headers` passes `check_stated` before the decode; EXIF through `decoder.exif()` to `Orientation::from_exif_chunk`. New case `CodecError::Jpeg(#[from] zune_jpeg::errors::DecodeErrors)`. `image` keeps PNG decoding and both encoders.
     Tests: a 64×64 RGB JPEG loads whole; cut to half its bytes it errors, baseline; the same for PNG and TIFF; the whole file without its last two bytes (no end marker) still loads. That last row is the one to watch in the first run.
-  - **Decision:** Q11 in [Waits for you](#waits-for-you).
   - **Needs:** IMG2 (orientation source)
 
 - [ ] **IMG7: The byte count a TIFF header states can overflow and pass the size cap.** *bug, crash*
@@ -3177,7 +3278,7 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
 
 - [ ] **IMG8: Two shaders' end-of-buffer test wraps for an image within a few words of 4 GiB.** *bug, wrong result*
   - **Where:** crates/imaginarium/src/ops/blend/blend.wgsl (`if w * 4u >= params.byte_len`); crates/imaginarium/src/ops/contrast_brightness/contrast_brightness.wgsl (same line)
-  - **Defect:** the dispatch rounds up to whole rows (gpu/compute_kernel.rs), so `w` passes 2^30 and `w * 4u` wraps to a small number. Worth it only because LEN12 rewrites that shader's bindings anyway.
+  - **Defect:** the dispatch rounds up to whole rows (gpu/compute_kernel.rs), so `w` passes 2^30 and `w * 4u` wraps to a small number. LEN12 rewrites that shader's bindings, so the two land together.
   - **Who meets it:** latent: no shipped caller runs a GPU op; library API only
   - **Target:** `if w >= arrayLength(&dst) { return; }`, `&data` in the contrast shader. The inner `offset >= params.byte_len` test then cannot wrap. No test at size; the parity tests hold the rest.
   - **Needs:** LEN12
@@ -3226,13 +3327,15 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Saved format:** BigTIFF, for those files only
   - **Needs:** IMG4 with it (same function)
 
-- [ ] **IMG9: A JPEG is always saved at quality 75, stated nowhere.** *api, wrong behavior*
-  - **Where:** crates/imaginarium/src/codec/mod.rs:187-211; crates/lens/src/image/nodes/io.rs:128-138 (Path text)
+- [ ] **IMG9: A JPEG is always saved at quality 75, stated nowhere and out of reach.** *api, wrong behavior*
+  - **Where:** crates/imaginarium/src/codec/mod.rs:53, 187-211; crates/imaginarium/src/codec/raster_format.rs:52-58; crates/lens/src/image/nodes/io.rs:45-54, 99-142; crates/lumos/src/io/raster.rs:157-167
   - **Defect:** image 0.25.10 codecs/jpeg/encoder.rs:391-392, `JpegEncoder::new` is `new_with_quality(w, 75)`.
   - **Who meets it:** any person who saves a JPEG with Save Image
-  - **Target:** `/// JPEG quality, 1 to 100: …source.` `const JPEG_QUALITY: u8 = 85;` and `JpegEncoder::new_with_quality(out, JPEG_QUALITY).write_image(..)`. The Path port's text adds "a JPEG is saved at quality 85". Test: the first quantization table of a saved JPEG equals the one from `new_with_quality(.., 85)` and differs from 75's.
-  - **Saved format:** JPEG files only, larger by the quality step
-  - **Decision:** Q12 in [Waits for you](#waits-for-you).
+  - **Target:** (Declared in the proposal.)
+    `save_jpg` writes through `JpegEncoder::new_with_quality(out, quality.get()).write_image(..)`; `save_png` and `write_tiff` do not take the quality. Save Image gains `.input(4, InputDecl::required("Quality", DataType::Int).int_span(IntSpan::between(1, 100)).default(ConstValue::Int(85)))`, described "JPEG quality, 1 to 100: higher keeps more and writes a larger file. PNG and TIFF are lossless and do not read it.", and its lambda builds the quality with `JpegQuality::checked`, so a wired 0 or 101 fails the node with that error and writes no file. lumos's raster saver, the example and the bench pass `JpegQuality::default()`.
+    A placed Save Image takes the default at the next load, as any func that gains an input.
+    Tests: `JpegQuality::checked` of 0 and 101 is an error, of 1 and 100 is not; the first quantization table of a JPEG saved at 85 equals the one from `new_with_quality(.., 85)` and differs from that at 75; one PNG saved at 1 and at 100 has equal bytes; the node's default equals `JpegQuality::default()`; the node with a wired 0 fails and leaves the file that was there.
+  - **Saved format:** documents: Save Image has a fourth input. JPEG files are larger at the default than before.
 
 - [ ] **XDU-7: Saving an image file by its extension is written in lens and in lumos.** *dup*
   - **Where:** crates/imaginarium/src/codec/raster_format.rs:52-58; crates/imaginarium/src/error/mod.rs:50; crates/lens/src/image/nodes/io.rs:4, 45-54; crates/lumos/src/io/raster.rs:4, 157-167; crates/imaginarium/examples/shared/mod.rs:28-35; crates/imaginarium/src/codec/bench.rs:71-75
@@ -3242,9 +3345,9 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
     ```rust
     /// Encodes into `out` through a buffer of its own, flushed before it returns, so a write that
     /// fails at the end is this call's error.
-    pub fn encode(self, image: &InterleavedImage, out: impl Write + Seek) -> Result<(), CodecError> {
+    pub fn encode(self, image: &InterleavedImage, quality: JpegQuality, out: impl Write + Seek) -> Result<(), CodecError> {
         let mut out = BufWriter::new(out);
-        codec::encode(image, self, &mut out)?;
+        codec::encode(image, self, quality, &mut out)?;
         Ok(out.flush()?)
     }
     ```
@@ -3253,7 +3356,7 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
     #[error("the encoded image does not write")]
     Write(#[from] io::Error),
     ```
-    Both savers become `fs::publish(path, fs::PublicationMode::Durable, |file| Ok(format.encode(image, file)?))`; the example and the bench drop their `BufWriter`. A failed flush so reads as lens's `RasterFileError::Codec` and lumos's `WriteError::Raster`, no longer as their I/O case. The extension lookup stays in each: each names its own error.
+    Both savers become `fs::publish(path, fs::PublicationMode::Durable, |file| Ok(format.encode(image, quality, file)?))`; the example and the bench drop their `BufWriter`. A failed flush so reads as lens's `RasterFileError::Codec` and lumos's `WriteError::Raster`, no longer as their I/O case. The extension lookup stays in each: each names its own error.
     Test in imaginarium/src/codec/tests.rs: a `Write + Seek` over a `Cursor` whose `write` errors once the sink holds 1 byte; a 1×1 `MONO_U8` PNG (under 100 bytes, so all of it sits in the buffer until the flush) makes `encode` return `Err(CodecError::Write(_))`, and the same image into a plain `Cursor` reads back equal.
 
 - [ ] **XDU-9: `PlanarDesc::checked` and `InterleavedDesc::checked` are one check written twice, and their `new`s differ.** *dup*
@@ -3273,7 +3376,7 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
     - graph/mod.rs: `insert_seeded`, `subscribe`, `unsubscribe` move into the existing `internals` module's `impl Graph`; wiring.rs gains a last `#[cfg(feature = "internals")] pub(crate) mod internals` with `impl Wiring { pub fn is_subscribed(..) }`. darkroom's tests reach them through the `internals` feature it already turns on.
     - `common::fs::open_write` moves to `common::internals::open_write`, same signature; its four callers are tests (lumos loader/tests.rs:96, 103, decode_cache/mod.rs:430, scenarium worker/tests/cache.rs:105).
     No new test. `cargo gate-ship` and `gate-lint` over `--features internals` show a wrong gate.
-  - **Needs:** SCD-10 names `get_or_default` too; it goes here
+  - **Needs:** none; `get_or_default` goes here alone
 
 - [ ] **SIM2: `F32x8::min_positive`, kept for a measured NEON gain, lost both its callers.** *perf, cost*
   - **Where:** crates/imaginarium/src/ops/contrast_brightness/cpu/affine_row.rs:131; crates/imaginarium/src/ops/blend/cpu/blend_row.rs:182; else the op itself: crates/simd/src/f32x8.rs:47, backend/neon/f32x8.rs:114, backend/neon/mod.rs:6, backend/portable/f32x8.rs:87, tests.rs:121
@@ -3310,14 +3413,14 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Needs:** LEN1, LEN12
 
 - [ ] **XTE4: Imaginarium's GPU tests pass without running when no device opens.** *test*
-  - **Where:** crates/imaginarium/src/internals/mod.rs:54-78; ops/contrast_brightness/gpu/tests.rs:15; ops/blend/gpu/tests.rs:16; ops/affine_warp/gpu/tests.rs:17; gpu/compute_kernel.rs:182; gpu/gpu_image.rs:218; gpu/mod.rs:167; .github/workflows/ci.yml:49
+  - **Where:** crates/imaginarium/src/internals/mod.rs:54-77; ops/contrast_brightness/gpu/tests.rs:15; ops/blend/gpu/tests.rs:16; ops/affine_warp/gpu/tests.rs:17; gpu/compute_kernel.rs:182; gpu/gpu_image.rs:218; gpu/mod.rs:167; .github/workflows/ci.yml:49
   - **Defect:** all six sites return early on `None`; libtest hides a passing test's stderr, so the "skipped" line is never seen. palantir's AGENTS.md rules "Every test needs a GPU adapter", and the same gate builds on it. A machine without `wgpu` still has `gate-lint-nogpu`.
   - **Who meets it:** maintainers; CI stays green if its software Vulkan driver stops installing
   - **Target:** `pub(crate) fn test_gpu() -> &'static Gpu` over `static TEST_GPU: LazyLock<Gpu>`, which panics with `"no GPU device, install a software Vulkan driver: {ErrorChain}"`; the six `let … else` become `let gpu = test_gpu();`. The CI comment: "imaginarium's GPU tests need a device, and a runner has no GPU." imaginarium's AGENTS.md: "The tests need a GPU adapter; a headless machine a software Vulkan driver."
 
 ## Batch 13: What nodes declare and report
 
-Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`: `core/document`, `core/preview_sink`, `gui/pane`, `gui/widgets`; `imaginarium`: `Cargo.toml`, `lib.rs`, `ops`; `lens`: `astro/config`, `astro/nodes`, `choice.rs`, `config_node.rs`, `image`, `lib.rs`; `lumos`: `image_ops/ml`, `progress/`; `scenarium`: `Cargo.toml`, `builtin`, `data`, `decl`, `exec`, `internals/program`, `internals/test_graph`, `lib.rs`, `library`, `runtime`.
+Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`: `core/document`, `core/preview_sink`, `core/worker_bridge`, `gui/pane`, `gui/state`, `gui/widgets`; `imaginarium`: `Cargo.toml`, `lib.rs`, `ops`; `lens`: `astro/config`, `astro/nodes`, `choice.rs`, `config_node.rs`, `image`, `lib.rs`; `lumos`: `image_ops/ml`, `progress/`; `scenarium`: `Cargo.toml`, `builtin`, `data`, `decl`, `exec`, `internals/program`, `internals/test_graph`, `lib.rs`, `library`, `runtime`, `worker`.
 
 - [ ] **SCD-7: A NaN or an infinity on an Int input reads as 0 or as the largest integer.** *bug, wrong result*
   - **Where:** crates/scenarium/src/data/const_value.rs:56-63; crates/scenarium/src/data/data_type/mod.rs:148-170; crates/scenarium/src/exec/compile/compiled_graph.rs:40-46; crates/scenarium/src/exec/compile/mod.rs:275; crates/scenarium/src/exec/executor/mod.rs:774-791; crates/scenarium/src/exec/cache/runtime_cache/mod.rs:459, 534; crates/scenarium/src/internals/program/node_builder.rs:82, 92, 107; crates/scenarium/src/exec/compile/tests/mod.rs:207
@@ -3372,17 +3475,16 @@ Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`:
   - **Defect:** four things decide the shape. (1) `ALL` is read by 9 test and bench sites of imaginarium, so deleting it needs a derived list. (2) `DisplayStretch` is registered by darkroom, and `Choice` is `pub(crate)` in lens. (3) `Choice::input` names the port as the enum and makes it required, where Blend's port is "Mode" and Preview's "Display" is optional and const-only. (4) the derive would label `BlackAndWhite` otherwise than today's "Black and White". lumos's `Framing` already carries the derive with its UUID, so an algorithm crate doing so is the precedent.
   - **Who meets it:** whoever adds a variant: one missed in a hand-written `ALL` cannot be picked, and nothing fails to compile
   - **Target:** (Declared in the proposal.)
-    Uses: `BlendMode::offered(InputDecl::required("Mode", BlendMode::DATA_TYPE))`; `Clamp::input(..)`; in darkroom `DisplayStretch::offered(InputDecl::optional("Display", DisplayStretch::DATA_TYPE).const_only())`, `DisplayStretch::register(library)`, and `value.as_enum().and_then(DisplayStretch::from_variant)` in `preview_stretch`. Lambdas read `BlendMode::of(&inputs[2])`.
+    Uses: `InputDecl::required("Mode", BlendMode::DATA_TYPE).default(BlendMode::default_const())`; `Clamp::input(..)`; in darkroom `InputDecl::optional("Display", DisplayStretch::DATA_TYPE).const_only().default(DisplayStretch::default_const())`, `DisplayStretch::register(library)`, and `value.as_enum().and_then(DisplayStretch::from_variant)` in `preview_stretch`. Lambdas read `BlendMode::of(&inputs[2])`.
     Deleted: the three `ALL` arrays, `name()`, `FromStr` impls, `UnknownBlendMode`, `UnknownClamp`, `UnknownDisplayStretch`, `BLENDMODE_*`, `CLAMP_*`, `DISPLAY_STRETCH_*`. `ConversionFormat` stays on `FromStr` and `required_enum_as`: it is "As Is" and every `ColorFormat`, which no fieldless derive can state.
     Tests: the three round-trip tests assert `VARIANTS` and `LABELS`: `["normal","add","subtract","multiply","screen","overlay"]` / `["Normal","Add","Subtract","Multiply","Screen","Overlay"]`; `["none","black","black_and_white"]` / `["None","Black","Black and White"]`; `["linear","auto"]` / `["Linear","Auto"]`. common's derive test adds `ALL`. lens nodes/tests.rs:38, 46, 176, 178 take "normal" and "black"; preview_sink/tests.rs:29 takes "linear".
   - **Saved format:** documents: the saved pick of Blend `Mode`, `Clamp` and Preview `Display` goes from "Normal", "Black", "Linear" to "normal", "black", "linear". Edit crates/darkroom/sample/sample.darkroom (16 lines) and crates/darkroom/src/gui/app/session/bench.darkroom (12 lines), every `Enum("Add" | "Black" | "Linear" | "Normal")`; the other literals there are of enums already derived, or `ConversionFormat`. A project saved before keeps the old pick as a ghost constant the load reports; its Blend and Brightness / Contrast nodes need the pick made again, and a Preview shows Linear
-  - **Decision:** Q13 in [Waits for you](#waits-for-you).
 
 - [ ] **SCD-10: Leftovers on scenarium's public surface.** *dead*
   - **Where:** crates/scenarium/src/runtime/any_state.rs:52-59, 98-119; crates/scenarium/src/library/mod.rs:148, 157, 239; crates/scenarium/src/decl/cache_mode.rs:69; crates/scenarium/src/lib.rs:99; crates/scenarium/src/library/library_builder.rs:110, 128, 157; crates/scenarium/src/library/func_redirect.rs:14, 21; crates/scenarium/src/runtime/ctx_manager.rs:35; crates/scenarium/Cargo.toml:11
-  - **Defect:** a word search over every crate: `get_or_default` has only its own tests; the other four are read inside scenarium only. Public docs link `MAX_REDIRECTS`: narrowed as is, `gate-doc` fails on a link to a private item.
+  - **Defect:** a word search over every crate: the four are read inside scenarium only. Public docs link `MAX_REDIRECTS`: narrowed as is, `gate-doc` fails on a link to a private item.
   - **Who meets it:** maintainers
-  - **Target:** delete `get_or_default`, its tests use `get_or_insert_with(u32::default)`; `knows_type`, `registered_name`, `caches_in_ram` and `MAX_REDIRECTS` become `pub(crate)`, `has_type_default` private; the four public docs say "8 steps" in words; the panic text says `cur_program_id`; hashbrown's `serde` feature goes (a compile check settles it).
+  - **Target:** `knows_type`, `registered_name`, `caches_in_ram` and `MAX_REDIRECTS` become `pub(crate)`, `has_type_default` private; the four public docs say "8 steps" in words; the panic text says `cur_program_id`; hashbrown's `serde` feature goes (a compile check settles it).
 
 - [ ] **LOP5: `OnnxModel` opens a path and carries a public stride no one sets.** *api*
   - **Where:** crates/lumos/src/image_ops/ml/backend/mod.rs:34-95, :145-165; crates/lumos/src/image_ops/ml/backend/tests.rs:121, :148-174, :323; crates/lumos/src/image_ops/ml/tests/real_data_ml_denoise.rs:35; crates/lumos/src/image_ops/ml/tests/real_data_star_removal.rs:23; crates/lens/src/astro/nodes/ml.rs:140-190
@@ -3414,14 +3516,14 @@ Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`:
   - **Who meets it:** maintainers
   - **Target:** `pub fn lock(&self) -> MutexGuard<'_, AnyState> { self.inner.lock_unpoisoned() }`, the doc kept; the type, two impls and the export deleted.
 
-- [ ] **XOW-5: Lumos counts and reports stacking progress that no shipped caller reads.** *dead*
+- [ ] **XOW-5: Lumos counts its stacking progress, and nothing shows it.** *structure, wrong behavior*
   - **Where:** crates/lumos/src/progress/; shipped callers crates/lens/src/astro/nodes/stacking.rs:350 and crates/lens/src/astro/nodes/calibration/mod.rs
   - **Defect:** both callers pass `ProgressMonitor::from(cancel)`, whose callback is `None`; `ProgressCallback::new` appears in lumos's tests alone; `examples/full_pipeline.rs` runs unattended. No document plans or refuses it.
   - **Who meets it:** any person who stacks: a run of minutes shows only its elapsed time
-  - **Target:** by the answer to Q7.
-    (a) Wire it up. scenarium: `pub struct NodeStep { pub label: &'static str, pub done: usize, pub total: usize }`; `RunPhase::Working(NodeStep)`; `CtxManager::steps(&self) -> StepReporter`, a `Clone + Send + 'static` handle that reports for the current node, for which `ReportSink` holds an `Arc<dyn Fn>` in place of its `Box`. darkroom: in `ReportMailbox`, a `Progress` supersedes the held `Working` of the same node, or a hidden window's queue grows by one per frame stacked; `ExecStatus::Running { since: Instant, step: Option<NodeStep> }`, and the footer reads `Registering 12 / 80`. lens: both nodes pass `ProgressMonitor::new(ProgressCallback::new(move |p| steps.report(..)), cancel)`, with a label per `StackingStage`. Tests: the mailbox keeps the last of three `Working`; `Started` stays; the footer's text; a stack of 3 lights reports `Preparing 1/3, 2/3, 3/3` in order.
-    (b) Delete `progress/`; each entry takes a `CancelToken`.
-  - **Decision:** Q7 in [Waits for you](#waits-for-you).
+  - **Target:** (Declared in the proposal.)
+    `ReportMailbox`: a `Working` supersedes the held `Working` of the same node, so a hidden window's queue does not grow by one a step. `RunState`: a `Working` changes a node only while its status is `Running`, so one from a cancelled lambda that still winds down does not bring it back; one of a node the installed program does not hold is dropped too, before `assert_reported`, as that thread outlives the install. The footer reads `Registering 12 / 80` beside the elapsed time.
+    lens: Stack Lights and Build Masters pass `ProgressMonitor::new(ProgressCallback::new(move |p| steps.report(..)), cancel)`, with a label for each `StackingStage`: Preparing, Registering, Loading, Combining, Drizzling.
+    Tests: the mailbox keeps the last of three `Working` of one node, and one each of two nodes; `Started` stays; a `Working` after `Succeeded`, one with no `Started` and one of a node no longer installed change nothing; the footer's text; a stack of 3 lights reports `Preparing 1/3, 2/3, 3/3` in order; a node run by the engine alone reports nowhere and does not fail.
 
 ## Batch 14: Flags and star detection
 
@@ -3532,7 +3634,7 @@ LCA-1 first: LSA1, LSA3 and the drizzle read the flags it corrects.
   - **Where:** crates/lumos/src/star_detection/deblend/local_maxima/mod.rs:100-117
   - **Defect:** `pos + reach + 1` and `min_separation * min_separation` are unchecked and clipped to the frame, not to the component.
   - **Who meets it:** library API only, for separations no person would choose
-  - **Target:** clip the window to `component.bbox()`, with `saturating_add` on its far side and `saturating_mul` for the squared separation. Test: a row of separation 200 and one of `usize::MAX` in `fast_paths_match_the_definitions` (61 x 43 field): one peak, the brightest. Low worth: do it with LSB1, not alone.
+  - **Target:** clip the window to `component.bbox()`, with `saturating_add` on its far side and `saturating_mul` for the squared separation. Test: a row of separation 200 and one of `usize::MAX` in `fast_paths_match_the_definitions` (61 x 43 field): one peak, the brightest.
 
 - [ ] **LSA6: `FwhmConfig` accepts a `min_stars` above the 1000 stars an estimate ever measures, so the estimate can never succeed.** *api, wrong behavior*
   - **Where:** crates/lumos/src/star_detection/star_detection_config/fwhm_config.rs:80-81, crates/lumos/src/star_detection/star_detector/stages/fwhm/mod.rs:29 and :79
@@ -3585,7 +3687,7 @@ Files: `fits-well`; `lens`: `astro/config`, `astro/nodes`; `libraw`: `defines.rs
 LIO1, LIM1, LIO4, LIO10 and LIO11 share one raise of each format version.
 
 - [ ] **LIO1: A lumos FITS another program saved again is read by its stale lumos record: with a checksum at a wrong scale, without one not at all.** *bug, wrong result*
-  - **Where:** crates/lumos/src/io/fits/metadata/domain_keywords.rs:36-150; crates/lumos/src/io/fits/decode/plan.rs:214-233; crates/lumos/src/io/fits/decode/selected_fits.rs:71-101,107-177,240-290; crates/lumos/src/io/fits/decode/pixels/mod.rs:88-141; crates/lumos/src/io/fits/cfa/mod.rs and crates/lumos/src/io/fits/linear.rs:24 (format versions); crates/lumos/src/io/fits/error.rs (`RecordedScale`)
+  - **Where:** crates/lumos/src/io/fits/metadata/domain_keywords.rs:36-137; crates/lumos/src/io/fits/decode/plan.rs:214-233; crates/lumos/src/io/fits/decode/selected_fits.rs:71-101,107-177,240-290; crates/lumos/src/io/fits/decode/pixels/mod.rs:88-141; crates/lumos/src/io/fits/cfa/mod.rs and crates/lumos/src/io/fits/linear.rs:24 (format versions); crates/lumos/src/io/fits/error.rs (`RecordedScale`)
   - **Defect:** Siril resets a float image's scaling on read and writes `BSCALE = 1` (`crates/lumos/.tmp/refs/siril/src/io/fits_keywords.c:81,271`), keeps every card it does not know (861, 1148-1160) and drops CHECKSUM/DATASUM. Siril writes checksums by a per-save option (`core/command.c:393-396`, save dialog), not by the `use_checksum` preference, which only verifies on read. `lumos_written` forces `RequireValid` over the caller's policy, preview included. The lumos decisions in `AGENTS.md` say nothing on checksums, and no test pins a lumos file with *absent* checksums as refused; the tests that pin `ChecksumRequired` corrupt a present one (`io/fits/cfa/tests.rs:413-422,550-562`), and stay true.
   - **Who meets it:** any person who opens a lumos master or stack in Siril or Astropy, saves it, and gives it back to lumos
   - **Target:** One card states the scale the record is of, one reader makes one value of it, and the record holds only while the file still agrees.
@@ -3644,7 +3746,7 @@ LIO1, LIM1, LIO4, LIO10 and LIO11 share one raise of each format version.
   - **Where:** crates/lumos/src/io/fits/flags_extension.rs (`plane`); crates/lumos/src/io/fits/decode/selected_fits.rs:272
   - **Defect:** the body is `Buffer2::new(size, bytes)`; the other callers are its own file's tests.
   - **Who meets it:** readers of the decode
-  - **Target:** `Buffer2::new(size, bytes)` at the caller and in the tests, the function deleted. Worth doing only with LIO1, which rewrites this block.
+  - **Target:** `Buffer2::new(size, bytes)` at the caller and in the tests, the function deleted.
   - **Needs:** LIO1
 
 - [ ] **LIO2: Header text the FITS reader accepts makes the stack made from it impossible to save.** *bug, data loss*
@@ -3679,8 +3781,7 @@ LIO1, LIM1, LIO4, LIO10 and LIO11 share one raise of each format version.
   - **Where:** crates/lumos/src/io/fits/error.rs:368-377 (`UndeclaredFloatScale`, `DividedTwice`), also `CubeNeedsRgb` and `LooksMosaic`; crates/lens/src/astro/config/sensor.rs:31-36; crates/lens/src/astro/nodes/io.rs:54-58; crates/lens/src/astro/nodes/calibration/mod.rs:185; crates/lens/src/astro/nodes/stacking.rs:314,409
   - **Defect:** `float_scale` is set nowhere in `crates/lens` or `crates/darkroom` (grep). Refusing to guess is a stated decision for loads that combine frames (`plan.rs`, doc of `sample_scale`).
   - **Who meets it:** any person whose float FITS holds 0 to 65535 with no `DATAMAX`: Load Astro Image, Build Masters and Stack Lights refuse it, and nothing in the editor can answer
-  - **Target:** without the decision: the four messages state the fact and the remedy in words, no type names: "floating-point samples reach {maximum}, and the file does not state their full scale; state it (65535 for 16-bit data)". With pick (a): one optional `Full Scale` Float input (`FloatSpan::at_least(1.0)`, unset is `Auto`) on Load Astro Image, Build Masters and Stack Lights, each under the next free port id of its func; `SensorChoice::ingest` becomes one function that builds the `IngestConfig` from the sensor and the full scale and sets `float_scale = FitsFloatScale::FullScale(v)`. Test: a 2x1 float FITS `[0, 65535]` is refused with the input unset and reads `[0.0, 1.0]` at 65535.
-  - **Decision:** Q9 in [Waits for you](#waits-for-you).
+  - **Target:** The four messages state the fact and the remedy in words, no type names: "floating-point samples reach {maximum}, and the file does not state their full scale; set Full Scale (65535 for 16-bit data)". One optional `Full Scale` Float input (`FloatSpan::at_least(1.0)`, unset is `Auto`) on Load Astro Image, Build Masters and Stack Lights, each under the next free port id of its func; `SensorChoice::ingest` becomes one function that builds the `IngestConfig` from the sensor and the full scale and sets `float_scale = FitsFloatScale::FullScale(v)`. Test: a 2x1 float FITS `[0, 65535]` is refused with the input unset and reads `[0.0, 1.0]` at 65535.
 
 - [ ] **LIO9: A stack product repeats the frame file's write sequence.** *dup*
   - **Where:** crates/lumos/src/io/fits/frame_file.rs:16; crates/lumos/src/stack_product/fits/mod.rs:93-94 and the writer calls after 130; callers crates/lumos/src/io/fits/linear.rs:61 and crates/lumos/src/io/fits/cfa/mod.rs
@@ -3728,24 +3829,22 @@ LIO1, LIM1, LIO4, LIO10 and LIO11 share one raise of each format version.
   - **Where:** crates/lumos/src/image/cfa/cfa_image.rs:254-360; crates/lumos/src/image/metadata/image_provenance.rs:75-78; crates/lumos/src/image/metadata/derived_facts.rs:229; crates/lumos/src/drizzle/drizzle_config.rs:110-113; tests crates/lumos/src/image/cfa/tests.rs:581-655 and crates/lumos/src/drizzle/tests/cfa.rs:284-347
   - **Defect:** no pipeline, lens or darkroom code calls it, and neither `crates/lumos/AGENTS.md` nor `docs/` records it as kept, as it does the calibration bundle.
   - **Who meets it:** library API only: a caller who registers frames by hand for `drizzle_cfa_paths`
-  - **Target:** on the pick: delete the method, the `GreenProxy` variant and the two tests, and end the doc of `drizzle_cfa_paths` with "Register the frames demosaiced, as the pipeline does."
+  - **Target:** delete the method, the `GreenProxy` variant and the two tests, and end the doc of `drizzle_cfa_paths` with "Register the frames demosaiced, as the pipeline does."
   - **Saved format:** a variant of a serialized enum goes; nothing writes it
-  - **Decision:** Q10 in [Waits for you](#waits-for-you).
 
 ## Batch 16: Calibration and the kept masters
 
 Files: `lens`: `astro/nodes`; `lumos`: `AGENTS.md`, `calibration`, `image/cfa`, `io/fits`.
 
 - [ ] **LEN2: Build Masters overwrites a user's own `master_dark.fits` and takes any file under that name for its own.** *bug, data loss*
-  - **Where:** crates/lens/src/astro/nodes/calibration/mod.rs:85-111, 194-304; crates/lumos/src/calibration/master_cache.rs; crates/lumos/src/image/cfa/cfa_image.rs:47; crates/lumos/src/io/fits/cfa/mod.rs:49-75
+  - **Where:** crates/lens/src/astro/nodes/calibration/mod.rs:85-111, 194-300; crates/lumos/src/calibration/master_cache.rs; crates/lumos/src/image/cfa/cfa_image.rs:47; crates/lumos/src/io/fits/cfa/mod.rs:49-75
   - **Defect:** `try_store` treats a missing marker as success and calls `write_fits`, a replace. `load` compares the marker with the key and never asks what the FITS file is. A person's own `master_dark.fits` beside the frames is so read, found to have no marker, and replaced.
   - **Who meets it:** any person with a `master_dark.fits` (or `_flat`, `_bias`, `_flat_dark`) of another program beside the raw frames; `Cache` is on by default
   - **Target:** the master file states its own key, and the marker file goes. One file, so no crash window between two; it survives a copy to another disk, where a stored `FileIdentity` would make our own master look foreign; another program's file states none.
     (Declared in the proposal.)
-    `CfaFitsHduMetadata` gains `master_key: Option<MasterKey>`. `load`: `of_file` is `Ok(Some(key))` equal to the slot's, else None; then `ctx.cfa`. `store`: no file there, or one whose `of_file` is `Ok(Some(_))`, is written; anything else there (no key, not FITS, a directory) is `NotOurs`: "'<path>' is not a master this app kept, so the new one is not cached". No format version change: the keyword is optional. Under the pick, `master_path` is `<the frames' folder>/masters/<file name>`, the folder made by the first store; `Caching::BesideFrames` becomes `Caching::MastersFolder`, and the node's description names the folder.
+    `CfaFitsHduMetadata` gains `master_key: Option<MasterKey>`. `load`: `of_file` is `Ok(Some(key))` equal to the slot's, else None; then `ctx.cfa`. `store`: no file there, or one whose `of_file` is `Ok(Some(_))`, is written; anything else there (no key, not FITS, a directory) is `NotOurs`: "'<path>' is not a master this app kept, so the new one is not cached". No format version change: the keyword is optional. `master_path` is `<the frames' folder>/masters/<file name>`, the folder made by the first store; `Caching::BesideFrames` becomes `Caching::MastersFolder`, and the node's description names the folder.
     Tests: a folder with `master_dark.fits` = `b"mine"`: after `store` it holds exactly `b"mine"`, `load` is None, and the error is `NotOurs`; the same for a FITS image written by `write_fits`; a store under key A then B replaces ours, `load(A)` None, `load(B)` the pixels; no `.source` file is made. lumos: `of_file` of `write_master_fits(key)` is Some(key), of `write_fits` None.
-  - **Saved format:** a kept master gains the `LUMKEY` card; `.source` files are no longer written or read. Masters kept before state no key: under option A of the decision each is named once per run as not ours until deleted; under B they are left where they are and stacked once more.
-  - **Decision:** Q4 in [Waits for you](#waits-for-you).
+  - **Saved format:** a kept master gains the `LUMKEY` card; `.source` files are no longer written or read. Masters kept before lie beside the frames, where nothing looks any more: they stay there and are stacked once more.
   - **Needs:** LIO1 (a master edited in another program keeps the card, and its void record says so); LEN9 carries `NotOurs` to the node
 
 - [ ] **LEN9: A master that cannot be kept is told to the log alone, twice for darks in two folders.** *bug, wrong behavior*
@@ -3811,7 +3910,7 @@ Files: `lens`: `astro/nodes`; `lumos`: `AGENTS.md`, `calibration`, `image/cfa`, 
 
 ## Batch 17: Combine, drizzle and image ops
 
-Files: `lens`: `astro/config`; `lumos`: `AGENTS.md`, `combine/combiner`, `combine/frame_read`, `combine/measured_set`, `combine/normalization`, `combine/reducer`, `combine/rejection`, `combine/stack_config`, `combine/stored_set`, `drizzle`, `image_ops`, `internals/characterization`, `internals/real_data`, `math/lstsq`, `math/statistics`, `noise`, `pipeline`, `star_detection/star_detector`.
+Files: `lens`: `astro/config`, `astro/nodes`; `lumos`: `AGENTS.md`, `combine/combiner`, `combine/frame_read`, `combine/measured_set`, `combine/normalization`, `combine/reducer`, `combine/rejection`, `combine/stack_config`, `combine/stored_set`, `drizzle`, `image_ops`, `internals/characterization`, `internals/real_data`, `math/lstsq`, `math/statistics`, `noise`, `pipeline`, `star_detection/star_detector`.
 
 - [ ] **LKB1: A light's background quadratic is fitted on its overlap with the reference and applied far outside it, so a `Framing::Union` stack bends on its far side.** *bug, wrong result*
   - **Where:** crates/lumos/src/combine/normalization/background_fit.rs:19-23, :76-100, :183-192; crates/lumos/src/combine/normalization/pair_fit.rs (the `Fitted::Global` arm of `estimate`); crates/lumos/src/math/lstsq/mod.rs; crates/lumos/src/combine/frame_read/frame_gate.rs; crates/lumos/AGENTS.md:379-385
@@ -3824,7 +3923,7 @@ Files: `lens`: `astro/config`; `lumos`: `AGENTS.md`, `combine/combiner`, `combin
     (Declared in the proposal.)
     Rule: after `measure` and `spans`, factor the six-term design of all measured tiles, before any clip, so the order hangs on geometry and not on noise. It stands when, at each of the four corners `t` of `read` (pixel centres, in `u` and `v`), `leverage(t) · median(tile count) <= 1`: the background is nowhere less certain than one tile's median. Otherwise the design is the first three terms. A rank-deficient quadratic also falls to the plane. `solve` and `clip` then run at that order. `PairFit::fit` takes `read` once per pair, from the light's gate and only for `Fitted::Global`; `bounds` scans each row from both ends. `rebase_on_least_noisy` stays: a plane's mean over the output is its value at the centre.
     Tests: (1) 1536x640, samples only at `x < 384`, difference `0.25 + 0.1u + 0.2u²`: `read` the whole frame gives last three terms exactly 0; `read` = `x < 384` gives a `u²` term of 0.2 within 1e-4. (2) 512x384 with `read` the whole frame keeps today's bits (its figure is 0.58 or less). (3) `Lstsq::leverage`: the line design at x = 0, 1, 2, 3 gives 0.7 at x = 0 and at x = 3, and `1/4 + 4.5²/5 = 4.3` at x = 6, within 1e-12. (4) pipeline/tests/wider.rs: two panels at 30 % overlap with at least 24 shared tiles on a flat sky with noise: the mean of the far 64 columns equals the sky within four standard errors of the plane there; the test states the bound's arithmetic. `too_little_shared_gives_no_gradient` still passes.
-    AGENTS.md bullet: "matched by a quadratic, or by a plane where a quadratic would extrapolate", with the leverage rule. Sources: Montage corrects each mosaic image by `Ax+By+C` and offers level only by a switch ([mBackground](https://irsa.ipac.caltech.edu/Montage/docs/mBackground.html), [mBgModel](https://irsa.ipac.caltech.edu/Montage/docs/mBgModel.html)); leverage as the test for hidden extrapolation ([JMP](https://jmp.com/support/help/en/16.0/jmp/extrapolation-control-metrics.shtml), not opened).
+    AGENTS.md bullet: "matched by a quadratic, or by a plane where a quadratic would extrapolate", with the leverage rule. Sources: Montage corrects each mosaic image by `Ax+By+C` and offers level only by a switch ([mBackground](https://irsa.ipac.caltech.edu/Montage/docs/mBackground.html), [mBgModel](https://irsa.ipac.caltech.edu/Montage/docs/mBgModel.html)); leverage as the measure of extrapolation ([JMP](https://jmp.com/support/help/en/16.0/jmp/extrapolation-control-metrics.shtml), which warns past the greatest leverage of the data, or past 3 times its mean). The bound here is ours, stated in the unit the stack cares for: the error of one tile's median.
 
 - [ ] **LOP1: HDR brightens the data beside an area no frame reached, up to white.** *bug, wrong result*
   - **Where:** crates/lumos/src/image_ops/hdr/mod.rs:82-123 (`compress`), :133-157 (`data_mean`)
@@ -3898,20 +3997,21 @@ Files: `lens`: `astro/config`; `lumos`: `AGENTS.md`, `combine/combiner`, `combin
   - **Who meets it:** any person who types 0 into the Stretch node's shadow_sigmas: the run fails saying the background cannot reach the target, where the setting is what is wrong
   - **Target:** `.finite_and("finite and positive", |value| value > 0.0)`. The test is LOP4's row.
 
-- [ ] **LOP7: The explicit stretch curves have no shipped caller, and no document says they are kept.** *dead*
+- [ ] **LOP7: The hyperbolic stretch has no node, and the explicit asinh no use.** *structure, dead*
   - **Where:** crates/lumos/src/image_ops/stretch/mod.rs:191-215, :416-460, :499-535, :573-606 (`StretchMethod::{Asinh, Ghs}`, `GhsShape`, `GhsCurve`, `Tone::{Ghs, Identity}`, `IdentityCurve`); crates/lumos/src/image_ops/stretch/simd/mod.rs:142, :158; crates/lumos/src/image_ops/bench.rs:88, :108; crates/lumos/src/internals/characterization/mod.rs:419; crates/lens/src/astro/config/processing.rs:91
   - **Defect:** lens says only why the present node does not offer them. AGENTS.md of lumos names the code it keeps with no caller, and these are not among it.
   - **Who meets it:** latent: no shipped caller; tests, a bench and one snapshot build them
-  - **Target:** by the decision below. If (a): a node "Hyperbolic Stretch" in lens with the ports D, B, SP, LP, HP and black point, over `StretchMethod::Ghs`, its bounds those of `validate`, its ids from `uuidgen`, and a test that its defaults equal the config's; `StretchMethod::Asinh`, the explicit one, is deleted: the Stretch node already offers the asinh curve, fitted to its target. If (b): one bullet in lumos's AGENTS.md. If (c): delete the listed items with their tests, bench cases and snapshot.
-  - **Decision:** Q8 in [Waits for you](#waits-for-you).
-  - **Needs:** LOP4's rows follow the choice
+  - **Target:** (Declared in the proposal.)
+    The node is `fields_func::<HyperbolicStretchKnobs>` beside Auto Stretch, its description "Stretches a linear image by hand: the most contrast at the symmetry point, the shadows and highlights kept outside the protection points." `StretchMethod::Asinh` goes with its bench case, its characterization row and its tests: Auto Stretch offers the asinh curve, fitted to its target. The doc of `impl Preset for AutoStretch` names Hyperbolic Stretch for the explicit curve.
+    Tests: the default knobs leave a ramp of `[0, 1]` as it is, bit for bit; each field reaches its own parameter of `StretchMethod::Ghs` (seven distinct values in, the same seven out); Shadow Protection 0.6 at a Symmetry Point of 0.5 fails the node with "ghs lp" in its message.
+  - **Needs:** LEN8 (the ranges and help texts of the fields)
 
 - [ ] **LOP4: Thirteen config bounds of the image ops have no test.** *test*
   - **Where:** crates/lumos/src/image_ops/tests.rs:100 (`every_op_apply_rejects_an_invalid_config`); crates/lumos/src/image_ops/denoise/tests/mod.rs:342
   - **Defect:** a search for each field name finds no test outside its own module. The comment at denoise/tests/mod.rs:342 says "hard thresholding keeps its large"; the default shrinkage is the bivariate rule.
   - **Who meets it:** whoever changes a `validate`
-  - **Target:** rows in the sweep, each asserting the `field` of the `OpError::Config` it gets: "background extraction tile_size" 7; "background extraction reject_above" 0; "background extraction reject_below" 0; "background extraction divide_floor" 0 and 1.5; "denoise scales" 0; "local contrast strength" 1.5; "shadow_sigmas" 0; "target_background" 0 and 1; "black_point" 1, for both explicit curves; "ghs b" NaN; "ghs sp" 1.5; "ghs lp" 0.6 with sp 0.5; "ghs hp" 0.4 with sp 0.5. The comment becomes "the bivariate rule keeps its large".
-  - **Needs:** LOP3; the explicit curves' rows go if LOP7 deletes them
+  - **Target:** rows in the sweep, each asserting the `field` of the `OpError::Config` it gets: "background extraction tile_size" 7; "background extraction reject_above" 0; "background extraction reject_below" 0; "background extraction divide_floor" 0 and 1.5; "denoise scales" 0; "local contrast strength" 1.5; "shadow_sigmas" 0; "target_background" 0 and 1; "black_point" 1; "ghs b" NaN; "ghs sp" 1.5; "ghs lp" 0.6 with sp 0.5; "ghs hp" 0.4 with sp 0.5. The comment becomes "the bivariate rule keeps its large".
+  - **Needs:** LOP3, LOP7
 
 - [ ] **LOP6: SCNR has four constructors beside its public fields and its protection enum.** *api*
   - **Where:** crates/lumos/src/image_ops/color_calibration/scnr.rs:26-105; callers crates/lumos/src/internals/real_data/mod.rs:84, internals/real_data/milky_way.rs:57 and :78, image_ops/bench.rs:122, image_ops/tests.rs:130, image_ops/stretch/tests/real_data.rs:94 and :123, image_ops/color_calibration/tests/real_data.rs:59, image_ops/color_calibration/tests/mod.rs:163, :186, :217-220, :247, image_ops/denoise/tests/real_data.rs:58; crates/lens/src/astro/config/preset/tests.rs:91-103
@@ -3994,7 +4094,7 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
   - **Needs:** before LTI1
 
 - [ ] **LTI1, LTI2: Test noise comes from a raw LCG whose neighbouring seeds are correlated, and the unit normal is written five times.** *test*
-  - **Where:** crates/lumos/src/internals/test_rng.rs (delete; 61 files name it); crates/common/src/rng.rs (end of file); the copies at crates/lumos/src/bench/fixture.rs:14, crates/lumos/src/combine/rejection/tests.rs:92 and its comment at 1058-1059, crates/lumos/tests/memory_budget/star_field.rs:131, crates/imaginarium/src/bench/scene.rs:95-121
+  - **Where:** crates/lumos/src/internals/test_rng.rs (delete; 61 files name it); crates/common/src/rng.rs (end of file); the copies at crates/lumos/src/bench/fixture.rs:14, crates/lumos/src/combine/rejection/tests.rs:92 and its comment at 1058-1059, crates/lumos/tests/memory_budget/star_field.rs:131, crates/imaginarium/src/bench/scene.rs:53-75
   - **Defect:** a Python port over 30 000 pixels: 10 frames seeded `7 + i * 7919` give `n * var(median)` = 0.994 where the exact value for normals is 1.383; xoshiro gives 1.391. At n = 3: 1.24 against 1.33. The mean stays at 1.0, which is why nothing failed. imaginarium's bench holds the fifth copy. `common/internals` is on under lumos's and imaginarium's own `internals`.
   - **Who meets it:** every lumos test and bench that stacks rendered frames: a median of 10 of them is too good by 28 %, so bounds on rejection, weighting and noise are held to the wrong noise
   - **Target:** one source of draws, `common::Rng`, and one normal beside it, for tests and benches alone:
@@ -4040,7 +4140,7 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
     2. warp `Transform::similarity(DVec2::ZERO, 0.0, 0.5)`, a stack whose columns run 2, 0, 2, 0: a frame pixel whose stretched window lies inside the stack reads 1.0029, taken from the kernel table's own entries with the tolerance of `a_halved_nyquist_grating_does_not_alias` (frame_sampler/tests.rs:827). Unstretched it reads 2.
 
 - [ ] **LRA-5: `SourceImage` is a second form of `&LinearImage`, and the one bench that needs it measures a path no run takes.** *structure*
-  - **Where:** crates/lumos/src/registration/resample/source_image.rs:14-60 (delete); crates/lumos/src/registration/resample/mod.rs (`warp_into`); crates/lumos/src/registration/resample/frame_sampler/mod.rs (`new`); crates/lumos/src/registration/resample/blot.rs:83; crates/lumos/src/registration/resample/warp_config.rs:82; crates/lumos/src/registration/resample/bench.rs:142; crates/lumos/src/pipeline/master_grid.rs:69; crates/lumos/src/drizzle/drizzle_run.rs:274; crates/lumos/src/pipeline/bench.rs:96-145
+  - **Where:** crates/lumos/src/registration/resample/source_image.rs (delete); crates/lumos/src/registration/resample/mod.rs (`warp_into`); crates/lumos/src/registration/resample/frame_sampler/mod.rs (`new`); crates/lumos/src/registration/resample/blot.rs:83; crates/lumos/src/registration/resample/warp_config.rs:82; crates/lumos/src/registration/resample/bench.rs:142; crates/lumos/src/pipeline/master_grid.rs:69; crates/lumos/src/drizzle/drizzle_run.rs:274; crates/lumos/src/pipeline/bench.rs:96-145
   - **Defect:** every production caller passes `SourceImage::of(&LinearImage)`. A spilled light becomes a `LinearImage` before its warp: pipeline/held_reference/mod.rs:62-70, `planes.to_image(())`. The only literal over mapped planes is pipeline/bench.rs:109, which leaves out the copy a run pays.
   - **Who meets it:** readers of the warp, and whoever reads the `park` bench
   - **Target:** the shape below.
@@ -4108,7 +4208,7 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
   - **Target:** `.floor() as i32` at the four sites; in warp_kernel `let first = (frac - reach).floor() as i32 + 1;` and `let last = -((-(frac + reach)).floor() as i32) - 1;`. Delete the folder and its `mod` line. Covered by the kernel and source position tests. Run `cargo bench-all -- 'integration/warp'` once: `floor` is one instruction on aarch64 and on x86-64-v3, so no change is expected.
 
 - [ ] **LRA-8: The nearest pixel takes a struct and two functions to clamp an index.** *structure*
-  - **Where:** crates/lumos/src/registration/resample/source_pos/mod.rs:79-137; crates/lumos/src/registration/resample/source_pos/tests.rs:55; crates/lumos/src/registration/resample/warp_kernel/tests.rs:251
+  - **Where:** crates/lumos/src/registration/resample/source_pos/mod.rs:79-136; crates/lumos/src/registration/resample/source_pos/tests.rs:55; crates/lumos/src/registration/resample/warp_kernel/tests.rs:251
   - **Defect:** `clamped_to_centers` has one caller, `nearest_idx`. Rounding first and then clamping gives the same index: cell -1 has a fraction of at least 0.5 (it rounds to 0), cell `length - 1` has one of at most 0.5 (it rounds to `length` at most, clamped back).
   - **Who meets it:** readers of `SourcePos`
   - **Target:** the shape below.
@@ -4148,7 +4248,7 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
   - **Target:** `alone(|| for (label, budget, spilled) in [...] { ... })`, as `a_flat_divided_run_stays_within_its_budget` in the same file does. Same assertions.
 
 - [ ] **LTI7: `fetch-test-data.sh --force` deletes the dataset before it knows it can replace it.** *bug, data loss*
-  - **Where:** crates/lumos/scripts/fetch-test-data.sh:33-62
+  - **Where:** crates/lumos/scripts/fetch-test-data.sh:33-60
   - **Defect:** read: `rm -rf "$DATASET"` runs before the search for a tool, the download and the unpack.
   - **Who meets it:** a developer running `--force` with no 7-Zip, no network or a broken archive; an interrupted unpack is then taken as "already present"
   - **Target:** in this order: find the 7-Zip binary; download to `.part` and rename; unpack into a new `$ROOT/.tmp/unpack.$$`, removed by `trap ... EXIT`; check that it holds `lumos_data/`; only then remove the old folder and `mv` the new one in. Check by hand: `--force` with a `PATH` that has no 7-Zip exits 1 and leaves the folder.
@@ -4160,7 +4260,7 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
   - **Target:** `pub mod internals` in lib.rs, with `pub fn usable_memory(available: u64) -> u64` in it; everything else there stays `pub(crate)`. The test calls `lumos::internals::usable_memory`.
 
 - [ ] **LTI13: Debug images are written by two routes, one through a dev-dependency nothing else in the crate uses.** *dup*
-  - **Where:** crates/lumos/src/internals/visual/mod.rs:16, 113-232, 236-270; crates/lumos/src/star_detection/tests/real_data.rs:181-188; crates/lumos/Cargo.toml:45
+  - **Where:** crates/lumos/src/internals/visual/mod.rs:16, 113-232, 236-268; crates/lumos/src/star_detection/tests/real_data.rs:181-188; crates/lumos/Cargo.toml:45
   - **Defect:** `mono_to_rgb`, `save_image` and `raster::write_image` (crates/lumos/src/io/raster.rs:157) already do what `to_mono` and `write_png` do; the two round differently, as `(v * 255.0) as u8` truncates. Nothing else in lumos names the `image` crate.
   - **Who meets it:** whoever reads or adds a debug image
   - **Target:** `save(pixels, name, tone)` is `save_image(mono_to_rgb(pixels, tone), name)`, with no route of its own. `save_mask` builds an `InterleavedImage` of `MONO_U8`, `labels_to_rgb` returns one of `RGB_U8`, and both go through `raster::write_image`; `save_rgb` goes, as its one caller calls `save_image`. Delete `to_mono`, `mask_to_mono` and `write_png`, and the `image` dev-dependency. The tone map tests assert `ToneMap::apply`'s f32 values, not truncated bytes.
