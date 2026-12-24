@@ -80,6 +80,12 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     let archive = dir.join("export").join("scene.darkroomz");
     fs::create_dir_all(archive.parent().unwrap()).unwrap();
     save_bundling(&document, &library, &archive, &bundle).unwrap();
+    // While the source is there, so nothing else refuses it.
+    let plain = dir.join("plain.darkroom");
+    assert!(matches!(
+        save_bundling(&document, &library, &plain, &bundle),
+        Err(DocumentSaveError::BundleInPlainText { path }) if path == plain
+    ));
 
     let loaded = load(&archive).unwrap();
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
@@ -111,9 +117,6 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
         folder(&again).join(digest(b"pixels")).join("frame.fits")
     );
     assert_eq!(fs::read(moved).unwrap(), b"pixels");
-
-    let plain = dir.join("plain.darkroom");
-    assert!(save_bundling(&document, &library, &plain, &bundle).is_err());
 }
 
 /// An archive at `path` holding `entries`, whatever each name says of its bytes.

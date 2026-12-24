@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 11 batches, 155 items
+- [Part 2: Plan](#part-2-plan): 10 batches, 147 items
 
 # Part 1: Proposal
 
@@ -2031,68 +2031,6 @@ Each item whose shape differs from its target, and why.
 - **DAP-8:** `RunCounts::of(&App)` in `driver/run_watch.rs` reads the counts, in place of `App::run_counts`, so the GUI does not import the driver; the launch counts from zero, as its document's run is one to wait for.
 - **DAP-4:** `NotStarted` is a case of `Session`, not of `Ended`, so no server ends for a session that never was.
 - **XOW-4:** the worker's own panic is held by two tests that meet, the worker bridge's drop, which resumes the lambda's payload, and a table over `Ended::after_drop_panicked`, in place of one test that kills a worker through the server, which needed a door into the runtime host for it alone.
-
-## Batch 11: The driver, the MCP server and the packages
-
-Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `AGENTS.md`, `core/io`, `core/runtime_host`, `driver`, `gui/app`, `gui/dialogs`; `darkroom-app`: `build.rs`, `mcp`, `packaging/linux`, `packaging/macos`; `scenarium`: `decl/value_domain`.
-
-- [ ] **DAP-9: The app states macOS 11 and links ONNX Runtime objects built for macOS 13.4.** *bug, crash*
-  - **Where:** crates/darkroom-app/packaging/macos/Info.plist:24-25; .cargo/config.toml; crates/darkroom-app/packaging/macos/bundle.sh:58-67
-  - **Defect:** read with `otool -l`: all 1177 objects of the prebuilt `libonnxruntime.a` say `minos 13.4`, `target/debug/darkroom` and `target/mcp/darkroom` say 11.0. Nothing in the repository states a supported version. cargo's `[env]` reaches build scripts and rustc, and yields to a value already set ([config](https://doc.rust-lang.org/cargo/reference/config.html#env)).
-  - **Who meets it:** a person on macOS 11 to 13.3 who opens the bundle; the mismatch is a fact, the crash was not seen
-  - **Target:** `LSMinimumSystemVersion` 13.4; `[env] MACOSX_DEPLOYMENT_TARGET = "13.4"` in .cargo/config.toml, with a comment naming ONNX Runtime as the reason, so rustc and LibRaw's C++ agree; bundle.sh fails unless the copied binary's `minos` (`otool -l`, `LC_BUILD_VERSION`) equals the plist's value. The first build after it needs a clean of the macOS target.
-    What would confirm the crash: open Darkroom.app on macOS 12 or 13.0, "Symbol not found" from dyld.
-  - **Needs:** with DAP-16 (same script lines)
-
-- [ ] **DAP-16: A binary that cannot report its version ends both macOS scripts with no message.** *bug, wrong behavior*
-  - **Where:** crates/darkroom-app/packaging/macos/bundle.sh:60-67; crates/darkroom-app/packaging/macos/install.sh:50-57; crates/darkroom-app/packaging/linux/flatpak.sh:130-133
-  - **Defect:** under `set -euo pipefail` a failed pipeline fails the assignment and ends the script, stderr sent to /dev/null, so the `else` warning is reached only by a binary that runs and prints nothing. flatpak.sh has `|| true` and ships a bundle that does not run with a warning.
-  - **Who meets it:** a person who bundles or installs a binary that does not start, as one dyld refuses
-  - **Target:** one rule: a bundle that does not run is no result, an install over a binary the person can rebuild is. bundle.sh and flatpak.sh drop `2>/dev/null` and end with `error: the bundled binary does not run` and status 1 on a failure or an empty version; install.sh takes `|| true` and keeps its warning, with the binary's stderr shown.
-  - **Needs:** with DAP-9
-
-- [ ] **DAP-13: The Linux install.sh's own system-wide command installs into a home folder.** *bug, wrong behavior*
-  - **Where:** crates/darkroom-app/packaging/linux/install.sh:6
-  - **Defect:** `PREFIX=.. sudo cmd` sets it for sudo, whose default `env_reset` drops it ([sudoers](https://man7.org/linux/man-pages/man5/sudoers.5.html)); line 17 then takes `$HOME/.local/share`. macOS's install.sh:6 has the right order.
-  - **Who meets it:** any person who follows the script's header
-  - **Target:** `sudo PREFIX=/usr/local crates/darkroom-app/packaging/linux/install.sh`.
-
-- [ ] **DAP-14: The Linux launcher entry breaks when the checkout's path holds a space or a reserved character.** *bug, wrong behavior*
-  - **Where:** crates/darkroom-app/packaging/linux/install.sh:46-47
-  - **Defect:** line 46 pastes `$BIN` bare, and `&` or `|` change the sed program. One escape is not enough: a string value is unescaped before the quoting rule, so a literal backslash is four and a dollar `\\$`; `%` is `%%`, and the program's path may hold no `=` ([Exec key](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html)).
-  - **Who meets it:** a person whose checkout sits under such a path and has no `darkroom` on PATH
-  - **Target:** a bare `darkroom` stays as it is. For an absolute path:
-    ```sh
-    case "$BIN" in *=*) echo "error: a desktop entry cannot name a path with '=': $BIN" >&2; exit 1 ;; esac
-    # The quoting rule, then the string's own escape, then the field codes'.
-    EXEC=\"$(printf '%s' "$BIN" | sed -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')\"
-    EXEC="$EXEC" awk '/^Exec=darkroom /{print "Exec=" ENVIRON["EXEC"] " %f"; next} {print}' "$APP_ID.desktop" | install ..
-    ```
-    Checked by hand: `/a b/x` → `Exec="/a b/x" %f`; `/a$b` → `"/a\\$b"`; `/a\b` → `"/a\\\\b"`.
-
-- [ ] **DAP-15: The macOS install.sh ends by saying Finder opens are lost, which the app fixed.** *docs, wrong behavior*
-  - **Where:** crates/darkroom-app/packaging/macos/install.sh:82-85
-  - **Defect:** `platform::route_opened_documents` runs in every windowed start (darkroom/src/lib.rs), and open_files.rs installs `application:openURLs:`; Info.plist says nothing of a swallowed event.
-  - **Who meets it:** any person who runs the script
-  - **Target:** delete the comment and the three `echo`s.
-
-- [ ] **DAP-20: Build.rs's `git status` may write and lock the index it watches.** *io, cost*
-  - **Where:** crates/darkroom-app/build.rs:59
-  - **Defect:** git writes the index only when a refresh changed a cached stat, which an edit that leaves the file modified does not. git's manual names this very case and the flag ([background refresh](https://git-scm.com/docs/git-status#_background_refresh)).
-  - **Who meets it:** a build during a commit in another shell can make the commit fail on `index.lock`; a build after a file's time changed with its content the same reruns the script and relinks once
-  - **Target:** `git(&["--no-optional-locks", "status", "--porcelain"])`.
-
-- [ ] **XTE7: Four window tests open the checked-in sample by a relative path and pin its wire count.** *test*
-  - **Where:** crates/darkroom/src/gui/app/mod.rs:1481-1500, :1505-1545, :1736-1756, :1846-1950
-  - **Defect:** no assert reads anything only the sample has, except the name "Auto Stretch" and the counts.
-  - **Who meets it:** whoever edits the sample: tests about passes and wire geometry break; one doc already says 5 of 7 where the asserts say 11 and 13
-  - **Target:** no file at all: `app.adopt_document(OpenDocument::over(fixture.document))`, as session/tests.rs does. A helper in the test module, `fn chained(ui: &mut Ui) -> Chained`, `struct Chained { counted: CountedPasses, node: NodeId }`, builds a `DocumentFixture` from the editor library's `Brightness / Contrast` and three `Convert` nodes, wired a → b, b → c, a → d, and names b. The four nodes stand in a row 300 apart at zoom 1, in view at 1600×1000. Counts: 3 wires, 1 while b is hidden (a → d); the doc says so. The four openings and the search by name go. The zoom note at :1880 goes with the sample's zoom.
-
-- [ ] **XTE8: Two refusal asserts accept any error, and one would pass with the refusal gone.** *test*
-  - **Where:** crates/darkroom/src/core/io/document/resources/tests.rs:93-94; crates/scenarium/src/decl/value_domain/tests.rs:155-174
-  - **Defect:** the source is deleted at :79, so without the refusal the read of it fails. The hand-written RON is right today (all seven fields, `min:3,max:Some(3)` empty by `min < max`), and any rename makes it fail for another reason. The doc's "input with no domain stated" is stale: `domain` has no `serde(default)`, so such an input is refused, not "of no domain".
-  - **Who meets it:** latent: the gate would not see `BundleInPlainText` dropped
-  - **Target:** `matches!(save_bundling(&document, &library, &plain, &bundle), Err(DocumentSaveError::BundleInPlainText { path }) if path == plain)`, before the source is removed. In value_domain, one loop over a Float input spanning 0 to 1 and an Int input spanning 3 to 4, each serialized, its max replaced by its min (`max:Some(1.0)` → `max:Some(0.0)`, `max:Some(4)` → `max:Some(3)`), the text checked to differ, the original to round-trip and the edit to be refused with `SpanError::Empty`'s text in the message. The doc drops the no-domain half.
 
 ## Batch 12: Image nodes, codecs and vector ops
 

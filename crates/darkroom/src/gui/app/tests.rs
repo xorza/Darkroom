@@ -1,13 +1,16 @@
 use std::collections::BTreeSet;
 use std::mem;
 
-use scenarium::{Compound, DataType, GraphId, Interface, Node, NodeId};
+use glam::Vec2;
+use scenarium::{
+    Compound, DataType, Func, GraphId, InputPort, Interface, Node, NodeId, OutputPort,
+};
 
 use super::*;
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::graph_view::NodePlacement;
-use crate::core::document::internals::insert_compound;
+use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::saved_paths::SavedPaths;
@@ -454,6 +457,41 @@ impl palantir::App for CountedPasses {
     }
 }
 
+/// An app over four nodes in a row, all in view at zoom 1, wired a → b, b → c and a → d: 3 wires,
+/// of which hiding b leaves 1.
+struct Chained {
+    counted: CountedPasses,
+    /// b, a node with a wire on each side.
+    node: NodeId,
+}
+
+fn chained(ui: &mut Ui) -> Chained {
+    let mut app = App::offscreen(ui);
+    let library = app.runtime.library.cur();
+    let func = |name| library.by_name(name).expect("a func of the editor's");
+    let (brightness, convert) = (func("Brightness / Contrast"), func("Convert"));
+    let mut fixture = DocumentFixture::default();
+    let a = fixture.add(brightness);
+    let [b, c, d] = [(); 3].map(|()| fixture.add(convert));
+    for (idx, node) in [a, b, c, d].into_iter().enumerate() {
+        fixture = fixture.placed(node, Vec2::new(40.0 + 300.0 * idx as f32, 40.0));
+    }
+    let output = |func: &Func, node| OutputPort::new(node, func.outputs()[0].id);
+    let input = |node| InputPort::new(node, convert.inputs()[0].id);
+    fixture.wire(output(brightness, a), input(b));
+    fixture.wire(output(convert, b), input(c));
+    fixture.wire(output(brightness, a), input(d));
+    app.adopt_document(OpenDocument::over(fixture.document));
+    Chained {
+        counted: CountedPasses {
+            app,
+            passes: 0,
+            undo_after_pass: false,
+        },
+        node: b,
+    }
+}
+
 fn wires_anchored(app: &App) -> usize {
     use crate::gui::port_ref::PortRef;
 
@@ -489,17 +527,10 @@ fn a_cold_window_anchors_every_wire_in_its_first_frame() {
     let gpu = headless_test_gpu();
     let target = gpu.target("darkroom.test.cold", UVec2::new(1600, 1000));
     let mut host = OffscreenHost::builder(gpu.handles()).build();
-    let mut counted = CountedPasses {
-        app: App::offscreen(host.ui_mut()),
-        passes: 0,
-        undo_after_pass: false,
-    };
-    counted
-        .app
-        .open_document_at(PathBuf::from("sample/sample.darkroom"));
+    let Chained { mut counted, .. } = chained(host.ui_mut());
     host.frame(target.as_target(), &mut counted);
     assert_eq!(counted.passes, 2, "the warmup and the pass past it");
-    assert_eq!(wires_anchored(&counted.app), 13);
+    assert_eq!(wires_anchored(&counted.app), 3);
 }
 
 /// The input stage acts on a frame's input once, over the frame's two passes: a click on a
@@ -510,35 +541,12 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
     use glam::{UVec2, Vec2};
     use palantir::{Harness, Locator, PointerButton};
 
-    use crate::core::document::viewport::Viewport;
     use crate::gui::pane::graph_ui::{canvas, wid};
 
-    const NODE: &str = "Auto Stretch";
-
     let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let mut counted = CountedPasses {
-        app: App::offscreen(ui.ui_mut()),
-        passes: 0,
-        undo_after_pass: false,
-    };
-    counted
-        .app
-        .open_document_at(PathBuf::from("sample/sample.darkroom"));
-    let document = counted.app.session.open.document_mut();
-    let node = document
-        .graphs
-        .main()
-        .iter()
-        .find(|node| node.name.as_deref() == Some(NODE))
-        .expect("the sample holds the node")
-        .node_id;
+    let Chained { mut counted, node } = chained(ui.ui_mut());
+    let document = counted.app.session.open.document();
     let moved_from = document.main_view.node_placements[&node].pos;
-    // The camera at zoom 1 with the node in view, whatever the sample was saved at, so a drag
-    // moves the node by the pixels it travels.
-    document.main_view.viewport = Viewport {
-        pan: Vec2::splat(200.0) - moved_from,
-        zoom: 1.0,
-    };
     ui.ui_mut().request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
@@ -745,14 +753,7 @@ fn a_framing_row_lands_in_its_clicks_second_pass() {
     use crate::gui::pane::graph_ui::pane_header;
 
     let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let mut counted = CountedPasses {
-        app: App::offscreen(ui.ui_mut()),
-        passes: 0,
-        undo_after_pass: false,
-    };
-    counted
-        .app
-        .open_document_at(PathBuf::from("sample/sample.darkroom"));
+    let Chained { mut counted, .. } = chained(ui.ui_mut());
     ui.ui_mut().request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
@@ -849,9 +850,9 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
 }
 
 /// An edit that lands after pass A, as a menu's Undo does, first records its node in pass B,
-/// which has no rects for it. That frame shows neither the node nor its wires, the other 5 of
-/// the sample's 7, and asks the next frame by itself, with no input and no change under the
-/// pointer. That frame shows the node and all 7 in one pass. An Undo from the keyboard lands
+/// which has no rects for it. That frame shows neither the node nor its wires, only the 1 of the 3
+/// that does not touch it, and asks the next frame by itself, with no input and no change under
+/// the pointer. That frame shows the node and all 3 in one pass. An Undo from the keyboard lands
 /// before pass A, so its own frame shows them all.
 #[test]
 fn a_node_and_its_wires_appear_together_after_an_undo() {
@@ -863,61 +864,33 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     use crate::gui::command::Command;
     use crate::gui::pane::graph_ui::wid;
 
-    const NODE: &str = "Auto Stretch";
-
     let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let mut counted = CountedPasses {
-        app: App::offscreen(ui.ui_mut()),
-        passes: 0,
-        undo_after_pass: false,
-    };
-    counted
-        .app
-        .open_document_at(PathBuf::from("sample/sample.darkroom"));
+    let Chained { mut counted, node } = chained(ui.ui_mut());
     ui.ui_mut().request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
-    assert_eq!(wires_anchored(&counted.app), 13);
-    // The node's body, which a hidden node does not list. By its id, as the sample's zoom draws
-    // its nodes at the title level, whose hidden words a widget's text still names; a delete
-    // and its undo keep the id.
-    let node_id = counted
-        .app
-        .session
-        .open
-        .document()
-        .graphs
-        .main()
-        .iter()
-        .find(|node| node.name.as_deref() == Some(NODE))
-        .expect("the sample holds the node")
-        .node_id;
-    let title = |ui: &Harness| {
+    assert_eq!(wires_anchored(&counted.app), 3);
+    // The node's body, which a hidden node does not list; a delete and its undo keep the id.
+    let body = |ui: &Harness| {
         ui.widgets(None)
             .into_iter()
-            .find(|widget| widget.id == wid::body(GraphId::Main, node_id))
+            .find(|widget| widget.id == wid::body(GraphId::Main, node))
     };
 
     let delete = |ui: &mut Harness, counted: &mut CountedPasses| {
-        let node = title(ui).expect("the node shows").id;
+        let shown = body(ui).expect("the node shows").id;
         // A second click in the span would open the title's rename editor, which takes the key.
         ui.advance_past_double_click();
-        ui.click(node);
+        ui.click(shown);
         ui.frame_app(counted);
         ui.key(Command::Delete.chord_keys());
         for _ in 0..2 {
             ui.frame_app(counted);
         }
-        assert!(title(ui).is_none(), "deleted");
+        assert!(body(ui).is_none(), "deleted");
         let document = counted.app.session.open.document();
-        assert!(
-            document
-                .graphs
-                .main()
-                .iter()
-                .all(|node| node.name.as_deref() != Some(NODE))
-        );
+        assert!(document.graphs.main().find(node).is_none());
     };
 
     delete(&mut ui, &mut counted);
@@ -926,21 +899,21 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     counted.passes = 0;
     let report = ui.frame_app(&mut counted);
     assert_eq!(counted.passes, 2);
-    assert!(title(&ui).is_none(), "laid out unseen");
-    assert_eq!(wires_anchored(&counted.app), 11, "the other wires");
+    assert!(body(&ui).is_none(), "laid out unseen");
+    assert_eq!(wires_anchored(&counted.app), 1, "the other wire");
     assert!(report.repaint_requested, "the edit asks the next frame");
     counted.passes = 0;
     let report = ui.frame_app(&mut counted);
     assert_eq!(counted.passes, 1);
-    assert!(title(&ui).is_some(), "the node shows");
-    assert_eq!(wires_anchored(&counted.app), 13, "with all its wires");
+    assert!(body(&ui).is_some(), "the node shows");
+    assert_eq!(wires_anchored(&counted.app), 3, "with all its wires");
     assert!(!report.repaint_requested, "settled");
 
     delete(&mut ui, &mut counted);
     ui.key(Command::Undo.chord_keys());
     ui.frame_app(&mut counted);
-    assert!(title(&ui).is_some(), "the chord's own frame shows it");
-    assert_eq!(wires_anchored(&counted.app), 13);
+    assert!(body(&ui).is_some(), "the chord's own frame shows it");
+    assert_eq!(wires_anchored(&counted.app), 3);
 
     // An edit no frame raised owes its pass too, as a command run between frames does.
     delete(&mut ui, &mut counted);
@@ -949,8 +922,8 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     counted.passes = 0;
     ui.frame_app(&mut counted);
     assert_eq!(counted.passes, 2, "the record and the relayout it owed");
-    assert!(title(&ui).is_some(), "the command's frame shows it");
-    assert_eq!(wires_anchored(&counted.app), 13);
+    assert!(body(&ui).is_some(), "the command's frame shows it");
+    assert_eq!(wires_anchored(&counted.app), 3);
 }
 
 /// File ▸ Pack Resources copies the file a Load Image node reads into the document's
