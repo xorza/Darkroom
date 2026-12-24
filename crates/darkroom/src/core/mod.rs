@@ -12,6 +12,7 @@ pub(crate) mod edit;
 pub(crate) mod io;
 pub(crate) mod open_document;
 pub(crate) mod preview_sink;
+pub(crate) mod recovery;
 pub(crate) mod runtime_host;
 pub(crate) mod runtime_library;
 pub(crate) mod shared_library;

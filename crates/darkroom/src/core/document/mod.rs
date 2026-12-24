@@ -47,13 +47,13 @@
 
 pub(crate) mod compound_side;
 pub(crate) mod error;
+pub(crate) mod free_name;
 pub(crate) mod graph_revision;
 pub(crate) mod graph_view;
 pub(crate) mod inspect_target;
 pub(crate) mod item_id;
 mod layout_file;
-pub(crate) mod load_report;
-pub(crate) mod pane_kind;
+pub(crate) mod reconciled;
 pub(crate) mod route;
 pub(crate) mod sync_state;
 pub(crate) mod tab_ref;
@@ -80,15 +80,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::error::DocumentValidationError;
+use crate::core::document::free_name::free_name;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport};
+use crate::core::document::reconciled::{DocumentRepair, ForeignPath, Reconciled};
 use crate::core::document::sync_state::{DefinitionDigest, UntouchedDigests};
 use crate::core::document::tab_ref::{TabHome, TabRef};
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::edit::free_name::free_name;
 use crate::core::preview_sink;
 
 /// The thing being edited: its graphs and ghost nodes, the editor's view of each, and the pane
@@ -563,7 +563,7 @@ impl Document {
     ///
     /// `manifest` is what the document's file says each func declared at the save; a document
     /// made in memory has an empty one.
-    pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> LoadReport {
+    pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> Reconciled {
         let untouched = self.untouched();
         let mut repairs: Vec<DocumentRepair> = self
             .graphs
@@ -625,11 +625,10 @@ impl Document {
                 });
             }
         });
-        LoadReport {
+        Reconciled {
             repairs,
             foreign_paths,
             unknown_types: self.graphs.unknown_types(library),
-            refused_entries: Vec::new(),
         }
     }
 

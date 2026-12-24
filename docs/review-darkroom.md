@@ -66,7 +66,6 @@ pub(crate) struct Document {
 pub(crate) const fn active(&self) -> GraphId;
 pub(crate) fn activate(&mut self, graph: GraphId);              // nothing where no tab holds `graph`
 fn settle_active(&mut self);                                    // else a visible graph tab's, else Main
-pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> Reconciled;
 pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // a viewer shows it, its tab the group's visible one
 pub(crate) fn has_live_preview(&self) -> bool;                  // any enabled preview node in the set
 pub(crate) fn for_each_path(&self, visit: impl FnMut(PathHolder, &str));
@@ -85,13 +84,8 @@ pub(crate) enum PathUse { Reads, Writes, Folder }
 pub(crate) fn of_type(data_type: DataType) -> Option<PathUse>;
 pub(crate) fn of_input(scope: Scope<'_>, graph: &Graph, port: InputPort) -> Option<PathUse>;
 
-// reconciled.rs, with DocumentRepair, ViewRepair and ForeignPath moved in
-#[derive(Debug, Default)]
-pub(crate) struct Reconciled {
-    pub(crate) repairs: Vec<DocumentRepair>,        // gains LayoutReset { error: DockError<TabRef> }, loses Eq
-    pub(crate) foreign_paths: Vec<ForeignPath>,
-    pub(crate) unknown_types: Vec<UnknownType>,
-}
+// reconciled.rs
+DocumentRepair::LayoutReset { error: DockError<TabRef> }        // so it loses Eq
 
 // read_document.rs, in place of layout_file.rs's `deserialize`; `Document` loses its `Deserialize`
 /// A document as a file gave it, before `reconcile`.
@@ -126,7 +120,6 @@ pub(crate) fn of_ghosts(ghosts: &GhostWiring) -> impl Iterator<Item = WireKey> +
   defaults, and no other code walks paths.
 - `PathUse`: the one answer to what an input does with its path. It resolves through the scope, so a
   func, an instance and a boundary node answer alike.
-- `Reconciled`: what the document repaired. It knows of no file.
 - `DefinitionDigest`: a share stands on its own, and asks nothing of the shares of the compounds it
   places. `own` always holds the definition's own id; `of(graphs, id)` is the only constructor.
 
@@ -157,9 +150,6 @@ struct OpenFile {
     canonical: PathBuf,                                         // `at.path` with its links resolved
 }
 
-// open_document/load_report.rs
-#[derive(Debug, Default)]
-pub(crate) struct LoadReport { pub(crate) reconciled: Reconciled, pub(crate) refused_entries: Vec<RefusedEntry> }
 ```
 
 - `MalformedIntent` keeps what no document could take: a nil id, a position that is not finite, a
@@ -504,28 +494,16 @@ serve_window: run_driven returns → Tasks::close → ServerEnd::WindowClosed �
 
 ```
 crates/darkroom/src/core/
-├─ document/     + free_name.rs (from edit/), path_holder.rs, path_use.rs, read_document.rs, reconciled.rs
-│                − load_report.rs, pane_kind.rs
-├─ open_document/ + load_report.rs
-├─ recovery/     from io/recovery/
+├─ document/     + path_holder.rs, path_use.rs, read_document.rs
 ├─ preview_func/ from preview_sink/, the func and its ids alone
 └─ worker_outbox/ from worker_bridge/report_mailbox.rs
 crates/darkroom/src/gui/
-├─ command/      + clip_commands.rs (from frame/), pane_kind.rs (from core/document/)
 ├─ format/       + type_label.rs (from node_ui/port_row/)
 └─ pane/graph_ui/pane_header/ { mod.rs, crumbs.rs, library_actions.rs, tests.rs } from pane_header.rs
 ```
 
-The order inside `core`, each tier importing only those before it, held by a test:
-
-```
-status_log, wake, worker_outbox
-preview_func, worker_bridge
-document, runtime_library
-edit, io
-clip, open_document, runtime_host, shared_library
-recovery
-```
+The order inside `core`, held by a test, takes `worker_outbox` beside `wake` and `preview_func` beside
+`worker_bridge`, in place of `preview_sink`.
 
 ## Decisions
 
@@ -617,8 +595,6 @@ named.
   Refused: cutting an action in half, which can leave a button held.
 - **A driven session keeps its last 64 shots.** Its answer carries the picture itself, so the file is a
   copy an agent may read again soon. Refused: all of them, in a folder that is RAM on some systems.
-- **`ModuleOrder` holds the order inside `core` too**, by a folder it is given. Refused: trust, under
-  which four modules came to import each other in a ring.
 
 ## Looked at and kept
 
@@ -646,22 +622,7 @@ gate and its `AGENTS.md` entry.
 ## Batch 5: paths, archives and the load
 
 Files: `core/document/`, `core/edit/bring_in.rs`, `core/io/document/`, `core/io/export.rs`,
-`core/open_document/`, `app/export_dialog.rs`, `crates/scenarium/src/graph/`, `crates/common`. After 5a.
-
-### 5a: moves, no change in behavior
-
-- [ ] `core/edit/free_name.rs` → `core/document/free_name.rs` (3 importers).
-- [ ] `core/io/recovery/` → `core/recovery/`.
-- [ ] `core/document/pane_kind.rs` → `gui/command/pane_kind.rs`;
-  `gui/frame/clip_commands.rs` → `gui/command/clip_commands.rs`.
-- [ ] `core/document/load_report.rs` splits into `core/document/reconciled.rs` and
-  `core/open_document/load_report.rs`; `Document::reconcile` returns `Reconciled`, `load` and `restored`
-  build the `LoadReport` whole, `publish::log_repairs` takes `&Reconciled`.
-- [ ] `ModuleOrder` in `common` takes `within: &'static str`, empty at the crate root; a second test holds
-  `core`'s order. Its `preview_func` and `worker_outbox` rows come with batch 9, under today's names
-  until then.
-
-### 5b
+`core/open_document/`, `app/export_dialog.rs`, `crates/scenarium/src/graph/`, `crates/common`.
 
 - [ ] **5.1** `core/document/mod.rs:752,764`, `core/io/export.rs:50,133`: a path default of an interface
   input is saved absolute, not bundled, and leaks into an export that says "It holds no path". Both walks
@@ -1007,3 +968,5 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **4.2** the locator needed no check: a point past an `f32` is on no canvas and reads as off screen
   already, which a test now holds.
 - **4.5** `ParamError` writes its own `Display`, as `CliError` beside it does, so the crate takes no `thiserror`.
+- **5a** the round trips of `open_document` moved to `tests/round_trip.rs`, as the order reads a `tests`
+  folder as test code; `clip_commands` is private to `gui/command`.

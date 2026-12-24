@@ -1,3 +1,5 @@
+mod round_trip;
+
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -12,7 +14,7 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
-use crate::core::document::load_report::{DocumentRepair, ForeignPath};
+use crate::core::document::reconciled::{DocumentRepair, ForeignPath};
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
@@ -223,7 +225,7 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
 
     let loaded = OpenDocument::load(path, &changed).unwrap();
     assert_eq!(
-        loaded.report.repairs,
+        loaded.report.reconciled.repairs,
         [
             DocumentRepair::Graph {
                 graph: GraphId::Main,
@@ -312,7 +314,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
 
     let mut loaded = OpenDocument::load(first, &lacking).unwrap();
     assert_eq!(
-        loaded.report.repairs,
+        loaded.report.reconciled.repairs,
         [DocumentRepair::Graph {
             graph: GraphId::Main,
             repair: Repair::GhostedNode {
@@ -375,7 +377,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
 
     let reattached = OpenDocument::load(ghosted, &chain.library()).unwrap();
     assert_eq!(
-        reattached.report.repairs,
+        reattached.report.reconciled.repairs,
         [
             DocumentRepair::Graph {
                 graph: GraphId::Main,
@@ -798,9 +800,12 @@ fn wiring_the_library_refuses_is_removed_at_load() {
                 graph: GraphId::Main,
                 repair,
             },
-        ] = &*loaded.report.repairs
+        ] = &*loaded.report.reconciled.repairs
         else {
-            panic!("one graph repair, got {:?}", loaded.report.repairs);
+            panic!(
+                "one graph repair, got {:?}",
+                loaded.report.reconciled.repairs
+            );
         };
         repair.clone()
     };
@@ -880,7 +885,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
     assert!(inside.report.is_empty(), "{:?}", inside.report);
     let outside = load(1.7);
     assert_eq!(
-        outside.report.repairs,
+        outside.report.reconciled.repairs,
         [DocumentRepair::Graph {
             graph: GraphId::Main,
             repair: Repair::GhostedBinding {
@@ -978,8 +983,8 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
         1,
         "one is absolute here and the other is not"
     );
-    assert_eq!(loaded.report.foreign_paths, foreign);
-    assert!(loaded.report.repairs.is_empty());
+    assert_eq!(loaded.report.reconciled.foreign_paths, foreign);
+    assert!(loaded.report.reconciled.repairs.is_empty());
     assert!(!loaded.open.dirty);
     assert_eq!(
         loaded.report.to_string(),
@@ -1024,6 +1029,7 @@ fn a_loop_between_two_compounds_opens_with_one_recursive_ghost_node_every_time()
     let first = OpenDocument::load(path.clone(), &Library::default()).unwrap();
     let ghosted: Vec<(GraphId, NodeId, DetachReason)> = first
         .report
+        .reconciled
         .repairs
         .iter()
         .filter_map(|repair| match repair {
@@ -1034,10 +1040,13 @@ fn a_loop_between_two_compounds_opens_with_one_recursive_ghost_node_every_time()
             _ => None,
         })
         .collect();
-    assert_eq!(ghosted.len(), 1, "{:?}", first.report.repairs);
+    assert_eq!(ghosted.len(), 1, "{:?}", first.report.reconciled.repairs);
     assert_eq!(ghosted[0].2, DetachReason::Recursive);
     let second = OpenDocument::load(path, &Library::default()).unwrap();
-    assert_eq!(second.report.repairs, first.report.repairs);
+    assert_eq!(
+        second.report.reconciled.repairs,
+        first.report.reconciled.repairs
+    );
     assert_eq!(second.open.document(), first.open.document());
 }
 
@@ -1095,11 +1104,11 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         }],
     };
     assert_eq!(
-        loaded.report.unknown_types,
+        loaded.report.reconciled.unknown_types,
         [named(unknown, port), named(unknown_enum, choice)]
     );
     assert_eq!(loaded.open.document(), &document, "kept as written");
-    assert!(loaded.report.repairs.is_empty());
+    assert!(loaded.report.reconciled.repairs.is_empty());
     assert!(!loaded.open.dirty, "a type kept as written is no change");
 
     let ghost = NodeId::from_u128(9);
@@ -1121,7 +1130,7 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
     .unwrap();
     let loaded = OpenDocument::load(path, &Library::default()).unwrap();
     assert_eq!(
-        loaded.report.repairs,
+        loaded.report.reconciled.repairs,
         [DocumentRepair::Graph {
             graph: GraphId::Compound(id),
             repair: Repair::GhostedNode {
@@ -1131,7 +1140,7 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         }]
     );
     assert_eq!(
-        loaded.report.repairs[0].to_string(),
+        loaded.report.reconciled.repairs[0].to_string(),
         format!(
             "in compound {id:?}, kept {ghost:?} as a ghost node: the library holds no func under \
              its id"

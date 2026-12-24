@@ -2,7 +2,7 @@
 
 use palantir::Ui;
 
-use crate::core::io::recovery::LeftBehind;
+use crate::core::recovery::LeftBehind;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
 use crate::gui::theme::Theme;
 

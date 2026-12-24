@@ -14,10 +14,10 @@ use scenarium::{CacheMode, GraphId, Keep, NodeId, TriggerPort};
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;

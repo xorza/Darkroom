@@ -22,7 +22,7 @@ use scenarium::{
     ValueDomain,
 };
 
-use crate::core::edit::free_name::free_name;
+use crate::core::document::free_name::free_name;
 
 /// Which list of an interface a port is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

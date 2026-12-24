@@ -28,8 +28,8 @@ use scenarium::Library;
 
 use crate::core::io::document;
 use crate::core::io::document::error::DocumentSaveError;
-use crate::core::io::recovery::recovery_copy::RecoveryCopy;
 use crate::core::open_document::{OpenDocument, RecoveryFile};
+use crate::core::recovery::recovery_copy::RecoveryCopy;
 
 /// The least time between two writes, and so the longest an edit waits.
 const INTERVAL: Duration = Duration::from_secs(30);
@@ -292,8 +292,8 @@ pub(crate) mod internals {
     use common::internals;
     use scenarium::Library;
 
-    use crate::core::io::recovery::{OpenedRecovery, Recovery};
     use crate::core::open_document::OpenDocument;
+    use crate::core::recovery::{OpenedRecovery, Recovery};
 
     impl Recovery {
         pub(crate) const fn holds_restored(&self) -> bool {

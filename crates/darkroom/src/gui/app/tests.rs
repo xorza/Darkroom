@@ -16,7 +16,7 @@ use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::recovery::internals::leave_behind;
+use crate::core::recovery::internals::leave_behind;
 use crate::gui::app::confirm_dialog::part_wid;
 use crate::gui::dialogs::{DialogAnswer, DialogFallback};
 

@@ -14,12 +14,13 @@
 //!   the next success of the document family, such as a save, clears the line. Refused: a list in
 //!   the editor, as new UI to design and build.
 
+pub(crate) mod load_report;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
-use crate::core::document::load_report::LoadReport;
 use crate::core::document::touched::Touched;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
@@ -32,6 +33,7 @@ use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport};
+use crate::core::open_document::load_report::LoadReport;
 use crate::core::status_log::{StatusFamily, StatusLog};
 use common::ErrorChain;
 use scenarium::{GraphId, Library, Manifest};
@@ -364,12 +366,14 @@ impl OpenDocument {
             refused,
             stamp,
         } = document::load(&path)?;
-        let mut report = document.reconcile(library, &manifest);
-        report.refused_entries = refused;
+        let report = LoadReport {
+            reconciled: document.reconcile(library, &manifest),
+            refused_entries: refused,
+        };
         let open = Self {
             document,
             on_disk: Some(OnDisk { path, stamp }),
-            dirty: !report.repairs.is_empty(),
+            dirty: !report.reconciled.repairs.is_empty(),
             ..Self::default()
         };
         Ok(Loaded { open, report })
@@ -383,7 +387,10 @@ impl OpenDocument {
             manifest,
             mut document,
         } = recovered;
-        let report = document.reconcile(library, &manifest);
+        let report = LoadReport {
+            reconciled: document.reconcile(library, &manifest),
+            refused_entries: Vec::new(),
+        };
         let open = Self {
             document,
             on_disk,
@@ -616,7 +623,5 @@ pub(crate) mod internals {
     }
 }
 
-#[cfg(test)]
-mod round_trip_tests;
 #[cfg(test)]
 mod tests;

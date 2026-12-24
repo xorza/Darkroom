@@ -6,7 +6,7 @@ use scenarium::{EventPort, Interface, OutputPort, PortId};
 use super::*;
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::document::load_report::ViewRepair;
+use crate::core::document::reconciled::ViewRepair;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;

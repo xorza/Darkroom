@@ -1,10 +1,9 @@
-//! [`LoadReport`]: what a load changed to make a decoded document consistent with itself and
-//! the library.
+//! [`Reconciled`]: what [`Document::reconcile`](crate::core::document::Document::reconcile) changed to
+//! make a document consistent with itself and the library.
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-use common::ErrorChain;
 use scenarium::{
     CompoundId, GraphId, InstancePath, NodeAddr, NodeId, ProgramId, Repair, UnknownType,
 };
@@ -13,21 +12,16 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieId;
 use crate::core::document::wire_key::WireKey;
-use crate::core::io::document::resources::RefusedEntry;
-use crate::core::status_log::{StatusFamily, StatusLog};
 
-/// Every change a load made, in the order it made them, and what it kept but could not read here.
+/// Every change, in the order it was made, and what the document kept but could not read here.
 /// Empty for a document that was already consistent.
 #[derive(Debug, Default)]
-pub(crate) struct LoadReport {
+pub(crate) struct Reconciled {
     pub(crate) repairs: Vec<DocumentRepair>,
     pub(crate) foreign_paths: Vec<ForeignPath>,
     /// Each type an interface names that this build's library does not register, kept as
     /// written. Not a change, so it leaves the document clean.
     pub(crate) unknown_types: Vec<UnknownType>,
-    /// Each archive resource the document names that was not unpacked; its paths
-    /// name the place it would have.
-    pub(crate) refused_entries: Vec<RefusedEntry>,
 }
 
 /// A [`scenarium::PathForm::Foreign`] path, which a load and a save keep byte for byte. Not a
@@ -90,82 +84,9 @@ pub(crate) enum ViewRepair {
     SelectionDropped { item: ItemId },
 }
 
-impl LoadReport {
+impl Reconciled {
     pub(crate) const fn is_empty(&self) -> bool {
-        self.repairs.is_empty()
-            && self.foreign_paths.is_empty()
-            && self.unknown_types.is_empty()
-            && self.refused_entries.is_empty()
-    }
-
-    /// Log each change and each foreign path, and put one status line saying how many there
-    /// were. The next save clears it, as a save accepts the changes.
-    pub(crate) fn report(&self, status: &mut StatusLog) {
-        if self.is_empty() {
-            return;
-        }
-        for repair in &self.repairs {
-            tracing::warn!(target: "darkroom::load", "{repair}");
-        }
-        for ForeignPath { node, path } in &self.foreign_paths {
-            tracing::warn!(
-                target: "darkroom::load",
-                "{node:?} names {path:?}, a path this system cannot read as written, kept as it is"
-            );
-        }
-        for UnknownType { data_type, ports } in &self.unknown_types {
-            tracing::warn!(
-                target: "darkroom::load",
-                "{data_type:?} is no type this build registers, kept as it is on {ports:?}"
-            );
-        }
-        for refused in &self.refused_entries {
-            tracing::warn!(target: "darkroom::load", "{}", ErrorChain::new(refused));
-        }
-        status.warn(StatusFamily::Document, self.to_string());
-    }
-}
-
-/// The status line of a load with something to report: how many changes it made, unreadable
-/// paths it kept, and unregistered types it names.
-impl Display for LoadReport {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let ghosts = self.repairs.iter().filter(|repair| repair.ghosts()).count();
-        let parts = [
-            (
-                self.repairs.len() - ghosts,
-                "the load made ",
-                " repair(s) to the document; save to keep them",
-            ),
-            (
-                ghosts,
-                "the load kept ",
-                " node(s), wire(s) or value(s) as ghosts",
-            ),
-            (
-                self.foreign_paths.len(),
-                "the document names ",
-                " path(s) this system cannot read as written",
-            ),
-            (
-                self.unknown_types.len(),
-                "the document names ",
-                " type(s) this build does not register",
-            ),
-            (
-                self.refused_entries.len(),
-                "the archive holds ",
-                " resource(s) that were not unpacked",
-            ),
-        ];
-        let mut separator = "";
-        for (count, before, after) in parts {
-            if count > 0 {
-                write!(f, "{separator}{before}{count}{after}")?;
-                separator = "; ";
-            }
-        }
-        Ok(())
+        self.repairs.is_empty() && self.foreign_paths.is_empty() && self.unknown_types.is_empty()
     }
 }
 
@@ -297,76 +218,5 @@ impl Display for ViewRepair {
                 )
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use scenarium::{
-        CompoundId, CustomTypeId, DataType, DetachReason, GraphId, InterfacePort, NodeAddr, NodeId,
-        PortId, PortList, Repair, UnknownType,
-    };
-
-    use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport};
-
-    #[test]
-    fn the_status_line_names_each_kind() {
-        let repairs = vec![DocumentRepair::ActiveReset {
-            graph: GraphId::Main,
-        }];
-        let foreign_paths: Vec<ForeignPath> = ["/a", "/b"]
-            .map(|path| ForeignPath {
-                node: NodeAddr::new(GraphId::Main, NodeId::unique()),
-                path: path.to_string(),
-            })
-            .into();
-        let unknown_types = vec![UnknownType {
-            data_type: DataType::Custom(CustomTypeId::from_u128(1)),
-            ports: vec![InterfacePort {
-                compound: CompoundId::from_u128(1),
-                list: PortList::Inputs,
-                port: PortId::new(1),
-            }],
-        }];
-        assert!(LoadReport::default().is_empty());
-        let report = |repairs: &[DocumentRepair], paths: &[ForeignPath], types: &[UnknownType]| {
-            let report = LoadReport {
-                repairs: repairs.to_vec(),
-                foreign_paths: paths.to_vec(),
-                unknown_types: types.to_vec(),
-                refused_entries: Vec::new(),
-            };
-            assert!(!report.is_empty());
-            report.to_string()
-        };
-        assert_eq!(
-            report(&repairs, &[], &[]),
-            "the load made 1 repair(s) to the document; save to keep them"
-        );
-        assert_eq!(
-            report(&[], &foreign_paths, &[]),
-            "the document names 2 path(s) this system cannot read as written"
-        );
-        assert_eq!(
-            report(&[], &[], &unknown_types),
-            "the document names 1 type(s) this build does not register"
-        );
-        let ghost = DocumentRepair::Graph {
-            graph: GraphId::Main,
-            repair: Repair::GhostedNode {
-                node_id: NodeId::unique(),
-                reason: DetachReason::TooLarge,
-            },
-        };
-        assert_eq!(
-            report(&[ghost.clone(), ghost], &[], &[]),
-            "the load kept 2 node(s), wire(s) or value(s) as ghosts"
-        );
-        assert_eq!(
-            report(&repairs, &foreign_paths, &unknown_types),
-            "the load made 1 repair(s) to the document; save to keep them; the document names 2 \
-             path(s) this system cannot read as written; the document names 1 type(s) this build \
-             does not register"
-        );
     }
 }

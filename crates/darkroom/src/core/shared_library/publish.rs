@@ -30,7 +30,7 @@ use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
-use crate::core::document::load_report::LoadReport;
+use crate::core::document::reconciled::Reconciled;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
@@ -208,8 +208,8 @@ fn definition(document: &Document, id: CompoundId) -> CompoundRef<'_> {
         .expect("a placed compound is held")
 }
 
-fn log_repairs(report: &LoadReport) {
-    for repair in &report.repairs {
+fn log_repairs(reconciled: &Reconciled) {
+    for repair in &reconciled.repairs {
         tracing::info!(target: "darkroom::library", "publishing: {repair}");
     }
 }

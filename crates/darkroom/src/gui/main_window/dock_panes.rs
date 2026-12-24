@@ -17,11 +17,11 @@ use scenarium::{CompoundId, GraphId, Library};
 
 use crate::core::document::Document;
 use crate::core::document::inspect_target::InspectTarget;
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::io::preferences::Preferences;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::stage::Stage;

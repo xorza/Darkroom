@@ -11,7 +11,7 @@
 
 use palantir::{Configure, MenuItem, MenuSeparator, Ui};
 
-use crate::core::document::pane_kind::PaneKind;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command};
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;

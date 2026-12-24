@@ -15,7 +15,6 @@ use tracing::subscriber;
 
 use lens::{DisplayStretch, MlModelPaths};
 
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::io::document as io_document;
 use crate::core::io::document::Replace;
 use crate::core::io::document::saved_paths::SavedPaths;
@@ -31,6 +30,7 @@ use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
 use crate::gui::command::Command;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::dialogs::DialogAnswer;
 use crate::gui::main_window::MainWindow;
 use crate::gui::state::preview_store::{PreviewMessage, StoredContent};

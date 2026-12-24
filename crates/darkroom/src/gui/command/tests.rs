@@ -8,11 +8,11 @@ use scenarium::{
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::app::session::internals::SessionHarness;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command, Scope};
 use crate::gui::frame::app_command::{AppCommand, FileCommand};
 use crate::gui::frame::app_ctx::AppCtx;

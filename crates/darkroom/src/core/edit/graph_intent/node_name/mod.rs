@@ -2,7 +2,7 @@
 
 use scenarium::{Graph as CoreGraph, Scope};
 
-use crate::core::edit::free_name::free_name;
+use crate::core::document::free_name::free_name;
 
 /// [`free_name`] among the titles `graph`'s nodes read in `scope`. A node with no name of its own
 /// reads its declaration's and takes no number.

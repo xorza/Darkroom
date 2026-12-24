@@ -189,7 +189,7 @@ fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
 }
 
 /// The whole text of `file`, the one at `path`, within the document limit.
-pub(super) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
+pub(in crate::core) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
     // One byte past the limit tells a file over it from one at it, without trusting a size the
     // file system reported before the read.
     let mut bytes = Vec::new();
@@ -209,7 +209,7 @@ pub(super) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoad
 }
 
 /// What `text`, read from `path`, holds.
-pub(super) fn decode_text<T: DeserializeOwned>(
+pub(in crate::core) fn decode_text<T: DeserializeOwned>(
     text: &[u8],
     path: &Path,
 ) -> Result<T, DocumentLoadError> {
@@ -222,7 +222,7 @@ pub(super) fn decode_text<T: DeserializeOwned>(
 }
 
 /// `value` as the text a file at `path` holds, within the document limit.
-pub(super) fn encode_text(
+pub(in crate::core) fn encode_text(
     value: &impl Serialize,
     path: &Path,
 ) -> Result<Vec<u8>, DocumentSaveError> {

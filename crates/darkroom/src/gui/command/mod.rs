@@ -20,7 +20,9 @@
 //! - **Add Node is Shift+A**, Blender's. Refused: Tab, Houdini's and Nuke's, which palantir
 //!   classes as focus travel.
 
+mod clip_commands;
 pub(crate) mod menu;
+pub(crate) mod pane_kind;
 
 use std::collections::BTreeSet;
 
@@ -29,7 +31,6 @@ use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, Ui};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId};
 
 use crate::core::document::item_id::ItemId;
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::collapse;
 use crate::core::edit::compound_intent::CompoundIntent;
@@ -40,8 +41,8 @@ use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
 use crate::core::io::document::file_job::JobKind;
 use crate::core::io::preferences::run_mode::RunMode;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
-use crate::gui::frame::clip_commands;
 use crate::gui::frame::framing::{Framing, ZoomStep};
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::requests::Requests;

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::error::GraphViewValidationError;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::load_report::ViewRepair;
+use crate::core::document::reconciled::ViewRepair;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
