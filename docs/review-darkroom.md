@@ -437,7 +437,6 @@ crates/darkroom/src/core/
 └─ worker_outbox/ from worker_bridge/report_mailbox.rs
 crates/darkroom/src/gui/
 ├─ format/       + type_label.rs (from node_ui/port_row/)
-└─ pane/graph_ui/pane_header/ { mod.rs, crumbs.rs, library_actions.rs, tests.rs } from pane_header.rs
 ```
 
 The order inside `core`, held by a test, takes `worker_outbox` beside `wake` and `preview_func` beside
@@ -545,12 +544,6 @@ gate and its `AGENTS.md` entry.
 
 Files: `core/document/sync_state.rs`, `core/shared_library/`, `core/edit/{bring_in.rs,compound_intent/}`,
 `app/mod.rs`, `graph_ui/pane_header/`, `sample/sample.darkroom`. After 1.8 and 7.1.
-
-### 8a: moves, no change in behavior
-
-- [ ] `graph_ui/pane_header.rs` → `pane_header/{mod,crumbs,library_actions,tests}.rs`.
-
-### 8b
 
 - [ ] **8.1** `sync_state.rs` `SyncState::of`: the open issue of `docs/ISSUES.md`. A follower whose placed
   compound has no share of its own reads changed here and stops following, with no word.
