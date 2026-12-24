@@ -1,8 +1,9 @@
-//! [`BackgroundFit`]: the background between two frames, as a quadratic over the pixels they share.
+//! [`BackgroundFit`]: the background between two frames, as a quadratic over the pixels they share,
+//! or as a plane where a quadratic would extrapolate.
 
 use std::array;
 
-use common::USize2;
+use common::{USize2, USizeRect2};
 use nalgebra::DMatrix;
 
 use crate::math::lstsq::Lstsq;
@@ -27,9 +28,11 @@ const MIN_TILE_SPAN: usize = 4;
 const CLIP_PASSES: usize = 2;
 
 const TERMS: usize = 6;
+/// The terms of a plane, the first of a quadratic's.
+const PLANE_TERMS: usize = 3;
 
-/// Fits a quadratic to the differences of two frames' samples, and holds what the fits of one
-/// worker reuse. Six terms follow any gradient a sky has over one field and no nebula.
+/// Fits a quadratic, or a plane, to the differences of two frames' samples, and holds what the fits
+/// of one worker reuse. Six terms follow any gradient a sky has over one field and no nebula.
 #[derive(Debug, Default)]
 pub(crate) struct BackgroundFit {
     sums: Vec<TileSum>,
@@ -53,9 +56,20 @@ struct TileSum {
 struct Tile {
     terms: [f64; TERMS],
     median: f64,
-    /// `√count`: the inverse of the median's scatter, but for the samples' own noise.
-    weight: f64,
+    count: f64,
     kept: bool,
+}
+
+impl Tile {
+    /// The terms of a quadratic at `(u, v)`.
+    fn terms_at(u: f64, v: f64) -> [f64; TERMS] {
+        [1.0, u, v, u * u, u * v, v * v]
+    }
+
+    /// The inverse of the median's scatter, but for the samples' own noise.
+    fn weight(&self) -> f64 {
+        self.count.sqrt()
+    }
 }
 
 impl BackgroundFit {
@@ -70,14 +84,16 @@ impl BackgroundFit {
 
     /// The coefficients of `1, u, v, u², uv, v²` that lie closest to `differences`, a value at each
     /// of the pixels `idxs` of a `size` frame, `u` and `v` a pixel's centre in its width and height
-    /// from −0.5 to 0.5; `None` where too few tiles hold samples.
+    /// from −0.5 to 0.5, the last three 0 where a quadratic would extrapolate over `read`, the
+    /// pixels the frame itself has; `None` where too few tiles hold samples.
     ///
     /// Each tile gives its median, which its stars do not move, weighed by its count.
-    pub(super) fn quadratic(
+    pub(super) fn fit(
         &mut self,
         size: USize2,
         idxs: &[usize],
         differences: impl Iterator<Item = f32>,
+        read: USizeRect2,
     ) -> Option<[f32; TERMS]> {
         let grid = TileGrid::of(size);
         if grid.count() < MIN_TILES {
@@ -88,11 +104,18 @@ impl BackgroundFit {
         if self.tiles.len() < MIN_TILES || !self.spans(grid) {
             return None;
         }
-        let mut terms = self.solve()?;
+        let order = if self.quadratic_holds(size, read) {
+            TERMS
+        } else {
+            PLANE_TERMS
+        };
+        let mut terms = self.solve(order)?;
         for _ in 0..CLIP_PASSES {
             self.clip(&terms);
             // Tiles that fit but for rounding may leave too few in the clip to say more.
-            let Some(clipped) = self.solve() else { break };
+            let Some(clipped) = self.solve(order) else {
+                break;
+            };
             terms = clipped;
         }
         Some(terms.map(|term| term as f32))
@@ -160,9 +183,9 @@ impl BackgroundFit {
                 |sum: usize, extent: usize| (sum as f64 / count + 0.5) / extent as f64 - 0.5;
             let (u, v) = (across(sum.x, size.width), across(sum.y, size.height));
             tiles.push(Tile {
-                terms: [1.0, u, v, u * u, u * v, v * v],
+                terms: Tile::terms_at(u, v),
                 median: f64::from(statistics::median_mut(samples)),
-                weight: count.sqrt(),
+                count,
                 kept: true,
             });
         }
@@ -180,21 +203,67 @@ impl BackgroundFit {
         cols >= MIN_TILE_SPAN && rows >= MIN_TILE_SPAN
     }
 
-    fn solve(&self) -> Option<[f64; TERMS]> {
+    /// Whether a quadratic fitted to every measured tile is known over all of `read` to a tile's
+    /// median: its variance, largest at a corner of `read`, is at most that of the median of a tile
+    /// of the middle count. Judged before any tile is clipped, so that where the frames lie decides
+    /// the order and not their noise.
+    ///
+    /// Two frames that share a strip say little of the curvature across it, and a quadratic goes on
+    /// growing past its edge: at 30 % shared its error at the far side is 0.4σ of a frame's pixel,
+    /// a plane's 0.04σ.
+    fn quadratic_holds(&mut self, size: USize2, read: USizeRect2) -> bool {
+        debug_assert!(read.area() > 0, "a frame that shares pixels has some");
+        self.residuals.clear();
+        self.residuals
+            .extend(self.tiles.iter().map(|tile| tile.count));
+        let tile_count = statistics::median_mut(&mut self.residuals);
+        let design = Lstsq::new(self.design(TERMS));
+        let across = |at: usize, extent: usize| (at as f64 + 0.5) / extent as f64 - 0.5;
+        let (us, vs) = (
+            [read.min.x, read.max.x - 1].map(|x| across(x, size.width)),
+            [read.min.y, read.max.y - 1].map(|y| across(y, size.height)),
+        );
+        us.into_iter()
+            .flat_map(|u| vs.map(|v| (u, v)))
+            .all(|(u, v)| {
+                design
+                    .leverage(&Tile::terms_at(u, v))
+                    .is_some_and(|leverage| leverage * tile_count <= 1.0)
+            })
+    }
+
+    /// The first `order` terms of each kept tile, weighed.
+    fn design(&self, order: usize) -> DMatrix<f64> {
         let kept: Vec<&Tile> = self.tiles.iter().filter(|tile| tile.kept).collect();
-        let design = DMatrix::from_fn(kept.len(), TERMS, |row, term| {
-            kept[row].weight * kept[row].terms[term]
-        });
-        let medians = DMatrix::from_fn(kept.len(), 1, |row, _| kept[row].weight * kept[row].median);
-        let solution = Lstsq::new(design).solve(&medians)?;
-        Some(array::from_fn(|term| solution[(term, 0)]))
+        DMatrix::from_fn(kept.len(), order, |row, term| {
+            kept[row].weight() * kept[row].terms[term]
+        })
+    }
+
+    /// The polynomial of the first `order` terms closest to the kept tiles, the rest 0.
+    fn solve(&self, order: usize) -> Option<[f64; TERMS]> {
+        let medians: Vec<f64> = self
+            .tiles
+            .iter()
+            .filter(|tile| tile.kept)
+            .map(|tile| tile.weight() * tile.median)
+            .collect();
+        let solution =
+            Lstsq::new(self.design(order)).solve(&DMatrix::from_vec(medians.len(), 1, medians))?;
+        Some(array::from_fn(|term| {
+            if term < order {
+                solution[(term, 0)]
+            } else {
+                0.0
+            }
+        }))
     }
 
     /// Keep the tiles whose weighed residual from `terms` is within the clip of their spread.
     fn clip(&mut self, terms: &[f64; TERMS]) {
         let residual = |tile: &Tile| {
             let fitted: f64 = terms.iter().zip(&tile.terms).map(|(a, b)| a * b).sum();
-            tile.weight * (tile.median - fitted)
+            tile.weight() * (tile.median - fitted)
         };
         self.residuals.clear();
         self.residuals.extend(self.tiles.iter().map(residual));
@@ -236,16 +305,28 @@ impl TileGrid {
 
 #[cfg(test)]
 mod tests {
-    use common::USize2;
+    use common::{USize2, USizeRect2};
+    use glam::USizeVec2;
 
     use crate::combine::normalization::background_fit::{BackgroundFit, TERMS};
     use crate::internals::assertions::assert_close;
 
-    /// The fit of `level`, a function of `u` and `v`, at the pixels of a `size` frame `keep` keeps.
+    /// The fit of `level`, a function of `u` and `v`, at the pixels of a `size` frame `keep` keeps,
+    /// read over the whole frame.
     fn fit(
         size: USize2,
         keep: impl Fn(usize, usize) -> bool,
         level: impl Fn(f64, f64) -> f64,
+    ) -> Option<[f32; TERMS]> {
+        fit_read_to(size, keep, level, size.width)
+    }
+
+    /// As [`fit`], read over the first `cols` columns.
+    fn fit_read_to(
+        size: USize2,
+        keep: impl Fn(usize, usize) -> bool,
+        level: impl Fn(f64, f64) -> f64,
+        cols: usize,
     ) -> Option<[f32; TERMS]> {
         let idxs: Vec<usize> = (0..size.pixel_count())
             .filter(|idx| keep(idx % size.width, idx / size.width))
@@ -257,7 +338,8 @@ mod tests {
                 across(idx / size.width, size.height),
             ) as f32
         });
-        BackgroundFit::default().quadratic(size, &idxs, differences)
+        let read = USizeRect2::new(USizeVec2::ZERO, USizeVec2::new(cols, size.height));
+        BackgroundFit::default().fit(size, &idxs, differences, read)
     }
 
     const SIZE: USize2 = USize2::new(512, 384);
@@ -294,6 +376,24 @@ mod tests {
         for (term, expected) in curved.unwrap().into_iter().zip(expected) {
             assert_close!(term, expected, 0.0036 * 2.0);
         }
+    }
+
+    /// A strip of 6 × 10 tiles, a quarter of the frame's width, holds a curvature of 0.2 where it is
+    /// read alone. Read over the whole frame, three widths past the strip, a quadratic would be a
+    /// guess, and the fit is a plane.
+    ///
+    /// Alone, a median over a 64 px tile stands `64²/12/1536²` = 1.4e-4 above the parabola at its
+    /// middle, all tiles alike, which the level takes: the curvature is the tiles' own.
+    #[test]
+    fn a_fit_read_past_its_samples_is_a_plane() {
+        let size = USize2::new(1536, 640);
+        let level = |u: f64, _: f64| 0.25 + 0.1 * u + 0.2 * u * u;
+        let shared = |x: usize, _: usize| x < 384;
+        let wide = fit_read_to(size, shared, level, size.width).unwrap();
+        assert_eq!(wide[3..], [0.0; 3]);
+        assert!(wide[1] != 0.0);
+        let own = fit_read_to(size, shared, level, 384).unwrap();
+        assert_close!(own[3], 0.2, 1e-4);
     }
 
     /// A fit asks for 24 tiles of 32 samples over 4 rows and 4 columns. 300 × 200 holds 5 × 4 = 20

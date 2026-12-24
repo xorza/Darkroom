@@ -352,6 +352,28 @@ fn a_star_near_the_edge_is_kept_whatever_its_brightness() {
     }
 }
 
+/// A light most of whose stars are narrower than a pixel states no FWHM, where a 0 would rank it the
+/// sharpest: of 0, 0 and 3 the median is 0, of 0, 2 and 3 it is 2. A clipped star counts in neither.
+#[test]
+fn a_median_width_of_zero_is_none() {
+    let median = |fwhms: [f32; 3]| {
+        let mut stars = fwhms
+            .map(|fwhm| Star {
+                fwhm,
+                ..Star::at(DVec2::ZERO)
+            })
+            .to_vec();
+        stars.push(Star {
+            saturated: true,
+            fwhm: 9.0,
+            ..Star::at(DVec2::ZERO)
+        });
+        median_fwhm(&stars, &mut Vec::new())
+    };
+    assert_eq!(median([0.0, 0.0, 3.0]), None);
+    assert_eq!(median([0.0, 3.0, 2.0]), Some(2.0));
+}
+
 /// The medians a result states are of its unsaturated stars: a trailed field of FWHM 4 and
 /// eccentricity 0.7, some of its stars clipped, reads both within 0.05, and a frame with no star
 /// none.

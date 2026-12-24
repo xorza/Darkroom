@@ -395,7 +395,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .revision(2)
+        .revision(3)
         .description("Calibrates, aligns, and stacks selected light frames into one image.")
         .category("Astro")
         .pure()

@@ -221,7 +221,8 @@ impl LightShape {
         combine: PlannedCombine,
         workers: usize,
     ) -> ArrayVec<Stage, MAX_STAGES> {
-        let warped = self.warped() + self.source_bytes() - self.held_bytes;
+        // A warped light smaller than the caller's own takes nothing beyond what the caller holds.
+        let warped = (self.warped() + self.source_bytes()).saturating_sub(self.held_bytes);
         let mosaic = self.source_bytes() - self.own_source_bytes();
         let frames = self.warped_frames(workers);
         [
@@ -585,6 +586,23 @@ mod tests {
         );
         assert_eq!(stages[2].kept_bytes, 414);
         assert_eq!(stages[2].units, Units::Rows(5));
+
+        // The caller's lights on a master of 2 × 2, one warped 48 + 4 + 16 = 68 B against its own
+        // 80: a warp keeps nothing beyond them, and holds the reference's 68 beside its 80 B
+        // source, 16 B of grown flags, 4 B of the warped ones and its worker's 32.
+        let small = LightShape::held(peek, 3, 1).on_master(USize2::new(2, 2), true);
+        let stages = small.found_reference(planned, 1);
+        assert_eq!(
+            stages[1],
+            Stage {
+                kept_bytes: 0,
+                held_bytes: 68,
+                in_flight_bytes: 132,
+                units: Units::Frames,
+            }
+        );
+        assert_eq!(stages[2].kept_bytes, 0);
+        assert_eq!(stages[2].units, Units::Rows(2));
 
         let config = DrizzleConfig::default();
         let stack = StackConfig::light();

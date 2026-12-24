@@ -375,16 +375,11 @@ fn an_invalid_stack_config_is_caught_before_the_frames_are_worked() {
 
     let config = AlignStackConfig {
         reference: Reference::Idx(0),
-        stack: StackConfig {
-            combine: Combine::RejectedMean {
-                rejection: Rejection::sigma_clip(f32::NAN),
-                small_n: Some(SmallN::median_below(5)),
-                trails: None,
-            },
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
+        stack: StackConfig::plain(Combine::RejectedMean {
+            rejection: Rejection::sigma_clip(f32::NAN),
+            small_n: Some(SmallN::median_below(5)),
+            trails: None,
+        }),
         ..Default::default()
     };
 

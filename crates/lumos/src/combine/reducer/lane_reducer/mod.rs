@@ -272,7 +272,7 @@ impl LaneReducer {
             Reduction::Clipped { mean, .. } | Reduction::Rejected(mean) => {
                 match mean.mean.small_n {
                     Some(small_n) => {
-                        small_n.falls_back(count) && matches!(small_n.fallback, Fallback::Median)
+                        matches!(small_n.fallback_of(count), Some(Fallback::Median))
                     }
                     None => false,
                 }

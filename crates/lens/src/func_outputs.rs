@@ -142,6 +142,10 @@ impl Fixture {
                 let affine = [1.25, 0.75, 0.3, 2.5, -1.5].map(float);
                 [vec![self.frame.clone()], affine.to_vec()].concat()
             }
+            "Hyperbolic Stretch" => {
+                let knobs = [3.0, 2.0, 0.05, 0.01, 0.9, 0.02].map(float);
+                [vec![self.frame.clone()], knobs.to_vec()].concat()
+            }
             "Color Balance" => {
                 let source = ConstValue::Enum("gains".to_owned()).into();
                 let gains = [1.25, 1.0, 0.75].map(float);

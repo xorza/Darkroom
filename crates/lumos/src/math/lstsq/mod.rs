@@ -66,6 +66,29 @@ impl Lstsq {
         Some(v_t.row(smallest).transpose())
     }
 
+    /// The leverage of `row`, `rowᵀ(AᵀA)⁻¹row = ‖Σ⁻¹Vᵀ·row‖²`: the variance of the fit's value
+    /// there, in units of one observation's. `None` when the design is rank deficient.
+    pub(crate) fn leverage(&self, row: &[f64]) -> Option<f64> {
+        debug_assert_eq!(row.len(), self.cols, "a value a column");
+        if self.qr.is_none() || self.rank() != self.cols {
+            return None;
+        }
+        let v_t = self
+            .svd
+            .v_t
+            .as_ref()
+            .expect("the SVD is computed with its right singular vectors");
+        Some(
+            v_t.row_iter()
+                .zip(self.svd.singular_values.iter())
+                .map(|(vector, &sigma)| {
+                    let along: f64 = vector.iter().zip(row).map(|(v, x)| v * x).sum();
+                    (along / sigma) * (along / sigma)
+                })
+                .sum(),
+        )
+    }
+
     /// The least-squares solution for each column of `rhs`; `None` when the design is rank
     /// deficient, always so for a design wider than tall.
     pub(crate) fn solve(&self, rhs: &DMatrix<f64>) -> Option<DMatrix<f64>> {
@@ -104,6 +127,12 @@ mod tests {
         let solution = lstsq.solve(&rhs).unwrap();
         assert!((solution[(0, 0)] - 1.0).abs() < 1e-14);
         assert!((solution[(1, 0)] - 2.0).abs() < 1e-14);
+        // A line over x = 0, 1, 2, 3 is known at x to 1/4 + (x − 1.5)²/5 of an observation's
+        // variance: 0.7 at either end, 4.3 at 6.
+        for (x, expected) in [(0.0, 0.7), (3.0, 0.7), (6.0, 4.3)] {
+            let leverage = lstsq.leverage(&[1.0, x]).unwrap();
+            assert!((leverage - expected).abs() < 1e-12, "{x}: {leverage}");
+        }
 
         let repeated = Lstsq::new(DMatrix::from_row_slice(
             3,
@@ -116,6 +145,7 @@ mod tests {
                 .solve(&DMatrix::from_column_slice(3, 1, &[1.0, 2.0, 3.0]))
                 .is_none()
         );
+        assert_eq!(repeated.leverage(&[1.0, 1.0]), None);
         let null = repeated.null_vector().unwrap();
         let unit = std::f64::consts::FRAC_1_SQRT_2;
         assert!((null[0].abs() - unit).abs() < 1e-15 && (null[0] + null[1]).abs() < 1e-15);

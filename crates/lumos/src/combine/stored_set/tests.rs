@@ -10,7 +10,6 @@ use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::internals::combine;
 use crate::combine::stack_config::trail_growth::TrailGrowth;
-use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::combine::stack_frame::internals::stack_frame;
 use crate::combine::stored_set::StoredSet;
@@ -173,6 +172,62 @@ fn the_reference_gives_the_set_its_metadata() {
         );
     }
     assert!(panic::catch_unwind(|| set(3)).is_err());
+}
+
+/// A stack is computed in the domain of its reference, and states it, or in the first a frame
+/// declares where the reference declares none. Two frames of 1.0, at 1 and at 2 of the source's a
+/// unit: in the second's domain the first is 0.5, and their mean 0.75; in the first's the second is
+/// 2, and their mean 1.5.
+#[test]
+fn a_stack_is_in_the_domain_of_its_reference() {
+    let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
+    let stacked = |scales: [Option<f64>; 2], reference: usize| {
+        let frames = scales
+            .map(|scale| {
+                let mut image = LinearImage::from_interleaved(desc, vec![1.0; 2]);
+                image
+                    .metadata
+                    .derived
+                    .set_domain(scale.map(|scale| SampleDomain {
+                        scale,
+                        origin: ScaleOrigin::Declared,
+                        pedestal: Pedestal::Removed,
+                        unit: None,
+                    }));
+                let admitted = Admitted::measure(&image);
+                StoredFrame::from_memory(image, FrameQuality::None, admitted)
+            })
+            .into_iter()
+            .collect();
+        let tier = StorageTier::UNPLANNED;
+        let set =
+            StoredSet::of_stage(frames, reference, tier, ProgressMonitor::unattended()).unwrap();
+        let combiner = StackConfig::plain(Combine::Mean).begin(2).unwrap();
+        let image = combiner.combine(set).unwrap().product.image;
+        let scale = image.metadata.derived.domain().map(|domain| domain.scale);
+        (image.channel(0)[0], scale)
+    };
+    let both = [Some(1.0), Some(2.0)];
+    assert_eq!(stacked(both, 0), (1.5, Some(1.0)));
+    assert_eq!(stacked(both, 1), (0.75, Some(2.0)));
+    assert_eq!(stacked([None, Some(2.0)], 0), (1.0, Some(2.0)));
+    assert_eq!(stacked([None, None], 0), (1.0, None));
+}
+
+/// The rows a chunk reads stop at the image's.
+#[test]
+fn a_chunk_reads_the_rows_beside_its_own() {
+    let desc = PlanarDesc::new((1, 150), ChannelLayout::Mono);
+    let image = LinearImage::from_interleaved(desc, vec![1.0; 150]);
+    let set = StoredSet::of_images(vec![image.into()], ProgressMonitor::unattended()).unwrap();
+    for (rows, beside, read) in [
+        (0..64, 1, 0..65),
+        (64..128, 1, 63..129),
+        (128..150, 1, 127..150),
+        (64..128, 0, 64..128),
+    ] {
+        assert_eq!(set.read_rows(&rows, beside), read);
+    }
 }
 
 /// Every frame must carry the first frame's mosaic pattern, or, like it, none: the same pixel is a
@@ -347,11 +402,7 @@ fn stack_images_rejects_frames_whose_rows_run_from_opposite_ends() {
     let stack = |orders: [Option<RowOrder>; 2]| {
         combine(
             orders.map(frame).into_iter().collect(),
-            &StackConfig {
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            &StackConfig::plain(StackConfig::light().combine),
         )
     };
 
@@ -410,11 +461,7 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
                 .map(|declared| frame(declared).into())
                 .into_iter()
                 .collect(),
-            &StackConfig {
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            &StackConfig::plain(StackConfig::light().combine),
         )
     };
 
@@ -461,11 +508,7 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
             pedestal_frame(Pedestal::Kept(0.5)).into(),
             pedestal_frame(Pedestal::Removed).into(),
         ],
-        &StackConfig {
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
+        &StackConfig::plain(StackConfig::light().combine),
     )
     .unwrap();
     assert_eq!(offset.image.channel(0).pixels(), &[1.25; 4]);
@@ -502,11 +545,7 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
                 .map(|declared| frame(declared).into())
                 .into_iter()
                 .collect(),
-                &StackConfig {
-                    weighting: Weighting::Equal,
-                    normalization: Normalization::None,
-                    ..StackConfig::light()
-                }
+                &StackConfig::plain(StackConfig::light().combine)
             )
             .unwrap_err(),
             StackError::Admission(AdmissionError::SampleDomainMismatch {
@@ -551,11 +590,7 @@ fn stack_images_dimension_errors() {
         LinearImage::from_interleaved(PlanarDesc::new((2, 2), ChannelLayout::Mono), vec![1.0; 4]);
     let result = combine(
         vec![a.into(), b.into()],
-        &StackConfig {
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        },
+        &StackConfig::plain(StackConfig::light().combine),
     );
     assert!(matches!(
         result.unwrap_err(),
@@ -590,11 +625,7 @@ fn stack_images_dimension_errors() {
         );
         let error = combine(
             vec![frame],
-            &StackConfig {
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            &StackConfig::plain(StackConfig::light().combine),
         )
         .unwrap_err();
         assert!(
@@ -639,11 +670,7 @@ fn stack_images_rejects_invalid_warp_quality_values() {
                     confidence,
                 },
             )],
-            &StackConfig {
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            &StackConfig::plain(StackConfig::light().combine),
         )
         .unwrap_err();
         assert!(
@@ -681,11 +708,7 @@ fn stack_images_rejects_warp_quality_planes_that_disagree_about_support() {
                     confidence: Buffer2::new((2, 1), confidence),
                 },
             )],
-            &StackConfig {
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            &StackConfig::plain(StackConfig::light().combine),
         )
         .unwrap_err();
         assert!(
@@ -711,12 +734,7 @@ fn stack_images_rejects_warp_quality_planes_that_disagree_about_support() {
                 confidence: Buffer2::new((2, 1), vec![1.0, 0.0]),
             },
         )],
-        &StackConfig {
-            combine: Combine::Mean,
-            normalization: Normalization::None,
-            weighting: Weighting::Equal,
-            ..StackConfig::light()
-        },
+        &StackConfig::plain(Combine::Mean),
     )
     .unwrap();
     assert_eq!(product.image.channel(0).pixels(), &[1.0, 0.0]);
@@ -739,12 +757,7 @@ fn stack_images_rejects_each_nonfinite_sample_class_with_location() {
         );
         let error = combine(
             vec![finite.clone().into(), invalid.into()],
-            &StackConfig {
-                combine: Combine::Mean,
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
-            },
+            &StackConfig::plain(Combine::Mean),
         )
         .unwrap_err();
 
@@ -774,12 +787,7 @@ fn cancelled_stack_returns_cancelled_error() {
         LinearImage::from_interleaved(PlanarDesc::new((4, 4), ChannelLayout::Mono), invalid_pixels);
     let cancel = CancelToken::new();
     cancel.cancel();
-    let result = (StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    })
-    .stack_images(
+    let result = StackConfig::plain(StackConfig::light().combine).stack_images(
         vec![a.into(), b.into()],
         ProgressMonitor::new(ProgressCallback::default(), cancel),
     );
@@ -818,17 +826,21 @@ fn disk_tier_output_is_bit_identical_to_memory_tier() {
                         .collect();
                     px[(f * 7 + channel) % (w * h)] = 0.95; // an outlier so rejection fires
                     // The first row of the starved walk's second chunk is brighter in every frame,
-                    // and one frame above it is off by less than that step: only the medians of
-                    // the row below, in the next chunk, keep it.
+                    // and one frame above it is off by less than that step, or by a ramp about
+                    // where the clip then cuts: the medians of the row below, in the next chunk,
+                    // decide which of its samples stay.
                     for bright in &mut px[64 * w..65 * w] {
                         *bright += 0.4;
                     }
                     if f == 3 {
-                        px[63 * w + 10] += 0.25;
+                        for (x, ramp) in px[63 * w..64 * w].iter_mut().enumerate() {
+                            *ramp += if x < 6 { 0.25 } else { 0.55 + 0.004 * x as f32 };
+                        }
                     }
-                    // A trail across the second chunk alone.
+                    // A trail across the second chunk alone, which grows to its first row: the
+                    // medians the row above reads are then of the other frames.
                     if f == 5 {
-                        for trail in &mut px[70 * w..71 * w] {
+                        for trail in &mut px[66 * w..67 * w] {
                             *trail += 0.3;
                         }
                     }

@@ -36,11 +36,8 @@ fn a_clipped_pixels_dispersion_reads_the_full_scatter() {
         let stacked = combine(
             frames,
             &StackConfig {
-                combine: method,
                 quality: QualityPlanes::ALL,
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                ..StackConfig::light()
+                ..StackConfig::plain(method)
             },
         )
         .unwrap();
@@ -93,15 +90,12 @@ fn a_clipped_stacks_planes_state_the_clipped_means_variance() {
         let product = combine(
             frames,
             &StackConfig {
-                combine: Combine::RejectedMean {
+                quality: QualityPlanes::ALL,
+                ..StackConfig::plain(Combine::RejectedMean {
                     rejection: Rejection::sigma_clip(sigma),
                     small_n: None,
                     trails: None,
-                },
-                weighting: Weighting::Equal,
-                normalization: Normalization::None,
-                quality: QualityPlanes::ALL,
-                ..StackConfig::light()
+                })
             },
         )
         .unwrap();
@@ -157,16 +151,11 @@ fn coverage_keeps_real_values_from_sigma_rejection_at_sparse_edges() {
             )
         })
         .collect();
-    let config = StackConfig {
-        combine: Combine::RejectedMean {
-            rejection: Rejection::sigma_clip(2.5),
-            small_n: Some(SmallN::median_below(5)),
-            trails: None,
-        },
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::RejectedMean {
+        rejection: Rejection::sigma_clip(2.5),
+        small_n: Some(SmallN::median_below(5)),
+        trails: None,
+    });
     let edge = combine(frames, &config).unwrap();
     assert_eq!(edge.image.channel(0).pixels(), &[0.125]);
 
@@ -174,12 +163,7 @@ fn coverage_keeps_real_values_from_sigma_rejection_at_sparse_edges() {
         .iter()
         .map(|&v| LinearImage::from_interleaved(desc, vec![v]).into())
         .collect();
-    let mean = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let mean = StackConfig::plain(Combine::Mean);
     let dark = combine(uncovered, &mean).unwrap();
     assert_eq!(dark.image.channel(0).pixels(), &[0.05]);
 }
@@ -221,11 +205,8 @@ fn a_pixel_too_few_frames_reached_combines_by_its_median() {
         })
         .collect();
     let config = StackConfig {
-        combine: Combine::sigma_clip(2.5),
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
         quality: QualityPlanes::ALL,
-        ..StackConfig::light()
+        ..StackConfig::plain(Combine::sigma_clip(2.5))
     };
     let product = combine(frames, &config).unwrap();
     assert_eq!(product.image.channel(0).pixels(), &[1.0, 3.0, 1.5]);

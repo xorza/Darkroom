@@ -22,14 +22,12 @@ fn config(reference: Reference, drizzle: Option<DrizzleConfig>) -> AlignStackCon
     AlignStackConfig {
         reference,
         stack: StackConfig {
-            normalization: Normalization::None,
-            weighting: Weighting::Equal,
             quality: QualityPlanes {
                 coverage: true,
                 weight: true,
                 ..QualityPlanes::IMAGE_ONLY
             },
-            ..StackConfig::light()
+            ..StackConfig::plain(StackConfig::light().combine)
         },
         drizzle,
         ..AlignStackConfig::default()
@@ -248,6 +246,32 @@ fn linear_lights_drizzle_after_their_stack() {
                 assert_same_drizzle(expected, result.drizzled.as_ref().unwrap(), &label);
             }
         }
+    }
+}
+
+/// The drizzle rejects by the stack's dispersion alike whether the run keeps that plane or not.
+#[test]
+fn a_kept_dispersion_leaves_the_drizzle_as_it_is() {
+    let scratch = TempDir::new("lumos_drizzled_dispersion");
+    let LinearLights { paths, ingest, .. } = LinearLights::write(&scratch);
+    let run = |dispersion: bool| {
+        let mut config = config(Reference::Idx(1), Some(DrizzleConfig::default()));
+        config.stack.quality.dispersion = dispersion;
+        config
+            .align_stack_paths(&paths, &ingest, ProgressMonitor::unattended())
+            .unwrap()
+    };
+    let (kept, dropped) = (run(true), run(false));
+    assert!(kept.product.dispersion.is_some());
+    assert!(dropped.product.dispersion.is_none());
+    let [kept, dropped] = [kept, dropped].map(|run| run.drizzled.unwrap());
+    assert_eq!(kept.report.drizzle, dropped.report.drizzle);
+    for channel in 0..3 {
+        assert_eq!(
+            bits(kept.image.channel(channel).pixels()),
+            bits(dropped.image.channel(channel).pixels()),
+            "channel {channel}"
+        );
     }
 }
 

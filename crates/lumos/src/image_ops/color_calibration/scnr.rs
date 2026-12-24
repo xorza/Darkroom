@@ -41,8 +41,7 @@ pub struct Scnr {
     pub preserve_lightness: bool,
 }
 
-/// Which green-removal protection [`Scnr`] applies; each one's full-strength green is on its
-/// constructor.
+/// Which green-removal protection [`Scnr`] applies; each one's full-strength green is `G_full`.
 ///
 /// `type_id` is this enum's identity to an introspecting consumer, which stores it, so it is
 /// fixed for the life of the type.
@@ -52,64 +51,30 @@ pub struct Scnr {
     name = "SCNR Protection"
 )]
 pub enum ScnrProtection {
-    /// See [`Scnr::average_neutral`].
+    /// Green clamped to the red/blue mean, `G_full = min(G, (R + B)/2)`.
     AverageNeutral,
-    /// See [`Scnr::additive_mask`].
+    /// Green attenuated where red and blue are faint, `G_full = m·G` with `m = min(1, R + B)`:
+    /// attenuates rather than clamps, so genuine teal (OIII planetary nebulae) survives.
     AdditiveMask,
-    /// See [`Scnr::maximum_neutral`].
+    /// Green clamped to the larger of red and blue, `G_full = min(G, max(R, B))`: gentler than
+    /// [`Self::AverageNeutral`] where one of the two is faint.
     MaximumNeutral,
-    /// See [`Scnr::maximum_mask`].
+    /// As [`Self::AdditiveMask`] with `m = max(R, B)`, which protects less where both are moderate.
     MaximumMask,
 }
 
 impl Default for Scnr {
     /// Average Neutral at full strength.
     fn default() -> Self {
-        Self::average_neutral(1.0)
+        Self {
+            protection: ScnrProtection::AverageNeutral,
+            strength: 1.0,
+            preserve_lightness: true,
+        }
     }
 }
 
 impl Scnr {
-    /// Average Neutral: green clamped to the red/blue mean, `G_full = min(G, (R + B)/2)`.
-    pub const fn average_neutral(strength: f32) -> Self {
-        Self {
-            protection: ScnrProtection::AverageNeutral,
-            strength,
-            preserve_lightness: true,
-        }
-    }
-
-    /// Maximum Neutral: green clamped to the larger of red and blue, `G_full = min(G, max(R, B))`
-    /// — gentler than Average Neutral where one of the two is faint.
-    pub const fn maximum_neutral(strength: f32) -> Self {
-        Self {
-            protection: ScnrProtection::MaximumNeutral,
-            strength,
-            preserve_lightness: true,
-        }
-    }
-
-    /// Additive Mask: green attenuated where red and blue are faint, `G_full = m·G` with
-    /// `m = min(1, R + B)`: attenuates rather than clamps, so genuine teal (OIII planetary nebulae)
-    /// survives.
-    pub const fn additive_mask(strength: f32) -> Self {
-        Self {
-            protection: ScnrProtection::AdditiveMask,
-            strength,
-            preserve_lightness: true,
-        }
-    }
-
-    /// Maximum Mask: as Additive Mask with `m = max(R, B)`, which protects less where both are
-    /// moderate.
-    pub const fn maximum_mask(strength: f32) -> Self {
-        Self {
-            protection: ScnrProtection::MaximumMask,
-            strength,
-            preserve_lightness: true,
-        }
-    }
-
     /// Remove the residual green cast from `image` in place; a no-op on mono, which has no green
     /// channel.
     ///

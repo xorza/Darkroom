@@ -11,7 +11,6 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
-use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stored_set::loader::*;
 use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::frame_store::decode_cache::cached_source::CachedSource;
@@ -310,11 +309,7 @@ impl FrameStep<LinearImage> for AddOne {
 fn a_kept_cache_is_reused_by_the_next_run() {
     let temp_dir = TempDir::new("lumos_cache_kept_run");
     let desc = PlanarDesc::new((4, 3), ChannelLayout::Mono);
-    let config = StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(StackConfig::light().combine);
     for (format, memory_override, spills) in [
         ("tiff", Some(1), true),
         ("tiff", None, false),
@@ -514,7 +509,6 @@ fn stages_charge_the_decode_the_normalization_and_the_combine() {
 #[test]
 fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
     use crate::combine::error::StackError;
-    use crate::combine::normalization::Normalization;
     use crate::ingest::ingest_config::IngestConfig;
 
     let dir = TempDir::new("lumos-frame-set");
@@ -551,11 +545,7 @@ fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
     let single_thread = WorkerPool::new("lumos-test", 1);
     for available_memory in [1 << 30, 1] {
         let ingest = IngestConfig::with_cache_dir(dir.join("cache"));
-        let config = StackConfig {
-            normalization: Normalization::None,
-            weighting: Weighting::Equal,
-            ..StackConfig::light()
-        };
+        let config = StackConfig::plain(StackConfig::light().combine);
         let memory = available_memory;
         let linear_set = |second: &Path| {
             single_thread.run(|| {

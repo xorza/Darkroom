@@ -134,6 +134,7 @@ fn a_multiplicative_norm_refuses_a_non_positive_median() {
     let result = NormFit {
         frames: measured.set.frames(),
         reference: 0,
+        domain: measured.set.domain(),
         slots: measured.slots,
         cancel: &CancelToken::never(),
     }
@@ -153,6 +154,7 @@ fn norms(images: Vec<LinearImage>, normalization: Normalization) -> Vec<(f32, f3
     NormFit {
         frames: measured.set.frames(),
         reference: 0,
+        domain: measured.set.domain(),
         slots: measured.slots,
         cancel: &CancelToken::never(),
     }
@@ -409,6 +411,7 @@ fn the_norms_are_rebased_on_the_least_noisy_frame_once_normalized() {
             let norms = NormFit {
                 frames: &frames,
                 reference,
+                domain: None,
                 slots: Slots::new(None, 1),
                 cancel: &CancelToken::never(),
             }
@@ -439,6 +442,7 @@ fn each_frame_is_fitted_over_its_own_overlap_with_the_reference() {
         NormFit {
             frames,
             reference: 0,
+            domain: None,
             slots: Slots::new(None, 1),
             cancel: &CancelToken::never(),
         }
@@ -481,6 +485,7 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
         NormFit {
             frames: &frames,
             reference: 0,
+            domain: None,
             slots: Slots::of_frames(&frames, desc),
             cancel: &CancelToken::never(),
         }
@@ -524,6 +529,7 @@ fn common_domain_norms_preserve_pair_order_and_honor_cancellation() {
     let error = NormFit {
         frames: &frames,
         reference: 0,
+        domain: None,
         slots: Slots::of_frames(&frames, desc),
         cancel: &cancel,
     }
@@ -612,6 +618,7 @@ fn global_gains_are_recovered_from_a_star_field_and_one_blank_pixel_does_not_mov
         NormFit {
             frames,
             reference: 0,
+            domain: None,
             slots: Slots::of_frames(frames, desc),
             cancel: &CancelToken::never(),
         }
@@ -665,6 +672,7 @@ fn equal_exposures_get_equal_gains() {
         let norms = NormFit {
             frames: &frames,
             reference: 0,
+            domain: None,
             slots: Slots::of_frames(&frames, desc),
             cancel: &CancelToken::never(),
         }
@@ -861,6 +869,7 @@ fn spilled_unwarped_frames_normalize_from_their_stored_samples() {
             NormFit {
                 frames,
                 reference: 0,
+                domain: None,
                 slots,
                 cancel: &CancelToken::never(),
             }
@@ -1073,15 +1082,7 @@ fn only_normalization_requires_common_coverage() {
     .unwrap_err();
     assert!(matches!(error, StackError::NoCommonCoverage { idx: 1 }));
 
-    let product = combine(
-        frames(),
-        &StackConfig {
-            normalization: Normalization::None,
-            weighting: Weighting::Equal,
-            ..StackConfig::light()
-        },
-    )
-    .unwrap();
+    let product = combine(frames(), &StackConfig::plain(StackConfig::light().combine)).unwrap();
     assert_eq!(product.image.channel(0).pixels(), &[1.0, 4.0, 0.0]);
     let flags = product.image.flags().unwrap();
     assert_eq!(
@@ -1186,6 +1187,7 @@ fn a_gradient_between_two_frames_is_fitted() {
     let norms = NormFit {
         frames: measured.set.frames(),
         reference: 0,
+        domain: measured.set.domain(),
         slots: measured.slots,
         cancel: &CancelToken::never(),
     }
@@ -1203,6 +1205,50 @@ fn a_gradient_between_two_frames_is_fitted() {
     for (term, expected) in terms.into_iter().zip([0.0, -0.01, 0.02, 0.0, 0.0, 0.0]) {
         assert_close!(term, expected, 1e-6, "{terms:?}");
     }
+}
+
+/// Two panels of one flat sky that share 307 of their 1024 columns, on the 1741 of their union: the
+/// stack's far side is as level as its middle. What the panels share is 5 × 8 tiles of 64 px, each
+/// median known to `√2·σ·√(π/2)/64` = 2.8e-5 of a sky of noise 0.001, and a plane fitted to them is
+/// off at the far edge by √2.7 of that at one σ, 4.5e-5: the mean of the last 64 columns lies within
+/// four of them of the sky, against 19 of a tile's for a quadratic.
+#[test]
+fn a_panel_beside_the_reference_is_level_to_its_far_side() {
+    let (width, height, panel) = (1741usize, 512usize, 1024usize);
+    let desc = PlanarDesc::new((width, height), ChannelLayout::Mono);
+    let frames = [0..panel, width - panel..width]
+        .into_iter()
+        .enumerate()
+        .map(|(seed, columns)| {
+            let there = |idx: usize| columns.contains(&(idx % width));
+            let mut pixels = vec![0.1; desc.pixel_count()];
+            patterns::add_gaussian_noise(&mut pixels, 0.001, seed as u64);
+            for (idx, pixel) in pixels.iter_mut().enumerate() {
+                if !there(idx) {
+                    *pixel = 0.0;
+                }
+            }
+            let coverage = (0..desc.pixel_count())
+                .map(|idx| f32::from(u8::from(there(idx))))
+                .collect();
+            let quality = FrameQuality::from_coverage(Buffer2::new((width, height), coverage));
+            stack_frame(LinearImage::from_interleaved(desc, pixels), quality)
+        })
+        .collect();
+    let config = StackConfig {
+        normalization: Normalization::Global,
+        ..StackConfig::plain(Combine::Mean)
+    };
+    let stack = combine(frames, &config).unwrap().image;
+    let far = stack
+        .channel(0)
+        .pixels()
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| idx % width >= width - 64)
+        .map(|(_, &value)| f64::from(value));
+    let mean = far.sum::<f64>() / (64 * height) as f64;
+    assert_close!(mean, 0.1, 4.0 * 4.5e-5);
 }
 
 /// Twenty exposures under a gradient of 10% of the sky that turns once around: at the edge the
@@ -1295,6 +1341,7 @@ fn frames_fitted_as_they_were_stored_keep_their_norms() {
         let norms = NormFit {
             frames: measured.set.frames(),
             reference: 0,
+            domain: measured.set.domain(),
             slots: measured.slots,
             cancel: &CancelToken::never(),
         }

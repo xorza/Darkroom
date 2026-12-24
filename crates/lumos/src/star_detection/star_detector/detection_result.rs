@@ -32,7 +32,8 @@ pub struct DetectionDiagnostics {
     pub stars_after_centroid: usize,
     /// Rejections produced by the quality-filtering stage.
     pub quality_filter: QualityFilterDiagnostics,
-    /// Median FWHM of the detected stars in pixels, `None` when none was detected.
+    /// Median FWHM of the unsaturated stars in pixels, `None` where none was detected or their median
+    /// is narrower than a pixel.
     pub median_fwhm: Option<f32>,
     /// Median eccentricity of the detected stars, `None` when none was detected: a round star reads
     /// near 0, and a light whose guiding or optics elongated every star reads high.

@@ -214,10 +214,25 @@ pub(crate) mod bench;
 #[cfg(test)]
 pub(crate) mod internals {
     use crate::combine::error::StackError;
+    use crate::combine::normalization::Normalization;
     use crate::combine::stack_config::StackConfig;
+    use crate::combine::stack_config::combine::Combine;
+    use crate::combine::stack_config::weighting::Weighting;
     use crate::combine::stack_frame::StackFrame;
     use crate::progress::progress_monitor::ProgressMonitor;
     use crate::stack_product::StackProduct;
+
+    impl StackConfig {
+        /// `combine` of equal frames as they are: no weights, no normalization.
+        pub(crate) fn plain(combine: Combine) -> Self {
+            Self {
+                combine,
+                weighting: Weighting::Equal,
+                normalization: Normalization::None,
+                ..Self::light()
+            }
+        }
+    }
 
     /// `frames` stacked under `config`, unattended.
     pub(crate) fn combine(

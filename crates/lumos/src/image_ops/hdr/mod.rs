@@ -88,12 +88,16 @@ impl Hdr {
     /// `65536^amount`; an intensity at or below zero stays there. Only the smoothed residual is
     /// computed, a streaming à trous over two reused planes, never the layer pyramid (`scales`
     /// full planes at ~100 MB each on a real master).
+    ///
+    /// A fill has no log, and one read as black would brighten the data beside it, so a frame with
+    /// fills is smoothed by normalized convolution (Knutsson and Westin, CVPR 1993): the data and
+    /// its mask alike, and the one over the other. A fill keeps its value.
     fn compress(&self, intensity: Intensity<'_>) -> Buffer2<f32> {
         let size = intensity.size();
         let scales = self.scales.min(wavelet::max_scales(size));
 
-        let mut c_cur = Buffer2::new_default(size);
-        par::chunks_mut(c_cur.pixels_mut(), SAMPLES_PER_BLOCK)
+        let mut residual = Buffer2::new_default(size);
+        par::chunks_mut(residual.pixels_mut(), SAMPLES_PER_BLOCK)
             .enumerate()
             .for_each(|(block, out)| {
                 LogIntensity {
@@ -102,20 +106,15 @@ impl Hdr {
                 }
                 .dispatch();
             });
-        let mut c_next = Buffer2::new_default(size);
-        for j in 0..scales {
-            wavelet::atrous_smooth(&c_cur, &mut c_next, 1 << j);
-            mem::swap(&mut c_cur, &mut c_next);
-        }
-        let mut residual = c_cur;
-
+        let mut scratch = Buffer2::new_default(size);
         // Accumulated in f64: a sequential f32 fold over a 24 MP plane drifts by percents. The
         // geometric mean is that of the data, as a border no frame reached would otherwise set the
         // brightness of the whole image.
         let mean = if intensity.fill_count() == 0 {
+            smooth(&mut residual, &mut scratch, scales);
             sum::mean_f32(residual.pixels())
         } else {
-            data_mean(residual.pixels(), intensity)
+            smooth_data(&mut residual, &mut scratch, scales, intensity)
         };
         let amount = self.amount;
         par::chunks_mut(residual.pixels_mut(), SAMPLES_PER_BLOCK)
@@ -137,6 +136,57 @@ impl Hdr {
         ConfigField::new("hdr amount", self.amount)
             .finite_and("finite and in [0, 1]", |value| (0.0..=1.0).contains(&value))
     }
+}
+
+/// `plane` through `scales` steps of the starlet, by way of `scratch`.
+fn smooth(plane: &mut Buffer2<f32>, scratch: &mut Buffer2<f32>, scales: usize) {
+    for scale in 0..scales {
+        wavelet::atrous_smooth(plane, scratch, 1 << scale);
+        mem::swap(plane, scratch);
+    }
+}
+
+/// [`smooth`] of `plane` over the pixels of `intensity` that hold data, and their mean, which each
+/// fill then holds.
+fn smooth_data(
+    plane: &mut Buffer2<f32>,
+    scratch: &mut Buffer2<f32>,
+    scales: usize,
+    intensity: Intensity<'_>,
+) -> f32 {
+    let mut weight = Buffer2::new_filled(intensity.size(), 1.0);
+    let each_with_weight = |plane: &mut Buffer2<f32>,
+                            weight: &mut Buffer2<f32>,
+                            each: fn(&mut f32, &mut f32, bool)| {
+        par::chunks_mut(plane.pixels_mut(), SAMPLES_PER_BLOCK)
+            .zip(par::chunks_mut(weight.pixels_mut(), SAMPLES_PER_BLOCK))
+            .enumerate()
+            .for_each(|(block, (plane, weight))| {
+                let idxs = block * SAMPLES_PER_BLOCK..;
+                for ((value, weight), idx) in plane.iter_mut().zip(weight).zip(idxs) {
+                    each(value, weight, intensity.is_fill(idx));
+                }
+            });
+    };
+    each_with_weight(plane, &mut weight, |value, weight, fill| {
+        if fill {
+            (*value, *weight) = (0.0, 0.0);
+        }
+    });
+    smooth(plane, scratch, scales);
+    smooth(&mut weight, scratch, scales);
+    // A pixel's own share keeps the weight at data over 0.
+    each_with_weight(plane, &mut weight, |value, weight, fill| {
+        if !fill {
+            *value /= *weight;
+        }
+    });
+    let mean = data_mean(plane.pixels(), intensity);
+    par::iter_mut(plane.pixels_mut())
+        .enumerate()
+        .filter(|(idx, _)| intensity.is_fill(*idx))
+        .for_each(|(_, value)| *value = mean);
+    mean
 }
 
 /// The mean of the `values` at the pixels of `intensity` that hold data, accumulated in f64 over

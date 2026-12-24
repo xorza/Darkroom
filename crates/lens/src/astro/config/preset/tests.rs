@@ -1,5 +1,6 @@
 use std::fmt;
 
+use common::IntrospectEnum;
 use lumos::{
     AutoStretch, BgMode, ColorMode, Combine, ExtractBg, RegistrationConfig, Scnr, ScnrProtection,
     StackConfig, StarDetectionConfig, Stretch, StretchMethod,
@@ -87,22 +88,15 @@ fn each_pick_builds_the_preset_it_names() {
     };
     same(&AutoStretch::Asinh.config(), &Stretch::auto_asinh());
     same(&AutoStretch::Stf.config(), &Stretch::auto_stf());
-    same(
-        &ScnrProtection::AverageNeutral.config(),
-        &Scnr::average_neutral(1.0),
-    );
-    same(
-        &ScnrProtection::MaximumNeutral.config(),
-        &Scnr::maximum_neutral(1.0),
-    );
-    same(
-        &ScnrProtection::MaximumMask.config(),
-        &Scnr::maximum_mask(1.0),
-    );
-    same(
-        &ScnrProtection::AdditiveMask.config(),
-        &Scnr::additive_mask(1.0),
-    );
+    for &protection in ScnrProtection::ALL {
+        same(
+            &protection.config(),
+            &Scnr {
+                protection,
+                ..Scnr::default()
+            },
+        );
+    }
     assert_eq!(BgMode::Divide.config().mode, BgMode::Divide);
     same(
         &BgMode::Subtract.config(),

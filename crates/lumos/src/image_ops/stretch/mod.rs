@@ -85,9 +85,6 @@ pub enum StretchMethod {
         shadow_sigmas: f32,
         target_bg: f32,
     },
-    /// Normalized arcsinh after `black_point`, with an explicit softening `β` (smaller = stronger
-    /// stretch).
-    Asinh { black_point: f32, beta: f32 },
     /// Generalized Hyperbolic Stretch after `black_point`. `d` is the stretch strength (0 =
     /// identity); `b` selects the curve family (`0` exponential, `b < 0` logarithmic-like with
     /// `b ≈ −1.4` ≈ asinh, `b > 0` hyperbolic); `sp` is the symmetry point (most contrast);
@@ -186,13 +183,8 @@ impl Stretch {
                 target_bg,
             } => {
                 ConfigField::new("shadow_sigmas", shadow_sigmas)
-                    .finite_and("finite and non-negative", |value| value >= 0.0)?;
+                    .finite_and("finite and positive", |value| value > 0.0)?;
                 ensure_target_bg(target_bg)
-            }
-            StretchMethod::Asinh { black_point, beta } => {
-                ensure_black_point(black_point)?;
-                ConfigField::new("asinh beta", beta)
-                    .finite_and("finite and positive", |value| value > 0.0)
             }
             StretchMethod::Ghs {
                 black_point,
@@ -497,10 +489,6 @@ impl Curve {
                 shadow_sigmas,
                 target_bg,
             } => bg()?.auto_curve(curve, shadow_sigmas, target_bg)?,
-            StretchMethod::Asinh { black_point, beta } => Self {
-                black: BlackPoint::new(black_point),
-                tone: Tone::Asinh(AsinhCurve::new(beta)),
-            },
             StretchMethod::Ghs {
                 black_point,
                 d,

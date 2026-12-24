@@ -25,9 +25,7 @@ use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
 use crate::calibration::subtractor::Subtractor;
-use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
-use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
 use crate::frame::frame_stats::FrameStats;
 use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -388,13 +386,9 @@ fn combine_snapshot() {
             warped(&reference, transform),
         ));
     }
-    let product = (StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    })
-    .stack_images(frames, ProgressMonitor::unattended())
-    .unwrap();
+    let product = StackConfig::plain(StackConfig::light().combine)
+        .stack_images(frames, ProgressMonitor::unattended())
+        .unwrap();
     let mut snapshot = Snapshot::default();
     image_snapshot(&mut snapshot, "image", &product.image);
     snapshot.check("combine");

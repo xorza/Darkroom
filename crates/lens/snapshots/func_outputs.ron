@@ -1,4 +1,9 @@
 {
+    ("0123d4af-6eeb-403c-b052-b2f3b65b46ce"): (
+        name: "Hyperbolic Stretch",
+        revision: 0,
+        output: "32e2cd3878b9302c7e08f8e0b9392cd7c84e4eb61ca77d971f635acf858a77f3",
+    ),
     ("05313ceb-a3b2-4488-92af-c9e228bb1789"): (
         name: "Build Combine Config",
         revision: 0,
@@ -6,7 +11,7 @@
     ),
     ("300a2ec5-0ccd-47ec-b282-030eea41441c"): (
         name: "HDR Compression",
-        revision: 1,
+        revision: 2,
         output: "b825e30418001a5fee46263e814502ef3087df17e82ec332b61175ed1684aab2",
     ),
     ("5a8c9043-61ca-4a5a-8e55-ce27c804e84b"): (
@@ -16,7 +21,7 @@
     ),
     ("61c17dfa-8369-446b-b6e7-d91d62d344ee"): (
         name: "Denoise",
-        revision: 0,
+        revision: 1,
         output: "2c6bc684f1fd10a67206c704c0727c146b24e9c2187cae0bb3d8576f2c78a734",
     ),
     ("63d1035a-dc4a-4ac4-9618-b11fc131767c"): (
@@ -66,7 +71,7 @@
     ),
     ("b02f5c42-7bda-48f6-81dd-81338efbb126"): (
         name: "Stack Lights",
-        revision: 2,
+        revision: 3,
         output: "e605d7edefcc32bec439a48e8d852ba60f90eff0101a735405bc4121d2580e5f",
     ),
     ("c15248e0-006a-4a4a-9aae-b1fc7886dea1"): (
@@ -86,7 +91,7 @@
     ),
     ("e27c2a02-ec2a-4c6d-afea-60d1276ff8e1"): (
         name: "Extract Background",
-        revision: 2,
+        revision: 3,
         output: "f5a7e824c816e28f178ef911e35c1ca53be6bf8b8a8d8155c2a73572831708b3",
     ),
     ("ebe9a4d0-2cb1-4354-b66e-8e7bee7cb860"): (

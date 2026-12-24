@@ -183,12 +183,7 @@ fn each_samples_noise_reads_the_gain_its_flat_applied() {
         frame.admitted.stats.electrons_per_unit = electrons;
         frame
     };
-    let config = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
     for (read_share, flat, electrons, expected) in [
         (0.5, true, None, 2.0 / 3.0),
         (0.5, false, None, 2.0),
@@ -233,12 +228,7 @@ fn the_inverse_variance_plane_carries_the_source_term_above_the_sky() {
         frame.admitted.stats.electrons_per_unit = electrons;
         frame
     };
-    let config = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
     let known = combine(
         vec![frame(10.0, Some(0.5)), frame(14.0, Some(0.5))],
         &config,
@@ -307,12 +297,7 @@ fn confidence_scales_a_samples_noise_rather_than_its_weight() {
     let desc = PlanarDesc::new((2, 1), ChannelLayout::Mono);
     let a = LinearImage::from_interleaved(desc, vec![10.0, 10.0]);
     let b = LinearImage::from_interleaved(desc, vec![20.0, 20.0]);
-    let config = StackConfig {
-        combine: Combine::Mean,
-        normalization: Normalization::None,
-        weighting: Weighting::Equal,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(Combine::Mean);
     let frames = vec![
         with_noise(
             stack_frame(

@@ -273,9 +273,9 @@ impl ChunkReducer<'_> {
     /// covers a pixel.
     fn write_gathered(&self, row: &mut QualityRows<'_>, group: &PixelGroup, gathered: &Gathered) {
         if let Some(coverage) = row.coverage.as_deref_mut() {
-            let inverse_frame_count = 1.0 / self.gather.chunk.frames.len() as f32;
+            let frame_count = self.gather.chunk.frames.len() as f32;
             for (lane, x) in group.pixels() {
-                coverage[x] = gathered.covered[lane] as f32 * inverse_frame_count;
+                coverage[x] = gathered.covered[lane] as f32 / frame_count;
             }
         }
         if let Some(flags) = row.flags.as_deref_mut() {

@@ -94,8 +94,7 @@ impl From<&ColorBalanceKnobs> for ColorBalance {
     }
 }
 
-/// The pick is the automatic curve; the explicit ones, `Asinh` and `Ghs`, are not offered, as each
-/// carries its own parameter set.
+/// The pick is the automatic curve; the explicit one is [`HyperbolicStretchKnobs`].
 impl Preset for AutoStretch {
     type Knobs = StretchKnobs;
     type Config = Stretch;
@@ -121,8 +120,7 @@ pub(crate) struct StretchKnobs {
     #[config(help = "The level the background is brought to, between 0 and 1.")]
     target_bg: f32,
     #[config(
-        help = "How many sigmas below the background black lies. A lower one clips more of the shadows.",
-        min = 0.0
+        help = "How many sigmas below the background black lies, above 0. A lower one clips more of the shadows."
     )]
     shadow_sigmas: f32,
     #[config(
@@ -157,6 +155,88 @@ impl From<StretchKnobs> for Stretch {
     }
 }
 
+/// The knobs behind [`StretchMethod::Ghs`], named by what each does. Shadows and highlights are kept
+/// apart by the symmetry point: lumos refuses a shadow protection above it and a highlight
+/// protection below it, and a black point at white.
+#[derive(Debug, Clone, Introspect)]
+#[config(
+    type_id = "f20b71b9-625e-4252-a7a0-2d35a1174ef3",
+    name = "Hyperbolic Stretch"
+)]
+pub(crate) struct HyperbolicStretchKnobs {
+    #[config(
+        help = "How strong the stretch is: 0 leaves the image as it is.",
+        min = 0.0,
+        max = 10.0
+    )]
+    strength: f32,
+    #[config(
+        help = "How closely the contrast gathers about the symmetry point: a higher one spends it on a narrower range of levels, a negative one spreads it into the highlights.",
+        min = -5.0,
+        max = 15.0
+    )]
+    local_intensity: f32,
+    #[config(
+        help = "The level given the most contrast, at or a little under the peak of the sky.",
+        min = 0.0,
+        max = 1.0
+    )]
+    symmetry_point: f32,
+    #[config(
+        help = "Levels below this one keep their contrast to each other, which holds the shadows. At most the symmetry point.",
+        min = 0.0,
+        max = 1.0
+    )]
+    shadow_protection: f32,
+    #[config(
+        help = "Levels above this one keep their contrast to each other, which holds star cores. At least the symmetry point.",
+        min = 0.0,
+        max = 1.0
+    )]
+    highlight_protection: f32,
+    #[config(
+        help = "The level that becomes black before the stretch, below 1.",
+        min = 0.0,
+        max = 1.0
+    )]
+    black_point: f32,
+    #[config(
+        help = "Color Preserving stretches the brightness and keeps each hue; Per Channel stretches each channel by itself."
+    )]
+    color: ColorMode,
+}
+
+impl Default for HyperbolicStretchKnobs {
+    /// The curve that changes nothing, as GHS tools open.
+    fn default() -> Self {
+        Self {
+            strength: 0.0,
+            local_intensity: 0.0,
+            symmetry_point: 0.0,
+            shadow_protection: 0.0,
+            highlight_protection: 1.0,
+            black_point: 0.0,
+            color: Stretch::default().color,
+        }
+    }
+}
+
+impl From<&HyperbolicStretchKnobs> for Stretch {
+    fn from(knobs: &HyperbolicStretchKnobs) -> Self {
+        Self {
+            method: StretchMethod::Ghs {
+                black_point: knobs.black_point,
+                d: knobs.strength,
+                b: knobs.local_intensity,
+                sp: knobs.symmetry_point,
+                lp: knobs.shadow_protection,
+                hp: knobs.highlight_protection,
+            },
+            color: knobs.color,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use common::{Introspect, IntrospectEnum};
@@ -165,7 +245,9 @@ mod tests {
         Stretch, StretchMethod, Threshold,
     };
 
-    use crate::astro::config::processing::{BalanceSource, ColorBalanceKnobs, StretchKnobs};
+    use crate::astro::config::processing::{
+        BalanceSource, ColorBalanceKnobs, HyperbolicStretchKnobs, StretchKnobs,
+    };
 
     fn field_names<T: Introspect>() -> Vec<&'static str> {
         T::fields().into_iter().map(|field| field.name).collect()
@@ -230,6 +312,32 @@ mod tests {
                 blue: 1.5,
             }
         );
+    }
+
+    /// Seven distinct values in, the same seven out, each in its own parameter.
+    #[test]
+    fn each_hyperbolic_knob_reaches_its_parameter() {
+        let stretch = Stretch::from(&HyperbolicStretchKnobs {
+            strength: 3.0,
+            local_intensity: -1.5,
+            symmetry_point: 0.25,
+            shadow_protection: 0.125,
+            highlight_protection: 0.75,
+            black_point: 0.0625,
+            color: ColorMode::PerChannel,
+        });
+        assert_eq!(
+            stretch.method,
+            StretchMethod::Ghs {
+                black_point: 0.0625,
+                d: 3.0,
+                b: -1.5,
+                sp: 0.25,
+                lp: 0.125,
+                hp: 0.75,
+            }
+        );
+        assert_eq!(stretch.color, ColorMode::PerChannel);
     }
 
     #[test]

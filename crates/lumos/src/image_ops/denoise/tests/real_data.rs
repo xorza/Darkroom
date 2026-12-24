@@ -55,6 +55,6 @@ fn denoise_reduces_linear_noise() {
     }
 
     Stretch::auto_stf().apply(&mut img).unwrap();
-    Scnr::average_neutral(1.0).apply(&mut img).unwrap();
+    Scnr::default().apply(&mut img).unwrap();
     visual::save_linear(&img, "denoise/stacked_light_denoised");
 }

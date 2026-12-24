@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use common::{ErrorChain, MutexExt, TempDir, fs};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
-    AutoStretch, BgMode, CFA_EXTENSIONS, ColorBalance, Denoise, DrizzleScale, ExtractBg, Hdr,
-    LinearImage, LocalContrast, NeutralizeBg, OpError, PREVIEW_IMAGE_EXTENSIONS, Pixfrac, Scnr,
-    ScnrProtection, SigmaThreshold, SourceProvenance, Stretch, Threshold,
+    AutoStretch, BgMode, CFA_EXTENSIONS, ColorBalance, ColorMode, Denoise, DrizzleScale, ExtractBg,
+    Hdr, LinearImage, LocalContrast, NeutralizeBg, OpError, PREVIEW_IMAGE_EXTENSIONS, Pixfrac,
+    Scnr, ScnrProtection, SigmaThreshold, SourceProvenance, Stretch, StretchMethod, Threshold,
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
@@ -272,6 +272,19 @@ fn a_few_knobs_are_the_nodes_own_inputs() {
         ),
         ("HDR Compression", &["Scales", "Amount"], "Build HDR Config"),
         (
+            "Hyperbolic Stretch",
+            &[
+                "Strength",
+                "Local Intensity",
+                "Symmetry Point",
+                "Shadow Protection",
+                "Highlight Protection",
+                "Black Point",
+                "Color",
+            ],
+            "Build Hyperbolic Stretch Config",
+        ),
+        (
             "Local Contrast",
             &["Tiles", "Clip Limit", "Strength"],
             "Build Local Contrast Config",
@@ -328,11 +341,12 @@ fn a_configs_inputs_carry_its_help_spans_and_labels() {
                 "HDR Compression",
                 "Local Contrast",
                 "Color Balance",
+                "Hyperbolic Stretch",
             ]
             .map(|name| lib.by_name(name).unwrap()),
         )
         .collect();
-    assert_eq!(nodes.len(), 10);
+    assert_eq!(nodes.len(), 11);
     for func in nodes {
         for input in func.inputs() {
             assert!(
@@ -439,7 +453,7 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
 #[test]
 fn astro_nodes_are_registered_with_their_ports() {
     let lib = library(&MlModelPaths::default());
-    let rows: [(&str, &[&str], &[&str]); 13] = [
+    let rows: [(&str, &[&str], &[&str]); 14] = [
         ("Load Astro Image", &["Path", "Full Scale"], &["Image"]),
         (
             "Build Masters",
@@ -480,6 +494,20 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Full Scale",
             ],
             &["Image", "Coverage", "Weight", "Drizzled"],
+        ),
+        (
+            "Hyperbolic Stretch",
+            &[
+                "Image",
+                "Strength",
+                "Local Intensity",
+                "Symmetry Point",
+                "Shadow Protection",
+                "Highlight Protection",
+                "Black Point",
+                "Color",
+            ],
+            &["Image"],
         ),
         ("Extract Background", &["Image", "Mode"], &["Image"]),
         (
@@ -831,7 +859,29 @@ async fn a_processing_node_runs_its_op_under_its_inputs() {
         let knobs = [vec![pick("gains")], gains.to_vec()].concat();
         case("Color Balance", knobs, move |image| op.apply(image))
     };
+    let hyperbolic = |[strength, local_intensity]: [f32; 2]| {
+        let points @ [sp, lp, hp, black_point] = [0.05, 0.01, 0.9, 0.02];
+        let op = Stretch {
+            method: StretchMethod::Ghs {
+                black_point,
+                d: strength,
+                b: local_intensity,
+                sp,
+                lp,
+                hp,
+            },
+            color: ColorMode::ColorPreserving,
+        };
+        let numbers = [&[strength, local_intensity][..], &points].concat();
+        let mut knobs: Vec<ConstValue> = numbers
+            .into_iter()
+            .map(|value| ConstValue::Float(value.into()))
+            .collect();
+        knobs.push(pick("color_preserving"));
+        case("Hyperbolic Stretch", knobs, move |image| op.apply(image))
+    };
     let cases = [
+        [hyperbolic([3.0, 2.0]), hyperbolic([5.0, -1.0])],
         [
             picked("Auto Stretch", AutoStretch::Asinh, "asinh", Stretch::apply),
             picked("Auto Stretch", AutoStretch::Stf, "stf", Stretch::apply),
@@ -909,6 +959,27 @@ async fn a_processing_node_runs_its_op_under_its_inputs() {
     let got = run("Neutralize Background", &[]).await;
     assert_eq!(got, applied(&neutralized));
     assert_ne!(got, digest(frame.required_custom::<Image>()));
+}
+
+/// Hyperbolic Stretch opens on the curve that changes nothing, over a ramp of `[0, 1]`, and refuses
+/// a shadow protection above its symmetry point by the setting's name.
+#[tokio::test]
+async fn hyperbolic_stretch_opens_unchanged_and_names_a_setting_out_of_range() {
+    let library = library(&MlModelPaths::default());
+    let func = library.by_name("Hyperbolic Stretch").unwrap();
+    let ramp: Vec<f32> = (0..=256).map(|step| step as f32 / 256.0).collect();
+    let desc = PlanarDesc::new((257, 1), ChannelLayout::Mono);
+    let image = Image::from(LinearImage::from_interleaved(desc, ramp.clone()));
+    let mut inputs = default_inputs(func);
+    inputs[0] = DynamicValue::from_custom(image);
+    let outputs = invoker().call(func, inputs.clone()).await.unwrap();
+    let kept = Image::take_planar(outputs[0].clone()).unwrap();
+    assert_eq!(kept.channel(0).pixels(), ramp);
+
+    (inputs[3], inputs[4]) = (ConstValue::Float(0.5).into(), ConstValue::Float(0.6).into());
+    let error = invoker().call(func, inputs).await.unwrap_err();
+    let message = ErrorChain::new(&error).to_string();
+    assert!(message.contains("ghs lp"), "{message}");
 }
 
 /// Three frames wired to a role make that role's master and no other: a dark at input 0, a flat at

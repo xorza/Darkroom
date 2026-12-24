@@ -94,9 +94,15 @@ impl<'a> CheckedDrizzle<'a> {
         frames: Vec<DrizzleFrame<DropSource>>,
         run: &IngestRun<'_>,
     ) -> Result<StackProduct, Cancelled> {
-        let rejection = self
-            .rejection
-            .map(|bands| StackRejection::against(bands, &stacked.product));
+        let rejection = self.rejection.map(|bands| {
+            let product = &mut stacked.product;
+            let dispersion = if self.stacked.dispersion {
+                product.dispersion.clone()
+            } else {
+                product.dispersion.take()
+            };
+            StackRejection::against(bands, product, dispersion)
+        });
         stacked.product.keep(self.stacked);
         let mut stage = DrizzleStage::new(StageSpec {
             config: self.config,

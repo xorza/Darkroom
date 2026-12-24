@@ -12,7 +12,7 @@ use crate::image_ops::error::OpError;
 use crate::image_ops::extract_bg::{BgMode, ExtractBg};
 use crate::image_ops::hdr::Hdr;
 use crate::image_ops::local_contrast::LocalContrast;
-use crate::image_ops::stretch::{ColorMode, Stretch, StretchMethod};
+use crate::image_ops::stretch::{AutoStretch, ColorMode, Stretch, StretchMethod};
 use crate::internals::images::mono_image;
 use common::USize2;
 
@@ -156,6 +156,46 @@ fn every_op_apply_rejects_an_invalid_config() {
             .apply(image)
         });
     }
+    let extract = ExtractBg::default;
+    for (field, op) in [
+        (
+            "background extraction tile_size",
+            ExtractBg {
+                tile_size: 7,
+                ..extract()
+            },
+        ),
+        (
+            "background extraction reject_above",
+            ExtractBg {
+                reject_above: 0.0,
+                ..extract()
+            },
+        ),
+        (
+            "background extraction reject_below",
+            ExtractBg {
+                reject_below: 0.0,
+                ..extract()
+            },
+        ),
+        (
+            "background extraction divide_floor",
+            ExtractBg {
+                divide_floor: 0.0,
+                ..extract()
+            },
+        ),
+        (
+            "background extraction divide_floor",
+            ExtractBg {
+                divide_floor: 1.5,
+                ..extract()
+            },
+        ),
+    ] {
+        rejects(field, |image| op.apply(image));
+    }
     for (field, gains) in [
         ("color balance red", [0.0, 1.0, 1.0]),
         ("color balance green", [1.0, -1.0, 1.0]),
@@ -167,11 +207,23 @@ fn every_op_apply_rejects_an_invalid_config() {
         });
     }
     rejects("SCNR strength", |image| {
-        Scnr::additive_mask(1.5).apply(image)
+        Scnr {
+            strength: 1.5,
+            ..Default::default()
+        }
+        .apply(image)
     });
     rejects("denoise strength", |image| {
         Denoise {
             strength: 1.5,
+            ..Default::default()
+        }
+        .apply(image)
+    });
+    rejects("denoise scales", |image| {
+        Denoise {
+            scales: 0,
+            strength: 0.0,
             ..Default::default()
         }
         .apply(image)
@@ -198,6 +250,13 @@ fn every_op_apply_rejects_an_invalid_config() {
         }
         .apply(image)
     });
+    rejects("local contrast strength", |image| {
+        LocalContrast {
+            strength: 1.5,
+            ..Default::default()
+        }
+        .apply(image)
+    });
     rejects("local contrast tiles", |image| {
         LocalContrast {
             tiles: 0,
@@ -214,28 +273,37 @@ fn every_op_apply_rejects_an_invalid_config() {
         }
         .apply(image)
     });
-    rejects("asinh beta", |image| {
-        Stretch {
-            method: StretchMethod::Asinh {
-                black_point: 0.0,
-                beta: 0.0,
-            },
-            color: ColorMode::ColorPreserving,
-        }
-        .apply(image)
-    });
-    rejects("ghs d", |image| {
-        Stretch {
-            method: StretchMethod::Ghs {
-                black_point: 0.0,
-                d: -1.0,
-                b: 0.0,
-                sp: 0.5,
-                lp: 0.0,
-                hp: 1.0,
-            },
-            color: ColorMode::ColorPreserving,
-        }
-        .apply(image)
-    });
+    let auto = |shadow_sigmas, target_bg| StretchMethod::Auto {
+        curve: AutoStretch::Asinh,
+        shadow_sigmas,
+        target_bg,
+    };
+    let ghs = |black_point, d, b, [lp, sp, hp]: [f32; 3]| StretchMethod::Ghs {
+        black_point,
+        d,
+        b,
+        sp,
+        lp,
+        hp,
+    };
+    let whole = [0.0, 0.5, 1.0];
+    for (field, method) in [
+        ("shadow_sigmas", auto(0.0, 0.25)),
+        ("target_background", auto(2.8, 0.0)),
+        ("target_background", auto(2.8, 1.0)),
+        ("black_point", ghs(1.0, 1.0, 0.0, whole)),
+        ("ghs d", ghs(0.0, -1.0, 0.0, whole)),
+        ("ghs b", ghs(0.0, 1.0, f32::NAN, whole)),
+        ("ghs sp", ghs(0.0, 1.0, 0.0, [0.0, 1.5, 1.0])),
+        ("ghs lp", ghs(0.0, 1.0, 0.0, [0.6, 0.5, 1.0])),
+        ("ghs hp", ghs(0.0, 1.0, 0.0, [0.0, 0.5, 0.4])),
+    ] {
+        rejects(field, |image| {
+            Stretch {
+                method,
+                color: ColorMode::ColorPreserving,
+            }
+            .apply(image)
+        });
+    }
 }

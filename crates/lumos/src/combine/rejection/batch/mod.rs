@@ -31,9 +31,6 @@ use crate::scratch_pool;
 /// pixels.
 const NOISE_RANGE: f32 = 4.39;
 
-/// The σ of a median of many Gaussian samples over their mean's, `√(π/2)`.
-const MEDIAN_SIGMA: f32 = 1.253_314_1;
-
 /// A sigma clip over the samples of a set of frames, its networks made once.
 #[derive(Debug, Clone)]
 pub(crate) struct BatchClip {
@@ -232,7 +229,8 @@ impl BatchClip {
     /// `variance_sum` and around which the medians range over `range`.
     pub(crate) fn tolerance_floor(&self, range: f32, variance_sum: f32, count: usize) -> f32 {
         let mean_sigma = variance_sum.sqrt() / count as f32;
-        self.config.structure * (range - NOISE_RANGE * MEDIAN_SIGMA * mean_sigma).max(0.0)
+        self.config.structure
+            * (range - NOISE_RANGE * statistics::MEDIAN_ERROR as f32 * mean_sigma).max(0.0)
     }
 
     /// The band of pass `idx` over `progress`'s tested pixels, by what `scratch` keeps, as

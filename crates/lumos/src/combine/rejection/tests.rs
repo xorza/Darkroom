@@ -930,6 +930,18 @@ fn gesd_drops_an_outlier_and_keeps_clean_sets() {
     }
 }
 
+/// One percent of twenty samples is none to test, so the test keeps them all, the hit among them.
+#[test]
+fn a_gesd_that_tests_nothing_keeps_everything() {
+    let mut values = vec![1.0; 19];
+    values.push(100.0);
+    let gesd = Rejection::Gesd(GesdConfig {
+        outliers_percent: 1.0,
+        ..GesdConfig::default()
+    });
+    assert_eq!(kept(gesd, &values), all_but(20, &[]));
+}
+
 /// Seventeen clean samples, −1.6 … 1.6 in steps of 0.2, and three at 10. With all twenty the mean
 /// is 30/20 = 1.5 and the sum of squares 16.32 + 17·2.25 + 3·8.5² = 271.32, so the first statistic
 /// is 8.5/√(271.32/19) = 2.249, under its critical value 2.708: the three mask each other. The

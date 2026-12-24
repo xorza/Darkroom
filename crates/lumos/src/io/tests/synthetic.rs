@@ -14,9 +14,7 @@ use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::combine::error::StackError;
-use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
-use crate::combine::stack_config::weighting::Weighting;
 use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::error::DrizzleError;
@@ -360,12 +358,7 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
             path
         });
     let stack_paths = |paths: &[&Path]| {
-        (StackConfig {
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        })
-        .stack_paths(
+        StackConfig::plain(StackConfig::light().combine).stack_paths(
             paths,
             &IngestConfig::default(),
             ProgressMonitor::unattended(),
@@ -523,11 +516,7 @@ fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
     let float_path = dir.join("float32_null.fits");
     fs::write(&float_path, &float_fits).unwrap();
     let paths = [float_path.clone(), float_path.clone()];
-    let config = StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(StackConfig::light().combine);
     let ingest = |ctx: &LoadCtx| IngestConfig {
         decode: ctx.decode.clone(),
         ..IngestConfig::with_cache_dir(dir.join("cache"))

@@ -392,13 +392,26 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   fit over the pixels, which assumes one noise variance where the residual grows with the signal
   and moved a sound ratio by up to a third; the ratio of two blank skies' spreads, which is that of
   their noises.
-- **A frame's background is matched by a quadratic**, fitted to tile medians of what is left between
-  the two frames, as LSST matches a warp's background by binned differences
+- **A frame's background is matched by a quadratic, or by a plane where a quadratic would
+  extrapolate**, fitted to tile medians of what is left between the two frames, as LSST matches a
+  warp's background by binned differences
   ([MatchBackgroundsTask](https://pipelines.lsst.io/api/lsst.pipe.tasks.matchBackgrounds.MatchBackgroundsTask.html));
-  the six terms are this crate's own. Where too little is shared for one, the two medians give an
-  offset. Refused: an offset alone, under which a turning gradient widens the spread at a frame's
-  edges until the rejection keeps a trail there; a mesh, which follows a nebula when the gain is a
-  little wrong.
+  the six terms are this crate's own. The order hangs on where the fit is read: a quadratic stays
+  while its leverage at each corner of the frame's own pixels is at most a tile's, so the background
+  is nowhere less certain than one tile's median, a bound of ours. Panels of a mosaic share a strip,
+  and a quadratic fitted to 30 % of a frame is 11 times as uncertain at its far side as a plane.
+  Montage corrects each image of a mosaic by a plane
+  ([mBackground](https://irsa.ipac.caltech.edu/Montage/docs/mBackground.html)); leverage is the
+  usual measure of extrapolation
+  ([JMP](https://jmp.com/support/help/en/16.0/jmp/extrapolation-control-metrics.shtml)). Where too
+  little is shared for one, the two medians give an offset. Refused: an offset alone, under which a
+  turning gradient widens the spread at a frame's edges until the rejection keeps a trail there; a
+  mesh, which follows a nebula when the gain is a little wrong; a gate on the plane in its turn,
+  which at the least tiles a fit takes is off by 0.07σ of a frame at worst, where an offset leaves
+  the gradient between two panels.
+- **A stack is in the sample domain of its reference**, else in the first a frame declares: the norms
+  map every frame into it, and the header, the scale and the EGAIN state it. Refused: the first
+  declared always, which was another frame's than the one the header describes.
 - **The stack's scale is that of the frame least noisy once normalized**, `min Σ(g·σ)²`, the frame
   a weighting by `1/(g·σ)²` ranks first, and its level that frame's mean. The shape of the sky
   stays the reference's, which was measured over the whole output. Refused: that frame's own shape,

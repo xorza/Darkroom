@@ -632,9 +632,13 @@ fn color_preserving_keeps_channel_ratio_and_caps_highlights() {
         [vec![0.3, 0.9], vec![0.15, 0.45], vec![0.15, 0.45]],
     );
     let cfg = Stretch {
-        method: StretchMethod::Asinh {
+        method: StretchMethod::Ghs {
             black_point: 0.0,
-            beta: 0.05,
+            d: 20.0,
+            b: -1.0,
+            sp: 0.0,
+            lp: 0.0,
+            hp: 1.0,
         },
         color: ColorMode::ColorPreserving,
     };
@@ -775,9 +779,13 @@ fn faint_h_alpha_keeps_its_hue() {
     let stretch = |black_point: f32| {
         let mut image = rgb_image(USize2::new(1, 1), [vec![0.055], vec![0.05], vec![0.05]]);
         Stretch {
-            method: StretchMethod::Asinh {
+            method: StretchMethod::Ghs {
                 black_point,
-                beta: 0.01,
+                d: 100.0,
+                b: -1.0,
+                sp: 0.0,
+                lp: 0.0,
+                hp: 1.0,
             },
             color: ColorMode::ColorPreserving,
         }

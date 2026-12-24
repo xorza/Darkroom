@@ -178,7 +178,7 @@ const fn takes_medians(combine: Combine, frame_count: usize) -> bool {
         Combine::RejectedMean {
             small_n: Some(small_n),
             ..
-        } => small_n.falls_back(frame_count) && matches!(small_n.fallback, Fallback::Median),
+        } => matches!(small_n.fallback_of(frame_count), Some(Fallback::Median)),
         Combine::Mean | Combine::RejectedMean { small_n: None, .. } => false,
     }
 }

@@ -2,9 +2,7 @@ use common::{Buffer2, USizeRect2};
 
 use crate::calibration::defect_map::sampling::internals::color_samples;
 use crate::calibration::defect_map::*;
-use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
-use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stored_set::StoredSet;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_color::CfaColor;
@@ -227,11 +225,7 @@ fn cfa_stack_propagates_raw_quantization_into_hot_detection() {
             image
         })
         .collect();
-    let config = StackConfig {
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    };
+    let config = StackConfig::plain(StackConfig::light().combine);
     let product = config
         .begin(frame_count)
         .unwrap()

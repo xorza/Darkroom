@@ -13,13 +13,14 @@ use scenarium::{
 };
 
 use crate::astro::config::preset::Preset;
-use crate::astro::config::processing::ColorBalanceKnobs;
+use crate::astro::config::processing::{ColorBalanceKnobs, HyperbolicStretchKnobs};
 use crate::astro::nodes::runtime;
 use crate::config_node::{FieldInputs, declare_fields};
 use crate::image::{IMAGE_DATA_TYPE, Image};
 use crate::node_spec::NodeSpec;
 
 const AUTO_STRETCH_FUNC_ID: FuncId = FuncId::literal("c15248e0-006a-4a4a-9aae-b1fc7886dea1");
+const HYPERBOLIC_STRETCH_FUNC_ID: FuncId = FuncId::literal("0123d4af-6eeb-403c-b052-b2f3b65b46ce");
 const EXTRACT_BG_FUNC_ID: FuncId = FuncId::literal("e27c2a02-ec2a-4c6d-afea-60d1276ff8e1");
 const DENOISE_FUNC_ID: FuncId = FuncId::literal("61c17dfa-8369-446b-b6e7-d91d62d344ee");
 const SCNR_FUNC_ID: FuncId = FuncId::literal("ef0c2661-8553-4302-9251-95b2d383af19");
@@ -40,6 +41,16 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
     )
     .revision(2)
     .build());
+    let hyperbolic = fields_func::<HyperbolicStretchKnobs>(
+        library,
+        NodeSpec {
+            id: HYPERBOLIC_STRETCH_FUNC_ID,
+            name: "Hyperbolic Stretch",
+            description: "Stretches a linear image by hand: the most contrast at the symmetry point, the shadows and highlights kept outside the protection points.",
+        },
+        |knobs, image| Stretch::from(knobs).apply(image),
+    );
+    library.add(hyperbolic.build());
     library.add(
         preset_func::<BgMode>(
             NodeSpec {
@@ -50,7 +61,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             "Mode",
             ExtractBg::apply,
         )
-        .revision(2)
+        .revision(3)
         .build(),
     );
     library.add(
@@ -75,7 +86,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         },
         Denoise::apply,
     );
-    library.add(denoise.build());
+    library.add(denoise.revision(1).build());
     let hdr = fields_func::<Hdr>(
         library,
         NodeSpec {
@@ -85,7 +96,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         },
         Hdr::apply,
     );
-    library.add(hdr.revision(1).build());
+    library.add(hdr.revision(2).build());
     let local_contrast = fields_func::<LocalContrast>(
         library,
         NodeSpec {

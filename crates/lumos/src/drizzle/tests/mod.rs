@@ -58,12 +58,7 @@ fn accumulator(input_desc: PlanarDesc, config: DrizzleConfig) -> DrizzleAccumula
 /// The stack that leaves a drizzle to itself: every frame at its own scale and a weight of 1, no
 /// sample rejected, with the standard quality planes.
 fn plain_stack() -> StackConfig {
-    StackConfig {
-        combine: Combine::Mean,
-        weighting: Weighting::Equal,
-        normalization: Normalization::None,
-        ..StackConfig::light()
-    }
+    StackConfig::plain(Combine::Mean)
 }
 
 /// The registered pass by `stack`, its frames warped as by default.

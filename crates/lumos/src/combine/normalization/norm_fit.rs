@@ -12,7 +12,7 @@ use crate::combine::normalization::pair_fit::{Fitted, PairFit};
 use crate::error::Cancelled;
 use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame_store::stored_frame::StoredFrame;
-use crate::image::metadata::sample_domain::DomainMap;
+use crate::image::metadata::sample_domain::{DomainMap, SampleDomain};
 
 /// A set whose frames are measured in `slots` against frame `reference`, which each of them
 /// overlaps where any two do: a registered set's reference, or the first of a set nothing moved.
@@ -20,6 +20,8 @@ use crate::image::metadata::sample_domain::DomainMap;
 pub(crate) struct NormFit<'a> {
     pub(crate) frames: &'a [StoredFrame],
     pub(crate) reference: usize,
+    /// The domain the norms map every frame into; `None` when no frame declares one.
+    pub(crate) domain: Option<&'a SampleDomain>,
     pub(crate) slots: Slots,
     pub(crate) cancel: &'a CancelToken,
 }
@@ -28,8 +30,7 @@ impl NormFit<'_> {
     /// The norm every frame of the set is combined through, or `None` when every frame is taken as
     /// it stands. Frames fitted to the reference as they were stored bring theirs.
     ///
-    /// Expressed in the domain of the first frame that declares one — the domain the stacked
-    /// product records. With no normalization each frame is only converted into it (gain `scale_i /
+    /// Expressed in the set's domain, which the stacked product states. With no normalization each frame is only converted into it (gain `scale_i /
     /// scale_ref`, offset from the pedestals); a fitted normalization maps every frame onto the
     /// scale of the frame least noisy once normalized, so its gains and backgrounds are then
     /// converted from that frame's domain the same way.
@@ -37,7 +38,7 @@ impl NormFit<'_> {
         self,
         normalization: Normalization,
     ) -> Result<Option<Vec<FrameNorm>>, StackError> {
-        let to_domain = domain_maps(self.frames);
+        let to_domain = domain_maps(self.frames, self.domain);
         let Some(kind) = Fitted::of(normalization) else {
             return Ok(to_domain
                 .iter()
@@ -109,22 +110,26 @@ impl NormFit<'_> {
     }
 }
 
-/// The map that expresses each frame in the domain of the first frame declaring one; the identity
-/// for a frame that declares none, or when none does.
+/// The map that expresses each frame in the domain `target`; the identity for a frame that declares
+/// none.
 ///
 /// The combine's constructors admit the set's facts first ([`SetFacts`]), so every declared domain
 /// converts.
 ///
 /// [`SetFacts`]: crate::ingest::set_facts::SetFacts
-fn domain_maps(frames: &[StoredFrame]) -> Vec<DomainMap> {
-    let reference = frames
-        .iter()
-        .find_map(|frame| frame.admitted.facts.domain.as_ref());
+fn domain_maps(frames: &[StoredFrame], target: Option<&SampleDomain>) -> Vec<DomainMap> {
+    debug_assert!(
+        target.is_some()
+            || frames
+                .iter()
+                .all(|frame| frame.admitted.facts.domain.is_none()),
+        "a set of a declared domain has one"
+    );
     frames
         .iter()
-        .map(|frame| match (&frame.admitted.facts.domain, reference) {
-            (Some(domain), Some(reference)) => domain
-                .conversion_to(reference)
+        .map(|frame| match (&frame.admitted.facts.domain, target) {
+            (Some(domain), Some(target)) => domain
+                .conversion_to(target)
                 .expect("the frame set's sample domains were validated as convertible"),
             _ => DomainMap::IDENTITY,
         })

@@ -11,10 +11,8 @@ use common::{TempDir, fs};
 use fits_well::FitsWriter;
 use fits_well::image::Image;
 
-use crate::combine::normalization::Normalization;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
-use crate::combine::stack_config::weighting::Weighting;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::io::load_ctx::LoadCtx;
 use crate::progress::progress_monitor::ProgressMonitor;
@@ -56,12 +54,7 @@ fn disk_and_memory_tiers_produce_identical_masters() {
         .collect();
 
     let master = |memory_override: u64, tag: &str| {
-        let config = StackConfig {
-            combine: Combine::Mean,
-            weighting: Weighting::Equal,
-            normalization: Normalization::None,
-            ..StackConfig::light()
-        };
+        let config = StackConfig::plain(Combine::Mean);
         let ingest = IngestConfig {
             memory_override: Some(memory_override),
             cache_dir: dir.join(format!("cache_{tag}")),

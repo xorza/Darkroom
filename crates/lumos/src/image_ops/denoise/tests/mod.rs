@@ -339,7 +339,7 @@ fn a_flat_image_is_left_as_it_is() {
 
 #[test]
 fn denoise_preserves_bright_feature() {
-    // A bright 8x8 block on a faintly noisy background: hard thresholding keeps its large
+    // A bright 8x8 block on a faintly noisy background: the bivariate rule keeps its large
     // coefficients, so the block stays bright while the flat background is smoothed.
     let size = USize2::new(64, 64);
     let mut px = noisy(

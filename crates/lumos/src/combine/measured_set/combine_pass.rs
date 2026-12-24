@@ -127,10 +127,14 @@ impl<'a> CombinePass<'a> {
         let slots = measured.slots;
         // Every frame has the stack's size, so their gains share one grid.
         let gain_grid = GainGrid::of(size);
+        // A pixel reads the medians of the rows beside its own.
+        let rows_beside = usize::from(medians.is_some());
         let walked: Vec<usize> = (0..chunks.len())
             .filter(|&idx| match &trails {
                 TrailStep::None | TrailStep::Mark(_) => true,
-                TrailStep::LeaveOut(trails) => trails.touches(chunks[idx].clone()),
+                TrailStep::LeaveOut(trails) => {
+                    trails.touches(set.read_rows(&chunks[idx], rows_beside))
+                }
             })
             .collect();
         for &idx in &walked {
@@ -144,8 +148,6 @@ impl<'a> CombinePass<'a> {
         let mut kept_flags: Recycled<Option<&'static [u8]>> = Recycled::default();
         let mut kept_gains: Recycled<Option<GainRows<'static>>> = Recycled::default();
         let mut kept_rows: Recycled<QualityRows<'static>> = Recycled::default();
-        // A pixel reads the medians of the rows beside its own.
-        let rows_beside = usize::from(medians.is_some());
         set.process_chunks(pixels, &walked_rows, rows_beside, |values, chunk| {
             debug_assert_eq!(chunk.frames.len(), frames.len());
             let (width, channel, chunk_rows) = (chunk.width, chunk.channel, chunk.rows.clone());

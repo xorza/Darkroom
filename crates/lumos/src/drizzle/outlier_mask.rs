@@ -544,11 +544,11 @@ mod tests {
             coverage: None,
             weight: None,
             inverse_variance: Some(shared(&[], 8.0)),
-            dispersion: Some(dispersion),
+            dispersion: None,
             cfa_type: None,
             report: RunReport::default(),
         };
-        let rejection = StackRejection::against(REJECTION.unwrap(), &product);
+        let rejection = StackRejection::against(REJECTION.unwrap(), &product, Some(dispersion));
         let frame = DrizzleFrame::new(
             mono_image(
                 SIZE,

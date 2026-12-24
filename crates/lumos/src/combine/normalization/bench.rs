@@ -43,6 +43,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
             NormFit {
                 frames: &frames,
                 reference: 0,
+                domain: None,
                 slots: Slots::new(None, 1),
                 cancel: &CancelToken::never(),
             }

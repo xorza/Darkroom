@@ -127,15 +127,15 @@ impl ExtractBg {
         self.validate()?;
         let mut workspace = MeshWorkspace::default();
         let fills = image.fills();
-        let surfaces = (0..image.channel_count())
+        let bgs = (0..image.channel_count())
             .map(|channel| self.fit_plane(image.channel(channel), fills.as_ref(), &mut workspace))
-            .collect::<Result<ArrayVec<Surface, 3>, OpError>>()?;
+            .collect::<Result<ArrayVec<FittedBg, 3>, OpError>>()?;
         let edit = match self.mode {
             BgMode::Subtract => Edit::Shifts,
             BgMode::Divide => Edit::Rescales,
         };
-        for (plane, surface) in image.planes_mut(edit).zip(&surfaces) {
-            self.remove_from(plane, surface);
+        for (plane, bg) in image.planes_mut(edit).zip(&bgs) {
+            self.remove_from(plane, bg, fills.as_ref());
         }
         Ok(())
     }
@@ -145,7 +145,7 @@ impl ExtractBg {
         plane: &Buffer2<f32>,
         fills: Option<&BitBuffer2>,
         workspace: &mut MeshWorkspace,
-    ) -> Result<Surface, OpError> {
+    ) -> Result<FittedBg, OpError> {
         let samples = collect_samples(plane, fills, self.tile_size, workspace);
         let terms = Monomial::up_to(self.degree);
         if terms.len() > samples.len() {
@@ -156,11 +156,11 @@ impl ExtractBg {
         }
         let polynomial = self.fit_surface(&samples, &terms)?;
         let surface = Surface::new(&polynomial, plane.size());
-        let mean = surface.mean();
+        let mean = fills.map_or_else(|| surface.mean(), |fills| surface.mean_beside(fills));
         if self.mode == BgMode::Divide && mean <= 0.0 {
             return Err(OpError::NonPositiveBg { mean });
         }
-        Ok(surface)
+        Ok(FittedBg { surface, mean })
     }
 
     /// The surface of the tiles its own residuals keep. Every pass judges every tile again, one an
@@ -203,18 +203,20 @@ impl ExtractBg {
         Ok(polynomial)
     }
 
-    fn remove_from(&self, plane: &mut Buffer2<f32>, surface: &Surface) {
-        let mean = surface.mean() as f32;
+    /// Take `bg` out of `plane`, whose `fills` keep their value.
+    fn remove_from(&self, plane: &mut Buffer2<f32>, bg: &FittedBg, fills: Option<&BitBuffer2>) {
+        let FittedBg { surface, mean } = bg;
+        let mean = *mean as f32;
         match self.mode {
             BgMode::Subtract => {
                 // The model's mean stays as the sky pedestal, as Siril does: without it the sky
                 // sits at ≈0 and an auto stretch has no background to place. Each channel keeps
                 // its own level; neutralizing the sky color is a separate op.
-                surface.remove(plane, |p, m| p - (m - mean));
+                surface.remove(plane, fills, |p, m| p - (m - mean));
             }
             BgMode::Divide => {
                 let floor = self.divide_floor;
-                surface.remove(plane, |p, m| p / (m / mean).max(floor));
+                surface.remove(plane, fills, |p, m| p / (m / mean).max(floor));
             }
         }
     }
@@ -350,6 +352,13 @@ fn norm(c: f64, n: usize) -> f64 {
     }
 }
 
+/// A plane's background, and its mean over the pixels that hold data.
+#[derive(Debug)]
+struct FittedBg {
+    surface: Surface,
+    mean: f64,
+}
+
 /// The fitted polynomial surface, packed for fast evaluation. The coefficients form a
 /// `(degree+1)²` matrix `C[i][j]`; for each row `y` the powers `y^j` collapse `C` into a 1-D
 /// polynomial in `x` (`b[i] = Σ_j C[i][j]·y^j`) that every pixel in the row evaluates by Horner,
@@ -399,19 +408,40 @@ impl Surface {
         b
     }
 
-    fn remove(&self, plane: &mut Buffer2<f32>, remove: impl Fn(f32, f32) -> f32 + Sync) {
-        let (w, degree) = (self.size.width, self.degree);
-        par::chunks_mut(plane.pixels_mut(), w)
+    /// The surface at column `x` of the row `coeffs` is of ([`Self::row_coeffs`]).
+    #[inline]
+    fn at(&self, coeffs: &[f64; 5], x: usize) -> f64 {
+        let nx = norm(x as f64, self.size.width);
+        let mut value = coeffs[self.degree];
+        for i in (0..self.degree).rev() {
+            value = value * nx + coeffs[i];
+        }
+        value
+    }
+
+    /// `remove` each pixel's model from it, but from those `fills` names.
+    fn remove(
+        &self,
+        plane: &mut Buffer2<f32>,
+        fills: Option<&BitBuffer2>,
+        remove: impl Fn(f32, f32) -> f32 + Sync,
+    ) {
+        let width = self.size.width;
+        par::chunks_mut(plane.pixels_mut(), width)
             .enumerate()
             .for_each(|(y, row)| {
-                let b = self.row_coeffs(y);
-                for (x, p) in row.iter_mut().enumerate() {
-                    let nx = norm(x as f64, w);
-                    let mut acc = b[degree];
-                    for i in (0..degree).rev() {
-                        acc = acc * nx + b[i];
+                let coeffs = self.row_coeffs(y);
+                let removed = |x: usize, value: f32| remove(value, self.at(&coeffs, x) as f32);
+                if let Some(fills) = fills {
+                    for (x, value) in row.iter_mut().enumerate() {
+                        if !fills.get(y * width + x) {
+                            *value = removed(x, *value);
+                        }
                     }
-                    *p = remove(*p, acc as f32);
+                } else {
+                    for (x, value) in row.iter_mut().enumerate() {
+                        *value = removed(x, *value);
+                    }
                 }
             });
     }
@@ -428,6 +458,24 @@ impl Surface {
             }
         }
         mean
+    }
+
+    /// The mean of the surface over the pixels `fills` does not name, of which there is one: a sum
+    /// a row, the rows added in order, so it does not depend on the thread count.
+    fn mean_beside(&self, fills: &BitBuffer2) -> f64 {
+        let USize2 { width, height } = self.size;
+        let rows: Vec<f64> = par::into_iter(0..height)
+            .map(|y| {
+                let coeffs = self.row_coeffs(y);
+                (0..width)
+                    .filter(|x| !fills.get(y * width + x))
+                    .map(|x| self.at(&coeffs, x))
+                    .sum()
+            })
+            .collect();
+        let count = self.size.pixel_count() - fills.count_ones();
+        debug_assert!(count > 0, "a frame of fills alone gives no sample to fit");
+        rows.into_iter().sum::<f64>() / count as f64
     }
 }
 
